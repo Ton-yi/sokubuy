@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearLegacyWorkspaceAttempt,
   clearTeamAttempt,
+  legacyWorkspaceAttemptKey,
+  readLegacyWorkspaceAttempt,
   readTeamAttempt,
   sameTeamCreateInput,
   saveTeamAttempt,
@@ -193,4 +196,36 @@ test('event creation attempt preserves initialStatus and custom portalDefaults a
   assert.equal(restored?.input.priorityMode, 'five_tier');
   assert.equal(restored?.input.portalDefaults?.defaultAccessMode, 'editable');
   assert.equal(restored?.input.portalDefaults?.allowRealtimeImport, false);
+});
+
+test('recovery-only legacy workspace attempt reader decodes and clears pre-v0.5.0 attempts', () => {
+  const storage = memoryStorage();
+  const key = legacyWorkspaceAttemptKey(project, user);
+  assert.equal(key, `stallrun-workspace-attempt.v1:${project}:${user}`);
+  storage.setItem(key, JSON.stringify({
+    schemaVersion: 1,
+    attempt: {
+      id: '20000000-0000-4000-8000-000000000099',
+      userId: user,
+      input: {
+        teamName: '旧版团队',
+        eventName: '旧版首场活动',
+        displayName: '同一',
+        eventDays: ['2026-12-20'],
+        eventHours: [{ openTime: '10:00', closeTime: '16:00' }],
+        membershipMode: 'selected',
+        priorityMode: 'five_tier',
+      },
+    },
+  }));
+
+  const restored = readLegacyWorkspaceAttempt(storage, project, user);
+  assert.equal(restored?.id, '20000000-0000-4000-8000-000000000099');
+  assert.equal(restored?.input.teamName, '旧版团队');
+  assert.equal(restored?.input.eventName, '旧版首场活动');
+  assert.equal(restored?.input.priorityMode, 'five_tier');
+  assert.equal(readLegacyWorkspaceAttempt(storage, project, otherUser), null);
+
+  clearLegacyWorkspaceAttempt(storage, project, restored!);
+  assert.equal(readLegacyWorkspaceAttempt(storage, project, user), null);
 });

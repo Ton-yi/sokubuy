@@ -9,6 +9,7 @@ import {
   type EventPriorityMode,
 } from '../domain/priority.ts';
 import {
+  activityStatusLabel,
   computeEffectiveEventStatus,
   computeScheduleBounds,
   formatTokyoDateTime,
@@ -22,7 +23,7 @@ import {
 } from '../lib/customer-portal-settings.ts';
 import type { CustomerPortalFieldMode, CustomerPortalFieldPolicy } from '../lib/customer-portal.ts';
 import type { ActivityLocationsInput } from '../lib/activity-locations.ts';
-import type { DayHours } from '../lib/event-calendar.ts';
+import { draftDayHours, isDayHours, type DayHours } from '../lib/event-calendar.ts';
 import type { EventAttempt, InitialEventStatus } from '../lib/event-attempt.ts';
 import type { TeamMember } from '../lib/team-members.ts';
 import { eventRoleLabels, initialEventRole, type TeamRole } from '../lib/workspace-selection.ts';
@@ -82,7 +83,10 @@ function LifecyclePreview({ dates, hours, initialStatus }: {
   dates: readonly string[]; hours: readonly (DayHours | undefined)[]; initialStatus: InitialEventStatus;
 }) {
   const bounds = useMemo(() => {
-    const normalized = hours.map(h => h ?? null);
+    const normalized = dates.map((_, index) => {
+      const candidate = draftDayHours(hours, index);
+      return isDayHours(candidate) ? candidate : null;
+    });
     return computeScheduleBounds(dates, normalized);
   }, [dates, hours]);
   const effective = computeEffectiveEventStatus(initialStatus, bounds.startsAt, bounds.endsAt);
@@ -98,7 +102,7 @@ function LifecyclePreview({ dates, hours, initialStatus }: {
       </div>
       <div className="activity-lifecycle-row">
         <strong>当前有效状态</strong>
-        <span>{effective === initialStatus ? '按计划执行' : `将变为「${effective}」`}</span>
+        <span>{effective === initialStatus ? '按计划执行' : `将变为「${activityStatusLabel(effective)}」`}</span>
       </div>
       <p className="activity-lifecycle-note">到达设定时间后自动流转；手动设为「结算中」或「已归档」时不会被覆盖。</p>
     </div>

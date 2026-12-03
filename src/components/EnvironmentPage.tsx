@@ -25,10 +25,13 @@ import { version as appVersion } from '../../package.json';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import {
+  clearLegacyWorkspaceAttempt,
   clearTeamAttempt,
+  readLegacyWorkspaceAttempt,
   readTeamAttempt,
   sameTeamCreateInput,
   saveTeamAttempt,
+  type LegacyWorkspaceAttempt,
   type TeamCreateAttempt,
   type TeamCreateInput,
 } from '../lib/team-attempt.ts';
@@ -38,8 +41,8 @@ import {
   createStandaloneTeam,
   defaultActivityInitialPortalDefaults,
   hasCustomInitialPortalDefaults,
+  initializeEventStatus,
   isActivityStatus,
-  updateEventManagement,
   type ActivityInitialPortalDefaults,
 } from '../lib/activity-lifecycle.ts';
 import { updateCustomerPortalEventSettings } from '../lib/customer-portal.ts';
@@ -192,8 +195,13 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [teamCreateError, setTeamCreateError] = useState('');
   const [teamCreateMessage, setTeamCreateMessage] = useState('');
   const [uncertainTeamAttempt, setUncertainTeamAttempt] = useState<TeamCreateAttempt | null>(null);
+  const [legacyWorkspaceAttempt, setLegacyWorkspaceAttempt] = useState<LegacyWorkspaceAttempt | null>(null);
+  const [legacyRecoveryPassphrase, setLegacyRecoveryPassphrase] = useState('');
+  const [legacyRecovering, setLegacyRecovering] = useState(false);
+  const [legacyRecoveryError, setLegacyRecoveryError] = useState('');
   const teamCreateAttempt = useRef<TeamCreateAttempt | null>(null);
   const teamCreateSectionRef = useRef<HTMLElement | null>(null);
+  const pendingEventSectionRef = useRef<Exclude<EventWorkspaceSection, 'tasks' | 'reconciliation'> | null>(null);
   const verifiedUserId = useRef<string | null>(null);
   const setupUserId = useRef<string | null>(null);
   const mounted = useRef(false);
@@ -424,6 +432,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           accessSettingsDraftCache.current.clear();
           accessSettingsDraftCache.current = createAccessSettingsDraftCache();
           setPendingEvent(null);
+          setLegacyWorkspaceAttempt(null);
+          setLegacyRecoveryPassphrase('');
+          setLegacyRecoveryError('');
           setEventName('');
           setEventPassphrase('');
           setNewEventInitialStatus('draft');
@@ -437,6 +448,15 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           setEventMessage('');
           setSelectionMessage('');
           if (cloudConfig.status === 'configured') {
+            try {
+              const legacyPending = readLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, confirmed.id);
+              if (legacyPending) {
+                setLegacyWorkspaceAttempt(legacyPending);
+                setLegacyRecoveryError('检测到升级前尚未确认结果的旧版创建进度。请先核对上次提交，避免重复建立团队。');
+              }
+            } catch {
+              setLegacyRecoveryError('检测到旧版创建进度但暂时无法解析，请先查看已有团队列表。');
+            }
             try {
               const pending = readTeamAttempt(window.sessionStorage, cloudConfig.projectRef, confirmed.id);
               if (pending) {
@@ -740,6 +760,103 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     }
   }
 
+  async function recoverLegacyWorkspace(attempt: LegacyWorkspaceAttempt) {
+    if (!client || !user || busy || mutation.current || cloudConfig.status !== 'configured') return;
+    if (attempt.userId !== user.id) return;
+    let passphrase: string | null = null;
+    if (attempt.input.configurePassphrase && legacyRecoveryPassphrase.trim()) {
+      passphrase = legacyRecoveryPassphrase.trim();
+    }
+    mutation.current = true;
+    const authTicket = authVersion.current;
+    setLegacyRecovering(true);
+    setLegacyRecoveryError('');
+    try {
+      const args = {
+        p_operation_id: attempt.id,
+        p_team_name: attempt.input.teamName,
+        p_event_name: attempt.input.eventName,
+        p_display_name: attempt.input.displayName,
+      };
+      const result = attempt.input.locations
+        ? await client.rpc(
+            attempt.input.configurePassphrase ? 'create_team_and_event_with_halls_and_passphrase' : 'create_team_and_event_with_halls',
+            {
+              ...args,
+              p_days: attempt.input.eventDays,
+              p_hours: attempt.input.eventHours,
+              ...activityLocationArguments(attempt.input.locations),
+              ...(attempt.input.configurePassphrase ? { p_passphrase: passphrase } : {}),
+            },
+          ).setHeader('Authorization', await mapRequestBearer(client, attempt.userId))
+        : attempt.input.membershipMode === 'selected'
+          ? await client.rpc('create_team_and_event_selected', { ...args, p_days: attempt.input.eventDays, p_hours: attempt.input.eventHours })
+          : attempt.input.eventHours
+            ? await client.rpc('create_team_and_event_with_schedule', { ...args, p_days: attempt.input.eventDays, p_hours: attempt.input.eventHours })
+            : attempt.input.eventDays
+              ? await client.rpc('create_team_and_event_with_days', { ...args, p_days: attempt.input.eventDays })
+              : await client.rpc('create_team_and_event', args);
+      if (!mounted.current || verifiedUserId.current !== attempt.userId || authVersion.current !== authTicket) return;
+      if (result.error) {
+        if (result.error.code === '23514' && /deleted/i.test(result.error.message)) {
+          clearLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
+          setLegacyWorkspaceAttempt(null);
+          setLegacyRecoveryPassphrase('');
+          setTeamCreateMessage('上次旧版创建对应的活动已被删除，已清理待恢复记录。');
+          return;
+        }
+        if (canClearRejectedEventAttempt(true, result.status, result.error.code)) {
+          clearLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
+          setLegacyWorkspaceAttempt(null);
+          setLegacyRecoveryPassphrase('');
+        }
+        const passphraseError = attempt.input.configurePassphrase ? activityCreationPassphraseError(result.error) : undefined;
+        setLegacyRecoveryError(passphraseError ?? '暂未能确认旧版创建结果，请稍后重试或查看已有团队列表。');
+        return;
+      }
+      const value = result.data as { teamId?: unknown; eventId?: unknown; duplicate?: unknown } | null;
+      if (!value || typeof value.teamId !== 'string' || typeof value.eventId !== 'string' || typeof value.duplicate !== 'boolean') {
+        setLegacyRecoveryError('暂未能确认旧版创建结果，请稍后重试。');
+        return;
+      }
+      if (attempt.input.priorityMode && attempt.input.priorityMode !== 'three_tier') {
+        try {
+          await updateEventPriorityMode(client, { teamId: value.teamId, eventId: value.eventId, userId: attempt.userId }, attempt.input.priorityMode, new AbortController().signal, attempt.id);
+        } catch {
+          if (mounted.current && verifiedUserId.current === attempt.userId && authVersion.current === authTicket) {
+            setLegacyRecoveryError('旧版团队与活动已核对完成，但优先级模式尚未确认，可点击核对以重试。');
+          }
+          return;
+        }
+        if (!mounted.current || verifiedUserId.current !== attempt.userId || authVersion.current !== authTicket) return;
+      }
+      clearLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
+      setLegacyWorkspaceAttempt(null);
+      setLegacyRecoveryPassphrase('');
+      setTeamCreateMessage(value.duplicate ? '已核对并恢复升级前的团队与活动。' : '已补齐完成升级前的团队与活动创建。');
+      retainedSelection.current = { userId: attempt.userId, value: { teamId: value.teamId, eventId: value.eventId } };
+      try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, attempt.userId, retainedSelection.current.value); }
+      catch { setSelectionMessage('已选中恢复的活动，但浏览器未能保存选择。'); }
+      setReload(v => v + 1);
+      onOpenWorkspace({ teamId: value.teamId, eventId: value.eventId });
+    } catch {
+      if (mounted.current && verifiedUserId.current === attempt.userId && authVersion.current === authTicket) {
+        setLegacyRecoveryError('网络波动，暂未能核对旧版创建结果，请重试。');
+      }
+    } finally {
+      mutation.current = false;
+      if (mounted.current) setLegacyRecovering(false);
+    }
+  }
+
+  function dismissLegacyWorkspaceAttempt() {
+    if (!legacyWorkspaceAttempt || cloudConfig.status !== 'configured') return;
+    clearLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, legacyWorkspaceAttempt);
+    setLegacyWorkspaceAttempt(null);
+    setLegacyRecoveryPassphrase('');
+    setLegacyRecoveryError('');
+  }
+
   const pendingTeamAttempt = uncertainTeamAttempt?.userId === user?.id ? uncertainTeamAttempt : null;
   const currentSelection = taskManagement
     ? { teamId: taskManagement.teamId, eventId: taskManagement.eventId }
@@ -758,7 +875,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const teamPage = !managementOnly && !taskManagement && !teamMapsTeamId && Boolean(workspaceLocation && !workspaceLocation.eventId);
   const previewEventId = !managementOnly && !taskManagement && !teamMapsTeamId && !selectedEvent && selectedTeam?.membershipKind === 'member'
     ? workspaceLocation?.eventId : null;
-  const teamMapsExternalBusy = submitting || teamCreating || eventCreating || membersBusy || teamBusy || routePermsBusy || directoryBusy || joinBusy || venueBusy || accessBusy || calendarBusy || profileBusy;
+  const teamMapsExternalBusy = submitting || teamCreating || legacyRecovering || eventCreating || membersBusy || teamBusy || routePermsBusy || directoryBusy || joinBusy || venueBusy || accessBusy || calendarBusy || profileBusy;
   const workspaceBusy = teamMapsExternalBusy || mapDraftLocked;
   const busy = workspaceBusy || demandBusy || fixtureBusy;
   // Do not feed the map editor's own dirty lock (`mapDraftLocked`) back into `TeamVenueWorkspace`,
@@ -792,7 +909,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   }, [accessTeamId]);
 
   useEffect(() => {
-    setEventSection('maps');
+    const requested = pendingEventSectionRef.current;
+    pendingEventSectionRef.current = null;
+    setEventSection(requested ?? 'maps');
     demandDraftOpen.current = false;
     setDemandDraft(false);
   }, [accessEventId]);
@@ -1060,10 +1179,11 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       }
       if (attempt.input.initialStatus === 'prepared') {
         try {
-          await updateEventManagement(client, userId, {
+          await initializeEventStatus(client, userId, {
             teamId: value.teamId,
             eventId: value.eventId,
-            status: 'prepared',
+            operationId: attempt.id,
+            initialStatus: 'prepared',
           });
         } catch {
           if (current()) setEventError('活动已建立。初始状态尚未确认，可核对上次创建以重试，或稍后在活动设置中调整。');
@@ -1992,6 +2112,32 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               <button type="button" className="text-button" disabled={busy}
                 onClick={() => onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null })}>返回原团队</button>
             </p>}
+            {legacyWorkspaceAttempt && legacyWorkspaceAttempt.userId === user.id && (
+              <section className="panel environment-setup" aria-label="旧版创建进度恢复">
+                <p className="environment-setup-uncertain" role="status">
+                  检测到升级前待核对的团队与活动创建：「{legacyWorkspaceAttempt.input.teamName} / {legacyWorkspaceAttempt.input.eventName}」。核对会复用原操作编号，不会重复建队。
+                </p>
+                {legacyWorkspaceAttempt.input.configurePassphrase && (
+                  <label style={{ display: 'block', marginTop: 8 }}>
+                    如需重试含合言葉的旧版创建，请补填合言葉（已建成则留空即可核对）
+                    <input type="text" value={legacyRecoveryPassphrase}
+                      onChange={ev => setLegacyRecoveryPassphrase(ev.currentTarget.value)}
+                      disabled={busy} placeholder="可选：上次设置的合言葉" />
+                  </label>
+                )}
+                {legacyRecoveryError && <p className="environment-error" role="alert">{legacyRecoveryError}</p>}
+                <div className="environment-form-actions" style={{ marginTop: 8 }}>
+                  <Button type="button" variant="primary" size="sm" scene="crisp" loading={legacyRecovering} disabled={busy}
+                    onClick={() => void recoverLegacyWorkspace(legacyWorkspaceAttempt)}>
+                    核对并恢复旧版创建
+                  </Button>
+                  <Button type="button" variant="ghost" size="sm" scene="crisp" disabled={busy}
+                    onClick={dismissLegacyWorkspaceAttempt}>
+                    清除此待核对记录
+                  </Button>
+                </div>
+              </section>
+            )}
             <section ref={teamCreateSectionRef} className="panel environment-setup" aria-label="创建团队">
               <button type="button" className="environment-setup-toggle" disabled={busy} aria-expanded={teamCreateOpen}
                 aria-controls="workspace-team-create-form" onClick={() => {
@@ -2031,7 +2177,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               }}
               onEventsMutated={refreshWorkspace}
               onOpenPortalLinks={eventId => {
-                setEventSection('portal');
+                pendingEventSectionRef.current = 'portal';
                 onOpenWorkspace({ teamId: selectedTeam.id, eventId });
               }}
               onEvent={(teamId, eventId, withoutAccess) => {

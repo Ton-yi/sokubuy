@@ -284,6 +284,70 @@ export async function createStandaloneTeam(
   return { teamId: data.teamId, teamName: data.teamName, duplicate: data.duplicate };
 }
 
+export interface InitializeEventStatusInput {
+  teamId: string;
+  eventId: string;
+  operationId: string;
+  initialStatus: 'draft' | 'prepared';
+}
+
+export interface InitializeEventStatusResult {
+  teamId: string;
+  eventId: string;
+  storedStatus: ActivityStatus;
+  status: ActivityStatus;
+  applied: boolean;
+}
+
+export async function initializeEventStatus(
+  client: SupabaseClient,
+  userId: string,
+  input: InitializeEventStatusInput,
+  signal?: AbortSignal,
+): Promise<InitializeEventStatusResult> {
+  if (!isAccountId(userId) || !isAccountId(input.teamId) || !isAccountId(input.eventId) || !isAccountId(input.operationId)) {
+    throw new Error('请选择有效的团队与活动。');
+  }
+  if (input.initialStatus !== 'draft' && input.initialStatus !== 'prepared') {
+    throw new Error('初始活动状态无效。');
+  }
+  const { data, error, status } = await rpcAsMember(
+    client,
+    userId,
+    'initialize_event_status',
+    {
+      p_team_id: input.teamId,
+      p_event_id: input.eventId,
+      p_operation_id: input.operationId,
+      p_initial_status: input.initialStatus,
+    },
+    signal,
+  );
+  if (error) {
+    if (error.code === '42501') {
+      throw new MemberRpcFailure('只有活动管理者或团队管理者可初始化活动状态。', error.code, status);
+    }
+    throw new MemberRpcFailure('初始活动状态尚未确认，可核对上次创建以重试。', error.code, status);
+  }
+  if (
+    !data
+    || data.teamId !== input.teamId
+    || data.eventId !== input.eventId
+    || !isActivityStatus(data.storedStatus)
+    || !isActivityStatus(data.status)
+    || typeof data.applied !== 'boolean'
+  ) {
+    throw new Error('初始化活动状态响应无法核对，请刷新后查看。');
+  }
+  return {
+    teamId: data.teamId,
+    eventId: data.eventId,
+    storedStatus: data.storedStatus,
+    status: data.status,
+    applied: data.applied,
+  };
+}
+
 export interface UpdateEventManagementInput {
   teamId: string;
   eventId: string;

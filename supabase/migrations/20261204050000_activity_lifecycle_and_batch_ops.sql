@@ -553,7 +553,9 @@ begin
   delete from public.event_days d where (d.team_id, d.event_id) = (p_team_id, p_event_id) and not (d.day = any(v_days));
   if cardinality(v_previous) = 0 then perform private.adopt_undated_event_maps(p_team_id, p_event_id, v_days[1]); end if;
   update public.events e set event_days_revision = e.event_days_revision + 1 where (e.team_id, e.id) = (p_team_id, p_event_id);
-  perform private.sync_event_status(p_team_id, p_event_id);
+  if coalesce(current_setting('sokubuy.defer_lifecycle_sync', true), '') <> '1' then
+    perform private.sync_event_status(p_team_id, p_event_id);
+  end if;
   return private.event_days_row(p_team_id, p_event_id);
 end;
 $$;
@@ -598,6 +600,7 @@ declare
   v_previous_days date[];
   v_previous_hours jsonb;
   v_hour_revisions jsonb;
+  v_prev_defer text := coalesce(current_setting('sokubuy.defer_lifecycle_sync', true), '');
 begin
   perform private.lock_member_scope(p_team_id, p_event_id, array[v_actor]);
   if not private.can_manage_event(p_team_id, p_event_id) then
@@ -638,6 +641,7 @@ begin
     raise exception 'The activity dates or hours changed.' using errcode = '40001';
   end if;
 
+  perform set_config('sokubuy.defer_lifecycle_sync', '1', true);
   perform private.set_event_days(p_team_id, p_event_id, p_days, p_expected_revision);
   update public.event_days d set open_time = (h.value->>'openTime')::time,
     close_time = (h.value->>'closeTime')::time, hours_revision = d.hours_revision + 1
@@ -645,8 +649,65 @@ begin
   where (d.team_id, d.event_id, d.day) = (p_team_id, p_event_id, p_days[h.position::integer])
     and (not (d.day = any(v_previous_days)) or (d.open_time, d.close_time) is distinct from
       ((h.value->>'openTime')::time, (h.value->>'closeTime')::time));
-  perform private.sync_event_status(p_team_id, p_event_id);
+  perform set_config('sokubuy.defer_lifecycle_sync', v_prev_defer, true);
+  if v_prev_defer <> '1' then
+    perform private.sync_event_status(p_team_id, p_event_id);
+  end if;
   return private.event_days_row(p_team_id, p_event_id);
+end;
+$$;
+
+create or replace function private.create_activity_with_schedule(
+  p_create_team boolean, p_operation_id uuid, p_team_id uuid,
+  p_team_name text, p_event_name text, p_display_name text, p_days date[], p_hours jsonb
+) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_created jsonb;
+  v_team uuid;
+  v_event uuid;
+  v_initial_hours jsonb;
+  v_prev_defer text := coalesce(current_setting('sokubuy.defer_lifecycle_sync', true), '');
+begin
+  if jsonb_typeof(p_hours) is distinct from 'array' or pg_column_size(p_hours) > 65536 then
+    raise exception 'Provide one pair of hours or null for each activity day.' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_hours) is distinct from cardinality(p_days) then
+    raise exception 'Provide one pair of hours or null for each activity day.' using errcode = '22023';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_hours) h(value) where case jsonb_typeof(h.value)
+    when 'null' then false
+    when 'object' then jsonb_typeof(h.value->'openTime') is distinct from 'string'
+      or jsonb_typeof(h.value->'closeTime') is distinct from 'string'
+      or (h.value - 'openTime' - 'closeTime') <> '{}'::jsonb
+      or not private.valid_event_day_hours(h.value->>'openTime', h.value->>'closeTime')
+    else true end) then
+    raise exception 'Provide two distinct local clock times per scheduled day.' using errcode = '22023';
+  end if;
+
+  perform set_config('sokubuy.defer_lifecycle_sync', '1', true);
+  v_created := private.create_activity_with_days(
+    p_create_team, p_operation_id, p_team_id, p_team_name, p_event_name, p_display_name, p_days
+  );
+  v_team := (v_created->>'teamId')::uuid;
+  v_event := (v_created->>'eventId')::uuid;
+  if (v_created->>'duplicate')::boolean then
+    perform set_config('sokubuy.defer_lifecycle_sync', v_prev_defer, true);
+    select i.hours into v_initial_hours from private.activity_initial_hours i where i.event_id = v_event;
+    if v_initial_hours is distinct from p_hours then
+      raise exception 'The operation ID was already used with different activity hours.' using errcode = '22023';
+    end if;
+    return v_created;
+  end if;
+  update public.event_days d set open_time = (h.value->>'openTime')::time, close_time = (h.value->>'closeTime')::time, hours_revision = 1
+  from jsonb_array_elements(p_hours) with ordinality h(value, ordinal)
+  where (d.team_id, d.event_id, d.day) = (v_team, v_event, p_days[h.ordinal::integer]);
+  insert into private.activity_initial_hours(event_id, hours) values (v_event, p_hours);
+  perform set_config('sokubuy.defer_lifecycle_sync', v_prev_defer, true);
+  if v_prev_defer <> '1' then
+    perform private.sync_event_status(v_team, v_event);
+  end if;
+  return v_created;
 end;
 $$;
 
@@ -979,8 +1040,7 @@ begin
   end if;
   v_status := private.event_effective_status(p_team_id, p_event_id);
   if private.field_settlement_day_frozen(p_team_id, p_event_id, r.event_day)
-    or v_status = 'archived'
-    or (v_status = 'closed' and not private.can_manage_event(p_team_id, p_event_id)) then
+    or v_status = 'archived' then
     raise exception 'Ledger is closed.' using errcode = '23514';
   end if;
   if action is null or action not in ('confirm', 'propose') or (p_command->>'purchaseId')::uuid is distinct from r.id then
@@ -1053,8 +1113,7 @@ begin
   end if;
   v_status := private.event_effective_status(p_team_id, p_event_id);
   if private.field_settlement_day_frozen(p_team_id, p_event_id, r.event_day)
-    or v_status = 'archived'
-    or (v_status = 'closed' and not private.can_manage_event(p_team_id, p_event_id)) then
+    or v_status = 'archived' then
     raise exception 'Ledger is closed.' using errcode = '23514';
   end if;
   select * into head from private.field_booth_unallocated_reviews x
@@ -1147,8 +1206,7 @@ begin
   end if;
 
   v_effective_status := private.event_effective_status(p_team_id, p_event_id);
-  if v_effective_status = 'archived'
-    or (v_effective_status = 'closed' and not private.can_manage_event(p_team_id, p_event_id)) then
+  if v_effective_status = 'archived' then
     raise exception 'Ledger is closed.' using errcode = '23514';
   end if;
 
@@ -1287,8 +1345,7 @@ begin
     private.event_effective_start_at(p_team_id, p_event_id),
     private.event_effective_end_at(p_team_id, p_event_id)
   );
-  if v_effective_status = 'archived'
-    or (v_effective_status = 'closed' and not private.can_manage_event(p_team_id, p_event_id)) then
+  if v_effective_status = 'archived' then
     raise exception 'Ledger is closed.' using errcode = '23514';
   end if;
 
@@ -1482,7 +1539,7 @@ begin
   select (
     coalesce((
       select count(*)::integer from public.booth_tasks t
-      where (t.team_id, t.event_id) = (p_team_id, p_event_id) and t.archived_at is null
+      where (t.team_id, t.event_id) = (p_team_id, p_event_id)
     ), 0)
     + coalesce((
       select count(*)::integer from public.source_requests r
@@ -1574,6 +1631,170 @@ end;
 $$;
 revoke all on function private.can_manage_event_lifecycle(uuid, uuid) from public, anon, authenticated, service_role;
 
+create table if not exists private.event_initial_status_inits (
+  team_id uuid not null,
+  event_id uuid not null,
+  operation_id uuid not null,
+  initial_status text not null check (initial_status in ('draft', 'prepared')),
+  created_at timestamptz not null default now(),
+  primary key (team_id, event_id),
+  foreign key (team_id, event_id) references public.events(team_id, id) on delete cascade
+);
+alter table private.event_initial_status_inits enable row level security;
+revoke all on private.event_initial_status_inits from public, anon, authenticated, service_role;
+
+create table if not exists private.deleted_event_operation_tombstones (
+  user_id uuid not null,
+  operation_id uuid not null,
+  kind text not null check (kind in ('event_create', 'bootstrap')),
+  deleted_team_id uuid not null,
+  deleted_event_id uuid not null,
+  deleted_at timestamptz not null default now(),
+  primary key (user_id, operation_id, kind)
+);
+alter table private.deleted_event_operation_tombstones enable row level security;
+revoke all on private.deleted_event_operation_tombstones from public, anon, authenticated, service_role;
+
+create or replace function private.bootstrap_team_and_event(
+  p_operation_id uuid,
+  p_team_name text,
+  p_event_name text,
+  p_display_name text
+) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_payload jsonb;
+  v_receipt private.bootstrap_receipts%rowtype;
+  v_team_id uuid;
+  v_event_id uuid;
+begin
+  if v_user_id is null
+    or auth.jwt()->'is_anonymous' is distinct from 'false'::jsonb
+    or not exists (select 1 from auth.users u where u.id = v_user_id) then
+    raise exception 'A permanent signed-in account is required.' using errcode = '42501';
+  end if;
+
+  if p_operation_id is null
+    or p_team_name is null or length(p_team_name) > 120 or length(btrim(p_team_name)) = 0
+    or p_event_name is null or length(p_event_name) > 200 or length(btrim(p_event_name)) = 0
+    or p_display_name is null or length(p_display_name) > 80 or length(btrim(p_display_name)) = 0 then
+    raise exception 'Provide an operation ID, team name, event name and display name within their limits.' using errcode = '22023';
+  end if;
+
+  v_payload := jsonb_build_object(
+    'teamName', p_team_name, 'eventName', p_event_name, 'displayName', p_display_name
+  );
+
+  perform pg_advisory_xact_lock(hashtextextended(
+    'stallrun.bootstrap/' || v_user_id::text || '/' || p_operation_id::text, 0
+  ));
+
+  select r.* into v_receipt from private.bootstrap_receipts r
+    where r.user_id = v_user_id and r.operation_id = p_operation_id;
+  if found then
+    if v_receipt.payload is distinct from v_payload then
+      raise exception 'The operation ID was already used with different content.' using errcode = '22023';
+    end if;
+    if not exists (
+      select 1 from public.team_members tm
+      join public.event_members em on em.team_id = tm.team_id and em.user_id = tm.user_id
+      where tm.team_id = v_receipt.team_id and tm.user_id = v_user_id
+        and tm.status = 'active' and tm.role = 'owner'
+        and em.event_id = v_receipt.event_id and em.status = 'active' and em.role in ('owner', 'lead')
+    ) then
+      raise exception 'The account no longer manages this team and event.' using errcode = '42501';
+    end if;
+    return jsonb_build_object('teamId', v_receipt.team_id, 'eventId', v_receipt.event_id, 'duplicate', true);
+  end if;
+
+  if exists (
+    select 1 from private.deleted_event_operation_tombstones t
+    where t.user_id = v_user_id and t.operation_id = p_operation_id and t.kind = 'bootstrap'
+  ) then
+    raise exception 'This activity was already deleted.' using errcode = '23514';
+  end if;
+
+  insert into public.teams(name, created_by)
+    values (btrim(p_team_name), v_user_id) returning id into v_team_id;
+  insert into public.team_members(team_id, user_id, role, status, display_name)
+    values (v_team_id, v_user_id, 'owner', 'active', btrim(p_display_name));
+  insert into public.events(team_id, name)
+    values (v_team_id, btrim(p_event_name)) returning id into v_event_id;
+  insert into public.event_members(team_id, event_id, user_id, role, status)
+    values (v_team_id, v_event_id, v_user_id, 'lead', 'active');
+  insert into private.bootstrap_receipts(user_id, operation_id, payload, team_id, event_id)
+    values (v_user_id, p_operation_id, v_payload, v_team_id, v_event_id);
+
+  return jsonb_build_object('teamId', v_team_id, 'eventId', v_event_id, 'duplicate', false);
+end;
+$$;
+
+create or replace function private.create_team_event(
+  p_operation_id uuid,
+  p_team_id uuid,
+  p_event_name text
+) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_payload jsonb;
+  v_receipt private.event_creation_receipts%rowtype;
+  v_event_id uuid;
+begin
+  if v_user_id is null
+    or auth.jwt()->'is_anonymous' is distinct from 'false'::jsonb
+    or not exists (select 1 from auth.users u where u.id = v_user_id) then
+    raise exception 'A permanent signed-in account is required.' using errcode = '42501';
+  end if;
+  if p_operation_id is null or p_team_id is null
+    or p_event_name is null or length(p_event_name) > 200 or length(btrim(p_event_name)) = 0 then
+    raise exception 'Provide an operation ID, team and event name within their limits.' using errcode = '22023';
+  end if;
+  v_payload := jsonb_build_object('teamId', p_team_id, 'eventName', p_event_name);
+  perform pg_advisory_xact_lock(hashtextextended(
+    'stallrun.event-create/' || v_user_id::text || '/' || p_operation_id::text, 0
+  ));
+
+  perform 1 from public.team_members tm
+    where tm.team_id = p_team_id and tm.user_id = v_user_id
+      and tm.status = 'active' and tm.role in ('owner', 'admin') for update;
+  if not found then
+    raise exception 'An active team owner or admin is required.' using errcode = '42501';
+  end if;
+
+  select r.* into v_receipt from private.event_creation_receipts r
+    where r.user_id = v_user_id and r.operation_id = p_operation_id;
+  if found then
+    if v_receipt.payload is distinct from v_payload then
+      raise exception 'The operation ID was already used with different content.' using errcode = '22023';
+    end if;
+    perform 1 from public.event_members em
+      where em.team_id = v_receipt.team_id and em.event_id = v_receipt.event_id
+        and em.user_id = v_user_id and em.status = 'active' and em.role in ('owner', 'lead') for update;
+    if not found then
+      raise exception 'The account no longer manages this event.' using errcode = '42501';
+    end if;
+    return jsonb_build_object('teamId', v_receipt.team_id, 'eventId', v_receipt.event_id, 'duplicate', true);
+  end if;
+
+  if exists (
+    select 1 from private.deleted_event_operation_tombstones t
+    where t.user_id = v_user_id and t.operation_id = p_operation_id and t.kind = 'event_create'
+  ) then
+    raise exception 'This activity was already deleted.' using errcode = '23514';
+  end if;
+
+  insert into public.events(team_id, name)
+    values (p_team_id, btrim(p_event_name)) returning id into v_event_id;
+  insert into public.event_members(team_id, event_id, user_id, role, status)
+    values (p_team_id, v_event_id, v_user_id, 'lead', 'active');
+  insert into private.event_creation_receipts(user_id, operation_id, payload, team_id, event_id)
+    values (v_user_id, p_operation_id, v_payload, p_team_id, v_event_id);
+  return jsonb_build_object('teamId', p_team_id, 'eventId', v_event_id, 'duplicate', false);
+end;
+$$;
+
 create or replace function private.purge_team_event(p_team_id uuid, p_event_id uuid) returns void
 language plpgsql volatile security definer set search_path = '' as $$
 begin
@@ -1644,7 +1865,13 @@ begin
   delete from private.customer_portal_event_settings where (team_id, event_id) = (p_team_id, p_event_id);
   delete from private.customer_portal_profiles where (team_id, event_id) = (p_team_id, p_event_id);
   delete from private.event_customer_identities where (team_id, event_id) = (p_team_id, p_event_id);
-  delete from private.media_objects where (team_id, event_id) = (p_team_id, p_event_id);
+  -- Mark event-scoped media objects as discarded so object keys stay available
+  -- for asynchronous S3/Storage cleanup while immediately hiding them from views.
+  update private.media_objects
+    set status = 'discarded',
+        discarded_at = coalesce(discarded_at, now())
+    where (team_id, event_id) = (p_team_id, p_event_id)
+      and status in ('pending', 'ready');
 
   -- Group 4: Tasks, source requests, demands, booth details/notes, joined booths
   delete from private.task_booth_request_edits where (team_id, event_id) = (p_team_id, p_event_id);
@@ -1676,7 +1903,7 @@ begin
       select team_id, id from private.map_drafts where (team_id, event_id) = (p_team_id, p_event_id)
     );
   update private.map_drafts
-    set source_template_id = null, source_template_revision = null
+    set source_template_id = null, source_template_revision = null, source_applied_at = null
     where (team_id, event_id) = (p_team_id, p_event_id);
   delete from private.map_draft_versions
     where (team_id, draft_id) in (
@@ -1705,6 +1932,17 @@ begin
   delete from private.activity_initial_members where event_id = p_event_id;
   delete from private.activity_initial_hall_plans where event_id = p_event_id;
   delete from private.event_priority_mode_inits where (team_id, event_id) = (p_team_id, p_event_id);
+  delete from private.event_initial_status_inits where (team_id, event_id) = (p_team_id, p_event_id);
+  insert into private.deleted_event_operation_tombstones(user_id, operation_id, kind, deleted_team_id, deleted_event_id)
+    select r.user_id, r.operation_id, 'bootstrap', r.team_id, r.event_id
+    from private.bootstrap_receipts r
+    where (r.team_id, r.event_id) = (p_team_id, p_event_id)
+    on conflict do nothing;
+  insert into private.deleted_event_operation_tombstones(user_id, operation_id, kind, deleted_team_id, deleted_event_id)
+    select r.user_id, r.operation_id, 'event_create', r.team_id, r.event_id
+    from private.event_creation_receipts r
+    where (r.team_id, r.event_id) = (p_team_id, p_event_id)
+    on conflict do nothing;
   delete from private.bootstrap_receipts where (team_id, event_id) = (p_team_id, p_event_id);
   delete from private.event_creation_receipts where (team_id, event_id) = (p_team_id, p_event_id);
   delete from private.map_asset_command_receipts where (team_id, event_id) = (p_team_id, p_event_id);
@@ -1718,6 +1956,82 @@ begin
 end;
 $$;
 revoke all on function private.purge_team_event(uuid, uuid) from public, anon, authenticated, service_role;
+
+create or replace function private.initialize_event_status(
+  p_team_id uuid,
+  p_event_id uuid,
+  p_operation_id uuid,
+  p_initial_status text
+) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_actor uuid := private.member_actor();
+  v_event public.events%rowtype;
+  v_effective_status text;
+begin
+  if p_team_id is null or p_event_id is null or p_operation_id is null
+    or p_initial_status is null or p_initial_status not in ('draft', 'prepared') then
+    raise exception 'Provide a valid team, activity, operation ID and initial status.' using errcode = '22023';
+  end if;
+  perform 1 from public.teams t where t.id = p_team_id for no key update;
+  if not found then
+    raise exception 'The team is unavailable.' using errcode = '42501';
+  end if;
+  select * into v_event from public.events e
+    where (e.team_id, e.id) = (p_team_id, p_event_id) for update;
+  if not found or not private.can_manage_event_lifecycle(p_team_id, p_event_id) then
+    raise exception 'An activity manager is required.' using errcode = '42501';
+  end if;
+
+  -- Serialize creation-time status initialization with later manual lifecycle edits.
+  -- If an initialization or manual status update already occurred, return current status unchanged.
+  insert into private.event_initial_status_inits(team_id, event_id, operation_id, initial_status)
+    values (p_team_id, p_event_id, p_operation_id, p_initial_status)
+    on conflict (team_id, event_id) do nothing;
+  if not found or v_event.status not in ('draft', 'prepared') then
+    v_effective_status := private.compute_effective_event_status(
+      v_event.status,
+      private.event_effective_start_at(p_team_id, p_event_id),
+      private.event_effective_end_at(p_team_id, p_event_id)
+    );
+    return jsonb_build_object(
+      'teamId', v_event.team_id,
+      'eventId', v_event.id,
+      'storedStatus', v_event.status,
+      'status', v_effective_status,
+      'applied', false
+    );
+  end if;
+
+  v_effective_status := private.compute_effective_event_status(
+    p_initial_status,
+    private.event_effective_start_at(p_team_id, p_event_id),
+    private.event_effective_end_at(p_team_id, p_event_id)
+  );
+  update public.events
+    set status = v_effective_status
+    where (team_id, id) = (p_team_id, p_event_id)
+    returning * into v_event;
+
+  return jsonb_build_object(
+    'teamId', v_event.team_id,
+    'eventId', v_event.id,
+    'storedStatus', v_event.status,
+    'status', v_effective_status,
+    'applied', true
+  );
+end;
+$$;
+
+create or replace function public.initialize_event_status(
+  p_team_id uuid,
+  p_event_id uuid,
+  p_operation_id uuid,
+  p_initial_status text
+) returns jsonb
+language sql volatile security invoker set search_path = '' as $$
+  select private.initialize_event_status(p_team_id, p_event_id, p_operation_id, p_initial_status);
+$$;
 
 create or replace function private.update_event_management(
   p_team_id uuid,
@@ -1735,6 +2049,9 @@ declare
   v_status text;
   v_priority text;
   v_effective_status text;
+  v_op uuid;
+  v_revision bigint;
+  v_priority_response jsonb;
 begin
   if p_team_id is null or p_event_id is null then
     raise exception 'Select a valid team and activity.' using errcode = '22023';
@@ -1765,24 +2082,45 @@ begin
     raise exception 'Invalid event priority mode.' using errcode = '22023';
   end if;
 
+  -- Persist the computed effective status immediately in the same transaction
+  -- so stored status never diverges from directory/effective status between cron ticks.
+  v_effective_status := private.compute_effective_event_status(
+    v_status,
+    private.event_effective_start_at(p_team_id, p_event_id),
+    private.event_effective_end_at(p_team_id, p_event_id)
+  );
+
   update public.events
     set name = v_name,
-        status = v_status,
+        status = v_effective_status,
         priority_mode = v_priority
     where (team_id, id) = (p_team_id, p_event_id)
     returning * into v_event;
 
-  if p_priority_mode is not null and v_priority is distinct from v_prev_priority then
-    insert into private.event_priority_mode_inits(team_id, event_id, operation_id, priority_mode)
-      values (p_team_id, p_event_id, gen_random_uuid(), v_priority)
+  if p_status is not null then
+    insert into private.event_initial_status_inits(team_id, event_id, operation_id, initial_status)
+      values (p_team_id, p_event_id, gen_random_uuid(), case when v_effective_status = 'prepared' then 'prepared' else 'draft' end)
       on conflict (team_id, event_id) do nothing;
   end if;
 
-  v_effective_status := private.compute_effective_event_status(
-    v_event.status,
-    private.event_effective_start_at(p_team_id, p_event_id),
-    private.event_effective_end_at(p_team_id, p_event_id)
-  );
+  v_revision := v_event.last_revision;
+  if p_priority_mode is not null and v_priority is distinct from v_prev_priority then
+    v_op := gen_random_uuid();
+    insert into private.event_priority_mode_inits(team_id, event_id, operation_id, priority_mode)
+      values (p_team_id, p_event_id, v_op, v_priority)
+      on conflict (team_id, event_id) do nothing;
+    insert into public.event_changes(team_id, event_id, op_id, command_type, changes)
+      values (p_team_id, p_event_id, v_op, 'update_event_priority_mode', jsonb_build_array(jsonb_build_object(
+        'entity', 'event', 'entityId', p_event_id, 'action', 'upsert', 'priorityMode', v_priority)))
+      returning revision into v_revision;
+    v_priority_response := jsonb_build_object(
+      'teamId', p_team_id, 'eventId', p_event_id, 'priorityMode', v_priority, 'revision', v_revision::text
+    );
+    insert into public.operation_receipts(team_id, event_id, op_id, actor_id, command_type, payload_hash, outcome, revision, response)
+      values (p_team_id, p_event_id, v_op, v_actor, 'update_event_priority_mode',
+        encode(sha256(convert_to(jsonb_build_array(v_priority, null)::text, 'UTF8')), 'hex'),
+        'accepted', v_revision, v_priority_response);
+  end if;
 
   return jsonb_build_object(
     'teamId', v_event.team_id,
@@ -1790,7 +2128,8 @@ begin
     'name', v_event.name,
     'storedStatus', v_event.status,
     'status', v_effective_status,
-    'priorityMode', v_event.priority_mode
+    'priorityMode', v_event.priority_mode,
+    'revision', v_revision::text
   );
 end;
 $$;
@@ -2160,6 +2499,8 @@ $$;
 revoke all on function
   private.create_team(uuid, text, text),
   public.create_team(uuid, text, text),
+  private.initialize_event_status(uuid, uuid, uuid, text),
+  public.initialize_event_status(uuid, uuid, uuid, text),
   private.update_event_management(uuid, uuid, text, text, text),
   public.update_event_management(uuid, uuid, text, text, text),
   private.batch_archive_team_events(uuid, uuid[]),
@@ -2173,6 +2514,8 @@ from public, anon, authenticated, service_role;
 grant execute on function
   private.create_team(uuid, text, text),
   public.create_team(uuid, text, text),
+  private.initialize_event_status(uuid, uuid, uuid, text),
+  public.initialize_event_status(uuid, uuid, uuid, text),
   private.update_event_management(uuid, uuid, text, text, text),
   public.update_event_management(uuid, uuid, text, text, text),
   private.batch_archive_team_events(uuid, uuid[]),

@@ -58,7 +58,7 @@ import {
   type ExpiryDaysChoice,
 } from '../lib/customer-portal-settings.ts';
 import { loadEventDays, saveEventSchedule, type EventDays } from '../lib/map-management.ts';
-import { resolveEventHours, type DayHours } from '../lib/event-calendar.ts';
+import { blankDayHours, draftDayHours, isDayHours, resolveEventHours, type DayHours } from '../lib/event-calendar.ts';
 import { operationId } from '../lib/id.ts';
 import type { TeamActivityEntry } from '../lib/workspace-directory.ts';
 import ActivityDateFields from './ActivityDateFields.tsx';
@@ -152,22 +152,29 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
   onUpdated: () => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const initialStatus: ActivityStatus = isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft');
+  const initialPriorityMode: EventPriorityMode = event.priorityMode ?? 'three_tier';
   const [name, setName] = useState(event.name);
-  const [status, setStatus] = useState<ActivityStatus>(() =>
-    isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft'));
-  const [priorityMode, setPriorityMode] = useState<EventPriorityMode>(event.priorityMode ?? 'three_tier');
+  const [status, setStatus] = useState<ActivityStatus>(initialStatus);
+  const [priorityMode, setPriorityMode] = useState<EventPriorityMode>(initialPriorityMode);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
     setName(event.name);
-    setStatus(isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft'));
-    setPriorityMode(event.priorityMode ?? 'three_tier');
+    setStatus(initialStatus);
+    setPriorityMode(initialPriorityMode);
     setError(''); setNotice('');
-  }, [event.id, event.name, event.status, event.storedStatus, event.priorityMode]);
+  }, [event.id, event.name, initialStatus, initialPriorityMode]);
 
-  const canSave = event.canManage && !disabled && !saving;
+  const canManageLifecycle = event.canManageLifecycle ?? event.canManage;
+  const trimmedName = name.trim();
+  const nameChanged = trimmedName !== event.name.trim();
+  const statusChanged = status !== initialStatus;
+  const priorityChanged = priorityMode !== initialPriorityMode;
+  const hasChanges = nameChanged || statusChanged || priorityChanged;
+  const canSave = canManageLifecycle && !disabled && !saving && hasChanges && Boolean(trimmedName);
   const effectiveStatus = isActivityStatus(event.status) ? event.status : status;
   const storedStatus = event.storedStatus ?? effectiveStatus;
   const divergent = storedStatus !== effectiveStatus;
@@ -178,9 +185,9 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
     try {
       await updateEventManagement(client, userId, {
         teamId, eventId: event.id,
-        name: name.trim(),
-        status,
-        priorityMode,
+        ...(nameChanged ? { name: trimmedName } : {}),
+        ...(statusChanged ? { status } : {}),
+        ...(priorityChanged ? { priorityMode } : {}),
       });
       setNotice('活动基本与状态设置已保存。');
       onUpdated();
@@ -201,7 +208,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
       <div className="activity-panel-field" style={{ marginBottom: 14 }}>
         <label htmlFor={`${event.id}-name`}>活动名称</label>
         <input id={`${event.id}-name`} type="text" maxLength={200} required
-          value={name} disabled={disabled || saving || !event.canManage}
+          value={name} disabled={disabled || saving || !canManageLifecycle}
           onChange={ev => setName(ev.currentTarget.value)} />
       </div>
 
@@ -211,7 +218,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
           {ACTIVITY_STATUSES.map(key => (
             <li key={key}>
               <button type="button" aria-pressed={status === key}
-                disabled={disabled || saving || !event.canManage}
+                disabled={disabled || saving || !canManageLifecycle}
                 onClick={() => setStatus(key)}>
                 <strong>{ACTIVITY_STATUS_LABELS[key]}</strong>
                 <small>{ACTIVITY_STATUS_DESCRIPTIONS[key]}</small>
@@ -250,7 +257,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
       <div className="activity-panel-field" style={{ marginBottom: 14 }}>
         <span className="activity-panel-label">优先级分档模式</span>
         <SegmentedControl<EventPriorityMode> scene="crisp" size="sm" value={priorityMode}
-          onValueChange={setPriorityMode} disabled={disabled || saving || !event.canManage}>
+          onValueChange={setPriorityMode} disabled={disabled || saving || !canManageLifecycle}>
           <SegmentedControlItem value="five_tier">5 档</SegmentedControlItem>
           <SegmentedControlItem value="three_tier">3 档</SegmentedControlItem>
           <SegmentedControlItem value="off">关闭优先级</SegmentedControlItem>
@@ -263,7 +270,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
 
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <Button variant="primary" size="sm" scene="crisp" loading={saving}
-          disabled={!canSave || !name.trim()}
+          disabled={!canSave}
           onClick={() => void save()}>
           <Save size={13} aria-hidden="true" />保存基本与状态设置
         </Button>
@@ -300,8 +307,8 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
         setHours(result.schedules?.map(schedule =>
           schedule.openTime && schedule.closeTime
             ? { openTime: schedule.openTime, closeTime: schedule.closeTime }
-            : undefined
-        ) ?? result.days.map(() => undefined));
+            : { ...blankDayHours }
+        ) ?? result.days.map(() => ({ ...blankDayHours })));
       })
       .catch(cause => {
         if (!controller.signal.aborted) {
@@ -312,7 +319,13 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
     return () => controller.abort();
   }, [client, scope, teamId, userId, event.id, reload]);
 
-  const bounds = useMemo(() => computeScheduleBounds(dates, hours.map(h => h ?? null)), [dates, hours]);
+  const bounds = useMemo(() => {
+    const normalized = dates.map((_, index) => {
+      const candidate = draftDayHours(hours, index);
+      return isDayHours(candidate) ? candidate : null;
+    });
+    return computeScheduleBounds(dates, normalized);
+  }, [dates, hours]);
 
   async function save() {
     if (!calendar || saving || disabled) return;
@@ -1007,9 +1020,11 @@ export function ActivityBatchActionDialog({
             <>
               {classification.protected.length > 0 && (
                 <Button variant="secondary" size="sm" scene="crisp" disabled={busy}
-                  onClick={() => void archiveAll(targets.map(t => t.id))}>
+                  onClick={() => void archiveAll(classification.protected.map(e => e.id))}>
                   <Archive size={13} aria-hidden="true" />
-                  {classification.empty.length === 0 ? '全部改为批量归档' : '将受保护活动改为批量归档'}
+                  {classification.empty.length === 0
+                    ? `全部改为批量归档（${classification.protected.length} 场）`
+                    : `将受保护活动改为批量归档（${classification.protected.length} 场）`}
                 </Button>
               )}
               {classification.empty.length > 0 && classification.protected.length > 0 && (

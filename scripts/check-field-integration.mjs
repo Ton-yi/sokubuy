@@ -1015,7 +1015,34 @@ try {
   }
   await db.exec(decoder.decode(lifecycleMigration));
   await verify('verify-activity-lifecycle.sql', decoder.decode(lifecycleFixture));
-  for (const file of ['verify-team-admin-activity-role-sync.sql', 'verify-field-booth-completion.sql',
+  // Exercise the global cron synchronizer locally in PGlite (never run globally in hosted rollback tests).
+  await db.exec(`begin;
+    do $$
+    declare v_u uuid := gen_random_uuid(); v_t uuid := gen_random_uuid(); v_e uuid := gen_random_uuid(); v_n integer;
+    begin
+      insert into auth.users(id, is_anonymous) values (v_u, false);
+      insert into public.teams(id, name, created_by) values (v_t, 'Cron Test Team', v_u);
+      insert into public.team_members(team_id, user_id, role, status, display_name, membership_kind)
+        values (v_t, v_u, 'owner', 'active', 'Owner', 'member');
+      insert into public.events(id, team_id, name, status) values (v_e, v_t, 'Cron Event', 'prepared');
+      insert into public.event_days(team_id, event_id, day, open_time, close_time)
+        values (v_t, v_e, date '2026-12-20', time '10:00', time '16:00');
+      v_n := private.sync_due_event_statuses((date '2026-12-20' + time '10:00:00') at time zone 'Asia/Tokyo');
+      if v_n < 1 or (select status from public.events where id = v_e) <> 'active' then
+        raise exception 'Global sync_due_event_statuses failed to activate due event.';
+      end if;
+      v_n := private.sync_due_event_statuses((date '2026-12-20' + time '16:00:00') at time zone 'Asia/Tokyo');
+      if v_n < 1 or (select status from public.events where id = v_e) <> 'closed' then
+        raise exception 'Global sync_due_event_statuses failed to close ended event.';
+      end if;
+    end $$;
+    rollback;`);
+  const futureYear = String(new Date().getUTCFullYear() + 5);
+  const postLifecycleCompletionFixture = (await read('database/verify-field-booth-completion.sql'))
+    .replaceAll("'2026-12-20'", `'${futureYear}-12-20'`)
+    .replaceAll("'2026-12-21'", `'${futureYear}-12-21'`);
+  await verify('verify-field-booth-completion.sql', postLifecycleCompletionFixture);
+  for (const file of ['verify-team-admin-activity-role-sync.sql',
     'verify-field-reconciliation.sql', 'verify-field-formal-settlement.sql',
     'verify-customer-portal-intake-until-event-end.sql']) {
     await verify(file);
@@ -1030,7 +1057,7 @@ try {
     '  update private.customer_portal_links set chat_permissions_override=true where id in (source_link,dest_link);\n' + seedGrants));
 
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
-  for (const table of ['private.team_creation_receipts', 'private.event_purge_locks', 'private.account_profiles', 'private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',
+  for (const table of ['private.team_creation_receipts', 'private.event_purge_locks', 'private.event_initial_status_inits', 'private.deleted_event_operation_tombstones', 'private.account_profiles', 'private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',
     'private.tweet_ai_usage_events', 'private.media_objects', 'private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_intake_links', 'private.customer_portal_intake_visits', 'private.customer_portal_intake_auth_failures',
     'private.event_customer_identities', 'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
