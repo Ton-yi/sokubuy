@@ -565,6 +565,7 @@ export default function WorkspaceShell({
                     className="ws-avatar-img"
                     src={userAvatarUrl}
                     alt=""
+                    referrerPolicy="no-referrer"
                     onError={() => setFailedAvatarUrl(userAvatarUrl)}
                   />
                 ) : (

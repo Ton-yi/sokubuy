@@ -3,16 +3,24 @@ import type { ReactNode } from 'react';
 type Props = {
   author: string;
   authorBadge?: ReactNode;
+  onAuthorClick?: () => void;
   dateTime: string;
   timeLabel: string;
   metadata?: ReactNode;
   children: ReactNode;
 };
 
-export default function FieldMessageBubble({ author, authorBadge, dateTime, timeLabel, metadata, children }: Props) {
+export default function FieldMessageBubble({ author, authorBadge, onAuthorClick, dateTime, timeLabel, metadata, children }: Props) {
   return <div className="field-chat-message-content">
     <div className="field-chat-message-meta">
-      <strong>{author}</strong>{authorBadge}<time dateTime={dateTime}>{timeLabel}</time>{metadata}
+      {onAuthorClick ? (
+        <button type="button" className="field-chat-author-trigger" onClick={onAuthorClick}>
+          {author}
+        </button>
+      ) : (
+        <strong>{author}</strong>
+      )}
+      {authorBadge}<time dateTime={dateTime}>{timeLabel}</time>{metadata}
     </div>
     <div className="field-chat-bubble">{children}</div>
   </div>;

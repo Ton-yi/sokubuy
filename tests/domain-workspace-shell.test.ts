@@ -600,7 +600,7 @@ test('WorkspaceShell renders circular user avatar image when avatarUrl is provid
     );
     assert.match(
       withAvatarHtml,
-      /<span class="ws-avatar" aria-hidden="true"><img class="ws-avatar-img" src="blob:https:\/\/s\.bbeday\.cc\/avatar-123" alt=""\/><\/span>/,
+      /<span class="ws-avatar" aria-hidden="true"><img class="ws-avatar-img" src="blob:https:\/\/s\.bbeday\.cc\/avatar-123" alt="" referrerPolicy="no-referrer"\/><\/span>/,
     );
 
     const withoutAvatarHtml = renderToStaticMarkup(

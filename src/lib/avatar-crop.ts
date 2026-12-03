@@ -25,6 +25,11 @@ export type AvatarCropState = {
   size: number;
 };
 
+export type PersistedAvatarCropState = AvatarCropState & {
+  imageWidth: number;
+  imageHeight: number;
+};
+
 export type AvatarSourceCropRect = {
   sx: number;
   sy: number;
@@ -141,6 +146,58 @@ export function createCenteredAvatarCrop(
     y: normalizeZero((image.height - size) / 2),
     size,
   };
+}
+
+export function toPersistedAvatarCropState(
+  state: AvatarCropState,
+  image: AvatarImageSize,
+): PersistedAvatarCropState {
+  assertValidAvatarImageSize(image);
+  const clamped = clampAvatarCropState(image, state);
+  return {
+    x: Math.round(clamped.x * 100) / 100,
+    y: Math.round(clamped.y * 100) / 100,
+    size: Math.round(clamped.size * 100) / 100,
+    imageWidth: Math.round(image.width),
+    imageHeight: Math.round(image.height),
+  };
+}
+
+export function parsePersistedAvatarCropState(value: unknown): PersistedAvatarCropState | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const { x, y, size, imageWidth, imageHeight } = record;
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof size !== 'number'
+    || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(size)
+    || x < 0 || y < 0 || size <= 0 || size > 100_000 || x > 100_000 || y > 100_000) {
+    return null;
+  }
+  if (imageWidth === undefined && imageHeight === undefined) {
+    const inferredEdge = Math.max(x + size, y + size);
+    return { x, y, size, imageWidth: inferredEdge, imageHeight: inferredEdge };
+  }
+  if (typeof imageWidth !== 'number' || typeof imageHeight !== 'number'
+    || !Number.isFinite(imageWidth) || !Number.isFinite(imageHeight)
+    || imageWidth <= 0 || imageHeight <= 0 || imageWidth > 100_000 || imageHeight > 100_000
+    || x + size > imageWidth + 0.01 || y + size > imageHeight + 0.01) {
+    return null;
+  }
+  return { x, y, size, imageWidth, imageHeight };
+}
+
+export function scalePersistedAvatarCropState(
+  saved: PersistedAvatarCropState,
+  targetImage: AvatarImageSize,
+): AvatarCropState {
+  assertValidAvatarImageSize(targetImage);
+  const scaleX = saved.imageWidth > 0 ? targetImage.width / saved.imageWidth : 1;
+  const scaleY = saved.imageHeight > 0 ? targetImage.height / saved.imageHeight : 1;
+  const scaleSize = Math.min(scaleX, scaleY);
+  return clampAvatarCropState(targetImage, {
+    x: saved.x * scaleX,
+    y: saved.y * scaleY,
+    size: saved.size * scaleSize,
+  });
 }
 
 export function avatarCropCornerPoint(
