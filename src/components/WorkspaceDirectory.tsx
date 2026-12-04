@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowRight, CalendarDays, Check, CheckSquare, ChevronRight, Map, MapPin, Pencil, Plus, RefreshCw, Settings2, Shield, Square, Trash2, Users, X } from 'lucide-react';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -21,12 +21,39 @@ function activityDates(startsAt: string | null, days?: string[]) {
 }
 const profileEntry = (event: EventRow) => ({ ...event, startsAt: event.starts_at });
 
-function ActivityCard({ name, status, startsAt, days, teamName, role, roleTone, hint, disabled, onOpen, action = '进入活动' }: {
+function ActivityCard({ name, status, startsAt, days, teamName, role, roleTone, hint, disabled, onOpen, action = '进入活动',
+  batchMode = false, protectedCard = false }: {
   name: string; status: string; startsAt: string | null; days?: string[]; teamName?: string;
   role?: string; roleTone?: 'ok' | 'info' | 'warn' | 'neutral'; hint?: string;
   disabled?: boolean; onOpen: () => void; action?: string;
+  batchMode?: boolean; protectedCard?: boolean;
 }) {
   const tone = activityStatusTone(status);
+  if (batchMode) {
+    return <li><article className="workspace-directory-card is-batch is-disabled" aria-disabled="true">
+      <span className="workspace-directory-card-top">
+        <span className="workspace-directory-batch-slot">
+          <input type="checkbox" checked={false} disabled aria-label={`${name} 不可批量选择`} />
+        </span>
+        <span className="workspace-directory-status" data-status={status} data-tone={tone}>
+          {status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
+          {activityStatusLabel(status)}
+        </span>
+      </span>
+      <strong className="workspace-directory-card-title">{name}</strong>
+      {teamName && <span className="workspace-directory-context">{teamName}</span>}
+      <span className="workspace-directory-meta">
+        <span className="workspace-directory-date ui-num">{activityDates(startsAt, days)}</span>
+        {role && <span className="workspace-directory-role" data-tone={roleTone}>{role}</span>}
+        {protectedCard && <span className="workspace-directory-shield-pill"><Shield size={11} aria-hidden="true" />批删保护</span>}
+      </span>
+      {hint && <span className="workspace-directory-role-hint">{hint}</span>}
+      <span className="workspace-directory-card-action" aria-hidden="true">
+        <span>{action}</span>
+        <ArrowRight size={14} aria-hidden="true" />
+      </span>
+    </article></li>;
+  }
   return <li><button type="button" className="workspace-directory-card" disabled={disabled} onClick={onOpen}>
     <span className="workspace-directory-card-top">
       <span className="workspace-directory-icon"><CalendarDays size={17} aria-hidden="true" /></span>
@@ -368,36 +395,40 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       const summary = describeTeamDirectoryActivity(entry, role, authorized);
       const manageable = entry.canManageLifecycle ?? entry.canManage;
       const tone = activityStatusTone(entry.status);
-
-      if (batchMode) {
-        const selected = selectedIds.has(entry.id);
-        const protectedCard = Boolean(entry.recordCounts?.hasRecords);
-        return <li key={entry.id}>
-          <article className={`workspace-directory-card workspace-directory-card-batch${selected ? ' is-selected' : ''}${!manageable ? ' is-disabled' : ''}`}>
-            <label className="workspace-directory-batch-check">
-              <input type="checkbox" checked={selected} disabled={!manageable || mutationBusy}
-                onChange={() => manageable && toggleSelected(entry.id)} />
-              <span className="workspace-directory-status" data-status={entry.status} data-tone={tone}>
-                {entry.status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
-                {activityStatusLabel(entry.status)}
-              </span>
-            </label>
-            <strong className="workspace-directory-card-title">{entry.name}</strong>
-            <div className="workspace-directory-meta">
-              <span className="workspace-directory-date ui-num">{activityDates(entry.startsAt, entry.days)}</span>
-              {entry.priorityMode && <span className="workspace-directory-role">{EVENT_PRIORITY_MODE_LABELS[entry.priorityMode]}</span>}
-            </div>
-            {protectedCard && <span className="workspace-directory-shield-pill"><Shield size={12} aria-hidden="true" />含账目/任务 · 批删保护</span>}
-            {!manageable && <span className="workspace-directory-role-hint">你无权管理此活动</span>}
-          </article>
-        </li>;
-      }
+      const selected = selectedIds.has(entry.id);
+      const protectedCard = Boolean(entry.recordCounts?.hasRecords);
+      const batchSelectable = batchMode && manageable;
+      const batchToggle = () => { if (batchSelectable && !mutationBusy) toggleSelected(entry.id); };
+      const batchKeyToggle = (ev: ReactKeyboardEvent<HTMLElement>) => {
+        if (!batchSelectable || mutationBusy) return;
+        if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); toggleSelected(entry.id); }
+      };
+      const batchTopSlot = batchMode
+        ? <span className="workspace-directory-batch-slot">
+            <input type="checkbox" checked={selected} disabled={!manageable || mutationBusy}
+              aria-label={`选择 ${entry.name}`}
+              onClick={ev => ev.stopPropagation()}
+              onChange={() => { if (batchSelectable) toggleSelected(entry.id); }} />
+          </span>
+        : <span className="workspace-directory-icon"><CalendarDays size={17} aria-hidden="true" /></span>;
+      const shieldPill = batchMode && protectedCard
+        ? <span className="workspace-directory-shield-pill"><Shield size={11} aria-hidden="true" />批删保护</span>
+        : null;
 
       if (entry.canJoin && onJoined) {
         const joiningThis = joiningEventId === entry.id;
-        return <li key={entry.id}><article className="workspace-directory-card workspace-directory-card-joinable">
+        const cardClass = `workspace-directory-card workspace-directory-card-joinable${
+          batchMode ? (manageable ? ` is-batch${selected ? ' is-selected' : ''}` : ' is-batch is-disabled') : ''
+        }`;
+        return <li key={entry.id}><article className={cardClass}
+          role={batchSelectable ? 'button' : undefined}
+          tabIndex={batchSelectable ? (mutationBusy ? -1 : 0) : undefined}
+          aria-pressed={batchSelectable ? selected : undefined}
+          aria-disabled={batchMode && !manageable ? true : undefined}
+          onClick={batchSelectable ? batchToggle : undefined}
+          onKeyDown={batchSelectable ? batchKeyToggle : undefined}>
           <div className="workspace-directory-card-top">
-            <span className="workspace-directory-icon"><CalendarDays size={17} aria-hidden="true" /></span>
+            {batchTopSlot}
             <span className="workspace-directory-status" data-status={entry.status} data-tone={tone}>
               {entry.status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
               {activityStatusLabel(entry.status)}
@@ -407,13 +438,14 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
           <div className="workspace-directory-meta">
             <span className="workspace-directory-date ui-num">{activityDates(entry.startsAt, entry.days)}</span>
             <span className="workspace-directory-role" data-tone={summary.tone}>{summary.statusLabel}</span>
+            {shieldPill}
           </div>
           <div className="workspace-directory-card-actions">
             <Button variant="primary" size="sm" scene="crisp" loading={joiningThis}
-              disabled={disabled || actionBusy} onClick={() => void joinFromDirectory(entry)}>
+              disabled={disabled || actionBusy || batchMode} onClick={() => void joinFromDirectory(entry)}>
               {joiningThis ? '正在加入…' : summary.joinActionLabel}
             </Button>
-            <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || actionBusy}
+            <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || actionBusy || batchMode}
               onClick={() => onEvent(team.id, entry.id, !entry.canEnter)}>
               {summary.openActionLabel}
               <ArrowRight size={14} aria-hidden="true" />
@@ -423,10 +455,18 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       }
 
       if (manageable) {
+        const cardClass = `workspace-directory-card workspace-directory-card-manage${
+          batchMode ? ` is-batch${selected ? ' is-selected' : ''}` : ''
+        }`;
         return <li key={entry.id}>
-          <article className="workspace-directory-card workspace-directory-card-manage">
+          <article className={cardClass}
+            role={batchMode ? 'button' : undefined}
+            tabIndex={batchMode ? (mutationBusy ? -1 : 0) : undefined}
+            aria-pressed={batchMode ? selected : undefined}
+            onClick={batchMode ? batchToggle : undefined}
+            onKeyDown={batchMode ? batchKeyToggle : undefined}>
             <div className="workspace-directory-card-top">
-              <span className="workspace-directory-icon"><CalendarDays size={17} aria-hidden="true" /></span>
+              {batchTopSlot}
               <span className="workspace-directory-status" data-status={entry.status} data-tone={tone}>
                 {entry.status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
                 {activityStatusLabel(entry.status)}
@@ -437,19 +477,20 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
               <span className="workspace-directory-date ui-num">{activityDates(entry.startsAt, entry.days)}</span>
               {entry.priorityMode && <span className="workspace-directory-role">{EVENT_PRIORITY_MODE_LABELS[entry.priorityMode]}</span>}
               <span className="workspace-directory-role" data-tone={summary.tone}>{summary.statusLabel}</span>
+              {shieldPill}
             </div>
             {summary.hint && <span className="workspace-directory-role-hint">{summary.hint}</span>}
             <div className="workspace-directory-card-actions">
-              <Button variant="primary" size="sm" scene="crisp" disabled={disabled || actionBusy || mutationBusy}
+              <Button variant="primary" size="sm" scene="crisp" disabled={disabled || actionBusy || mutationBusy || batchMode}
                 onClick={() => onEvent(team.id, entry.id, !entry.canEnter)}>
                 {summary.openActionLabel}
                 <ArrowRight size={14} aria-hidden="true" />
               </Button>
-              <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || actionBusy || mutationBusy}
+              <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || actionBusy || mutationBusy || batchMode}
                 onClick={() => setManageTarget(entry)}>
                 <Settings2 size={13} aria-hidden="true" />管理设置
               </Button>
-              <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || actionBusy || mutationBusy}
+              <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || actionBusy || mutationBusy || batchMode}
                 onClick={() => setDeleteTarget(entry)}>
                 <Trash2 size={13} aria-hidden="true" />删除
               </Button>
@@ -460,7 +501,8 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
 
       return <ActivityCard key={entry.id} name={entry.name} status={entry.status} startsAt={entry.startsAt} days={entry.days}
         role={summary.statusLabel} roleTone={summary.tone} hint={summary.hint} disabled={disabled || actionBusy}
-        onOpen={() => onEvent(team.id, entry.id, !entry.canEnter)} action={summary.openActionLabel} />;
+        onOpen={() => onEvent(team.id, entry.id, !entry.canEnter)} action={summary.openActionLabel}
+        batchMode={batchMode} protectedCard={protectedCard} />;
     })}</ul> : <p className="workspace-directory-empty" role={loading ? 'status' : undefined}>
       {loading ? '正在读取团队活动…' : error ? '目录恢复后可查看团队的其他活动。' : '团队尚未创建活动。'}</p>}
 

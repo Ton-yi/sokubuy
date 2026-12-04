@@ -1,17 +1,25 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AlertTriangle, Archive, ArrowRight, CalendarClock, ExternalLink, Save, Settings2, Shield, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, Save, Settings2, Shield, Trash2 } from 'lucide-react';
 import {
   Button,
   Dialog,
   DialogBody,
+  DialogCompactHeader,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogScrollBody,
+  DialogStickyFooter,
+  DialogTabsBar,
   DialogTitle,
   SegmentedControl,
   SegmentedControlItem,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from '../ui/index.ts';
 import {
   ACTIVITY_STATUSES,
@@ -36,6 +44,7 @@ import {
 } from '../lib/activity-lifecycle.ts';
 import {
   EVENT_PRIORITY_MODE_DESCRIPTIONS,
+  EVENT_PRIORITY_MODE_LABELS,
   PRIORITY_SHORT_LABELS,
   allowedPrioritiesForEventMode,
   type DemandPriority,
@@ -750,52 +759,190 @@ export function ActivitySettingsPanel({
 
 // ---------- ActivityManagementModal ----------
 
+type ActivityModalTab = 'overview' | 'basics' | 'schedule' | 'sharing' | 'danger';
+
+function formatOverviewDate(value: string | null | undefined): string {
+  if (!value) return '未设日期';
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) return value.replaceAll('-', '/');
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '未设日期';
+  return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' }).format(date);
+}
+
+function OverviewTab({ event, onOpenEvent }: { event: TeamActivityEntry; onOpenEvent?: (eventId: string) => void }) {
+  const effectiveStatus = isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft');
+  const storedStatus = event.storedStatus ?? effectiveStatus;
+  const divergent = storedStatus !== effectiveStatus;
+  const priorityMode = event.priorityMode ?? 'three_tier';
+  const priorityShort = priorityMode === 'five_tier' ? '5 档' : priorityMode === 'three_tier' ? '3 档' : '关闭';
+  const dayCount = event.days?.length ?? 0;
+  const firstDay = dayCount > 0 ? formatOverviewDate(event.days[0]) : formatOverviewDate(event.startsAt);
+  const lastDay = dayCount > 1 ? formatOverviewDate(event.days[dayCount - 1]) : null;
+  const scheduleHead = dayCount === 0 ? '未设日期' : lastDay ? `${firstDay} → ${lastDay}` : firstDay;
+  const scheduleSub = dayCount > 0 ? `共 ${dayCount} 天` : undefined;
+  const rc = event.recordCounts;
+  const recordsHead = !rc ? '账目未读取' : !rc.hasRecords ? '空活动' : `任务 ${rc.tasks} · 购买 ${rc.purchases} · 结算 ${rc.settlements}`;
+
+  return (
+    <div className="activity-modal-overview">
+      <div className="activity-modal-kpi-grid">
+        <div className="activity-modal-kpi" data-tone="info">
+          <span className="activity-modal-kpi-label">活动状态</span>
+          <strong>{activityStatusLabel(effectiveStatus)}</strong>
+          {divergent && <small>存储：{activityStatusLabel(storedStatus)}</small>}
+        </div>
+        <div className="activity-modal-kpi" data-tone="ok">
+          <span className="activity-modal-kpi-label">举办日程</span>
+          <strong className="ui-num">{scheduleHead}</strong>
+          {scheduleSub && <small>{scheduleSub}</small>}
+        </div>
+        <div className="activity-modal-kpi" data-tone="accent">
+          <span className="activity-modal-kpi-label">优先级分档</span>
+          <strong>{priorityShort}</strong>
+          <small>{EVENT_PRIORITY_MODE_LABELS[priorityMode]}</small>
+        </div>
+        <div className="activity-modal-kpi" data-tone="warn">
+          <span className="activity-modal-kpi-label">账目与任务</span>
+          <strong>{recordsHead}</strong>
+        </div>
+      </div>
+
+      <div className="activity-modal-overview-row">
+        <h4><CalendarClock size={14} aria-hidden="true" />自动流转时间</h4>
+        <div className="activity-lifecycle-row">
+          <strong>开始</strong>
+          <span className="ui-num">{formatTokyoDateTime(event.effectiveStartsAt ?? null)}</span>
+        </div>
+        <div className="activity-lifecycle-row">
+          <strong>结束</strong>
+          <span className="ui-num">{formatTokyoDateTime(event.effectiveEndsAt ?? null)}</span>
+        </div>
+        <p className="activity-lifecycle-note">「结算中」「已归档」为手动保护状态，不受时间规则自动覆写。</p>
+      </div>
+
+      {onOpenEvent && (
+        <button type="button" className="activity-modal-overview-link" onClick={() => onOpenEvent(event.id)}>
+          <span>前往客户分享完整页</span>
+          <ExternalLink size={14} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ActivityManagementModal({
   open, onOpenChange, client, userId, teamId, event, disabled = false,
   onUpdated, onDeleted, onOpenEvent, onBusyChange,
 }: ActivityManagementModalProps) {
+  const [tab, setTab] = useState<ActivityModalTab>('overview');
+  useEffect(() => { setTab('overview'); }, [event?.id, open]);
+
+  const notifyBusy = (busy: boolean) => { onBusyChange?.(busy); };
+  const canManage = event?.canManage ?? false;
+  const canManageLifecycle = event ? (event.canManageLifecycle ?? event.canManage) : false;
+
+  const subsectionEvent = event ? {
+    id: event.id,
+    name: event.name,
+    status: event.status,
+    ...(event.storedStatus !== undefined ? { storedStatus: event.storedStatus } : {}),
+    startsAt: event.startsAt,
+    ...(event.effectiveStartsAt !== undefined ? { effectiveStartsAt: event.effectiveStartsAt } : {}),
+    ...(event.effectiveEndsAt !== undefined ? { effectiveEndsAt: event.effectiveEndsAt } : {}),
+    ...(event.priorityMode !== undefined ? { priorityMode: event.priorityMode } : {}),
+    canManage: event.canManage,
+    ...(event.canManageLifecycle !== undefined ? { canManageLifecycle: event.canManageLifecycle } : {}),
+    ...(event.recordCounts !== undefined ? { recordCounts: event.recordCounts } : {}),
+  } as ActivitySettingsPanelProps['event'] : null;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" scene="crisp">
-        <DialogHeader>
-          <DialogTitle>活动设置{event ? ` · ${event.name}` : ''}</DialogTitle>
-          <DialogDescription>管理活动的基本信息、生命周期、举办日程、默认分享规则与归档/删除。</DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          {event ? (
-            <ActivitySettingsPanel client={client} userId={userId} teamId={teamId}
-              event={{
-                id: event.id,
-                name: event.name,
-                status: event.status,
-                ...(event.storedStatus !== undefined ? { storedStatus: event.storedStatus } : {}),
-                startsAt: event.startsAt,
-                ...(event.effectiveStartsAt !== undefined ? { effectiveStartsAt: event.effectiveStartsAt } : {}),
-                ...(event.effectiveEndsAt !== undefined ? { effectiveEndsAt: event.effectiveEndsAt } : {}),
-                ...(event.priorityMode !== undefined ? { priorityMode: event.priorityMode } : {}),
-                canManage: event.canManage,
-                ...(event.canManageLifecycle !== undefined ? { canManageLifecycle: event.canManageLifecycle } : {}),
-                ...(event.recordCounts !== undefined ? { recordCounts: event.recordCounts } : {}),
-              }}
-              disabled={disabled}
-              showScheduleEditor
-              onUpdated={onUpdated}
-              onDeleted={onDeleted}
-              onBusyChange={onBusyChange}
-              {...(onOpenEvent ? { onOpenPortalLinks: () => onOpenEvent(event.id) } : {})}
-            />
-          ) : (
-            <p className="activity-panel-help">请先选择一场活动。</p>
-          )}
-        </DialogBody>
-        <DialogFooter>
-          {event && onOpenEvent && (
-            <Button variant="secondary" size="sm" scene="crisp" onClick={() => onOpenEvent(event.id)}>
-              <ArrowRight size={13} aria-hidden="true" />进入活动
-            </Button>
-          )}
-          <Button variant="ghost" size="sm" scene="crisp" onClick={() => onOpenChange(false)}>关闭</Button>
-        </DialogFooter>
+      <DialogContent size="lg" scene="crisp" scrollable showClose>
+        {!event || !subsectionEvent ? (
+          <>
+            <DialogCompactHeader>
+              <DialogTitle>活动设置</DialogTitle>
+            </DialogCompactHeader>
+            <DialogScrollBody>
+              <p className="activity-panel-help">请先选择一场活动。</p>
+            </DialogScrollBody>
+          </>
+        ) : (
+          <>
+            <DialogCompactHeader>
+              <div className="activity-modal-header">
+                <div className="activity-modal-icon" aria-hidden="true"><CalendarDays size={18} /></div>
+                <div className="activity-modal-head-text">
+                  <div className="activity-modal-head-top">
+                    <span className="activity-pill" data-tone={activityStatusTone(event.status)}>{activityStatusLabel(event.status)}</span>
+                    <span className="activity-modal-head-meta">
+                      {event.days?.length ? `${event.days.length} 天` : '日期待定'}
+                      {event.priorityMode && ` · ${EVENT_PRIORITY_MODE_LABELS[event.priorityMode]}`}
+                    </span>
+                  </div>
+                  <DialogTitle className="activity-modal-head-title">{event.name}</DialogTitle>
+                  <DialogDescription className="activity-modal-head-desc">
+                    {formatRecordCountsSummary(event.recordCounts)}
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogCompactHeader>
+
+            <Tabs
+              value={tab}
+              onValueChange={next => setTab(next as ActivityModalTab)}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <DialogTabsBar>
+                <TabsList variant="underline" className="border-b-0" aria-label="活动管理分页">
+                  <TabsTrigger value="overview">概览</TabsTrigger>
+                  <TabsTrigger value="basics">基本信息</TabsTrigger>
+                  {canManage && <TabsTrigger value="schedule">举办日程</TabsTrigger>}
+                  {canManage && <TabsTrigger value="sharing">分享规则</TabsTrigger>}
+                  {canManageLifecycle && <TabsTrigger value="danger">归档与删除</TabsTrigger>}
+                </TabsList>
+              </DialogTabsBar>
+              <DialogScrollBody className="activity-modal-scroll">
+                <TabsContent value="overview" className="mt-0">
+                  <OverviewTab event={event} {...(onOpenEvent ? { onOpenEvent } : {})} />
+                </TabsContent>
+                <TabsContent value="basics" className="mt-0">
+                  <BasicAndStatusSection client={client} userId={userId} teamId={teamId}
+                    event={subsectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
+                </TabsContent>
+                {canManage && (
+                  <TabsContent value="schedule" className="mt-0">
+                    <ScheduleEditorSection client={client} userId={userId} teamId={teamId}
+                      event={subsectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
+                  </TabsContent>
+                )}
+                {canManage && (
+                  <TabsContent value="sharing" className="mt-0">
+                    <PortalDefaultsSection client={client} userId={userId} teamId={teamId}
+                      event={subsectionEvent} disabled={disabled} onBusy={notifyBusy}
+                      {...(onOpenEvent ? { onOpenPortalLinks: () => onOpenEvent(event.id) } : {})} />
+                  </TabsContent>
+                )}
+                {canManageLifecycle && (
+                  <TabsContent value="danger" className="mt-0">
+                    <DangerSection client={client} userId={userId} teamId={teamId}
+                      event={subsectionEvent} disabled={disabled}
+                      onUpdated={onUpdated} onDeleted={onDeleted} onBusy={notifyBusy} />
+                  </TabsContent>
+                )}
+              </DialogScrollBody>
+            </Tabs>
+
+            <DialogStickyFooter>
+              {onOpenEvent && (
+                <Button variant="secondary" size="sm" scene="crisp" onClick={() => onOpenEvent(event.id)}>
+                  <ArrowRight size={13} aria-hidden="true" />进入活动
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" scene="crisp" onClick={() => onOpenChange(false)}>关闭</Button>
+            </DialogStickyFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

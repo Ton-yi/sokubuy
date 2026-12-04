@@ -281,6 +281,8 @@ button.workspace-directory-card:active:not(:disabled) {
 
 .workspace-directory-meta {
   flex-wrap: wrap;
+  row-gap: 6px;
+  column-gap: 8px;
   color: var(--ui-ink-muted);
   font-size: 0.75rem;
   line-height: 1.5;
@@ -321,8 +323,7 @@ button.workspace-directory-card:active:not(:disabled) {
 }
 
 .workspace-directory-card-joinable,
-.workspace-directory-card-manage,
-.workspace-directory-card-batch {
+.workspace-directory-card-manage {
   cursor: default;
 }
 
@@ -339,34 +340,51 @@ button.workspace-directory-card:active:not(:disabled) {
   background-color: var(--ui-surface-low);
 }
 
-.workspace-directory-card-batch {
-  position: relative;
-  padding-top: 14px;
-}
-
-.workspace-directory-card-batch.is-selected {
-  border-color: var(--ui-accent);
-  box-shadow: 0 0 0 2px var(--ui-accent-ring);
-}
-
-.workspace-directory-card-batch.is-disabled {
-  opacity: 0.55;
-}
-
-.workspace-directory-batch-check {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  justify-content: space-between;
+.workspace-directory-card.is-batch {
   cursor: pointer;
   user-select: none;
 }
 
-.workspace-directory-batch-check input[type='checkbox'] {
+.workspace-directory-card.is-batch.is-disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.workspace-directory-card.is-batch.is-selected {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.workspace-directory-card.is-batch .workspace-directory-card-actions,
+.workspace-directory-card.is-batch .workspace-directory-card-action {
+  pointer-events: none;
+  opacity: 0.45;
+}
+
+.workspace-directory-batch-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-subtle);
+}
+
+.workspace-directory-batch-slot input[type='checkbox'] {
   flex: none;
   width: 18px;
   height: 18px;
+  margin: 0;
+  padding: 0;
   accent-color: var(--ui-accent);
+  cursor: pointer;
+}
+
+.workspace-directory-card.is-batch.is-disabled .workspace-directory-batch-slot input[type='checkbox'] {
+  cursor: not-allowed;
 }
 
 .workspace-directory-shield-pill {
@@ -380,6 +398,7 @@ button.workspace-directory-card:active:not(:disabled) {
   color: var(--ui-warn-fg);
   font-size: 0.7rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .workspace-directory-card-manage .workspace-directory-card-actions,
