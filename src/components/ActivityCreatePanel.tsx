@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CalendarClock, Check, KeyRound, MapPin, Settings2, Users, X } from 'lucide-react';
 import {
@@ -30,6 +30,7 @@ import { eventRoleLabels, initialEventRole, type TeamRole } from '../lib/workspa
 import ActivityDateFields from './ActivityDateFields.tsx';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
 import { ActivityCreationPassphraseField } from './AccessPassphrases.tsx';
+import { ActivitySwitch, ActivitySwitchRow } from './ActivityManagementPanel.tsx';
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import './activity-management.css';
 
@@ -118,6 +119,8 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled }: {
   const initialExpiry = expiryDaysToState(value.defaultExpiryDays);
   const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>(initialExpiry.choice);
   const [customDaysText, setCustomDaysText] = useState<string>(initialExpiry.customDays);
+  const [policyExpanded, setPolicyExpanded] = useState(false);
+  const baseId = useId();
   const lastEmittedExpiry = useRef<number | null>(value.defaultExpiryDays);
 
   useEffect(() => {
@@ -161,108 +164,128 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled }: {
     setPolicy({ allowedPriorities: ordered });
   };
   const configurableFields = ['referenceUnitPriceMinor', 'maxUnitPriceMinor', 'note', 'priority'] as const;
+  const policyBodyId = `${baseId}-policy`;
   return (
-    <fieldset disabled={disabled} className="activity-portal-defaults">
-      <legend className="sr-only">默认客户分享与活动期实时直通规则</legend>
-
-      <div className="activity-portal-row">
-        <span className="activity-panel-label">默认访问权限</span>
-        <SegmentedControl<'editable' | 'read_only'> scene="crisp" size="sm" value={value.defaultAccessMode}
-          onValueChange={mode => onChange({ ...value, defaultAccessMode: mode })} disabled={disabled}>
-          <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
-          <SegmentedControlItem value="read_only">仅查看清单</SegmentedControlItem>
-        </SegmentedControl>
-      </div>
-
-      <div className="activity-portal-row">
-        <span className="activity-panel-label">默认链接有效期</span>
-        <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
-          onValueChange={handleChoiceChange} disabled={disabled}>
-          <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
-          <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
-          <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
-          <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
-        </SegmentedControl>
-        {expiryChoice === 'custom' && (
-          <input type="text" inputMode="numeric" className="activity-panel-input ui-num"
-            style={{ maxWidth: 140 }}
-            value={customDaysText} disabled={disabled} aria-label="自定义有效期天数"
-            placeholder="1–365 天"
-            onChange={event => handleCustomDaysChange(event.currentTarget.value)} />
-        )}
-        {customDaysInvalid && (
-          <small className="activity-panel-help" role="alert">请输入 1–365 之间的整数天数（未生效前沿用上一个有效值）。</small>
-        )}
-      </div>
-
-      <label className="activity-toggle-field">
-        <input type="checkbox" checked={value.allowRealtimeImport} disabled={disabled}
-          onChange={event => onChange({ ...value, allowRealtimeImport: event.currentTarget.checked })} />
-        <span>
-          <strong>活动期实时直通</strong>
-          <small>开启后，客户在活动进行中提交的修改会实时同步至现场摊位清单。</small>
-        </span>
-      </label>
-
-      <label className="activity-toggle-field">
-        <input type="checkbox" checked={value.cutoffLocked} disabled={disabled}
-          onChange={event => onChange({ ...value, cutoffLocked: event.currentTarget.checked })} />
-        <span>
-          <strong>整场截单锁定</strong>
-          <small>开启后立即锁定全部客户分享链接，禁止客户新增或修改需求。</small>
-        </span>
-      </label>
-
-      <details className="activity-field-policy">
-        <summary>
-          <span>客户端表单字段与优先级控权</span>
-          <small>{summarizePortalPriority(priorityMode, policy)}</small>
-        </summary>
-        <div className="activity-field-policy-body">
-          <div className="activity-field-policy-row">
-            <label className="activity-toggle-field" style={{ padding: '6px 10px' }}>
-              <input type="checkbox" checked={policy.allowAdd} disabled={disabled}
-                onChange={event => setPolicy({ allowAdd: event.currentTarget.checked })} />
-              <span><strong>允许客户新增需求</strong></span>
-            </label>
-            <label className="activity-toggle-field" style={{ padding: '6px 10px' }}>
-              <input type="checkbox" checked={policy.allowRemove} disabled={disabled}
-                onChange={event => setPolicy({ allowRemove: event.currentTarget.checked })} />
-              <span><strong>允许客户移除需求</strong></span>
-            </label>
-          </div>
-          {configurableFields.map(field => (
-            <div className="activity-field-policy-row" key={field}>
-              <span className="activity-panel-label">{CONFIG_FIELD_LABELS[field]}</span>
-              <SegmentedControl<CustomerPortalFieldMode> scene="crisp" size="sm" value={policy[field]}
-                onValueChange={mode => setPolicy({ [field]: mode } as Partial<CustomerPortalFieldPolicy>)}
-                disabled={disabled}>
-                {FIELD_MODES.map(mode => (
-                  <SegmentedControlItem key={mode} value={mode}>{FIELD_MODE_LABELS[mode]}</SegmentedControlItem>
-                ))}
-              </SegmentedControl>
-            </div>
-          ))}
-          {priorityMode !== 'off' && policy.priority !== 'hidden' && allowedTiers.length > 0 && (
-            <div className="activity-field-policy-row">
-              <span className="activity-panel-label">可选优先级（至少保留 1 档）</span>
-              <div className="activity-priority-pills">
-                {allowedTiers.map(tier => {
-                  const active = currentAllowed.includes(tier);
-                  return (
-                    <button type="button" key={tier} className="activity-priority-pill"
-                      aria-pressed={active} disabled={disabled}
-                      onClick={() => togglePriorityTier(tier)}>
-                      {PRIORITY_SHORT_LABELS[tier]}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+    // Each group is its own fieldset so the disclosure switch (outside any fieldset) stays usable
+    // for reviewing settings even while editing is disabled.
+    <div className="activity-portal-form" role="group" aria-label="默认客户分享与活动期实时直通规则">
+      <fieldset disabled={disabled} className="activity-flat-section" aria-labelledby={`${baseId}-g1`}>
+        <h4 className="activity-flat-title" id={`${baseId}-g1`}>访问权限与有效期</h4>
+        <div className="activity-inline-row">
+          <span className="activity-row-text">
+            <strong id={`${baseId}-access`}>默认访问权限</strong>
+            <small>新建客户分享链接时默认采用的权限。</small>
+          </span>
+          <SegmentedControl<'editable' | 'read_only'> scene="crisp" size="sm" value={value.defaultAccessMode}
+            aria-labelledby={`${baseId}-access`}
+            onValueChange={mode => onChange({ ...value, defaultAccessMode: mode })} disabled={disabled}>
+            <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
+            <SegmentedControlItem value="read_only">仅查看清单</SegmentedControlItem>
+          </SegmentedControl>
         </div>
-      </details>
-    </fieldset>
+        <div className="activity-inline-row">
+          <span className="activity-row-text">
+            <strong id={`${baseId}-expiry`}>默认链接有效期</strong>
+            <small>新建客户分享链接时默认采用的有效期。</small>
+          </span>
+          <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
+            aria-labelledby={`${baseId}-expiry`}
+            onValueChange={handleChoiceChange} disabled={disabled}>
+            <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
+            <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
+            <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
+            <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
+          </SegmentedControl>
+        </div>
+        {expiryChoice === 'custom' && (
+          <div className="activity-inline-subrow">
+            <label htmlFor={`${baseId}-custom-days`}>自定义有效期天数</label>
+            <div className="activity-input-suffix">
+              <input id={`${baseId}-custom-days`} type="text" inputMode="numeric"
+                className="activity-panel-input ui-num"
+                value={customDaysText} disabled={disabled} placeholder="1–365"
+                aria-invalid={customDaysInvalid || undefined}
+                onChange={event => handleCustomDaysChange(event.currentTarget.value)} />
+              <span aria-hidden="true">天</span>
+            </div>
+            {customDaysInvalid && (
+              <small className="activity-panel-help" role="alert">请输入 1–365 之间的整数天数（未生效前沿用上一个有效值）。</small>
+            )}
+          </div>
+        )}
+      </fieldset>
+
+      <fieldset disabled={disabled} className="activity-flat-section" aria-labelledby={`${baseId}-g2`}>
+        <h4 className="activity-flat-title" id={`${baseId}-g2`}>活动期同步与截单控制</h4>
+        <div className="activity-policy-rows">
+          <ActivitySwitchRow title="活动期实时直通"
+            description="开启后，客户在活动进行中提交的修改会实时同步至现场摊位清单。"
+            checked={value.allowRealtimeImport} disabled={disabled}
+            onCheckedChange={checked => onChange({ ...value, allowRealtimeImport: checked })} />
+          <ActivitySwitchRow title="整场截单锁定"
+            description="开启后立即锁定全部客户分享链接，禁止客户新增或修改需求。"
+            checked={value.cutoffLocked} disabled={disabled}
+            onCheckedChange={checked => onChange({ ...value, cutoffLocked: checked })} />
+        </div>
+      </fieldset>
+
+      <div className="activity-flat-section">
+        <div className="activity-flat-head">
+          <span className="activity-row-text">
+            <strong className="activity-flat-title" id={`${baseId}-g3`}>客户端表单字段与优先级控权</strong>
+            <small>{summarizePortalPriority(priorityMode, policy)}</small>
+          </span>
+          <label className="activity-switch-inline">
+            <span>展开自定义字段</span>
+            <ActivitySwitch checked={policyExpanded} onCheckedChange={setPolicyExpanded}
+              aria-controls={policyExpanded ? policyBodyId : undefined} />
+          </label>
+        </div>
+        {policyExpanded && (
+          <fieldset disabled={disabled} className="activity-policy-rows" id={policyBodyId}
+            aria-labelledby={`${baseId}-g3`}>
+            <ActivitySwitchRow title="允许客户新增需求" checked={policy.allowAdd} disabled={disabled}
+              onCheckedChange={checked => setPolicy({ allowAdd: checked })} />
+            <ActivitySwitchRow title="允许客户移除需求" checked={policy.allowRemove} disabled={disabled}
+              onCheckedChange={checked => setPolicy({ allowRemove: checked })} />
+            {configurableFields.map(field => (
+              <div className="activity-policy-row" key={field} data-mode={policy[field]}>
+                <span className="activity-row-text">
+                  <strong id={`${baseId}-field-${field}`}>{CONFIG_FIELD_LABELS[field]}</strong>
+                </span>
+                <SegmentedControl<CustomerPortalFieldMode> scene="crisp" size="sm" value={policy[field]}
+                  aria-labelledby={`${baseId}-field-${field}`}
+                  onValueChange={mode => setPolicy({ [field]: mode } as Partial<CustomerPortalFieldPolicy>)}
+                  disabled={disabled}>
+                  {FIELD_MODES.map(mode => (
+                    <SegmentedControlItem key={mode} value={mode}>{FIELD_MODE_LABELS[mode]}</SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+            ))}
+            {priorityMode !== 'off' && policy.priority !== 'hidden' && allowedTiers.length > 0 && (
+              <div className="activity-policy-row">
+                <span className="activity-row-text">
+                  <strong id={`${baseId}-tiers`}>可选优先级（至少保留 1 档）</strong>
+                </span>
+                <div className="activity-priority-pills" role="group" aria-labelledby={`${baseId}-tiers`}>
+                  {allowedTiers.map(tier => {
+                    const active = currentAllowed.includes(tier);
+                    return (
+                      <button type="button" key={tier} className="activity-priority-pill"
+                        aria-pressed={active} disabled={disabled}
+                        onClick={() => togglePriorityTier(tier)}>
+                        {PRIORITY_SHORT_LABELS[tier]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </fieldset>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -413,12 +436,14 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
             ) : (
               <ul className="activity-member-list">
                 {members.map(member => (
-                  <li key={member.userId} className="activity-member-item">
-                    <input type="checkbox" checked={memberIds.includes(member.userId)}
-                      disabled={busy || creating}
-                      onChange={event => toggleMember(member.userId, event.currentTarget.checked)} />
-                    <strong>{member.displayName}</strong>
-                    <small>活动{eventRoleLabels[initialEventRole(member.role)]}</small>
+                  <li key={member.userId}>
+                    <label className="activity-member-item">
+                      <input type="checkbox" checked={memberIds.includes(member.userId)}
+                        disabled={busy || creating}
+                        onChange={event => toggleMember(member.userId, event.currentTarget.checked)} />
+                      <strong>{member.displayName}</strong>
+                      <small>活动{eventRoleLabels[initialEventRole(member.role)]}</small>
+                    </label>
                   </li>
                 ))}
               </ul>

@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, Save, Settings2, Shield, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, Plus, Save, Settings2, Share2, Shield, Trash2 } from 'lucide-react';
 import {
   Button,
   Dialog,
@@ -67,10 +67,16 @@ import {
   type ExpiryDaysChoice,
 } from '../lib/customer-portal-settings.ts';
 import { loadEventDays, saveEventSchedule, type EventDays } from '../lib/map-management.ts';
-import { blankDayHours, draftDayHours, isDayHours, resolveEventHours, type DayHours } from '../lib/event-calendar.ts';
+import {
+  blankDayHours,
+  draftDayHours,
+  isDayHours,
+  maxEventDays,
+  resolveEventHours,
+  type DayHours,
+} from '../lib/event-calendar.ts';
 import { operationId } from '../lib/id.ts';
 import type { TeamActivityEntry } from '../lib/workspace-directory.ts';
-import ActivityDateFields from './ActivityDateFields.tsx';
 import './activity-management.css';
 
 const FIELD_MODES: readonly CustomerPortalFieldMode[] = ['hidden', 'optional', 'required'];
@@ -152,6 +158,94 @@ export interface ActivityBatchActionDialogProps {
   onBusyChange?: (busy: boolean) => void;
 }
 
+// ---------- Shared building blocks ----------
+
+export interface ActivitySwitchProps {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean | undefined;
+  id?: string | undefined;
+  'aria-label'?: string | undefined;
+  'aria-describedby'?: string | undefined;
+  'aria-controls'?: string | undefined;
+}
+
+/** 38×22 pill switch (native checkbox with role="switch"), same visual language as the customer portal page. */
+export function ActivitySwitch({
+  checked, onCheckedChange, disabled, id,
+  'aria-label': ariaLabel, 'aria-describedby': ariaDescribedBy, 'aria-controls': ariaControls,
+}: ActivitySwitchProps) {
+  return (
+    <span className="activity-switch">
+      <input type="checkbox" role="switch" id={id} checked={checked} disabled={disabled}
+        aria-checked={checked}
+        aria-label={ariaLabel} aria-describedby={ariaDescribedBy} aria-controls={ariaControls}
+        onChange={ev => onCheckedChange(ev.currentTarget.checked)} />
+      <span className="activity-switch-track" aria-hidden="true" />
+    </span>
+  );
+}
+
+export interface ActivitySwitchRowProps {
+  title: ReactNode;
+  description?: ReactNode | undefined;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean | undefined;
+}
+
+/** Full-width row: title (+ one-line helper) on the left, pill switch on the right. The whole row is clickable. */
+export function ActivitySwitchRow({ title, description, checked, onCheckedChange, disabled }: ActivitySwitchRowProps) {
+  const descriptionId = useId();
+  return (
+    <label className="activity-switch-row" data-checked={checked || undefined}>
+      <span className="activity-row-text">
+        <strong>{title}</strong>
+        {description && <small id={descriptionId}>{description}</small>}
+      </span>
+      <ActivitySwitch checked={checked} onCheckedChange={onCheckedChange} disabled={disabled}
+        aria-describedby={description ? descriptionId : undefined} />
+    </label>
+  );
+}
+
+function LifecycleBar({ startLabel, endLabel, startsAt, endsAt, startCaption, endCaption, note, title }: {
+  startLabel: string;
+  endLabel: string;
+  startsAt: string | null | undefined;
+  endsAt: string | null | undefined;
+  startCaption?: string | undefined;
+  endCaption?: string | undefined;
+  note?: ReactNode | undefined;
+  title?: ReactNode | undefined;
+}) {
+  return (
+    <div className="activity-lifecycle-bar">
+      {title && <h4 className="activity-lifecycle-bar-title">{title}</h4>}
+      <div className="activity-lifecycle-cells">
+        <div className="activity-lifecycle-cell">
+          <span>{startLabel}</span>
+          <strong className="ui-num">{formatTokyoDateTime(startsAt ?? null)}</strong>
+          {startCaption && <small>{startCaption}</small>}
+        </div>
+        <div className="activity-lifecycle-cell">
+          <span>{endLabel}</span>
+          <strong className="ui-num">{formatTokyoDateTime(endsAt ?? null)}</strong>
+          {endCaption && <small>{endCaption}</small>}
+        </div>
+      </div>
+      {note && <p className="activity-lifecycle-note">{note}</p>}
+    </div>
+  );
+}
+
+function nextIsoDate(value: string | undefined): string {
+  const match = value ? /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value) : null;
+  if (!match) return '';
+  const next = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1));
+  return Number.isNaN(next.getTime()) ? '' : next.toISOString().slice(0, 10);
+}
+
 // ---------- ActivitySettingsPanel ----------
 
 function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpdated, onBusy }: {
@@ -187,6 +281,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
   const effectiveStatus = isActivityStatus(event.status) ? event.status : status;
   const storedStatus = event.storedStatus ?? effectiveStatus;
   const divergent = storedStatus !== effectiveStatus;
+  const controlsDisabled = disabled || saving || !canManageLifecycle;
 
   async function save() {
     if (!canSave) return;
@@ -208,26 +303,40 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
   }
 
   return (
-    <section className="activity-panel-section" aria-labelledby={`${event.id}-basic`}>
+    <section className="activity-panel-section activity-basics" aria-labelledby={`${event.id}-basic`}>
       <div className="activity-panel-section-heading">
         <h3 id={`${event.id}-basic`}><Settings2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />基本信息与六态生命周期流转</h3>
         <span className="activity-pill" data-tone={activityStatusTone(effectiveStatus)}>当前：{activityStatusLabel(effectiveStatus)}</span>
       </div>
 
-      <div className="activity-panel-field" style={{ marginBottom: 14 }}>
-        <label htmlFor={`${event.id}-name`}>活动名称</label>
-        <input id={`${event.id}-name`} type="text" maxLength={200} required
-          value={name} disabled={disabled || saving || !canManageLifecycle}
-          onChange={ev => setName(ev.currentTarget.value)} />
+      <div className="activity-basics-top">
+        <div className="activity-panel-field">
+          <label htmlFor={`${event.id}-name`}>活动名称</label>
+          <input id={`${event.id}-name`} type="text" maxLength={200} required
+            value={name} disabled={controlsDisabled}
+            onChange={ev => setName(ev.currentTarget.value)} />
+        </div>
+        <div className="activity-panel-field">
+          <span className="activity-panel-label" id={`${event.id}-priority-label`}>优先级分档模式</span>
+          <SegmentedControl<EventPriorityMode> scene="crisp" size="sm" value={priorityMode}
+            aria-labelledby={`${event.id}-priority-label`}
+            onValueChange={setPriorityMode} disabled={controlsDisabled}>
+            <SegmentedControlItem value="five_tier">5 档</SegmentedControlItem>
+            <SegmentedControlItem value="three_tier">3 档</SegmentedControlItem>
+            <SegmentedControlItem value="off">关闭优先级</SegmentedControlItem>
+          </SegmentedControl>
+          <p className="activity-panel-help">{EVENT_PRIORITY_MODE_DESCRIPTIONS[priorityMode]}</p>
+        </div>
       </div>
 
-      <div style={{ marginBottom: 14 }}>
-        <span className="activity-panel-label" style={{ display: 'block', marginBottom: 8 }}>六态状态</span>
-        <ul className="activity-status-grid">
+      <div className="activity-basics-status">
+        <span className="activity-panel-label" id={`${event.id}-status-label`}>六态状态</span>
+        <ul className="activity-status-grid" aria-labelledby={`${event.id}-status-label`}>
           {ACTIVITY_STATUSES.map(key => (
             <li key={key}>
               <button type="button" aria-pressed={status === key}
-                disabled={disabled || saving || !canManageLifecycle}
+                title={ACTIVITY_STATUS_DESCRIPTIONS[key]}
+                disabled={controlsDisabled}
                 onClick={() => setStatus(key)}>
                 <strong>{ACTIVITY_STATUS_LABELS[key]}</strong>
                 <small>{ACTIVITY_STATUS_DESCRIPTIONS[key]}</small>
@@ -236,48 +345,28 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
           ))}
         </ul>
         {divergent && (
-          <p className="activity-panel-help" style={{ marginTop: 8 }}>
+          <p className="activity-panel-help">
             存储状态为「{activityStatusLabel(storedStatus)}」，由时间规则推导为「{activityStatusLabel(effectiveStatus)}」。
           </p>
         )}
-        {(event.effectiveStartsAt || event.effectiveEndsAt) && (
-          <div className="activity-lifecycle-preview" style={{ marginTop: 10 }}>
-            <div className="activity-lifecycle-row">
-              <strong>开始</strong>
-              <span className="ui-num">{formatTokyoDateTime(event.effectiveStartsAt)} → 自动进入进行中</span>
-            </div>
-            <div className="activity-lifecycle-row">
-              <strong>结束</strong>
-              <span className="ui-num">{formatTokyoDateTime(event.effectiveEndsAt)} → 自动进入已结束</span>
-            </div>
-            <p className="activity-lifecycle-note">
-              「结算中」「已归档」为手动保护状态，不受时间规则覆写；
-              「活动已结束」仍可在对照结算页正常记账与对账结算。
-            </p>
-          </div>
-        )}
         {isManualProtectedStatus(status) && (
-          <p className="activity-panel-help" style={{ marginTop: 8 }}>
+          <p className="activity-panel-help">
             已选择手动保护状态「{ACTIVITY_STATUS_LABELS[status]}」，之后不会被时间规则自动覆写。
           </p>
         )}
-      </div>
-
-      <div className="activity-panel-field" style={{ marginBottom: 14 }}>
-        <span className="activity-panel-label">优先级分档模式</span>
-        <SegmentedControl<EventPriorityMode> scene="crisp" size="sm" value={priorityMode}
-          onValueChange={setPriorityMode} disabled={disabled || saving || !canManageLifecycle}>
-          <SegmentedControlItem value="five_tier">5 档</SegmentedControlItem>
-          <SegmentedControlItem value="three_tier">3 档</SegmentedControlItem>
-          <SegmentedControlItem value="off">关闭优先级</SegmentedControlItem>
-        </SegmentedControl>
-        <p className="activity-panel-help">{EVENT_PRIORITY_MODE_DESCRIPTIONS[priorityMode]}</p>
+        {(event.effectiveStartsAt || event.effectiveEndsAt) && (
+          <LifecycleBar
+            startLabel="开始" endLabel="结束"
+            startsAt={event.effectiveStartsAt} endsAt={event.effectiveEndsAt}
+            startCaption="→ 自动进入进行中" endCaption="→ 自动进入已结束"
+            note="「结算中」「已归档」为手动保护状态，不受时间规则覆写；「活动已结束」仍可在对照结算页正常记账与对账结算。" />
+        )}
       </div>
 
       {error && <p className="activity-panel-alert" role="alert">{error}</p>}
       {notice && <p className="activity-panel-help" role="status">{notice}</p>}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <div className="activity-action-bar">
         <Button variant="primary" size="sm" scene="crisp" loading={saving}
           disabled={!canSave}
           onClick={() => void save()}>
@@ -298,12 +387,16 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
   const [calendar, setCalendar] = useState<EventDays>();
   const [dates, setDates] = useState<string[]>([]);
   const [hours, setHours] = useState<(DayHours | undefined)[]>([]);
+  const [timesEnabled, setTimesEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0);
+  // Hours the user had before switching times OFF, so flipping back ON in the same session restores them.
+  const stashedHours = useRef<(DayHours | undefined)[] | null>(null);
   const scope = `${userId}:${teamId}:${event.id}`;
+  const timesNoteId = useId();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -318,6 +411,8 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
             ? { openTime: schedule.openTime, closeTime: schedule.closeTime }
             : { ...blankDayHours }
         ) ?? result.days.map(() => ({ ...blankDayHours })));
+        setTimesEnabled(result.schedules?.some(schedule => Boolean(schedule.openTime) || Boolean(schedule.closeTime)) ?? false);
+        stashedHours.current = null;
       })
       .catch(cause => {
         if (!controller.signal.aborted) {
@@ -335,6 +430,58 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
     });
     return computeScheduleBounds(dates, normalized);
   }, [dates, hours]);
+
+  const editDisabled = disabled || saving || loading || !calendar;
+
+  /** Hours array index-aligned with `dates` (undefined entries keep inheriting day 1). */
+  function alignedHours(): (DayHours | undefined)[] {
+    return dates.map((_, index) => hours[index]);
+  }
+
+  function updateDate(index: number, value: string) {
+    setDates(dates.map((day, dayIndex) => dayIndex === index ? value : day));
+  }
+
+  function updateDayHours(index: number, patch: Partial<DayHours>) {
+    const next = alignedHours();
+    next[index] = { ...draftDayHours(hours, index), ...patch };
+    setHours(next);
+  }
+
+  function addDay() {
+    if (dates.length >= maxEventDays) return;
+    const nextHours = alignedHours();
+    // With custom times on, a new day inherits day 1 (undefined entry); otherwise keep it explicitly blank.
+    nextHours.push(timesEnabled ? undefined : { ...blankDayHours });
+    setDates([...dates, nextIsoDate(dates[dates.length - 1])]);
+    setHours(nextHours);
+  }
+
+  function removeDay(index: number) {
+    if (dates.length <= 1) return;
+    // Removing day 1 would change what inheriting days resolve to, so pin their current values first.
+    const nextHours = dates.map((_, dayIndex) => {
+      const own = hours[dayIndex];
+      if (own || index !== 0) return own;
+      return { ...draftDayHours(hours, dayIndex) };
+    });
+    nextHours.splice(index, 1);
+    setDates(dates.filter((_, dayIndex) => dayIndex !== index));
+    setHours(nextHours);
+  }
+
+  function toggleTimes(next: boolean) {
+    if (next === timesEnabled) return;
+    if (!next) {
+      stashedHours.current = alignedHours();
+      setHours(dates.map(() => ({ ...blankDayHours })));
+    } else if (stashedHours.current) {
+      const stash = stashedHours.current;
+      setHours(dates.map((_, index) => stash[index]));
+      stashedHours.current = null;
+    }
+    setTimesEnabled(next);
+  }
 
   async function save() {
     if (!calendar || saving || disabled) return;
@@ -354,43 +501,110 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
   }
 
   return (
-    <section className="activity-panel-section" aria-labelledby={`${event.id}-schedule`}>
-      <div className="activity-panel-section-heading">
-        <h3 id={`${event.id}-schedule`}><CalendarClock size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />举办日与起止时间</h3>
-        <Button variant="ghost" size="sm" scene="crisp" disabled={saving || loading}
-          onClick={() => setReload(value => value + 1)}>刷新</Button>
+    <section className="activity-panel-section activity-schedule" aria-labelledby={`${event.id}-schedule`}>
+      <div className="activity-panel-section-heading activity-title-row">
+        <div className="activity-title-row-main">
+          <h3 id={`${event.id}-schedule`}><CalendarClock size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />举办日与起止时间</h3>
+          {!loading && calendar && (
+            <>
+              <span className="activity-pill ui-num">共 {dates.length} 天</span>
+              <span className="activity-pill ui-num">版本 v{calendar.revision}</span>
+            </>
+          )}
+        </div>
+        <div className="activity-title-row-actions">
+          <label className="activity-switch-inline">
+            <span>指定开闭场时间</span>
+            <ActivitySwitch checked={timesEnabled} onCheckedChange={toggleTimes} disabled={editDisabled}
+              aria-describedby={timesEnabled ? timesNoteId : undefined} />
+          </label>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={saving || loading}
+            onClick={() => setReload(value => value + 1)}>刷新</Button>
+          <Button variant="secondary" size="sm" scene="crisp"
+            disabled={editDisabled || dates.length >= maxEventDays}
+            onClick={addDay}>
+            <Plus size={13} aria-hidden="true" />添加一天
+          </Button>
+        </div>
       </div>
+
       {loading ? (
         <p className="activity-panel-help" role="status">正在读取举办日程…</p>
       ) : error && !calendar ? (
         <p className="activity-panel-alert" role="alert">{error}</p>
       ) : (
         <>
-          <ActivityDateFields dates={dates} hours={hours} disabled={disabled || saving}
-            onChange={setDates} onHoursChange={setHours} />
-          <div className="activity-lifecycle-preview" style={{ marginTop: 10 }}>
-            <div className="activity-lifecycle-row">
-              <strong>开始</strong><span className="ui-num">{formatTokyoDateTime(bounds.startsAt)}</span>
-            </div>
-            <div className="activity-lifecycle-row">
-              <strong>结束</strong><span className="ui-num">{formatTokyoDateTime(bounds.endsAt)}</span>
-            </div>
+          <div className="activity-schedule-list" data-times={timesEnabled ? 'on' : 'off'}>
+            {timesEnabled && (
+              <div className="activity-schedule-head" aria-hidden="true">
+                <span>举办日</span>
+                <span>日期（日本时间）</span>
+                <span>开始时间</span>
+                <span>结束时间</span>
+                <span />
+              </div>
+            )}
+            {dates.map((date, index) => {
+              const dayHours = draftDayHours(hours, index);
+              const overnight = isDayHours(dayHours) && dayHours.closeTime < dayHours.openTime;
+              const dayLabel = `第 ${index + 1} 天`;
+              return (
+                <div className="activity-schedule-row" key={index} role="group" aria-label={dayLabel}>
+                  <span className="activity-schedule-day ui-num">{dayLabel}</span>
+                  <input type="date" className="activity-schedule-input activity-schedule-date ui-num" required
+                    aria-label={`${dayLabel}日期`}
+                    min={dates[index - 1] || undefined} value={date} disabled={editDisabled}
+                    onInput={ev => updateDate(index, ev.currentTarget.value)}
+                    onChange={ev => updateDate(index, ev.currentTarget.value)} />
+                  {timesEnabled && (
+                    <>
+                      <div className="activity-schedule-cell activity-schedule-cell--open">
+                        <span className="activity-schedule-cell-label" aria-hidden="true">开始</span>
+                        <input type="time" className="activity-schedule-input ui-num"
+                          aria-label={`${dayLabel}开始时间`}
+                          value={dayHours.openTime} disabled={editDisabled}
+                          onInput={ev => updateDayHours(index, { openTime: ev.currentTarget.value })}
+                          onChange={ev => updateDayHours(index, { openTime: ev.currentTarget.value })} />
+                      </div>
+                      <div className="activity-schedule-cell activity-schedule-cell--close">
+                        <span className="activity-schedule-cell-label" aria-hidden="true">结束</span>
+                        <input type="time" className="activity-schedule-input ui-num"
+                          aria-label={`${dayLabel}结束时间`}
+                          value={dayHours.closeTime} disabled={editDisabled}
+                          onInput={ev => updateDayHours(index, { closeTime: ev.currentTarget.value })}
+                          onChange={ev => updateDayHours(index, { closeTime: ev.currentTarget.value })} />
+                        {overnight && <span className="activity-schedule-overnight">次日结束</span>}
+                      </div>
+                    </>
+                  )}
+                  <button type="button" className="activity-icon-button"
+                    aria-label={`移除${dayLabel}`} title={`移除${dayLabel}`}
+                    disabled={editDisabled || dates.length <= 1}
+                    onClick={() => removeDay(index)}>
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
+          {timesEnabled && (
+            <p className="activity-panel-help" id={timesNoteId}>时间可留空，后续日期默认沿用第 1 天的时间。</p>
+          )}
+
+          <LifecycleBar
+            startLabel="开始时间 (JST)" endLabel="结束时间 (JST)"
+            startsAt={bounds.startsAt} endsAt={bounds.endsAt}
+            startCaption="→ 自动进入进行中" endCaption="→ 自动进入已结束" />
+
           {error && <p className="activity-panel-alert" role="alert">{error}</p>}
           {notice && <p className="activity-panel-help" role="status">{notice}</p>}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+          <div className="activity-action-bar">
             <Button variant="primary" size="sm" scene="crisp" loading={saving}
               disabled={disabled || saving || !calendar || dates.length === 0}
               onClick={() => void save()}>
               <Save size={13} aria-hidden="true" />保存举办日程
             </Button>
           </div>
-          {calendar?.schedules && (
-            <p className="activity-panel-help" style={{ marginTop: 8 }}>
-              当前举办日版本：<span className="ui-num">{calendar.revision}</span>
-              ，共 <span className="ui-num">{calendar.schedules.length}</span> 天。
-            </p>
-          )}
         </>
       )}
     </section>
@@ -421,11 +635,13 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
   const [draft, setDraft] = useState<ActivityInitialPortalDefaults>(defaultActivityInitialPortalDefaults);
   const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>('30d');
   const [customDaysText, setCustomDaysText] = useState<string>('14');
+  const [policyExpanded, setPolicyExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0);
+  const baseId = useId();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -529,6 +745,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
       setDraft(prev => ({ ...prev, defaultExpiryDays: resolved }));
     }
   };
+  const customDaysInvalid = expiryChoice === 'custom' && tryResolveExpiryDays('custom', customDaysText) === 'invalid';
   const allowedTiers = allowedPrioritiesForEventMode(priorityMode);
   const policy = draft.fieldPolicy;
   const currentAllowed = policy.allowedPriorities ?? [...allowedTiers];
@@ -543,11 +760,13 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
     setPolicy({ allowedPriorities: ordered });
   };
   const configurableFields = ['referenceUnitPriceMinor', 'maxUnitPriceMinor', 'note', 'priority'] as const;
+  const policyBodyId = `${baseId}-policy`;
+  const fieldsDisabled = disabled || saving || !event.canManage;
 
   return (
-    <section className="activity-panel-section" aria-labelledby={`${event.id}-portal`}>
+    <section className="activity-panel-section activity-portal-section" aria-labelledby={`${event.id}-portal`}>
       <div className="activity-panel-section-heading">
-        <h3 id={`${event.id}-portal`}>默认客户分享与活动期实时直通规则</h3>
+        <h3 id={`${event.id}-portal`}><Share2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />默认客户分享与活动期实时直通规则</h3>
         {onOpenPortalLinks && (
           <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenPortalLinks}>
             前往客户分享完整页<ExternalLink size={13} aria-hidden="true" />
@@ -559,111 +778,140 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
       ) : !loaded ? (
         <>
           <p className="activity-panel-alert" role="alert">{error || '暂时无法读取默认分享设置。'}</p>
-          <Button variant="secondary" size="sm" scene="crisp" onClick={() => setReload(v => v + 1)}>重试</Button>
+          <div>
+            <Button variant="secondary" size="sm" scene="crisp" onClick={() => setReload(v => v + 1)}>重试</Button>
+          </div>
         </>
       ) : (
-        <fieldset disabled={disabled || saving || !event.canManage} className="activity-portal-defaults">
-          <legend className="sr-only">默认客户分享</legend>
-          <div className="activity-portal-row">
-            <span className="activity-panel-label">默认访问权限</span>
-            <SegmentedControl<'editable' | 'read_only'> scene="crisp" size="sm"
-              value={draft.defaultAccessMode}
-              onValueChange={mode => setDraft({ ...draft, defaultAccessMode: mode })}>
-              <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
-              <SegmentedControlItem value="read_only">仅查看清单</SegmentedControlItem>
-            </SegmentedControl>
-          </div>
-          <div className="activity-portal-row">
-            <span className="activity-panel-label">默认链接有效期</span>
-            <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
-              onValueChange={handleChoiceChange}>
-              <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
-              <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
-              <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
-              <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
-            </SegmentedControl>
+        // Each group is its own fieldset so the disclosure switch (outside any fieldset) stays usable
+        // for reviewing settings even while editing is disabled.
+        <div className="activity-portal-form" role="group" aria-label="默认客户分享">
+          <fieldset disabled={fieldsDisabled} className="activity-flat-section" aria-labelledby={`${baseId}-g1`}>
+            <h4 className="activity-flat-title" id={`${baseId}-g1`}>访问权限与有效期</h4>
+            <div className="activity-inline-row">
+              <span className="activity-row-text">
+                <strong id={`${baseId}-access`}>默认访问权限</strong>
+                <small>新建客户分享链接时默认采用的权限。</small>
+              </span>
+              <SegmentedControl<'editable' | 'read_only'> scene="crisp" size="sm"
+                aria-labelledby={`${baseId}-access`}
+                value={draft.defaultAccessMode}
+                onValueChange={mode => setDraft({ ...draft, defaultAccessMode: mode })}>
+                <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
+                <SegmentedControlItem value="read_only">仅查看清单</SegmentedControlItem>
+              </SegmentedControl>
+            </div>
+            <div className="activity-inline-row">
+              <span className="activity-row-text">
+                <strong id={`${baseId}-expiry`}>默认链接有效期</strong>
+                <small>新建客户分享链接时默认采用的有效期。</small>
+              </span>
+              <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
+                aria-labelledby={`${baseId}-expiry`}
+                onValueChange={handleChoiceChange}>
+                <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
+                <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
+                <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
+                <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
+              </SegmentedControl>
+            </div>
             {expiryChoice === 'custom' && (
-              <input type="text" inputMode="numeric" className="activity-panel-input ui-num"
-                style={{ maxWidth: 140 }} value={customDaysText} aria-label="自定义有效期天数"
-                placeholder="1–365 天"
-                onChange={ev => handleCustomDaysChange(ev.currentTarget.value)} />
+              <div className="activity-inline-subrow">
+                <label htmlFor={`${baseId}-custom-days`}>自定义有效期天数</label>
+                <div className="activity-input-suffix">
+                  <input id={`${baseId}-custom-days`} type="text" inputMode="numeric"
+                    className="activity-panel-input ui-num"
+                    value={customDaysText} placeholder="1–365"
+                    aria-invalid={customDaysInvalid || undefined}
+                    onChange={ev => handleCustomDaysChange(ev.currentTarget.value)} />
+                  <span aria-hidden="true">天</span>
+                </div>
+                {customDaysInvalid && (
+                  <small className="activity-panel-help" role="alert">请输入 1–365 之间的整数天数（未生效前沿用上一个有效值）。</small>
+                )}
+              </div>
+            )}
+          </fieldset>
+
+          <fieldset disabled={fieldsDisabled} className="activity-flat-section" aria-labelledby={`${baseId}-g2`}>
+            <h4 className="activity-flat-title" id={`${baseId}-g2`}>活动期同步与截单控制</h4>
+            <div className="activity-policy-rows">
+              <ActivitySwitchRow title="活动期实时直通"
+                description="开启后，客户在活动进行中提交的修改会实时同步至现场摊位清单。"
+                checked={draft.allowRealtimeImport}
+                onCheckedChange={checked => setDraft({ ...draft, allowRealtimeImport: checked })} />
+              <ActivitySwitchRow title="整场截单锁定"
+                description="开启后立即锁定全部客户分享链接，禁止客户新增或修改需求。"
+                checked={draft.cutoffLocked}
+                onCheckedChange={checked => setDraft({ ...draft, cutoffLocked: checked })} />
+            </div>
+          </fieldset>
+
+          <div className="activity-flat-section">
+            <div className="activity-flat-head">
+              <span className="activity-row-text">
+                <strong className="activity-flat-title" id={`${baseId}-g3`}>客户端表单字段与优先级控权</strong>
+                <small>{summarizePortalPriority(priorityMode, policy)}</small>
+              </span>
+              <label className="activity-switch-inline">
+                <span>展开自定义字段</span>
+                <ActivitySwitch checked={policyExpanded} onCheckedChange={setPolicyExpanded}
+                  aria-controls={policyExpanded ? policyBodyId : undefined} />
+              </label>
+            </div>
+            {policyExpanded && (
+              <fieldset disabled={fieldsDisabled} className="activity-policy-rows" id={policyBodyId}
+                aria-labelledby={`${baseId}-g3`}>
+                <ActivitySwitchRow title="允许客户新增需求" checked={policy.allowAdd}
+                  onCheckedChange={checked => setPolicy({ allowAdd: checked })} />
+                <ActivitySwitchRow title="允许客户移除需求" checked={policy.allowRemove}
+                  onCheckedChange={checked => setPolicy({ allowRemove: checked })} />
+                {configurableFields.map(field => (
+                  <div className="activity-policy-row" key={field} data-mode={policy[field]}>
+                    <span className="activity-row-text">
+                      <strong id={`${baseId}-field-${field}`}>{CONFIG_FIELD_LABELS[field]}</strong>
+                    </span>
+                    <SegmentedControl<CustomerPortalFieldMode> scene="crisp" size="sm" value={policy[field]}
+                      aria-labelledby={`${baseId}-field-${field}`}
+                      onValueChange={mode => setPolicy({ [field]: mode } as Partial<CustomerPortalFieldPolicy>)}>
+                      {FIELD_MODES.map(mode => (
+                        <SegmentedControlItem key={mode} value={mode}>{FIELD_MODE_LABELS[mode]}</SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
+                  </div>
+                ))}
+                {priorityMode !== 'off' && policy.priority !== 'hidden' && allowedTiers.length > 0 && (
+                  <div className="activity-policy-row">
+                    <span className="activity-row-text">
+                      <strong id={`${baseId}-tiers`}>可选优先级（至少保留 1 档）</strong>
+                    </span>
+                    <div className="activity-priority-pills" role="group" aria-labelledby={`${baseId}-tiers`}>
+                      {allowedTiers.map(tier => {
+                        const active = currentAllowed.includes(tier);
+                        return (
+                          <button type="button" key={tier} className="activity-priority-pill" aria-pressed={active}
+                            onClick={() => togglePriorityTier(tier)}>
+                            {PRIORITY_SHORT_LABELS[tier]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </fieldset>
             )}
           </div>
-          <label className="activity-toggle-field">
-            <input type="checkbox" checked={draft.allowRealtimeImport}
-              onChange={ev => setDraft({ ...draft, allowRealtimeImport: ev.currentTarget.checked })} />
-            <span>
-              <strong>活动期实时直通</strong>
-              <small>开启后，客户在活动进行中提交的修改会实时同步至现场摊位清单。</small>
-            </span>
-          </label>
-          <label className="activity-toggle-field">
-            <input type="checkbox" checked={draft.cutoffLocked}
-              onChange={ev => setDraft({ ...draft, cutoffLocked: ev.currentTarget.checked })} />
-            <span>
-              <strong>整场截单锁定</strong>
-              <small>开启后立即锁定全部客户分享链接，禁止客户新增或修改需求。</small>
-            </span>
-          </label>
-
-          <details className="activity-field-policy">
-            <summary>
-              <span>客户端表单字段与优先级控权</span>
-              <small>{summarizePortalPriority(priorityMode, policy)}</small>
-            </summary>
-            <div className="activity-field-policy-body">
-              <div className="activity-field-policy-row">
-                <label className="activity-toggle-field" style={{ padding: '6px 10px' }}>
-                  <input type="checkbox" checked={policy.allowAdd}
-                    onChange={ev => setPolicy({ allowAdd: ev.currentTarget.checked })} />
-                  <span><strong>允许客户新增需求</strong></span>
-                </label>
-                <label className="activity-toggle-field" style={{ padding: '6px 10px' }}>
-                  <input type="checkbox" checked={policy.allowRemove}
-                    onChange={ev => setPolicy({ allowRemove: ev.currentTarget.checked })} />
-                  <span><strong>允许客户移除需求</strong></span>
-                </label>
-              </div>
-              {configurableFields.map(field => (
-                <div className="activity-field-policy-row" key={field}>
-                  <span className="activity-panel-label">{CONFIG_FIELD_LABELS[field]}</span>
-                  <SegmentedControl<CustomerPortalFieldMode> scene="crisp" size="sm" value={policy[field]}
-                    onValueChange={mode => setPolicy({ [field]: mode } as Partial<CustomerPortalFieldPolicy>)}>
-                    {FIELD_MODES.map(mode => (
-                      <SegmentedControlItem key={mode} value={mode}>{FIELD_MODE_LABELS[mode]}</SegmentedControlItem>
-                    ))}
-                  </SegmentedControl>
-                </div>
-              ))}
-              {priorityMode !== 'off' && policy.priority !== 'hidden' && allowedTiers.length > 0 && (
-                <div className="activity-field-policy-row">
-                  <span className="activity-panel-label">可选优先级（至少保留 1 档）</span>
-                  <div className="activity-priority-pills">
-                    {allowedTiers.map(tier => {
-                      const active = currentAllowed.includes(tier);
-                      return (
-                        <button type="button" key={tier} className="activity-priority-pill" aria-pressed={active}
-                          onClick={() => togglePriorityTier(tier)}>
-                          {PRIORITY_SHORT_LABELS[tier]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          </details>
 
           {error && <p className="activity-panel-alert" role="alert">{error}</p>}
           {notice && <p className="activity-panel-help" role="status">{notice}</p>}
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div className="activity-action-bar">
             <Button variant="primary" size="sm" scene="crisp" loading={saving}
-              disabled={!event.canManage}
+              disabled={fieldsDisabled}
               onClick={() => void save()}>
               <Save size={13} aria-hidden="true" />保存默认分享规则
             </Button>
           </div>
-        </fieldset>
+        </div>
       )}
     </section>
   );
@@ -699,28 +947,41 @@ function DangerSection({ client, userId, teamId, event, disabled, onUpdated, onD
   }
 
   return (
-    <section className="activity-panel-section" aria-labelledby={`${event.id}-danger`}
-      style={{ borderColor: 'var(--ui-danger-border)' }}>
+    <section className="activity-panel-section activity-danger-section" aria-labelledby={`${event.id}-danger`}>
       <div className="activity-panel-section-heading">
         <h3 id={`${event.id}-danger`} style={{ color: 'var(--ui-danger-fg)' }}>
           <Shield size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />归档与删除（危险操作区）
         </h3>
+        <small>{formatRecordCountsSummary(event.recordCounts)}</small>
       </div>
-      <p className="activity-panel-help">
-        归档后状态固定为「已归档」，不会被时间规则自动覆写，保留全部历史账目；删除会彻底移除活动。
-      </p>
       {error && <p className="activity-panel-alert" role="alert">{error}</p>}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-        <Button variant="secondary" size="sm" scene="crisp"
-          disabled={disabled || archiving || alreadyArchived}
-          loading={archiving}
-          onClick={() => void archive()}>
-          <Archive size={13} aria-hidden="true" />归档此活动
-        </Button>
-        <Button variant="danger" size="sm" scene="crisp" disabled={disabled || archiving}
-          onClick={() => setDeleteOpen(true)}>
-          <Trash2 size={13} aria-hidden="true" />删除此活动…
-        </Button>
+      <div className="activity-danger-rows">
+        <div className="activity-danger-row">
+          <span className="activity-row-text">
+            <strong><Archive size={14} aria-hidden="true" />归档此活动<span className="activity-pill" data-tone="ok">推荐</span></strong>
+            <small>
+              {alreadyArchived
+                ? '此活动已处于「已归档」状态。'
+                : '归档后状态固定为「已归档」，不会被时间规则自动覆写，保留全部历史账目。'}
+            </small>
+          </span>
+          <Button variant="secondary" size="sm" scene="crisp"
+            disabled={disabled || archiving || alreadyArchived}
+            loading={archiving}
+            onClick={() => void archive()}>
+            <Archive size={13} aria-hidden="true" />归档此活动
+          </Button>
+        </div>
+        <div className="activity-danger-row" data-tone="danger">
+          <span className="activity-row-text">
+            <strong><Trash2 size={14} aria-hidden="true" />彻底删除活动</strong>
+            <small>删除会彻底移除活动。含任务、购买收据或结算记录的活动须输入完整活动名称二次确认，建议优先归档。</small>
+          </span>
+          <Button variant="danger" size="sm" scene="crisp" disabled={disabled || archiving}
+            onClick={() => setDeleteOpen(true)}>
+            <Trash2 size={13} aria-hidden="true" />删除此活动…
+          </Button>
+        </div>
       </div>
 
       <ActivityDeleteDialog open={deleteOpen} onOpenChange={setDeleteOpen}
@@ -807,18 +1068,12 @@ function OverviewTab({ event, onOpenEvent }: { event: TeamActivityEntry; onOpenE
         </div>
       </div>
 
-      <div className="activity-modal-overview-row">
-        <h4><CalendarClock size={14} aria-hidden="true" />自动流转时间</h4>
-        <div className="activity-lifecycle-row">
-          <strong>开始</strong>
-          <span className="ui-num">{formatTokyoDateTime(event.effectiveStartsAt ?? null)}</span>
-        </div>
-        <div className="activity-lifecycle-row">
-          <strong>结束</strong>
-          <span className="ui-num">{formatTokyoDateTime(event.effectiveEndsAt ?? null)}</span>
-        </div>
-        <p className="activity-lifecycle-note">「结算中」「已归档」为手动保护状态，不受时间规则自动覆写。</p>
-      </div>
+      <LifecycleBar
+        title={<><CalendarClock size={14} aria-hidden="true" />自动流转时间</>}
+        startLabel="开始" endLabel="结束"
+        startsAt={event.effectiveStartsAt} endsAt={event.effectiveEndsAt}
+        startCaption="→ 自动进入进行中" endCaption="→ 自动进入已结束"
+        note="「结算中」「已归档」为手动保护状态，不受时间规则自动覆写。" />
 
       {onOpenEvent && (
         <button type="button" className="activity-modal-overview-link" onClick={() => onOpenEvent(event.id)}>
@@ -857,13 +1112,13 @@ export function ActivityManagementModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" scene="crisp" scrollable showClose>
+      <DialogContent size="xl" scene="crisp" scrollable fixedHeight showClose>
         {!event || !subsectionEvent ? (
           <>
             <DialogCompactHeader>
               <DialogTitle>活动设置</DialogTitle>
             </DialogCompactHeader>
-            <DialogScrollBody>
+            <DialogScrollBody hideScrollbar className="activity-modal-scroll">
               <p className="activity-panel-help">请先选择一场活动。</p>
             </DialogScrollBody>
           </>
@@ -888,12 +1143,14 @@ export function ActivityManagementModal({
               </div>
             </DialogCompactHeader>
 
+            {/* All panels stay mounted (keepMounted) so schedule / sharing data loads once on open,
+                and the fixed-height dialog never resizes or flashes a loading box when switching tabs. */}
             <Tabs
               value={tab}
               onValueChange={next => setTab(next as ActivityModalTab)}
               className="flex min-h-0 flex-1 flex-col"
             >
-              <DialogTabsBar>
+              <DialogTabsBar hideScrollbar className="activity-modal-tabs">
                 <TabsList variant="underline" className="border-b-0" aria-label="活动管理分页">
                   <TabsTrigger value="overview">概览</TabsTrigger>
                   <TabsTrigger value="basics">基本信息</TabsTrigger>
@@ -902,29 +1159,29 @@ export function ActivityManagementModal({
                   {canManageLifecycle && <TabsTrigger value="danger">归档与删除</TabsTrigger>}
                 </TabsList>
               </DialogTabsBar>
-              <DialogScrollBody className="activity-modal-scroll">
-                <TabsContent value="overview" className="mt-0">
+              <DialogScrollBody hideScrollbar className="activity-modal-scroll">
+                <TabsContent keepMounted value="overview" className="mt-0">
                   <OverviewTab event={event} {...(onOpenEvent ? { onOpenEvent } : {})} />
                 </TabsContent>
-                <TabsContent value="basics" className="mt-0">
+                <TabsContent keepMounted value="basics" className="mt-0">
                   <BasicAndStatusSection client={client} userId={userId} teamId={teamId}
                     event={subsectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
                 </TabsContent>
                 {canManage && (
-                  <TabsContent value="schedule" className="mt-0">
+                  <TabsContent keepMounted value="schedule" className="mt-0">
                     <ScheduleEditorSection client={client} userId={userId} teamId={teamId}
                       event={subsectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
                   </TabsContent>
                 )}
                 {canManage && (
-                  <TabsContent value="sharing" className="mt-0">
+                  <TabsContent keepMounted value="sharing" className="mt-0">
                     <PortalDefaultsSection client={client} userId={userId} teamId={teamId}
                       event={subsectionEvent} disabled={disabled} onBusy={notifyBusy}
                       {...(onOpenEvent ? { onOpenPortalLinks: () => onOpenEvent(event.id) } : {})} />
                   </TabsContent>
                 )}
                 {canManageLifecycle && (
-                  <TabsContent value="danger" className="mt-0">
+                  <TabsContent keepMounted value="danger" className="mt-0">
                     <DangerSection client={client} userId={userId} teamId={teamId}
                       event={subsectionEvent} disabled={disabled}
                       onUpdated={onUpdated} onDeleted={onDeleted} onBusy={notifyBusy} />

@@ -8,7 +8,7 @@ export const Dialog = BaseDialog.Root;
 export const DialogTrigger = BaseDialog.Trigger;
 export const DialogClose = BaseDialog.Close;
 
-export type DialogSize = 'sm' | 'md' | 'lg';
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl';
 
 export type DialogContentProps = Omit<BaseDialog.Popup.Props, 'children'> & {
   children?: ReactNode;
@@ -17,6 +17,11 @@ export type DialogContentProps = Omit<BaseDialog.Popup.Props, 'children'> & {
   closeLabel?: string;
   scene?: AppearanceScene;
   scrollable?: boolean;
+  /**
+   * Only applies together with `scrollable`. Locks the popup to a fixed height so
+   * switching between short and tall content (e.g. tabs) never resizes the dialog.
+   */
+  fixedHeight?: boolean;
   backdropClassName?: BaseDialog.Backdrop.Props['className'];
 };
 
@@ -24,7 +29,10 @@ const sizeClasses: Record<DialogSize, string> = {
   sm: 'max-w-[400px]',
   md: 'max-w-[520px]',
   lg: 'max-w-[680px]',
+  xl: 'max-w-[960px]',
 };
+
+const hiddenScrollbarClasses = '[scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden';
 
 export function DialogContent({
   children,
@@ -35,6 +43,7 @@ export function DialogContent({
   closeLabel = '关闭',
   scene,
   scrollable = false,
+  fixedHeight = false,
   ...props
 }: DialogContentProps) {
   return (
@@ -61,7 +70,9 @@ export function DialogContent({
               'data-[ending-style]:translate-y-1 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0',
               sizeClasses[size],
               scrollable
-                ? 'flex flex-col overflow-hidden p-0 max-h-[calc(100dvh-24px)] sm:max-h-[min(740px,calc(100dvh-48px))]'
+                ? fixedHeight
+                  ? 'flex flex-col overflow-hidden p-0 h-[calc(100dvh-24px)] sm:h-[min(660px,calc(100dvh-48px))]'
+                  : 'flex flex-col overflow-hidden p-0 max-h-[calc(100dvh-24px)] sm:max-h-[min(740px,calc(100dvh-48px))]'
                 : 'p-5 sm:p-6',
             ),
             className,
@@ -133,18 +144,34 @@ export function DialogCompactHeader({ className, ...props }: ComponentPropsWitho
   );
 }
 
-export function DialogTabsBar({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
+export type DialogScrollAreaProps = ComponentPropsWithoutRef<'div'> & {
+  /** Keeps scrolling (wheel / touch / keyboard) but visually hides the scrollbar. */
+  hideScrollbar?: boolean;
+};
+
+export function DialogTabsBar({ className, hideScrollbar = false, ...props }: DialogScrollAreaProps) {
   return (
     <div
-      className={cn('flex-none overflow-x-auto border-b border-hairline px-5', className)}
+      className={cn(
+        'flex-none overflow-x-auto border-b border-hairline px-5',
+        hideScrollbar && hiddenScrollbarClasses,
+        className,
+      )}
       {...props}
     />
   );
 }
 
-export function DialogScrollBody({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
+export function DialogScrollBody({ className, hideScrollbar = false, ...props }: DialogScrollAreaProps) {
   return (
-    <div className={cn('flex-1 min-h-0 overflow-y-auto px-5 py-4', className)} {...props} />
+    <div
+      className={cn(
+        'flex-1 min-h-0 overflow-y-auto px-5 py-4',
+        hideScrollbar && hiddenScrollbarClasses,
+        className,
+      )}
+      {...props}
+    />
   );
 }
 

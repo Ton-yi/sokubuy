@@ -1,5 +1,12 @@
 /* ==========================================================================
    Activity Create + Management — Crisp Glass (scene="crisp")
+
+   NOTE: `src/styles.css` (@layer legacy) globally sets
+     label { display: flex; flex-direction: column; gap: 8px; }
+     input, select { width: 100%; height: 44px; padding: 0 12px; }
+   and `[data-ui-root] *` (@layer base) zeroes border widths inside dialogs.
+   Every horizontal <label> and every custom input below therefore resets
+   these explicitly. This file is unlayered, so it wins over both layers.
    ========================================================================== */
 .activity-panel {
   color: var(--ui-ink);
@@ -78,6 +85,7 @@
 .activity-panel-field {
   display: grid;
   gap: 6px;
+  min-width: 0;
 }
 
 .activity-panel-field > label,
@@ -94,6 +102,7 @@
   width: 100%;
   min-width: 0;
   height: 38px;
+  min-height: 0;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
   padding: 0 11px;
@@ -112,6 +121,10 @@
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
+.activity-panel-input[aria-invalid='true'] {
+  border-color: var(--ui-danger-border);
+}
+
 .activity-panel-help {
   margin: 0;
   color: var(--ui-ink-muted);
@@ -119,7 +132,7 @@
   line-height: 1.5;
 }
 
-/* Lifecycle preview strip */
+/* Lifecycle preview strip (create panel) */
 .activity-lifecycle-preview {
   display: grid;
   gap: 10px;
@@ -151,108 +164,406 @@
 }
 
 .activity-lifecycle-note {
+  margin: 0;
   color: var(--ui-ink-muted);
   font-size: 0.72rem;
   line-height: 1.5;
 }
 
-/* Portal defaults sub-card */
-.activity-portal-defaults {
+/* Lifecycle bar: compact two-column start / end strip (management views) */
+.activity-lifecycle-bar {
   display: grid;
-  gap: 14px;
-  padding: 14px;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-low);
-}
-
-.activity-portal-row {
-  display: grid;
-  gap: 6px;
-}
-
-.activity-toggle-field {
-  display: flex;
-  align-items: flex-start;
   gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--ui-border-hairline);
+  padding: 12px;
+  border: 1px solid var(--ui-info-border);
   border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-lowest);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
 }
 
-.activity-toggle-field input[type='checkbox'] {
-  flex: none;
-  margin-top: 2px;
-  width: 18px;
-  height: 18px;
-  accent-color: var(--ui-accent);
+.activity-lifecycle-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: inherit;
 }
 
-.activity-toggle-field > span {
+.activity-lifecycle-cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.activity-lifecycle-cell {
   display: grid;
   gap: 2px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in oklch, var(--ui-info-border) 70%, transparent);
+  border-radius: var(--ui-r-sm);
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 72%, transparent);
 }
 
-.activity-toggle-field strong {
-  font-size: 0.82rem;
+.activity-lifecycle-cell > span {
+  font-size: 0.7rem;
   font-weight: 600;
+  color: inherit;
+}
+
+.activity-lifecycle-cell > strong {
   color: var(--ui-ink);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
-.activity-toggle-field small {
-  color: var(--ui-ink-muted);
-  font-size: 0.72rem;
-  line-height: 1.5;
+.activity-lifecycle-cell > small {
+  color: inherit;
+  font-size: 0.7rem;
 }
 
-/* Field-policy collapsible */
-.activity-field-policy {
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-lowest);
-  padding: 0 12px;
+/* ---------- Section stacks (management sections) ---------- */
+.activity-basics,
+.activity-schedule,
+.activity-portal-section,
+.activity-danger-section {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
 }
 
-.activity-field-policy[open] {
-  padding-bottom: 12px;
+.activity-basics {
+  gap: 18px;
 }
 
-.activity-field-policy > summary {
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
-  padding: 10px 2px;
+.activity-basics > .activity-panel-section-heading,
+.activity-schedule > .activity-panel-section-heading,
+.activity-portal-section > .activity-panel-section-heading,
+.activity-danger-section > .activity-panel-section-heading {
+  margin: 0;
+}
+
+.activity-basics > .activity-panel-alert,
+.activity-schedule > .activity-panel-alert,
+.activity-portal-section > .activity-panel-alert,
+.activity-portal-form > .activity-panel-alert,
+.activity-danger-section > .activity-panel-alert {
+  margin: 0;
+}
+
+.activity-action-bar {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+/* Basics: name + priority on one row, status grid below */
+.activity-basics-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px 20px;
+}
+
+.activity-basics-status {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Title row with inline actions (schedule tab) */
+.activity-title-row-main,
+.activity-title-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-title-row-actions {
+  margin-left: auto;
+}
+
+/* ---------- Pill switch (38×22), mirrors .portal-page__toggle ---------- */
+.activity-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 38px;
+  height: 22px;
+}
+
+.activity-switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.activity-switch-track {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  pointer-events: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-high);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: var(--ui-ink-muted);
+  box-shadow: var(--ui-card-shadow);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-spring),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-switch input:checked + .activity-switch-track {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent);
+}
+
+.activity-switch input:checked + .activity-switch-track::after {
+  transform: translateX(16px);
+  background-color: var(--ui-accent-fg);
+}
+
+.activity-switch input:focus-visible {
+  outline: none;
+}
+
+.activity-switch input:focus-visible + .activity-switch-track {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.activity-switch input:disabled {
+  cursor: not-allowed;
+}
+
+.activity-switch input:disabled + .activity-switch-track {
+  opacity: 0.45;
+}
+
+/* Inline "label + switch" (title rows) */
+label.activity-switch-inline {
+  display: inline-flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+label.activity-switch-inline:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+/* Text block used on the left of rows */
+.activity-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.activity-row-text > strong {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--ui-ink);
   font-size: 0.82rem;
   font-weight: 600;
-  color: var(--ui-ink);
 }
 
-.activity-field-policy > summary::-webkit-details-marker { display: none; }
-
-.activity-field-policy > summary small {
+.activity-row-text > small {
   color: var(--ui-ink-muted);
   font-size: 0.72rem;
-  font-weight: 500;
+  font-weight: 400;
+  line-height: 1.45;
 }
 
-.activity-field-policy-body {
+/* ---------- Bordered rows list (mirrors .portal-page__policy-rows) ---------- */
+.activity-policy-rows {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  overflow: hidden;
+}
+
+.activity-policy-row,
+label.activity-switch-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink);
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: left;
+}
+
+label.activity-switch-row {
+  flex-wrap: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-policy-rows > :last-child {
+  border-bottom: 0;
+}
+
+label.activity-switch-row[data-checked='true'] {
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 22%, transparent);
+}
+
+label.activity-switch-row:has(input:focus-visible) {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+label.activity-switch-row:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.activity-policy-row[data-mode='hidden'] .activity-row-text > strong {
+  color: var(--ui-ink-muted);
+}
+
+/* ---------- Flat sections (sharing tab / create panel) ---------- */
+.activity-portal-form {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* Groups are individual <fieldset>s: drop UA margin / padding / groove border.
+   (`.activity-policy-rows` re-applies its own border; the sibling rule below
+   re-applies the hairline divider between flat sections.) */
+.activity-portal-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+fieldset.activity-flat-section {
+  border: 0;
+}
+
+.activity-flat-section {
   display: grid;
   gap: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--ui-border-hairline);
+  min-width: 0;
 }
 
-.activity-field-policy-row {
+.activity-flat-section + .activity-flat-section {
+  padding-top: 16px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.activity-flat-title,
+.activity-row-text > strong.activity-flat-title {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.activity-flat-head,
+.activity-inline-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.activity-inline-row > [role='group'],
+.activity-policy-row > [role='group'] {
+  flex: none;
+}
+
+.activity-inline-subrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+}
+
+.activity-inline-subrow > label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.activity-inline-subrow > small {
+  flex-basis: 100%;
+}
+
+.activity-input-suffix {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-ink-secondary);
+  font-size: 0.8rem;
+}
+
+.activity-input-suffix .activity-panel-input {
+  width: 96px;
+  height: 34px;
 }
 
 .activity-priority-pills {
@@ -286,6 +597,192 @@
   cursor: not-allowed;
 }
 
+/* ---------- Schedule editor ---------- */
+.activity-schedule-list {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  overflow: hidden;
+}
+
+.activity-schedule-row,
+.activity-schedule-head {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 220px) minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.activity-schedule-list[data-times='on'] .activity-schedule-row,
+.activity-schedule-list[data-times='on'] .activity-schedule-head {
+  grid-template-columns: 72px minmax(150px, 1.1fr) minmax(120px, 1fr) minmax(120px, 1fr) 32px;
+}
+
+.activity-schedule-list > :last-child {
+  border-bottom: 0;
+}
+
+.activity-schedule-head {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.activity-schedule-day {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.activity-schedule-input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums lining-nums;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-schedule-input:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+}
+
+.activity-schedule-input:focus,
+.activity-schedule-input:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.activity-schedule-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.activity-schedule-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.activity-schedule-cell > .activity-schedule-input {
+  flex: 1 1 auto;
+}
+
+.activity-schedule-cell-label {
+  display: none;
+  flex: none;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.activity-schedule-overnight {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.activity-schedule-row > .activity-icon-button {
+  grid-column: -2 / -1;
+  justify-self: end;
+}
+
+.activity-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-sm);
+  background-color: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-icon-button:hover:not(:disabled) {
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.activity-icon-button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ---------- Archive / delete rows ---------- */
+.activity-danger-section {
+  border-color: var(--ui-danger-border);
+}
+
+.activity-danger-rows {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  overflow: hidden;
+}
+
+.activity-danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 16px;
+}
+
+.activity-danger-row + .activity-danger-row {
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.activity-danger-row[data-tone='danger'] {
+  border-top-color: var(--ui-danger-border);
+  background-color: color-mix(in oklch, var(--ui-danger-bg) 55%, transparent);
+}
+
+.activity-danger-row[data-tone='danger'] .activity-row-text > strong {
+  color: var(--ui-danger-fg);
+}
+
 /* Member list */
 .activity-member-list {
   display: grid;
@@ -297,20 +794,29 @@
   overflow-y: auto;
 }
 
-.activity-member-item {
+.activity-member-item,
+label.activity-member-item {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 10px;
+  margin: 0;
   padding: 8px 10px;
   border-radius: var(--ui-r-sm);
   border: 1px solid var(--ui-border-hairline);
   background-color: var(--ui-surface-lowest);
+  cursor: pointer;
+}
+
+label.activity-member-item:has(input:disabled) {
+  cursor: not-allowed;
 }
 
 .activity-member-item input,
 .activity-member-item input[type='checkbox'] {
   width: 18px;
   height: 18px;
+  min-height: 0;
   padding: 0;
   margin: 0;
   accent-color: var(--ui-accent);
@@ -413,21 +919,34 @@
   color: var(--ui-danger-fg);
 }
 
-/* Six-state status selector */
+/* Six-state status selector: auto-wrap on narrow standalone panels; one row of six inside xl modal */
 .activity-status-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
   gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.activity-modal-scroll .activity-status-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.activity-status-grid li {
+  display: flex;
+  min-width: 0;
+}
+
 .activity-status-grid button {
   width: 100%;
+  height: 100%;
+  min-width: 0;
   display: grid;
-  gap: 2px;
-  padding: 10px 12px;
+  align-items: start;
+  align-content: start;
+  gap: 4px;
+  padding: 10px 10px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-lowest);
@@ -435,24 +954,41 @@
   text-align: left;
   cursor: pointer;
   transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-status-grid button:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
 }
 
 .activity-status-grid button[aria-pressed='true'] {
   border-color: var(--ui-accent);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
 .activity-status-grid strong {
-  font-size: 0.85rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.82rem;
   font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
 }
 
 .activity-status-grid small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
   color: var(--ui-ink-muted);
-  font-size: 0.7rem;
-  line-height: 1.45;
+  font-size: 0.69rem;
+  line-height: 1.4;
 }
 
 .activity-status-grid button[aria-pressed='true'] small {
@@ -523,17 +1059,6 @@
   font-size: 0.72rem;
 }
 
-@media (max-width: 560px) {
-  .activity-panel-section { padding: 14px; }
-  .activity-panel-header { padding: 14px; }
-  .activity-panel-footer { padding: 12px 14px; justify-content: stretch; }
-  .activity-panel-footer > .activity-footer-primary { flex: 1 1 100%; justify-content: center; }
-  .activity-panel-field input,
-  .activity-panel-input,
-  .activity-delete-input { font-size: 16px; }
-  .activity-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
 /* ==========================================================================
    Activity Management Modal (tabbed) — compact dialog primitives
    ========================================================================== */
@@ -592,10 +1117,32 @@
   overflow-wrap: anywhere;
 }
 
+/* Scroll areas: keep scrolling (wheel / touch / keyboard) but hide scrollbars */
+.activity-modal-scroll,
+.activity-modal-tabs {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.activity-modal-scroll::-webkit-scrollbar,
+.activity-modal-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.activity-modal-tabs {
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* keepMounted tab panels: inactive ones carry the `hidden` attribute */
+.activity-modal-scroll [hidden] {
+  display: none !important;
+}
+
 /* Overview tab */
 .activity-modal-overview {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
 .activity-modal-kpi-grid {
@@ -606,6 +1153,7 @@
 
 .activity-modal-kpi {
   display: grid;
+  align-content: start;
   gap: 4px;
   padding: 12px 14px;
   border-radius: var(--ui-r-md);
@@ -665,45 +1213,30 @@
 .activity-modal-kpi[data-tone='warn'] strong,
 .activity-modal-kpi[data-tone='warn'] small { color: var(--ui-warn-fg); }
 
-.activity-modal-overview-row {
-  display: grid;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: var(--ui-r-md);
-  border: 1px solid var(--ui-border-hairline);
-  background-color: var(--ui-surface-low);
-}
-
-.activity-modal-overview-row h4 {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--ui-ink);
-}
-
 .activity-modal-overview-link {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
   padding: 10px 14px;
   border-radius: var(--ui-r-md);
-  border: 1px solid var(--ui-accent-soft-border);
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-  font-size: 0.82rem;
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
   text-align: left;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .activity-modal-overview-link:hover {
-  background-color: var(--ui-accent-soft-hover);
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
 }
 
 /* Flatten sections rendered inside modal scroll body so they don't repeat an
@@ -719,9 +1252,52 @@
   margin-top: 16px;
 }
 
-@media (max-width: 560px) {
-  .activity-modal-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* ---------- Responsive ---------- */
+@media (max-width: 840px) {
+  .activity-modal-scroll .activity-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .activity-modal-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .activity-basics-top { grid-template-columns: minmax(0, 1fr); }
+
+  .activity-title-row-actions { margin-left: 0; }
+
+  .activity-schedule-head { display: none; }
+
+  .activity-schedule-row,
+  .activity-schedule-list[data-times='on'] .activity-schedule-row {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 32px;
+    grid-template-areas: 'day date date remove';
   }
+
+  .activity-schedule-list[data-times='on'] .activity-schedule-row {
+    grid-template-areas: 'day date date remove' 'open open close close';
+  }
+
+  .activity-schedule-day { grid-area: day; }
+  .activity-schedule-date { grid-area: date; }
+  .activity-schedule-cell--open { grid-area: open; }
+  .activity-schedule-cell--close { grid-area: close; }
+  .activity-schedule-row > .activity-icon-button { grid-area: remove; }
+
+  .activity-schedule-cell-label { display: inline; }
+
+  .activity-lifecycle-cells { grid-template-columns: minmax(0, 1fr); }
+
+  .activity-danger-row > button { margin-left: auto; }
+}
+
+@media (max-width: 560px) {
+  .activity-panel-section { padding: 14px; }
+  .activity-panel-header { padding: 14px; }
+  .activity-panel-footer { padding: 12px 14px; justify-content: stretch; }
+  .activity-panel-footer > .activity-footer-primary { flex: 1 1 100%; justify-content: center; }
+  .activity-panel-field input,
+  .activity-panel-input,
+  .activity-schedule-input,
+  .activity-delete-input { font-size: 16px; }
+  .activity-status-grid,
+  .activity-modal-scroll .activity-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activity-modal-head-title { font-size: 0.95rem; }
 }
