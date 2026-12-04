@@ -18,7 +18,21 @@ export function initialEventRole(teamRole: TeamRole): EventRole {
   return teamRole === 'owner' ? 'owner' : teamRole === 'admin' ? 'lead' : 'runner';
 }
 export interface TeamRow { id: string; name: string; role: TeamRole; membershipKind?: 'member' | 'event_guest' }
-export interface EventRow { priorityMode?: EventPriorityMode; id: string; team_id: string; name: string; status: string; starts_at: string | null; role: EventRole | null; isGuest?: boolean; privacy?: 'low' | 'high'; canViewMemberProfiles?: boolean }
+export interface EventRow {
+  priorityMode?: EventPriorityMode;
+  id: string;
+  team_id: string;
+  name: string;
+  status: string;
+  storedStatus?: string;
+  starts_at: string | null;
+  effectiveStartsAt?: string | null;
+  effectiveEndsAt?: string | null;
+  role: EventRole | null;
+  isGuest?: boolean;
+  privacy?: 'low' | 'high';
+  canViewMemberProfiles?: boolean;
+}
 export interface WorkspaceSelection { teamId: string; eventId: string | null }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -64,7 +78,12 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
     if (!teams.some(team => team.id === activity.teamId)) teams.push({ id: activity.teamId, name: activity.teamName, role: 'member', membershipKind: 'event_guest' });
   }
   return { teams, events: spaces.events.map(activity => ({ id: activity.id, team_id: activity.teamId, name: activity.name,
-    priorityMode: activity.priorityMode ?? DEFAULT_EVENT_PRIORITY_MODE, status: activity.status, starts_at: activity.startsAt, role: activity.role, isGuest: activity.isGuest,
+    priorityMode: activity.priorityMode ?? DEFAULT_EVENT_PRIORITY_MODE, status: activity.status,
+    ...(activity.storedStatus !== undefined ? { storedStatus: activity.storedStatus } : {}),
+    starts_at: activity.startsAt,
+    ...(activity.effectiveStartsAt !== undefined ? { effectiveStartsAt: activity.effectiveStartsAt } : {}),
+    ...(activity.effectiveEndsAt !== undefined ? { effectiveEndsAt: activity.effectiveEndsAt } : {}),
+    role: activity.role, isGuest: activity.isGuest,
     privacy: activity.privacy, canViewMemberProfiles: activity.canViewMemberProfiles })) };
 }
 export async function loadAuthorizedWorkspace(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<{ teams: TeamRow[]; events: EventRow[] }> {

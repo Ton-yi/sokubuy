@@ -7,7 +7,8 @@ export type JoinRole = Exclude<TeamRole, 'owner'>;
 export type AccessSettings = { teamId: string; eventId: string | null; enabled: boolean; revision: number; joinRole: JoinRole; passphrase: string | null };
 export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
 export type AccessEventSpace = { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
-  status: string; startsAt: string | null; isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
+  status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
+  isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean };
 export type MyAccessSpaces = { teams: AccessTeamSpace[]; events: AccessEventSpace[] };
 export type AccessSettingsInput = { teamId: string; eventId: string | null; expectedRevision: number; enabled: boolean;
@@ -130,12 +131,21 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
     const row = record(value);
     const role = row.activityRole ?? row.role;
     if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(role) || !isTeamRole(row.teamRole) ||
-      typeof row.status !== 'string' || !statuses.has(row.status) || (row.startsAt !== null && !isDate(row.startsAt)) ||
+      typeof row.status !== 'string' || !statuses.has(row.status) ||
+      (row.storedStatus !== undefined && (typeof row.storedStatus !== 'string' || !statuses.has(row.storedStatus))) ||
+      (row.startsAt !== null && !isDate(row.startsAt)) ||
+      (row.effectiveStartsAt !== undefined && row.effectiveStartsAt !== null && !isDate(row.effectiveStartsAt)) ||
+      (row.effectiveEndsAt !== undefined && row.effectiveEndsAt !== null && !isDate(row.effectiveEndsAt)) ||
       typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || typeof row.isGuest !== 'boolean' ||
       !['member', 'event_guest'].includes(String(row.membershipKind)) || row.isGuest !== (row.membershipKind === 'event_guest') ||
       !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && !isEventManager(role) && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
     return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
-      priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status, startsAt: row.startsAt as string | null, isMine: row.isMine, canManage: row.canManage, isGuest: row.isGuest,
+      priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status,
+      ...(row.storedStatus !== undefined ? { storedStatus: row.storedStatus as string } : {}),
+      startsAt: row.startsAt as string | null,
+      ...(row.effectiveStartsAt !== undefined ? { effectiveStartsAt: row.effectiveStartsAt as string | null } : {}),
+      ...(row.effectiveEndsAt !== undefined ? { effectiveEndsAt: row.effectiveEndsAt as string | null } : {}),
+      isMine: row.isMine, canManage: row.canManage, isGuest: row.isGuest,
       membershipKind: row.membershipKind as 'member' | 'event_guest', privacy: row.privacy, canViewMemberProfiles: row.canViewMemberProfiles };
   });
   if (new Set(teams.map(row => row.id)).size !== teams.length || new Set(events.map(row => row.id)).size !== events.length) throw new Error('团队与活动清单出现重复资料，请重新读取。');

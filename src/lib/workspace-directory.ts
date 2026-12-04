@@ -1,4 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
+import {
+  isActivityStatus,
+  parseActivityRecordCounts,
+  type ActivityRecordCounts,
+  type ActivityStatus,
+} from './activity-lifecycle.ts';
+import type { EventDayHours } from './event-calendar.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
 import { eventRoleLabels, isEventManager, isEventRole, teamRoleLabels, type EventRole, type EventRow, type TeamRole, type TeamRow } from './workspace-selection.ts';
@@ -12,15 +20,22 @@ export interface TeamActivityEntry {
   id: string;
   name: string;
   status: string;
+  storedStatus?: ActivityStatus;
   startsAt: string | null;
+  effectiveStartsAt?: string | null;
+  effectiveEndsAt?: string | null;
+  priorityMode?: EventPriorityMode;
   days: string[];
+  daySchedules?: EventDayHours[];
   locations: ActivityLocation[];
   canEnter: boolean;
   hasFullAccess?: boolean;
   canJoin: boolean;
   joinRole?: EventRole;
   canManage: boolean;
+  canManageLifecycle?: boolean;
   membershipMode: 'legacy' | 'selected';
+  recordCounts?: ActivityRecordCounts;
 }
 export interface TeamActivityDirectory {
   teamId: string;
@@ -41,6 +56,14 @@ const validLocation = (value: unknown): value is ActivityLocation => {
   if (!value || typeof value !== 'object') return false;
   const location = value as Record<string, unknown>;
   return nonempty(location.venueName) && Array.isArray(location.hallNames) && location.hallNames.every(nonempty);
+};
+const validClockOrNull = (value: unknown): value is string | null =>
+  value === null || (typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/u.test(value));
+const validDaySchedule = (value: unknown): value is EventDayHours => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return validDay(row.date) && validClockOrNull(row.openTime) && validClockOrNull(row.closeTime)
+    && typeof row.revision === 'string' && /^\d+$/u.test(row.revision);
 };
 
 export function teamDirectoryTab(team: TeamRow): TeamDirectoryTab {
@@ -155,23 +178,41 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
   const events: TeamActivityEntry[] = [];
   for (const entry of row.events) {
     if (!entry || !isAccountId(entry.id) || seen.has(entry.id) || !nonempty(entry.name) || !statuses.has(entry.status) ||
-      !dateOrNull(entry.startsAt) || !Array.isArray(entry.days) || !entry.days.every(validDay) ||
-      new Set(entry.days).size !== entry.days.length || typeof entry.canEnter !== 'boolean' ||
+      (entry.storedStatus !== undefined && !isActivityStatus(entry.storedStatus)) ||
+      !dateOrNull(entry.startsAt) ||
+      (entry.effectiveStartsAt !== undefined && !dateOrNull(entry.effectiveStartsAt)) ||
+      (entry.effectiveEndsAt !== undefined && !dateOrNull(entry.effectiveEndsAt)) ||
+      !Array.isArray(entry.days) || !entry.days.every(validDay) ||
+      new Set(entry.days).size !== entry.days.length ||
+      (entry.daySchedules !== undefined && (!Array.isArray(entry.daySchedules) || !entry.daySchedules.every(validDaySchedule))) ||
+      typeof entry.canEnter !== 'boolean' ||
       (entry.hasFullAccess !== undefined && typeof entry.hasFullAccess !== 'boolean') ||
       (entry.hasFullAccess === true && !entry.canEnter) ||
       (entry.canJoin !== undefined && typeof entry.canJoin !== 'boolean') ||
       (entry.joinRole !== undefined && entry.joinRole !== null && (!isEventRole(entry.joinRole) || entry.canJoin !== true)) ||
       (entry.locations !== undefined && (!Array.isArray(entry.locations) || !entry.locations.every(validLocation))) ||
       typeof entry.canManage !== 'boolean' || (entry.canManage && !entry.canEnter) ||
+      (entry.canManageLifecycle !== undefined && typeof entry.canManageLifecycle !== 'boolean') ||
       (entry.membershipMode !== 'legacy' && entry.membershipMode !== 'selected')) throw invalid();
+    const recordCounts = entry.recordCounts !== undefined ? parseActivityRecordCounts(entry.recordCounts) : undefined;
     seen.add(entry.id);
-    events.push({ id: entry.id, name: entry.name, status: entry.status, startsAt: entry.startsAt,
-      days: [...entry.days].sort(), locations: (entry.locations ?? []).map(({ venueName, hallNames }: ActivityLocation) => ({ venueName, hallNames: [...hallNames] })),
+    events.push({ id: entry.id, name: entry.name, status: entry.status,
+      ...(entry.storedStatus !== undefined ? { storedStatus: entry.storedStatus } : {}),
+      startsAt: entry.startsAt,
+      ...(entry.effectiveStartsAt !== undefined ? { effectiveStartsAt: entry.effectiveStartsAt } : {}),
+      ...(entry.effectiveEndsAt !== undefined ? { effectiveEndsAt: entry.effectiveEndsAt } : {}),
+      ...(entry.priorityMode !== undefined ? { priorityMode: decodeEventPriorityMode(entry.priorityMode) } : {}),
+      days: [...entry.days].sort(),
+      ...(entry.daySchedules !== undefined ? { daySchedules: entry.daySchedules.map((item: EventDayHours) => ({ ...item })) } : {}),
+      locations: (entry.locations ?? []).map(({ venueName, hallNames }: ActivityLocation) => ({ venueName, hallNames: [...hallNames] })),
       canEnter: entry.canEnter,
       ...(typeof entry.hasFullAccess === 'boolean' ? { hasFullAccess: entry.hasFullAccess } : {}),
       canJoin: entry.canJoin === true,
       ...(entry.joinRole != null ? { joinRole: entry.joinRole } : {}),
-      canManage: entry.canManage, membershipMode: entry.membershipMode });
+      canManage: entry.canManage,
+      ...(typeof entry.canManageLifecycle === 'boolean' ? { canManageLifecycle: entry.canManageLifecycle } : {}),
+      membershipMode: entry.membershipMode,
+      ...(recordCounts !== undefined ? { recordCounts } : {}) });
   }
   return { teamId, teamName: row.teamName, teamRole: row.teamRole as TeamRole, canManage: row.canManage, events };
 }
