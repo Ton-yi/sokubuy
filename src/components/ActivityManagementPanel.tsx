@@ -11,7 +11,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogScrollBody,
-  DialogStickyFooter,
   DialogTabsBar,
   DialogTitle,
   SegmentedControl,
@@ -1150,14 +1149,22 @@ export function ActivityManagementModal({
               onValueChange={next => setTab(next as ActivityModalTab)}
               className="flex min-h-0 flex-1 flex-col"
             >
-              <DialogTabsBar hideScrollbar className="activity-modal-tabs">
-                <TabsList variant="underline" className="border-b-0" aria-label="活动管理分页">
-                  <TabsTrigger value="overview">概览</TabsTrigger>
-                  <TabsTrigger value="basics">基本信息</TabsTrigger>
-                  {canManage && <TabsTrigger value="schedule">举办日程</TabsTrigger>}
-                  {canManage && <TabsTrigger value="sharing">分享规则</TabsTrigger>}
-                  {canManageLifecycle && <TabsTrigger value="danger">归档与删除</TabsTrigger>}
-                </TabsList>
+              <DialogTabsBar className="activity-modal-tabs">
+                <div className="activity-modal-tabs-scroll">
+                  <TabsList variant="underline" className="border-b-0" aria-label="活动管理分页">
+                    <TabsTrigger value="overview">概览</TabsTrigger>
+                    <TabsTrigger value="basics">基本信息</TabsTrigger>
+                    {canManage && <TabsTrigger value="schedule">举办日程</TabsTrigger>}
+                    {canManage && <TabsTrigger value="sharing">分享规则</TabsTrigger>}
+                    {canManageLifecycle && <TabsTrigger value="danger">归档与删除</TabsTrigger>}
+                  </TabsList>
+                </div>
+                {onOpenEvent && (
+                  <Button variant="secondary" size="sm" scene="crisp" className="activity-modal-enter-btn"
+                    onClick={() => onOpenEvent(event.id)}>
+                    <ArrowRight size={13} aria-hidden="true" />进入活动
+                  </Button>
+                )}
               </DialogTabsBar>
               <DialogScrollBody hideScrollbar className="activity-modal-scroll">
                 <TabsContent keepMounted value="overview" className="mt-0">
@@ -1189,15 +1196,6 @@ export function ActivityManagementModal({
                 )}
               </DialogScrollBody>
             </Tabs>
-
-            <DialogStickyFooter>
-              {onOpenEvent && (
-                <Button variant="secondary" size="sm" scene="crisp" onClick={() => onOpenEvent(event.id)}>
-                  <ArrowRight size={13} aria-hidden="true" />进入活动
-                </Button>
-              )}
-              <Button variant="ghost" size="sm" scene="crisp" onClick={() => onOpenChange(false)}>关闭</Button>
-            </DialogStickyFooter>
           </>
         )}
       </DialogContent>

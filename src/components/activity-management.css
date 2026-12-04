@@ -1119,19 +1119,35 @@ label.activity-member-item:has(input:disabled) {
 
 /* Scroll areas: keep scrolling (wheel / touch / keyboard) but hide scrollbars */
 .activity-modal-scroll,
-.activity-modal-tabs {
+.activity-modal-tabs-scroll {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
 
 .activity-modal-scroll::-webkit-scrollbar,
-.activity-modal-tabs::-webkit-scrollbar {
+.activity-modal-tabs-scroll::-webkit-scrollbar {
   display: none;
 }
 
 .activity-modal-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.activity-modal-tabs-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+.activity-modal-enter-btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* keepMounted tab panels: inactive ones carry the `hidden` attribute */
