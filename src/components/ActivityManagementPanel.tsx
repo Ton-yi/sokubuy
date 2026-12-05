@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, Plus, Save, Settings2, Share2, Shield, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, ImageIcon, Plus, Save, Settings2, Share2, Shield, Trash2 } from 'lucide-react';
 import {
   Button,
   Dialog,
@@ -76,6 +76,8 @@ import {
 } from '../lib/event-calendar.ts';
 import { operationId } from '../lib/id.ts';
 import type { TeamActivityEntry } from '../lib/workspace-directory.ts';
+import { setEventBanner, uploadAndSaveEventBanner } from '../lib/event-banner.ts';
+import { EventBannerArt, EventBannerEditor } from './EventBannerCropDialog.tsx';
 import './activity-management.css';
 
 const FIELD_MODES: readonly CustomerPortalFieldMode[] = ['hidden', 'optional', 'required'];
@@ -105,6 +107,7 @@ export interface ActivitySettingsPanelProps {
     canManage: boolean;
     canManageLifecycle?: boolean;
     recordCounts?: ActivityRecordCounts;
+    bannerPath?: string | null;
   };
   disabled?: boolean;
   showScheduleEditor?: boolean;
@@ -121,8 +124,12 @@ export interface ActivityManagementModalProps {
   userId: string;
   teamId: string;
   event: TeamActivityEntry | null;
+  /** Signed URL of the event banner, when one is stored and already signed. */
+  bannerUrl?: string | null | undefined;
   disabled?: boolean;
   onUpdated: () => void;
+  /** Banner upload/removal refreshes the directory without closing the dialog. Defaults to `onUpdated`. */
+  onBannerChanged?: () => void;
   onDeleted: (eventId: string) => void;
   onOpenEvent?: (eventId: string) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -243,6 +250,95 @@ function nextIsoDate(value: string | undefined): string {
   if (!match) return '';
   const next = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1));
   return Number.isNaN(next.getTime()) ? '' : next.toISOString().slice(0, 10);
+}
+
+// ---------- Banner (16:9 display image) ----------
+
+type BannerOverride =
+  | { kind: 'uploaded'; path: string; url: string }
+  | { kind: 'removed'; previousPath: string | null };
+
+function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onChanged, onBusy }: {
+  client: SupabaseClient; userId: string; teamId: string;
+  event: ActivitySettingsPanelProps['event'];
+  bannerUrl: string | null | undefined;
+  disabled: boolean;
+  onChanged: () => void;
+  onBusy: (busy: boolean) => void;
+}) {
+  const [working, setWorking] = useState<'upload' | 'remove' | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [override, setOverride] = useState<BannerOverride | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+  const storedPath = event.bannerPath ?? null;
+
+  useEffect(() => () => { controllerRef.current?.abort(); }, []);
+  useEffect(() => {
+    setError(''); setNotice(''); setOverride(null);
+  }, [event.id]);
+  // The fresh local preview is released once the directory delivers the signed URL for it.
+  useEffect(() => () => {
+    if (override?.kind === 'uploaded') URL.revokeObjectURL(override.url);
+  }, [override]);
+  useEffect(() => {
+    if (override?.kind === 'uploaded' && storedPath === override.path && bannerUrl) setOverride(null);
+    if (override?.kind === 'removed' && storedPath !== override.previousPath) setOverride(null);
+  }, [override, storedPath, bannerUrl]);
+
+  const removedLocally = override?.kind === 'removed';
+  const uploaded = override?.kind === 'uploaded' ? override : null;
+  const displayUrl = removedLocally ? null : uploaded ? uploaded.url : bannerUrl;
+  const hasBanner = removedLocally ? false : Boolean(uploaded || storedPath);
+
+  async function run(kind: 'upload' | 'remove', action: (signal: AbortSignal) => Promise<void>) {
+    if (working || disabled) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setWorking(kind); setError(''); setNotice(''); onBusy(true);
+    try {
+      await action(controller.signal);
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : kind === 'upload' ? '横幅上传未完成，请重试。' : '横幅移除未完成，请重试。');
+      }
+    } finally {
+      if (controllerRef.current === controller) controllerRef.current = null;
+      setWorking(null); onBusy(false);
+    }
+  }
+
+  const upload = (file: File) => run('upload', async signal => {
+    const result = await uploadAndSaveEventBanner(client, userId, teamId, event.id, file, signal);
+    if (signal.aborted) return;
+    setOverride({ kind: 'uploaded', path: result.bannerPath, url: URL.createObjectURL(file) });
+    setNotice('活动横幅已更新，团队活动目录会同步显示。');
+    onChanged();
+  });
+
+  const remove = () => run('remove', async signal => {
+    await setEventBanner(client, userId, teamId, event.id, null, signal);
+    if (signal.aborted) return;
+    setOverride({ kind: 'removed', previousPath: storedPath });
+    setNotice('已移除活动横幅，卡片将显示默认色块。');
+    onChanged();
+  });
+
+  return (
+    <section className="activity-panel-section activity-banner-section" aria-labelledby={`${event.id}-banner`}>
+      <div className="activity-panel-section-heading">
+        <h3 id={`${event.id}-banner`}><ImageIcon size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />活动展示横幅（16:9）</h3>
+        <small>显示在团队活动卡片、列表缩略图与详情顶部</small>
+      </div>
+      <EventBannerEditor eventId={event.id} eventName={event.name} url={displayUrl} hasBanner={hasBanner}
+        disabled={disabled} working={working}
+        onCropped={file => void upload(file)} onRemove={() => void remove()} />
+      {error && <p className="activity-panel-alert" role="alert">{error}</p>}
+      {notice && !error && <p className="activity-panel-help" role="status">{notice}</p>}
+      <p className="activity-panel-help">支持 JPG、PNG、WebP；裁切后以 1280 × 720 保存。可直接把图片拖到预览上，或选中预览后粘贴。</p>
+    </section>
+  );
 }
 
 // ---------- ActivitySettingsPanel ----------
@@ -1084,18 +1180,26 @@ function OverviewTab({ event, onOpenEvent }: { event: TeamActivityEntry; onOpenE
   );
 }
 
-export function ActivityManagementModal({
-  open, onOpenChange, client, userId, teamId, event, disabled = false,
-  onUpdated, onDeleted, onOpenEvent, onBusyChange,
-}: ActivityManagementModalProps) {
-  const [tab, setTab] = useState<ActivityModalTab>('overview');
-  useEffect(() => { setTab('overview'); }, [event?.id, open]);
+type ActivityManagementTabsProps = {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  event: TeamActivityEntry;
+  bannerUrl?: string | null | undefined;
+  disabled?: boolean;
+  onUpdated: () => void;
+  onBannerChanged?: (() => void) | undefined;
+  onDeleted: (eventId: string) => void;
+  /** Optional "进入活动" shortcut rendered at the end of the tab bar. */
+  onEnterEvent?: (() => void) | undefined;
+  /** Opens the full customer-portal page (overview shortcut + sharing tab link). */
+  onOpenPortalLinks?: (() => void) | undefined;
+  onBusyChange?: ((busy: boolean) => void) | undefined;
+  className?: string;
+};
 
-  const notifyBusy = (busy: boolean) => { onBusyChange?.(busy); };
-  const canManage = event?.canManage ?? false;
-  const canManageLifecycle = event ? (event.canManageLifecycle ?? event.canManage) : false;
-
-  const subsectionEvent = event ? {
+function toSectionEvent(event: TeamActivityEntry): ActivitySettingsPanelProps['event'] {
+  return {
     id: event.id,
     name: event.name,
     status: event.status,
@@ -1107,12 +1211,136 @@ export function ActivityManagementModal({
     canManage: event.canManage,
     ...(event.canManageLifecycle !== undefined ? { canManageLifecycle: event.canManageLifecycle } : {}),
     ...(event.recordCounts !== undefined ? { recordCounts: event.recordCounts } : {}),
-  } as ActivitySettingsPanelProps['event'] : null;
+    ...(event.bannerPath !== undefined ? { bannerPath: event.bannerPath } : {}),
+  };
+}
 
+/**
+ * Shared tabbed management body (tab bar + scrolling panels). Used by the dialog and by the
+ * master-detail pane in the team directory, so both stay identical. Key it by event id to
+ * reset the selected tab when the activity changes.
+ */
+export function ActivityManagementTabs({
+  client, userId, teamId, event, bannerUrl, disabled = false,
+  onUpdated, onBannerChanged, onDeleted, onEnterEvent, onOpenPortalLinks, onBusyChange, className,
+}: ActivityManagementTabsProps) {
+  const [tab, setTab] = useState<ActivityModalTab>('overview');
+  useEffect(() => { setTab('overview'); }, [event.id]);
+  const notifyBusy = (busy: boolean) => { onBusyChange?.(busy); };
+  const canManage = event.canManage;
+  const canManageLifecycle = event.canManageLifecycle ?? event.canManage;
+  const sectionEvent = toSectionEvent(event);
+
+  return (
+    // All panels stay mounted (keepMounted) so schedule / sharing data loads once, and the
+    // fixed-height frame never resizes or flashes a loading box when switching tabs.
+    <Tabs value={tab} onValueChange={next => setTab(next as ActivityModalTab)}
+      className={`flex min-h-0 flex-1 flex-col${className ? ` ${className}` : ''}`}>
+      <DialogTabsBar className="activity-modal-tabs">
+        <div className="activity-modal-tabs-scroll">
+          <TabsList variant="underline" className="border-b-0" aria-label="活动管理分页">
+            <TabsTrigger value="overview">概览</TabsTrigger>
+            <TabsTrigger value="basics">基本信息</TabsTrigger>
+            {canManage && <TabsTrigger value="schedule">举办日程</TabsTrigger>}
+            {canManage && <TabsTrigger value="sharing">分享规则</TabsTrigger>}
+            {canManageLifecycle && <TabsTrigger value="danger">归档与删除</TabsTrigger>}
+          </TabsList>
+        </div>
+        {onEnterEvent && (
+          <Button variant="secondary" size="sm" scene="crisp" className="activity-modal-enter-btn" onClick={onEnterEvent}>
+            <ArrowRight size={13} aria-hidden="true" />进入活动
+          </Button>
+        )}
+      </DialogTabsBar>
+      <DialogScrollBody hideScrollbar className="activity-modal-scroll">
+        <TabsContent keepMounted value="overview" className="mt-0">
+          <OverviewTab event={event} {...(onOpenPortalLinks ? { onOpenEvent: () => onOpenPortalLinks() } : {})} />
+        </TabsContent>
+        <TabsContent keepMounted value="basics" className="mt-0">
+          {canManageLifecycle && (
+            <BannerSection client={client} userId={userId} teamId={teamId} event={sectionEvent} bannerUrl={bannerUrl}
+              disabled={disabled} onChanged={onBannerChanged ?? onUpdated} onBusy={notifyBusy} />
+          )}
+          <BasicAndStatusSection client={client} userId={userId} teamId={teamId}
+            event={sectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
+        </TabsContent>
+        {canManage && (
+          <TabsContent keepMounted value="schedule" className="mt-0">
+            <ScheduleEditorSection client={client} userId={userId} teamId={teamId}
+              event={sectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
+          </TabsContent>
+        )}
+        {canManage && (
+          <TabsContent keepMounted value="sharing" className="mt-0">
+            <PortalDefaultsSection client={client} userId={userId} teamId={teamId}
+              event={sectionEvent} disabled={disabled} onBusy={notifyBusy}
+              {...(onOpenPortalLinks ? { onOpenPortalLinks } : {})} />
+          </TabsContent>
+        )}
+        {canManageLifecycle && (
+          <TabsContent keepMounted value="danger" className="mt-0">
+            <DangerSection client={client} userId={userId} teamId={teamId}
+              event={sectionEvent} disabled={disabled}
+              onUpdated={onUpdated} onDeleted={onDeleted} onBusy={notifyBusy} />
+          </TabsContent>
+        )}
+      </DialogScrollBody>
+    </Tabs>
+  );
+}
+
+function ActivityHeadSummary({ event }: { event: TeamActivityEntry }) {
+  return (
+    <div className="activity-modal-head-top">
+      <span className="activity-pill" data-tone={activityStatusTone(event.status)}>{activityStatusLabel(event.status)}</span>
+      <span className="activity-modal-head-meta">
+        {event.days?.length ? `${event.days.length} 天` : '日期待定'}
+        {event.priorityMode && ` · ${EVENT_PRIORITY_MODE_LABELS[event.priorityMode]}`}
+      </span>
+    </div>
+  );
+}
+
+export interface ActivityManagementPaneProps extends Omit<ActivityManagementTabsProps, 'onEnterEvent' | 'className'> {
+  /** Primary "进入活动" action in the pane header. */
+  onEnterEvent?: (() => void) | undefined;
+  enterLabel?: string;
+}
+
+/** Master-detail right column: 3:1 banner header + the shared tabbed management body. */
+export function ActivityManagementPane({ onEnterEvent, enterLabel = '进入活动', ...props }: ActivityManagementPaneProps) {
+  const { event, bannerUrl } = props;
+  return (
+    <section className="activity-pane" aria-label={`管理 ${event.name}`}>
+      <header className="activity-pane-header">
+        <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} size="hero" ratio="strip" className="activity-pane-banner" />
+        <div className="activity-pane-head">
+          <div className="activity-modal-head-text">
+            <ActivityHeadSummary event={event} />
+            <h2 className="activity-pane-title">{event.name}</h2>
+            <p className="activity-modal-head-desc">{formatRecordCountsSummary(event.recordCounts)}</p>
+          </div>
+          {onEnterEvent && (
+            <Button variant="primary" size="sm" scene="crisp" className="activity-pane-enter" onClick={onEnterEvent}>
+              {enterLabel}<ArrowRight size={13} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      </header>
+      <ActivityManagementTabs {...props} className="activity-pane-tabs" />
+    </section>
+  );
+}
+
+export function ActivityManagementModal({
+  open, onOpenChange, client, userId, teamId, event, bannerUrl, disabled = false,
+  onUpdated, onBannerChanged, onDeleted, onOpenEvent, onBusyChange,
+}: ActivityManagementModalProps) {
+  const openEvent = event && onOpenEvent ? () => onOpenEvent(event.id) : undefined;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl" scene="crisp" scrollable fixedHeight showClose>
-        {!event || !subsectionEvent ? (
+        {!event ? (
           <>
             <DialogCompactHeader>
               <DialogTitle>活动设置</DialogTitle>
@@ -1125,15 +1353,11 @@ export function ActivityManagementModal({
           <>
             <DialogCompactHeader>
               <div className="activity-modal-header">
-                <div className="activity-modal-icon" aria-hidden="true"><CalendarDays size={18} /></div>
+                {bannerUrl
+                  ? <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} size="mini" className="activity-modal-banner-thumb" />
+                  : <div className="activity-modal-icon" aria-hidden="true"><CalendarDays size={18} /></div>}
                 <div className="activity-modal-head-text">
-                  <div className="activity-modal-head-top">
-                    <span className="activity-pill" data-tone={activityStatusTone(event.status)}>{activityStatusLabel(event.status)}</span>
-                    <span className="activity-modal-head-meta">
-                      {event.days?.length ? `${event.days.length} 天` : '日期待定'}
-                      {event.priorityMode && ` · ${EVENT_PRIORITY_MODE_LABELS[event.priorityMode]}`}
-                    </span>
-                  </div>
+                  <ActivityHeadSummary event={event} />
                   <DialogTitle className="activity-modal-head-title">{event.name}</DialogTitle>
                   <DialogDescription className="activity-modal-head-desc">
                     {formatRecordCountsSummary(event.recordCounts)}
@@ -1141,61 +1365,10 @@ export function ActivityManagementModal({
                 </div>
               </div>
             </DialogCompactHeader>
-
-            {/* All panels stay mounted (keepMounted) so schedule / sharing data loads once on open,
-                and the fixed-height dialog never resizes or flashes a loading box when switching tabs. */}
-            <Tabs
-              value={tab}
-              onValueChange={next => setTab(next as ActivityModalTab)}
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <DialogTabsBar className="activity-modal-tabs">
-                <div className="activity-modal-tabs-scroll">
-                  <TabsList variant="underline" className="border-b-0" aria-label="活动管理分页">
-                    <TabsTrigger value="overview">概览</TabsTrigger>
-                    <TabsTrigger value="basics">基本信息</TabsTrigger>
-                    {canManage && <TabsTrigger value="schedule">举办日程</TabsTrigger>}
-                    {canManage && <TabsTrigger value="sharing">分享规则</TabsTrigger>}
-                    {canManageLifecycle && <TabsTrigger value="danger">归档与删除</TabsTrigger>}
-                  </TabsList>
-                </div>
-                {onOpenEvent && (
-                  <Button variant="secondary" size="sm" scene="crisp" className="activity-modal-enter-btn"
-                    onClick={() => onOpenEvent(event.id)}>
-                    <ArrowRight size={13} aria-hidden="true" />进入活动
-                  </Button>
-                )}
-              </DialogTabsBar>
-              <DialogScrollBody hideScrollbar className="activity-modal-scroll">
-                <TabsContent keepMounted value="overview" className="mt-0">
-                  <OverviewTab event={event} {...(onOpenEvent ? { onOpenEvent } : {})} />
-                </TabsContent>
-                <TabsContent keepMounted value="basics" className="mt-0">
-                  <BasicAndStatusSection client={client} userId={userId} teamId={teamId}
-                    event={subsectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
-                </TabsContent>
-                {canManage && (
-                  <TabsContent keepMounted value="schedule" className="mt-0">
-                    <ScheduleEditorSection client={client} userId={userId} teamId={teamId}
-                      event={subsectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
-                  </TabsContent>
-                )}
-                {canManage && (
-                  <TabsContent keepMounted value="sharing" className="mt-0">
-                    <PortalDefaultsSection client={client} userId={userId} teamId={teamId}
-                      event={subsectionEvent} disabled={disabled} onBusy={notifyBusy}
-                      {...(onOpenEvent ? { onOpenPortalLinks: () => onOpenEvent(event.id) } : {})} />
-                  </TabsContent>
-                )}
-                {canManageLifecycle && (
-                  <TabsContent keepMounted value="danger" className="mt-0">
-                    <DangerSection client={client} userId={userId} teamId={teamId}
-                      event={subsectionEvent} disabled={disabled}
-                      onUpdated={onUpdated} onDeleted={onDeleted} onBusy={notifyBusy} />
-                  </TabsContent>
-                )}
-              </DialogScrollBody>
-            </Tabs>
+            <ActivityManagementTabs key={event.id} client={client} userId={userId} teamId={teamId} event={event}
+              bannerUrl={bannerUrl} disabled={disabled}
+              onUpdated={onUpdated} onBannerChanged={onBannerChanged} onDeleted={onDeleted}
+              onEnterEvent={openEvent} onOpenPortalLinks={openEvent} onBusyChange={onBusyChange} />
           </>
         )}
       </DialogContent>

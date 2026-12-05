@@ -47,6 +47,7 @@
 .workspace-directory-heading-right {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -183,12 +184,15 @@
 }
 
 .workspace-directory-card {
+  position: relative;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
-  padding: 16px;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
   border: var(--ui-card-border-width) solid var(--ui-card-border-color);
   border-radius: var(--ui-r-lg);
   background-color: var(--ui-card-bg);
@@ -373,7 +377,25 @@ button.workspace-directory-card:active:not(:disabled) {
   border: 1px solid var(--ui-border-subtle);
 }
 
-.workspace-directory-batch-slot input[type='checkbox'] {
+/* In banner cards the checkbox floats over the banner's top-left corner: zero layout shift. */
+.workspace-directory-card-banner .workspace-directory-batch-slot {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ui-r-sm);
+  border-color: color-mix(in oklch, oklch(1 0 0) 45%, transparent);
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 78%, transparent);
+  box-shadow: 0 2px 10px oklch(0 0 0 / 0.16);
+  backdrop-filter: blur(10px) saturate(1.4);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+}
+
+.workspace-directory-batch-slot input[type='checkbox'],
+.workspace-directory-table input[type='checkbox'],
+.workspace-directory-master-check input[type='checkbox'] {
   flex: none;
   width: 18px;
   height: 18px;
@@ -383,7 +405,8 @@ button.workspace-directory-card:active:not(:disabled) {
   cursor: pointer;
 }
 
-.workspace-directory-card.is-batch.is-disabled .workspace-directory-batch-slot input[type='checkbox'] {
+.workspace-directory-card.is-batch.is-disabled .workspace-directory-batch-slot input[type='checkbox'],
+.workspace-directory input[type='checkbox']:disabled {
   cursor: not-allowed;
 }
 
@@ -704,6 +727,603 @@ button.workspace-directory-card:hover:not(:disabled) .workspace-directory-card-a
 .activity-join-error-stack .workspace-directory-error {
   width: 100%;
   margin: 0;
+}
+
+/* ==========================================================================
+   Multi-view directory: view switch, 16:9 banner cards, dense list, split.
+   ========================================================================== */
+.workspace-directory-view-switch {
+  flex: none;
+}
+
+.workspace-directory-view-switch > * {
+  min-width: 34px;
+  justify-content: center;
+}
+
+.workspace-directory-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ----- View A: 16:9 banner cards ----- */
+.workspace-directory-card-banner {
+  position: relative;
+  display: block;
+  flex: none;
+  overflow: hidden;
+}
+
+.workspace-directory-card-banner .event-banner-art-image {
+  transition: opacity var(--ui-dur-base) var(--ui-ease-snappy), transform 420ms var(--ui-ease-snappy);
+}
+
+button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
+.workspace-directory-card-manage:not(.is-batch):hover .event-banner-art-image,
+.workspace-directory-card-joinable:not(.is-batch):hover .event-banner-art-image {
+  transform: scale(1.03);
+}
+
+.workspace-directory-card-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+}
+
+.workspace-directory-card-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* Frosted overlay pill: readable on both bright and dark banner photos. */
+.workspace-directory-status.is-overlay {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  padding: 3px 9px;
+  border-color: color-mix(in oklch, oklch(1 0 0) 45%, transparent);
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 80%, transparent);
+  color: var(--ui-ink);
+  box-shadow: 0 2px 10px oklch(0 0 0 / 0.16);
+  backdrop-filter: blur(10px) saturate(1.4);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+}
+
+.workspace-directory-status.is-overlay[data-tone='ok'],
+.workspace-directory-status.is-overlay[data-status='active'] {
+  background-color: color-mix(in oklch, var(--ui-ok-bg) 84%, transparent);
+  color: var(--ui-ok-fg);
+}
+
+.workspace-directory-status.is-overlay[data-tone='info'] {
+  background-color: color-mix(in oklch, var(--ui-info-bg) 84%, transparent);
+  color: var(--ui-info-fg);
+}
+
+.workspace-directory-status.is-overlay[data-tone='warn'] {
+  background-color: color-mix(in oklch, var(--ui-warn-bg) 84%, transparent);
+  color: var(--ui-warn-fg);
+}
+
+/* ----- View B: dense sortable list ----- */
+.workspace-directory-table-wrap {
+  overflow: hidden;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.workspace-directory-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+}
+
+.workspace-directory-table thead th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.workspace-directory-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-sort:hover {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.workspace-directory-sort[data-active] {
+  color: var(--ui-accent);
+}
+
+.workspace-directory-sort-idle {
+  opacity: 0.45;
+}
+
+.workspace-directory-table tbody td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  vertical-align: middle;
+}
+
+.workspace-directory-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.workspace-directory-row {
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-row:hover {
+  background-color: var(--ui-surface-low);
+}
+
+.workspace-directory-row.is-batch {
+  cursor: pointer;
+  user-select: none;
+}
+
+.workspace-directory-row.is-batch.is-disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.workspace-directory-row.is-selected,
+.workspace-directory-row.is-selected:hover {
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 70%, transparent);
+}
+
+.workspace-directory-row:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.workspace-directory-col-check {
+  width: 42px;
+}
+
+.workspace-directory-table .workspace-directory-col-check {
+  padding-right: 0;
+}
+
+.workspace-directory-col-status,
+.workspace-directory-col-date {
+  white-space: nowrap;
+}
+
+.workspace-directory-col-date {
+  color: var(--ui-ink-secondary);
+}
+
+.workspace-directory-table thead .workspace-directory-col-actions,
+.workspace-directory-table tbody .workspace-directory-col-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.workspace-directory-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.workspace-directory-thumb.event-banner-art {
+  flex: none;
+  width: 48px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--ui-border-hairline);
+}
+
+.workspace-directory-row-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.workspace-directory-row-text strong {
+  color: var(--ui-ink);
+  font-size: 0.84rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.workspace-directory-row-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.workspace-directory-row-date-inline {
+  display: none;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.workspace-directory-records-cell {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.workspace-directory-counts {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.workspace-directory-counts b {
+  margin-right: 2px;
+  color: var(--ui-ink);
+  font-weight: 700;
+}
+
+.workspace-directory-counts-empty {
+  color: var(--ui-ink-subtle);
+  font-size: 0.74rem;
+}
+
+.workspace-directory-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.workspace-directory-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-icon-btn:hover:not(:disabled) {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.workspace-directory-icon-btn[data-tone='danger']:hover:not(:disabled) {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.workspace-directory-row.is-batch .workspace-directory-row-actions {
+  pointer-events: none;
+  opacity: 0.45;
+}
+
+/* ----- View C: master-detail split ----- */
+.workspace-directory-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.workspace-directory-master {
+  min-width: 0;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+  scrollbar-width: thin;
+}
+
+.workspace-directory-master ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.workspace-directory-master-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--ui-r-md);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-master-row:hover {
+  background-color: var(--ui-surface-low);
+}
+
+.workspace-directory-master-row.is-current {
+  background-color: var(--ui-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
+}
+
+.workspace-directory-master-row.is-selected:not(.is-current) {
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 55%, transparent);
+}
+
+.workspace-directory-master-row.is-disabled .workspace-directory-master-check {
+  opacity: 0.5;
+}
+
+.workspace-directory-master-check {
+  display: inline-flex;
+  flex: none;
+  padding-left: 8px;
+}
+
+.workspace-directory-master-item {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--ui-r-md);
+  background: none;
+  color: var(--ui-ink);
+  font: inherit;
+  text-align: left;
+}
+
+.workspace-directory-master-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.workspace-directory-master-thumb.event-banner-art {
+  flex: none;
+  width: 64px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--ui-border-hairline);
+}
+
+.workspace-directory-master-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.workspace-directory-master-text strong {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-size: 0.84rem;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.workspace-directory-master-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.workspace-directory-detail {
+  min-width: 0;
+  height: min(720px, calc(100dvh - 120px));
+  min-height: 460px;
+}
+
+.workspace-directory-detail > .workspace-directory-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.workspace-directory-detail-card {
+  height: 100%;
+  overflow-y: auto;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.workspace-directory-detail-body {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 20px;
+}
+
+.workspace-directory-detail-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.workspace-directory-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (min-width: 1024px) {
+  .workspace-directory-split {
+    grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
+    align-items: stretch;
+    height: min(780px, calc(100dvh - 140px));
+    min-height: 520px;
+  }
+
+  .workspace-directory-master {
+    max-height: none;
+    height: 100%;
+  }
+
+  .workspace-directory-detail {
+    height: 100%;
+    min-height: 0;
+  }
+}
+
+/* Phones: list rows collapse into compact stacked cards with no horizontal overflow. */
+@media (max-width: 639.98px) {
+  .workspace-directory-heading-right {
+    width: 100%;
+  }
+
+  .workspace-directory-view-switch {
+    margin-left: auto;
+  }
+
+  .workspace-directory-table,
+  .workspace-directory-table thead,
+  .workspace-directory-table tbody {
+    display: block;
+  }
+
+  .workspace-directory-table thead {
+    border-bottom: 1px solid var(--ui-border-hairline);
+    background-color: var(--ui-surface-low);
+  }
+
+  .workspace-directory-table thead tr {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    padding: 8px 12px;
+  }
+
+  .workspace-directory-table thead th {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .workspace-directory-table thead .workspace-directory-col-actions {
+    display: none;
+  }
+
+  .workspace-directory-table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'main main actions'
+      'status records records';
+    align-items: center;
+    gap: 8px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--ui-border-hairline);
+  }
+
+  .workspace-directory-table[data-batch] tbody tr {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check main main actions'
+      'check status records records';
+  }
+
+  .workspace-directory-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .workspace-directory-table tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .workspace-directory-table tbody .workspace-directory-col-check { grid-area: check; width: auto; }
+  .workspace-directory-table tbody .workspace-directory-col-name { grid-area: main; }
+  .workspace-directory-table tbody .workspace-directory-col-status { grid-area: status; }
+  .workspace-directory-table tbody .workspace-directory-col-records { grid-area: records; }
+  .workspace-directory-table tbody .workspace-directory-col-actions { grid-area: actions; align-self: start; }
+  .workspace-directory-table tbody .workspace-directory-col-date { display: none; }
+
+  .workspace-directory-row-date-inline {
+    display: inline;
+  }
+
+  .workspace-directory-counts {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .workspace-directory-row-actions {
+    flex-wrap: wrap;
+  }
+
+  .workspace-directory-detail {
+    height: auto;
+    min-height: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-directory-card-banner .event-banner-art-image {
+    transition: none;
+  }
+
+  button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
+  .workspace-directory-card-manage:not(.is-batch):hover .event-banner-art-image,
+  .workspace-directory-card-joinable:not(.is-batch):hover .event-banner-art-image {
+    transform: none;
+  }
 }
 
 @media (max-width: 560px) {
