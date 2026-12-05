@@ -79,6 +79,7 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
     if (!teams.some(team => team.id === activity.teamId)) teams.push({ id: activity.teamId, name: activity.teamName, role: 'member', membershipKind: 'event_guest' });
   }
   return { teams, events: spaces.events.map(activity => ({ id: activity.id, team_id: activity.teamId, name: activity.name,
+    ...(activity.bannerPath !== undefined ? { bannerPath: activity.bannerPath } : {}),
     priorityMode: activity.priorityMode ?? DEFAULT_EVENT_PRIORITY_MODE, status: activity.status,
     ...(activity.storedStatus !== undefined ? { storedStatus: activity.storedStatus } : {}),
     starts_at: activity.startsAt,

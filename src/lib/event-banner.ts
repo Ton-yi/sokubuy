@@ -1,4 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { signManagedMediaPaths, uploadManagedMedia } from './media-storage.ts';
+import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
+import { isAccountId } from './team-members.ts';
 
 export const EVENT_BANNER_BUCKET = 'stallrun-event-banners';
 export const EVENT_BANNER_MAX_BYTES = 5 * 1024 * 1024;
@@ -120,20 +123,45 @@ export function bannerCropBoxStyle(imageSize: EventBannerImageSize, state: Event
   };
 }
 
+const decodedImages = new WeakMap<DecodedEventBannerSource, HTMLImageElement>();
+
+async function loadBannerImage(url: string, signal?: AbortSignal): Promise<HTMLImageElement> {
+  signal?.throwIfAborted();
+  const image = new Image();
+  image.decoding = 'async';
+  let onAbort: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('无法读取所选图片，请更换 JPG、PNG 或 WebP 格式图片。'));
+      if (signal) {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      image.src = url;
+    });
+    signal?.throwIfAborted();
+    if (!image.naturalWidth || !image.naturalHeight) throw new Error('图片尺寸无效。');
+    return image;
+  } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
+    image.onload = image.onerror = null;
+  }
+}
+
 export async function decodeEventBannerSource(file: File | Blob): Promise<DecodedEventBannerSource> {
   const url = URL.createObjectURL(file);
   try {
-    const img = new Image();
-    img.decoding = 'async';
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('无法读取所选图片，请更换 JPG、PNG 或 WebP 格式图片。'));
-      img.src = url;
-    });
-    const width = img.naturalWidth;
-    const height = img.naturalHeight;
-    if (!width || !height) throw new Error('图片尺寸无效。');
-    return { url, width, height, release: () => URL.revokeObjectURL(url) };
+    const image = await loadBannerImage(url);
+    const source = {
+      url, width: image.naturalWidth, height: image.naturalHeight,
+      release() {
+        decodedImages.delete(source);
+        URL.revokeObjectURL(url);
+      },
+    };
+    decodedImages.set(source, image);
+    return source;
   } catch (err) {
     URL.revokeObjectURL(url);
     throw err;
@@ -141,53 +169,149 @@ export async function decodeEventBannerSource(file: File | Blob): Promise<Decode
 }
 
 export async function renderCroppedBannerFile(
-  _source: DecodedEventBannerSource,
-  _state: EventBannerCropState,
-  _signal?: AbortSignal,
+  source: DecodedEventBannerSource,
+  state: EventBannerCropState,
+  signal?: AbortSignal,
 ): Promise<File> {
-  throw new Error('renderCroppedBannerFile contract stub: implemented by @db-banner');
+  signal?.throwIfAborted();
+  if (typeof document === 'undefined') throw new Error('当前环境不支持横幅裁切。');
+  const crop = clampBannerCrop(source, state);
+  if (![crop.x, crop.y, crop.width, crop.height].every(Number.isFinite) || crop.width <= 0 || crop.height <= 0) {
+    throw new Error('横幅裁切范围无效。');
+  }
+  const image = decodedImages.get(source) ?? await loadBannerImage(source.url, signal);
+  const canvas = document.createElement('canvas');
+  // Integer blocks of 16 × 9 keep the exact aspect ratio at every resolution.
+  let blocks = Math.max(1, Math.floor(Math.min(Math.round(crop.width), EVENT_BANNER_OUTPUT_WIDTH) / 16));
+  let mime = 'image/webp';
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('当前浏览器无法裁切横幅。');
+    while (true) {
+      signal?.throwIfAborted();
+      canvas.width = blocks * 16;
+      canvas.height = blocks * 9;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (mime === 'image/jpeg') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
+      let unsupported = false;
+      for (const quality of [0.88, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.32]) {
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, mime, quality));
+        signal?.throwIfAborted();
+        if (!blob || !blob.size || blob.type !== mime) {
+          unsupported = true;
+          break;
+        }
+        if (blob.size <= EVENT_BANNER_OUTPUT_MAX_BYTES) {
+          const ext = mime === 'image/webp' ? 'webp' : 'jpg';
+          return new File([blob], `event-banner.${ext}`, { type: blob.type, lastModified: Date.now() });
+        }
+      }
+      if (unsupported && mime === 'image/webp') {
+        mime = 'image/jpeg';
+        continue;
+      }
+      if (unsupported || blocks === 1) throw new Error('无法将横幅压缩至 500 KB 以内，请更换图片。');
+      blocks = Math.max(1, Math.floor(blocks * 0.75));
+    }
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+function validateBannerScope(userId: string, teamId: string, eventId: string) {
+  if (![userId, teamId, eventId].every(isAccountId)) throw new Error('横幅的账号、团队或活动标识无效。');
+}
+
+async function bannerBearer(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const { data: { session }, error } = await client.auth.getSession();
+  signal?.throwIfAborted();
+  if (error || !session || session.user.id !== userId || session.user.is_anonymous ||
+    typeof session.access_token !== 'string' || !session.access_token.trim()) {
+    throw new Error('登录账号已变化，请重新登录后操作。');
+  }
+  return session.access_token;
 }
 
 export async function uploadEventBanner(
-  _client: SupabaseClient,
-  _userId: string,
-  _teamId: string,
-  _eventId: string,
-  _file: File,
-  _signal?: AbortSignal,
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  eventId: string,
+  file: File,
+  signal?: AbortSignal,
 ): Promise<{ path: string }> {
-  throw new Error('uploadEventBanner contract stub: implemented by @db-banner');
+  validateBannerScope(userId, teamId, eventId);
+  if (!EVENT_BANNER_ACCEPTED_TYPES.some(type => type === file.type)) throw new Error('请选择 JPG、PNG 或 WebP 格式的横幅。');
+  if (file.size < 1 || file.size > EVENT_BANNER_MAX_BYTES) throw new Error('横幅图片不能为空，且不能超过 5 MB。');
+  const bearer = await bannerBearer(client, userId, signal);
+  const extension = file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/png' ? 'png' : 'webp';
+  const path = buildEventBannerPath(teamId, eventId, extension);
+  await uploadManagedMedia(client, EVENT_BANNER_BUCKET, path, file, signal, {
+    contentType: file.type, cacheControl: '3600', headers: { Authorization: `Bearer ${bearer}` },
+  });
+  await bannerBearer(client, userId, signal);
+  return { path };
 }
 
 export async function setEventBanner(
-  _client: SupabaseClient,
-  _userId: string,
-  _teamId: string,
-  _eventId: string,
-  _bannerPath: string | null,
-  _signal?: AbortSignal,
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  eventId: string,
+  bannerPath: string | null,
+  signal?: AbortSignal,
 ): Promise<{ teamId: string; eventId: string; bannerPath: string | null; bannerMediaId: string | null }> {
-  throw new Error('setEventBanner contract stub: implemented by @db-banner');
+  validateBannerScope(userId, teamId, eventId);
+  if (bannerPath !== null && !isValidEventBannerPath(teamId, eventId, bannerPath)) throw new Error('活动横幅路径无效。');
+  const { data, error, status } = await rpcAsMember(client, userId, 'set_event_banner', {
+    p_team_id: teamId, p_event_id: eventId, p_banner_path: bannerPath,
+  }, signal);
+  await bannerBearer(client, userId, signal);
+  if (error) {
+    let message = '横幅保存结果尚未确认，请重试。';
+    if (error.code === '42501') message = '当前账号没有修改活动横幅的权限。';
+    if (error.code === '22023') message = '横幅路径无效或图片尚未上传。';
+    if (error.code === 'PGRST202' || error.code === '42883') message = '请先应用活动横幅数据库迁移。';
+    throw new MemberRpcFailure(message, error.code, status);
+  }
+  if (data?.teamId !== teamId || data.eventId !== eventId || data.bannerPath !== bannerPath ||
+    !(data.bannerMediaId === null || isAccountId(data.bannerMediaId))) throw new Error('横幅保存结果无法核对，请刷新后重试。');
+  return { teamId, eventId, bannerPath, bannerMediaId: data.bannerMediaId };
 }
 
 export async function uploadAndSaveEventBanner(
-  _client: SupabaseClient,
-  _userId: string,
-  _teamId: string,
-  _eventId: string,
-  _file: File,
-  _signal?: AbortSignal,
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  eventId: string,
+  file: File,
+  signal?: AbortSignal,
 ): Promise<{ teamId: string; eventId: string; bannerPath: string; bannerMediaId: string | null }> {
-  throw new Error('uploadAndSaveEventBanner contract stub: implemented by @db-banner');
+  const { path } = await uploadEventBanner(client, userId, teamId, eventId, file, signal);
+  const saved = await setEventBanner(client, userId, teamId, eventId, path, signal);
+  if (saved.bannerPath !== path) throw new Error('横幅保存结果与上传图片不符。');
+  return { ...saved, bannerPath: path };
 }
 
 export async function signEventBannerPaths(
-  _client: SupabaseClient,
-  _userId: string,
-  _paths: readonly string[],
-  _signal?: AbortSignal,
+  client: SupabaseClient,
+  userId: string,
+  paths: readonly string[],
+  signal?: AbortSignal,
 ): Promise<Map<string, string>> {
-  return new Map();
+  const validPaths = [...new Set(paths.filter(path => BANNER_PATH_RE.test(path)))];
+  if (!validPaths.length) return new Map();
+  const bearer = await bannerBearer(client, userId, signal);
+  const urls = await signManagedMediaPaths(client, EVENT_BANNER_BUCKET, validPaths, 300, signal, `Bearer ${bearer}`);
+  await bannerBearer(client, userId, signal);
+  return urls;
 }
 
 const FALLBACK_TONES: readonly EventBannerFallbackTone[] = ['accent', 'info', 'ok', 'warn'];

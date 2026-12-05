@@ -7,6 +7,7 @@ import {
   type ActivityStatus,
 } from './activity-lifecycle.ts';
 import type { EventDayHours } from './event-calendar.ts';
+import { isValidEventBannerPath } from './event-banner.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
 import { eventRoleLabels, isEventManager, isEventRole, teamRoleLabels, type EventRole, type EventRow, type TeamRole, type TeamRow } from './workspace-selection.ts';
@@ -179,6 +180,7 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
   const events: TeamActivityEntry[] = [];
   for (const entry of row.events) {
     if (!entry || !isAccountId(entry.id) || seen.has(entry.id) || !nonempty(entry.name) || !statuses.has(entry.status) ||
+      (entry.bannerPath != null && !isValidEventBannerPath(teamId, entry.id, entry.bannerPath)) ||
       (entry.storedStatus !== undefined && !isActivityStatus(entry.storedStatus)) ||
       !dateOrNull(entry.startsAt) ||
       (entry.effectiveStartsAt !== undefined && !dateOrNull(entry.effectiveStartsAt)) ||
@@ -198,6 +200,7 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
     const recordCounts = entry.recordCounts !== undefined ? parseActivityRecordCounts(entry.recordCounts) : undefined;
     seen.add(entry.id);
     events.push({ id: entry.id, name: entry.name, status: entry.status,
+      ...(entry.bannerPath !== undefined ? { bannerPath: entry.bannerPath } : {}),
       ...(entry.storedStatus !== undefined ? { storedStatus: entry.storedStatus } : {}),
       startsAt: entry.startsAt,
       ...(entry.effectiveStartsAt !== undefined ? { effectiveStartsAt: entry.effectiveStartsAt } : {}),
