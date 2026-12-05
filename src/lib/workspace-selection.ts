@@ -32,6 +32,7 @@ export interface EventRow {
   isGuest?: boolean;
   privacy?: 'low' | 'high';
   canViewMemberProfiles?: boolean;
+  bannerPath?: string | null;
 }
 export interface WorkspaceSelection { teamId: string; eventId: string | null }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }

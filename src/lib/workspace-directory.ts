@@ -36,6 +36,7 @@ export interface TeamActivityEntry {
   canManageLifecycle?: boolean;
   membershipMode: 'legacy' | 'selected';
   recordCounts?: ActivityRecordCounts;
+  bannerPath?: string | null;
 }
 export interface TeamActivityDirectory {
   teamId: string;

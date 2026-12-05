@@ -9,7 +9,7 @@ export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine
 export type AccessEventSpace = { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
-  privacy: OutsiderPrivacy; canViewMemberProfiles: boolean };
+  privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null };
 export type MyAccessSpaces = { teams: AccessTeamSpace[]; events: AccessEventSpace[] };
 export type AccessSettingsInput = { teamId: string; eventId: string | null; expectedRevision: number; enabled: boolean;
   passphrase: string | null; joinRole: JoinRole; operationId: string };
