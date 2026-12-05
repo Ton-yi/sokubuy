@@ -59,6 +59,11 @@ test('dragging each crop corner keeps its opposite corner fixed', () => {
   ] as const) {
     assert.deepEqual(resizeBannerCropFromCorner(size, crop, corner, { x, y }), { x: left, y: top, width: 160, height: 90 });
   }
+  const crossed = resizeBannerCropFromCorner(size, crop, 'nw', { x: 600, y: 400 });
+  assert.equal(crossed.width, 96);
+  assert.equal(crossed.height, 54);
+  assert.equal(crossed.x, 480 - 96);
+  assert.equal(crossed.y, 330 - 54);
 });
 
 test('fallback tones are stable across renders and initials handle Unicode and empty names', () => {

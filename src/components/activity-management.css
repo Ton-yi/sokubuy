@@ -1476,6 +1476,11 @@ label.activity-member-item:has(input:disabled) {
   .activity-pane-head { padding: 12px 14px; }
 }
 
+/* Split-pane detail column is narrower than the xl modal; wrap the 6 lifecycle cards cleanly. */
+.activity-pane-tabs .activity-modal-scroll .activity-status-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 840px) {
   .activity-modal-scroll .activity-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

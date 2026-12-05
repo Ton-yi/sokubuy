@@ -87,8 +87,8 @@ export function resizeBannerCropFromCorner(
 ): EventBannerCropState {
   const anchorX = corner === 'nw' || corner === 'sw' ? state.x + state.width : state.x;
   const anchorY = corner === 'nw' || corner === 'ne' ? state.y + state.height : state.y;
-  const rawW = Math.abs(pointer.x - anchorX);
-  const rawH = Math.abs(pointer.y - anchorY);
+  const rawW = Math.max(0, corner === 'nw' || corner === 'sw' ? anchorX - pointer.x : pointer.x - anchorX);
+  const rawH = Math.max(0, corner === 'nw' || corner === 'ne' ? anchorY - pointer.y : pointer.y - anchorY);
   const desiredW = Math.max(rawW, rawH * EVENT_BANNER_ASPECT_RATIO);
   const maxAvailW = corner === 'nw' || corner === 'sw' ? anchorX : imageSize.width - anchorX;
   const maxAvailH = corner === 'nw' || corner === 'ne' ? anchorY : imageSize.height - anchorY;

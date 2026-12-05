@@ -409,7 +409,13 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   const splitSelected = view === 'split'
     ? sortedModels.find(model => model.entry.id === splitSelectedId) ?? sortedModels[0]
     : undefined;
-  const allSelected = selectedIds.size === manageableRows.length && manageableRows.length > 0;
+  const validSelectedIds = useMemo(() => {
+    const allowed = new Set(manageableRows.map(row => row.id));
+    const next = new Set<string>();
+    for (const id of selectedIds) if (allowed.has(id)) next.add(id);
+    return next;
+  }, [manageableRows, selectedIds]);
+  const allSelected = validSelectedIds.size === manageableRows.length && manageableRows.length > 0;
 
   function toggleSelected(id: string) {
     setSelectedIds(current => {
@@ -509,7 +515,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   }
 
   function batchCheckbox(model: DirectoryRowModel) {
-    return <input type="checkbox" checked={selectedIds.has(model.entry.id)} disabled={!model.manageable || mutationBusy}
+    return <input type="checkbox" checked={validSelectedIds.has(model.entry.id)} disabled={!model.manageable || mutationBusy}
       aria-label={model.manageable ? `选择 ${model.entry.name}` : `${model.entry.name} 不可批量选择`}
       onClick={ev => ev.stopPropagation()}
       onChange={() => { if (batchMode && model.manageable) toggleSelected(model.entry.id); }} />;
@@ -518,7 +524,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   // ----- View A: 16:9 banner cards -----
   function renderCard(model: DirectoryRowModel) {
     const { entry, summary, manageable, joinable, protectedCard, bannerUrl } = model;
-    const selected = selectedIds.has(entry.id);
+    const selected = validSelectedIds.has(entry.id);
     const { selectable, toggle, keyToggle } = batchHandlers(model);
     if (!joinable && !manageable) {
       return <ActivityCard key={entry.id} eventId={entry.id} name={entry.name} status={entry.status} startsAt={entry.startsAt} days={entry.days}
@@ -626,7 +632,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
         <tbody>
           {sortedModels.map(model => {
             const { entry, summary, manageable, protectedCard, bannerUrl } = model;
-            const selected = selectedIds.has(entry.id);
+            const selected = validSelectedIds.has(entry.id);
             const { selectable, toggle, keyToggle } = batchHandlers(model);
             return <tr key={entry.id}
               className={`workspace-directory-row${batchMode ? (manageable ? ' is-batch' : ' is-batch is-disabled') : ''}${selected ? ' is-selected' : ''}`}
@@ -673,7 +679,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
           {sortedModels.map(model => {
             const { entry, bannerUrl } = model;
             const current = selectedModel?.entry.id === entry.id;
-            const selected = selectedIds.has(entry.id);
+            const selected = validSelectedIds.has(entry.id);
             return <li key={entry.id} className={`workspace-directory-master-row${current ? ' is-current' : ''}${batchMode && selected ? ' is-selected' : ''}${batchMode && !model.manageable ? ' is-disabled' : ''}`}>
               {batchMode && <span className="workspace-directory-master-check">{batchCheckbox(model)}</span>}
               <button type="button" className="workspace-directory-master-item" aria-current={current || undefined}
@@ -778,12 +784,12 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
           ? <><Square size={14} aria-hidden="true" />取消全选</>
           : <><CheckSquare size={14} aria-hidden="true" />全选</>}
       </Button>
-      <span className="workspace-directory-count ui-num">已选 {selectedIds.size} 场</span>
+      <span className="workspace-directory-count ui-num">已选 {validSelectedIds.size} 场</span>
       <Button variant="secondary" size="sm" scene="crisp"
-        disabled={mutationBusy || selectedIds.size === 0}
+        disabled={mutationBusy || validSelectedIds.size === 0}
         onClick={() => setBatchDialog('archive')}>批量归档</Button>
       <Button variant="danger" size="sm" scene="crisp"
-        disabled={mutationBusy || selectedIds.size === 0}
+        disabled={mutationBusy || validSelectedIds.size === 0}
         onClick={() => setBatchDialog('delete')}>批量删除</Button>
       <Button variant="ghost" size="sm" scene="crisp" disabled={mutationBusy}
         onClick={() => { setBatchMode(false); setSelectedIds(new Set()); }}>取消</Button>
@@ -820,7 +826,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
     <ActivityBatchActionDialog open={batchDialog !== null} mode={batchDialog ?? 'archive'}
       onOpenChange={next => { if (!next) setBatchDialog(null); }}
       client={client} userId={userId} teamId={team.id}
-      targets={manageableRows.filter(entry => selectedIds.has(entry.id))}
+      targets={manageableRows.filter(entry => validSelectedIds.has(entry.id))}
       onCompleted={result => {
         setBatchDialog(null);
         setSelectedIds(new Set());
