@@ -36,10 +36,13 @@ import {
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import type { FieldActivity } from './FieldPage.tsx';
+import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
+import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
 import TweetAiAutofillPanel, {
   type TweetAiApplyPayload,
   type TweetAiBoothContext,
 } from './TweetAiAutofillPanel.tsx';
+import { useTeamProductQuickPresets } from './useTeamProductQuickPresets.ts';
 import './field-temporary-order.css';
 
 type AddCommand = Extract<FieldOperation, { type: 'add' }>;
@@ -108,7 +111,6 @@ const MAX_ITEMS = 50;
 const MAX_CATALOG_IMAGES = 4;
 const DEFAULT_CUSTOMER_LABEL = '现场追加';
 const DEFAULT_CUSTOMER_KEY = customerNameKey(DEFAULT_CUSTOMER_LABEL);
-const NEW_WORK_NAME = '新作';
 const EMPTY_TASK_COUNTS: ReadonlyMap<string, number> = new Map();
 
 function blankProductRow(): FieldTempProductRow {
@@ -188,6 +190,8 @@ export default function FieldTemporaryOrder({
   const currentBoothId = booths.some(booth => booth.id === boothId) ? boothId : '';
   const scope = useMemo(() => ({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const boothWriter = useMemo(() => createBoothManagementWriter(scope), [scope]);
+  const quickPresets = useTeamProductQuickPresets(scope);
+  const [presetDialogOpen, setPresetDialogOpen] = useState(false);
   const [items, setItems] = useState<FieldTempProductRow[]>(() => [blankProductRow()]);
   const [customer, setCustomer] = useState('');
   const [note, setNote] = useState('');
@@ -744,7 +748,6 @@ export default function FieldTemporaryOrder({
             const capId = `${nameId}-cap`;
             const capPanelId = `${nameId}-cap-panel`;
             const capOpen = openCaps.has(item.id) || item.limit.trim() !== '';
-            const isNewWork = item.name.trim() === NEW_WORK_NAME;
             const imagesDisabled = busy || uploading;
             const itemImageEvents = imageInputEvents(files => chooseItemImages(item.id, files), imagesDisabled, {
               onDragStateChange: active => setDragItemId(previous => (active ? item.id : previous === item.id ? null : previous)),
@@ -753,16 +756,16 @@ export default function FieldTemporaryOrder({
               <div className="field-temporary-item-head">
                 <label htmlFor={nameId} className="ui-num">{multiple ? `商品 ${index + 1}` : '商品名'}</label>
                 <span className="field-temporary-item-actions">
-                  <button
-                    type="button"
-                    className="field-temp-quick"
-                    data-active={isNewWork || undefined}
-                    aria-pressed={isNewWork}
-                    title={isNewWork ? '取消新作' : '填入「新作」'}
-                    onClick={() => updateItem(item.id, { name: isNewWork ? '' : NEW_WORK_NAME })}
-                  >
-                    新作
-                  </button>
+                  <ProductQuickPresetBar
+                    value={item.name}
+                    presets={quickPresets.presets}
+                    onChange={name => updateItem(item.id, { name })}
+                    disabled={imagesDisabled}
+                    canManage={quickPresets.canManage}
+                    onOpenManage={quickPresets.canManage ? () => setPresetDialogOpen(true) : undefined}
+                    scene="expressive"
+                    maxLength={300}
+                  />
                   {multiple && (
                     <button
                       type="button"
@@ -974,5 +977,16 @@ export default function FieldTemporaryOrder({
       initialImageId={viewer.initialImageId}
       onClose={() => setViewer(null)}
     />}
+    {quickPresets.canManage && (
+      <ProductQuickPresetDialog
+        open={presetDialogOpen}
+        onOpenChange={setPresetDialogOpen}
+        presets={quickPresets.presets}
+        revision={quickPresets.revision}
+        onSave={(drafts, opId) => quickPresets.save(drafts, opId)}
+        onReload={quickPresets.reload}
+        scene="expressive"
+      />
+    )}
   </div>;
 }

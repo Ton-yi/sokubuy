@@ -21,6 +21,10 @@ import {
   type TweetAiModelId,
 } from './tweet-ai-autofill.ts';
 import {
+  decodeProductQuickPresetsList,
+  type ProductQuickPreset,
+} from './team-product-quick-presets.ts';
+import {
   decodeCustomerIdentity,
   decodeIntakeDefaults,
   decodeRecoveryPinStatus,
@@ -120,6 +124,7 @@ export type CustomerPortalEventSettings = {
   defaultExpiryDays: number | null;
   allowRealtimeImport: boolean;
   cutoffLocked: boolean;
+  showProductQuickPresets: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeConfig;
   defaultChatPermissions?: CustomerPortalChatPermissionGrant[];
@@ -137,6 +142,7 @@ export type CustomerPortalProfile = {
   defaultExpiryDays: number | null;
   allowRealtimeImport: boolean;
   cutoffLocked: boolean;
+  showProductQuickPresets: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeConfig;
   defaultChatPermissions?: CustomerPortalChatPermissionGrant[];
@@ -151,6 +157,7 @@ export type CustomerPortalUpdateEventSettingsInput = {
   defaultExpiryDays: number | null;
   allowRealtimeImport?: boolean;
   cutoffLocked?: boolean;
+  showProductQuickPresets?: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
   defaultChatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
@@ -167,6 +174,7 @@ export type CustomerPortalSaveProfileInput = {
   defaultExpiryDays?: number | null;
   allowRealtimeImport?: boolean;
   cutoffLocked?: boolean;
+  showProductQuickPresets?: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
   defaultChatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
@@ -266,6 +274,8 @@ export type CustomerPortalLinkSummary = {
   effectiveAllowRealtimeImport: boolean;
   cutoffLocked: boolean;
   effectiveCutoffLocked: boolean;
+  showProductQuickPresets: boolean;
+  effectiveShowProductQuickPresets: boolean;
   chatPermissionsOverride?: boolean;
   chatPermissions: CustomerPortalChatPermissionGrant[];
   sourceIntakeId?: string | null;
@@ -336,6 +346,7 @@ export type CustomerPortalLinksResponse = {
   isTeamMember: boolean;
   supportsStage8fControls: boolean;
   supportsStage8mControls?: boolean;
+  supportsProductQuickPresets?: boolean;
   eventSettings: CustomerPortalEventSettings;
   profiles: CustomerPortalProfile[];
   chatRooms: CustomerPortalChatRoomOption[];
@@ -357,6 +368,8 @@ export type CustomerPortalInfo = {
   notice: CustomerPortalActiveNotice | null;
   allowRealtimeImport: boolean;
   cutoffLocked: boolean;
+  showProductQuickPresets: boolean;
+  productQuickPresets: ProductQuickPreset[];
   writeLockReason: CustomerPortalLockReason | null;
   hasValidCustomerName: boolean;
   chatRooms: CustomerPortalAuthorizedChatRoom[];
@@ -537,6 +550,7 @@ export type CustomerPortalCreateLinkInput = {
   realtimeMode?: CustomerPortalOverrideMode;
   allowRealtimeImportOverride?: boolean | null;
   cutoffLocked?: boolean | null;
+  showProductQuickPresets?: boolean | null;
   chatPermissionsMode?: CustomerPortalOverrideMode;
   chatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
   customerId?: string | null;
@@ -562,6 +576,7 @@ export type CustomerPortalUpdateLinkInput = {
   realtimeMode?: CustomerPortalOverrideMode;
   allowRealtimeImportOverride?: boolean | null;
   cutoffLocked?: boolean | null;
+  showProductQuickPresets?: boolean | null;
   chatPermissionsMode?: CustomerPortalOverrideMode;
   chatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
   linkId: string;
@@ -1249,7 +1264,7 @@ function profileName(value: unknown, message: string, trim = false): string {
 function defaultEventSettings(): CustomerPortalEventSettings {
   return {
     configured: false, revision: 0, defaultAccessMode: 'read_only', defaultExpiryDays: 30,
-    allowRealtimeImport: true, cutoffLocked: false,
+    allowRealtimeImport: true, cutoffLocked: false, showProductQuickPresets: true,
     fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, notice: { enabled: false, title: '', body: '', images: [], version: 0 },
     sourceProfileId: null, sourceProfileName: null, updatedAt: null,
   };
@@ -1259,15 +1274,17 @@ function decodeEventSettings(value: unknown, message: string): CustomerPortalEve
   const row = asRecord(value, message);
   const allowRealtimeImport = row.allowRealtimeImport === undefined ? true : row.allowRealtimeImport;
   const cutoffLocked = row.cutoffLocked === undefined ? false : row.cutoffLocked;
+  const showProductQuickPresets = row.showProductQuickPresets === undefined ? true : row.showProductQuickPresets;
   if (typeof row.configured !== 'boolean' || !isPortalCounter(row.revision) || row.configured !== (row.revision > 0)
     || !ACCESS_MODES.has(row.defaultAccessMode as CustomerPortalAccessMode)
     || typeof allowRealtimeImport !== 'boolean' || typeof cutoffLocked !== 'boolean'
+    || typeof showProductQuickPresets !== 'boolean'
     || (row.configured ? !isTimestamp(row.updatedAt) : row.updatedAt !== null)
     || (row.sourceProfileId !== null && !isUuid(row.sourceProfileId))
     || (row.sourceProfileId === null) !== (row.sourceProfileName === null)) throw new Error(message);
   const result: CustomerPortalEventSettings = {
     configured: row.configured, revision: row.revision, defaultAccessMode: row.defaultAccessMode as CustomerPortalAccessMode,
-    defaultExpiryDays: expiryDays(row.defaultExpiryDays, message), allowRealtimeImport, cutoffLocked,
+    defaultExpiryDays: expiryDays(row.defaultExpiryDays, message), allowRealtimeImport, cutoffLocked, showProductQuickPresets,
     ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
     ...(row.intakeDefaults === undefined ? {} : { intakeDefaults: decodeIntakeDefaults(row.intakeDefaults, message) }),
     fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message),
@@ -1275,7 +1292,7 @@ function decodeEventSettings(value: unknown, message: string): CustomerPortalEve
     sourceProfileName: row.sourceProfileName === null ? null : profileName(row.sourceProfileName, message),
   };
   if (!result.configured && (result.defaultAccessMode !== 'read_only' || result.defaultExpiryDays !== 30 || result.sourceProfileId !== null
-    || result.defaultChatPermissions?.length || !result.allowRealtimeImport || result.cutoffLocked
+    || result.defaultChatPermissions?.length || !result.allowRealtimeImport || result.cutoffLocked || !result.showProductQuickPresets
     || (result.intakeDefaults && !sameCustomerPortalIntakeDefaults(result.intakeDefaults, DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS))
     || !sameCustomerPortalFieldPolicy(result.fieldPolicy, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY)
     || result.notice.version !== 0 || result.notice.enabled || result.notice.title || result.notice.body || result.notice.images.length)) throw new Error(message);
@@ -1287,14 +1304,16 @@ function decodeProfile(value: unknown, message: string): CustomerPortalProfile {
   const notice = decodeNotice(row.notice, message);
   const allowRealtimeImport = row.allowRealtimeImport === undefined ? true : row.allowRealtimeImport;
   const cutoffLocked = row.cutoffLocked === undefined ? false : row.cutoffLocked;
+  const showProductQuickPresets = row.showProductQuickPresets === undefined ? true : row.showProductQuickPresets;
   if (!isUuid(row.profileId) || typeof row.isDefault !== 'boolean' || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
     || typeof allowRealtimeImport !== 'boolean' || typeof cutoffLocked !== 'boolean'
+    || typeof showProductQuickPresets !== 'boolean'
     || !isPortalCounter(row.revision) || row.revision < 1 || !isTimestamp(row.updatedAt)
     || notice.version > row.revision) throw new Error(message);
   return {
     profileId: row.profileId, name: profileName(row.name, message), description: portalText(row.description, 300, true, false, message),
     isDefault: row.isDefault, accessMode: row.accessMode as CustomerPortalAccessMode, defaultExpiryDays: expiryDays(row.defaultExpiryDays, message),
-    allowRealtimeImport, cutoffLocked,
+    allowRealtimeImport, cutoffLocked, showProductQuickPresets,
     ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
     ...(row.intakeDefaults === undefined ? {} : { intakeDefaults: decodeIntakeDefaults(row.intakeDefaults, message) }),
     fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message), notice, revision: row.revision, updatedAt: row.updatedAt,
@@ -1435,6 +1454,12 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
   const effectiveCutoffLocked = row.effectiveCutoffLocked === undefined ? cutoffLocked : row.effectiveCutoffLocked;
   if (typeof effectiveCutoffLocked !== 'boolean') throw new Error(message);
   if (cutoffLocked && !effectiveCutoffLocked) throw new Error(message);
+  const showProductQuickPresets = row.showProductQuickPresets === undefined ? true : row.showProductQuickPresets;
+  if (typeof showProductQuickPresets !== 'boolean') throw new Error(message);
+  const effectiveShowProductQuickPresets = row.effectiveShowProductQuickPresets === undefined
+    ? showProductQuickPresets
+    : row.effectiveShowProductQuickPresets;
+  if (typeof effectiveShowProductQuickPresets !== 'boolean') throw new Error(message);
   if (row.chatPermissionsOverride !== undefined && typeof row.chatPermissionsOverride !== 'boolean') throw new Error(message);
   const chatPermissions = decodeChatPermissionGrants(row.chatPermissions, message);
   const sourceIntakeId = row.sourceIntakeId === undefined ? undefined : row.sourceIntakeId;
@@ -1446,7 +1471,8 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
   const customerIdentity = row.customerIdentity === undefined ? undefined : decodeCustomerIdentity(row.customerIdentity, message);
   return {
     fieldPolicyOverride, effectiveFieldPolicy, noticeOverride, effectiveNotice,
-    allowRealtimeImportOverride, effectiveAllowRealtimeImport, cutoffLocked, effectiveCutoffLocked, chatPermissions,
+    allowRealtimeImportOverride, effectiveAllowRealtimeImport, cutoffLocked, effectiveCutoffLocked,
+    showProductQuickPresets, effectiveShowProductQuickPresets, chatPermissions,
     ...(row.chatPermissionsOverride === undefined ? {} : { chatPermissionsOverride: row.chatPermissionsOverride }),
     ...(sourceIntakeId === undefined ? {} : { sourceIntakeId: sourceIntakeId as string | null }),
     ...(sourceIntakeLabel === undefined ? {} : { sourceIntakeLabel: sourceIntakeLabel as string | null }),
@@ -1515,6 +1541,12 @@ export function decodeCustomerPortalIntakeLinkSummary(
   }
   const fieldPolicyOverride = row.fieldPolicyOverride == null ? null : decodeFieldPolicy(row.fieldPolicyOverride, message);
   const effectiveFieldPolicy = decodeFieldPolicy(row.effectiveFieldPolicy, message);
+  const showProductQuickPresets = row.showProductQuickPresets === undefined ? true : row.showProductQuickPresets;
+  if (typeof showProductQuickPresets !== 'boolean') throw new Error(message);
+  const effectiveShowProductQuickPresets = row.effectiveShowProductQuickPresets === undefined
+    ? showProductQuickPresets
+    : row.effectiveShowProductQuickPresets;
+  if (typeof effectiveShowProductQuickPresets !== 'boolean') throw new Error(message);
   const noticeOverride = row.noticeOverride == null ? null : decodeNotice(row.noticeOverride, message);
   const effectiveNotice = decodeActiveNotice(row.effectiveNotice, message);
   const chatPermissions = decodeChatPermissionGrants(row.chatPermissions, message, 200);
@@ -1542,6 +1574,8 @@ export function decodeCustomerPortalIntakeLinkSummary(
     childExpiryDays: row.childExpiryDays as number | null,
     allowRealtimeImportOverride: row.allowRealtimeImportOverride as boolean | null,
     cutoffLocked: row.cutoffLocked,
+    showProductQuickPresets,
+    effectiveShowProductQuickPresets,
     fieldPolicyOverride,
     effectiveFieldPolicy,
     noticeOverride,
@@ -1683,6 +1717,7 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     : [];
   return {
     isTeamMember, supportsStage8fControls, supportsStage8mControls: Array.isArray(eventSettingsRaw?.defaultChatPermissions),
+    supportsProductQuickPresets: typeof eventSettingsRaw?.showProductQuickPresets === 'boolean',
     supportsPublicIntake, intakeLinks,
     supportsIntakeUntilEventEnd,
     ...(row.eventEndsAt !== undefined ? { eventEndsAt: row.eventEndsAt as string | null } : {}),
@@ -1867,6 +1902,12 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   if (allowedPriorities.some(tier => !effective.includes(tier))) throw new Error(message);
   const identity = portalRaw.identity === undefined ? undefined : decodeCustomerIdentity(portalRaw.identity, message);
   const recoveryPin = portalRaw.recoveryPin === undefined ? undefined : decodeRecoveryPinStatus(portalRaw.recoveryPin, message);
+  const showProductQuickPresets = portalRaw.showProductQuickPresets === undefined ? true : portalRaw.showProductQuickPresets;
+  if (typeof showProductQuickPresets !== 'boolean') throw new Error(message);
+  const productQuickPresets = portalRaw.productQuickPresets === undefined
+    ? []
+    : decodeProductQuickPresetsList(portalRaw.productQuickPresets, message);
+  if (!showProductQuickPresets && productQuickPresets.length > 0) throw new Error(message);
   const portal: CustomerPortalInfo = {
     priorityMode, allowedPriorities, fieldPolicy,
     supportsBoothPriority: portalRaw.allowedPriorities !== undefined,
@@ -1876,6 +1917,8 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
     notice: decodeActiveNotice(portalRaw.notice, message),
     allowRealtimeImport,
     cutoffLocked,
+    showProductQuickPresets,
+    productQuickPresets,
     writeLockReason: writeLockReason as CustomerPortalLockReason | null,
     hasValidCustomerName,
     chatRooms,
@@ -2648,6 +2691,7 @@ export async function createCustomerPortalLink(
     p_expected_revision: expectedRevision,
     ...(input.fieldPolicyOverride == null ? {} : { p_field_policy_override: decodeFieldPolicy(input.fieldPolicyOverride, '字段策略无效。') }),
     ...(input.noticeOverride == null ? {} : { p_notice_override: noticeInput(input.noticeOverride, '公告内容无效。') }),
+    ...(input.showProductQuickPresets == null ? {} : { p_show_product_quick_presets: input.showProductQuickPresets }),
   };
   const { client, userId } = scope;
 
@@ -2750,6 +2794,7 @@ export async function updateCustomerPortalLink(
     p_expected_revision: input.expectedRevision,
     p_access_mode: input.accessMode,
     p_expires_at: expiresAt,
+    ...(input.showProductQuickPresets == null ? {} : { p_show_product_quick_presets: input.showProductQuickPresets }),
   };
   const { client, userId } = scope;
 
@@ -3546,6 +3591,7 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
   if (!isPortalCounter(input.expectedRevision) || !ACCESS_MODES.has(input.defaultAccessMode)
     || (input.allowRealtimeImport !== undefined && typeof input.allowRealtimeImport !== 'boolean')
     || (input.cutoffLocked !== undefined && typeof input.cutoffLocked !== 'boolean')
+    || (input.showProductQuickPresets !== undefined && typeof input.showProductQuickPresets !== 'boolean')
     || (input.sourceProfileId != null && !isUuid(input.sourceProfileId))) throw new Error(message);
   const validatedIntakeDefaults = input.intakeDefaults === undefined ? undefined : validateIntakeDefaultsInput(input.intakeDefaults);
   if (validatedIntakeDefaults && !validatedIntakeDefaults.ok) throw new Error(validatedIntakeDefaults.error);
@@ -3556,6 +3602,7 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
       ...(input.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: chatPermissionInput(input.defaultChatPermissions) }),
       ...(input.allowRealtimeImport === undefined ? {} : { allowRealtimeImport: input.allowRealtimeImport }),
       ...(input.cutoffLocked === undefined ? {} : { cutoffLocked: input.cutoffLocked }),
+      ...(input.showProductQuickPresets === undefined ? {} : { showProductQuickPresets: input.showProductQuickPresets }),
       ...(validatedIntakeDefaults ? { intakeDefaults: validatedIntakeDefaults.value } : {}),
       fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
       ...(input.sourceProfileId === undefined ? {} : { sourceProfileId: input.sourceProfileId }),
@@ -3575,7 +3622,8 @@ export async function saveCustomerPortalProfile(scope: TaskManagementScope, inpu
   const { isDefault = false, accessMode = 'editable', defaultExpiryDays = null } = input;
   if (typeof isDefault !== 'boolean' || !ACCESS_MODES.has(accessMode)
     || (input.allowRealtimeImport !== undefined && typeof input.allowRealtimeImport !== 'boolean')
-    || (input.cutoffLocked !== undefined && typeof input.cutoffLocked !== 'boolean')) throw new Error(message);
+    || (input.cutoffLocked !== undefined && typeof input.cutoffLocked !== 'boolean')
+    || (input.showProductQuickPresets !== undefined && typeof input.showProductQuickPresets !== 'boolean')) throw new Error(message);
   const validatedIntakeDefaults = input.intakeDefaults === undefined ? undefined : validateIntakeDefaultsInput(input.intakeDefaults);
   if (validatedIntakeDefaults && !validatedIntakeDefaults.ok) throw new Error(validatedIntakeDefaults.error);
   const row = await portalSettingsRequest(scope, 'save_customer_portal_profile', {
@@ -3586,6 +3634,7 @@ export async function saveCustomerPortalProfile(scope: TaskManagementScope, inpu
       ...(input.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: chatPermissionInput(input.defaultChatPermissions) }),
       ...(input.allowRealtimeImport === undefined ? {} : { allowRealtimeImport: input.allowRealtimeImport }),
       ...(input.cutoffLocked === undefined ? {} : { cutoffLocked: input.cutoffLocked }),
+      ...(input.showProductQuickPresets === undefined ? {} : { showProductQuickPresets: input.showProductQuickPresets }),
       ...(validatedIntakeDefaults ? { intakeDefaults: validatedIntakeDefaults.value } : {}),
       fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
     },
@@ -3630,10 +3679,17 @@ export function sameCustomerPortalNotice(a: CustomerPortalNoticeInput | Customer
     && (a.images ?? []).every((path, i) => path === b.images?.[i]);
 }
 
-export function summarizePortalFieldPolicy(policy: CustomerPortalFieldPolicy, eventPriorityMode: EventPriorityMode = 'three_tier'): string {
+export function summarizePortalFieldPolicy(
+  policy: CustomerPortalFieldPolicy,
+  eventPriorityMode: EventPriorityMode = 'three_tier',
+  options?: { showProductQuickPresets?: boolean },
+): string {
   const modes = { required: '必填', optional: '选填', hidden: '隐藏' };
   const parts = [policy.allowAdd ? '允许新增' : '禁止新增', policy.allowRemove ? '允许撤回' : '禁止撤回',
     ...FIELD_KEYS.map(key => key === 'priority' ? summarizePortalPriority(eventPriorityMode, policy) : FIELD_LABELS[key] + modes[policy[key]])];
+  if (options?.showProductQuickPresets === false) {
+    parts.push('隐藏商品名快捷按钮');
+  }
   const ai = resolveEffectivePortalAiPolicy(policy);
   if (!ai.aiAutofillEnabled) {
     parts.push('关闭 AI 填单');

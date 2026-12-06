@@ -121,6 +121,8 @@ function makeLinkSummary(overrides: Partial<CustomerPortalLinkSummary> = {}): Cu
     effectiveAllowRealtimeImport: true,
     cutoffLocked: false,
     effectiveCutoffLocked: false,
+    showProductQuickPresets: true,
+    effectiveShowProductQuickPresets: true,
     chatPermissions: [],
     customerId: CUSTOMER_ID,
     customerName: '山田さん',
@@ -188,6 +190,8 @@ function makePortalSnapshot(overrides: Partial<CustomerPortalSnapshot> = {}): Cu
       notice: null,
       allowRealtimeImport: true,
       cutoffLocked: false,
+      showProductQuickPresets: true,
+      productQuickPresets: [],
       writeLockReason: null,
       hasValidCustomerName: true,
       chatRooms: [

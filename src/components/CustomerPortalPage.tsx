@@ -60,7 +60,9 @@ import {
 } from '../lib/booth-product-catalog.ts';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
+import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
+import type { ProductQuickPreset } from '../lib/team-product-quick-presets.ts';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
 import TweetAiAutofillPanel, {
   TweetAiHeaderTrigger,
@@ -93,6 +95,7 @@ type EditFields = {
 };
 type FieldKey = keyof EditFields;
 type Choice = 'mine' | 'theirs';
+const EMPTY_QUICK_PRESETS: readonly ProductQuickPreset[] = [];
 type ProductDraft = PortalProductRow;
 type LocalCatalogDraft = PortalCroppedImageDraft;
 type EditSession = {
@@ -501,10 +504,11 @@ function WithdrawDialog({ scene: portalScene, task, open, onOpenChange, onConfir
    Task editor (editable links, unlocked tasks only)
    -------------------------------------------------------------------------- */
 
-function TaskEditor({ scene: portalScene, task, existingProducts, draft, fieldPolicy, priorityMode, allowedPriorities, sessions, actions, onSaved, onDirtyChange }: {
+function TaskEditor({ scene: portalScene, task, existingProducts, productQuickPresets, draft, fieldPolicy, priorityMode, allowedPriorities, sessions, actions, onSaved, onDirtyChange }: {
   scene: AppearanceScene;
   task: CustomerPortalTask;
   existingProducts: readonly BoothExistingProduct[];
+  productQuickPresets: readonly ProductQuickPreset[];
   draft: DemandImageDraft;
   fieldPolicy: CustomerPortalFieldPolicy;
   priorityMode: EventPriorityMode;
@@ -774,7 +778,21 @@ function TaskEditor({ scene: portalScene, task, existingProducts, draft, fieldPo
       部分字段由主办团队统一维护，此处仅显示允许编辑的项目。
     </p>}
     <div className="customer-portal-detail__field">
-      <label htmlFor={`${formId}-item-name`}>{fieldLabels.itemName}<span className="customer-portal-detail__req" aria-hidden="true">*</span></label>
+      <div className="customer-portal-detail__field-head">
+        <label htmlFor={`${formId}-item-name`}>{fieldLabels.itemName}<span className="customer-portal-detail__req" aria-hidden="true">*</span></label>
+        {productQuickPresets.length > 0 && (
+          <ProductQuickPresetBar
+            value={fields.itemName}
+            presets={productQuickPresets}
+            onChange={value => update('itemName', value)}
+            disabled={busy}
+            canManage={false}
+            scene={portalScene}
+            compact={portalScene === 'crisp'}
+            maxLength={300}
+          />
+        )}
+      </div>
       <BoothProductNameCombobox
         id={`${formId}-item-name`}
         value={fields.itemName}
@@ -928,7 +946,9 @@ function TaskDetail({ scene: portalScene, compact, task, existingProducts, manag
         onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(task.demandImages), index)} />
     </section>}
 
-    {editable && <TaskEditor scene={portalScene} key={task.taskId} task={task} existingProducts={existingProducts} draft={actions.getEditDraft(task.taskId)} fieldPolicy={fieldPolicy}
+    {editable && <TaskEditor scene={portalScene} key={task.taskId} task={task} existingProducts={existingProducts}
+      productQuickPresets={portal.showProductQuickPresets ? portal.productQuickPresets : EMPTY_QUICK_PRESETS}
+      draft={actions.getEditDraft(task.taskId)} fieldPolicy={fieldPolicy}
       priorityMode={portal.priorityMode} allowedPriorities={portal.allowedPriorities}
       sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
     {editable && canRemove && <div className="customer-portal-detail__withdraw">
@@ -1117,7 +1137,7 @@ function BoothDetail({ scene: portalScene, compact, task, boothTasks, portal, ca
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey, sessions, draft, transitioning, catalog, portalCatalog, existingTasks, fieldPolicy, effectiveAi, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey, sessions, draft, transitioning, catalog, portalCatalog, existingTasks, productQuickPresets, fieldPolicy, effectiveAi, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
   scene: AppearanceScene;
   compact: boolean;
   client: ReturnType<typeof getCustomerPortalAnonClient>;
@@ -1129,6 +1149,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   catalog: TaskEntryCatalog;
   portalCatalog: CustomerPortalCatalog | null;
   existingTasks?: readonly CustomerPortalTask[];
+  productQuickPresets: readonly ProductQuickPreset[];
   fieldPolicy: CustomerPortalFieldPolicy;
   effectiveAi: EffectivePortalAiPolicy;
   priorityMode: EventPriorityMode;
@@ -1935,7 +1956,21 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
                 </Button>}
               </div>
               <div className="customer-portal-detail__field">
-                <label htmlFor={`${formId}-product-name-${product.id}`}>商品名称<span className="customer-portal-detail__req" aria-hidden="true">*</span></label>
+                <div className="customer-portal-detail__field-head">
+                  <label htmlFor={`${formId}-product-name-${product.id}`}>商品名称<span className="customer-portal-detail__req" aria-hidden="true">*</span></label>
+                  {productQuickPresets.length > 0 && (
+                    <ProductQuickPresetBar
+                      value={product.name}
+                      presets={productQuickPresets}
+                      onChange={value => updateProduct(product.id, { name: value })}
+                      disabled={locked}
+                      canManage={false}
+                      scene={portalScene}
+                      compact={portalScene === 'crisp'}
+                      maxLength={300}
+                    />
+                  )}
+                </div>
                 <BoothProductNameCombobox
                   id={`${formId}-product-name-${product.id}`}
                   value={product.name}
@@ -2943,7 +2978,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
     detail = <AddDemandForm scene={portalScene} compact={compact} client={client} token={token} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
-      transitioning={addingSessionKey === panel.key} catalog={catalog} portalCatalog={snapshot.catalog} existingTasks={snapshot.tasks} fieldPolicy={fieldPolicy}
+      transitioning={addingSessionKey === panel.key} catalog={catalog} portalCatalog={snapshot.catalog} existingTasks={snapshot.tasks}
+      productQuickPresets={portal.showProductQuickPresets ? portal.productQuickPresets : EMPTY_QUICK_PRESETS}
+      fieldPolicy={fieldPolicy}
       effectiveAi={effectiveAi}
       priorityMode={priorityMode} allowedPriorities={allowedPriorities}
       frozenDays={portal.frozenDays} days={days}

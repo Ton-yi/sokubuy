@@ -46,6 +46,7 @@ export type CustomerPortalIntakeLinkPayloadInput = {
   childExpiryDays?: number | null;
   allowRealtimeImportOverride?: boolean | null;
   cutoffLocked?: boolean;
+  showProductQuickPresets?: boolean | null;
   fieldPolicyOverride?: CustomerPortalFieldPolicy | null;
   noticeOverride?: CustomerPortalNoticeInput | null;
   chatPermissionsOverride?: boolean;
@@ -147,6 +148,7 @@ export function serializeIntakePayload(input: CustomerPortalIntakeLinkPayloadInp
     childExpiryDays: input.childExpiryMode === 'days' ? input.childExpiryDays : null,
     allowRealtimeImportOverride: input.allowRealtimeImportOverride ?? null,
     cutoffLocked: Boolean(input.cutoffLocked),
+    ...(input.showProductQuickPresets === undefined ? {} : { showProductQuickPresets: input.showProductQuickPresets }),
     fieldPolicyOverride: input.fieldPolicyOverride ?? null,
     noticeOverride: input.noticeOverride
       ? {

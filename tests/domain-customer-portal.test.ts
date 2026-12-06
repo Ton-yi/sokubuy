@@ -93,6 +93,8 @@ function makeLinkSummary(overrides: Partial<CustomerPortalLinkSummary> = {}): Cu
     effectiveAllowRealtimeImport: true,
     cutoffLocked: false,
     effectiveCutoffLocked: false,
+    showProductQuickPresets: true,
+    effectiveShowProductQuickPresets: true,
     chatPermissions: [],
     customerId: CUSTOMER_ID,
     customerName: '小鸟游',
@@ -201,6 +203,8 @@ function makePortalSnapshot(overrides: Partial<CustomerPortalSnapshot> = {}): Cu
       notice: null,
       allowRealtimeImport: true,
       cutoffLocked: false,
+      showProductQuickPresets: true,
+      productQuickPresets: [],
       writeLockReason: null,
       hasValidCustomerName: true,
       chatRooms: [],
@@ -1253,18 +1257,18 @@ const staffIds = { teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID };
 const signal = new AbortController().signal;
 const profile = {
   profileId: CUSTOMER_ID, name: '默认模板', description: '', isDefault: true, accessMode: 'editable' as const,
-  defaultExpiryDays: null, allowRealtimeImport: true, cutoffLocked: false,
+  defaultExpiryDays: null, allowRealtimeImport: true, cutoffLocked: false, showProductQuickPresets: true,
   fieldPolicy: customPolicy, notice: noticeConfig, revision: 1, updatedAt: '2026-11-28T12:00:00Z',
 };
 const eventSettings = {
   configured: true, revision: 1, defaultAccessMode: 'read_only' as const, defaultExpiryDays: 30,
-  allowRealtimeImport: true, cutoffLocked: false,
+  allowRealtimeImport: true, cutoffLocked: false, showProductQuickPresets: true,
   fieldPolicy: customPolicy, notice: noticeConfig, sourceProfileId: profile.profileId,
   sourceProfileName: profile.name, updatedAt: profile.updatedAt,
 };
 const emptySettings = {
   configured: false, revision: 0, defaultAccessMode: 'read_only', defaultExpiryDays: 30,
-  allowRealtimeImport: true, cutoffLocked: false,
+  allowRealtimeImport: true, cutoffLocked: false, showProductQuickPresets: true,
   fieldPolicy: policy, notice: { enabled: false, title: '', body: '', images: [], version: 0 },
   sourceProfileId: null, sourceProfileName: null, updatedAt: null,
 };
