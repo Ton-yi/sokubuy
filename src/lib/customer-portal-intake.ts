@@ -44,6 +44,10 @@ export type CustomerPortalIntakeLinkPayloadInput = {
   accessMode: CustomerPortalAccessMode;
   childExpiryMode: CustomerPortalIntakeChildExpiryMode;
   childExpiryDays?: number | null;
+  childExpiryOffsetDays?: number;
+  childExpiryExactAt?: string | null;
+  showTeamName?: boolean;
+  showEventName?: boolean;
   allowRealtimeImportOverride?: boolean | null;
   cutoffLocked?: boolean;
   showProductQuickPresets?: boolean | null;
@@ -131,12 +135,93 @@ export function serializeIntakePayload(input: CustomerPortalIntakeLinkPayloadInp
   if (!isCustomerPortalIntakeChildExpiryMode(input.childExpiryMode)) {
     throw new Error('派生子链接有效期模式无效。');
   }
+  let serializedChildExpiryDays: number | null = null;
+  let serializedChildExpiryOffsetDays: number | undefined;
+  let serializedChildExpiryExactAt: string | null | undefined;
+
   if (input.childExpiryMode === 'days') {
     const days = input.childExpiryDays;
     if (typeof days !== 'number' || !Number.isSafeInteger(days) || days < 1 || days > 365) {
       throw new Error('子链接有效期须为 1 至 365 天。');
     }
+    serializedChildExpiryDays = days;
+    if (input.childExpiryOffsetDays !== undefined) {
+      if (typeof input.childExpiryOffsetDays !== 'number' || !Number.isSafeInteger(input.childExpiryOffsetDays) || input.childExpiryOffsetDays !== 0) {
+        throw new Error('当前子链接有效期模式不支持偏移天数。');
+      }
+      serializedChildExpiryOffsetDays = 0;
+    }
+    if (input.childExpiryExactAt !== undefined) {
+      if (input.childExpiryExactAt !== null) {
+        throw new Error('当前子链接有效期模式不支持指定具体截止时间。');
+      }
+      serializedChildExpiryExactAt = null;
+    }
+  } else if (input.childExpiryMode === 'follow_mother' || input.childExpiryMode === 'inherit') {
+    if (input.childExpiryOffsetDays !== undefined) {
+      const offset = input.childExpiryOffsetDays;
+      if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < -365 || offset > 365) {
+        throw new Error('子链接相对母链接偏移天数须为 -365 至 365 之间的整数。');
+      }
+      serializedChildExpiryOffsetDays = offset;
+    }
+    if (input.childExpiryExactAt !== undefined) {
+      if (input.childExpiryExactAt !== null) {
+        throw new Error('跟随母链接模式不支持指定具体截止时间。');
+      }
+      serializedChildExpiryExactAt = null;
+    }
+  } else if (input.childExpiryMode === 'custom') {
+    if (input.childExpiryOffsetDays !== undefined) {
+      if (typeof input.childExpiryOffsetDays !== 'number' || !Number.isSafeInteger(input.childExpiryOffsetDays) || input.childExpiryOffsetDays !== 0) {
+        throw new Error('自定义子链接有效期模式不支持偏移天数。');
+      }
+      serializedChildExpiryOffsetDays = 0;
+    }
+    const rawExactAt = input.childExpiryExactAt ?? null;
+    const rawDays = input.childExpiryDays ?? null;
+    if (rawExactAt !== null && rawDays !== null && rawDays !== 0) {
+      throw new Error('自定义子链接有效期不能同时指定天数与具体截止时间。');
+    }
+    if (rawExactAt !== null) {
+      if (typeof rawExactAt !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:[Tt ]|$)/.test(rawExactAt) || Number.isNaN(Date.parse(rawExactAt))) {
+        throw new Error('请填写有效的自定义子链接截止时间。');
+      }
+      serializedChildExpiryExactAt = rawExactAt;
+      serializedChildExpiryDays = null;
+    } else {
+      serializedChildExpiryExactAt = null;
+      if (rawDays !== null) {
+        if (typeof rawDays !== 'number' || !Number.isSafeInteger(rawDays) || rawDays < 0 || rawDays > 365) {
+          throw new Error('自定义子链接有效期天数须为 0 至 365 之间的整数（0 表示长期有效）。');
+        }
+        serializedChildExpiryDays = rawDays === 0 ? null : rawDays;
+      } else {
+        serializedChildExpiryDays = null;
+      }
+    }
+  } else {
+    if (input.childExpiryOffsetDays !== undefined) {
+      if (typeof input.childExpiryOffsetDays !== 'number' || !Number.isSafeInteger(input.childExpiryOffsetDays) || input.childExpiryOffsetDays !== 0) {
+        throw new Error('当前子链接有效期模式不支持偏移天数。');
+      }
+      serializedChildExpiryOffsetDays = 0;
+    }
+    if (input.childExpiryExactAt !== undefined) {
+      if (input.childExpiryExactAt !== null) {
+        throw new Error('当前子链接有效期模式不支持指定具体截止时间。');
+      }
+      serializedChildExpiryExactAt = null;
+    }
   }
+
+  if (input.showTeamName !== undefined && typeof input.showTeamName !== 'boolean') {
+    throw new Error('团队名称显示开关无效。');
+  }
+  if (input.showEventName !== undefined && typeof input.showEventName !== 'boolean') {
+    throw new Error('活动名称显示开关无效。');
+  }
+
   const payload: Record<string, unknown> = {
     label,
     expiresAt: input.expiresAt ?? null,
@@ -145,7 +230,11 @@ export function serializeIntakePayload(input: CustomerPortalIntakeLinkPayloadInp
     verificationMode: checked.value.verificationMode,
     accessMode: input.accessMode,
     childExpiryMode: input.childExpiryMode,
-    childExpiryDays: input.childExpiryMode === 'days' ? input.childExpiryDays : null,
+    childExpiryDays: serializedChildExpiryDays,
+    ...(serializedChildExpiryOffsetDays === undefined ? {} : { childExpiryOffsetDays: serializedChildExpiryOffsetDays }),
+    ...(serializedChildExpiryExactAt === undefined ? {} : { childExpiryExactAt: serializedChildExpiryExactAt }),
+    ...(input.showTeamName === undefined ? {} : { showTeamName: input.showTeamName }),
+    ...(input.showEventName === undefined ? {} : { showEventName: input.showEventName }),
     allowRealtimeImportOverride: input.allowRealtimeImportOverride ?? null,
     cutoffLocked: Boolean(input.cutoffLocked),
     ...(input.showProductQuickPresets === undefined ? {} : { showProductQuickPresets: input.showProductQuickPresets }),
