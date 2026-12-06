@@ -164,7 +164,7 @@
   background-color: var(--ui-surface-lowest);
   color: var(--ui-ink);
   /* Keep focused fields clear of the sticky action bar. */
-  scroll-margin-bottom: 120px;
+  scroll-margin-bottom: 72px;
   transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
     box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
     background-color var(--ui-dur-fast) var(--ui-ease-snappy);
@@ -1050,8 +1050,13 @@ button.task-info-strip:focus-visible,
   margin-top: auto;
   margin-inline: -16px;
   margin-bottom: -16px;
-  padding: 10px 16px;
-  background-color: color-mix(in oklch, var(--ui-card-bg) 92%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 7px 16px;
+  background-color: color-mix(in oklch, var(--ui-card-bg) 86%, transparent);
   backdrop-filter: var(--ui-drawer-blur);
   -webkit-backdrop-filter: var(--ui-drawer-blur);
   border-top: 1px solid var(--ui-border-hairline);
@@ -1059,22 +1064,70 @@ button.task-info-strip:focus-visible,
   border-bottom-right-radius: var(--ui-r-lg);
 }
 
-.task-entry-actions-meta,
-.task-entry-actions-buttons {
+.task-entry-actions-continue,
+.task-entry-actions-primary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
-.task-entry-actions-buttons {
+.task-entry-actions-primary {
   flex: none;
   margin-left: auto;
 }
 
-.task-entry-actions[data-layout='desktop'] {
-  flex-wrap: wrap;
-  row-gap: 8px;
+/* 同摊继续／同客继续: quiet pill buttons that never outweigh the primary action. */
+.task-entry-continue-btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+/* Enlarged hit area without growing the visual footprint. */
+.task-entry-continue-btn::before {
+  content: '';
+  position: absolute;
+  inset: -4px -2px;
+}
+
+.task-entry-continue-btn[data-preferred] {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-ink);
+}
+
+.task-entry-continue-btn:hover:not(:disabled) {
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+}
+
+.task-entry-continue-btn:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.task-entry-continue-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.task-entry-continue-btn[data-busy] {
+  cursor: progress;
+  opacity: 0.8;
 }
 
 .task-entry-saved-banner {
@@ -1128,56 +1181,6 @@ button.task-info-strip:focus-visible,
   white-space: nowrap;
 }
 
-.task-entry-continue-mode {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  height: 26px;
-  padding: 2px;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-low);
-}
-
-.task-entry-continue-mode > button {
-  height: 20px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--ui-r-pill);
-  background: transparent;
-  color: var(--ui-ink-muted);
-  font-size: 0.68rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
-.task-entry-continue-mode > button:hover:not(:disabled):not([data-selected]) {
-  color: var(--ui-ink);
-}
-
-.task-entry-continue-mode > button[data-selected] {
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-accent-soft-fg);
-  box-shadow: 0 1px 2px var(--ui-shadow-color), inset 0 0 0 1px var(--ui-accent-soft-border);
-}
-
-.task-entry-continue-mode > button:focus-visible,
-.task-entry-continue-switch:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: 1px;
-}
-
-.task-entry-session-count {
-  flex: none;
-  color: var(--ui-ink-muted);
-  font-size: 0.68rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .task-entry-kbd {
   margin-left: 2px;
   padding: 0 4px;
@@ -1196,60 +1199,29 @@ button.task-info-strip:focus-visible,
   }
 }
 
-/* Mobile sheet: two-row touch layout. */
-.task-entry-actions[data-layout='sheet'] {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.task-entry-actions[data-layout='sheet'] .task-entry-actions-meta {
-  justify-content: space-between;
-}
-
-.task-entry-actions[data-layout='sheet'] .task-entry-actions-buttons {
-  display: grid;
-  margin-left: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.task-entry-actions[data-layout='sheet'] .task-entry-actions-buttons > button {
-  width: 100%;
-  min-height: 44px;
-}
-
-.task-entry-actions[data-layout='sheet'] .task-entry-session-count {
-  font-size: 0.72rem;
-}
-
-.task-entry-continue-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink-secondary);
-  font-size: 0.74rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.task-entry-continue-switch:hover:not(:disabled) {
-  color: var(--ui-accent-soft-fg);
-  background-color: var(--ui-accent-soft);
-}
-
 @media (max-width: 850px) {
   .task-entry-actions {
     margin-inline: -12px;
     margin-bottom: -14px;
-    padding: 10px 12px;
+    padding: 7px 12px;
   }
+}
+
+/* Mobile sheet: one compact, quiet row — continue pills left, primary right. */
+.task-entry-actions[data-layout='sheet'] {
+  padding: 6px 12px calc(7px + env(safe-area-inset-bottom));
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 94%, transparent);
+}
+
+.task-entry-actions[data-layout='sheet'] .task-entry-continue-btn {
+  height: 34px;
+}
+
+.task-entry-actions[data-layout='sheet'] .task-entry-actions-primary > button {
+  min-height: 36px;
+  padding-inline: 12px;
+  font-size: 0.78rem;
+  border-radius: var(--ui-r-pill);
 }
 
 /* ---------- Touch / mobile sheet refinements ---------- */

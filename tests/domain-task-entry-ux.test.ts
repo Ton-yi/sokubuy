@@ -345,6 +345,10 @@ test('SSR renders TaskEntryPanel single-hall badge, compact circle strip, custom
   assert.match(html, /设置单价上限/);
   assert.doesNotMatch(html, /更多设置/);
   assert.match(html, /再加一项商品/);
-  assert.match(html, /同客换摊/);
-  assert.match(html, /同摊换客/);
+  assert.match(html, /同摊继续[\s\S]*同客继续[\s\S]*添加任务/);
+  assert.doesNotMatch(html, /添加并继续/);
+  // 同摊继续／同客继续须为 type="button"，避免表单隐式提交误命中左侧续录按钮。
+  assert.equal((html.match(/type="submit"/g) ?? []).length, 1);
+  assert.match(html, /type="button"[^>]*task-entry-continue-btn[^>]*>同摊继续<\/button>/);
+  assert.match(html, /type="button"[^>]*task-entry-continue-btn[^>]*>同客继续<\/button>/);
 });

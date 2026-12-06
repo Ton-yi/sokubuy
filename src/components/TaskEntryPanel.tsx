@@ -5,7 +5,7 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useMobileSheetHost } from './MobileBottomSheet.tsx';
-import { ArrowLeftRight, Check, ImagePlus, Pencil, Plus, X } from 'lucide-react';
+import { Check, ImagePlus, Pencil, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
@@ -93,8 +93,11 @@ const maxImages = 10;
 const maxProducts = 50;
 const savedBannerMs = 4000;
 const blankProduct = (id: number): Product => ({ id, name: '', price: '', quantity: '1', cap: '', productImages: [] });
-const continueModeLabels: Record<TaskEntryContinueMode, string> = { same_customer: '同客换摊', same_booth: '同摊换客' };
-const continueModes: readonly TaskEntryContinueMode[] = ['same_customer', 'same_booth'];
+type SubmitTarget = 'close' | TaskEntryContinueMode;
+const continueButtons: readonly { mode: TaskEntryContinueMode; label: string; hint: string }[] = [
+  { mode: 'same_booth', label: '同摊继续', hint: '添加后保留摊位，换下一位客户' },
+  { mode: 'same_customer', label: '同客继续', hint: '添加后保留客户，换下一个摊位' },
+];
 
 function shortDayDate(date: string): string {
   const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(date);
@@ -280,7 +283,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const [boothNoteDrag, setBoothNoteDrag] = useState(false);
   const [productDragId, setProductDragId] = useState<number | null>(null);
   const resolvedEntrySource: TaskEntrySource = entrySource ?? (initialBoothId ? 'booth' : 'general');
-  const [continueMode, setContinueMode] = useState<TaskEntryContinueMode>(() => defaultTaskEntryContinueMode(resolvedEntrySource));
+  const [lastContinueMode, setLastContinueMode] = useState<TaskEntryContinueMode>(() => defaultTaskEntryContinueMode(resolvedEntrySource));
+  const [submittingTarget, setSubmittingTarget] = useState<SubmitTarget | null>(null);
   const [sessionAddedCount, setSessionAddedCount] = useState(0);
   const [savedBanner, setSavedBanner] = useState<SavedBanner | null>(null);
   const [error, setError] = useState('');
@@ -690,12 +694,12 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const keepOpen = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'continue';
-    void submitDraft(keepOpen);
+    void submitDraft(false);
   }
 
-  async function submitDraft(keepOpen: boolean) {
+  async function submitDraft(keepOpen: boolean, mode: TaskEntryContinueMode = lastContinueMode) {
     if (request.current || busy || unavailable || boothWarning) return;
+    if (keepOpen) setLastContinueMode(mode);
     setError('');
     setAiNotice('');
     if (!booth || !boothNoteKey) { setError('请选择所选展厅地图上的摊位。'); return; }
@@ -723,6 +727,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       const newCatalogImages = boothDraft?.catalogImages.map(image => image.file);
       const activeCustomerId = pinnedCustomer && savedCustomer === pinnedCustomer.name ? pinnedCustomer.id : undefined;
       request.current = lifetime;
+      setSubmittingTarget(keepOpen ? mode : 'close');
       setBusy(true);
       await onSave({ boothId: booth.id, ...(joinedMatch ? { joinedBoothId: joinedMatch.right.id } : {}),
         ...(boothName !== undefined ? { boothName, expectedBoothName: existingBoothName } : {}),
@@ -766,7 +771,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         delete next[savedBoothKey];
         return next;
       });
-      if (continueMode === 'same_customer') {
+      if (mode === 'same_customer') {
         setCustomer(savedCustomer);
         setBaselineCustomer(savedCustomer);
         if (!activeCustomerId) setPinnedCustomer(null);
@@ -778,13 +783,13 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         setBaselineCustomer('');
         setPinnedCustomer(null);
       }
-      const focusTarget = resolvePostContinueFocus(continueMode);
+      const focusTarget = resolvePostContinueFocus(mode);
       requestAnimationFrame(() => (focusTarget === 'booth' ? boothInputRef : customerInputRef).current?.focus());
     } catch (cause) {
       if (!lifetime.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存任务。');
     } finally {
       request.current = undefined;
-      if (!lifetime.signal.aborted) setBusy(false);
+      if (!lifetime.signal.aborted) { setBusy(false); setSubmittingTarget(null); }
     }
   }
 
@@ -815,7 +820,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         return;
       case 'submit_continue':
         event.preventDefault();
-        void submitDraft(true);
+        void submitDraft(true, lastContinueMode);
         return;
       case 'close':
         event.preventDefault();
@@ -832,14 +837,6 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           event.preventDefault();
         }
     }
-  }
-
-  function handleContinueModeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    event.preventDefault();
-    const next = continueMode === 'same_customer' ? 'same_booth' : 'same_customer';
-    setContinueMode(next);
-    event.currentTarget.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus();
   }
 
   const orderNoteImagesDisabled = busy || !catalog.canAdd;
@@ -864,7 +861,6 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     pendingImageCount: pendingCatalogImages.length,
   });
   const boothNoteOpen = boothValid && (boothNoteExpanded || noteConflict);
-  const continueLabel = continueModeLabels[continueMode];
   const orderNoteEvents = imageInputEvents(addOrderPictures, orderNoteImagesDisabled, { onDragStateChange: setOrderNoteDrag });
   const boothNoteEvents = imageInputEvents(addCatalogImages, catalogImagesDisabled, {
     onDragStateChange: active => {
@@ -1253,48 +1249,27 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           <span className="task-entry-saved-banner__badge">本次第 <span className="ui-mono">{savedBanner.count}</span> 笔</span>
         </>}
       </div>
-      {mobileSheet.inSheet ? <>
-        <div className="task-entry-actions-meta">
-          <button type="button" className="task-entry-continue-switch" disabled={busy}
-            aria-label={`续录方式：${continueLabel}，点击切换为${continueModeLabels[continueMode === 'same_customer' ? 'same_booth' : 'same_customer']}`}
-            onClick={() => setContinueMode(previous => previous === 'same_customer' ? 'same_booth' : 'same_customer')}>
-            <span>续录：{continueLabel}</span>
-            <ArrowLeftRight size={13} aria-hidden="true" />
-          </button>
-          {sessionAddedCount > 0 && <span className="task-entry-session-count">本次已录 <span className="ui-mono">{sessionAddedCount}</span> 笔</span>}
-        </div>
-        <div className="task-entry-actions-buttons">
-          <Button type="submit" variant="secondary" size="lg" scene={mobileSheet.scene} value="continue" disabled={saveDisabled}>
-            添加并继续
-          </Button>
-          <Button type="submit" variant="primary" size="lg" scene={mobileSheet.scene} loading={busy} disabled={saveDisabled}>
-            {busy ? '正在添加…' : '添加任务'}
-          </Button>
-        </div>
-      </> : <>
-        <div className="task-entry-actions-meta">
-          <div className="task-entry-continue-mode" role="radiogroup" aria-label="添加并继续后" onKeyDown={handleContinueModeKeyDown}>
-            {continueModes.map(mode => <button key={mode} type="button" role="radio" data-mode={mode}
-              aria-checked={continueMode === mode} data-selected={continueMode === mode ? '' : undefined}
-              tabIndex={continueMode === mode ? 0 : -1} disabled={busy}
-              title={mode === 'same_customer' ? '添加并继续后保留客户，换下一个摊位' : '添加并继续后保留摊位，换下一位客户'}
-              onClick={() => setContinueMode(mode)}>{continueModeLabels[mode]}</button>)}
-          </div>
-          {sessionAddedCount > 0 && <span className="task-entry-session-count">已录 <span className="ui-mono">{sessionAddedCount}</span></span>}
-        </div>
-        <div className="task-entry-actions-buttons">
-          <Button type="submit" variant="secondary" size="sm" scene={mobileSheet.scene} value="continue" disabled={saveDisabled}
-            title={`添加并继续（${continueShortcut}）`}>
-            添加并继续
-            <kbd className="task-entry-kbd" aria-hidden="true">{continueShortcut}</kbd>
-          </Button>
-          <Button type="submit" variant="primary" size="sm" scene={mobileSheet.scene} loading={busy} disabled={saveDisabled}
-            title={`添加任务（${submitShortcut}）`}>
-            {busy ? '正在添加…' : '添加任务'}
-            <kbd className="task-entry-kbd" aria-hidden="true">{submitShortcut}</kbd>
-          </Button>
-        </div>
-      </>}
+      <div className="task-entry-actions-continue">
+        {continueButtons.map(({ mode, label, hint }) => {
+          const preferred = lastContinueMode === mode;
+          const submitting = busy && submittingTarget === mode;
+          return <button key={mode} type="button" className="task-entry-continue-btn"
+            disabled={saveDisabled} data-preferred={preferred ? '' : undefined} data-busy={submitting ? '' : undefined}
+            aria-busy={submitting || undefined}
+            title={!mobileSheet.inSheet && preferred ? `${hint}（${continueShortcut}）` : hint}
+            onClick={() => void submitDraft(true, mode)}>
+            {label}
+          </button>;
+        })}
+      </div>
+      <div className="task-entry-actions-primary">
+        <Button type="submit" variant="primary" size="sm" scene={mobileSheet.scene} value="close"
+          loading={busy && submittingTarget === 'close'} disabled={saveDisabled}
+          title={mobileSheet.inSheet ? undefined : `添加任务（${submitShortcut}）`}>
+          {busy && submittingTarget === 'close' ? '正在添加…' : '添加任务'}
+          {!mobileSheet.inSheet && <kbd className="task-entry-kbd" aria-hidden="true">{submitShortcut}</kbd>}
+        </Button>
+      </div>
     </div>
   </form>
   </div>;
