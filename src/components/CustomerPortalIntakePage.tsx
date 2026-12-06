@@ -18,6 +18,7 @@ import {
 
 import { AppearanceSwitcher, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
+import { SafeMarkdown } from './SafeMarkdown.tsx';
 import {
   buildCustomerPortalUrl,
   formatCustomerPortalHash,
@@ -208,6 +209,29 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
       });
     return () => ctrl.abort();
   }, [token]);
+
+  // Hero visibility: never surface the event name when the link hides it.
+  const shouldShowTeamName = Boolean(snapshot?.showTeamName && snapshot?.teamName);
+  const shouldShowEventName = snapshot?.showEventName !== false && Boolean(snapshot?.eventName);
+  const heroTitle = shouldShowEventName ? snapshot?.eventName : (snapshot?.label || '活动需求登记');
+  const showLabelPill = Boolean(snapshot?.label) && shouldShowEventName;
+
+  const pageTitle = !snapshot
+    ? null
+    : shouldShowEventName
+      ? `${snapshot.eventName} · 公开招单 · 即売会オーダーメイド`
+      : snapshot.label
+        ? `${snapshot.label} · 公开招单 · 即売会オーダーメイド`
+        : '公开招单 · 即売会オーダーメイド';
+
+  useEffect(() => {
+    if (!pageTitle || typeof document === 'undefined') return;
+    const previousTitle = document.title;
+    document.title = pageTitle;
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [pageTitle]);
 
   const supabaseClient = useMemo(() => {
     try {
@@ -737,9 +761,12 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
 
           <section className="cpi-card" aria-label="活动信息">
             <div className="cpi-event">
-              <h1 className="cpi-card__title">{snapshot.eventName}</h1>
+              {shouldShowTeamName ? (
+                <span className="cpi-event__team">{snapshot.teamName}</span>
+              ) : null}
+              <h1 className="cpi-card__title">{heroTitle}</h1>
               <div className="cpi-event__pills">
-                {snapshot.label ? (
+                {showLabelPill ? (
                   <span className="cpi-pill" title="母链接名称">
                     <Info size={12} aria-hidden="true" />
                     {snapshot.label}
@@ -773,7 +800,12 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                   <h3 className="cpi-notice__title">{snapshot.notice.title}</h3>
                 ) : null}
                 {snapshot.notice.body ? (
-                  <p className="cpi-notice__body">{snapshot.notice.body}</p>
+                  <SafeMarkdown
+                    content={snapshot.notice.body}
+                    compact
+                    headingOffset={2}
+                    className="cpi-notice__markdown"
+                  />
                 ) : null}
                 {snapshot.notice.images.length > 0 ? (
                   <PortalNoticeImages client={supabaseClient} kind="intake" token={token} images={snapshot.notice.images} />

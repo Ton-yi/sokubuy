@@ -55,6 +55,7 @@ import {
   type DemandImageDraft, type PortalImagePreviewItem, type SignedDemandImageEntry,
 } from './PortalDemandImages.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
+import { SafeMarkdown } from './SafeMarkdown.tsx';
 import {
   mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProduct,
 } from '../lib/booth-product-catalog.ts';
@@ -2096,7 +2097,8 @@ function PortalNoticeDialog({ scene: portalScene, client, token, notice, open, m
         </div>
       </DialogHeader>
       <DialogBody className="customer-portal-notice-dialog__body">
-        {notice.body && <div className="customer-portal-notice-dialog__content">{notice.body}</div>}
+        {notice.body && <SafeMarkdown content={notice.body} compact headingOffset={2}
+          className="customer-portal-notice-dialog__content" />}
         <PortalNoticeImages client={client} kind="portal" token={token} images={notice.images} />
       </DialogBody>
       <DialogFooter>

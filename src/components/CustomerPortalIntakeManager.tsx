@@ -37,6 +37,7 @@ import {
   type CustomerPortalIntakeDefaults,
   type CustomerPortalIntakeVerificationMode,
 } from '../lib/customer-portal-intake.ts';
+import { formatFrostedDateTimeLabel } from '../lib/frosted-datetime-model.ts';
 import { operationId } from '../lib/id.ts';
 import type { EventPriorityMode } from '../domain/priority.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
@@ -75,7 +76,22 @@ export function summarizeIntakeChildExpiry(
   mode: IntakeChildExpiryModeOption,
   days: number | null,
   _eventEndsAt?: string | null,
+  offsetDays?: number,
+  exactAt?: string | null,
+  motherExpiresAt?: string | null,
 ): string {
+  if (mode === 'follow_mother' || (mode === 'inherit' && (offsetDays ?? 0) !== 0)) {
+    const offset = offsetDays ?? 0;
+    if (motherExpiresAt === null && offset !== 0) return '子链接：长期有效（母链接长期有效）';
+    if (offset < 0) return `子链接：母链接前 ${Math.abs(offset)} 天`;
+    if (offset > 0) return `子链接：母链接后 ${offset} 天`;
+    return '子链接：跟随母链接';
+  }
+  if (mode === 'custom') {
+    if (exactAt) return `子链接：至 ${formatFrostedDateTimeLabel(exactAt)}`;
+    if (days && days > 0) return `子链接：领取后 ${days} 天`;
+    return '子链接：长期有效';
+  }
   if (mode === 'until_event_end') return '子链接：直到活动结束';
   if (mode === 'days') return `子链接：${days ?? 30} 天`;
   if (mode === 'never') return '子链接：长期有效';
@@ -690,8 +706,17 @@ export function CustomerPortalIntakeManager({
                       link.childExpiryMode,
                       link.childExpiryDays,
                       eventEndsAt,
+                      link.childExpiryOffsetDays,
+                      link.childExpiryExactAt,
+                      link.expiresAt,
                     )}
                   </span>
+                  {link.showTeamName === true && (
+                    <span className="portal-intake-chip">显示团队名</span>
+                  )}
+                  {link.showEventName === false && (
+                    <span className="portal-intake-chip">隐藏活动名</span>
+                  )}
                   <span className="portal-intake-chip" title={fieldPolicySummary}>
                     {link.fieldPolicyOverride ? '自定义字段规则' : '继承活动默认规则'}
                   </span>
