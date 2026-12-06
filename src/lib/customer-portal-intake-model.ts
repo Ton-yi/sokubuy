@@ -6,10 +6,21 @@ import {
 
 export type CustomerPortalIntakeVerificationMode = 'none' | 'passcode' | 'qa';
 export type CustomerPortalIntakeStatus = 'active' | 'full' | 'visit_limit_reached' | 'expired' | 'revoked';
-export type CustomerPortalIntakeChildExpiryMode = 'inherit' | 'until_event_end' | 'days' | 'never';
+export type CustomerPortalIntakeChildExpiryMode =
+  | 'inherit'
+  | 'follow_mother'
+  | 'until_event_end'
+  | 'days'
+  | 'never'
+  | 'custom';
 
 export function isCustomerPortalIntakeChildExpiryMode(value: unknown): value is CustomerPortalIntakeChildExpiryMode {
-  return value === 'inherit' || value === 'until_event_end' || value === 'days' || value === 'never';
+  return value === 'inherit'
+    || value === 'follow_mother'
+    || value === 'until_event_end'
+    || value === 'days'
+    || value === 'never'
+    || value === 'custom';
 }
 
 export type CustomerPortalIntakeDefaults = {
@@ -61,6 +72,9 @@ export type CustomerPortalIntakeNotice = {
 export type CustomerPortalIntakeSnapshot = {
   intakeId: string;
   label: string;
+  teamName: string | null;
+  showTeamName: boolean;
+  showEventName: boolean;
   eventName: string;
   eventStatus: 'draft' | 'prepared' | 'active' | 'settling' | 'closed' | 'archived';
   eventPriorityMode: EventPriorityMode;
@@ -135,6 +149,10 @@ export type CustomerPortalIntakeLinkSummary<
   accessMode: 'read_only' | 'editable';
   childExpiryMode: CustomerPortalIntakeChildExpiryMode;
   childExpiryDays: number | null;
+  childExpiryOffsetDays?: number;
+  childExpiryExactAt?: string | null;
+  showTeamName?: boolean;
+  showEventName?: boolean;
   allowRealtimeImportOverride: boolean | null;
   cutoffLocked: boolean;
   showProductQuickPresets: boolean;
@@ -419,10 +437,19 @@ export function decodeIntakeSnapshot(value: unknown): CustomerPortalIntakeSnapsh
   const status = row.eventStatus;
   const reason = row.unavailableReason;
   const verificationMode = row.verificationMode;
+  const showTeamName = row.showTeamName === undefined ? false : row.showTeamName;
+  const showEventName = row.showEventName === undefined ? true : row.showEventName;
+  const teamName = row.teamName === undefined ? null : row.teamName;
   if (
     typeof row.intakeId !== 'string' || !row.intakeId
     || typeof row.label !== 'string'
-    || typeof row.eventName !== 'string' || !row.eventName.trim()
+    || typeof showTeamName !== 'boolean'
+    || typeof showEventName !== 'boolean'
+    || (teamName !== null && typeof teamName !== 'string')
+    || (!showTeamName && teamName !== null)
+    || (showTeamName && (typeof teamName !== 'string' || !teamName.trim()))
+    || typeof row.eventName !== 'string'
+    || (showEventName && !row.eventName.trim())
     || (status !== 'draft' && status !== 'prepared' && status !== 'active' && status !== 'settling' && status !== 'closed' && status !== 'archived')
     || typeof row.available !== 'boolean'
     || (reason !== null && reason !== 'event_closed' && reason !== 'claim_limit_reached' && reason !== 'visit_limit_reached')
@@ -452,7 +479,10 @@ export function decodeIntakeSnapshot(value: unknown): CustomerPortalIntakeSnapsh
   return {
     intakeId: row.intakeId,
     label: row.label,
-    eventName: row.eventName,
+    teamName,
+    showTeamName,
+    showEventName,
+    eventName: showEventName ? row.eventName : '',
     eventStatus: status,
     eventPriorityMode: decodeEventPriorityMode(row.eventPriorityMode),
     available: row.available,

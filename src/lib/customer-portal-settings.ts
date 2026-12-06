@@ -1,5 +1,5 @@
 import { PRIORITY_SHORT_LABELS, resolveEffectivePortalPriorities, type EventPriorityMode } from '../domain/priority.ts';
-import type { CustomerPortalFieldPolicy } from './customer-portal.ts';
+import type { CustomerPortalFieldPolicy, CustomerPortalProfileScopeKind } from './customer-portal.ts';
 
 export function summarizePortalPriority(mode: EventPriorityMode, policy: CustomerPortalFieldPolicy): string {
   const allowed = resolveEffectivePortalPriorities(mode, policy.priority === 'hidden' ? [] : policy.allowedPriorities);
@@ -35,4 +35,67 @@ export function tryResolveExpiryDays(choice: ExpiryDaysChoice, customDays: strin
   } catch {
     return 'invalid';
   }
+}
+
+export type ResolveProfileExactDateTimeInput = {
+  exactAt: string | null | undefined;
+  profileEventId: string | null | undefined;
+  currentEventId: string;
+  currentEventEndsAt: string | null | undefined;
+  nowMs?: number;
+};
+
+export type ResolveProfileExactDateTimeResult = {
+  resolvedAt: string | null;
+  adaptedToEventEnd: boolean;
+};
+
+/**
+ * Resolves a profile's exact expiry timestamp when applied to a target event:
+ * - Same event: restores the exact datetime verbatim (`adaptedToEventEnd: false`).
+ * - Cross event: if expired (`<= nowMs`), snaps to `currentEventEndsAt` (or `null` when unset)
+ *   with `adaptedToEventEnd: true`; if still in the future, preserves `exactAt` verbatim.
+ */
+export function resolveProfileExactDateTimeForEvent(
+  input: ResolveProfileExactDateTimeInput,
+): ResolveProfileExactDateTimeResult {
+  const { exactAt, profileEventId, currentEventId, currentEventEndsAt } = input;
+  const nowMs = input.nowMs ?? Date.now();
+  if (!exactAt || typeof exactAt !== 'string') {
+    return { resolvedAt: null, adaptedToEventEnd: false };
+  }
+  const parsedExactMs = Date.parse(exactAt);
+  if (Number.isNaN(parsedExactMs)) {
+    return { resolvedAt: null, adaptedToEventEnd: false };
+  }
+  const isSameEvent = !profileEventId || profileEventId.toLowerCase() === currentEventId.toLowerCase();
+  if (isSameEvent) {
+    return { resolvedAt: exactAt, adaptedToEventEnd: false };
+  }
+  if (parsedExactMs <= nowMs) {
+    const validEventEnd = typeof currentEventEndsAt === 'string' && !Number.isNaN(Date.parse(currentEventEndsAt))
+      ? currentEventEndsAt
+      : null;
+    return { resolvedAt: validEventEnd, adaptedToEventEnd: true };
+  }
+  return { resolvedAt: exactAt, adaptedToEventEnd: false };
+}
+
+/** Strictly isolates profiles belonging to a single tab scope (`existing_customer` | `new_customer` | `public_intake`). */
+export function filterProfilesByScope<T extends { scopeKind?: CustomerPortalProfileScopeKind }>(
+  profiles: readonly T[],
+  scopeKind: CustomerPortalProfileScopeKind,
+): T[] {
+  return profiles.filter(profile => (profile.scopeKind ?? 'existing_customer') === scopeKind);
+}
+
+/** Keeps notice image storage paths only within the same event; clears them on cross-event profile reuse. */
+export function sanitizeCrossEventNoticeImages(
+  images: readonly string[] | null | undefined,
+  profileEventId: string | null | undefined,
+  currentEventId: string,
+): string[] {
+  if (!images?.length) return [];
+  const isSameEvent = !profileEventId || profileEventId.toLowerCase() === currentEventId.toLowerCase();
+  return isSameEvent ? [...images] : [];
 }
