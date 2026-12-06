@@ -1554,6 +1554,14 @@ label.activity-member-item:has(input:disabled) {
    ========================================================================== */
 
 /* ---------- Header ---------- */
+.activity-modal-compact-header {
+  position: relative;
+}
+
+.activity-create-header[data-has-reset] {
+  padding-right: 88px;
+}
+
 img.activity-create-head-thumb {
   flex: none;
   display: block;
@@ -1577,13 +1585,71 @@ img.activity-create-head-thumb {
   white-space: nowrap;
 }
 
+/* Anchored immediately left of DialogContent's `×` close button (`right: 12px; top: 12px; size: 32px`). */
 .activity-create-head-actions {
-  flex: none;
-  display: flex;
+  position: absolute;
+  top: 12px;
+  right: 48px;
+  z-index: 3;
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
-  align-self: center;
+}
+
+.activity-create-head-actions[data-confirming] {
+  padding: 2px 3px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-danger-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-glass-strong);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.activity-create-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-create-icon-action:hover:not(:disabled) {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.activity-create-icon-action:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.activity-create-icon-action:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.activity-create-icon-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.activity-create-head-actions .activity-create-reset-confirm,
+.activity-create-head-actions .activity-create-reset-cancel {
+  height: 26px;
+  min-height: 0;
+  padding-inline: 8px;
+  font-size: 0.72rem;
 }
 
 .activity-create-head-actions .activity-create-reset-confirm {
@@ -2576,6 +2642,95 @@ img.activity-create-head-thumb {
 }
 
 @media (max-width: 640px) {
+  /* Compact top chrome on mobile for both create wizard and activity management detail modal */
+  .activity-modal-compact-header {
+    padding: 9px 46px 8px 14px;
+  }
+  .activity-create-header[data-has-reset] {
+    padding-right: 84px;
+  }
+  .activity-modal-compact-header .activity-modal-header {
+    align-items: center;
+    gap: 8px;
+  }
+  .activity-modal-compact-header .activity-modal-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .activity-modal-compact-header .activity-modal-icon > svg {
+    width: 14px;
+    height: 14px;
+  }
+  .activity-modal-compact-header .activity-modal-banner-thumb.event-banner-art,
+  .activity-modal-compact-header img.activity-create-head-thumb {
+    width: 44px;
+  }
+  .activity-modal-compact-header .activity-modal-head-text {
+    gap: 1px;
+  }
+  .activity-modal-compact-header .activity-modal-head-top {
+    gap: 4px 6px;
+    font-size: 0.66rem;
+    line-height: 1.25;
+  }
+  .activity-modal-compact-header .activity-modal-head-meta,
+  .activity-modal-compact-header .activity-create-team {
+    font-size: 0.66rem;
+  }
+  .activity-modal-compact-header .activity-pill {
+    padding: 1px 6px;
+    font-size: 0.63rem;
+  }
+  .activity-modal-compact-header .activity-modal-head-title {
+    font-size: 0.88rem;
+    line-height: 1.25;
+  }
+  .activity-create-header .activity-modal-head-desc {
+    display: none;
+  }
+  .activity-manage-header .activity-modal-head-desc {
+    font-size: 0.68rem;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .activity-modal-tabs {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+  .activity-modal-tabs [role='tab'] {
+    height: 32px;
+    padding-inline: 8px;
+    font-size: 0.76rem;
+  }
+  .activity-modal-enter-btn {
+    height: 26px;
+    padding-inline: 8px;
+    font-size: 0.72rem;
+  }
+  .activity-modal-scroll {
+    padding: 12px 14px;
+  }
+
+  .activity-pane-banner.event-banner-art {
+    max-height: 112px;
+  }
+  .activity-pane-head {
+    padding: 10px 14px 8px;
+    gap: 6px 10px;
+  }
+  .activity-pane-title {
+    font-size: 0.96rem;
+  }
+
+  .activity-create-step { gap: 12px; }
+  .activity-create-step-intro { gap: 6px 8px; }
+  .activity-create-step-intro-icon { width: 24px; height: 24px; }
+  .activity-create-step-intro-icon > svg { width: 13px; height: 13px; }
+  .activity-create-step-intro-text h3 { font-size: 0.86rem; }
+  .activity-create-step-intro-text p { font-size: 0.7rem; line-height: 1.4; }
   .activity-create-toolbar .activity-title-row-actions { width: 100%; justify-content: space-between; }
   .activity-create-checklist-row { grid-template-columns: minmax(0, 1fr) auto; }
   .activity-create-checklist-msgs { grid-column: 1 / -1; grid-row: 2; }
@@ -2594,9 +2749,9 @@ img.activity-create-head-thumb {
 }
 
 @media (max-width: 560px) {
-  .activity-create-head-actions { width: 100%; justify-content: flex-end; }
-  .activity-create-header .activity-modal-header { flex-wrap: wrap; }
   .activity-create-status-cards { grid-template-columns: minmax(0, 1fr); }
+  .activity-create-footer { padding: 8px 14px; gap: 6px 8px; }
+  .activity-create-footer-hint:not(:has(.activity-create-footer-lock)) { display: none; }
   .activity-create-footer-hint { flex-basis: 100%; }
   .activity-create-footer-actions { width: 100%; }
   .activity-create-footer-actions > .activity-footer-primary,
@@ -2615,6 +2770,7 @@ img.activity-create-head-thumb {
 @media (prefers-reduced-motion: reduce) {
   .activity-create-step-alert,
   .activity-create-error-bar { animation: none; }
+  .activity-create-icon-action,
   .activity-create-step-badge,
   .activity-create-status-card,
   .activity-review-card { transition: none; }

@@ -820,6 +820,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
   const issueGroups = EDITABLE_STEPS
     .map(step => ({ step, messages: evaluation.stepIssues[step] }))
     .filter(group => group.messages.length > 0);
+  const canResetDraft = Boolean(!pendingEvent && hasDraft && onResetDraft);
 
   // ---------- Render ----------
 
@@ -827,7 +828,8 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
     <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal>
       <DialogContent size="xl" scene="crisp" scrollable fixedHeight showClose={!creating}
         closeLabel={pendingEvent ? '稍后核对' : '暂存并关闭'}>
-        <DialogCompactHeader className="activity-create-header">
+        <DialogCompactHeader className="activity-modal-compact-header activity-create-header"
+          data-has-reset={canResetDraft ? '' : undefined}>
           <div className="activity-modal-header">
             {bannerPreviewUrl
               ? <img className="activity-modal-banner-thumb activity-create-head-thumb" src={bannerPreviewUrl} alt="" />
@@ -843,25 +845,31 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
               <DialogTitle className="activity-modal-head-title">{pendingEvent ? '核对上次活动创建' : '新建活动'}</DialogTitle>
               <DialogDescription className="activity-modal-head-desc">{activeMeta.description}</DialogDescription>
             </div>
-            {!pendingEvent && hasDraft && onResetDraft && (
-              <div className="activity-create-head-actions" role="group" aria-label="草稿操作">
-                {confirmReset ? (
-                  <>
-                    <Button variant="ghost" size="sm" scene="crisp" className="activity-create-reset-confirm"
-                      disabled={creating} onClick={confirmResetDraft}>
-                      <Trash2 size={13} aria-hidden="true" />确认清空
-                    </Button>
-                    <Button variant="ghost" size="sm" scene="crisp" onClick={() => setConfirmReset(false)}>保留</Button>
-                  </>
-                ) : (
-                  <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating}
-                    onClick={() => setConfirmReset(true)}>
-                    <RotateCcw size={13} aria-hidden="true" />清空草稿
-                  </Button>
-                )}
-              </div>
-            )}
           </div>
+          {canResetDraft && (
+            <div className="activity-create-head-actions" data-confirming={confirmReset ? '' : undefined}
+              role="group" aria-label="草稿操作">
+              {confirmReset ? (
+                <>
+                  <Button variant="ghost" size="sm" scene="crisp" className="activity-create-reset-confirm"
+                    disabled={creating} onClick={confirmResetDraft}>
+                    <Trash2 size={12} aria-hidden="true" />确认清空
+                  </Button>
+                  <Button variant="ghost" size="sm" scene="crisp" className="activity-create-reset-cancel"
+                    onClick={() => setConfirmReset(false)}>
+                    保留
+                  </Button>
+                </>
+              ) : (
+                <button type="button" className="activity-create-icon-action"
+                  disabled={busy || creating}
+                  aria-label="清空草稿" title="清空草稿"
+                  onClick={() => setConfirmReset(true)}>
+                  <RotateCcw size={15} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
         </DialogCompactHeader>
 
         {/* All panels stay mounted (keepMounted) so the map catalogue loads once and the banner

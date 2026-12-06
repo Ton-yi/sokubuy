@@ -1351,7 +1351,7 @@ export function ActivityManagementModal({
           </>
         ) : (
           <>
-            <DialogCompactHeader>
+            <DialogCompactHeader className="activity-modal-compact-header activity-manage-header">
               <div className="activity-modal-header">
                 {bannerUrl
                   ? <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} size="mini" className="activity-modal-banner-thumb" />
