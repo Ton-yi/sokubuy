@@ -25,9 +25,15 @@ export type BoothProductNameComboboxProps = {
   ariaInvalid?: boolean;
   onChange: (value: string) => void;
   onSelectProduct: (product: BoothExistingProduct) => void;
+  /** Inline element rendered inside the input on the right (e.g. an image upload icon button). */
+  endAdornment?: ReactNode;
+  /** Highlights the field while an image drag hovers it. */
+  dragOver?: boolean;
   onPaste?: ClipboardEventHandler<HTMLInputElement>;
-  onDragOver?: DragEventHandler<HTMLInputElement>;
-  onDrop?: DragEventHandler<HTMLInputElement>;
+  onDragEnter?: DragEventHandler<HTMLElement>;
+  onDragOver?: DragEventHandler<HTMLElement>;
+  onDragLeave?: DragEventHandler<HTMLElement>;
+  onDrop?: DragEventHandler<HTMLElement>;
 };
 
 const MAX_CHOICES = 60;
@@ -60,8 +66,12 @@ export default function BoothProductNameCombobox({
   ariaInvalid,
   onChange,
   onSelectProduct,
+  endAdornment,
+  dragOver,
   onPaste,
+  onDragEnter,
   onDragOver,
+  onDragLeave,
   onDrop,
 }: BoothProductNameComboboxProps) {
   const reactId = useId();
@@ -117,7 +127,16 @@ export default function BoothProductNameCombobox({
   const inputClass = inputClassName ? `booth-product-combo__input ${inputClassName}` : 'booth-product-combo__input';
 
   return (
-    <div className={rootClassName} data-has-chevron={showChevron || undefined}>
+    <div
+      className={rootClassName}
+      data-has-adornment={endAdornment ? '' : undefined}
+      data-has-chevron={showChevron ? '' : undefined}
+      data-drag-over={dragOver ? '' : undefined}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <input
         ref={inputRef}
         id={id}
@@ -184,35 +203,41 @@ export default function BoothProductNameCombobox({
             setActive(-1);
           } else if (expanded && focusedOption && event.key === 'Enter') {
             event.preventDefault();
+            event.stopPropagation();
             choose(focusedOption);
           }
         }}
         onPaste={onPaste}
-        onDragOver={onDragOver}
-        onDrop={onDrop}
       />
-      {showChevron && (
-        <button
-          type="button"
-          className="booth-product-combo__arrow"
-          tabIndex={-1}
-          aria-label="显示现有商品"
-          disabled={disabled}
-          onMouseDown={event => event.preventDefault()}
-          onClick={() => {
-            if (expanded) {
-              setOpen(false);
-              setBrowseAll(false);
-            } else {
-              inputRef.current?.focus();
-              setBrowseAll(true);
-              setOpen(true);
-            }
-            setActive(-1);
-          }}
-        >
-          <ChevronDown size={15} aria-hidden="true" />
-        </button>
+      {(endAdornment || showChevron) && (
+        <div className="booth-product-combo__end">
+          {endAdornment}
+          {endAdornment && showChevron && <span className="booth-product-combo__divider" aria-hidden="true" />}
+          {showChevron && (
+            <button
+              type="button"
+              className="booth-product-combo__arrow"
+              tabIndex={-1}
+              aria-label="显示现有商品"
+              disabled={disabled}
+              onMouseDown={event => event.preventDefault()}
+              onPointerDown={event => event.preventDefault()}
+              onClick={() => {
+                if (expanded) {
+                  setOpen(false);
+                  setBrowseAll(false);
+                } else {
+                  inputRef.current?.focus();
+                  setBrowseAll(true);
+                  setOpen(true);
+                }
+                setActive(-1);
+              }}
+            >
+              <ChevronDown size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       )}
       {expanded && (
         <div className="booth-product-combo__popup">

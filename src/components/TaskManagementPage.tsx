@@ -32,6 +32,7 @@ import {
 import {
   isInteractiveRowTarget, resolveListFocus, taskTableColSpan, type TaskManagementEditorMode,
 } from '../lib/task-management-ux.ts';
+import { resolveFilteredCustomerIdentity, shouldTriggerAddTaskHotkey, type TaskEntrySource } from '../lib/task-entry-ux.ts';
 import {
   Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger,
 } from '../ui/index.ts';
@@ -81,7 +82,16 @@ type Props = TaskManagementScope & {
 };
 type DetailTab = 'edit' | 'comments' | 'history';
 type Editor = TaskManagementEditorMode;
-type EntryTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string; aiPrefill?: TweetAiApplyPayload };
+type EntryTarget = {
+  day?: string | null;
+  hallId?: string;
+  boothId?: string;
+  joinedBoothCode?: string;
+  initialCustomer?: string;
+  initialCustomerId?: string;
+  entrySource?: TaskEntrySource;
+  aiPrefill?: TweetAiApplyPayload;
+};
 type EntryContext = EntryTarget & { key: number };
 type PendingSwitch = { label: string; run: () => void };
 const detailTabLabels: Record<DetailTab, string> = { edit: '编辑', comments: '评论', history: '变更记录' };
@@ -661,7 +671,16 @@ function ManagementWorkspace({
   function entryTarget(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string): EntryTarget {
     const chosenHall = location ?? (hall && visibleHalls.length === 1 ? visibleHalls[0] : undefined);
     const chosenDay = chosenHall ? chosenHall.day : day ? day === noDay ? null : day : undefined;
-    return { day: chosenDay, hallId: chosenHall?.id, boothId: booth?.id, joinedBoothCode };
+    const filteredCustomer = resolveFilteredCustomerIdentity(tasks.map(task => task.row), customer);
+    return {
+      day: chosenDay,
+      hallId: chosenHall?.id,
+      boothId: booth?.id,
+      joinedBoothCode,
+      initialCustomer: filteredCustomer.customerName,
+      initialCustomerId: filteredCustomer.customerId,
+      entrySource: booth ? 'booth' : 'general',
+    };
   }
 
   function openEntry(target: EntryTarget) {
@@ -1136,12 +1155,50 @@ function ManagementWorkspace({
     // 仅在宿主改变 controlledPage 时处理；内部切页会经 onPageChange 同步回宿主。
   }, [controlledPage]);
 
+  const requestOpenEntryRef = useRef(requestOpenEntry);
+  requestOpenEntryRef.current = requestOpenEntry;
+  useEffect(() => {
+    if (!authorized || page !== 'tasks' || isMobile) return;
+    function handleHotkey(event: KeyboardEvent) {
+      const target = event.target instanceof Element ? event.target : null;
+      const isEditableTarget = Boolean(
+        target?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="combobox"]'),
+      );
+      const hasOpenOverlay = Boolean(
+        deleteIds
+        || quickConfirmOpen
+        || document.querySelector('dialog[open], [role="dialog"][data-open], [role="alertdialog"]'),
+      );
+      if (!shouldTriggerAddTaskHotkey({
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        isComposing: event.isComposing,
+        keyCode: event.keyCode,
+        isEditableTarget,
+        hasOpenOverlay,
+        canAdd,
+        isAlreadyAdding: renderedEditorRef.current === 'add',
+        isMobile,
+      })) return;
+      event.preventDefault();
+      requestOpenEntryRef.current();
+    }
+    window.addEventListener('keydown', handleHotkey);
+    return () => window.removeEventListener('keydown', handleHotkey);
+  }, [authorized, page, isMobile, canAdd, deleteIds, quickConfirmOpen]);
+
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (renderedEditor === 'add' && catalog) {
     detail = <TaskEntryPanel priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
       getExtraBoothProducts={getExtraBoothProducts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
+      initialCustomer={entryContext.initialCustomer}
+      initialCustomerId={entryContext.initialCustomerId}
+      entrySource={entryContext.entrySource}
       initialAiPrefill={entryContext.aiPrefill}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
       onTargetChange={handleEntryTargetChange}
@@ -1360,7 +1417,7 @@ function ManagementWorkspace({
             onScrapeFallback={handleQuickScrapeFallback}
             onReopenDraft={() => setQuickConfirmOpen(true)}
           />}
-          {!isMobile && <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
+          {!isMobile && <Button variant="primary" size="sm" scene="crisp" title="添加任务 (N)" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
             <Plus size={15} aria-hidden="true" />添加任务
           </Button>}
         </div>}

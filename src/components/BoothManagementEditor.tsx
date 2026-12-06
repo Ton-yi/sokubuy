@@ -189,7 +189,7 @@ function formatPriceLine(item: ItemValues): string {
   return `${priceRaw} × ${qtyDisplay}`;
 }
 
-function BoothPictures({ scope, original, value, label, disabled, countImages, onChange, children }: {
+function BoothPictures({ scope, original, value, label, disabled, countImages, onChange, note, noteLabel, onNoteChange }: {
   scope: TaskManagementScope;
   original: readonly FieldDemandImage[];
   value: ManagementPicture[];
@@ -197,18 +197,50 @@ function BoothPictures({ scope, original, value, label, disabled, countImages, o
   disabled: boolean;
   countImages?: (value: readonly ManagementPicture[]) => number;
   onChange: (value: ManagementPicture[]) => void;
-  children?: ReactNode;
+  note: string;
+  noteLabel: ReactNode;
+  onNoteChange: (note: string) => void;
 }) {
+  const noteId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
   const pictures = useManagementPictures({ value, label, disabled, countImages, onChange });
-  return <div className="booth-edit-pictures" {...imageInputEvents(pictures.add, disabled)}>
-    {children}
-    <ManagementPicturePreviews scope={scope} original={original} value={value} label={label} disabled={disabled} onRemove={pictures.remove} />
-    {!disabled && <label className="secondary field-task-location-file"><ImagePlus size={15} />上传{label}
-      <input type="file" accept={managementImageTypes} multiple onChange={event => {
-        pictures.add(Array.from(event.target.files ?? []));
-        event.target.value = '';
-      }} />
-    </label>}
+  return <div className="booth-edit-pictures" {...imageInputEvents(pictures.add, disabled, { onDragStateChange: setDragOver })}>
+    <div className="booth-edit-note">
+      <label htmlFor={noteId}>{noteLabel}</label>
+      <div className="booth-edit-note-input" data-drag-over={dragOver ? '' : undefined}>
+        <textarea id={noteId} rows={3} maxLength={2000} value={note} disabled={disabled}
+          placeholder={disabled ? undefined : '粘贴或拖入的图片会加入品书图'}
+          onChange={event => onNoteChange(event.currentTarget.value)} />
+        {!disabled && <>
+          <button
+            type="button"
+            className="booth-edit-note-upload"
+            aria-label={`上传${label}`}
+            title={`上传${label}`}
+            onClick={() => fileInput.current?.click()}
+          >
+            <ImagePlus size={15} aria-hidden="true" />
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept={managementImageTypes}
+            multiple
+            hidden
+            disabled={disabled}
+            onChange={event => {
+              pictures.add(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = '';
+            }}
+          />
+        </>}
+      </div>
+    </div>
+    {value.length > 0 && <div className="booth-edit-pictures-preview">
+      <strong>{label}</strong>
+      <ManagementPicturePreviews scope={scope} original={original} value={value} label={label} disabled={disabled} onRemove={pictures.remove} />
+    </div>}
     {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
   </div>;
 }
@@ -662,12 +694,9 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
       </div>
       <BoothPictures scope={scope} original={taskCatalogImages(first)} value={values.catalogImages} label="品书图"
         countImages={images => images.filter(image => typeof image !== 'string' || (image.startsWith(`${scope.teamId}/${scope.eventId}/`) && image.split('/')[3] === 'note')).length}
-        disabled={inputsDisabled} onChange={catalogImages => update(previous => ({ ...previous, catalogImages }))}>
-        <label>摊位备注<textarea rows={3} maxLength={2000} value={values.boothNote} disabled={inputsDisabled}
-          placeholder="粘贴或拖入的图片会加入品书图"
-          onChange={event => update(previous => ({ ...previous, boothNote: event.target.value }))} /></label>
-        <strong>品书图</strong>
-      </BoothPictures>
+        disabled={inputsDisabled} onChange={catalogImages => update(previous => ({ ...previous, catalogImages }))}
+        note={values.boothNote} noteLabel="摊位备注"
+        onNoteChange={boothNote => update(previous => ({ ...previous, boothNote }))} />
       <section className={`booth-edit-booth-photo${!boothPhoto ? ' booth-edit-booth-photo-empty' : ''}`} aria-label="摊位图">
         <strong>摊位图</strong>
         {boothPhoto ? <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />

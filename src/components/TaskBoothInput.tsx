@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { NumberingRule } from '../domain/types.ts';
 import { splitTaskEntryBoothInput, taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
@@ -13,7 +13,7 @@ const noBooths: readonly TaskEntryBooth[] = [];
 const maxBoothName = 200;
 
 export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value, onChange, onChoose, onConfirm,
-  suggestions, placeholder, emptyText, newValueHint, maxLength, disabled, required }: {
+  suggestions, placeholder, emptyText, newValueHint, maxLength, disabled, required, inputRef }: {
   label: string;
   labelEnd?: ReactNode;
   message?: string;
@@ -29,9 +29,15 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
   maxLength: number;
   disabled?: boolean;
   required?: boolean;
+  /** 外部聚焦用：与内部输入框同步同一个节点。 */
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
+  const setInput = (node: HTMLInputElement | null) => {
+    input.current = node;
+    if (inputRef) inputRef.current = node;
+  };
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const choices = suggestions.slice(0, 80);
@@ -51,7 +57,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
   return <div className="task-entry-combo">
     <div className="task-entry-combo-heading"><label htmlFor={`${id}-input`}>{label}</label>{labelEnd}</div>
     <div className="task-entry-combo-input" data-options-hidden={hideOptions || undefined}>
-      <input ref={input} id={`${id}-input`} value={value} role="combobox" aria-autocomplete={hideOptions ? 'none' : 'list'} aria-expanded={expanded}
+      <input ref={setInput} id={`${id}-input`} value={value} role="combobox" aria-autocomplete={hideOptions ? 'none' : 'list'} aria-expanded={expanded}
         aria-controls={expanded ? `${id}-list` : undefined} aria-activedescendant={expanded && focusedOption ? `${id}-${active}` : undefined}
         aria-invalid={message ? true : undefined} aria-describedby={message ? `${id}-message` : undefined}
         autoComplete="off" placeholder={placeholder} maxLength={maxLength} disabled={disabled} required={required}
@@ -76,17 +82,19 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
             event.stopPropagation();
             setOpen(false);
             setActive(-1);
-          } else if ((expanded || hideOptions) && event.key === 'Enter') {
+          } else if (expanded && focusedOption && event.key === 'Enter') {
             event.preventDefault();
-            if (expanded && focusedOption) choose(focusedOption);
-            else {
-              onConfirm?.();
-              setOpen(false);
-            }
+            event.stopPropagation();
+            choose(focusedOption);
+          } else if ((expanded || hideOptions) && event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            onConfirm?.();
+            setOpen(false);
           }
         }} />
       {!hideOptions && <button type="button" className="task-entry-combo-arrow" tabIndex={-1} aria-label={`显示${label}列表`} disabled={disabled}
-        onMouseDown={event => event.preventDefault()} onClick={() => {
+        onMouseDown={event => event.preventDefault()} onPointerDown={event => event.preventDefault()} onClick={() => {
           if (expanded) setOpen(false);
           else {
             input.current?.focus();
@@ -197,9 +205,12 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
 }
 
 export function TaskBoothInput({ field, label = '摊位', placeholder = '例如 F-08 青空工房', disabled, required = true,
-  message, hideCircleNamePreview = false, hideNameConfirm = false, onChange }: {
+  message, hideCircleNamePreview = false, hideNameConfirm = false, onChange, labelEnd, inputRef }: {
   field: ReturnType<typeof useTaskBoothInput>;
   label?: string;
+  /** 追加在摊位标题列尾端的内容（如单展厅名称胶囊）。 */
+  labelEnd?: ReactNode;
+  inputRef?: RefObject<HTMLInputElement | null>;
   placeholder?: string;
   disabled?: boolean;
   required?: boolean;
@@ -211,10 +222,11 @@ export function TaskBoothInput({ field, label = '摊位', placeholder = '例如 
   const displayedName = field.booth && !field.error ? field.boothName ?? field.existingBoothName : undefined;
   return <>
     <TaskEntryCombobox label={label} value={field.value} maxLength={2 * (80 + maxBoothName) + 1} placeholder={placeholder}
-      disabled={disabled} required={required} labelEnd={<>
+      disabled={disabled} required={required} inputRef={inputRef} labelEnd={<>
         {!hideCircleNamePreview && displayedName && <span className="task-entry-booth-name" title={displayedName}>{displayedName}</span>}
         {field.joined && !field.locationError && <span className="task-entry-joined-tag"
           title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>合摊</span>}
+        {labelEnd}
       </>} hideOptions={field.hideOptions} message={hideNameConfirm ? (field.locationError ?? message) : (field.error ?? message)}
       suggestions={field.suggestions} emptyText="没有匹配的摊位"
       onChange={value => { field.change(value); onChange?.(); }} onChoose={option => { field.choose(option); onChange?.(); }}
