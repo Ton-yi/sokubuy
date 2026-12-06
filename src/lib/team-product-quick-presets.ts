@@ -414,16 +414,18 @@ export async function loadTeamProductQuickPresets(
   if (scope.eventId !== undefined && !UUID_RE.test(scope.eventId)) {
     throw new Error('活动编号无效。');
   }
-  const run = async (deadline?: AbortSignal): Promise<TeamProductQuickPresetsSnapshot> => {
+  const lifetime = signal ?? new AbortController().signal;
+  const run = async (deadline: AbortSignal): Promise<TeamProductQuickPresetsSnapshot> => {
     const bearer = await mapRequestBearer(scope.client, scope.userId, deadline);
     const request = scope.client
       .rpc('list_team_product_quick_presets', {
         p_team_id: scope.teamId,
         ...(scope.eventId ? { p_event_id: scope.eventId } : {}),
       })
-      .setHeader('Authorization', bearer);
-    const { data, error } = await (deadline ? request.abortSignal(deadline) : request);
-    deadline?.throwIfAborted();
+      .setHeader('Authorization', bearer)
+      .abortSignal(deadline);
+    const { data, error } = await request;
+    deadline.throwIfAborted();
     await mapRequestBearer(scope.client, scope.userId, deadline);
     if (error) {
       if (isRpcNotDeployedError(error)) {
@@ -439,7 +441,7 @@ export async function loadTeamProductQuickPresets(
     }
     return decodeTeamPresetsSnapshot(data, scope.teamId);
   };
-  return signal ? withFieldRequestDeadline(signal, run) : run();
+  return withFieldRequestDeadline(lifetime, run);
 }
 
 export async function saveTeamProductQuickPresets(
@@ -478,7 +480,8 @@ export async function saveTeamProductQuickPresets(
     };
   });
 
-  const run = async (deadline?: AbortSignal): Promise<TeamProductQuickPresetsSnapshot> => {
+  const lifetime = signal ?? new AbortController().signal;
+  const run = async (deadline: AbortSignal): Promise<TeamProductQuickPresetsSnapshot> => {
     const bearer = await mapRequestBearer(scope.client, scope.userId, deadline);
     const request = scope.client
       .rpc('save_team_product_quick_presets', {
@@ -487,9 +490,10 @@ export async function saveTeamProductQuickPresets(
         p_expected_revision: input.expectedRevision,
         p_presets: payload,
       })
-      .setHeader('Authorization', bearer);
-    const { data, error } = await (deadline ? request.abortSignal(deadline) : request);
-    deadline?.throwIfAborted();
+      .setHeader('Authorization', bearer)
+      .abortSignal(deadline);
+    const { data, error } = await request;
+    deadline.throwIfAborted();
     await mapRequestBearer(scope.client, scope.userId, deadline);
     if (error) {
       if (isRpcNotDeployedError(error)) {
@@ -499,5 +503,5 @@ export async function saveTeamProductQuickPresets(
     }
     return decodeTeamPresetsSnapshot(data, scope.teamId);
   };
-  return signal ? withFieldRequestDeadline(signal, run) : run();
+  return withFieldRequestDeadline(lifetime, run);
 }

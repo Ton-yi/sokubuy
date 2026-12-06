@@ -52,10 +52,15 @@ const VALID_TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 type RpcReply = { data: unknown; error: { code?: string; message?: string } | null };
 
 function createMockClient(
-  reply: (name: string, args: Record<string, unknown>) => RpcReply,
+  reply: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => RpcReply | Promise<RpcReply>,
   options: { anonymous?: boolean } = {},
 ) {
-  const calls: Array<{ name: string; args: Record<string, unknown>; headers: Record<string, string> }> = [];
+  const calls: Array<{
+    name: string;
+    args: Record<string, unknown>;
+    headers: Record<string, string>;
+    signal?: AbortSignal;
+  }> = [];
   const client = {
     auth: {
       async getSession() {
@@ -75,20 +80,22 @@ function createMockClient(
     },
     rpc(name: string, args: Record<string, unknown> = {}) {
       const headers: Record<string, string> = {};
+      let attachedSignal: AbortSignal | undefined;
       const builder = {
         setHeader(key: string, value: string) {
           headers[key] = value;
           return builder;
         },
-        abortSignal() {
+        abortSignal(signal: AbortSignal) {
+          attachedSignal = signal;
           return builder;
         },
         then<TResult1 = RpcReply, TResult2 = never>(
           onfulfilled?: ((value: RpcReply) => TResult1 | PromiseLike<TResult1>) | null,
           onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
         ) {
-          calls.push({ name, args, headers: { ...headers } });
-          return Promise.resolve(reply(name, args)).then(onfulfilled, onrejected);
+          calls.push({ name, args, headers: { ...headers }, signal: attachedSignal });
+          return Promise.resolve(reply(name, args, attachedSignal)).then(onfulfilled, onrejected);
         },
       };
       return builder;
@@ -356,6 +363,88 @@ test('loadTeamProductQuickPresets and saveTeamProductQuickPresets enforce auth, 
     }),
     TeamProductQuickPresetConflictError,
   );
+});
+
+test('loadTeamProductQuickPresets and saveTeamProductQuickPresets enforce default withFieldRequestDeadline timeout and caller abort', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  // Hanging save WITHOUT caller-supplied AbortSignal must still attach a deadline signal and time out at 15s
+  let saveTransportSignal: AbortSignal | undefined;
+  let saveStarted!: () => void;
+  const saveStartedReady = new Promise<void>(resolve => { saveStarted = resolve; });
+  const hangingSave = createMockClient((_name, _args, sig) => {
+    saveTransportSignal = sig;
+    saveStarted();
+    return new Promise<RpcReply>(() => {});
+  });
+  const savePending = saveTeamProductQuickPresets(
+    { client: hangingSave.client, teamId: TEAM_ID, userId: USER_ID },
+    { expectedRevision: 1, operationId: OP_ID, presets: [] },
+  );
+  let saveSettled = false;
+  const saveCheck = assert.rejects(savePending, /连接超时/).finally(() => { saveSettled = true; });
+  await saveStartedReady;
+  assert.ok(saveTransportSignal instanceof AbortSignal, 'save must attach a default deadline AbortSignal');
+  assert.equal(saveTransportSignal.aborted, false);
+  t.mock.timers.tick(14_999);
+  await Promise.resolve();
+  assert.equal(saveSettled, false);
+  t.mock.timers.tick(1);
+  await saveCheck;
+  assert.equal(saveTransportSignal.aborted, true);
+
+  // Hanging load WITHOUT caller-supplied AbortSignal must also time out at 15s
+  let loadTransportSignal: AbortSignal | undefined;
+  let loadStarted!: () => void;
+  const loadStartedReady = new Promise<void>(resolve => { loadStarted = resolve; });
+  const hangingLoad = createMockClient((_name, _args, sig) => {
+    loadTransportSignal = sig;
+    loadStarted();
+    return new Promise<RpcReply>(() => {});
+  });
+  const loadPending = loadTeamProductQuickPresets({ client: hangingLoad.client, teamId: TEAM_ID, userId: USER_ID });
+  const loadCheck = assert.rejects(loadPending, /连接超时/);
+  await loadStartedReady;
+  assert.ok(loadTransportSignal instanceof AbortSignal, 'load must attach a default deadline AbortSignal');
+  t.mock.timers.tick(15_000);
+  await loadCheck;
+  assert.equal(loadTransportSignal.aborted, true);
+
+  // Caller-supplied AbortSignal cancels in-flight save immediately and rejects pre-aborted calls before RPC
+  let cancelTransportSignal: AbortSignal | undefined;
+  let cancelStarted!: () => void;
+  const cancelStartedReady = new Promise<void>(resolve => { cancelStarted = resolve; });
+  const cancellableSave = createMockClient((_name, _args, sig) => {
+    cancelTransportSignal = sig;
+    cancelStarted();
+    return new Promise<RpcReply>(() => {});
+  });
+  const controller = new AbortController();
+  const cancelPending = saveTeamProductQuickPresets(
+    { client: cancellableSave.client, teamId: TEAM_ID, userId: USER_ID },
+    { expectedRevision: 1, operationId: OP_ID, presets: [] },
+    controller.signal,
+  );
+  const cancelCheck = assert.rejects(cancelPending, /caller cancelled/);
+  await cancelStartedReady;
+  controller.abort(new Error('caller cancelled'));
+  await cancelCheck;
+  assert.equal(cancelTransportSignal?.aborted, true);
+
+  const preAborted = new AbortController();
+  preAborted.abort(new Error('already cancelled'));
+  const untouched = createMockClient(() => {
+    throw new Error('RPC should not be invoked for pre-aborted signal');
+  });
+  await assert.rejects(
+    () => saveTeamProductQuickPresets(
+      { client: untouched.client, teamId: TEAM_ID, userId: USER_ID },
+      { expectedRevision: 1, operationId: OP_ID, presets: [] },
+      preAborted.signal,
+    ),
+    /already cancelled/,
+  );
+  assert.equal(untouched.calls.length, 0);
 });
 
 function makeRawPortalSnapshot(portalOverrides: Record<string, unknown> = {}) {

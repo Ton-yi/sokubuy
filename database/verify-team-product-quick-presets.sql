@@ -43,6 +43,9 @@ begin
     ('public.save_team_product_quick_presets(uuid,uuid,integer,jsonb)', false, 'v', false, true),
     ('private.customer_portal_effective_show_product_quick_presets(private.customer_portal_links)', false, 's', false, false),
     ('private.customer_portal_intake_effective_show_product_quick_presets(private.customer_portal_intake_links)', false, 's', false, false),
+    ('private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text,boolean)', true, 'v', false, true),
+    ('private.customer_portal_change_link(uuid,uuid,uuid,uuid,integer,text,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb,boolean)', false, 'v', false, false),
+    ('private.customer_portal_apply_intake_payload(private.customer_portal_intake_links,jsonb,uuid)', false, 'v', false, false),
     ('public.customer_portal_snapshot(text)', true, 'v', true, true),
     ('public.customer_portal_intake_claim(text,uuid,text,text,text)', true, 'v', true, true)
   ) as funcs(signature, definer, volatility, allow_anon, allow_authenticated) loop
@@ -111,10 +114,13 @@ declare
   member_a uuid := gen_random_uuid();
   guest_a uuid := gen_random_uuid();
   event_guest_a uuid := gen_random_uuid();
+  event_guest_lead_a uuid := gen_random_uuid();
+  day_guest_a uuid := gen_random_uuid();
   event_guest_no_ev uuid := gen_random_uuid();
   revoked_a uuid := gen_random_uuid();
   owner_b uuid := gen_random_uuid();
   anon_u uuid := gen_random_uuid();
+  non_admin_actor uuid;
 
   res jsonb;
   op1 uuid := gen_random_uuid();
@@ -127,7 +133,22 @@ declare
   link_custom_id uuid;
   link_custom_token text;
   link_b_token text;
+  link_rot_id uuid;
+  link_rot_token text;
+  link_rot_cust_id uuid;
+  link_rot_evoff_id uuid;
+  link_rot_evoff_token text;
+  link_chg_off_id uuid;
+  link_chg_off_token text;
+  link_exp_id uuid;
+  link_exp_token text;
   intake_token text;
+  intake_null_id uuid;
+  intake_null_token text;
+  intake_inh_id uuid;
+  intake_inh_off_id uuid;
+  intake_exp_id uuid;
+  intake_exp_token text;
   child_token text;
   snap jsonb;
   base_policy jsonb := '{"allowAdd":true,"allowRemove":true,"referenceUnitPriceMinor":"optional","maxUnitPriceMinor":"optional","priority":"optional","note":"optional"}'::jsonb;
@@ -136,7 +157,7 @@ begin
   insert into auth.users(id, is_anonymous)
     select id, id = anon_u from unnest(array[
       owner_a, admin_a, lead_member_a, member_a, guest_a,
-      event_guest_a, event_guest_no_ev, revoked_a, owner_b, anon_u
+      event_guest_a, event_guest_lead_a, day_guest_a, event_guest_no_ev, revoked_a, owner_b, anon_u
     ]) id;
 
   -- Inserting new teams must auto-seed default "新作" preset
@@ -151,6 +172,8 @@ begin
     (team_a, member_a, 'member', 'member', 'active', 'Member A'),
     (team_a, guest_a, 'guest', 'member', 'active', 'Legacy Guest A'),
     (team_a, event_guest_a, 'member', 'event_guest', 'active', 'Event Guest A'),
+    (team_a, event_guest_lead_a, 'member', 'event_guest', 'active', 'Event Guest Lead A'),
+    (team_a, day_guest_a, 'member', 'event_guest', 'active', 'Day Guest A'),
     (team_a, event_guest_no_ev, 'member', 'event_guest', 'active', 'Event Guest No Ev'),
     (team_a, revoked_a, 'admin', 'member', 'revoked', 'Revoked A'),
     (team_b, owner_b, 'owner', 'member', 'active', 'Owner B');
@@ -158,11 +181,16 @@ begin
   insert into public.events(team_id, id, name, membership_mode) values
     (team_a, ev_a, 'Event A', 'selected'),
     (team_b, ev_b, 'Event B', 'selected');
+  insert into public.event_days(team_id, event_id, day) values
+    (team_a, ev_a, date '2026-12-30');
   insert into public.event_members(team_id, event_id, user_id, role, status) values
     (team_a, ev_a, owner_a, 'lead', 'active'),
     (team_a, ev_a, lead_member_a, 'lead', 'active'),
     (team_a, ev_a, event_guest_a, 'runner', 'active'),
+    (team_a, ev_a, event_guest_lead_a, 'lead', 'active'),
     (team_b, ev_b, owner_b, 'lead', 'active');
+  insert into private.event_day_members(team_id, event_id, user_id, day, active) values
+    (team_a, ev_a, day_guest_a, date '2026-12-30', true);
 
   -- A. Verify default seed & read permissions
   set local role authenticated;
@@ -205,6 +233,11 @@ begin
   res := public.list_team_product_quick_presets(team_a, ev_a);
   assert (res->>'canManage')::boolean = false and jsonb_array_length(res->'presets') = 1;
 
+  perform pg_temp.set_actor(day_guest_a);
+  perform pg_temp.expect_err(format('select public.list_team_product_quick_presets(%L)', team_a), '42501');
+  res := public.list_team_product_quick_presets(team_a, ev_a);
+  assert (res->>'canManage')::boolean = false and jsonb_array_length(res->'presets') = 1;
+
   -- Unauthorized actors cannot read
   perform pg_temp.set_actor(event_guest_no_ev);
   perform pg_temp.expect_err(format('select public.list_team_product_quick_presets(%L, %L)', team_a, ev_a), '42501');
@@ -215,18 +248,18 @@ begin
   perform pg_temp.set_actor(anon_u, true);
   perform pg_temp.expect_err(format('select public.list_team_product_quick_presets(%L)', team_a), '42501');
 
-  -- Non-owner/non-admin cannot write (even event lead!)
-  perform pg_temp.set_actor(lead_member_a);
-  perform pg_temp.expect_err(format(
-    'select public.save_team_product_quick_presets(%L, %L, 1, %L::jsonb)',
-    team_a, gen_random_uuid(), '[{"shortLabel":"限","fillText":"【限定】","applyMode":"prefix"}]'
-  ), '42501');
-  perform pg_temp.set_actor(member_a);
-  perform pg_temp.expect_err(format(
-    'select public.save_team_product_quick_presets(%L, %L, 1, %L::jsonb)',
-    team_a, gen_random_uuid(), '[]'
-  ), '42501');
-  perform pg_temp.set_actor(owner_b);
+  -- Every non-owner/non-admin role (including event leads, legacy guests, event/day guests, revoked admins, other teams, and anonymous JWTs) cannot write
+  foreach non_admin_actor in array array[
+    lead_member_a, member_a, guest_a, event_guest_a, event_guest_lead_a,
+    day_guest_a, event_guest_no_ev, revoked_a, owner_b
+  ] loop
+    perform pg_temp.set_actor(non_admin_actor);
+    perform pg_temp.expect_err(format(
+      'select public.save_team_product_quick_presets(%L, %L, 1, %L::jsonb)',
+      team_a, gen_random_uuid(), '[{"shortLabel":"限","fillText":"【限定】","applyMode":"prefix"}]'
+    ), '42501');
+  end loop;
+  perform pg_temp.set_actor(anon_u, true);
   perform pg_temp.expect_err(format(
     'select public.save_team_product_quick_presets(%L, %L, 1, %L::jsonb)',
     team_a, gen_random_uuid(), '[]'
@@ -339,8 +372,12 @@ begin
   set local role anon;
   perform pg_temp.set_actor(null);
 
-  -- Anon cannot call internal team preset RPCs
+  -- Anon cannot call internal team preset RPCs (read or write)
   perform pg_temp.expect_err(format('select public.list_team_product_quick_presets(%L)', team_a), '42501');
+  perform pg_temp.expect_err(format(
+    'select public.save_team_product_quick_presets(%L, %L, 3, %L::jsonb)',
+    team_a, gen_random_uuid(), '[]'
+  ), '42501');
 
   -- Valid Team A inheriting link (show=true) receives ONLY Team A presets with NO internal keys
   snap := public.customer_portal_snapshot(link_inherit_token);
@@ -424,6 +461,240 @@ begin
   snap := public.customer_portal_snapshot(link_custom_token);
   assert (snap#>>'{portal,effectiveCanEdit}')::boolean = false
     and snap#>'{portal,productQuickPresets}' = '[]'::jsonb;
+
+  -- D. Hardening: mother link explicit JSON null showProductQuickPresets (P1),
+  --    link rotation / switch-to-custom effective visibility preservation (P2), and expired tokens.
+  -- Event default is currently OFF (`showProductQuickPresets = false`).
+  reset role;
+  set local role authenticated;
+  perform pg_temp.set_actor(owner_a);
+
+  -- P1-1: Creating an intake mother link with custom fieldPolicyOverride + explicit JSON null showProductQuickPresets
+  --       when event default is false must NOT fail open to true.
+  res := public.create_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), jsonb_build_object(
+    'label', 'Intake Custom Null When Event Off', 'accessMode', 'editable', 'childExpiryMode', 'never',
+    'fieldPolicyOverride', base_policy, 'showProductQuickPresets', null
+  ));
+  intake_null_id := (res#>>'{intakeLink,intakeId}')::uuid;
+  intake_null_token := res->>'token';
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = false
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false,
+    'Intake create with custom policy + JSON null failed open: ' || res::text;
+
+  -- P1-2: Creating an inheriting intake mother link when event default is false, then updating to custom
+  --       with explicit JSON null showProductQuickPresets must also preserve false.
+  res := public.create_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), jsonb_build_object(
+    'label', 'Intake Inherit To Custom Null', 'accessMode', 'editable', 'childExpiryMode', 'never',
+    'fieldPolicyOverride', null, 'showProductQuickPresets', null
+  ));
+  intake_inh_id := (res#>>'{intakeLink,intakeId}')::uuid;
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = true
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.update_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), intake_inh_id, 1, jsonb_build_object(
+    'fieldPolicyOverride', base_policy, 'showProductQuickPresets', null
+  ));
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = false
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false,
+    'Intake update inherit->custom with JSON null failed open: ' || res::text;
+
+  -- P2-1: Rotating an inheriting link while event default is false and switching to custom with null toggle must preserve false.
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), null, 'Customer Rotate Event Off', 'editable', null, false, null, null,
+    null, null, 'keep', null, false, 'keep', null, 'inherit', 'inherit', null
+  );
+  link_rot_evoff_id := (res#>>'{link,linkId}')::uuid;
+  assert (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), (res#>>'{link,customerId}')::uuid, null, 'editable', null, true, link_rot_evoff_id, 1,
+    base_policy, null, 'keep', null, null, 'keep', null, 'custom', 'keep', null
+  );
+  link_rot_evoff_token := res->>'token';
+  assert (res#>>'{link,showProductQuickPresets}')::boolean = false
+    and (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false,
+    'Rotate inherit->custom while event default false failed open: ' || res::text;
+
+  -- Verify anon claim from P1-1 intake link and anon snapshot from P2-1 rotated link stay hidden
+  reset role;
+  set local role anon;
+  perform pg_temp.set_actor(null);
+  res := public.customer_portal_intake_claim(intake_null_token, gen_random_uuid(), 'Claimed Custom Null', null, 'visitor-null-1');
+  snap := public.customer_portal_snapshot(res->>'token');
+  assert (snap#>>'{portal,showProductQuickPresets}')::boolean = false
+    and snap#>'{portal,productQuickPresets}' = '[]'::jsonb;
+  snap := public.customer_portal_snapshot(link_rot_evoff_token);
+  assert (snap#>>'{portal,showProductQuickPresets}')::boolean = false
+    and snap#>'{portal,productQuickPresets}' = '[]'::jsonb;
+
+  -- Switch event default back ON (`showProductQuickPresets = true`) so any fail-open leaks all 3 Team A presets.
+  reset role;
+  set local role authenticated;
+  perform pg_temp.set_actor(owner_a);
+  res := public.update_customer_portal_event_settings(team_a, ev_a, gen_random_uuid(), 1, jsonb_build_object(
+    'defaultAccessMode', 'editable', 'defaultExpiryDays', 30, 'showProductQuickPresets', true,
+    'fieldPolicy', base_policy, 'notice', base_notice
+  ));
+  assert (res#>>'{eventSettings,showProductQuickPresets}')::boolean = true;
+
+  -- P1-3: Updating an already-custom-off intake link with explicit JSON null showProductQuickPresets
+  --       (both with and without fieldPolicyOverride) must preserve false even when event default is now true.
+  res := public.update_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), intake_null_id, 1, jsonb_build_object(
+    'fieldPolicyOverride', base_policy, 'showProductQuickPresets', null
+  ));
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = false
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.update_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), intake_null_id, 2, jsonb_build_object(
+    'showProductQuickPresets', null
+  ));
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = false
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false;
+
+  -- P1-4: An inheriting intake link explicitly set to showProductQuickPresets=false while event default=true:
+  --       a legacy update echoing fieldPolicyOverride=null (omitting showProductQuickPresets) keeps false,
+  --       switching to custom with JSON null preserves false, and switching back to inherit+null resets to true.
+  res := public.create_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), jsonb_build_object(
+    'label', 'Intake Inherit Explicit Off', 'accessMode', 'editable', 'childExpiryMode', 'never',
+    'fieldPolicyOverride', null, 'showProductQuickPresets', false
+  ));
+  intake_inh_off_id := (res#>>'{intakeLink,intakeId}')::uuid;
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = false
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.update_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), intake_inh_off_id, 1, jsonb_build_object(
+    'label', 'Intake Inherit Explicit Off Renamed', 'fieldPolicyOverride', null
+  ));
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = false
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.update_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), intake_inh_off_id, 2, jsonb_build_object(
+    'fieldPolicyOverride', base_policy, 'showProductQuickPresets', null
+  ));
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = false
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.update_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), intake_inh_off_id, 3, jsonb_build_object(
+    'fieldPolicyOverride', null, 'showProductQuickPresets', null
+  ));
+  assert (res#>>'{intakeLink,showProductQuickPresets}')::boolean = true
+    and (res#>>'{intakeLink,effectiveShowProductQuickPresets}')::boolean = true;
+
+  -- P2-2: Rotating an inheriting link that had showProductQuickPresets=false (while event default=true):
+  --       keep-inherit rotation preserves false, inherit->custom rotation preserves false, and custom->custom rotation preserves false.
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), null, 'Customer Rotate Inherit Off', 'editable', null, false, null, null,
+    null, null, 'keep', null, false, 'keep', null, 'inherit', 'inherit', false
+  );
+  link_rot_id := (res#>>'{link,linkId}')::uuid;
+  link_rot_cust_id := (res#>>'{link,customerId}')::uuid;
+  assert (res#>>'{link,showProductQuickPresets}')::boolean = false
+    and (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), link_rot_cust_id, null, 'editable', null, true, link_rot_id, 1,
+    null, null, 'keep', null, null, 'keep', null, 'keep', 'keep', null
+  );
+  link_rot_id := (res#>>'{link,linkId}')::uuid;
+  link_rot_token := res->>'token';
+  assert (res#>'{link,fieldPolicyOverride}') = 'null'::jsonb
+    and (res#>>'{link,showProductQuickPresets}')::boolean = false
+    and (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false,
+    'Rotate keep-inherit lost showProductQuickPresets=false: ' || res::text;
+
+  reset role;
+  set local role anon;
+  perform pg_temp.set_actor(null);
+  snap := public.customer_portal_snapshot(link_rot_token);
+  assert (snap#>>'{portal,showProductQuickPresets}')::boolean = false
+    and snap#>'{portal,productQuickPresets}' = '[]'::jsonb;
+
+  reset role;
+  set local role authenticated;
+  perform pg_temp.set_actor(owner_a);
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), link_rot_cust_id, null, 'editable', null, true, link_rot_id, 1,
+    base_policy, null, 'keep', null, null, 'keep', null, 'custom', 'keep', null
+  );
+  link_rot_id := (res#>>'{link,linkId}')::uuid;
+  link_rot_token := res->>'token';
+  assert (res#>>'{link,showProductQuickPresets}')::boolean = false
+    and (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false,
+    'Rotate inherit-off->custom failed open: ' || res::text;
+
+  -- Rotate custom-off keeping custom with omitted toggle preserves false
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), link_rot_cust_id, null, 'editable', null, true, link_rot_id, 1,
+    null, null, 'keep', null, null, 'keep', null, 'keep', 'keep', null
+  );
+  link_rot_token := res->>'token';
+  assert (res#>>'{link,showProductQuickPresets}')::boolean = false
+    and (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false;
+
+  -- P2-3: Updating an inheriting-off link to custom via update_customer_portal_link (customer_portal_change_link)
+  --       while event default is true must preserve effective false (not fail open to event default true).
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), null, 'Customer Change Inherit Off', 'editable', null, false, null, null,
+    null, null, 'keep', null, false, 'keep', null, 'inherit', 'inherit', false
+  );
+  link_chg_off_id := (res#>>'{link,linkId}')::uuid;
+  link_chg_off_token := res->>'token';
+  assert (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false;
+
+  res := public.update_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), link_chg_off_id, 1, 'editable', null,
+    'custom', base_policy, 'keep', null, 'keep', null, null, 'keep', null, null
+  );
+  assert (res#>>'{link,showProductQuickPresets}')::boolean = false
+    and (res#>>'{link,effectiveShowProductQuickPresets}')::boolean = false,
+    'Update inherit-off->custom failed open: ' || res::text;
+
+  reset role;
+  set local role anon;
+  perform pg_temp.set_actor(null);
+  snap := public.customer_portal_snapshot(link_rot_token);
+  assert (snap#>>'{portal,showProductQuickPresets}')::boolean = false
+    and snap#>'{portal,productQuickPresets}' = '[]'::jsonb;
+  snap := public.customer_portal_snapshot(link_chg_off_token);
+  assert (snap#>>'{portal,showProductQuickPresets}')::boolean = false
+    and snap#>'{portal,productQuickPresets}' = '[]'::jsonb;
+
+  -- Expired tokens (both single portal link and public intake mother link) must be rejected for anon.
+  reset role;
+  set local role authenticated;
+  perform pg_temp.set_actor(owner_a);
+  res := public.create_customer_portal_link(
+    team_a, ev_a, gen_random_uuid(), null, 'Customer Expiring', 'editable', clock_timestamp() + interval '1 hour', false, null, null,
+    null, null, 'keep', null, false, 'keep', null, 'inherit', 'inherit', null
+  );
+  link_exp_id := (res#>>'{link,linkId}')::uuid;
+  link_exp_token := res->>'token';
+
+  res := public.create_customer_portal_intake_link(team_a, ev_a, gen_random_uuid(), jsonb_build_object(
+    'label', 'Intake Expiring', 'accessMode', 'editable', 'childExpiryMode', 'never',
+    'expiresAt', to_char((clock_timestamp() + interval '1 hour') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+  ));
+  intake_exp_id := (res#>>'{intakeLink,intakeId}')::uuid;
+  intake_exp_token := res->>'token';
+
+  reset role;
+  set local role anon;
+  perform pg_temp.set_actor(null);
+  snap := public.customer_portal_snapshot(link_exp_token);
+  assert (snap#>>'{portal,showProductQuickPresets}')::boolean = true
+    and jsonb_array_length(snap#>'{portal,productQuickPresets}') = 3;
+
+  reset role;
+  update private.customer_portal_links set expires_at = clock_timestamp() - interval '1 second' where id = link_exp_id;
+  update private.customer_portal_intake_links set expires_at = clock_timestamp() - interval '1 second' where id = intake_exp_id;
+
+  set local role anon;
+  perform pg_temp.set_actor(null);
+  perform pg_temp.expect_err(format('select public.customer_portal_snapshot(%L)', link_exp_token), '42501');
+  perform pg_temp.expect_err(format(
+    'select public.customer_portal_intake_claim(%L, %L, %L, null, %L)',
+    intake_exp_token, gen_random_uuid(), 'Late Customer', 'visitor-late'
+  ), '42501');
 
   -- Deleting ALL team presets persists empty array (does not resurrect default "新作")
   reset role;

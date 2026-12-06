@@ -14,9 +14,15 @@ type CacheEntry = {
   fetchedAt: number;
 };
 
+type InFlightEntry = {
+  promise: Promise<TeamProductQuickPresetsSnapshot>;
+  writeEpoch: number;
+};
+
 let cacheOwnerUserId: string | null = null;
 const cacheByKey = new Map<string, CacheEntry>();
-const inFlightByKey = new Map<string, Promise<TeamProductQuickPresetsSnapshot>>();
+const writeEpochByKey = new Map<string, number>();
+const inFlightByKey = new Map<string, InFlightEntry>();
 const listeners = new Set<() => void>();
 
 function notifyListeners() {
@@ -33,6 +39,7 @@ function ensureCacheOwner(userId: string) {
   const normalized = userId.toLowerCase();
   if (cacheOwnerUserId !== null && cacheOwnerUserId !== normalized) {
     cacheByKey.clear();
+    writeEpochByKey.clear();
     inFlightByKey.clear();
   }
   cacheOwnerUserId = normalized;
@@ -41,6 +48,7 @@ function ensureCacheOwner(userId: string) {
 export function clearTeamProductQuickPresetsCache() {
   cacheOwnerUserId = null;
   cacheByKey.clear();
+  writeEpochByKey.clear();
   inFlightByKey.clear();
   notifyListeners();
 }
@@ -50,7 +58,9 @@ export function updateCachedTeamProductQuickPresets(
   snapshot: TeamProductQuickPresetsSnapshot,
 ) {
   ensureCacheOwner(scope.userId);
-  cacheByKey.set(cacheKey(scope), { snapshot, fetchedAt: Date.now() });
+  const key = cacheKey(scope);
+  writeEpochByKey.set(key, (writeEpochByKey.get(key) ?? 0) + 1);
+  cacheByKey.set(key, { snapshot, fetchedAt: Date.now() });
   notifyListeners();
 }
 
@@ -64,7 +74,11 @@ export type UseTeamProductQuickPresetsResult = {
   unsupported: boolean;
   error: string;
   reload: () => Promise<TeamProductQuickPresetsSnapshot | null>;
-  save: (drafts: readonly ProductQuickPresetDraft[], opId?: string) => Promise<TeamProductQuickPresetsSnapshot>;
+  save: (
+    drafts: readonly ProductQuickPresetDraft[],
+    opId?: string,
+    signal?: AbortSignal,
+  ) => Promise<TeamProductQuickPresetsSnapshot>;
 };
 
 export function useTeamProductQuickPresets(
@@ -76,6 +90,30 @@ export function useTeamProductQuickPresets(
   const [error, setError] = useState('');
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const saveControllersRef = useRef<Set<AbortController>>(new Set());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    loadSeqRef.current += 1;
+    setLoading(false);
+    setError('');
+    const controllers = saveControllersRef.current;
+    return () => {
+      loadSeqRef.current += 1;
+      for (const controller of controllers) {
+        controller.abort(new DOMException('保存已取消。', 'AbortError'));
+      }
+      controllers.clear();
+    };
+  }, [key]);
 
   useEffect(() => {
     const bump = () => setTick(n => n + 1);
@@ -94,35 +132,60 @@ export function useTeamProductQuickPresets(
     if (!active) return null;
     ensureCacheOwner(active.userId);
     const activeKey = cacheKey(active);
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current
+      && loadSeqRef.current === seq
+      && scopeRef.current != null
+      && cacheKey(scopeRef.current) === activeKey;
+
     const existing = cacheByKey.get(activeKey);
     if (!force && existing && Date.now() - existing.fetchedAt < STALE_MS) {
+      if (isCurrent()) {
+        setError('');
+        setLoading(false);
+      }
       return existing.snapshot;
     }
-    let promise = !force ? inFlightByKey.get(activeKey) : undefined;
-    if (!promise) {
-      promise = loadTeamProductQuickPresets(active);
-      inFlightByKey.set(activeKey, promise);
-      void promise.finally(() => {
-        if (inFlightByKey.get(activeKey) === promise) {
+    let entry = !force ? inFlightByKey.get(activeKey) : undefined;
+    if (!entry) {
+      const promise = loadTeamProductQuickPresets(active);
+      const created: InFlightEntry = {
+        promise,
+        writeEpoch: writeEpochByKey.get(activeKey) ?? 0,
+      };
+      entry = created;
+      inFlightByKey.set(activeKey, created);
+      const cleanup = () => {
+        if (inFlightByKey.get(activeKey) === created) {
           inFlightByKey.delete(activeKey);
         }
-      });
+      };
+      void promise.then(cleanup, cleanup);
     }
     setLoading(true);
     setError('');
     try {
-      const snapshot = await promise;
+      const snapshot = await entry.promise;
       if (cacheOwnerUserId === active.userId.toLowerCase()) {
-        cacheByKey.set(activeKey, { snapshot, fetchedAt: Date.now() });
-        notifyListeners();
+        if ((writeEpochByKey.get(activeKey) ?? 0) === entry.writeEpoch) {
+          cacheByKey.set(activeKey, { snapshot, fetchedAt: Date.now() });
+          notifyListeners();
+        } else {
+          return cacheByKey.get(activeKey)?.snapshot ?? snapshot;
+        }
       }
       return snapshot;
     } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : '暂时无法读取商品名快捷词条。';
-      setError(msg);
+      if (isCurrent()) {
+        const msg = cause instanceof Error ? cause.message : '暂时无法读取商品名快捷词条。';
+        setError(msg);
+      }
       return null;
     } finally {
-      setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -134,20 +197,43 @@ export function useTeamProductQuickPresets(
   const reload = useCallback(() => fetchLatest(true), [fetchLatest]);
 
   const save = useCallback(
-    async (drafts: readonly ProductQuickPresetDraft[], opId?: string): Promise<TeamProductQuickPresetsSnapshot> => {
+    async (
+      drafts: readonly ProductQuickPresetDraft[],
+      opId?: string,
+      signal?: AbortSignal,
+    ): Promise<TeamProductQuickPresetsSnapshot> => {
+      signal?.throwIfAborted();
       const active = scopeRef.current;
       if (!active) {
         throw new Error('当前为离线或本地演练模式，无法保存团队快捷词条。');
       }
-      const currentRevision = cacheByKey.get(cacheKey(active))?.snapshot.revision ?? 0;
-      const saved = await saveTeamProductQuickPresets(active, {
-        expectedRevision: currentRevision,
-        presets: drafts,
-        operationId: opId,
-      });
-      updateCachedTeamProductQuickPresets(active, saved);
-      setError('');
-      return saved;
+      const activeKey = cacheKey(active);
+      const currentRevision = cacheByKey.get(activeKey)?.snapshot.revision ?? 0;
+      const controller = new AbortController();
+      const onExternalAbort = () => controller.abort(signal?.reason);
+      signal?.addEventListener('abort', onExternalAbort, { once: true });
+      saveControllersRef.current.add(controller);
+      try {
+        const saved = await saveTeamProductQuickPresets(
+          active,
+          {
+            expectedRevision: currentRevision,
+            presets: drafts,
+            operationId: opId,
+          },
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        const latest = scopeRef.current;
+        if (latest && cacheKey(latest) === activeKey) {
+          updateCachedTeamProductQuickPresets(active, saved);
+          setError('');
+        }
+        return saved;
+      } finally {
+        saveControllersRef.current.delete(controller);
+        signal?.removeEventListener('abort', onExternalAbort);
+      }
     },
     [],
   );
