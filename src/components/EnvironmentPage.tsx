@@ -1,6 +1,6 @@
 import { type EventPriorityMode } from '../domain/priority.ts';
 import { updateEventPriorityMode } from '../lib/event-priority.ts';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
   CalendarDays,
@@ -60,6 +60,7 @@ import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, 
 import { loadEventMaps, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { resolveEventHours, sameEventDates, validEventDates, type DayHours } from '../lib/event-calendar.ts';
 import { activityLocationArguments, carryActivityHallSelections, emptyActivityLocations, normalizeActivityLocations } from '../lib/activity-locations.ts';
+import { hasActivityCreateDraft } from '../lib/activity-create-wizard.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { APPEARANCE_MODE_META, APPEARANCE_SCENE_META, APPEARANCE_THEME_META } from '../lib/appearance.ts';
@@ -229,6 +230,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [eventError, setEventError] = useState('');
   const [eventMessage, setEventMessage] = useState('');
   const [pendingEvent, setPendingEvent] = useState<EventAttempt | null>(null);
+  const [pendingEventMinimized, setPendingEventMinimized] = useState(false);
   const retainedSelection = useRef<{ userId: string; value: WorkspaceSelection | null } | null>(null);
   const joinedTeamDestination = useRef<{ userId: string; teamId: string } | null>(null);
   const joinedEventDestination = useRef<{ userId: string; teamId: string; eventId: string } | null>(null);
@@ -249,7 +251,6 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const venueFormOpen = useRef(false);
   const profileFormOpen = useRef(false);
   const creationFormOpen = useRef(false);
-  creationFormOpen.current = teamCreateOpen || eventOpen;
   const demandDraftOpen = useRef(false);
   const [demandDraft, setDemandDraft] = useState(false);
   const mapEditorOpen = useRef(false);
@@ -434,6 +435,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           accessSettingsDraftCache.current.clear();
           accessSettingsDraftCache.current = createAccessSettingsDraftCache();
           setPendingEvent(null);
+          setPendingEventMinimized(false);
           setLegacyWorkspaceAttempt(null);
           setLegacyRecoveryPassphrase('');
           setLegacyRecoveryError('');
@@ -475,6 +477,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             try {
               const pending = readEventAttempt(window.sessionStorage, cloudConfig.projectRef, confirmed.id);
               setPendingEvent(pending);
+              setPendingEventMinimized(false);
               if (pending) { setEventName(pending.input.eventName); setEventOpen(true); }
             } catch {
               setEventError('暂时无法恢复活动创建进度。为避免重复创建，请恢复本站会话存储后再试。');
@@ -530,6 +533,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         setTeamCreateError('');
         setTeamCreateMessage('');
         setPendingEvent(null);
+        setPendingEventMinimized(false);
         setEventOpen(false);
         setEventName('');
         setEventPassphrase('');
@@ -898,6 +902,41 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   // Workspace Shell navigation & multi-day synchronization state
   const [personalSection, setPersonalSection] = useState<PersonalWorkspaceSection>('home');
   const [teamSection, setTeamSection] = useState<Exclude<TeamWorkspaceSection, 'maps'>>('events');
+  const pendingEventForSelectedTeam = Boolean(pendingEvent && selectedTeam && pendingEvent.input.teamId === selectedTeam.id);
+  const createModalOpen = Boolean(
+    teamPage && teamSection === 'events' && canCreateEvent && selectedTeam
+    && (pendingEvent ? (pendingEventForSelectedTeam && !pendingEventMinimized) : eventOpen),
+  );
+  creationFormOpen.current = teamCreateOpen || createModalOpen;
+  const hasCreateDraft = useMemo(() => hasActivityCreateDraft({
+    eventName,
+    bannerFile: newEventBannerFile,
+    initialStatus: newEventInitialStatus,
+    dates: eventDates,
+    hours: eventHours,
+    locations: eventLocations,
+    priorityMode: newEventPriorityMode,
+    portalDefaults: newEventPortalDefaults,
+    passphrase: eventPassphrase,
+    memberIds: eventMemberIds,
+  }), [
+    eventName, newEventBannerFile, newEventInitialStatus, eventDates, eventHours,
+    eventLocations, newEventPriorityMode, newEventPortalDefaults, eventPassphrase, eventMemberIds,
+  ]);
+
+  function resetCreateDraft() {
+    setEventName('');
+    setEventPassphrase('');
+    setNewEventInitialStatus('draft');
+    setNewEventPriorityMode('three_tier');
+    setNewEventPortalDefaults(defaultActivityInitialPortalDefaults());
+    setNewEventBannerFile(null);
+    setEventDates(['']);
+    setEventHours([]);
+    setEventLocations(emptyActivityLocations());
+    setEventMemberIds([]);
+    setEventError('');
+  }
   const [eventSection, setEventSection] = useState<Exclude<EventWorkspaceSection, 'tasks' | 'reconciliation'>>('maps');
   const [daySelectionByEvent, setDaySelectionByEvent] = useState<Record<string, string>>({});
   const [calendarSync, setCalendarSync] = useState<{ eventId: string; summary: ActivityCalendarSummary } | null>(null);
@@ -1017,6 +1056,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const roster = eventRoster?.key === rosterKey ? eventRoster : undefined;
   useEffect(() => {
     setEventOpen(false);
+    setPendingEventMinimized(false);
     setEventName('');
     setEventPassphrase('');
     setNewEventInitialStatus('draft');
@@ -1033,9 +1073,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     if (!teamPage) setEventPassphrase('');
   }, [teamPage]);
   useEffect(() => {
-    if (!eventOpen || !teamPage || !client || !accessUserId || !accessTeamId || !rosterKey || pendingEvent) return;
+    if (!createModalOpen || !teamPage || !client || !accessUserId || !accessTeamId || !rosterKey || pendingEvent) return;
     let active = true;
-    setEventRoster({ key: rosterKey });
+    setEventRoster(previous => previous?.key === rosterKey && previous.members ? previous : { key: rosterKey });
     void loadTeamMembers(client, accessUserId, accessTeamId).then(value => {
       if (!active) return;
       const members = value.members.filter(member => member.userId !== accessUserId);
@@ -1045,7 +1085,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       if (active) setEventRoster({ key: rosterKey, error: cause instanceof Error ? cause.message : '团队成员暂时无法读取。' });
     });
     return () => { active = false; };
-  }, [eventOpen, teamPage, client, accessUserId, accessTeamId, rosterKey, rosterReload, pendingEvent]);
+  }, [createModalOpen, teamPage, client, accessUserId, accessTeamId, rosterKey, rosterReload, pendingEvent]);
 
   useEffect(() => {
     if (!client || !scopeKey || !accessTeamId || !accessEventId || !accessUserId || loading) return;
@@ -1100,6 +1140,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       const persisted = readEventAttempt(window.sessionStorage, cloudConfig.projectRef, userId);
       if (persisted && !retry) {
         setPendingEvent(persisted);
+        setPendingEventMinimized(false);
         setEventName(persisted.input.eventName);
         setEventPassphrase('');
         setEventOpen(true);
@@ -1128,6 +1169,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     }
     mutation.current = true;
     setPendingEvent(attempt);
+    setPendingEventMinimized(false);
     setEventCreating(true);
     setEventError('');
     setEventMessage('');
@@ -1237,6 +1279,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       try { clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt); }
       catch { setEventMessage('活动已建立；浏览器暂时无法清除进度，下次进入可核对同一次操作。'); }
       setPendingEvent(null);
+      setPendingEventMinimized(false);
       setEventOpen(false);
       setEventName('');
       setEventPassphrase('');
@@ -2183,13 +2226,43 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           </>
         ) : teamPage && client && selectedTeam ? (
           teamSection === 'events' ? <>
+            {pendingEvent && pendingEventForSelectedTeam && pendingEventMinimized && (
+              <div className="activity-panel-recovery activity-pending-banner" role="status">
+                <span>「{pendingEvent.input.eventName}」的创建结果尚未确认。为避免重复创建，请继续核对上次操作。</span>
+                <Button variant="secondary" size="sm" scene="crisp" disabled={busy}
+                  onClick={() => setPendingEventMinimized(false)}>
+                  继续核对上次创建
+                </Button>
+              </div>
+            )}
+            {pendingEvent && !pendingEventForSelectedTeam && (
+              <div className="activity-panel-recovery activity-pending-banner" role="status">
+                <span>其他团队的活动「{pendingEvent.input.eventName}」创建结果待核对。</span>
+                <Button variant="secondary" size="sm" scene="crisp" disabled={busy}
+                  onClick={() => onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null })}>
+                  返回原团队核对
+                </Button>
+              </div>
+            )}
             <TeamDirectory key={`${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam}
               events={selectedEvents} disabled={busy && !directoryBusy} onRenamed={refreshWorkspace}
               canCreateEvent={canCreateEvent}
-              createEventOpen={eventOpen || pendingEvent?.input.teamId === selectedTeam.id}
+              createEventOpen={createModalOpen}
+              hasCreateDraft={!pendingEvent && hasCreateDraft}
+              hasPendingCreate={pendingEventForSelectedTeam}
               onToggleCreateEvent={() => {
-                if (pendingEvent) return;
-                if (eventOpen) setEventPassphrase('');
+                if (pendingEvent) {
+                  if (pendingEventForSelectedTeam) {
+                    setPendingEventMinimized(false);
+                  } else {
+                    onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null });
+                  }
+                  return;
+                }
+                if (eventOpen) {
+                  setEventPassphrase('');
+                  setEventError('');
+                }
                 setEventOpen(value => !value);
               }}
               onEventsMutated={refreshWorkspace}
@@ -2207,52 +2280,72 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               }}
               onOpenMaps={() => onOpenTeamMaps(selectedTeam.id)}
               onBusyChange={onDirectoryBusy} />
-            {canCreateEvent && (eventOpen || pendingEvent?.input.teamId === selectedTeam.id) && (!pendingEvent || pendingEvent.input.teamId === selectedTeam.id) && (
-              <section className="panel environment-new-activity">
-                <ActivityCreatePanel
-                  client={client}
-                  userId={user.id}
-                  teamId={selectedTeam.id}
-                  teamRole={selectedTeam.role}
-                  busy={busy}
-                  creating={eventCreating}
-                  pendingEvent={pendingEvent}
-                  eventName={pendingEvent?.input.eventName ?? eventName}
-                  onEventNameChange={value => { setEventName(value); setEventError(''); }}
-                  bannerFile={newEventBannerFile}
-                  onBannerFileChange={setNewEventBannerFile}
-                  initialStatus={pendingEvent?.input.initialStatus ?? newEventInitialStatus}
-                  onInitialStatusChange={setNewEventInitialStatus}
-                  priorityMode={pendingEvent ? pendingEvent.input.priorityMode ?? 'three_tier' : newEventPriorityMode}
-                  onPriorityModeChange={setNewEventPriorityMode}
-                  portalDefaults={pendingEvent?.input.portalDefaults ?? newEventPortalDefaults}
-                  onPortalDefaultsChange={setNewEventPortalDefaults}
-                  passphrase={eventPassphrase}
-                  onPassphraseChange={value => { setEventPassphrase(value); setEventError(''); }}
-                  dates={pendingEvent?.input.eventDays ?? eventDates}
-                  onDatesChange={dates => {
-                    setEventLocations(value => carryActivityHallSelections(value, eventDates, dates));
-                    setEventDates(dates);
-                    setEventError('');
-                  }}
-                  hours={pendingEvent ? pendingEvent.input.eventHours?.map(hours => hours ?? { openTime: '', closeTime: '' }) ?? [] : eventHours}
-                  onHoursChange={setEventHours}
-                  locations={eventLocations}
-                  onLocationsChange={value => { setEventLocations(value); setEventError(''); }}
-                  memberIds={eventMemberIds}
-                  onMemberIdsChange={setEventMemberIds}
-                  roster={roster}
-                  onReloadRoster={() => setRosterReload(value => value + 1)}
-                  error={eventError}
-                  onSubmit={() => { void createEvent(pendingEvent ?? undefined); }}
-                  onCancel={() => {
+            {canCreateEvent && (!pendingEvent || pendingEventForSelectedTeam) && (
+              <ActivityCreatePanel
+                open={createModalOpen}
+                onOpenChange={next => {
+                  if (next) {
+                    if (pendingEvent) setPendingEventMinimized(false);
+                    else setEventOpen(true);
+                  } else if (!eventCreating) {
+                    if (pendingEvent) {
+                      setPendingEventMinimized(true);
+                    } else {
+                      setEventOpen(false);
+                      setEventPassphrase('');
+                      setEventError('');
+                    }
+                  }
+                }}
+                teamName={selectedTeam.name}
+                client={client}
+                userId={user.id}
+                teamId={selectedTeam.id}
+                teamRole={selectedTeam.role}
+                busy={busy}
+                creating={eventCreating}
+                pendingEvent={pendingEvent}
+                eventName={pendingEvent?.input.eventName ?? eventName}
+                onEventNameChange={value => { setEventName(value); setEventError(''); }}
+                bannerFile={newEventBannerFile}
+                onBannerFileChange={setNewEventBannerFile}
+                initialStatus={pendingEvent?.input.initialStatus ?? newEventInitialStatus}
+                onInitialStatusChange={setNewEventInitialStatus}
+                priorityMode={pendingEvent ? pendingEvent.input.priorityMode ?? 'three_tier' : newEventPriorityMode}
+                onPriorityModeChange={setNewEventPriorityMode}
+                portalDefaults={pendingEvent?.input.portalDefaults ?? newEventPortalDefaults}
+                onPortalDefaultsChange={setNewEventPortalDefaults}
+                passphrase={eventPassphrase}
+                onPassphraseChange={value => { setEventPassphrase(value); setEventError(''); }}
+                dates={pendingEvent?.input.eventDays ?? eventDates}
+                onDatesChange={dates => {
+                  setEventLocations(value => carryActivityHallSelections(value, eventDates, dates));
+                  setEventDates(dates);
+                  setEventError('');
+                }}
+                hours={pendingEvent ? pendingEvent.input.eventHours?.map(hours => hours ?? { openTime: '', closeTime: '' }) ?? [] : eventHours}
+                onHoursChange={setEventHours}
+                locations={pendingEvent?.input.locations ?? eventLocations}
+                onLocationsChange={value => { setEventLocations(value); setEventError(''); }}
+                memberIds={pendingEvent?.input.memberIds ?? eventMemberIds}
+                onMemberIdsChange={setEventMemberIds}
+                roster={roster}
+                onReloadRoster={() => setRosterReload(value => value + 1)}
+                hasDraft={!pendingEvent && hasCreateDraft}
+                onResetDraft={resetCreateDraft}
+                error={eventError}
+                onSubmit={() => { void createEvent(pendingEvent ?? undefined); }}
+                onCancel={() => {
+                  if (eventCreating) return;
+                  if (pendingEvent) {
+                    setPendingEventMinimized(true);
+                  } else {
                     setEventOpen(false);
                     setEventPassphrase('');
                     setEventError('');
-                    setNewEventBannerFile(null);
-                  }}
-                />
-              </section>
+                  }
+                }}
+              />
             )}
           </> : <header className="environment-activity-heading panel">
             <div>

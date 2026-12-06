@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Building2, ChevronDown, Plus, X } from 'lucide-react';
 import type { ActivityLocationsInput } from '../lib/activity-locations.ts';
@@ -14,6 +14,7 @@ type Props = {
   dates: readonly string[];
   value: ActivityLocationsInput;
   onChange: (value: ActivityLocationsInput) => void;
+  onCatalogLoaded?: (catalog: MapCatalog) => void;
   disabled?: boolean;
 };
 type CatalogueRead = {
@@ -39,16 +40,21 @@ function HallCheckbox({ name, selected, total, onChange }: {
   </label>;
 }
 
-export default function ActivityLocationFields({ client, userId, teamId, dates, value, onChange, disabled }: Props) {
+export default function ActivityLocationFields({ client, userId, teamId, dates, value, onChange, onCatalogLoaded, disabled }: Props) {
   const [read, setRead] = useState<CatalogueRead>();
   const [reload, setReload] = useState(0);
   const [selectedDay, setSelectedDay] = useState('');
+  const catalogCallbackRef = useRef(onCatalogLoaded);
+  catalogCallbackRef.current = onCatalogLoaded;
   const scope = `${userId ?? ''}:${teamId ?? ''}`;
   useEffect(() => {
     if (!client || !userId || !teamId) return;
     const controller = new AbortController();
     void loadMapCatalog(client, { userId, teamId, localScope: `activity-create:${teamId}` }, controller.signal).then(result => {
-      if (!controller.signal.aborted) setRead({ client, scope, result });
+      if (!controller.signal.aborted) {
+        setRead({ client, scope, result });
+        catalogCallbackRef.current?.(result);
+      }
     }).catch(cause => {
       if (!controller.signal.aborted) setRead({ client, scope,
         result: { error: cause instanceof Error ? cause.message : '暂时无法读取团队会场目录。' } });

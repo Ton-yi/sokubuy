@@ -301,7 +301,7 @@ function ReadonlyActivityDetail({ model, disabled, joining, onJoin, onOpen }: {
 }
 
 export function TeamDirectory({ client, userId, team, events, onEvent, onJoined, onOpenMaps, onRenamed,
-  canCreateEvent, createEventOpen, onToggleCreateEvent, onEventsMutated, onOpenPortalLinks,
+  canCreateEvent, createEventOpen, hasCreateDraft, hasPendingCreate, onToggleCreateEvent, onEventsMutated, onOpenPortalLinks,
   disabled = false, onBusyChange }: {
   client: SupabaseClient; userId: string; team: TeamRow; events: EventRow[];
   onEvent: (teamId: string, eventId: string, withoutAccess: boolean) => void;
@@ -309,6 +309,8 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   onOpenMaps: () => void; onRenamed: () => void;
   canCreateEvent?: boolean;
   createEventOpen?: boolean;
+  hasCreateDraft?: boolean;
+  hasPendingCreate?: boolean;
   onToggleCreateEvent?: () => void;
   onEventsMutated?: () => void;
   onOpenPortalLinks?: (eventId: string) => void;
@@ -767,9 +769,11 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
         </Button>}
         {canCreateEvent && onToggleCreateEvent && <Button variant="primary" size="sm" scene="crisp"
           disabled={disabled || actionBusy || mutationBusy}
+          aria-haspopup="dialog"
           aria-expanded={createEventOpen}
           onClick={onToggleCreateEvent}>
-          <Plus size={14} aria-hidden="true" />新建活动
+          <Plus size={14} aria-hidden="true" />
+          {hasPendingCreate ? '核对上次创建' : hasCreateDraft ? '继续新建活动' : '新建活动'}
         </Button>}
         <Button variant="ghost" size="sm" scene="crisp" disabled={loading || actionBusy} onClick={() => setReload(value => value + 1)}>
           <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} aria-hidden="true" />
