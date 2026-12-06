@@ -58,27 +58,10 @@
   background: color-mix(in oklch, var(--ui-surface-lowest) 75%, transparent);
   color: var(--ui-ink); cursor: pointer;
 }
-.field-temporary-item-head label { min-width: 0; color: var(--ui-ink-secondary); font-weight: 600; }
-.field-temporary-item-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-.field-temporary-item-remove { min-height: 32px; position: relative; }
+.field-temporary-item-head label { flex: none; min-width: 0; color: var(--ui-ink-secondary); font-weight: 600; }
+.field-temporary-item-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.field-temporary-item-remove { flex: none; min-height: 32px; position: relative; }
 .field-temporary-item-remove::before { content: ''; position: absolute; inset: -6px -2px; }
-
-/* "新作" quick-fill capsule in the item title row. */
-.field-temp-quick {
-  position: relative; display: inline-grid; place-items: center;
-  min-height: 32px; padding: 0 12px;
-  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-lowest); color: var(--ui-ink-secondary);
-  font-size: 0.78rem; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-.field-temp-quick::before { content: ''; position: absolute; inset: -6px -2px; }
-.field-temp-quick:hover:not(:disabled) { color: var(--ui-accent-soft-fg); background-color: var(--ui-accent-soft); }
-.field-temp-quick[data-active] {
-  border-color: var(--ui-accent-soft-border); background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
-}
-.field-temp-quick:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 
 /* Product name: single-line combobox with the image upload button inside, on the right. */
 .field-temporary-product { position: relative; display: block; min-width: 0; }
@@ -184,6 +167,6 @@
 .field-temp-customer-chip:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .field-temp-cap-toggle, .field-temp-cap-expand, .field-temp-quick, .field-temp-upload-btn,
+  .field-temp-cap-toggle, .field-temp-cap-expand, .field-temp-upload-btn,
   .field-temp-customer-chip, .field-temporary-product .booth-product-combo__input { transition: none; }
 }

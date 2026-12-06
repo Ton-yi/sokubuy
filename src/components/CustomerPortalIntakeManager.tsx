@@ -586,7 +586,9 @@ export function CustomerPortalIntakeManager({
             const meta = resolveIntakeCardStatus(link, eventEndsAt);
             const progress = getIntakeQuotaProgress(link.claimCount, link.maxClaims);
             const url = link.token ? buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, link.token) : null;
-            const fieldPolicySummary = summarizePortalFieldPolicy(link.effectiveFieldPolicy, eventPriorityMode);
+            const fieldPolicySummary = summarizePortalFieldPolicy(link.effectiveFieldPolicy, eventPriorityMode, {
+              showProductQuickPresets: link.effectiveShowProductQuickPresets,
+            });
             const aiPolicyTags = summarizePortalAiPolicyTags(link.effectiveFieldPolicy, {
               accessMode: link.accessMode,
             });
@@ -693,6 +695,11 @@ export function CustomerPortalIntakeManager({
                   <span className="portal-intake-chip" title={fieldPolicySummary}>
                     {link.fieldPolicyOverride ? '自定义字段规则' : '继承活动默认规则'}
                   </span>
+                  {!link.effectiveShowProductQuickPresets && (
+                    <span className="portal-intake-chip" title="已对客户隐藏商品名快捷输入按钮">
+                      隐藏商品名快捷按钮
+                    </span>
+                  )}
                   {aiPolicyTags.map(tag => (
                     <span key={tag} className="portal-intake-chip" title={fieldPolicySummary}>
                       {tag.includes('AI') && <Sparkles size={12} aria-hidden="true" />}

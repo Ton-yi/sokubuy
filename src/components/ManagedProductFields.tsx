@@ -1,5 +1,5 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Plus, Trash2 } from 'lucide-react';
 import type { BoothManagementItem } from '../lib/booth-management.ts';
 import type { BoothExistingProduct } from '../lib/booth-product-catalog.ts';
@@ -11,6 +11,9 @@ import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
+import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
+import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
+import { useTeamProductQuickPresets } from './useTeamProductQuickPresets.ts';
 import './managed-product-fields.css';
 
 export type ManagementPicture = string | File;
@@ -240,10 +243,29 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
   const pictures = useManagementPictures({ value: value.productImages, label: '商品图', disabled,
     onChange: productImages => onChange({ productImages }) });
   const [nameDragOver, setNameDragOver] = useState(false);
+  const [presetDialogOpen, setPresetDialogOpen] = useState(false);
+  const presetScope = useMemo(
+    () => (scope?.client ? { client: scope.client, teamId: scope.teamId, eventId: scope.eventId, userId: scope.userId } : null),
+    [scope?.client, scope?.teamId, scope?.eventId, scope?.userId],
+  );
+  const quickPresets = useTeamProductQuickPresets(presetScope);
 
   return <div className="managed-product-fields">
     <div className="managed-product-name-label">
       <label htmlFor={nameId}>商品名称</label>
+      {!lockDemand && (
+        <ProductQuickPresetBar
+          value={value.itemName}
+          presets={quickPresets.presets}
+          onChange={itemName => onChange({ itemName })}
+          disabled={disabled}
+          canManage={quickPresets.canManage}
+          onOpenManage={quickPresets.canManage ? () => setPresetDialogOpen(true) : undefined}
+          scene="crisp"
+          compact
+          maxLength={300}
+        />
+      )}
     </div>
     <BoothProductNameCombobox
       id={nameId}
@@ -306,5 +328,16 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
         </div>
       </div>}
     </div>
+    {!lockDemand && quickPresets.canManage && (
+      <ProductQuickPresetDialog
+        open={presetDialogOpen}
+        onOpenChange={setPresetDialogOpen}
+        presets={quickPresets.presets}
+        revision={quickPresets.revision}
+        onSave={(drafts, opId) => quickPresets.save(drafts, opId)}
+        onReload={quickPresets.reload}
+        scene="crisp"
+      />
+    )}
   </div>;
 }

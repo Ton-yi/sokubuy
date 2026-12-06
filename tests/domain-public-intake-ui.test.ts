@@ -62,6 +62,7 @@ const BASE_EVENT_SETTINGS: CustomerPortalEventSettings = {
   defaultExpiryDays: 14,
   allowRealtimeImport: true,
   cutoffLocked: false,
+  showProductQuickPresets: true,
   fieldPolicy: {
     ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
     allowedPriorities: ['must', 'high', 'normal'],
@@ -98,6 +99,7 @@ function sampleProfile(overrides: Partial<CustomerPortalProfile> = {}): Customer
     defaultExpiryDays: 7,
     allowRealtimeImport: false,
     cutoffLocked: true,
+    showProductQuickPresets: true,
     fieldPolicy: {
       ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
       allowAdd: false,
@@ -153,6 +155,8 @@ function sampleIntakeLink(
     childExpiryDays: null,
     allowRealtimeImportOverride: false,
     cutoffLocked: true,
+    showProductQuickPresets: true,
+    effectiveShowProductQuickPresets: true,
     fieldPolicyOverride: {
       ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
       allowRemove: false,

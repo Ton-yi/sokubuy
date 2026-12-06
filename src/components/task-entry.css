@@ -520,8 +520,7 @@ button.task-info-strip:focus-visible,
 }
 
 .task-entry-combo-arrow:hover:not(:disabled),
-.task-entry-icon:hover:not(:disabled),
-.task-entry-quick:hover:not(:disabled) {
+.task-entry-icon:hover:not(:disabled) {
   color: var(--ui-accent-soft-fg);
   background-color: var(--ui-accent-soft);
 }
@@ -657,40 +656,21 @@ button.task-info-strip:focus-visible,
 
 .task-entry-product-title {
   justify-content: space-between;
+  gap: 8px;
   min-width: 0;
+}
+
+.task-entry-product-title > label {
+  flex: none;
 }
 
 .task-entry-product-title-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  flex: none;
-}
-
-.task-entry-quick {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  height: 22px;
-  padding: 0 9px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-pill);
-  color: var(--ui-ink-secondary);
-  background-color: var(--ui-surface-lowest);
-  font-size: 0.68rem;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
-.task-entry-quick[data-active] {
-  border-color: var(--ui-accent-soft-border);
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .task-entry-inline-upload {
