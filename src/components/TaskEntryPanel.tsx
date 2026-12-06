@@ -41,8 +41,11 @@ import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
+import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
+import { useTeamProductQuickPresets } from './useTeamProductQuickPresets.ts';
 import TweetAiAutofillPanel, {
   TweetAiHeaderTrigger,
   TweetUrlQuickTrigger,
@@ -282,6 +285,12 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const [orderNoteDrag, setOrderNoteDrag] = useState(false);
   const [boothNoteDrag, setBoothNoteDrag] = useState(false);
   const [productDragId, setProductDragId] = useState<number | null>(null);
+  const [presetDialogOpen, setPresetDialogOpen] = useState(false);
+  const presetScope = useMemo(
+    () => (scope?.client ? { client: scope.client, teamId: scope.teamId, eventId: scope.eventId, userId: scope.userId } : null),
+    [scope?.client, scope?.teamId, scope?.eventId, scope?.userId],
+  );
+  const quickPresets = useTeamProductQuickPresets(presetScope);
   const resolvedEntrySource: TaskEntrySource = entrySource ?? (initialBoothId ? 'booth' : 'general');
   const [lastContinueMode, setLastContinueMode] = useState<TaskEntryContinueMode>(() => defaultTaskEntryContinueMode(resolvedEntrySource));
   const [submittingTarget, setSubmittingTarget] = useState<SubmitTarget | null>(null);
@@ -1095,7 +1104,6 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           const capPanelId = `${nameId}-cap-panel`;
           const capOpen = openCaps.has(product.id) || product.cap.trim() !== '';
           const productImagesDisabled = busy || !catalog.canAdd;
-          const isNewWork = product.name.trim() === '新作';
           const addProductImages = (files: File[]) => addImages(files, product.productImages, productImages => updateProduct(product.id, { productImages }));
           const productImageEvents = imageInputEvents(addProductImages, productImagesDisabled, {
             onDragStateChange: active => setProductDragId(previous => active ? product.id : previous === product.id ? null : previous),
@@ -1104,9 +1112,17 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
             <div className="task-entry-product-title">
               <label htmlFor={nameId}>{products.length === 1 ? '商品' : `商品 ${index + 1}`}</label>
               <span className="task-entry-product-title-actions">
-                <button type="button" className="task-entry-quick" data-active={isNewWork || undefined} aria-pressed={isNewWork}
-                  title={isNewWork ? '取消新作' : '填入「新作」'}
-                  onClick={() => updateProduct(product.id, { name: isNewWork ? '' : '新作' })}>新作</button>
+                <ProductQuickPresetBar
+                  value={product.name}
+                  presets={quickPresets.presets}
+                  onChange={name => updateProduct(product.id, { name })}
+                  disabled={busy || !catalog.canAdd}
+                  canManage={quickPresets.canManage}
+                  onOpenManage={quickPresets.canManage ? () => setPresetDialogOpen(true) : undefined}
+                  scene={mobileSheet.scene}
+                  compact={!mobileSheet.inSheet}
+                  maxLength={300}
+                />
                 {products.length > 1 && <button type="button" className="task-entry-icon task-entry-remove-product" aria-label={`移除商品 ${index + 1}`}
                   title="移除商品" onClick={() => {
                     setProducts(previous => previous.filter(current => current.id !== product.id));
@@ -1272,5 +1288,16 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       </div>
     </div>
   </form>
+  {quickPresets.canManage && (
+    <ProductQuickPresetDialog
+      open={presetDialogOpen}
+      onOpenChange={setPresetDialogOpen}
+      presets={quickPresets.presets}
+      revision={quickPresets.revision}
+      onSave={(drafts, opId) => quickPresets.save(drafts, opId)}
+      onReload={quickPresets.reload}
+      scene={mobileSheet.scene}
+    />
+  )}
   </div>;
 }

@@ -1604,10 +1604,23 @@
 }
 
 .customer-portal-detail__field > span,
-.customer-portal-detail__field > label {
+.customer-portal-detail__field > label,
+.customer-portal-detail__field-head > label {
   color: var(--ui-ink-muted);
   font-size: 0.72rem;
   font-weight: 600;
+}
+
+.customer-portal-detail__field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.customer-portal-detail__field-head > label {
+  flex: none;
 }
 
 .customer-portal-detail__form input:not([type='radio']):not([type='checkbox']),

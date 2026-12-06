@@ -98,6 +98,8 @@ function makeLinkSummary(overrides: Partial<CustomerPortalLinkSummary> = {}): Cu
     effectiveAllowRealtimeImport: true,
     cutoffLocked: false,
     effectiveCutoffLocked: false,
+    showProductQuickPresets: true,
+    effectiveShowProductQuickPresets: true,
     chatPermissions: [],
     customerId: CUSTOMER_ID,
     customerName: '山田さん',

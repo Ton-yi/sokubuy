@@ -18,6 +18,7 @@ type Action = 'create' | 'rename' | 'delete' | 'update';
 export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPreset, mode, policy, notice,
   accessMode, defaultExpiryDays, defaultChatPermissions, supportsStage8mControls = false,
   allowRealtimeImport, cutoffLocked, supportsStage8fControls = false,
+  showProductQuickPresets, supportsProductQuickPresets = false,
   intakeDefaults, supportsPublicIntake = false, disabled, saveDisabledReason,
   onSelect, onTrack, onChange, onRefresh, onBusyChange }: {
   scope: TaskManagementScope;
@@ -34,6 +35,8 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   allowRealtimeImport?: boolean;
   cutoffLocked?: boolean;
   supportsStage8fControls?: boolean;
+  showProductQuickPresets?: boolean;
+  supportsProductQuickPresets?: boolean;
   intakeDefaults?: CustomerPortalIntakeDefaults;
   supportsPublicIntake?: boolean;
   disabled: boolean;
@@ -57,8 +60,12 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
     base && supportsPublicIntake && intakeDefaults !== undefined
       && !sameCustomerPortalIntakeDefaults(intakeDefaults, base.intakeDefaults),
   );
+  const quickPresetsChanged = Boolean(
+    base && supportsProductQuickPresets && showProductQuickPresets !== undefined
+      && showProductQuickPresets !== base.showProductQuickPresets,
+  );
   const changed = base && (!sameCustomerPortalFieldPolicy(policy, base.fieldPolicy)
-    || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged || intakeChanged
+    || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged || intakeChanged || quickPresetsChanged
     || (accessMode !== undefined && accessMode !== base.accessMode)
     || (defaultExpiryDays !== undefined && defaultExpiryDays !== base.defaultExpiryDays)
     || (supportsStage8mControls && defaultChatPermissions !== undefined
@@ -121,6 +128,11 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
       ...(supportsStage8fControls && {
         allowRealtimeImport: renaming ? profile.allowRealtimeImport : allowRealtimeImport ?? profile?.allowRealtimeImport,
         cutoffLocked: renaming ? profile.cutoffLocked : cutoffLocked ?? profile?.cutoffLocked,
+      }),
+      ...(supportsProductQuickPresets && {
+        showProductQuickPresets: renaming
+          ? profile.showProductQuickPresets
+          : showProductQuickPresets ?? profile?.showProductQuickPresets ?? true,
       }),
       ...(supportsStage8mControls && { defaultChatPermissions: (grants ?? [])
         .filter(({ permission }) => permission === 'read' || permission === 'write')

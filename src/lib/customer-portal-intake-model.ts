@@ -137,6 +137,8 @@ export type CustomerPortalIntakeLinkSummary<
   childExpiryDays: number | null;
   allowRealtimeImportOverride: boolean | null;
   cutoffLocked: boolean;
+  showProductQuickPresets: boolean;
+  effectiveShowProductQuickPresets: boolean;
   fieldPolicyOverride: TFieldPolicy | null;
   effectiveFieldPolicy: TFieldPolicy;
   noticeOverride: TNoticeConfig | null;

@@ -225,6 +225,7 @@ const DEFAULT_EVENT_SETTINGS: CustomerPortalEventSettings = {
   defaultExpiryDays: 30,
   allowRealtimeImport: true,
   cutoffLocked: false,
+  showProductQuickPresets: true,
   fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
   notice: DEFAULT_NOTICE_CONFIG,
   sourceProfileId: null,
@@ -603,8 +604,11 @@ export function LinkOverrideBadges({
   eventPriorityMode: EventPriorityMode;
 }) {
   const hasFieldOverride = link.fieldPolicyOverride != null;
+  const hideQuickPresets = link.effectiveShowProductQuickPresets === false;
   const fieldOverrideSummary = hasFieldOverride
-    ? summarizePortalFieldPolicy(link.fieldPolicyOverride!, eventPriorityMode)
+    ? summarizePortalFieldPolicy(link.fieldPolicyOverride!, eventPriorityMode, {
+        showProductQuickPresets: link.effectiveShowProductQuickPresets,
+      })
     : '';
   const aiOverrideTags = hasFieldOverride
     ? summarizePortalAiPolicyTags(link.fieldPolicyOverride!, { onlyRestrictions: true })
@@ -618,7 +622,7 @@ export function LinkOverrideBadges({
   const hasCollision = Boolean(link.customerIdentity?.hasCollision);
   const hasPin = Boolean(link.hasRecoveryPin);
   const pinLocked = Boolean(link.recoveryPinLocked);
-  if (!hasFieldOverride && !noticeOverride && !showCutoff && !showRealtimeBlocked && !showChatCount
+  if (!hasFieldOverride && !hideQuickPresets && !noticeOverride && !showCutoff && !showRealtimeBlocked && !showChatCount
     && !fromIntake && !hasCollision && !hasPin && !pinLocked) return null;
 
   const roomLabelById = new Map(chatRooms.map(room => [room.id, room.label] as const));
@@ -675,6 +679,11 @@ export function LinkOverrideBadges({
       {hasFieldOverride && (
         <span className="portal-page__badge" data-tone="override" title={fieldOverrideSummary}>
           自定义字段
+        </span>
+      )}
+      {hideQuickPresets && (
+        <span className="portal-page__badge" data-tone="neutral" title="已对客户隐藏商品名快捷输入按钮">
+          隐藏商品名快捷按钮
         </span>
       )}
       {aiOverrideTags.map(tag => (
@@ -873,6 +882,9 @@ export function policyForSubmit(
 export function FieldPolicyEditor({
   value,
   onChange,
+  showProductQuickPresets = true,
+  onShowProductQuickPresetsChange,
+  showProductQuickPresetsDisabled = false,
   accessMode,
   idPrefix,
   compact = false,
@@ -882,6 +894,9 @@ export function FieldPolicyEditor({
 }: {
   value: CustomerPortalFieldPolicy;
   onChange: (next: CustomerPortalFieldPolicy) => void;
+  showProductQuickPresets?: boolean;
+  onShowProductQuickPresetsChange?: (next: boolean) => void;
+  showProductQuickPresetsDisabled?: boolean;
   accessMode?: CustomerPortalAccessMode;
   idPrefix: string;
   compact?: boolean;
@@ -979,6 +994,34 @@ export function FieldPolicyEditor({
             <span className="portal-page__toggle-track" aria-hidden="true" />
           </span>
         </label>
+
+        {onShowProductQuickPresetsChange && (
+          <label
+            className="portal-page__policy-row portal-page__policy-row--switch"
+            htmlFor={`${idPrefix}-show-product-quick-presets`}
+            data-checked={showProductQuickPresets || undefined}
+            data-disabled-soft={showProductQuickPresetsDisabled || undefined}
+          >
+            <span className="portal-page__policy-row-text">
+              <strong>向客户显示商品名快捷输入按钮</strong>
+              <small>
+                {showProductQuickPresetsDisabled
+                  ? '当前数据库尚未升级此开关，待迁移生效后可保存调整（默认开启）。'
+                  : '开启后客户填单时可使用本团队配置的商品名快捷输入按钮（不包含管理设置入口）；关闭后仅显示普通输入框。'}
+              </small>
+            </span>
+            <span className="portal-page__toggle">
+              <input
+                id={`${idPrefix}-show-product-quick-presets`}
+                type="checkbox"
+                disabled={disabled || showProductQuickPresetsDisabled}
+                checked={showProductQuickPresets}
+                onChange={event => onShowProductQuickPresetsChange(event.currentTarget.checked)}
+              />
+              <span className="portal-page__toggle-track" aria-hidden="true" />
+            </span>
+          </label>
+        )}
 
         {CONFIGURABLE_FIELDS.map(field => {
           if (field.key === 'priority' && priorityOff) return null;
@@ -1439,6 +1482,7 @@ type RuleContext = {
   supportsStage8fControls: boolean;
   supportsStage8mControls: boolean;
   supportsPriorityControls: boolean;
+  supportsProductQuickPresets: boolean;
   supportsPublicIntake: boolean;
   eventEndsAt: string | null;
   supportsIntakeUntilEventEnd: boolean;
@@ -1515,6 +1559,9 @@ function initialRules({ eventSettings: defaults, chatRooms }: RuleContext, link?
     cutoff: link?.cutoffLocked ?? false,
     policyMode: (link?.fieldPolicyOverride ? 'custom' : 'inherit') as OverrideChoice,
     policy: cloneFieldPolicy(link?.fieldPolicyOverride ?? defaults.fieldPolicy),
+    showProductQuickPresets: link?.fieldPolicyOverride
+      ? link.showProductQuickPresets
+      : defaults.showProductQuickPresets,
     noticeMode: (link?.noticeOverride ? 'custom' : 'inherit') as OverrideChoice,
     notice: toNoticeInput(link?.noticeOverride ?? defaults.notice),
     chatMode: (chatCustom ? 'custom' : 'inherit') as OverrideChoice,
@@ -1533,6 +1580,9 @@ function rulePayload(rules: Rules, context: RuleContext) {
     accessMode: rules.accessMode,
     policyMode,
     fieldPolicyOverride: policyMode === 'custom' ? policyForSubmit(rules.policy, context.supportsPriorityControls) : null,
+    showProductQuickPresets: context.supportsProductQuickPresets
+      ? (policyMode === 'custom' ? rules.showProductQuickPresets : null)
+      : undefined,
     noticeMode, noticeOverride: noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : null,
     realtimeMode, allowRealtimeImportOverride: realtime, cutoffLocked: rules.cutoff,
     chatPermissionsMode,
@@ -1616,7 +1666,8 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
     uploads.retain(profile.notice.images);
     patch({ accessMode: profile.accessMode, expiry: mapped.expiry, customExpiry: mapped.custom,
       realtime: profile.allowRealtimeImport, cutoff: profile.cutoffLocked, policyMode: 'custom',
-      policy: cloneFieldPolicy(profile.fieldPolicy), noticeMode: 'custom', notice: toNoticeInput(profile.notice),
+      policy: cloneFieldPolicy(profile.fieldPolicy), showProductQuickPresets: profile.showProductQuickPresets,
+      noticeMode: 'custom', notice: toNoticeInput(profile.notice),
       chatMode: 'custom', grants: activeGrants(profile.defaultChatPermissions, chatRooms) });
   };
   const resetToInherit = () => {
@@ -1644,6 +1695,8 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
       mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode} defaultExpiryDays={days}
       policy={policyForSubmit(policy, context.supportsPriorityControls)} notice={notice} allowRealtimeImport={value.allowRealtimeImportOverride ?? defaults.allowRealtimeImport}
       cutoffLocked={rules.cutoff} defaultChatPermissions={grants}
+      showProductQuickPresets={rules.policyMode === 'custom' ? rules.showProductQuickPresets : defaults.showProductQuickPresets}
+      supportsProductQuickPresets={context.supportsProductQuickPresets}
       supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
       onSelect={select} onTrack={profile => {
         uploads.commit(profile?.notice.images);
@@ -1684,8 +1737,13 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
             customLabel="自定义" disabled={busy} />
         </div>
         {rules.policyMode === 'inherit'
-          ? <p className="portal-page__flat-summary">{summarizePortalFieldPolicy(defaults.fieldPolicy, context.eventPriorityMode)}</p>
+          ? <p className="portal-page__flat-summary">{summarizePortalFieldPolicy(defaults.fieldPolicy, context.eventPriorityMode, {
+              showProductQuickPresets: defaults.showProductQuickPresets,
+            })}</p>
           : <FieldPolicyEditor value={rules.policy} onChange={policy => patch({ policy })}
+              showProductQuickPresets={rules.showProductQuickPresets}
+              onShowProductQuickPresetsChange={next => patch({ showProductQuickPresets: next })}
+              showProductQuickPresetsDisabled={!context.supportsProductQuickPresets}
               accessMode={rules.accessMode} idPrefix={id} disabled={busy} compact
               eventPriorityMode={context.eventPriorityMode}
               supportsPriorityControls={context.supportsPriorityControls} />}
@@ -1748,6 +1806,7 @@ export type IntakeFormRules = {
   cutoff: boolean;
   policyMode: OverrideChoice;
   policy: CustomerPortalFieldPolicy;
+  showProductQuickPresets: boolean;
   noticeMode: OverrideChoice;
   notice: CustomerPortalNoticeInput;
   chatMode: OverrideChoice;
@@ -1792,6 +1851,9 @@ export function initialIntakeFormRules(
       cutoff: editing.cutoffLocked,
       policyMode: editing.fieldPolicyOverride ? 'custom' : 'inherit',
       policy: cloneFieldPolicy(editing.fieldPolicyOverride ?? editing.effectiveFieldPolicy),
+      showProductQuickPresets: editing.fieldPolicyOverride
+        ? editing.showProductQuickPresets
+        : eventSettings.showProductQuickPresets,
       noticeMode: editing.noticeOverride ? 'custom' : 'inherit',
       notice: toNoticeInput(editing.noticeOverride ?? eventSettings.notice),
       chatMode: editing.chatPermissionsOverride ? 'custom' : 'inherit',
@@ -1819,6 +1881,7 @@ export function initialIntakeFormRules(
     cutoff: false,
     policyMode: 'inherit',
     policy: cloneFieldPolicy(eventSettings.fieldPolicy),
+    showProductQuickPresets: eventSettings.showProductQuickPresets,
     noticeMode: 'inherit',
     notice: toNoticeInput(eventSettings.notice),
     chatMode: 'inherit',
@@ -1841,6 +1904,7 @@ export function applyProfileToIntakeFormRules(
     cutoff: profile.cutoffLocked,
     policyMode: 'custom',
     policy: cloneFieldPolicy(profile.fieldPolicy),
+    showProductQuickPresets: profile.showProductQuickPresets,
     noticeMode: 'custom',
     notice: toNoticeInput(profile.notice),
     chatMode: 'custom',
@@ -1866,7 +1930,9 @@ export function isIntakeFormPureInherit(
 
 export function buildIntakeSubmitPayload(
   rules: IntakeFormRules,
-  context: Pick<RuleContext, 'chatRooms' | 'supportsStage8fControls' | 'supportsPriorityControls'>,
+  context: Pick<RuleContext, 'chatRooms' | 'supportsStage8fControls' | 'supportsPriorityControls'> & {
+    supportsProductQuickPresets?: boolean;
+  },
   nowMs: number = Date.now(),
 ): { ok: true; payload: CustomerPortalIntakeLinkPayloadInput } | { ok: false; error: string } {
   const label = rules.label.trim();
@@ -1915,6 +1981,9 @@ export function buildIntakeSubmitPayload(
       rules.policyMode === 'custom'
         ? policyForSubmit(rules.policy, context.supportsPriorityControls)
         : null,
+    ...(context.supportsProductQuickPresets
+      ? { showProductQuickPresets: rules.policyMode === 'custom' ? rules.showProductQuickPresets : null }
+      : {}),
     noticeOverride: rules.noticeMode === 'custom' ? normalizedNotice : null,
     chatPermissionsOverride: context.supportsStage8fControls && rules.chatMode === 'custom',
     chatPermissions:
@@ -2023,6 +2092,8 @@ function IntakeRuleEditor({
         notice={notice}
         allowRealtimeImport={rules.realtime ?? defaults.allowRealtimeImport}
         cutoffLocked={rules.cutoff}
+        showProductQuickPresets={rules.policyMode === 'custom' ? rules.showProductQuickPresets : defaults.showProductQuickPresets}
+        supportsProductQuickPresets={context.supportsProductQuickPresets}
         defaultChatPermissions={grants}
         supportsStage8fControls={supportsStage8fControls}
         supportsStage8mControls={context.supportsStage8mControls}
@@ -2195,12 +2266,17 @@ function IntakeRuleEditor({
             </div>
             {rules.policyMode === 'inherit' ? (
               <p className="portal-page__flat-summary">
-                {summarizePortalFieldPolicy(defaults.fieldPolicy, context.eventPriorityMode)}
+                {summarizePortalFieldPolicy(defaults.fieldPolicy, context.eventPriorityMode, {
+                  showProductQuickPresets: defaults.showProductQuickPresets,
+                })}
               </p>
             ) : (
               <FieldPolicyEditor
                 value={rules.policy}
                 onChange={next => patch({ policy: next })}
+                showProductQuickPresets={rules.showProductQuickPresets}
+                onShowProductQuickPresetsChange={next => patch({ showProductQuickPresets: next })}
+                showProductQuickPresetsDisabled={!context.supportsProductQuickPresets}
                 accessMode={rules.accessMode}
                 idPrefix={id}
                 disabled={busy}
@@ -2456,6 +2532,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
           ...(context.supportsStage8mControls && { policyMode: payload.policyMode, noticeMode: payload.noticeMode }) }),
         accessMode: payload.accessMode, expiresAt: attempt.expiresAt,
         fieldPolicyOverride: payload.fieldPolicyOverride, noticeOverride: payload.noticeOverride,
+        ...(payload.showProductQuickPresets !== undefined ? { showProductQuickPresets: payload.showProductQuickPresets } : {}),
         ...atomicControls(payload, context),
       }, attempt.id, controller.signal);
       if (controller.signal.aborted) return;
@@ -2705,7 +2782,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
                   <strong>末 4 位：{matched.link.tokenHint} · {accessSummary(matched.link.accessMode)}</strong>
                   <span>{matched.link.expiresAt ? '有效至 ' + formatTime(matched.link.expiresAt) : '永不过期'}</span>
                   <span>{realtimeSummary(matched.link.effectiveAllowRealtimeImport, matched.link.effectiveCutoffLocked)}</span>
-                  <span>{summarizePortalFieldPolicy(matched.link.effectiveFieldPolicy, context.eventPriorityMode)} · {matched.link.effectiveNotice ? '首次告知已开启' : '无告知'}</span>
+                  <span>{summarizePortalFieldPolicy(matched.link.effectiveFieldPolicy, context.eventPriorityMode, { showProductQuickPresets: matched.link.effectiveShowProductQuickPresets })} · {matched.link.effectiveNotice ? '首次告知已开启' : '无告知'}</span>
                   <span>聊天：{summarizePortalChatPermissions(matched.link.chatPermissions, context.chatRooms)}</span>
                   {!existingUrl && <small>此旧版链接未保存明文密钥，无法直接复制，请选择「以当前设置重新轮换」。</small>}
                   {matched.link.status === 'expired' && <small>原链接已过期，请重新轮换。</small>}
@@ -3005,9 +3082,16 @@ function SettingsDialog({ context, link, latest, onClose, onReload, onSaved }: {
       const attempt = getAttempt(JSON.stringify([link.linkId, link.revision, payload, rules.expiry, rules.customExpiry,
         context.eventSettings.defaultExpiryDays]), () => ruleExpiry(rules, context, link));
       const { policyMode, fieldPolicyOverride, noticeMode, noticeOverride } = payload;
+      const quickPresetChanged = Boolean(
+        context.supportsProductQuickPresets
+        && (policyMode === 'custom'
+          ? rules.showProductQuickPresets !== link.showProductQuickPresets
+          : link.fieldPolicyOverride != null),
+      );
       const baseChanged = payload.accessMode !== link.accessMode || attempt.expiresAt !== link.expiresAt
         || Boolean(fieldPolicyOverride) !== Boolean(link.fieldPolicyOverride)
         || (fieldPolicyOverride && !sameCustomerPortalFieldPolicy(fieldPolicyOverride, link.fieldPolicyOverride))
+        || quickPresetChanged
         || Boolean(noticeOverride) !== Boolean(link.noticeOverride)
         || (noticeOverride && !sameCustomerPortalNotice(noticeOverride, link.noticeOverride));
       let updated = link;
@@ -3022,6 +3106,7 @@ function SettingsDialog({ context, link, latest, onClose, onReload, onSaved }: {
         updated = await updateCustomerPortalLink(context.scope, {
           linkId: link.linkId, expectedRevision: link.revision, accessMode: payload.accessMode,
           expiresAt: attempt.expiresAt, policyMode, fieldPolicyOverride, noticeMode, noticeOverride,
+          ...(payload.showProductQuickPresets !== undefined ? { showProductQuickPresets: payload.showProductQuickPresets } : {}),
           ...atomicControls(payload, context, !chatChanged),
         }, attempt.id, controller.signal);
         uploads.commit(updated.noticeOverride?.images);
@@ -3185,6 +3270,7 @@ function EventSettingsPanel({
   supportsStage8fControls,
   supportsStage8mControls,
   supportsPriorityControls,
+  supportsProductQuickPresets,
   supportsPublicIntake,
   chatRooms,
   eventPriorityMode,
@@ -3199,6 +3285,7 @@ function EventSettingsPanel({
   supportsStage8fControls: boolean;
   supportsStage8mControls: boolean;
   supportsPriorityControls: boolean;
+  supportsProductQuickPresets: boolean;
   supportsPublicIntake: boolean;
   chatRooms: RuleContext['chatRooms'];
   eventPriorityMode: EventPriorityMode;
@@ -3215,6 +3302,7 @@ function EventSettingsPanel({
   const [customDays, setCustomDays] = useState<string>(initialExpiry.customDays);
   const [allowRealtimeImport, setAllowRealtimeImport] = useState<boolean>(eventSettings.allowRealtimeImport);
   const [cutoffLocked, setCutoffLocked] = useState<boolean>(eventSettings.cutoffLocked);
+  const [showProductQuickPresets, setShowProductQuickPresets] = useState<boolean>(eventSettings.showProductQuickPresets);
   const [chatGrants, setChatGrants] = useState(() => activeGrants(eventSettings.defaultChatPermissions, chatRooms));
   const defaultChatGrantList = useMemo(() => activeGrants(chatGrants, chatRooms), [chatGrants, chatRooms]);
   const [intakeDefaults, setIntakeDefaults] = useState<CustomerPortalIntakeDefaults>(() =>
@@ -3234,7 +3322,8 @@ function EventSettingsPanel({
       && (!supportsPublicIntake || sameCustomerPortalIntakeDefaults(p.intakeDefaults, eventSettings.intakeDefaults))
       && sameCustomerPortalFieldPolicy(p.fieldPolicy, eventSettings.fieldPolicy)
       && sameCustomerPortalNotice(p.notice, eventSettings.notice)
-      && (!supportsStage8fControls || (p.allowRealtimeImport === eventSettings.allowRealtimeImport && p.cutoffLocked === eventSettings.cutoffLocked))) ?? null);
+      && (!supportsStage8fControls || (p.allowRealtimeImport === eventSettings.allowRealtimeImport && p.cutoffLocked === eventSettings.cutoffLocked))
+      && (!supportsProductQuickPresets || p.showProductQuickPresets === eventSettings.showProductQuickPresets)) ?? null);
   const [sourceProfileName, setSourceProfileName] = useState<string | null>(
     eventSettings.sourceProfileName,
   );
@@ -3260,6 +3349,7 @@ function EventSettingsPanel({
     if (resolvedDays === 'invalid' || resolvedDays !== baseSettings.defaultExpiryDays) return true;
     if (supportsStage8fControls && allowRealtimeImport !== baseSettings.allowRealtimeImport) return true;
     if (supportsStage8fControls && cutoffLocked !== baseSettings.cutoffLocked) return true;
+    if (supportsProductQuickPresets && showProductQuickPresets !== baseSettings.showProductQuickPresets) return true;
     if (!sameCustomerPortalFieldPolicy(fieldPolicy, baseSettings.fieldPolicy)) return true;
     if (!sameCustomerPortalNotice(normalizedNotice, baseSettings.notice)) return true;
     if (supportsStage8mControls && !sameCustomerPortalChatPermissions(defaultChatGrantList, activeGrants(baseSettings.defaultChatPermissions, chatRooms))) return true;
@@ -3272,6 +3362,8 @@ function EventSettingsPanel({
     supportsStage8fControls,
     allowRealtimeImport,
     cutoffLocked,
+    supportsProductQuickPresets,
+    showProductQuickPresets,
     fieldPolicy,
     normalizedNotice,
     sourceProfileId,
@@ -3304,6 +3396,7 @@ function EventSettingsPanel({
       setCustomDays(expiryState.customDays);
       setAllowRealtimeImport(settings.allowRealtimeImport);
       setCutoffLocked(settings.cutoffLocked);
+      setShowProductQuickPresets(settings.showProductQuickPresets);
       setFieldPolicy(cloneFieldPolicy(settings.fieldPolicy));
       setNotice(toNoticeInput(settings.notice));
       setSourceProfileId(settings.sourceProfileId);
@@ -3332,6 +3425,7 @@ function EventSettingsPanel({
     setIntakeDefaults(normalizeIntakeDefaults(profile.intakeDefaults));
     setAllowRealtimeImport(profile.allowRealtimeImport);
     setCutoffLocked(profile.cutoffLocked);
+    setShowProductQuickPresets(profile.showProductQuickPresets);
     setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
     setNotice(toNoticeInput(profile.notice));
     setSourceProfileId(profile.profileId);
@@ -3388,6 +3482,7 @@ function EventSettingsPanel({
       defaultExpiryDays,
       supportsStage8fControls ? allowRealtimeImport : null,
       supportsStage8fControls ? cutoffLocked : null,
+      supportsProductQuickPresets ? showProductQuickPresets : null,
       supportsPublicIntake ? validatedIntake : null,
       fieldPolicy,
       normalizedNotice,
@@ -3415,6 +3510,7 @@ function EventSettingsPanel({
           defaultAccessMode: accessMode,
           defaultExpiryDays,
           ...(supportsStage8fControls ? { allowRealtimeImport, cutoffLocked } : {}),
+          ...(supportsProductQuickPresets ? { showProductQuickPresets } : {}),
           ...(supportsPublicIntake && validatedIntake ? { intakeDefaults: validatedIntake } : {}),
           fieldPolicy: policyForSubmit(fieldPolicy, supportsPriorityControls),
           notice: normalizedNotice,
@@ -3524,6 +3620,8 @@ function EventSettingsPanel({
           policy={policyForSubmit(fieldPolicy, supportsPriorityControls)} notice={normalizedNotice}
           allowRealtimeImport={allowRealtimeImport} cutoffLocked={cutoffLocked}
           supportsStage8fControls={supportsStage8fControls}
+          showProductQuickPresets={showProductQuickPresets}
+          supportsProductQuickPresets={supportsProductQuickPresets}
           intakeDefaults={intakeDefaults} supportsPublicIntake={supportsPublicIntake}
           disabled={busy || resolvedDays === 'invalid'} onChange={onProfileChange}
           onRefresh={onRefresh} onBusyChange={setPresetBusy}
@@ -3611,6 +3709,9 @@ function EventSettingsPanel({
             <FieldPolicyEditor
               value={fieldPolicy}
               onChange={setFieldPolicy}
+              showProductQuickPresets={showProductQuickPresets}
+              onShowProductQuickPresetsChange={setShowProductQuickPresets}
+              showProductQuickPresetsDisabled={!supportsProductQuickPresets}
               accessMode={accessMode}
               idPrefix={`${id}-event-policy`}
               disabled={busy}
@@ -4087,10 +4188,11 @@ export default function CustomerPortalLinksPage({
   const eventEndsAt: string | null = data?.eventEndsAt ?? null;
   const supportsIntakeUntilEventEnd = Boolean(data?.supportsIntakeUntilEventEnd);
   const supportsPublicIntake = Boolean(data?.supportsPublicIntake);
+  const supportsProductQuickPresets = Boolean(data?.supportsProductQuickPresets);
   const eventClosedForIntake = resolvedEventStatus === 'closed' || resolvedEventStatus === 'archived';
 
   const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, chatRooms: data?.chatRooms ?? [],
-    supportsStage8fControls, supportsStage8mControls, supportsPriorityControls, eventPriorityMode: effectiveEventPriorityMode,
+    supportsStage8fControls, supportsStage8mControls, supportsPriorityControls, supportsProductQuickPresets, eventPriorityMode: effectiveEventPriorityMode,
     supportsPublicIntake, eventEndsAt, supportsIntakeUntilEventEnd, eventClosed: eventClosedForIntake,
     onProfileChange, onRefresh: () => void refresh() };
 
@@ -4426,7 +4528,7 @@ export default function CustomerPortalLinksPage({
             <span className="portal-page__event-preset-ribbon-summary">{[
               accessSummary(eventSettings.defaultAccessMode), daysSummary(eventSettings.defaultExpiryDays),
               supportsStage8fControls && realtimeSummary(eventSettings.allowRealtimeImport, eventSettings.cutoffLocked),
-              summarizePortalFieldPolicy(eventSettings.fieldPolicy, effectiveEventPriorityMode), eventSettings.notice.enabled ? '首次告知已开启' : '无告知',
+              summarizePortalFieldPolicy(eventSettings.fieldPolicy, effectiveEventPriorityMode, { showProductQuickPresets: eventSettings.showProductQuickPresets }), eventSettings.notice.enabled ? '首次告知已开启' : '无告知',
             ].filter(Boolean).join(' · ')}</span>
             {data.chatRooms.length > 0 && <span className="portal-page__event-preset-ribbon-chat">聊天：{summarizePortalChatPermissions(eventSettings.defaultChatPermissions, data.chatRooms)}</span>}
             <button type="button" className="portal-page__event-preset-ribbon-jump" onClick={() => setTab('settings')}>编辑默认规则 →</button>
@@ -4880,6 +4982,7 @@ export default function CustomerPortalLinksPage({
                 profiles={profiles}
                 supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
                 supportsPriorityControls={supportsPriorityControls}
+                supportsProductQuickPresets={supportsProductQuickPresets}
                 supportsPublicIntake={Boolean(data.supportsPublicIntake)}
                 chatRooms={data.chatRooms}
                 eventPriorityMode={effectiveEventPriorityMode}
