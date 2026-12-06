@@ -880,6 +880,22 @@ label.activity-member-item:has(input:disabled) {
   color: var(--ui-warn-fg);
 }
 
+.activity-pending-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: var(--ui-r-md);
+}
+
+.activity-pending-banner > span {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
 /* Status / tone pills (shared) */
 .activity-pill {
   display: inline-flex;
@@ -1529,4 +1545,1077 @@ label.activity-member-item:has(input:disabled) {
   .activity-status-grid,
   .activity-modal-scroll .activity-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activity-modal-head-title { font-size: 0.95rem; }
+}
+
+/* ==========================================================================
+   New activity — tabbed step-by-step modal wizard (ActivityCreatePanel)
+   All rules are scoped to `.activity-create-*` / `.activity-review-*` so the
+   management modal and master-detail pane keep their existing look.
+   ========================================================================== */
+
+/* ---------- Header ---------- */
+img.activity-create-head-thumb {
+  flex: none;
+  display: block;
+  width: 57px;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-base);
+  outline: 1px solid var(--ui-border-hairline);
+  outline-offset: -1px;
+}
+
+.activity-create-team {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--ui-ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-create-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  align-self: center;
+}
+
+.activity-create-head-actions .activity-create-reset-confirm {
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.activity-create-head-actions .activity-create-reset-confirm:hover:not(:disabled) {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  filter: brightness(0.97);
+}
+
+/* ---------- Step tabs ---------- */
+.activity-create-tabs-list {
+  gap: 2px;
+}
+
+.activity-create-step-tab {
+  gap: 7px;
+  padding-inline: 10px;
+}
+
+.activity-create-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-create-step-badge[data-status='complete'] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-create-step-badge[data-status='warn'] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.activity-create-step-badge[data-status='error'] {
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.activity-create-step-tab[data-active] .activity-create-step-badge[data-status='idle'],
+.activity-create-step-tab[data-active] .activity-create-step-badge[data-status='complete'] {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+.activity-create-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- Step body ---------- */
+.activity-create-panels {
+  min-width: 0;
+}
+
+.activity-create-step {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  color: var(--ui-ink);
+}
+
+.activity-create-step .activity-panel-alert,
+.activity-create-step .activity-panel-recovery {
+  margin: 0;
+}
+
+.activity-create-step-intro {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.activity-create-step-intro-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+}
+
+.activity-create-step-intro-text {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.activity-create-step-intro-text h3 {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+
+.activity-create-step-intro-text p {
+  margin: 2px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.activity-create-step-intro-aside {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+}
+
+.activity-create-step-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-danger-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  animation: activity-create-fade-in var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.activity-create-step-alert > svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.activity-create-step-alert p,
+.activity-create-step-alert ul {
+  margin: 0;
+  min-width: 0;
+}
+
+.activity-create-step-alert ul {
+  display: grid;
+  gap: 2px;
+  padding-left: 1.1em;
+}
+
+.activity-create-name-field .activity-name-upload input[aria-invalid='true'] {
+  border-color: var(--ui-danger-border);
+}
+
+.activity-create-divider {
+  height: 0;
+  border-top-width: 1px;
+  border-top-style: solid;
+  border-top-color: var(--ui-border-hairline);
+}
+
+.activity-create-block {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.activity-create-block .activity-member-toolbar {
+  margin-bottom: 0;
+}
+
+.activity-create-block-title {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.activity-create-block-title > svg {
+  color: var(--ui-ink-muted);
+}
+
+.activity-create-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+/* Initial status: 2-column selectable cards */
+.activity-create-status-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.activity-create-status-card {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: none;
+  color: var(--ui-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-create-status-card:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background-color: var(--ui-surface-low);
+}
+
+.activity-create-status-card[aria-pressed='true'] {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent-soft);
+  box-shadow: 0 0 0 1px var(--ui-accent);
+}
+
+.activity-create-status-card:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.activity-create-status-card:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.activity-create-status-card-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.activity-create-status-card-head strong {
+  color: var(--ui-ink);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.activity-create-status-card small {
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.activity-create-status-card[aria-pressed='true'] small {
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-create-status-radio {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-strong);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-accent-fg);
+}
+
+.activity-create-status-card[aria-pressed='true'] .activity-create-status-radio {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent);
+}
+
+/* Schedule: lifecycle preview */
+.activity-create-lifecycle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+/* Locations: flatten the reused fieldset; keep its legend for screen readers only */
+.activity-create-scroll .activity-location-fields {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.activity-create-scroll .activity-location-fields > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.activity-create-inline-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-info-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.activity-create-inline-note[data-tone='warn'] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.activity-create-inline-note > svg {
+  flex: none;
+}
+
+.activity-create-inline-note > p {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+}
+
+.activity-create-hint {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.activity-create-hint > svg {
+  flex: none;
+  color: var(--ui-info-fg);
+}
+
+/* Members: read-only card while recovering a pending attempt */
+.activity-create-locked-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+}
+
+.activity-create-locked-card > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ui-ink-muted);
+}
+
+.activity-create-locked-card > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.activity-create-locked-card strong {
+  color: var(--ui-ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.activity-create-locked-card p {
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.activity-create-locked-card small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+/* ---------- Review step ---------- */
+.activity-create-recovery {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--ui-r-md);
+  font-weight: 500;
+}
+
+.activity-create-recovery > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.activity-create-recovery > p {
+  margin: 0;
+  min-width: 0;
+}
+
+.activity-create-focus-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-warn-border);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+}
+
+.activity-create-checklist {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-danger-border);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.activity-create-checklist-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 0.8rem;
+}
+
+.activity-create-checklist-head strong {
+  font-weight: 700;
+}
+
+.activity-create-checklist-head small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.activity-create-checklist ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-create-checklist-row {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 7px 8px 7px 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+}
+
+.activity-create-checklist-step {
+  color: var(--ui-ink);
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.activity-create-checklist-msgs {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--ui-danger-fg);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.activity-create-checklist-go {
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.activity-create-ready {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-ok-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.activity-create-ready > svg {
+  flex: none;
+}
+
+.activity-create-ready > p {
+  margin: 0;
+}
+
+.activity-review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.activity-review-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px 14px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-review-card[data-status='issue'] {
+  border-color: var(--ui-danger-border);
+  box-shadow: inset 0 2px 0 var(--ui-danger-border);
+}
+
+.activity-review-card-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+}
+
+.activity-review-card-head h4 {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.activity-review-card-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-review-card[data-status='issue'] .activity-review-card-icon {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.activity-review-edit {
+  margin-left: auto;
+}
+
+.activity-review-card-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.activity-review-basics {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.activity-review-thumb {
+  flex: none;
+  display: block;
+  width: 96px;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-base);
+  outline: 1px solid var(--ui-border-hairline);
+  outline-offset: -1px;
+}
+
+.activity-review-basics-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.activity-review-basics-text small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.activity-review-name {
+  color: var(--ui-ink);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.activity-review-name[data-empty] {
+  color: var(--ui-ink-muted);
+  font-weight: 500;
+}
+
+.activity-review-pills {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-review-days,
+.activity-review-byday,
+.activity-review-halls {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.activity-review-days[data-scroll] {
+  max-height: 186px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.activity-review-days li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
+  font-size: 0.78rem;
+}
+
+.activity-review-day-no {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.activity-review-day-time {
+  justify-self: end;
+  color: var(--ui-ink-secondary);
+  text-align: right;
+}
+
+.activity-review-defs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.activity-review-defs > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.activity-review-defs dt {
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.activity-review-defs dd {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-review-defs[data-layout='rows'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.activity-review-defs[data-layout='rows'] > div {
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+  border-bottom-color: var(--ui-border-hairline);
+}
+
+.activity-review-defs[data-layout='rows'] > div:last-child {
+  border-bottom-width: 0;
+}
+
+.activity-review-defs[data-layout='rows'] dd {
+  font-weight: 500;
+}
+
+.activity-review-halls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-review-hall {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.activity-review-hall > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-review-new {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+
+.activity-review-byday li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.activity-review-caption {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.activity-review-muted {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.76rem;
+}
+
+.activity-review-muted[data-tone='warn'] {
+  color: var(--ui-warn-fg);
+  font-weight: 600;
+}
+
+.activity-review-members {
+  display: grid;
+  gap: 8px;
+}
+
+.activity-review-members-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.activity-review-members-line > svg {
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
+.activity-review-members-line .activity-pill {
+  white-space: normal;
+}
+
+.activity-review-members-error {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--ui-danger-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 0.76rem;
+}
+
+.activity-review-members-error > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+@media (min-width: 680px) {
+  .activity-review-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .activity-review-card[data-wide] { grid-column: 1 / -1; }
+}
+
+/* ---------- Global error strip + footer ---------- */
+.activity-create-error-bar {
+  flex: none;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 20px;
+  border-top-width: 1px;
+  border-top-style: solid;
+  border-top-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  animation: activity-create-fade-in var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.activity-create-error-bar > svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.activity-create-error-bar > p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-create-footer {
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.activity-create-footer-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+}
+
+.activity-create-footer-lock {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-warn-fg);
+  font-weight: 600;
+}
+
+.activity-create-footer-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@keyframes activity-create-fade-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- Wizard responsive ---------- */
+@media (max-width: 840px) {
+  .activity-create-team { max-width: 160px; }
+}
+
+@media (max-width: 680px) {
+  .activity-create-step { gap: 14px; }
+  .activity-review-defs:not([data-layout='rows']) { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .activity-create-toolbar .activity-title-row-actions { width: 100%; justify-content: space-between; }
+  .activity-create-checklist-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .activity-create-checklist-msgs { grid-column: 1 / -1; grid-row: 2; }
+  .activity-create-step-tab:not([data-active]) .activity-create-step-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .activity-create-head-actions { width: 100%; justify-content: flex-end; }
+  .activity-create-header .activity-modal-header { flex-wrap: wrap; }
+  .activity-create-status-cards { grid-template-columns: minmax(0, 1fr); }
+  .activity-create-footer-hint { flex-basis: 100%; }
+  .activity-create-footer-actions { width: 100%; }
+  .activity-create-footer-actions > .activity-footer-primary,
+  .activity-create-footer-actions > :last-child { flex: 1 1 auto; justify-content: center; }
+  .activity-review-basics { flex-wrap: wrap; }
+  .activity-review-defs[data-layout='rows'] > div { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .activity-create-error-bar { padding-inline: 14px; }
+  .activity-create-scroll input[type='text'],
+  .activity-create-scroll input[type='number'],
+  .activity-create-scroll input[type='date'],
+  .activity-create-scroll input[type='time'],
+  .activity-create-scroll select,
+  .activity-create-scroll textarea { font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-create-step-alert,
+  .activity-create-error-bar { animation: none; }
+  .activity-create-step-badge,
+  .activity-create-status-card,
+  .activity-review-card { transition: none; }
 }
