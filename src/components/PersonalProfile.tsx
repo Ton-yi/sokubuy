@@ -49,9 +49,11 @@ import { imageInputEvents } from '../lib/image-input-events.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
 import { acceptsUploadImageType, validateUploadImageInput } from '../lib/upload-image.ts';
+import { SAFE_MARKDOWN_SYNTAX_HINT } from '../lib/safe-markdown.ts';
 import { Button } from '../ui/index.ts';
 import AvatarCropDialog from './AvatarCropDialog.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import { MarkdownModeToggle, SafeMarkdown, type MarkdownEditorMode } from './SafeMarkdown.tsx';
 import './personal-profile.css';
 
 export type PersonalProfileProps = {
@@ -87,6 +89,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   draftBioItemsRef.current = draftBioItems;
   const bioDirtyRef = useRef(false);
   const [bioDragging, setBioDragging] = useState(false);
+  const [bioMode, setBioMode] = useState<MarkdownEditorMode>('edit');
   const bioDragDepth = useRef(0);
   const [avatarDragging, setAvatarDragging] = useState(false);
   const avatarDragDepth = useRef(0);
@@ -291,12 +294,14 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       revokeLocalBioDrafts(prev);
       return (savedProfile?.bioImages ?? []).map(imgPath => ({ kind: 'saved', id: imgPath, path: imgPath }));
     });
+    setBioMode('edit');
     changeEditing(true);
   }
 
   function cancel() {
     if (active.current) return;
     changeEditing(false);
+    setBioMode('edit');
     setFile(undefined);
     setRemoveAvatar(false);
     setAvatarDragging(false);
@@ -780,6 +785,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       }
       onUpdated(saved);
       changeEditing(false);
+      setBioMode('edit');
       setFile(undefined);
       setRemoveAvatar(false);
       attempt.current = undefined;
@@ -911,7 +917,12 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       <div className="personal-profile-bio-view" aria-label="个人简介">
         <span className="personal-profile-section-eyebrow">个人简介 · 仅团队与活动内部成员可见</span>
         {savedProfile?.bio.trim() && (
-          <p className="personal-profile-bio-text">{savedProfile.bio}</p>
+          <SafeMarkdown
+            content={savedProfile.bio}
+            compact
+            headingOffset={2}
+            className="personal-profile-bio-markdown"
+          />
         )}
         {savedBioImages.length > 0 && (
           <div
@@ -1124,50 +1135,77 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           <div className="personal-profile-bio-label-row">
             <label htmlFor={bioInputId}>个人简介</label>
             <span className="personal-profile-bio-visibility">仅本人及同团队／同活动内部成员可见</span>
-            <span
-              className="personal-profile-bio-counter"
-              aria-live="polite"
-              data-near-limit={draftBio.length >= ACCOUNT_BIO_MAX_LENGTH - 20 || undefined}
-            >
-              {draftBio.length}/{ACCOUNT_BIO_MAX_LENGTH}
-            </span>
+            <div className="personal-profile-bio-label-tools">
+              <span
+                className="personal-profile-bio-counter"
+                aria-live="polite"
+                data-near-limit={draftBio.length >= ACCOUNT_BIO_MAX_LENGTH - 20 || undefined}
+              >
+                {draftBio.length}/{ACCOUNT_BIO_MAX_LENGTH}
+              </span>
+              <MarkdownModeToggle
+                mode={bioMode}
+                onModeChange={setBioMode}
+                disabled={busy}
+                className="personal-profile-bio-mode-toggle"
+              />
+            </div>
           </div>
-          <div className="personal-profile-bio-input" data-dragging={bioDragging || undefined}>
-            <textarea
-              id={bioInputId}
-              rows={3}
-              maxLength={ACCOUNT_BIO_MAX_LENGTH}
-              value={draftBio}
-              disabled={busy}
-              placeholder="可填写跑摊习惯、常驻区域或联系说明（支持拖拽或粘贴图片）"
-              onChange={event => {
-                bioDirtyRef.current = true;
-                setDraftBio(event.currentTarget.value);
-              }}
-            />
-            <button
-              type="button"
-              className="personal-profile-bio-upload"
-              aria-label="添加简介图片"
-              title={`添加简介图片（${draftBioItems.length}/${ACCOUNT_BIO_MAX_IMAGES}）`}
-              disabled={busy || draftBioItems.length >= ACCOUNT_BIO_MAX_IMAGES}
-              onClick={() => bioFileInput.current?.click()}
+          {bioMode === 'edit' && (
+            <p className="personal-profile-bio-hint">{SAFE_MARKDOWN_SYNTAX_HINT}</p>
+          )}
+          {bioMode === 'preview' ? (
+            <div
+              className="personal-profile-bio-preview"
+              role="region"
+              aria-label="个人简介预览"
+              data-dragging={bioDragging || undefined}
             >
-              <ImagePlus size={15} aria-hidden="true" />
-            </button>
-            <input
-              ref={bioFileInput}
-              type="file"
-              accept="image/*,.heic,.heif"
-              multiple
-              hidden
-              disabled={busy}
-              onChange={event => {
-                handleAddBioImages(Array.from(event.currentTarget.files ?? []));
-                event.currentTarget.value = '';
-              }}
-            />
-          </div>
+              <SafeMarkdown
+                content={draftBio}
+                compact
+                headingOffset={2}
+                emptyFallback={<span className="safe-markdown__empty">暂无可预览的个人简介内容</span>}
+              />
+            </div>
+          ) : (
+            <div className="personal-profile-bio-input" data-dragging={bioDragging || undefined}>
+              <textarea
+                id={bioInputId}
+                rows={3}
+                maxLength={ACCOUNT_BIO_MAX_LENGTH}
+                value={draftBio}
+                disabled={busy}
+                placeholder="可填写跑摊习惯、常驻区域或联系说明（支持拖拽或粘贴图片）"
+                onChange={event => {
+                  bioDirtyRef.current = true;
+                  setDraftBio(event.currentTarget.value);
+                }}
+              />
+              <button
+                type="button"
+                className="personal-profile-bio-upload"
+                aria-label="添加简介图片"
+                title={`添加简介图片（${draftBioItems.length}/${ACCOUNT_BIO_MAX_IMAGES}）`}
+                disabled={busy || draftBioItems.length >= ACCOUNT_BIO_MAX_IMAGES}
+                onClick={() => bioFileInput.current?.click()}
+              >
+                <ImagePlus size={15} aria-hidden="true" />
+              </button>
+              <input
+                ref={bioFileInput}
+                type="file"
+                accept="image/*,.heic,.heif"
+                multiple
+                hidden
+                disabled={busy}
+                onChange={event => {
+                  handleAddBioImages(Array.from(event.currentTarget.files ?? []));
+                  event.currentTarget.value = '';
+                }}
+              />
+            </div>
+          )}
           {draftBioItems.length > 0 && (
             <div className="personal-profile-bio-thumbs" role="list" aria-label="已选简介附图">
               {draftBioItems.map((item, index) => {
