@@ -1063,6 +1063,29 @@ try {
     await verify(file);
   }
 
+  stage = 'team product quick presets and hardening';
+  const [quickPresetsMigration, quickPresetsHardeningMigration, quickPresetsFixture] = await Promise.all([
+    'supabase/migrations/20261206123000_team_product_quick_presets.sql',
+    'supabase/migrations/20261206184055_team_product_quick_presets_hardening.sql',
+    'database/verify-team-product-quick-presets.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  for (const bytes of [quickPresetsMigration, quickPresetsHardeningMigration, quickPresetsFixture]) {
+    assert.ok(!bytes.includes(13), 'Team product quick presets SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Team product quick presets SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(quickPresetsMigration));
+  await db.exec(decoder.decode(quickPresetsHardeningMigration));
+  await verify('verify-team-product-quick-presets.sql', decoder.decode(quickPresetsFixture));
+  for (const file of [
+    'verify-customer-portal.sql',
+    'verify-customer-portal-policies.sql',
+    'verify-customer-portal-public-intake.sql',
+    'verify-customer-portal-intake-until-event-end.sql',
+    'verify-five-tier-priority-and-portal-controls.sql',
+  ]) {
+    await verify(file);
+  }
+
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');
@@ -1072,7 +1095,7 @@ try {
     '  update private.customer_portal_links set chat_permissions_override=true where id in (source_link,dest_link);\n' + seedGrants));
 
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
-  for (const table of ['private.team_creation_receipts', 'private.event_purge_locks', 'private.event_initial_status_inits', 'private.deleted_event_operation_tombstones', 'private.account_profiles', 'private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',
+  for (const table of ['private.team_product_quick_presets', 'private.team_product_quick_preset_states', 'private.team_creation_receipts', 'private.event_purge_locks', 'private.event_initial_status_inits', 'private.deleted_event_operation_tombstones', 'private.account_profiles', 'private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',
     'private.tweet_ai_usage_events', 'private.media_objects', 'private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_intake_links', 'private.customer_portal_intake_visits', 'private.customer_portal_intake_auth_failures',
     'private.event_customer_identities', 'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
