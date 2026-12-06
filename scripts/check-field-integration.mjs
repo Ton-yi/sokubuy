@@ -1048,6 +1048,21 @@ try {
     await verify(file);
   }
 
+  stage = 'activity banner';
+  const [bannerMigration, bannerFixture] = await Promise.all([
+    'supabase/migrations/20261206030000_activity_banner.sql',
+    'database/verify-activity-banner.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  for (const bytes of [bannerMigration, bannerFixture]) {
+    assert.ok(!bytes.includes(13), 'Activity banner SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Activity banner SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(bannerMigration));
+  await verify('verify-activity-banner.sql', decoder.decode(bannerFixture));
+  for (const file of ['verify-activity-lifecycle.sql', 'verify-media-objects-s3-foundation.sql', 'verify-account-profiles.sql']) {
+    await verify(file);
+  }
+
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');

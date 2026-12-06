@@ -1,5 +1,6 @@
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isValidEventBannerPath } from './event-banner.ts';
 import { isEventManager, isEventRole, type EventRole, type TeamRole, type WorkspaceSelection } from './workspace-selection.ts';
 
 export type OutsiderPrivacy = 'low' | 'high';
@@ -9,7 +10,7 @@ export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine
 export type AccessEventSpace = { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
-  privacy: OutsiderPrivacy; canViewMemberProfiles: boolean };
+  privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null };
 export type MyAccessSpaces = { teams: AccessTeamSpace[]; events: AccessEventSpace[] };
 export type AccessSettingsInput = { teamId: string; eventId: string | null; expectedRevision: number; enabled: boolean;
   passphrase: string | null; joinRole: JoinRole; operationId: string };
@@ -131,6 +132,7 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
     const row = record(value);
     const role = row.activityRole ?? row.role;
     if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(role) || !isTeamRole(row.teamRole) ||
+      (row.bannerPath != null && !isValidEventBannerPath(row.teamId, row.id, row.bannerPath)) ||
       typeof row.status !== 'string' || !statuses.has(row.status) ||
       (row.storedStatus !== undefined && (typeof row.storedStatus !== 'string' || !statuses.has(row.storedStatus))) ||
       (row.startsAt !== null && !isDate(row.startsAt)) ||
@@ -140,6 +142,7 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
       !['member', 'event_guest'].includes(String(row.membershipKind)) || row.isGuest !== (row.membershipKind === 'event_guest') ||
       !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && !isEventManager(role) && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
     return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
+      ...(row.bannerPath !== undefined ? { bannerPath: row.bannerPath as string | null } : {}),
       priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status,
       ...(row.storedStatus !== undefined ? { storedStatus: row.storedStatus as string } : {}),
       startsAt: row.startsAt as string | null,

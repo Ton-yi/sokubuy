@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CalendarClock, Check, KeyRound, MapPin, Settings2, Users, X } from 'lucide-react';
+import { CalendarClock, Check, Crop, ImagePlus, KeyRound, MapPin, Settings2, Trash2, Users, X } from 'lucide-react';
 import {
   EVENT_PRIORITY_MODE_DESCRIPTIONS,
   PRIORITY_SHORT_LABELS,
@@ -31,6 +31,7 @@ import ActivityDateFields from './ActivityDateFields.tsx';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
 import { ActivityCreationPassphraseField } from './AccessPassphrases.tsx';
 import { ActivitySwitch, ActivitySwitchRow } from './ActivityManagementPanel.tsx';
+import { useEventBannerPicker } from './EventBannerCropDialog.tsx';
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import './activity-management.css';
 
@@ -44,6 +45,9 @@ export interface ActivityCreatePanelProps {
   pendingEvent: EventAttempt | null;
   eventName: string;
   onEventNameChange: (value: string) => void;
+  /** Cropped 16:9 banner staged for upload right after the activity is created. */
+  bannerFile?: File | null;
+  onBannerFileChange?: (file: File | null) => void;
   initialStatus: InitialEventStatus;
   onInitialStatusChange: (value: InitialEventStatus) => void;
   priorityMode: EventPriorityMode;
@@ -106,6 +110,82 @@ function LifecyclePreview({ dates, hours, initialStatus }: {
         <span>{effective === initialStatus ? '按计划执行' : `将变为「${activityStatusLabel(effective)}」`}</span>
       </div>
       <p className="activity-lifecycle-note">到达设定时间后自动流转；手动设为「结算中」或「已归档」时不会被覆盖。</p>
+    </div>
+  );
+}
+
+function formatFileSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/**
+ * Activity name input with the banner upload folded into it: an image button sits inside the
+ * field, and the field itself accepts dropped or pasted images. Nothing extra renders until an
+ * image has been cropped; then a compact 16:9 preview strip appears below.
+ */
+function ActivityNameWithBanner({ value, onChange, disabled, bannerFile, onBannerFileChange }: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  bannerFile: File | null;
+  onBannerFileChange?: ((file: File | null) => void) | undefined;
+}) {
+  const uploadEnabled = Boolean(onBannerFileChange);
+  const picker = useEventBannerPicker({
+    disabled: disabled || !uploadEnabled,
+    onCropped: file => onBannerFileChange?.(file),
+  });
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!bannerFile) { setPreviewUrl(null); return; }
+    const url = URL.createObjectURL(bannerFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [bannerFile]);
+  const resetPicker = picker.reset;
+  useEffect(() => { if (!bannerFile) resetPicker(); }, [bannerFile]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="activity-panel-field" style={{ marginBottom: 14 }}>
+      <label htmlFor="activity-create-name">活动名称</label>
+      <div className="activity-name-upload" data-dragging={picker.dragging || undefined}
+        {...(uploadEnabled ? { onPaste: picker.onPaste, ...picker.dropHandlers } : {})}>
+        <input id="activity-create-name" type="text" required maxLength={200}
+          placeholder="例如：冬季同人即卖会 2026"
+          value={value} disabled={disabled}
+          onChange={event => onChange(event.currentTarget.value)} />
+        {uploadEnabled && (
+          <button type="button" className="activity-name-upload-btn" data-active={bannerFile ? '' : undefined}
+            disabled={disabled || picker.decoding}
+            aria-label={bannerFile ? '更换活动横幅图片' : '添加活动横幅图片（16:9，可拖入或粘贴）'}
+            title="添加活动横幅（可拖入或粘贴图片）"
+            onClick={picker.openPicker}>
+            <ImagePlus size={16} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {picker.error && <p className="activity-panel-alert" role="alert">{picker.error}</p>}
+      {bannerFile && previewUrl && (
+        <div className="activity-banner-staged">
+          <img className="activity-banner-staged-thumb" src={previewUrl} alt="活动横幅预览" />
+          <span className="activity-banner-staged-text">
+            <strong>活动横幅已就绪</strong>
+            <small className="ui-num">16:9 · {formatFileSize(bannerFile.size)} · 建立活动后自动上传</small>
+          </span>
+          <span className="activity-banner-staged-actions">
+            {picker.hasSource && (
+              <Button variant="ghost" size="sm" scene="crisp" disabled={disabled} onClick={picker.reopenCrop}>
+                <Crop size={13} aria-hidden="true" />重新裁切
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" scene="crisp" disabled={disabled}
+              onClick={() => { onBannerFileChange?.(null); picker.reset(); }}>
+              <Trash2 size={13} aria-hidden="true" />移除
+            </Button>
+          </span>
+        </div>
+      )}
+      {picker.elements}
     </div>
   );
 }
@@ -294,6 +374,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
     client, userId, teamId, teamRole,
     busy, creating, pendingEvent,
     eventName, onEventNameChange,
+    bannerFile = null, onBannerFileChange,
     initialStatus, onInitialStatusChange,
     priorityMode, onPriorityModeChange,
     portalDefaults, onPortalDefaultsChange,
@@ -339,13 +420,8 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
         <div className="activity-panel-section-heading">
           <h3 id="activity-create-s1"><CalendarClock size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />基本信息与举办日程</h3>
         </div>
-        <div className="activity-panel-field" style={{ marginBottom: 14 }}>
-          <label htmlFor="activity-create-name">活动名称</label>
-          <input id="activity-create-name" type="text" required maxLength={200}
-            placeholder="例如：冬季同人即卖会 2026"
-            value={eventName} disabled={busy || creating}
-            onChange={event => onEventNameChange(event.currentTarget.value)} />
-        </div>
+        <ActivityNameWithBanner value={eventName} onChange={onEventNameChange} disabled={busy || creating}
+          bannerFile={bannerFile} onBannerFileChange={onBannerFileChange} />
 
         <div className="activity-panel-field" style={{ marginBottom: 14 }}>
           <span className="activity-panel-label">初始状态</span>

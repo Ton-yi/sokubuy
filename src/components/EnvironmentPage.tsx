@@ -46,6 +46,7 @@ import {
   type ActivityInitialPortalDefaults,
 } from '../lib/activity-lifecycle.ts';
 import { updateCustomerPortalEventSettings } from '../lib/customer-portal.ts';
+import { uploadAndSaveEventBanner } from '../lib/event-banner.ts';
 import {
   canClearRejectedEventAttempt,
   clearEventAttempt,
@@ -213,6 +214,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [newEventInitialStatus, setNewEventInitialStatus] = useState<InitialEventStatus>('draft');
   const [newEventPriorityMode, setNewEventPriorityMode] = useState<EventPriorityMode>('three_tier');
   const [newEventPortalDefaults, setNewEventPortalDefaults] = useState<ActivityInitialPortalDefaults>(defaultActivityInitialPortalDefaults);
+  const [newEventBannerFile, setNewEventBannerFile] = useState<File | null>(null);
   const [eventName, setEventName] = useState('');
   const [eventPassphrase, setEventPassphrase] = useState('');
   const [eventDates, setEventDates] = useState<string[]>(['']);
@@ -440,6 +442,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           setNewEventInitialStatus('draft');
           setNewEventPriorityMode('three_tier');
           setNewEventPortalDefaults(defaultActivityInitialPortalDefaults());
+          setNewEventBannerFile(null);
           setEventDates(['']);
           setEventHours([]);
           setEventLocations(emptyActivityLocations());
@@ -533,6 +536,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         setNewEventInitialStatus('draft');
         setNewEventPriorityMode('three_tier');
         setNewEventPortalDefaults(defaultActivityInitialPortalDefaults());
+        setNewEventBannerFile(null);
         setEventDates(['']);
         setEventHours([]);
         setEventLocations(emptyActivityLocations());
@@ -1018,6 +1022,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setNewEventInitialStatus('draft');
     setNewEventPriorityMode('three_tier');
     setNewEventPortalDefaults(defaultActivityInitialPortalDefaults());
+    setNewEventBannerFile(null);
     setEventDates(['']);
     setEventHours([]);
     setEventLocations(emptyActivityLocations());
@@ -1215,9 +1220,20 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         }
         if (!current()) return;
       }
+      let bannerNotice = '';
+      if (newEventBannerFile) {
+        // The activity already exists: a banner failure must not roll back or repeat the creation.
+        try {
+          await uploadAndSaveEventBanner(client, userId, value.teamId, value.eventId, newEventBannerFile, AbortSignal.timeout(60_000));
+        } catch {
+          bannerNotice = '横幅图片尚未上传成功，可稍后在「活动管理 → 基本信息」补传。';
+        }
+        if (!current()) return;
+      }
       setNewEventInitialStatus('draft');
       setNewEventPriorityMode('three_tier');
       setNewEventPortalDefaults(defaultActivityInitialPortalDefaults());
+      setNewEventBannerFile(null);
       try { clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt); }
       catch { setEventMessage('活动已建立；浏览器暂时无法清除进度，下次进入可核对同一次操作。'); }
       setPendingEvent(null);
@@ -1228,7 +1244,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       setEventHours([]);
       setEventLocations(emptyActivityLocations());
       setEventMemberIds([]);
-      setEventMessage(value.duplicate ? '已找到上次建立的活动。' : '活动已建立。');
+      setEventMessage(`${value.duplicate ? '已找到上次建立的活动。' : '活动已建立。'}${bannerNotice}`);
       retainedSelection.current = { userId, value: { teamId: value.teamId, eventId: value.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, retainedSelection.current.value); }
       catch { setSelectionMessage('已选中新活动，但浏览器未能保存选择，下次打开页面时请重新选择。'); }
@@ -2105,6 +2121,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               <AppearanceSwitcher variant="panel" scene="crisp" />
             </div>
             {readError ? <p className="environment-error" role="alert">{readError}</p> : <ProfileDirectory key={user.id} teams={teams} events={events} disabled={busy}
+              {...(client ? { client } : {})} userId={user.id}
               onCreateTeam={openStandaloneTeamCreate}
               onTeam={teamId => onOpenWorkspace({ teamId, eventId: null })}
               onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} />}
@@ -2202,6 +2219,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   pendingEvent={pendingEvent}
                   eventName={pendingEvent?.input.eventName ?? eventName}
                   onEventNameChange={value => { setEventName(value); setEventError(''); }}
+                  bannerFile={newEventBannerFile}
+                  onBannerFileChange={setNewEventBannerFile}
                   initialStatus={pendingEvent?.input.initialStatus ?? newEventInitialStatus}
                   onInitialStatusChange={setNewEventInitialStatus}
                   priorityMode={pendingEvent ? pendingEvent.input.priorityMode ?? 'three_tier' : newEventPriorityMode}
@@ -2230,6 +2249,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                     setEventOpen(false);
                     setEventPassphrase('');
                     setEventError('');
+                    setNewEventBannerFile(null);
                   }}
                 />
               </section>

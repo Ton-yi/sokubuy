@@ -1268,6 +1268,219 @@ label.activity-member-item:has(input:disabled) {
   margin-top: 16px;
 }
 
+/* ==========================================================================
+   Event banner — management section, modal thumb, master-detail pane,
+   and the inline image button inside the "new activity" name field.
+   ========================================================================== */
+.activity-banner-section {
+  display: grid;
+  gap: 10px;
+}
+
+.activity-banner-section > .activity-panel-section-heading {
+  margin-bottom: 2px;
+}
+
+.activity-modal-scroll .activity-banner-section {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.activity-modal-banner-thumb.event-banner-art {
+  flex: none;
+  width: 57px;
+  border-radius: var(--ui-r-sm);
+  box-shadow: inset 0 0 0 1px var(--ui-border-hairline);
+}
+
+/* Master-detail right column */
+.activity-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+  color: var(--ui-ink);
+}
+
+.activity-pane-header {
+  flex: none;
+  position: relative;
+}
+
+.activity-pane-banner.event-banner-art {
+  max-height: 168px;
+}
+
+.activity-pane-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.activity-pane-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.activity-pane-enter {
+  flex: none;
+}
+
+.activity-pane-tabs .activity-modal-tabs {
+  padding-inline: 20px;
+}
+
+.activity-pane-tabs .activity-modal-scroll {
+  padding: 16px 20px 20px;
+}
+
+.activity-pane-tabs .activity-modal-scroll .activity-panel-section {
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+/* "New activity" name field with an inline image button (no separate drop zone) */
+.activity-name-upload {
+  position: relative;
+  display: block;
+  min-width: 0;
+  border-radius: var(--ui-r-sm);
+  transition: box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-name-upload[data-dragging] {
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.activity-panel-field .activity-name-upload input[type='text'] {
+  padding-right: 46px;
+}
+
+.activity-name-upload[data-dragging] input[type='text'] {
+  border-color: var(--ui-accent);
+}
+
+.activity-name-upload-btn {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-name-upload-btn:hover:not(:disabled),
+.activity-name-upload-btn[data-active] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-name-upload-btn:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.activity-name-upload-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.activity-banner-staged {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  animation: activity-banner-staged-in var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.activity-banner-staged-thumb {
+  flex: none;
+  width: 112px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--ui-r-sm);
+  object-fit: cover;
+  background-color: var(--ui-surface-base);
+  box-shadow: inset 0 0 0 1px var(--ui-border-hairline);
+}
+
+.activity-banner-staged-text {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.activity-banner-staged-text strong {
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.activity-banner-staged-text small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.activity-banner-staged-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+@keyframes activity-banner-staged-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-banner-staged { animation: none; }
+}
+
+@media (max-width: 560px) {
+  .activity-banner-staged { flex-wrap: wrap; }
+  .activity-banner-staged-thumb { width: 96px; }
+  .activity-banner-staged-actions { width: 100%; justify-content: flex-end; }
+  .activity-pane-head { padding: 12px 14px; }
+}
+
+/* Split-pane detail column is narrower than the xl modal; wrap the 6 lifecycle cards cleanly. */
+.activity-pane-tabs .activity-modal-scroll .activity-status-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 840px) {
   .activity-modal-scroll .activity-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
