@@ -220,6 +220,7 @@ test('3-scope profile isolation filters strictly per scope, allows independent p
       makeWireProfile({ profileId: PROFILE_1, sourceEventId: EVENT_1, sourceEventName: '冬日即卖会', scopeKind: 'existing_customer', isDefault: true }),
       makeWireProfile({ profileId: PROFILE_4, sourceEventId: EVENT_2, sourceEventName: '夏日即卖会', scopeKind: 'existing_customer', isDefault: true }),
     ],
+    v050IntakeLinks: [],
     customers: [],
     links: [],
     recentEvents: [],

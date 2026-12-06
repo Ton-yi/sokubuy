@@ -561,6 +561,158 @@ test('buildIntakeSubmitPayload validates inputs and assembles v0.5.0 and legacy 
   }
 });
 
+test('legacy until_event_end intake links and profiles keep until_event_end until the child expiry tabs are changed', () => {
+  const { initialIntakeFormRules, applyProfileToIntakeFormRules, buildIntakeSubmitPayload, isIntakeFormPureInherit } = pageMod;
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const ctx = { eventSettings: BASE_EVENT_SETTINGS, chatRooms: [ROOM_MAIN, ROOM_DAY] };
+  const v050Ctx = { ...ctx, supportsStage8fControls: true, supportsPriorityControls: true, supportsPortalV050Controls: true };
+  const legacyCtx = { ...ctx, supportsStage8fControls: true, supportsPriorityControls: true, supportsPortalV050Controls: false };
+
+  const created = initialIntakeFormRules(ctx);
+  assert.equal(created.preservedChildExpiryMode, null);
+  assert.equal(
+    isIntakeFormPureInherit({ ...created, preservedChildExpiryMode: 'until_event_end' }, BASE_EVENT_SETTINGS),
+    false,
+  );
+
+  const edited = initialIntakeFormRules(ctx, sampleIntakeLink({ childExpiryMode: 'until_event_end' }), now);
+  assert.equal(edited.preservedChildExpiryMode, 'until_event_end');
+  assert.equal(
+    initialIntakeFormRules(ctx, sampleIntakeLink({ childExpiryMode: 'follow_mother' }), now).preservedChildExpiryMode,
+    null,
+  );
+
+  // Rename / edit without touching the tabs keeps the legacy mode on v0.5.0 and pre-migration databases.
+  const renamed = buildIntakeSubmitPayload({ ...edited, label: '改名后的母链接' }, v050Ctx, now);
+  assert.equal(renamed.ok, true);
+  if (renamed.ok) {
+    assert.equal(renamed.payload.label, '改名后的母链接');
+    assert.equal(renamed.payload.childExpiryMode, 'until_event_end');
+    assert.equal(renamed.payload.childExpiryOffsetDays, 0);
+    assert.equal(renamed.payload.childExpiryDays, null);
+    assert.equal(renamed.payload.childExpiryExactAt, null);
+  }
+  const renamedLegacy = buildIntakeSubmitPayload(edited, legacyCtx, now);
+  assert.equal(renamedLegacy.ok, true);
+  if (renamedLegacy.ok) {
+    assert.equal(renamedLegacy.payload.childExpiryMode, 'until_event_end');
+    assert.equal(renamedLegacy.payload.childExpiryDays, null);
+    assert.equal('childExpiryOffsetDays' in renamedLegacy.payload, false);
+    assert.equal('childExpiryExactAt' in renamedLegacy.payload, false);
+  }
+
+  // Interacting with ChildLinkExpiryTabs clears the preserved legacy mode.
+  const switched = buildIntakeSubmitPayload(
+    { ...edited, childExpiry: { mode: 'custom', days: 10, exactAt: null }, preservedChildExpiryMode: null },
+    v050Ctx,
+    now,
+  );
+  assert.equal(switched.ok, true);
+  if (switched.ok) {
+    assert.equal(switched.payload.childExpiryMode, 'custom');
+    assert.equal(switched.payload.childExpiryDays, 10);
+  }
+
+  // Applying a profile with until_event_end preserves it; a later v0.5.0 profile clears it again.
+  const fromLegacyProfile = applyProfileToIntakeFormRules(
+    created,
+    sampleProfile({ intakeChildExpiryMode: 'until_event_end' }),
+    [ROOM_MAIN, ROOM_DAY],
+  );
+  assert.equal(fromLegacyProfile.preservedChildExpiryMode, 'until_event_end');
+  const fromFollowProfile = applyProfileToIntakeFormRules(
+    fromLegacyProfile,
+    sampleProfile({ intakeChildExpiryMode: 'follow_mother', intakeChildExpiryOffsetDays: 0 }),
+    [ROOM_MAIN, ROOM_DAY],
+  );
+  assert.equal(fromFollowProfile.preservedChildExpiryMode, null);
+});
+
+test('buildIntakeSubmitPayload rejects follow_mother offsets that already lie in the past', () => {
+  const { initialIntakeFormRules, buildIntakeSubmitPayload } = pageMod;
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const ctx = {
+    eventSettings: BASE_EVENT_SETTINGS,
+    chatRooms: [ROOM_MAIN],
+    supportsStage8fControls: true,
+    supportsPriorityControls: true,
+    supportsPortalV050Controls: true,
+  };
+  const base = { ...initialIntakeFormRules(ctx), expiresAtIso: '2026-12-11T00:00:00.000Z' };
+
+  const pastOffset = buildIntakeSubmitPayload(
+    { ...base, childExpiry: { mode: 'follow_mother', offsetDays: -2 } },
+    ctx,
+    now,
+  );
+  assert.deepEqual(pastOffset, {
+    ok: false,
+    error: '派生子链接偏移后的到期时间已早于当前时间，请调小提前天数或延后母链接停止领取时间。',
+  });
+
+  const futureOffset = buildIntakeSubmitPayload(
+    { ...base, childExpiry: { mode: 'follow_mother', offsetDays: 3 } },
+    ctx,
+    now,
+  );
+  assert.equal(futureOffset.ok, true);
+
+  // A long-term mother link has no anchor to offset from, so any offset is accepted.
+  const longTermMother = buildIntakeSubmitPayload(
+    { ...base, expiresAtIso: null, childExpiry: { mode: 'follow_mother', offsetDays: -5 } },
+    ctx,
+    now,
+  );
+  assert.equal(longTermMother.ok, true);
+});
+
+test('buildIntakeSubmitPayload rejects non-default v0.5.0 intake options on pre-migration databases', () => {
+  const { initialIntakeFormRules, buildIntakeSubmitPayload } = pageMod;
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const ctx = {
+    eventSettings: BASE_EVENT_SETTINGS,
+    chatRooms: [ROOM_MAIN],
+    supportsStage8fControls: false,
+    supportsPriorityControls: false,
+    supportsPortalV050Controls: false,
+  };
+  const base = { ...initialIntakeFormRules(ctx), expiresAtIso: '2026-12-30T00:00:00.000Z' };
+
+  const offset = buildIntakeSubmitPayload({ ...base, childExpiry: { mode: 'follow_mother', offsetDays: 3 } }, ctx, now);
+  assert.deepEqual(offset, {
+    ok: false,
+    error: '当前数据库尚未升级至 v0.5.0，暂不支持子链接前后天数偏移，请将偏移调回 0 天。',
+  });
+
+  // Exact datetime is rejected instead of being silently downgraded to `never`.
+  const exactAt = buildIntakeSubmitPayload(
+    { ...base, childExpiry: { mode: 'custom', days: 0, exactAt: '2026-12-20T00:00:00.000Z' } },
+    ctx,
+    now,
+  );
+  assert.deepEqual(exactAt, {
+    ok: false,
+    error: '当前数据库尚未升级至 v0.5.0，暂不支持为派生子链接指定具体日期时间，请改用天数或长期有效。',
+  });
+
+  const displayError = '当前数据库尚未升级至 v0.5.0，暂不支持修改公开招单页名称显隐开关，请保持默认设置。';
+  assert.deepEqual(buildIntakeSubmitPayload({ ...base, showTeamName: true }, ctx, now), { ok: false, error: displayError });
+  assert.deepEqual(buildIntakeSubmitPayload({ ...base, showEventName: false }, ctx, now), { ok: false, error: displayError });
+
+  const defaults = buildIntakeSubmitPayload(base, ctx, now);
+  assert.equal(defaults.ok, true);
+  if (defaults.ok) {
+    assert.equal(defaults.payload.childExpiryMode, 'inherit');
+    assert.equal(defaults.payload.childExpiryDays, null);
+    assert.equal('showTeamName' in defaults.payload, false);
+    assert.equal('showEventName' in defaults.payload, false);
+  }
+
+  const longTerm = buildIntakeSubmitPayload({ ...base, childExpiry: { mode: 'custom', days: 0, exactAt: null } }, ctx, now);
+  assert.equal(longTerm.ok, true);
+  if (longTerm.ok) assert.equal(longTerm.payload.childExpiryMode, 'never');
+});
+
 test('IntakeDefaultsEditor renders +10人 stepper, chevron-collapsed visit limit with placeholder, 3 verification tabs, and manager cards show child expiry without legacy checkboxes', () => {
   const { IntakeDefaultsEditor, CustomerPortalIntakeManager } = managerMod;
 

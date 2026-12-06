@@ -113,7 +113,8 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   onBusyChange: (busy: boolean) => void;
 }) {
   // Strict tab isolation: only profiles of the current scope are selectable or counted.
-  const scopedProfiles = scopeKind ? filterProfilesByScope(profiles, scopeKind) : profiles;
+  // Pre-v0.5.0 databases carry no scope column, so every legacy profile stays visible in every tab.
+  const scopedProfiles = supportsPortalV050Controls && scopeKind ? filterProfilesByScope(profiles, scopeKind) : profiles;
   const isCrossEventProfile = (p: CustomerPortalProfile | null | undefined): boolean =>
     Boolean(p?.sourceEventId && p.sourceEventId.toLowerCase() !== scope.eventId.toLowerCase());
   const currentEventProfiles = scopedProfiles.filter(p => !isCrossEventProfile(p));
@@ -172,6 +173,12 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   const request = useRef<AbortController | null>(null);
   const attempt = useRef<{ key: string; id: string } | null>(null);
   useEffect(() => () => { request.current?.abort(); onBusyChange(false); }, [onBusyChange]);
+  // Switching scope tabs must not leave a rename/delete drawer pointing at the previous tab's profile.
+  useEffect(() => {
+    setDrawer(null);
+    setMessage('');
+    setError('');
+  }, [scopeKind]);
 
   function select(profile: CustomerPortalProfile | null, inherit: boolean) {
     setDrawer(null);

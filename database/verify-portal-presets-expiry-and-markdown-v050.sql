@@ -212,13 +212,13 @@ begin
     )::text
   ), '23505');
 
-  -- Legacy update on p_intake omitting new scope/intake fields preserves them!
+  -- Legacy update on p_intake omitting new scope/expiry/intake fields preserves them (including until_event_end)!
   res := public.save_customer_portal_profile(v_team, ev1, gen_random_uuid(), p_intake, 1, jsonb_build_object(
     'name', 'Standard', 'description', 'Updated via legacy payload', 'isDefault', true, 'accessMode', 'editable',
     'defaultExpiryDays', null, 'fieldPolicy', base_policy, 'notice', base_notice
   ));
   assert res#>>'{profile,scopeKind}' = 'public_intake'
-    and res#>>'{profile,expiryMode}' = 'never'
+    and res#>>'{profile,expiryMode}' = 'until_event_end'
     and res#>>'{profile,intakeChildExpiryMode}' = 'follow_mother'
     and (res#>>'{profile,intakeChildExpiryOffsetDays}')::int = -2
     and (res#>>'{profile,intakeShowTeamName}')::boolean = true
@@ -256,6 +256,33 @@ begin
       where tp->>'profileId' = p_intake::text and tp->>'sourceEventName' = secret_ev1_name
     ),
     'Team member cross-event teamProfiles or metadata mismatch: ' || listing::text;
+
+  -- Verify legacy profile update omitting expiryMode preserves exact_datetime (P2-2)
+  res := public.save_customer_portal_profile(v_team, ev1, gen_random_uuid(), p_new, 1, jsonb_build_object(
+    'name', 'Renamed Exact', 'defaultExpiryDays', null, 'fieldPolicy', base_policy, 'notice', base_notice
+  ));
+  assert res#>>'{profile,expiryMode}' = 'exact_datetime'
+    and (res#>>'{profile,expiryExactAt}')::timestamptz = exact_ts,
+    'Legacy profile update unexpectedly wiped exact_datetime: ' || res::text;
+
+  -- Verify cross-event teamProfiles scrubs intakeDefaults passcode/answers (P2-3)
+  res := public.save_customer_portal_profile(v_team, ev1, gen_random_uuid(), p_intake, 2, jsonb_build_object(
+    'scopeKind', 'public_intake', 'name', 'Standard', 'isDefault', true, 'accessMode', 'editable',
+    'expiryMode', 'until_event_end', 'fieldPolicy', base_policy, 'notice', base_notice,
+    'intakeDefaults', jsonb_build_object(
+      'maxClaims', 40, 'maxVisits', 200, 'verificationMode', 'passcode',
+      'verificationQuestion', '', 'passcode', 'TOP_SECRET_EV1_CODE', 'answers', '[]'::jsonb
+    )
+  ));
+  listing := public.list_customer_portal_links(v_team, ev2);
+  assert strpos((listing->'teamProfiles')::text, 'TOP_SECRET_EV1_CODE') = 0
+    and exists (
+      select 1 from jsonb_array_elements(listing->'teamProfiles') tp
+      where tp->>'profileId' = p_intake::text
+        and tp#>>'{intakeDefaults,verificationMode}' = 'none'
+        and tp#>>'{intakeDefaults,passcode}' = ''
+        and (tp#>>'{intakeDefaults,maxClaims}')::int = 40
+    ), 'Cross-event teamProfiles leaked intakeDefaults secret: ' || (listing->'teamProfiles')::text;
 
   -- Single-event guest manager on Event 2 MUST NOT see Event 1 profiles in `teamProfiles`!
   perform pg_temp.set_actor(guest_ev2);
@@ -394,15 +421,20 @@ begin
     and (res#>>'{intakeLink,childExpiryDays}')::int = 7
     and res#>'{intakeLink,childExpiryExactAt}' = 'null'::jsonb;
 
-  -- Check legacy intakeLinks normalizes custom + days=7 to never + null, while extendedIntakeLinks keeps custom + 7
+  -- Check legacy intakeLinks normalizes custom + days=7 to never + null,
+  -- extendedIntakeLinks normalizes custom + days=7 to legacy 'days' + 7 (for cached PR #70 PWAs),
+  -- while v050IntakeLinks preserves full custom + 7!
   listing := public.list_customer_portal_links(v_team, ev1);
   assert exists (
     select 1 from jsonb_array_elements(listing->'intakeLinks') il
     where il->>'intakeId' = intake_id::text and il->>'childExpiryMode' = 'never' and il->'childExpiryDays' = 'null'::jsonb
   ) and exists (
     select 1 from jsonb_array_elements(listing->'extendedIntakeLinks') il
+    where il->>'intakeId' = intake_id::text and il->>'childExpiryMode' = 'days' and (il->>'childExpiryDays')::int = 7
+  ) and exists (
+    select 1 from jsonb_array_elements(listing->'v050IntakeLinks') il
     where il->>'intakeId' = intake_id::text and il->>'childExpiryMode' = 'custom' and (il->>'childExpiryDays')::int = 7
-  ), 'Legacy intakeLinks normalization mismatch.';
+  ), 'Legacy intakeLinks / extendedIntakeLinks / v050IntakeLinks normalization mismatch.';
 
   reset role;
   set local role anon;
@@ -511,6 +543,17 @@ begin
     else
       assert snap->>'eventName' = '' and strpos(snap::text, secret_ev1_name) = 0,
         'Event name leaked when showEventName=false: ' || snap::text;
+    end if;
+
+    -- Also verify claimed child customer_portal_snapshot respects showEventName redaction (P1-1)
+    if not combo.show_event and not combo.show_team then
+      res := public.customer_portal_intake_claim(mother_token, gen_random_uuid(), 'Hidden Event Child', null, 'vis-child-redact');
+      child_token := res->>'token';
+      snap := public.customer_portal_snapshot(child_token);
+      assert (snap#>>'{portal,showEventName}')::boolean = false
+        and snap#>>'{portal,eventName}' = ''
+        and strpos(snap::text, secret_ev1_name) = 0,
+        'Child portal snapshot leaked hidden eventName: ' || snap::text;
     end if;
     reset role;
   end loop;

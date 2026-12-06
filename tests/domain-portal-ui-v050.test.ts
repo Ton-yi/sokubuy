@@ -111,6 +111,38 @@ test('PortalPolicyPresetBar strictly isolates existing_customer, new_customer, a
   assert.equal(intakeHtml.includes('新客户专属'), false);
 });
 
+test('PortalPolicyPresetBar keeps legacy profiles visible in every scope tab before the v0.5.0 migration', () => {
+  const { PortalPolicyPresetBar } = presetBarMod;
+  // Pre-migration rows carry no real scope; model them with the default `existing_customer` scope.
+  const profiles: CustomerPortalProfile[] = [
+    makeProfile({ profileId: '00000000-0000-4000-8000-000000000111', scopeKind: 'existing_customer', name: '旧版设定档甲' }),
+    makeProfile({ profileId: '00000000-0000-4000-8000-000000000112', scopeKind: 'existing_customer', name: '旧版设定档乙' }),
+  ];
+  for (const scopeKind of ['existing_customer', 'new_customer', 'public_intake'] as const) {
+    const html = renderToStaticMarkup(
+      createElement(PortalPolicyPresetBar, {
+        scope: SCOPE,
+        scopeKind,
+        profiles,
+        selectedId: null,
+        loadedPreset: null,
+        mode: 'inherit',
+        policy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+        notice: { enabled: false, title: '', body: '', images: [] },
+        supportsPortalV050Controls: false,
+        disabled: false,
+        onSelect() {},
+        onTrack() {},
+        onChange() {},
+        onRefresh() {},
+        onBusyChange() {},
+      }),
+    );
+    assert.match(html, /旧版设定档甲/, scopeKind);
+    assert.match(html, /旧版设定档乙/, scopeKind);
+  }
+});
+
 test('PortalPolicyPresetBar isolates cross-event profiles and blocks in-place mutation controls', () => {
   const { PortalPolicyPresetBar } = presetBarMod;
   const localProfile = makeProfile({
@@ -291,4 +323,41 @@ test('Portal management and public intake pages enforce v0.5.0 structural invari
   assert.match(intakePageSource, /cpi-event__team/);
   assert.match(intakePageSource, /snapshot\?\.showEventName !== false/);
   assert.match(portalPageSource, /<SafeMarkdown/);
+});
+
+test('Preset scope wiring, cross-event event settings, legacy child expiry note, and hidden event titles stay in place', () => {
+  const linksPageSource = readFileSync(new URL('../src/components/CustomerPortalLinksPage.tsx', import.meta.url), 'utf8');
+  const presetBarSource = readFileSync(new URL('../src/components/PortalPolicyPresetBar.tsx', import.meta.url), 'utf8');
+  const portalPageSource = readFileSync(new URL('../src/components/CustomerPortalPage.tsx', import.meta.url), 'utf8');
+
+  // PortalPolicyPresetBar: scope filtering only after migration; tab switches reset the drawer and messages.
+  assert.match(presetBarSource, /supportsPortalV050Controls && scopeKind \? filterProfilesByScope\(profiles, scopeKind\) : profiles/);
+  assert.match(presetBarSource, /setDrawer\(null\);\s*setMessage\(''\);\s*setError\(''\);\s*\}, \[scopeKind\]\);/);
+  // LinkRuleEditor remounts the preset bar per scope tab.
+  assert.match(linksPageSource, /<PortalPolicyPresetBar key=\{scopeKind\}/);
+
+  // EventSettingsPanel: existing_customer scope, cross-event profiles copied by value without sourceProfileId.
+  const panelStart = linksPageSource.indexOf('function EventSettingsPanel(');
+  assert.ok(panelStart > 0, 'EventSettingsPanel exists');
+  const panelSource = linksPageSource.slice(panelStart);
+  assert.match(panelSource, /<PortalPolicyPresetBar[^>]*scopeKind="existing_customer"/);
+  assert.match(panelSource, /selectedId=\{loadedPreset\?\.profileId \?\? sourceProfileId\}/);
+  const applyStart = panelSource.indexOf('const applyProfileToForm');
+  const applySource = panelSource.slice(applyStart, panelSource.indexOf('};', applyStart));
+  assert.match(applySource, /setLoadedPreset\(profile\)/);
+  assert.match(applySource, /sanitizeCrossEventNoticeImages/);
+  assert.match(applySource, /const isRemoteEvent = Boolean\(profile\.sourceEventId/);
+  assert.match(applySource, /setSourceProfileId\(isRemoteEvent \? null : profile\.profileId\)/);
+  assert.match(applySource, /setSourceProfileName\(isRemoteEvent \? null : profile\.name\)/);
+
+  // IntakeRuleEditor: legacy until_event_end is preserved until the tabs change, including for preset saves.
+  assert.match(linksPageSource, /onChange=\{childExpiry => patch\(\{ childExpiry, preservedChildExpiryMode: null \}\)\}/);
+  assert.match(linksPageSource, /当前沿用旧版「直到活动结束」；点选上方标签可切换为新有效期规则。/);
+  assert.match(linksPageSource, /intakeChildExpiryMode=\{rules\.preservedChildExpiryMode \?\? childDb\.childExpiryMode\}/);
+
+  // CustomerPortalPage: hidden or empty event names fall back to a neutral title.
+  assert.match(portalPageSource, /const visibleEventTitle = portal && portal\.showEventName !== false && portal\.eventName\.trim\(\)/);
+  assert.match(portalPageSource, /title=\{visibleEventTitle\}>\{visibleEventTitle\}<\/strong>/);
+  assert.match(portalPageSource, /'我的需求清单 · 即売会オーダーメイド'/);
+  assert.equal(portalPageSource.includes('{portal.eventName}</strong>'), false);
 });

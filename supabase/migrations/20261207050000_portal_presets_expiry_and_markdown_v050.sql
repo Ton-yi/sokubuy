@@ -210,6 +210,21 @@ begin
     from private.customer_portal_parse_profile_text(p_payload->'name', p_payload->'description') t;
   v_is_default := coalesce((p_payload->>'isDefault')::boolean, false);
 
+  select * into strict v_notice from private.customer_portal_parse_notice(p_payload->'notice', p_team_id, p_event_id, v_actor);
+
+  if p_profile_id is not null then
+    select * into v_profile from private.customer_portal_profiles
+      where (team_id, event_id, id) = (p_team_id, p_event_id, p_profile_id) and archived_at is null for update;
+    if not found then raise exception 'This portal profile is unavailable.' using errcode = '42501'; end if;
+    if v_profile.revision is distinct from p_expected_revision then
+      raise exception 'This portal profile changed. Refresh before saving.' using errcode = '40001';
+    end if;
+    v_scope_kind := coalesce(p_payload->>'scopeKind', v_profile.scope_kind);
+  else
+    v_scope_kind := coalesce(p_payload->>'scopeKind', 'existing_customer');
+  end if;
+
+  -- Resolve profile primary expiry rule (preserving exact_datetime / until_event_end on legacy updates).
   if p_payload ? 'expiryMode' then
     v_expiry_mode := p_payload->>'expiryMode';
     if v_expiry_mode = 'days' then
@@ -241,25 +256,16 @@ begin
     if p_payload ? 'defaultExpiryDays' and p_payload->'defaultExpiryDays' <> 'null'::jsonb then
       v_expiry := private.field_integer(p_payload->'defaultExpiryDays', 1, 365);
       v_expiry_mode := 'days';
+      v_expiry_exact_at := null;
+    elsif p_profile_id is not null and v_profile.expiry_mode in ('exact_datetime', 'until_event_end') then
+      v_expiry := null;
+      v_expiry_mode := v_profile.expiry_mode;
+      v_expiry_exact_at := v_profile.expiry_exact_at;
     else
       v_expiry := null;
       v_expiry_mode := 'never';
+      v_expiry_exact_at := null;
     end if;
-    v_expiry_exact_at := null;
-  end if;
-
-  select * into strict v_notice from private.customer_portal_parse_notice(p_payload->'notice', p_team_id, p_event_id, v_actor);
-
-  if p_profile_id is not null then
-    select * into v_profile from private.customer_portal_profiles
-      where (team_id, event_id, id) = (p_team_id, p_event_id, p_profile_id) and archived_at is null for update;
-    if not found then raise exception 'This portal profile is unavailable.' using errcode = '42501'; end if;
-    if v_profile.revision is distinct from p_expected_revision then
-      raise exception 'This portal profile changed. Refresh before saving.' using errcode = '40001';
-    end if;
-    v_scope_kind := coalesce(p_payload->>'scopeKind', v_profile.scope_kind);
-  else
-    v_scope_kind := coalesce(p_payload->>'scopeKind', 'existing_customer');
   end if;
 
   -- Resolve optional intake child-expiry and display fields (preserving existing values on legacy update).
@@ -1112,21 +1118,75 @@ begin
     'isTeamMember', v_team_member,
     'eventSettings', private.customer_portal_event_settings_json(p_team_id, p_event_id),
     'profiles', coalesce((
-      select jsonb_agg(private.customer_portal_profile_json(p)
-        order by p.is_default desc, p.updated_at desc, p.id)
-      from private.customer_portal_profiles p
-      where (p.team_id, p.event_id) = (p_team_id, p_event_id) and p.archived_at is null
+      select jsonb_agg(
+        case when row_num > 1 and is_default
+          then profile_json || '{"isDefault":false}'::jsonb
+          else profile_json end
+        order by row_num
+      )
+      from (
+        select
+          private.customer_portal_profile_json(p) as profile_json,
+          p.is_default,
+          row_number() over (order by p.is_default desc, p.updated_at desc, p.id) as row_num
+        from private.customer_portal_profiles p
+        where (p.team_id, p.event_id) = (p_team_id, p_event_id) and p.archived_at is null
+        order by p.is_default desc, p.updated_at desc, p.id
+        limit 30
+      ) legacy_profiles
     ), '[]'::jsonb),
     'teamProfiles', coalesce((
-      select jsonb_agg(
-        private.customer_portal_profile_json(p) || jsonb_build_object('sourceEventName', pe.name)
+      select jsonb_agg(team_profile_json order by sort_current desc, sort_default desc, sort_updated desc, sort_id)
+      from (
+        select
+          case when p.event_id = p_event_id then
+            private.customer_portal_profile_json(p) || jsonb_build_object('sourceEventName', pe.name)
+          else
+            jsonb_set(
+              private.customer_portal_profile_json(p) || jsonb_build_object('sourceEventName', pe.name),
+              '{intakeDefaults}',
+              jsonb_build_object(
+                'maxClaims', p.intake_max_claims,
+                'maxVisits', p.intake_max_visits,
+                'verificationMode', 'none',
+                'verificationQuestion', '',
+                'passcode', '',
+                'answers', '[]'::jsonb
+              )
+            )
+          end as team_profile_json,
+          (p.event_id = p_event_id) as sort_current,
+          p.is_default as sort_default,
+          p.updated_at as sort_updated,
+          p.id as sort_id
+        from private.customer_portal_profiles p
+        join public.events pe on (pe.team_id, pe.id) = (p.team_id, p.event_id)
+        where p.team_id = p_team_id
+          and p.archived_at is null
+          and (
+            p.event_id = p_event_id
+            or (
+              v_team_member
+              and pe.status <> 'archived'
+              and (
+                exists (
+                  select from public.team_members tm
+                  where (tm.team_id, tm.user_id) = (p_team_id, v_actor)
+                    and tm.membership_kind = 'member'
+                    and tm.status = 'active'
+                    and tm.role in ('owner', 'admin')
+                )
+                or exists (
+                  select from public.event_members em
+                  where (em.team_id, em.event_id, em.user_id) = (p_team_id, p.event_id, v_actor)
+                    and em.role in ('owner', 'lead')
+                )
+              )
+            )
+          )
         order by (p.event_id = p_event_id) desc, p.is_default desc, p.updated_at desc, p.id
-      )
-      from private.customer_portal_profiles p
-      join public.events pe on (pe.team_id, pe.id) = (p.team_id, p.event_id)
-      where p.team_id = p_team_id
-        and p.archived_at is null
-        and (v_team_member or p.event_id = p_event_id)
+        limit 120
+      ) scoped_team_profiles
     ), '[]'::jsonb),
     'chatRooms', coalesce((
       select jsonb_agg(private.field_chat_room_json(r, v.name)
@@ -1145,6 +1205,21 @@ begin
       ) from intake_links
     ), '[]'::jsonb),
     'extendedIntakeLinks', coalesce((
+      select jsonb_agg(
+        case
+          when child_expiry_mode = 'follow_mother' then
+            summary || '{"childExpiryMode":"inherit","childExpiryDays":null}'::jsonb
+          when child_expiry_mode = 'custom' then
+            case when (summary->>'childExpiryDays') is not null
+              then summary || '{"childExpiryMode":"days"}'::jsonb
+              else summary || '{"childExpiryMode":"never","childExpiryDays":null}'::jsonb
+            end
+          else summary
+        end
+        order by created_at desc, id
+      ) from intake_links
+    ), '[]'::jsonb),
+    'v050IntakeLinks', coalesce((
       select jsonb_agg(summary order by created_at desc, id) from intake_links
     ), '[]'::jsonb),
     'links', coalesce((select jsonb_agg(summary order by created_at desc, id) from links), '[]'::jsonb),
@@ -1203,6 +1278,183 @@ end $$;
 revoke all on function private.list_customer_portal_links(uuid, uuid)
   from public, anon, authenticated, service_role;
 grant execute on function private.list_customer_portal_links(uuid, uuid) to authenticated;
+
+-- 5. Anonymous child portal snapshot redacts hidden eventName for links spawned from public intake
+
+create or replace function public.customer_portal_snapshot(p_token text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_link private.customer_portal_links := private.customer_portal_resolve(p_token, false);
+  v_policy jsonb; v_notice jsonb;
+  v_event public.events;
+  v_closed boolean; v_finalized boolean; v_edit boolean;
+  v_allow_realtime boolean; v_cutoff_locked boolean; v_show_quick_presets boolean;
+  v_show_event_name boolean := true;
+  v_quick_presets jsonb;
+  v_write_lock text; v_has_valid_name boolean;
+  identity jsonb;
+  v_customer text; v_days jsonb; v_catalog_days jsonb; v_frozen jsonb; v_tasks jsonb; v_chat_rooms jsonb;
+begin
+  if v_link.last_accessed_at is null or v_link.last_accessed_at < clock_timestamp() - interval '60 seconds'
+    or not exists(select from private.customer_portal_events where link_id = v_link.id and event_kind = 'portal_accessed'
+    and occurred_at >= clock_timestamp() - interval '5 minutes') then
+    v_link := private.customer_portal_lock_for_access(v_link);
+    if v_link.last_accessed_at is null or v_link.last_accessed_at < clock_timestamp() - interval '60 seconds' then
+      update private.customer_portal_links set last_accessed_at = clock_timestamp() where id = v_link.id and revoked_at is null;
+    end if;
+    if not exists(select from private.customer_portal_events where link_id = v_link.id and event_kind = 'portal_accessed'
+      and occurred_at >= clock_timestamp() - interval '5 minutes') then
+      perform private.customer_portal_audit(v_link, 'portal_accessed', null, '{}');
+    end if;
+  end if;
+  v_policy := private.customer_portal_effective_field_policy(v_link);
+  v_notice := private.customer_portal_effective_notice(v_link);
+  select * into strict v_event from public.events where (team_id, id) = (v_link.team_id, v_link.event_id);
+  if v_link.source_intake_id is not null then
+    select coalesce(i.show_event_name, true) into v_show_event_name
+    from private.customer_portal_intake_links i
+    where (i.team_id, i.event_id, i.id) = (v_link.team_id, v_link.event_id, v_link.source_intake_id);
+    v_show_event_name := coalesce(v_show_event_name, true);
+  end if;
+  identity := private.event_customer_identity_json(v_link.team_id, v_link.event_id, v_link.customer_id);
+  v_customer := identity->>'displayName';
+  v_closed := v_event.status in ('closed', 'archived');
+  v_finalized := exists(select from public.settlement_versions where (team_id, event_id) = (v_link.team_id, v_link.event_id) and status = 'finalized');
+  v_allow_realtime := private.customer_portal_effective_allow_realtime_import(v_link);
+  v_cutoff_locked := private.customer_portal_effective_cutoff_locked(v_link);
+  v_show_quick_presets := private.customer_portal_effective_show_product_quick_presets(v_link);
+  v_write_lock := case
+    when v_closed then 'event_closed'
+    when v_finalized then 'event_finalized'
+    when v_cutoff_locked then 'cutoff_locked'
+    when v_event.status in ('active', 'settling') and not v_allow_realtime then 'realtime_import_disabled'
+  end;
+  v_has_valid_name := private.customer_portal_valid_customer_name(v_customer) is not null;
+  v_edit := v_link.access_mode = 'editable' and v_write_lock is null;
+  v_quick_presets := case when v_edit and v_show_quick_presets
+    then private.team_product_quick_presets_public_json(v_link.team_id)
+    else '[]'::jsonb
+  end;
+  select coalesce(jsonb_agg(day order by day), '[]'::jsonb) into v_days from public.event_days where (team_id, event_id) = (v_link.team_id, v_link.event_id);
+  v_catalog_days := case when v_days = '[]'::jsonb then '[null]'::jsonb else v_days end;
+  select coalesce(jsonb_agg(day order by day), '[]'::jsonb) into v_frozen from jsonb_array_elements_text(v_catalog_days) d(day)
+    where private.field_settlement_day_frozen(v_link.team_id, v_link.event_id, day::date);
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'roomId', r.id, 'kind', r.kind, 'eventDay', r.event_day, 'venueId', r.venue_id,
+    'label', coalesce(r.custom_name, case r.kind when 'main' then '主聊天室' when 'day' then '当天聊天室' else v.name end),
+    'permission', cp.permission,
+    'canSend', (cp.permission = 'write' and v_has_valid_name and not v_closed)
+  ) order by case r.kind when 'main' then 0 when 'day' then 1 else 2 end, r.event_day nulls first, v.name nulls first, r.id), '[]'::jsonb)
+  into v_chat_rooms
+  from private.customer_portal_effective_chat_permissions(v_link) cp
+  join private.field_chat_rooms r on (r.team_id, r.event_id, r.id) = (v_link.team_id, v_link.event_id, cp.room_id)
+  left join public.venues v on (v.team_id, v.id) = (r.team_id, r.venue_id);
+
+  with customer_tasks as materialized (
+    select t, r, l, q.item_name, q.quantity_requested, q.reference_unit_price_minor, q.max_unit_price_minor, q.priority, q.note
+    from public.booth_tasks t join public.source_requests r on (r.team_id, r.event_id, r.id) = (t.team_id, t.event_id, t.source_request_id)
+    join private.task_booth_effective_requests q on (q.team_id, q.event_id, q.id) = (r.team_id, r.event_id, r.id)
+    join private.field_task_locations l on (l.team_id, l.event_id, l.task_id) = (t.team_id, t.event_id, t.id)
+    where (t.team_id, t.event_id, q.customer_id) = (v_link.team_id, v_link.event_id, v_link.customer_id) and t.archived_at is null
+  ), settled_days as (
+    select distinct (ct.l).event_day from customer_tasks ct
+  ), settled_heads as materialized (
+    select d.event_day, h.lines, h.created_at from settled_days d
+    cross join lateral private.field_settlement_head(v_link.team_id, v_link.event_id, d.event_day) h
+  ), settled_lines as materialized (
+    select h.event_day, h.created_at, (line->>'taskId')::uuid task_id, (line->>'requestId')::uuid request_id, line
+    from settled_heads h cross join lateral jsonb_array_elements(h.lines) as entries(line)
+    where not (line ?| array['boothExpenseId', 'unallocatedItemId'])
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'taskId', (ct.t).id, 'taskVersion', (ct.t).version::text, 'requestId', (ct.r).id, 'eventBoothId', (ct.l).booth_group_id, 'eventMapId', coalesce((ct.l).map_id::text, ''),
+    'boothIsMapped', (ct.l).mapped_booth_id is not null, 'eventDay', (ct.l).event_day, 'venueName', v.name, 'hallName', h.name,
+    'boothCode', (ct.l).booth_code, 'boothName', c.booth_name, 'boothInfoUrl', case when (ct.l).mapped_booth_id is not null then
+      private.booth_group_info_url((ct.l).team_id, (ct.l).event_id, (ct.l).booth_group_id) end,
+    'sourceType', (ct.r).source_type, 'externalOrderId', (ct.r).external_order_id, 'externalItemId', (ct.r).external_item_id,
+    'itemName', ct.item_name, 'quantityRequested', ct.quantity_requested, 'unitLabel', coalesce((ct.r).unit_label, '件'),
+    'referenceUnitPriceMinor', ct.reference_unit_price_minor, 'maxUnitPriceMinor', ct.max_unit_price_minor, 'priority', ct.priority, 'note', ct.note,
+    'demandImages', private.customer_portal_task_demand_images(ct.t, v_link),
+    'externalImages', private.customer_portal_images(ct.t, ct.r, ct.l), 'executionStatus', (ct.t).execution_status,
+    'resultStatus', case when sl.line is not null then sl.line->>'resultStatus' else (ct.t).result_status end, 'provisional', (ct.t).provisional_result,
+    'purchase', case when sl.line is not null then jsonb_build_object('quantity', (sl.line->>'quantity')::integer,
+      'unitPriceMinor', (sl.line->>'unitPriceMinor')::bigint, 'amountMinor', (sl.line->>'actualMinor')::bigint,
+      'resultStatus', sl.line->>'resultStatus', 'recordedAt', coalesce(p.recorded_at, (sl.line->>'boughtAt')::timestamptz, sl.created_at))
+    when p.id is not null then jsonb_build_object('quantity', coalesce(x.quantity, p.quantity),
+      'unitPriceMinor', case when x.revision is not null then x.unit_price_minor else p.unit_price_minor end,
+      'amountMinor', case when x.revision is not null then x.amount_minor else p.amount_minor end,
+      'resultStatus', coalesce(x.result_status, p.result_status), 'recordedAt', p.recorded_at) end,
+    'pendingAllocation', exists(select from private.field_booth_purchase_members m join private.field_booth_purchase_receipts b on b.id = m.receipt_id
+      where (b.team_id, b.event_id, m.task_id) = ((ct.t).team_id, (ct.t).event_id, (ct.t).id) and m.active and m.quantity is null),
+    'settlementFrozen', private.field_settlement_day_frozen((ct.t).team_id, (ct.t).event_id, (ct.l).event_day),
+    'settlementLocationLocked', private.field_settlement_pending_arrival((ct.t).team_id, (ct.t).event_id, (ct.t).id, (ct.l).event_day),
+    'locked', reason.value is not null, 'lockReason', reason.value,
+    'priorityLocked', reason.value is not null or ((ct.r).customer_demand_id is not null
+      and private.customer_portal_demand_priority_locked(v_link, (ct.r).customer_demand_id)))
+    || case when (ct.l).joined_booth_id is null then '{}'::jsonb else jsonb_build_object('joinedBoothIds', (ct.l).joined_booth_ids,
+      'joinedBoothCodes', (ct.l).joined_booth_codes) end order by (ct.l).event_day, h.name, (ct.l).booth_code, (ct.t).id), '[]'::jsonb) into v_tasks
+  from customer_tasks ct
+  join public.halls h on (h.team_id, h.id) = ((ct.l).team_id, (ct.l).hall_id) join public.venues v on (v.team_id, v.id) = (h.team_id, h.venue_id)
+  left join private.activity_booth_circles c on (c.team_id, c.event_id, c.event_booth_id) = ((ct.l).team_id, (ct.l).event_id, (ct.l).mapped_booth_id)
+    and c.joined_booth_id is not distinct from (ct.l).joined_booth_id
+  left join private.field_latest_purchases(v_link.team_id, v_link.event_id) p on p.task_id = (ct.t).id
+  left join settled_lines sl on sl.event_day is not distinct from (ct.l).event_day and sl.task_id = (ct.t).id and sl.request_id = (ct.r).id
+  left join lateral (select e.* from private.field_reconciliation_entries e where
+    (e.team_id, e.event_id, e.task_id, e.purchase_record_id) = ((ct.t).team_id, (ct.t).event_id, (ct.t).id, p.id) and e.action = 'confirm'
+    order by e.revision desc limit 1) x on true
+  cross join lateral (select private.customer_portal_task_lock_reason((ct.t).team_id, (ct.t).event_id, ct.t, (ct.l).event_day) value) reason;
+
+  return jsonb_build_object(
+    'portal', jsonb_build_object(
+      'chatImagesSupported', true,
+      'linkId', v_link.id,
+      'showEventName', v_show_event_name,
+      'eventName', case when v_show_event_name then v_event.name else '' end,
+      'eventStatus', case when v_event.status = 'settling' then 'active' else v_event.status end,
+      'identity', identity || jsonb_build_object(
+        'canEditIdentity', not v_closed and not v_finalized
+          and not private.event_customer_has_frozen_tasks(v_link.team_id, v_link.event_id, v_link.customer_id)
+      ),
+      'recoveryPin', jsonb_build_object(
+        'enabled', v_link.recovery_pin_hash is not null,
+        'updatedAt', v_link.recovery_pin_updated_at,
+        'locked', v_link.recovery_pin_locked_at is not null,
+        'fromPublicIntake', v_link.source_intake_id is not null
+      ),
+      'eventClosed', v_closed,
+      'eventFinalized', v_finalized,
+      'customerName', v_customer,
+      'accessMode', v_link.access_mode,
+      'effectiveCanEdit', v_edit,
+      'allowRealtimeImport', v_allow_realtime,
+      'cutoffLocked', v_cutoff_locked,
+      'showProductQuickPresets', v_show_quick_presets,
+      'productQuickPresets', v_quick_presets,
+      'writeLockReason', v_write_lock,
+      'hasValidCustomerName', v_has_valid_name,
+      'chatRooms', v_chat_rooms,
+      'priorityMode', v_event.priority_mode,
+      'allowedPriorities', private.customer_portal_effective_allowed_priorities(v_event.priority_mode, v_policy),
+      'fieldPolicy', v_policy,
+      'notice', v_notice,
+      'expiresAt', v_link.expires_at,
+      'tokenHint', v_link.token_hint,
+      'revision', v_event.last_revision::text,
+      'days', v_days,
+      'frozenDays', v_frozen
+    ),
+    'tasks', v_tasks,
+    'catalog', case when v_edit and coalesce((v_policy->>'allowAdd')::boolean, true) then
+      private.customer_portal_catalog_with_prices(
+        v_link.team_id, v_link.event_id, v_catalog_days,
+        coalesce((v_policy->>'referenceUnitPriceMinor') is distinct from 'hidden', true)
+      ) end
+  );
+end $$;
+revoke all on function public.customer_portal_snapshot(text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.customer_portal_snapshot(text) to anon, authenticated;
 
 notify pgrst, 'reload schema';
 

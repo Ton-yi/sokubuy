@@ -413,6 +413,7 @@ export type CustomerPortalInfo = {
   identity?: CustomerPortalCustomerIdentity | null;
   recoveryPin?: CustomerPortalRecoveryPinStatus | null;
   linkId: string;
+  showEventName?: boolean;
   eventName: string;
   eventStatus: CustomerPortalEventStatus;
   eventClosed: boolean;
@@ -1715,6 +1716,7 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     || (row.eventDays !== undefined && (!Array.isArray(row.eventDays) || !row.eventDays.every(isCalendarDay)))
     || (row.teamProfiles !== undefined && !Array.isArray(row.teamProfiles))
     || (row.extendedIntakeLinks !== undefined && !Array.isArray(row.extendedIntakeLinks))
+    || (row.v050IntakeLinks !== undefined && !Array.isArray(row.v050IntakeLinks))
     || typeof row.eventName !== 'string' || !row.eventName.trim()
     || !EVENT_STATUSES.has(row.eventStatus as CustomerPortalEventStatus)
     || !Array.isArray(row.customers)
@@ -1855,12 +1857,17 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   const eventSettingsRaw = isRecord(row.eventSettings) ? row.eventSettings : null;
   const supportsStage8fControls = Array.isArray(row.chatRooms)
     || typeof eventSettingsRaw?.allowRealtimeImport === 'boolean';
-  const rawIntakeLinks = Array.isArray(row.extendedIntakeLinks) ? row.extendedIntakeLinks : row.intakeLinks;
+  const rawIntakeLinks = Array.isArray(row.v050IntakeLinks)
+    ? row.v050IntakeLinks
+    : Array.isArray(row.extendedIntakeLinks)
+      ? row.extendedIntakeLinks
+      : row.intakeLinks;
   const supportsPublicIntake = Array.isArray(rawIntakeLinks);
   const intakeLinks: CustomerPortalTypedIntakeLinkSummary[] = supportsPublicIntake
     ? rawIntakeLinks.map(entry => decodeCustomerPortalIntakeLinkSummary(entry, message))
     : [];
   const supportsPortalV050Controls = teamProfiles !== undefined
+    && Array.isArray(row.v050IntakeLinks)
     && row.teamName !== undefined
     && row.eventStartsAt !== undefined
     && row.eventDays !== undefined;
@@ -2012,8 +2019,10 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   const allowRealtimeImport = portalRaw.allowRealtimeImport === undefined ? true : portalRaw.allowRealtimeImport;
   const cutoffLocked = portalRaw.cutoffLocked === undefined ? false : portalRaw.cutoffLocked;
   const writeLockReason = portalRaw.writeLockReason === undefined ? null : portalRaw.writeLockReason;
+  const showEventName = portalRaw.showEventName === undefined ? true : portalRaw.showEventName;
   if (!isUuid(portalRaw.linkId)
-    || typeof portalRaw.eventName !== 'string' || !portalRaw.eventName.trim()
+    || typeof showEventName !== 'boolean'
+    || typeof portalRaw.eventName !== 'string' || (showEventName && !portalRaw.eventName.trim())
     || !EVENT_STATUSES.has(portalRaw.eventStatus as CustomerPortalEventStatus)
     || (portalRaw.chatImagesSupported !== undefined && typeof portalRaw.chatImagesSupported !== 'boolean')
     || typeof portalRaw.eventClosed !== 'boolean'
@@ -2078,7 +2087,8 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
     hasValidCustomerName,
     chatRooms,
     linkId: portalRaw.linkId,
-    eventName: portalRaw.eventName,
+    ...(portalRaw.showEventName === undefined ? {} : { showEventName }),
+    eventName: showEventName ? portalRaw.eventName : '',
     eventStatus,
     eventClosed: portalRaw.eventClosed,
     eventFinalized: portalRaw.eventFinalized,

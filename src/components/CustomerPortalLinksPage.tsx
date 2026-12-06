@@ -1787,7 +1787,7 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
     && rules.accessMode === defaults.defaultAccessMode
     && (days === defaults.defaultExpiryDays || (link && rules.expiry === 'keep'));
   return <div className="portal-page__override-section">
-    <PortalPolicyPresetBar scope={scope} profiles={context.teamProfiles} scopeKind={scopeKind}
+    <PortalPolicyPresetBar key={scopeKind} scope={scope} profiles={context.teamProfiles} scopeKind={scopeKind}
       selectedId={preset?.profileId ?? null} loadedPreset={preset}
       mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode}
       expiryMode={presetExpiryMode} expiryExactAt={presetExpiryExactAt}
@@ -1903,6 +1903,11 @@ export type IntakeFormRules = {
   intakeDefaults: CustomerPortalIntakeDefaults;
   accessMode: CustomerPortalAccessMode;
   childExpiry: ChildLinkExpiryValue;
+  /**
+   * Legacy `until_event_end` child expiry carried over from the edited link or an applied profile.
+   * While set it wins over `childExpiry` on submit; any interaction with the child-expiry tabs clears it.
+   */
+  preservedChildExpiryMode: 'until_event_end' | null;
   showTeamName: boolean;
   showEventName: boolean;
   realtime: boolean | null;
@@ -1949,6 +1954,7 @@ export function initialIntakeFormRules(
         childExpiryDays: editing.childExpiryDays,
         childExpiryExactAt: editing.childExpiryExactAt,
       }),
+      preservedChildExpiryMode: editing.childExpiryMode === 'until_event_end' ? 'until_event_end' : null,
       showTeamName: editing.showTeamName ?? false,
       showEventName: editing.showEventName ?? true,
       realtime: editing.allowRealtimeImportOverride,
@@ -1975,6 +1981,7 @@ export function initialIntakeFormRules(
     intakeDefaults: normalizeIntakeDefaults(eventSettings.intakeDefaults),
     accessMode: eventSettings.configured ? eventSettings.defaultAccessMode : 'editable',
     childExpiry: { ...DEFAULT_CHILD_LINK_EXPIRY },
+    preservedChildExpiryMode: null,
     showTeamName: false,
     showEventName: true,
     realtime: null,
@@ -2049,6 +2056,7 @@ export function applyProfileToIntakeFormRules(
     intakeDefaults: normalizeIntakeDefaults(profile.intakeDefaults),
     accessMode: profile.accessMode,
     childExpiry,
+    preservedChildExpiryMode: profile.intakeChildExpiryMode === 'until_event_end' ? 'until_event_end' : null,
     showTeamName: profile.intakeShowTeamName ?? false,
     showEventName: profile.intakeShowEventName ?? true,
     realtime: profile.allowRealtimeImport,
@@ -2075,6 +2083,7 @@ export function isIntakeFormPureInherit(
     && !rules.cutoff
     && rules.childExpiry.mode === 'follow_mother'
     && rules.childExpiry.offsetDays === 0
+    && rules.preservedChildExpiryMode === null
     && !rules.showTeamName
     && rules.showEventName
     && rules.accessMode === (defaults.configured ? defaults.defaultAccessMode : 'editable')
@@ -2104,26 +2113,59 @@ export function buildIntakeSubmitPayload(
     expiresAt = new Date(rules.expiresAtIso).toISOString();
   }
 
+  const supportsV050 = context.supportsPortalV050Controls !== false;
+  const preservesUntilEventEnd = rules.preservedChildExpiryMode === 'until_event_end';
   const childDb = toChildExpiryDbFields(rules.childExpiry);
-  if (childDb.childExpiryExactAt !== null && Date.parse(childDb.childExpiryExactAt) <= nowMs) {
-    return { ok: false, error: '子链接自定义截止时间须晚于当前时间。' };
+  if (!preservesUntilEventEnd) {
+    if (childDb.childExpiryExactAt !== null && Date.parse(childDb.childExpiryExactAt) <= nowMs) {
+      return { ok: false, error: '子链接自定义截止时间须晚于当前时间。' };
+    }
+    if (childDb.childExpiryMode === 'follow_mother' && expiresAt !== null
+      && Date.parse(expiresAt) + childDb.childExpiryOffsetDays * DAY_MS <= nowMs) {
+      return { ok: false, error: '派生子链接偏移后的到期时间已早于当前时间，请调小提前天数或延后母链接停止领取时间。' };
+    }
   }
-  const childExpiryFields: Pick<CustomerPortalIntakeLinkPayloadInput,
-    'childExpiryMode' | 'childExpiryDays' | 'childExpiryOffsetDays' | 'childExpiryExactAt' | 'showTeamName' | 'showEventName'> =
-    context.supportsPortalV050Controls !== false
+  if (!supportsV050) {
+    // Pre-v0.5.0 databases cannot store these options; reject instead of silently downgrading them.
+    if (!preservesUntilEventEnd && childDb.childExpiryMode === 'follow_mother' && childDb.childExpiryOffsetDays !== 0) {
+      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持子链接前后天数偏移，请将偏移调回 0 天。' };
+    }
+    if (!preservesUntilEventEnd && childDb.childExpiryMode === 'custom' && childDb.childExpiryExactAt !== null) {
+      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持为派生子链接指定具体日期时间，请改用天数或长期有效。' };
+    }
+    if (rules.showTeamName || !rules.showEventName) {
+      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持修改公开招单页名称显隐开关，请保持默认设置。' };
+    }
+  }
+  type ChildExpiryFields = Pick<CustomerPortalIntakeLinkPayloadInput,
+    'childExpiryMode' | 'childExpiryDays' | 'childExpiryOffsetDays' | 'childExpiryExactAt' | 'showTeamName' | 'showEventName'>;
+  let childExpiryFields: ChildExpiryFields;
+  if (supportsV050) {
+    const displayFields = { showTeamName: rules.showTeamName, showEventName: rules.showEventName };
+    childExpiryFields = preservesUntilEventEnd
       ? {
+          childExpiryMode: 'until_event_end',
+          childExpiryOffsetDays: 0,
+          childExpiryDays: null,
+          childExpiryExactAt: null,
+          ...displayFields,
+        }
+      : {
           childExpiryMode: childDb.childExpiryMode,
           childExpiryOffsetDays: childDb.childExpiryOffsetDays,
           childExpiryDays: childDb.childExpiryDays,
           childExpiryExactAt: childDb.childExpiryExactAt,
-          showTeamName: rules.showTeamName,
-          showEventName: rules.showEventName,
-        }
-      : childDb.childExpiryMode === 'follow_mother'
-        ? { childExpiryMode: 'inherit', childExpiryDays: null }
-        : childDb.childExpiryDays !== null
-          ? { childExpiryMode: 'days', childExpiryDays: childDb.childExpiryDays }
-          : { childExpiryMode: 'never', childExpiryDays: null };
+          ...displayFields,
+        };
+  } else if (preservesUntilEventEnd) {
+    childExpiryFields = { childExpiryMode: 'until_event_end', childExpiryDays: null };
+  } else if (childDb.childExpiryMode === 'follow_mother') {
+    childExpiryFields = { childExpiryMode: 'inherit', childExpiryDays: null };
+  } else if (childDb.childExpiryDays !== null) {
+    childExpiryFields = { childExpiryMode: 'days', childExpiryDays: childDb.childExpiryDays };
+  } else {
+    childExpiryFields = { childExpiryMode: 'never', childExpiryDays: null };
+  }
 
   const normalizedNotice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : rules.notice;
   if (rules.noticeMode === 'custom') {
@@ -2264,7 +2306,7 @@ function IntakeRuleEditor({
         expiryMode={rules.expiresAtIso ? 'exact_datetime' : 'never'}
         expiryExactAt={rules.expiresAtIso}
         defaultExpiryDays={context.supportsPortalV050Controls ? null : childDb.childExpiryDays}
-        intakeChildExpiryMode={childDb.childExpiryMode}
+        intakeChildExpiryMode={rules.preservedChildExpiryMode ?? childDb.childExpiryMode}
         intakeChildExpiryOffsetDays={childDb.childExpiryOffsetDays}
         intakeChildExpiryDays={childDb.childExpiryDays}
         intakeChildExpiryExactAt={childDb.childExpiryExactAt}
@@ -2333,7 +2375,7 @@ function IntakeRuleEditor({
               <span id={`${id}-child-expiry`}>派生子链接有效期</span>
               <ChildLinkExpiryTabs
                 value={rules.childExpiry}
-                onChange={childExpiry => patch({ childExpiry })}
+                onChange={childExpiry => patch({ childExpiry, preservedChildExpiryMode: null })}
                 motherExpiresAt={rules.expiresAtIso}
                 eventStartDate={context.eventStartDate}
                 eventEndDate={context.eventEndDate}
@@ -2341,6 +2383,11 @@ function IntakeRuleEditor({
                 disabled={busy}
                 idPrefix={`${id}-child-expiry`}
               />
+              {rules.preservedChildExpiryMode === 'until_event_end' && (
+                <small className="portal-page__hint" role="status">
+                  当前沿用旧版「直到活动结束」；点选上方标签可切换为新有效期规则。
+                </small>
+              )}
             </div>
             </div>
           </section>
@@ -3610,8 +3657,12 @@ function EventSettingsPanel({
     setShowProductQuickPresets(profile.showProductQuickPresets);
     setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
     setNotice({ ...toNoticeInput(profile.notice), images: safeImages });
-    setSourceProfileId(profile.profileId);
-    setSourceProfileName(profile.name);
+    // Event settings may only reference this event's profiles; a cross-event profile is copied by value
+    // and must not be submitted as `sourceProfileId` (the save RPC rejects it with 42501).
+    const isRemoteEvent = Boolean(profile.sourceEventId
+      && profile.sourceEventId.toLowerCase() !== scope.eventId.toLowerCase());
+    setSourceProfileId(isRemoteEvent ? null : profile.profileId);
+    setSourceProfileName(isRemoteEvent ? null : profile.name);
     setError('');
     attempt.current = undefined;
   };
@@ -3796,7 +3847,8 @@ function EventSettingsPanel({
       )}
 
       <div className="portal-page__settings-body">
-        <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" selectedId={sourceProfileId} loadedPreset={loadedPreset}
+        <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" scopeKind="existing_customer"
+          selectedId={loadedPreset?.profileId ?? sourceProfileId} loadedPreset={loadedPreset}
           accessMode={accessMode} defaultExpiryDays={resolvedDays === 'invalid' ? undefined : resolvedDays}
           expiryMode={resolvedDays === 'invalid' ? undefined : resolvedDays === null ? 'never' : 'days'}
           supportsPortalV050Controls={supportsPortalV050Controls}

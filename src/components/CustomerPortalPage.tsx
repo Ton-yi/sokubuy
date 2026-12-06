@@ -2444,7 +2444,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   }, []);
 
   useEffect(() => {
-    document.title = phase === 'ready' && portal ? `${portal.eventName} · 我的需求清单 · 即売会オーダーメイド`
+    document.title = phase === 'ready' && portal
+      ? (portal.showEventName === false || !portal.eventName.trim()
+        ? '我的需求清单 · 即売会オーダーメイド'
+        : `${portal.eventName} · 我的需求清单 · 即売会オーダーメイド`)
       : phase === 'invalid' ? '分享链接不可用 · 即売会オーダーメイド' : '客户需求清单 · 即売会オーダーメイド';
   }, [phase, portal]);
 
@@ -3081,12 +3084,15 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           </button>
         </nav>
       ) : null;
+  // Claimed child portals may hide the event name; never render an empty title.
+  const visibleEventTitle = portal && portal.showEventName !== false && portal.eventName.trim()
+    ? portal.eventName : '我的需求清单';
 
   return <main className="customer-portal" data-ui-root="" data-ui-scene={portalScene} data-portal-mode={portal.accessMode}
     data-portal-state={portalState} data-active-tab={effectiveTab}>
     <PortalTopbar scene={portalScene}>
       <div className="customer-portal__identity">
-        <strong className="customer-portal__event" title={portal.eventName}>{portal.eventName}</strong>
+        <strong className="customer-portal__event" title={visibleEventTitle}>{visibleEventTitle}</strong>
         <span className="customer-portal__customer">
           <span title={displayCustomerName}>{displayCustomerName}</span> 的需求清单
         </span>
