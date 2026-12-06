@@ -20,14 +20,13 @@
 .task-entry-fields,
 .task-entry-products,
 .task-entry-product,
-.task-entry-note,
-.task-entry-advanced-fields {
+.task-entry-note {
   display: grid;
   gap: 11px;
   min-width: 0;
 }
 
-.mobile-sheet :is(.task-entry, .task-entry-fields, .task-entry-products, .task-entry-product, .task-entry-note, .task-entry-advanced-fields) {
+.mobile-sheet :is(.task-entry, .task-entry-fields, .task-entry-products, .task-entry-product, .task-entry-note) {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -164,8 +163,11 @@
   border-radius: var(--ui-r-sm);
   background-color: var(--ui-surface-lowest);
   color: var(--ui-ink);
+  /* Keep focused fields clear of the sticky action bar. */
+  scroll-margin-bottom: 72px;
   transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .task-entry :is(input, select, textarea):focus {
@@ -189,8 +191,7 @@
 
 .task-entry-location,
 .task-entry-location-row,
-.task-entry-pricing,
-.task-entry-name {
+.task-entry-pricing {
   display: grid;
   gap: 8px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -198,6 +199,10 @@
 
 .task-entry-location-row {
   align-items: start;
+}
+
+.task-entry-location-row[data-single-hall] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .task-entry-hall-field,
@@ -211,6 +216,25 @@
   text-overflow: ellipsis;
 }
 
+.task-entry-hall-badge {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  margin-left: auto;
+  padding: 1px 8px;
+  overflow: hidden;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Circle name ---------- */
 .task-entry-circle-row {
   display: grid;
   gap: 5px;
@@ -231,6 +255,13 @@
   align-items: center;
 }
 
+.task-entry-circle-heading-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .task-entry-circle-row > input {
   width: 100%;
   min-width: 0;
@@ -241,6 +272,137 @@
   border-color: var(--ui-danger-border);
 }
 
+.task-entry-collapse {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ui-r-pill);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-collapse:hover:not(:disabled) {
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+}
+
+/* ---------- Compact info strip (circle name / booth note) ---------- */
+.task-info-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
+  font-size: 0.76rem;
+  text-align: left;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+button.task-info-strip {
+  cursor: pointer;
+}
+
+button.task-info-strip:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background-color: var(--ui-surface-high);
+}
+
+button.task-info-strip:focus-visible,
+.task-info-strip__main:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.task-info-strip[data-muted] {
+  border-style: solid;
+  background-color: transparent;
+  color: var(--ui-ink-muted);
+}
+
+.task-info-strip__main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: text;
+}
+
+.task-info-strip__label {
+  flex: none;
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.task-info-strip__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.task-info-strip[data-muted] .task-info-strip__value,
+.task-info-strip__value[data-empty] {
+  color: var(--ui-ink-muted);
+  font-weight: 400;
+}
+
+.task-info-strip__meta {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.66rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.task-info-strip__actions,
+.task-info-strip__popover {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.task-entry-booth-note {
+  display: grid;
+  min-width: 0;
+}
+
+.task-entry-booth-note-strip {
+  font: inherit;
+  font-size: 0.76rem;
+}
+
+/* ---------- Combobox ---------- */
 .task-entry-combo {
   position: relative;
   display: grid;
@@ -328,7 +490,8 @@
 }
 
 .task-entry-combo-input,
-.task-entry-note-input {
+.task-entry-note-input,
+.task-entry-price-input {
   position: relative;
 }
 
@@ -422,6 +585,68 @@
   line-height: 1.5;
 }
 
+/* ---------- Customer quick chips ---------- */
+.task-entry-customer {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-entry-customer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-height: 26px;
+  overflow: hidden;
+}
+
+.task-entry-customer-chip {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 12em;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-customer-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.task-entry-customer-chip:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background-color: var(--ui-surface-high);
+}
+
+.task-entry-customer-chip[data-selected] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.task-entry-customer-chip:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Products ---------- */
 .task-entry-product {
   gap: 8px;
   border: 1px solid var(--ui-border-hairline);
@@ -430,58 +655,235 @@
   padding: 10px;
 }
 
-.task-entry-remove-product {
-  margin-left: auto;
+.task-entry-product-title {
+  justify-content: space-between;
+  min-width: 0;
 }
 
-.task-entry-name {
-  grid-template-columns: minmax(0, 1fr) auto;
+.task-entry-product-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
-.task-entry-quick,
-.task-entry-add-product {
+.task-entry-quick {
+  position: relative;
   display: inline-grid;
   place-items: center;
-  min-height: 36px;
+  height: 22px;
+  padding: 0 9px;
   border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-sm);
-  padding: 0 10px;
+  border-radius: var(--ui-r-pill);
   color: var(--ui-ink-secondary);
   background-color: var(--ui-surface-lowest);
-  font-size: 0.74rem;
+  font-size: 0.68rem;
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
+  cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
     color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.task-entry-add-product {
+.task-entry-quick[data-active] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.task-entry-inline-upload {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-inline-upload:hover:not(:disabled) {
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+}
+
+.task-entry-inline-upload:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.task-entry-pricing {
+  align-items: end;
+}
+
+.task-entry-pricing-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.task-entry-pricing-field > label {
+  flex-direction: row;
+}
+
+.task-entry-pricing input,
+.task-entry-cap-expand input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+}
+
+.task-entry-price-input > input {
+  padding-right: 38px;
+}
+
+.task-entry-cap-toggle {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: transform var(--ui-dur-base) var(--ui-ease-spring),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-cap-toggle:hover:not(:disabled) {
+  color: var(--ui-accent-soft-fg);
   background-color: var(--ui-accent-soft);
   border-color: var(--ui-accent-soft-border);
+}
+
+.task-entry-cap-toggle[data-open] {
+  transform: translateY(-50%) rotate(45deg);
   color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.task-entry-cap-toggle:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.task-entry-cap-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-top: -8px;
+  opacity: 0;
+  transition: grid-template-rows var(--ui-dur-base) var(--ui-ease-spring),
+    margin-top var(--ui-dur-base) var(--ui-ease-spring),
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-cap-expand[data-open] {
+  grid-template-rows: 1fr;
+  margin-top: 0;
+  opacity: 1;
+}
+
+.task-entry-cap-expand__inner {
+  min-height: 0;
+  overflow: hidden;
+  /* Leave room for the focus ring inside the clipped area. */
+  padding: 3px;
+  margin: -3px;
+}
+
+.task-entry-cap-expand label {
+  max-width: calc(50% - 4px);
+}
+
+.task-entry-remove-product {
+  margin-left: 0;
+}
+
+.task-entry-products-footer {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Base style is shared with ManagedProductFields' icon-only add button. */
+.task-entry-add-product {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-products-footer .task-entry-add-product {
+  width: 100%;
+  padding: 0 12px;
 }
 
 .task-entry-add-product:hover:not(:disabled) {
   background-color: var(--ui-accent-soft-hover);
 }
 
-.task-entry-pricing {
-  grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1fr) 36px;
-  align-items: end;
+.task-entry-add-product:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
-.task-entry-pricing > span {
-  align-self: end;
-  min-height: 36px;
-  display: grid;
-  place-items: center;
+.task-entry-products-summary {
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-entry-products-summary-pending {
   color: var(--ui-ink-muted);
-  font-size: 0.95rem;
+  font-weight: 500;
 }
 
+/* ---------- Notes ---------- */
 .task-entry-note {
   gap: 5px;
+}
+
+.task-entry-note-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-entry-note-heading > label {
+  flex-direction: row;
 }
 
 .task-entry-catalog-images {
@@ -508,6 +910,18 @@
 
 .task-entry-note-input:not(:has(> .task-entry-icon)) textarea {
   padding-bottom: 8px;
+}
+
+/* Image drag highlight: solid accent border only — never a dashed dropzone. */
+.task-entry-note-input[data-drag-over] textarea {
+  border-style: solid;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 55%, var(--ui-surface-lowest));
+}
+
+.task-entry-note-input[data-drag-over] .task-entry-icon {
+  color: var(--ui-accent);
 }
 
 .task-entry-note-input .task-entry-icon {
@@ -557,24 +971,42 @@
   font-size: 0.72rem;
 }
 
+/* ---------- Draft image thumbnails ---------- */
 .task-entry-images {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .task-entry-images li:not(.task-entry-images__toggle) {
   position: relative;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
   width: 54px;
   height: 54px;
+}
+
+.task-entry-image-thumb {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-xs);
   background-color: var(--ui-surface-base);
   color: var(--ui-ink-muted);
   font-size: 0.64rem;
+  cursor: zoom-in;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-image-thumb:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+}
+
+.task-entry-image-thumb:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
 }
 
 .task-entry-images img {
@@ -583,14 +1015,14 @@
   object-fit: cover;
 }
 
-.task-entry-images li > span {
+.task-entry-image-thumb > span {
   padding: 4px;
   overflow-wrap: anywhere;
 }
 
 .task-entry-images__toggle { align-self: center; }
 
-.task-entry-images .task-entry-icon {
+.task-entry-images .task-entry-image-remove {
   position: absolute;
   top: 2px;
   right: 2px;
@@ -601,37 +1033,30 @@
   color: var(--ui-ink);
 }
 
-.task-entry-advanced {
-  border-top: 1px solid var(--ui-border-hairline);
-  padding-top: 8px;
+/* Enlarge the remove button's hit area without growing its visual footprint. */
+.task-entry-images .task-entry-image-remove::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
 }
 
-.task-entry-advanced summary {
-  color: var(--ui-ink-muted);
-  cursor: pointer;
-  font-size: 0.74rem;
-  font-weight: 600;
-}
-
-.task-entry-advanced-fields {
-  gap: 8px;
-  margin-top: 9px;
-}
-
-.task-entry-advanced-fields label {
-  overflow-wrap: anywhere;
-}
-
+/* ---------- Sticky action bar ---------- */
 .task-entry-actions {
   position: sticky;
   bottom: 0;
   z-index: 3;
-  flex-wrap: wrap;
+  container-type: inline-size;
+  justify-content: space-between;
   margin-top: auto;
   margin-inline: -16px;
   margin-bottom: -16px;
-  padding: 10px 16px;
-  background-color: color-mix(in oklch, var(--ui-card-bg) 92%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 7px 16px;
+  background-color: color-mix(in oklch, var(--ui-card-bg) 86%, transparent);
   backdrop-filter: var(--ui-drawer-blur);
   -webkit-backdrop-filter: var(--ui-drawer-blur);
   border-top: 1px solid var(--ui-border-hairline);
@@ -639,17 +1064,247 @@
   border-bottom-right-radius: var(--ui-r-lg);
 }
 
+.task-entry-actions-continue,
+.task-entry-actions-primary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-entry-actions-primary {
+  flex: none;
+  margin-left: auto;
+}
+
+/* 同摊继续／同客继续: quiet pill buttons that never outweigh the primary action. */
+.task-entry-continue-btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+/* Enlarged hit area without growing the visual footprint. */
+.task-entry-continue-btn::before {
+  content: '';
+  position: absolute;
+  inset: -4px -2px;
+}
+
+.task-entry-continue-btn[data-preferred] {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-ink);
+}
+
+.task-entry-continue-btn:hover:not(:disabled) {
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+}
+
+.task-entry-continue-btn:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.task-entry-continue-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.task-entry-continue-btn[data-busy] {
+  cursor: progress;
+  opacity: 0.8;
+}
+
+.task-entry-saved-banner {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-ok-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  box-shadow: 0 6px 18px var(--ui-shadow-color);
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity var(--ui-dur-base) var(--ui-ease-snappy),
+    transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.task-entry-saved-banner:not([data-visible]) {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+
+.task-entry-saved-banner > svg {
+  flex: none;
+}
+
+.task-entry-saved-banner__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.task-entry-saved-banner__badge {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-ok-border);
+  border-radius: var(--ui-r-pill);
+  background-color: color-mix(in oklch, var(--ui-ok-bg) 60%, var(--ui-surface-lowest));
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.task-entry-kbd {
+  margin-left: 2px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in oklch, currentColor 28%, transparent);
+  border-radius: var(--ui-r-xs);
+  font-family: var(--ui-font-mono);
+  font-size: 0.62rem;
+  font-weight: 500;
+  line-height: 1.5;
+  opacity: 0.78;
+}
+
+@container (max-width: 420px) {
+  .task-entry-kbd {
+    display: none;
+  }
+}
+
 @media (max-width: 850px) {
   .task-entry-actions {
     margin-inline: -12px;
     margin-bottom: -14px;
-    padding: 10px 12px;
+    padding: 7px 12px;
   }
 }
 
+/* Mobile sheet: one compact, quiet row — continue pills left, primary right. */
+.task-entry-actions[data-layout='sheet'] {
+  padding: 6px 12px calc(7px + env(safe-area-inset-bottom));
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 94%, transparent);
+}
+
+.task-entry-actions[data-layout='sheet'] .task-entry-continue-btn {
+  height: 34px;
+}
+
+.task-entry-actions[data-layout='sheet'] .task-entry-actions-primary > button {
+  min-height: 36px;
+  padding-inline: 12px;
+  font-size: 0.78rem;
+  border-radius: var(--ui-r-pill);
+}
+
+/* ---------- Touch / mobile sheet refinements ---------- */
 @media (max-width: 640px) {
   .task-entry :is(input, select, textarea) {
     font-size: 16px;
+  }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .task-info-strip {
+    min-height: 40px;
+  }
+
+  .task-entry-quick {
+    height: 28px;
+    padding: 0 11px;
+    font-size: 0.72rem;
+  }
+
+  .task-entry-collapse {
+    min-height: 28px;
+  }
+}
+
+.mobile-sheet .task-info-strip {
+  min-height: 40px;
+}
+
+.mobile-sheet .task-entry-quick {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 0.72rem;
+}
+
+/* Quick chips on touch layouts: one horizontally scrollable row with a fading right edge.
+   The vertical padding keeps room for each chip's enlarged hit area inside the scroller. */
+.mobile-sheet .task-entry-customer-chips {
+  flex-wrap: nowrap;
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 9px;
+  margin-block: -9px;
+  padding-right: 24px;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  -webkit-mask-image: linear-gradient(to right, var(--ui-ink) calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, var(--ui-ink) calc(100% - 28px), transparent);
+}
+
+@media (max-width: 640px) {
+  .task-entry-customer-chips {
+    flex-wrap: nowrap;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-block: 9px;
+    margin-block: -9px;
+    padding-right: 24px;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(to right, var(--ui-ink) calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, var(--ui-ink) calc(100% - 28px), transparent);
+  }
+}
+
+.task-entry-customer-chips::-webkit-scrollbar {
+  display: none;
+}
+
+/* 44px touch target around each chip / quick toggle, without changing the visual size. */
+.mobile-sheet :is(.task-entry-customer-chip, .task-entry-quick)::before {
+  content: '';
+  position: absolute;
+  inset: -9px -2px;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  :is(.task-entry-customer-chip, .task-entry-quick)::before {
+    content: '';
+    position: absolute;
+    inset: -9px -2px;
   }
 }
 

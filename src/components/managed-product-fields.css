@@ -20,6 +20,67 @@
   color: var(--ui-ink-secondary);
 }
 
+/* Inline image upload button inside the product-name combobox (right side). */
+.managed-product-upload-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-ink-muted);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.managed-product-upload-btn:hover:not(:disabled),
+.managed-product-upload-btn:focus-visible {
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+}
+
+.managed-product-upload-btn:focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: 1px;
+}
+
+.managed-product-upload-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+[data-ui-scene='expressive'] .managed-product-upload-btn {
+  width: 34px;
+  height: 34px;
+}
+
+@media (max-width: 640px) {
+  .managed-product-upload-btn {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+/* Order-note textarea: solid accent highlight while an image drag hovers it. */
+.booth-edit-note-input[data-drag-over] > textarea {
+  border-style: solid;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 55%, var(--ui-surface-lowest));
+}
+
+.booth-edit-note-input[data-drag-over] > .booth-edit-note-upload {
+  color: var(--ui-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .managed-product-upload-btn { transition: none; }
+}
+
 .managed-product-pricing {
   display: grid;
   gap: 7px;

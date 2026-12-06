@@ -1,7 +1,7 @@
 @media (max-width: 859px) {
   .task-management[data-adaptive-mode='mobile'] {
     gap: 10px;
-    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
   }
 
   .task-management-header {
@@ -189,16 +189,17 @@
     inset-inline: 0;
     bottom: 0;
     gap: 8px;
-    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    padding: 5px 12px calc(5px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--ui-border-hairline);
-    background: var(--ui-surface-glass-strong);
-    backdrop-filter: blur(16px);
-    color: var(--ui-ink-secondary);
-    font-size: .8rem;
+    background: color-mix(in oklch, var(--ui-surface-lowest) 88%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: var(--ui-ink-muted);
+    font-size: .72rem;
   }
   .tm-thumb-bar[data-selected] { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
   .tm-thumb-bar > :first-child { margin-right: auto; }
-  .tm-thumb-bar button { min-height: 42px; border-radius: var(--ui-r-pill); }
+  .tm-thumb-bar button { min-height: 34px; padding-inline: 11px; font-size: .76rem; border-radius: var(--ui-r-pill); }
 
   .task-management.tm-sheet-detail {
     display: grid;
@@ -214,7 +215,7 @@
     max-width: 100%;
     box-sizing: border-box;
   }
-  .tm-sheet-detail :is(.booth-edit-actions, .task-entry-actions, .live-field-detail-actions) { flex-wrap: wrap; }
+  .tm-sheet-detail :is(.booth-edit-actions, .live-field-detail-actions) { flex-wrap: wrap; }
   .mobile-sheet .task-management-batch-header h2,
   .mobile-sheet .task-management-batch-header > button { display: none; }
   .mobile-sheet .task-entry-heading,

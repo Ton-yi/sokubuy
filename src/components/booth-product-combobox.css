@@ -11,20 +11,69 @@
   box-sizing: border-box;
 }
 
-.booth-product-combo[data-has-chevron] > input.booth-product-combo__input,
-.customer-portal-detail .booth-product-combo[data-has-chevron] > input.booth-product-combo__input {
-  padding-right: 34px;
+/* Right-side inline slot width: one control (adornment or chevron) vs. both. */
+.booth-product-combo:is([data-has-chevron], [data-has-adornment]) {
+  --booth-combo-end-pad: 36px;
+}
+
+.booth-product-combo[data-has-chevron][data-has-adornment] {
+  --booth-combo-end-pad: 68px;
+}
+
+[data-ui-scene='expressive'] .booth-product-combo:is([data-has-chevron], [data-has-adornment]) {
+  --booth-combo-end-pad: 42px;
+}
+
+[data-ui-scene='expressive'] .booth-product-combo[data-has-chevron][data-has-adornment] {
+  --booth-combo-end-pad: 80px;
+}
+
+.booth-product-combo:is([data-has-chevron], [data-has-adornment]) > input.booth-product-combo__input,
+.customer-portal-detail .booth-product-combo:is([data-has-chevron], [data-has-adornment]) > input.booth-product-combo__input {
+  padding-right: var(--booth-combo-end-pad);
+}
+
+.booth-product-combo__end {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.booth-product-combo__divider {
+  width: 1px;
+  height: 16px;
+  background-color: var(--ui-border-hairline);
+  flex: none;
+}
+
+/* Image drag hover: solid accent frame + soft tint. */
+.booth-product-combo[data-drag-over] > input.booth-product-combo__input {
+  border-style: solid;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 55%, var(--ui-surface-lowest));
+}
+
+.booth-product-combo[data-drag-over] .booth-product-combo__end > button {
+  color: var(--ui-accent);
+}
+
+/* Let the drag keep targeting the input while it passes over the inline buttons. */
+.booth-product-combo[data-drag-over] .booth-product-combo__end {
+  pointer-events: none;
 }
 
 .booth-product-combo__arrow {
-  position: absolute;
-  top: 50%;
-  right: 5px;
-  transform: translateY(-50%);
+  position: static;
+  flex: none;
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: var(--ui-r-xs);
@@ -167,7 +216,25 @@
   min-height: 40px;
 }
 
+[data-ui-scene='expressive'] .booth-product-combo__arrow {
+  width: 34px;
+  height: 34px;
+}
+
 @media (max-width: 640px) {
+  .booth-product-combo:is([data-has-chevron], [data-has-adornment]) {
+    --booth-combo-end-pad: 42px;
+  }
+
+  .booth-product-combo[data-has-chevron][data-has-adornment] {
+    --booth-combo-end-pad: 80px;
+  }
+
+  .booth-product-combo__arrow {
+    width: 34px;
+    height: 34px;
+  }
+
   .booth-product-combo__input {
     font-size: 16px;
     min-height: 40px;

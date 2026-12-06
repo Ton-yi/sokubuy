@@ -168,9 +168,10 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
     countImages,
     onChange: nextImages => onChange({ noteImages: nextImages }),
   });
-  return <div className="booth-edit-note" {...imageInputEvents(pictures.add, disabled)}>
+  const [noteDragOver, setNoteDragOver] = useState(false);
+  return <div className="booth-edit-note" {...imageInputEvents(pictures.add, disabled, { onDragStateChange: setNoteDragOver })}>
     <label htmlFor={noteId}>客户订单备注</label>
-    <div className="booth-edit-note-input">
+    <div className="booth-edit-note-input" data-drag-over={noteDragOver ? '' : undefined}>
       <textarea
         id={noteId}
         rows={2}
@@ -238,23 +239,28 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
   }
   const pictures = useManagementPictures({ value: value.productImages, label: '商品图', disabled,
     onChange: productImages => onChange({ productImages }) });
+  const [nameDragOver, setNameDragOver] = useState(false);
 
   return <div className="managed-product-fields">
     <div className="managed-product-name-label">
       <label htmlFor={nameId}>商品名称</label>
-      {!disabled && <button type="button" className="task-entry-icon" aria-label="上传商品图" title="上传商品图，也可在商品名称中粘贴或拖入图片"
-        onClick={() => fileInput.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
     </div>
     <BoothProductNameCombobox
       id={nameId}
       autoFocus={autoFocus}
       value={value.itemName}
       products={existingProducts ?? []}
-      placeholder="输入商品名"
+      placeholder={disabled ? '输入商品名' : '输入商品名，可粘贴或拖入商品图'}
       maxLength={300}
       disabled={disabled}
       readOnly={lockDemand}
-      {...imageInputEvents(pictures.add, disabled)}
+      endAdornment={disabled ? undefined : <button type="button" className="managed-product-upload-btn"
+        aria-label="上传商品图" title="上传商品图，也可在商品名称中粘贴或拖入图片"
+        onMouseDown={event => event.preventDefault()}
+        onPointerDown={event => event.preventDefault()}
+        onClick={() => fileInput.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
+      dragOver={nameDragOver}
+      {...imageInputEvents(pictures.add, disabled, { onDragStateChange: setNameDragOver })}
       onChange={itemName => onChange({ itemName })}
       onSelectProduct={product => onChange({ itemName: product.name,
         ...(product.referenceUnitPriceMinor != null ? { referencePrice: String(product.referenceUnitPriceMinor) } : {}) })}

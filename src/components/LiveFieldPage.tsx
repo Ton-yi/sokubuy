@@ -5,6 +5,8 @@ import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, Eye, ImageDown, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, PenLine, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { mergeBoothExistingProducts, type BoothExistingProduct } from '../lib/booth-product-catalog.ts';
+import { customerNameKey, normalizeCustomerName } from '../lib/customer-selection-memory.ts';
 import { buildFieldBoothExistingMetaIndex } from '../lib/tweet-ai-entry-adapters.ts';
 import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromFieldRow, comparisonScopeLabels,
   isComparisonFiltersClean, matchesComparisonFilters, type ComparisonFilters, type ComparisonKind } from '../lib/comparison-filters.ts';
@@ -541,6 +543,34 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     () => buildFieldBoothExistingMetaIndex(rows, chatBooths.entries, mapId),
     [rows, chatBooths.entries, mapId],
   );
+  const temporaryCustomerStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const clean = normalizeCustomerName(row.customerName);
+      const key = customerNameKey(clean);
+      if (!key) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (!seen.has(key)) {
+        seen.add(key);
+        names.push(clean);
+      }
+    }
+    return { names, counts };
+  }, [rows]);
+  const getTemporaryBoothProducts = useCallback((targetBoothId: string): readonly BoothExistingProduct[] => {
+    if (!targetBoothId) return [];
+    const joined = Array.from(joinedBooths.values()).find(entry => entry.id === targetBoothId);
+    const matched = rows.filter(row => {
+      if (joined) {
+        return row.eventBoothId === joined.id
+          || (row.joinedBoothIds != null && joined.halves.every(half => row.joinedBoothIds!.includes(half.id)));
+      }
+      return !row.joinedBoothIds && row.eventBoothId === targetBoothId;
+    });
+    return mergeBoothExistingProducts({ rows: matched });
+  }, [rows, joinedBooths]);
 
   const mapMarks = useFieldBoothMarks(client, { teamId, eventId, userId, mapId }, tab === 'map' && Boolean(activity) && !dayWithoutMap && !accessLost);
   useEffect(() => {
@@ -3130,6 +3160,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         busy={busy}
         canManageEvent={Boolean(canManageEvent)}
         boothMetaIndex={temporaryBoothMetaIndex}
+        customerCandidates={temporaryCustomerStats.names}
+        customerTaskCounts={temporaryCustomerStats.counts}
+        getBoothExistingProducts={getTemporaryBoothProducts}
         aiExpanded={tempOrderAiExpanded}
         onAiExpandedChange={setTempOrderAiExpanded}
         onAiDraftStateChange={setTempOrderAiHasDraft}
