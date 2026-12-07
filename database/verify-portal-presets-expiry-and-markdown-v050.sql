@@ -69,6 +69,7 @@ declare
   ev2 uuid := gen_random_uuid();
   owner_id uuid := gen_random_uuid();
   guest_ev2 uuid := gen_random_uuid();
+  revoked_lead uuid := gen_random_uuid();
 
   secret_team_name constant text := 'SecretTeamNameV050';
   secret_ev1_name constant text := 'SecretEventOneV050';
@@ -101,11 +102,12 @@ declare
   offset_val integer;
   combo record;
 begin
-  insert into auth.users(id, is_anonymous) values (owner_id, false), (guest_ev2, false);
+  insert into auth.users(id, is_anonymous) values (owner_id, false), (guest_ev2, false), (revoked_lead, false);
   insert into public.teams(id, name, created_by) values (v_team, secret_team_name, owner_id);
   insert into public.team_members(team_id, user_id, role, membership_kind, status, display_name) values
     (v_team, owner_id, 'owner', 'member', 'active', 'Owner'),
-    (v_team, guest_ev2, 'member', 'event_guest', 'active', 'Guest Ev2');
+    (v_team, guest_ev2, 'member', 'event_guest', 'active', 'Guest Ev2'),
+    (v_team, revoked_lead, 'member', 'member', 'active', 'Revoked Lead');
 
   insert into public.events(team_id, id, name, membership_mode) values
     (v_team, ev1, secret_ev1_name, 'selected'),
@@ -117,7 +119,9 @@ begin
   insert into public.event_members(team_id, event_id, user_id, role, status) values
     (v_team, ev1, owner_id, 'owner', 'active'),
     (v_team, ev2, owner_id, 'owner', 'active'),
-    (v_team, ev2, guest_ev2, 'lead', 'active');
+    (v_team, ev2, guest_ev2, 'lead', 'active'),
+    (v_team, ev1, revoked_lead, 'lead', 'revoked'),
+    (v_team, ev2, revoked_lead, 'lead', 'active');
 
   -- ==========================================================================
   -- A. 3-scope profile isolation, full expiry modes, label rejection, teamProfiles
@@ -292,6 +296,15 @@ begin
     and listing#>>'{teamProfiles,0,profileId}' = p_ev2::text
     and strpos((listing->'teamProfiles')::text, secret_ev1_name) = 0,
     'Guest manager leaked cross-event teamProfiles: ' || (listing->'teamProfiles')::text;
+
+  -- Formal team member whose Event 1 lead membership was REVOKED MUST NOT see Event 1 profiles when listing Event 2!
+  perform pg_temp.set_actor(revoked_lead);
+  listing := public.list_customer_portal_links(v_team, ev2);
+  assert jsonb_array_length(listing->'profiles') = 1
+    and jsonb_array_length(listing->'teamProfiles') = 1
+    and listing#>>'{teamProfiles,0,profileId}' = p_ev2::text
+    and strpos((listing->'teamProfiles')::text, secret_ev1_name) = 0,
+    'Revoked event lead leaked cross-event teamProfiles: ' || (listing->'teamProfiles')::text;
 
   -- ==========================================================================
   -- B. Public Intake: follow_mother (-3, 0, +5), long-term mother + offset,

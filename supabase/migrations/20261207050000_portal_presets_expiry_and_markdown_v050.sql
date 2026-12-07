@@ -1176,11 +1176,7 @@ begin
                     and tm.status = 'active'
                     and tm.role in ('owner', 'admin')
                 )
-                or exists (
-                  select from public.event_members em
-                  where (em.team_id, em.event_id, em.user_id) = (p_team_id, p.event_id, v_actor)
-                    and em.role in ('owner', 'lead')
-                )
+                or private.can_manage_event(p_team_id, p.event_id)
               )
             )
           )
