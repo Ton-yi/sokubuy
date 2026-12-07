@@ -1,14 +1,25 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarCheck, ChevronDown, ImageDown, ListTodo, LockKeyhole, RotateCcw, Search, ShoppingBag, X } from 'lucide-react';
-import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
-import { formalDayLabel, signedFormalMoney } from '../lib/field-formal-settlement.ts';
 import {
-  desktopLedgerIsFrozen, desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue, desktopLedgerMetrics,
+  Boxes, CalendarCheck, CalendarDays, ImageDown, ListTodo, LockKeyhole, RotateCcw, Search, ShoppingBag, User, X,
+} from 'lucide-react';
+import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
+import { formalDayLabel } from '../lib/field-formal-settlement.ts';
+import {
+  desktopLedgerIsFrozen, desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue,
   desktopLedgerPurchaseStatus, desktopLedgerStatus, desktopPurchaseStatusFilters, desktopPurchaseStatusLabel,
   desktopQueueKinds, type DesktopPurchaseStatusFilter, type DesktopQueueKind,
 } from '../lib/desktop-reconciliation.ts';
-import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromLedgerLine,
-  comparisonScopeLabels, matchesComparisonFilters, normalizeComparisonKeys, type ComparisonFilters } from '../lib/comparison-filters.ts';
+import {
+  DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonDiffLabels, comparisonFilterOptions, comparisonFromLedgerLine,
+  comparisonScopeLabels, isComparisonFiltersClean, matchesComparisonFilters, normalizeComparisonKeys,
+  type ComparisonDiffFilter, type ComparisonFilters,
+} from '../lib/comparison-filters.ts';
+import {
+  buildReconciliationMetricSlots, flattenReconciliationGroups, formatSignedYenDelta, groupReconciliationItems,
+  reconciliationGroupByOptions, reconciliationGroupItemFromLedgerLine, reconciliationLineDelta,
+  reconciliationQuantityDiffKind, summarizeReconciliationItems,
+  type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupBy, type ReconciliationMetricSlot,
+} from '../lib/reconciliation-grouped-view.ts';
 import { summaryRowsFromLedgerLines } from '../lib/reconciliation-summary-image.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
 import { matchesTaskSearch, taskSearchTerms } from '../lib/field-task-search.ts';
@@ -16,12 +27,11 @@ import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts
 import {
   buildVenueHallFilterGroups, shouldShowDayFilter, shouldShowHallFilter,
 } from '../lib/task-management-filters.ts';
-import { Button } from '../ui/index.ts';
-import { DesktopLedgerDayActions, DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
-import FieldFormalSettlement from './FieldFormalSettlement.tsx';
-import { BoothInfoLink, ComparisonFilterControls } from './FieldSettlementReview.tsx';
+import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
+import { DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
+import { DesktopAllocationModal, DesktopSettlementModal } from './DesktopReconciliationModals.tsx';
+import { BoothInfoLink } from './FieldSettlementReview.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
-import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import FilterPopoverSelect from './FilterPopoverSelect.tsx';
 import ReconciliationCustomerSelect from './ReconciliationCustomerSelect.tsx';
 import { useDesktopLedgerSelection, useDesktopReconciliation } from './useDesktopReconciliation.ts';
@@ -45,10 +55,23 @@ type Props = {
   refreshKey?: number;
 };
 
+type ShareTarget = { kind: 'visible' } | { kind: 'customer'; key: string };
+
 const all = 'all';
 const undated = 'undated';
 const collator = new Intl.Collator('zh-Hans', { numeric: true, sensitivity: 'base' });
 const hallKey = (venue: string | null, hall: string | null) => JSON.stringify([venue ?? '', hall ?? '']);
+const diffFilters: readonly ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
+const anomalyTones: Record<ReconciliationAnomalyKind, 'warn' | 'danger' | 'info'> = {
+  pending_allocation: 'warn',
+  pending_correction: 'info',
+  pending_price: 'warn',
+  pending_review: 'info',
+  shortage: 'warn',
+  overbuy: 'info',
+  diff: 'warn',
+  unrecorded: 'danger',
+};
 
 function compareLines(a: ReconciliationLine, b: ReconciliationLine) {
   return collator.compare(a.eventDay ?? '', b.eventDay ?? '') || collator.compare(a.venueName ?? '', b.venueName ?? '')
@@ -56,8 +79,119 @@ function compareLines(a: ReconciliationLine, b: ReconciliationLine) {
     || collator.compare(a.itemName, b.itemName) || a.requestId.localeCompare(b.requestId);
 }
 
-function unknownLabel(unknown: number) {
-  return unknown > 0 ? `${unknown} 项金额待定` : undefined;
+function deltaTone(delta: bigint | null) {
+  if (delta === null) return undefined;
+  return delta > 0n ? 'positive' : delta < 0n ? 'negative' : undefined;
+}
+
+/** One flat KPI cell. `onCycle` is reserved for click-to-cycle between `slot.cycleCandidates`. */
+function MetricSlot({ slot, onCycle }: { slot: ReconciliationMetricSlot; onCycle?: (slotId: string) => void }) {
+  const cyclable = Boolean(onCycle) && slot.cycleCandidates.length > 1;
+  const value = <span className={slot.mono ? 'ui-mono' : 'ui-num'}>{slot.formattedValue}</span>;
+  return <div className="desktop-ledger-metric" data-slot-id={slot.slotId} data-metric-key={slot.metricKey}
+    data-tone={slot.tone} data-cyclable={cyclable || undefined}>
+    <dt>
+      <span className="desktop-ledger-metric-label">{slot.label}</span>
+      {slot.tag && <span className="desktop-ledger-metric-tag">{slot.tag}</span>}
+    </dt>
+    <dd className="desktop-ledger-metric-value">
+      {cyclable && onCycle
+        ? <button type="button" className="desktop-ledger-metric-cycle" onClick={() => onCycle(slot.slotId)}
+          aria-label={`${slot.label}：${slot.formattedValue}。切换指标`}>{value}</button>
+        : value}
+    </dd>
+    {slot.caption && <dd className="desktop-ledger-metric-caption">{slot.caption}</dd>}
+  </div>;
+}
+
+function DeltaBadge({ delta }: { delta: bigint | null }) {
+  if (delta === null || delta === 0n) return null;
+  return <span className="desktop-ledger-delta ui-mono" data-tone={deltaTone(delta)}>{formatSignedYenDelta(delta)}</span>;
+}
+
+function GroupHeader({ group, canShare, onShare }: {
+  group: ReconciliationGroup<ReconciliationLine>;
+  canShare: boolean;
+  onShare: () => void;
+}) {
+  const primaryKind = group.anomalies.length > 0 ? group.anomalies[0] : undefined;
+  const anomaly = group.primaryAnomalyLabel && primaryKind
+    ? <span className="desktop-ledger-anomaly" data-tone={anomalyTones[primaryKind]}>{group.primaryAnomalyLabel}</span>
+    : null;
+  const totals = <div className="desktop-ledger-group-totals">
+    {anomaly}
+    <span className="desktop-ledger-group-total ui-mono" title="实付小计">{ledgerMoney(group.actualMinor)}</span>
+    <DeltaBadge delta={group.deltaMinor} />
+  </div>;
+
+  if (group.groupBy === 'booth') {
+    const fallbackLocation = [group.hallName, group.eventDay].filter(Boolean).join(' · ');
+    const location = group.locationLabel ?? (fallbackLocation || null);
+    return <header className="desktop-ledger-group-head" data-group-by="booth">
+      <div className="desktop-ledger-group-id">
+        <h3 className="desktop-ledger-group-title">
+          <span className="desktop-ledger-group-code ui-mono">{group.boothCode ?? '未定位摊位'}</span>
+          {group.boothName && <span className="desktop-ledger-group-name">{group.boothName}</span>}
+        </h3>
+        <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} />
+        {location && <small className="desktop-ledger-group-location ui-num">{location}</small>}
+      </div>
+      {totals}
+    </header>;
+  }
+
+  return <header className="desktop-ledger-group-head" data-group-by="customer">
+    <div className="desktop-ledger-group-id">
+      <span className="desktop-ledger-group-avatar" aria-hidden="true"><User size={13} /></span>
+      <h3 className="desktop-ledger-group-title">
+        <span className="desktop-ledger-group-name" data-unassigned={group.customerName === null || undefined}>{group.title}</span>
+      </h3>
+      <small className="desktop-ledger-group-location ui-num">{group.itemCount} 项</small>
+    </div>
+    <div className="desktop-ledger-group-totals">
+      {anomaly}
+      <span className="desktop-ledger-group-total ui-mono">{ledgerMoney(group.actualMinor)}</span>
+      <DeltaBadge delta={group.deltaMinor} />
+      <Button variant="ghost" size="sm" scene="crisp" className="desktop-ledger-group-share" disabled={!canShare}
+        aria-label={`生成 ${group.title} 的总结长图`} onClick={onShare}>
+        <ImageDown size={14} aria-hidden="true" /><span>总结长图</span>
+      </Button>
+    </div>
+  </header>;
+}
+
+function QuantityCell({ line }: { line: ReconciliationLine }) {
+  const effectiveQty = line.proposal ? line.proposal.quantity : line.quantity;
+  if (line.boothExpenseId) return <span className="desktop-ledger-qty-tag">摊位费</span>;
+  if (line.unallocatedItemId) {
+    return <span className="desktop-ledger-qty-tag ui-num" data-kind="unallocated">未分配 × {effectiveQty ?? '—'}</span>;
+  }
+  if (line.boothPricing?.pendingAllocation) {
+    return <span className="desktop-ledger-qty-alloc">
+      <span className="desktop-ledger-qty-alloc-badge">待分配</span>
+      <small className="ui-num">原需 {line.quantityRequested}</small>
+    </span>;
+  }
+  const qtyDiff = reconciliationQuantityDiffKind(line.quantityRequested, effectiveQty);
+  if (qtyDiff === 'pending') {
+    return <span className="desktop-ledger-qty-pending ui-num">原需 {line.quantityRequested} · 待记录</span>;
+  }
+  return <span className="desktop-ledger-qty-pill ui-mono" data-qty-diff={qtyDiff}
+    title={`原需 ${line.quantityRequested} → 实买 ${effectiveQty ?? '—'}`}>
+    <span>{line.quantityRequested}</span>
+    <span className="desktop-ledger-qty-arrow" aria-hidden="true">→</span>
+    <span>{effectiveQty ?? '—'}</span>
+  </span>;
+}
+
+function MoneyCell({ line }: { line: ReconciliationLine }) {
+  const delta = reconciliationLineDelta(line.plannedMinor, line.actualMinor, line.correctionMinor);
+  const proposed = line.proposal && line.proposal.amountMinor !== line.actualMinor ? line.proposal.amountMinor : undefined;
+  return <>
+    <span className="desktop-ledger-money ui-mono">{ledgerMoney(line.actualMinor)}</span>
+    {proposed !== undefined && <small className="desktop-ledger-money-proposal ui-mono">补正 → {ledgerMoney(proposed)}</small>}
+    <DeltaBadge delta={delta} />
+  </>;
 }
 
 export default function DesktopReconciliation({ scope, days, tasks, day, halls, selectedTaskId, onDayChange, onHallsChange,
@@ -68,10 +202,11 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const [purchaseStatus, setPurchaseStatus] = useState<DesktopPurchaseStatusFilter>('all');
   const [versionSelection, setVersionSelection] = useState<{ day: string | null; id: string | null }>();
   const [settlementOpen, setSettlementOpen] = useState(false);
+  const [allocationOpen, setAllocationOpen] = useState(false);
   const [filters, setFilters] = useState<ComparisonFilters>(() => ({ customer: [], hall: [], diff: 'all' }));
-  const [shareOpen, setShareOpen] = useState(false);
+  const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
+  const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const { theme } = useAppearance();
-  const settlementId = useId();
   const hallFilterId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -141,9 +276,14 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: selectedDay ?? null },
     terms.join(' '), active && Boolean(report));
   const taskMap = useMemo(() => new Map(tasks.map(task => [task.row.taskId, task])), [tasks]);
+  const maxPriceFor = (line: ReconciliationLine) => line.taskId ? taskMap.get(line.taskId)?.row.maxUnitPriceMinor ?? null : null;
   // The hall dimension stays with the workspace's own hall selector above; customer and difference apply here.
-  const lineKind = (line: ReconciliationLine) => classifyComparison(comparisonFromLedgerLine(line,
-    line.taskId ? taskMap.get(line.taskId)?.row.maxUnitPriceMinor : undefined)).kind;
+  const lineKind = (line: ReconciliationLine) => classifyComparison(comparisonFromLedgerLine(line, maxPriceFor(line))).kind;
+  const lineGroupItem = (line: ReconciliationLine) => reconciliationGroupItemFromLedgerLine(line, {
+    formal: formalForDay(line.eventDay),
+    comparisonKind: lineKind(line),
+    maxUnitPriceMinor: maxPriceFor(line),
+  });
   const lineMatchesFilters = (line: ReconciliationLine) => matchesComparisonFilters(
     { customerName: line.customerName, venueName: line.venueName, hallName: line.hallName, kind: lineKind(line) }, { ...filters, hall: all });
   const filterOptions = useMemo(() => comparisonFilterOptions(baseScoped, filters), [baseScoped, filters]);
@@ -177,12 +317,20 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   })();
   const allQueueForPurchaseStatusCount = kind === 'all' ? 0
     : searched.filter(line => desktopLedgerMatchesPurchaseStatus(line, purchaseStatus, linePurchaseContext(line))).length;
+
+  // Overview KPIs follow the day/hall scope only; grouping follows every active filter and the queue.
+  const overviewStats = summarizeReconciliationItems(baseScoped.map(lineGroupItem));
+  const metricSlots = buildReconciliationMetricSlots(overviewStats, { loading: !report });
+  const pendingAllocationCount = overviewStats.pendingAllocationReceiptCount;
+  const groups = groupReconciliationItems(rows.map(lineGroupItem), groupBy);
+  const orderedRows = flattenReconciliationGroups(groups);
+  const rowIndex = new Map(orderedRows.map((line, index) => [line.requestId, index]));
+
   const { current, previous, next, position, chooseLine, stepPrevious, stepNext, resetIndex } =
-    useDesktopLedgerSelection({ rows, selectedTaskId, onSelectTask });
+    useDesktopLedgerSelection({ rows: orderedRows, selectedTaskId, onSelectTask });
   const currentFormal = current && formalForDay(current.eventDay);
   const currentTask = current?.taskId ? taskMap.get(current.taskId) : undefined;
   const frozen = Boolean(current && desktopLedgerIsFrozen(current, currentFormal));
-  const metrics = desktopLedgerMetrics(baseScoped, formalForDay);
   const categoryLabel = desktopQueueKinds.find(([key]) => key === kind)?.[1] ?? '全部账目';
   const dayFormal = selectedDay === undefined ? undefined : formalForDay(selectedDay);
   const settleScope = dayFormal ?? report;
@@ -191,6 +339,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     revision: settleScope.revision,
     lines: lines.filter(line => line.eventDay === selectedDay),
   } : undefined;
+  const dayLabelFor = (value: string | null) => formalDayLabel(value, value ? days.indexOf(value) + 1 : undefined);
 
   const selectedDayInfo = selectedDay !== undefined ? settleScope?.days.find(item => item.day === selectedDay) : undefined;
   const settledDayCount = report ? report.days.filter(item => Boolean(item.latestVersion)).length : 0;
@@ -206,6 +355,8 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const settlementBadgeFrozen = Boolean(
     selectedDayInfo?.latestVersion || report?.legacyFinalized || (report && report.days.length > 0 && settledDayCount === report.days.length),
   );
+  const allocationAvailable = active && !versionId;
+  const filtersDirty = !isComparisonFiltersClean(filters) || selectedHalls.length > 0;
 
   useEffect(() => {
     if (active && !priorActive.current) pendingJump.current = selectedTaskId;
@@ -226,8 +377,8 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     onDayChange(value === undefined ? all : value ?? undated);
   }
 
-  function selectRow(line: ReconciliationLine, index: number) {
-    chooseLine(line, index);
+  function selectRow(line: ReconciliationLine) {
+    chooseLine(line, rowIndex.get(line.requestId));
     if (window.matchMedia('(max-width: 960px)').matches) {
       window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }));
     }
@@ -243,30 +394,48 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     setPurchaseStatus(value);
   }
 
+  function chooseGroupBy(value: ReconciliationGroupBy) {
+    resetIndex();
+    setGroupBy(value);
+  }
+
+  function resetFilters() {
+    resetIndex();
+    setFilters(DEFAULT_COMPARISON_FILTERS);
+    if (selectedHalls.length > 0) onHallsChange([]);
+  }
+
   const rowFeedback = feedback?.taskId && feedback.taskId === current?.taskId
     ? feedback.error ? { error: feedback.text } : { notice: feedback.text } : undefined;
   const settlementFeedback = settlementOpen && selectedDay !== undefined && settleScope && !feedback?.taskId ? feedback : undefined;
 
+  const shareGroup = shareTarget?.kind === 'customer' ? groups.find(group => group.key === shareTarget.key) : undefined;
+  const shareRows = shareTarget?.kind === 'customer' ? shareGroup?.items ?? [] : orderedRows;
+  const countLabel = groups.length > 0 && groupBy === 'booth'
+    ? `${groups.length} 摊 · ${orderedRows.length} 项`
+    : groups.length > 0 ? `${groups.length} 位客户 · ${orderedRows.length} 项` : `${orderedRows.length} 项`;
+
   return <section className="desktop-ledger" aria-label="桌面对照">
-    <header
-      className="desktop-ledger-heading desktop-ledger-surface"
-      data-no-context={(!showDayFilter && !showHallFilter) || undefined}
-    >
-      {(showDayFilter || showHallFilter) && <div className="desktop-ledger-context">
-        {showDayFilter && <label><span>活动日</span><select value={selectedDay === undefined ? all : selectedDay ?? undated} onChange={event => {
-          const value = event.target.value;
-          openDay(value === all ? undefined : value === undated ? null : value);
-        }}>
-          <option value={all}>全部活动日</option>
-          {calendar.map(value => <option key={value ?? undated} value={value ?? undated}>
-            {formalDayLabel(value, value ? days.indexOf(value) + 1 : undefined)}</option>)}
-        </select></label>}
-        {showHallFilter && <div className="desktop-ledger-context-field">
-          <label htmlFor={hallFilterId}>会场 / 展厅</label>
-          <FilterPopoverSelect
+    <header className="desktop-ledger-topbar desktop-ledger-surface">
+      <dl className="desktop-ledger-metric-strip" aria-label="对照状态概览" aria-busy={!report || undefined}>
+        {metricSlots.map(slot => <MetricSlot key={slot.slotId} slot={slot} />)}
+      </dl>
+      <div className="desktop-ledger-toolbar" role="group" aria-label="对照筛选与操作">
+        <div className="desktop-ledger-toolbar-filters">
+          {showDayFilter && <label className="desktop-ledger-day-chip" data-active={selectedDay !== undefined || undefined}>
+            <CalendarDays size={14} aria-hidden="true" />
+            <select aria-label="按活动日筛选" value={selectedDay === undefined ? all : selectedDay ?? undated} onChange={event => {
+              const value = event.target.value;
+              openDay(value === all ? undefined : value === undated ? null : value);
+            }}>
+              <option value={all}>全部活动日</option>
+              {calendar.map(value => <option key={value ?? undated} value={value ?? undated}>{dayLabelFor(value)}</option>)}
+            </select>
+          </label>}
+          {showHallFilter && <FilterPopoverSelect
             id={hallFilterId}
             multiple
-            variant="field"
+            variant="chip"
             scene="crisp"
             icon="building"
             values={selectedHalls}
@@ -278,32 +447,51 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
             searchAriaLabel="搜索会场或展厅"
             listboxLabel="会场与展厅列表"
             emptySearchText="没有匹配的会场或展厅"
-            onChange={next => {
+            onChange={nextHalls => {
               resetIndex();
-              onHallsChange(next);
+              onHallsChange(nextHalls);
             }}
-          />
-        </div>}
-      </div>}
-      <div className="desktop-ledger-settlement-trigger">
-        {settlementBadge && <span className="desktop-ledger-settlement-pill ui-num" data-frozen={settlementBadgeFrozen || undefined}>
-          {settlementBadgeFrozen && <LockKeyhole size={12} aria-hidden="true" />}
-          {settlementBadge}
-        </span>}
-        <Button
-          variant={settlementOpen ? 'tonal' : 'secondary'}
-          size="sm"
-          scene="crisp"
-          className="desktop-ledger-settlement-button"
-          aria-expanded={settlementOpen}
-          aria-controls={settlementId}
-          onClick={() => setSettlementOpen(value => !value)}
-        >
-          <CalendarCheck size={15} aria-hidden="true" />
-          <span>按日结算</span>
-          <ChevronDown size={14} className="desktop-ledger-settlement-chevron" aria-hidden="true" />
-        </Button>
+          />}
+          <ReconciliationCustomerSelect values={selectedCustomers} options={filterOptions.customers}
+            totalCount={baseScoped.length}
+            onChange={customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); }} />
+          <SegmentedControl<ComparisonDiffFilter> className="desktop-ledger-diff-seg" data-diff={filters.diff}
+            value={filters.diff} size="sm" scene="crisp" aria-label="与原需求的差异"
+            onValueChange={diff => { resetIndex(); setFilters(prev => ({ ...prev, diff })); }}>
+            {diffFilters.map(value => <SegmentedControlItem key={value} value={value}
+              data-tone={value === 'diff-only' ? 'warn' : value === 'identical' ? 'ok' : undefined}>
+              {comparisonDiffLabels[value]}
+            </SegmentedControlItem>)}
+          </SegmentedControl>
+          {filtersDirty && <button type="button" className="desktop-ledger-filter-reset" onClick={resetFilters}>
+            <RotateCcw size={12} aria-hidden="true" /><span>重置</span>
+          </button>}
+        </div>
+        <div className="desktop-ledger-toolbar-actions">
+          {allocationAvailable && pendingAllocationCount > 0 && <button type="button" className="desktop-ledger-alloc-button"
+            aria-haspopup="dialog" aria-label={`待分配商品：${pendingAllocationCount} 张收据`} onClick={() => setAllocationOpen(true)}>
+            <Boxes size={14} aria-hidden="true" />
+            <span>待分配</span>
+            <span className="desktop-ledger-alloc-count ui-num" aria-hidden="true">{pendingAllocationCount}</span>
+          </button>}
+          <Button variant="secondary" size="sm" scene="crisp" className="desktop-ledger-share-btn" aria-haspopup="dialog"
+            disabled={!report || orderedRows.length === 0} onClick={() => setShareTarget({ kind: 'visible' })}>
+            <ImageDown size={15} aria-hidden="true" /><span>生成总结长图</span>
+          </Button>
+          <Button variant="tonal" size="sm" scene="crisp" className="desktop-ledger-settlement-button" aria-haspopup="dialog"
+            onClick={() => setSettlementOpen(true)}>
+            <CalendarCheck size={15} aria-hidden="true" />
+            <span>按日结算</span>
+            {settlementBadge && <span className="desktop-ledger-settlement-pill ui-num" data-frozen={settlementBadgeFrozen || undefined}>
+              {settlementBadgeFrozen && <LockKeyhole size={11} aria-hidden="true" />}
+              {settlementBadge}
+            </span>}
+          </Button>
+        </div>
       </div>
+      {filters.diff !== 'all' && <p className="desktop-ledger-topbar-hint" data-diff={filters.diff}>
+        尚未记录的项目不算有差异，也不算完全一致，只在「全部」中显示。
+      </p>}
     </header>
 
     {error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">
@@ -313,74 +501,30 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     {feedback && !rowFeedback && !settlementFeedback && <p className={feedback.error ? 'task-management-inline-error' : 'task-management-success'}
       role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
 
-    {settlementOpen && <div id={settlementId} className="desktop-ledger-settlement desktop-ledger-surface">
-      {loading && !settleScope ? <p className="desktop-ledger-empty" role="status">正在读取结算…</p> : null}
-      {selectedDay === undefined && report && <FieldFormalSettlement report={report} day={null} selectedVersion={null}
-        summarizing busy={busy} loading={loading} canFreeze={false} onOpenDay={openDay} onSelectVersion={() => {}}
-        onSubmit={submitFormal} />}
-      {selectedDay !== undefined && settleScope && <DesktopLedgerDayActions report={settleScope} day={selectedDay}
-        eventId={eventId} visibleReport={dayReport} selectedVersion={versionId} busy={busy || Boolean(error)} loading={loading}
-        canFreeze={!loading && !error && Boolean(dayReport)} feedback={settlementFeedback}
-        onSelectVersion={id => setVersionSelection({ day: selectedDay, id })} onSubmit={submitFormal} />}
-    </div>}
+    <DesktopSettlementModal open={settlementOpen} onOpenChange={setSettlementOpen} report={report} settleScope={settleScope}
+      selectedDay={selectedDay} dayLabel={selectedDay === undefined ? '全部活动日' : dayLabelFor(selectedDay)}
+      dayReport={dayReport} eventId={eventId} versionId={versionId} busy={busy} loading={loading} unavailable={Boolean(error)}
+      feedback={settlementFeedback} settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen}
+      onOpenDay={openDay} onSelectVersion={id => setVersionSelection({ day: selectedDay ?? null, id })} onSubmit={submitFormal} />
 
-    <div className="desktop-ledger-filters desktop-ledger-surface">
-      <ComparisonFilterControls density="compact" hideHall filters={filters} options={filterOptions}
-        customerControl={<ReconciliationCustomerSelect values={selectedCustomers} options={filterOptions.customers}
-          totalCount={baseScoped.length}
-          onChange={customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); }} />}
-        onChange={next => { resetIndex(); setFilters(next); }}
-        trailing={<Button variant="primary" size="sm" scene="crisp" className="desktop-ledger-share-btn"
-          disabled={!report || rows.length === 0} onClick={() => setShareOpen(true)}>
-          <ImageDown size={15} aria-hidden="true" /><span>生成总结长图</span></Button>} />
-    </div>
-    {shareOpen && <ReconciliationShareSheet open variant="desktop" onClose={() => setShareOpen(false)}
+    {allocationAvailable && <DesktopAllocationModal open={allocationOpen} onOpenChange={setAllocationOpen}
+      count={pendingAllocationCount} client={client} teamId={teamId} eventId={eventId} userId={userId} day={selectedDay}
+      revision={JSON.stringify([revision, refreshKey])} taskIds={allocationTaskIds} onSaved={() => {
+        reload();
+        return onRevision?.();
+      }} />}
+
+    {shareTarget && <ReconciliationShareSheet open variant="desktop" onClose={() => setShareTarget(null)}
+      title={shareGroup ? `${shareGroup.title} 的总结长图` : undefined}
       input={{
         eventName: report?.eventName ?? '购买对照',
         dayLabel: selectedDay === undefined ? '全部活动日' : selectedDay ?? '未定活动日', theme,
-        scopeChips: [...comparisonScopeLabels({ ...filters, hall: selectedHalls }, {
+        scopeChips: [...comparisonScopeLabels({ ...filters, customer: shareGroup ? all : filters.customer, hall: selectedHalls }, {
           search: terms.join(' '),
           purchase: purchaseStatus === 'all' ? undefined : '购买状态：' + desktopPurchaseStatusLabel(purchaseStatus),
-        }), ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }])],
-        rows: summaryRowsFromLedgerLines(rows, lineKind), fileKey: eventId,
-      }} />}
-
-    <dl className="desktop-ledger-metrics" aria-label="对照状态概览">
-      <div className="desktop-ledger-kpi">
-        <dt><span>计划金额</span><span>原需求</span></dt>
-        <dd className="ui-mono">{report ? ledgerMoney(metrics.planned) : '—'}</dd>
-        <small>{report && metrics.plannedUnknown > 0 ? unknownLabel(metrics.plannedUnknown) : '按参考单价与需求数计算'}</small>
-      </div>
-      <div className="desktop-ledger-kpi">
-        <dt><span>已记录实付</span><span>现场收据</span></dt>
-        <dd className="ui-mono">{report ? ledgerMoney(metrics.actual) : '—'}</dd>
-        <small>{report && metrics.actualUnknown > 0 ? unknownLabel(metrics.actualUnknown) : '含分摊单价与摊位费用'}</small>
-      </div>
-      <div className="desktop-ledger-kpi">
-        <dt><span>已知实际与计划差额</span><span>vs 计划</span></dt>
-        <dd
-          className="ui-mono"
-          data-negative={metrics.delta !== null && metrics.delta < 0n || undefined}
-          data-positive={metrics.delta !== null && metrics.delta > 0n || undefined}
-          data-zero={report && metrics.delta === 0n || undefined}
-        >
-          {report && metrics.delta !== null ? signedFormalMoney(metrics.delta.toString()) : '—'}
-        </dd>
-        <small>{report && metrics.deltaUnknown > 0 ? unknownLabel(metrics.deltaUnknown) : '不含尚未记录或价格待定项目'}</small>
-      </div>
-      <div className="desktop-ledger-kpi">
-        <dt><span>待核对与缺项</span><span>结算前置</span></dt>
-        <dd className="ui-num" data-clear={report && metrics.pending === 0 || undefined} data-pending={report && metrics.pending > 0 || undefined}>
-          {report ? <>{metrics.pending} <span>项</span></> : '—'}
-        </dd>
-        <small>{!report ? '读取中…' : metrics.pending === 0 ? '当前范围已核对完毕' : '可从左侧待办队列逐项处理'}</small>
-      </div>
-    </dl>
-
-    {active && !versionId && <FieldBoothAllocationPanel client={client} teamId={teamId} eventId={eventId} userId={userId}
-      day={selectedDay} revision={JSON.stringify([revision, refreshKey])} taskIds={allocationTaskIds} onSaved={() => {
-        reload();
-        return onRevision?.();
+        }), ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }]),
+        ...(shareGroup ? [{ key: 'customer', label: '客户：' + shareGroup.title, tone: 'accent' as const }] : [])],
+        rows: summaryRowsFromLedgerLines(shareRows, lineKind), fileKey: eventId,
       }} />}
 
     <div className="desktop-ledger-grid">
@@ -418,66 +562,100 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
       </aside>
 
       <div className="desktop-ledger-list">
-        <div className="desktop-ledger-search">
-          <Search size={16} aria-hidden="true" />
-          <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、社团、商品或评论"
-            value={query} maxLength={180} onChange={event => {
-              resetIndex();
-              setQuery(event.target.value);
-            }} />
-          {query && <button type="button" className="desktop-ledger-search-clear" aria-label="清除搜索" onClick={() => {
-            setQuery('');
-            searchRef.current?.focus();
-          }}><X size={14} aria-hidden="true" /></button>}
+        <div className="desktop-ledger-list-toolbar">
+          <div className="desktop-ledger-search">
+            <Search size={15} aria-hidden="true" />
+            <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、社团、商品或评论"
+              value={query} maxLength={180} onChange={event => {
+                resetIndex();
+                setQuery(event.target.value);
+              }} />
+            {query && <button type="button" className="desktop-ledger-search-clear" aria-label="清除搜索" onClick={() => {
+              setQuery('');
+              searchRef.current?.focus();
+            }}><X size={14} aria-hidden="true" /></button>}
+          </div>
+          <SegmentedControl<ReconciliationGroupBy> className="desktop-ledger-groupby" value={groupBy} size="sm" scene="crisp"
+            aria-label="分组方式" onValueChange={chooseGroupBy}>
+            {reconciliationGroupByOptions.map(([value, label]) => <SegmentedControlItem key={value} value={value}>
+              {label}
+            </SegmentedControlItem>)}
+          </SegmentedControl>
         </div>
         {commentSearch.error && <p className="desktop-ledger-search-feedback" role="status">
           <span>评论搜索暂不可用。</span>
           <Button variant="ghost" size="sm" scene="crisp" onClick={commentSearch.retry}>重试</Button>
         </p>}
         <section className="desktop-ledger-surface desktop-ledger-table-panel" aria-label="对照清单">
-          <header>
+          <header className="desktop-ledger-table-head">
             <h2>{categoryLabel}</h2>
             <span className="desktop-ledger-count-pill ui-num" role="status">
-              {loading && !report ? '读取中' : commentSearch.loading ? `${rows.length} 项 · 正在搜索评论` : `${rows.length} 项`}
+              {loading && !report ? '读取中' : commentSearch.loading ? `${countLabel} · 正在搜索评论` : countLabel}
             </span>
           </header>
-          {rows.length > 0 && <div className="desktop-ledger-table-wrap"><div className="desktop-ledger-table-scroll"><table aria-label={categoryLabel}>
-            <thead><tr><th scope="col">摊位</th><th scope="col">商品</th><th scope="col" className="desktop-ledger-money-col">实付</th><th scope="col">对照</th></tr></thead>
-            <tbody>{rows.map((line, index) => {
-              const selected = current === line;
-              const status = desktopLedgerStatus(line, formalForDay(line.eventDay));
-              const purchase = desktopLedgerPurchaseStatus(line, linePurchaseContext(line));
-              return <tr key={line.requestId} className="desktop-ledger-row" data-selected={selected || undefined}
-                onClick={event => {
-                  if (event.defaultPrevented) return;
-                  if (window.getSelection()?.toString()) return;
-                  const target = event.target instanceof Element ? event.target : null;
-                  if (target && target.closest('a, button:not(.desktop-ledger-row-button), input, select, textarea')) return;
-                  selectRow(line, index);
-                }}>
-                <td><span className="booth-url-cell"><button type="button" className="desktop-ledger-row-button ui-mono" aria-current={selected || undefined}
-                  aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`}
-                  onClick={event => { event.stopPropagation(); selectRow(line, index); }}>
-                  {line.boothCode || '未定位摊位'}</button>
-                  <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} /></span>
-                  {line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}
-                  <small className="ui-num">{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
-                <td><strong>{line.itemName}</strong>
-                  {purchase && <span className="desktop-ledger-purchase-dot" data-status={purchase} aria-hidden="true" />}
-                  <small>{[line.buyerName, !line.boothExpenseId && line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
-                <td className="desktop-ledger-money ui-mono">{ledgerMoney(line.actualMinor)}</td>
-                <td><span className="desktop-ledger-status" data-status={status}>{status}</span></td>
-              </tr>;
-            })}</tbody>
-          </table></div></div>}
-          {rows.length === 0 && <div className="desktop-ledger-empty" role="status">
+          {orderedRows.length > 0 && <div className="desktop-ledger-table-wrap"><div className="desktop-ledger-table-scroll">
+            {groups.map(group => <section key={group.key} className="desktop-ledger-group" data-group-by={groupBy}
+              data-anomaly={group.hasAnomaly || undefined}
+              aria-label={groupBy === 'booth' ? `摊位 ${group.title}${group.boothName ? ' · ' + group.boothName : ''}` : `客户 ${group.title}`}>
+              <GroupHeader group={group} canShare={Boolean(report) && group.items.length > 0}
+                onShare={() => setShareTarget({ kind: 'customer', key: group.key })} />
+              <ul className="desktop-ledger-group-rows">
+                {group.items.map(line => {
+                  const selected = current === line;
+                  const status = desktopLedgerStatus(line, formalForDay(line.eventDay));
+                  const purchase = desktopLedgerPurchaseStatus(line, linePurchaseContext(line));
+                  const customer = line.customerName?.trim() || null;
+                  const caption = [
+                    line.boothExpenseId ? '摊位费用' : line.unallocatedItemId ? '未分配商品' : null,
+                    groupBy === 'customer' ? line.boothName : null,
+                    line.buyerName,
+                    !line.boothExpenseId && line.resultStatus ? ledgerResultLabels[line.resultStatus] : null,
+                  ].filter(Boolean).join(' · ');
+                  return <li key={line.requestId} className="desktop-ledger-row" data-selected={selected || undefined}
+                    onClick={event => {
+                      if (event.defaultPrevented) return;
+                      if (window.getSelection()?.toString()) return;
+                      const target = event.target instanceof Element ? event.target : null;
+                      if (target && target.closest('a, button:not(.desktop-ledger-row-button), input, select, textarea')) return;
+                      selectRow(line);
+                    }}>
+                    <div className="desktop-ledger-row-main">
+                      <div className="desktop-ledger-row-line">
+                        {groupBy === 'customer' && <span className="desktop-ledger-row-booth">
+                          <span className="desktop-ledger-row-booth-code ui-mono">{line.boothCode || '未定位摊位'}</span>
+                          <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} />
+                        </span>}
+                        <button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
+                          aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`}
+                          onClick={event => { event.stopPropagation(); selectRow(line); }}>
+                          {line.itemName}
+                        </button>
+                        {purchase && <span className="desktop-ledger-purchase-dot" data-status={purchase} aria-hidden="true" />}
+                      </div>
+                      {((groupBy === 'booth' && !line.boothExpenseId) || caption) && <div className="desktop-ledger-row-meta">
+                        {groupBy === 'booth' && !line.boothExpenseId && <span className="desktop-ledger-row-customer"
+                          data-empty={!customer || undefined}>
+                          <User size={11} aria-hidden="true" />{customer ?? '未指定'}
+                        </span>}
+                        {caption && <small>{caption}</small>}
+                      </div>}
+                    </div>
+                    <div className="desktop-ledger-row-qty"><QuantityCell line={line} /></div>
+                    <div className="desktop-ledger-row-money"><MoneyCell line={line} /></div>
+                    <div className="desktop-ledger-row-status"><span className="desktop-ledger-status" data-status={status}>{status}</span></div>
+                  </li>;
+                })}
+              </ul>
+            </section>)}
+          </div></div>}
+          {orderedRows.length === 0 && <div className="desktop-ledger-empty" role="status">
             <p>{loading && !report ? '正在读取账目…' : commentSearch.loading ? '正在搜索评论…' : error && !report ? '账目暂不可用。'
               : terms.length > 0 ? '没有符合搜索条件的账目。'
               : purchaseStatus !== 'all'
                 ? `${kind === 'all' ? '当前范围' : '当前队列'}没有「${desktopPurchaseStatusLabel(purchaseStatus)}」的项目。`
               : kind === 'all' ? '当前范围暂无账目。'
               : '当前队列没有待处理项目。'}</p>
-            {rows.length === 0 && kind !== 'all' && purchaseStatus !== 'all' && allQueueForPurchaseStatusCount > 0 && (
+            {kind !== 'all' && purchaseStatus !== 'all' && allQueueForPurchaseStatusCount > 0 && (
               <Button variant="secondary" size="sm" scene="crisp" onClick={() => chooseQueue('all')}>
                 在全部账目中查看（{allQueueForPurchaseStatusCount} 项）
               </Button>

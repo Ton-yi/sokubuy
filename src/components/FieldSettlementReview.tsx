@@ -1,15 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, Building2, ChevronDown, Download, ExternalLink, RotateCcw, Search, User } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
+import { ArrowLeft, Building2, ChevronDown, ChevronRight, CircleCheck, Download, ExternalLink, ImageDown, ReceiptText, RotateCcw,
+  Search, TriangleAlert, User, X } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeBoothInfoUrl, openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
-import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, isComparisonFiltersClean, normalizeComparisonKeys,
-  type ComparisonDiffFilter, type ComparisonFilters } from '../lib/comparison-filters.ts';
+import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, comparisonHallKey, isComparisonFiltersClean, normalizeComparisonKeys,
+  type ComparisonDiffFilter, type ComparisonFilters, type ComparisonKind } from '../lib/comparison-filters.ts';
+import type { CloudDemandTask } from '../lib/cloud-demand.ts';
+import { matchBoothReceiptProduct } from '../lib/field-booth-purchase.ts';
+import { fieldBoothProductGroups, fieldBoothTodoKey, suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
+import {
+  countPendingAllocationReceipts, formatSignedYenDelta, groupReconciliationItems, reconciliationGroupByOptions,
+  reconciliationGroupItemFromFieldItem, reconciliationQuantityDiffKind,
+  type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupBy, type ReconciliationGroupedPendingAllocation,
+  type ReconciliationGroupableItem,
+} from '../lib/reconciliation-grouped-view.ts';
+import { buildVenueHallFilterGroups, shouldShowHallFilter } from '../lib/task-management-filters.ts';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import FieldFormalSettlement, { FrozenLedgerTaskActions } from './FieldFormalSettlement.tsx';
 import { FieldProductPriceFacts, paidLabel } from './FieldReceiptPrices.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
+import FilterPopoverSelect from './FilterPopoverSelect.tsx';
 import { operationId } from '../lib/id.ts';
-import { withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { withFieldRequestDeadline, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
 import { FormalSettlementError, loadFormalSettlement, submitFormalSettlement,
   type FormalCommand, type FormalReport } from '../lib/field-formal-settlement.ts';
 import {
@@ -237,6 +249,11 @@ type ReviewProps = {
   variant?: 'sheet' | 'inline';
   /** Limits the booths, totals and counts shown. CSV export and settlement actions still cover the whole day. */
   lineFilter?: (line: ReconciliationLine) => boolean;
+  /**
+   * Shows a 当日结算 / 整场汇总 switch above the review so one entry covers the day's frozen versions and the
+   * multi-day summary. Defaults to on for a dated `scope="day"` sheet. Never shown for the inline variant.
+   */
+  allowScopeSwitch?: boolean;
 };
 
 export default function FieldSettlementReview(props: ReviewProps) {
@@ -244,13 +261,42 @@ export default function FieldSettlementReview(props: ReviewProps) {
     {...props} />;
 }
 
+const settlementScopeLabels = { day: '当日结算', event: '整场汇总' } as const;
+
 function LedgerScope(props: ReviewProps) {
   const [pickedDay, setPickedDay] = useState<string | null>();
-  const eventSummary = props.scope === 'event' || (props.scope === undefined && props.eventDay === undefined);
+  const [scopeChoice, setScopeChoice] = useState<'day' | 'event'>();
+  const [busy, setBusy] = useState(false);
+  const parentBusyChange = useRef(props.onBusyChange);
+  parentBusyChange.current = props.onBusyChange;
+  const reportBusy = useCallback((value: boolean) => {
+    setBusy(value);
+    parentBusyChange.current?.(value);
+  }, []);
+  // The day sheet needs a concrete day to come back to after visiting the summary.
+  const switchable = props.variant !== 'inline' && typeof props.eventDay === 'string'
+    && (props.allowScopeSwitch ?? props.scope === 'day');
+  const scope = switchable ? scopeChoice ?? props.scope : props.scope;
+  const eventSummary = scope === 'event' || (scope === undefined && props.eventDay === undefined);
   const summarizing = eventSummary && pickedDay === undefined;
-  const day = pickedDay === undefined ? props.eventDay ?? null : pickedDay;
-  return <LedgerReview key={JSON.stringify([day, summarizing])} {...props} eventDay={day} summarizing={summarizing}
+  const day = pickedDay === undefined ? (scope === 'event' ? null : props.eventDay ?? null) : pickedDay;
+  const review = <LedgerReview key={JSON.stringify([scope ?? null, day, summarizing])} {...props} scope={scope} eventDay={day}
+    summarizing={summarizing} onBusyChange={reportBusy}
     onOpenDay={setPickedDay} onBackToSummary={eventSummary && !summarizing ? () => setPickedDay(undefined) : undefined} />;
+  if (!switchable) return review;
+  const current = scope === 'event' ? 'event' : 'day';
+  return <>
+    <div className="field-rec-scope-switch" role="group" aria-label="结算范围">
+      {(['day', 'event'] as const).map(value => <button type="button" key={value} aria-pressed={current === value}
+        data-active={current === value || undefined} disabled={busy && current !== value}
+        onClick={() => {
+          if (busy || current === value) return;
+          setPickedDay(undefined);
+          setScopeChoice(value);
+        }}>{settlementScopeLabels[value]}</button>)}
+    </div>
+    {review}
+  </>;
 }
 
 function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, focusTaskId, onEditTask, onEditBooth,
@@ -507,5 +553,799 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
         </section>;
       })}
     </>}
+  </div>;
+}
+
+/* ── Mobile live-field reconciliation (Style C · Expressive) ─────────────────────────────────────────────────── */
+
+type FieldUnallocatedItem = NonNullable<FieldOperationsSnapshot['unallocatedItems']>[number];
+type RecTone = 'ok' | 'warn' | 'accent' | 'danger' | 'muted' | 'neutral';
+type RecStatus = { label: string; tone: RecTone };
+type ReconciliationScope = { client: SupabaseClient; userId: string; teamId: string; eventId: string };
+
+export type MobileReconciliationShareTarget = { customerKey: string; customerLabel: string };
+export type MobileReconciliationItemTarget = { taskId?: string; unallocatedItemId?: string };
+
+type RecItem = {
+  key: string;
+  target: MobileReconciliationItemTarget;
+  unallocated: boolean;
+  boothCode: string;
+  boothName: string | null;
+  boothInfoUrl: string | null;
+  itemName: string;
+  unitLabel: string;
+  customerName: string | null;
+  quantityRequested: number | null;
+  quantityActual: number | null;
+  resultStatus: string | null;
+  actualMinor: number | null;
+  deltaMinor: bigint | null;
+  pendingAllocation: boolean;
+  status: RecStatus;
+  line?: ReconciliationLine;
+  confirmable: boolean;
+  focused: boolean;
+  /** Shown only because the chat-focused booth is pinned; it is outside the active filters. */
+  outOfScope: boolean;
+};
+
+const isMemberPendingAllocation = (state: FieldTaskState | undefined) =>
+  Boolean(state?.boothPurchase?.pendingAllocation && (state.boothPurchase.memberPendingAllocation ?? !state.purchase));
+
+function receiptProductKey(row: CloudDemandTask, state?: FieldTaskState) {
+  const receipt = state?.boothPurchase;
+  if (!receipt || receipt.memberProductKey) return receipt?.memberProductKey;
+  const [product] = fieldBoothProductGroups([row]);
+  return product && (matchBoothReceiptProduct(receipt, product)?.key ?? product.key);
+}
+
+const safeInteger = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isSafeInteger(value);
+
+function recStatus(input: {
+  frozen: boolean; line?: ReconciliationLine; pendingAllocation: boolean; unallocated: boolean; pendingPrice: boolean;
+  recorded: boolean; provisional?: FieldTaskState['provisional'];
+}): RecStatus {
+  if (input.frozen) return { label: '正式账目', tone: 'neutral' };
+  if (input.line?.proposal) return { label: '补正待确认', tone: 'warn' };
+  if (input.pendingAllocation) return { label: '待分配', tone: 'warn' };
+  if (input.unallocated) return { label: '未分配', tone: 'warn' };
+  if (input.pendingPrice) return { label: '待补价', tone: 'warn' };
+  if (input.line?.recorderId) return { label: '已确认', tone: 'ok' };
+  if (input.recorded || input.line?.purchaseId) return { label: '待核对', tone: 'accent' };
+  if (input.provisional === 'partial') return { label: '暂记少货', tone: 'muted' };
+  if (input.provisional === 'unavailable') return { label: '暂记无货', tone: 'muted' };
+  return { label: '待记录', tone: 'muted' };
+}
+
+function lineConfirmable(line: ReconciliationLine | undefined, frozen: boolean, canWrite: boolean): line is ReconciliationLine {
+  return Boolean(
+    !frozen
+    && canWrite
+    && line
+    && line.taskId
+    && line.purchaseId
+    && (!line.recorderId || line.proposal)
+    && (line.proposal ? line.proposal.amountMinor : line.actualMinor) !== null,
+  );
+}
+
+const anomalyTones: Record<ReconciliationAnomalyKind, RecTone> = {
+  pending_allocation: 'warn', pending_correction: 'warn', pending_price: 'warn', pending_review: 'accent',
+  shortage: 'warn', overbuy: 'accent', diff: 'warn', unrecorded: 'muted',
+};
+const resultShortLabels: Partial<Record<string, string>> = { unavailable: '无货', cancelled: '取消' };
+
+function RecDelta({ value }: { value: bigint | null }) {
+  if (value === null || value === 0n) return null;
+  return <span className="field-rec-delta ui-mono" data-sign={value > 0n ? 'pos' : 'neg'}>{formatSignedYenDelta(value)}</span>;
+}
+
+function RecQuantity({ item }: { item: RecItem }) {
+  if (item.unallocated) {
+    return <span className="field-rec-qty" data-diff="extra">实购 <b className="ui-mono">{item.quantityActual ?? '—'}</b>{item.unitLabel}</span>;
+  }
+  const kind = reconciliationQuantityDiffKind(item.quantityRequested, item.quantityActual);
+  const actual = item.quantityActual === null ? item.pendingAllocation ? '待分配' : '待录' : String(item.quantityActual);
+  const result = item.resultStatus ? resultShortLabels[item.resultStatus] : undefined;
+  return <span className="field-rec-qty" data-diff={kind} aria-label={`原需 ${item.quantityRequested ?? '—'}，实买 ${actual}${result ? '，' + result : ''}`}>
+    <b className="ui-mono">{item.quantityRequested ?? '—'}</b><span aria-hidden="true">→</span>
+    <b className={item.quantityActual === null ? undefined : 'ui-mono'}>{actual}</b>{result && <small>{result}</small>}
+  </span>;
+}
+
+function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onConfirm, onDismissError }: {
+  item: RecItem;
+  mode: ReconciliationGroupBy;
+  focusRef?: Ref<HTMLDivElement>;
+  confirming: boolean;
+  blocked: boolean;
+  error?: string;
+  onOpen: (target: MobileReconciliationItemTarget, opener: HTMLElement) => void;
+  onConfirm: (line: ReconciliationLine) => void;
+  onDismissError: () => void;
+}) {
+  const customer = item.unallocated ? '未分配' : item.customerName?.trim() || '未指定客户';
+  const action = item.line?.proposal ? '确认补正' : '确认记录';
+  return <div className="field-rec-row" role="listitem" ref={focusRef} tabIndex={focusRef ? -1 : undefined}
+    data-chat-focused={item.focused || undefined} data-out-of-scope={item.outOfScope || undefined} data-tone={item.status.tone}>
+    <button type="button" className="field-rec-row__main" onClick={event => onOpen(item.target, event.currentTarget)}
+      aria-label={`${item.boothCode} ${item.itemName}，${customer}，${item.status.label}`}>
+      <span className="field-rec-row__line">
+        {mode === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{item.boothCode || '—'}</span>}
+        <strong className="field-rec-row__name">{item.itemName}</strong>
+        {mode === 'booth' && <span className="field-rec-chip" data-tone={item.unallocated || !item.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
+        <span className="field-rec-status" data-tone={item.status.tone}>{item.status.label}</span>
+      </span>
+      <span className="field-rec-row__line field-rec-row__line--figures">
+        <RecQuantity item={item} />
+        <span className="field-rec-row__amount ui-mono">{ledgerMoney(item.actualMinor)}</span>
+        <RecDelta value={item.deltaMinor} />
+      </span>
+    </button>
+    {mode === 'customer' && item.boothInfoUrl && <BoothInfoLink url={item.boothInfoUrl} label={item.boothName ?? item.boothCode}
+      className="field-rec-row__link" />}
+    {item.confirmable && item.line && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
+      aria-busy={confirming || undefined} aria-label={`${action}：${item.boothCode} ${item.itemName}`}
+      onClick={event => {
+        event.stopPropagation();
+        if (item.line) onConfirm(item.line);
+      }}>{confirming ? '…' : '确认'}</button>}
+    {error && <p className="field-rec-row__error" role="alert">
+      <span>{error}</span>
+      {item.confirmable && item.line && <button type="button" className="field-rec-link" disabled={blocked}
+        onClick={() => { if (item.line) onConfirm(item.line); }}>重试</button>}
+      <button type="button" className="field-rec-icon-button" aria-label="关闭提示" onClick={onDismissError}><X size={14} aria-hidden="true" /></button>
+    </p>}
+  </div>;
+}
+
+export type MobileReconciliationPanelProps = {
+  /** The comparison tab is visible. Reconciliation state is read only while active. */
+  active: boolean;
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  eventId: string;
+  eventDay: string | null;
+  dayName?: string;
+  revision?: string;
+  canWrite: boolean;
+  frozen: boolean;
+  loaded: boolean;
+  hasProgress: boolean;
+  dayRows: readonly CloudDemandTask[];
+  comparisonRows: readonly CloudDemandTask[];
+  comparisonStrictIds: ReadonlySet<string>;
+  comparisonUnallocatedAll: readonly FieldUnallocatedItem[];
+  comparisonUnallocatedItems: readonly FieldUnallocatedItem[];
+  states: ReadonlyMap<string, FieldTaskState>;
+  comparisonKinds: ReadonlyMap<string, ComparisonKind>;
+  comparisonFilters: ComparisonFilters;
+  comparisonOptions: { customers: readonly ComparisonOption[]; halls: readonly ComparisonOption[] };
+  comparisonScoped: boolean;
+  comparisonScope?: { known: number; remaining: number; pendingPrice: number; diff: number; total: number };
+  displayedProgress?: { knownTotalMinor: number; remainingCount: number; pendingPriceCount: number };
+  comparisonVenueForHall: (hallName: string) => string;
+  comparisonFocus?: { code: string };
+  comparisonFocusId?: string;
+  comparisonFocusTarget: Ref<HTMLDivElement>;
+  onClearComparisonFocus: () => void;
+  commentSearchLoading?: boolean;
+  commentSearchError?: ReactNode;
+  onChangeFilters: (next: ComparisonFilters) => void;
+  onOpenShare: (target?: MobileReconciliationShareTarget) => void;
+  onOpenSettlement: (opener?: HTMLElement) => void;
+  onOpenAllocation: (opener?: HTMLElement) => void;
+  onOpenItem: (target: MobileReconciliationItemTarget, opener?: HTMLElement) => void;
+  onRevision?: () => void;
+};
+
+/**
+ * Single-surface comparison for the live field page: compact summary, one-line filters, booth/customer cards and
+ * an inline one-tap confirm. Renders from the live field snapshot immediately and overlays reconciliation state.
+ */
+export function MobileReconciliationPanel(props: MobileReconciliationPanelProps) {
+  return <ScopedMobileReconciliationPanel key={JSON.stringify([props.userId, props.teamId, props.eventId])} {...props} />;
+}
+
+function ScopedMobileReconciliationPanel({
+  active, client, userId, teamId, eventId, eventDay, dayName, revision, canWrite, frozen, loaded, hasProgress,
+  dayRows, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems, states, comparisonKinds,
+  comparisonFilters, comparisonOptions, comparisonScoped, comparisonScope, displayedProgress, comparisonVenueForHall,
+  comparisonFocus, comparisonFocusId, comparisonFocusTarget, onClearComparisonFocus, commentSearchLoading, commentSearchError,
+  onChangeFilters, onOpenShare, onOpenSettlement, onOpenAllocation, onOpenItem, onRevision,
+}: MobileReconciliationPanelProps) {
+  const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
+  const reportKey = JSON.stringify([userId, teamId, eventId, eventDay]);
+  const [loadedReport, setLoadedReport] = useState<{ key: string; report: ReconciliationReport }>();
+  const [syncTick, setSyncTick] = useState(0);
+  const [readError, setReadError] = useState('');
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [confirmError, setConfirmError] = useState<{ key: string; message: string }>();
+  const write = useRef<AbortController | undefined>(undefined);
+  const retry = useRef<{ payload: string; id: string } | undefined>(undefined);
+  // A confirm we already applied locally must not be undone by a read that started before it.
+  const revisionFloor = useRef(0n);
+  const report = loadedReport?.key === reportKey ? loadedReport.report : undefined;
+
+  useEffect(() => {
+    setConfirming(null);
+    setConfirmError(undefined);
+    setReadError('');
+    retry.current = undefined;
+    return () => { write.current?.abort(); };
+  }, [client, reportKey]);
+
+  useEffect(() => {
+    if (!active || frozen) return;
+    const request = new AbortController();
+    void loadReconciliation({ client, userId, teamId, eventId }, eventDay, request.signal).then(next => {
+      if (request.signal.aborted) return;
+      const nextRevision = BigInt(next.revision);
+      if (nextRevision < revisionFloor.current) return;
+      const current = eventDay === null ? { ...next, lines: next.lines.filter(line => line.eventDay === null) } : next;
+      setLoadedReport(previous => !previous || previous.key !== reportKey || nextRevision >= BigInt(previous.report.revision)
+        ? { key: reportKey, report: current } : previous);
+      setReadError('');
+    }).catch(cause => {
+      if (request.signal.aborted) return;
+      if (cause instanceof ReconciliationError && cause.reload) setLoadedReport(undefined);
+      setReadError(cause instanceof Error ? cause.message : '账目暂时无法读取。');
+    });
+    return () => request.abort();
+  }, [active, frozen, client, userId, teamId, eventId, eventDay, reportKey, revision, syncTick]);
+
+  const lookup = useMemo(() => {
+    const byTask = new Map<string, ReconciliationLine>();
+    const byUnallocated = new Map<string, ReconciliationLine>();
+    for (const line of report?.lines ?? []) {
+      if (line.boothExpenseId) continue;
+      if (line.unallocatedItemId) byUnallocated.set(line.unallocatedItemId, line);
+      else if (line.taskId) byTask.set(line.taskId, line);
+    }
+    return { byTask, byUnallocated };
+  }, [report]);
+
+  // Pending-allocation candidates are counted over the whole day so a filter can never split a shared receipt.
+  const pendingInfo = useMemo(() => {
+    const candidates = new Map<string, number>();
+    const entries: { pendingAllocation: ReconciliationGroupedPendingAllocation }[] = [];
+    if (frozen) return { candidates, receiptCount: 0 };
+    for (const row of dayRows) {
+      const state = states.get(row.taskId);
+      const receipt = state?.boothPurchase;
+      if (!receipt || !isMemberPendingAllocation(state)) continue;
+      const groupKey = JSON.stringify([receipt.id, receiptProductKey(row, state) ?? null]);
+      candidates.set(groupKey, (candidates.get(groupKey) ?? 0) + 1);
+      entries.push({ pendingAllocation: { groupKey, candidateCount: 0, productAmountMinor: null, receiptId: receipt.id } });
+    }
+    return { candidates, receiptCount: countPendingAllocationReceipts(entries) };
+  }, [dayRows, states, frozen]);
+
+  const groupable: ReconciliationGroupableItem<RecItem>[] = [];
+  for (const row of comparisonRows) {
+    const state = states.get(row.taskId);
+    const line = lookup.byTask.get(row.taskId);
+    const receipt = state?.boothPurchase;
+    let pendingAllocation: ReconciliationGroupedPendingAllocation | null = null;
+    if (!frozen && receipt && isMemberPendingAllocation(state)) {
+      const productKey = receiptProductKey(row, state);
+      const product = productKey === undefined ? undefined : receipt.products.find(entry => entry.key === productKey);
+      const groupKey = JSON.stringify([receipt.id, productKey ?? null]);
+      pendingAllocation = { groupKey, candidateCount: Math.max(1, pendingInfo.candidates.get(groupKey) ?? 0),
+        productAmountMinor: product?.amountMinor ?? null, receiptId: receipt.id };
+    }
+    const purchase = state?.purchase ?? null;
+    const recorded = Boolean(purchase);
+    const actualMinor = purchase ? purchase.amountMinor : null;
+    const pendingPrice = !frozen && !pendingAllocation && recorded && actualMinor === null;
+    const reference = suggestedPurchasePrice(row);
+    const referenceUnitPriceMinor = safeInteger(reference) && safeInteger(row.quantityRequested) ? reference : null;
+    const plannedMinor = referenceUnitPriceMinor === null ? null : BigInt(row.quantityRequested) * BigInt(referenceUnitPriceMinor);
+    const boothInfoUrl = resolveBoothInfoUrl(row);
+    const item: RecItem = {
+      key: 'task:' + row.taskId,
+      target: { taskId: row.taskId },
+      unallocated: false,
+      boothCode: row.boothCode,
+      boothName: row.boothName ?? null,
+      boothInfoUrl,
+      itemName: row.itemName,
+      unitLabel: row.unitLabel,
+      customerName: row.customerName,
+      quantityRequested: row.quantityRequested,
+      quantityActual: purchase?.quantity ?? null,
+      resultStatus: purchase?.resultStatus ?? null,
+      actualMinor,
+      deltaMinor: !pendingAllocation && plannedMinor !== null && safeInteger(actualMinor) ? BigInt(actualMinor) - plannedMinor : null,
+      pendingAllocation: Boolean(pendingAllocation),
+      status: recStatus({ frozen, line, pendingAllocation: Boolean(pendingAllocation), unallocated: false, pendingPrice, recorded,
+        provisional: state?.provisional }),
+      line,
+      confirmable: lineConfirmable(line, frozen, canWrite),
+      focused: Boolean(comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId),
+      outOfScope: !comparisonStrictIds.has(row.taskId),
+    };
+    groupable.push(reconciliationGroupItemFromFieldItem({
+      id: item.key, item, eventDay, venueName: row.venueName ?? '', hallName: row.hallName, boothCode: row.boothCode,
+      boothName: item.boothName, boothInfoUrl, customerName: row.customerName,
+      quantityRequested: row.quantityRequested, referenceUnitPriceMinor, quantityActual: item.quantityActual, actualMinor, recorded,
+      pendingPrice, pendingReview: !frozen && Boolean(line?.purchaseId && !line.recorderId && !line.proposal),
+      pendingCorrection: !frozen && Boolean(line?.proposal), pendingAllocation,
+      comparisonKind: comparisonKinds.get(row.taskId) ?? 'pending', frozen,
+    }));
+  }
+  for (const unallocated of comparisonUnallocatedItems) {
+    const line = lookup.byUnallocated.get(unallocated.id);
+    const pendingPrice = !frozen && unallocated.amountMinor === null;
+    const item: RecItem = {
+      key: 'unallocated:' + unallocated.id,
+      target: { unallocatedItemId: unallocated.id },
+      unallocated: true,
+      boothCode: unallocated.boothCode,
+      boothName: unallocated.boothName ?? null,
+      boothInfoUrl: null,
+      itemName: unallocated.itemName,
+      unitLabel: unallocated.unitLabel,
+      customerName: null,
+      quantityRequested: null,
+      quantityActual: unallocated.quantity,
+      resultStatus: unallocated.quantity ? 'purchased' : 'unavailable',
+      actualMinor: unallocated.amountMinor,
+      deltaMinor: null,
+      pendingAllocation: false,
+      status: recStatus({ frozen, line, pendingAllocation: false, unallocated: true, pendingPrice, recorded: true }),
+      line,
+      confirmable: lineConfirmable(line, frozen, canWrite),
+      focused: false,
+      outOfScope: false,
+    };
+    groupable.push(reconciliationGroupItemFromFieldItem({
+      id: item.key, item, eventDay, venueName: comparisonVenueForHall(unallocated.hallName), hallName: unallocated.hallName,
+      boothCode: unallocated.boothCode, boothName: item.boothName, customerName: null,
+      quantityRequested: null, referenceUnitPriceMinor: null, quantityActual: unallocated.quantity, actualMinor: unallocated.amountMinor,
+      recorded: true, pendingPrice, pendingReview: !frozen && Boolean(line?.purchaseId && !line.recorderId && !line.proposal),
+      pendingCorrection: !frozen && Boolean(line?.proposal), isUnallocated: true, comparisonKind: 'diff', frozen,
+    }));
+  }
+  const groups = groupReconciliationItems(groupable, groupBy);
+
+  // Hall choices come from the whole day so the control never disappears because of another filter.
+  const hallKeys = normalizeComparisonKeys(comparisonFilters.hall);
+  const customerKeys = normalizeComparisonKeys(comparisonFilters.customer);
+  const hallCounts = new Map<string, { venueName: string; hallName: string; count: number }>();
+  const countHall = (venueName: string, hallName: string) => {
+    const key = comparisonHallKey(venueName, hallName);
+    const entry = hallCounts.get(key);
+    if (entry) entry.count++;
+    else hallCounts.set(key, { venueName: venueName.trim(), hallName: hallName.trim(), count: 1 });
+  };
+  for (const row of dayRows) countHall(row.venueName ?? '', row.hallName);
+  for (const item of comparisonUnallocatedAll) countHall(comparisonVenueForHall(item.hallName), item.hallName);
+  const hallSources = [...hallCounts].map(([key, entry]) => ({ key, ...entry }));
+  const showHallFilter = shouldShowHallFilter({ hallKeys: hallSources.map(source => source.key), selectedHalls: hallKeys });
+  const hallFilterGroups = showHallFilter ? buildVenueHallFilterGroups(hallSources, { selectedHalls: hallKeys }) : [];
+
+  const headline = comparisonScoped && comparisonScope
+    ? { amount: comparisonScope.known, remaining: comparisonScope.remaining, pendingPrice: comparisonScope.pendingPrice }
+    : displayedProgress ? {
+      amount: Number.isSafeInteger(displayedProgress.knownTotalMinor) ? displayedProgress.knownTotalMinor : null,
+      remaining: displayedProgress.remainingCount, pendingPrice: displayedProgress.pendingPriceCount,
+    } : undefined;
+  const diffCount = comparisonScope?.diff ?? 0;
+  const total = comparisonScope?.total ?? 0;
+  const clean = isComparisonFiltersClean(comparisonFilters);
+  const diffs: ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
+  const metrics: [string, number | undefined][] = [
+    ['待记录', headline?.remaining], ['待补价', headline?.pendingPrice], ['有差异', comparisonScope ? diffCount : undefined],
+  ];
+  const blocked = Boolean(confirming);
+
+  async function confirmLine(line: ReconciliationLine, itemKey: string) {
+    if (write.current || !line.taskId || !line.purchaseId || frozen || !canWrite) return;
+    const command: ReconciliationCommand = { type: 'confirm', taskId: line.taskId, purchaseId: line.purchaseId, reviewRevision: line.reviewRevision };
+    const taskId = line.taskId;
+    const request = new AbortController();
+    write.current = request;
+    setConfirming(itemKey);
+    setConfirmError(undefined);
+    try {
+      const payload = JSON.stringify(command);
+      const id = retry.current?.payload === payload ? retry.current.id : operationId();
+      retry.current = { payload, id };
+      const nextRevision = await withFieldRequestDeadline(request.signal, signal =>
+        saveReconciliation({ client, userId, teamId, eventId }, command, id, signal));
+      if (request.signal.aborted) return;
+      retry.current = undefined;
+      if (/^\d+$/.test(nextRevision)) revisionFloor.current = BigInt(nextRevision);
+      setLoadedReport(current => current && current.key === reportKey ? { key: current.key, report: {
+        ...current.report,
+        revision: /^\d+$/.test(nextRevision) ? nextRevision : current.report.revision,
+        lines: current.report.lines.map(entry => entry.taskId === taskId && entry.purchaseId === command.purchaseId
+          ? { ...entry, recorderId: entry.proposal ? entry.recorderId ?? userId : userId, proposal: null } : entry),
+      } } : current);
+      setSyncTick(value => value + 1);
+      onRevision?.();
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      setConfirmError({ key: itemKey, message: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
+      if (cause instanceof ReconciliationError && cause.reload) {
+        retry.current = undefined;
+        setSyncTick(value => value + 1);
+      }
+    } finally {
+      if (write.current === request) write.current = undefined;
+      if (!request.signal.aborted) setConfirming(null);
+    }
+  }
+
+  let focusAssigned = false;
+  const claimFocus = (focused: boolean) => {
+    if (!focused || focusAssigned) return false;
+    focusAssigned = true;
+    return true;
+  };
+  const renderRows = (group: ReconciliationGroup<RecItem>, rowFocus: boolean) => <div className="field-rec-card__rows" role="list">
+    {group.items.map(item => <RecRow key={item.key} item={item} mode={groupBy}
+      focusRef={rowFocus && claimFocus(item.focused) ? comparisonFocusTarget : undefined}
+      confirming={confirming === item.key} blocked={blocked}
+      error={confirmError?.key === item.key ? confirmError.message : undefined}
+      onOpen={(target, opener) => onOpenItem(target, opener)} onConfirm={line => void confirmLine(line, item.key)}
+      onDismissError={() => setConfirmError(undefined)} />)}
+  </div>;
+
+  return <div className="field-rec" data-group-by={groupBy}>
+    <div className="field-rec-head">
+      <div className="field-rec-topbar">
+        <div className="field-rec-topbar__summary" role="status" aria-live="polite">
+          <div className="field-rec-topbar__total">
+            <strong className="field-rec-topbar__amount ui-mono">{headline ? ledgerMoney(headline.amount) : '—'}</strong>
+            <span className="field-rec-topbar__tag">{dayName ?? (eventDay ? '当日' : '购买对照')}</span>
+            {comparisonScope && <span className="field-rec-topbar__tag" data-scoped={comparisonScoped || undefined}>
+              {comparisonScoped ? `筛选后 ${total} 项` : `共 ${total} 项`}</span>}
+            {comparisonScoped && <small className="field-rec-topbar__hint">不含摊位费</small>}
+          </div>
+          <div className="field-rec-metrics">
+            {metrics.map(([label, value]) => <span key={label} className="field-rec-metric"
+              data-tone={value ? label === '有差异' ? 'warn' : label === '待补价' ? 'warn' : 'accent' : 'idle'}>
+              {label} <b className="ui-mono">{value ?? '—'}</b></span>)}
+          </div>
+        </div>
+        <div className="field-rec-topbar__actions">
+          <button type="button" className="field-rec-action" disabled={!loaded || !total}
+            onClick={() => onOpenShare()}><ImageDown size={16} aria-hidden="true" />长图</button>
+          <button type="button" className="field-rec-action field-rec-action--primary" disabled={!hasProgress}
+            onClick={event => onOpenSettlement(event.currentTarget)}><ReceiptText size={16} aria-hidden="true" />结算</button>
+        </div>
+      </div>
+      {!frozen && pendingInfo.receiptCount > 0 && <button type="button" className="field-rec-alloc-strip"
+        onClick={event => onOpenAllocation(event.currentTarget)}>
+        <TriangleAlert size={16} aria-hidden="true" />
+        <span className="field-rec-alloc-strip__text">有 <b className="ui-mono">{pendingInfo.receiptCount}</b> 笔少买/整摊商品待分配</span>
+        <span className="field-rec-alloc-strip__go">去分配<ChevronRight size={16} aria-hidden="true" /></span>
+      </button>}
+      <div className="field-rec-filter-bar" role="toolbar" aria-label="对照分组与筛选">
+        <div className="field-rec-seg" role="group" aria-label="分组方式">
+          {reconciliationGroupByOptions.map(([value, label]) => <button type="button" key={value} aria-pressed={groupBy === value}
+            data-active={groupBy === value || undefined} onClick={() => setGroupBy(value)}>{label}</button>)}
+        </div>
+        <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="user" allLabel="全部客户"
+          ariaLabelPrefix="按客户筛选" listboxLabel="按客户筛选" searchPlaceholder="搜索客户…"
+          options={comparisonOptions.customers} values={customerKeys}
+          onChange={values => onChangeFilters({ ...comparisonFilters, customer: values.length ? values : COMPARISON_ALL })} />
+        {showHallFilter && <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="building" allLabel="全部展厅"
+          ariaLabelPrefix="按展厅筛选" listboxLabel="按会场与展厅筛选" searchPlaceholder="搜索会场或展厅…"
+          groups={hallFilterGroups} values={hallKeys}
+          onChange={values => onChangeFilters({ ...comparisonFilters, hall: values.length ? values : COMPARISON_ALL })} />}
+        <div className="field-rec-seg field-rec-seg--diff" role="group" aria-label="与原需求的差异">
+          {diffs.map(value => <button type="button" key={value} aria-pressed={comparisonFilters.diff === value}
+            data-active={comparisonFilters.diff === value || undefined}
+            data-tone={value === 'diff-only' ? 'warn' : value === 'identical' ? 'ok' : undefined}
+            onClick={() => onChangeFilters({ ...comparisonFilters, diff: value })}>{comparisonDiffLabels[value]}</button>)}
+        </div>
+        {!clean && <button type="button" className="field-rec-reset" onClick={() => onChangeFilters(DEFAULT_COMPARISON_FILTERS)}>
+          <RotateCcw size={13} aria-hidden="true" />重置</button>}
+      </div>
+      {comparisonFilters.diff !== 'all' && <p className="field-rec-filter-hint">未记录项仅在「全部」中显示</p>}
+    </div>
+    {commentSearchError}
+    {readError && !frozen && <p className="field-rec-sync-note" role="status">
+      <span>核对状态暂时无法同步：{readError}</span>
+      <button type="button" className="field-rec-link" onClick={() => setSyncTick(value => value + 1)}>重试</button>
+    </p>}
+    <div className="field-list-motion field-rec-list" data-list-content="differences">
+      {comparisonFocus && !comparisonFocusId && <div className="live-field-booth-empty-focus" ref={claimFocus(true) ? comparisonFocusTarget : undefined}
+        tabIndex={-1}>
+        <p role="status">摊位 {comparisonFocus.code} 暂无购买对照。</p>
+        <button type="button" className="text-button" onClick={onClearComparisonFocus}>取消定位</button>
+      </div>}
+      {!groups.length && loaded && !comparisonFocus && <p className="field-empty" role="status">
+        {commentSearchLoading ? '正在搜索评论…' : '没有符合条件的对照记录'}</p>}
+      {groups.map(group => {
+        if (groupBy === 'booth') {
+          const focusedCard = claimFocus(group.items.some(item => item.focused));
+          const label = group.boothName ? `${group.title} · ${group.boothName}` : group.title;
+          return <div key={group.key} className="field-rec-card" data-group-by="booth" role="group" aria-label={label}
+            ref={focusedCard ? comparisonFocusTarget : undefined} tabIndex={focusedCard ? -1 : undefined}
+            data-chat-focused={group.items.some(item => item.focused) || undefined}>
+            <div className="field-rec-card__head">
+              <div className="field-rec-card__id">
+                <strong className="field-rec-card__code ui-mono">{group.title}</strong>
+                <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} className="field-rec-card__link" />
+                {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
+                {group.hallName && <span className="field-rec-card__hall">{group.hallName}</span>}
+              </div>
+              <div className="field-rec-card__sum">
+                <strong className="ui-mono">{ledgerMoney(group.actualMinor)}</strong>
+                {group.primaryAnomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
+                  {group.primaryAnomalyLabel}</span>}
+              </div>
+            </div>
+            {renderRows(group, false)}
+          </div>;
+        }
+        const customerKey = group.customerKey ?? group.key;
+        return <div key={group.key} className="field-rec-card" data-group-by="customer" role="group" aria-label={group.title}>
+          <div className="field-rec-card__head">
+            <div className="field-rec-card__id">
+              <strong className="field-rec-card__customer">{group.title}</strong>
+              <span className="field-rec-count ui-mono">{group.itemCount} 项</span>
+              {group.primaryAnomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
+                {group.primaryAnomalyLabel}</span>}
+            </div>
+            <div className="field-rec-card__sum">
+              <strong className="ui-mono">{ledgerMoney(group.actualMinor)}</strong>
+              <RecDelta value={group.deltaMinor} />
+              <button type="button" className="field-rec-share" disabled={!loaded}
+                aria-label={`生成 ${group.title} 的购买对照长图`}
+                onClick={() => onOpenShare({ customerKey, customerLabel: group.title })}>
+                <ImageDown size={15} aria-hidden="true" />长图</button>
+            </div>
+          </div>
+          {renderRows(group, true)}
+        </div>;
+      })}
+    </div>
+  </div>;
+}
+
+/* ── Single-line drawer: review, confirm or correct one task without mounting the whole ledger ───────────────── */
+
+export type FieldSingleReconciliationDrawerProps = {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  eventId: string;
+  eventDay: string | null;
+  taskId?: string;
+  unallocatedItemId?: string;
+  revision?: string;
+  eventDays?: readonly string[];
+  onRevision?: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  onEditTask?: (id: string) => void;
+  onOpenAllocation?: (opener?: HTMLElement) => void;
+};
+
+export function FieldSingleReconciliationDrawer(props: FieldSingleReconciliationDrawerProps) {
+  return <SingleReconciliation key={JSON.stringify([props.userId, props.teamId, props.eventId, props.eventDay,
+    props.taskId ?? null, props.unallocatedItemId ?? null])} {...props} />;
+}
+
+const statusTones: Record<string, RecTone> = {
+  正式账目: 'neutral', 补正待确认: 'warn', 待分配: 'warn', 未分配: 'warn', 待补价: 'warn', 已确认: 'ok', 待核对: 'accent', 待记录: 'muted',
+};
+
+function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskId, unallocatedItemId, revision, eventDays,
+  onRevision, onBusyChange, onEditTask, onOpenAllocation }: FieldSingleReconciliationDrawerProps) {
+  const [report, setReport] = useState<ReconciliationReport>();
+  const [formal, setFormal] = useState<FormalReport>();
+  const [formalError, setFormalError] = useState('');
+  const [formalLoading, setFormalLoading] = useState(true);
+  const [formalFeedback, setFormalFeedback] = useState<{ text: string; error?: boolean; revision?: string }>();
+  const [readError, setReadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [feedback, setFeedback] = useState<{ error?: string; notice?: string; revision?: string }>();
+  const [saving, setSaving] = useState(false);
+  const write = useRef<AbortController | undefined>(undefined);
+  const retry = useRef<{ payload: string; id: string } | undefined>(undefined);
+  const formalRetry = useRef<{ payload: string; id: string } | undefined>(undefined);
+  const scope: ReconciliationScope = { client, userId, teamId, eventId };
+  const activeDay = formal?.days.find(day => day.day === eventDay);
+  const frozen = Boolean(activeDay?.latestVersion);
+  const frozenVersion = frozen && !formalError && formal?.version && formal.version.id === activeDay?.latestVersion?.id
+    ? formal.version : undefined;
+  const lines = frozenVersion ? frozenVersion.lines : frozen ? undefined : report?.lines;
+  const line = lines?.find(entry => !entry.boothExpenseId && (taskId
+    ? entry.taskId === taskId && !entry.unallocatedItemId
+    : Boolean(unallocatedItemId) && (entry.unallocatedItemId === unallocatedItemId || entry.taskId === unallocatedItemId)));
+  const expectedWrite = feedback?.revision;
+  const expectedFormalWrite = formalFeedback?.revision;
+  const busy = saving || (!frozen && Boolean(expectedWrite && (!report || BigInt(report.revision) < BigInt(expectedWrite)))) ||
+    (!formalError && Boolean(expectedFormalWrite && (!formal || BigInt(formal.revision) < BigInt(expectedFormalWrite))));
+  const draftWritable = !frozen && Boolean(activeDay) && !formal?.legacyFinalized && !formalError;
+  const transferDays = (eventDays ?? formal?.days.flatMap(day => day.day ?? []) ?? []).filter(day => day !== eventDay);
+
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => write.current?.abort(), []);
+
+  useEffect(() => {
+    const request = new AbortController();
+    setFormalLoading(true);
+    setFormalError('');
+    const requestScope = { client, userId, teamId, eventId };
+    void withFieldRequestDeadline(request.signal, async signal => {
+      const next = await loadFormalSettlement(requestScope, eventDay, null, signal);
+      if (eventDay || next.version) return next;
+      const undated = next.days.find(day => day.day === null)?.latestVersion;
+      return undated ? loadFormalSettlement(requestScope, null, undated.id, signal) : next;
+    })
+      .then(next => { if (!request.signal.aborted) setFormal(next); })
+      .catch(cause => {
+        if (request.signal.aborted) return;
+        if (cause instanceof FormalSettlementError && cause.reload) {
+          setFormal(undefined);
+          setReport(undefined);
+        }
+        setFormalError(cause instanceof Error ? cause.message : '正式结算暂时无法读取。');
+      }).finally(() => { if (!request.signal.aborted) setFormalLoading(false); });
+    return () => request.abort();
+  }, [client, userId, teamId, eventId, eventDay, revision, attempt]);
+
+  useEffect(() => {
+    if (frozen) return;
+    const request = new AbortController();
+    setReadError('');
+    void loadReconciliation({ client, userId, teamId, eventId }, eventDay, request.signal).then(next => {
+      if (request.signal.aborted) return;
+      const current = eventDay === null ? { ...next, lines: next.lines.filter(entry => entry.eventDay === null) } : next;
+      setReport(previous => !previous || BigInt(current.revision) >= BigInt(previous.revision) ? current : previous);
+    }).catch(cause => {
+      if (request.signal.aborted) return;
+      if (cause instanceof ReconciliationError && cause.reload) setReport(undefined);
+      setReadError(cause instanceof Error ? cause.message : '账目暂时无法读取。');
+    });
+    return () => request.abort();
+  }, [client, userId, teamId, eventId, eventDay, revision, attempt, frozen]);
+
+  async function save(command: ReconciliationCommand) {
+    if (write.current || busy || readError || !draftWritable || formalLoading) return false;
+    const request = new AbortController();
+    write.current = request;
+    setFeedback(undefined);
+    setSaving(true);
+    try {
+      const payload = JSON.stringify(command);
+      const operation = retry.current?.payload === payload ? retry.current.id : operationId();
+      retry.current = { payload, id: operation };
+      const nextRevision = await saveReconciliation(scope, command, operation, request.signal);
+      if (request.signal.aborted) return false;
+      retry.current = undefined;
+      setFeedback({ revision: nextRevision, notice: command.type === 'propose' ? '补正已提交，等待确认。' : '记录已确认。' });
+      setAttempt(value => value + 1);
+      onRevision?.();
+      return true;
+    } catch (cause) {
+      if (request.signal.aborted) return false;
+      setFeedback({ error: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
+      if (cause instanceof ReconciliationError && cause.reload) {
+        retry.current = undefined;
+        setAttempt(value => value + 1);
+      }
+      return false;
+    } finally {
+      if (write.current === request) write.current = undefined;
+      if (!request.signal.aborted) setSaving(false);
+    }
+  }
+
+  async function submitFormal(command: FormalCommand) {
+    if (write.current || busy || formalError || formalLoading) return false;
+    const request = new AbortController();
+    write.current = request;
+    setSaving(true);
+    setFormalFeedback(undefined);
+    try {
+      const payload = JSON.stringify(command);
+      const id = formalRetry.current?.payload === payload ? formalRetry.current.id : operationId();
+      formalRetry.current = { payload, id };
+      const receipt = await withFieldRequestDeadline(request.signal, signal => submitFormalSettlement(scope, command, id, signal));
+      if (request.signal.aborted) return false;
+      formalRetry.current = undefined;
+      setFormalFeedback({ revision: receipt.revision, text: command.type === 'approve' ? '已批准，新的正式版本已生成。'
+        : command.type === 'reject' ? '已驳回申请。' : command.type === 'freeze' ? '当日账目已结算。' : '更正申请已提交。' });
+      setAttempt(value => value + 1);
+      onRevision?.();
+      return true;
+    } catch (cause) {
+      if (request.signal.aborted) return false;
+      setFormalFeedback({ text: cause instanceof Error ? cause.message : '结算操作暂时无法完成。', error: true });
+      if (cause instanceof FormalSettlementError && cause.reload) {
+        formalRetry.current = undefined;
+        setAttempt(value => value + 1);
+      }
+      return false;
+    } finally {
+      if (write.current === request) write.current = undefined;
+      if (!request.signal.aborted) setSaving(false);
+    }
+  }
+
+  const resolving = (formalLoading && !formal) || (!frozen && !report && !readError);
+  const status = line ? frozen ? '正式账目' : line.unallocatedItemId ? '未分配' : ledgerStatus(line) : '';
+  const location = line ? [line.venueName, line.hallName].filter(Boolean).join(' · ') : '';
+  const customer = line ? line.unallocatedItemId ? '未分配' : line.customerName?.trim() || '未指定客户' : '';
+  const blocked = busy || formalLoading || (!frozen && Boolean(readError));
+
+  return <div className="live-field-form field-ledger field-rec-single" data-variant="sheet" data-field-sheet-keyboard-first="">
+    {formalError && <div className="field-ledger-toolbar">
+      <p className="field-error" role="alert">{formalError}</p>
+      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取</button>
+    </div>}
+    {!frozen && readError && <div className="field-ledger-toolbar">
+      <p className="field-error" role="alert">{readError}</p>
+      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取</button>
+    </div>}
+    {formalFeedback && !formalFeedback.error && <p className="field-notice" role="status">{formalFeedback.text}</p>}
+    {!line && resolving && <p className="field-rec-drawer-note" role="status">正在读取这条账目…</p>}
+    {!line && !resolving && !formalError && !(readError && !frozen) && <p className="field-rec-drawer-note" role="status">
+      这项账目不在当前活动日范围内，可能已被移动、删除或尚未同步。</p>}
+    {line && <>
+      <header className="field-rec-single__head">
+        <div className="field-rec-single__booth">
+          <strong className="ui-mono">{line.boothCode || '未定位摊位'}</strong>
+          <BoothInfoLink url={resolveBoothInfoUrl(line)} label={line.boothName ?? line.boothCode} />
+          {line.boothName && <span className="field-rec-single__circle">{line.boothName}</span>}
+        </div>
+        {location && <small className="field-rec-single__loc">{location}</small>}
+        <div className="field-rec-single__item">
+          <strong>{line.itemName}</strong>
+          <span className="field-rec-chip" data-tone={line.unallocatedItemId || !line.customerName?.trim() ? 'warn' : undefined}>{customer}</span>
+          <span className="field-rec-status" data-tone={statusTones[status] ?? 'muted'}>{status}</span>
+        </div>
+      </header>
+      {!frozen && line.boothPricing?.pendingAllocation && onOpenAllocation && <button type="button" className="field-rec-alloc-strip"
+        onClick={event => onOpenAllocation(event.currentTarget)}>
+        <TriangleAlert size={16} aria-hidden="true" />
+        <span className="field-rec-alloc-strip__text">这笔整摊商品尚未分配到客户</span>
+        <span className="field-rec-alloc-strip__go">去分配这笔整摊商品<ChevronRight size={16} aria-hidden="true" /></span>
+      </button>}
+      <LedgerTask hideTitle line={line} focused={false} busy={blocked} feedback={frozen ? undefined : feedback}
+        onSave={draftWritable ? save : undefined}
+        onEdit={draftWritable && onEditTask && line.taskId ? () => onEditTask(line.taskId!) : undefined} frozen={frozen}
+        formalAction={frozenVersion && formal && line.taskId ? { line, day: eventDay, versionId: frozenVersion.id,
+          proposals: formal.proposals, transferDays, busy: busy || formalLoading, onSubmit: submitFormal,
+          submitError: formalFeedback?.error ? formalFeedback.text : undefined } : undefined} />
+    </>}
+  </div>;
+}
+
+/* ── Allocation drawer: whole-booth receipts that still need customer allocation ─────────────────────────────── */
+
+export type FieldAllocationDrawerProps = {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  eventId: string;
+  day: string | null;
+  revision?: string | number;
+  onSaved?: () => void | Promise<void>;
+};
+
+export function FieldAllocationDrawer({ client, userId, teamId, eventId, day, revision, onSaved }: FieldAllocationDrawerProps) {
+  const [pending, setPending] = useState<boolean>();
+  return <div className="field-rec-alloc-drawer" data-pending={pending === undefined ? 'loading' : String(pending)}>
+    <FieldBoothAllocationPanel client={client} teamId={teamId} eventId={eventId} userId={userId} day={day} revision={revision}
+      onPendingChange={setPending} onSaved={onSaved} />
+    {pending === undefined && <p className="field-rec-drawer-note" role="status">正在读取待分配商品…</p>}
+    {pending === false && <div className="field-rec-empty-receipt" role="status">
+      <CircleCheck size={22} aria-hidden="true" />
+      <strong>当前暂无待分配商品</strong>
+      <small>整摊与少买商品都已分配到客户，可以返回对照继续核对。</small>
+    </div>}
   </div>;
 }

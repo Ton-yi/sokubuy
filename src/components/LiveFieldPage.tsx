@@ -3,16 +3,15 @@ import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, Eye, ImageDown, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, PenLine, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
+import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { mergeBoothExistingProducts, type BoothExistingProduct } from '../lib/booth-product-catalog.ts';
 import { customerNameKey, normalizeCustomerName } from '../lib/customer-selection-memory.ts';
 import { buildFieldBoothExistingMetaIndex } from '../lib/tweet-ai-entry-adapters.ts';
-import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromFieldRow, comparisonScopeLabels,
+import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonCustomerKey, comparisonFilterOptions, comparisonFromFieldRow, comparisonScopeLabels,
   isComparisonFiltersClean, matchesComparisonFilters, type ComparisonFilters, type ComparisonKind } from '../lib/comparison-filters.ts';
 import { summaryRowFromFieldComparison, type SummaryImageRow } from '../lib/reconciliation-summary-image.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
-import type { ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -98,7 +97,6 @@ import FieldTemporaryOrder from './FieldTemporaryOrder.tsx';
 import { guardSheetHeaderControls } from './MobileBottomSheet.tsx';
 import { TweetAiHeaderTrigger } from './TweetAiAutofillPanel.tsx';
 import FieldProductImageEditor from './FieldProductImageEditor.tsx';
-import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import FieldBoothPurchaseEditor, { boothRecordingRows, type BoothPurchaseEditorHandle } from './FieldBoothPurchaseEditor.tsx';
 import { FieldBoothProducts, FieldBoothDetailMedia, FieldBoothNotes, FieldBoothImages } from './FieldBoothDetailSections.tsx';
 import FieldDetailSections from './FieldDetailSections.tsx';
@@ -108,9 +106,8 @@ import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
 import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, stepBoothProductQuantity, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
 import { matchBoothReceiptProduct, type BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { displayBoothCompletions, executeFieldBoothAction, type FieldBoothAction } from '../lib/field-booth-actions.ts';
-import FieldSettlementReview, { BoothInfoLink, ComparisonFilterControls } from './FieldSettlementReview.tsx';
+import FieldSettlementReview, { FieldAllocationDrawer, FieldSingleReconciliationDrawer, MobileReconciliationPanel } from './FieldSettlementReview.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
-import { useLongPressToggle } from './useLongPressToggle.ts';
 import FieldPurchaseFilterMenu from './FieldPurchaseFilterMenu.tsx';
 import { FieldNavDialogs } from './FieldNavDialog.tsx';
 import { FieldSearchBox } from './FieldTaskSearch.tsx';
@@ -157,7 +154,7 @@ type MapDetailSection = 'comments' | 'deferral';
 type BoothSheet = { kind: 'booth'; revealSection?: MapDetailSection; showPurchase?: boolean; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };
 type TaskSheet = { kind: 'task'; revealSection?: MapDetailSection; showPurchase?: boolean; showCommentFailure?: boolean; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
 type RouteVisit = { route: FieldSavedRoute; index: number; mode: 'practice' | 'live' };
-type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; taskId?: string };
+type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; mode?: 'single' | 'settlement' | 'allocation'; taskId?: string; unallocatedItemId?: string };
 type Sheet = TaskSheet
   | BoothSheet
   | { kind: 'legacy-purchase'; id: string }
@@ -229,16 +226,6 @@ function comparisonReceiptProductKey(row: CloudDemandTask, state?: FieldTaskStat
 function comparisonReceiptProduct(row: CloudDemandTask, state?: FieldTaskState) {
   const key = comparisonReceiptProductKey(row, state);
   return key === undefined ? undefined : state?.boothPurchase?.products.find(item => item.key === key);
-}
-
-// The comparison tab's long press lives on a wrapper around the whole tab control, in the capture phase,
-// because on touch screens the filter select overlays the button and receives the pointer itself.
-function NavLongPress({ onLongPress, children }: { onLongPress: () => void; children: ReactNode }) {
-  const press = useLongPressToggle({ onLongPress, ignoreInteractive: false });
-  const { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture, onContextMenu } = press.handlers;
-  return <div className="live-field-nav-press" data-long-pressing={press.pressing || undefined}
-    onPointerDownCapture={onPointerDown} onPointerMoveCapture={onPointerMove} onPointerUpCapture={onPointerUp}
-    onPointerCancelCapture={onPointerCancel} onClickCapture={onClickCapture} onContextMenuCapture={onContextMenu}>{children}</div>;
 }
 
 function landscape() {
@@ -326,14 +313,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, []);
   const [query, setQuery] = useState('');
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseStatusFilter | undefined>();
-  const [comparisonLayout, setComparisonLayout] = useState<'display' | 'edit'>('display');
   const [comparisonFilters, setComparisonFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
-  const [comparisonShareOpen, setComparisonShareOpen] = useState(false);
-  // A save in the inline editor must finish before the layout can change.
-  const toggleComparisonLayout = useCallback(() => {
-    if (!settleBusy) setComparisonLayout(current => current === 'display' ? 'edit' : 'display');
-  }, [settleBusy]);
-  const summaryPress = useLongPressToggle({ onLongPress: toggleComparisonLayout, enabled: tab === 'differences' });
+  const [comparisonShareTarget, setComparisonShareTarget] = useState<null | { customerKey?: string; customerLabel?: string }>(null);
   const { theme: appearanceTheme } = useAppearance();
   const [assignedToMe, setAssignedToMe] = useState(false);
   const [todoIncompleteFirst, setTodoIncompleteFirst] = useState(false);
@@ -2112,9 +2093,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       };
     });
   }
-  function comparisonShareRows(): SummaryImageRow[] {
+  // With a customer key the image covers that customer only: no unallocated items and no booth fees.
+  function comparisonShareRows(customerKey?: string): SummaryImageRow[] {
+    const shareRows = customerKey === undefined ? comparisonStrictRows
+      : comparisonStrictRows.filter(row => comparisonCustomerKey(row.customerName) === customerKey);
+    const shareUnallocated = customerKey === undefined || comparisonCustomerKey(null) === customerKey ? comparisonUnallocatedItems : [];
     return [
-      ...comparisonStrictRows.map(row => {
+      ...shareRows.map(row => {
         const state = displayedStates.get(row.taskId);
         const receipt = state?.boothPurchase;
         const memberPending = isMemberPendingAllocation(state);
@@ -2141,7 +2126,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           } : null,
         });
       }),
-      ...comparisonUnallocatedItems.map((item): SummaryImageRow => ({
+      ...shareUnallocated.map((item): SummaryImageRow => ({
         key: 'unallocated:' + item.id, kind: 'item', hallName: item.hallName, venueName: comparisonItemVenue(item.hallName) || null,
         boothCode: item.boothCode, boothName: item.boothName,
         boothKey: comparisonBoothKey({ venueName: comparisonItemVenue(item.hallName), hallName: item.hallName, boothCode: item.boothCode }),
@@ -2149,20 +2134,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         actualQty: item.quantity, actualUnitMinor: item.unitPriceMinor, actualMinor: item.amountMinor,
         result: item.quantity ? 'purchased' : 'unavailable', comparisonKind: 'diff',
       })),
-      ...(comparisonScoped ? [] : comparisonExpenseRows()),
+      ...(comparisonScoped || customerKey !== undefined ? [] : comparisonExpenseRows()),
     ];
   }
-  // Rows the inline editor may show while a comparison scope is active.
   function changeComparisonFilters(next: ComparisonFilters) {
     setFocusedComparisonBooth(undefined);
     setComparisonFilters(next);
   }
   useEffect(() => { if (focusedComparisonBooth) setComparisonFilters(DEFAULT_COMPARISON_FILTERS); }, [focusedComparisonBooth]);
-  const comparisonEditorFilter = comparisonScoped ? (() => {
-    const unallocatedIds = new Set(comparisonUnallocatedItems.map(item => item.id));
-    return (line: ReconciliationLine) => Boolean((line.taskId && (comparisonStrictIds.has(line.taskId) || unallocatedIds.has(line.taskId)))
-      || (line.unallocatedItemId && unallocatedIds.has(line.unallocatedItemId)));
-  })() : undefined;
   useLayoutEffect(() => {
     if (tab !== 'differences' || !focusedComparisonBooth || !comparisonFocusTarget.current) return;
     const element = comparisonFocusTarget.current;
@@ -2962,7 +2941,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         : sheet.kind === 'settings' ? '现场设置'
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
-          : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
+          : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图'
+          : sheet.kind === 'settle' ? (sheet.mode === 'single' ? '单条核对与补正' : sheet.mode === 'allocation' ? '待分配商品' : sheet.scope === 'event' ? '汇总结算' : selectedDay ? '当日结算' : '购买结算')
+          : '购买结算'}
       beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeEntry(); }, 'close') ?? true : undefined}
       close={() => (!fieldMarks.busy && !mapMarks.busy ? closeEntry() : false)} restoreTo={entry.opener} label="现场操作"
       mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
@@ -3171,11 +3152,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         onBatchFinished={finishTemporaryOrderBatch}
         onBusyChange={handleTemporaryBusyChange}
       />}
-      {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
-        revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
-        scope={sheet.scope} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
-        onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
-        onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids }) : undefined} />}
+      {sheet.kind === 'settle' && (
+        sheet.mode === 'single' ? <FieldSingleReconciliationDrawer client={client} userId={userId} teamId={teamId} eventId={eventId}
+          eventDay={selectedDay} taskId={sheet.taskId} unallocatedItemId={sheet.unallocatedItemId}
+          revision={progress?.revision} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
+          onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
+          onOpenAllocation={() => openSheet({ kind: 'settle', scope: 'day', mode: 'allocation' })} />
+        : sheet.mode === 'allocation' ? <FieldAllocationDrawer client={client} userId={userId} teamId={teamId} eventId={eventId}
+          day={selectedDay} revision={progress?.revision} onSaved={refresh} />
+        : <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
+          revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
+          scope={sheet.scope} allowScopeSwitch={Boolean(selectedDay)} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
+          onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
+          onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids }) : undefined} />
+      )}
       {renderSheetAt(index + 1)}
     </FieldSheet>;
   }
@@ -3359,108 +3349,46 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
           </>}
         </section>
-        <section hidden={tab !== 'differences'} className="field-differences" aria-label="购买对照"
-          data-comp-layout={comparisonLayout}>
-          <div className="field-comp-mode-rail" role="status" aria-live="polite" hidden={comparisonLayout !== 'edit'}>
-            <span className="field-comp-mode-rail__dot" aria-hidden="true" />
-            <span className="field-comp-mode-rail__label">编辑态 · 操作会写入帐本</span>
-            <button type="button" className="field-comp-mode-rail__exit" disabled={settleBusy}
-              onClick={() => setComparisonLayout('display')}>完成</button>
-          </div>
-          <div className="live-field-summary field-comp-summary" data-long-press-target="comp-layout"
-            data-long-pressing={summaryPress.pressing || undefined}
-            onPointerDown={summaryPress.handlers.onPointerDown} onPointerMove={summaryPress.handlers.onPointerMove}
-            onPointerUp={summaryPress.handlers.onPointerUp} onPointerCancel={summaryPress.handlers.onPointerCancel}
-            onClickCapture={summaryPress.handlers.onClickCapture} onContextMenu={summaryPress.handlers.onContextMenu}>
-            <div className="field-comp-summary__title">
-              <strong>{dayName ? `${dayName}购买对照` : selectedDay ? '当日购买对照' : '购买对照'}</strong>
-              {preferences.showComparisonLayoutToggle && <div className="field-comp-layout-toggle" role="group" aria-label="对照布局">
-                <button type="button" aria-pressed={comparisonLayout === 'display'} data-active={comparisonLayout === 'display'} disabled={settleBusy}
-                  onClick={() => setComparisonLayout('display')}><Eye size={14} aria-hidden="true" />展示</button>
-                <button type="button" aria-pressed={comparisonLayout === 'edit'} data-active={comparisonLayout === 'edit'} disabled={settleBusy}
-                  onClick={() => setComparisonLayout('edit')}><PenLine size={14} aria-hidden="true" />编辑</button>
-              </div>}
-            </div>
-            {comparisonScoped && comparisonScope ? <dl className="live-field-summary-kpis">
-              <div><dt>筛选范围金额</dt><dd>{fieldMoney(comparisonScope.known)}</dd></div>
-              <div><dt>待记录</dt><dd>{comparisonScope.remaining}</dd></div>
-              <div><dt>待补价</dt><dd>{comparisonScope.pendingPrice}</dd></div>
-            </dl> : displayedProgress && <dl className="live-field-summary-kpis">
-              <div><dt>已知金额</dt><dd>{fieldMoney(Number.isSafeInteger(displayedProgress.knownTotalMinor) ? displayedProgress.knownTotalMinor : null)}</dd></div>
-              <div><dt>待记录</dt><dd>{displayedProgress.remainingCount}</dd></div>
-              <div><dt>待补价</dt><dd>{displayedProgress.pendingPriceCount}</dd></div>
-            </dl>}
-            {comparisonScope && <span className="field-comp-summary__count" role="status">
-              {comparisonScoped ? `筛选后 ${comparisonScope.total} 项` : `共 ${comparisonScope.total} 项`} · 有差异 {comparisonScope.diff} 项
-              {comparisonScoped && '（金额不含摊位费）'}</span>}
-            {comparisonLayout === 'display' && <div className="field-comp-summary__cta live-field-detail-actions">
-              {progress && <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', scope: 'day' }, event.currentTarget)}>
-                {selectedDay ? '当天结算' : '结算明细'}</button>}
-              {progress && selectedDay && <button type="button" className="text-button" onClick={event => openSheet({ kind: 'settle', scope: 'event' }, event.currentTarget)}>汇总结算</button>}
-              <button type="button" className="secondary" disabled={!data || !comparisonScope?.total}
-                onClick={() => setComparisonShareOpen(true)}><ImageDown size={16} aria-hidden="true" />生成总结长图</button>
-            </div>}
-            <span className="field-comp-longpress-ring" aria-hidden="true" />
-          </div>
-          {comparisonLayout === 'display' && <>
-            <ComparisonFilterControls filters={comparisonFilters} options={comparisonOptions} onChange={changeComparisonFilters} />
-            {tab === 'differences' && data && <FieldBoothAllocationPanel client={client} teamId={teamId} eventId={eventId} userId={userId}
-              day={selectedDay} revision={progress?.revision} onSaved={refresh} />}
-            {commentSearchError}
-            <div className="field-list-motion field-comparison-rows" data-list-content="differences">
-            {comparisonFocus && !comparisonFocusId && <div className="live-field-booth-empty-focus" ref={comparisonFocusTarget} tabIndex={-1}>
-              <p role="status">摊位 {comparisonFocus.code} 暂无购买对照。</p>
-              <button type="button" className="text-button" onClick={() => setFocusedComparisonBooth(undefined)}>取消定位</button>
-            </div>}
-            {!comparisonRows.length && !comparisonUnallocatedItems.length && data && !comparisonFocus && <p className="field-empty" role="status">{commentSearch.loading ? '正在搜索评论…' : '没有符合条件的对照记录'}</p>}
-            {comparisonRows.map(row => {
-              const state = states.get(row.taskId);
-              const focused = comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId;
-              const actual = state?.purchase;
-              const recorded = actual ? actual.resultStatus === 'unavailable' ? '无货' : actual.resultStatus === 'cancelled' ? '已取消'
-                : actual.quantity : state?.boothPurchase?.pendingAllocation ? '待分配' : state?.provisional === 'partial' ? '暂记少货' : state?.provisional === 'unavailable' ? '暂记无货' : '尚未记录';
-              const receipt = state?.boothPurchase;
-              const product = comparisonReceiptProduct(row, state);
-              const changedQuantity = product?.requestedQuantity !== undefined && product.requestedQuantity !== product.quantity;
-              const changedPrice = product?.actualUnitPriceMinor !== undefined && product.referenceUnitPriceMinor !== undefined &&
-                product.actualUnitPriceMinor !== product.referenceUnitPriceMinor;
-              const infoUrl = resolveBoothInfoUrl(row);
-              const kind = comparisonKinds.get(row.taskId);
-              return <div key={row.taskId} ref={focused && row.taskId === comparisonFocusGroup?.task.taskId ? comparisonFocusTarget : undefined}
-                className="field-difference-card-wrap" data-has-link={infoUrl ? '' : undefined}
-                data-chat-focused={focused || undefined} tabIndex={focused ? -1 : undefined}><button type="button" className="field-difference-card"
-                data-comparison-kind={kind}
-                onClick={event => openSheet({ kind: 'settle', scope: 'day', taskId: row.taskId }, event.currentTarget)}>
-                <div><strong>{row.boothCode} · {row.itemName}</strong><span>{row.hallName} · {row.customerName}</span></div>
-                {row.boothName && <span className="live-field-circle-name live-field-comparison-circle">{row.boothName}</span>}
-                <dl><div><dt>要买</dt><dd>{row.quantityRequested}
-                  {row.referenceUnitPriceMinor != null && <span>参考单价 {fieldMoney(row.referenceUnitPriceMinor)}</span>}
-                  {row.maxUnitPriceMinor !== null && <span>单价上限 {fieldMoney(row.maxUnitPriceMinor)}</span>}</dd></div>
-                  <div><dt>买到</dt><dd>{recorded}
-                    {changedQuantity && <span>整摊原需 {product.requestedQuantity} → 实购 {product.quantity}</span>}
-                    {changedPrice && <span>原参考单价 {fieldMoney(product?.referenceUnitPriceMinor)} → 现场单价 {fieldMoney(product?.actualUnitPriceMinor)}</span>}
-                    {actual && <span>{!receipt && actual.quantity > 0 && '实际单价 ' + fieldMoney(actual.unitPriceMinor) + ' · '}{receipt ? '分配金额' : '金额'} {fieldMoney(actual.amountMinor)}</span>}</dd></div></dl>
-                {kind === 'diff' && <p className="field-delta">与原需求有差异</p>}
-              </button><BoothInfoLink url={infoUrl} label={row.boothName ?? row.boothCode} /></div>;
-            })}
-            {comparisonUnallocatedItems.map(item => <button type="button" key={item.id} className="field-difference-card" data-comparison-kind="diff"
-              onClick={event => openSheet({ kind: 'settle', scope: 'day', taskId: item.id }, event.currentTarget)}>
-              <div><strong>{item.boothCode} · {item.itemName}</strong><span>{item.hallName} · 未分配</span></div>
-              {item.boothName && <span className="live-field-circle-name live-field-comparison-circle">{item.boothName}</span>}
-              <dl><div><dt>实购</dt><dd>{item.quantity}{item.unitLabel}<span>单价 {fieldMoney(item.unitPriceMinor)}</span></dd></div>
-                <div><dt>分配金额</dt><dd>{fieldMoney(item.amountMinor)}</dd></div></dl>
-            </button>)}
-            </div>
-          </>}
-          {comparisonLayout === 'edit' && tab === 'differences' && data && <div className="field-comp-edit-embed" data-dense="true">
-            {comparisonScoped && <p className="field-comp-scope-note" role="status">
-              编辑态只显示当前筛选范围内的 {comparisonStrictRows.length + comparisonUnallocatedItems.length} 项，摊位费等其余账目已隐藏。
-              {!isComparisonFiltersClean(comparisonFilters) && <button type="button" className="text-button" onClick={() => changeComparisonFilters(DEFAULT_COMPARISON_FILTERS)}>重置对照筛选</button>}</p>}
-            <FieldSettlementReview variant="inline" lineFilter={comparisonEditorFilter} client={client} userId={userId} teamId={teamId} eventId={eventId}
-              revision={progress?.revision} eventDay={selectedDay} scope="day" eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
-              onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
-              onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids }) : undefined} />
-          </div>}
+        <section hidden={tab !== 'differences'} className="field-differences" aria-label="购买对照">
+          <MobileReconciliationPanel
+            active={tab === 'differences'}
+            client={client}
+            userId={userId}
+            teamId={teamId}
+            eventId={eventId}
+            eventDay={selectedDay}
+            dayName={dayName}
+            revision={progress?.revision}
+            canWrite={canWrite}
+            frozen={Boolean(selectedDayFrozen || progress?.finalized)}
+            loaded={Boolean(data)}
+            hasProgress={Boolean(progress)}
+            dayRows={dayRows}
+            comparisonRows={comparisonRows}
+            comparisonStrictIds={comparisonStrictIds}
+            comparisonUnallocatedAll={comparisonUnallocatedAll}
+            comparisonUnallocatedItems={comparisonUnallocatedItems}
+            states={displayedStates}
+            comparisonKinds={comparisonKinds}
+            comparisonFilters={comparisonFilters}
+            comparisonOptions={comparisonOptions}
+            comparisonScoped={comparisonScoped}
+            comparisonScope={comparisonScope}
+            displayedProgress={displayedProgress}
+            comparisonVenueForHall={comparisonItemVenue}
+            comparisonFocus={comparisonFocus}
+            comparisonFocusId={comparisonFocusId}
+            comparisonFocusTarget={comparisonFocusTarget}
+            onClearComparisonFocus={() => setFocusedComparisonBooth(undefined)}
+            commentSearchLoading={commentSearch.loading}
+            commentSearchError={commentSearchError}
+            onChangeFilters={changeComparisonFilters}
+            onOpenShare={target => setComparisonShareTarget(target ?? {})}
+            onOpenSettlement={opener => openSheet({ kind: 'settle', scope: 'day', mode: 'settlement' }, opener)}
+            onOpenAllocation={opener => openSheet({ kind: 'settle', scope: 'day', mode: 'allocation' }, opener)}
+            onOpenItem={(target, opener) => openSheet({ kind: 'settle', scope: 'day', mode: 'single', ...target }, opener)}
+            onRevision={refresh}
+          />
         </section>
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
@@ -3533,18 +3461,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 setTodoRouteSort(routeId ? { mode: 'manual', routeId } : { mode: 'off' });
               },
             } : undefined}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldPurchaseFilterMenu>;
-          // A configured deferred-list hold on this tab keeps priority; the summary bar still long-presses.
-          return item === 'differences' && trigger !== 'hold' ? <NavLongPress key={item} onLongPress={toggleComparisonLayout}>{menu}</NavLongPress> : menu;
+          return menu;
         })}
       </nav>
-      {comparisonShareOpen && <ReconciliationShareSheet open variant="mobile" onClose={() => setComparisonShareOpen(false)}
+      {comparisonShareTarget && <ReconciliationShareSheet open={Boolean(comparisonShareTarget)} variant="mobile" onClose={() => setComparisonShareTarget(null)}
+        title={comparisonShareTarget.customerLabel ? `${comparisonShareTarget.customerLabel} · 购买对照长图` : undefined}
         input={{
           eventName: activity?.eventName ?? '购买对照', dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme,
-          scopeChips: comparisonScopeLabels(comparisonFilters, {
+          scopeChips: comparisonScopeLabels(comparisonShareTarget.customerKey
+            ? { ...comparisonFilters, customer: comparisonShareTarget.customerKey } : comparisonFilters, {
             purchase: purchaseStatusFilterSummary(purchaseFilter),
             search: searchTerms.join(' '),
           }),
-          rows: comparisonShareRows(), fileKey: eventId,
+          rows: comparisonShareRows(comparisonShareTarget.customerKey), fileKey: eventId,
         }} />}
     </div>
     {markNotice ? <FieldMentionToast key={markNotice.id} body={fieldMarkLabel(markNotice)}
