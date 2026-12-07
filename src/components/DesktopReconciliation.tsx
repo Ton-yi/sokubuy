@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  Boxes, CalendarCheck, CalendarDays, ImageDown, ListTodo, LockKeyhole, RotateCcw, Search, ShoppingBag, User, X,
+  Boxes, CalendarCheck, ImageDown, ListTodo, LockKeyhole, RotateCcw, Search, ShoppingBag, User, X,
 } from 'lucide-react';
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel } from '../lib/field-formal-settlement.ts';
@@ -208,6 +208,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const { theme } = useAppearance();
   const hallFilterId = useId();
+  const dayFilterId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const priorActive = useRef(false);
@@ -422,16 +423,24 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
       </dl>
       <div className="desktop-ledger-toolbar" role="group" aria-label="对照筛选与操作">
         <div className="desktop-ledger-toolbar-filters">
-          {showDayFilter && <label className="desktop-ledger-day-chip" data-active={selectedDay !== undefined || undefined}>
-            <CalendarDays size={14} aria-hidden="true" />
-            <select aria-label="按活动日筛选" value={selectedDay === undefined ? all : selectedDay ?? undated} onChange={event => {
-              const value = event.target.value;
-              openDay(value === all ? undefined : value === undated ? null : value);
-            }}>
-              <option value={all}>全部活动日</option>
-              {calendar.map(value => <option key={value ?? undated} value={value ?? undated}>{dayLabelFor(value)}</option>)}
-            </select>
-          </label>}
+          {showDayFilter && <FilterPopoverSelect
+            id={dayFilterId}
+            variant="chip"
+            scene="crisp"
+            icon="calendar"
+            className="desktop-ledger-day-filter"
+            value={selectedDay === undefined ? all : selectedDay ?? undated}
+            allValue={all}
+            allLabel="全部活动日"
+            options={calendar.map(value => ({ value: value ?? undated, label: dayLabelFor(value), muted: value === null }))}
+            searchable={calendar.length >= 6}
+            ariaLabelPrefix="按活动日筛选"
+            searchPlaceholder="搜索活动日…"
+            searchAriaLabel="搜索活动日"
+            listboxLabel="活动日列表"
+            emptySearchText="没有匹配的活动日"
+            onChange={value => openDay(value === all ? undefined : value === undated ? null : value)}
+          />}
           {showHallFilter && <FilterPopoverSelect
             id={hallFilterId}
             multiple

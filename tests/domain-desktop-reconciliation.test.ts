@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
 import { desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerPurchaseStatus,
   desktopLedgerStatus, desktopPurchaseStatusFilters, desktopPurchaseStatusLabel, loadDesktopLedger, resolveDesktopLedgerSelection,
   type DesktopPurchaseStatus } from '../src/lib/desktop-reconciliation.ts';
@@ -209,4 +213,108 @@ test('comparison options count subjects and keep absent selections searchable', 
   const all = filterComparisonCustomerOptions(options.customers, '   ');
   assert.deepEqual(all, options.customers);
   assert.notEqual(all, options.customers);
+});
+
+test('desktop reconciliation day filter uses popover chip and line detail omits purchase time', async () => {
+  const server = await createServer({
+    root: process.cwd(),
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+  });
+  try {
+    const reconciliation = await server.ssrLoadModule('/src/components/DesktopReconciliation.tsx');
+    const actions = await server.ssrLoadModule('/src/components/DesktopLedgerActions.tsx');
+    const DesktopReconciliation = reconciliation.default;
+    const { DesktopLedgerLineDetail } = actions;
+    const noop = () => {};
+    const baseProps = {
+      scope: { client: {} as SupabaseClient, teamId: 'team', eventId: 'event', userId },
+      tasks: [],
+      day: 'all',
+      halls: [],
+      selectedTaskId: null,
+      onDayChange: noop,
+      onHallsChange: noop,
+      onSelectTask: noop,
+      onOpenTask: noop,
+    };
+
+    const multiDayHtml = renderToStaticMarkup(createElement(DesktopReconciliation,
+      { ...baseProps, days: [openDay, closedDay] }));
+    assert.match(multiDayHtml, /filter-popover-trigger--chip/);
+    assert.match(multiDayHtml, /desktop-ledger-day-filter/);
+    assert.match(multiDayHtml, /aria-label="按活动日筛选：全部活动日"/);
+    assert.match(multiDayHtml, />全部活动日</);
+    assert.doesNotMatch(multiDayHtml, /desktop-ledger-day-chip/);
+    assert.doesNotMatch(multiDayHtml, /<select/);
+
+    const singleDayHtml = renderToStaticMarkup(createElement(DesktopReconciliation,
+      { ...baseProps, days: [openDay] }));
+    assert.doesNotMatch(singleDayHtml, /desktop-ledger-day-filter/);
+    assert.doesNotMatch(singleDayHtml, /按活动日筛选/);
+    assert.doesNotMatch(singleDayHtml, /desktop-ledger-day-chip/);
+
+    const detailHtml = renderToStaticMarkup(createElement(DesktopLedgerLineDetail, {
+      line: { ...unrecorded, buyerId: 'buyer', buyerName: '小明', recorderId: 'recorder', recorderName: '小红',
+        boughtAt: '2026-11-10T02:30:00Z' },
+      day: openDay,
+      draftWritable: false,
+      frozen: false,
+      busy: false,
+      transferDays: [],
+    }));
+    assert.match(detailHtml, /买手/);
+    assert.match(detailHtml, /小明/);
+    assert.match(detailHtml, /录入人/);
+    assert.match(detailHtml, /小红/);
+    assert.doesNotMatch(detailHtml, /购买时间/);
+    assert.doesNotMatch(detailHtml, /desktop-ledger-meta-wide/);
+    assert.doesNotMatch(detailHtml, /日本时间/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('desktop reconciliation detail panel keeps a fixed desktop height and lets wheel scroll chain', () => {
+  const reconciliationCss = readFileSync(new URL('../src/components/desktop-reconciliation.css', import.meta.url), 'utf8');
+  const actionsCss = readFileSync(new URL('../src/components/desktop-ledger-actions.css', import.meta.url), 'utf8');
+  const topLevelRule = (css: string, selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp(`^${escaped} \\{([^}]*)\\}`, 'm').exec(css);
+    assert.ok(match, `missing top-level rule ${selector}`);
+    return match[1];
+  };
+
+  const detail = topLevelRule(reconciliationCss, '.desktop-ledger-detail');
+  assert.match(detail, /height: calc\(100dvh - var\(--ui-topbar-height\) - 28px\);/);
+  assert.match(detail, /min-height: 440px;/);
+  assert.match(detail, /overscroll-behavior-y: auto;/);
+  assert.doesNotMatch(detail, /overscroll-behavior: contain/);
+
+  const empty = topLevelRule(reconciliationCss, '.desktop-ledger-detail-empty');
+  assert.match(empty, /flex: 1 1 auto;/);
+  assert.match(empty, /min-height: 0;/);
+
+  const mobileBlocks = reconciliationCss.split('@media (max-width: 960px)').slice(1)
+    .map(chunk => chunk.slice(0, chunk.search(/\n\}\n/)));
+  const mobileDetail = mobileBlocks
+    .map(block => /\.desktop-ledger-detail \{([^}]*)\}/.exec(block)?.[1])
+    .find(Boolean);
+  assert.ok(mobileDetail, 'missing 960px fallback for .desktop-ledger-detail');
+  assert.match(mobileDetail, /height: auto;/);
+  assert.match(mobileDetail, /min-height: 0;/);
+  assert.match(mobileDetail, /max-height: none;/);
+  assert.match(mobileDetail, /overflow: visible;/);
+
+  const body = topLevelRule(actionsCss, '.desktop-ledger-detail-body');
+  assert.match(body, /overscroll-behavior-y: auto;/);
+  assert.doesNotMatch(body, /overscroll-behavior: contain/);
+
+  for (const css of [reconciliationCss, actionsCss]) {
+    assert.doesNotMatch(css, /\.desktop-ledger-day-chip/);
+    assert.doesNotMatch(css, /\.desktop-ledger-meta-wide/);
+  }
+  assert.match(reconciliationCss,
+    /\.desktop-ledger-day-filter \.filter-popover-trigger__label \{\s*max-width: 220px;/);
 });
