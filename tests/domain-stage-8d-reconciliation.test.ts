@@ -129,14 +129,15 @@ test('long press tolerance matches the comparison gesture spec', () => {
   assert.equal(exceedsLongPressTolerance(0, 9), true);
 });
 
-test('the comparison layout toggle preference defaults on and survives parsing', () => {
-  assert.equal(defaultFieldPreferences().showComparisonLayoutToggle, true);
-  assert.equal(parseFieldPreferences({}).showComparisonLayoutToggle, true);
-  assert.equal(parseFieldPreferences({ showComparisonLayoutToggle: false }).showComparisonLayoutToggle, false);
-  assert.equal(parseFieldPreferences({ showComparisonLayoutToggle: 'no' }).showComparisonLayoutToggle, true);
-  assert.equal(parseFieldPreferences({}, 1).showComparisonLayoutToggle, true);
-  const stored = parseFieldPreferences({ showComparisonLayoutToggle: false });
-  assert.equal(parseFieldPreferences(JSON.parse(JSON.stringify(stored))).showComparisonLayoutToggle, false);
+test('the retired comparison layout toggle preference is dropped from stored preferences', () => {
+  assert.equal(Object.hasOwn(defaultFieldPreferences(), 'showComparisonLayoutToggle'), false);
+  for (const legacy of [{ showComparisonLayoutToggle: false }, { showComparisonLayoutToggle: true }, { showComparisonLayoutToggle: 'no' }]) {
+    for (const version of [1, 3] as const) {
+      const parsed = parseFieldPreferences(JSON.parse(JSON.stringify(legacy)), version);
+      assert.equal(Object.hasOwn(parsed, 'showComparisonLayoutToggle'), false);
+      assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(parsed)), version), parsed);
+    }
+  }
 });
 test('a receipt line is held to the ceiling by the shared product price, not its prorated unit price', () => {
   const receipt: ComparisonLike = { ...exact, allocated: true, maxUnitPriceMinor: 600, unitPriceMinor: 333, amountMinor: 667,

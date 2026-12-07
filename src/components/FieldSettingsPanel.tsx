@@ -266,9 +266,6 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
     <SectionCard title="任务与列表">
       <PillToggle label="启用滞后" checked={preferences.deferral.enabled}
         onChange={enabled => onChange(v => ({ ...v, deferral: { ...v.deferral, enabled } }))} />
-      <PillToggle label="显示对照「展示 / 编辑」切换按钮" checked={preferences.showComparisonLayoutToggle}
-        onChange={showComparisonLayoutToggle => onChange(v => ({ ...v, showComparisonLayoutToggle }))} />
-      <p className="field-settings-hint">关闭后仍可长按对照摘要列，或在「对照」页长按底部已选中的「对照」按钮（约 0.4 秒），在展示态与编辑态之间切换。</p>
       <DrillRow id="task-card" title="任务卡片与手势" summary={taskSummary} onClick={opener => onOpenSubpage('task-card', opener)} />
       <DrillRow id="detail-order" title="详情区块顺序" summary={detailSummary} onClick={opener => onOpenSubpage('detail-order', opener)} />
       <DrillRow id="deferral" title="滞后提醒设置" summary={deferralSummary} onClick={opener => onOpenSubpage('deferral', opener)} />
