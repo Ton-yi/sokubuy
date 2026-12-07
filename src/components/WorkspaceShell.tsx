@@ -4,7 +4,9 @@ import {
   startWorkspaceSwipe, workspaceSwipeTarget,
 } from '../lib/workspace-edge-swipe.ts';
 import {
+  CalendarDays,
   Check,
+  ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   Menu as MenuIcon,
@@ -15,7 +17,9 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
+  computeMobileDayButtonsRequiredWidth,
   readSidebarCollapsed,
+  shouldCollapseMobileTopbarDays,
   writeSidebarCollapsed,
   type WorkspaceScope,
 } from '../lib/workspace-shell.ts';
@@ -127,7 +131,7 @@ export type WorkspaceShellProps = {
   children: ReactNode;
 };
 
-function useNarrowViewport(query = '(max-width: 639px)'): boolean {
+function useNarrowViewport(query = '(max-width: 640px)'): boolean {
   const [narrow, setNarrow] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(query).matches
@@ -176,10 +180,72 @@ export default function WorkspaceShell({
   const shellRef = useRef<HTMLDivElement>(null);
   const userAvatarUrl = typeof user?.avatarUrl === 'string' && user.avatarUrl.trim() ? user.avatarUrl.trim() : null;
   const showUserAvatar = Boolean(userAvatarUrl && failedAvatarUrl !== userAvatarUrl);
+  const hasDayOptions = Boolean(days && days.options.length > 0);
+  const hasTopbarDays = Boolean(days && (days.options.length > 0 || days.undatedLabel));
+  const dayOptionCount = days?.options.length ?? 0;
+  const dayOptionsKey = days?.options.map(o => `${o.id}:${o.label}`).join('\u001f') ?? '';
+  const daySlotRef = useRef<HTMLDivElement>(null);
+  const dayMeasureRef = useRef<HTMLDivElement>(null);
+  const [mobileDaysCollapsed, setMobileDaysCollapsed] = useState(false);
+  const collapsedToDropdown = isNarrow && hasDayOptions && mobileDaysCollapsed;
+  const activeDayOption = days?.options.find(o => o.active) ?? days?.options[0];
 
   useEffect(() => {
     setFailedAvatarUrl(null);
   }, [userAvatarUrl]);
+
+  // Measure natural day button widths on narrow viewports and collapse to a dropdown on overflow.
+  // The slot width does not depend on the collapsed state, so toggling cannot feed back into itself.
+  useEffect(() => {
+    if (!isNarrow || !hasDayOptions || dayOptionCount <= 1) {
+      setMobileDaysCollapsed(false);
+      return;
+    }
+    let cancelled = false;
+    function measure() {
+      if (cancelled) return;
+      const slot = daySlotRef.current;
+      const probe = dayMeasureRef.current;
+      if (!slot || !probe) return;
+      const availableWidth = slot.getBoundingClientRect().width;
+      const widths = Array.from(
+        probe.querySelectorAll<HTMLElement>('[data-day-measure-item]'),
+        item => item.getBoundingClientRect().width,
+      );
+      const requiredWidth = computeMobileDayButtonsRequiredWidth(widths, {
+        gapPx: 3,
+        chromePx: 8,
+        equalWidth: true,
+      });
+      setMobileDaysCollapsed(prev =>
+        shouldCollapseMobileTopbarDays({
+          isMobile: true,
+          optionCount: widths.length,
+          availableWidth,
+          requiredWidth,
+          currentlyCollapsed: prev,
+        }),
+      );
+    }
+
+    measure();
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => measure());
+      if (daySlotRef.current) observer.observe(daySlotRef.current);
+      if (dayMeasureRef.current) observer.observe(dayMeasureRef.current);
+    }
+
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => measure()).catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
+  }, [isNarrow, hasDayOptions, dayOptionCount, dayOptionsKey]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -597,7 +663,12 @@ export default function WorkspaceShell({
       {/* Main Workspace Column */}
       <div className="ws-main">
         {/* Sticky Topbar */}
-        <header data-ui-root="" data-ui-scene="crisp" className="ws-topbar">
+        <header
+          data-ui-root=""
+          data-ui-scene="crisp"
+          className="ws-topbar"
+          data-has-days={hasTopbarDays ? 'true' : undefined}
+        >
           <div className="ws-topbar__left">
             <Button
               variant="ghost"
@@ -640,54 +711,128 @@ export default function WorkspaceShell({
             </nav>
           </div>
 
-          {/* Global Multi-Day Linked Switcher */}
-          {days &&
-            (days.options.length > 0 ? (
-              <div
-                className="ws-day-switcher"
-                role="group"
-                aria-label={days.label ?? '全域活动日程切换'}
-              >
-                {days.options.map(option => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    className="ws-day-btn ui-num"
-                    aria-pressed={option.active}
-                    disabled={option.disabled || navigationLocked}
-                    onClick={option.onSelect}
-                  >
-                    <span>{option.label}</span>
-                    {option.dateLabel && <span className="ws-day-date">{option.dateLabel}</span>}
-                  </button>
-                ))}
+          <div className="ws-topbar__controls">
+            {/* Global Multi-Day Linked Switcher */}
+            {days && hasTopbarDays && (
+              <div ref={daySlotRef} className="ws-topbar__day-slot">
+                {isNarrow && hasDayOptions && (
+                  <div ref={dayMeasureRef} className="ws-day-switcher-measure" aria-hidden="true">
+                    {days.options.map(option => (
+                      <span key={option.id} className="ws-day-btn ui-num" data-day-measure-item="">
+                        <span>{option.label}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {hasDayOptions ? (
+                  collapsedToDropdown ? (
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <button
+                            type="button"
+                            className="ws-day-dropdown-trigger ui-num"
+                            disabled={navigationLocked}
+                            aria-label={`${days.label ?? '活动日程'}：当前 ${activeDayOption?.label ?? ''}，点击切换日程`}
+                          />
+                        }
+                      >
+                        <CalendarDays
+                          size={14}
+                          className="ws-day-dropdown-trigger__icon"
+                          aria-hidden="true"
+                        />
+                        <span className="ws-day-dropdown-trigger__label">
+                          {activeDayOption?.label ?? ''}
+                        </span>
+                        <ChevronDown
+                          size={13}
+                          className="ws-day-dropdown-trigger__chevron"
+                          aria-hidden="true"
+                        />
+                      </MenuTrigger>
+                      <MenuContent
+                        scene="crisp"
+                        side="bottom"
+                        align="start"
+                        className="min-w-[184px] max-h-[340px] overflow-y-auto"
+                      >
+                        {days.options.map(option => (
+                          <MenuItem
+                            key={option.id}
+                            disabled={option.disabled || navigationLocked}
+                            onClick={() => {
+                              if (option.disabled || navigationLocked) return;
+                              option.onSelect();
+                            }}
+                            className={cn(
+                              'ui-num justify-between gap-3 py-2',
+                              option.active && 'bg-accent-soft font-semibold text-accent-soft-fg',
+                            )}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {option.dateLabel && (
+                                <span className="ws-day-dropdown-date ui-num">{option.dateLabel}</span>
+                              )}
+                              {option.active && (
+                                <Check size={13} className="shrink-0 text-accent" aria-hidden="true" />
+                              )}
+                            </span>
+                          </MenuItem>
+                        ))}
+                      </MenuContent>
+                    </Menu>
+                  ) : (
+                    <div
+                      className="ws-day-switcher"
+                      role="group"
+                      aria-label={days.label ?? '全域活动日程切换'}
+                    >
+                      {days.options.map(option => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          className="ws-day-btn ui-num"
+                          aria-pressed={option.active}
+                          disabled={option.disabled || navigationLocked}
+                          onClick={option.onSelect}
+                        >
+                          <span>{option.label}</span>
+                          {option.dateLabel && <span className="ws-day-date">{option.dateLabel}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <span className="ws-day-undated">{days.undatedLabel}</span>
+                )}
               </div>
-            ) : (
-              days.undatedLabel && <span className="ws-day-undated">{days.undatedLabel}</span>
-            ))}
-
-          <div className="ws-topbar__right">
-            {primaryCta && (
-              <Button
-                variant="primary"
-                size="sm"
-                scene="crisp"
-                className="ws-topbar-field-cta"
-                disabled={primaryCta.disabled || navigationLocked}
-                onClick={primaryCta.onClick}
-              >
-                <CtaIcon size={14} aria-hidden="true" />
-                <span>{primaryCta.title}</span>
-              </Button>
             )}
-            {topbarExtra}
-            <AppearanceSwitcher
-              variant="popover"
-              compact={isNarrow}
-              scene="crisp"
-              side="bottom"
-              align="end"
-            />
+
+            <div className="ws-topbar__right">
+              {primaryCta && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  scene="crisp"
+                  className="ws-topbar-field-cta"
+                  disabled={primaryCta.disabled || navigationLocked}
+                  onClick={primaryCta.onClick}
+                >
+                  <CtaIcon size={14} aria-hidden="true" />
+                  <span>{primaryCta.title}</span>
+                </Button>
+              )}
+              {topbarExtra}
+              <AppearanceSwitcher
+                variant="popover"
+                compact={isNarrow}
+                scene="crisp"
+                side="bottom"
+                align="end"
+              />
+            </div>
           </div>
         </header>
 

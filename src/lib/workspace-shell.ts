@@ -245,3 +245,58 @@ export function writeSidebarCollapsed(
     // Ignore storage getter, quota, or private-mode restriction errors.
   }
 }
+
+function nonNegativeFinite(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * Width required by the mobile topbar day button row so that no button label is clipped.
+ * In equal-width mode (`flex: 1 1 0`) every button receives the same share, so the row
+ * must be at least `maxItemWidth * count` wide to fit the longest label.
+ * `chromePx` defaults to `.ws-day-switcher` padding (3px * 2) plus border (1px * 2).
+ */
+export function computeMobileDayButtonsRequiredWidth(
+  itemWidths: readonly number[],
+  options: { gapPx?: number; chromePx?: number; equalWidth?: boolean } = {},
+): number {
+  const count = itemWidths.length;
+  if (count === 0) return 0;
+  const gapPx = nonNegativeFinite(options.gapPx, 3);
+  const chromePx = nonNegativeFinite(options.chromePx, 8);
+  const equalWidth = options.equalWidth ?? true;
+
+  let sumWidths = 0;
+  let maxItemWidth = 0;
+  for (const raw of itemWidths) {
+    const width = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    sumWidths += width;
+    if (width > maxItemWidth) maxItemWidth = width;
+  }
+
+  const content = equalWidth ? Math.max(sumWidths, maxItemWidth * count) : sumWidths;
+  return content + gapPx * (count - 1) + chromePx;
+}
+
+/**
+ * Decides whether the mobile topbar day buttons should collapse into a dropdown.
+ * Uses hysteresis while collapsed so widths near the threshold do not flip back and forth.
+ */
+export function shouldCollapseMobileTopbarDays(input: {
+  isMobile: boolean;
+  optionCount: number;
+  availableWidth: number;
+  requiredWidth: number;
+  currentlyCollapsed?: boolean;
+  hysteresisPx?: number;
+}): boolean {
+  const { isMobile, optionCount, availableWidth, requiredWidth } = input;
+  if (!isMobile || !(optionCount > 1)) return false;
+  if (!Number.isFinite(availableWidth) || availableWidth <= 0) return false;
+  if (!Number.isFinite(requiredWidth) || requiredWidth <= 0) return false;
+  const currentlyCollapsed = input.currentlyCollapsed ?? false;
+  const hysteresisPx = nonNegativeFinite(input.hysteresisPx, 6);
+  if (!currentlyCollapsed) return requiredWidth > availableWidth;
+  return !(requiredWidth + hysteresisPx <= availableWidth);
+}
