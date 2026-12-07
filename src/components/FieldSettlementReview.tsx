@@ -745,7 +745,11 @@ export type MobileReconciliationPanelProps = {
  * Single-surface comparison for the live field page: compact summary, one-line filters, booth/customer cards and
  * an inline one-tap confirm. Renders from the live field snapshot immediately and overlays reconciliation state.
  */
-export function MobileReconciliationPanel({
+export function MobileReconciliationPanel(props: MobileReconciliationPanelProps) {
+  return <ScopedMobileReconciliationPanel key={JSON.stringify([props.userId, props.teamId, props.eventId])} {...props} />;
+}
+
+function ScopedMobileReconciliationPanel({
   active, client, userId, teamId, eventId, eventDay, dayName, revision, canWrite, frozen, loaded, hasProgress,
   dayRows, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems, states, comparisonKinds,
   comparisonFilters, comparisonOptions, comparisonScoped, comparisonScope, displayedProgress, comparisonVenueForHall,
@@ -758,14 +762,20 @@ export function MobileReconciliationPanel({
   const [syncTick, setSyncTick] = useState(0);
   const [readError, setReadError] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [confirmError, setConfirmError] = useState<{ taskId: string; message: string }>();
+  const [confirmError, setConfirmError] = useState<{ key: string; message: string }>();
   const write = useRef<AbortController | undefined>(undefined);
   const retry = useRef<{ payload: string; id: string } | undefined>(undefined);
   // A confirm we already applied locally must not be undone by a read that started before it.
   const revisionFloor = useRef(0n);
   const report = loadedReport?.key === reportKey ? loadedReport.report : undefined;
 
-  useEffect(() => () => write.current?.abort(), [client, userId, teamId, eventId]);
+  useEffect(() => {
+    setConfirming(null);
+    setConfirmError(undefined);
+    setReadError('');
+    retry.current = undefined;
+    return () => { write.current?.abort(); };
+  }, [client, reportKey]);
 
   useEffect(() => {
     if (!active || frozen) return;
@@ -895,7 +905,8 @@ export function MobileReconciliationPanel({
       id: item.key, item, eventDay, venueName: comparisonVenueForHall(unallocated.hallName), hallName: unallocated.hallName,
       boothCode: unallocated.boothCode, boothName: item.boothName, customerName: null,
       quantityRequested: null, referenceUnitPriceMinor: null, quantityActual: unallocated.quantity, actualMinor: unallocated.amountMinor,
-      recorded: true, pendingPrice, isUnallocated: true, comparisonKind: 'diff', frozen,
+      recorded: true, pendingPrice, pendingReview: !frozen && Boolean(line?.purchaseId && !line.recorderId && !line.proposal),
+      pendingCorrection: !frozen && Boolean(line?.proposal), isUnallocated: true, comparisonKind: 'diff', frozen,
     }));
   }
   const groups = groupReconciliationItems(groupable, groupBy);
@@ -931,13 +942,13 @@ export function MobileReconciliationPanel({
   ];
   const blocked = Boolean(confirming);
 
-  async function confirmLine(line: ReconciliationLine) {
+  async function confirmLine(line: ReconciliationLine, itemKey: string) {
     if (write.current || !line.taskId || !line.purchaseId || frozen || !canWrite) return;
     const command: ReconciliationCommand = { type: 'confirm', taskId: line.taskId, purchaseId: line.purchaseId, reviewRevision: line.reviewRevision };
     const taskId = line.taskId;
     const request = new AbortController();
     write.current = request;
-    setConfirming(taskId);
+    setConfirming(itemKey);
     setConfirmError(undefined);
     try {
       const payload = JSON.stringify(command);
@@ -958,7 +969,7 @@ export function MobileReconciliationPanel({
       onRevision?.();
     } catch (cause) {
       if (request.signal.aborted) return;
-      setConfirmError({ taskId, message: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
+      setConfirmError({ key: itemKey, message: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
       if (cause instanceof ReconciliationError && cause.reload) {
         retry.current = undefined;
         setSyncTick(value => value + 1);
@@ -978,9 +989,9 @@ export function MobileReconciliationPanel({
   const renderRows = (group: ReconciliationGroup<RecItem>, rowFocus: boolean) => <div className="field-rec-card__rows" role="list">
     {group.items.map(item => <RecRow key={item.key} item={item} mode={groupBy}
       focusRef={rowFocus && claimFocus(item.focused) ? comparisonFocusTarget : undefined}
-      confirming={Boolean(item.target.taskId && confirming === item.target.taskId)} blocked={blocked}
-      error={confirmError && item.target.taskId === confirmError.taskId ? confirmError.message : undefined}
-      onOpen={(target, opener) => onOpenItem(target, opener)} onConfirm={line => void confirmLine(line)}
+      confirming={confirming === item.key} blocked={blocked}
+      error={confirmError?.key === item.key ? confirmError.message : undefined}
+      onOpen={(target, opener) => onOpenItem(target, opener)} onConfirm={line => void confirmLine(line, item.key)}
       onDismissError={() => setConfirmError(undefined)} />)}
   </div>;
 

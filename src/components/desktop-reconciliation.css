@@ -473,6 +473,10 @@
   font-size: 0.8rem;
 }
 
+.desktop-recon-modal-body:has(.field-booth-allocation) > .desktop-recon-modal-status {
+  display: none;
+}
+
 .desktop-recon-modal-spinner {
   flex: none;
   width: 14px;
