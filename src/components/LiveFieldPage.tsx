@@ -68,7 +68,7 @@ import {
 import { useFieldCloudRoutes } from '../lib/field-cloud-routes.ts';
 import { isAccountId } from '../lib/team-members.ts';
 import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
-import { taskProductImages } from '../lib/field-task-images.ts';
+import { taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media-cache.ts';
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
 import { toggleFieldSelection } from '../lib/field-selection.ts';
@@ -2761,6 +2761,28 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
   </header>;
 
+  function singleSettleCatalogImages(taskId: string | undefined, unallocatedItemId: string | undefined) {
+    let sources: readonly (typeof rows)[number][] = [];
+    if (taskId) {
+      const singleTask = tasksById.get(taskId);
+      const singleGroup = singleTask ? boothsById.get(fieldBoothTodoKey(singleTask)) : undefined;
+      sources = [...(singleTask ? [singleTask] : []), ...(singleGroup?.rows.filter(row => row.taskId !== singleTask?.taskId) ?? [])];
+    } else if (unallocatedItemId) {
+      const unallocated = data?.snapshot.unallocatedItems?.find(item => item.id === unallocatedItemId);
+      if (unallocated) {
+        const byReceipt = dayRows.filter(row => states.get(row.taskId)?.boothPurchase?.id === unallocated.receiptId);
+        sources = byReceipt.length ? byReceipt : dayRows.filter(row => row.boothCode === unallocated.boothCode
+          && (!unallocated.hallName || row.hallName === unallocated.hallName));
+      }
+    }
+    const bySource = new Map<string, ReturnType<typeof taskCatalogImages>[number]>();
+    for (const image of sources.flatMap(row => taskCatalogImages(row))) {
+      const source = image.path ? `path:${image.path}` : image.url ? `url:${image.url}` : '';
+      if (source && !bySource.has(source)) bySource.set(source, image);
+    }
+    return [...bySource.values()];
+  }
+
   function renderSheetAt(index: number): ReactNode {
     const entry = sheetStack[index];
     if (!entry) return null;
@@ -3157,7 +3179,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           eventDay={selectedDay} taskId={sheet.taskId} unallocatedItemId={sheet.unallocatedItemId}
           revision={progress?.revision} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
           onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
-          onOpenAllocation={() => openSheet({ kind: 'settle', scope: 'day', mode: 'allocation' })} />
+          onOpenAllocation={() => openSheet({ kind: 'settle', scope: 'day', mode: 'allocation' })}
+          catalogImages={singleSettleCatalogImages(sheet.taskId, sheet.unallocatedItemId)} mediaScope={purchaseScope} />
         : sheet.mode === 'allocation' ? <FieldAllocationDrawer client={client} userId={userId} teamId={teamId} eventId={eventId}
           day={selectedDay} revision={progress?.revision} onSaved={refresh} />
         : <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
