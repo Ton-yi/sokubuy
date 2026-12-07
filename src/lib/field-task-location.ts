@@ -24,6 +24,7 @@ export type ManagedTaskEditCommand = {
   targetJoinedBoothId?: string;
   boothName?: string;
   expectedBoothName?: string | null;
+  boothInfoUrl?: string | null;
   product?: {
     itemName?: string;
     quantityRequested?: number;

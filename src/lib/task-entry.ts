@@ -68,6 +68,7 @@ export type TaskEntryDraft = {
   priority: DemandPriority;
   boothNote?: { text: string; version: string | null };
   catalogImages?: File[];
+  catalogImagesHd?: boolean;
   orderNote?: { text: string; images: File[]; hd?: boolean };
   items: {
     name: string;
@@ -119,7 +120,7 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   function prepare(draft: TaskEntryDraft): EntryAttempt {
-    const { items: draftItems, boothNote, catalogImages, orderNote, expectedBoothName, ...entry } = draft;
+    const { items: draftItems, boothNote, catalogImages, catalogImagesHd: _catalogImagesHd, orderNote, expectedBoothName, ...entry } = draft;
     // A refreshed catalog may show the new name before the save receipt arrives.
     // Replay that write with its original expected name and operation ID.
     const signature = JSON.stringify({ ...entry, items: draftItems, boothNote, catalogImages, orderNote },
@@ -152,7 +153,9 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       return images;
     }
     const preparedDraft: TaskEntryDraft = { ...draft, items: [] };
-    if (draft.catalogImages) preparedDraft.catalogImages = await prepareImages(draft.catalogImages, 'catalog');
+    if (draft.catalogImages) {
+      preparedDraft.catalogImages = await prepareImages(draft.catalogImages, draft.catalogImagesHd === false ? 'default' : 'catalog');
+    }
     if (draft.orderNote) preparedDraft.orderNote = { ...draft.orderNote, images: await prepareImages(draft.orderNote.images, 'default', draft.orderNote.hd) };
     for (const { productImagesHd, ...item } of draft.items) {
       preparedDraft.items.push({ ...item, productImages: await prepareImages(item.productImages, 'default', productImagesHd) });

@@ -1360,18 +1360,76 @@
   .task-management-filter-search { grid-column: 1 / -1; }
 }
 
-.task-management-item-editor .managed-product-pricing:has(.task-entry-add-product) {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
+/* 任务编辑器：定位头 → 同摊共享抽屉 → 本客需求区 → 操作栏，与 TaskEntryPanel 同节奏。 */
+.task-management-item-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
 }
 
-.task-management-item-editor .managed-product-pricing__expand {
-  grid-column: 1;
+.task-management-item-editor > * {
+  min-width: 0;
 }
 
-.task-management-item-editor .task-entry-add-product {
-  grid-column: 2;
-  grid-row: 1 / span 2;
+/* 定位头嵌入检查器／底部抽屉时不再自带滚动或外框，避免双滚动。 */
+.task-management-item-editor > .task-management-item-editor-location {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+.task-management-item-editor .task-entry-location-row,
+.task-management-item-editor .task-entry-booth-field {
+  min-width: 0;
+}
+
+.task-management-item-editor :is(input, select, textarea) {
+  max-width: 100%;
+}
+
+/* 本客需求区：沿用 .task-entry-demand-start 的发丝分隔，仅收紧内部节奏。 */
+.task-management-item-editor .task-management-item-editor-demand {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-management-item-editor .task-entry-products,
+.task-management-item-editor .task-entry-product {
+  min-width: 0;
+}
+
+.task-management-item-editor .task-entry-product-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-management-item-editor .task-entry-product-title > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-management-item-editor .booth-edit-actions {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+/* 窄检查器与手机抽屉：展厅与摊位号上下排列。 */
+@media (max-width: 420px) {
+  .task-management-item-editor .task-entry-location-row:not([data-single-hall]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .task-management-delete-list {

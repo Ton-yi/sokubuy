@@ -384,22 +384,11 @@ button.task-info-strip:focus-visible,
   white-space: nowrap;
 }
 
-.task-info-strip__actions,
-.task-info-strip__popover {
+.task-info-strip__actions {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 2px;
-}
-
-.task-entry-booth-note {
-  display: grid;
-  min-width: 0;
-}
-
-.task-entry-booth-note-strip {
-  font: inherit;
-  font-size: 0.76rem;
 }
 
 /* ---------- Combobox ---------- */
@@ -589,6 +578,14 @@ button.task-info-strip:focus-visible,
   display: grid;
   gap: 6px;
   min-width: 0;
+}
+
+/* 「摊位共享资料」（定位头 + 社团名链接 + 方案 A 抽屉条）与「本客需求」之间的克制分隔：
+   仅一道 hairline 与少量留白，不加嵌套框。 */
+.task-entry-demand-start {
+  margin-top: 3px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-border-hairline);
 }
 
 .task-entry-customer-chips {
@@ -866,13 +863,6 @@ button.task-info-strip:focus-visible,
   flex-direction: row;
 }
 
-.task-entry-catalog-images {
-  display: grid;
-  gap: 6px;
-  font-size: 0.74rem;
-  color: var(--ui-ink-secondary);
-}
-
 .task-entry-note textarea,
 .task-entry-note-input textarea {
   display: block;
@@ -892,7 +882,7 @@ button.task-info-strip:focus-visible,
   padding-bottom: 8px;
 }
 
-/* Image drag highlight: solid accent border only — never a dashed dropzone. */
+/* Image drag highlight: solid accent border only — no broken-line dropzone. */
 .task-entry-note-input[data-drag-over] textarea {
   border-style: solid;
   border-color: var(--ui-accent);
