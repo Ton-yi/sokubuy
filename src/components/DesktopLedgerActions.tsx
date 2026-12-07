@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Camera, Clock3, Download, ExternalLink, User } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Clock3, Download, ExternalLink, User } from 'lucide-react';
 import {
   exportReconciliation, ledgerMoney, ledgerStatus, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
@@ -8,7 +8,7 @@ import type { FieldOperation } from '../lib/field-operations.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
 import { Button } from '../ui/index.ts';
 import FieldFormalSettlement, { PendingFormalProposals } from './FieldFormalSettlement.tsx';
-import FieldPhotoGallery from './FieldPhotoGallery.tsx';
+import { UnifiedTaskImageGallery } from './FieldPhotoGallery.tsx';
 import FieldPurchaseEditor, { fieldInteger } from './FieldPurchaseEditor.tsx';
 import { BoothInfoLink, LedgerTask } from './FieldSettlementReview.tsx';
 import './desktop-ledger-actions.css';
@@ -77,7 +77,6 @@ function LedgerLine({
   position, task, onRecord, quickPrice, statusLabel, scope,
 }: LineDetailProps) {
   const [recording, setRecording] = useState(false);
-  const [showPhotos, setShowPhotos] = useState(false);
   const draftSave = draftWritable && !frozen ? onSave : undefined;
   const actual = line.proposal ?? line;
   const showQuickPrice = Boolean(quickPrice && draftSave && line.purchaseId && line.taskId &&
@@ -135,10 +134,13 @@ function LedgerLine({
         <Clock3 size={13} aria-hidden="true" />
         <span>购买时间 {purchaseTime}（日本时间）</span>
       </p>}
-      {scope && line.taskId && !line.boothExpenseId && !line.unallocatedItemId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
-        <summary><Camera size={13} aria-hidden="true" /><span>查看现场实拍</span></summary>
-        {showPhotos && <FieldPhotoGallery {...scope} taskId={line.taskId} />}
-      </details>}
+      {scope && line.taskId && !line.boothExpenseId && !line.unallocatedItemId && (
+        <UnifiedTaskImageGallery
+          scope={scope}
+          taskId={line.taskId}
+          task={task && task.row.taskId === line.taskId ? task.row : undefined}
+        />
+      )}
       {showQuickPrice && draftSave && <QuickUnitPrice key={line.reviewRevision ?? line.purchaseId} line={line} busy={busy} onSave={draftSave} />}
       {canRecord && task && onRecord && (recording
         ? <div className="desktop-ledger-record">
