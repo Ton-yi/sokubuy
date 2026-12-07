@@ -11,7 +11,7 @@ import { mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExis
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
-import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
+import { taskBoothPhoto } from '../lib/field-task-images.ts';
 import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAssigneeSelection } from './useAssigneeSelection.ts';
 import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
@@ -1341,8 +1341,7 @@ function ManagementWorkspace({
       initialAiPrefill={entryContext.aiPrefill}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
       onTargetChange={handleEntryTargetChange}
-      onAiApplied={clearQuickBarAndDraft}
-      renderCatalogImages={images => <FieldDemandGallery {...scope} images={images} label="品书图" />} />;
+      onAiApplied={clearQuickBarAndDraft} />;
   } else if (renderedEditor === 'ai' && catalog) {
     detail = <div className="task-management-ai-panel">
       {!isMobile && <header className="task-management-ai-header">
@@ -1416,7 +1415,6 @@ function ManagementWorkspace({
     </div>;
   } else if (current) {
     const { row } = current;
-    const catalogImages = taskCatalogImages(row);
     const boothPhoto = taskBoothPhoto(row);
     detail = <>
       <DetailHeader task={current} days={days} review={review} boothTasks={boothTasks} onConfirm={confirmTasks}
@@ -1454,14 +1452,6 @@ function ManagementWorkspace({
           <h3>同摊客户备注</h3>
           <p className="task-management-task-note">{row.boothCustomerNote}</p>
         </div>}
-        {row.boothTaskNote?.text && <section className="task-management-booth-note" aria-label="摊位备注">
-          <h3>摊位备注</h3>
-          <p className="task-management-task-note">{row.boothTaskNote.text}</p>
-        </section>}
-        {catalogImages.length > 0 && <section className="task-management-booth-note" aria-label="品书图">
-          <h3>品书图</h3>
-          <FieldDemandGallery {...scope} images={catalogImages} label="品书图" />
-        </section>}
         {boothPhoto && <section className="task-management-booth-note" aria-label="摊位图">
           <h3>摊位图</h3>
           <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />

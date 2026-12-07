@@ -22,6 +22,7 @@
 .task-entry-product,
 .task-entry-note {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 11px;
   min-width: 0;
 }
@@ -234,6 +235,39 @@
   text-overflow: ellipsis;
 }
 
+/* 单展厅：在「摊位＋社团名」并排行上方以一行精简胶囊展示，长日本展馆名不被窄摊位列截断。 */
+.task-entry-single-hall-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.task-entry-single-hall-bar__label {
+  flex: none;
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.task-entry-single-hall-bar__value {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 2px 10px;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* ---------- Circle name ---------- */
 .task-entry-circle-row {
   display: grid;
@@ -384,22 +418,11 @@ button.task-info-strip:focus-visible,
   white-space: nowrap;
 }
 
-.task-info-strip__actions,
-.task-info-strip__popover {
+.task-info-strip__actions {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 2px;
-}
-
-.task-entry-booth-note {
-  display: grid;
-  min-width: 0;
-}
-
-.task-entry-booth-note-strip {
-  font: inherit;
-  font-size: 0.76rem;
 }
 
 /* ---------- Combobox ---------- */
@@ -589,6 +612,14 @@ button.task-info-strip:focus-visible,
   display: grid;
   gap: 6px;
   min-width: 0;
+}
+
+/* 「摊位共享资料」（定位头 + 社团名链接 + 方案 A 抽屉条）与「本客需求」之间的克制分隔：
+   仅一道 hairline 与少量留白，不加嵌套框。 */
+.task-entry-demand-start {
+  margin-top: 3px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-border-hairline);
 }
 
 .task-entry-customer-chips {
@@ -866,13 +897,6 @@ button.task-info-strip:focus-visible,
   flex-direction: row;
 }
 
-.task-entry-catalog-images {
-  display: grid;
-  gap: 6px;
-  font-size: 0.74rem;
-  color: var(--ui-ink-secondary);
-}
-
 .task-entry-note textarea,
 .task-entry-note-input textarea {
   display: block;
@@ -892,7 +916,7 @@ button.task-info-strip:focus-visible,
   padding-bottom: 8px;
 }
 
-/* Image drag highlight: solid accent border only — never a dashed dropzone. */
+/* Image drag highlight: solid accent border only — no broken-line dropzone. */
 .task-entry-note-input[data-drag-over] textarea {
   border-style: solid;
   border-color: var(--ui-accent);

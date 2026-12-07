@@ -28,6 +28,7 @@ export type BoothManagementDraft = {
   boothInfoUrl?: string | null;
   boothNote?: { text: string };
   catalogImages?: (string | File)[];
+  catalogImagesHd?: boolean;
   items?: BoothManagementItem[];
 };
 
@@ -67,7 +68,7 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
         return stagedPath;
       });
     }
-    const { catalogImages, items, ...booth } = draft;
+    const { catalogImages, catalogImagesHd: _catalogImagesHd, items, ...booth } = draft;
     const command: BoothCommand = { ...booth };
     if (catalogImages) command.catalogImages = imagePaths(catalogImages);
     if (items?.length) command.items = items.map(({ productImages, noteImages, ...item }) => ({ ...item,
@@ -83,8 +84,10 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
       for (const image of images) result.push(typeof image === 'string' ? image : await getPrepared(image, signal, profile, { hd }));
       return result;
     }
-    const preparedDraft = { ...draft };
-    if (draft.catalogImages) preparedDraft.catalogImages = await prepareImages(draft.catalogImages, 'catalog');
+    const { catalogImagesHd, ...preparedDraft } = draft;
+    if (draft.catalogImages) {
+      preparedDraft.catalogImages = await prepareImages(draft.catalogImages, catalogImagesHd === false ? 'default' : 'catalog');
+    }
     if (draft.items) {
       preparedDraft.items = [];
       for (const { productImagesHd, noteImagesHd, ...item } of draft.items) {

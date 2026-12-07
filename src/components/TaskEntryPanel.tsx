@@ -5,8 +5,9 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useMobileSheetHost } from './MobileBottomSheet.tsx';
-import { Check, ImagePlus, Pencil, Plus, X } from 'lucide-react';
-import { extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { Check, ImagePlus, Plus, X } from 'lucide-react';
+import { normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { BOOTH_URL_INVALID_MESSAGE, evaluateBoothUrlDraft } from '../lib/task-booth-shared.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
@@ -22,7 +23,6 @@ import {
   resolvePostContinueFocus,
   resolveTaskEntryInitialFocus,
   selectQuickCustomerChips,
-  summarizeBoothNoteStrip,
   summarizeTaskEntryProducts,
   type TaskEntryContinueMode,
   type TaskEntrySource,
@@ -38,12 +38,12 @@ import {
   resolveEntryTargetLocationFromAi,
 } from '../lib/tweet-ai-entry-adapters.ts';
 import { Button } from '../ui/index.ts';
-import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
 import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
+import { BoothCircleLinkField, BoothSharedNoteDrawer } from './TaskBoothSharedFields.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 import { useTeamProductQuickPresets } from './useTeamProductQuickPresets.ts';
 import TweetAiAutofillPanel, {
@@ -71,6 +71,7 @@ type Props = {
   entrySource?: TaskEntrySource;
   initialAiPrefill?: TweetAiApplyPayload | null;
   lockedDays?: readonly (string | null)[];
+  /** @deprecated 品书图已由 BoothSharedNoteDrawer 内部签发缩略图与灯箱；保留签名仅为兼容既有调用方，不再使用。 */
   renderCatalogImages?: (images: readonly FieldDemandImage[]) => ReactNode;
   onSave: (draft: TaskEntryDraft, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
@@ -87,8 +88,8 @@ export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: s
 
 type DraftImage = { id: number; file: File };
 type Product = { id: number; name: string; price: string; quantity: string; cap: string; productImages: DraftImage[]; productImagesHd?: boolean };
-type BoothDraft = { text: string; original: string; catalogImages: DraftImage[]; version: string | null };
-type BoothUrlDraft = { value: string | null; original: string | null };
+type BoothDraft = { text: string; original: string; catalogImages: DraftImage[]; catalogImagesHd?: boolean; version: string | null };
+type BoothUrlDraft = { value: string | null; original: string | null; raw: string; invalid: boolean };
 type SavedBanner = { id: number; text: string; count: number };
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
@@ -127,13 +128,13 @@ function formatYen(minor: number): string {
   return `¥${minor.toLocaleString('ja-JP')}`;
 }
 
-function ImagePicker({ label, onFiles }: { label: string; onFiles: (files: File[]) => void }) {
+function ImagePicker({ label, disabled, onFiles }: { label: string; disabled?: boolean; onFiles: (files: File[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
-    <button type="button" className="task-entry-icon" aria-label={label} title={label} onClick={() => input.current?.click()}>
+    <button type="button" className="task-entry-icon" aria-label={label} title={label} disabled={disabled} onClick={() => input.current?.click()}>
       <ImagePlus size={15} aria-hidden="true" />
     </button>
-    <input ref={input} type="file" accept={imageTypes.join(',')} multiple hidden onChange={event => {
+    <input ref={input} type="file" accept={imageTypes.join(',')} multiple hidden disabled={disabled} onChange={event => {
       onFiles(Array.from(event.currentTarget.files ?? []));
       event.currentTarget.value = '';
     }} />
@@ -156,7 +157,7 @@ function InlineImageUpload({ label, onFiles }: { label: string; onFiles: (files:
   </>;
 }
 
-function DraftImagePreview({ image, onRemove, onOpen }: { image: DraftImage; onRemove: () => void; onOpen: (opener: HTMLElement) => void }) {
+function DraftImagePreview({ image, disabled, onRemove, onOpen }: { image: DraftImage; disabled?: boolean; onRemove: () => void; onOpen: (opener: HTMLElement) => void }) {
   const [url, setUrl] = useState('');
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -169,7 +170,7 @@ function DraftImagePreview({ image, onRemove, onOpen }: { image: DraftImage; onR
     <button type="button" className="task-entry-image-thumb" aria-label={`查看图片 ${name}`} onClick={event => onOpen(event.currentTarget)}>
       {url && !failed ? <img src={url} alt="" onError={() => setFailed(true)} /> : <span>{name}</span>}
     </button>
-    <button type="button" className="task-entry-icon task-entry-image-remove" aria-label={`移除图片 ${name}`} onClick={onRemove}>
+    <button type="button" className="task-entry-icon task-entry-image-remove" aria-label={`移除图片 ${name}`} disabled={disabled} onClick={onRemove}>
       <X size={12} aria-hidden="true" />
     </button>
   </li>;
@@ -198,12 +199,12 @@ function DraftImageViewer({ images, label, initialId, restoreTo, onClose }: {
   return <FieldImageViewer entries={entries} initialImageId={String(initialId)} restoreTo={restoreTo} onClose={onClose} />;
 }
 
-function DraftImages({ images, label, onRemove, children }: { images: DraftImage[]; label: string; children?: ReactNode; onRemove: (id: number) => void }) {
+function DraftImages({ images, label, disabled, onRemove, children }: { images: DraftImage[]; label: string; disabled?: boolean; children?: ReactNode; onRemove: (id: number) => void }) {
   const [viewer, setViewer] = useState<{ id: number; opener: HTMLElement } | null>(null);
   if (!images.length) return null;
   return <>
     <ul className="task-entry-images">
-      {images.map(image => <DraftImagePreview key={image.id} image={image} onRemove={() => onRemove(image.id)}
+      {images.map(image => <DraftImagePreview key={image.id} image={image} disabled={disabled} onRemove={() => onRemove(image.id)}
         onOpen={opener => setViewer({ id: image.id, opener })} />)}
       {children && <li className="task-entry-images__toggle">{children}</li>}
     </ul>
@@ -214,7 +215,7 @@ function DraftImages({ images, label, onRemove, children }: { images: DraftImage
 
 export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode,
   initialCustomer, initialCustomerId, entrySource, initialAiPrefill, lockedDays,
-  renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied }: Props) {
+  onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
     ?? (initialBoothId ? catalog.halls.find(hall => hall.booths.some(booth => booth.id === initialBoothId)) : undefined);
@@ -280,10 +281,10 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const [boothUrlDrafts, setBoothUrlDrafts] = useState<Record<string, BoothUrlDraft>>({});
   const [urlPulseKey, setUrlPulseKey] = useState(0);
   const [urlAnnouncement, setUrlAnnouncement] = useState('');
+  const [urlExpanded, setUrlExpanded] = useState(false);
   const [circleExpanded, setCircleExpanded] = useState(false);
   const [boothNoteExpanded, setBoothNoteExpanded] = useState(false);
   const [orderNoteDrag, setOrderNoteDrag] = useState(false);
-  const [boothNoteDrag, setBoothNoteDrag] = useState(false);
   const [productDragId, setProductDragId] = useState<number | null>(null);
   const [presetDialogOpen, setPresetDialogOpen] = useState(false);
   const presetScope = useMemo(
@@ -358,8 +359,10 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const noteConflict = changedBooth && !sameNoteVersion;
   const boothUrlDraft = boothNoteKey ? boothUrlDrafts[boothNoteKey] : undefined;
   const supportsBoothInfoUrl = Boolean(booth && Object.hasOwn(booth, 'boothInfoUrl'));
-  const currentBoothInfoUrl = boothUrlDraft ? boothUrlDraft.value : existingBoothInfoUrl;
-  const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && boothUrlDraft.value !== boothUrlDraft.original);
+  const currentBoothInfoUrl = boothUrlDraft ? (boothUrlDraft.invalid ? null : boothUrlDraft.value) : existingBoothInfoUrl;
+  const currentBoothUrlRaw = boothUrlDraft ? boothUrlDraft.raw : (existingBoothInfoUrl ?? '');
+  const currentBoothUrlError = boothUrlDraft?.invalid ? BOOTH_URL_INVALID_MESSAGE : null;
+  const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && !boothUrlDraft.invalid && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
   const detectedQuickTweetUrl = useMemo(() => (
@@ -370,7 +373,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const quickTriggerUrl = detectedQuickTweetUrl && detectedQuickTweetUrl !== dismissedTriggerUrl
     ? detectedQuickTweetUrl
     : null;
-  const hasDraft = Boolean(boothNameError) || isTaskEntryDraftDirty({
+  const hasDraft = Boolean(boothNameError) || Boolean(currentBoothUrlError) || isTaskEntryDraftDirty({
     customer,
     baselineCustomer,
     products,
@@ -519,7 +522,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           setBoothUrlDrafts(previous => {
             const existing = previous[urlKey];
             const original = existing ? existing.original : originalUrl;
-            return { ...previous, [urlKey]: { value: normalizedUrl, original } };
+            return { ...previous, [urlKey]: { value: normalizedUrl, original, raw: normalizedUrl, invalid: false } };
           });
         }
       }
@@ -598,6 +601,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   function changeHall(id: string) {
     setPendingAiCircleName(null);
     setHallId(id);
+    setUrlExpanded(false);
     boothField.reset();
   }
 
@@ -620,13 +624,44 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     }, 3200);
   }
 
-  function updateBoothInfoUrl(next: string | null) {
-    if (!boothNoteKey || boothLocationError) return;
+  function writeBoothUrlDraft(build: (original: string | null) => BoothUrlDraft) {
+    if (!boothNoteKey || boothLocationError || !supportsBoothInfoUrl) return;
     setBoothUrlDrafts(previous => {
       const existing = previous[boothNoteKey];
       const original = existing ? existing.original : existingBoothInfoUrl;
-      return { ...previous, [boothNoteKey]: { value: next, original } };
+      return { ...previous, [boothNoteKey]: build(original) };
     });
+  }
+
+  function reviveDismissedTrigger(url: string | null) {
+    const tweet = detectTweetUrlFromInput(url);
+    if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
+  }
+
+  // 链接框自由输入：合法即时正规化；非空非法保留原文并阻止保存，同时计入未保存草稿。
+  function handleBoothUrlRawChange(nextRaw: string) {
+    const original = boothUrlDraft ? boothUrlDraft.original : existingBoothInfoUrl;
+    const evaluated = evaluateBoothUrlDraft(nextRaw, original);
+    if (evaluated.valid) {
+      writeBoothUrlDraft(baseline => ({ value: evaluated.value, original: baseline, raw: nextRaw, invalid: false }));
+      reviveDismissedTrigger(evaluated.value);
+      setError('');
+    } else {
+      writeBoothUrlDraft(baseline => ({ value: nextRaw.trim() || null, original: baseline, raw: nextRaw, invalid: true }));
+    }
+  }
+
+  function handleBoothUrlClear() {
+    writeBoothUrlDraft(original => ({ value: null, original, raw: '', invalid: false }));
+    setError('');
+  }
+
+  // 社团名框直贴含链接文字：链接收纳进链接框，其余文字由共用组件回填社团名。
+  function handlePasteUrlExtracted(extractedUrl: string) {
+    writeBoothUrlDraft(original => ({ value: extractedUrl, original, raw: extractedUrl, invalid: false }));
+    reviveDismissedTrigger(extractedUrl);
+    setError('');
+    triggerUrlFeedback();
   }
 
   function updateProduct(id: number, changes: Partial<Product>) {
@@ -650,7 +685,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     });
   }
 
-  function updateBoothDraft(changes: Partial<Pick<BoothDraft, 'text' | 'catalogImages'>>) {
+  function updateBoothDraft(changes: Partial<Pick<BoothDraft, 'text' | 'catalogImages' | 'catalogImagesHd'>>) {
     if (!boothNoteKey || boothLocationError) return;
     const base = boothNote?.text ?? '';
     setBoothDrafts(previous => ({ ...previous, [boothNoteKey]: {
@@ -696,11 +731,6 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     setCircleExpanded(false);
   }
 
-  function expandBoothNote(focus: boolean) {
-    setBoothNoteExpanded(true);
-    if (focus) requestAnimationFrame(() => document.getElementById(notesId)?.focus());
-  }
-
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void submitDraft(false);
@@ -713,6 +743,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     setAiNotice('');
     if (!booth || !boothNoteKey) { setError('请选择所选展厅地图上的摊位。'); return; }
     if (nameChangeUnconfirmed) { setError('请先确认更新社团名。'); return; }
+    if (currentBoothUrlError) { setUrlExpanded(true); setError(currentBoothUrlError); return; }
     if (!customer.trim()) { setError('请填写客户名。'); return; }
     if (noteConflict) { setError('摊位资料有更新，请核对后继续。'); return; }
     if (boothDraft?.catalogImages.length && boothUploadCount + boothDraft.catalogImages.length > maxImages) {
@@ -744,7 +775,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         ...(activeCustomerId ? { customerId: activeCustomerId } : {}),
         customerName: savedCustomer, priority, boothNote: draftNote,
         ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), hd: orderNoteImagesHd, images: orderPictures.map(image => image.file) } } : {}),
-        ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
+        ...(newCatalogImages?.length ? { catalogImages: newCatalogImages, catalogImagesHd: boothDraft?.catalogImagesHd ?? true } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       // 带同名尾码且未出现在目录的展示名依赖 customerId 匹配，不写入跨窗本地记忆以免下次脱离 ID 误建新客户。
       if (!activeCustomerId || catalog.customers.some(name => customerNameKey(name) === customerNameKey(savedCustomer))) {
@@ -765,6 +796,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       setOrderNoteImagesHd(false);
       setPriority('normal');
       setCircleExpanded(false);
+      setUrlExpanded(false);
       setBoothNoteExpanded(false);
       setPendingAiCircleName(null);
       setAiNotice('');
@@ -848,49 +880,35 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     }
   }
 
-  const orderNoteImagesDisabled = busy || !catalog.canAdd;
-  const catalogImagesDisabled = busy || !catalog.canAdd || !booth || !!boothLocationError;
+  const fieldsDisabled = busy || !catalog.canAdd;
+  const orderNoteImagesDisabled = fieldsDisabled;
   const addOrderPictures = (files: File[]) => addImages(files, orderPictures, setOrderPictures);
   const addCatalogImages = (files: File[]) => addImages(files, boothDraft?.catalogImages ?? [],
     images => updateBoothDraft({ catalogImages: images }), boothUploadCount);
   const circleDisabled = busy || !catalog.canAdd || !booth || Boolean(boothLocationError) || locked;
-  const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameChangeUnconfirmed || !hall?.booths.length;
+  const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameChangeUnconfirmed || Boolean(currentBoothUrlError) || !hall?.booths.length;
   const singleDay = catalog.days.length === 1 ? catalog.days[0] : undefined;
   const singleDayLocked = singleDay !== undefined && (lockedDays?.includes(singleDay) ?? false);
   const circleUntouched = !nameChangeUnconfirmed && !boothName && !boothNameError;
-  const circleCompact = boothValid && Boolean(existingBoothName) && !circleExpanded && circleUntouched;
-  const canCollapseCircle = boothValid && Boolean(existingBoothName) && circleExpanded && circleUntouched;
   const productSummary = summarizeTaskEntryProducts(products);
   const showProductSummary = products.length > 1 || productSummary.totalOverflow || (productSummary.knownTotalMinor ?? 0) > 0;
   const boothNoteText = boothDraft?.text ?? boothNote?.text ?? '';
   const pendingCatalogImages = boothDraft?.catalogImages ?? [];
-  const boothNoteStrip = summarizeBoothNoteStrip({
-    text: boothNoteText,
-    existingImageCount: catalogImages.length,
-    pendingImageCount: pendingCatalogImages.length,
-  });
-  const boothNoteOpen = boothValid && (boothNoteExpanded || noteConflict);
   const orderNoteEvents = imageInputEvents(addOrderPictures, orderNoteImagesDisabled, { onDragStateChange: setOrderNoteDrag });
-  const boothNoteEvents = imageInputEvents(addCatalogImages, catalogImagesDisabled, {
-    onDragStateChange: active => {
-      setBoothNoteDrag(active);
-      if (active) setBoothNoteExpanded(true);
-    },
-  });
 
-  const boothInfoPopover = <BoothInfoUrlPopover
-    value={currentBoothInfoUrl}
-    disabled={circleDisabled || !supportsBoothInfoUrl}
-    pulseKey={urlPulseKey}
-    announcement={urlAnnouncement}
-    onChange={next => {
-      if (!supportsBoothInfoUrl) return;
-      updateBoothInfoUrl(next);
-      const tweet = detectTweetUrlFromInput(next);
-      if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
-      setError('');
-    }}
-  />;
+  const tweetQuickTrigger = aiScope && quickTriggerUrl ? (
+    <TweetUrlQuickTrigger
+      tweetUrl={quickTriggerUrl}
+      disabled={busy || !catalog.canAdd || locked}
+      scene={mobileSheet.scene}
+      compact
+      onTrigger={(canonicalUrl: string) => {
+        setAiInitialUrl(canonicalUrl);
+        setAiAutoOpenKey(previous => previous + 1);
+      }}
+      onDismiss={() => setDismissedTriggerUrl(quickTriggerUrl)}
+    />
+  ) : null;
 
   const aiTrigger = aiScope && catalog.canAdd && (
     <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={busy || !catalog.canAdd}
@@ -974,103 +992,91 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     )}
     {aiNotice && <p className="task-entry-hint" role="status">{aiNotice}</p>}
     <form ref={form} className="task-entry" noValidate onSubmit={submit} onKeyDown={handleFormKeyDown}>
-    <fieldset disabled={busy || !catalog.canAdd} className="task-entry-fields">
+    {/* Use <div> instead of <fieldset> so Chromium's LayoutNGFieldset never collapses nested inline-size containers on DOM updates. */}
+    <div className="task-entry-fields" aria-disabled={fieldsDisabled || undefined}>
       {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
-      <div className="task-entry-location-row" data-single-hall={singleHall ? '' : undefined}>
-        {!singleHall && <label className="task-entry-hall-field">展厅<select ref={hallSelectRef} value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={!halls.length || locked}>
+      {singleHall
+        ? <div className="task-entry-single-hall-bar" title={`展厅：${singleHallLabel}`}>
+          <span className="task-entry-single-hall-bar__label">展厅</span>
+          <span className="task-entry-single-hall-bar__value">{singleHallLabel}</span>
+        </div>
+        : <label className="task-entry-hall-field">展厅<select ref={hallSelectRef} value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={fieldsDisabled || !halls.length || locked}>
           <option value="">{halls.length ? '选择展厅' : '暂无已套用地图'}</option>
           {halls.map(current => <option key={current.id} value={current.id}>{current.venueName ? `${current.venueName} · ${current.name}` : current.name}</option>)}
         </select></label>}
-        <div className="task-entry-booth-field">
-          <TaskBoothInput field={boothField} inputRef={boothInputRef} disabled={busy || !hall || locked} hideCircleNamePreview hideNameConfirm
-            labelEnd={singleHallLabel && <span className="task-entry-hall-badge" title={`展厅：${singleHallLabel}`}>{singleHallLabel}</span>}
-            onChange={() => { setPendingAiCircleName(null); setError(''); }} />
-        </div>
-      </div>
-      {boothValid && <div className="task-entry-circle-row" data-compact={circleCompact || undefined}>
-        {circleCompact ? <div className="task-info-strip task-entry-circle-strip">
-          <button type="button" className="task-info-strip__main" disabled={circleDisabled}
-            aria-label={`社团名：${existingBoothName}，点击编辑`} onClick={expandCircleEditor}>
-            <span className="task-info-strip__label">社团名</span>
-            <span className="task-info-strip__value" title={existingBoothName ?? undefined}>{existingBoothName}</span>
-          </button>
-          <span className="task-info-strip__actions">
-            <span className="task-info-strip__popover" onClick={event => event.stopPropagation()}>{boothInfoPopover}</span>
-            <button type="button" className="task-entry-icon task-info-strip__edit" aria-label="编辑社团名" title="编辑社团名"
-              disabled={circleDisabled} onClick={expandCircleEditor}>
-              <Pencil size={13} aria-hidden="true" />
-            </button>
-          </span>
-        </div> : <>
-          <div className="task-entry-circle-heading">
-            <label htmlFor={circleId}>社团名</label>
-            <span className="task-entry-circle-heading-actions">
-              {canCollapseCircle && <button type="button" className="task-entry-collapse" onClick={collapseCircleEditor}>收起</button>}
-              {boothInfoPopover}
-            </span>
+      <BoothCircleLinkField
+        boothValid={boothValid}
+        boothSlot={<TaskBoothInput field={boothField} inputRef={boothInputRef} disabled={fieldsDisabled || !hall || locked} hideCircleNamePreview hideNameConfirm
+          onChange={() => { setPendingAiCircleName(null); setError(''); }} />}
+        circleId={circleId}
+        circleNameValue={boothField.circleNameValue}
+        existingBoothName={existingBoothName ?? null}
+        boothName={boothName}
+        nameChangeUnconfirmed={nameChangeUnconfirmed}
+        boothNameError={boothNameError}
+        circleDisabled={circleDisabled}
+        urlDisabled={circleDisabled || !supportsBoothInfoUrl}
+        supportsBoothInfoUrl={supportsBoothInfoUrl}
+        urlValue={currentBoothInfoUrl}
+        urlRawInput={currentBoothUrlRaw}
+        urlError={currentBoothUrlError}
+        urlExpanded={urlExpanded}
+        onUrlExpandedChange={setUrlExpanded}
+        onUrlRawChange={handleBoothUrlRawChange}
+        onUrlClear={handleBoothUrlClear}
+        onPasteUrlExtracted={handlePasteUrlExtracted}
+        urlPulseKey={urlPulseKey}
+        urlAnnouncement={urlAnnouncement}
+        circleExpanded={circleExpanded}
+        onCircleExpandedChange={open => { if (open) expandCircleEditor(); else setCircleExpanded(false); }}
+        allowCompact
+        circleUntouched={circleUntouched}
+        onCircleNameChange={next => {
+          setPendingAiCircleName(null);
+          boothField.setCircleName(next);
+          setError('');
+        }}
+        onCircleNameCollapse={collapseCircleEditor}
+        onConfirmNameChange={() => {
+          boothField.confirmName();
+          setError('');
+        }}
+        afterUrlSlot={tweetQuickTrigger}
+        scene={mobileSheet.scene}
+      />
+      <BoothSharedNoteDrawer
+        scope={scope?.client ? { client: scope.client, teamId: scope.teamId, eventId: scope.eventId, userId: scope.userId } : null}
+        boothValid={boothValid}
+        unselectedHint="选摊位后可查看或补充同摊备注与品书图"
+        editable={boothValid && !unavailable}
+        canRemoveExisting={false}
+        disabled={busy || !catalog.canAdd || locked}
+        noteId={notesId}
+        noteText={boothNoteText}
+        onNoteTextChange={text => updateBoothDraft({ text })}
+        existingImages={catalogImages}
+        pendingImages={pendingCatalogImages}
+        onAddImages={addCatalogImages}
+        onRemovePendingImage={id => updateBoothDraft({ catalogImages: boothDraft?.catalogImages.filter(image => image.id !== id) ?? [] })}
+        catalogImagesHd={boothDraft?.catalogImagesHd ?? true}
+        onCatalogImagesHdChange={catalogImagesHd => updateBoothDraft({ catalogImagesHd })}
+        expanded={boothNoteExpanded}
+        onExpandedChange={setBoothNoteExpanded}
+        lockExpanded={noteConflict}
+        conflictSlot={noteConflict ? <div className="task-entry-note-conflict" role="status">
+          <strong>摊位资料有更新</strong>
+          <p>{boothNote?.text || '当前共享备注为空。'}</p>
+          <div>
+            <button type="button" className="secondary" onClick={() => reconcileNote(true)}>保留我的备注</button>
+            <button type="button" className="secondary" onClick={() => reconcileNote(false)}>采用最新备注</button>
           </div>
-          <input
-            id={circleId}
-            value={boothField.circleNameValue}
-            maxLength={200}
-            disabled={circleDisabled}
-            placeholder={supportsBoothInfoUrl ? '输入社团名，可直接粘贴摊位链接' : '输入社团名（迁移后可直接粘贴链接）'}
-            aria-invalid={boothNameError ? true : undefined}
-            onChange={event => {
-              setPendingAiCircleName(null);
-              boothField.setCircleName(event.currentTarget.value);
-              setError('');
-            }}
-            onPaste={event => {
-              if (circleDisabled || !supportsBoothInfoUrl) return;
-              const pasted = event.clipboardData.getData('text');
-              const extracted = extractBoothInfoUrlFromPaste(pasted);
-              if (!extracted) return;
-              event.preventDefault();
-              updateBoothInfoUrl(extracted.url);
-              const tweet = detectTweetUrlFromInput(extracted.url);
-              if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
-              if (extracted.remainingText) {
-                const currentText = boothField.circleNameValue;
-                const start = event.currentTarget.selectionStart ?? currentText.length;
-                const end = event.currentTarget.selectionEnd ?? currentText.length;
-                const nextName = currentText.slice(0, start) + extracted.remainingText + currentText.slice(end);
-                boothField.setCircleName(nextName);
-              }
-              setError('');
-              triggerUrlFeedback();
-            }}
-          />
-        </>}
-        {aiScope && quickTriggerUrl && (
-          <TweetUrlQuickTrigger
-            tweetUrl={quickTriggerUrl}
-            disabled={busy || !catalog.canAdd || locked}
-            scene={mobileSheet.scene}
-            compact
-            onTrigger={(canonicalUrl: string) => {
-              setAiInitialUrl(canonicalUrl);
-              setAiAutoOpenKey(previous => previous + 1);
-            }}
-            onDismiss={() => setDismissedTriggerUrl(quickTriggerUrl)}
-          />
-        )}
-        {!circleCompact && boothNameError && <p className="task-entry-booth-warning" role="status">{boothNameError}</p>}
-        {!circleCompact && existingBoothName && !boothField.circleNameValue.trim() && (
-          <p className="task-entry-hint">留空将保留现有社团名「{existingBoothName}」。</p>
-        )}
-        {!circleCompact && boothName && nameChangeUnconfirmed && (
-          <div className="task-entry-booth-name-confirm">
-            <p><span>现有社团名</span><strong>{existingBoothName}</strong></p>
-            <button type="button" className="secondary" disabled={busy || locked} onClick={() => {
-              boothField.confirmName();
-              setError('');
-            }}>确认随任务更新</button>
-          </div>
-        )}
-      </div>}
-      <div className="task-entry-customer">
-        <TaskEntryCombobox label="客户" value={customer} maxLength={activePinnedCustomerId ? 218 : 200} placeholder="输入或选择客户名" disabled={busy || locked}
+        </div> : null}
+        scene={mobileSheet.scene}
+      />
+      <div className="task-entry-customer task-entry-demand-start">
+        <div className="task-demand-pair-scope">
+        <div className="task-demand-pair" data-priority-mode={priorityMode}>
+        <TaskEntryCombobox label="客户" value={customer} maxLength={activePinnedCustomerId ? 218 : 200} placeholder="输入或选择客户名" disabled={fieldsDisabled || locked}
           inputRef={customerInputRef}
           suggestions={customers.map(name => ({ key: name, label: name }))}
           emptyText="输入客户名可新增"
@@ -1084,18 +1090,20 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
             if (pinnedCustomer && option.label.trim() !== pinnedCustomer.name) setPinnedCustomer(null);
             rememberCustomer(option.label);
           }} />
-        {quickCustomers.length > 0 && !customerSearching && <div className="task-entry-customer-chips" role="group" aria-label="常用客户">
+        {quickCustomers.length > 0 && !customerSearching && <div className="task-entry-customer-chips task-demand-pair__full" role="group" aria-label="常用客户">
           {quickCustomers.map(name => {
             const selected = customerNameKey(name) === customerKey;
             return <button key={name} type="button" className="task-entry-customer-chip" data-selected={selected ? '' : undefined}
-              aria-pressed={selected} disabled={busy || locked} title={name} onClick={() => chooseQuickCustomer(name)}>
+              aria-pressed={selected} disabled={fieldsDisabled || locked} title={name} onClick={() => chooseQuickCustomer(name)}>
               {selected && <Check size={12} aria-hidden="true" />}
               <span>{name}</span>
             </button>;
           })}
         </div>}
+        <TaskPriorityPicker mode={priorityMode} value={priority} disabled={fieldsDisabled || locked} onChange={setPriority} />
+        </div>
+        </div>
       </div>
-      <TaskPriorityPicker mode={priorityMode} value={priority} disabled={busy || locked} onChange={setPriority} />
       <div className="task-entry-products">
         {products.map((product, index) => {
           const nameId = `${notesId}-product-${product.id}`;
@@ -1124,7 +1132,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
                   maxLength={300}
                 />
                 {products.length > 1 && <button type="button" className="task-entry-icon task-entry-remove-product" aria-label={`移除商品 ${index + 1}`}
-                  title="移除商品" onClick={() => {
+                  title="移除商品" disabled={fieldsDisabled} onClick={() => {
                     setProducts(previous => previous.filter(current => current.id !== product.id));
                     setCapOpen(product.id, false);
                   }}>
@@ -1151,18 +1159,18 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
               onDragLeave={productImageEvents.onDragLeave}
               onDrop={productImageEvents.onDrop}
             />
-            <DraftImages images={product.productImages} label="待上传商品图"
+            <DraftImages images={product.productImages} label="待上传商品图" disabled={fieldsDisabled}
               onRemove={id => updateProduct(product.id, { productImages: product.productImages.filter(image => image.id !== id) })}>
-              <ImageHdToggle scene={mobileSheet.scene} pressed={Boolean(product.productImagesHd)} disabled={busy}
+              <ImageHdToggle scene={mobileSheet.scene} pressed={Boolean(product.productImagesHd)} disabled={fieldsDisabled}
                 onPressedChange={productImagesHd => updateProduct(product.id, { productImagesHd })} />
             </DraftImages>
             <div className="task-entry-pricing">
               <div className="task-entry-pricing-field">
                 <label htmlFor={priceId}>参考单价（日元）</label>
                 <span className="task-entry-price-input">
-                  <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空"
+                  <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空" disabled={fieldsDisabled}
                     onChange={event => updateProduct(product.id, { price: event.currentTarget.value })} />
-                  <button type="button" className="task-entry-cap-toggle" data-open={capOpen || undefined}
+                  <button type="button" className="task-entry-cap-toggle" data-open={capOpen || undefined} disabled={fieldsDisabled}
                     aria-expanded={capOpen} aria-controls={capPanelId}
                     aria-label={!capOpen ? '设置单价上限' : product.cap.trim() ? '清除并收起单价上限' : '收起单价上限'}
                     title={!capOpen ? '设置单价上限' : product.cap.trim() ? '清除并收起单价上限' : '收起单价上限'}
@@ -1180,19 +1188,19 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
                   </button>
                 </span>
               </div>
-              <label>需求数量<input inputMode="numeric" value={product.quantity} maxLength={10}
+              <label>需求数量<input inputMode="numeric" value={product.quantity} maxLength={10} disabled={fieldsDisabled}
                 onChange={event => updateProduct(product.id, { quantity: event.currentTarget.value })} /></label>
             </div>
             <div className="task-entry-cap-expand" id={capPanelId} data-open={capOpen || undefined} inert={!capOpen}>
               <div className="task-entry-cap-expand__inner">
-                <label>单价上限（日元）<input id={capId} inputMode="numeric" maxLength={20} value={product.cap} placeholder="超过此价不买，可留空"
+                <label>单价上限（日元）<input id={capId} inputMode="numeric" maxLength={20} value={product.cap} placeholder="超过此价不买，可留空" disabled={fieldsDisabled}
                   onChange={event => updateProduct(product.id, { cap: event.currentTarget.value })} /></label>
               </div>
             </div>
           </section>;
         })}
         <div className="task-entry-products-footer">
-          <button type="button" className="task-entry-add-product" disabled={products.length >= maxProducts} onClick={addProduct}>
+          <button type="button" className="task-entry-add-product" disabled={fieldsDisabled || products.length >= maxProducts} onClick={addProduct}>
             <Plus size={15} aria-hidden="true" />
             <span>再加一项商品</span>
           </button>
@@ -1209,53 +1217,16 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       <div className="task-entry-note" {...orderNoteEvents}>
         <label htmlFor={orderNotesId}>客户订单备注</label>
         <div className="task-entry-note-input" data-drag-over={orderNoteDrag ? '' : undefined}>
-          <textarea id={orderNotesId} rows={2} maxLength={2000} value={orderNote}
+          <textarea id={orderNotesId} rows={2} maxLength={2000} value={orderNote} disabled={fieldsDisabled}
             placeholder="粘贴或拖入的图片会加入订单备注图"
             onChange={event => setOrderNote(event.currentTarget.value)} />
-          <ImagePicker label="上传订单备注图" onFiles={addOrderPictures} />
+          <ImagePicker label="上传订单备注图" disabled={fieldsDisabled} onFiles={addOrderPictures} />
         </div>
-        <DraftImages images={orderPictures} label="待上传订单备注图" onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))}>
-          <ImageHdToggle scene={mobileSheet.scene} pressed={orderNoteImagesHd} onPressedChange={setOrderNoteImagesHd} disabled={busy} />
+        <DraftImages images={orderPictures} label="待上传订单备注图" disabled={fieldsDisabled} onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))}>
+          <ImageHdToggle scene={mobileSheet.scene} pressed={orderNoteImagesHd} onPressedChange={setOrderNoteImagesHd} disabled={fieldsDisabled} />
         </DraftImages>
       </div>
-      <div className="task-entry-booth-note" {...boothNoteEvents}>
-        {!boothValid ? <div className="task-info-strip" data-muted="">
-          <span className="task-info-strip__label">摊位备注</span>
-          <span className="task-info-strip__value">选摊位后可查看或补充同摊备注与品书图</span>
-        </div> : !boothNoteOpen ? <button type="button" className="task-info-strip task-entry-booth-note-strip"
-          aria-expanded={false} aria-label="展开摊位备注与品书图" onClick={() => expandBoothNote(true)}>
-          <span className="task-info-strip__label">摊位备注</span>
-          <span className="task-info-strip__value" data-empty={boothNoteStrip.preview ? undefined : ''}>
-            {boothNoteStrip.preview || '暂无备注，点击补充或拖入品书图'}
-          </span>
-          {boothNoteStrip.totalImageCount > 0 && <span className="task-info-strip__meta">品书图 <span className="ui-mono">{boothNoteStrip.totalImageCount}</span> 张</span>}
-        </button> : <div className="task-entry-note">
-          <div className="task-entry-note-heading">
-            <label htmlFor={notesId}>摊位备注</label>
-            {!noteConflict && <button type="button" className="task-entry-collapse" aria-expanded onClick={() => setBoothNoteExpanded(false)}>收起</button>}
-          </div>
-          <div className="task-entry-note-input" data-drag-over={boothNoteDrag ? '' : undefined}>
-            <textarea id={notesId} rows={3} value={boothNoteText} maxLength={2000}
-              placeholder="同摊任务共享，粘贴或拖入的图片会加入品书图" onChange={event => updateBoothDraft({ text: event.currentTarget.value })} />
-            <ImagePicker label="上传品书图" onFiles={addCatalogImages} />
-          </div>
-          {(catalogImages.length > 0 || pendingCatalogImages.length > 0) && <section className="task-entry-catalog-images" aria-label="品书图">
-            <strong>品书图</strong>
-            {catalogImages.length > 0 && renderCatalogImages?.(catalogImages)}
-            <DraftImages images={pendingCatalogImages} label="待上传品书图"
-              onRemove={id => updateBoothDraft({ catalogImages: boothDraft?.catalogImages.filter(image => image.id !== id) ?? [] })} />
-          </section>}
-          {noteConflict && <div className="task-entry-note-conflict" role="status">
-            <strong>摊位资料有更新</strong>
-            <p>{boothNote?.text || '当前共享备注为空。'}</p>
-            <div>
-              <button type="button" className="secondary" onClick={() => reconcileNote(true)}>保留我的备注</button>
-              <button type="button" className="secondary" onClick={() => reconcileNote(false)}>采用最新备注</button>
-            </div>
-          </div>}
-        </div>}
-      </div>
-    </fieldset>
+    </div>
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     <div className="task-entry-actions" data-layout={mobileSheet.inSheet ? 'sheet' : 'desktop'}>
       <div className="task-entry-saved-banner" role="status" aria-live="polite" data-visible={savedBanner ? '' : undefined}>
