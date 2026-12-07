@@ -6,7 +6,7 @@ import { withFieldRequestDeadline } from './field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from './field-task-images.ts';
 import { signDemandImages, type FieldTaskLocationScope } from './field-task-location.ts';
 
-export type FieldImageGalleryKind = 'catalog' | 'booth' | 'product' | 'actual';
+export type FieldImageGalleryKind = 'catalog' | 'booth' | 'product' | 'actual' | 'note';
 export type FieldImageGalleryEntry = {
   id: string;
   kind: FieldImageGalleryKind;

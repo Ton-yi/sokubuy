@@ -9,8 +9,8 @@ import { useFieldImageOrientation } from './useFieldImageOrientation.ts';
 import { useFieldImageViewerGesture } from './useFieldImageViewerGesture.ts';
 import './field-image-viewer.css';
 
-export type ImageViewerEntry = { id: string; label: string; alt?: string; url?: string; failed?: boolean; resource?: FieldImageResource };
-type ViewerSlide = ImageViewerEntry & { kind?: FieldImageGalleryKind; loading?: boolean };
+export type ImageViewerEntry = { id: string; label: string; alt?: string; url?: string; loading?: boolean; failed?: boolean; resource?: FieldImageResource };
+type ViewerSlide = ImageViewerEntry & { kind?: FieldImageGalleryKind };
 type ImageLoader = (id: string, signal: AbortSignal) => Promise<Blob>;
 
 type ViewerControls = {
