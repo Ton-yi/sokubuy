@@ -317,4 +317,8 @@ test('desktop reconciliation detail panel keeps a fixed desktop height and lets 
   }
   assert.match(reconciliationCss,
     /\.desktop-ledger-day-filter \.filter-popover-trigger__label \{\s*max-width: 220px;/);
+  assert.match(actionsCss,
+    /\.desktop-ledger-correction label\.desktop-ledger-correction-check \{[^}]*flex-direction: row;[^}]*align-items: center;/);
+  assert.match(actionsCss,
+    /\.desktop-ledger-correction-check input\[type='checkbox'\] \{[^}]*width: 15px;[^}]*height: 15px;/);
 });
