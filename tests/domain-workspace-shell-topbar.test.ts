@@ -277,6 +277,7 @@ test('WorkspaceShell source wires the narrow breakpoint, ResizeObserver and drop
   assert.match(dropdown, /<MenuItem/);
   assert.match(dropdown, /<CalendarDays/);
   assert.match(dropdown, /<ChevronDown/);
+  assert.match(dropdown, /<MenuTrigger[^>]*disabled=\{navigationLocked\}/);
   assert.match(dropdown, /ws-day-dropdown-date/);
 });
 
@@ -319,14 +320,21 @@ function stripMediaBlocks(source: string): string {
 
 test('workspace-shell.css keeps desktop layout and adds the mobile two-row topbar', () => {
   const desktop = stripMediaBlocks(shellCss);
+  assert.match(desktop, /\.ws-breadcrumb-current\s*\{[^}]*min-width:\s*0;/);
   assert.match(desktop, /\.ws-topbar__controls\s*\{\s*display:\s*contents;\s*\}/);
   assert.match(desktop, /\.ws-topbar__day-slot\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 1 auto;/);
+  assert.match(desktop, /\.ws-day-switcher-measure-clip\s*\{[^}]*width:\s*0;[^}]*height:\s*0;[^}]*overflow:\s*hidden;/);
   assert.match(desktop, /\.ws-day-switcher-measure\s*\{[^}]*visibility:\s*hidden;[^}]*height:\s*0;[^}]*width:\s*max-content;/);
   assert.match(desktop, /\.ws-day-switcher-measure \.ws-day-btn\s*\{\s*flex:\s*0 0 auto;\s*\}/);
   assert.match(desktop, /\.ws-day-dropdown-trigger\s*\{[^}]*height:\s*32px;/);
 
   const mobile = extractBlock(shellCss, '@media (max-width: 640px)');
   assert.doesNotMatch(mobile, /order:\s*3/);
+  assert.match(mobile, /\.ws-topbar:not\(\[data-has-days='true'\]\)\s*\{\s*flex-wrap:\s*nowrap;/);
+  assert.match(
+    mobile,
+    /\.ws-topbar:not\(\[data-has-days='true'\]\)\s*\.ws-topbar__left\s*\{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*0;/,
+  );
   assert.match(mobile, /\.ws-topbar\[data-has-days='true'\] \.ws-topbar__left\s*\{\s*flex:\s*1 0 100%;/);
   assert.match(
     mobile,

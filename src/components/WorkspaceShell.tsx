@@ -716,18 +716,21 @@ export default function WorkspaceShell({
             {days && hasTopbarDays && (
               <div ref={daySlotRef} className="ws-topbar__day-slot">
                 {isNarrow && hasDayOptions && (
-                  <div ref={dayMeasureRef} className="ws-day-switcher-measure" aria-hidden="true">
-                    {days.options.map(option => (
-                      <span key={option.id} className="ws-day-btn ui-num" data-day-measure-item="">
-                        <span>{option.label}</span>
-                      </span>
-                    ))}
+                  <div className="ws-day-switcher-measure-clip" aria-hidden="true">
+                    <div ref={dayMeasureRef} className="ws-day-switcher-measure" aria-hidden="true">
+                      {days.options.map(option => (
+                        <span key={option.id} className="ws-day-btn ui-num" data-day-measure-item="">
+                          <span>{option.label}</span>
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
                 {hasDayOptions ? (
                   collapsedToDropdown ? (
                     <Menu>
                       <MenuTrigger
+                        disabled={navigationLocked}
                         render={
                           <button
                             type="button"

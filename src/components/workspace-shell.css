@@ -582,6 +582,7 @@ html[data-ui-scene='crisp'] body {
 }
 
 .ws-breadcrumb-current {
+  min-width: 0;
   color: var(--ui-ink);
   font-weight: 700;
   white-space: nowrap;
@@ -671,11 +672,20 @@ html[data-ui-scene='crisp'] body {
   flex: 0 1 auto;
 }
 
-/* Hidden probe measuring each day label's natural button width (narrow viewports only). */
-.ws-day-switcher-measure {
+/* Zero-footprint clip box so the max-content width probe never causes horizontal page overflow. */
+.ws-day-switcher-measure-clip {
   position: absolute;
   top: 0;
   left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Hidden probe measuring each day label's natural button width (narrow viewports only). */
+.ws-day-switcher-measure {
   visibility: hidden;
   pointer-events: none;
   height: 0;
@@ -1024,6 +1034,16 @@ html[data-ui-scene='crisp'] body {
     gap: 6px;
   }
 
+  /* Keep single-row topbar when no days switcher is present: breadcrumb truncates instead of wrapping CTA. */
+  .ws-topbar:not([data-has-days='true']) {
+    flex-wrap: nowrap;
+  }
+
+  .ws-topbar:not([data-has-days='true']) .ws-topbar__left {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
   /* Two-row topbar when days exist: row 1 = menu + breadcrumb, row 2 = days | CTA + theme. */
   .ws-topbar[data-has-days='true'] .ws-topbar__left {
     flex: 1 0 100%;
@@ -1069,11 +1089,13 @@ html[data-ui-scene='crisp'] body {
     width: 100%;
     display: flex;
     align-items: center;
+    padding: 2px;
   }
 
   .ws-day-btn {
     flex: 1 1 0;
     min-width: 0;
+    height: 26px;
     justify-content: center;
     padding: 0 7px;
   }
