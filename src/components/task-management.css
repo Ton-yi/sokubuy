@@ -298,9 +298,40 @@
   gap: 10px;
 }
 
+/* Dynamic column count as single-day / single-hall / priority filters auto-hide */
+.task-management-filters[data-filter-count='6'] {
+  grid-template-columns: minmax(168px, 1.45fr) repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.task-management-filters[data-filter-count='4'] {
+  grid-template-columns: minmax(200px, 1.85fr) repeat(4, minmax(0, 1fr));
+}
+
+.task-management-filters[data-filter-count='3'] {
+  grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(0, 1fr));
+}
+
+@container (max-width: 1120px) {
+  .task-management-filters[data-filter-count='6'] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .task-management-filters[data-filter-count='6'] .task-management-filter-search {
+    grid-column: 1 / -1;
+  }
+}
+
 @container (max-width: 860px) {
-  .task-management-filters {
+  .task-management-filters,
+  .task-management-filters[data-filter-count='6'],
+  .task-management-filters[data-filter-count='5'],
+  .task-management-filters[data-filter-count='3'] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .task-management-filters[data-filter-count='4'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .task-management-filter-search {
@@ -309,35 +340,11 @@
 }
 
 @container (max-width: 520px) {
-  .task-management-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* 7-item variant (priority filter on): Search + 6 filters */
-.task-management-filters[data-has-priority='true'] {
-  grid-template-columns: minmax(168px, 1.45fr) repeat(6, minmax(0, 1fr));
-  gap: 8px;
-}
-
-@container (max-width: 1120px) {
-  .task-management-filters[data-has-priority='true'] {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .task-management-filters[data-has-priority='true'] .task-management-filter-search {
-    grid-column: 1 / -1;
-  }
-}
-
-@container (max-width: 860px) {
-  .task-management-filters[data-has-priority='true'] {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 520px) {
-  .task-management-filters[data-has-priority='true'] {
+  .task-management-filters,
+  .task-management-filters[data-filter-count='6'],
+  .task-management-filters[data-filter-count='5'],
+  .task-management-filters[data-filter-count='4'],
+  .task-management-filters[data-filter-count='3'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1346,7 +1353,10 @@
   .task-management-grid .task-management-booth-stats { flex-wrap: wrap; flex-shrink: 1; }
 
   .task-management-filters,
-  .task-management-filters[data-has-priority='true'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .task-management-filters[data-filter-count='6'],
+  .task-management-filters[data-filter-count='5'],
+  .task-management-filters[data-filter-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .task-management-filters[data-filter-count='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .task-management-filter-search { grid-column: 1 / -1; }
 }
 
