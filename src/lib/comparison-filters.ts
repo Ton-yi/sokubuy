@@ -6,11 +6,14 @@ export type ComparisonKind = 'diff' | 'identical' | 'pending';
 export type ComparisonDiffReason =
   | 'quantity' | 'price' | 'over-max' | 'status' | 'proposal' | 'amount' | 'expense' | 'unallocated';
 
+/** 'all', a single key, or a multi-select array of keys (empty array = all). */
+export type ComparisonDimensionFilter = string | readonly string[];
+
 export type ComparisonFilters = {
-  /** 'all' or a key produced by `comparisonCustomerKey`. */
-  customer: string;
-  /** 'all' or a key produced by `comparisonHallKey`. */
-  hall: string;
+  /** 'all', a key produced by `comparisonCustomerKey`, or a list of keys (`[]` means all). */
+  customer: ComparisonDimensionFilter;
+  /** 'all', a key produced by `comparisonHallKey`, or a list of keys (`[]` means all). */
+  hall: ComparisonDimensionFilter;
   diff: ComparisonDiffFilter;
 };
 
@@ -19,6 +22,26 @@ export const DEFAULT_COMPARISON_FILTERS: ComparisonFilters = { customer: COMPARI
 export const comparisonDiffLabels: Record<ComparisonDiffFilter, string> = {
   all: '全部', 'diff-only': '仅有差异', identical: '完全一致',
 };
+
+/** Normalize a legacy single-select ('all' | key) or multi-select (key[]) filter into unique selected keys. */
+export function normalizeComparisonKeys(value: ComparisonDimensionFilter | null | undefined): string[] {
+  if (!value || value === COMPARISON_ALL) return [];
+  if (typeof value === 'string') return [value];
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const item of value) {
+    if (!item || item === COMPARISON_ALL || seen.has(item)) continue;
+    seen.add(item);
+    keys.push(item);
+  }
+  return keys;
+}
+
+function formatComparisonScopeValues(keys: readonly string[], labelFor: (key: string) => string): string {
+  const labels = keys.map(labelFor);
+  if (labels.length <= 2) return labels.join('、');
+  return `${labels[0]}、${labels[1]} 等 ${labels.length} 项`;
+}
 
 const NO_CUSTOMER = 'none';
 const NO_HALL = JSON.stringify(['', '']);
@@ -195,13 +218,17 @@ export type ComparisonFilterSubject = {
 };
 
 export function matchesComparisonFilters(subject: ComparisonFilterSubject, filters: ComparisonFilters) {
-  return (filters.customer === COMPARISON_ALL || filters.customer === comparisonCustomerKey(subject.customerName))
-    && (filters.hall === COMPARISON_ALL || filters.hall === comparisonHallKey(subject.venueName, subject.hallName))
+  const customers = normalizeComparisonKeys(filters.customer);
+  const halls = normalizeComparisonKeys(filters.hall);
+  return (customers.length === 0 || customers.includes(comparisonCustomerKey(subject.customerName)))
+    && (halls.length === 0 || halls.includes(comparisonHallKey(subject.venueName, subject.hallName)))
     && matchesComparisonDiff(subject.kind, filters.diff);
 }
 
 export function isComparisonFiltersClean(filters: ComparisonFilters) {
-  return filters.customer === COMPARISON_ALL && filters.hall === COMPARISON_ALL && filters.diff === 'all';
+  return normalizeComparisonKeys(filters.customer).length === 0
+    && normalizeComparisonKeys(filters.hall).length === 0
+    && filters.diff === 'all';
 }
 
 /** Build the selectable customer and hall options from the unfiltered subjects. Selected values stay listed. */
@@ -215,8 +242,12 @@ export function comparisonFilterOptions(subjects: readonly Pick<ComparisonFilter
     const hall = comparisonHallKey(subject.venueName, subject.hallName);
     halls.set(hall, (halls.get(hall) ?? 0) + 1);
   }
-  if (filters.customer !== COMPARISON_ALL && !customers.has(filters.customer)) customers.set(filters.customer, 0);
-  if (filters.hall !== COMPARISON_ALL && !halls.has(filters.hall)) halls.set(filters.hall, 0);
+  for (const selected of normalizeComparisonKeys(filters.customer)) {
+    if (!customers.has(selected)) customers.set(selected, 0);
+  }
+  for (const selected of normalizeComparisonKeys(filters.hall)) {
+    if (!halls.has(selected)) halls.set(selected, 0);
+  }
   const collator = new Intl.Collator('zh-Hans', { numeric: true, sensitivity: 'base' });
   const sortedOptions = (counts: Map<string, number>, labelFor: (value: string) => string) =>
     [...counts].map(([value, count]) => ({ value, label: labelFor(value), count }))
@@ -232,8 +263,14 @@ export function filterComparisonCustomerOptions<T extends { value: string; label
 /** Human readable chips for the active filters, in a stable order. Used for the share sheet scope. */
 export function comparisonScopeLabels(filters: ComparisonFilters, extra?: { search?: string; purchase?: string }) {
   const labels: { key: string; label: string; tone?: 'accent' | 'warn' }[] = [];
-  if (filters.customer !== COMPARISON_ALL) labels.push({ key: 'customer', label: '客户：' + comparisonCustomerLabel(filters.customer), tone: 'accent' });
-  if (filters.hall !== COMPARISON_ALL) labels.push({ key: 'hall', label: '展厅：' + comparisonHallLabel(filters.hall), tone: 'accent' });
+  const customers = normalizeComparisonKeys(filters.customer);
+  const halls = normalizeComparisonKeys(filters.hall);
+  if (customers.length > 0) {
+    labels.push({ key: 'customer', label: '客户：' + formatComparisonScopeValues(customers, comparisonCustomerLabel), tone: 'accent' });
+  }
+  if (halls.length > 0) {
+    labels.push({ key: 'hall', label: '展厅：' + formatComparisonScopeValues(halls, comparisonHallLabel), tone: 'accent' });
+  }
   if (filters.diff !== 'all') labels.push({ key: 'diff', label: comparisonDiffLabels[filters.diff], tone: filters.diff === 'diff-only' ? 'warn' : 'accent' });
   if (extra?.purchase) labels.push({ key: 'purchase', label: extra.purchase });
   if (extra?.search?.trim()) labels.push({ key: 'search', label: '搜索：' + extra.search.trim() });

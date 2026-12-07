@@ -266,6 +266,34 @@
   }
 }
 
+/* 7-item variant (priority filter on): Search + 6 filters */
+.task-management-filters[data-has-priority='true'] {
+  grid-template-columns: minmax(168px, 1.45fr) repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@container (max-width: 1080px) {
+  .task-management-filters[data-has-priority='true'] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .task-management-filters[data-has-priority='true'] .task-management-filter-search {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 860px) {
+  .task-management-filters[data-has-priority='true'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 520px) {
+  .task-management-filters[data-has-priority='true'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .task-management-filters label,
 .task-management-filters .task-management-filter-field {
   display: flex;
@@ -277,8 +305,19 @@
   min-width: 0;
 }
 
+.task-management-filters .task-management-filter-field {
+  max-width: 100%;
+}
+
 .task-management-filters .task-management-filter-field > label {
   display: block;
+  min-width: 0;
+}
+
+.task-management-filters .task-management-filter-field .filter-popover-trigger--field {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-management-filters input,
@@ -1258,7 +1297,8 @@
   .task-management-confirm { flex-wrap: wrap; white-space: normal; }
   .task-management-grid .task-management-booth-stats { flex-wrap: wrap; flex-shrink: 1; }
 
-  .task-management-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .task-management-filters,
+  .task-management-filters[data-has-priority='true'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .task-management-filter-search { grid-column: 1 / -1; }
 }
 

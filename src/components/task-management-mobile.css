@@ -97,12 +97,20 @@
     background: var(--ui-surface-lowest);
     color: var(--ui-ink-secondary);
     font-size: .78rem;
+    font-weight: 500;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      color var(--ui-dur-fast) var(--ui-ease-snappy),
+      box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
   }
   .tm-status-chips button[aria-pressed='true'] {
     border-color: var(--ui-accent-soft-border);
     background: var(--ui-accent-soft);
     color: var(--ui-accent-soft-fg);
     font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
   }
   .task-management-meta { min-height: 32px; }
   .task-management-meta-count > span.ui-num { display: none; }
@@ -222,10 +230,12 @@
   .mobile-sheet .booth-edit-header { padding-bottom: 6px; }
   .mobile-sheet .task-entry-day-chips,
   .mobile-sheet .booth-edit-location-title { margin-top: 0; }
-  .tm-filter-fields, .tm-filter-fields label, .tm-filter-fields .task-management-filter-field { display: grid; gap: 6px; min-width: 0; }
+  .tm-filter-fields, .tm-filter-fields label, .tm-filter-fields .task-management-filter-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
   .tm-filter-fields { gap: 12px; }
-  .tm-filter-fields label { color: var(--ui-ink-secondary); font-size: .8rem; }
-  .tm-filter-fields .filter-popover-trigger--field { min-height: 44px; height: 44px; font-size: .88rem; }
+  .tm-filter-fields label,
+  .tm-filter-fields .task-management-filter-field > label { color: var(--ui-ink-secondary); font-size: .8rem; font-weight: 600; }
+  .tm-filter-fields .task-management-filter-field > label { display: block; min-width: 0; }
+  .tm-filter-fields .filter-popover-trigger--field { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; height: 44px; font-size: .88rem; }
   .tm-filter-fields select {
     min-width: 0;
     width: 100%;

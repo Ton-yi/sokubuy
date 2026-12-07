@@ -32,8 +32,12 @@
 
 .filter-popover-trigger--field {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   height: 36px;
-  padding: 0 8px 0 10px;
+  padding: 0 7px 0 9px;
+  gap: 5px;
+  overflow: hidden;
   border-radius: var(--ui-r-sm);
   color: var(--ui-ink);
   font-size: 0.8rem;
@@ -100,6 +104,22 @@
   background-color: var(--ui-card-bg);
   border-color: var(--ui-accent-soft-border);
   color: var(--ui-accent-soft-fg);
+}
+
+/* 2+ selected: non-shrinking "等 N 项" tag; the primary label ellipsizes instead. */
+.filter-popover-trigger__multi-count {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-card-bg);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.1;
 }
 
 .filter-popover-trigger__chevron {
@@ -286,4 +306,184 @@
   color: var(--ui-ink-muted);
   font-size: 0.78rem;
   text-align: center;
+}
+
+/* --------------------------------------------------------------------------
+   Multi-select: checkbox affordance, tone dots, footer bar
+   -------------------------------------------------------------------------- */
+.filter-popover-option__checkbox {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-accent-fg);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.filter-popover-option:hover .filter-popover-option__checkbox,
+.filter-popover-option[data-active='true'] .filter-popover-option__checkbox {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.filter-popover-option__checkbox[data-checked='true'],
+.filter-popover-option:hover .filter-popover-option__checkbox[data-checked='true'],
+.filter-popover-option[data-active='true'] .filter-popover-option__checkbox[data-checked='true'] {
+  background-color: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+/* Multi rows stay calm when checked: the checkbox carries the state. */
+.filter-popover-option[data-multiple='true'][data-selected='true'] {
+  color: var(--ui-ink);
+  background-color: transparent;
+}
+
+.filter-popover-option[data-multiple='true'][data-selected='true'][data-active='true'] {
+  background-color: var(--ui-surface-high);
+  box-shadow: none;
+}
+
+.filter-popover-option[data-multiple='true'][data-selected='true'] .filter-popover-option__label {
+  font-weight: 600;
+}
+
+.filter-popover-option__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--ui-ink-muted);
+}
+
+.filter-popover-option__dot[data-tone='must'],
+.filter-popover-option__dot[data-tone='unavailable'],
+.filter-popover-option__dot[data-tone='cancelled'] {
+  background-color: var(--ui-danger-fg);
+}
+
+.filter-popover-option__dot[data-tone='high'],
+.filter-popover-option__dot[data-tone='partial'] {
+  background-color: var(--ui-warn-fg);
+}
+
+.filter-popover-option__dot[data-tone='purchased'] {
+  background-color: var(--ui-ok-fg);
+}
+
+.filter-popover-option__dot[data-tone='pending'] {
+  background-color: var(--ui-info-fg);
+}
+
+.filter-popover-option__dot[data-tone='normal'] {
+  background-color: var(--ui-ink-secondary);
+}
+
+.filter-popover-option__dot[data-tone='low'] {
+  background-color: var(--ui-ink-muted);
+}
+
+.filter-popover-option__dot[data-tone='casual'] {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ui-ink-muted);
+}
+
+.filter-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.filter-popover-footer__status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.filter-popover-footer__status .ui-num {
+  color: var(--ui-accent-soft-fg);
+  font-weight: 700;
+}
+
+.filter-popover-footer__status[data-empty='true'] {
+  color: var(--ui-ink-muted);
+  font-weight: 400;
+}
+
+.filter-popover-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+
+.filter-popover-footer__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid transparent;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.filter-popover-footer__button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.filter-popover-footer__button--ghost {
+  background: transparent;
+  color: var(--ui-ink-secondary);
+}
+
+.filter-popover-footer__button--ghost:hover {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.filter-popover-footer__button--done {
+  background-color: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+.filter-popover-footer__button--done:hover {
+  filter: brightness(1.06);
+}
+
+/* Expressive (touch) scene: comfortable tap targets. */
+[data-ui-scene='expressive'] .filter-popover-option {
+  min-height: 40px;
+}
+
+[data-ui-scene='expressive'] .filter-popover-footer__button {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 0.8rem;
+}
+
+[data-ui-scene='expressive'] .filter-popover-option__checkbox {
+  width: 18px;
+  height: 18px;
 }
