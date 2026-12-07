@@ -40,6 +40,20 @@ export class CloudMapDraftConflict extends Error {
   constructor() { super('这份地图已在另一页面或设备更新。请先导出当前修改，再重新打开云端草稿。'); }
 }
 
+export class CloudMapDraftLocationError extends Error {
+  constructor(message = '所选会场或展厅已失效或不属于当前团队，请重新选择会场与展厅后保存。') {
+    super(message);
+    this.name = 'CloudMapDraftLocationError';
+  }
+}
+
+export class CloudMapDraftTimeoutError extends Error {
+  constructor(message = '云端保存地图超时，编辑内容仍在当前页面，请稍后重试保存。') {
+    super(message);
+    this.name = 'CloudMapDraftTimeoutError';
+  }
+}
+
 function scopeParameters({ teamId, eventId }: CloudMapScope) {
   return { p_team_id: teamId, p_event_id: eventId ?? null };
 }
@@ -357,11 +371,23 @@ export async function loadCloudMapDraftImage(client: SupabaseClient, scope: Clou
   return image;
 }
 
-function checkDraftError(error: { code?: string } | null, fallback: string) {
+type DraftRpcError = { code?: string; message?: string; details?: string | null; hint?: string | null };
+
+function isDraftLocationForeignKeyError(error: DraftRpcError | null): boolean {
+  if (error?.code !== '23503') return false;
+  const text = `${error.message ?? ''} ${error.details ?? ''}`;
+  return /(?:venue|hall)/i.test(text);
+}
+
+function checkDraftError(error: DraftRpcError | null, fallback: string) {
   if (!error) return;
   if (error.code === '40001') throw new CloudMapDraftConflict();
   if (error.code === '42501') throw new Error('当前账号无权操作此团队或活动的地图草稿。');
-  if (error.code === '23503') throw new Error('云端底图不可用，请重新选择原图后保存。');
+  if (error.code === '57014') throw new CloudMapDraftTimeoutError();
+  if (error.code === '23503') {
+    if (isDraftLocationForeignKeyError(error)) throw new CloudMapDraftLocationError();
+    throw new Error('云端底图不可用，请重新选择原图后保存。');
+  }
   if (error.code === '22023') throw new Error('地图草稿不符合保存要求，请核对名称、会场、底图和摊位。');
   throw new Error(fallback);
 }
@@ -384,7 +410,7 @@ export async function saveCloudMapDraft(client: SupabaseClient, scope: CloudMapS
     p_file: file, p_location: location, p_image_hash: hash, p_image_path: path, p_operation_id: operation }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await mapRequestBearer(client, selectedScope.userId, signal);
-  if (error?.code === '23503' && path) uploadedPaths.get(client)?.delete(path);
+  if (error?.code === '23503' && !isDraftLocationForeignKeyError(error) && path) uploadedPaths.get(client)?.delete(path);
   checkDraftError(error, '云端保存结果尚未确认，请保留当前编辑并重试保存。');
   const saved = decodeCloudMapDraftRow(data, selectedScope);
   if (saved.id !== snapshot.id || saved.revision !== snapshot.revision + 1 || saved.savedBy !== selectedScope.userId ||

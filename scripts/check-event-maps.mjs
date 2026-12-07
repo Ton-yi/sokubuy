@@ -12,7 +12,7 @@ async function checkIncrementParity(splits) {
   try {
     await loadFieldTestBaseline(upgraded);
     const migrations = new URL('../supabase/migrations/', import.meta.url);
-    const stageMigration = '20261126040000_cjk_hangul_increment_split.sql';
+    const stageMigration = '20261207150000_optimize_map_units_and_save_validation.sql';
     // Optional prices are in the fresh schema. The push scheduler requires hosted pg_cron and pg_net.
     const skip = new Set(['20261110133632_optional_purchase_prices.sql', '20261111022807_stallrun_schedule_field_notifications.sql']);
     for (const name of (await readdir(migrations)).sort()) {
@@ -35,6 +35,28 @@ async function checkIncrementParity(splits) {
         assert.deepEqual(rows[0].units, generateBoothUnits(cells, rules), format + ' ' + prefix);
       }
     }
+    const largeCells = Array.from({ length: 3000 }, (_, i) => {
+      const col = i % 60;
+      const row = Math.floor(i / 60);
+      return {
+        id: 'large-' + i,
+        prefix: ['A', 'あ', '東', '가'][row % 4],
+        number: (Math.floor(row / 4) * 60 + col) * 2 + 1,
+        split: 'double',
+        splitDirection: row % 2 === 0 ? 'vertical' : 'horizontal',
+        splitReversed: col % 2 === 1,
+        geometry: {
+          x: Number((col * 0.015 + 0.01).toFixed(6)),
+          y: Number((row * 0.018 + 0.01).toFixed(6)),
+          width: 0.015,
+          height: 0.018,
+        },
+      };
+    });
+    const largeRules = { format: 'compact', numberWidth: 2, splitNumbering: 'increment' };
+    const largeResult = await upgraded.query('select private.derive_event_map_units($1,$2) as units',
+      [JSON.stringify(largeCells), JSON.stringify(largeRules)]);
+    assert.deepEqual(largeResult.rows[0].units, generateBoothUnits(largeCells, largeRules), '3,000-cell JS/SQL derivation parity');
     // Exercise every mapped halfwidth jamo and both ends of every supplementary block.
     const samples = [];
     for (const [low, high] of [[0xffa1, 0xffbe], [0xffc2, 0xffc7], [0xffca, 0xffcf], [0xffd2, 0xffd7], [0xffda, 0xffdc]]) {

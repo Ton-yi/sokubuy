@@ -480,3 +480,25 @@ test('management snapshots scope and command values before authentication awaits
   assert.equal(calls[0].args.p_hall_id, hall);
   assert.equal(calls[0].args.p_expected_revision, 0);
 });
+
+test('map management and apply RPCs surface clear timeout errors on SQLSTATE 57014', async () => {
+  const timeout = fixture(() => ({ data: null, error: { code: '57014' } }));
+  await assert.rejects(
+    applyMapTemplateRevision(timeout.client, activityScope, {
+      hallId: hall, templateId: template, templateRevision: 5,
+      expectedConfigurationRevision: 0, operationId: operation, eventDay: laterDay,
+    }),
+    /套用大型地图超时/,
+  );
+  await assert.rejects(
+    applySavedActivityMap(timeout.client, activityScope, {
+      hallId: hall, draftId: draft, draftRevision: 1,
+      expectedConfigurationRevision: 1, operationId: operation, eventDay: laterDay,
+    }),
+    /套用大型地图超时/,
+  );
+  await assert.rejects(
+    saveMapHall(timeout.client, scope, { id: hall, venueId: venue, name: '東', expectedRevision: 0, operationId: operation }),
+    /云端地图操作超时/,
+  );
+});

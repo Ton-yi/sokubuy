@@ -991,6 +991,18 @@ try {
     await verify(file);
   }
 
+  stage = 'map library decouple';
+  const [mapDecoupleMigration, mapDecoupleFixture] = await Promise.all([
+    'supabase/migrations/20261202140000_map_library_decouple.sql',
+    'database/verify-map-library-decouple.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  for (const bytes of [mapDecoupleMigration, mapDecoupleFixture]) {
+    assert.ok(!bytes.includes(13), 'Map library decouple SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Map library decouple SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(mapDecoupleMigration));
+  await verify('verify-map-library-decouple.sql', decoder.decode(mapDecoupleFixture));
+
   stage = 'account profiles';
   const [accountProfileMigration, accountProfileFixture] = await Promise.all([
     'supabase/migrations/20261203060000_account_profiles.sql',
@@ -1110,6 +1122,24 @@ try {
     'verify-customer-portal-intake-until-event-end.sql',
     'verify-five-tier-priority-and-portal-controls.sql',
     'verify-team-product-quick-presets.sql',
+  ]) {
+    await verify(file);
+  }
+
+  stage = 'optimize map units and save validation';
+  const [mapOptMigration, mapOptFixture] = await Promise.all([
+    'supabase/migrations/20261207150000_optimize_map_units_and_save_validation.sql',
+    'database/verify-map-large-scale-and-save.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  for (const bytes of [mapOptMigration, mapOptFixture]) {
+    assert.ok(!bytes.includes(13), 'Map optimization SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Map optimization SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(mapOptMigration));
+  await verify('verify-map-large-scale-and-save.sql', decoder.decode(mapOptFixture));
+  for (const file of [
+    'verify-map-library-decouple.sql',
+    'verify-booth-info-url.sql',
   ]) {
     await verify(file);
   }

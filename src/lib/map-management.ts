@@ -200,6 +200,7 @@ function checkError(error: { code?: string } | null, fallback: string): void {
   if (error.code === '23505') throw new Error('展厅或地图配置已存在。更换活动地图时请先核对摊位匹配。');
   if (error.code === '23503') throw new Error('所选会场、展厅或模板版本已不可用，请重新读取。');
   if (error.code === '22023') throw new Error('地图管理资料不符合保存要求，请核对后重试。');
+  if (error.code === '57014') throw new Error('云端地图操作超时，请稍后重试。');
   throw new Error(fallback);
 }
 
@@ -409,6 +410,7 @@ async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
     if (error.code === '23505') throw new Error('这个展厅当天已有活动地图，请先核对替换匹配。');
     if (error.code === '23503') throw new Error('地图、底图或展厅暂不可用，请重新读取后套用。');
     if (error.code === '22023' || error.code === '23514') throw new Error('地图内容或活动日期不符合套用要求，请核对摊位、展厅和底图。');
+    if (error.code === '57014') throw new Error('套用大型地图超时，服务器未能及时完成处理，请稍后重试同一份地图。');
     throw new Error('套用结果暂未确认，请重试同一份地图。');
   }), selected);
   const expectedResultRevision = Math.max(1, snapshot.expectedConfigurationRevision) + 1;

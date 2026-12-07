@@ -16,7 +16,8 @@ import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, readMapDraftVersions, removeLocalMapDraft } from '../lib/map-drafts.ts';
 import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, migrateLocalMapDrafts,
-  saveCloudMapDraft, CloudMapDraftConflict, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
+  saveCloudMapDraft, CloudMapDraftConflict, CloudMapDraftLocationError, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
+import { reconcileTemplateLocation, resolveImportedTemplateLocation, syncEditableDraftLocation } from '../lib/map-draft-location.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
 import {
@@ -342,7 +343,40 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     return () => request.abort();
   }, [client, activityCloudScope, activityDayContext?.revision, capabilities?.canReadActivity, loadAttempt, appliedMapId]);
 
-  useEffect(() => { setMode('template'); setEdit(null); setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory(); }, [activityScope]);
+  useEffect(() => {
+    setCatalog(undefined);
+  }, [templateScope]);
+
+  useEffect(() => {
+    setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
+    setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory();
+  }, [templateScope, activityScope]);
+
+  const activeDirectory = catalogLoading ? undefined : catalog;
+  useEffect(() => { autosaveBlocked.current = false; }, [edit?.id, edit?.revision]);
+  useEffect(() => {
+    if (!activeDirectory) return;
+    const syncedLocation = reconcileTemplateLocation(location, activeDirectory);
+    if (syncedLocation.status === 'renamed' || syncedLocation.status === 'cleared') {
+      setLocation(syncedLocation.location);
+    }
+    const syncedCreate = reconcileTemplateLocation(createLocation, activeDirectory);
+    if (syncedCreate.status === 'renamed' || syncedCreate.status === 'cleared') {
+      setCreateLocation(syncedCreate.location);
+    }
+    if (!edit) return;
+    const savedLocation = drafts?.[mode].find(draft => draft.id === edit.id)?.location;
+    const syncedEdit = syncEditableDraftLocation(edit, activeDirectory, savedLocation);
+    if (syncedEdit.status === 'renamed' || syncedEdit.status === 'cleared') {
+      setEdit(current => current?.id === edit.id && current.location === edit.location
+        ? { ...current, location: syncedEdit.edit.location, hallId: syncedEdit.edit.hallId, venueId: syncedEdit.edit.venueId }
+        : current);
+      if (syncedEdit.status === 'cleared') {
+        autosaveBlocked.current = true;
+        notify('原会场或展厅已变更或移除，已清空位置，请重新选择会场与展厅后保存。');
+      }
+    }
+  }, [activeDirectory, location, createLocation, edit, drafts, mode]);
 
   const imageHash = edit?.imageHash;
   useEffect(() => {
@@ -392,7 +426,6 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const timer = window.setTimeout(() => saveOnTimer('booth'), boothSyncDelay);
     return () => window.clearTimeout(timer);
   }, [workspaceOpen, mode, autoSave, edit?.id, edit?.file, edit?.liveDirty, busy, syncing, editingCell, dialog, fileValidationError]);
-  useEffect(() => { autosaveBlocked.current = false; }, [edit?.id, edit?.revision]);
   useEffect(() => {
     if (!dirty && !editingCell) return;
     function beforeUnload(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ''; }
@@ -458,8 +491,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     resetHistory();
     setExitConfirm(null);
     setDialog(null);
-    setEdit(editSaved(draft));
-    setLocation(draft?.location ?? null);
+    const opened = editSaved(draft);
+    const syncedEdit = opened && activeDirectory
+      ? syncEditableDraftLocation(opened, activeDirectory, draft?.location).edit
+      : opened;
+    const syncedLocation = reconcileTemplateLocation(syncedEdit?.location ?? null, activeDirectory).location;
+    setEdit(syncedEdit);
+    setLocation(syncedLocation);
     setError('');
     setNotice('');
     setTool('select');
@@ -552,21 +590,31 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   function applyLocation() {
     if (!edit || busy || editingCell || !createLocation) return;
-    setLocation(createLocation);
-    setEdit({ ...edit, location: createLocation, dirty: true });
+    const synced = resolveImportedTemplateLocation(createLocation, activeDirectory);
+    if (!synced.location) {
+      setCreateLocation(null);
+      setError('所选会场或展厅已失效或不属于当前团队，请重新选择会场与展厅。');
+      return;
+    }
+    autosaveBlocked.current = false;
+    failedLiveFile.current = undefined;
+    setLocation(synced.location);
+    setEdit({ ...edit, location: synced.location, dirty: true });
+    setError('');
     setDialog(null);
   }
 
   function newMap(target: Target, nextLocation: TemplateLocation | null, {
     title, image, libraryBackground, splitNumbering,
   }: { title?: string; image?: TemplateImage; libraryBackground?: HallMapBackground; splitNumbering?: SplitNumbering } = {}) {
-    const name = title?.trim() || (nextLocation ? `${nextLocation.hallName}摊位模板` : '未命名地图模板');
+    const resolvedLocation = resolveImportedTemplateLocation(nextLocation, activeDirectory).location;
+    const name = title?.trim() || (resolvedLocation ? `${resolvedLocation.hallName}摊位模板` : '未命名地图模板');
     const imageMetadata = libraryBackground?.background ?? image;
     const background = imageMetadata ? { name: imageMetadata.name, width: imageMetadata.width, height: imageMetadata.height, opacity: 1 } : blankBackground;
     const draft = newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name, numbering: { format: 'hyphenated', numberWidth: 2,
-      ...(splitNumbering === 'increment' ? { splitNumbering } : {}) }, cells: [], background }, nextLocation ?? undefined, image);
+      ...(splitNumbering === 'increment' ? { splitNumbering } : {}) }, cells: [], background }, resolvedLocation ?? undefined, image);
     setMode(target);
-    setLocation(nextLocation);
+    setLocation(resolvedLocation);
     setEdit(libraryBackground ? { ...draft, imageHash: libraryBackground.imageHash, imagePath: libraryBackground.imagePath } : draft);
     setDialog(null);
     creationFromManager.current = false;
@@ -580,7 +628,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   function newTemplateDialog(kind: CreateMode) {
     if (locked || !drafts) return;
-    setCreateLocation(location);
+    setCreateLocation(resolveImportedTemplateLocation(location, activeDirectory).location);
     setCreateName('');
     setCreateSplitNumbering('suffix');
     setError('');
@@ -606,8 +654,16 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setNotice('');
     try {
       const imported = await readTemplateImport(file, includeImage.current);
-      setEdit(newEdit(imported.template, location ?? undefined, imported.image));
-      notify(imported.image ? '已导入模板和底图，可核对图上的摊位。' : '已导入模板，可继续编辑或选择底图。');
+      const synced = resolveImportedTemplateLocation(location, activeDirectory);
+      setLocation(synced.location);
+      setEdit(newEdit(imported.template, synced.location ?? undefined, imported.image));
+      if (synced.status === 'cleared') {
+        notify(imported.image
+          ? '已导入模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
+          : '已导入模板，原会场或展厅已失效，请重新选择会场与展厅后保存。');
+      } else {
+        notify(imported.image ? '已导入模板和底图，可核对图上的摊位。' : '已导入模板，可继续编辑或选择底图。');
+      }
       setTool('select');
       fitCanvas();
       if (!workspaceOpen) onWorkspaceChange(true);
@@ -664,6 +720,29 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const target = mode;
     const targetScope = cloudScopes[target];
     if (!targetScope) return;
+    let locationToSave = edit.location;
+    if (activeDirectory && locationToSave) {
+      const savedLocation = drafts[target].find(draft => draft.id === edit.id)?.location;
+      const syncedForSave = syncEditableDraftLocation(edit, activeDirectory, savedLocation);
+      if (syncedForSave.status === 'cleared') {
+        autosaveBlocked.current = true;
+        if (live) failedLiveFile.current = edit.file;
+        setLocation(null);
+        setCreateLocation(null);
+        setEdit(current => current?.id === edit.id
+          ? { ...current, location: undefined, hallId: undefined, venueId: undefined }
+          : current);
+        setError('所选会场或展厅已失效或不属于当前团队，请重新选择会场与展厅后保存。');
+        return;
+      }
+      if (syncedForSave.status === 'renamed' && syncedForSave.edit.location) {
+        locationToSave = syncedForSave.edit.location;
+        setLocation(locationToSave);
+        setEdit(current => current?.id === edit.id && current.location === edit.location
+          ? { ...current, location: locationToSave }
+          : current);
+      }
+    }
     const id = edit.id;
     saveInFlight.current = true;
     const request = { owner: operationScope, controller: new AbortController() };
@@ -673,7 +752,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setError('');
     try {
       const saved = await saveCloudMapDraft(client, targetScope, {
-        id, revision: edit.localOnly ? 0 : edit.revision, file: edit.file, location: edit.location,
+        id, revision: edit.localOnly ? 0 : edit.revision, file: edit.file, location: locationToSave,
         image: edit.imagePath ? undefined : edit.image,
         imageHash: edit.imageHash, imagePath: edit.imagePath,
       }, request.controller.signal);
@@ -688,8 +767,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       setDrafts(current => currentRequest() && current ? { ...current, [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id)] } : current);
       setEdit(current => {
         if (!currentRequest() || current?.id !== edit.id || current.revision !== edit.revision) return current;
-        const changed = current.file !== edit.file || current.location !== edit.location || current.imageHash !== edit.imageHash;
+        const locationChanged = current.location !== edit.location && current.location !== locationToSave;
+        const changed = current.file !== edit.file || locationChanged || current.imageHash !== edit.imageHash;
         return { ...current, revision: saved.revision, savedAt: saved.savedAt, localOnly: undefined,
+          location: locationChanged ? current.location : saved.location,
           imagePath: current.imageHash === edit.imageHash ? saved.imagePath : current.imagePath,
           teamId: saved.teamId, eventId: saved.eventId, createdBy: saved.createdBy, createdAt: saved.createdAt, savedBy: saved.savedBy, source: saved.source,
           hallId: saved.hallId, venueId: saved.venueId, image: current.image ?? saved.image,
@@ -700,7 +781,21 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       return saved;
     } catch (cause) {
       if (!currentRequest()) return;
-      if (cause instanceof CloudMapDraftConflict) autosaveBlocked.current = true;
+      if (cause instanceof CloudMapDraftConflict || cause instanceof CloudMapDraftLocationError) {
+        autosaveBlocked.current = true;
+      }
+      if (cause instanceof CloudMapDraftLocationError && target === 'template') {
+        setLocation(null);
+        setCreateLocation(null);
+        setEdit(current => current?.id === edit.id
+          ? { ...current, location: undefined, hallId: undefined, venueId: undefined }
+          : current);
+        if (templateReadAllowed) {
+          void loadMapCatalog(client, templateCloudScope).then(directory => {
+            if (latestOperationScope.current === request.owner) setCatalog(directory);
+          }).catch(() => { /* Best-effort directory refresh after server-side hall mismatch. */ });
+        }
+      }
       if (live) failedLiveFile.current = edit.file;
       setError(cause instanceof Error ? cause.message : '草稿暂时无法保存到云端，编辑内容仍在当前页面。');
     } finally {
@@ -1266,8 +1361,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   function duplicate() {
     if (mode !== 'template' || !edit || locked || imageUnavailable) return;
     const name = [...edit.file.name].slice(0, 194).join('');
-    setEdit(newEdit({ ...edit.file, name: `${name}（副本）` }, edit.location, edit.image));
-    notify('已复制当前模板和底图，请保存副本。');
+    const synced = resolveImportedTemplateLocation(edit.location, activeDirectory);
+    setLocation(synced.location);
+    setEdit(newEdit({ ...edit.file, name: `${name}（副本）` }, synced.location ?? undefined, edit.image));
+    notify(synced.status === 'cleared'
+      ? '已复制当前模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
+      : '已复制当前模板和底图，请保存副本。');
     setError('');
   }
 
@@ -1295,10 +1394,16 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   function restoreVersion(version: Draft) {
     if (!edit || locked || version.id !== edit.id || (Boolean(version.localOnly) === Boolean(edit.localOnly) && version.revision >= edit.revision)) return;
     resetHistory();
-    setEdit({ ...edit, file: version.file, location: version.location, image: version.image, imageHash: version.imageHash, imagePath: version.imagePath, dirty: true });
-    setLocation(version.location ?? null);
+    const savedLocation = drafts?.[mode].find(draft => draft.id === edit.id)?.location;
+    const syncedEdit = syncEditableDraftLocation({ ...edit, location: version.location }, activeDirectory, savedLocation);
+    const restoredLocation = syncedEdit.edit.location;
+    setEdit({ ...edit, file: version.file, location: restoredLocation, hallId: syncedEdit.edit.hallId, venueId: syncedEdit.edit.venueId,
+      image: version.image, imageHash: version.imageHash, imagePath: version.imagePath, dirty: true });
+    setLocation(reconcileTemplateLocation(restoredLocation ?? null, activeDirectory).location);
     setDialog(null);
-    notify(`已载入版本 ${version.revision}。保存后将建立新版本。`);
+    notify(syncedEdit.status === 'cleared'
+      ? `已载入版本 ${version.revision}，原会场或展厅已失效，请重新选择会场与展厅后保存。`
+      : `已载入版本 ${version.revision}。保存后将建立新版本。`);
     setError('');
     fitCanvas();
   }
@@ -1658,7 +1763,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         backgroundControls={<div className="map-workspace-background-controls">
           <button type="button" className="secondary" disabled={busy || syncing || editingCell || (mode === 'activity' && Boolean(edit.hallId))}
             title={mode === 'activity' && edit.hallId ? '活动独立地图固定归属当前展厅' : undefined}
-            onClick={() => { setCreateLocation(location); setError(''); setDialog('location'); }}>设置会场与展厅</button>
+            onClick={() => { setCreateLocation(edit.location ?? reconcileTemplateLocation(location, activeDirectory).location); setError(''); setDialog('location'); }}>设置会场与展厅</button>
           <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => imageInput.current?.click()}>{edit.image ? '更换底图' : '上传底图'}</button>
           {edit.image && background && <label>底图透明度 <output>{Math.round(background.opacity * 100)}%</output>
             <input type="range" min={0} max={100} value={Math.round(background.opacity * 100)} disabled={busy || editingCell} onChange={event => {

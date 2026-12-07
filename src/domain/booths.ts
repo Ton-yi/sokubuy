@@ -91,6 +91,38 @@ function overlaps(a: Rect, b: Rect): boolean {
   return Math.max(a.x, b.x) < Math.min(a.x + a.width, b.x + b.width) - 1e-9 && Math.max(a.y, b.y) < Math.min(a.y + a.height, b.y + b.height) - 1e-9;
 }
 
+/**
+ * Adaptive sweep-line overlap check (O(N log N + K)) with exact parity to pairwise `overlaps(a, b)`.
+ * Sweeps along the axis with smaller total span so both tall columns and wide strips exit early.
+ */
+function assertNoOverlappingCells(cells: readonly BoothCell[]): void {
+  const count = cells.length;
+  if (count <= 1) return;
+  let sumWidth = 0;
+  let sumHeight = 0;
+  for (let i = 0; i < count; i += 1) {
+    sumWidth += cells[i].geometry.width;
+    sumHeight += cells[i].geometry.height;
+  }
+  const sweepX = sumWidth <= sumHeight;
+  const order = Array.from({ length: count }, (_, index) => index);
+  order.sort((ia, ib) => {
+    const a = cells[ia].geometry;
+    const b = cells[ib].geometry;
+    const diff = sweepX ? a.x - b.x : a.y - b.y;
+    return diff !== 0 ? diff : ia - ib;
+  });
+  for (let i = 0; i < count - 1; i += 1) {
+    const a = cells[order[i]].geometry;
+    const limit = (sweepX ? a.x + a.width : a.y + a.height) - 1e-9;
+    for (let j = i + 1; j < count; j += 1) {
+      const b = cells[order[j]].geometry;
+      if ((sweepX ? b.x : b.y) >= limit) break;
+      assertDomain(!overlaps(a, b), 'OVERLAPPING_CELLS', '摊位格子不能重叠。');
+    }
+  }
+}
+
 function cellHitAreas(cell: BoothCell): BoothHitArea[] {
   const bounds = cell.geometry;
   assertDomain(cell.splitReversed === undefined || typeof cell.splitReversed === 'boolean', 'INVALID_SPLIT', '双格型的 a／b 位置设置无效。');
@@ -138,10 +170,14 @@ export function boothLabelPoint(area: BoothHitArea): Point {
 export function generateBoothUnits(cells: readonly BoothCell[], rule: NumberingRule): readonly BoothUnit[] {
   ruleValid(rule);
   const units: BoothUnit[] = [], ids = new Set<string>(), codes = new Set<string>();
-  cells.forEach((cell, index) => {
-    nonempty(cell.id, '格子 ID'); validateRect(cell.geometry);
-    assertDomain(!ids.has(cell.id), 'DUPLICATE_CELL', '格子 ID 重复。'); ids.add(cell.id);
-    assertDomain(!cells.slice(0, index).some(other => overlaps(cell.geometry, other.geometry)), 'OVERLAPPING_CELLS', '摊位格子不能重叠。');
+  for (const cell of cells) {
+    nonempty(cell.id, '格子 ID');
+    validateRect(cell.geometry);
+    assertDomain(!ids.has(cell.id), 'DUPLICATE_CELL', '格子 ID 重复。');
+    ids.add(cell.id);
+  }
+  assertNoOverlappingCells(cells);
+  for (const cell of cells) {
     assertDomain(cell.split === 'single' || cell.split === 'double', 'INVALID_SPLIT', '摊位分割类型无效。');
     const increment = cellBoothSpan(cell, rule) === 2;
     const prefix = prefixValid(cell.prefix);
@@ -153,7 +189,7 @@ export function generateBoothUnits(cells: readonly BoothCell[], rule: NumberingR
       const partId = increment ? String(part + 1) : suffix || 'single';
       units.push({ id: `${cell.id}:${partId}`, cellId: cell.id, prefix, number, suffix, code, hitArea });
     });
-  });
+  }
   return frozenCopy(units);
 }
 export function publishTemplate(draft: MapTemplateDraft, options: { versionId: string; publishedAt: string }): PublishedMapTemplate {
