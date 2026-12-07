@@ -5,7 +5,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, ImagePlus, Info, KeyRound, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
+  AlertTriangle, Check, ChevronRight, ClipboardList, Clock, ExternalLink, ImagePlus, Info, KeyRound, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
   ShieldAlert, SlidersHorizontal, Trash2, Undo2, X,
 } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste } from '../lib/booth-info-url.ts';
@@ -60,7 +60,7 @@ import {
   mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProduct,
 } from '../lib/booth-product-catalog.ts';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
-import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
+import CustomerPortalChatPanel, { PortalChatRoomTabs } from './CustomerPortalChatPanel.tsx';
 import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import type { ProductQuickPreset } from '../lib/team-product-quick-presets.ts';
@@ -159,6 +159,9 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-
 const timeFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Tokyo', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+const expiryPartsFormat = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -234,6 +237,19 @@ function formatTime(value: string | null | undefined): string {
   if (!value) return '—';
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime()) ? timeFormat.format(parsed) : '—';
+}
+
+/** Link expiry in Asia/Tokyo as strict `YYYY-MM-DD HH:MM`; null for missing or invalid input. */
+export function formatPortalExpiryTokyo(value: string | null | undefined): string | null {
+  if (!value || !value.trim()) return null;
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {};
+  for (const part of expiryPartsFormat.formatToParts(parsed)) parts[part.type] = part.value;
+  const { year, month, day, minute } = parts;
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  if (!year || !month || !day || !hour || !minute) return null;
+  return `${year}-${month}-${day} ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
 }
 
 function normalizeDigits(value: string): string {
@@ -2059,11 +2075,48 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
    Page shell states
    -------------------------------------------------------------------------- */
 
-function PortalNoticeDialog({ scene: portalScene, client, token, notice, open, mustRead, updated, onConfirm, onClose }: {
+export function PortalNoticeExpiryBar({ expiresAt }: { expiresAt: string | null | undefined }) {
+  const formattedExpiry = formatPortalExpiryTokyo(expiresAt);
+  if (!formattedExpiry || !expiresAt) return null;
+  return <p className="customer-portal-notice-dialog__expiry">
+    <Clock size={13} aria-hidden="true" />
+    <span className="customer-portal-notice-dialog__expiry-label">链接有效至</span>
+    <time className="ui-num" dateTime={expiresAt}>{formattedExpiry}</time>
+    <span className="customer-portal-notice-dialog__expiry-zone">日本时间</span>
+  </p>;
+}
+
+export function PortalTopbarNoticeSlot({ scene: portalScene, isMobileTouch, hasNotice, expiresAt, onOpenNotice }: {
+  scene: AppearanceScene;
+  isMobileTouch: boolean;
+  hasNotice: boolean;
+  expiresAt: string | null | undefined;
+  onOpenNotice: () => void;
+}) {
+  if (hasNotice) {
+    return <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
+      aria-label="查看填写须知" title="查看填写须知" onClick={onOpenNotice}>
+      <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && '填写须知'}
+    </Button>;
+  }
+  const formattedExpiry = formatPortalExpiryTokyo(expiresAt);
+  if (!formattedExpiry || !expiresAt) return null;
+  return <span
+    className="customer-portal__expiry-pill ui-num"
+    title={`链接有效至 ${formattedExpiry}（日本时间）`}
+    aria-label={`链接有效至 ${formattedExpiry}`}
+  >
+    <Clock size={13} aria-hidden="true" />
+    <time dateTime={expiresAt}>{formattedExpiry}</time>
+  </span>;
+}
+
+export function PortalNoticeDialog({ scene: portalScene, client, token, notice, expiresAt, open, mustRead, updated, onConfirm, onClose }: {
   scene: AppearanceScene;
   client: ReturnType<typeof getCustomerPortalAnonClient>;
   notice: CustomerPortalActiveNotice;
   token: string | null;
+  expiresAt?: string | null;
   open: boolean;
   mustRead: boolean;
   updated: boolean;
@@ -2096,6 +2149,7 @@ function PortalNoticeDialog({ scene: portalScene, client, token, notice, open, m
           </DialogDescription>
         </div>
       </DialogHeader>
+      <PortalNoticeExpiryBar expiresAt={expiresAt} />
       <DialogBody className="customer-portal-notice-dialog__body">
         {notice.body && <SafeMarkdown content={notice.body} compact headingOffset={2}
           className="customer-portal-notice-dialog__content" />}
@@ -2197,6 +2251,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const [ackedNotices, setAckedNotices] = useState<ReadonlySet<string>>(() => new Set());
   const [noticeUpdated, setNoticeUpdated] = useState(false);
   const [activeTab, setActiveTab] = useState<'demands' | 'chat'>('demands');
+  const [selectedChatRoomId, setSelectedChatRoomId] = useState('');
+  const [chatSendingRoomId, setChatSendingRoomId] = useState<string | null>(null);
   const seenNoticeRef = useRef<{ linkId: string; version: number; contentHash: string } | null>(null);
   const dirtyRef = useRef(false);
   const editSessions = useRef<Map<string, EditSession>>(new Map());
@@ -2540,13 +2596,27 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     setNoticeUpdated(false);
     setAckedNotices(new Set());
     setActiveTab('demands');
+    setSelectedChatRoomId('');
+    setChatSendingRoomId(null);
     seenNoticeRef.current = null;
   }, [token]);
 
   const hasChatRooms = (portal?.chatRooms.length ?? 0) > 0;
   useEffect(() => {
+    if (!hasChatRooms) setChatSendingRoomId(null);
     if (!hasChatRooms && activeTab === 'chat') setActiveTab('demands');
   }, [hasChatRooms, activeTab]);
+  const chatRooms = portal?.chatRooms ?? [];
+  const activeChatRoomId = chatRooms.some(room => room.roomId === selectedChatRoomId)
+    ? selectedChatRoomId : (chatRooms[0]?.roomId ?? '');
+
+  // Chat tab locks the viewport; reset any document scroll left over from the demands list.
+  const isChatTabActive = phase === 'ready' && hasChatRooms && activeTab === 'chat';
+  useEffect(() => {
+    if (isChatTabActive && typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
+  }, [isChatTabActive]);
 
   const activeNotice = portal?.notice ?? null;
   const activeLinkId = portal?.linkId;
@@ -2834,6 +2904,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const portalState = portal.eventFinalized ? 'event-finalized' : portal.eventClosed ? 'event-closed' : 'ok';
   const expiresAt = portal.expiresAt ? new Date(portal.expiresAt) : null;
   const expiresSoon = expiresAt !== null && expiresAt.getTime() - Date.now() < 3 * 24 * 60 * 60 * 1000;
+  const formattedExpiry = formatPortalExpiryTokyo(portal.expiresAt);
   const rowWithdrawTask = rowWithdrawId ? taskMap.get(rowWithdrawId) : undefined;
   const noticeKey = activeNotice ? noticeKeyOf(portal.linkId, activeNotice) : null;
   const noticeAcked = noticeKey ? ackedNotices.has(noticeKey) : false;
@@ -3119,10 +3190,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           )}
         </Button>
       )}
-      {activeNotice && <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
-        aria-label="查看填写须知" title="查看填写须知" onClick={() => setNoticeManualOpen(true)}>
-        <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && '填写须知'}
-      </Button>}
+      <PortalTopbarNoticeSlot scene={portalScene} isMobileTouch={isMobileTouch} hasNotice={Boolean(activeNotice)}
+        expiresAt={portal.expiresAt} onOpenNotice={() => setNoticeManualOpen(true)} />
       <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal__refresh size-9" aria-label="刷新清单"
         title="刷新清单" disabled={refreshing} onClick={() => void load()}>
         <RotateCw size={15} aria-hidden="true" data-spinning={refreshing || undefined} />
@@ -3131,46 +3200,48 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
     <div className="customer-portal__main">
       <p className="customer-portal__sr" role="status" aria-live="polite">{announcement}</p>
-      {portal.eventFinalized ? <section className="customer-portal__banner" data-tone="danger" role="status">
-        <Lock size={15} aria-hidden="true" /><span>活动已完成最终结算，清单仅供查看。</span>
-      </section> : portal.eventClosed ? <section className="customer-portal__banner" data-tone="warn" role="status">
-        <Lock size={15} aria-hidden="true" /><span>活动已结束，清单仅供查看。如有疑问，请联系主办团队。</span>
-      </section> : portal.accessMode === 'read_only' ? <section className="customer-portal__banner" data-tone="info" role="status">
-        <Info size={15} aria-hidden="true" /><span>此链接为只读查看，可随时了解现场进度。如需修改需求，请联系主办团队。</span>
-      </section> : portal.writeLockReason === 'cutoff_locked' ? <section className="customer-portal__banner" data-tone="warn" role="status">
-        <Lock size={15} aria-hidden="true" /><span>主办团队已开启截单锁定，当前仅供查看进度，暂不可修改需求。</span>
-      </section> : portal.writeLockReason === 'realtime_import_disabled' ? <section className="customer-portal__banner" data-tone="warn" role="status">
-        <Lock size={15} aria-hidden="true" /><span>活动进行中已暂停即时直通改单，未锁定需求暂不可修改，可实时查看现场进度。</span>
-      </section> : null}
-      {expiresSoon && expiresAt && <section className="customer-portal__banner" data-tone="info" role="status">
-        <Info size={15} aria-hidden="true" /><span>此链接将于 <span className="ui-num">{formatTime(portal.expiresAt)}</span> 到期。</span>
-      </section>}
-      {portal.recoveryPin?.fromPublicIntake && (
-        <PortalIntakeWelcomeBanner
-          linkId={portal.linkId}
-          portalUrl={portalUrl}
-          recoveryPin={portal.recoveryPin}
-          onOpenPinDialog={() => setIdentityDialog({ open: true, section: 'pin' })}
-        />
-      )}
-      {portal.identity?.hasCollision && (
-        <section className="customer-portal__banner" data-tone="info" role="status">
-          <Info size={15} aria-hidden="true" />
-          <span>
-            当前活动存在同名客户，已为您自动附加尾码 <strong>#{portal.identity.nameSuffix}</strong>。可随时自定义尾码或修改名称以消除尾码。
-          </span>
-          {portal.identity.canEditIdentity !== false && (
-            <Button
-              variant="ghost"
-              size="sm"
-              scene={portalScene}
-              onClick={() => setIdentityDialog({ open: true, section: 'identity' })}
-            >
-              修改名称 / 尾码
-            </Button>
-          )}
-        </section>
-      )}
+      {effectiveTab === 'demands' && <>
+        {portal.eventFinalized ? <section className="customer-portal__banner" data-tone="danger" role="status">
+          <Lock size={15} aria-hidden="true" /><span>活动已完成最终结算，清单仅供查看。</span>
+        </section> : portal.eventClosed ? <section className="customer-portal__banner" data-tone="warn" role="status">
+          <Lock size={15} aria-hidden="true" /><span>活动已结束，清单仅供查看。如有疑问，请联系主办团队。</span>
+        </section> : portal.accessMode === 'read_only' ? <section className="customer-portal__banner" data-tone="info" role="status">
+          <Info size={15} aria-hidden="true" /><span>此链接为只读查看，可随时了解现场进度。如需修改需求，请联系主办团队。</span>
+        </section> : portal.writeLockReason === 'cutoff_locked' ? <section className="customer-portal__banner" data-tone="warn" role="status">
+          <Lock size={15} aria-hidden="true" /><span>主办团队已开启截单锁定，当前仅供查看进度，暂不可修改需求。</span>
+        </section> : portal.writeLockReason === 'realtime_import_disabled' ? <section className="customer-portal__banner" data-tone="warn" role="status">
+          <Lock size={15} aria-hidden="true" /><span>活动进行中已暂停即时直通改单，未锁定需求暂不可修改，可实时查看现场进度。</span>
+        </section> : null}
+        {expiresSoon && formattedExpiry && <section className="customer-portal__banner" data-tone="info" role="status">
+          <Info size={15} aria-hidden="true" /><span>此链接将于 <span className="ui-num">{formattedExpiry}</span> 到期。</span>
+        </section>}
+        {portal.recoveryPin?.fromPublicIntake && (
+          <PortalIntakeWelcomeBanner
+            linkId={portal.linkId}
+            portalUrl={portalUrl}
+            recoveryPin={portal.recoveryPin}
+            onOpenPinDialog={() => setIdentityDialog({ open: true, section: 'pin' })}
+          />
+        )}
+        {portal.identity?.hasCollision && (
+          <section className="customer-portal__banner" data-tone="info" role="status">
+            <Info size={15} aria-hidden="true" />
+            <span>
+              当前活动存在同名客户，已为您自动附加尾码 <strong>#{portal.identity.nameSuffix}</strong>。可随时自定义尾码或修改名称以消除尾码。
+            </span>
+            {portal.identity.canEditIdentity !== false && (
+              <Button
+                variant="ghost"
+                size="sm"
+                scene={portalScene}
+                onClick={() => setIdentityDialog({ open: true, section: 'identity' })}
+              >
+                修改名称 / 尾码
+              </Button>
+            )}
+          </section>
+        )}
+      </>}
       {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
         <AlertTriangle size={15} aria-hidden="true" /><span>{refreshError}</span>
         <Button variant="ghost" size="sm" scene={portalScene} onClick={() => void load()}>重试</Button>
@@ -3182,7 +3253,21 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         </Button>
       </section>}
 
-      {!isMobileTouch && viewTabs}
+      {!isMobileTouch && hasChatRooms && (
+        <div className="customer-portal__view-bar" data-active-tab={effectiveTab}>
+          {viewTabs}
+          {effectiveTab === 'chat' && (
+            <PortalChatRoomTabs
+              rooms={portal.chatRooms}
+              days={portal.days}
+              selectedRoomId={activeChatRoomId}
+              sendingRoomId={chatSendingRoomId}
+              onSelectRoom={setSelectedChatRoomId}
+              className="customer-portal__chat-rooms"
+            />
+          )}
+        </div>
+      )}
 
       {hasChatRooms && client && token && (
         <div className="customer-portal__chat-pane" hidden={effectiveTab !== 'chat'}>
@@ -3192,6 +3277,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             portal={portal}
             days={portal.days}
             active={effectiveTab === 'chat'}
+            selectedRoomId={activeChatRoomId}
+            onSelectRoom={setSelectedChatRoomId}
+            onSendingRoomChange={setChatSendingRoomId}
+            hideRoomTabs={!isMobileTouch}
             onReloadPortal={() => void load()}
           />
         </div>
@@ -3326,11 +3415,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         </aside>}
       </div>
       </div>
-
-      <footer className="customer-portal__footer">
-        <span>即売会オーダーメイド / ソクバイ</span>
-        <span>此清单由主办团队分享{portal.expiresAt ? ` · 有效至 ${formatTime(portal.expiresAt)}` : ''}</span>
-      </footer>
     </div>
 
     {isMobileTouch && !mobileSheetOpen && <MobilePortalThumbBar scene={portalScene} tabs={viewTabs}
@@ -3358,7 +3442,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       open={Boolean(canRemove && rowWithdrawTask && !rowWithdrawTask.locked)}
       onOpenChange={open => { if (!open) setRowWithdrawId(undefined); }} onConfirm={withdraw} />
 
-    {activeNotice && <PortalNoticeDialog token={token ?? null} scene={portalScene} client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
+    {activeNotice && <PortalNoticeDialog token={token ?? null} scene={portalScene} client={client} notice={activeNotice} expiresAt={portal.expiresAt} open={noticeOpen} mustRead={mustReadNotice}
       updated={noticeUpdated} onConfirm={confirmNotice} onClose={() => setNoticeManualOpen(false)} />}
     {hasIdentityOrPinControls && token && (
       <PortalIdentityPinDialog

@@ -52,6 +52,21 @@ export type CustomerPortalChatPanelProps = {
   days?: readonly string[];
   active: boolean;
   onReloadPortal: () => void;
+  /** Controlled room selection; falls back to internal state when omitted. */
+  selectedRoomId?: string;
+  onSelectRoom?: (roomId: string) => void;
+  onSendingRoomChange?: (roomId: string | null) => void;
+  /** Hide the built-in room strip when the host renders `PortalChatRoomTabs` elsewhere. */
+  hideRoomTabs?: boolean;
+};
+
+export type PortalChatRoomTabsProps = {
+  rooms: readonly CustomerPortalAuthorizedChatRoom[];
+  days: readonly string[];
+  selectedRoomId: string;
+  sendingRoomId?: string | null;
+  onSelectRoom: (roomId: string) => void;
+  className?: string;
 };
 
 type RoomDraftState = {
@@ -112,6 +127,59 @@ function roomKindLabel(room: CustomerPortalAuthorizedChatRoom): string {
   return '场馆';
 }
 
+export function PortalChatRoomTabs({
+  rooms,
+  days,
+  selectedRoomId,
+  sendingRoomId = null,
+  onSelectRoom,
+  className,
+}: PortalChatRoomTabsProps) {
+  return (
+    <div className={className ? `portal-chat__rooms ${className}` : 'portal-chat__rooms'} role="tablist" aria-label="已授权聊天室">
+      {rooms.map(room => {
+        const selected = room.roomId === selectedRoomId;
+        const writable = room.permission === 'write';
+        const display = formatPortalChatRoomDisplay(room, days);
+        const switchBlocked = sendingRoomId != null && !selected;
+        return (
+          <button
+            key={room.roomId}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-label={display.ariaLabel}
+            title={selected ? undefined : display.ariaLabel}
+            disabled={switchBlocked}
+            className="portal-chat__room-pill"
+            data-selected={selected || undefined}
+            data-compact={!selected || undefined}
+            data-permission={room.permission}
+            onClick={() => {
+              if (!switchBlocked) onSelectRoom(room.roomId);
+            }}
+          >
+            {selected ? (
+              <>
+                <span className="portal-chat__room-kind">{roomKindLabel(room)}</span>
+                {display.dateLabel && (
+                  <span className="portal-chat__room-day ui-num">{display.dateLabel}</span>
+                )}
+                <span className="portal-chat__room-label">{room.label}</span>
+                <span className="portal-chat__room-perm" data-permission={room.permission}>
+                  {writable ? '可发言' : '仅查看'}
+                </span>
+              </>
+            ) : (
+              <span className="portal-chat__room-label">{room.label}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function CustomerPortalChatPanel({
   scene = 'crisp',
   mobileShell = false,
@@ -121,22 +189,43 @@ export default function CustomerPortalChatPanel({
   days,
   active,
   onReloadPortal,
+  selectedRoomId: controlledRoomId,
+  onSelectRoom,
+  onSendingRoomChange,
+  hideRoomTabs = false,
 }: CustomerPortalChatPanelProps) {
   const rooms = portal.chatRooms;
   const effectiveDays = days ?? portal.days;
-  const [selectedRoomId, setSelectedRoomId] = useState<string>(() => rooms[0]?.roomId ?? '');
+  const isControlled = controlledRoomId !== undefined;
+  const [internalRoomId, setInternalRoomId] = useState<string>(() => rooms[0]?.roomId ?? '');
+  const selectedRoomId = controlledRoomId !== undefined ? controlledRoomId : internalRoomId;
   const [sendingRoomId, setSendingRoomId] = useState<string | null>(null);
   const draftsRef = useRef<Map<string, RoomDraftState>>(new Map());
+  const onSelectRoomRef = useRef(onSelectRoom);
+  onSelectRoomRef.current = onSelectRoom;
+  const onSendingRoomChangeRef = useRef(onSendingRoomChange);
+  onSendingRoomChangeRef.current = onSendingRoomChange;
 
   useEffect(() => {
+    if (isControlled) return;
     if (!rooms.length) {
-      setSelectedRoomId('');
+      setInternalRoomId('');
       return;
     }
-    if (!rooms.some(room => room.roomId === selectedRoomId)) {
-      setSelectedRoomId(rooms[0]!.roomId);
+    if (!rooms.some(room => room.roomId === internalRoomId)) {
+      setInternalRoomId(rooms[0]!.roomId);
     }
-  }, [rooms, selectedRoomId]);
+  }, [rooms, internalRoomId, isControlled]);
+
+  const selectRoom = useCallback((roomId: string) => {
+    setInternalRoomId(roomId);
+    onSelectRoomRef.current?.(roomId);
+  }, []);
+
+  const updateSendingRoom = useCallback((roomId: string | null) => {
+    setSendingRoomId(roomId);
+    onSendingRoomChangeRef.current?.(roomId);
+  }, []);
 
   const handleDraftChange = useCallback((roomId: string, next: RoomDraftState) => {
     if (!next.body && !next.attempt) {
@@ -162,39 +251,15 @@ export default function CustomerPortalChatPanel({
 
   return (
     <section data-mobile-shell={mobileShell || undefined} className="portal-chat" aria-label="现场聊天" data-ui-scene={scene}>
-      <div className="portal-chat__rooms" role="tablist" aria-label="已授权聊天室">
-        {rooms.map(room => {
-          const selected = room.roomId === currentRoom.roomId;
-          const writable = room.permission === 'write';
-          const display = formatPortalChatRoomDisplay(room, effectiveDays);
-          const switchBlocked = sendingRoomId !== null && !selected;
-          return (
-            <button
-              key={room.roomId}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-label={display.ariaLabel}
-              disabled={switchBlocked}
-              className="portal-chat__room-pill"
-              data-selected={selected || undefined}
-              data-permission={room.permission}
-              onClick={() => {
-                if (!switchBlocked) setSelectedRoomId(room.roomId);
-              }}
-            >
-              <span className="portal-chat__room-kind">{roomKindLabel(room)}</span>
-              {display.dateLabel && (
-                <span className="portal-chat__room-day ui-num">{display.dateLabel}</span>
-              )}
-              <span className="portal-chat__room-label">{room.label}</span>
-              <span className="portal-chat__room-perm" data-permission={room.permission}>
-                {writable ? '可发言' : '仅查看'}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {!hideRoomTabs && (
+        <PortalChatRoomTabs
+          rooms={rooms}
+          days={effectiveDays}
+          selectedRoomId={currentRoom.roomId}
+          sendingRoomId={sendingRoomId}
+          onSelectRoom={selectRoom}
+        />
+      )}
 
       <PortalChatRoomView scene={scene}
         key={portal.linkId + '/' + currentRoom.roomId}
@@ -206,7 +271,7 @@ export default function CustomerPortalChatPanel({
         active={active}
         initialDraft={draftsRef.current.get(currentRoom.roomId)}
         onDraftChange={handleDraftChange}
-        onSendingChange={busy => setSendingRoomId(busy ? currentRoom.roomId : null)}
+        onSendingChange={busy => updateSendingRoom(busy ? currentRoom.roomId : null)}
         onReloadPortal={onReloadPortal}
       />
     </section>
