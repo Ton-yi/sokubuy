@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
-import { ArrowLeft, Building2, ChevronDown, ChevronRight, CircleCheck, Download, ExternalLink, ImageDown, ReceiptText, RotateCcw,
-  Search, TriangleAlert, User, X } from 'lucide-react';
+import { ArrowLeft, Building2, ChevronDown, ChevronRight, CircleCheck, Download, ExternalLink, Image as ImageIcon, ImageDown, Pencil,
+  ReceiptText, RotateCcw, Search, TriangleAlert, User, X } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeBoothInfoUrl, openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, comparisonHallKey, isComparisonFiltersClean, normalizeComparisonKeys,
   type ComparisonDiffFilter, type ComparisonFilters, type ComparisonKind } from '../lib/comparison-filters.ts';
-import type { CloudDemandTask } from '../lib/cloud-demand.ts';
+import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
+import { useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
+import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import FieldImageViewer from './FieldImageViewer.tsx';
+import FieldCachedImage from './FieldCachedImage.tsx';
 import { matchBoothReceiptProduct } from '../lib/field-booth-purchase.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import {
@@ -123,8 +127,21 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
   const proposal = line.proposal;
   const commandBase = line.taskId && line.purchaseId
     ? { taskId: line.taskId, purchaseId: line.purchaseId, reviewRevision: line.reviewRevision } : null;
-  const canConfirm = (!line.recorderId || proposal) &&
-    (!requirePricedConfirmation || (proposal ? proposal.amountMinor : line.actualMinor) !== null);
+  const canConfirm = Boolean((!line.recorderId || proposal) &&
+    (!requirePricedConfirmation || (proposal ? proposal.amountMinor : line.actualMinor) !== null));
+  const showCorrection = !hideDraftCorrection;
+  const unit = line.unitLabel || '';
+  const recorded = line.resultStatus !== null && line.quantity !== null;
+  const unitPriceText = line.quantity !== null && line.quantity > 0
+    ? line.boothPricing
+      ? line.unitPriceMinor !== null ? '分摊单价 ' + ledgerMoney(line.unitPriceMinor) : null
+      : '单价 ' + ledgerMoney(line.unitPriceMinor)
+    : null;
+  const correction = line.correctionMinor === null ? null : BigInt(line.correctionMinor);
+  const correctionSign = correction === null ? undefined : correction > 0n ? 'pos' : correction < 0n ? 'neg' : 'zero';
+  const correctionText = correction === null ? '—' : correction === 0n ? `${ledgerMoney(0n)}（无差异）` : formatSignedYenDelta(correction);
+  const showOriginal = frozen && line.originalActualMinor !== undefined && (line.originalActualMinor !== line.actualMinor ||
+    line.originalQuantity !== line.quantity || line.originalResultStatus !== line.resultStatus);
 
   useEffect(() => {
     if (focused) target.current?.scrollIntoView({ block: 'nearest' });
@@ -136,46 +153,90 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
         {showBoothName && line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}</div>
       <span>{frozen ? '正式账目' : ledgerStatus(line)}</span>
     </div>}
-    <dl className="field-ledger-details">
-      {!line.boothExpenseId && <div><dt>计划</dt><dd>{line.quantityRequested} · 参考单价 {ledgerMoney(line.referencePriceMinor)}
-        <br />金额 {ledgerMoney(line.plannedMinor)}</dd></div>}
-      {line.boothPricing && <>
+    <section className="field-ledger-compare" aria-label="原需计划与实际结果对比">
+      <div className="field-ledger-compare__cols">
+        <div className="field-ledger-compare__col" data-side="plan">
+          <span className="field-ledger-compare__label">{line.boothExpenseId ? '原摊位费用' : '原需计划'}</span>
+          {line.boothExpenseId ? <>
+            <strong className="field-ledger-compare__amount">{ledgerMoney(line.originalReceiptAmountMinor ?? null)}</strong>
+            <small className="field-ledger-compare__sub">无实购商品</small>
+          </> : line.unallocatedItemId ? <>
+            <strong className="field-ledger-compare__amount" data-empty="">—</strong>
+            <small className="field-ledger-compare__sub">未分配项 · 无原需求</small>
+          </> : <>
+            <strong className="field-ledger-compare__amount">{ledgerMoney(line.plannedMinor)}</strong>
+            <small className="field-ledger-compare__sub">
+              <span>{line.quantityRequested}{unit}</span>
+              <span>参考 {ledgerMoney(line.referencePriceMinor)}</span>
+            </small>
+          </>}
+        </div>
+        <div className="field-ledger-compare__col" data-side="actual" data-pending={!line.boothExpenseId && !recorded ? '' : undefined}>
+          <span className="field-ledger-compare__label">{line.boothExpenseId ? '核对金额' : line.unallocatedItemId ? '实购记录'
+            : line.boothPricing ? '本需求分摊' : '实际结果'}</span>
+          {line.boothExpenseId ? <strong className="field-ledger-compare__amount">{ledgerMoney(line.actualMinor)}</strong>
+            : recorded ? <>
+              <strong className="field-ledger-compare__amount">{ledgerMoney(line.actualMinor)}</strong>
+              <small className="field-ledger-compare__sub">
+                <span>{line.quantity}{unit} · {ledgerResultLabels[line.resultStatus!]}</span>
+                {unitPriceText && <span>{unitPriceText}</span>}
+              </small>
+            </> : <>
+              <strong className="field-ledger-compare__amount" data-empty="">—</strong>
+              <small className="field-ledger-compare__sub">{line.boothPricing?.pendingAllocation ? '待分配' : '尚未记录'}</small>
+            </>}
+        </div>
+      </div>
+      {line.boothPricing && <dl className="field-ledger-booth-pricing">
         <FieldProductPriceFacts {...line.boothPricing} quantity={line.boothPricing.productQuantity} requestedQuantity={line.boothPricing.productRequestedQuantity} />
         <div><dt>{paidLabel(line.boothPricing.amountSource)}</dt><dd>{ledgerMoney(line.boothPricing.receiptAmountMinor)}</dd></div>
-      </>}
-      {line.boothExpenseId ? <><div><dt>无实购商品的摊位费用</dt><dd>{ledgerMoney(line.originalReceiptAmountMinor ?? null)}</dd></div>
-        <div><dt>核对金额</dt><dd>{ledgerMoney(line.actualMinor)}</dd></div></> : <div><dt>{line.boothPricing ? '本需求分摊' : '实际'}</dt><dd>{line.resultStatus && line.quantity !== null
-        ? <>{line.quantity} · {ledgerResultLabels[line.resultStatus]}
-          {line.quantity > 0 && (line.boothPricing
-            ? line.unitPriceMinor !== null && ' · 分摊单价 ' + ledgerMoney(line.unitPriceMinor)
-            : ' · 单价 ' + ledgerMoney(line.unitPriceMinor))}
-          <br />金额 {ledgerMoney(line.actualMinor)}</>
-        : line.boothPricing?.pendingAllocation ? '待分配' : '尚未记录'}</dd></div>}
-      <div><dt>补正金额</dt><dd>{ledgerMoney(line.correctionMinor)}</dd></div>
-      <div><dt>购买人</dt><dd>{line.buyerName || '—'}</dd></div>
-      <div><dt>录入人</dt><dd>{line.recorderName || '—'}</dd></div>
-      {frozen && line.originalActualMinor !== undefined && (line.originalActualMinor !== line.actualMinor ||
-        line.originalQuantity !== line.quantity || line.originalResultStatus !== line.resultStatus) &&
-        <div><dt>原购买记录</dt><dd>{line.originalQuantity ?? '—'} · {ledgerMoney(line.originalActualMinor)}</dd></div>}
-    </dl>
-    {line.note && <p className="field-ledger-note">{line.note}</p>}
+      </dl>}
+      {showOriginal && <p className="field-ledger-original">
+        <span className="field-ledger-original__label">原购买记录</span>
+        <span className="field-ledger-original__value">{line.originalQuantity ?? '—'}{line.originalQuantity != null && unit}
+          {line.originalResultStatus && <> · {ledgerResultLabels[line.originalResultStatus]}</>}
+          {' · '}{ledgerMoney(line.originalActualMinor ?? null)}</span>
+      </p>}
+      <div className="field-ledger-compare__delta" data-sign={correctionSign}>
+        <span>差额 / 补正</span>
+        <strong>{correctionText}</strong>
+      </div>
+    </section>
+    <div className="field-ledger-meta">
+      <span className="field-ledger-meta__people">
+        <span><small>购买人</small>{line.buyerName || '—'}</span>
+        <span aria-hidden="true">·</span>
+        <span><small>录入人</small>{line.recorderName || '—'}</span>
+      </span>
+      {onEdit && !line.boothExpenseId && !line.unallocatedItemId && <button type="button" className="text-button field-ledger-meta__edit"
+        disabled={busy} onClick={onEdit}><Pencil size={14} aria-hidden="true" />编辑摊位号与商品图</button>}
+    </div>
+    {line.note && <div className="field-ledger-note-card">
+      <span className="field-ledger-card-label">备注</span>
+      <p className="field-ledger-note">{line.note}</p>
+    </div>}
     {proposal && <div className="field-ledger-proposal">
-      <strong>{proposal.actorName} 提出的补正</strong>
-      <p>{!line.boothExpenseId && <>{proposal.quantity} · {ledgerResultLabels[proposal.resultStatus]}</>}
-        {!line.boothExpenseId && proposal.quantity > 0 && ' · 单价 ' + ledgerMoney(proposal.unitPriceMinor)} · 金额 {ledgerMoney(proposal.amountMinor)}</p>
+      <strong className="field-ledger-proposal__title">{proposal.actorName} 提出的补正</strong>
+      <dl className="field-ledger-proposal__facts">
+        {!line.boothExpenseId && <>
+          <div><dt>数量</dt><dd>{proposal.quantity}{unit}</dd></div>
+          <div><dt>状态</dt><dd>{ledgerResultLabels[proposal.resultStatus]}</dd></div>
+          {proposal.quantity > 0 && <div><dt>单价</dt><dd>{ledgerMoney(proposal.unitPriceMinor)}</dd></div>}
+        </>}
+        <div><dt>金额</dt><dd>{ledgerMoney(proposal.amountMinor)}</dd></div>
+      </dl>
       {proposal.note && <p className="field-ledger-note">{proposal.note}</p>}
     </div>}
     {feedback?.error && <p className="field-error" role="alert">{feedback.error}</p>}
     {feedback?.notice && <p className="field-notice" role="status">{feedback.notice}</p>}
-    {onEdit && !line.boothExpenseId && !line.unallocatedItemId && <button type="button" className="text-button" disabled={busy} onClick={onEdit}>编辑摊位号与商品图</button>}
     {onSave && commandBase && (editing ? <ReconciliationEditor line={line} base={commandBase} busy={busy}
       onCancel={() => setEditing(false)} onSave={async command => { if (await onSave(command)) setEditing(false); }} />
-      : <div className="live-field-detail-actions">
-        {canConfirm && <button type="button" className="field-primary" disabled={busy}
-          onClick={() => void onSave({ ...commandBase, type: 'confirm' })}>{proposal ? '确认补正' : '确认记录'}</button>}
-        {!hideDraftCorrection && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>
+      : (showCorrection || canConfirm) && <div className="field-ledger-actions" data-layout={showCorrection && canConfirm ? 'split' : 'single'}>
+        {showCorrection && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>
           {proposal ? '修改补正' : '提出补正'}
         </button>}
+        {canConfirm && <button type="button" className="field-primary" disabled={busy}
+          onClick={() => void onSave({ ...commandBase, type: 'confirm' })}>{proposal ? '确认补正' : '确认记录'}</button>}
       </div>)}
     {formalAction && <FrozenLedgerTaskActions key={formalAction.versionId} {...formalAction} />}
   </article>;
@@ -224,9 +285,9 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
       maxLength={2000} disabled={busy || changed} /></label>
     {changed && <p className="field-notice" role="status">账目已更新。关闭编辑后重新核对最新记录。</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
-    <div className="live-field-detail-actions">
-      <button type="submit" className="field-primary" disabled={busy || changed}>{busy ? '正在保存…' : '提交补正'}</button>
+    <div className="field-ledger-actions" data-layout="split">
       <button type="button" className="secondary" onClick={onCancel} disabled={busy}>关闭编辑</button>
+      <button type="submit" className="field-primary" disabled={busy || changed}>{busy ? '正在保存…' : '提交补正'}</button>
     </div>
   </form>;
 }
@@ -1126,7 +1187,22 @@ export type FieldSingleReconciliationDrawerProps = {
   onBusyChange?: (busy: boolean) => void;
   onEditTask?: (id: string) => void;
   onOpenAllocation?: (opener?: HTMLElement) => void;
+  /** 本任务（及同摊任务）的品书图；为空时不渲染入口。 */
+  catalogImages?: readonly FieldDemandImage[];
+  /** 品书图签名所用的作用域；未传时以 client / teamId / eventId / userId 兜底。 */
+  mediaScope?: FieldTaskLocationScope;
 };
+
+function catalogGalleryEntries(images: readonly FieldDemandImage[]): FieldImageGalleryEntry[] {
+  const bySource = new Map<string, FieldDemandImage>();
+  for (const image of images) {
+    const source = image.path ? `path:${image.path}` : image.url ? `url:${image.url}` : '';
+    if (source && !bySource.has(source)) bySource.set(source, image);
+  }
+  return [...bySource].map(([source, image], index): FieldImageGalleryEntry => ({
+    id: `catalog:${source}`, kind: 'catalog', label: `品书图 ${index + 1}`, image,
+  }));
+}
 
 export function FieldSingleReconciliationDrawer(props: FieldSingleReconciliationDrawerProps) {
   return <SingleReconciliation key={JSON.stringify([props.userId, props.teamId, props.eventId, props.eventDay,
@@ -1138,7 +1214,14 @@ const statusTones: Record<string, RecTone> = {
 };
 
 function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskId, unallocatedItemId, revision, eventDays,
-  onRevision, onBusyChange, onEditTask, onOpenAllocation }: FieldSingleReconciliationDrawerProps) {
+  onRevision, onBusyChange, onEditTask, onOpenAllocation, catalogImages, mediaScope }: FieldSingleReconciliationDrawerProps) {
+  // 父层每次渲染都会生成新数组；以内容为键保持条目稳定，避免重复签名。
+  const catalogKey = JSON.stringify((catalogImages ?? []).map(image => [image.path ?? null, image.url, image.alt]));
+  const catalogEntries = useMemo(() => catalogGalleryEntries((JSON.parse(catalogKey) as [string | null, string, string][])
+    .map(([path, url, alt]): FieldDemandImage => path ? { path, url, alt } : { url, alt })), [catalogKey]);
+  const signed = useFieldImageSource(mediaScope ?? { client, teamId, eventId, userId }, catalogEntries);
+  const [catalogOpener, setCatalogOpener] = useState<HTMLElement>();
+  const catalogCover = signed.images[0];
   const [report, setReport] = useState<ReconciliationReport>();
   const [formal, setFormal] = useState<FormalReport>();
   const [formalError, setFormalError] = useState('');
@@ -1295,12 +1378,21 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
     {!line && !resolving && !formalError && !(readError && !frozen) && <p className="field-rec-drawer-note" role="status">
       这项账目不在当前活动日范围内，可能已被移动、删除或尚未同步。</p>}
     {line && <>
-      <header className="field-rec-single__head">
+      <header className="field-rec-single__head" data-catalog={catalogEntries.length ? '' : undefined}>
         <div className="field-rec-single__booth">
           <strong className="ui-mono">{line.boothCode || '未定位摊位'}</strong>
           <BoothInfoLink url={resolveBoothInfoUrl(line)} label={line.boothName ?? line.boothCode} />
           {line.boothName && <span className="field-rec-single__circle">{line.boothName}</span>}
         </div>
+        {catalogEntries.length > 0 && <button type="button" className="field-rec-single__catalog-btn" data-no-swipe=""
+          aria-label={`查看品书图（共 ${catalogEntries.length} 张）`} onClick={event => setCatalogOpener(event.currentTarget)}>
+          <span className="field-rec-single__catalog-thumb" aria-hidden="true">
+            {catalogCover?.url
+              ? <FieldCachedImage resource={catalogCover.resource} src={catalogCover.url} alt="" draggable={false} loading="eager" referrerPolicy="no-referrer" />
+              : <ImageIcon size={14} />}
+          </span>
+          <span className="field-rec-single__catalog-text" aria-hidden="true">品书<b className="ui-mono">{catalogEntries.length}</b></span>
+        </button>}
         {location && <small className="field-rec-single__loc">{location}</small>}
         <div className="field-rec-single__item">
           <strong>{line.itemName}</strong>
@@ -1321,6 +1413,8 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
           proposals: formal.proposals, transferDays, busy: busy || formalLoading, onSubmit: submitFormal,
           submitError: formalFeedback?.error ? formalFeedback.text : undefined } : undefined} />
     </>}
+    {catalogOpener && signed.images.length > 0 && <FieldImageViewer entries={signed.images} initialImageId={signed.images[0]?.id}
+      restoreTo={catalogOpener} onRetry={signed.retry} onClose={() => setCatalogOpener(undefined)} />}
   </div>;
 }
 
