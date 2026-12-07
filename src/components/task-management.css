@@ -236,11 +236,59 @@
 /* Filter Toolbar Panel */
 .task-management-filters-panel {
   container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
   padding: 12px 14px;
   border-radius: var(--ui-r-lg);
   background-color: var(--ui-card-bg);
   border: var(--ui-card-border-width) solid var(--ui-card-border-color);
   box-shadow: var(--ui-card-shadow);
+}
+
+/* Icon-only "reset all filters" button, aligned with 36px filter controls */
+.task-management-filters-reset {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-muted);
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.task-management-filters-reset:disabled,
+.task-management-filters-reset:disabled:hover {
+  opacity: 0.45;
+  cursor: default;
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+}
+
+.task-management-filters-reset[data-active='true'] {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  cursor: pointer;
+}
+
+.task-management-filters-reset[data-active='true']:hover {
+  background-color: var(--ui-accent-soft-hover, var(--ui-surface-high));
+  border-color: var(--ui-accent);
+}
+
+.task-management-filters-reset:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
 .task-management-filters {
@@ -272,7 +320,7 @@
   gap: 8px;
 }
 
-@container (max-width: 1080px) {
+@container (max-width: 1120px) {
   .task-management-filters[data-has-priority='true'] {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
@@ -492,7 +540,7 @@
   position: absolute;
   inset: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }

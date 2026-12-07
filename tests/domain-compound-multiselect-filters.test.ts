@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -393,4 +394,10 @@ test('FilterPopoverSelect renders compact trigger pills for 0, 1, and 3+ selecti
   } finally {
     await server.close();
   }
+});
+
+test('task management list scroll chains to the outer page and filter panel provides icon-only reset control', () => {
+  const css = readFileSync(new URL('../src/components/task-management.css', import.meta.url), 'utf8');
+  assert.match(css, /\.task-management-table-scroll\s*\{[^}]*overscroll-behavior:\s*auto;/);
+  assert.match(css, /\.task-management-filters-reset\s*\{/);
 });

@@ -80,6 +80,24 @@
   }
   .tm-search-row .task-management-search-clear { width: 34px; height: 38px; }
   .tm-search-row > button { min-height: 42px; }
+  .tm-search-row[data-has-reset='true'] { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .tm-search-row .tm-filters-reset {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border-radius: var(--ui-r-pill);
+    border: 1px solid var(--ui-accent-soft-border);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    transition: transform 0.12s ease, border-color 0.12s ease;
+  }
+  .tm-search-row .tm-filters-reset:active { transform: scale(0.94); border-color: var(--ui-accent); }
+  .tm-search-row .tm-filters-reset:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ui-accent-ring); }
   .tm-status-chips {
     display: flex;
     gap: 6px;

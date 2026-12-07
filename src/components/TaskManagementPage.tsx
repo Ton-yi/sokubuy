@@ -305,6 +305,13 @@ function ManagementWorkspace({
   }, [editorHost]);
   const [data, setData] = useState<ManagedTasks>();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const mountedRef = useRef(true);
+  const refreshEpochRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
   const commentImages = useFieldCommentImages(client, scope, Boolean(data) && !denied);
@@ -698,9 +705,13 @@ function ManagementWorkspace({
   }
 
   function refreshAll() {
+    const epoch = ++refreshEpochRef.current;
+    setRefreshing(true);
     setMetadataAttempt(value => value + 1);
-    void reader.refresh();
-    void catalogReader.refresh();
+    const minSpin = new Promise<void>(resolve => { window.setTimeout(resolve, 320); });
+    void Promise.allSettled([reader.refresh(), catalogReader.refresh(), minSpin]).finally(() => {
+      if (mountedRef.current && refreshEpochRef.current === epoch) setRefreshing(false);
+    });
   }
 
   function showDetail() {
@@ -1000,6 +1011,17 @@ function ManagementWorkspace({
     <div className="task-management-filters" data-has-priority={priorityMode !== 'off' || undefined}>
       {searchControl}{locationFilters}{statusControl}{priorityControl}{peopleFilters}
     </div>
+    <button
+      type="button"
+      className="task-management-filters-reset"
+      aria-label="重置所有筛选"
+      title={hasActiveFilters ? '重置所有筛选' : '当前无激活筛选'}
+      disabled={!hasActiveFilters}
+      data-active={hasActiveFilters || undefined}
+      onClick={clearFilters}
+    >
+      <FilterX size={15} aria-hidden="true" />
+    </button>
   </div>;
 
   const renderedEditor: Editor = editor === 'add' && catalog ? 'add'
@@ -1499,8 +1521,11 @@ function ManagementWorkspace({
             {authorized && <SegmentedControlItem value="reconciliation">对照</SegmentedControlItem>}
             <SegmentedControlItem value="log">操作日志</SegmentedControlItem>
           </SegmentedControl>
-          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-refresh" aria-label="刷新" title="刷新" onClick={refreshAll}>
-            <RotateCw size={14} aria-hidden="true" /><span>刷新</span>
+          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-refresh"
+            aria-label={refreshing ? '正在刷新' : '刷新'} title={refreshing ? '正在刷新…' : '刷新'}
+            aria-busy={refreshing || undefined} disabled={refreshing} onClick={refreshAll}>
+            <RotateCw size={14} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+            <span>{refreshing ? '刷新中' : '刷新'}</span>
           </Button>
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
@@ -1551,7 +1576,7 @@ function ManagementWorkspace({
       </Suspense>
     </div>}
     {authorized && page === 'log' && <div className="task-management-surface task-management-log">
-      <FieldTaskActivityLog {...scope} onTask={id => openTask(id, true)} />
+      <FieldTaskActivityLog {...scope} refreshKey={metadataAttempt} onTask={id => openTask(id, true)} />
     </div>}
     {authorized && page === 'tasks' && <>
       {isMobile ? <TaskManagementMobileSummary summary={summary} progressPercent={progressPercent}
@@ -1636,9 +1661,6 @@ function ManagementWorkspace({
           <strong className="ui-num">{displayed.length} 项任务</strong>
           <span className="ui-num">本活动共 {tasks.length} 项</span>
           {commentSearch.loading && <span className="task-management-searching-pill">正在搜索评论…</span>}
-          {hasActiveFilters && <Button variant="ghost" size="sm" scene="crisp" onClick={clearFilters}>
-            <FilterX size={13} aria-hidden="true" />重置筛选
-          </Button>}
         </div>
         <div className="task-management-meta-actions">
           {isMobile && <label className="tm-select-all"><TaskSelectionCheck checked={!!displayed.length && numberSelectedInFilter === displayed.length}
