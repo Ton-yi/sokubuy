@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Building2,
+  CalendarDays,
   Check,
   ChevronDown,
   CircleDot,
@@ -30,7 +31,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/index.ts';
 import './filter-popover-select.css';
 
-export type FilterPopoverIcon = 'user' | 'users' | 'building' | 'status' | 'priority';
+export type FilterPopoverIcon = 'user' | 'users' | 'building' | 'status' | 'priority' | 'calendar';
 
 /** `tone` is an optional semantic tone for a compact dot indicator:
  *  status: 'pending' | 'purchased' | 'partial' | 'unavailable' | 'cancelled'
@@ -53,6 +54,7 @@ type FilterPopoverCommonProps = {
   listboxLabel: string;
   emptySearchText?: string;
   clearLabel?: string;
+  className?: string;
 };
 
 export type FilterPopoverSingleProps = FilterPopoverCommonProps & {
@@ -94,6 +96,7 @@ const TRIGGER_ICONS: Record<FilterPopoverIcon, LucideIcon> = {
   building: Building2,
   status: CircleDot,
   priority: Flag,
+  calendar: CalendarDays,
 };
 
 const NO_VALUES: readonly string[] = [];
@@ -116,6 +119,7 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
     listboxLabel,
     emptySearchText = '没有匹配项',
     clearLabel,
+    className,
   } = props;
   const options = props.options ?? NO_OPTIONS;
   const isMultiple = props.multiple === true;
@@ -307,7 +311,7 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
         <button
           id={id}
           type="button"
-          className={`filter-popover-trigger filter-popover-trigger--${variant}`}
+          className={`filter-popover-trigger filter-popover-trigger--${variant}${className ? ` ${className}` : ''}`}
           data-active={!isAll || undefined}
           data-multi-active={multiSuffix ? true : undefined}
           aria-haspopup="listbox"
@@ -508,7 +512,9 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
                 {selected && <Check size={11} strokeWidth={3} />}
               </span>
             ) : (
-              <span className="filter-popover-option__marker" aria-hidden="true">{initial}</span>
+              <span className="filter-popover-option__marker" aria-hidden="true">
+                {!isMuted && icon === 'calendar' ? <Icon size={12} /> : initial}
+              </span>
             )}
             {option.tone && (
               <span className="filter-popover-option__dot" data-tone={option.tone} aria-hidden="true" />
