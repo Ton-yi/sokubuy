@@ -28,12 +28,17 @@
    -------------------------------------------------------------------------- */
 .portal-chat__rooms {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  padding: 2px 2px 4px;
-  scrollbar-width: thin;
+  padding: 2px 0;
+  scrollbar-width: none;
+}
+
+.portal-chat__rooms::-webkit-scrollbar {
+  display: none;
 }
 
 .portal-chat__room-pill {
@@ -41,8 +46,8 @@
   flex: none;
   align-items: center;
   gap: 7px;
-  min-height: 36px;
-  padding: 5px 11px;
+  min-height: 34px;
+  padding: 4px 11px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: 999px;
   background-color: var(--ui-surface-lowest);
@@ -72,6 +77,16 @@
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
   box-shadow: 0 1px 3px var(--ui-border-subtle);
+}
+
+/* Unselected chips show only the room label; muted so the selected full-detail chip stands out. */
+.portal-chat__room-pill[data-compact='true'] {
+  padding: 4px 12px;
+  color: var(--ui-ink-muted);
+}
+
+.portal-chat__room-pill[data-compact='true']:hover {
+  color: var(--ui-ink);
 }
 
 .portal-chat__room-pill:focus-visible {
@@ -538,31 +553,106 @@
   }
 }
 
+/* --------------------------------------------------------------------------
+   Full-viewport lock while the chat tab is active (desktop + mobile).
+   The page stops scrolling; only the transcript scrolls.
+   -------------------------------------------------------------------------- */
+html:has(.customer-portal[data-active-tab='chat']),
+body:has(.customer-portal[data-active-tab='chat']) {
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior-y: none;
+}
+
+.customer-portal[data-active-tab='chat'] {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow: hidden;
+}
+
+.customer-portal[data-active-tab='chat'] .customer-portal__topbar {
+  flex: none;
+}
+
+.customer-portal[data-active-tab='chat'] .customer-portal__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+
+.customer-portal[data-active-tab='chat'] .customer-portal__main > :not(.customer-portal__chat-pane) {
+  flex: none;
+}
+
+.customer-portal[data-active-tab='chat'] .customer-portal__chat-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.customer-portal[data-active-tab='chat'] .portal-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  gap: 8px;
+  overflow: hidden;
+}
+
+/* In-panel (mobile) strip only — the desktop view-bar strip keeps `flex: 0 1 auto`. */
+.customer-portal[data-active-tab='chat'] .portal-chat > .portal-chat__rooms {
+  flex: none;
+}
+
+.customer-portal[data-active-tab='chat'] .portal-chat__shell {
+  flex: 1 1 0;
+  min-height: 0;
+  /* Normal viewports scroll only the transcript; ultra-short soft-keyboard viewports keep composer reachable. */
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.customer-portal[data-active-tab='chat'] .portal-chat__shell::-webkit-scrollbar {
+  display: none;
+}
+
+.customer-portal[data-active-tab='chat'] .portal-chat__header,
+.customer-portal[data-active-tab='chat'] .portal-chat__alert,
+.customer-portal[data-active-tab='chat'] .portal-chat__footer {
+  flex: none;
+}
+
+.customer-portal[data-active-tab='chat'] .portal-chat__transcript {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.customer-portal[data-active-tab='chat'] .portal-chat--empty {
+  display: grid;
+  flex: 1 1 0;
+  min-height: 0;
+  align-content: center;
+}
+
 @media (max-width: 859px) {
+  /* Same flex-column lock as desktop; only clear the fixed thumb bar. */
   .customer-portal[data-active-tab='chat'] .customer-portal__main {
-    display: flex;
-    flex-direction: column;
-    min-height: calc(100dvh - var(--portal-mobile-topbar-h, 52px));
-    padding-bottom: calc(72px + env(safe-area-inset-bottom));
+    padding: 10px 12px calc(70px + env(safe-area-inset-bottom));
   }
-  .customer-portal[data-active-tab='chat'] .customer-portal__chat-pane { position: relative; flex: 1 0 240px; }
-  .customer-portal[data-active-tab='chat'] .customer-portal__footer { display: none; }
-  .portal-chat[data-mobile-shell] {
-    display: flex;
-    flex-direction: column;
-    position: absolute;
-    inset: 0;
-    gap: 8px;
-  }
-  .portal-chat[data-mobile-shell] .portal-chat__rooms { flex: none; scrollbar-width: none; }
-  .portal-chat[data-mobile-shell] .portal-chat__rooms::-webkit-scrollbar { display: none; }
-  .portal-chat[data-mobile-shell] .portal-chat__room-pill { min-height: 40px; padding-inline: 14px; }
-  .portal-chat[data-mobile-shell] .portal-chat__shell { flex: 1; min-height: 0; overflow-y: auto; }
-  .portal-chat[data-mobile-shell] .portal-chat__transcript {
-    height: auto;
-    min-height: 110px;
-    flex: 1 1 0;
-  }
+  .portal-chat[data-mobile-shell] .portal-chat__room-pill { min-height: 36px; padding-inline: 12px; }
   .portal-chat[data-mobile-shell] .portal-chat__footer { flex: none; padding: 8px 12px; }
   .portal-chat[data-mobile-shell] .portal-chat__composer { flex-direction: row; align-items: flex-end; gap: 8px; }
   .portal-chat[data-mobile-shell] .portal-chat__composer textarea { font-size: 16px; min-height: 42px; }

@@ -177,6 +177,31 @@
   color: var(--ui-accent-soft-fg);
 }
 
+/* Read-only link expiry shown in the notice slot when no 填写须知 exists. */
+.customer-portal__expiry-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+  user-select: text;
+}
+
+.customer-portal__expiry-pill svg {
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
 /* --------------------------------------------------------------------------
    Main column
    -------------------------------------------------------------------------- */
@@ -287,6 +312,25 @@
   color: var(--ui-accent-soft-fg);
   font-size: 0.68rem;
   font-weight: 700;
+}
+
+/* Desktop: view tabs + (chat tab only) room chips on one row, chips flush right. */
+.customer-portal__view-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.customer-portal__view-bar > .customer-portal__view-tabs {
+  flex: none;
+}
+
+/* No justify-content: flex-end here — with overflow-x it would clip the leading chips. */
+.customer-portal__chat-rooms {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
 }
 
 .customer-portal__demands-pane {
@@ -635,12 +679,18 @@
   top: calc(var(--ui-topbar-height) + 12px);
   max-height: calc(100dvh - var(--ui-topbar-height) - 24px);
   overflow: auto;
-  overscroll-behavior: contain;
+  /* Vertical scroll chains to the page once the panel reaches its top/bottom edge. */
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
   border: var(--ui-card-border-width) solid var(--ui-card-border-color);
   border-radius: var(--ui-r-lg);
   background-color: var(--ui-surface-lowest);
   box-shadow: var(--ui-card-shadow);
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.customer-portal__detail::-webkit-scrollbar {
+  display: none;
 }
 
 .customer-portal__detail-placeholder {
@@ -1158,17 +1208,6 @@
 .customer-portal__home-link:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
-}
-
-.customer-portal__footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px 16px;
-  padding-top: 10px;
-  border-top: 1px solid var(--ui-border-hairline);
-  color: var(--ui-ink-subtle);
-  font-size: 0.72rem;
 }
 
 .customer-portal__fab {
@@ -2410,6 +2449,40 @@
   max-height: calc(100dvh - 32px);
 }
 
+.customer-portal-notice-dialog__expiry {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 7px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.customer-portal-notice-dialog__expiry svg {
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
+.customer-portal-notice-dialog__expiry time {
+  color: var(--ui-ink);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.customer-portal-notice-dialog__expiry-zone {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
 .customer-portal-notice-dialog__body {
   min-width: 0;
   min-height: 0;
@@ -2571,6 +2644,11 @@
     font-size: 0.72rem;
   }
 
+  /* Drop the clock so `YYYY-MM-DD HH:MM` stays legible on narrow phones. */
+  .customer-portal__expiry-pill svg {
+    display: none;
+  }
+
   .customer-portal__main {
     gap: 12px;
     padding-inline: 12px;
@@ -2623,6 +2701,12 @@
 }
 
 @media (max-width: 859px) {
+  .customer-portal__expiry-pill {
+    gap: 4px;
+    min-height: 28px;
+    padding: 2px 8px;
+    font-size: 0.7rem;
+  }
   div:has(> .customer-portal-sheet) {
     align-items: flex-end;
     padding: 0;
