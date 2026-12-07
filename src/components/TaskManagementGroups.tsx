@@ -7,8 +7,11 @@ import { normalizeCustomerName } from '../lib/customer-selection-memory.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
 import { sortManagedTasks, taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
+import { taskEntryHallFilter, visibleTaskEntryHalls } from '../lib/task-management-filters.ts';
 import { isInteractiveRowTarget } from '../lib/task-management-ux.ts';
 import './task-management-groups.css';
+
+export { taskEntryHallFilter, visibleTaskEntryHalls };
 
 export type TaskRenderMeta = {
   isLastInCustomer: boolean;
@@ -46,7 +49,7 @@ type Props = {
   dayLabel: (day: string | null) => string;
   renderTask: (task: ManagedTask, meta: TaskRenderMeta) => ReactNode;
   selectedDay?: string;
-  selectedHall?: string;
+  selectedHall?: string | readonly string[];
   showEmptyHalls?: boolean;
   hideCustomerRows?: boolean;
   activeTaskId?: string;
@@ -58,15 +61,6 @@ type Props = {
 };
 
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
-
-export function taskEntryHallFilter(hall: TaskEntryHall): string {
-  return JSON.stringify([hall.venueName, hall.name]);
-}
-
-export function visibleTaskEntryHalls(catalog?: TaskEntryCatalog, selectedDay = '', selectedHall = ''): TaskEntryHall[] {
-  return catalog?.halls.filter(hall => (!selectedDay || selectedDay === (hall.day ?? 'undated'))
-    && (!selectedHall || selectedHall === taskEntryHallFilter(hall))) ?? [];
-}
 
 function prefixRanges(booths: readonly TaskEntryBooth[]): string {
   const prefixes = [...new Set(booths.map(booth => booth.prefix).filter(Boolean))].sort(compareMapPrefixes);

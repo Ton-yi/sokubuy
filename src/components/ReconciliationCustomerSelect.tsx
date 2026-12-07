@@ -1,17 +1,18 @@
 import { useMemo } from 'react';
-import { COMPARISON_ALL, comparisonCustomerLabel } from '../lib/comparison-filters.ts';
+import { comparisonCustomerLabel, normalizeComparisonKeys } from '../lib/comparison-filters.ts';
 import FilterPopoverSelect, { type FilterPopoverOption } from './FilterPopoverSelect.tsx';
 
 export type ReconciliationCustomerOption = { value: string; label: string; count: number };
 
 type Props = {
-  value: string;
+  values: readonly string[];
   options: readonly ReconciliationCustomerOption[];
   totalCount: number;
-  onChange: (value: string) => void;
+  onChange: (values: string[]) => void;
 };
 
-export default function ReconciliationCustomerSelect({ value, options, totalCount, onChange }: Props) {
+export default function ReconciliationCustomerSelect({ values, options, totalCount, onChange }: Props) {
+  const selectedValues = useMemo(() => normalizeComparisonKeys(values), [values]);
   const mappedOptions = useMemo<FilterPopoverOption[]>(() => {
     const items: FilterPopoverOption[] = options.map(option => ({
       value: option.value,
@@ -19,15 +20,17 @@ export default function ReconciliationCustomerSelect({ value, options, totalCoun
       count: option.count,
       muted: option.value === 'none',
     }));
-    if (value !== COMPARISON_ALL && !items.some(item => item.value === value)) {
-      items.push({ value, label: comparisonCustomerLabel(value), count: 0, muted: value === 'none' });
+    for (const selected of selectedValues) {
+      if (!items.some(item => item.value === selected)) {
+        items.push({ value: selected, label: comparisonCustomerLabel(selected), count: 0, muted: selected === 'none' });
+      }
     }
     return items;
-  }, [options, value]);
+  }, [options, selectedValues]);
 
   return <FilterPopoverSelect
-    value={value}
-    allValue={COMPARISON_ALL}
+    multiple
+    values={selectedValues}
     allLabel="全部客户"
     options={mappedOptions}
     totalCount={totalCount}

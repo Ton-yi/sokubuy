@@ -33,10 +33,22 @@ export function mobileTaskBudget({ plannedMinor, plannedUnknown }: Pick<ManagedT
   return { label: `预算 ${ledgerMoney(plannedMinor)}${pending ? `（${pending}）` : ''}`, pending };
 }
 
+function hasFilterSelection(value: string | readonly string[] | undefined): boolean {
+  if (!value) return false;
+  if (typeof value === 'string') return value.length > 0;
+  return value.some(item => item.length > 0);
+}
+
 export function countSecondaryFilters(filters: {
-  day: string; hall: string; member: string; customer: string; reviewFilter: ReviewFilter;
-}, reviewActive: boolean) {
-  return [filters.day, filters.hall, filters.member, filters.customer].filter(Boolean).length
+  day: string;
+  hall: string | readonly string[];
+  member: string | readonly string[];
+  customer: string | readonly string[];
+  priority?: string | readonly string[];
+  reviewFilter: ReviewFilter;
+}, reviewActive: boolean, priorityActive = true) {
+  return [filters.day, filters.hall, filters.member, filters.customer].filter(hasFilterSelection).length
+    + Number(priorityActive && hasFilterSelection(filters.priority))
     + Number(reviewActive && filters.reviewFilter !== 'all');
 }
 

@@ -1,9 +1,10 @@
 import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, ExternalLink, Plus, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ExternalLink, FilterX, Plus, SlidersHorizontal } from 'lucide-react';
 import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
-import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
+import { purchaseFilters, type PurchaseStatusKey } from '../lib/field-task-search.ts';
+import { toggleMultiFilterValue } from '../lib/task-management-filters.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
 import { managedTaskStatus, taskBoothGroup, type ManagedTask, type ManagedTaskSummary } from '../lib/task-management.ts';
 import { buildAdaptiveTaskGroups, mobileTaskBudget } from '../lib/task-management-adaptive.ts';
@@ -44,20 +45,26 @@ export function TaskManagementMobileSummary({ summary, progressPercent, confirme
   </section>;
 }
 
-export function TaskManagementMobileFilters({ search, children, count, status, onStatus, hasActiveFilters, clearFilters }: {
-  search: ReactNode; children: ReactNode; count: number; status: PurchaseFilter; onStatus: (next: PurchaseFilter) => void;
+export function TaskManagementMobileFilters({ search, children, count, statuses, onStatuses, hasActiveFilters, clearFilters }: {
+  search: ReactNode; children: ReactNode; count: number; statuses: readonly PurchaseStatusKey[]; onStatuses: (next: PurchaseStatusKey[]) => void;
   hasActiveFilters: boolean; clearFilters: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return <section className="tm-filters" aria-label="筛选任务">
-    <div className="tm-search-row">{search}
+    <div className="tm-search-row" data-has-reset={hasActiveFilters || undefined}>{search}
       <Button scene="expressive" variant="tonal" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <SlidersHorizontal size={16} />筛选{count > 0 && <span className="tm-badge">({count})</span>}
       </Button>
+      {hasActiveFilters && <button type="button" className="tm-filters-reset" aria-label="重置所有筛选" title="重置所有筛选" onClick={clearFilters}>
+        <FilterX size={17} aria-hidden="true" />
+      </button>}
     </div>
-    <div className="tm-status-chips" role="group" aria-label="购买状态">
-      {purchaseFilters.map(([value, label]) => <button type="button" key={value} aria-pressed={value === status}
-        onClick={() => onStatus(value)}>{label}</button>)}
+    <div className="tm-status-chips" role="group" aria-label="购买状态（可多选）">
+      {purchaseFilters.map(([value, label]) => {
+        const pressed = value === 'all' ? statuses.length === 0 : statuses.includes(value);
+        return <button type="button" key={value} aria-pressed={pressed}
+          onClick={() => onStatuses(value === 'all' ? [] : toggleMultiFilterValue(statuses, value))}>{label}</button>;
+      })}
     </div>
     <TaskManagementMobileSheet open={open} title="筛选任务" onClose={() => setOpen(false)}>
       <div className="tm-filter-fields">{children}</div>

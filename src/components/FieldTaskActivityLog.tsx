@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Clock3, RotateCw } from 'lucide-react';
 import { ledgerResultLabels } from '../lib/field-reconciliation.ts';
 import {
@@ -83,14 +83,14 @@ function TaskActivityTimelineEntry({ entry, onTask }: { entry: TaskActivityEntry
   </li>;
 }
 
-type Props = TaskActivityScope & { taskId?: string; onTask?: (taskId: string) => void };
+type Props = TaskActivityScope & { taskId?: string; refreshKey?: number; onTask?: (taskId: string) => void };
 
 export default function FieldTaskActivityLog(props: Props) {
   const { userId, teamId, eventId, eventDay, taskId } = props;
   return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}`} {...props} />;
 }
 
-function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, taskId, onTask }: Props) {
+function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, taskId, refreshKey, onTask }: Props) {
   const [kind, setKind] = useState<TaskActivityKind | null>(null);
   const [before, setBefore] = useState<string | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -98,6 +98,17 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, tas
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const prevRefreshKey = useRef(refreshKey);
+
+  useEffect(() => {
+    if (prevRefreshKey.current === refreshKey) return;
+    prevRefreshKey.current = refreshKey;
+    setEntries([]);
+    setBefore(null);
+    setNextBefore(null);
+    setLoading(true);
+    setRefresh(value => value + 1);
+  }, [refreshKey]);
 
   useEffect(() => {
     const controller = new AbortController();

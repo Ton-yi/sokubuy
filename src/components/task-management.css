@@ -236,11 +236,59 @@
 /* Filter Toolbar Panel */
 .task-management-filters-panel {
   container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
   padding: 12px 14px;
   border-radius: var(--ui-r-lg);
   background-color: var(--ui-card-bg);
   border: var(--ui-card-border-width) solid var(--ui-card-border-color);
   box-shadow: var(--ui-card-shadow);
+}
+
+/* Icon-only "reset all filters" button, aligned with 36px filter controls */
+.task-management-filters-reset {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-muted);
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.task-management-filters-reset:disabled,
+.task-management-filters-reset:disabled:hover {
+  opacity: 0.45;
+  cursor: default;
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+}
+
+.task-management-filters-reset[data-active='true'] {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  cursor: pointer;
+}
+
+.task-management-filters-reset[data-active='true']:hover {
+  background-color: var(--ui-accent-soft-hover, var(--ui-surface-high));
+  border-color: var(--ui-accent);
+}
+
+.task-management-filters-reset:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
 .task-management-filters {
@@ -266,6 +314,34 @@
   }
 }
 
+/* 7-item variant (priority filter on): Search + 6 filters */
+.task-management-filters[data-has-priority='true'] {
+  grid-template-columns: minmax(168px, 1.45fr) repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@container (max-width: 1120px) {
+  .task-management-filters[data-has-priority='true'] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .task-management-filters[data-has-priority='true'] .task-management-filter-search {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 860px) {
+  .task-management-filters[data-has-priority='true'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 520px) {
+  .task-management-filters[data-has-priority='true'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .task-management-filters label,
 .task-management-filters .task-management-filter-field {
   display: flex;
@@ -277,8 +353,19 @@
   min-width: 0;
 }
 
+.task-management-filters .task-management-filter-field {
+  max-width: 100%;
+}
+
 .task-management-filters .task-management-filter-field > label {
   display: block;
+  min-width: 0;
+}
+
+.task-management-filters .task-management-filter-field .filter-popover-trigger--field {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-management-filters input,
@@ -453,7 +540,7 @@
   position: absolute;
   inset: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -1258,7 +1345,8 @@
   .task-management-confirm { flex-wrap: wrap; white-space: normal; }
   .task-management-grid .task-management-booth-stats { flex-wrap: wrap; flex-shrink: 1; }
 
-  .task-management-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .task-management-filters,
+  .task-management-filters[data-has-priority='true'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .task-management-filter-search { grid-column: 1 / -1; }
 }
 

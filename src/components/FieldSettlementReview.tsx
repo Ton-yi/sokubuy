@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { ArrowLeft, Building2, ChevronDown, Download, ExternalLink, RotateCcw, Search, User } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeBoothInfoUrl, openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
-import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, isComparisonFiltersClean,
+import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, isComparisonFiltersClean, normalizeComparisonKeys,
   type ComparisonDiffFilter, type ComparisonFilters } from '../lib/comparison-filters.ts';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import FieldFormalSettlement, { FrozenLedgerTaskActions } from './FieldFormalSettlement.tsx';
@@ -56,19 +56,23 @@ export function ComparisonFilterControls({ filters, options, onChange, density =
   trailing?: ReactNode;
 }) {
   const clean = isComparisonFiltersClean(filters);
+  const customerKeys = normalizeComparisonKeys(filters.customer);
+  const hallKeys = normalizeComparisonKeys(filters.hall);
+  const customerSelectValue = customerKeys[0] ?? COMPARISON_ALL;
+  const hallSelectValue = hallKeys[0] ?? COMPARISON_ALL;
   const diffs: ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
   return <div className="field-comp-filter-rail" role="toolbar" aria-label="对照筛选" data-density={density}>
     <div className="field-comp-filter-rail__row">
-      {customerControl !== undefined ? customerControl : <label className="field-comp-select-chip" data-active={filters.customer !== COMPARISON_ALL || undefined}>
+      {customerControl !== undefined ? customerControl : <label className="field-comp-select-chip" data-active={customerKeys.length > 0 || undefined}>
         <User size={14} aria-hidden="true" />
-        <select aria-label="按客户筛选" value={filters.customer} onChange={event => onChange({ ...filters, customer: event.target.value })}>
+        <select aria-label="按客户筛选" value={customerSelectValue} onChange={event => onChange({ ...filters, customer: event.target.value })}>
           <option value={COMPARISON_ALL}>全部客户</option>
           {options.customers.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>}
-      {!hideHall && <label className="field-comp-select-chip" data-active={filters.hall !== COMPARISON_ALL || undefined}>
+      {!hideHall && <label className="field-comp-select-chip" data-active={hallKeys.length > 0 || undefined}>
         <Building2 size={14} aria-hidden="true" />
-        <select aria-label="按展厅筛选" value={filters.hall} onChange={event => onChange({ ...filters, hall: event.target.value })}>
+        <select aria-label="按展厅筛选" value={hallSelectValue} onChange={event => onChange({ ...filters, hall: event.target.value })}>
           <option value={COMPARISON_ALL}>全部展厅</option>
           {options.halls.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>

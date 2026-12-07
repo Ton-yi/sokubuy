@@ -82,13 +82,21 @@ export function writeFieldTempLastCustomerName(
  */
 export function resolveFilteredCustomerIdentity(
   rows: readonly { customerName: string; orderNoteCustomerId?: string }[],
-  filterCustomer: string | null | undefined,
+  filterCustomer: string | readonly string[] | null | undefined,
 ): FilteredCustomerIdentity {
-  const clean = normalizeCustomerName(filterCustomer);
+  let rawCustomer: string | null | undefined;
+  if (typeof filterCustomer === 'string' || filterCustomer == null) {
+    rawCustomer = filterCustomer;
+  } else {
+    const nonEmpty = filterCustomer.filter(item => normalizeCustomerName(item) !== '');
+    const uniqueNames = new Set(nonEmpty.map(item => normalizeCustomerName(item)));
+    rawCustomer = uniqueNames.size === 1 ? nonEmpty[0] : undefined;
+  }
+  const clean = normalizeCustomerName(rawCustomer);
   if (!clean) return {};
   const ids = new Set<string>();
   for (const row of rows) {
-    if (row.customerName === filterCustomer && row.orderNoteCustomerId) {
+    if (row.customerName === rawCustomer && row.orderNoteCustomerId) {
       ids.add(row.orderNoteCustomerId);
     }
   }
