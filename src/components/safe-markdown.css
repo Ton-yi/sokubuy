@@ -1,0 +1,241 @@
+/* 安全 Markdown 渲染与编辑／预览切换。全部颜色、圆角与字体取自 --ui-* 令牌。 */
+
+.safe-markdown {
+  min-width: 0;
+  color: var(--ui-ink);
+  font-family: var(--ui-font-sans);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.safe-markdown > *,
+.safe-markdown blockquote > * {
+  margin: 0 0 0.72em;
+}
+
+.safe-markdown > :first-child,
+.safe-markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.safe-markdown > :last-child,
+.safe-markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* 标题 */
+.safe-markdown h1,
+.safe-markdown h2,
+.safe-markdown h3,
+.safe-markdown h4,
+.safe-markdown h5,
+.safe-markdown h6 {
+  margin-top: 1.05em;
+  margin-bottom: 0.42em;
+  color: var(--ui-ink);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+}
+
+.safe-markdown h1 { font-size: 1.32em; }
+.safe-markdown h2 { font-size: 1.2em; }
+.safe-markdown h3 { font-size: 1.1em; }
+.safe-markdown h4 { font-size: 1.02em; }
+.safe-markdown h5 { font-size: 0.95em; }
+
+.safe-markdown h6 {
+  font-size: 0.9em;
+  color: var(--ui-ink-secondary);
+}
+
+.safe-markdown p {
+  white-space: normal;
+}
+
+.safe-markdown strong {
+  font-weight: 650;
+  color: var(--ui-ink);
+}
+
+.safe-markdown del {
+  color: var(--ui-ink-muted);
+  text-decoration-color: var(--ui-ink-subtle);
+}
+
+/* 行内代码 */
+.safe-markdown code {
+  padding: 0.08em 0.38em;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+  font-family: var(--ui-font-mono);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
+/* 围栏代码块 */
+.safe-markdown pre {
+  overflow-x: auto;
+  padding: 9px 11px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+  font-family: var(--ui-font-mono);
+  font-size: 0.82em;
+  line-height: 1.55;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+  -webkit-overflow-scrolling: touch;
+}
+
+.safe-markdown pre code {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+
+/* 引用 */
+.safe-markdown blockquote {
+  padding: 6px 12px;
+  border-left: 3px solid var(--ui-accent-soft-border);
+  border-radius: 0 var(--ui-r-xs) var(--ui-r-xs) 0;
+  background-color: color-mix(in srgb, var(--ui-surface-high) 55%, transparent);
+  color: var(--ui-ink-secondary);
+}
+
+.safe-markdown blockquote blockquote {
+  border-left-color: var(--ui-border-strong);
+}
+
+/* 列表 */
+.safe-markdown ul,
+.safe-markdown ol {
+  padding-left: 1.3em;
+}
+
+.safe-markdown ul { list-style: disc; }
+.safe-markdown ol { list-style: decimal; }
+
+.safe-markdown li + li {
+  margin-top: 0.22em;
+}
+
+.safe-markdown li::marker {
+  color: var(--ui-ink-muted);
+}
+
+/* 链接 */
+.safe-markdown a {
+  border-radius: 2px;
+  color: var(--ui-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, var(--ui-accent) 40%, transparent);
+  text-underline-offset: 2px;
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy),
+    text-decoration-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.safe-markdown a:hover {
+  color: var(--ui-accent-hover);
+  text-decoration-color: currentColor;
+}
+
+.safe-markdown a:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+/* 分割线 */
+.safe-markdown hr {
+  height: 0;
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+/* 紧凑模式：用于资料卡、简介等窄区域 */
+.safe-markdown--compact {
+  line-height: 1.58;
+}
+
+.safe-markdown--compact > *,
+.safe-markdown--compact blockquote > * {
+  margin-bottom: 0.5em;
+}
+
+.safe-markdown--compact h1,
+.safe-markdown--compact h2,
+.safe-markdown--compact h3,
+.safe-markdown--compact h4,
+.safe-markdown--compact h5,
+.safe-markdown--compact h6 {
+  margin-top: 0.8em;
+  margin-bottom: 0.3em;
+}
+
+.safe-markdown--compact h1 { font-size: 1.2em; }
+.safe-markdown--compact h2 { font-size: 1.12em; }
+.safe-markdown--compact h3 { font-size: 1.05em; }
+.safe-markdown--compact h4 { font-size: 1em; }
+.safe-markdown--compact h5 { font-size: 0.94em; }
+.safe-markdown--compact h6 { font-size: 0.9em; }
+
+.safe-markdown--compact blockquote {
+  padding: 4px 10px;
+}
+
+.safe-markdown--compact pre {
+  padding: 7px 9px;
+}
+
+.safe-markdown--compact hr {
+  margin: 0.75em 0;
+}
+
+.safe-markdown__empty {
+  color: var(--ui-ink-muted);
+  font-size: 0.82rem;
+}
+
+/* 编辑／预览切换 */
+.safe-markdown-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.safe-markdown-toggle__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.safe-markdown-toggle__label > svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.safe-markdown-toggle__hint {
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
+@media (max-width: 520px) {
+  .safe-markdown-toggle__hint {
+    flex-basis: 100%;
+  }
+}

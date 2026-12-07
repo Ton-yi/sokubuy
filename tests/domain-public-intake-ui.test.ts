@@ -191,13 +191,27 @@ function sampleIntakeLink(
   };
 }
 
-test('summarizeIntakeChildExpiry formats all 4 child expiry modes clearly', () => {
+test('summarizeIntakeChildExpiry formats legacy and v0.5.0 child expiry modes clearly', () => {
   const { summarizeIntakeChildExpiry } = managerMod;
   assert.equal(summarizeIntakeChildExpiry('inherit', null), '子链接：跟随母链接');
   assert.equal(summarizeIntakeChildExpiry('until_event_end', null), '子链接：直到活动结束');
   assert.equal(summarizeIntakeChildExpiry('days', 15), '子链接：15 天');
   assert.equal(summarizeIntakeChildExpiry('days', null), '子链接：30 天');
   assert.equal(summarizeIntakeChildExpiry('never', null), '子链接：长期有效');
+
+  // v0.5.0 follow_mother offsets & mother long-term degradation
+  assert.equal(summarizeIntakeChildExpiry('follow_mother', null, null, 0, null, '2026-12-31T14:59:00.000Z'), '子链接：跟随母链接');
+  assert.equal(summarizeIntakeChildExpiry('follow_mother', null, null, -3, null, '2026-12-31T14:59:00.000Z'), '子链接：母链接前 3 天');
+  assert.equal(summarizeIntakeChildExpiry('follow_mother', null, null, 7, null, '2026-12-31T14:59:00.000Z'), '子链接：母链接后 7 天');
+  assert.equal(summarizeIntakeChildExpiry('follow_mother', null, null, 7, null, null), '子链接：长期有效（母链接长期有效）');
+
+  // v0.5.0 custom days / exact datetime / long-term
+  assert.equal(summarizeIntakeChildExpiry('custom', 14, null, 0, null), '子链接：领取后 14 天');
+  assert.equal(summarizeIntakeChildExpiry('custom', null, null, 0, null), '子链接：长期有效');
+  assert.match(
+    summarizeIntakeChildExpiry('custom', null, null, 0, '2026-12-31T14:59:00.000Z'),
+    /^子链接：至 \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
+  );
 });
 
 test('describeUntilEventEndHint returns precise info/warn guidance for future, past, and unset eventEndsAt', () => {
@@ -230,16 +244,17 @@ test('parseIntakeChildExpiryDays validates strict integer 1..365 range', () => {
   }
 });
 
-test('initialIntakeFormRules initializes create defaults and restores all 5 override groups in edit mode', () => {
+test('initialIntakeFormRules initializes create defaults and restores all override groups and v0.5.0 fields in edit mode', () => {
   const { initialIntakeFormRules, isIntakeFormPureInherit } = pageMod;
   const ctx = { eventSettings: BASE_EVENT_SETTINGS, chatRooms: [ROOM_MAIN, ROOM_DAY] };
 
   const created = initialIntakeFormRules(ctx);
   assert.equal(created.label, '');
-  assert.equal(created.expiresAtLocal, '');
+  assert.equal(created.expiresAtIso, null);
   assert.equal(created.accessMode, 'editable');
-  assert.equal(created.childExpiryMode, 'inherit');
-  assert.equal(created.childExpiryDays, '14');
+  assert.deepEqual(created.childExpiry, { mode: 'follow_mother', offsetDays: 0 });
+  assert.equal(created.showTeamName, false);
+  assert.equal(created.showEventName, true);
   assert.equal(created.realtime, null);
   assert.equal(created.cutoff, false);
   assert.equal(created.policyMode, 'inherit');
@@ -248,9 +263,21 @@ test('initialIntakeFormRules initializes create defaults and restores all 5 over
   assert.deepEqual(created.intakeDefaults, BASE_EVENT_SETTINGS.intakeDefaults);
   assert.equal(isIntakeFormPureInherit(created, BASE_EVENT_SETTINGS), true);
 
-  // Changing childExpiryMode or intakeDefaults breaks pure inherit
+  // Changing childExpiry, display toggles, or intakeDefaults breaks pure inherit
   assert.equal(
-    isIntakeFormPureInherit({ ...created, childExpiryMode: 'until_event_end' }, BASE_EVENT_SETTINGS),
+    isIntakeFormPureInherit({ ...created, childExpiry: { mode: 'follow_mother', offsetDays: -2 } }, BASE_EVENT_SETTINGS),
+    false,
+  );
+  assert.equal(
+    isIntakeFormPureInherit({ ...created, childExpiry: { mode: 'custom', days: 7, exactAt: null } }, BASE_EVENT_SETTINGS),
+    false,
+  );
+  assert.equal(
+    isIntakeFormPureInherit({ ...created, showTeamName: true }, BASE_EVENT_SETTINGS),
+    false,
+  );
+  assert.equal(
+    isIntakeFormPureInherit({ ...created, showEventName: false }, BASE_EVENT_SETTINGS),
     false,
   );
   assert.equal(
@@ -268,7 +295,7 @@ test('initialIntakeFormRules initializes create defaults and restores all 5 over
   });
   assert.equal(unconfigured.accessMode, 'editable');
 
-  // Create mode with future eventEndsAt auto-fills expiresAtLocal while keeping childExpiryMode = 'inherit'
+  // Create mode with future eventEndsAt auto-fills expiresAtIso while keeping default follow_mother offset 0
   const now = Date.parse('2026-12-10T00:00:00.000Z');
   const futureEndIso = '2026-12-31T14:59:00.000Z';
   const createdWithEventEnd = initialIntakeFormRules(
@@ -276,25 +303,32 @@ test('initialIntakeFormRules initializes create defaults and restores all 5 over
     undefined,
     now,
   );
-  assert.match(createdWithEventEnd.expiresAtLocal, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
-  assert.equal(createdWithEventEnd.childExpiryMode, 'inherit');
+  assert.equal(createdWithEventEnd.expiresAtIso, futureEndIso);
+  assert.deepEqual(createdWithEventEnd.childExpiry, { mode: 'follow_mother', offsetDays: 0 });
   assert.equal(isIntakeFormPureInherit(createdWithEventEnd, BASE_EVENT_SETTINGS), true);
 
-  // Past or unset eventEndsAt leaves expiresAtLocal empty
+  // Past or unset eventEndsAt leaves expiresAtIso null
   const createdPastEventEnd = initialIntakeFormRules(
     { ...ctx, eventEndsAt: '2026-12-01T00:00:00.000Z' },
     undefined,
     now,
   );
-  assert.equal(createdPastEventEnd.expiresAtLocal, '');
-  assert.equal(createdPastEventEnd.childExpiryMode, 'inherit');
+  assert.equal(createdPastEventEnd.expiresAtIso, null);
+  assert.deepEqual(createdPastEventEnd.childExpiry, { mode: 'follow_mother', offsetDays: 0 });
 
-  // Edit mode restores all 5 overrides + until_event_end; null editing.expiresAt stays empty even if eventEndsAt is future
-  const link = sampleIntakeLink();
+  // Edit mode restores overrides + v0.5.0 child expiry & display toggles; null editing.expiresAt stays null
+  const link = sampleIntakeLink({
+    childExpiryMode: 'follow_mother',
+    childExpiryOffsetDays: -3,
+    showTeamName: true,
+    showEventName: false,
+  });
   const edited = initialIntakeFormRules({ ...ctx, eventEndsAt: futureEndIso }, link, now);
   assert.equal(edited.label, 'Twitter 公开招单');
-  assert.ok(edited.expiresAtLocal.length > 0);
-  assert.equal(edited.childExpiryMode, 'until_event_end');
+  assert.equal(edited.expiresAtIso, '2026-12-25T15:00:00.000Z');
+  assert.deepEqual(edited.childExpiry, { mode: 'follow_mother', offsetDays: -3 });
+  assert.equal(edited.showTeamName, true);
+  assert.equal(edited.showEventName, false);
   assert.equal(edited.realtime, false);
   assert.equal(edited.cutoff, true);
   assert.equal(edited.policyMode, 'custom');
@@ -310,7 +344,7 @@ test('initialIntakeFormRules initializes create defaults and restores all 5 over
     sampleIntakeLink({ expiresAt: null }),
     now,
   );
-  assert.equal(editedUnlimitedExpiry.expiresAtLocal, '');
+  assert.equal(editedUnlimitedExpiry.expiresAtIso, null);
 
   // Edit mode with null noticeOverride falls back to eventSettings.notice (preserving enabled: true)
   const editedInheritNotice = initialIntakeFormRules(
@@ -322,21 +356,21 @@ test('initialIntakeFormRules initializes create defaults and restores all 5 over
   assert.equal(editedInheritNotice.notice.title, '活动填写说明');
 });
 
-test('applyProfileToIntakeFormRules maps expiry days, preserves label/expiresAt, and applies all profile rules', () => {
+test('applyProfileToIntakeFormRules maps legacy & v0.5.0 profiles, preserves label, snaps cross-event expired dates, and strips cross-event images', () => {
   const { initialIntakeFormRules, applyProfileToIntakeFormRules } = pageMod;
   const ctx = { eventSettings: BASE_EVENT_SETTINGS, chatRooms: [ROOM_MAIN, ROOM_DAY] };
   const base = {
     ...initialIntakeFormRules(ctx),
     label: '保留原名',
-    expiresAtLocal: '2026-12-20T18:00',
+    expiresAtIso: '2026-12-20T18:00:00.000Z',
   };
 
+  // Legacy profile (no expiryMode / intakeChildExpiryMode)
   const withDays = applyProfileToIntakeFormRules(base, sampleProfile({ defaultExpiryDays: 7 }), [ROOM_MAIN, ROOM_DAY]);
   assert.equal(withDays.label, '保留原名');
-  assert.equal(withDays.expiresAtLocal, '2026-12-20T18:00');
+  assert.equal(withDays.expiresAtIso, '2026-12-20T18:00:00.000Z');
   assert.equal(withDays.accessMode, 'read_only');
-  assert.equal(withDays.childExpiryMode, 'days');
-  assert.equal(withDays.childExpiryDays, '7');
+  assert.deepEqual(withDays.childExpiry, { mode: 'custom', days: 7, exactAt: null });
   assert.equal(withDays.realtime, false);
   assert.equal(withDays.cutoff, true);
   assert.equal(withDays.policyMode, 'custom');
@@ -350,11 +384,40 @@ test('applyProfileToIntakeFormRules maps expiry days, preserves label/expiresAt,
   assert.deepEqual(withDays.intakeDefaults.answers, ['ソクバイ', 'sokubuy']);
 
   const withNever = applyProfileToIntakeFormRules(base, sampleProfile({ defaultExpiryDays: null }), [ROOM_MAIN, ROOM_DAY]);
-  assert.equal(withNever.childExpiryMode, 'never');
-  assert.equal(withNever.childExpiryDays, '30');
+  assert.deepEqual(withNever.childExpiry, { mode: 'custom', days: 0, exactAt: null });
+
+  // v0.5.0 cross-event public_intake profile: snaps expired exact_datetime to new eventEndsAt, preserves label, strips images, restores display toggles
+  let adaptedCount = 0;
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const crossEventProfile = sampleProfile({
+    sourceEventId: '00000000-0000-4000-8000-0000000000aa',
+    sourceEventName: '上一场活动',
+    scopeKind: 'public_intake',
+    expiryMode: 'exact_datetime',
+    expiryExactAt: '2026-11-01T10:00:00.000Z',
+    intakeChildExpiryMode: 'follow_mother',
+    intakeChildExpiryOffsetDays: 5,
+    intakeShowTeamName: true,
+    intakeShowEventName: false,
+  });
+  const appliedCross = applyProfileToIntakeFormRules(base, crossEventProfile, [ROOM_MAIN, ROOM_DAY], {
+    currentEventId: '00000000-0000-4000-8000-0000000000bb',
+    eventEndsAt: '2026-12-31T14:59:00.000Z',
+    nowMs: now,
+    onAdapted: adapted => {
+      if (adapted) adaptedCount += 1;
+    },
+  });
+  assert.equal(appliedCross.label, '保留原名');
+  assert.equal(appliedCross.expiresAtIso, '2026-12-31T14:59:00.000Z');
+  assert.equal(adaptedCount, 1);
+  assert.deepEqual(appliedCross.childExpiry, { mode: 'follow_mother', offsetDays: 5 });
+  assert.equal(appliedCross.showTeamName, true);
+  assert.equal(appliedCross.showEventName, false);
+  assert.deepEqual(appliedCross.notice.images, []);
 });
 
-test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/legacy payloads accurately', () => {
+test('buildIntakeSubmitPayload validates inputs and assembles v0.5.0 and legacy payloads accurately', () => {
   const { initialIntakeFormRules, buildIntakeSubmitPayload } = pageMod;
   const now = Date.parse('2026-12-10T00:00:00.000Z');
   const fullCtx = {
@@ -362,6 +425,7 @@ test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/leg
     chatRooms: [ROOM_MAIN, ROOM_DAY],
     supportsStage8fControls: true,
     supportsPriorityControls: true,
+    supportsPortalV050Controls: true,
   };
   const base = initialIntakeFormRules(fullCtx);
 
@@ -376,11 +440,15 @@ test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/leg
   );
   assert.equal(badPasscode.ok, false);
 
-  const pastExpiry = buildIntakeSubmitPayload({ ...base, expiresAtLocal: '2026-12-01T00:00' }, fullCtx, now);
+  const pastExpiry = buildIntakeSubmitPayload({ ...base, expiresAtIso: '2026-12-01T00:00:00.000Z' }, fullCtx, now);
   assert.equal(pastExpiry.ok, false);
 
-  const badDays = buildIntakeSubmitPayload({ ...base, childExpiryMode: 'days', childExpiryDays: '0' }, fullCtx, now);
-  assert.equal(badDays.ok, false);
+  const pastChildExact = buildIntakeSubmitPayload(
+    { ...base, childExpiry: { mode: 'custom', days: 0, exactAt: '2026-12-01T00:00:00.000Z' } },
+    fullCtx,
+    now,
+  );
+  assert.equal(pastChildExact.ok, false);
 
   const badNotice = buildIntakeSubmitPayload(
     { ...base, noticeMode: 'custom', notice: { enabled: true, title: '  ', body: 'hi', images: [] } },
@@ -389,31 +457,42 @@ test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/leg
   );
   assert.equal(badNotice.ok, false);
 
-  // 2. Valid until_event_end + pure inherit payload
-  const untilRes = buildIntakeSubmitPayload(
-    { ...base, label: ' 公开招单 ', childExpiryMode: 'until_event_end', childExpiryDays: '99' },
+  // 2. Valid follow_mother with offset + display toggles + pure inherit overrides
+  const followRes = buildIntakeSubmitPayload(
+    {
+      ...base,
+      label: ' 公开招单 ',
+      expiresAtIso: '2026-12-30T14:59:00.000Z',
+      childExpiry: { mode: 'follow_mother', offsetDays: -2 },
+      showTeamName: true,
+      showEventName: false,
+    },
     fullCtx,
     now,
   );
-  assert.equal(untilRes.ok, true);
-  if (untilRes.ok) {
-    assert.equal(untilRes.payload.label, '公开招单');
-    assert.equal(untilRes.payload.childExpiryMode, 'until_event_end');
-    assert.equal(untilRes.payload.childExpiryDays, null);
-    assert.equal(untilRes.payload.fieldPolicyOverride, null);
-    assert.equal(untilRes.payload.noticeOverride, null);
-    assert.equal(untilRes.payload.allowRealtimeImportOverride, null);
-    assert.equal(untilRes.payload.cutoffLocked, false);
-    assert.equal(untilRes.payload.chatPermissionsOverride, false);
-    assert.deepEqual(untilRes.payload.chatPermissions, []);
+  assert.equal(followRes.ok, true);
+  if (followRes.ok) {
+    assert.equal(followRes.payload.label, '公开招单');
+    assert.equal(followRes.payload.expiresAt, '2026-12-30T14:59:00.000Z');
+    assert.equal(followRes.payload.childExpiryMode, 'follow_mother');
+    assert.equal(followRes.payload.childExpiryOffsetDays, -2);
+    assert.equal(followRes.payload.childExpiryDays, null);
+    assert.equal(followRes.payload.childExpiryExactAt, null);
+    assert.equal(followRes.payload.showTeamName, true);
+    assert.equal(followRes.payload.showEventName, false);
+    assert.equal(followRes.payload.fieldPolicyOverride, null);
+    assert.equal(followRes.payload.noticeOverride, null);
+    assert.equal(followRes.payload.allowRealtimeImportOverride, null);
+    assert.equal(followRes.payload.cutoffLocked, false);
+    assert.equal(followRes.payload.chatPermissionsOverride, false);
+    assert.deepEqual(followRes.payload.chatPermissions, []);
   }
 
-  // 3. Valid custom overrides + days mode
+  // 3. Valid custom overrides + custom days mode
   const customRes = buildIntakeSubmitPayload(
     {
       ...base,
-      childExpiryMode: 'days',
-      childExpiryDays: ' 21 ',
+      childExpiry: { mode: 'custom', days: 21, exactAt: null },
       realtime: false,
       cutoff: true,
       policyMode: 'custom',
@@ -431,8 +510,10 @@ test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/leg
   );
   assert.equal(customRes.ok, true);
   if (customRes.ok) {
-    assert.equal(customRes.payload.childExpiryMode, 'days');
+    assert.equal(customRes.payload.childExpiryMode, 'custom');
     assert.equal(customRes.payload.childExpiryDays, 21);
+    assert.equal(customRes.payload.childExpiryOffsetDays, 0);
+    assert.equal(customRes.payload.childExpiryExactAt, null);
     assert.equal(customRes.payload.allowRealtimeImportOverride, false);
     assert.equal(customRes.payload.cutoffLocked, true);
     assert.deepEqual(customRes.payload.fieldPolicyOverride?.allowedPriorities, ['high', 'normal']);
@@ -446,10 +527,11 @@ test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/leg
     assert.deepEqual(customRes.payload.chatPermissions, [{ roomId: ROOM_DAY.id, permission: 'write' }]);
   }
 
-  // 4. Legacy flags strip unsupported fields
+  // 4. Legacy flags strip unsupported fields & map childExpiry back to legacy modes
   const legacyRes = buildIntakeSubmitPayload(
     {
       ...base,
+      childExpiry: { mode: 'custom', days: 14, exactAt: null },
       realtime: false,
       cutoff: true,
       policyMode: 'custom',
@@ -457,17 +539,178 @@ test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/leg
       chatMode: 'custom',
       grants: [{ roomId: ROOM_MAIN.id, permission: 'write' }],
     },
-    { chatRooms: [ROOM_MAIN], supportsStage8fControls: false, supportsPriorityControls: false },
+    {
+      chatRooms: [ROOM_MAIN],
+      supportsStage8fControls: false,
+      supportsPriorityControls: false,
+      supportsPortalV050Controls: false,
+    },
     now,
   );
   assert.equal(legacyRes.ok, true);
   if (legacyRes.ok) {
+    assert.equal(legacyRes.payload.childExpiryMode, 'days');
+    assert.equal(legacyRes.payload.childExpiryDays, 14);
+    assert.equal('childExpiryOffsetDays' in legacyRes.payload, false);
+    assert.equal('showTeamName' in legacyRes.payload, false);
     assert.equal(legacyRes.payload.allowRealtimeImportOverride, null);
     assert.equal(legacyRes.payload.cutoffLocked, false);
     assert.equal(legacyRes.payload.chatPermissionsOverride, false);
     assert.deepEqual(legacyRes.payload.chatPermissions, []);
     assert.equal('allowedPriorities' in (legacyRes.payload.fieldPolicyOverride ?? {}), false);
   }
+});
+
+test('legacy until_event_end intake links and profiles keep until_event_end until the child expiry tabs are changed', () => {
+  const { initialIntakeFormRules, applyProfileToIntakeFormRules, buildIntakeSubmitPayload, isIntakeFormPureInherit } = pageMod;
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const ctx = { eventSettings: BASE_EVENT_SETTINGS, chatRooms: [ROOM_MAIN, ROOM_DAY] };
+  const v050Ctx = { ...ctx, supportsStage8fControls: true, supportsPriorityControls: true, supportsPortalV050Controls: true };
+  const legacyCtx = { ...ctx, supportsStage8fControls: true, supportsPriorityControls: true, supportsPortalV050Controls: false };
+
+  const created = initialIntakeFormRules(ctx);
+  assert.equal(created.preservedChildExpiryMode, null);
+  assert.equal(
+    isIntakeFormPureInherit({ ...created, preservedChildExpiryMode: 'until_event_end' }, BASE_EVENT_SETTINGS),
+    false,
+  );
+
+  const edited = initialIntakeFormRules(ctx, sampleIntakeLink({ childExpiryMode: 'until_event_end' }), now);
+  assert.equal(edited.preservedChildExpiryMode, 'until_event_end');
+  assert.equal(
+    initialIntakeFormRules(ctx, sampleIntakeLink({ childExpiryMode: 'follow_mother' }), now).preservedChildExpiryMode,
+    null,
+  );
+
+  // Rename / edit without touching the tabs keeps the legacy mode on v0.5.0 and pre-migration databases.
+  const renamed = buildIntakeSubmitPayload({ ...edited, label: '改名后的母链接' }, v050Ctx, now);
+  assert.equal(renamed.ok, true);
+  if (renamed.ok) {
+    assert.equal(renamed.payload.label, '改名后的母链接');
+    assert.equal(renamed.payload.childExpiryMode, 'until_event_end');
+    assert.equal(renamed.payload.childExpiryOffsetDays, 0);
+    assert.equal(renamed.payload.childExpiryDays, null);
+    assert.equal(renamed.payload.childExpiryExactAt, null);
+  }
+  const renamedLegacy = buildIntakeSubmitPayload(edited, legacyCtx, now);
+  assert.equal(renamedLegacy.ok, true);
+  if (renamedLegacy.ok) {
+    assert.equal(renamedLegacy.payload.childExpiryMode, 'until_event_end');
+    assert.equal(renamedLegacy.payload.childExpiryDays, null);
+    assert.equal('childExpiryOffsetDays' in renamedLegacy.payload, false);
+    assert.equal('childExpiryExactAt' in renamedLegacy.payload, false);
+  }
+
+  // Interacting with ChildLinkExpiryTabs clears the preserved legacy mode.
+  const switched = buildIntakeSubmitPayload(
+    { ...edited, childExpiry: { mode: 'custom', days: 10, exactAt: null }, preservedChildExpiryMode: null },
+    v050Ctx,
+    now,
+  );
+  assert.equal(switched.ok, true);
+  if (switched.ok) {
+    assert.equal(switched.payload.childExpiryMode, 'custom');
+    assert.equal(switched.payload.childExpiryDays, 10);
+  }
+
+  // Applying a profile with until_event_end preserves it; a later v0.5.0 profile clears it again.
+  const fromLegacyProfile = applyProfileToIntakeFormRules(
+    created,
+    sampleProfile({ intakeChildExpiryMode: 'until_event_end' }),
+    [ROOM_MAIN, ROOM_DAY],
+  );
+  assert.equal(fromLegacyProfile.preservedChildExpiryMode, 'until_event_end');
+  const fromFollowProfile = applyProfileToIntakeFormRules(
+    fromLegacyProfile,
+    sampleProfile({ intakeChildExpiryMode: 'follow_mother', intakeChildExpiryOffsetDays: 0 }),
+    [ROOM_MAIN, ROOM_DAY],
+  );
+  assert.equal(fromFollowProfile.preservedChildExpiryMode, null);
+});
+
+test('buildIntakeSubmitPayload rejects follow_mother offsets that already lie in the past', () => {
+  const { initialIntakeFormRules, buildIntakeSubmitPayload } = pageMod;
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const ctx = {
+    eventSettings: BASE_EVENT_SETTINGS,
+    chatRooms: [ROOM_MAIN],
+    supportsStage8fControls: true,
+    supportsPriorityControls: true,
+    supportsPortalV050Controls: true,
+  };
+  const base = { ...initialIntakeFormRules(ctx), expiresAtIso: '2026-12-11T00:00:00.000Z' };
+
+  const pastOffset = buildIntakeSubmitPayload(
+    { ...base, childExpiry: { mode: 'follow_mother', offsetDays: -2 } },
+    ctx,
+    now,
+  );
+  assert.deepEqual(pastOffset, {
+    ok: false,
+    error: '派生子链接偏移后的到期时间已早于当前时间，请调小提前天数或延后母链接停止领取时间。',
+  });
+
+  const futureOffset = buildIntakeSubmitPayload(
+    { ...base, childExpiry: { mode: 'follow_mother', offsetDays: 3 } },
+    ctx,
+    now,
+  );
+  assert.equal(futureOffset.ok, true);
+
+  // A long-term mother link has no anchor to offset from, so any offset is accepted.
+  const longTermMother = buildIntakeSubmitPayload(
+    { ...base, expiresAtIso: null, childExpiry: { mode: 'follow_mother', offsetDays: -5 } },
+    ctx,
+    now,
+  );
+  assert.equal(longTermMother.ok, true);
+});
+
+test('buildIntakeSubmitPayload rejects non-default v0.5.0 intake options on pre-migration databases', () => {
+  const { initialIntakeFormRules, buildIntakeSubmitPayload } = pageMod;
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const ctx = {
+    eventSettings: BASE_EVENT_SETTINGS,
+    chatRooms: [ROOM_MAIN],
+    supportsStage8fControls: false,
+    supportsPriorityControls: false,
+    supportsPortalV050Controls: false,
+  };
+  const base = { ...initialIntakeFormRules(ctx), expiresAtIso: '2026-12-30T00:00:00.000Z' };
+
+  const offset = buildIntakeSubmitPayload({ ...base, childExpiry: { mode: 'follow_mother', offsetDays: 3 } }, ctx, now);
+  assert.deepEqual(offset, {
+    ok: false,
+    error: '当前数据库尚未升级至 v0.5.0，暂不支持子链接前后天数偏移，请将偏移调回 0 天。',
+  });
+
+  // Exact datetime is rejected instead of being silently downgraded to `never`.
+  const exactAt = buildIntakeSubmitPayload(
+    { ...base, childExpiry: { mode: 'custom', days: 0, exactAt: '2026-12-20T00:00:00.000Z' } },
+    ctx,
+    now,
+  );
+  assert.deepEqual(exactAt, {
+    ok: false,
+    error: '当前数据库尚未升级至 v0.5.0，暂不支持为派生子链接指定具体日期时间，请改用天数或长期有效。',
+  });
+
+  const displayError = '当前数据库尚未升级至 v0.5.0，暂不支持修改公开招单页名称显隐开关，请保持默认设置。';
+  assert.deepEqual(buildIntakeSubmitPayload({ ...base, showTeamName: true }, ctx, now), { ok: false, error: displayError });
+  assert.deepEqual(buildIntakeSubmitPayload({ ...base, showEventName: false }, ctx, now), { ok: false, error: displayError });
+
+  const defaults = buildIntakeSubmitPayload(base, ctx, now);
+  assert.equal(defaults.ok, true);
+  if (defaults.ok) {
+    assert.equal(defaults.payload.childExpiryMode, 'inherit');
+    assert.equal(defaults.payload.childExpiryDays, null);
+    assert.equal('showTeamName' in defaults.payload, false);
+    assert.equal('showEventName' in defaults.payload, false);
+  }
+
+  const longTerm = buildIntakeSubmitPayload({ ...base, childExpiry: { mode: 'custom', days: 0, exactAt: null } }, ctx, now);
+  assert.equal(longTerm.ok, true);
+  if (longTerm.ok) assert.equal(longTerm.payload.childExpiryMode, 'never');
 });
 
 test('IntakeDefaultsEditor renders +10人 stepper, chevron-collapsed visit limit with placeholder, 3 verification tabs, and manager cards show child expiry without legacy checkboxes', () => {

@@ -29,6 +29,7 @@ import {
   decodeIntakeDefaults,
   decodeRecoveryPinStatus,
   DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS,
+  isCustomerPortalIntakeChildExpiryMode,
   sameCustomerPortalIntakeDefaults,
   validateIntakeDefaultsInput,
   type CustomerPortalCustomerIdentity,
@@ -133,13 +134,35 @@ export type CustomerPortalEventSettings = {
   sourceProfileName: string | null;
   updatedAt: string | null;
 };
+export type CustomerPortalProfileScopeKind = 'existing_customer' | 'new_customer' | 'public_intake';
+export type CustomerPortalProfileExpiryMode = 'days' | 'never' | 'exact_datetime' | 'until_event_end';
+
+export function isCustomerPortalProfileScopeKind(value: unknown): value is CustomerPortalProfileScopeKind {
+  return value === 'existing_customer' || value === 'new_customer' || value === 'public_intake';
+}
+
+export function isCustomerPortalProfileExpiryMode(value: unknown): value is CustomerPortalProfileExpiryMode {
+  return value === 'days' || value === 'never' || value === 'exact_datetime' || value === 'until_event_end';
+}
+
 export type CustomerPortalProfile = {
   profileId: string;
+  sourceEventId?: string;
+  sourceEventName?: string;
+  scopeKind?: CustomerPortalProfileScopeKind;
   name: string;
   description: string;
   isDefault: boolean;
   accessMode: CustomerPortalAccessMode;
   defaultExpiryDays: number | null;
+  expiryMode?: CustomerPortalProfileExpiryMode;
+  expiryExactAt?: string | null;
+  intakeChildExpiryMode?: CustomerPortalIntakeChildExpiryMode;
+  intakeChildExpiryOffsetDays?: number;
+  intakeChildExpiryDays?: number | null;
+  intakeChildExpiryExactAt?: string | null;
+  intakeShowTeamName?: boolean;
+  intakeShowEventName?: boolean;
   allowRealtimeImport: boolean;
   cutoffLocked: boolean;
   showProductQuickPresets: boolean;
@@ -167,11 +190,20 @@ export type CustomerPortalUpdateEventSettingsInput = {
 export type CustomerPortalSaveProfileInput = {
   profileId?: string | null;
   expectedRevision?: number | null;
+  scopeKind?: CustomerPortalProfileScopeKind;
   name: string;
   description?: string;
   isDefault?: boolean;
   accessMode?: CustomerPortalAccessMode;
   defaultExpiryDays?: number | null;
+  expiryMode?: CustomerPortalProfileExpiryMode;
+  expiryExactAt?: string | null;
+  intakeChildExpiryMode?: CustomerPortalIntakeChildExpiryMode;
+  intakeChildExpiryOffsetDays?: number;
+  intakeChildExpiryDays?: number | null;
+  intakeChildExpiryExactAt?: string | null;
+  intakeShowTeamName?: boolean;
+  intakeShowEventName?: boolean;
   allowRealtimeImport?: boolean;
   cutoffLocked?: boolean;
   showProductQuickPresets?: boolean;
@@ -342,13 +374,18 @@ export type CustomerPortalLinksResponse = {
   supportsPriorityControls: boolean;
   supportsPublicIntake?: boolean;
   supportsIntakeUntilEventEnd?: boolean;
+  supportsPortalV050Controls?: boolean;
+  teamName?: string;
+  eventStartsAt?: string | null;
   eventEndsAt?: string | null;
+  eventDays?: string[];
   isTeamMember: boolean;
   supportsStage8fControls: boolean;
   supportsStage8mControls?: boolean;
   supportsProductQuickPresets?: boolean;
   eventSettings: CustomerPortalEventSettings;
   profiles: CustomerPortalProfile[];
+  teamProfiles?: CustomerPortalProfile[];
   chatRooms: CustomerPortalChatRoomOption[];
   intakeLinks?: CustomerPortalTypedIntakeLinkSummary[];
   eventId: string;
@@ -376,6 +413,7 @@ export type CustomerPortalInfo = {
   identity?: CustomerPortalCustomerIdentity | null;
   recoveryPin?: CustomerPortalRecoveryPinStatus | null;
   linkId: string;
+  showEventName?: boolean;
   eventName: string;
   eventStatus: CustomerPortalEventStatus;
   eventClosed: boolean;
@@ -1299,6 +1337,10 @@ function decodeEventSettings(value: unknown, message: string): CustomerPortalEve
   return result;
 }
 
+function isOffsetDays(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= -365 && value <= 365;
+}
+
 function decodeProfile(value: unknown, message: string): CustomerPortalProfile {
   const row = asRecord(value, message);
   const notice = decodeNotice(row.notice, message);
@@ -1310,9 +1352,57 @@ function decodeProfile(value: unknown, message: string): CustomerPortalProfile {
     || typeof showProductQuickPresets !== 'boolean'
     || !isPortalCounter(row.revision) || row.revision < 1 || !isTimestamp(row.updatedAt)
     || notice.version > row.revision) throw new Error(message);
+  const decodedDefaultExpiryDays = expiryDays(row.defaultExpiryDays, message);
+
+  if (row.sourceEventId !== undefined && !isUuid(row.sourceEventId)) throw new Error(message);
+  if (row.sourceEventName !== undefined && typeof row.sourceEventName !== 'string') throw new Error(message);
+  if (row.scopeKind !== undefined && !isCustomerPortalProfileScopeKind(row.scopeKind)) throw new Error(message);
+  if (row.expiryMode !== undefined && !isCustomerPortalProfileExpiryMode(row.expiryMode)) throw new Error(message);
+  if (row.expiryExactAt !== undefined && row.expiryExactAt !== null && !isTimestamp(row.expiryExactAt)) throw new Error(message);
+  if (row.expiryMode !== undefined) {
+    if ((row.expiryMode === 'days') !== (decodedDefaultExpiryDays !== null)) throw new Error(message);
+    if ((row.expiryMode === 'exact_datetime') !== (row.expiryExactAt !== null && row.expiryExactAt !== undefined)) throw new Error(message);
+  }
+  if (row.intakeChildExpiryMode !== undefined && !isCustomerPortalIntakeChildExpiryMode(row.intakeChildExpiryMode)) {
+    throw new Error(message);
+  }
+  if (row.intakeChildExpiryOffsetDays !== undefined && !isOffsetDays(row.intakeChildExpiryOffsetDays)) {
+    throw new Error(message);
+  }
+  const decodedIntakeChildDays = row.intakeChildExpiryDays === undefined
+    ? undefined
+    : expiryDays(row.intakeChildExpiryDays, message);
+  if (row.intakeChildExpiryExactAt !== undefined && row.intakeChildExpiryExactAt !== null && !isTimestamp(row.intakeChildExpiryExactAt)) {
+    throw new Error(message);
+  }
+  if (row.intakeChildExpiryMode !== undefined) {
+    const childMode = row.intakeChildExpiryMode;
+    const childDays = decodedIntakeChildDays ?? null;
+    const childExact = (row.intakeChildExpiryExactAt as string | null | undefined) ?? null;
+    const childOffset = (row.intakeChildExpiryOffsetDays as number | undefined) ?? 0;
+    if (childDays !== null && childExact !== null) throw new Error(message);
+    if (childMode === 'days' && childDays === null) throw new Error(message);
+    if (childMode !== 'days' && childMode !== 'custom' && (childDays !== null || childExact !== null)) throw new Error(message);
+    if (childMode !== 'follow_mother' && childMode !== 'inherit' && childOffset !== 0) throw new Error(message);
+  }
+  if (row.intakeShowTeamName !== undefined && typeof row.intakeShowTeamName !== 'boolean') throw new Error(message);
+  if (row.intakeShowEventName !== undefined && typeof row.intakeShowEventName !== 'boolean') throw new Error(message);
+
   return {
-    profileId: row.profileId, name: profileName(row.name, message), description: portalText(row.description, 300, true, false, message),
-    isDefault: row.isDefault, accessMode: row.accessMode as CustomerPortalAccessMode, defaultExpiryDays: expiryDays(row.defaultExpiryDays, message),
+    profileId: row.profileId,
+    ...(row.sourceEventId === undefined ? {} : { sourceEventId: row.sourceEventId }),
+    ...(row.sourceEventName === undefined ? {} : { sourceEventName: row.sourceEventName }),
+    ...(row.scopeKind === undefined ? {} : { scopeKind: row.scopeKind }),
+    name: profileName(row.name, message), description: portalText(row.description, 300, true, false, message),
+    isDefault: row.isDefault, accessMode: row.accessMode as CustomerPortalAccessMode, defaultExpiryDays: decodedDefaultExpiryDays,
+    ...(row.expiryMode === undefined ? {} : { expiryMode: row.expiryMode }),
+    ...(row.expiryExactAt === undefined ? {} : { expiryExactAt: row.expiryExactAt as string | null }),
+    ...(row.intakeChildExpiryMode === undefined ? {} : { intakeChildExpiryMode: row.intakeChildExpiryMode }),
+    ...(row.intakeChildExpiryOffsetDays === undefined ? {} : { intakeChildExpiryOffsetDays: row.intakeChildExpiryOffsetDays }),
+    ...(decodedIntakeChildDays === undefined ? {} : { intakeChildExpiryDays: decodedIntakeChildDays }),
+    ...(row.intakeChildExpiryExactAt === undefined ? {} : { intakeChildExpiryExactAt: row.intakeChildExpiryExactAt as string | null }),
+    ...(row.intakeShowTeamName === undefined ? {} : { intakeShowTeamName: row.intakeShowTeamName }),
+    ...(row.intakeShowEventName === undefined ? {} : { intakeShowEventName: row.intakeShowEventName }),
     allowRealtimeImport, cutoffLocked, showProductQuickPresets,
     ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
     ...(row.intakeDefaults === undefined ? {} : { intakeDefaults: decodeIntakeDefaults(row.intakeDefaults, message) }),
@@ -1500,7 +1590,9 @@ const INTAKE_STATUSES = new Set<CustomerPortalIntakeStatus>([
   'active', 'full', 'visit_limit_reached', 'expired', 'revoked',
 ]);
 const INTAKE_VERIFICATION_MODES = new Set<CustomerPortalIntakeVerificationMode>(['none', 'passcode', 'qa']);
-const INTAKE_CHILD_EXPIRY_MODES = new Set<CustomerPortalIntakeChildExpiryMode>(['inherit', 'until_event_end', 'days', 'never']);
+const INTAKE_CHILD_EXPIRY_MODES = new Set<CustomerPortalIntakeChildExpiryMode>([
+  'inherit', 'follow_mother', 'until_event_end', 'days', 'never', 'custom',
+]);
 
 export function decodeCustomerPortalIntakeLinkSummary(
   value: unknown,
@@ -1508,6 +1600,10 @@ export function decodeCustomerPortalIntakeLinkSummary(
 ): CustomerPortalTypedIntakeLinkSummary {
   const row = asRecord(value, message);
   const rawToken = row.token === undefined ? null : row.token;
+  const childExpiryOffsetDays = row.childExpiryOffsetDays === undefined ? 0 : row.childExpiryOffsetDays;
+  const childExpiryExactAt = row.childExpiryExactAt === undefined ? null : row.childExpiryExactAt;
+  const showTeamName = row.showTeamName === undefined ? false : row.showTeamName;
+  const showEventName = row.showEventName === undefined ? true : row.showEventName;
   if (
     !isUuid(row.intakeId)
     || typeof row.label !== 'string'
@@ -1526,8 +1622,11 @@ export function decodeCustomerPortalIntakeLinkSummary(
     || !Array.isArray(row.answers) || !row.answers.every(a => typeof a === 'string')
     || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
     || !INTAKE_CHILD_EXPIRY_MODES.has(row.childExpiryMode as CustomerPortalIntakeChildExpiryMode)
-    || (row.childExpiryMode === 'days') !== (row.childExpiryDays !== null)
     || (row.childExpiryDays !== null && (!isNonNegativeSafeInt(row.childExpiryDays) || row.childExpiryDays < 1 || row.childExpiryDays > 365))
+    || !isOffsetDays(childExpiryOffsetDays)
+    || (childExpiryExactAt !== null && !isTimestamp(childExpiryExactAt))
+    || typeof showTeamName !== 'boolean'
+    || typeof showEventName !== 'boolean'
     || (row.allowRealtimeImportOverride !== null && typeof row.allowRealtimeImportOverride !== 'boolean')
     || typeof row.cutoffLocked !== 'boolean'
     || typeof row.chatPermissionsOverride !== 'boolean'
@@ -1538,6 +1637,17 @@ export function decodeCustomerPortalIntakeLinkSummary(
     || !isPortalCounter(row.revision) || row.revision < 1
   ) {
     throw new Error(message);
+  }
+  const childExpiryMode = row.childExpiryMode as CustomerPortalIntakeChildExpiryMode;
+  const childExpiryDays = row.childExpiryDays as number | null;
+  if (childExpiryMode === 'days') {
+    if (childExpiryDays === null || childExpiryExactAt !== null || childExpiryOffsetDays !== 0) throw new Error(message);
+  } else if (childExpiryMode === 'custom') {
+    if ((childExpiryDays !== null && childExpiryExactAt !== null) || childExpiryOffsetDays !== 0) throw new Error(message);
+  } else if (childExpiryMode === 'follow_mother' || childExpiryMode === 'inherit') {
+    if (childExpiryDays !== null || childExpiryExactAt !== null) throw new Error(message);
+  } else {
+    if (childExpiryDays !== null || childExpiryExactAt !== null || childExpiryOffsetDays !== 0) throw new Error(message);
   }
   const fieldPolicyOverride = row.fieldPolicyOverride == null ? null : decodeFieldPolicy(row.fieldPolicyOverride, message);
   const effectiveFieldPolicy = decodeFieldPolicy(row.effectiveFieldPolicy, message);
@@ -1570,8 +1680,12 @@ export function decodeCustomerPortalIntakeLinkSummary(
     passcode: row.passcode,
     answers: [...row.answers],
     accessMode: row.accessMode as CustomerPortalAccessMode,
-    childExpiryMode: row.childExpiryMode as CustomerPortalIntakeChildExpiryMode,
-    childExpiryDays: row.childExpiryDays as number | null,
+    childExpiryMode,
+    childExpiryDays,
+    childExpiryOffsetDays,
+    childExpiryExactAt: childExpiryExactAt as string | null,
+    showTeamName,
+    showEventName,
     allowRealtimeImportOverride: row.allowRealtimeImportOverride as boolean | null,
     cutoffLocked: row.cutoffLocked,
     showProductQuickPresets,
@@ -1596,8 +1710,13 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   const row = asRecord(value, message);
   const supportsIntakeUntilEventEnd = row.eventEndsAt !== undefined && Array.isArray(row.extendedIntakeLinks);
   if (row.eventId !== expectedEventId
+    || (row.teamName !== undefined && typeof row.teamName !== 'string')
+    || (row.eventStartsAt !== undefined && row.eventStartsAt !== null && !isTimestamp(row.eventStartsAt))
     || (row.eventEndsAt !== undefined && row.eventEndsAt !== null && !isTimestamp(row.eventEndsAt))
+    || (row.eventDays !== undefined && (!Array.isArray(row.eventDays) || !row.eventDays.every(isCalendarDay)))
+    || (row.teamProfiles !== undefined && !Array.isArray(row.teamProfiles))
     || (row.extendedIntakeLinks !== undefined && !Array.isArray(row.extendedIntakeLinks))
+    || (row.v050IntakeLinks !== undefined && !Array.isArray(row.v050IntakeLinks))
     || typeof row.eventName !== 'string' || !row.eventName.trim()
     || !EVENT_STATUSES.has(row.eventStatus as CustomerPortalEventStatus)
     || !Array.isArray(row.customers)
@@ -1702,26 +1821,69 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
       })();
 
   const { isTeamMember = false, profiles: rawProfiles = [] } = row;
-  if (typeof isTeamMember !== 'boolean' || !Array.isArray(rawProfiles) || rawProfiles.length > 30) throw new Error(message);
+  if (typeof isTeamMember !== 'boolean' || !Array.isArray(rawProfiles) || rawProfiles.length > 90) throw new Error(message);
   const profiles = rawProfiles.map(profile => decodeProfile(profile, message));
-  if (new Set(profiles.map(profile => profile.profileId)).size !== profiles.length
-    || profiles.filter(profile => profile.isDefault).length > 1) throw new Error(message);
+  if (new Set(profiles.map(profile => profile.profileId)).size !== profiles.length) throw new Error(message);
+  const scopeCounts = new Map<CustomerPortalProfileScopeKind, number>();
+  const scopeDefaults = new Map<CustomerPortalProfileScopeKind, number>();
+  for (const profile of profiles) {
+    const scope = profile.scopeKind ?? 'existing_customer';
+    const nextCount = (scopeCounts.get(scope) ?? 0) + 1;
+    if (nextCount > 30) throw new Error(message);
+    scopeCounts.set(scope, nextCount);
+    if (profile.isDefault) {
+      const nextDefaults = (scopeDefaults.get(scope) ?? 0) + 1;
+      if (nextDefaults > 1) throw new Error(message);
+      scopeDefaults.set(scope, nextDefaults);
+    }
+  }
+  const teamProfiles = row.teamProfiles === undefined
+    ? undefined
+    : (() => {
+        const decoded = (row.teamProfiles as unknown[]).map(profile => decodeProfile(profile, message));
+        if (new Set(decoded.map(profile => profile.profileId)).size !== decoded.length) throw new Error(message);
+        const eventScopeDefaults = new Map<string, number>();
+        for (const profile of decoded) {
+          if (profile.isDefault) {
+            const key = `${(profile.sourceEventId ?? expectedEventId).toLowerCase()}:${profile.scopeKind ?? 'existing_customer'}`;
+            const nextDefaults = (eventScopeDefaults.get(key) ?? 0) + 1;
+            if (nextDefaults > 1) throw new Error(message);
+            eventScopeDefaults.set(key, nextDefaults);
+          }
+        }
+        return decoded;
+      })();
   const chatRooms = decodeChatRoomOptions(row.chatRooms, message);
   const eventSettingsRaw = isRecord(row.eventSettings) ? row.eventSettings : null;
   const supportsStage8fControls = Array.isArray(row.chatRooms)
     || typeof eventSettingsRaw?.allowRealtimeImport === 'boolean';
-  const rawIntakeLinks = Array.isArray(row.extendedIntakeLinks) ? row.extendedIntakeLinks : row.intakeLinks;
+  const rawIntakeLinks = Array.isArray(row.v050IntakeLinks)
+    ? row.v050IntakeLinks
+    : Array.isArray(row.extendedIntakeLinks)
+      ? row.extendedIntakeLinks
+      : row.intakeLinks;
   const supportsPublicIntake = Array.isArray(rawIntakeLinks);
   const intakeLinks: CustomerPortalTypedIntakeLinkSummary[] = supportsPublicIntake
     ? rawIntakeLinks.map(entry => decodeCustomerPortalIntakeLinkSummary(entry, message))
     : [];
+  const supportsPortalV050Controls = teamProfiles !== undefined
+    && Array.isArray(row.v050IntakeLinks)
+    && row.teamName !== undefined
+    && row.eventStartsAt !== undefined
+    && row.eventDays !== undefined;
   return {
     isTeamMember, supportsStage8fControls, supportsStage8mControls: Array.isArray(eventSettingsRaw?.defaultChatPermissions),
     supportsProductQuickPresets: typeof eventSettingsRaw?.showProductQuickPresets === 'boolean',
     supportsPublicIntake, intakeLinks,
     supportsIntakeUntilEventEnd,
+    supportsPortalV050Controls,
+    ...(row.teamName !== undefined ? { teamName: row.teamName as string } : {}),
+    ...(row.eventStartsAt !== undefined ? { eventStartsAt: row.eventStartsAt as string | null } : {}),
     ...(row.eventEndsAt !== undefined ? { eventEndsAt: row.eventEndsAt as string | null } : {}),
-    profiles, chatRooms,
+    ...(row.eventDays !== undefined ? { eventDays: [...(row.eventDays as string[])] } : {}),
+    profiles,
+    ...(teamProfiles !== undefined ? { teamProfiles } : {}),
+    chatRooms,
     eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,
     eventName: row.eventName,
@@ -1857,8 +2019,10 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   const allowRealtimeImport = portalRaw.allowRealtimeImport === undefined ? true : portalRaw.allowRealtimeImport;
   const cutoffLocked = portalRaw.cutoffLocked === undefined ? false : portalRaw.cutoffLocked;
   const writeLockReason = portalRaw.writeLockReason === undefined ? null : portalRaw.writeLockReason;
+  const showEventName = portalRaw.showEventName === undefined ? true : portalRaw.showEventName;
   if (!isUuid(portalRaw.linkId)
-    || typeof portalRaw.eventName !== 'string' || !portalRaw.eventName.trim()
+    || typeof showEventName !== 'boolean'
+    || typeof portalRaw.eventName !== 'string' || (showEventName && !portalRaw.eventName.trim())
     || !EVENT_STATUSES.has(portalRaw.eventStatus as CustomerPortalEventStatus)
     || (portalRaw.chatImagesSupported !== undefined && typeof portalRaw.chatImagesSupported !== 'boolean')
     || typeof portalRaw.eventClosed !== 'boolean'
@@ -1923,7 +2087,8 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
     hasValidCustomerName,
     chatRooms,
     linkId: portalRaw.linkId,
-    eventName: portalRaw.eventName,
+    ...(portalRaw.showEventName === undefined ? {} : { showEventName }),
+    eventName: showEventName ? portalRaw.eventName : '',
     eventStatus,
     eventClosed: portalRaw.eventClosed,
     eventFinalized: portalRaw.eventFinalized,
@@ -3616,21 +3781,111 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
 export async function saveCustomerPortalProfile(scope: TaskManagementScope, input: CustomerPortalSaveProfileInput,
   operationId: string, signal: AbortSignal): Promise<CustomerPortalProfile> {
   const message = '活动设定档资料无效。';
+  if ('label' in input && (input as Record<string, unknown>).label !== undefined) throw new Error(message);
   const { profileId = null, expectedRevision = null } = input;
   if (profileId === null ? expectedRevision !== null
     : !isUuid(profileId) || !isPortalCounter(expectedRevision) || expectedRevision < 1) throw new Error(message);
   const { isDefault = false, accessMode = 'editable', defaultExpiryDays = null } = input;
   if (typeof isDefault !== 'boolean' || !ACCESS_MODES.has(accessMode)
+    || (input.scopeKind !== undefined && !isCustomerPortalProfileScopeKind(input.scopeKind))
+    || (input.expiryMode !== undefined && !isCustomerPortalProfileExpiryMode(input.expiryMode))
+    || (input.expiryExactAt !== undefined && input.expiryExactAt !== null && !isTimestamp(input.expiryExactAt))
+    || (input.intakeChildExpiryMode !== undefined && !isCustomerPortalIntakeChildExpiryMode(input.intakeChildExpiryMode))
+    || (input.intakeChildExpiryOffsetDays !== undefined && !isOffsetDays(input.intakeChildExpiryOffsetDays))
+    || (input.intakeChildExpiryExactAt !== undefined && input.intakeChildExpiryExactAt !== null && !isTimestamp(input.intakeChildExpiryExactAt))
+    || (input.intakeShowTeamName !== undefined && typeof input.intakeShowTeamName !== 'boolean')
+    || (input.intakeShowEventName !== undefined && typeof input.intakeShowEventName !== 'boolean')
     || (input.allowRealtimeImport !== undefined && typeof input.allowRealtimeImport !== 'boolean')
     || (input.cutoffLocked !== undefined && typeof input.cutoffLocked !== 'boolean')
     || (input.showProductQuickPresets !== undefined && typeof input.showProductQuickPresets !== 'boolean')) throw new Error(message);
+
+  let resolvedDefaultExpiryDays: number | null;
+  let resolvedExpiryExactAt: string | null | undefined = input.expiryExactAt;
+  if (input.expiryMode !== undefined) {
+    if (input.expiryMode === 'days') {
+      resolvedDefaultExpiryDays = expiryDays(defaultExpiryDays, message);
+      if (resolvedDefaultExpiryDays === null) throw new Error(message);
+      if (input.expiryExactAt !== undefined && input.expiryExactAt !== null) throw new Error(message);
+      resolvedExpiryExactAt = null;
+    } else if (input.expiryMode === 'exact_datetime') {
+      if (typeof input.expiryExactAt !== 'string' || !isTimestamp(input.expiryExactAt)) throw new Error(message);
+      resolvedDefaultExpiryDays = null;
+      resolvedExpiryExactAt = input.expiryExactAt;
+    } else {
+      if (input.expiryExactAt !== undefined && input.expiryExactAt !== null) throw new Error(message);
+      resolvedDefaultExpiryDays = null;
+      resolvedExpiryExactAt = null;
+    }
+  } else {
+    if (input.expiryExactAt !== undefined && input.expiryExactAt !== null) throw new Error(message);
+    resolvedDefaultExpiryDays = expiryDays(defaultExpiryDays, message);
+  }
+
+  let resolvedIntakeChildDays: number | null | undefined;
+  let resolvedIntakeChildOffsetDays: number | undefined;
+  let resolvedIntakeChildExactAt: string | null | undefined;
+  if (input.intakeChildExpiryMode !== undefined) {
+    const childMode = input.intakeChildExpiryMode;
+    if (childMode === 'days') {
+      const days = expiryDays(input.intakeChildExpiryDays ?? null, message);
+      if (days === null) throw new Error(message);
+      if (input.intakeChildExpiryExactAt !== undefined && input.intakeChildExpiryExactAt !== null) throw new Error(message);
+      resolvedIntakeChildDays = days;
+      resolvedIntakeChildExactAt = null;
+      resolvedIntakeChildOffsetDays = 0;
+    } else if (childMode === 'custom') {
+      const exactAt = input.intakeChildExpiryExactAt ?? null;
+      const rawDays = input.intakeChildExpiryDays ?? null;
+      if (exactAt !== null && rawDays !== null && rawDays !== 0) throw new Error(message);
+      if (exactAt !== null) {
+        resolvedIntakeChildExactAt = exactAt;
+        resolvedIntakeChildDays = null;
+      } else {
+        resolvedIntakeChildExactAt = null;
+        if (rawDays === null || rawDays === 0) {
+          resolvedIntakeChildDays = null;
+        } else {
+          resolvedIntakeChildDays = expiryDays(rawDays, message);
+        }
+      }
+      resolvedIntakeChildOffsetDays = 0;
+    } else if (childMode === 'follow_mother' || childMode === 'inherit') {
+      if (input.intakeChildExpiryDays !== undefined && input.intakeChildExpiryDays !== null) throw new Error(message);
+      if (input.intakeChildExpiryExactAt !== undefined && input.intakeChildExpiryExactAt !== null) throw new Error(message);
+      resolvedIntakeChildDays = null;
+      resolvedIntakeChildExactAt = null;
+      resolvedIntakeChildOffsetDays = input.intakeChildExpiryOffsetDays ?? 0;
+    } else {
+      if (input.intakeChildExpiryDays !== undefined && input.intakeChildExpiryDays !== null) throw new Error(message);
+      if (input.intakeChildExpiryExactAt !== undefined && input.intakeChildExpiryExactAt !== null) throw new Error(message);
+      resolvedIntakeChildDays = null;
+      resolvedIntakeChildExactAt = null;
+      resolvedIntakeChildOffsetDays = 0;
+    }
+  } else {
+    if (input.intakeChildExpiryOffsetDays !== undefined) resolvedIntakeChildOffsetDays = input.intakeChildExpiryOffsetDays;
+    if (input.intakeChildExpiryDays !== undefined) {
+      resolvedIntakeChildDays = input.intakeChildExpiryDays === 0 ? null : expiryDays(input.intakeChildExpiryDays, message);
+    }
+    if (input.intakeChildExpiryExactAt !== undefined) resolvedIntakeChildExactAt = input.intakeChildExpiryExactAt;
+  }
+
   const validatedIntakeDefaults = input.intakeDefaults === undefined ? undefined : validateIntakeDefaultsInput(input.intakeDefaults);
   if (validatedIntakeDefaults && !validatedIntakeDefaults.ok) throw new Error(validatedIntakeDefaults.error);
   const row = await portalSettingsRequest(scope, 'save_customer_portal_profile', {
     p_profile_id: profileId, p_expected_revision: expectedRevision,
     p_payload: {
+      ...(input.scopeKind === undefined ? {} : { scopeKind: input.scopeKind }),
       name: profileName(input.name, message, true), description: portalText(input.description ?? '', 300, true, false, message),
-      isDefault, accessMode, defaultExpiryDays: expiryDays(defaultExpiryDays, message),
+      isDefault, accessMode, defaultExpiryDays: resolvedDefaultExpiryDays,
+      ...(input.expiryMode === undefined ? {} : { expiryMode: input.expiryMode }),
+      ...(resolvedExpiryExactAt === undefined ? {} : { expiryExactAt: resolvedExpiryExactAt }),
+      ...(input.intakeChildExpiryMode === undefined ? {} : { intakeChildExpiryMode: input.intakeChildExpiryMode }),
+      ...(resolvedIntakeChildOffsetDays === undefined ? {} : { intakeChildExpiryOffsetDays: resolvedIntakeChildOffsetDays }),
+      ...(resolvedIntakeChildDays === undefined ? {} : { intakeChildExpiryDays: resolvedIntakeChildDays }),
+      ...(resolvedIntakeChildExactAt === undefined ? {} : { intakeChildExpiryExactAt: resolvedIntakeChildExactAt }),
+      ...(input.intakeShowTeamName === undefined ? {} : { intakeShowTeamName: input.intakeShowTeamName }),
+      ...(input.intakeShowEventName === undefined ? {} : { intakeShowEventName: input.intakeShowEventName }),
       ...(input.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: chatPermissionInput(input.defaultChatPermissions) }),
       ...(input.allowRealtimeImport === undefined ? {} : { allowRealtimeImport: input.allowRealtimeImport }),
       ...(input.cutoffLocked === undefined ? {} : { cutoffLocked: input.cutoffLocked }),

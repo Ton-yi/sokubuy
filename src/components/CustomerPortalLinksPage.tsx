@@ -79,24 +79,39 @@ import {
   sameCustomerPortalChatPermissions,
   summarizePortalChatPermissions,
   type CustomerPortalProfile,
+  type CustomerPortalProfileExpiryMode,
+  type CustomerPortalProfileScopeKind,
   type CustomerPortalTypedIntakeLinkSummary,
 } from '../lib/customer-portal.ts';
 import {
   buildCustomerPortalIntakeUrl,
   createCustomerPortalIntakeLink,
   updateCustomerPortalIntakeLink,
-  type CustomerPortalIntakeChildExpiryMode,
   type CustomerPortalIntakeLinkPayloadInput,
 } from '../lib/customer-portal-intake.ts';
-import { expiryDaysToState, resolveExpiryDays, tryResolveExpiryDays, type ExpiryDaysChoice } from '../lib/customer-portal-settings.ts';
+import {
+  expiryDaysToState,
+  resolveExpiryDays,
+  resolveProfileExactDateTimeForEvent,
+  sanitizeCrossEventNoticeImages,
+  tryResolveExpiryDays,
+  type ExpiryDaysChoice,
+} from '../lib/customer-portal-settings.ts';
 import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
+import { ChildLinkExpiryTabs, FrostedDateTimePicker } from './FrostedDateTimePicker.tsx';
+import { MarkdownModeToggle, SafeMarkdown, type MarkdownEditorMode } from './SafeMarkdown.tsx';
+import {
+  DEFAULT_CHILD_LINK_EXPIRY,
+  fromChildExpiryDbFields,
+  isValidIsoDateTime,
+  toChildExpiryDbFields,
+  type ChildLinkExpiryValue,
+} from '../lib/frosted-datetime-model.ts';
 import {
   CustomerPortalIntakeManager,
   IntakeDefaultsEditor,
   IntakeQuotaField,
   IntakeVerificationField,
-  describeUntilEventEndHint,
-  type IntakeChildExpiryModeOption,
 } from './CustomerPortalIntakeManager.tsx';
 import {
   normalizeIntakeDefaults,
@@ -417,11 +432,6 @@ function isExpiringWithinDays(value: string | null | undefined, windowMs = EXPIR
   return Number.isFinite(target) && target > now && target <= now + windowMs;
 }
 
-function localInputValue(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 function resolveExpiry(choice: Expiry, custom: string): string | null {
   if (choice === 'none') return null;
   if (choice === 'custom') {
@@ -469,16 +479,11 @@ function validateNoticeInput(notice: CustomerPortalNoticeInput): string | null {
 }
 
 function defaultExpiryDaysToLinkExpiry(days: number | null): { expiry: Expiry; custom: string } {
-  if (days === null) {
-    return { expiry: 'none', custom: localInputValue(new Date(Date.now() + 14 * DAY_MS)) };
-  }
-  if (days === 7) {
-    return { expiry: '7d', custom: localInputValue(new Date(Date.now() + 14 * DAY_MS)) };
-  }
-  if (days === 30) {
-    return { expiry: '30d', custom: localInputValue(new Date(Date.now() + 14 * DAY_MS)) };
-  }
-  return { expiry: 'custom', custom: localInputValue(new Date(Date.now() + days * DAY_MS)) };
+  const fallback = new Date(Date.now() + 14 * DAY_MS).toISOString();
+  if (days === null) return { expiry: 'none', custom: fallback };
+  if (days === 7) return { expiry: '7d', custom: fallback };
+  if (days === 30) return { expiry: '30d', custom: fallback };
+  return { expiry: 'custom', custom: new Date(Date.now() + days * DAY_MS).toISOString() };
 }
 
 function summarizeNoticeShort(
@@ -716,6 +721,9 @@ function ExpiryControl({
   keepLabel,
   keepHint,
   idPrefix,
+  defaultAnchorIso,
+  eventStartDate,
+  eventEndDate,
 }: {
   value: EditExpiry;
   onChange: (value: EditExpiry) => void;
@@ -726,7 +734,12 @@ function ExpiryControl({
   keepLabel?: string;
   keepHint?: string;
   idPrefix: string;
+  defaultAnchorIso?: string | null;
+  eventStartDate?: string | null;
+  eventEndDate?: string | null;
 }) {
+  // `custom` may hold a full ISO string or a legacy local `YYYY-MM-DDTHH:mm`; hand the picker a real ISO instant.
+  const customIso = isValidIsoDateTime(custom) ? new Date(custom).toISOString() : null;
   return (
     <div className="portal-page__field">
       <div className="portal-page__inline-row">
@@ -750,15 +763,20 @@ function ExpiryControl({
         </div>
       </div>
       {value === 'custom' && (
-        <label className="portal-page__field">
-          <span>到期时间（本机时区）</span>
-          <input
-            type="datetime-local" disabled={disabled}
-            value={custom}
-            min={localInputValue(new Date(Date.now() + 5 * 60_000))}
-            onChange={event => onCustomChange(event.currentTarget.value)}
+        <div className="portal-page__field">
+          <span id={`${idPrefix}-expiry-custom-label`}>到期时间</span>
+          <FrostedDateTimePicker
+            id={`${idPrefix}-expiry-custom`}
+            value={customIso}
+            onChange={nextIso => onCustomChange(nextIso ?? '')}
+            defaultAnchorIso={defaultAnchorIso}
+            eventStartDate={eventStartDate}
+            eventEndDate={eventEndDate}
+            placeholder="选择截止日期时间"
+            ariaLabel="到期时间"
+            disabled={disabled}
           />
-        </label>
+        </div>
       )}
       {value === 'keep' && keepHint && (
         <small className="portal-page__hint">{keepHint}</small>
@@ -1330,6 +1348,7 @@ function NoticeEditor({
   const request = useRef<AbortController | null>(null);
   const [uploadName, setUploadName] = useState('');
   const [uploadError, setUploadError] = useState('');
+  const [bodyMode, setBodyMode] = useState<MarkdownEditorMode>('edit');
   useEffect(() => () => { request.current?.abort(); onUploadingChange(false); }, [onUploadingChange]);
   const hasPreview = Boolean(value.title.trim() || value.body.trim() || images.length);
   async function handleFiles(files: File[]) {
@@ -1415,25 +1434,34 @@ function NoticeEditor({
           </div>
 
           <div className="portal-page__field">
-            <div className="portal-page__field-label-row">
+            <div className="portal-page__field-label-row portal-page__notice-body-head">
               <label htmlFor={`${idPrefix}-notice-body`}>告知正文</label>
+              <MarkdownModeToggle mode={bodyMode} onModeChange={setBodyMode} disabled={disabled} hint />
               <span className="portal-page__char-count ui-num">{[...value.body].length} / 4000</span>
             </div>
-            <div className="portal-page__notice-textarea-wrap" {...imageInputEvents(handleFiles, disabled || Boolean(uploadName))}>
-              <textarea id={`${idPrefix}-notice-body`} value={value.body} disabled={disabled}
-                placeholder="可填写截单时间、结算规则、限购或联络方式；粘贴或拖入的图片会加入告知附图"
-                onChange={event => onChange({ ...value, body: event.currentTarget.value })} />
-              <button type="button" className="portal-page__notice-upload" aria-label="上传告知附图"
-                title="上传告知附图（支持点击选择、粘贴或拖入）"
-                disabled={disabled || images.length >= CUSTOMER_PORTAL_MAX_NOTICE_IMAGES}
-                onClick={() => picker.current?.click()}><ImagePlus size={15} /></button>
-              <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
-                multiple hidden onChange={e => {
-                  const files = Array.from(e.currentTarget.files ?? []);
-                  e.currentTarget.value = '';
-                  void handleFiles(files);
-                }} />
-            </div>
+            {bodyMode === 'edit' ? (
+              <div className="portal-page__notice-textarea-wrap" {...imageInputEvents(handleFiles, disabled || Boolean(uploadName))}>
+                <textarea id={`${idPrefix}-notice-body`} value={value.body} disabled={disabled}
+                  placeholder="可填写截单时间、结算规则、限购或联络方式；粘贴或拖入的图片会加入告知附图"
+                  onChange={event => onChange({ ...value, body: event.currentTarget.value })} />
+                <button type="button" className="portal-page__notice-upload" aria-label="上传告知附图"
+                  title="上传告知附图（支持点击选择、粘贴或拖入）"
+                  disabled={disabled || images.length >= CUSTOMER_PORTAL_MAX_NOTICE_IMAGES}
+                  onClick={() => picker.current?.click()}><ImagePlus size={15} /></button>
+                <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+                  multiple hidden onChange={e => {
+                    const files = Array.from(e.currentTarget.files ?? []);
+                    e.currentTarget.value = '';
+                    void handleFiles(files);
+                  }} />
+              </div>
+            ) : (
+              <div className="portal-page__notice-md-preview" tabIndex={0}
+                aria-label="告知正文 Markdown 预览">
+                <SafeMarkdown content={value.body} compact headingOffset={2}
+                  emptyFallback={<span className="safe-markdown__empty">暂无告知正文内容</span>} />
+              </div>
+            )}
             <small className="portal-page__hint">已附 {images.length} / {CUSTOMER_PORTAL_MAX_NOTICE_IMAGES} 张</small>
             <PortalNoticeImages client={scope.client} images={images} disabled={disabled}
               onRemove={path => {
@@ -1461,7 +1489,9 @@ function NoticeEditor({
               <strong className="portal-page__notice-preview-title">
                 {value.title.trim() || '（未填写标题）'}
               </strong>
-              {value.body.trim() && <div className="portal-page__notice-preview-body">{value.body.trim()}</div>}
+              {value.body.trim() && (
+                <SafeMarkdown content={value.body.trim()} compact headingOffset={2} className="portal-page__notice-preview-body" />
+              )}
               <PortalNoticeImages client={scope.client} images={images} />
             </div>
           )}
@@ -1484,7 +1514,13 @@ type RuleContext = {
   supportsPriorityControls: boolean;
   supportsProductQuickPresets: boolean;
   supportsPublicIntake: boolean;
+  teamProfiles: readonly CustomerPortalProfile[];
+  eventStartsAt: string | null;
   eventEndsAt: string | null;
+  eventDays: readonly string[];
+  eventStartDate: string | null;
+  eventEndDate: string | null;
+  supportsPortalV050Controls: boolean;
   supportsIntakeUntilEventEnd: boolean;
   eventClosed: boolean;
   eventPriorityMode: EventPriorityMode;
@@ -1648,30 +1684,90 @@ async function saveLegacyControls(scope: TaskManagementScope, link: CustomerPort
 type LinkEditorProps = RuleContext & {
   scope: TaskManagementScope; profiles: readonly CustomerPortalProfile[]; onProfileChange: ProfileChange; onRefresh: () => void;
 };
-function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPresetBusyChange, onUploadingChange }: {
+function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPresetBusyChange, onUploadingChange,
+  scopeKind = 'existing_customer' }: {
   context: LinkEditorProps; rules: Rules; setRules: Dispatch<SetStateAction<Rules>>; link?: CustomerPortalLinkSummary;
   busy: boolean; uploads: ReturnType<typeof useDraftNoticeImages>;
   onPresetBusyChange: (busy: boolean) => void; onUploadingChange: (busy: boolean) => void;
+  scopeKind?: Extract<CustomerPortalProfileScopeKind, 'existing_customer' | 'new_customer'>;
 }) {
   const id = useId();
-  const { scope, profiles, eventSettings: defaults, chatRooms, supportsStage8fControls, supportsStage8mControls } = context;
+  const { scope, eventSettings: defaults, chatRooms, supportsStage8fControls, supportsStage8mControls } = context;
   const [preset, setPreset] = useState<CustomerPortalProfile | null>(null);
+  const [adaptedExpiryNote, setAdaptedExpiryNote] = useState('');
+  // Presets are scoped per tab: never let an existing-customer preset bleed into the new-customer tab (or vice versa).
+  const [presetScopeKind, setPresetScopeKind] = useState(scopeKind);
+  if (presetScopeKind !== scopeKind) {
+    setPresetScopeKind(scopeKind);
+    setPreset(null);
+    setAdaptedExpiryNote('');
+  }
   const patch = (changes: Partial<Rules>) => setRules(previous => ({ ...previous, ...changes }));
   const value = rulePayload(rules, context);
   const policy = value.fieldPolicyOverride ?? defaults.fieldPolicy;
   const notice = value.noticeOverride ?? defaults.notice;
   const grants = value.chatPermissions ?? activeGrants(defaults.defaultChatPermissions, chatRooms);
+  const customExpiryIso = isValidIsoDateTime(rules.customExpiry)
+    ? new Date(rules.customExpiry).toISOString()
+    : null;
+  const keepExactAt = rules.expiry === 'keep' && link?.expiresAt && isValidIsoDateTime(link.expiresAt)
+    ? link.expiresAt
+    : null;
+  const presetExpiryMode: CustomerPortalProfileExpiryMode =
+    rules.expiry === 'none' ? 'never'
+    : rules.expiry === '7d' || rules.expiry === '30d' ? 'days'
+    : rules.expiry === 'custom' ? 'exact_datetime'
+    : keepExactAt ? 'exact_datetime' : 'never';
+  const presetDefaultExpiryDays = rules.expiry === '7d' ? 7 : rules.expiry === '30d' ? 30 : null;
+  const presetExpiryExactAt = rules.expiry === 'custom' ? customExpiryIso : keepExactAt;
   const applyProfile = (profile: CustomerPortalProfile) => {
-    const mapped = defaultExpiryDaysToLinkExpiry(profile.defaultExpiryDays);
-    uploads.retain(profile.notice.images);
-    patch({ accessMode: profile.accessMode, expiry: mapped.expiry, customExpiry: mapped.custom,
+    const mode: CustomerPortalProfileExpiryMode = profile.expiryMode
+      ?? (profile.defaultExpiryDays != null ? 'days' : 'never');
+    let expiry: Expiry;
+    let customExpiry = rules.customExpiry;
+    if (mode === 'exact_datetime') {
+      const res = resolveProfileExactDateTimeForEvent({
+        exactAt: profile.expiryExactAt,
+        profileEventId: profile.sourceEventId,
+        currentEventId: scope.eventId,
+        currentEventEndsAt: context.eventEndsAt,
+      });
+      if (res.resolvedAt) {
+        expiry = 'custom';
+        customExpiry = res.resolvedAt;
+      } else {
+        expiry = 'none';
+      }
+      setAdaptedExpiryNote(res.adaptedToEventEnd
+        ? (res.resolvedAt
+          ? '原跨活动设定档的具体截止时间已过，已自动适配为本活动结束时间。'
+          : '原跨活动设定档的具体截止时间已过，且本活动未设结束时间，暂调整为不设期限。')
+        : '');
+    } else if (mode === 'until_event_end') {
+      setAdaptedExpiryNote('');
+      if (context.eventEndsAt && isValidIsoDateTime(context.eventEndsAt)) {
+        expiry = 'custom';
+        customExpiry = context.eventEndsAt;
+      } else {
+        expiry = 'none';
+      }
+    } else {
+      setAdaptedExpiryNote('');
+      const mapped = defaultExpiryDaysToLinkExpiry(mode === 'days' ? profile.defaultExpiryDays : null);
+      expiry = mapped.expiry;
+      customExpiry = mapped.custom;
+    }
+    const safeImages = sanitizeCrossEventNoticeImages(profile.notice.images, profile.sourceEventId, scope.eventId);
+    uploads.retain(safeImages);
+    patch({ accessMode: profile.accessMode, expiry, customExpiry,
       realtime: profile.allowRealtimeImport, cutoff: profile.cutoffLocked, policyMode: 'custom',
       policy: cloneFieldPolicy(profile.fieldPolicy), showProductQuickPresets: profile.showProductQuickPresets,
-      noticeMode: 'custom', notice: toNoticeInput(profile.notice),
+      noticeMode: 'custom', notice: { ...toNoticeInput(profile.notice), images: safeImages },
       chatMode: 'custom', grants: activeGrants(profile.defaultChatPermissions, chatRooms) });
   };
   const resetToInherit = () => {
     uploads.retain();
+    setAdaptedExpiryNote('');
     const next = initialRules(context);
     if (link) next.expiry = 'keep';
     setRules(next);
@@ -1691,8 +1787,12 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
     && rules.accessMode === defaults.defaultAccessMode
     && (days === defaults.defaultExpiryDays || (link && rules.expiry === 'keep'));
   return <div className="portal-page__override-section">
-    <PortalPolicyPresetBar scope={scope} profiles={profiles} selectedId={preset?.profileId ?? null} loadedPreset={preset}
-      mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode} defaultExpiryDays={days}
+    <PortalPolicyPresetBar key={scopeKind} scope={scope} profiles={context.teamProfiles} scopeKind={scopeKind}
+      selectedId={preset?.profileId ?? null} loadedPreset={preset}
+      mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode}
+      expiryMode={presetExpiryMode} expiryExactAt={presetExpiryExactAt}
+      defaultExpiryDays={context.supportsPortalV050Controls ? presetDefaultExpiryDays : days}
+      supportsPortalV050Controls={context.supportsPortalV050Controls}
       policy={policyForSubmit(policy, context.supportsPriorityControls)} notice={notice} allowRealtimeImport={value.allowRealtimeImportOverride ?? defaults.allowRealtimeImport}
       cutoffLocked={rules.cutoff} defaultChatPermissions={grants}
       showProductQuickPresets={rules.policyMode === 'custom' ? rules.showProductQuickPresets : defaults.showProductQuickPresets}
@@ -1704,12 +1804,14 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
         setPreset(profile);
       }}
       onChange={context.onProfileChange} onRefresh={context.onRefresh} onBusyChange={onPresetBusyChange} disabled={busy} />
+    {adaptedExpiryNote && <small className="portal-page__preset-note" role="status">{adaptedExpiryNote}</small>}
     <div className="portal-page__flat-sections">
       <section className="portal-page__flat-section">
         <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
         <AccessControl value={rules.accessMode} onChange={accessMode => patch({ accessMode })} idPrefix={id} disabled={busy} />
         <ExpiryControl disabled={busy} value={rules.expiry} onChange={expiry => patch({ expiry })} custom={rules.customExpiry}
           onCustomChange={customExpiry => patch({ customExpiry })} includeKeep={Boolean(link)} idPrefix={id}
+          defaultAnchorIso={context.eventEndsAt} eventStartDate={context.eventStartDate} eventEndDate={context.eventEndDate}
           keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? '保持当前（已过期）' : '保持当前到期时间'}
           keepHint={link?.expiresAt && !isFuture(link.expiresAt)
             ? `原到期时间：${formatTime(link.expiresAt)}（已过期，不调整则维持过期）` : undefined} />
@@ -1797,11 +1899,17 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
 
 export type IntakeFormRules = {
   label: string;
-  expiresAtLocal: string;
+  expiresAtIso: string | null;
   intakeDefaults: CustomerPortalIntakeDefaults;
   accessMode: CustomerPortalAccessMode;
-  childExpiryMode: IntakeChildExpiryModeOption;
-  childExpiryDays: string;
+  childExpiry: ChildLinkExpiryValue;
+  /**
+   * Legacy `until_event_end` child expiry carried over from the edited link or an applied profile.
+   * While set it wins over `childExpiry` on submit; any interaction with the child-expiry tabs clears it.
+   */
+  preservedChildExpiryMode: 'until_event_end' | null;
+  showTeamName: boolean;
+  showEventName: boolean;
   realtime: boolean | null;
   cutoff: boolean;
   policyMode: OverrideChoice;
@@ -1828,14 +1936,9 @@ export function initialIntakeFormRules(
 ): IntakeFormRules {
   const { eventSettings, chatRooms } = context;
   if (editing) {
-    let expiresAtLocal = '';
-    if (editing.expiresAt) {
-      const parsed = new Date(editing.expiresAt);
-      if (Number.isFinite(parsed.getTime())) expiresAtLocal = localInputValue(parsed);
-    }
     return {
       label: editing.label,
-      expiresAtLocal,
+      expiresAtIso: isValidIsoDateTime(editing.expiresAt) ? editing.expiresAt : null,
       intakeDefaults: normalizeIntakeDefaults({
         maxClaims: editing.maxClaims,
         maxVisits: editing.maxVisits,
@@ -1845,8 +1948,15 @@ export function initialIntakeFormRules(
         answers: editing.answers.length > 0 ? [...editing.answers] : [],
       }),
       accessMode: editing.accessMode,
-      childExpiryMode: editing.childExpiryMode,
-      childExpiryDays: String(editing.childExpiryDays ?? eventSettings.defaultExpiryDays ?? 30),
+      childExpiry: fromChildExpiryDbFields({
+        childExpiryMode: editing.childExpiryMode,
+        childExpiryOffsetDays: editing.childExpiryOffsetDays,
+        childExpiryDays: editing.childExpiryDays,
+        childExpiryExactAt: editing.childExpiryExactAt,
+      }),
+      preservedChildExpiryMode: editing.childExpiryMode === 'until_event_end' ? 'until_event_end' : null,
+      showTeamName: editing.showTeamName ?? false,
+      showEventName: editing.showEventName ?? true,
       realtime: editing.allowRealtimeImportOverride,
       cutoff: editing.cutoffLocked,
       policyMode: editing.fieldPolicyOverride ? 'custom' : 'inherit',
@@ -1863,20 +1973,17 @@ export function initialIntakeFormRules(
       ),
     };
   }
-  let defaultExpiresAtLocal = '';
-  if (context.eventEndsAt) {
-    const parsedMs = Date.parse(context.eventEndsAt);
-    if (Number.isFinite(parsedMs) && parsedMs > nowMs) {
-      defaultExpiresAtLocal = localInputValue(new Date(parsedMs));
-    }
-  }
+  const eventEndsAt = context.eventEndsAt;
+  const defaultExpiresAtIso = isValidIsoDateTime(eventEndsAt) && Date.parse(eventEndsAt) > nowMs ? eventEndsAt : null;
   return {
     label: '',
-    expiresAtLocal: defaultExpiresAtLocal,
+    expiresAtIso: defaultExpiresAtIso,
     intakeDefaults: normalizeIntakeDefaults(eventSettings.intakeDefaults),
     accessMode: eventSettings.configured ? eventSettings.defaultAccessMode : 'editable',
-    childExpiryMode: 'inherit',
-    childExpiryDays: String(eventSettings.defaultExpiryDays ?? 30),
+    childExpiry: { ...DEFAULT_CHILD_LINK_EXPIRY },
+    preservedChildExpiryMode: null,
+    showTeamName: false,
+    showEventName: true,
     realtime: null,
     cutoff: false,
     policyMode: 'inherit',
@@ -1893,20 +2000,72 @@ export function applyProfileToIntakeFormRules(
   current: IntakeFormRules,
   profile: CustomerPortalProfile,
   chatRooms: readonly CustomerPortalChatRoomOption[],
+  options?: {
+    currentEventId?: string;
+    eventEndsAt?: string | null;
+    nowMs?: number;
+    /** Called with `true` when an expired cross-event exact datetime was snapped to this event's end. */
+    onAdapted?: (adapted: boolean) => void;
+  },
 ): IntakeFormRules {
+  const currentEventId = options?.currentEventId ?? '';
+  const eventEndsAt = options?.eventEndsAt ?? null;
+  const resolveExact = (exactAt: string | null | undefined) => {
+    const res = resolveProfileExactDateTimeForEvent({
+      exactAt,
+      profileEventId: profile.sourceEventId,
+      currentEventId,
+      currentEventEndsAt: eventEndsAt,
+      nowMs: options?.nowMs,
+    });
+    if (res.adaptedToEventEnd) options?.onAdapted?.(true);
+    return res.resolvedAt;
+  };
+
+  let expiresAtIso = current.expiresAtIso;
+  if (profile.expiryMode === 'never') {
+    expiresAtIso = null;
+  } else if (profile.expiryMode === 'until_event_end') {
+    expiresAtIso = isValidIsoDateTime(eventEndsAt) ? eventEndsAt : null;
+  } else if (profile.expiryMode === 'exact_datetime') {
+    expiresAtIso = resolveExact(profile.expiryExactAt);
+  }
+
+  let childExpiry: ChildLinkExpiryValue;
+  if (profile.intakeChildExpiryMode !== undefined) {
+    if (profile.intakeChildExpiryMode === 'custom' && isValidIsoDateTime(profile.intakeChildExpiryExactAt)) {
+      childExpiry = { mode: 'custom', days: 0, exactAt: resolveExact(profile.intakeChildExpiryExactAt) };
+    } else {
+      childExpiry = fromChildExpiryDbFields({
+        childExpiryMode: profile.intakeChildExpiryMode,
+        childExpiryOffsetDays: profile.intakeChildExpiryOffsetDays,
+        childExpiryDays: profile.intakeChildExpiryDays,
+        childExpiryExactAt: profile.intakeChildExpiryExactAt,
+      });
+    }
+  } else {
+    childExpiry = profile.defaultExpiryDays == null
+      ? { mode: 'custom', days: 0, exactAt: null }
+      : { mode: 'custom', days: profile.defaultExpiryDays, exactAt: null };
+  }
+
+  const safeImages = sanitizeCrossEventNoticeImages(profile.notice.images, profile.sourceEventId, currentEventId);
   return {
     ...current,
+    expiresAtIso,
     intakeDefaults: normalizeIntakeDefaults(profile.intakeDefaults),
     accessMode: profile.accessMode,
-    childExpiryMode: profile.defaultExpiryDays == null ? 'never' : 'days',
-    childExpiryDays: String(profile.defaultExpiryDays ?? 30),
+    childExpiry,
+    preservedChildExpiryMode: profile.intakeChildExpiryMode === 'until_event_end' ? 'until_event_end' : null,
+    showTeamName: profile.intakeShowTeamName ?? false,
+    showEventName: profile.intakeShowEventName ?? true,
     realtime: profile.allowRealtimeImport,
     cutoff: profile.cutoffLocked,
     policyMode: 'custom',
     policy: cloneFieldPolicy(profile.fieldPolicy),
     showProductQuickPresets: profile.showProductQuickPresets,
     noticeMode: 'custom',
-    notice: toNoticeInput(profile.notice),
+    notice: { ...toNoticeInput(profile.notice), images: safeImages },
     chatMode: 'custom',
     grants: activeGrants(profile.defaultChatPermissions, chatRooms),
   };
@@ -1922,7 +2081,11 @@ export function isIntakeFormPureInherit(
     && rules.chatMode === 'inherit'
     && rules.realtime === null
     && !rules.cutoff
-    && rules.childExpiryMode === 'inherit'
+    && rules.childExpiry.mode === 'follow_mother'
+    && rules.childExpiry.offsetDays === 0
+    && rules.preservedChildExpiryMode === null
+    && !rules.showTeamName
+    && rules.showEventName
     && rules.accessMode === (defaults.configured ? defaults.defaultAccessMode : 'editable')
     && sameCustomerPortalIntakeDefaults(rules.intakeDefaults, defaults.intakeDefaults)
   );
@@ -1932,6 +2095,7 @@ export function buildIntakeSubmitPayload(
   rules: IntakeFormRules,
   context: Pick<RuleContext, 'chatRooms' | 'supportsStage8fControls' | 'supportsPriorityControls'> & {
     supportsProductQuickPresets?: boolean;
+    supportsPortalV050Controls?: boolean;
   },
   nowMs: number = Date.now(),
 ): { ok: true; payload: CustomerPortalIntakeLinkPayloadInput } | { ok: false; error: string } {
@@ -1942,19 +2106,65 @@ export function buildIntakeSubmitPayload(
   if (!checked.ok) return { ok: false, error: checked.error };
 
   let expiresAt: string | null = null;
-  const trimmedExpires = rules.expiresAtLocal.trim();
-  if (trimmedExpires) {
-    const parsed = new Date(trimmedExpires);
-    if (!Number.isFinite(parsed.getTime())) return { ok: false, error: '请填写有效的母链接停止领取时间。' };
-    if (parsed.getTime() <= nowMs) return { ok: false, error: '母链接停止领取时间须晚于当前时间。' };
-    expiresAt = parsed.toISOString();
+  if (rules.expiresAtIso !== null) {
+    if (!isValidIsoDateTime(rules.expiresAtIso) || Date.parse(rules.expiresAtIso) <= nowMs) {
+      return { ok: false, error: '母链接停止领取时间须晚于当前时间。' };
+    }
+    expiresAt = new Date(rules.expiresAtIso).toISOString();
   }
 
-  let childExpiryDays: number | null = null;
-  if (rules.childExpiryMode === 'days') {
-    const parsedDays = parseIntakeChildExpiryDays(rules.childExpiryDays);
-    if (parsedDays === 'invalid') return { ok: false, error: '请填写 1 至 365 之间的子链接有效期天数。' };
-    childExpiryDays = parsedDays;
+  const supportsV050 = context.supportsPortalV050Controls !== false;
+  const preservesUntilEventEnd = rules.preservedChildExpiryMode === 'until_event_end';
+  const childDb = toChildExpiryDbFields(rules.childExpiry);
+  if (!preservesUntilEventEnd) {
+    if (childDb.childExpiryExactAt !== null && Date.parse(childDb.childExpiryExactAt) <= nowMs) {
+      return { ok: false, error: '子链接自定义截止时间须晚于当前时间。' };
+    }
+    if (childDb.childExpiryMode === 'follow_mother' && expiresAt !== null
+      && Date.parse(expiresAt) + childDb.childExpiryOffsetDays * DAY_MS <= nowMs) {
+      return { ok: false, error: '派生子链接偏移后的到期时间已早于当前时间，请调小提前天数或延后母链接停止领取时间。' };
+    }
+  }
+  if (!supportsV050) {
+    // Pre-v0.5.0 databases cannot store these options; reject instead of silently downgrading them.
+    if (!preservesUntilEventEnd && childDb.childExpiryMode === 'follow_mother' && childDb.childExpiryOffsetDays !== 0) {
+      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持子链接前后天数偏移，请将偏移调回 0 天。' };
+    }
+    if (!preservesUntilEventEnd && childDb.childExpiryMode === 'custom' && childDb.childExpiryExactAt !== null) {
+      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持为派生子链接指定具体日期时间，请改用天数或长期有效。' };
+    }
+    if (rules.showTeamName || !rules.showEventName) {
+      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持修改公开招单页名称显隐开关，请保持默认设置。' };
+    }
+  }
+  type ChildExpiryFields = Pick<CustomerPortalIntakeLinkPayloadInput,
+    'childExpiryMode' | 'childExpiryDays' | 'childExpiryOffsetDays' | 'childExpiryExactAt' | 'showTeamName' | 'showEventName'>;
+  let childExpiryFields: ChildExpiryFields;
+  if (supportsV050) {
+    const displayFields = { showTeamName: rules.showTeamName, showEventName: rules.showEventName };
+    childExpiryFields = preservesUntilEventEnd
+      ? {
+          childExpiryMode: 'until_event_end',
+          childExpiryOffsetDays: 0,
+          childExpiryDays: null,
+          childExpiryExactAt: null,
+          ...displayFields,
+        }
+      : {
+          childExpiryMode: childDb.childExpiryMode,
+          childExpiryOffsetDays: childDb.childExpiryOffsetDays,
+          childExpiryDays: childDb.childExpiryDays,
+          childExpiryExactAt: childDb.childExpiryExactAt,
+          ...displayFields,
+        };
+  } else if (preservesUntilEventEnd) {
+    childExpiryFields = { childExpiryMode: 'until_event_end', childExpiryDays: null };
+  } else if (childDb.childExpiryMode === 'follow_mother') {
+    childExpiryFields = { childExpiryMode: 'inherit', childExpiryDays: null };
+  } else if (childDb.childExpiryDays !== null) {
+    childExpiryFields = { childExpiryMode: 'days', childExpiryDays: childDb.childExpiryDays };
+  } else {
+    childExpiryFields = { childExpiryMode: 'never', childExpiryDays: null };
   }
 
   const normalizedNotice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : rules.notice;
@@ -1973,8 +2183,7 @@ export function buildIntakeSubmitPayload(
     passcode: checked.value.passcode,
     answers: checked.value.answers,
     accessMode: rules.accessMode,
-    childExpiryMode: rules.childExpiryMode,
-    childExpiryDays,
+    ...childExpiryFields,
     allowRealtimeImportOverride: context.supportsStage8fControls ? rules.realtime : null,
     cutoffLocked: context.supportsStage8fControls ? rules.cutoff : false,
     fieldPolicyOverride:
@@ -2012,37 +2221,45 @@ function IntakeRuleEditor({
   onUploadingChange: (busy: boolean) => void;
 }) {
   const id = useId();
-  const { scope, profiles, eventSettings: defaults, chatRooms, supportsStage8fControls } = context;
+  const { scope, eventSettings: defaults, chatRooms, supportsStage8fControls } = context;
   const [preset, setPreset] = useState<CustomerPortalProfile | null>(null);
   const patch = (changes: Partial<IntakeFormRules>) => setRules(previous => ({ ...previous, ...changes }));
 
-  const parsedDays = parseIntakeChildExpiryDays(rules.childExpiryDays);
-  const daysInvalid = rules.childExpiryMode === 'days' && parsedDays === 'invalid';
+  const [adaptedExpiryNote, setAdaptedExpiryNote] = useState('');
   const policy = rules.policyMode === 'custom' ? rules.policy : defaults.fieldPolicy;
   const notice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : toNoticeInput(defaults.notice);
   const grants = rules.chatMode === 'custom' ? rules.grants : activeGrants(defaults.defaultChatPermissions, chatRooms);
-  const presetDefaultExpiryDays =
-    rules.childExpiryMode === 'never' ? null
-    : rules.childExpiryMode === 'days' ? (parsedDays === 'invalid' ? undefined : parsedDays)
-    : undefined;
-  const presetSaveDisabledReason =
-    rules.childExpiryMode === 'until_event_end' || rules.childExpiryMode === 'inherit'
-      ? '设定档仅保存「自定天数」或「长期有效」；如需另存或更新设定档，请先切换子链接有效期。'
-      : daysInvalid
-        ? '请先填写 1 至 365 之间的整数天数后再保存设定档。'
-        : undefined;
+  const childDb = toChildExpiryDbFields(rules.childExpiry);
   const isPureInherit = isIntakeFormPureInherit(rules, defaults);
 
   const applyProfile = (profile: CustomerPortalProfile) => {
-    uploads.retain(profile.notice.images);
-    setRules(prev => applyProfileToIntakeFormRules(prev, profile, chatRooms));
+    let adapted = false;
+    const nowMs = Date.now();
+    const next = applyProfileToIntakeFormRules(rules, profile, chatRooms, {
+      currentEventId: scope.eventId,
+      eventEndsAt: context.eventEndsAt,
+      nowMs,
+      onAdapted: value => { adapted = adapted || value; },
+    });
+    uploads.retain(next.notice.images);
+    setAdaptedExpiryNote(adapted
+      ? (context.eventEndsAt
+        ? '原跨活动设定档的具体截止时间已过，已自动适配为本活动结束时间。'
+        : '原跨活动设定档的具体截止时间已过，且本活动未设结束时间，暂调整为不设期限。')
+      : '');
+    setRules(prev => applyProfileToIntakeFormRules(prev, profile, chatRooms, {
+      currentEventId: scope.eventId,
+      eventEndsAt: context.eventEndsAt,
+      nowMs,
+    }));
   };
   const resetToInherit = () => {
     uploads.retain();
+    setAdaptedExpiryNote('');
     setRules(prev => ({
       ...initialIntakeFormRules(context),
       label: prev.label,
-      expiresAtLocal: prev.expiresAtLocal,
+      expiresAtIso: prev.expiresAtIso,
     }));
   };
   const select = (profile: CustomerPortalProfile | null, inherit: boolean) => {
@@ -2053,8 +2270,6 @@ function IntakeRuleEditor({
     }
     applyProfile(profile);
   };
-
-  const untilHint = describeUntilEventEndHint(context.eventEndsAt);
 
   return (
     <div className="portal-intake-fields portal-intake-fields--compact">
@@ -2082,12 +2297,22 @@ function IntakeRuleEditor({
 
       <PortalPolicyPresetBar
         scope={scope}
-        profiles={profiles}
+        profiles={context.teamProfiles}
+        scopeKind="public_intake"
         selectedId={preset?.profileId ?? null}
         loadedPreset={preset}
         mode={isPureInherit ? 'inherit' : 'custom'}
         accessMode={rules.accessMode}
-        defaultExpiryDays={presetDefaultExpiryDays}
+        expiryMode={rules.expiresAtIso ? 'exact_datetime' : 'never'}
+        expiryExactAt={rules.expiresAtIso}
+        defaultExpiryDays={context.supportsPortalV050Controls ? null : childDb.childExpiryDays}
+        intakeChildExpiryMode={rules.preservedChildExpiryMode ?? childDb.childExpiryMode}
+        intakeChildExpiryOffsetDays={childDb.childExpiryOffsetDays}
+        intakeChildExpiryDays={childDb.childExpiryDays}
+        intakeChildExpiryExactAt={childDb.childExpiryExactAt}
+        intakeShowTeamName={rules.showTeamName}
+        intakeShowEventName={rules.showEventName}
+        supportsPortalV050Controls={context.supportsPortalV050Controls}
         policy={policyForSubmit(policy, context.supportsPriorityControls)}
         notice={notice}
         allowRealtimeImport={rules.realtime ?? defaults.allowRealtimeImport}
@@ -2099,7 +2324,6 @@ function IntakeRuleEditor({
         supportsStage8mControls={context.supportsStage8mControls}
         intakeDefaults={rules.intakeDefaults}
         supportsPublicIntake={true}
-        saveDisabledReason={presetSaveDisabledReason}
         onSelect={select}
         onTrack={profile => {
           uploads.commit(profile?.notice.images);
@@ -2110,6 +2334,7 @@ function IntakeRuleEditor({
         onBusyChange={onPresetBusyChange}
         disabled={busy}
       />
+      {adaptedExpiryNote && <small className="portal-page__preset-note" role="status">{adaptedExpiryNote}</small>}
 
       <IntakeVerificationField
         value={rules.intakeDefaults}
@@ -2131,83 +2356,37 @@ function IntakeRuleEditor({
             <div className="portal-intake-expiry-row">
             <div className="portal-page__field">
               <span>母链接停止领取时间（选填）</span>
-              <div className="portal-page__datetime-row">
-                <input
-                  type="datetime-local"
-                  disabled={busy}
-                  value={rules.expiresAtLocal}
-                  onChange={e => patch({ expiresAtLocal: e.currentTarget.value })}
-                />
-                {rules.expiresAtLocal && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    scene="crisp"
-                    disabled={busy}
-                    onClick={() => patch({ expiresAtLocal: '' })}
-                  >
-                    清空
-                  </Button>
-                )}
-              </div>
+              <FrostedDateTimePicker
+                id={`${id}-intake-expires`}
+                value={rules.expiresAtIso}
+                onChange={expiresAtIso => patch({ expiresAtIso })}
+                defaultAnchorIso={context.eventEndsAt}
+                eventStartDate={context.eventStartDate}
+                eventEndDate={context.eventEndDate}
+                placeholder="长期开放（未设停止时间）"
+                clearable
+                clearLabel="设为长期开放"
+                ariaLabel="母链接停止领取时间"
+                disabled={busy}
+              />
               <small className="portal-page__hint">留空即母链接长期开放领取，直到手动停用或达到人数上限。</small>
             </div>
             <div className="portal-page__field">
               <span id={`${id}-child-expiry`}>派生子链接有效期</span>
-              <SegmentedControl<IntakeChildExpiryModeOption>
-                aria-labelledby={`${id}-child-expiry`}
-                className="portal-intake-child-expiry-seg"
-                size="sm"
-                scene="crisp"
+              <ChildLinkExpiryTabs
+                value={rules.childExpiry}
+                onChange={childExpiry => patch({ childExpiry, preservedChildExpiryMode: null })}
+                motherExpiresAt={rules.expiresAtIso}
+                eventStartDate={context.eventStartDate}
+                eventEndDate={context.eventEndDate}
+                defaultAnchorIso={context.eventEndsAt}
                 disabled={busy}
-                value={rules.childExpiryMode}
-                onValueChange={next => patch({ childExpiryMode: next })}
-              >
-                <SegmentedControlItem value="inherit">跟随母链接</SegmentedControlItem>
-                <SegmentedControlItem
-                  value="until_event_end"
-                  disabled={!context.supportsIntakeUntilEventEnd}
-                >
-                  直到活动结束
-                </SegmentedControlItem>
-                <SegmentedControlItem value="days">自定天数</SegmentedControlItem>
-                <SegmentedControlItem value="never">长期有效</SegmentedControlItem>
-              </SegmentedControl>
-              {rules.childExpiryMode === 'inherit' && (
-                <small className="portal-page__hint">
-                  新派生子链接的到期时间将跟随母链接停止领取时间；母链接长期有效时子链接也长期有效。
+                idPrefix={`${id}-child-expiry`}
+              />
+              {rules.preservedChildExpiryMode === 'until_event_end' && (
+                <small className="portal-page__hint" role="status">
+                  当前沿用旧版「直到活动结束」；点选上方标签可切换为新有效期规则。
                 </small>
-              )}
-              {rules.childExpiryMode === 'until_event_end' && (
-                <small className={untilHint.tone === 'warn' ? 'portal-page__hint portal-page__hint--warn' : 'portal-page__hint'}>
-                  {untilHint.text}
-                </small>
-              )}
-              {rules.childExpiryMode === 'days' && (
-                <>
-                  <div className="portal-page__days-input-row">
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={365}
-                      step={1}
-                      disabled={busy}
-                      value={rules.childExpiryDays}
-                      aria-label="子链接自定义有效天数"
-                      aria-invalid={daysInvalid || undefined}
-                      onChange={e => patch({ childExpiryDays: e.currentTarget.value })}
-                    />
-                    <span className="portal-page__days-suffix">天（1–365）</span>
-                  </div>
-                  {daysInvalid && (
-                    <small className="portal-page__error">请填写 1 至 365 之间的整数天数。</small>
-                  )}
-                </>
-              )}
-              {rules.childExpiryMode === 'never' && (
-                <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
               )}
             </div>
             </div>
@@ -2343,6 +2522,52 @@ function IntakeRuleEditor({
                 compact
               />
             )}
+          </section>
+
+          <section className="portal-page__flat-section portal-intake-display-section">
+            <div className="portal-page__flat-section-head"><h3>公开招单页显示信息</h3></div>
+            <div className="portal-intake-display-toggles">
+              <label
+                className="portal-page__switch-inline"
+                htmlFor={`${id}-intake-show-team`}
+                data-checked={rules.showTeamName || undefined}
+              >
+                <span className="portal-page__switch-text">
+                  <strong>是否显示团队名称</strong>
+                  <small>开启后将在公开招单页标题上方展示团队名称</small>
+                </span>
+                <span className="portal-page__toggle">
+                  <input
+                    id={`${id}-intake-show-team`}
+                    type="checkbox"
+                    disabled={busy}
+                    checked={rules.showTeamName}
+                    onChange={e => patch({ showTeamName: e.currentTarget.checked })}
+                  />
+                  <span className="portal-page__toggle-track" aria-hidden="true" />
+                </span>
+              </label>
+              <label
+                className="portal-page__switch-inline"
+                htmlFor={`${id}-intake-show-event`}
+                data-checked={rules.showEventName || undefined}
+              >
+                <span className="portal-page__switch-text">
+                  <strong>是否显示活动名称</strong>
+                  <small>关闭后公开招单页将隐藏活动名称，仅展示母链接备注或默认标题</small>
+                </span>
+                <span className="portal-page__toggle">
+                  <input
+                    id={`${id}-intake-show-event`}
+                    type="checkbox"
+                    disabled={busy}
+                    checked={rules.showEventName}
+                    onChange={e => patch({ showEventName: e.currentTarget.checked })}
+                  />
+                  <span className="portal-page__toggle-track" aria-hidden="true" />
+                </span>
+              </label>
+            </div>
           </section>
 
           <section className="portal-page__flat-section">
@@ -2671,7 +2896,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
                     const summaryLabel =
                       customer.taskCount === 0 && !link
                         ? '团队已有客户 · 本活动暂无需求'
-                        : [customer.sourceSystem, `${customer.taskCount} 项需求`].filter(Boolean).join(' · ');
+                        : `${customer.taskCount} 项需求`;
                     return (
                       <label
                         key={customer.customerId}
@@ -2723,6 +2948,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
 
             {source !== 'intake' && (
               <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={linkUploads} busy={busy}
+                scopeKind={source === 'existing' ? 'existing_customer' : 'new_customer'}
                 onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
             )}
 
@@ -2768,14 +2994,14 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
                 <legend>请选择客户记录</legend>
                 {matches.map(({ customer, link }) => <label className="portal-page__field" key={customer.customerId}>
                   <span><input type="radio" name={id + '-match'} checked={selectedMatchId === customer.customerId}
-                    onChange={() => setSelectedMatchId(customer.customerId)} /> {customer.customerName} · {customer.sourceSystem || '活动客户'}
+                    onChange={() => setSelectedMatchId(customer.customerId)} /> {customer.customerName}
                     {' · '}{customer.taskCount} 项需求 · {link ? (link.status === 'expired' ? '链接已过期' : '链接有效') : '无链接'}</span>
                   <small>{customer.customerId}</small>
                 </label>)}
               </fieldset>}
               {matched && <><div className="portal-page__confirm-hero">
                 <span className="portal-page__confirm-avatar" aria-hidden="true">{[...matched.customer.customerName][0]}</span>
-                <div><strong>{matched.customer.customerName}</strong><small>本活动 {matched.customer.taskCount} 项需求 · {matched.customer.sourceSystem || '活动客户'}</small></div>
+                <div><strong>{matched.customer.customerName}</strong><small>本活动 {matched.customer.taskCount} 项需求</small></div>
               </div>
               <div className="portal-page__confirm-state" data-state={matched.link ? 'has-link' : 'no-link'}>
                 {matched.link ? <div className="portal-page__confirm-linkcard">
@@ -3142,7 +3368,7 @@ function SettingsDialog({ context, link, latest, onClose, onReload, onSaved }: {
             {latest && latest.status !== 'revoked' && <Button type="button" variant="ghost" disabled={busy}
               onClick={() => latest.revision !== link.revision ? onReload(latest) : context.onRefresh()}>载入最新设置</Button>}
           </div>}
-          <LinkRuleEditor context={context} rules={rules} setRules={setRules} link={link}
+          <LinkRuleEditor context={context} rules={rules} setRules={setRules} link={link} scopeKind="existing_customer"
             busy={busy || stale} uploads={uploads} onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
           {error && <p className="portal-page__error" role="alert">{error}</p>}
         </DialogBody>
@@ -3267,6 +3493,7 @@ function EventSettingsPanel({
   scope,
   eventSettings,
   profiles,
+  supportsPortalV050Controls = false,
   supportsStage8fControls,
   supportsStage8mControls,
   supportsPriorityControls,
@@ -3282,6 +3509,7 @@ function EventSettingsPanel({
   scope: TaskManagementScope;
   eventSettings: CustomerPortalEventSettings;
   profiles: readonly CustomerPortalProfile[];
+  supportsPortalV050Controls?: boolean;
   supportsStage8fControls: boolean;
   supportsStage8mControls: boolean;
   supportsPriorityControls: boolean;
@@ -3415,7 +3643,8 @@ function EventSettingsPanel({
   }, [serverDrifted, eventSettings, syncFromSettings]);
 
   const applyProfileToForm = (profile: CustomerPortalProfile) => {
-    uploads.retain(profile.notice.images);
+    const safeImages = sanitizeCrossEventNoticeImages(profile.notice.images, profile.sourceEventId, scope.eventId);
+    uploads.retain(safeImages);
     setLoadedPreset(profile);
     setAccessMode(profile.accessMode);
     const expiryState = expiryDaysToState(profile.defaultExpiryDays);
@@ -3427,9 +3656,13 @@ function EventSettingsPanel({
     setCutoffLocked(profile.cutoffLocked);
     setShowProductQuickPresets(profile.showProductQuickPresets);
     setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
-    setNotice(toNoticeInput(profile.notice));
-    setSourceProfileId(profile.profileId);
-    setSourceProfileName(profile.name);
+    setNotice({ ...toNoticeInput(profile.notice), images: safeImages });
+    // Event settings may only reference this event's profiles; a cross-event profile is copied by value
+    // and must not be submitted as `sourceProfileId` (the save RPC rejects it with 42501).
+    const isRemoteEvent = Boolean(profile.sourceEventId
+      && profile.sourceEventId.toLowerCase() !== scope.eventId.toLowerCase());
+    setSourceProfileId(isRemoteEvent ? null : profile.profileId);
+    setSourceProfileName(isRemoteEvent ? null : profile.name);
     setError('');
     attempt.current = undefined;
   };
@@ -3614,8 +3847,11 @@ function EventSettingsPanel({
       )}
 
       <div className="portal-page__settings-body">
-        <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" selectedId={sourceProfileId} loadedPreset={loadedPreset}
+        <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" scopeKind="existing_customer"
+          selectedId={loadedPreset?.profileId ?? sourceProfileId} loadedPreset={loadedPreset}
           accessMode={accessMode} defaultExpiryDays={resolvedDays === 'invalid' ? undefined : resolvedDays}
+          expiryMode={resolvedDays === 'invalid' ? undefined : resolvedDays === null ? 'never' : 'days'}
+          supportsPortalV050Controls={supportsPortalV050Controls}
           defaultChatPermissions={defaultChatGrantList} supportsStage8mControls={supportsStage8mControls}
           policy={policyForSubmit(fieldPolicy, supportsPriorityControls)} notice={normalizedNotice}
           allowRealtimeImport={allowRealtimeImport} cutoffLocked={cutoffLocked}
@@ -3922,11 +4158,17 @@ export default function CustomerPortalLinksPage({
     setLoading(false);
     setData(previous => {
       if (!previous) return previous;
+      const order = (a: CustomerPortalProfile, b: CustomerPortalProfile) => Number(b.isDefault) - Number(a.isDefault)
+        || b.updatedAt.localeCompare(a.updatedAt) || a.profileId.localeCompare(b.profileId);
+      const savedWithSource = saved ? { ...saved, sourceEventId: saved.sourceEventId ?? scope.eventId } : null;
       const next = previous.profiles.filter(profile => profile.profileId !== id);
-      if (saved) next.push(saved);
-      next.sort((a, b) => Number(b.isDefault) - Number(a.isDefault)
-        || b.updatedAt.localeCompare(a.updatedAt) || a.profileId.localeCompare(b.profileId));
-      return { ...previous, profiles: next };
+      if (savedWithSource) next.push(savedWithSource);
+      next.sort(order);
+      if (!previous.teamProfiles) return { ...previous, profiles: next };
+      const nextTeam = previous.teamProfiles.filter(profile => profile.profileId !== id);
+      if (savedWithSource) nextTeam.push(savedWithSource);
+      nextTeam.sort(order);
+      return { ...previous, profiles: next, teamProfiles: nextTeam };
     });
   };
 
@@ -4185,15 +4427,22 @@ export default function CustomerPortalLinksPage({
     void refresh();
   }
 
+  const eventStartsAt: string | null = data?.eventStartsAt ?? null;
   const eventEndsAt: string | null = data?.eventEndsAt ?? null;
+  const eventDays: readonly string[] = data?.eventDays ?? [];
+  const eventStartDate: string | null = eventDays.length > 0 ? eventDays[0] : eventStartsAt;
+  const eventEndDate: string | null = eventDays.length > 0 ? eventDays[eventDays.length - 1] : eventEndsAt;
+  const supportsPortalV050Controls = Boolean(data?.supportsPortalV050Controls);
+  const teamProfiles: readonly CustomerPortalProfile[] = data?.teamProfiles?.length ? data.teamProfiles : profiles;
   const supportsIntakeUntilEventEnd = Boolean(data?.supportsIntakeUntilEventEnd);
   const supportsPublicIntake = Boolean(data?.supportsPublicIntake);
   const supportsProductQuickPresets = Boolean(data?.supportsProductQuickPresets);
   const eventClosedForIntake = resolvedEventStatus === 'closed' || resolvedEventStatus === 'archived';
 
-  const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, chatRooms: data?.chatRooms ?? [],
+  const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, teamProfiles, chatRooms: data?.chatRooms ?? [],
     supportsStage8fControls, supportsStage8mControls, supportsPriorityControls, supportsProductQuickPresets, eventPriorityMode: effectiveEventPriorityMode,
-    supportsPublicIntake, eventEndsAt, supportsIntakeUntilEventEnd, eventClosed: eventClosedForIntake,
+    supportsPublicIntake, eventStartsAt, eventEndsAt, eventDays, eventStartDate, eventEndDate, supportsPortalV050Controls,
+    supportsIntakeUntilEventEnd, eventClosed: eventClosedForIntake,
     onProfileChange, onRefresh: () => void refresh() };
 
   function openSettings(link: CustomerPortalLinkSummary) {
@@ -4669,9 +4918,6 @@ export default function CustomerPortalLinksPage({
                                 <span className="portal-page__badge" data-tone="neutral">
                                   未生成
                                 </span>
-                                {customer.sourceSystem && (
-                                  <span className="portal-page__source">{customer.sourceSystem}</span>
-                                )}
                               </div>
                               <div className="portal-page__item-meta ui-num">
                                 <span>
@@ -4758,9 +5004,6 @@ export default function CustomerPortalLinksPage({
                                   </span>
                                 )}
                                 <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} />
-                                {customer.sourceSystem && (
-                                  <span className="portal-page__source">{customer.sourceSystem}</span>
-                                )}
                               </div>
                               <div className="portal-page__item-meta ui-num">
                                 <span>
@@ -4820,9 +5063,6 @@ export default function CustomerPortalLinksPage({
                                 </span>
                               )}
                               <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} />
-                              {customer.sourceSystem && (
-                                <span className="portal-page__source">{customer.sourceSystem}</span>
-                              )}
                             </div>
 
                             <div className="portal-page__item-meta ui-num">
@@ -4979,7 +5219,8 @@ export default function CustomerPortalLinksPage({
               <EventSettingsPanel
                 scope={stableScope}
                 eventSettings={eventSettings}
-                profiles={profiles}
+                profiles={teamProfiles}
+                supportsPortalV050Controls={supportsPortalV050Controls}
                 supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
                 supportsPriorityControls={supportsPriorityControls}
                 supportsProductQuickPresets={supportsProductQuickPresets}

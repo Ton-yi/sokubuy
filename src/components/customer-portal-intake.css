@@ -154,6 +154,20 @@
   gap: 10px;
 }
 
+.cpi-event__team {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: var(--ui-r-pill);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ui-ink-secondary);
+  background: var(--ui-surface-high);
+  border: 1px solid var(--ui-border-hairline);
+  overflow-wrap: anywhere;
+}
+
 .cpi-event__pills {
   display: flex;
   flex-wrap: wrap;
@@ -242,6 +256,35 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: inherit;
+}
+
+/* Markdown notice body: inherits the tinted callout typography. */
+.cpi-notice__markdown {
+  font-size: 13px;
+  line-height: 1.7;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.cpi-notice__markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.cpi-notice__markdown blockquote {
+  border-left-color: var(--ui-info-border);
+  color: inherit;
+}
+
+.cpi-notice__markdown code,
+.cpi-notice__markdown pre {
+  border-color: var(--ui-info-border);
+}
+
+.cpi-notice__markdown hr {
+  border: 0;
+  border-top: 1px solid var(--ui-info-border);
 }
 
 /* Tabs */

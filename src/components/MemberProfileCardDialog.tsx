@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from '../ui/index.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import { SafeMarkdown } from './SafeMarkdown.tsx';
 import './member-profile-card.css';
 
 export type MemberProfileCardTarget = {
@@ -198,7 +199,12 @@ export default function MemberProfileCardDialog({
                 <div className="member-profile-card-bio">
                   <span className="member-profile-card-section-label">个人简介</span>
                   {hasBioText && (
-                    <p className="member-profile-card-bio-text">{card.bio}</p>
+                    <SafeMarkdown
+                      content={card.bio}
+                      compact
+                      headingOffset={2}
+                      className="member-profile-card-bio-markdown"
+                    />
                   )}
                   {bioImages.length > 0 && (
                     <div

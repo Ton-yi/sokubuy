@@ -1086,6 +1086,34 @@ try {
     await verify(file);
   }
 
+  stage = 'portal presets, expiry, and markdown v0.5.0';
+  const [portalV050Migration, portalV050Fixture] = await Promise.all([
+    'supabase/migrations/20261207050000_portal_presets_expiry_and_markdown_v050.sql',
+    'database/verify-portal-presets-expiry-and-markdown-v050.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  for (const bytes of [portalV050Migration, portalV050Fixture]) {
+    assert.ok(!bytes.includes(13), 'Portal v0.5.0 SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Portal v0.5.0 SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(portalV050Migration));
+  await verify('verify-portal-presets-expiry-and-markdown-v050.sql', decoder.decode(portalV050Fixture));
+  const publicIntakeFixture = await read('database/verify-customer-portal-public-intake.sql');
+  const legacyIntakeSnapshotAllowlist = "'claimCount','maxClaims','accessMode','verificationMode','verificationQuestion','notice','expiresAt'";
+  assert.equal(publicIntakeFixture.split(legacyIntakeSnapshotAllowlist).length, 2, 'Expected one legacy intake snapshot allowlist.');
+  await verify('verify-customer-portal-public-intake.sql', publicIntakeFixture.replace(
+    legacyIntakeSnapshotAllowlist,
+    legacyIntakeSnapshotAllowlist + ",'showTeamName','showEventName','teamName'",
+  ));
+  for (const file of [
+    'verify-customer-portal.sql',
+    'verify-customer-portal-policies.sql',
+    'verify-customer-portal-intake-until-event-end.sql',
+    'verify-five-tier-priority-and-portal-controls.sql',
+    'verify-team-product-quick-presets.sql',
+  ]) {
+    await verify(file);
+  }
+
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');
