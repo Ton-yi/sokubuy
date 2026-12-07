@@ -529,41 +529,44 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
   const unmappedReadonly = !locationChanged && !rowIsMapped;
   const unmappedHasShared = !!row.boothTaskNote?.text || baselineCatalogImages.length > 0;
   const drawerBoothValid = locationChanged ? boothValid : (rowIsMapped || unmappedHasShared);
+  const dayField = showDays && <label className="task-entry-day-field">活动日<select value={day ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
+    clearAttempt();
+    setSelectedDay(event.target.value || null);
+    setSelectedHall(undefined);
+    setUrlExpanded(false);
+    setCircleExpanded(false);
+    setCatalogError('');
+    booth.reset(booth.value);
+  }}>
+    {(sourceDay === null || !day) && <option value="">未指定日期</option>}
+    {days.map(date => <option key={date} value={date} disabled={date !== sourceDay && lockedDays?.includes(date)}>{dayLabel(date)}</option>)}
+  </select></label>;
+  const hallField = showHalls && <label className="task-entry-hall-field">展厅<select value={hall?.id ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
+    clearAttempt();
+    setSelectedHall(event.target.value);
+    setUrlExpanded(false);
+    setCircleExpanded(false);
+    setCatalogError('');
+    booth.reset(booth.value);
+  }}>
+    {!hall && <option value="">选择展厅</option>}
+    {halls.map(item => <option key={item.id} value={item.id}>{hallLabel(item)}</option>)}
+  </select></label>;
+  const singleHallBar = singleHallLabel && <div className="task-entry-single-hall-bar" title={`展厅：${singleHallLabel}`}>
+    <span className="task-entry-single-hall-bar__label">展厅</span>
+    <span className="task-entry-single-hall-bar__value">{singleHallLabel}</span>
+  </div>;
   return <form ref={formRef} className="booth-edit task-management-item-editor" aria-label="编辑商品" onSubmit={submit}>
-    {/* ① 定位头 */}
+    {/* ① 定位头：活动日＋展厅并排 → 摊位号＋社团名同行（下方全宽链接框） */}
     <div className="task-entry task-management-item-editor-location">
-      {showDays && <label>活动日<select value={day ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
-        clearAttempt();
-        setSelectedDay(event.target.value || null);
-        setSelectedHall(undefined);
-        setUrlExpanded(false);
-        setCircleExpanded(false);
-        setCatalogError('');
-        booth.reset(booth.value);
-      }}>
-        {(sourceDay === null || !day) && <option value="">未指定日期</option>}
-        {days.map(date => <option key={date} value={date} disabled={date !== sourceDay && lockedDays?.includes(date)}>{dayLabel(date)}</option>)}
-      </select></label>}
-      <div className="task-entry-location-row" data-single-hall={showHalls ? undefined : ''}>
-        {showHalls && <label className="task-entry-hall-field">展厅<select value={hall?.id ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
-          clearAttempt();
-          setSelectedHall(event.target.value);
-          setUrlExpanded(false);
-          setCircleExpanded(false);
-          setCatalogError('');
-          booth.reset(booth.value);
-        }}>
-          {!hall && <option value="">选择展厅</option>}
-          {halls.map(item => <option key={item.id} value={item.id}>{hallLabel(item)}</option>)}
-        </select></label>}
-        <div className="task-entry-booth-field">
-          <TaskBoothInput field={booth} label="摊位号" required={false} hideCircleNamePreview hideNameConfirm
-            disabled={inputsDisabled || locationLocked || !hall?.booths.length}
-            labelEnd={singleHallLabel && <span className="task-entry-hall-badge" title={`展厅：${singleHallLabel}`}>{singleHallLabel}</span>}
-            onChange={() => { setBoothEdited(true); clearAttempt(); }} message={locationError || undefined} />
-        </div>
-      </div>
-      {showCircleField && <BoothCircleLinkField
+      {showDays && (showHalls || singleHallBar)
+        ? <div className="task-management-item-editor-day-hall">{dayField}{showHalls ? hallField : singleHallBar}</div>
+        : <>{dayField}{hallField}{!showDays && singleHallBar}</>}
+      <BoothCircleLinkField
+        boothValid={showCircleField}
+        boothSlot={<TaskBoothInput field={booth} label="摊位号" required={false} hideCircleNamePreview hideNameConfirm
+          disabled={inputsDisabled || locationLocked || !hall?.booths.length}
+          onChange={() => { setBoothEdited(true); clearAttempt(); }} message={locationError || undefined} />}
         circleId={circleId}
         circleNameValue={booth.circleNameValue}
         existingBoothName={existingBoothName}
@@ -595,7 +598,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         onCircleNameCollapse={collapseCircleEditor}
         onConfirmNameChange={() => { clearAttempt(); booth.confirmName(); }}
         scene={mobileSheet.scene}
-      />}
+      />
       {locationLocked && !locked && <p className="booth-edit-hint">此任务的摊位和日期受结算保护。</p>}
     </div>
 
@@ -626,24 +629,26 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
       scene={mobileSheet.scene}
     />
 
-    {/* ③ 本客需求区 */}
-    <div className="task-entry-customer task-entry-demand-start task-management-item-editor-demand">
-      <TaskEntryCombobox label="客户" value={customerName} maxLength={200} placeholder="输入或选择客户名"
-        disabled={inputsDisabled || customerLocked}
-        suggestions={customerSuggestions}
-        emptyText="输入客户名可新增"
-        newValueHint={customerIsNew ? `保存时添加「${customerName.trim()}」` : undefined}
-        message={customerError || undefined}
-        onChange={next => { clearAttempt(); setCustomerName(next); }}
-        onChoose={option => { clearAttempt(); setCustomerName(option.label); }} />
-      {demandGroupLocked && !locked && rowIsMapped && <p className="booth-edit-hint">已有购买结果或结算保护，客户与优先级已锁定。</p>}
+    {/* ③ 本客需求区：客户＋优先级自适应同行 */}
+    <div className="task-entry-customer task-entry-demand-start task-management-item-editor-demand task-demand-pair-scope">
+      <div className="task-demand-pair" data-priority-mode={priorityMode}>
+        <TaskEntryCombobox label="客户" value={customerName} maxLength={200} placeholder="输入或选择客户名"
+          disabled={inputsDisabled || customerLocked}
+          suggestions={customerSuggestions}
+          emptyText="输入客户名可新增"
+          newValueHint={customerIsNew ? `保存时添加「${customerName.trim()}」` : undefined}
+          message={customerError || undefined}
+          onChange={next => { clearAttempt(); setCustomerName(next); }}
+          onChoose={option => { clearAttempt(); setCustomerName(option.label); }} />
+        <TaskPriorityPicker mode={priorityMode} value={priority} originalValue={row.priority}
+          disabled={inputsDisabled || priorityLocked || orderFieldsDisabledByBooth}
+          onChange={next => {
+            clearAttempt();
+            setPriority(next);
+          }} />
+        {demandGroupLocked && !locked && rowIsMapped && <p className="booth-edit-hint task-demand-pair__full">已有购买结果或结算保护，客户与优先级已锁定。</p>}
+      </div>
     </div>
-    <TaskPriorityPicker mode={priorityMode} value={priority} originalValue={row.priority}
-      disabled={inputsDisabled || priorityLocked || orderFieldsDisabledByBooth}
-      onChange={next => {
-        clearAttempt();
-        setPriority(next);
-      }} />
     <div className="task-entry-products">
       <section className="task-entry-product" aria-label={appended.length ? '商品 1' : '商品'}>
         {appended.length > 0 && <div className="task-entry-product-title"><span>商品 1</span></div>}

@@ -104,6 +104,13 @@ export type BoothCircleLinkFieldProps = {
   onConfirmNameChange: () => void;
   /** 置于链接输入框正下方的插槽（如 TaskEntryPanel 的 TweetUrlQuickTrigger）。 */
   afterUrlSlot?: ReactNode;
+  /**
+   * 摊位号输入插槽（如 TaskEntryPanel 的 TaskBoothInput）。传入时「摊位号（左）＋社团名（右）」同行并排，
+   * 链接框、插槽与提示横跨下方全宽。
+   */
+  boothSlot?: ReactNode;
+  /** 是否已选定有效摊位；为 false 时社团名位置显示同高禁用占位框，选定摊位前后不跳版。 */
+  boothValid?: boolean;
   scene?: 'crisp' | 'expressive';
 };
 
@@ -135,6 +142,8 @@ export function BoothCircleLinkField({
   onCircleNameCollapse,
   onConfirmNameChange,
   afterUrlSlot,
+  boothSlot,
+  boothValid = true,
   scene = 'crisp',
 }: BoothCircleLinkFieldProps) {
   const generatedId = useId();
@@ -150,17 +159,21 @@ export function BoothCircleLinkField({
   const focusCircleRef = useRef(false);
   const focusUrlRef = useRef(false);
 
-  const canCompact = allowCompact !== false && Boolean(existingBoothName);
+  const paired = boothSlot !== undefined && boothSlot !== null && boothSlot !== false;
+  const boothReady = boothValid !== false;
+  const canCompact = boothReady && allowCompact !== false && Boolean(existingBoothName);
   const compact = canCompact && !circleExpanded && circleUntouched;
   const showCollapse = canCompact && circleExpanded && circleUntouched;
+  // 未选定摊位时链接框保持收起，重新选定后恢复原展开状态。
+  const urlOpen = urlExpanded && boothReady;
 
   const parsedUrl = useMemo(() => parseBoothInfoUrl(urlValue), [urlValue]);
   const previewParsed = useMemo(() => parseBoothInfoUrl(urlRawInput), [urlRawInput]);
   const bound = Boolean(parsedUrl);
   const invalid = Boolean(urlError);
   const pulsing = usePulse(urlPulseKey);
-  const urlToggleDisabled = !urlExpanded
-    && (!supportsBoothInfoUrl || (urlDisabled && !bound && !urlRawInput));
+  const urlToggleDisabled = !urlOpen
+    && (!boothReady || !supportsBoothInfoUrl || (urlDisabled && !bound && !urlRawInput));
 
   // Focus the circle name input once it replaces the compact strip.
   useEffect(() => {
@@ -174,7 +187,7 @@ export function BoothCircleLinkField({
 
   // Focus the link input after a user-initiated open (never steals focus on programmatic opens).
   useEffect(() => {
-    if (!urlExpanded || !focusUrlRef.current) return;
+    if (!urlOpen || !focusUrlRef.current) return;
     const frame = requestAnimationFrame(() => {
       focusUrlRef.current = false;
       const input = urlInputRef.current;
@@ -184,7 +197,7 @@ export function BoothCircleLinkField({
       try { input.setSelectionRange(end, end); } catch { /* type=url may not support selection */ }
     });
     return () => cancelAnimationFrame(frame);
-  }, [urlExpanded, urlDisabled]);
+  }, [urlOpen, urlDisabled]);
 
   const expandCircle = useCallback(() => {
     focusCircleRef.current = true;
@@ -193,7 +206,7 @@ export function BoothCircleLinkField({
 
   const toggleUrl = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    const next = !urlExpanded;
+    const next = !urlOpen;
     focusUrlRef.current = next;
     onUrlExpandedChange(next);
   };
@@ -258,97 +271,166 @@ export function BoothCircleLinkField({
       <button
         ref={urlToggleRef}
         type="button"
-        className="booth-url-trigger booth-link-toggle"
+        className="booth-link-pill booth-link-toggle"
         data-bound={bound || undefined}
-        data-open={urlExpanded || undefined}
+        data-open={urlOpen || undefined}
         data-pulse={pulsing || undefined}
         data-invalid={invalid || undefined}
-        aria-expanded={urlExpanded}
+        aria-expanded={urlOpen}
         aria-controls={urlPanelId}
         aria-label={bound ? '编辑摊位链接' : '添加摊位链接'}
         title={supportsBoothInfoUrl
           ? (bound ? `摊位链接 · ${parsedUrl?.host ?? ''}` : '添加摊位链接')
-          : '迁移后可附摊位链接'}
+          : (boothReady ? '迁移后可附摊位链接' : '选摊位后可附摊位链接')}
         disabled={urlToggleDisabled}
         onClick={toggleUrl}
       >
-        <Link2 size={14} aria-hidden="true" />
-        {bound ? <span className="booth-url-dot" aria-hidden="true" /> : null}
+        <Link2 size={12} aria-hidden="true" />
+        <span className="booth-link-pill__text">{bound ? '已附链接' : '链接'}</span>
       </button>
     </>
   );
 
-  const showKeepHint = !compact && Boolean(existingBoothName) && !circleNameValue.trim();
-  const showConfirm = !compact && nameChangeUnconfirmed && Boolean(existingBoothName);
+  const showKeepHint = boothReady && !compact && Boolean(existingBoothName) && !circleNameValue.trim();
+  const showConfirm = boothReady && !compact && nameChangeUnconfirmed && Boolean(existingBoothName);
+  const compactTitle = boothName ? `${boothName} · ${existingBoothName ?? ''}` : existingBoothName ?? undefined;
+
+  const circleHeading = (
+    <div className="task-entry-circle-heading">
+      <label htmlFor={compact ? undefined : resolvedCircleId}>社团名</label>
+      <span className="task-entry-circle-heading-actions">
+        {showCollapse
+          ? (
+            <button type="button" className="task-entry-collapse" onClick={onCircleNameCollapse}>
+              收起
+            </button>
+          )
+          : null}
+        {urlActions}
+      </span>
+    </div>
+  );
+
+  // 36px 同高控件框：未选摊位占位 → 紧凑展示条 → 可编辑输入框，三态切换不跳版。
+  let circleControl: ReactNode;
+  if (!boothReady) {
+    circleControl = (
+      <input
+        id={resolvedCircleId}
+        className="booth-circle-placeholder"
+        value=""
+        disabled
+        autoComplete="off"
+        placeholder="选摊位后可填"
+      />
+    );
+  } else if (compact) {
+    circleControl = (
+      <div className="booth-circle-compact-box" data-disabled={circleDisabled || undefined}>
+        <button
+          type="button"
+          className="booth-circle-compact-box__main"
+          title={compactTitle}
+          disabled={circleDisabled}
+          onClick={expandCircle}
+        >
+          <span className="booth-shared-sr">社团名 </span>
+          <span className="booth-circle-compact-box__value">{existingBoothName}</span>
+        </button>
+        <button
+          type="button"
+          className="booth-circle-compact-box__edit"
+          aria-label="编辑社团名"
+          title="编辑社团名"
+          disabled={circleDisabled}
+          onClick={event => { event.stopPropagation(); expandCircle(); }}
+        >
+          <Pencil size={13} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  } else {
+    circleControl = (
+      <input
+        ref={circleInputRef}
+        id={resolvedCircleId}
+        value={circleNameValue}
+        maxLength={200}
+        disabled={circleDisabled}
+        autoComplete="off"
+        aria-invalid={boothNameError ? true : undefined}
+        aria-describedby={boothNameError ? circleErrorId : undefined}
+        placeholder={supportsBoothInfoUrl ? '输入社团名，可直接粘贴摊位链接' : '输入社团名（迁移后可直接粘贴链接）'}
+        onChange={event => onCircleNameChange(event.currentTarget.value)}
+        onPaste={handleCirclePaste}
+      />
+    );
+  }
+
+  let topSection: ReactNode;
+  if (paired) {
+    // Keep the inline-size container inside a wrapper (never directly on a <fieldset> child)
+    // to avoid Blink's LayoutFieldset + container-type: inline-size 0-height collapse bug.
+    topSection = (
+      <div className="booth-location-pair-scope">
+        <div className="booth-location-pair">
+          <div className="booth-location-pair__booth">{boothSlot}</div>
+          <div className="booth-location-pair__circle">
+            {circleHeading}
+            {circleControl}
+          </div>
+        </div>
+      </div>
+    );
+  } else if (compact) {
+    topSection = (
+      <div className="task-info-strip task-entry-circle-strip">
+        <button
+          type="button"
+          className="task-info-strip__main"
+          title={compactTitle}
+          disabled={circleDisabled}
+          onClick={expandCircle}
+        >
+          <span className="task-info-strip__label">社团名</span>
+          <span className="task-info-strip__value">{existingBoothName}</span>
+        </button>
+        <span className="task-info-strip__actions">
+          {urlActions}
+          <button
+            type="button"
+            className="booth-url-trigger"
+            aria-label="编辑社团名"
+            title="编辑社团名"
+            disabled={circleDisabled}
+            onClick={event => { event.stopPropagation(); expandCircle(); }}
+          >
+            <Pencil size={13} aria-hidden="true" />
+          </button>
+        </span>
+      </div>
+    );
+  } else {
+    topSection = <>{circleHeading}{circleControl}</>;
+  }
 
   return (
-    <div className="task-entry-circle-row task-booth-circle" data-scene={scene} data-compact={compact || undefined}>
+    <div
+      className="task-entry-circle-row task-booth-circle"
+      data-scene={scene}
+      data-compact={compact || undefined}
+      data-paired={paired || undefined}
+      data-booth-pending={!boothReady || undefined}
+    >
       <span className="booth-shared-sr" role="status" aria-live="polite">{urlAnnouncement ?? ''}</span>
 
-      {compact
-        ? (
-          <div className="task-info-strip task-entry-circle-strip">
-            <button
-              type="button"
-              className="task-info-strip__main"
-              title={boothName ? `${boothName} · ${existingBoothName ?? ''}` : existingBoothName ?? undefined}
-              disabled={circleDisabled}
-              onClick={expandCircle}
-            >
-              <span className="task-info-strip__label">社团名</span>
-              <span className="task-info-strip__value">{existingBoothName}</span>
-            </button>
-            <span className="task-info-strip__actions">
-              {urlActions}
-              <button
-                type="button"
-                className="booth-url-trigger"
-                aria-label="编辑社团名"
-                title="编辑社团名"
-                disabled={circleDisabled}
-                onClick={event => { event.stopPropagation(); expandCircle(); }}
-              >
-                <Pencil size={13} aria-hidden="true" />
-              </button>
-            </span>
-          </div>
-        )
-        : (
-          <>
-            <div className="task-entry-circle-heading">
-              <label htmlFor={resolvedCircleId}>社团名</label>
-              <span className="task-entry-circle-heading-actions">
-                {showCollapse
-                  ? (
-                    <button type="button" className="task-entry-collapse" onClick={onCircleNameCollapse}>
-                      收起
-                    </button>
-                  )
-                  : null}
-                {urlActions}
-              </span>
-            </div>
-            <input
-              ref={circleInputRef}
-              id={resolvedCircleId}
-              value={circleNameValue}
-              maxLength={200}
-              disabled={circleDisabled}
-              autoComplete="off"
-              aria-invalid={boothNameError ? true : undefined}
-              aria-describedby={boothNameError ? circleErrorId : undefined}
-              placeholder={supportsBoothInfoUrl ? '输入社团名，可直接粘贴摊位链接' : '输入社团名（迁移后可直接粘贴链接）'}
-              onChange={event => onCircleNameChange(event.currentTarget.value)}
-              onPaste={handleCirclePaste}
-            />
-          </>
-        )}
+      {topSection}
 
       <div
         id={urlPanelId}
         className="booth-link-drawer"
-        data-open={urlExpanded || undefined}
-        inert={!urlExpanded}
+        data-open={urlOpen || undefined}
+        inert={!urlOpen}
       >
         <div className="booth-link-drawer__clip">
           <div className="booth-link-drawer__content">
@@ -405,9 +487,9 @@ export function BoothCircleLinkField({
         </div>
       </div>
 
-      {afterUrlSlot}
+      {boothReady ? afterUrlSlot : null}
 
-      {!compact && boothNameError
+      {boothReady && !compact && boothNameError
         ? <p id={circleErrorId} className="task-booth-circle__error" role="alert">{boothNameError}</p>
         : null}
       {showKeepHint
@@ -771,7 +853,9 @@ export function BoothSharedNoteDrawer({
       >
         <div className="booth-shared-strip">
           <span className="booth-shared-strip__label">
-            摊位备注
+            <span className="booth-shared-strip__label-text">
+              摊位备注<span className="booth-shared-strip__label-ext">与品书</span>
+            </span>
             {totalCount === 0 ? <span className="booth-shared-strip__tag">同摊</span> : null}
           </span>
           {micro.visibleCount > 0
@@ -815,7 +899,9 @@ export function BoothSharedNoteDrawer({
             aria-expanded={false}
             onClick={() => expand(true)}
           >
-            {editable ? '编辑' : '展开'}
+            {editable
+              ? <span>编辑<span className="booth-shared-strip__toggle-ext"> / 传品书</span></span>
+              : '展开'}
             <ChevronDown size={13} aria-hidden="true" />
           </button>
         </div>

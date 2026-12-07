@@ -322,11 +322,13 @@ test('SSR renders BoothSharedNoteDrawer collapsed micro thumbnails (without nest
   assert.match(expandedHtml, /aria-label="高清上传（原图 ≤3600px）"/);
 });
 
-test('SSR verifies TaskEntryPanel and ManagedTaskEditor unified top-to-bottom Scheme A layout rhythm', async () => {
+test('SSR verifies TaskEntryPanel, ManagedTaskEditor, and BoothManagementEditor unified Scheme A paired layout rhythm', async () => {
   const { default: TaskEntryPanel } = await server.ssrLoadModule('/src/components/TaskEntryPanel.tsx') as
     typeof import('../src/components/TaskEntryPanel.tsx');
   const { default: ManagedTaskEditor } = await server.ssrLoadModule('/src/components/ManagedTaskEditor.tsx') as
     typeof import('../src/components/ManagedTaskEditor.tsx');
+  const { default: BoothManagementEditor } = await server.ssrLoadModule('/src/components/BoothManagementEditor.tsx') as
+    typeof import('../src/components/BoothManagementEditor.tsx');
 
   const catalog: TaskEntryCatalog = {
     canAdd: true,
@@ -357,7 +359,7 @@ test('SSR verifies TaskEntryPanel and ManagedTaskEditor unified top-to-bottom Sc
     }],
   };
 
-  // 1. TaskEntryPanel: Location -> Circle+Link -> Scheme A BoothSharedNoteDrawer -> Customer -> Priority -> Products -> OrderNote -> Actions
+  // 1. TaskEntryPanel: Paired Booth+Circle(with link pill) -> Expandable Link -> Scheme A Drawer -> Paired Customer+Priority -> Products -> OrderNote -> Actions
   const entryHtml = renderToStaticMarkup(createElement(TaskEntryPanel, {
     catalog,
     initialDay: '2026-12-30',
@@ -370,10 +372,10 @@ test('SSR verifies TaskEntryPanel and ManagedTaskEditor unified top-to-bottom Sc
   }));
   assert.match(
     entryHtml,
-    /task-entry-circle-strip[\s\S]*booth-link-drawer[\s\S]*booth-shared-strip[\s\S]*2图[\s\S]*摊位限购备注[\s\S]*task-entry-demand-start[\s\S]*task-priority-picker[\s\S]*task-entry-products[\s\S]*客户订单备注[\s\S]*同摊继续[\s\S]*添加任务/,
+    /booth-location-pair[\s\S]*booth-link-pill[\s\S]*已附链接[\s\S]*booth-circle-compact-box[\s\S]*booth-link-drawer[\s\S]*booth-shared-strip[\s\S]*2图[\s\S]*摊位限购备注[\s\S]*task-demand-pair[\s\S]*task-priority-picker[\s\S]*task-entry-products[\s\S]*客户订单备注[\s\S]*同摊继续[\s\S]*添加任务/,
   );
 
-  // 2. ManagedTaskEditor: Location -> Circle+Link -> Scheme A BoothSharedNoteDrawer -> Customer -> Priority -> Products -> OrderNote (AFTER products!) -> Actions
+  // 2. ManagedTaskEditor: Paired Booth+Circle(with link pill + open btn) -> Expandable Link -> Scheme A Drawer -> Paired Customer+Priority -> Products -> OrderNote (AFTER products!) -> Actions
   const mockTask: ManagedTask = {
     row: {
       taskId: 'task-1',
@@ -439,8 +441,39 @@ test('SSR verifies TaskEntryPanel and ManagedTaskEditor unified top-to-bottom Sc
 
   assert.match(
     editHtml,
-    /task-entry-circle-strip[\s\S]*aria-label="打开摊位链接"[\s\S]*booth-link-drawer[\s\S]*booth-shared-strip[\s\S]*2图[\s\S]*摊位限购备注[\s\S]*task-entry-demand-start[\s\S]*value="佐藤"[\s\S]*task-priority-picker[\s\S]*task-entry-products[\s\S]*新刊套组[\s\S]*再加一项商品[\s\S]*客户订单备注[\s\S]*删除此任务…[\s\S]*保存商品修改/,
+    /booth-location-pair[\s\S]*aria-label="打开摊位链接"[\s\S]*booth-link-pill[\s\S]*已附链接[\s\S]*booth-circle-compact-box[\s\S]*booth-link-drawer[\s\S]*booth-shared-strip[\s\S]*2图[\s\S]*摊位限购备注[\s\S]*task-demand-pair[\s\S]*value="佐藤"[\s\S]*task-priority-picker[\s\S]*task-entry-products[\s\S]*新刊套组[\s\S]*再加一项商品[\s\S]*客户订单备注[\s\S]*删除此任务…[\s\S]*保存商品修改/,
   );
+
+  // 3. BoothManagementEditor: Full-width Circle+Link(with pill + drawer) -> Scheme A Drawer -> Customer Card (Paired Customer+Priority -> Products -> OrderNote AFTER products!) -> Save
+  const boothHtml = renderToStaticMarkup(createElement(BoothManagementEditor, {
+    priorityMode: 'five_tier',
+    scope: { client: null as never, teamId: 't1', eventId: 'e1', userId: 'u1' },
+    tasks: [mockTask],
+    revision: '12',
+    writable: true,
+    onSave: async () => {},
+    onClose: () => {},
+    onDelete: () => {},
+    onOpenTask: () => {},
+  }));
+
+  assert.match(
+    boothHtml,
+    /aria-label="打开摊位链接"[\s\S]*booth-link-pill[\s\S]*已附链接[\s\S]*booth-link-drawer[\s\S]*booth-shared-strip[\s\S]*2图[\s\S]*摊位限购备注[\s\S]*task-demand-pair[\s\S]*task-demand-pair__label[\s\S]*value="佐藤"[\s\S]*task-priority-picker[\s\S]*新刊套组[\s\S]*客户订单备注[\s\S]*保存摊位修改/,
+  );
+});
+
+test('CSS specificity guards prevent booth-edit overrides, booth combobox clipping, and Blink fieldset container collapse', () => {
+  const sharedCss = readFileSync(new URL('../src/components/task-booth-shared.css', import.meta.url), 'utf8');
+  const entrySrc = readFileSync(new URL('../src/components/TaskEntryPanel.tsx', import.meta.url), 'utf8');
+  const boothEditSrc = readFileSync(new URL('../src/components/BoothManagementEditor.tsx', import.meta.url), 'utf8');
+  assert.match(sharedCss, /\.booth-location-pair__booth\s+\.task-entry-options\s*\{[^}]*right:\s*auto;[^}]*max-width:\s*100cqi;/);
+  assert.match(sharedCss, /\.booth-shared\s+\.booth-shared-drawer__input\s*>\s*textarea\s*\{[^}]*padding:\s*8px 10px 36px;/);
+  assert.match(sharedCss, /\.booth-shared\s+\.booth-shared-drawer__heading\s*>\s*label\s*\{[^}]*flex-direction:\s*row;/);
+  assert.match(sharedCss, /\.task-demand-pair\s+\.task-demand-pair__label\s*\{[^}]*min-height:\s*22px;/);
+  // Chromium LayoutNGFieldset collapses nested container-type: inline-size descendants on DOM updates.
+  assert.doesNotMatch(entrySrc, /<fieldset[^>]*className="task-entry-fields"/);
+  assert.doesNotMatch(boothEditSrc, /<fieldset[^>]*className="booth-edit-customer"/);
 });
 
 test('TaskManagementPage removes duplicate read-only booth note/catalog blocks while preserving booth photo & assignment editor', () => {
@@ -461,6 +494,8 @@ test('All Scheme A files strictly obey OKLCH token hygiene and zero dashed dropz
     '../src/components/TaskEntryPanel.tsx',
     '../src/components/task-entry.css',
     '../src/components/ManagedTaskEditor.tsx',
+    '../src/components/BoothManagementEditor.tsx',
+    '../src/components/booth-management-editor.css',
     '../src/components/TaskManagementPage.tsx',
     '../src/components/task-management.css',
   ];

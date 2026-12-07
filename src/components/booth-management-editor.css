@@ -46,8 +46,7 @@
 .booth-edit-info,
 .booth-edit-customer,
 .booth-edit-item,
-.booth-edit-booth-photo,
-.booth-edit-pictures {
+.booth-edit-booth-photo {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
@@ -127,39 +126,18 @@
   background-color: var(--ui-surface-low);
 }
 
-.booth-edit-circle-field {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-}
-
-.booth-edit-circle-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.booth-edit-circle-heading > label {
-  flex: none;
-  flex-direction: row;
-  align-items: center;
-}
-
-.booth-edit-circle-field > input {
-  width: 100%;
-}
-
 .booth-edit-customer {
   margin: 0;
   background-color: var(--ui-surface-lowest);
 }
 
+/* 客户名＋优先级配对容器（布局由 task-booth-shared.css 的 .task-demand-pair 提供）。 */
 .booth-edit-customer-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  min-width: 0;
+}
+
+.booth-edit-customer .task-demand-pair > label > input {
+  width: 100%;
 }
 
 .booth-edit-item {
@@ -305,14 +283,6 @@
   background-color: var(--ui-surface-lowest);
 }
 
-.booth-edit-booth-photo-empty {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .booth-edit label {
   display: flex;
   flex-direction: column;
@@ -400,32 +370,6 @@
   outline: 2px solid var(--ui-accent);
   outline-offset: 1px;
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
-}
-
-/* Booth note + catalog images: upload button lives inside the textarea (bottom-right). */
-.booth-edit-pictures .booth-edit-note-input[data-drag-over] > textarea {
-  border-style: solid;
-  border-color: var(--ui-accent);
-  box-shadow: 0 0 0 3px var(--ui-accent-ring);
-  background-color: color-mix(in oklch, var(--ui-accent-soft) 55%, var(--ui-surface-lowest));
-}
-
-.booth-edit-pictures .booth-edit-note-input[data-drag-over] > .booth-edit-note-upload {
-  color: var(--ui-accent);
-}
-
-/* Shown only once catalog images exist or are queued for upload. */
-.booth-edit-pictures-preview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-  gap: 6px;
-}
-
-.booth-edit-pictures-preview > strong {
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--ui-ink-secondary);
 }
 
 @media (max-width: 640px), (pointer: coarse) {

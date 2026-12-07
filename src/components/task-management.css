@@ -1383,9 +1383,28 @@
   overflow: visible;
 }
 
-.task-management-item-editor .task-entry-location-row,
-.task-management-item-editor .task-entry-booth-field {
+/* Row 1：活动日＋展厅（或单展厅胶囊）并排两列。 */
+.task-management-item-editor .task-management-item-editor-day-hall {
+  display: grid;
+  grid-template-columns: minmax(116px, 0.62fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 8px;
   min-width: 0;
+}
+
+.task-management-item-editor .task-management-item-editor-day-hall > * {
+  min-width: 0;
+}
+
+.task-management-item-editor .task-management-item-editor-day-hall select {
+  padding-inline: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.task-management-item-editor .task-management-item-editor-day-hall > .task-entry-single-hall-bar {
+  align-self: end;
 }
 
 .task-management-item-editor :is(input, select, textarea) {
@@ -1425,9 +1444,9 @@
   border-top: 1px solid var(--ui-border-hairline);
 }
 
-/* 窄检查器与手机抽屉：展厅与摊位号上下排列。 */
-@media (max-width: 420px) {
-  .task-management-item-editor .task-entry-location-row:not([data-single-hall]) {
+/* 极窄屏：活动日与展厅回落单列。 */
+@media (max-width: 339px) {
+  .task-management-item-editor .task-management-item-editor-day-hall {
     grid-template-columns: minmax(0, 1fr);
   }
 }

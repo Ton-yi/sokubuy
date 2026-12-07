@@ -22,6 +22,7 @@
 .task-entry-product,
 .task-entry-note {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 11px;
   min-width: 0;
 }
@@ -228,6 +229,39 @@
   background-color: var(--ui-surface-low);
   color: var(--ui-ink-muted);
   font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 单展厅：在「摊位＋社团名」并排行上方以一行精简胶囊展示，长日本展馆名不被窄摊位列截断。 */
+.task-entry-single-hall-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.task-entry-single-hall-bar__label {
+  flex: none;
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.task-entry-single-hall-bar__value {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 2px 10px;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.7rem;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;

@@ -1,5 +1,6 @@
 /* ==========================================================================
    Task booth shared fields — BoothCircleLinkField + BoothSharedNoteDrawer
+   + customer / priority adaptive pair (.task-demand-pair).
    Shared by TaskEntryPanel and ManagedTaskEditor.
    Colors: OKLCH `--ui-*` tokens and color-mix(in oklch, …) only.
    Borders: solid only — image drag highlight is a solid accent border + ring.
@@ -54,20 +55,351 @@
   background-color: var(--ui-accent-soft);
 }
 
-.booth-link-toggle[data-open]:not([data-bound]) {
-  color: var(--ui-ink);
-  background-color: var(--ui-surface-high);
-  border-color: var(--ui-border-subtle);
+/* ---------- Booth link pill（已附链接／链接） ---------- */
+.booth-link-pill {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.booth-link-toggle[data-open][data-bound] {
+/* Enlarged hit area without growing the 22px visual footprint. */
+.booth-link-pill::before {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+}
+
+.booth-link-pill > svg {
+  flex: none;
+}
+
+.booth-link-pill:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.booth-link-pill[data-bound] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.booth-link-pill[data-bound]:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 88%, var(--ui-accent));
+  color: var(--ui-accent-soft-fg);
+}
+
+.booth-link-pill[data-open]:not([data-bound]) {
+  border-color: var(--ui-border-strong);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.booth-link-pill[data-open][data-bound] {
   box-shadow: 0 0 0 2px var(--ui-accent-ring);
 }
 
-.booth-link-toggle[data-invalid] {
-  color: var(--ui-danger-fg);
+.booth-link-pill[data-invalid],
+.booth-link-pill[data-invalid]:hover:not(:disabled) {
   border-color: var(--ui-danger-border);
   background-color: color-mix(in oklch, var(--ui-danger-bg) 70%, transparent);
+  color: var(--ui-danger-fg);
+}
+
+.booth-link-pill[data-pulse] {
+  animation: booth-link-pill-pulse 760ms var(--ui-ease-spring);
+}
+
+@keyframes booth-link-pill-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--ui-accent-ring);
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.06);
+  }
+  100% {
+    box-shadow: 0 0 0 7px color-mix(in oklch, var(--ui-accent-ring) 0%, transparent);
+    transform: scale(1);
+  }
+}
+
+.booth-link-pill:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.booth-link-pill:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* ---------- Circle heading: one 22px baseline row ---------- */
+.task-booth-circle .task-entry-circle-heading {
+  container: booth-circle-bar / inline-size;
+  min-height: 22px;
+  flex-wrap: nowrap;
+}
+
+.task-booth-circle .task-entry-circle-heading > label {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+}
+
+.task-booth-circle .task-entry-circle-strip {
+  container: booth-circle-bar / inline-size;
+}
+
+.task-booth-circle .task-entry-circle-heading-actions {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.task-booth-circle .task-entry-circle-heading-actions > * {
+  flex: none;
+}
+
+.task-booth-circle .task-entry-circle-heading .booth-url-toast {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Heading controls stay ≤ 22px so the 36px field below lines up with the booth input. */
+.task-booth-circle .task-entry-circle-heading .booth-url-trigger {
+  --url-size: 22px;
+  position: relative;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+}
+
+.task-booth-circle .task-entry-circle-heading .booth-url-trigger::before {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+}
+
+.task-booth-circle .task-entry-circle-heading .task-entry-collapse {
+  position: relative;
+  min-height: 22px;
+  padding: 0 7px;
+}
+
+.task-booth-circle .task-entry-circle-heading .task-entry-collapse::before {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
+}
+
+/* Very narrow heading / strip: the link pill keeps only its icon so「社团名」never gets squeezed. */
+@container booth-circle-bar (max-width: 200px) {
+  .task-entry-circle-heading .booth-link-pill {
+    width: 26px;
+    padding: 0;
+  }
+
+  .task-entry-circle-heading .booth-link-pill__text {
+    display: none;
+  }
+}
+
+@container booth-circle-bar (max-width: 300px) {
+  .task-entry-circle-strip .booth-link-pill {
+    width: 26px;
+    padding: 0;
+  }
+
+  .task-entry-circle-strip .booth-link-pill__text {
+    display: none;
+  }
+}
+
+/* ---------- Booth (left) + circle name (right) pair ---------- */
+.booth-location-pair-scope {
+  container: booth-field / inline-size;
+  min-width: 0;
+}
+
+.booth-location-pair {
+  display: grid;
+  grid-template-columns: minmax(104px, 0.42fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+
+.booth-location-pair__booth,
+.booth-location-pair__circle {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+.booth-location-pair__circle {
+  gap: 5px;
+}
+
+/* Same 22px heading line on both columns. */
+.booth-location-pair__booth .task-entry-combo-heading {
+  min-height: 22px;
+}
+
+/* Booth suggestions may be wider than the narrow booth column; extend rightward up to the pair's width. */
+.booth-location-pair__booth .task-entry-options {
+  right: auto;
+  min-width: max(100%, min(15rem, 100cqi));
+  max-width: 100cqi;
+}
+
+@container booth-field (max-width: 319px) {
+  .booth-location-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.task-booth-circle .booth-location-pair__circle > input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+}
+
+.task-booth-circle .booth-location-pair__circle > input[aria-invalid='true'] {
+  border-color: var(--ui-danger-border);
+}
+
+.task-booth-circle .booth-location-pair__circle > input.booth-circle-placeholder:disabled {
+  border-color: var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  cursor: not-allowed;
+}
+
+.task-booth-circle .booth-location-pair__circle > input.booth-circle-placeholder::placeholder {
+  color: var(--ui-ink-muted);
+}
+
+/* Compact circle name box: same 36px height as the booth input. */
+.booth-circle-compact-box {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 3px 0 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-circle-compact-box:not([data-disabled]):hover {
+  border-color: var(--ui-border-strong);
+  background-color: color-mix(in oklch, var(--ui-surface-low) 60%, var(--ui-surface-high));
+}
+
+.booth-circle-compact-box[data-disabled] {
+  color: var(--ui-ink-secondary);
+}
+
+.booth-circle-compact-box__main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: text;
+}
+
+.booth-circle-compact-box__main:disabled {
+  cursor: default;
+}
+
+.booth-circle-compact-box__value {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.booth-circle-compact-box__edit {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-circle-compact-box__edit:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.booth-circle-compact-box__edit:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.booth-circle-compact-box__main:focus-visible,
+.booth-circle-compact-box__edit:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
 }
 
 /* Smooth expand / collapse (0fr → 1fr, matches .task-entry-cap-expand) */
@@ -317,6 +649,13 @@
     box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
+/* The interactive strip is its own query container so label / toggle text can shorten
+   before the summary gets squeezed (360px inspector, 390px phone). */
+.booth-shared > .booth-shared-strip {
+  container: booth-shared-strip / inline-size;
+  flex-wrap: nowrap;
+}
+
 .booth-shared-strip:not([data-muted]):hover {
   border-color: var(--ui-border-subtle);
 }
@@ -487,6 +826,27 @@
   outline-offset: 1px;
 }
 
+.booth-shared-strip__toggle > svg {
+  flex: none;
+}
+
+.booth-shared-strip__label-text,
+.booth-shared-strip__toggle > span {
+  white-space: nowrap;
+}
+
+@container booth-shared-strip (max-width: 459px) {
+  .booth-shared-strip__toggle-ext {
+    display: none;
+  }
+}
+
+@container booth-shared-strip (max-width: 379px) {
+  .booth-shared-strip__label-ext {
+    display: none;
+  }
+}
+
 .booth-shared-skeleton {
   display: block;
   width: 100%;
@@ -533,7 +893,7 @@
   min-width: 0;
 }
 
-.booth-shared-drawer__heading > label {
+.booth-shared .booth-shared-drawer__heading > label {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
@@ -566,7 +926,7 @@
   min-width: 0;
 }
 
-.booth-shared-drawer__input > textarea {
+.booth-shared .booth-shared-drawer__input > textarea {
   display: block;
   width: 100%;
   min-height: 82px;
@@ -584,23 +944,23 @@
     background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.booth-shared-drawer__input[data-locked] > textarea {
+.booth-shared .booth-shared-drawer__input[data-locked] > textarea {
   padding-bottom: 8px;
 }
 
-.booth-shared-drawer__input > textarea:focus-visible {
+.booth-shared .booth-shared-drawer__input > textarea:focus-visible {
   outline: none;
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
-.booth-shared-drawer__input > textarea:disabled {
+.booth-shared .booth-shared-drawer__input > textarea:disabled {
   background-color: var(--ui-surface-low);
   color: var(--ui-ink-secondary);
 }
 
 /* Image drag highlight: solid accent border + ring, no separate dropzone. */
-.booth-shared-drawer__input[data-drag-over] > textarea {
+.booth-shared .booth-shared-drawer__input[data-drag-over] > textarea {
   border-style: solid;
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
@@ -748,6 +1108,117 @@
   overflow-wrap: anywhere;
 }
 
+/* ---------- Customer + priority adaptive pair (shared by task panels) ---------- */
+.task-demand-pair-scope {
+  container: task-demand-pair / inline-size;
+  min-width: 0;
+}
+
+.task-demand-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+
+.task-demand-pair > * {
+  min-width: 0;
+}
+
+.task-demand-pair > .task-demand-pair__full {
+  grid-column: 1 / -1;
+}
+
+/* Matching heading line for「客户」and「优先级」. */
+.task-demand-pair .task-entry-combo-heading,
+.task-demand-pair .task-priority-picker__head {
+  min-height: 22px;
+}
+
+.task-demand-pair .task-demand-pair__label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+}
+
+.task-demand-pair .task-priority-picker {
+  gap: 5px;
+}
+
+.task-demand-pair .task-priority-picker__head {
+  flex-wrap: nowrap;
+}
+
+.task-demand-pair .task-priority-picker__label {
+  font-size: 0.72rem;
+}
+
+@container task-demand-pair (min-width: 340px) {
+  .task-demand-pair[data-priority-mode='three_tier'] {
+    grid-template-columns: minmax(120px, 1fr) auto;
+    gap: 8px 10px;
+  }
+
+  .task-demand-pair[data-priority-mode='three_tier'] > :not(.task-priority-picker, .task-demand-pair__full) {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .task-demand-pair[data-priority-mode='three_tier'] > .task-priority-picker {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .task-demand-pair[data-priority-mode='three_tier'] .task-priority-picker__pills {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 36px;
+  }
+
+  .task-demand-pair[data-priority-mode='three_tier'] .task-priority-picker__pill {
+    min-height: 30px;
+    padding: 0 9px;
+    font-size: 0.74rem;
+  }
+}
+
+@container task-demand-pair (min-width: 390px) {
+  .task-demand-pair[data-priority-mode='five_tier'] {
+    grid-template-columns: minmax(120px, 1fr) auto;
+    gap: 8px 10px;
+  }
+
+  .task-demand-pair[data-priority-mode='five_tier'] > :not(.task-priority-picker, .task-demand-pair__full) {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .task-demand-pair[data-priority-mode='five_tier'] > .task-priority-picker {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .task-demand-pair[data-priority-mode='five_tier'] .task-priority-picker__pills {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 36px;
+  }
+
+  .task-demand-pair[data-priority-mode='five_tier'] .task-priority-picker__pill {
+    min-height: 30px;
+    padding: 0 9px;
+    font-size: 0.74rem;
+  }
+}
+
+/* No priority picker: the customer field simply spans the full width. */
+.task-demand-pair[data-priority-mode='off'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* ---------- Touch / mobile ---------- */
 @media (pointer: coarse), (max-width: 640px) {
   .task-booth-circle .task-entry-circle-strip {
@@ -756,6 +1227,21 @@
 
   .task-booth-circle .booth-url-trigger {
     --url-size: 30px;
+  }
+
+  .booth-link-pill::before,
+  .task-booth-circle .task-entry-circle-heading .booth-url-trigger::before,
+  .task-booth-circle .task-entry-circle-heading .task-entry-collapse::before {
+    inset: -11px -3px;
+  }
+
+  .task-booth-circle .task-entry-circle-heading .task-entry-collapse {
+    min-height: 22px;
+  }
+
+  .booth-circle-compact-box__edit {
+    width: 32px;
+    height: 32px;
   }
 
   .booth-link-drawer__box {
@@ -790,11 +1276,11 @@
     height: 34px;
   }
 
-  .booth-shared-drawer__input > textarea {
+  .booth-shared .booth-shared-drawer__input > textarea {
     padding-bottom: 42px;
   }
 
-  .booth-shared-drawer__input[data-locked] > textarea {
+  .booth-shared .booth-shared-drawer__input[data-locked] > textarea {
     padding-bottom: 8px;
   }
 }
@@ -803,12 +1289,15 @@
 @media (prefers-reduced-motion: reduce) {
   .booth-link-drawer,
   .booth-link-drawer__box,
+  .booth-link-pill,
+  .booth-circle-compact-box,
   .booth-shared-strip,
   .booth-shared-strip__thumb,
   .booth-shared-drawer__input > textarea {
     transition: none;
   }
 
+  .booth-link-pill[data-pulse],
   .task-booth-circle .booth-url-toast,
   .booth-shared-drawer,
   .booth-shared-skeleton {

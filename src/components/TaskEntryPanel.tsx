@@ -128,13 +128,13 @@ function formatYen(minor: number): string {
   return `¥${minor.toLocaleString('ja-JP')}`;
 }
 
-function ImagePicker({ label, onFiles }: { label: string; onFiles: (files: File[]) => void }) {
+function ImagePicker({ label, disabled, onFiles }: { label: string; disabled?: boolean; onFiles: (files: File[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
-    <button type="button" className="task-entry-icon" aria-label={label} title={label} onClick={() => input.current?.click()}>
+    <button type="button" className="task-entry-icon" aria-label={label} title={label} disabled={disabled} onClick={() => input.current?.click()}>
       <ImagePlus size={15} aria-hidden="true" />
     </button>
-    <input ref={input} type="file" accept={imageTypes.join(',')} multiple hidden onChange={event => {
+    <input ref={input} type="file" accept={imageTypes.join(',')} multiple hidden disabled={disabled} onChange={event => {
       onFiles(Array.from(event.currentTarget.files ?? []));
       event.currentTarget.value = '';
     }} />
@@ -157,7 +157,7 @@ function InlineImageUpload({ label, onFiles }: { label: string; onFiles: (files:
   </>;
 }
 
-function DraftImagePreview({ image, onRemove, onOpen }: { image: DraftImage; onRemove: () => void; onOpen: (opener: HTMLElement) => void }) {
+function DraftImagePreview({ image, disabled, onRemove, onOpen }: { image: DraftImage; disabled?: boolean; onRemove: () => void; onOpen: (opener: HTMLElement) => void }) {
   const [url, setUrl] = useState('');
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -170,7 +170,7 @@ function DraftImagePreview({ image, onRemove, onOpen }: { image: DraftImage; onR
     <button type="button" className="task-entry-image-thumb" aria-label={`查看图片 ${name}`} onClick={event => onOpen(event.currentTarget)}>
       {url && !failed ? <img src={url} alt="" onError={() => setFailed(true)} /> : <span>{name}</span>}
     </button>
-    <button type="button" className="task-entry-icon task-entry-image-remove" aria-label={`移除图片 ${name}`} onClick={onRemove}>
+    <button type="button" className="task-entry-icon task-entry-image-remove" aria-label={`移除图片 ${name}`} disabled={disabled} onClick={onRemove}>
       <X size={12} aria-hidden="true" />
     </button>
   </li>;
@@ -199,12 +199,12 @@ function DraftImageViewer({ images, label, initialId, restoreTo, onClose }: {
   return <FieldImageViewer entries={entries} initialImageId={String(initialId)} restoreTo={restoreTo} onClose={onClose} />;
 }
 
-function DraftImages({ images, label, onRemove, children }: { images: DraftImage[]; label: string; children?: ReactNode; onRemove: (id: number) => void }) {
+function DraftImages({ images, label, disabled, onRemove, children }: { images: DraftImage[]; label: string; disabled?: boolean; children?: ReactNode; onRemove: (id: number) => void }) {
   const [viewer, setViewer] = useState<{ id: number; opener: HTMLElement } | null>(null);
   if (!images.length) return null;
   return <>
     <ul className="task-entry-images">
-      {images.map(image => <DraftImagePreview key={image.id} image={image} onRemove={() => onRemove(image.id)}
+      {images.map(image => <DraftImagePreview key={image.id} image={image} disabled={disabled} onRemove={() => onRemove(image.id)}
         onOpen={opener => setViewer({ id: image.id, opener })} />)}
       {children && <li className="task-entry-images__toggle">{children}</li>}
     </ul>
@@ -880,7 +880,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     }
   }
 
-  const orderNoteImagesDisabled = busy || !catalog.canAdd;
+  const fieldsDisabled = busy || !catalog.canAdd;
+  const orderNoteImagesDisabled = fieldsDisabled;
   const addOrderPictures = (files: File[]) => addImages(files, orderPictures, setOrderPictures);
   const addCatalogImages = (files: File[]) => addImages(files, boothDraft?.catalogImages ?? [],
     images => updateBoothDraft({ catalogImages: images }), boothUploadCount);
@@ -991,20 +992,22 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     )}
     {aiNotice && <p className="task-entry-hint" role="status">{aiNotice}</p>}
     <form ref={form} className="task-entry" noValidate onSubmit={submit} onKeyDown={handleFormKeyDown}>
-    <fieldset disabled={busy || !catalog.canAdd} className="task-entry-fields">
+    {/* Use <div> instead of <fieldset> so Chromium's LayoutNGFieldset never collapses nested inline-size containers on DOM updates. */}
+    <div className="task-entry-fields" aria-disabled={fieldsDisabled || undefined}>
       {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
-      <div className="task-entry-location-row" data-single-hall={singleHall ? '' : undefined}>
-        {!singleHall && <label className="task-entry-hall-field">展厅<select ref={hallSelectRef} value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={!halls.length || locked}>
+      {singleHall
+        ? <div className="task-entry-single-hall-bar" title={`展厅：${singleHallLabel}`}>
+          <span className="task-entry-single-hall-bar__label">展厅</span>
+          <span className="task-entry-single-hall-bar__value">{singleHallLabel}</span>
+        </div>
+        : <label className="task-entry-hall-field">展厅<select ref={hallSelectRef} value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={fieldsDisabled || !halls.length || locked}>
           <option value="">{halls.length ? '选择展厅' : '暂无已套用地图'}</option>
           {halls.map(current => <option key={current.id} value={current.id}>{current.venueName ? `${current.venueName} · ${current.name}` : current.name}</option>)}
         </select></label>}
-        <div className="task-entry-booth-field">
-          <TaskBoothInput field={boothField} inputRef={boothInputRef} disabled={busy || !hall || locked} hideCircleNamePreview hideNameConfirm
-            labelEnd={singleHallLabel && <span className="task-entry-hall-badge" title={`展厅：${singleHallLabel}`}>{singleHallLabel}</span>}
-            onChange={() => { setPendingAiCircleName(null); setError(''); }} />
-        </div>
-      </div>
-      {boothValid && <BoothCircleLinkField
+      <BoothCircleLinkField
+        boothValid={boothValid}
+        boothSlot={<TaskBoothInput field={boothField} inputRef={boothInputRef} disabled={fieldsDisabled || !hall || locked} hideCircleNamePreview hideNameConfirm
+          onChange={() => { setPendingAiCircleName(null); setError(''); }} />}
         circleId={circleId}
         circleNameValue={boothField.circleNameValue}
         existingBoothName={existingBoothName ?? null}
@@ -1040,7 +1043,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         }}
         afterUrlSlot={tweetQuickTrigger}
         scene={mobileSheet.scene}
-      />}
+      />
       <BoothSharedNoteDrawer
         scope={scope?.client ? { client: scope.client, teamId: scope.teamId, eventId: scope.eventId, userId: scope.userId } : null}
         boothValid={boothValid}
@@ -1071,7 +1074,9 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         scene={mobileSheet.scene}
       />
       <div className="task-entry-customer task-entry-demand-start">
-        <TaskEntryCombobox label="客户" value={customer} maxLength={activePinnedCustomerId ? 218 : 200} placeholder="输入或选择客户名" disabled={busy || locked}
+        <div className="task-demand-pair-scope">
+        <div className="task-demand-pair" data-priority-mode={priorityMode}>
+        <TaskEntryCombobox label="客户" value={customer} maxLength={activePinnedCustomerId ? 218 : 200} placeholder="输入或选择客户名" disabled={fieldsDisabled || locked}
           inputRef={customerInputRef}
           suggestions={customers.map(name => ({ key: name, label: name }))}
           emptyText="输入客户名可新增"
@@ -1085,18 +1090,20 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
             if (pinnedCustomer && option.label.trim() !== pinnedCustomer.name) setPinnedCustomer(null);
             rememberCustomer(option.label);
           }} />
-        {quickCustomers.length > 0 && !customerSearching && <div className="task-entry-customer-chips" role="group" aria-label="常用客户">
+        {quickCustomers.length > 0 && !customerSearching && <div className="task-entry-customer-chips task-demand-pair__full" role="group" aria-label="常用客户">
           {quickCustomers.map(name => {
             const selected = customerNameKey(name) === customerKey;
             return <button key={name} type="button" className="task-entry-customer-chip" data-selected={selected ? '' : undefined}
-              aria-pressed={selected} disabled={busy || locked} title={name} onClick={() => chooseQuickCustomer(name)}>
+              aria-pressed={selected} disabled={fieldsDisabled || locked} title={name} onClick={() => chooseQuickCustomer(name)}>
               {selected && <Check size={12} aria-hidden="true" />}
               <span>{name}</span>
             </button>;
           })}
         </div>}
+        <TaskPriorityPicker mode={priorityMode} value={priority} disabled={fieldsDisabled || locked} onChange={setPriority} />
+        </div>
+        </div>
       </div>
-      <TaskPriorityPicker mode={priorityMode} value={priority} disabled={busy || locked} onChange={setPriority} />
       <div className="task-entry-products">
         {products.map((product, index) => {
           const nameId = `${notesId}-product-${product.id}`;
@@ -1125,7 +1132,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
                   maxLength={300}
                 />
                 {products.length > 1 && <button type="button" className="task-entry-icon task-entry-remove-product" aria-label={`移除商品 ${index + 1}`}
-                  title="移除商品" onClick={() => {
+                  title="移除商品" disabled={fieldsDisabled} onClick={() => {
                     setProducts(previous => previous.filter(current => current.id !== product.id));
                     setCapOpen(product.id, false);
                   }}>
@@ -1152,18 +1159,18 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
               onDragLeave={productImageEvents.onDragLeave}
               onDrop={productImageEvents.onDrop}
             />
-            <DraftImages images={product.productImages} label="待上传商品图"
+            <DraftImages images={product.productImages} label="待上传商品图" disabled={fieldsDisabled}
               onRemove={id => updateProduct(product.id, { productImages: product.productImages.filter(image => image.id !== id) })}>
-              <ImageHdToggle scene={mobileSheet.scene} pressed={Boolean(product.productImagesHd)} disabled={busy}
+              <ImageHdToggle scene={mobileSheet.scene} pressed={Boolean(product.productImagesHd)} disabled={fieldsDisabled}
                 onPressedChange={productImagesHd => updateProduct(product.id, { productImagesHd })} />
             </DraftImages>
             <div className="task-entry-pricing">
               <div className="task-entry-pricing-field">
                 <label htmlFor={priceId}>参考单价（日元）</label>
                 <span className="task-entry-price-input">
-                  <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空"
+                  <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空" disabled={fieldsDisabled}
                     onChange={event => updateProduct(product.id, { price: event.currentTarget.value })} />
-                  <button type="button" className="task-entry-cap-toggle" data-open={capOpen || undefined}
+                  <button type="button" className="task-entry-cap-toggle" data-open={capOpen || undefined} disabled={fieldsDisabled}
                     aria-expanded={capOpen} aria-controls={capPanelId}
                     aria-label={!capOpen ? '设置单价上限' : product.cap.trim() ? '清除并收起单价上限' : '收起单价上限'}
                     title={!capOpen ? '设置单价上限' : product.cap.trim() ? '清除并收起单价上限' : '收起单价上限'}
@@ -1181,19 +1188,19 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
                   </button>
                 </span>
               </div>
-              <label>需求数量<input inputMode="numeric" value={product.quantity} maxLength={10}
+              <label>需求数量<input inputMode="numeric" value={product.quantity} maxLength={10} disabled={fieldsDisabled}
                 onChange={event => updateProduct(product.id, { quantity: event.currentTarget.value })} /></label>
             </div>
             <div className="task-entry-cap-expand" id={capPanelId} data-open={capOpen || undefined} inert={!capOpen}>
               <div className="task-entry-cap-expand__inner">
-                <label>单价上限（日元）<input id={capId} inputMode="numeric" maxLength={20} value={product.cap} placeholder="超过此价不买，可留空"
+                <label>单价上限（日元）<input id={capId} inputMode="numeric" maxLength={20} value={product.cap} placeholder="超过此价不买，可留空" disabled={fieldsDisabled}
                   onChange={event => updateProduct(product.id, { cap: event.currentTarget.value })} /></label>
               </div>
             </div>
           </section>;
         })}
         <div className="task-entry-products-footer">
-          <button type="button" className="task-entry-add-product" disabled={products.length >= maxProducts} onClick={addProduct}>
+          <button type="button" className="task-entry-add-product" disabled={fieldsDisabled || products.length >= maxProducts} onClick={addProduct}>
             <Plus size={15} aria-hidden="true" />
             <span>再加一项商品</span>
           </button>
@@ -1210,16 +1217,16 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       <div className="task-entry-note" {...orderNoteEvents}>
         <label htmlFor={orderNotesId}>客户订单备注</label>
         <div className="task-entry-note-input" data-drag-over={orderNoteDrag ? '' : undefined}>
-          <textarea id={orderNotesId} rows={2} maxLength={2000} value={orderNote}
+          <textarea id={orderNotesId} rows={2} maxLength={2000} value={orderNote} disabled={fieldsDisabled}
             placeholder="粘贴或拖入的图片会加入订单备注图"
             onChange={event => setOrderNote(event.currentTarget.value)} />
-          <ImagePicker label="上传订单备注图" onFiles={addOrderPictures} />
+          <ImagePicker label="上传订单备注图" disabled={fieldsDisabled} onFiles={addOrderPictures} />
         </div>
-        <DraftImages images={orderPictures} label="待上传订单备注图" onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))}>
-          <ImageHdToggle scene={mobileSheet.scene} pressed={orderNoteImagesHd} onPressedChange={setOrderNoteImagesHd} disabled={busy} />
+        <DraftImages images={orderPictures} label="待上传订单备注图" disabled={fieldsDisabled} onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))}>
+          <ImageHdToggle scene={mobileSheet.scene} pressed={orderNoteImagesHd} onPressedChange={setOrderNoteImagesHd} disabled={fieldsDisabled} />
         </DraftImages>
       </div>
-    </fieldset>
+    </div>
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     <div className="task-entry-actions" data-layout={mobileSheet.inSheet ? 'sheet' : 'desktop'}>
       <div className="task-entry-saved-banner" role="status" aria-live="polite" data-visible={savedBanner ? '' : undefined}>
