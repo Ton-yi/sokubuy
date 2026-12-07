@@ -39,6 +39,11 @@
   padding: 12px 14px;
 }
 
+.desktop-ledger-heading[data-no-context='true'] {
+  align-items: center;
+  justify-content: flex-end;
+}
+
 .desktop-ledger-context {
   display: flex;
   align-items: flex-end;

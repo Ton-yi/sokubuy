@@ -7,19 +7,22 @@ import {
   desktopLedgerPurchaseStatus, desktopLedgerStatus, desktopPurchaseStatusFilters, desktopPurchaseStatusLabel,
   desktopQueueKinds, type DesktopPurchaseStatusFilter, type DesktopQueueKind,
 } from '../lib/desktop-reconciliation.ts';
-import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromLedgerLine, comparisonHallLabel,
+import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromLedgerLine,
   comparisonScopeLabels, matchesComparisonFilters, normalizeComparisonKeys, type ComparisonFilters } from '../lib/comparison-filters.ts';
 import { summaryRowsFromLedgerLines } from '../lib/reconciliation-summary-image.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
 import { matchesTaskSearch, taskSearchTerms } from '../lib/field-task-search.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import {
+  buildVenueHallFilterGroups, shouldShowDayFilter, shouldShowHallFilter,
+} from '../lib/task-management-filters.ts';
 import { Button } from '../ui/index.ts';
 import { DesktopLedgerDayActions, DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
 import FieldFormalSettlement from './FieldFormalSettlement.tsx';
 import { BoothInfoLink, ComparisonFilterControls } from './FieldSettlementReview.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
-import FilterPopoverSelect, { type FilterPopoverOption } from './FilterPopoverSelect.tsx';
+import FilterPopoverSelect from './FilterPopoverSelect.tsx';
 import ReconciliationCustomerSelect from './ReconciliationCustomerSelect.tsx';
 import { useDesktopLedgerSelection, useDesktopReconciliation } from './useDesktopReconciliation.ts';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
@@ -46,7 +49,6 @@ const all = 'all';
 const undated = 'undated';
 const collator = new Intl.Collator('zh-Hans', { numeric: true, sensitivity: 'base' });
 const hallKey = (venue: string | null, hall: string | null) => JSON.stringify([venue ?? '', hall ?? '']);
-const hallLabel = (venue: string | null, hall: string | null) => [venue, hall].filter(Boolean).join(' · ') || '未定位展厅';
 
 function compareLines(a: ReconciliationLine, b: ReconciliationLine) {
   return collator.compare(a.eventDay ?? '', b.eventDay ?? '') || collator.compare(a.venueName ?? '', b.venueName ?? '')
@@ -82,36 +84,49 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const { report, lines, loading, error, reload, busy, feedback, saveDraft, savePurchase, submitFormal, formalForDay } =
     useDesktopReconciliation({ client, teamId, eventId, userId, day: selectedDay, versionId, revision, onRevision, active, refreshKey });
 
+  const hasUndatedDay = Boolean(
+    report?.days.some(item => item.day === null)
+    || lines.some(line => line.eventDay === null)
+    || tasks.some(({ row }) => !row.eventDay),
+  );
   const calendar = useMemo(() => {
-    const dated = [...new Set([...days, ...(report?.days.flatMap(item => item.day ? [item.day] : []) ?? [])])].sort();
-    return [...dated, ...(selectedDay === null || report?.days.some(item => item.day === null)
-      || lines.some(line => line.eventDay === null) ? [null] : [])];
-  }, [days, report, lines, selectedDay]);
+    const dated = [...new Set([
+      ...days,
+      ...(report?.days.flatMap(item => item.day ? [item.day] : []) ?? []),
+      ...(typeof selectedDay === 'string' ? [selectedDay] : []),
+    ])].sort();
+    return [...dated, ...(selectedDay === null || hasUndatedDay ? [null] : [])];
+  }, [days, report, hasUndatedDay, selectedDay]);
+  const showDayFilter = useMemo(() => shouldShowDayFilter({
+    days: calendar,
+    hasUndated: hasUndatedDay,
+    selectedDay: day,
+  }), [calendar, hasUndatedDay, day]);
   const dayScopedLines = useMemo(
     () => lines.filter(line => selectedDay === undefined || line.eventDay === selectedDay),
     [lines, selectedDay],
   );
-  const hallFilterOptions = useMemo<FilterPopoverOption[]>(() => {
-    const labels = new Map<string, string>();
-    const counts = new Map<string, number>();
-    for (const { row } of tasks) {
-      const key = hallKey(row.venueName, row.hallName);
-      if (selectedDay === undefined || (row.eventDay ?? null) === selectedDay || selectedHalls.includes(key)) {
-        labels.set(key, hallLabel(row.venueName, row.hallName));
-      }
-    }
-    for (const line of dayScopedLines) {
-      const key = hallKey(line.venueName, line.hallName);
-      labels.set(key, hallLabel(line.venueName, line.hallName));
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    for (const key of selectedHalls) {
-      if (!labels.has(key)) labels.set(key, comparisonHallLabel(key));
-    }
-    return [...labels.entries()]
-      .sort(([, a], [, b]) => collator.compare(a, b))
-      .map(([value, label]) => ({ value, label, count: counts.get(value) ?? 0 }));
-  }, [dayScopedLines, tasks, selectedDay, selectedHalls]);
+  const hallFilterGroups = useMemo(() => buildVenueHallFilterGroups(
+    [
+      ...tasks.flatMap(({ row }) => {
+        const key = hallKey(row.venueName, row.hallName);
+        return selectedDay === undefined || (row.eventDay ?? null) === selectedDay || selectedHalls.includes(key)
+          ? [{ key, venueName: row.venueName, hallName: row.hallName, count: 0 }]
+          : [];
+      }),
+      ...dayScopedLines.map(line => ({
+        key: hallKey(line.venueName, line.hallName),
+        venueName: line.venueName,
+        hallName: line.hallName,
+        count: 1,
+      })),
+    ],
+    { selectedHalls, unlocatedLabel: '未定位展厅' },
+  ), [dayScopedLines, tasks, selectedDay, selectedHalls]);
+  const showHallFilter = useMemo(() => shouldShowHallFilter({
+    hallKeys: hallFilterGroups.flatMap(group => group.options.map(option => option.value)),
+    selectedHalls,
+  }), [hallFilterGroups, selectedHalls]);
   const baseScoped = useMemo(() => dayScopedLines.filter(line =>
     selectedHalls.length === 0 || selectedHalls.includes(hallKey(line.venueName, line.hallName)),
   ).sort(compareLines), [dayScopedLines, selectedHalls]);
@@ -233,18 +248,21 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const settlementFeedback = settlementOpen && selectedDay !== undefined && settleScope && !feedback?.taskId ? feedback : undefined;
 
   return <section className="desktop-ledger" aria-label="桌面对照">
-    <header className="desktop-ledger-heading desktop-ledger-surface">
-      <div className="desktop-ledger-context">
-        <label><span>活动日</span><select value={selectedDay === undefined ? all : selectedDay ?? undated} onChange={event => {
+    <header
+      className="desktop-ledger-heading desktop-ledger-surface"
+      data-no-context={(!showDayFilter && !showHallFilter) || undefined}
+    >
+      {(showDayFilter || showHallFilter) && <div className="desktop-ledger-context">
+        {showDayFilter && <label><span>活动日</span><select value={selectedDay === undefined ? all : selectedDay ?? undated} onChange={event => {
           const value = event.target.value;
           openDay(value === all ? undefined : value === undated ? null : value);
         }}>
           <option value={all}>全部活动日</option>
           {calendar.map(value => <option key={value ?? undated} value={value ?? undated}>
             {formalDayLabel(value, value ? days.indexOf(value) + 1 : undefined)}</option>)}
-        </select></label>
-        <div className="desktop-ledger-context-field">
-          <label htmlFor={hallFilterId}>展厅</label>
+        </select></label>}
+        {showHallFilter && <div className="desktop-ledger-context-field">
+          <label htmlFor={hallFilterId}>会场 / 展厅</label>
           <FilterPopoverSelect
             id={hallFilterId}
             multiple
@@ -254,19 +272,19 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
             values={selectedHalls}
             allLabel="全部展厅"
             totalCount={dayScopedLines.length}
-            options={hallFilterOptions}
-            ariaLabelPrefix="按展厅筛选"
-            searchPlaceholder="搜索展厅…"
-            searchAriaLabel="搜索展厅"
-            listboxLabel="展厅列表"
-            emptySearchText="没有匹配的展厅"
+            groups={hallFilterGroups}
+            ariaLabelPrefix="按会场或展厅筛选"
+            searchPlaceholder="搜索会场或展厅…"
+            searchAriaLabel="搜索会场或展厅"
+            listboxLabel="会场与展厅列表"
+            emptySearchText="没有匹配的会场或展厅"
             onChange={next => {
               resetIndex();
               onHallsChange(next);
             }}
           />
-        </div>
-      </div>
+        </div>}
+      </div>}
       <div className="desktop-ledger-settlement-trigger">
         {settlementBadge && <span className="desktop-ledger-settlement-pill ui-num" data-frozen={settlementBadgeFrozen || undefined}>
           {settlementBadgeFrozen && <LockKeyhole size={12} aria-hidden="true" />}

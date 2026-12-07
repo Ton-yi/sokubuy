@@ -472,9 +472,159 @@
   filter: brightness(1.06);
 }
 
+/* --------------------------------------------------------------------------
+   Grouped multi-select: two-level tree (venue -> hall)
+   Geometry (all x measured from the listbox's left edge):
+     crisp:      parent checkbox 8px + 16px  -> centre x = 16px
+     expressive: parent checkbox 8px + 18px  -> centre x = 17px
+   Child rows are inset with margin-left (so hover/active fills start after the
+   rail) and keep the base 8px padding, putting the child checkbox at
+   --fp-tree-indent + 8px.
+   -------------------------------------------------------------------------- */
+.filter-popover-panel--grouped {
+  width: min(344px, calc(100vw - 24px));
+}
+
+.filter-popover-panel--grouped .filter-popover-listbox {
+  max-height: 320px;
+}
+
+.filter-popover-option--group,
+.filter-popover-option--child {
+  --fp-tree-rail-x: 16px;
+  --fp-tree-check-half: 8px;
+  --fp-tree-indent: 24px;
+  --fp-tree-tick-gap: 4px;
+}
+
+/* Tri-state: partial venue selection reads as clearly as a full one. */
+.filter-popover-option__checkbox[data-indeterminate='true'],
+.filter-popover-option:hover .filter-popover-option__checkbox[data-indeterminate='true'],
+.filter-popover-option[data-active='true'] .filter-popover-option__checkbox[data-indeterminate='true'] {
+  background-color: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+.filter-popover-option--group:hover .filter-popover-option__checkbox[data-indeterminate='true'],
+.filter-popover-option--group:hover .filter-popover-option__checkbox[data-checked='true'] {
+  filter: brightness(1.06);
+}
+
+.filter-popover-option--group:active .filter-popover-option__checkbox {
+  filter: brightness(0.96);
+}
+
+/* Parent venue row */
+.filter-popover-option--group {
+  position: relative;
+  font-weight: 600;
+}
+
+.filter-popover-option--group .filter-popover-option__label {
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+/* Divider between venues lives in the margin above the row, so the row's
+   rounded hover/active fill is never clipped by a top border. */
+.filter-popover-option--group:not([data-first-group='true']) {
+  margin-top: 6px;
+}
+
+.filter-popover-option--group:not([data-first-group='true'])::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 8px;
+  right: 8px;
+  height: 1px;
+  background-color: var(--ui-border-hairline);
+  pointer-events: none;
+}
+
+/* Stem from under the parent checkbox down to the first visible child. */
+.filter-popover-option--group:has(+ .filter-popover-option--child)::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--fp-tree-rail-x) - 0.5px);
+  top: calc(50% + var(--fp-tree-check-half) + 2px);
+  bottom: 0;
+  width: 1px;
+  background-color: var(--ui-border-subtle);
+  pointer-events: none;
+}
+
+.filter-popover-option--group[data-muted='true'] .filter-popover-option__label {
+  color: var(--ui-ink-muted);
+}
+
+/* Checked / partial venue: calm cue on the count pill; the checkbox carries the state. */
+.filter-popover-option--group[data-check-state='checked'] .filter-popover-option__count {
+  background-color: var(--ui-card-bg);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.filter-popover-option--group[data-check-state='indeterminate'] .filter-popover-option__count {
+  border-color: var(--ui-accent-soft-border);
+}
+
+/* Child hall row */
+.filter-popover-option--child {
+  position: relative;
+  margin-left: var(--fp-tree-indent);
+}
+
+.filter-popover-option--child .filter-popover-option__label {
+  color: var(--ui-ink-secondary);
+}
+
+.filter-popover-option--child[data-selected='true'] .filter-popover-option__label,
+.filter-popover-option--child[data-active='true'] .filter-popover-option__label {
+  color: var(--ui-ink);
+}
+
+/* Vertical rail: starts 1px above the row to bridge the listbox's 1px gap,
+   so sibling segments join without dashes. */
+.filter-popover-option--child::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--fp-tree-rail-x) - var(--fp-tree-indent) - 0.5px);
+  top: -1px;
+  bottom: 0;
+  width: 1px;
+  background-color: var(--ui-border-subtle);
+  pointer-events: none;
+}
+
+/* Last child: rail stops where the horizontal tick joins it (└). */
+.filter-popover-option--child[data-last-in-group='true']::before {
+  bottom: calc(50% - 0.5px);
+}
+
+/* Horizontal tick from the rail toward the child checkbox, with a small gap. */
+.filter-popover-option--child::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--fp-tree-rail-x) - var(--fp-tree-indent) - 0.5px);
+  top: calc(50% - 0.5px);
+  width: calc(var(--fp-tree-indent) - var(--fp-tree-rail-x) + 8px - var(--fp-tree-tick-gap) + 0.5px);
+  height: 1px;
+  background-color: var(--ui-border-subtle);
+  pointer-events: none;
+}
+
 /* Expressive (touch) scene: comfortable tap targets. */
 [data-ui-scene='expressive'] .filter-popover-option {
   min-height: 40px;
+}
+
+[data-ui-scene='expressive'] .filter-popover-option--group,
+[data-ui-scene='expressive'] .filter-popover-option--child {
+  --fp-tree-rail-x: 17px;
+  --fp-tree-check-half: 9px;
+  --fp-tree-indent: 26px;
 }
 
 [data-ui-scene='expressive'] .filter-popover-footer__button {

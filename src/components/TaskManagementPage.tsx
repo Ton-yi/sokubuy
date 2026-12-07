@@ -8,7 +8,6 @@ import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../domai
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
-import { comparisonHallLabel } from '../lib/comparison-filters.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
@@ -28,8 +27,9 @@ import {
   type ManagedTask, type ManagedTasks, type TaskManagementScope,
 } from '../lib/task-management.ts';
 import {
-  TASK_FILTER_NO_ASSIGNEE, TASK_FILTER_NO_DAY, hasActiveTaskManagementFilters, matchesTaskManagementFilters,
-  resolvePriorityFilterOrder, shouldShowEmptyTaskHalls,
+  TASK_FILTER_NO_ASSIGNEE, TASK_FILTER_NO_DAY, buildVenueHallFilterGroups, hasActiveTaskManagementFilters,
+  matchesTaskManagementFilters, resolvePriorityFilterOrder, shouldShowDayFilter, shouldShowEmptyTaskHalls,
+  shouldShowHallFilter,
 } from '../lib/task-management-filters.ts';
 import {
   isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation, startTaskManagementReview,
@@ -582,25 +582,29 @@ function ManagementWorkspace({
     }
     return items;
   }, [tasks, customerOptions, customers]);
-  const hallFilterOptions = useMemo<FilterPopoverOption[]>(() => {
-    const counts = new Map<string, number>();
-    const labels = new Map<string, string>();
-    for (const { row } of tasks) {
-      const key = taskHallFilter(row);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      labels.set(key, [row.venueName, row.hallName].filter(Boolean).join(' · ') || '未指定展厅');
-    }
-    for (const item of catalog?.halls ?? []) {
-      const key = taskEntryHallFilter(item);
-      if (!labels.has(key)) labels.set(key, [item.venueName, item.name].filter(Boolean).join(' · ') || '未指定展厅');
-    }
-    for (const selectedHall of halls) {
-      if (!labels.has(selectedHall)) labels.set(selectedHall, comparisonHallLabel(selectedHall));
-    }
-    return [...labels.entries()]
-      .sort((a, b) => nameSort.compare(a[1], b[1]))
-      .map(([value, label]) => ({ value, label, count: counts.get(value) ?? 0 }));
-  }, [tasks, catalog, halls]);
+  const hasUndatedDay = Boolean(catalog?.days.includes(null) || tasks.some(({ row }) => !row.eventDay));
+  const showDayFilter = shouldShowDayFilter({ days, hasUndated: hasUndatedDay, selectedDay: day });
+  const hallFilterGroups = useMemo(() => buildVenueHallFilterGroups(
+    [
+      ...tasks.map(({ row }) => ({
+        key: taskHallFilter(row),
+        venueName: row.venueName,
+        hallName: row.hallName,
+        count: 1,
+      })),
+      ...(catalog?.halls ?? []).map(item => ({
+        key: taskEntryHallFilter(item),
+        venueName: item.venueName,
+        hallName: item.name,
+        count: 0,
+      })),
+    ],
+    { selectedHalls: halls, unlocatedLabel: '未指定展厅' },
+  ), [tasks, catalog, halls]);
+  const showHallFilter = useMemo(() => shouldShowHallFilter({
+    hallKeys: hallFilterGroups.flatMap(group => group.options.map(option => option.value)),
+    selectedHalls: halls,
+  }), [hallFilterGroups, halls]);
   const statusFilterOptions = useMemo<FilterPopoverOption[]>(() => {
     const counts = new Map<PurchaseStatusKey, number>();
     for (const [key] of purchaseStatusOptions) counts.set(key, 0);
@@ -896,13 +900,14 @@ function ManagementWorkspace({
     </span>
   </label>;
   const locationFilters = <>
-    <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
+    {showDayFilter && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
       <option value="">全部日期</option>
       {days.map(item => <option key={item} value={item}>{dayLabel(item, days)}</option>)}
-      {(catalog?.days.includes(null) || tasks.some(({ row }) => !row.eventDay)) && <option value={noDay}>未指定日期</option>}
-    </select></label>
-    <div className="task-management-filter-field">
-      <label htmlFor={hallFilterId}>展厅</label>
+      {day && day !== noDay && !days.includes(day) && <option value={day}>{dayLabel(day, days)}</option>}
+      {(hasUndatedDay || day === noDay) && <option value={noDay}>未指定日期</option>}
+    </select></label>}
+    {showHallFilter && <div className="task-management-filter-field">
+      <label htmlFor={hallFilterId}>会场 / 展厅</label>
       <FilterPopoverSelect
         id={hallFilterId}
         multiple
@@ -912,15 +917,15 @@ function ManagementWorkspace({
         values={halls}
         allLabel="全部展厅"
         totalCount={tasks.length}
-        options={hallFilterOptions}
-        ariaLabelPrefix="按展厅筛选"
-        searchPlaceholder="搜索展厅…"
-        searchAriaLabel="搜索展厅"
-        listboxLabel="展厅列表"
-        emptySearchText="没有匹配的展厅"
+        groups={hallFilterGroups}
+        ariaLabelPrefix="按会场或展厅筛选"
+        searchPlaceholder="搜索会场或展厅…"
+        searchAriaLabel="搜索会场或展厅"
+        listboxLabel="会场与展厅列表"
+        emptySearchText="没有匹配的会场或展厅"
         onChange={setHalls}
       />
-    </div>
+    </div>}
   </>;
   const statusControl = <div className="task-management-filter-field">
     <label htmlFor={statusFilterId}>购买状态</label>
@@ -1000,6 +1005,7 @@ function ManagementWorkspace({
       />
     </div>
   </>;
+  const visibleDesktopFilterCount = Number(showDayFilter) + Number(showHallFilter) + 1 + Number(priorityMode !== 'off') + 2;
   const filterControls = isMobile ? <TaskManagementMobileFilters search={searchControl} statuses={statuses} onStatuses={setStatuses}
     count={countSecondaryFilters({ day, hall: halls, member: members, customer: customers, priority: priorities, reviewFilter }, !!review, priorityMode !== 'off')}
     hasActiveFilters={hasActiveFilters} clearFilters={clearFilters}>
@@ -1008,7 +1014,11 @@ function ManagementWorkspace({
       <option value="all">全部</option><option value="pending">未确认</option><option value="confirmed">已确认</option>
     </select></label>}
   </TaskManagementMobileFilters> : <div className="task-management-filters-panel">
-    <div className="task-management-filters" data-has-priority={priorityMode !== 'off' || undefined}>
+    <div
+      className="task-management-filters"
+      data-has-priority={priorityMode !== 'off' || undefined}
+      data-filter-count={visibleDesktopFilterCount}
+    >
       {searchControl}{locationFilters}{statusControl}{priorityControl}{peopleFilters}
     </div>
     <button
