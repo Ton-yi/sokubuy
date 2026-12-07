@@ -582,6 +582,7 @@ html[data-ui-scene='crisp'] body {
 }
 
 .ws-breadcrumb-current {
+  min-width: 0;
   color: var(--ui-ink);
   font-weight: 700;
   white-space: nowrap;
@@ -652,6 +653,129 @@ html[data-ui-scene='crisp'] body {
   font-size: 0.74rem;
   font-weight: 500;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Topbar controls wrapper: transparent on desktop so the three-column layout is unchanged. */
+.ws-topbar__controls {
+  display: contents;
+}
+
+.ws-topbar__day-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+/* Zero-footprint clip box so the max-content width probe never causes horizontal page overflow. */
+.ws-day-switcher-measure-clip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Hidden probe measuring each day label's natural button width (narrow viewports only). */
+.ws-day-switcher-measure {
+  visibility: hidden;
+  pointer-events: none;
+  height: 0;
+  width: max-content;
+  overflow: hidden;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ws-day-switcher-measure .ws-day-btn {
+  flex: 0 0 auto;
+}
+
+/* Mobile day dropdown trigger (Crisp Glass chip) */
+.ws-day-dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 10px 0 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font-size: 0.77rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-day-dropdown-trigger:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.ws-day-dropdown-trigger:focus-visible {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.ws-day-dropdown-trigger[data-popup-open] {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-day-dropdown-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.ws-day-dropdown-trigger__icon {
+  flex-shrink: 0;
+  color: var(--ui-ink-muted);
+}
+
+.ws-day-dropdown-trigger[data-popup-open] .ws-day-dropdown-trigger__icon {
+  color: currentColor;
+}
+
+.ws-day-dropdown-trigger__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-day-dropdown-trigger__chevron {
+  flex-shrink: 0;
+  color: var(--ui-ink-muted);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-day-dropdown-trigger[data-popup-open] .ws-day-dropdown-trigger__chevron {
+  color: currentColor;
+  transform: rotate(180deg);
+}
+
+.ws-day-dropdown-date {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--ui-ink-secondary);
 }
 
 .ws-topbar__right {
@@ -906,14 +1030,74 @@ html[data-ui-scene='crisp'] body {
     display: none;
   }
 
-  .ws-day-switcher {
-    order: 3;
+  .ws-topbar__right {
+    gap: 6px;
+  }
+
+  /* Keep single-row topbar when no days switcher is present: breadcrumb truncates instead of wrapping CTA. */
+  .ws-topbar:not([data-has-days='true']) {
+    flex-wrap: nowrap;
+  }
+
+  .ws-topbar:not([data-has-days='true']) .ws-topbar__left {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* Two-row topbar when days exist: row 1 = menu + breadcrumb, row 2 = days | CTA + theme. */
+  .ws-topbar[data-has-days='true'] .ws-topbar__left {
+    flex: 1 0 100%;
+  }
+
+  .ws-topbar[data-has-days='true'] .ws-topbar__controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+
+  .ws-topbar[data-has-days='true'] .ws-topbar__day-slot {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .ws-topbar[data-has-days='true'] .ws-topbar__right {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .ws-topbar[data-has-days='true'] .ws-day-undated {
+    display: block;
+    line-height: 28px;
+  }
+
+  .ws-topbar-field-cta {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .ws-day-switcher {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    padding: 2px;
   }
 
   .ws-day-btn {
-    flex: 1 0 auto;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 26px;
     justify-content: center;
+    padding: 0 7px;
   }
 
   .ws-body {
@@ -942,7 +1126,9 @@ html[data-ui-scene='crisp'] body {
   .ws-context-trigger,
   .ws-enter-field,
   .ws-nav-item,
-  .ws-day-btn {
+  .ws-day-btn,
+  .ws-day-dropdown-trigger,
+  .ws-day-dropdown-trigger__chevron {
     transition: none;
   }
 }

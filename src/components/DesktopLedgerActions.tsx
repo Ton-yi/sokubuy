@@ -4,7 +4,7 @@ import {
   exportReconciliation, ledgerMoney, ledgerResultLabels, ledgerStatus, type ReconciliationCommand, type ReconciliationLine,
   type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
-import { formalTime, type FormalCommand, type FormalReport } from '../lib/field-formal-settlement.ts';
+import type { FormalCommand, FormalReport } from '../lib/field-formal-settlement.ts';
 import type { FieldOperation } from '../lib/field-operations.ts';
 import { formatSignedYenDelta, reconciliationLineDelta } from '../lib/reconciliation-grouped-view.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
@@ -158,7 +158,6 @@ function LedgerLine({
   const canConfirm = (!line.recorderId || Boolean(proposal)) && (proposal ? proposal.amountMinor : line.actualMinor) !== null;
   const showConfirm = Boolean(draftSave && commandBase && canConfirm && !editing);
   const location = [line.eventDay, line.venueName, line.hallName].filter(Boolean).join(' · ');
-  const purchaseTime = line.boughtAt && Number.isFinite(Date.parse(line.boughtAt)) ? formalTime(line.boughtAt) : null;
   const customerName = line.customerName?.trim() || null;
   const resolvedStatus = statusLabel ?? (frozen ? '正式账目' : ledgerStatus(line));
   const hasPager = Boolean((position && position.total > 0) || onPrevious || onNext);
@@ -243,8 +242,6 @@ function LedgerLine({
       <dl className="desktop-ledger-meta-strip">
         <div><dt>买手</dt><dd>{line.buyerName || '—'}</dd></div>
         <div><dt>录入人</dt><dd>{line.recorderName || '—'}</dd></div>
-        <div className="desktop-ledger-meta-wide"><dt>购买时间</dt>
-          <dd className="ui-num">{purchaseTime ? `${purchaseTime}（日本时间）` : '—'}</dd></div>
       </dl>
 
       {line.note && <p className="desktop-ledger-note">{line.note}</p>}

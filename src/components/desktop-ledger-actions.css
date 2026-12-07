@@ -137,7 +137,7 @@
   gap: 12px;
   padding: 14px 16px 16px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
   scrollbar-width: thin;
   scrollbar-gutter: stable;
 }
@@ -330,10 +330,6 @@
   min-width: 0;
 }
 
-.desktop-ledger-meta-strip > .desktop-ledger-meta-wide {
-  grid-column: 1 / -1;
-}
-
 .desktop-ledger-meta-strip dt {
   flex: none;
   color: var(--ui-ink-muted);
@@ -488,15 +484,40 @@
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
-.desktop-ledger-correction label.desktop-ledger-correction-check {
+.desktop-ledger-actions .live-field-form label.live-field-inline,
+.desktop-ledger-actions .desktop-ledger-correction label.desktop-ledger-correction-check {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
+  justify-self: start;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--ui-ink);
+  font-size: 0.78rem;
   font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
 }
 
-.desktop-ledger-correction-check input {
+.desktop-ledger-actions .live-field-form label.live-field-inline:has(input:disabled),
+.desktop-ledger-actions .desktop-ledger-correction label.desktop-ledger-correction-check:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.desktop-ledger-actions .live-field-form input[type='checkbox'],
+.desktop-ledger-actions .desktop-ledger-correction-check input[type='checkbox'] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   accent-color: var(--ui-accent);
+  cursor: pointer;
 }
 
 .desktop-ledger-correction p {

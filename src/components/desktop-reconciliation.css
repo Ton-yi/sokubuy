@@ -182,61 +182,9 @@
   min-height: 32px;
 }
 
-/* Day selector chip (native select styled like the popover chips) */
-.desktop-ledger-day-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  max-width: min(260px, 100%);
-  padding: 0 4px 0 10px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-ink-muted);
-  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
-.desktop-ledger-day-chip:hover {
-  border-color: var(--ui-border-strong);
-}
-
-.desktop-ledger-day-chip:focus-within {
-  border-color: var(--ui-accent);
-  box-shadow: 0 0 0 3px var(--ui-accent-ring);
-}
-
-.desktop-ledger-day-chip[data-active='true'] {
-  border-color: var(--ui-accent-soft-border);
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-}
-
-.desktop-ledger-day-chip select {
-  min-width: 0;
-  height: 30px;
-  padding: 0 4px 0 0;
-  border: 0;
-  outline: none;
-  box-shadow: none;
-  background-color: transparent;
-  color: var(--ui-ink);
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.desktop-ledger-day-chip[data-active='true'] select {
-  color: var(--ui-accent-soft-fg);
-}
-
-.desktop-ledger-day-chip select option {
-  background-color: var(--ui-surface-base);
-  color: var(--ui-ink);
+/* Day filter popover chip: keep full day labels (e.g. 第 1 天 · 2026-12-29) readable */
+.desktop-ledger-toolbar-filters .desktop-ledger-day-filter .filter-popover-trigger__label {
+  max-width: 220px;
 }
 
 /* Difference segmented control — subtle semantic accent on the active tone */
@@ -1544,17 +1492,19 @@
   display: flex;
   flex-direction: column;
   align-self: start;
-  min-height: min(520px, calc(100dvh - var(--ui-topbar-height) - 28px));
-  max-height: calc(100dvh - var(--ui-topbar-height) - 28px);
+  height: calc(100dvh - var(--ui-topbar-height) - 28px);
+  min-height: 440px;
   padding: 0;
   overflow: hidden;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
 }
 
 .desktop-ledger-detail-empty {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 8px;
+  min-height: 0;
   padding: 16px;
 }
 
@@ -1609,6 +1559,7 @@
   .desktop-ledger-queue,
   .desktop-ledger-detail {
     position: static;
+    height: auto;
     min-height: 0;
     max-height: none;
     overflow: visible;
@@ -1705,13 +1656,10 @@
     justify-content: flex-start;
   }
 
-  .desktop-ledger-day-chip,
-  .desktop-ledger-day-chip select,
   .desktop-ledger-search {
     height: 40px;
   }
 
-  .desktop-ledger-day-chip select,
   .desktop-ledger-search input[type='search'] {
     font-size: 16px;
     font-weight: 400;
@@ -1721,7 +1669,6 @@
 @media (prefers-reduced-motion: reduce) {
   .desktop-ledger-metric-value,
   .desktop-ledger-metric-cycle,
-  .desktop-ledger-day-chip,
   .desktop-ledger-filter-reset,
   .desktop-ledger-alloc-button,
   .desktop-ledger-queue-list button,
