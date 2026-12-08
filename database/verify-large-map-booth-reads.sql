@@ -102,6 +102,7 @@ begin
       assert not exists(select from public.event_booths where event_map_id=v_map_id);
     end if;
   end loop;
+  perform set_config('request.jwt.claim.sub',v_owner::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',v_owner,'is_anonymous',true)::text,true);
   begin
     perform public.list_event_map_booths(v_team,v_event,v_map_id);

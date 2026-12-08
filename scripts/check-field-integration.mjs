@@ -1144,6 +1144,26 @@ try {
     await verify(file);
   }
 
+  stage = 'optimize large booth reads and task entry catalog images';
+  const [largeBoothReadsMigration, taskCatalogImagesMigration, taskCatalogImagesFixture] = await Promise.all([
+    'supabase/migrations/20261208060000_optimize_large_event_booth_reads.sql',
+    'supabase/migrations/20261208124125_optimize_task_entry_catalog_images.sql',
+    'database/verify-task-entry-catalog-images.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  for (const bytes of [largeBoothReadsMigration, taskCatalogImagesMigration, taskCatalogImagesFixture]) {
+    assert.ok(!bytes.includes(13), 'Task entry catalog SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Task entry catalog SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(largeBoothReadsMigration));
+  await db.exec(decoder.decode(taskCatalogImagesMigration));
+  await verify('verify-task-entry-catalog-images.sql', decoder.decode(taskCatalogImagesFixture));
+  for (const file of [
+    'verify-booth-product-presets-and-merge.sql',
+    'verify-booth-info-url.sql',
+  ]) {
+    await verify(file);
+  }
+
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');
