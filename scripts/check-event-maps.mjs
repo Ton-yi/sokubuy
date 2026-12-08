@@ -7,20 +7,162 @@ import { generateBoothUnits, normalizeBoothPrefix } from '../src/domain/booths.t
 import { checkMapGroupsUpgrade } from './check-map-groups-upgrade.mjs';
 import { loadFieldTestBaseline } from './field-test-database.mjs';
 
+async function checkTaskEntryCatalogBeforeAfter(db, migrationSql) {
+  const withoutBegin = migrationSql.replace(/^(?:\s*--[^\n]*\n)*\s*begin\s*;\s*/i, '');
+  assert.notEqual(withoutBegin, migrationSql, 'Expected leading begin; in catalog migration.');
+  const migrationBody = withoutBegin.replace(/\s*commit\s*;\s*(?:--[^\n]*\s*)*$/i, '');
+  assert.notEqual(migrationBody, withoutBegin, 'Expected trailing commit; in catalog migration.');
+  assert.ok(!/^\s*(?:begin|commit)\s*;/im.test(migrationBody), 'Expected migration body without nested transaction statements.');
+  await db.exec('begin');
+  try {
+    const ids = (await db.query(`
+      select gen_random_uuid() owner_id, gen_random_uuid() team_id, gen_random_uuid() event_id,
+             gen_random_uuid() other_event_id, gen_random_uuid() venue_id, gen_random_uuid() hall_id,
+             gen_random_uuid() draft_id, gen_random_uuid() customer_id, gen_random_uuid() cd_id,
+             gen_random_uuid() joined_id
+    `)).rows[0];
+    await db.exec(`
+      do $parity$
+      declare
+        v_owner uuid := '${ids.owner_id}';
+        v_team uuid := '${ids.team_id}';
+        v_event uuid := '${ids.event_id}';
+        v_other_event uuid := '${ids.other_event_id}';
+        v_venue uuid := '${ids.venue_id}';
+        v_hall uuid := '${ids.hall_id}';
+        v_draft uuid := '${ids.draft_id}';
+        v_customer uuid := '${ids.customer_id}';
+        v_cd uuid := '${ids.cd_id}';
+        v_joined uuid := '${ids.joined_id}';
+        v_day1 date := date '2099-09-20';
+        v_day2 date := date '2099-09-21';
+        v_map1 uuid;
+        v_map2 uuid;
+        v_other_map uuid;
+        v_a01 uuid;
+        v_a02a uuid;
+        v_a02b uuid;
+        v_a03 uuid;
+        v_req uuid;
+        v_hash constant text := repeat('c', 64);
+        v_file constant jsonb := '{
+          "format":"stallrun.map-template.v1","name":"Parity",
+          "numbering":{"format":"compact","numberWidth":2},
+          "cells":[
+            {"id":"c1","prefix":"A","number":1,"split":"single","geometry":{"x":0.1,"y":0.1,"width":0.1,"height":0.1}},
+            {"id":"c2","prefix":"A","number":2,"split":"double","splitDirection":"vertical","geometry":{"x":0.3,"y":0.1,"width":0.1,"height":0.1}},
+            {"id":"c3","prefix":"A","number":3,"split":"single","geometry":{"x":0.5,"y":0.1,"width":0.1,"height":0.1}}
+          ]}';
+        v_loc jsonb := jsonb_build_object('venueId', v_venue, 'venueName', 'V', 'hallId', v_hall, 'hallName', 'H');
+      begin
+        insert into auth.users(id, is_anonymous) values (v_owner, false);
+        insert into public.teams(id, name, created_by) values (v_team, 'Parity Team', v_owner);
+        insert into public.team_members(team_id, user_id, role, membership_kind, display_name) values (v_team, v_owner, 'owner', 'member', 'Owner');
+        insert into public.events(id, team_id, name) values (v_event, v_team, 'Parity Event'), (v_other_event, v_team, 'Other');
+        insert into public.venues(id, team_id, name) values (v_venue, v_team, 'V');
+        insert into public.halls(id, team_id, venue_id, name) values (v_hall, v_team, v_venue, 'H');
+        insert into private.demand_customers(id, team_id, source_system, customer_ref, display_name) values (v_customer, v_team, 'parity', 'c1', 'Buyer');
+        set local role authenticated;
+        perform set_config('request.jwt.claim.sub', v_owner::text, true);
+        perform set_config('request.jwt.claims', jsonb_build_object('sub', v_owner, 'is_anonymous', false)::text, true);
+        perform public.set_event_days(v_team, v_event, array[v_day1, v_day2], 0);
+        perform public.set_event_days(v_team, v_other_event, array[v_day1], 0);
+        perform public.save_map_draft(v_team, null, v_draft, 0, v_file, v_loc, null, gen_random_uuid());
+        v_map1 := (public.apply_activity_map_copy_for_day(v_team, v_event, v_hall, v_draft, 1, 0, gen_random_uuid(), v_day1)->>'published_map_id')::uuid;
+        v_map2 := (public.apply_activity_map_copy_for_day(v_team, v_event, v_hall, v_draft, 1, 0, gen_random_uuid(), v_day2)->>'published_map_id')::uuid;
+        v_other_map := (public.apply_activity_map_copy_for_day(v_team, v_other_event, v_hall, v_draft, 1, 0, gen_random_uuid(), v_day1)->>'published_map_id')::uuid;
+        reset role;
+        select id into strict v_a01 from public.event_booths where event_map_id = v_map1 and normalized_booth_code = 'A01';
+        select id into strict v_a02a from public.event_booths where event_map_id = v_map1 and normalized_booth_code = 'A02a';
+        select id into strict v_a02b from public.event_booths where event_map_id = v_map1 and normalized_booth_code = 'A02b';
+        select id into strict v_a03 from public.event_booths where event_map_id = v_map1 and normalized_booth_code = 'A03';
+        insert into private.booth_task_notes(team_id, event_id, event_booth_id, note, image_paths, version) values
+          (v_team, v_event, v_a01, 'n1', jsonb_build_array('p/z.png', 'https://ex.test/shared.png', 'https://ex.test/drop.png'), 1),
+          (v_team, v_event, v_a02a, 'n2a', jsonb_build_array('p/a2.png', 'https://ex.test/single-drop.png'), 1);
+        insert into private.demand_booth_details(team_id, event_id, event_booth_id, images, booth_url) values
+          (v_team, v_event, v_a01, '[{"url":"https://ex.test/shared.png","alt":"lose"},{"url":"https://ex.test/s2.png","alt":"keep"},{"alt":"noref"}]'::jsonb, 'https://a01.example');
+        insert into private.activity_booth_circles(team_id, event_id, event_booth_id, joined_booth_id, booth_name) values
+          (v_team, v_event, v_a01, null, 'Circle A01');
+        insert into private.task_joined_booths(team_id, event_id, id, event_map_id, booth_a_id, booth_b_id, note, image_paths, version) values
+          (v_team, v_event, v_joined, v_map1, v_a02a, v_a02b, 'jn', jsonb_build_array('p/jz.png', 'https://ex.test/single-drop.png', 'https://ex.test/joined-drop.png'), 1);
+        insert into private.demand_joined_booth_details(team_id, event_id, joined_booth_id, event_booth_id, images, booth_url) values
+          (v_team, v_event, v_joined, v_a02a, '[{"url":"https://ex.test/js2.png","alt":"j"}]'::jsonb, 'https://j.example');
+        insert into private.activity_booth_circles(team_id, event_id, event_booth_id, joined_booth_id, booth_name) values
+          (v_team, v_event, v_a02a, v_joined, 'Joined Circle');
+        insert into public.source_requests(team_id, event_id, event_booth_id, payload_hash, requested_booth_code, item_name, quantity_requested, request_images)
+        values (v_team, v_event, v_a01, v_hash, 'A01', 'I1', 1, '[{"url":"https://ex.test/s3a.png","alt":"t1"},{"url":"https://ex.test/s2.png","alt":"lose"}]'::jsonb)
+        returning id into strict v_req;
+        insert into public.booth_tasks(id, team_id, event_id, source_request_id, event_booth_id)
+        values ('00000001-0000-4000-8000-000000000001', v_team, v_event, v_req, v_a01);
+        insert into public.source_requests(team_id, event_id, event_booth_id, payload_hash, requested_booth_code, item_name, quantity_requested, request_images)
+        values (v_team, v_event, v_a01, v_hash, 'A01', 'I2', 1, '[{"url":"https://ex.test/s3b.png","alt":"kept"}]'::jsonb)
+        returning id into strict v_req;
+        insert into public.booth_tasks(id, team_id, event_id, source_request_id, event_booth_id, field_request_images, field_location_code)
+        values ('00000002-0000-4000-8000-000000000002', v_team, v_event, v_req, v_a01, '["https://ex.test/s3a.png","https://ex.test/s3b.png","p/t2.png"]'::jsonb, 'A03');
+        insert into private.customer_demands(team_id, event_id, id, event_booth_id, customer_id, priority)
+        values (v_team, v_event, v_cd, v_a01, v_customer, 'normal');
+        insert into public.source_requests(team_id, event_id, event_booth_id, customer_demand_id, customer_id, payload_hash, requested_booth_code, item_name, quantity_requested, request_images)
+        values (v_team, v_event, v_a01, v_cd, v_customer, v_hash, 'A01', 'CD', 1, '[{"url":"https://ex.test/hidden.png","alt":"no"}]'::jsonb)
+        returning id into strict v_req;
+        insert into public.booth_tasks(team_id, event_id, source_request_id, event_booth_id) values (v_team, v_event, v_req, v_a01);
+        insert into public.source_requests(team_id, event_id, event_booth_id, joined_booth_id, payload_hash, requested_booth_code, item_name, quantity_requested, request_images)
+        values (v_team, v_event, v_a02a, v_joined, v_hash, 'A02ab', 'JI1', 1, '[{"url":"https://ex.test/js3.png","alt":"j3"}]'::jsonb)
+        returning id into strict v_req;
+        insert into public.booth_tasks(team_id, event_id, source_request_id, event_booth_id) values (v_team, v_event, v_req, v_a02a);
+        insert into private.activity_booth_catalog_exclusions(team_id, event_id, event_booth_id, joined_booth_id, image_refs) values
+          (v_team, v_event, v_a01, null, '["https://ex.test/drop.png"]'::jsonb),
+          (v_team, v_event, v_a02a, null, '["https://ex.test/single-drop.png"]'::jsonb),
+          (v_team, v_event, v_a02a, v_joined, '["https://ex.test/joined-drop.png"]'::jsonb);
+      end $parity$;
+    `);
+    await db.exec(`
+      set local role authenticated;
+      select set_config('request.jwt.claim.sub', '${ids.owner_id}', true);
+      select set_config('request.jwt.claims', '{"sub":"${ids.owner_id}","is_anonymous":false}', true);
+    `);
+    const before = (await db.query('select public.task_entry_catalog($1, $2)::text as payload', [ids.team_id, ids.event_id])).rows[0].payload;
+    await db.exec('reset role');
+    await db.exec(migrationBody);
+    await db.exec(`
+      set local role authenticated;
+      select set_config('request.jwt.claim.sub', '${ids.owner_id}', true);
+      select set_config('request.jwt.claims', '{"sub":"${ids.owner_id}","is_anonymous":false}', true);
+    `);
+    const after = (await db.query('select public.task_entry_catalog($1, $2)::text as payload', [ids.team_id, ids.event_id])).rows[0].payload;
+    assert.equal(after, before, 'task_entry_catalog output must match byte-for-byte before and after optimization.');
+  } finally {
+    await db.exec('rollback');
+  }
+}
+
 async function checkIncrementParity(splits) {
   const upgraded = new PGlite({ extensions: { pgcrypto } });
   try {
     await loadFieldTestBaseline(upgraded);
     const migrations = new URL('../supabase/migrations/', import.meta.url);
-    const stageMigration = '20261208060000_optimize_large_event_booth_reads.sql';
+    const prevStageMigration = '20261208060000_optimize_large_event_booth_reads.sql';
+    const stageMigration = '20261208124125_optimize_task_entry_catalog_images.sql';
+    const [catalogMigBytes, catalogVerifyBytes, largeVerifyBytes] = await Promise.all([
+      readFile(new URL(stageMigration, migrations)),
+      readFile(new URL('../database/verify-task-entry-catalog-images.sql', import.meta.url)),
+      readFile(new URL('../database/verify-large-map-booth-reads.sql', import.meta.url)),
+    ]);
+    for (const bytes of [catalogMigBytes, catalogVerifyBytes, largeVerifyBytes]) {
+      assert.ok(!bytes.includes(13), 'Task catalog optimization SQL requires LF line endings.');
+      assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Task catalog optimization SQL must omit the BOM.');
+    }
     // Optional prices are in the fresh schema. The push scheduler requires hosted pg_cron and pg_net.
     const skip = new Set(['20261110133632_optional_purchase_prices.sql', '20261111022807_stallrun_schedule_field_notifications.sql']);
     for (const name of (await readdir(migrations)).sort()) {
-      if (name <= stageMigration && name.endsWith('.sql') && !skip.has(name)) {
+      if (name <= prevStageMigration && name.endsWith('.sql') && !skip.has(name)) {
         await upgraded.exec(await readFile(new URL(name, migrations), 'utf8'));
       }
     }
-    await upgraded.exec(await readFile(new URL('../database/verify-large-map-booth-reads.sql', import.meta.url), 'utf8'));
+    const catalogMigSql = catalogMigBytes.toString('utf8');
+    await checkTaskEntryCatalogBeforeAfter(upgraded, catalogMigSql);
+    await upgraded.exec(catalogMigSql);
+    await upgraded.exec(catalogVerifyBytes.toString('utf8'));
+    await upgraded.exec(largeVerifyBytes.toString('utf8'));
     const prefixes = ['Ａ', 'か\u3099', 'ｶﾞ', ...'広廣广沢澤泽竜龍龙芸藝艺邨神神々〆ヶ𠀀',
       '가', '나', 'ㄱ', 'ㅏ', '가', '각', 'ﾡ', '神가Ａｶﾞ', '\uFEFF𠀀　가'];
     for (const format of ['compact', 'hyphenated']) {
