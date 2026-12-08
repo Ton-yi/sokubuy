@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ChevronDown, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react';
-import { createAccessSettingsDraftCache, loadMyAccessSpaces, type AccessSettingsDraftCache, type MyAccessSpaces } from '../lib/access-passphrases.ts';
+import {
+  createAccessSettingsDraftCache,
+  describeAccessReadFailure,
+  formatWorkspaceReadError,
+  loadMyAccessSpaces,
+  type AccessSettingsDraftCache,
+  type MyAccessSpaces,
+} from '../lib/access-passphrases.ts';
 import type { WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { Button } from '../ui/index.ts';
 import { AccessSettingsEditor, type SettingsEditorProps } from './AccessSettingsEditor.tsx';
@@ -81,7 +88,13 @@ export function TeamEventAccessPanel({ client, userId, teamId, disabled = false,
     setLoading(true); setError('');
     void loadMyAccessSpaces(client, userId, request.signal).then(value => {
       if (ticket === generation.current && !request.signal.aborted) setSpaces(value);
-    }).catch(cause => { if (ticket === generation.current && !request.signal.aborted) { setSpaces(undefined); setError(cause instanceof Error ? cause.message : '团队与活动暂时无法读取。'); } })
+    }).catch(cause => {
+      if (ticket === generation.current && !request.signal.aborted) {
+        console.error('[sokubuy] Failed to load access spaces:', describeAccessReadFailure(cause));
+        setSpaces(undefined);
+        setError(formatWorkspaceReadError(cause));
+      }
+    })
       .finally(() => { if (ticket === generation.current && !request.signal.aborted) setLoading(false); });
     return () => request.abort();
   }, [client, userId, reload, refreshKey, mode]);
