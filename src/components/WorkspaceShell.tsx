@@ -111,6 +111,7 @@ export type WorkspaceShellProps = {
   navItems: readonly WorkspaceShellNavItem[];
   secondaryNavLabel?: string;
   secondaryNavItems?: readonly WorkspaceShellNavItem[];
+  bottomNavItem?: WorkspaceShellNavItem;
   user?: {
     name: string;
     subtitle: string;
@@ -162,6 +163,7 @@ export default function WorkspaceShell({
   navItems,
   secondaryNavLabel,
   secondaryNavItems,
+  bottomNavItem,
   user,
   versionLabel,
   breadcrumbs,
@@ -609,6 +611,40 @@ export default function WorkspaceShell({
               })}
             </nav>
           </>
+        )}
+
+        {/* Optional Bottom Sidebar Entry (e.g. Platform Super Admin) */}
+        {bottomNavItem && (
+          <div className="ws-sidebar-bottom-entry">
+            {(() => {
+              const BottomIcon = bottomNavItem.icon;
+              return (
+                <button
+                  type="button"
+                  className="ws-nav-item ws-nav-item--bottom"
+                  aria-current={bottomNavItem.active ? 'page' : undefined}
+                  disabled={bottomNavItem.disabled || (navigationLocked && !bottomNavItem.active)}
+                  title={bottomNavItem.label}
+                  onClick={() => {
+                    if (bottomNavItem.disabled || (navigationLocked && !bottomNavItem.active)) return;
+                    closeMobileNav();
+                    bottomNavItem.onSelect();
+                  }}
+                >
+                  <BottomIcon size={16} aria-hidden="true" />
+                  <span className="ws-nav-item__label">{bottomNavItem.label}</span>
+                  {bottomNavItem.badge && (
+                    <span
+                      className="ws-nav-item__badge ui-num"
+                      data-tone={bottomNavItem.badgeTone ?? 'neutral'}
+                    >
+                      {bottomNavItem.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+          </div>
         )}
 
         {/* Sidebar Footer: User Chip + Compact AppearanceSwitcher + Version */}

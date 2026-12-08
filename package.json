@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/domain*.test.ts",
     "test:schema": "node scripts/check-schema.mjs",
-    "check": "npm run typecheck && npm run test && npm run test:schema && node scripts/check-conflict-pt409.mjs && npm run test:optional-price-upgrade && npm run test:bootstrap && npm run test:workspace && npm run test:members && npm run test:event-maps && npm run test:demand-import && npm run test:map-presets && npm run test:team-maps && npm run test:access && npm run test:account-profile && npm run test:field",
+    "check": "npm run typecheck && npm run test && npm run test:schema && node scripts/check-conflict-pt409.mjs && npm run test:optional-price-upgrade && npm run test:bootstrap && npm run test:workspace && npm run test:members && npm run test:event-maps && npm run test:demand-import && npm run test:map-presets && npm run test:team-maps && npm run test:access && npm run test:account-profile && npm run test:field && npm run test:platform-super-admin",
     "test:optional-price-upgrade": "node scripts/check-optional-price-upgrade.mjs",
     "test:bootstrap": "node scripts/check-bootstrap.mjs",
     "test:workspace": "node scripts/check-workspace.mjs",
@@ -29,7 +29,8 @@
     "test:access": "node scripts/check-access-passphrases.mjs",
     "test:account-profile": "node scripts/check-account-profile.mjs",
     "test:field": "node scripts/check-field-operations.mjs && node scripts/check-field-presence.mjs && node scripts/check-field-chat.mjs && node scripts/check-field-deferrals.mjs && node scripts/check-field-notifications.mjs && npm run test:field:integration",
-    "test:field:integration": "node scripts/check-field-integration.mjs"
+    "test:field:integration": "node scripts/check-field-integration.mjs",
+    "test:platform-super-admin": "node scripts/check-platform-super-admin.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
