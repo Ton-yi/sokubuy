@@ -126,7 +126,7 @@ export function resolveInviteSiteUrl(siteUrl?: string | null): string {
 
 const inviteScopeTitles: Record<PassphraseInviteScope, string> = { team: '团队加入邀请', event: '整场活动加入邀请', day: '活动单日加入邀请' };
 const inviteScopeTargets: Record<PassphraseInviteScope, string> = { team: '团队', event: '活动', day: '活动' };
-const inviteScopeChoices: Record<PassphraseInviteScope, string> = { team: '团队', event: '整场活动', day: '活动单日' };
+const inviteScopeChoices: Record<PassphraseInviteScope, string> = { team: '团队', event: '活动', day: '活动 → 活动单日' };
 const singleLine = (value?: string | null) => (typeof value === 'string' ? value.replace(CONTROL_CHARS_GLOBAL, ' ').replace(/\s+/gu, ' ').trim() : '');
 
 /** Ready-to-paste invitation for LINE / WeChat / Discord / X DM. */

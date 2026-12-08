@@ -143,7 +143,7 @@ test('buildPassphraseInviteText assembles complete, single-line-sanitized invita
   assert.match(eventInvite, /活动：M3 秋 2026/);
   assert.match(eventInvite, /加入角色：管理者/);
   assert.doesNotMatch(eventInvite, /日期：/);
-  assert.match(eventInvite, /选择「整场活动」/);
+  assert.match(eventInvite, /选择「活动」/);
 
   const dayInvite = buildPassphraseInviteText({
     scope: 'day',
@@ -158,7 +158,7 @@ test('buildPassphraseInviteText assembles complete, single-line-sanitized invita
   assert.match(dayInvite, /日期：第 1 天 · 2026-10-25/);
   assert.doesNotMatch(dayInvite, /加入角色：/);
   assert.match(dayInvite, /入口网址：https:\/\/s\.bbeday\.cc\//);
-  assert.match(dayInvite, /选择「活动单日」/);
+  assert.match(dayInvite, /选择「活动 → 活动单日」/);
   assert.match(dayInvite, /合言葉：0123456789abcdef0123456789abcdef/);
 });
 

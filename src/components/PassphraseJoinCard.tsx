@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CalendarDays, CalendarRange, ClipboardPaste, KeyRound, LogIn, RotateCcw, Timer, UserRound, Users } from 'lucide-react';
+import { CalendarDays, CalendarRange, ChevronDown, ClipboardPaste, KeyRound, LogIn, RotateCcw, Timer, UserRound, Users } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { joinByPassphrase, normalizeAccessDisplayName, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
 import { joinEventDay } from '../lib/event-day-access.ts';
@@ -8,7 +8,7 @@ import {
   inspectEventDayCodeInput, inspectPassphraseInput, isJoinDraftDirty, resolveDefaultJoinDisplayName,
 } from '../lib/access-passphrase-ux.ts';
 import type { WorkspaceSelection } from '../lib/workspace-selection.ts';
-import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
+import { Button, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '../ui/index.ts';
 import { ClearInputButton, EventDayCodeMeter, InputShell, PassphraseMeter } from './access-passphrase-controls.tsx';
 import './passphrase-join.css';
 
@@ -37,11 +37,13 @@ export type PassphraseJoinCardProps = {
 
 export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayName, onJoined, onBusyChange, onDraftChange }: PassphraseJoinCardProps) {
   const [scope, setScope] = useState<JoinScope>('team');
+  const [activityMenuOpen, setActivityMenuOpen] = useState(false);
   const [passphrase, setPassphrase] = useState('');
   const [nameDraft, setNameDraft] = useState(''), [nameEdited, setNameEdited] = useState(false);
   const [joining, setJoining] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [retryCountdown, setRetryCountdown] = useState(0);
   const generation = useRef(0), running = useRef(false), mutation = useRef<AbortController | null>(null);
+  const menuWasOpenOnDown = useRef(false);
   const previousJoin = useRef<{ key: string; id: string } | undefined>(undefined);
   const callbacks = useRef({ onJoined, onBusyChange, onDraftChange }); callbacks.current = { onJoined, onBusyChange, onDraftChange };
   const headingId = useId(), nameId = useId(), codeId = useId(), meterId = useId(), explainId = useId();
@@ -60,7 +62,7 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
   useEffect(() => () => { callbacks.current.onBusyChange(false); callbacks.current.onDraftChange(false); }, []);
   useEffect(() => {
     generation.current += 1; mutation.current?.abort(); running.current = false;
-    setJoining(false); setPassphrase(''); setNameDraft(''); setNameEdited(false); setRetryCountdown(0);
+    setJoining(false); setActivityMenuOpen(false); setPassphrase(''); setNameDraft(''); setNameEdited(false); setRetryCountdown(0);
     previousJoin.current = undefined; setError(''); setMessage('');
     return () => { generation.current += 1; mutation.current?.abort(); };
   }, [client, userId]);
@@ -132,19 +134,66 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
   }
 
   const locked = disabled || busy;
+  const isActivityScope = scope === 'event' || scope === 'day';
+  const selectScope = (next: JoinScope) => {
+    setActivityMenuOpen(false);
+    if (next === scope) return;
+    setScope(next);
+    previousJoin.current = undefined;
+    resetFeedback();
+  };
+
   return <section className="access-panel join-card" aria-labelledby={headingId}>
     <header className="join-card-header">
-      <span className="access-icon-badge" aria-hidden="true"><KeyRound size={18} /></span>
-      <div className="join-card-titles">
-        <h2 id={headingId}>凭合言葉加入</h2>
-        <p>输入管理者分享的合言葉，加入团队、整场活动或指定活动日。</p>
+      <span className="access-icon-badge join-card-icon" aria-hidden="true"><KeyRound size={18} /></span>
+      <h2 id={headingId} className="join-card-heading">凭合言葉加入</h2>
+      <div className="join-scope-tabs" role="group" aria-label="加入范围">
+        <button type="button" className="join-scope-tab" aria-pressed={scope === 'team'} data-active={scope === 'team' || undefined}
+          disabled={locked} onClick={() => selectScope('team')}>团队</button>
+        <div className="join-scope-activity" data-active={isActivityScope || undefined} data-open={activityMenuOpen || undefined}>
+          <Menu open={activityMenuOpen} onOpenChange={setActivityMenuOpen}>
+            <button type="button" className="join-scope-tab join-scope-activity-main" aria-pressed={isActivityScope}
+              disabled={locked}
+              onPointerDown={() => { menuWasOpenOnDown.current = activityMenuOpen; }}
+              onClick={() => {
+                if (!isActivityScope) { selectScope('event'); return; }
+                if (menuWasOpenOnDown.current) { menuWasOpenOnDown.current = false; setActivityMenuOpen(false); return; }
+                setActivityMenuOpen(true);
+              }}>
+              {scope === 'day' ? '活动 · 单日' : '活动'}
+            </button>
+            <MenuTrigger className="join-scope-activity-caret" disabled={locked} aria-label="选择整场活动或活动单日">
+              <ChevronDown size={13} className="join-scope-caret-icon" aria-hidden="true" />
+            </MenuTrigger>
+            <MenuContent align="end" sideOffset={6} scene="crisp" className="join-scope-menu">
+              <MenuRadioGroup value={isActivityScope ? scope : ''}
+                onValueChange={next => { if (next === 'event' || next === 'day') selectScope(next); }}>
+                <MenuRadioItem value="event" closeOnClick className="join-scope-menu-item">
+                  <span className="join-scope-menu-row">
+                    <CalendarRange size={15} aria-hidden="true" />
+                    <span className="join-scope-menu-text">
+                      <strong>整场活动</strong>
+                      <small>默认 · 参与整场活动日程</small>
+                    </span>
+                  </span>
+                </MenuRadioItem>
+                <MenuRadioItem value="day" closeOnClick className="join-scope-menu-item">
+                  <span className="join-scope-menu-row">
+                    <CalendarDays size={15} aria-hidden="true" />
+                    <span className="join-scope-menu-text">
+                      <strong>活动单日</strong>
+                      <small>凭 32 位单日合言葉加入指定日</small>
+                    </span>
+                  </span>
+                </MenuRadioItem>
+              </MenuRadioGroup>
+            </MenuContent>
+          </Menu>
+        </div>
       </div>
+      <p className="join-card-subtitle">输入管理者分享的合言葉，加入团队、整场活动或指定活动日。</p>
     </header>
     <form className="join-card-form" onSubmit={join} noValidate>
-      <SegmentedControl<JoinScope> scene="crisp" fullWidth value={scope} aria-label="加入范围" disabled={locked}
-        onValueChange={next => { setScope(next); previousJoin.current = undefined; resetFeedback(); }}>
-        {(['team', 'event', 'day'] as const).map(value => <SegmentedControlItem key={value} value={value}>{scopeCopy[value].tab}</SegmentedControlItem>)}
-      </SegmentedControl>
       <p className="join-scope-explainer" data-scope={scope} id={explainId}>
         <ScopeIcon size={16} aria-hidden="true" /><span>{copy.explain}</span>
       </p>
