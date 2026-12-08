@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Bell, CalendarDays, KeyRound, Users } from 'lucide-react';
+import { Ban, Bell, CalendarDays, Check, ClipboardList, Copy, KeyRound, RefreshCw, RotateCcw, UserMinus, Users } from 'lucide-react';
+import { buildPassphraseInviteText, resolveDefaultJoinDisplayName } from '../lib/access-passphrase-ux.ts';
+import { Button } from '../ui/index.ts';
+import { currentSiteUrl, useCopyFeedback } from './access-passphrase-controls.tsx';
 import {
   joinEventDay, loadEventDayAccessSettings, loadEventDayReminders, loadEventDayRoster, loadMyEventDayScope,
   updateEventDayInvite, updateEventDayMembership, updateEventDayVisibility,
@@ -22,16 +25,22 @@ function dayLabel(days: readonly string[], day: string) {
   return index < 0 ? day : `第 ${index + 1} 天 · ${day}`;
 }
 
-export function JoinEventDay({ client, userId, onJoined }: Account & { onJoined: (joined: EventDayJoin) => void | Promise<void> }) {
+/** Standalone single-day join form, kept for compatibility. The personal home uses the unified `PassphraseJoinCard`. */
+export function JoinEventDay({ client, userId, onJoined, defaultDisplayName }: Account & {
+  onJoined: (joined: EventDayJoin) => void | Promise<void>; defaultDisplayName?: string;
+}) {
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
+  const [nameDraft, setNameDraft] = useState('');
+  const [nameEdited, setNameEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
   const heading = useId();
+  const name = nameEdited ? nameDraft : resolveDefaultJoinDisplayName(defaultDisplayName);
+  const setName = (value: string) => { setNameDraft(value); setNameEdited(true); };
 
   useEffect(() => {
-    setCode(''); setName(''); setBusy(false); setError('');
+    setCode(''); setNameDraft(''); setNameEdited(false); setBusy(false); setError('');
     return () => { request.current?.abort(); request.current = null; };
   }, [client, userId]);
 
@@ -57,12 +66,15 @@ export function JoinEventDay({ client, userId, onJoined }: Account & { onJoined:
   }
 
   return <section className="panel day-access-panel" aria-labelledby={heading}>
-    <h3 id={heading}><CalendarDays size={18} aria-hidden="true" />加入活动单日</h3>
+    <div className="day-access-heading"><div className="day-access-titles">
+      <span className="day-access-badge" aria-hidden="true"><CalendarDays size={18} /></span>
+      <h3 id={heading}>加入活动单日</h3>
+    </div></div>
     <form className="day-access-form" onSubmit={submit}>
-      <label className="access-field">单日合言葉<input autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={32}
+      <label className="day-access-input">单日合言葉<input className="day-access-mono" autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={64}
         value={code} onChange={event => setCode(event.target.value)} required disabled={busy} /></label>
-      <label className="access-field">显示名<input maxLength={80} value={name} onChange={event => setName(event.target.value)} required disabled={busy} /></label>
-      <button type="submit" className="primary" disabled={busy}>{busy ? '正在加入…' : '加入这一天'}</button>
+      <label className="day-access-input">显示名<input maxLength={80} value={name} onChange={event => setName(event.target.value)} required disabled={busy} /></label>
+      <Button type="submit" variant="primary" scene="crisp" disabled={busy}>{busy ? '正在加入…' : '加入这一天'}</Button>
     </form>
     {error && <p role="alert" className="day-access-error">{error}</p>}
   </section>;
@@ -80,13 +92,21 @@ function MemberGrantEditor({ member, days, busy, onVisibility, onMembership }: {
   const extras = days.filter(day => !member.days.includes(day));
   const changed = allDays !== member.allDays || (!allDays && extras.some(day => visibleDays.includes(day) !== member.visibleDays.includes(day)));
 
-  return <article className="day-access-card">
-    <h4>{member.displayName}</h4>
-    <ul className="day-access-list">
+  const initial = [...member.displayName][0] ?? '?';
+  return <article className="day-access-card day-access-member">
+    <header className="day-access-member-head">
+      <span className="day-access-avatar" aria-hidden="true">{initial}</span>
+      <h4>{member.displayName}</h4>
+    </header>
+    <ul className="day-access-chips" aria-label={`${member.displayName} 的单日权限`}>
       {days.filter(day => member.days.includes(day) || member.revokedDays.includes(day)).map(day => {
         const active = member.days.includes(day);
-        return <li key={day}><span>{dayLabel(days, day)}{active ? '' : ' · 已移除'}</span>
-          <button type="button" className="text-button" disabled={busy} onClick={() => onMembership(day, !active)}>{active ? '移除单日权限' : '恢复单日权限'}</button>
+        return <li key={day} className="day-access-chip" data-active={active || undefined}>
+          <span className="day-access-chip-label">{dayLabel(days, day)}<em>{active ? '有效' : '已移除'}</em></span>
+          <button type="button" className="day-access-chip-action" disabled={busy} onClick={() => onMembership(day, !active)}
+            aria-label={`${active ? '移除' : '恢复'}${dayLabel(days, day)}的单日权限`}>
+            {active ? <><UserMinus size={13} aria-hidden="true" />移除</> : <><RotateCcw size={13} aria-hidden="true" />恢复</>}
+          </button>
         </li>;
       })}
     </ul>
@@ -96,19 +116,55 @@ function MemberGrantEditor({ member, days, busy, onVisibility, onMembership }: {
     }}>
       <fieldset disabled={busy}>
         <legend>额外可见的名册与滞后提醒</legend>
-        <label className="day-access-check"><input type="checkbox" checked={allDays} onChange={event => setAllDays(event.target.checked)} />整个活动</label>
-        {!allDays && extras.map(day => <label className="day-access-check" key={day}>
-          <input type="checkbox" checked={visibleDays.includes(day)} onChange={event => {
-            setVisibleDays(event.target.checked ? [...visibleDays, day] : visibleDays.filter(value => value !== day));
-          }} />{dayLabel(days, day)}
-        </label>)}
+        <div className="day-access-pills">
+          <label className="day-access-pill"><input type="checkbox" checked={allDays} onChange={event => setAllDays(event.target.checked)} />
+            <span><Check size={12} aria-hidden="true" />整个活动</span></label>
+          {!allDays && extras.map(day => <label className="day-access-pill" key={day}>
+            <input type="checkbox" checked={visibleDays.includes(day)} onChange={event => {
+              setVisibleDays(event.target.checked ? [...visibleDays, day] : visibleDays.filter(value => value !== day));
+            }} /><span><Check size={12} aria-hidden="true" />{dayLabel(days, day)}</span>
+          </label>)}
+        </div>
       </fieldset>
-      <button className="secondary" disabled={busy || !changed}>保存可见范围</button>
+      <Button type="submit" variant="tonal" size="sm" scene="crisp" disabled={busy || !changed}>保存可见范围</Button>
     </form>}
   </article>;
 }
 
-export function EventDayAccessManager({ client, userId, teamId, eventId, days, onAccessChange }: Dates & { onAccessChange?: () => void }) {
+function DayInviteRow({ days, day, code, busy, eventName, copiedKey, onCopy, onRotate, onDisable }: {
+  days: readonly string[]; day: string; code?: string; busy: boolean; eventName?: string; copiedKey: string | null;
+  onCopy: (key: string, text: string) => void; onRotate: () => void; onDisable: () => void;
+}) {
+  const label = dayLabel(days, day);
+  const codeKey = `code:${day}`, inviteKey = `invite:${day}`;
+  return <li className="day-invite-row" data-enabled={code ? true : undefined}>
+    <div className="day-invite-head">
+      <strong>{label}</strong>
+      <span className="day-access-status" data-tone={code ? 'ok' : 'muted'}>{code ? '已启用' : '未启用'}</span>
+    </div>
+    {code && <div className="day-invite-code">
+      <code className="day-access-code" tabIndex={0} aria-label={`${label}的单日合言葉`}>{code}</code>
+      <div className="day-invite-copy">
+        <Button variant="tonal" size="sm" scene="crisp" onClick={() => onCopy(codeKey, code)}>
+          {copiedKey === codeKey ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          {copiedKey === codeKey ? '已复制' : '复制合言葉'}</Button>
+        <Button variant="secondary" size="sm" scene="crisp" onClick={() => onCopy(inviteKey, buildPassphraseInviteText({
+          scope: 'day', passphrase: code, targetName: eventName, dayLabel: label, siteUrl: currentSiteUrl(),
+        }))}>
+          {copiedKey === inviteKey ? <Check size={14} aria-hidden="true" /> : <ClipboardList size={14} aria-hidden="true" />}
+          {copiedKey === inviteKey ? '已复制邀请文案' : '复制邀请文案'}</Button>
+      </div>
+    </div>}
+    <div className="day-access-actions">
+      <Button variant={code ? 'secondary' : 'tonal'} size="sm" scene="crisp" disabled={busy} onClick={onRotate}>
+        {code ? <><RefreshCw size={13} aria-hidden="true" />更换</> : <><KeyRound size={13} aria-hidden="true" />启用合言葉</>}</Button>
+      {code && <Button variant="ghost" size="sm" scene="crisp" className="day-access-danger-ghost" disabled={busy} onClick={onDisable}>
+        <Ban size={13} aria-hidden="true" />停用</Button>}
+    </div>
+  </li>;
+}
+
+export function EventDayAccessManager({ client, userId, teamId, eventId, days, onAccessChange, eventName }: Dates & { onAccessChange?: () => void; eventName?: string }) {
   const [settings, setSettings] = useState<EventDayAccessSettings>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -117,6 +173,7 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
   const request = useRef<AbortController | null>(null);
   const context = { client, userId, teamId, eventId };
   const heading = useId();
+  const { copiedKey, copyError, copy } = useCopyFeedback();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -156,36 +213,32 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
     }
   }
 
-  return <section className="panel day-access-panel" aria-labelledby={heading}>
-    <div className="day-access-heading"><h3 id={heading}><KeyRound size={18} aria-hidden="true" />单日加入与可见范围</h3>
-      <button type="button" className="text-button" disabled={busy} onClick={() => setReload(value => value + 1)}>重新读取</button></div>
+  return <section className="panel day-access-panel day-access-manager" aria-labelledby={heading}>
+    <div className="day-access-heading">
+      <div className="day-access-titles">
+        <span className="day-access-badge" aria-hidden="true"><CalendarDays size={18} /></span>
+        <div><h3 id={heading}>单日合言葉与可见范围</h3><p className="day-access-subtitle">按活动日生成独立 32 位合言葉，仅开放对应日期现场权限</p></div>
+      </div>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setReload(value => value + 1)}>
+        <RefreshCw size={14} aria-hidden="true" />重新读取</Button>
+    </div>
     {error && <p role="alert" className="day-access-error">{error}</p>}
-    {message && <p role="status">{message}</p>}
-    {!settings && busy && <p role="status">正在读取单日权限…</p>}
+    {copyError && <p role="alert" className="day-access-error">{copyError}</p>}
+    {message && <p role="status" className="day-access-message">{message}</p>}
+    {!settings && busy && <p role="status" className="day-access-muted">正在读取单日权限…</p>}
     {settings && <>
-      {days.length === 0 && <p>设置活动日期后即可启用单日合言葉。</p>}
-      <ul className="day-access-list">
-        {days.map(day => {
-          const invite = settings.invites.find(item => item.day === day);
-          return <li key={day}>
-            <div><strong>{dayLabel(days, day)}</strong>{invite && <code className="day-access-code">{invite.code}</code>}</div>
-            <div className="day-access-actions">
-              {invite && <button type="button" className="text-button" disabled={busy} onClick={() => {
-                void Promise.resolve().then(() => navigator.clipboard.writeText(invite.code)).then(() => setMessage('已复制单日合言葉。'))
-                  .catch(() => setError('复制失败，可以选择并复制合言葉。'));
-              }}>复制</button>}
-              <button type="button" className="secondary" disabled={busy} onClick={() => void mutate(
-                signal => updateEventDayInvite(context, day, true, signal), invite ? '单日合言葉已更新。' : '单日合言葉已启用。',
-              )}>{invite ? '更换' : '启用合言葉'}</button>
-              {invite && <button type="button" className="text-button" disabled={busy} onClick={() => void mutate(
-                signal => updateEventDayInvite(context, day, false, signal), '单日合言葉已停用。',
-              )}>停用</button>}
-            </div>
-          </li>;
-        })}
+      {days.length === 0 && <p className="day-access-muted">设置活动日期后即可启用单日合言葉。</p>}
+      <ul className="day-invite-list">
+        {days.map(day => <DayInviteRow key={day} days={days} day={day} code={settings.invites.find(item => item.day === day)?.code}
+          busy={busy} eventName={eventName} copiedKey={copiedKey} onCopy={(key, text) => void copy(key, text)}
+          onRotate={() => {
+            const enabled = settings.invites.some(item => item.day === day);
+            void mutate(signal => updateEventDayInvite(context, day, true, signal), enabled ? '单日合言葉已更新。' : '单日合言葉已启用。');
+          }}
+          onDisable={() => void mutate(signal => updateEventDayInvite(context, day, false, signal), '单日合言葉已停用。')} />)}
       </ul>
-      {!!settings.members.length && <h4>按日加入的成员</h4>}
-      {settings.members.map(member => <MemberGrantEditor
+      {!!settings.members.length && <h4 className="day-access-section-title"><Users size={15} aria-hidden="true" />按日加入的成员</h4>}
+      {!!settings.members.length && <div className="day-access-members">{settings.members.map(member => <MemberGrantEditor
         key={JSON.stringify([member.userId, member.days, member.revokedDays, member.allDays, member.visibleDays])}
         member={member} days={days} busy={busy}
         onVisibility={(allDays, selected) => void mutate(
@@ -194,7 +247,7 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
         onMembership={(day, active) => void mutate(
           signal => updateEventDayMembership(context, member, day, active, signal), active ? '单日权限已恢复。' : '单日权限已移除。',
         )}
-      />)}
+      />)}</div>}
     </>}
   </section>;
 }

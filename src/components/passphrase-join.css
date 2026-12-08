@@ -1,0 +1,188 @@
+/* ==========================================================================
+   Personal home — unified "凭合言葉加入" card
+   ========================================================================== */
+
+.access-panel.join-card {
+  gap: 18px;
+}
+
+.join-card-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.join-card-titles {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.join-card-titles h2 {
+  margin: 0;
+  font-size: 1.08rem;
+  line-height: 1.35;
+}
+
+.join-card-titles p {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: var(--ui-ink-muted);
+}
+
+.join-card-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.join-card-form [data-ui-root][role='group'] {
+  min-height: 40px;
+}
+
+.join-card-form [data-ui-root][role='group'] > button {
+  min-height: 34px;
+}
+
+/* --- Scope explainer ---------------------------------------------------- */
+.join-scope-explainer {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.join-scope-explainer > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.join-scope-explainer[data-scope='event'] {
+  border-color: var(--ui-info-border);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+}
+
+.join-scope-explainer[data-scope='day'] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+/* --- Fields ------------------------------------------------------------- */
+.join-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.join-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 24px;
+}
+
+.join-field-label > label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.join-status-tag,
+.join-ghost-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  border-radius: 999px;
+}
+
+.join-status-tag {
+  padding: 2px 8px;
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+  border: 1px solid var(--ui-ok-border);
+}
+
+.join-ghost-link {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.join-ghost-link:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft);
+}
+
+.join-ghost-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* --- Countdown + submit -------------------------------------------------- */
+.join-countdown {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-md);
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  font-size: 0.8rem;
+}
+
+.join-countdown strong {
+  font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
+  min-width: 2ch;
+  text-align: center;
+}
+
+.join-card-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.join-submit {
+  min-width: 180px;
+}
+
+@media (max-width: 650px) {
+  .join-card-form [data-ui-root][role='group'] > button {
+    padding-inline: 6px;
+  }
+
+  .join-card-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+  }
+
+  .join-submit {
+    width: 100%;
+    min-width: 0;
+  }
+}
