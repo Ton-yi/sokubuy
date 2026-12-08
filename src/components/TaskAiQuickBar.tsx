@@ -14,13 +14,13 @@ import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from '../ui/Popover.tsx';
 import {
-  DEFAULT_SCRAPE_FALLBACK_MESSAGE,
   applyQuickBarTextPaste,
   buildQuickBarParseRequest,
   hasQuickBarContent,
   isQuickBarScrapeFallbackError,
   pickSingleQuickBarImageFile,
   resolveQuickBarActionMode,
+  resolveQuickBarScrapeFallbackMessage,
 } from '../lib/task-ai-quick-bar.ts';
 import {
   fetchTweetAiCapabilities,
@@ -30,7 +30,7 @@ import {
   type TweetAiParseInput,
   type TweetAiParseResult,
 } from '../lib/tweet-ai-autofill.ts';
-import { detectTweetUrlInText, fileToManualTweetImageInput } from '../lib/tweet-ai-cropper.ts';
+import { detectPublicAutofillUrlInText, fileToManualTweetImageInput } from '../lib/tweet-ai-cropper.ts';
 import './task-ai-quick-bar.css';
 
 export type TaskAiQuickBarProps = {
@@ -290,13 +290,16 @@ export function TaskAiQuickBar({
       } catch (parseErr) {
         if (isStale()) return;
         if (isQuickBarScrapeFallbackError(parseErr)) {
-          const detected = detectTweetUrlInText(snapshotLink) ?? detectTweetUrlInText(snapshotPrompt);
+          const detected = detectPublicAutofillUrlInText(snapshotLink) ?? detectPublicAutofillUrlInText(snapshotPrompt);
           if (detected) {
             onScrapeFallbackRef.current({
               tweetUrl: detected.canonicalUrl,
               userPurchaseNote: built.input.userPurchaseNote ?? '',
               manualImageFile: snapshotImage?.file ?? null,
-              scrapeMessage: DEFAULT_SCRAPE_FALLBACK_MESSAGE,
+              scrapeMessage: resolveQuickBarScrapeFallbackMessage(
+                parseErr instanceof Error ? parseErr.message : null,
+                detected.canonicalUrl,
+              ),
             });
             return;
           }
@@ -311,11 +314,12 @@ export function TaskAiQuickBar({
       if (isStale()) return;
 
       if (result.status === 'scrape_unavailable') {
+        const fallbackUrl = result.tweetUrl || built.input.tweetUrl || (snapshotLink ?? '');
         onScrapeFallbackRef.current({
-          tweetUrl: result.tweetUrl || built.input.tweetUrl || (snapshotLink ?? ''),
+          tweetUrl: fallbackUrl,
           userPurchaseNote: built.input.userPurchaseNote ?? '',
           manualImageFile: snapshotImage?.file ?? null,
-          scrapeMessage: DEFAULT_SCRAPE_FALLBACK_MESSAGE,
+          scrapeMessage: resolveQuickBarScrapeFallbackMessage(result.scrapeError, fallbackUrl),
         });
         return;
       }
@@ -577,12 +581,12 @@ export function TaskAiQuickBar({
           announcement={urlAnnouncement}
           align="start"
           side="bottom"
-          title="推文或资讯链接"
-          placeholder="https://x.com/… 或任意网页链接"
+          title="推文或品书网页链接"
+          placeholder="https://x.com/…、Booth / Melonbooks / Pixiv / Circle.ms、网页或图片直连"
           ariaLabel="绑定推文或资讯链接"
           boundAriaLabelPrefix="已绑定链接"
           toastText="已收纳链接"
-          inputSrLabel="推文或资讯链接 URL"
+          inputSrLabel="推文或品书网页链接 URL"
           className="task-ai-quick-bar-url"
         />
 
@@ -591,8 +595,8 @@ export function TaskAiQuickBar({
           type="text"
           className="task-ai-quick-bar-input"
           maxLength={2000}
-          placeholder="粘贴推文链接、提示词或图片…"
-          aria-label="AI 快捷输入：粘贴链接、提示词或图片"
+          placeholder="粘贴推文／Booth／网页或图片链接、提示词或截图…"
+          aria-label="AI 快捷输入：粘贴推文、网页或图片链接、提示词或截图"
           value={prompt}
           disabled={promptDisabled}
           autoComplete="off"

@@ -21,7 +21,9 @@ import { taskCatalogImages } from './field-task-images.ts';
 import { taskEntryBoothCandidates } from './task-entry-booth.ts';
 import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
 import {
+  classifyAutofillSourceUrl,
   parseTweetAutofillUrl,
+  type ClassifiedAutofillSourceUrl,
   type ParsedTweetAutofillUrl,
   type TweetAiBoothMatch,
   type TweetAiCropBox,
@@ -132,6 +134,19 @@ export function detectTweetUrlFromInput(text: string | null | undefined): Parsed
   const extracted = extractBoothInfoUrlFromPaste(text);
   if (!extracted) return null;
   return parseTweetAutofillUrl(extracted.url);
+}
+
+/**
+ * Extracts a safe public AI autofill source URL (X/Twitter status, Booth, Melonbooks, Pixiv, Circle.ms,
+ * generic webpage, or direct image URL) from raw input text.
+ */
+export function detectPublicAutofillUrlFromInput(text: string | null | undefined): ClassifiedAutofillSourceUrl | null {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const direct = classifyAutofillSourceUrl(text);
+  if (direct) return direct;
+  const extracted = extractBoothInfoUrlFromPaste(text);
+  if (!extracted) return null;
+  return classifyAutofillSourceUrl(extracted.url);
 }
 
 /**

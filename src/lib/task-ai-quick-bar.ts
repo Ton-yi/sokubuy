@@ -1,12 +1,14 @@
 import { extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl } from './booth-info-url.ts';
 import {
   TweetAiAutofillError,
+  classifyAutofillSourceUrl,
+  parseTweetAutofillUrl,
   type TweetAiCapabilities,
   type TweetAiManualImageInput,
   type TweetAiParseInput,
   type TweetAiParseResult,
 } from './tweet-ai-autofill.ts';
-import { detectTweetUrlInText } from './tweet-ai-cropper.ts';
+import { detectPublicAutofillUrlInText } from './tweet-ai-cropper.ts';
 
 export type QuickBarDraftInput = {
   link: string | null | undefined;
@@ -48,6 +50,23 @@ const SCRAPE_FALLBACK_ERROR_CODES = new Set([
 
 export const DEFAULT_SCRAPE_FALLBACK_MESSAGE =
   '未能自动抓取该推文（可能为锁推、已删除或接口暂不可用）。原推文链接与已填内容已自动带入，请直接粘贴推文文字或补充品书截图后重新解析。';
+
+export const DEFAULT_GENERIC_SCRAPE_FALLBACK_MESSAGE =
+  '未能从该网页提取到有效品书图片（目标页面可能不含图片、需要登录或限制外链）。原链接与已填内容已自动带入，请直接上传或粘贴品书截图后重新解析。';
+
+export function resolveQuickBarScrapeFallbackMessage(
+  serverMessage?: string | null,
+  sourceUrl?: string | null,
+): string {
+  const trimmed = typeof serverMessage === 'string' ? serverMessage.trim() : '';
+  if (trimmed && /[\u4e00-\u9fff]/.test(trimmed)) {
+    return trimmed;
+  }
+  if (sourceUrl && !parseTweetAutofillUrl(sourceUrl)) {
+    return DEFAULT_GENERIC_SCRAPE_FALLBACK_MESSAGE;
+  }
+  return DEFAULT_SCRAPE_FALLBACK_MESSAGE;
+}
 
 export function hasQuickBarContent(input: QuickBarDraftInput): boolean {
   return Boolean(input.link?.trim() || input.prompt.trim() || input.hasImage);
@@ -147,33 +166,43 @@ export function buildQuickBarParseRequest(options: {
   const trimmedLink = (options.link ?? '').trim();
   const trimmedPrompt = options.prompt.trim();
   let effectivePrompt = trimmedPrompt;
-  let detectedTweet = detectTweetUrlInText(trimmedLink);
+  let detectedSource = trimmedLink ? detectPublicAutofillUrlInText(trimmedLink) : null;
   let normalizedLink = trimmedLink ? normalizeBoothInfoUrl(trimmedLink) : null;
+
+  if (trimmedLink && !detectedSource) {
+    return {
+      ok: false,
+      error: '请输入有效的公开链接（支持 X / Twitter 推文、Booth、Melonbooks、Pixiv、Circle.ms、网页或图片直连，不支持内网地址）。',
+    };
+  }
 
   if (!trimmedLink && trimmedPrompt) {
     const extracted = extractBoothInfoUrlFromPaste(trimmedPrompt);
-    const extractedTweet = extracted ? detectTweetUrlInText(extracted.url) : null;
-    if (extracted && extractedTweet) {
-      detectedTweet = extractedTweet;
-      normalizedLink = extractedTweet.canonicalUrl;
+    const extractedSource = extracted ? classifyAutofillSourceUrl(extracted.url) : null;
+    if (extracted && extractedSource) {
+      detectedSource = extractedSource;
+      normalizedLink = extractedSource.canonicalUrl;
       effectivePrompt = extracted.remainingText.trim();
     }
   }
 
   const effectiveVision = Boolean(capabilities.allowVision && activeModel.supportsVision);
 
-  if (detectedTweet) {
+  if (detectedSource) {
+    if (options.hasRawImage && effectiveVision && !options.encodedImage) {
+      return { ok: false, error: '无法处理所选图片，请重新选择或粘贴品书图。' };
+    }
     const manualImages = effectiveVision && options.encodedImage ? [options.encodedImage] : undefined;
     return {
       ok: true,
       input: {
         modelId: activeModel.id,
         includeVision: effectiveVision,
-        tweetUrl: detectedTweet.canonicalUrl,
+        tweetUrl: detectedSource.canonicalUrl,
         ...(effectivePrompt ? { userPurchaseNote: effectivePrompt } : {}),
         ...(manualImages ? { manualImages } : {}),
       },
-      fallbackBoothInfoUrl: detectedTweet.canonicalUrl,
+      fallbackBoothInfoUrl: detectedSource.canonicalUrl,
       hasPersonalPurchaseNote: Boolean(effectivePrompt),
       sentImage: Boolean(manualImages?.length),
     };
@@ -214,7 +243,6 @@ export function buildQuickBarParseRequest(options: {
         includeVision: true,
         manualImages: [options.encodedImage],
         ...(trimmedPrompt ? { userPurchaseNote: trimmedPrompt } : {}),
-        ...(trimmedLink ? { manualText: trimmedLink } : {}),
       },
       fallbackBoothInfoUrl: normalizedLink,
       hasPersonalPurchaseNote: Boolean(trimmedPrompt),
@@ -224,7 +252,7 @@ export function buildQuickBarParseRequest(options: {
 
   const manualText = [trimmedLink, trimmedPrompt].filter(Boolean).join('\n');
   if (!manualText) {
-    return { ok: false, error: '请输入推文链接、提示词或上传品书图片后再识别。' };
+    return { ok: false, error: '请输入推文或网页链接、提示词或上传品书图片后再识别。' };
   }
 
   return {

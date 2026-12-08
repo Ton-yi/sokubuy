@@ -1,8 +1,10 @@
 import { extractBoothInfoUrlFromPaste } from './booth-info-url.ts';
 import {
   clampTweetAiCropBox,
+  classifyAutofillSourceUrl,
   cropBoxToNormalizedRect,
   parseTweetAutofillUrl,
+  type ClassifiedAutofillSourceUrl,
   type ParsedTweetAutofillUrl,
   type TweetAiCropBox,
   type TweetAiImageMimeType,
@@ -505,6 +507,31 @@ export function detectTweetUrlInText(text: string | null | undefined): ParsedTwe
   }
 
   return null;
+}
+
+export function detectPublicAutofillUrlInText(text: string | null | undefined): ClassifiedAutofillSourceUrl | null {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const direct = classifyAutofillSourceUrl(trimmed);
+  if (direct) return direct;
+
+  let firstGeneric: ClassifiedAutofillSourceUrl | null = null;
+  let remaining = trimmed;
+  for (let attempt = 0; attempt < 10 && remaining; attempt += 1) {
+    const extracted = extractBoothInfoUrlFromPaste(remaining);
+    if (!extracted) break;
+    const classified = classifyAutofillSourceUrl(extracted.url);
+    if (classified) {
+      if (classified.kind === 'tweet') return classified;
+      if (!firstGeneric) firstGeneric = classified;
+    }
+    if (extracted.remainingText === remaining) break;
+    remaining = extracted.remainingText;
+  }
+
+  return firstGeneric;
 }
 
 export function resolveCatalogUploadCheckboxState(options: {

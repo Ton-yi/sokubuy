@@ -2,11 +2,15 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.118.0';
 import {
   fetchTweetImagesSafe,
   parseStrictTweetUrl,
+  scrapeGenericPublicUrl,
   scrapeTweetWithFallback,
   sniffStrictCatalogImageMime,
   validatePbsImageUrl,
+  validatePublicHttpUrl,
   type FetchedTweetImage,
+  type GenericScrapeTier,
   type ParsedTweetUrl,
+  type PublicDnsResolver,
   type ScrapedTweet,
   type TweetScrapeTier,
 } from './scraper.ts';
@@ -54,6 +58,8 @@ const MSG_UNAVAILABLE = 'AI autofill service is temporarily unavailable.';
 const MSG_PORTAL_DENIED = 'This share link is invalid, expired, or has been revoked.';
 const MSG_UNAUTHORIZED = 'Authentication required.';
 const MSG_SCRAPE_UNAVAILABLE = 'Unable to fetch tweet automatically. Paste tweet text or catalog image instead.';
+const MSG_GENERIC_SCRAPE_NO_IMAGES =
+  '未能从该网页提取到有效品书图片（目标页面可能不含图片、需要登录或限制外链）。原链接已保留，请直接上传或粘贴品书截图后重新解析。';
 const MSG_PROVIDER_FAILED = 'AI parsing failed. Quota was not charged.';
 
 type Actor =
@@ -111,13 +117,14 @@ type PublicTweetMeta = {
   text: string;
 };
 
-type ScrapeSourceTierWire = TweetScrapeTier | 'cache' | 'manual';
+type ScrapeSourceTierWire = TweetScrapeTier | GenericScrapeTier | 'cache' | 'manual';
 
 export type TweetAiAutofillHandlerDeps = {
   service: SupabaseClient | null;
   caller: (jwt: string) => SupabaseClient;
   env?: TweetAiProviderEnv;
   fetchImpl?: typeof fetch;
+  resolveDns?: PublicDnsResolver;
 };
 
 class HttpError extends Error {
@@ -581,6 +588,7 @@ export function createTweetAiAutofillHandler({
   caller,
   env = { get: () => undefined },
   fetchImpl = fetch,
+  resolveDns,
 }: TweetAiAutofillHandlerDeps) {
   return async (request: Request): Promise<Response> => {
     try {
@@ -701,15 +709,24 @@ export function createTweetAiAutofillHandler({
       const requestedIncludeVision = body.includeVision ?? true;
 
       let parsedTweetUrl: ParsedTweetUrl | null = null;
+      let genericPublicUrl: string | null = null;
       if (body.tweetUrl !== undefined && body.tweetUrl !== null) {
         if (typeof body.tweetUrl !== 'string') {
-          throw new HttpError(400, 'invalid_tweet_url', 'Invalid tweet URL.');
+          throw new HttpError(400, 'invalid_tweet_url', 'Invalid URL.');
         }
         const trimmedUrl = body.tweetUrl.trim();
         if (trimmedUrl.length > 0) {
           parsedTweetUrl = parseStrictTweetUrl(trimmedUrl);
           if (!parsedTweetUrl) {
-            throw new HttpError(400, 'invalid_tweet_url', 'Only x.com and twitter.com status URLs are supported.');
+            const validatedPublic = validatePublicHttpUrl(trimmedUrl);
+            if (!validatedPublic) {
+              throw new HttpError(
+                400,
+                'invalid_tweet_url',
+                'Only public http(s) URLs (X/Twitter, Booth, Melonbooks, Pixiv, Circle.ms, webpages, or direct images) are supported.',
+              );
+            }
+            genericPublicUrl = validatedPublic.href;
           }
         }
       }
@@ -743,8 +760,8 @@ export function createTweetAiAutofillHandler({
       }
       const hasCustomImages = manualImages.length > 0;
 
-      if (!parsedTweetUrl && !hasManualText && !hasCustomImages) {
-        throw new HttpError(400, 'invalid_request', 'Provide a tweet URL, manual text, or catalog image.');
+      if (!parsedTweetUrl && !genericPublicUrl && !hasManualText && !hasCustomImages) {
+        throw new HttpError(400, 'invalid_request', 'Provide a public URL, manual text, or catalog image.');
       }
 
       const context = await getContext();
@@ -772,7 +789,12 @@ export function createTweetAiAutofillHandler({
       }
 
       let scraped: ScrapedTweet | null = null;
+      let scrapedMeta: PublicTweetMeta | null = null;
       let scrapeSourceTier: ScrapeSourceTierWire = 'manual';
+      // Reserve slots for explicitly supplied manual images before fetching auto-scraped images
+      // so user-provided catalog scans are never silently dropped and crop indices align.
+      const remainingAutoImageSlots = Math.max(0, MAX_MANUAL_IMAGES - manualImages.length);
+      let fetchedImages: FetchedTweetImage[] = [];
 
       if (parsedTweetUrl) {
         try {
@@ -832,24 +854,82 @@ export function createTweetAiAutofillHandler({
             quota: context.quota,
           });
         }
-      }
 
-      // Reserve slots for explicitly supplied manual images before fetching tweet images
-      // so user-provided catalog scans are never silently dropped and crop indices align.
-      const remainingAutoImageSlots = Math.max(0, MAX_MANUAL_IMAGES - manualImages.length);
-      let fetchedImages: FetchedTweetImage[] = [];
-      if (effectiveIncludeVision && scraped && scraped.mediaUrls.length > 0 && remainingAutoImageSlots > 0) {
-        const imageStageBudget = remainingBudgetMs(IMAGE_STAGE_MAX_MS);
-        const rawFetched = await fetchTweetImagesSafe(scraped.mediaUrls, {
+        if (scraped) {
+          scrapedMeta = toPublicTweetMeta(scraped);
+        }
+
+        if (effectiveIncludeVision && scraped && scraped.mediaUrls.length > 0 && remainingAutoImageSlots > 0) {
+          const imageStageBudget = remainingBudgetMs(IMAGE_STAGE_MAX_MS);
+          const rawFetched = await fetchTweetImagesSafe(scraped.mediaUrls, {
+            fetchImpl,
+            maxImages: remainingAutoImageSlots,
+            timeoutMs: Math.min(IMAGE_FETCH_TIMEOUT_MS, imageStageBudget),
+            deadlineAt: Math.min(parseDeadlineAt, Date.now() + imageStageBudget),
+            signal: request.signal,
+          });
+          fetchedImages = manualImages.length === 0
+            ? rawFetched
+            : rawFetched.map((img, i) => ({ ...img, index: manualImages.length + i }));
+        }
+      } else if (genericPublicUrl) {
+        if (!effectiveIncludeVision && !hasCustomImages && !hasManualText) {
+          return reply({
+            status: 'scrape_unavailable',
+            tweetUrl: genericPublicUrl,
+            tweetStatusId: '',
+            scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
+            quota: context.quota,
+          });
+        }
+
+        const genericBudget = remainingBudgetMs(SCRAPE_STAGE_MAX_MS + IMAGE_STAGE_MAX_MS);
+        const genericResult = await scrapeGenericPublicUrl(genericPublicUrl, {
           fetchImpl,
-          maxImages: remainingAutoImageSlots,
-          timeoutMs: Math.min(IMAGE_FETCH_TIMEOUT_MS, imageStageBudget),
-          deadlineAt: Math.min(parseDeadlineAt, Date.now() + imageStageBudget),
+          resolveDns,
+          maxImages: effectiveIncludeVision ? remainingAutoImageSlots : 0,
+          maxBytesPerImage: MAX_MANUAL_IMAGE_BYTES,
+          timeoutMs: Math.min(IMAGE_FETCH_TIMEOUT_MS, genericBudget),
+          deadlineAt: Math.min(parseDeadlineAt, Date.now() + genericBudget),
           signal: request.signal,
         });
-        fetchedImages = manualImages.length === 0
-          ? rawFetched
-          : rawFetched.map((img, i) => ({ ...img, index: manualImages.length + i }));
+
+        if (genericResult.status === 'ssrf_blocked') {
+          throw new HttpError(400, 'invalid_tweet_url', 'Target URL or redirect points to a blocked address.');
+        }
+
+        if (genericResult.status === 'ok') {
+          const rawFetched = genericResult.fetchedImages;
+          if (rawFetched.length === 0 && !hasCustomImages && !hasManualText) {
+            return reply({
+              status: 'scrape_unavailable',
+              tweetUrl: genericResult.url || genericPublicUrl,
+              tweetStatusId: '',
+              scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
+              quota: context.quota,
+            });
+          }
+
+          fetchedImages = manualImages.length === 0
+            ? rawFetched
+            : rawFetched.map((img, i) => ({ ...img, index: manualImages.length + i }));
+          scrapeSourceTier = rawFetched.length > 0 ? genericResult.sourceTier : 'manual';
+          scrapedMeta = {
+            statusId: '',
+            url: genericResult.url,
+            authorName: genericResult.authorName,
+            authorHandle: null,
+            text: genericResult.text,
+          };
+        } else if (!hasCustomImages && !hasManualText) {
+          return reply({
+            status: 'scrape_unavailable',
+            tweetUrl: genericResult.url || genericPublicUrl,
+            tweetStatusId: '',
+            scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
+            quota: context.quota,
+          });
+        }
       }
 
       const promptImages: TweetAiPromptImage[] = effectiveIncludeVision
@@ -859,7 +939,7 @@ export function createTweetAiAutofillHandler({
         ]
         : [];
 
-      const hasUsableText = Boolean(scraped?.text.trim()) || hasManualText;
+      const hasUsableText = Boolean(scrapedMeta?.text.trim()) || hasManualText;
       if (!hasUsableText && promptImages.length === 0) {
         if (parsedTweetUrl) {
           return reply({
@@ -867,6 +947,15 @@ export function createTweetAiAutofillHandler({
             tweetUrl: parsedTweetUrl.canonicalUrl,
             tweetStatusId: parsedTweetUrl.statusId,
             scrapeError: MSG_SCRAPE_UNAVAILABLE,
+            quota: context.quota,
+          });
+        }
+        if (genericPublicUrl) {
+          return reply({
+            status: 'scrape_unavailable',
+            tweetUrl: scrapedMeta?.url || genericPublicUrl,
+            tweetStatusId: '',
+            scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
             quota: context.quota,
           });
         }
@@ -962,10 +1051,10 @@ export function createTweetAiAutofillHandler({
           eventName: context.eventName,
           days: context.days,
           halls: context.halls,
-          tweetUrl: scraped?.url ?? parsedTweetUrl?.canonicalUrl ?? null,
-          tweetAuthorName: scraped?.authorName ?? null,
-          tweetAuthorHandle: scraped?.authorHandle ?? null,
-          tweetText: scraped?.text ?? null,
+          tweetUrl: scrapedMeta?.url ?? parsedTweetUrl?.canonicalUrl ?? genericPublicUrl ?? null,
+          tweetAuthorName: scrapedMeta?.authorName ?? null,
+          tweetAuthorHandle: scrapedMeta?.authorHandle ?? null,
+          tweetText: scrapedMeta?.text ?? null,
           manualText: hasManualText ? manualText : null,
           userPurchaseNote: hasUserNote ? userPurchaseNote : null,
           images: promptImages,
@@ -1018,7 +1107,7 @@ export function createTweetAiAutofillHandler({
         scrapeSourceTier,
         modelId,
         includeVision: effectiveIncludeVision,
-        tweet: scraped ? toPublicTweetMeta(scraped) : null,
+        tweet: scrapedMeta,
         draft,
         boothMatch,
         fetchedImages,

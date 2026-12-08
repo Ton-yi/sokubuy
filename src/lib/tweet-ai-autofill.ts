@@ -14,13 +14,30 @@ export const TWEET_AI_MODEL_LABELS: Readonly<Record<TweetAiModelId, string>> = O
 });
 
 export type TweetAiImageMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
-export type TweetAiScrapeSourceTier = 'fxtwitter' | 'syndication' | 'vxtwitter' | 'x_api_v2' | 'cache' | 'manual';
+export type TweetAiScrapeSourceTier =
+  | 'fxtwitter'
+  | 'syndication'
+  | 'vxtwitter'
+  | 'x_api_v2'
+  | 'generic_web'
+  | 'direct_image'
+  | 'cache'
+  | 'manual';
 
 export type ParsedTweetAutofillUrl = {
   statusId: string;
   canonicalUrl: string;
   username: string | null;
 };
+
+export type ParsedPublicAutofillUrl = {
+  canonicalUrl: string;
+  host: string;
+};
+
+export type ClassifiedAutofillSourceUrl =
+  | ({ kind: 'tweet' } & ParsedTweetAutofillUrl)
+  | ({ kind: 'generic' } & ParsedPublicAutofillUrl);
 
 export type TweetAiCropBox = {
   imageIndex: number;
@@ -210,9 +227,37 @@ const SCRAPE_SOURCE_TIERS = new Set<TweetAiScrapeSourceTier>([
   'syndication',
   'vxtwitter',
   'x_api_v2',
+  'generic_web',
+  'direct_image',
   'cache',
   'manual',
 ]);
+
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const NUMERIC_IPV4_PART_RE = /^(?:0x[0-9a-f]+|\d+)$/i;
+const STRICT_IPV4_DECIMAL_RE = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
+const BLOCKED_PUBLIC_EXACT_HOSTS = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'metadata.google.internal',
+  'metadata.goog',
+  'instance-data',
+]);
+const BLOCKED_PUBLIC_HOST_SUFFIXES = [
+  'localhost',
+  'localdomain',
+  'local',
+  'internal',
+  'lan',
+  'home.arpa',
+  'in-addr.arpa',
+  'ip6.arpa',
+  'intranet',
+  'corp',
+  'private',
+  'invalid',
+  'test',
+] as const;
 
 const IMAGE_MIME_EXTENSIONS: Readonly<Record<TweetAiImageMimeType, string>> = Object.freeze({
   'image/jpeg': 'jpg',
@@ -422,6 +467,279 @@ export function parseTweetAutofillUrl(raw: string | null | undefined): ParsedTwe
   return null;
 }
 
+function parseIpv4PartNumber(part: string): number | null {
+  if (!part) return null;
+  let value: number;
+  if (/^0x[0-9a-f]+$/i.test(part)) {
+    value = Number.parseInt(part.slice(2), 16);
+  } else if (/^0[0-7]+$/.test(part)) {
+    value = Number.parseInt(part, 8);
+  } else if (/^(?:0|[1-9]\d*)$/.test(part)) {
+    value = Number.parseInt(part, 10);
+  } else {
+    return null;
+  }
+  if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffffff) return null;
+  return value;
+}
+
+function classifyIpv4Literal(
+  raw: string,
+): { kind: 'not_ipv4' } | { kind: 'invalid_ipv4' } | { kind: 'ipv4'; octets: [number, number, number, number] } {
+  const host = raw.endsWith('.') ? raw.slice(0, -1) : raw;
+  if (!host || host.includes('..') || host.startsWith('.')) {
+    return { kind: 'invalid_ipv4' };
+  }
+  const parts = host.split('.');
+  if (parts.length < 1 || parts.length > 4) return { kind: 'not_ipv4' };
+  if (!parts.every((part) => NUMERIC_IPV4_PART_RE.test(part))) {
+    return { kind: 'not_ipv4' };
+  }
+
+  const parsedParts: number[] = [];
+  for (const part of parts) {
+    const n = parseIpv4PartNumber(part);
+    if (n === null) return { kind: 'invalid_ipv4' };
+    parsedParts.push(n);
+  }
+
+  const lastIndex = parsedParts.length - 1;
+  for (let i = 0; i < lastIndex; i += 1) {
+    if (parsedParts[i] > 255) return { kind: 'invalid_ipv4' };
+  }
+  const maxLast = 256 ** (5 - parsedParts.length) - 1;
+  if (parsedParts[lastIndex] > maxLast) return { kind: 'invalid_ipv4' };
+
+  if (parsedParts.length === 1) {
+    const v = parsedParts[0];
+    return { kind: 'ipv4', octets: [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff] };
+  }
+  if (parsedParts.length === 2) {
+    const [a, rest] = parsedParts;
+    return { kind: 'ipv4', octets: [a, (rest >>> 16) & 0xff, (rest >>> 8) & 0xff, rest & 0xff] };
+  }
+  if (parsedParts.length === 3) {
+    const [a, b, rest] = parsedParts;
+    return { kind: 'ipv4', octets: [a, b, (rest >>> 8) & 0xff, rest & 0xff] };
+  }
+  return {
+    kind: 'ipv4',
+    octets: [parsedParts[0], parsedParts[1], parsedParts[2], parsedParts[3]],
+  };
+}
+
+function isPublicIpv4Octets([a, b, c]: [number, number, number, number]): boolean {
+  if (a === 0) return false;
+  if (a === 10) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 0 && c === 0) return false;
+  if (a === 192 && b === 0 && c === 2) return false;
+  if (a === 192 && b === 88 && c === 99) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a === 198 && b === 51 && c === 100) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
+  if (a >= 224) return false;
+  return true;
+}
+
+function parseIpv6Groups(raw: string): Uint16Array | null {
+  let ip = raw.trim().toLowerCase();
+  if (!ip) return null;
+  if (ip.startsWith('[') || ip.endsWith(']')) {
+    if (!ip.startsWith('[') || !ip.endsWith(']')) return null;
+    ip = ip.slice(1, -1);
+  }
+  if (!ip || ip.includes('%') || /\s/.test(ip)) return null;
+
+  const lastColon = ip.lastIndexOf(':');
+  if (lastColon !== -1 && ip.slice(lastColon + 1).includes('.')) {
+    const tail = ip.slice(lastColon + 1);
+    if (!STRICT_IPV4_DECIMAL_RE.test(tail)) return null;
+    const octets = tail.split('.').map((part) => Number.parseInt(part, 10));
+    if (octets.some((n) => !Number.isSafeInteger(n) || n < 0 || n > 255)) return null;
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    ip = `${ip.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+
+  const parts = ip.split('::');
+  if (parts.length > 2) return null;
+
+  const parseSegmentList = (segment: string): number[] | null => {
+    if (!segment) return [];
+    const tokens = segment.split(':');
+    const out: number[] = [];
+    for (const token of tokens) {
+      if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+      out.push(Number.parseInt(token, 16));
+    }
+    return out;
+  };
+
+  if (parts.length === 1) {
+    const groups = parseSegmentList(parts[0]);
+    if (!groups || groups.length !== 8) return null;
+    return Uint16Array.from(groups);
+  }
+
+  const left = parseSegmentList(parts[0]);
+  const right = parseSegmentList(parts[1]);
+  if (!left || !right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+
+  const groups = new Uint16Array(8);
+  for (let i = 0; i < left.length; i += 1) groups[i] = left[i];
+  for (let i = 0; i < right.length; i += 1) groups[left.length + missing + i] = right[i];
+  return groups;
+}
+
+function isPublicIpv6Groups(groups: Uint16Array): boolean {
+  if ((groups[0] & 0xe000) !== 0x2000) return false;
+  if (groups[0] === 0x2002) return false;
+  if (groups[0] === 0x2001) {
+    if (
+      groups[1] === 0x0000
+      || groups[1] === 0x0002
+      || groups[1] === 0x0db8
+      || (groups[1] & 0xfff0) === 0x0010
+      || (groups[1] & 0xfff0) === 0x0020
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isAllowedPublicHostname(rawHost: string): boolean {
+  const lower = rawHost.toLowerCase();
+  if (!lower || lower.includes('%') || INVALID_URL_CHARS_RE.test(lower)) return false;
+
+  if (lower.startsWith('[') || lower.includes(':')) {
+    const groups = parseIpv6Groups(lower);
+    return groups !== null && isPublicIpv6Groups(groups);
+  }
+
+  if (lower.startsWith('.') || lower.includes('..')) return false;
+  const normalized = lower.endsWith('.') ? lower.slice(0, -1) : lower;
+  if (!normalized || normalized.endsWith('.') || normalized.length > 253) return false;
+
+  const ipv4Check = classifyIpv4Literal(normalized);
+  if (ipv4Check.kind === 'invalid_ipv4') return false;
+  if (ipv4Check.kind === 'ipv4') return isPublicIpv4Octets(ipv4Check.octets);
+
+  if (BLOCKED_PUBLIC_EXACT_HOSTS.has(normalized)) return false;
+  if (!normalized.includes('.')) return false;
+
+  for (const suffix of BLOCKED_PUBLIC_HOST_SUFFIXES) {
+    if (normalized === suffix || normalized.endsWith(`.${suffix}`)) {
+      return false;
+    }
+  }
+
+  const labels = normalized.split('.');
+  for (const label of labels) {
+    if (!DNS_LABEL_RE.test(label)) return false;
+  }
+  const tld = labels[labels.length - 1];
+  if (tld.length < 2 || /^\d+$/.test(tld)) return false;
+
+  return true;
+}
+
+export function parsePublicAutofillUrl(raw: string | null | undefined): ParsedPublicAutofillUrl | null {
+  if (typeof raw !== 'string') return null;
+  if (CONTROL_OR_SURROGATE_RE.test(raw)) return null;
+  const trimmed = raw.replace(/^[ \u3000]+|[ \u3000]+$/g, '');
+  if (!trimmed || trimmed.length > MAX_URL_LENGTH || INVALID_URL_CHARS_RE.test(trimmed)) return null;
+
+  const schemeMatch = /^(https?):\/\/([^/?#]+)(?:[/?#]|$)/i.exec(trimmed);
+  if (!schemeMatch) return null;
+  const rawScheme = schemeMatch[1].toLowerCase();
+  const authority = schemeMatch[2];
+  if (!authority || authority.includes('@')) return null;
+
+  let rawHost: string;
+  let rawPortPart = '';
+  if (authority.startsWith('[')) {
+    const closeIdx = authority.indexOf(']');
+    if (closeIdx < 0) return null;
+    rawHost = authority.slice(0, closeIdx + 1);
+    rawPortPart = authority.slice(closeIdx + 1);
+  } else {
+    if (authority.includes('[') || authority.includes(']')) return null;
+    const colonIdx = authority.indexOf(':');
+    if (colonIdx !== -1) {
+      rawHost = authority.slice(0, colonIdx);
+      rawPortPart = authority.slice(colonIdx);
+    } else {
+      rawHost = authority;
+    }
+  }
+
+  if (!rawHost || rawHost.includes('%')) return null;
+  if (rawPortPart !== '') {
+    const portMatch = /^:(\d+)$/.exec(rawPortPart);
+    if (!portMatch) return null;
+    const expectedDefaultPort = rawScheme === 'https' ? '443' : '80';
+    if (portMatch[1] !== expectedDefaultPort) return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.port !== '' || parsed.username || parsed.password) return null;
+  if (parsed.href.length > MAX_URL_LENGTH || INVALID_URL_CHARS_RE.test(parsed.href)) return null;
+
+  if (rawHost.startsWith('[') || rawHost.includes(':')) {
+    if (!isAllowedPublicHostname(rawHost)) return null;
+  } else {
+    const rawIpv4 = classifyIpv4Literal(rawHost.toLowerCase());
+    if (rawIpv4.kind === 'invalid_ipv4') return null;
+    if (rawIpv4.kind === 'ipv4' && !isPublicIpv4Octets(rawIpv4.octets)) return null;
+  }
+  if (!isAllowedPublicHostname(parsed.hostname)) return null;
+
+  return {
+    canonicalUrl: parsed.href,
+    host: parsed.hostname.toLowerCase(),
+  };
+}
+
+export function classifyAutofillSourceUrl(raw: string | null | undefined): ClassifiedAutofillSourceUrl | null {
+  const tweet = parseTweetAutofillUrl(raw);
+  if (tweet) {
+    return { kind: 'tweet', ...tweet };
+  }
+  const pub = parsePublicAutofillUrl(raw);
+  if (pub) {
+    return { kind: 'generic', ...pub };
+  }
+  return null;
+}
+
+export function formatTweetAiScrapeSourceLabel(tier: TweetAiScrapeSourceTier | string): string {
+  switch (tier) {
+    case 'manual':
+      return '手动内容识别';
+    case 'generic_web':
+      return '网页品书';
+    case 'direct_image':
+      return '直连图片';
+    default:
+      return '推文抓取';
+  }
+}
+
 export function validateTweetAiCropBox(value: unknown, imageCount?: number): TweetAiCropBox | null {
   if (!isRecord(value)) return null;
   if (imageCount !== undefined && (!Number.isSafeInteger(imageCount) || imageCount < 0)) {
@@ -581,12 +899,18 @@ function decodeScrapedTweetMeta(raw: unknown, message: string): TweetAiScrapedTw
   if (raw === null || raw === undefined) return null;
   const row = asRecord(raw, message);
   if (
-    typeof row.statusId !== 'string' || !STATUS_ID_RE.test(row.statusId)
-    || typeof row.url !== 'string' || !parseTweetAutofillUrl(row.url)
+    typeof row.statusId !== 'string'
+    || typeof row.url !== 'string'
     || (row.authorName !== null && row.authorName !== undefined && typeof row.authorName !== 'string')
     || (row.authorHandle !== null && row.authorHandle !== undefined && typeof row.authorHandle !== 'string')
     || typeof row.text !== 'string'
   ) {
+    throw new Error(message);
+  }
+  const validSource = row.statusId === ''
+    ? Boolean(parsePublicAutofillUrl(row.url))
+    : (STATUS_ID_RE.test(row.statusId) && Boolean(parseTweetAutofillUrl(row.url)));
+  if (!validSource) {
     throw new Error(message);
   }
   return {
@@ -598,18 +922,26 @@ function decodeScrapedTweetMeta(raw: unknown, message: string): TweetAiScrapedTw
   };
 }
 
-function decodeFetchedImages(raw: unknown, message: string): TweetAiFetchedImage[] {
+function decodeFetchedImages(
+  raw: unknown,
+  scrapeSourceTier: TweetAiScrapeSourceTier,
+  message: string,
+): TweetAiFetchedImage[] {
   if (!Array.isArray(raw) || raw.length > MAX_FETCHED_IMAGES) {
     throw new Error(message);
   }
+  const allowPublicSourceUrl = scrapeSourceTier === 'generic_web' || scrapeSourceTier === 'direct_image';
   const seenIndices = new Set<number>();
   return raw.map(entry => {
     const item = asRecord(entry, message);
+    const validSourceUrl = typeof item.sourceUrl === 'string' && (
+      item.sourceUrl === ''
+      || (allowPublicSourceUrl ? Boolean(parsePublicAutofillUrl(item.sourceUrl)) : isSafePbsImageUrl(item.sourceUrl))
+    );
     if (
       !isNonNegativeSafeInt(item.index)
       || seenIndices.has(item.index)
-      || typeof item.sourceUrl !== 'string'
-      || !(isSafePbsImageUrl(item.sourceUrl) || item.sourceUrl === '')
+      || !validSourceUrl
       || !isAllowedImageMime(item.mimeType)
       || !isNonNegativeSafeInt(item.byteSize) || item.byteSize < 1 || item.byteSize > MAX_FETCHED_IMAGE_BYTES
       || !isValidBase64Payload(item.dataBase64)
@@ -619,7 +951,7 @@ function decodeFetchedImages(raw: unknown, message: string): TweetAiFetchedImage
     seenIndices.add(item.index);
     return {
       index: item.index,
-      sourceUrl: item.sourceUrl,
+      sourceUrl: item.sourceUrl as string,
       mimeType: item.mimeType,
       byteSize: item.byteSize,
       dataBase64: item.dataBase64,
@@ -721,17 +1053,21 @@ export function decodeTweetAiParseResult(raw: unknown): TweetAiParseResult {
   const message = 'AI 推文解析结果无法识别，请重试。';
   const row = asRecord(raw, message);
   if (row.status === 'scrape_unavailable') {
+    const validUnavailableUrl = typeof row.tweetUrl === 'string' && typeof row.tweetStatusId === 'string' && (
+      row.tweetStatusId === ''
+        ? Boolean(parsePublicAutofillUrl(row.tweetUrl))
+        : (STATUS_ID_RE.test(row.tweetStatusId) && Boolean(parseTweetAutofillUrl(row.tweetUrl)))
+    );
     if (
-      typeof row.tweetUrl !== 'string' || !parseTweetAutofillUrl(row.tweetUrl)
-      || typeof row.tweetStatusId !== 'string' || !STATUS_ID_RE.test(row.tweetStatusId)
+      !validUnavailableUrl
       || typeof row.scrapeError !== 'string' || !row.scrapeError.trim()
     ) {
       throw new Error(message);
     }
     return {
       status: 'scrape_unavailable',
-      tweetUrl: row.tweetUrl,
-      tweetStatusId: row.tweetStatusId,
+      tweetUrl: row.tweetUrl as string,
+      tweetStatusId: row.tweetStatusId as string,
       scrapeError: row.scrapeError,
       quota: decodeQuotaSummary(row.quota, message),
     };
@@ -745,7 +1081,8 @@ export function decodeTweetAiParseResult(raw: unknown): TweetAiParseResult {
     ) {
       throw new Error(message);
     }
-    const fetchedImages = decodeFetchedImages(row.fetchedImages, message);
+    const scrapeSourceTier = row.scrapeSourceTier as TweetAiScrapeSourceTier;
+    const fetchedImages = decodeFetchedImages(row.fetchedImages, scrapeSourceTier, message);
     const draft = decodeParsedDraft(row.draft, message);
     const tweet = decodeScrapedTweetMeta(row.tweet, message);
     const boothMatch = decodeBoothMatch(row.boothMatch, message);
@@ -753,7 +1090,7 @@ export function decodeTweetAiParseResult(raw: unknown): TweetAiParseResult {
     return {
       status: 'ok',
       cacheHit: row.cacheHit,
-      scrapeSourceTier: row.scrapeSourceTier as TweetAiScrapeSourceTier,
+      scrapeSourceTier,
       modelId: row.modelId,
       includeVision: row.includeVision,
       tweet,
@@ -813,7 +1150,7 @@ function mapHttpError(status: number, rawCode: unknown): TweetAiAutofillError {
     return new TweetAiAutofillError('access_denied', 403, '当前无权使用 AI 解析填单功能，请核对权限或分享链接状态。');
   }
   if (code === 'invalid_tweet_url') {
-    return new TweetAiAutofillError('invalid_tweet_url', 400, '请输入有效的 X / Twitter 推文链接。');
+    return new TweetAiAutofillError('invalid_tweet_url', 400, '请输入有效的公开链接（支持 X / Twitter 推文、Booth、Melonbooks、Pixiv、Circle.ms、网页或图片直连）。');
   }
   if (code === 'model_unavailable') {
     return new TweetAiAutofillError('model_unavailable', 400, '当前所选 AI 模型不可用，请切换其他模型后重试。');
@@ -929,15 +1266,15 @@ export async function parseTweetAiAutofill(
   let canonicalTweetUrl: string | undefined;
   if (input.tweetUrl !== undefined && input.tweetUrl !== null) {
     if (typeof input.tweetUrl !== 'string') {
-      throw new TweetAiAutofillError('invalid_tweet_url', 400, '请输入有效的 X / Twitter 推文链接。');
+      throw new TweetAiAutofillError('invalid_tweet_url', 400, '请输入有效的公开链接（支持推文、Booth、Pixiv、网页或图片直连）。');
     }
     const trimmedUrl = input.tweetUrl.trim();
     if (trimmedUrl) {
-      const parsed = parseTweetAutofillUrl(trimmedUrl);
-      if (!parsed) {
-        throw new TweetAiAutofillError('invalid_tweet_url', 400, '请输入有效的 X / Twitter 推文链接。');
+      const classified = classifyAutofillSourceUrl(trimmedUrl);
+      if (!classified) {
+        throw new TweetAiAutofillError('invalid_tweet_url', 400, '请输入有效的公开链接（支持推文、Booth、Pixiv、网页或图片直连，不支持内网地址）。');
       }
-      canonicalTweetUrl = parsed.canonicalUrl;
+      canonicalTweetUrl = classified.canonicalUrl;
     }
   }
 
@@ -979,7 +1316,7 @@ export async function parseTweetAiAutofill(
   }
 
   if (!canonicalTweetUrl && !manualText && !manualImages?.length) {
-    throw new TweetAiAutofillError('invalid_request', 400, '请提供有效的推文链接、推文文字或品书图片。');
+    throw new TweetAiAutofillError('invalid_request', 400, '请提供有效的推文或网页链接、文字内容或品书图片。');
   }
 
   const payload: Record<string, unknown> = {
