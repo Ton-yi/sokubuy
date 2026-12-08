@@ -114,6 +114,21 @@ export function effectiveProfileExpiryMode(
   return profile.expiryMode ?? (profile.defaultExpiryDays != null ? 'days' : 'never');
 }
 
+/**
+ * Checks whether a profile's expiry is directly representable by `CustomerPortalEventSettings`
+ * (`days` or `never`) and matches `defaultExpiryDays`. Profiles with `exact_datetime` or
+ * `until_event_end` never match persisted event-settings expiry alone, keeping mount-time and
+ * post-save `loadedPreset` tracking consistent and preventing accidental preset overwrites.
+ */
+export function profileExpiryMatchesEventSettings(
+  profile: Pick<CustomerPortalProfile, 'expiryMode' | 'defaultExpiryDays'>,
+  defaultExpiryDays: number | null,
+): boolean {
+  const mode = effectiveProfileExpiryMode(profile);
+  if (mode !== 'days' && mode !== 'never') return false;
+  return (mode === 'days' ? profile.defaultExpiryDays : null) === defaultExpiryDays;
+}
+
 export type LinkExpiryChoice = '7d' | '30d' | 'none' | 'custom';
 export type LinkEditExpiryChoice = 'keep' | LinkExpiryChoice;
 

@@ -92,9 +92,9 @@ import {
 import {
   applyProfileExpiryToLinkEditor,
   defaultExpiryDaysToLinkExpiryState,
-  effectiveProfileExpiryMode,
   eventSettingsExpiryConfirmationError,
   expiryDaysToState,
+  profileExpiryMatchesEventSettings,
   resolveEventSettingsProfileExpiry,
   resolveExpiryDays,
   resolveLinkEditorPresetExpiry,
@@ -3538,8 +3538,7 @@ function EventSettingsPanel({
   const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(() =>
     profiles.find(p => p.profileId === eventSettings.sourceProfileId
       && p.accessMode === eventSettings.defaultAccessMode
-      && effectiveProfileExpiryMode(p) === (eventSettings.defaultExpiryDays === null ? 'never' : 'days')
-      && p.defaultExpiryDays === eventSettings.defaultExpiryDays
+      && profileExpiryMatchesEventSettings(p, eventSettings.defaultExpiryDays)
       && (!supportsStage8mControls || sameCustomerPortalChatPermissions(p.defaultChatPermissions, eventSettings.defaultChatPermissions))
       && (!supportsPublicIntake || sameCustomerPortalIntakeDefaults(p.intakeDefaults, eventSettings.intakeDefaults))
       && sameCustomerPortalFieldPolicy(p.fieldPolicy, eventSettings.fieldPolicy)
@@ -3609,7 +3608,10 @@ function EventSettingsPanel({
     (settings: CustomerPortalEventSettings) => {
       const expiryState = expiryDaysToState(settings.defaultExpiryDays);
       uploads.retain(settings.notice.images);
-      setLoadedPreset(previous => previous?.profileId === settings.sourceProfileId ? previous : null);
+      setLoadedPreset(previous =>
+        previous && previous.profileId === settings.sourceProfileId
+        && profileExpiryMatchesEventSettings(previous, settings.defaultExpiryDays)
+          ? previous : null);
       setBaseSettings(settings);
       setChatGrants(activeGrants(settings.defaultChatPermissions, chatRooms));
       setIntakeDefaults(normalizeIntakeDefaults(settings.intakeDefaults));

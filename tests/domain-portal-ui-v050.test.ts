@@ -353,6 +353,7 @@ test('Preset scope wiring, cross-event event settings, legacy child expiry note,
   assert.match(panelSource, /if \(pendingExpiryConfirmation\)/);
   assert.match(panelSource, /Boolean\(pendingExpiryConfirmation\)/);
   assert.match(panelSource, /expiryMode=\{preservedPresetExpiry \? preservedPresetExpiry\.mode/);
+  assert.match(panelSource, /profileExpiryMatchesEventSettings\(previous, settings\.defaultExpiryDays\)/);
 
   // LinkRuleEditor: preserves relative custom days (e.g. 14d) and until_event_end until expiry controls change.
   assert.match(linksPageSource, /applyProfileExpiryToLinkEditor/);

@@ -24,6 +24,7 @@ import {
   defaultExpiryDaysToLinkExpiryState,
   eventSettingsExpiryConfirmationError,
   filterProfilesByScope,
+  profileExpiryMatchesEventSettings,
   resolveEventSettingsProfileExpiry,
   resolveLinkEditorPresetExpiry,
   resolveProfileExactDateTimeForEvent,
@@ -786,4 +787,15 @@ test('EventSettingsPanel profile expiry resolution blocks silent fallback to nev
   assert.equal(untilEndNoDate.kind, 'requires_confirmation');
   assert.equal(untilEndNoDate.confirmation.targetAt, null);
   assert.equal(untilEndNoDate.confirmation.suggestedDays, null);
+
+  // Post-save / mount-time preset matching drops exact_datetime, until_event_end, and mismatched days
+  // so saving event settings cannot leave a non-relative preset tracked without preservedPresetExpiry.
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'days', defaultExpiryDays: 14 }, 14), true);
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'days', defaultExpiryDays: 14 }, 30), false);
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'never', defaultExpiryDays: null }, null), true);
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'never', defaultExpiryDays: null }, 30), false);
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'exact_datetime', defaultExpiryDays: null }, null), false);
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'exact_datetime', defaultExpiryDays: null }, 14), false);
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'until_event_end', defaultExpiryDays: null }, null), false);
+  assert.equal(profileExpiryMatchesEventSettings({ expiryMode: 'until_event_end', defaultExpiryDays: null }, 14), false);
 });
