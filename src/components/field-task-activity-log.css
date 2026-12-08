@@ -260,6 +260,15 @@
   box-shadow: var(--fal-pill-active-shadow);
 }
 
+@media (forced-colors: active) {
+  .fal-pill[aria-pressed='true'] {
+    border: 2px solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
 .fal-refresh {
   display: inline-flex;
   flex: none;

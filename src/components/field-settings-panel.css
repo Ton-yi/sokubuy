@@ -138,7 +138,7 @@
     background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     transform var(--ui-dur-base) var(--ui-ease-spring);
 }
-.field-settings-drill:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+:is(.field-settings-root, .field-settings-subpage) .field-settings-drill:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 .field-settings-drill:active {
   background: var(--field-settings-row-press);
   transform: scale(0.985);
@@ -300,6 +300,21 @@
 .field-settings-segmented-row {
   display: grid; gap: 8px; min-width: 0;
 }
+.field-settings-segmented-row [role="group"] {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.field-settings-segmented-row [role="group"]::-webkit-scrollbar { display: none; }
+@media (max-width: 375px) {
+  .field-settings-segmented-row [role="group"] > button {
+    min-width: 0;
+    padding-inline: 6px;
+    font-size: 11.5px;
+  }
+}
 
 /* ── Chip grid ──────────────────────────────────────────────────────────── */
 .field-settings-chip-grid {
@@ -328,7 +343,7 @@
   }
 }
 .field-settings-chip:active:not(:disabled) { transform: scale(var(--ui-press-scale)); }
-.field-settings-chip:focus-visible {
+:is(.field-settings-root, .field-settings-subpage) .field-settings-chip:focus-visible {
   outline: 2px solid var(--ui-accent); outline-offset: 2px;
 }
 .field-settings-chip[aria-pressed="true"],
@@ -382,6 +397,17 @@
   background: var(--ui-accent);
   color: var(--ui-accent-fg);
   box-shadow: 0 6px 14px -8px var(--ui-accent-ring);
+}
+@media (forced-colors: active) {
+  .field-settings-chip-tabs > .field-settings-chip[aria-selected="true"],
+  .field-settings-chip[aria-pressed="true"],
+  .field-settings-chip[aria-checked="true"],
+  .field-settings-chip[data-checked] {
+    border: 2px solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
 }
 
 /* ── Choice / native select wrapped in label ────────────────────────────── */
@@ -881,9 +907,11 @@
 @media (max-width: 360px) {
   .field-settings-subblock,
   .field-settings-swipe-card { padding: 10px; }
-  .field-settings-subblock .field-settings-segmented-row :where([role="radiogroup"], [role="tablist"]),
-  .field-settings-subblock-divider .field-settings-segmented-row :where([role="radiogroup"], [role="tablist"]) {
+  .field-settings-embedded { padding: 10px 10px 12px; }
+  .field-settings-subblock .field-settings-segmented-row :where([role="radiogroup"], [role="tablist"], [role="group"]) > button,
+  .field-settings-subblock-divider .field-settings-segmented-row :where([role="radiogroup"], [role="tablist"], [role="group"]) > button {
     font-size: 11px;
+    padding-inline: 5px;
   }
 }
 
@@ -958,7 +986,7 @@
 }
 @media (hover: hover) { .field-settings-variable:hover:not(:disabled) { background: var(--ui-accent-soft-hover); } }
 .field-settings-variable:active:not(:disabled) { transform: scale(var(--ui-press-scale)); }
-.field-settings-variable:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+:is(.field-settings-root, .field-settings-subpage) .field-settings-variable:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .field-settings-variable:disabled { opacity: 0.4; cursor: default; }
 
 /* ── Wheel card (deferral) ──────────────────────────────────────────────── */
@@ -1025,8 +1053,8 @@
   box-shadow: none;
   cursor: pointer;
 }
-.field-settings-range:focus,
-.field-settings-range:focus-visible { outline: none; box-shadow: none; }
+:is(.field-settings-root, .field-settings-subpage) .field-settings-range:focus,
+:is(.field-settings-root, .field-settings-subpage) .field-settings-range:focus-visible { outline: none; box-shadow: none; }
 .field-settings-range::-webkit-slider-runnable-track {
   height: 8px;
   border-radius: 999px;
@@ -1244,7 +1272,7 @@
 }
 @media (hover: hover) { .field-settings-highlight-main:hover { background: var(--field-settings-row-hover); } }
 .field-settings-highlight-main:active { background: var(--field-settings-row-press); }
-.field-settings-highlight-main:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+:is(.field-settings-root, .field-settings-subpage) .field-settings-highlight-main:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 .field-settings-highlight-rank {
   display: inline-grid; place-items: center; flex: none;
   width: 20px; height: 20px;
@@ -1394,7 +1422,7 @@
   .field-settings-opacity-action[data-tone="accent"]:hover { background: var(--ui-accent-soft-hover); }
 }
 .field-settings-opacity-action:active { transform: scale(var(--ui-press-scale)); }
-.field-settings-opacity-action:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+:is(.field-settings-root, .field-settings-subpage) .field-settings-opacity-action:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 
 /* Neutral white booth-cell preview — Stage 6 isolation parity */
 .field-highlight-preview {
