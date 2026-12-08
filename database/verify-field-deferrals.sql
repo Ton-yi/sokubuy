@@ -83,7 +83,7 @@ begin
   begin
     perform public.write_field_deferral(v_team,v_event,gen_random_uuid(),v_save);
     raise exception 'Stale schedule edit accepted';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   perform set_config('request.jwt.claim.sub',v_viewer::text,true);
   v_row:=public.get_field_deferrals(v_team,v_event)->'rows'->0;
@@ -151,7 +151,7 @@ begin
   begin
     perform public.write_field_deferral(v_team,v_event,gen_random_uuid(),v_resolve||'{"revision":"3"}');
     raise exception 'Stale signing resolution succeeded';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   v_op:=gen_random_uuid();
   v_result:=public.write_field_deferral(v_team,v_event,v_op,v_resolve);
   if v_result->'rows' is distinct from '[]'::jsonb

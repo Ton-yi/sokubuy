@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 
@@ -39,7 +40,7 @@ export async function saveTeamRoutePermissions(client: SupabaseClient, userId: s
     p_members_can_manage_route_visibility: String(update.membersCanManageRouteVisibility),
     p_members_can_delete_routes: String(update.membersCanDeleteRoutes),
   });
-  if (error) throw new MemberRpcFailure(error.code === '40001' ? '团队路线权限设置已有变更，请刷新后重试。'
+  if (error) throw new MemberRpcFailure(isConflictCode(error.code) ? '团队路线权限设置已有变更，请刷新后重试。'
     : error.code === '42501' ? '只有团队拥有者和管理者可以更改团队路线权限设置。' : '未能确认团队路线权限更新。', error.code, status);
   const result = parseTeamRoutePermissions(data, teamId);
   if (typeof data.duplicate !== 'boolean' || result.membersCanManageRouteVisibility !== update.membersCanManageRouteVisibility ||

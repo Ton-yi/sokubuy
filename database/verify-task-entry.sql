@@ -152,7 +152,7 @@ begin
       jsonb_set(v_second,'{items,0,taskId}',to_jsonb(gen_random_uuid()))||jsonb_build_object('boothNote',
         jsonb_build_object('text','stale','images','[]'::jsonb,'version',null)));
     raise exception 'A stale shared note edit was applied.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   perform pg_temp.task_entry_test_actor(v_other_guest);
   if exists(select 1 from public.list_demand_tasks(v_team,v_event))

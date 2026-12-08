@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** PostgreSQL checks against disposable Supabase Auth and Storage metadata doubles. */
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
@@ -27,7 +28,7 @@ try {
   for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql', 'event-maps.sql', 'demand-import.sql']) {
     await db.exec(await readFile(new URL('../database/' + file, import.meta.url), 'utf8'));
   }
-  const verification = await readFile(new URL('../database/verify-demand-import.sql', import.meta.url), 'utf8');
+  const verification = beforeConflictMigration(await readFile(new URL('../database/verify-demand-import.sql', import.meta.url), 'utf8'));
   const result = await db.exec(verification);
   console.log(result.at(-1).rows[0].verification);
   // Inject a failure after request insertion only in the disposable database.

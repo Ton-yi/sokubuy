@@ -89,7 +89,7 @@ begin
   begin
     perform public.remove_applied_activity_map_template(v_team,v_event,v_first,jsonb_build_array(v_expected1),v_operation);
     raise exception 'A stale client removed a template with an unseen draft.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if (select count(*) from public.list_applied_activity_map_templates(v_team,v_event))<>3 then
     raise exception 'A rejected removal partially changed the activity.';
   end if;
@@ -112,11 +112,11 @@ begin
   begin
     perform public.publish_event_map_for_day(v_team,v_event,v_reserved,v_venue,v_hall,'East','Stale publication',v_file->'cells',v_file->'numbering',v_day);
     raise exception 'A reserved stale editor republished a removed activity map.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.save_map_draft(v_team,v_event,v_draft2,1,v_file,v_location,null,gen_random_uuid());
     raise exception 'A stale editor saved a removed activity draft.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   perform pg_temp.template_removal_actor(v_owner);
   if not exists(select 1 from public.list_map_drafts(v_team,null) where id=v_first and revision=2)

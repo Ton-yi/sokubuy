@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -172,7 +173,7 @@ export async function replaceEventMap(client: SupabaseClient, input: MapReplacem
   }).setHeader('Authorization', bearer).abortSignal(signal);
   await mapRequestBearer(client, input.expectedUserId, signal);
   if (error?.code === '42501') throw new Error('当前账号或活动状态无法更换地图。');
-  if (error?.code === '40001' || error?.code === '23514') throw new Error('地图或摊位匹配已变化，请重新核对匹配。');
+  if (isConflictCode(error?.code) || error?.code === '23514') throw new Error('地图或摊位匹配已变化，请重新核对匹配。');
   if (error?.code === '23503') throw new MapReplacementSourceMissingError('地图模板或底图暂不可用，请重新预览。');
   if (error?.code === '57014') throw new Error('更换大型地图超时，服务器未能及时完成处理，请稍后重试同一份地图。');
   if (error || !isPublishedMap(data)) throw new Error('更换结果暂未确认。请重试同一份地图。');

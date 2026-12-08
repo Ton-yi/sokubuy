@@ -58,7 +58,7 @@ begin
     perform public.set_event_schedule(v_team,v_event,array[v_first,v_second,v_third],v_hours||'[null]',
       (v_saved->>'revision')::bigint,'{"2099-04-03":"1","2099-04-06":"1"}');
     raise exception 'The calendar editor overwrote a newer individual day edit.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if public.get_event_days(v_team,v_event) is distinct from v_current then
     raise exception 'A stale calendar edit partially added another date.';
   end if;

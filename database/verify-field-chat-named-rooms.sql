@@ -68,13 +68,13 @@ begin
   begin
     perform public.create_named_field_chat_venue_room(v_team,v_event,v_day1,v_venue,'另一设备的名称',v_owner);
     raise exception 'Creation overwrote an existing room name.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   perform public.send_field_chat_room_message(v_team,v_event,v_room,v_message,v_owner,'message','Named room history',null,'{}','{}',false,null);
   v_result:=public.set_field_chat_room_name(v_team,v_event,v_room,'东馆新名称','东馆现场联络',v_owner);
   begin
     perform public.create_named_field_chat_venue_room(v_team,v_event,v_day1,v_venue,'东馆现场联络',v_owner);
     raise exception 'A stale retry reverted a renamed room.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   perform set_config('request.jwt.claim.sub',v_member::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',v_member,'role','authenticated','is_anonymous',false)::text,true);

@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { isEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { ActivityInitialPortalDefaults } from './activity-lifecycle.ts';
 import { sameEventDates, sameEventHours, validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
@@ -91,7 +92,7 @@ export function clearEventAttempt(storage: StorageLike, projectRef: string, atte
 // A replay may refer to a committed request whose response was lost. Its rejection
 // never proves the original creation failed, even if access has since been revoked.
 export function canClearRejectedEventAttempt(isReplay: boolean, status: number, code: string): boolean {
-  if (!isReplay && status >= 400 && code === '40001') return true;
+  if (!isReplay && status >= 400 && isConflictCode(code)) return true;
   return !isReplay && status >= 400 && status < 500 &&
     ['42501', '22023', '22P02', '23503', '23505', '42883', 'PGRST202', 'PGRST301', 'PGRST302'].includes(code);
 }

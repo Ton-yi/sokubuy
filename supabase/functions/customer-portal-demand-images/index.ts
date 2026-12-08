@@ -1,3 +1,4 @@
+import { isConflictCode } from '../_shared/conflict-code.ts';
 import { portalMedia, type PortalMedia } from '../_shared/portal-media.ts';
 import { readS3MediaConfig, type MediaConfig } from '../_shared/s3-media.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.118.0';
@@ -42,7 +43,7 @@ function handleRpcError(error: { code: string; message: string }): never {
     if (error.message === 'This share link is read-only.') throw new HttpError(403, 'read_only', 'This share link is read-only.');
     throw new HttpError(403, 'access_denied', denied);
   }
-  if (error.code === '40001') throw new HttpError(409, 'conflict', 'Refresh the task or booth before retrying.');
+  if (isConflictCode(error.code)) throw new HttpError(409, 'conflict', 'Refresh the task or booth before retrying.');
   if (error.code === '23514') {
     if (/^Portal demand image (draft|hourly upload|total) quota exceeded\.$/.test(error.message)) {
       throw new HttpError(429, 'quota_exceeded', 'Image upload quota exceeded.');
@@ -193,7 +194,7 @@ async function upload(client: SupabaseClient, media: PortalMedia, token: string,
   try {
     const result = await client.rpc('customer_portal_finalize_demand_image_upload', { p_token: token, p_upload_id: uploadId });
     if (result.error) {
-      if (['42501', '40001', '23514'].includes(result.error.code)) handleRpcError(result.error);
+      if (isConflictCode(result.error.code) || ['42501', '23514'].includes(result.error.code)) handleRpcError(result.error);
       throw new HttpError(503, 'unavailable', unavailable);
     }
   } catch (cause) {

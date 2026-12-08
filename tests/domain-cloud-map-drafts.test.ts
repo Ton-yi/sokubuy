@@ -133,7 +133,7 @@ test('cloud version reads keep the exact event and draft context', async () => {
 test('legacy migration never overwrites an existing cloud draft and isolates per-draft failures', async () => {
   const { client, rpcCalls } = fakeClient((name, args) => {
     if (name === 'list_map_drafts') return { data: [row(2)], count: 1, error: null };
-    if (args.p_draft_id === third) return { data: null, error: { code: '40001' } };
+    if (args.p_draft_id === third) return { data: null, error: { code: 'PT409' } };
   });
   const [existing] = await loadCloudMapDrafts(client, scope);
   const legacy: MapDraft = { scope: scope.localScope, id, revision: 6, file };
@@ -319,7 +319,7 @@ test('save_map_draft distinguishes 23503 venue/hall errors from missing backgrou
 test('booth ticks and interval ticks share the conflicted draft revision until a newer version opens', async () => {
   const { draftConflictGuard } = await import('../src/lib/cloud-map-drafts.ts');
   const guard = draftConflictGuard();
-  const { client, rpcCalls } = fakeClient(() => ({ data: null, error: { code: '40001' } }));
+  const { client, rpcCalls } = fakeClient(() => ({ data: null, error: { code: 'PT409' } }));
   const autoSave = async () => {
     if (guard.has(scope, id, 3)) return;
     try { await saveCloudMapDraft(client, scope, { id, revision: 3, file }); }

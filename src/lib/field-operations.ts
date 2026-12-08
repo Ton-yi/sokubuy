@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { BoothProductEdit, BoothPurchaseSummary } from './field-booth-purchase.ts';
@@ -153,7 +154,7 @@ export async function executeFieldOperation(
   await requireSession();
   if (error?.code === '42501') throw new FieldWriteRejectedError(command.type === 'assign'
     ? '当前账号或所选队友已无法操作这项任务。' : '当前账号无权执行此操作。');
-  if (error?.code === '40001') throw new FieldWriteRejectedError('任务或活动记录已变更，请刷新后核对。');
+  if (isConflictCode(error?.code)) throw new FieldWriteRejectedError('任务或活动记录已变更，请刷新后核对。');
   if (error?.code === '23503' && command.type === 'add') throw new FieldWriteRejectedError('商品图尚未保存，请保留图片后重试。');
   if (error?.code === '23P01' && command.type === 'add') throw new FieldWriteRejectedError(
     error.message === 'An independent booth task already uses one of these halves.'

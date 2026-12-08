@@ -283,7 +283,7 @@ begin
   perform pg_temp.actor(owner_id);
   perform pg_temp.expect_err(format('select public.set_customer_portal_link_controls(%L,%L,gen_random_uuid(),%L,%s,''custom'',null,null)',team,event1,link_a,rev_a),'22023');
   perform pg_temp.expect_err(format('select public.set_customer_portal_link_controls(%L,%L,gen_random_uuid(),%L,%s,''inherit'',true,null)',team,event1,link_a,rev_a),'22023');
-  perform pg_temp.expect_err(format('select public.set_customer_portal_link_controls(%L,%L,gen_random_uuid(),%L,99,''custom'',true,null)',team,event1,link_a),'40001');
+  perform pg_temp.expect_err(format('select public.set_customer_portal_link_controls(%L,%L,gen_random_uuid(),%L,99,''custom'',true,null)',team,event1,link_a),'PT409');
   res := public.set_customer_portal_link_controls(team,event1,op_ctrl,link_a,rev_a,'custom',true,false);
   perform pg_temp.check_8f(res=public.set_customer_portal_link_controls(team,event1,op_ctrl,link_a,rev_a,'custom',true,false)
     and res->'link' @> '{"allowRealtimeImportOverride":true,"effectiveAllowRealtimeImport":true,"cutoffLocked":false,"effectiveCutoffLocked":false}'

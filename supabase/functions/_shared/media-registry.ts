@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.118.0';
 import { s3DeleteObject, signMediaReadUrl, type MediaConfig } from './s3-media.ts';
 
@@ -14,7 +15,7 @@ export async function mediaRpc(client: SupabaseClient, name: string, args: Recor
   if (error) {
     if (error.code === '42501') throw new MediaError(403, 'Access denied');
     if (error.code === '54000') throw new MediaError(429, 'Upload limit reached');
-    if (['23505', '40001'].includes(error.code)) throw new MediaError(409, 'Upload state changed');
+    if (isConflictCode(error.code) || error.code === '23505') throw new MediaError(409, 'Upload state changed');
     if (['22023', '22P02', '23514'].includes(error.code)) throw new MediaError(400, 'Invalid media request');
     throw new MediaError(503, 'Media service unavailable');
   }

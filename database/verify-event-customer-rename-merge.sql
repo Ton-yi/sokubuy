@@ -109,11 +109,11 @@ begin
   begin
     perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||jsonb_build_object('customerId',other_customer));
     raise exception 'Cross-team customerId accepted';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||jsonb_build_object('customerId',dest));
     raise exception 'Mismatched customer name accepted';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||'{"customerId":"invalid"}');
     raise exception 'Malformed customerId accepted';
@@ -125,7 +125,7 @@ begin
   begin
     perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||jsonb_build_object('customerId',src));
     raise exception 'Wrong same-named anchor customer accepted';
-  exception when serialization_failure then
+  exception when sqlstate 'PT409' then
     perform pg_temp.require(sqlerrm='The task customer changed. Refresh before saving.','anchor identity conflict');
   end;
   begin
@@ -141,7 +141,7 @@ begin
   begin
     perform public.task_entry_add(team,current_event,gen_random_uuid(),entry);
     raise exception 'Archived anchor accepted';
-  exception when serialization_failure then
+  exception when sqlstate 'PT409' then
     perform pg_temp.require(sqlerrm='The task customer changed. Refresh before saving.','archived anchor conflict');
   end;
   perform pg_temp.expect_rejection(team,current_event,imported,'Archived only','42501');
@@ -215,7 +215,7 @@ begin
   begin
     perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,'stale');
     raise exception 'Stale preview accepted';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   -- Simulate expiration after preview. Reconfirm using the updated plan.
   reset role;
   begin
@@ -223,7 +223,7 @@ begin
     begin
       perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,plan->>'previewKey');
       raise exception 'Expired target accepted old confirmation';
-    exception when serialization_failure then null; end;
+    exception when sqlstate 'PT409' then null; end;
     result:=public.preview_event_customer_rename_merge(team,current_event,renamed,'Target');
     perform pg_temp.require(result->>'linkAction'='replace_expired','expired target replacement preview');
     perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,result->>'previewKey');
@@ -269,12 +269,12 @@ begin
     perform public.allocate_field_booth_purchase(team,current_event,manager,gen_random_uuid(),allocation,allocation_revision::text,
       jsonb_build_object(task_a,1));
     raise exception 'Allocation based on the previous customer accepted';
-  exception when serialization_failure then perform pg_temp.require(sqlerrm='Allocation changed.','stale receipt revision'); end;
+  exception when sqlstate 'PT409' then perform pg_temp.require(sqlerrm='Allocation changed.','stale receipt revision'); end;
   begin
     perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||
       jsonb_build_object('customerId',renamed,'customerName','Renamed','anchorTaskId',task_a));
     raise exception 'Pre-merge anchor customer accepted';
-  exception when serialization_failure then
+  exception when sqlstate 'PT409' then
     perform pg_temp.require(sqlerrm='The task customer changed. Refresh before saving.','stale anchor after merge');
   end;
   begin

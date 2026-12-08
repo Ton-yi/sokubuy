@@ -63,7 +63,7 @@ begin
     raise exception 'Unrelated member removed a booth.'; exception when insufficient_privilege then null; end;
   perform pg_temp.remove_booth_actor(v_owner);
   begin perform public.execute_field_booth_action(v_team,v_event,v_owner,v_operation,v_booth2,v_day2,v_versions-v_task2::text,'{"type":"remove"}');
-    raise exception 'Incomplete roster removed a booth.'; exception when serialization_failure then null; end;
+    raise exception 'Incomplete roster removed a booth.'; exception when sqlstate 'PT409' then null; end;
 
   -- Guard a task in the second internal change payload, after the first 100 would have been archived.
   reset role;

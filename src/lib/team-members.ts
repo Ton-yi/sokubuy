@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import type { TeamRole } from './workspace-selection.ts';
@@ -82,7 +83,7 @@ export async function updateTeamMember(client: SupabaseClient, userId: string, t
   if (syncEventLead) args.p_sync_event_lead = true;
   const { data, error, status } = await rpcAsMember(client, userId, 'update_team_member', args);
   if (error) {
-    const message = error.code === '40001' ? '团队成员已有变更，请核对名单后重试。'
+    const message = isConflictCode(error.code) ? '团队成员已有变更，请核对名单后重试。'
       : error.code === '23514' ? '团队至少要保留一位拥有者或管理者。请先晋升另一位成员。'
       : syncEventLead && (error.code === 'PGRST202' || error.code === '42883')
         ? '当前数据库尚未启用同步升级活动管理者功能，请取消勾选同步选项后重试，或先应用最新数据库迁移。'

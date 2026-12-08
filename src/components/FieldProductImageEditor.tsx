@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -137,7 +138,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
         }).setHeader('Authorization', bearer).abortSignal(signal);
         await mapRequestBearer(scope.client, scope.userId, signal);
         if (error?.code === '42501') throw new Error('当前账号无法编辑该商品或读取图片。');
-        if (error?.code === '40001') throw new Error('摊位或商品已变化，请返回后重新打开。');
+        if (isConflictCode(error?.code)) throw new Error('摊位或商品已变化，请返回后重新打开。');
         if (error?.code === '23514') throw new Error('该活动日已锁定商品图片。');
         if (error || data?.operationId !== id || data.boothId !== initial.boothId) throw new Error('图片保存未确认，可重试本次修改。');
       });

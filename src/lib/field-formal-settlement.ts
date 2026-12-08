@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ledgerMoney, type ReconciliationLine } from './field-reconciliation.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -137,7 +138,7 @@ export async function submitFormalSettlement(
   await mapRequestBearer(client, userId, signal);
   signal.throwIfAborted();
   if (error?.code === '42501') throw new FormalSettlementError('当前账号无权操作这份正式账目。', true);
-  if (error?.code === '40001') throw new FormalSettlementError('账目刚刚更新，请重新核对后提交。', true);
+  if (isConflictCode(error?.code)) throw new FormalSettlementError('账目刚刚更新，请重新核对后提交。', true);
   if (error?.code === '23514') throw new FormalSettlementError('账目当前不符合结算条件，请检查待处理项目。', true);
   if (error?.code === '23505') throw new FormalSettlementError('已有待处理的申请，请先核对申请列表。', true);
   if (error?.code === '22023' || error?.code === '22P02' || error?.code === '22003') {

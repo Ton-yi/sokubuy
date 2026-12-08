@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { availableFieldMarkCommands, parseFieldMarkCommandSnapshot, validateFieldMarkCommands,
@@ -23,7 +24,7 @@ async function request(client: SupabaseClient, scope: Scope, life: AbortSignal, 
     await mapRequestBearer(client, scope.userId, signal);
     if (!update && error?.code === 'PGRST202') throw new CommandsMigrationPending('服务器暂未提供自定义快捷指令。');
     if (error?.code === '42501') throw new CommandsAccessError('当前账号没有这项快捷指令权限。');
-    if (error?.code === '40001') throw new Error('快捷指令已在别处修改，请读取最新内容后再编辑。');
+    if (isConflictCode(error?.code)) throw new Error('快捷指令已在别处修改，请读取最新内容后再编辑。');
     if (error?.code === '22023') throw new Error('请核对快捷指令的名称和具体字段。');
     if (error) throw new Error(update ? '快捷指令暂时未能确认保存，请重试。' : '暂时无法读取自定义快捷指令。');
     return parseFieldMarkCommandSnapshot(data);

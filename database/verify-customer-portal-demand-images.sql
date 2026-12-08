@@ -386,7 +386,7 @@ begin
       '23514','This activity day no longer accepts requests.');
     raise sqlstate 'ZX001';
   exception when sqlstate 'ZX001' then null; end;
-  perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1,null,%L)',a,other_booth),'40001');
+  perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1,null,%L)',a,other_booth),'PT409');
   update private.customer_portal_links set field_policy_override=private.customer_portal_default_field_policy()||'{"allowAdd":false}' where id=link;
   perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1)',a),'23514','Adding new demands is disabled for this share link.');
   perform pg_temp.expect_failure(format('select public.customer_portal_finalize_demand_image_upload(%L,%L)',a,pending_id),'23514','Adding new demands is disabled for this share link.');

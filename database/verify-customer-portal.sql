@@ -321,20 +321,20 @@ begin
   perform pg_temp.check_portal(saved#>>'{link,accessMode}'='editable' and (saved#>>'{link,expiresAt}')::timestamptz=expiry
     and saved#>>'{link,revision}'='2' and public.update_customer_portal_link(team,event1,op,link,1,'editable',expiry)=saved,'update replay');
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,1,''read_only'')','23505',team,event1,link,op);
-  perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,1,''editable'')','40001',team,event1,link);
+  perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,1,''editable'')','PT409',team,event1,link);
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,2,''editable'',now())','22023',team,event1,link);
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,2,''editable'',''-infinity'')','22023',team,event1,link);
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,1,''editable'')','42501',team,event1,other_link);
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,1)','42501',team,event1,other_link);
-  perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,1)','40001',team,event1,link);
+  perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,1)','PT409',team,event1,link);
   perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer);
   perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer,link=>link);
   perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer,revision=>2);
   perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer,link=>link,revision=>0);
   perform pg_temp.manager_error(create_sql,'22023',team,event1,customer,link=>link);
   perform pg_temp.manager_error(create_sql,'22023',team,event1,customer,revision=>2);
-  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>link,revision=>1);
-  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>link_b,revision=>2);
+  perform pg_temp.manager_error(rotate_sql,'PT409',team,event1,customer,expected_message=>stale_rotation,link=>link,revision=>1);
+  perform pg_temp.manager_error(rotate_sql,'PT409',team,event1,customer,expected_message=>stale_rotation,link=>link_b,revision=>2);
   op:=gen_random_uuid();
   data:=public.create_customer_portal_link(team,event1,op,customer,null,'editable',null,true,link,2);
   token:=data->>'token'; current_link:=(data#>>'{link,linkId}')::uuid;
@@ -343,7 +343,7 @@ begin
   perform pg_temp.check_portal(saved->'duplicate'='true' and saved->'token'='null' and saved->'link'=data->'link','rotation retry');
   perform pg_temp.manager_error(rotate_sql,'23505',team,event1,customer,op,link=>link_b,revision=>2);
   perform pg_temp.manager_error(rotate_sql,'23505',team,event1,customer,op,link=>link,revision=>1);
-  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>link,revision=>2);
+  perform pg_temp.manager_error(rotate_sql,'PT409',team,event1,customer,expected_message=>stale_rotation,link=>link,revision=>2);
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,3,''editable'')','23514',team,event1,link);
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,3)','23514',team,event1,link);
   foreach bad in array array[runner::text,outsider::text] loop
@@ -419,9 +419,9 @@ begin
   perform pg_temp.portal_error(token,'add',command||'{"items":[]}','22023');
   perform pg_temp.portal_error(token,'add',command||jsonb_build_object('items',
     (select jsonb_agg(pg_temp.portal_item(gen_random_uuid(),'Many')) from generate_series(1,51))),'22023');
-  perform pg_temp.portal_error(token,'add',command||jsonb_build_object('boothId',gen_random_uuid()),'40001');
-  perform pg_temp.portal_error(token,'add',command||jsonb_build_object('boothId',booth_other),'40001');
-  perform pg_temp.portal_error(token,'add',command||jsonb_build_object('joinedBoothId',gen_random_uuid()),'40001');
+  perform pg_temp.portal_error(token,'add',command||jsonb_build_object('boothId',gen_random_uuid()),'PT409');
+  perform pg_temp.portal_error(token,'add',command||jsonb_build_object('boothId',booth_other),'PT409');
+  perform pg_temp.portal_error(token,'add',command||jsonb_build_object('joinedBoothId',gen_random_uuid()),'PT409');
   perform public.customer_portal_add_demand(token,gen_random_uuid(),
     pg_temp.add_command(split_a,joined_task,'Joined')||jsonb_build_object('joinedBoothId',split_b));
   reset role;
@@ -445,7 +445,7 @@ begin
         and c.changes @> jsonb_build_array(jsonb_build_object('entityId',task,'customerName','Alice','actorKind','customer_portal'))),'receipt actor, demand ID and source lineage');
   update public.halls set archived_at=now() where id=hall;
   set local role anon;
-  perform pg_temp.portal_error(token,'add',command,'40001');
+  perform pg_temp.portal_error(token,'add',command,'PT409');
   reset role;
   update public.halls set archived_at=null where id=hall;
 
@@ -456,11 +456,11 @@ begin
   perform pg_temp.check_portal(edited->>'taskVersion'='2' and edited->>'taskId'=task::text and
     public.customer_portal_edit_task(token,edit_op,patch)=edited,'edit response and replay');
   perform pg_temp.portal_error(token,'edit',patch||'{"note":"different"}','23505',null,edit_op);
-  perform pg_temp.portal_error(token,'edit',patch,'40001');
+  perform pg_temp.portal_error(token,'edit',patch,'PT409');
   perform pg_temp.portal_error(token,'edit',patch||'{"expectedVersion":"2","customerId":null}','22023');
   perform pg_temp.portal_error(token,'edit',jsonb_build_object('taskId',task,'expectedVersion','2'),'22023');
   perform pg_temp.portal_error(token,'edit',patch||'{"taskId":"bad"}','22023');
-  perform pg_temp.portal_error(token,'remove',jsonb_build_object('taskId',task,'expectedVersion','1'),'40001');
+  perform pg_temp.portal_error(token,'remove',jsonb_build_object('taskId',task,'expectedVersion','1'),'PT409');
   perform pg_temp.portal_error(token,'remove',patch,'22023');
   perform pg_temp.portal_error(token,'remove','{"taskId":"bad","expectedVersion":"1"}','22023');
   snap:=public.customer_portal_snapshot(token);
@@ -704,7 +704,7 @@ begin
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,2)','23505',team,event1,current_link,op);
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,2)','23514',team,event1,current_link);
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,2,''editable'')','23514',team,event1,current_link);
-  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>current_link,revision=>2);
+  perform pg_temp.manager_error(rotate_sql,'PT409',team,event1,customer,expected_message=>stale_rotation,link=>current_link,revision=>2);
   set local role anon;
   perform pg_temp.portal_actor(null);
   perform pg_temp.invalid_token(token);

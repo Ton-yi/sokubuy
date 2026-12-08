@@ -60,7 +60,7 @@ begin
   begin
     perform public.set_field_chat_room_name(v_team,v_event,v_daily,'冲突改名',null,v_owner);
     raise exception 'A stale expected name was accepted for a different update.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.set_field_chat_room_name(v_team,v_event,v_main,'主房间改名',null,v_owner);
     raise exception 'The main room name was editable.';

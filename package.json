@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/domain*.test.ts",
     "test:schema": "node scripts/check-schema.mjs",
-    "check": "npm run typecheck && npm run test && npm run test:schema && npm run test:optional-price-upgrade && npm run test:bootstrap && npm run test:workspace && npm run test:members && npm run test:event-maps && npm run test:demand-import && npm run test:map-presets && npm run test:team-maps && npm run test:access && npm run test:account-profile && npm run test:field",
+    "check": "npm run typecheck && npm run test && npm run test:schema && node scripts/check-conflict-pt409.mjs && npm run test:optional-price-upgrade && npm run test:bootstrap && npm run test:workspace && npm run test:members && npm run test:event-maps && npm run test:demand-import && npm run test:map-presets && npm run test:team-maps && npm run test:access && npm run test:account-profile && npm run test:field",
     "test:optional-price-upgrade": "node scripts/check-optional-price-upgrade.mjs",
     "test:bootstrap": "node scripts/check-bootstrap.mjs",
     "test:workspace": "node scripts/check-workspace.mjs",

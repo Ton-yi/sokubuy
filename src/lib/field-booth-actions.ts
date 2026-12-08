@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import { FieldWriteRejectedError, type FieldTaskState } from './field-operations.ts';
@@ -54,7 +55,7 @@ export async function executeFieldBoothAction(
   signal.throwIfAborted();
   await mapRequestBearer(client, scope.userId, signal);
   if (error?.code === 'SR101') throw new FieldWriteRejectedError('请在摊位详情填写少货商品的实购数量，再完成任务。');
-  if (error?.code === '40001') throw new FieldWriteRejectedError('摊位的任务或状态已变化，请刷新后核对。');
+  if (isConflictCode(error?.code)) throw new FieldWriteRejectedError('摊位的任务或状态已变化，请刷新后核对。');
   if (error?.code === '42501') throw new FieldWriteRejectedError('当前账号或所选成员无法操作这个摊位。');
   if (error?.code === '23514' && action.type === 'remove') {
     throw new FieldWriteRejectedError('该摊位有受结算保护或仍待分配的记录，暂时无法删除。');

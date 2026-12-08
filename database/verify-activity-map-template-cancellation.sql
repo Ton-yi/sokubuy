@@ -75,11 +75,11 @@ begin
   begin
     perform public.cancel_event_map_template_for_day(v_team,v_event,v_hall,v_draft,2,v_cancel,v_day);
     raise exception 'A stale configuration revision cancelled a newer draft.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.cancel_event_map_template_for_day(v_team,v_event,v_hall,v_draft,3,v_cancel,null);
     raise exception 'An undated request cancelled a dated configuration.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.cancel_event_map_template_for_day(v_team,v_event,v_hall,v_other_draft,2,gen_random_uuid(),v_day+2);
     raise exception 'Cancellation removed a published map.';
@@ -105,16 +105,16 @@ begin
   begin
     perform public.save_map_draft(v_team,v_event,v_draft,2,v_edited,v_location,null,gen_random_uuid());
     raise exception 'A stale editor resurrected the cancelled draft.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.reserve_map_draft_publication(v_team,v_event,v_draft,2);
     raise exception 'An already-cancelled draft received another publish reservation.';
-  exception when serialization_failure or invalid_parameter_value then null; end;
+  exception when sqlstate 'PT409' or invalid_parameter_value then null; end;
   begin
     perform public.publish_event_map_for_day(v_team,v_event,v_publish,v_venue,v_hall,'East','Stale publication',
       v_file->'cells',v_file->'numbering',v_day);
     raise exception 'A previously reserved publish resurrected the cancelled draft.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if exists(select 1 from public.event_maps where (team_id,event_id,event_day)=(v_team,v_event,v_day))
     or not exists(select 1 from public.list_event_map_configuration_for_days(v_team,v_event) c
       where c.event_day=v_day and c.hall_id=v_hall and c.draft_id is null and c.configuration_revision=4)
@@ -140,12 +140,12 @@ begin
   begin
     perform public.save_map_draft(v_team,v_event,v_superseded_draft,1,v_edited,v_location,null,gen_random_uuid());
     raise exception 'A superseded template draft refilled the empty configuration.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.publish_event_map_for_day(v_team,v_event,v_publish_superseded,v_venue,v_hall,'East','Superseded publication',
       v_file->'cells',v_file->'numbering',v_day);
     raise exception 'An older reserved publication refilled the empty configuration.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if exists(select 1 from public.event_maps where (team_id,event_id,event_day)=(v_team,v_event,v_day))
     or not exists(select 1 from public.list_event_map_configuration_for_days(v_team,v_event) c
       where c.event_day=v_day and c.hall_id=v_hall and c.draft_id is null and c.configuration_revision=7) then

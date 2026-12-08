@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** Disposable PostgreSQL/WASM membership checks. Auth claims are local doubles. */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -267,7 +268,7 @@ try {
   // The same script used on the hosted database is validated against fresh fixtures here.
   const beforeHosted = await counts();
   const usersBeforeHosted = (await query('select count(*)::int as total from auth.users')).rows[0].total;
-  await db.exec(await readFile(new URL('../database/verify-members.sql', import.meta.url), 'utf8'));
+  await db.exec(beforeConflictMigration(await readFile(new URL('../database/verify-members.sql', import.meta.url), 'utf8')));
   assert.deepEqual(await counts(), beforeHosted);
   assert.equal((await query('select count(*)::int as total from auth.users')).rows[0].total, usersBeforeHosted);
   pass('hosted verification SQL executes and rolls back its independent fixtures');

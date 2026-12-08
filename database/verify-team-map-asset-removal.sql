@@ -73,7 +73,7 @@ begin
   begin
     perform public.delete_team_map_asset(v_team,'template',v_template,2,gen_random_uuid());
     raise exception 'A stale revision archived a newer template.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.delete_team_map_asset(v_team,'venue',v_foreign_venue,1,gen_random_uuid());
     raise exception 'A venue from another team was archived.';
@@ -122,7 +122,7 @@ begin
   begin
     perform public.save_map_draft(v_team,null,v_template,1,v_file,v_location,null,gen_random_uuid());
     raise exception 'A stale editor updated a removed template.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if public.delete_team_map_asset(v_team,'hall',v_hall,1,gen_random_uuid())->>'reason' is distinct from 'hall_used_by_activity' then
     raise exception 'A published active activity hall could be archived.';
   end if;
@@ -141,7 +141,7 @@ begin
   begin
     perform public.save_map_draft(v_team,v_event,v_old_copy,1,v_file,v_empty_location,null,gen_random_uuid());
     raise exception 'The old editor could save a superseded applied copy.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   reset role;
   -- Mirror the cancellation result while keeping this archive fixture usable
   -- before the independent cancellation command migration is applied.

@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** Run the rollback checks against a local PostgreSQL runtime and Auth doubles. */
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
@@ -19,7 +20,8 @@ try {
     create publication supabase_realtime;
   `);
   for (const file of ['schema.sql', 'members.sql', 'field-presence.sql', 'field-deferrals.sql', 'field-deferral-outcomes.sql', 'verify-field-deferrals.sql']) {
-    const result = await db.exec(await readFile(new URL('../database/' + file, import.meta.url), 'utf8'));
+    const sql = await readFile(new URL('../database/' + file, import.meta.url), 'utf8');
+    const result = await db.exec(file.startsWith('verify-') ? beforeConflictMigration(sql) : sql);
     const verification = result.at(-1)?.rows[0]?.verification;
     if (verification) console.log(verification);
   }

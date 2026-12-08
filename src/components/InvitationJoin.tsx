@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Link, LogIn, Users } from 'lucide-react';
@@ -81,7 +82,7 @@ export default function InvitationJoin({ client, projectRef, userId, token, onJo
       if (ticket !== generation.current) return;
       if (result.error) {
         if (canClearMemberAttempt(replay, result.status, result.error.code)) { clearMemberAttempt(window.sessionStorage, projectRef, attempt); setPending(null); window.dispatchEvent(new Event('stallrun-member-progress')); }
-        if (replay && ['42501', '40001'].includes(result.error.code)) setCannotVerify(attempt.id);
+        if (replay && (isConflictCode(result.error.code) || result.error.code === '42501')) setCannotVerify(attempt.id);
         setError(replay ? '加入结果仍待核对，请保留原内容重试。邀请或权限可能已经变化，可请邀请者核对成员状态。' : '暂时无法接受这条邀请。请确认尚未加入，并请邀请者核对链接是否过期、已撤销或已被使用。');
         return;
       }

@@ -305,11 +305,11 @@ begin
     team_a, op1, '[]'
   ), '23505');
 
-  -- Stale revision raises 40001
+  -- Stale revision raises PT409
   perform pg_temp.expect_err(format(
     'select public.save_team_product_quick_presets(%L, %L, 1, %L::jsonb)',
     team_a, gen_random_uuid(), '[]'
-  ), '40001');
+  ), 'PT409');
 
   -- Reorder: move 特典 first, 新作 last
   res := public.save_team_product_quick_presets(team_a, op2, 2, jsonb_build_array(

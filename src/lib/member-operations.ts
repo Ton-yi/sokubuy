@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isEventRole as isRole, type EventRole, type TeamRole } from './workspace-selection.ts';
 
@@ -89,7 +90,7 @@ export function clearMemberAttempt(storage: MemberStorage, projectRef: string, a
 // A failed retry cannot prove that an earlier request with a lost response did not commit.
 export function canClearMemberAttempt(isReplay: boolean, status: number, code: string): boolean {
   return !isReplay && status >= 400 && status < 500 &&
-    ['42501', '22023', '22P02', '40001', '23505', '23514', '42883', 'PGRST202', 'PGRST301', 'PGRST302'].includes(code);
+    (isConflictCode(code) || ['42501', '22023', '22P02', '23505', '23514', '42883', 'PGRST202', 'PGRST301', 'PGRST302'].includes(code));
 }
 export function createInvitationToken(source: Pick<Crypto, 'getRandomValues'> = globalThis.crypto): string {
   if (!source?.getRandomValues) throw new Error('当前浏览器无法安全生成邀请，请使用 HTTPS 后重试。');

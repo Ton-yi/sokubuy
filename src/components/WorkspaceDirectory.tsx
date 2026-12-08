@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, CalendarDays, Check, CheckSquare, ChevronRight, Columns2, LayoutGrid, List, Map, MapPin, Pencil, Plus, RefreshCw, Settings2, Shield, Square, Trash2, Users, X } from 'lucide-react';
@@ -459,7 +460,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
     } catch (cause) {
       if (ticket !== generation.current) return;
       setSaveError(cause instanceof Error ? cause.message : '团队名称尚未确认保存，请重试。');
-      if (cause instanceof MemberRpcFailure && (cause.code === '40001' || cause.code === '42501')) setReload(value => value + 1);
+      if (cause instanceof MemberRpcFailure && (isConflictCode(cause.code) || cause.code === '42501')) setReload(value => value + 1);
     } finally {
       // A refresh can advance the read generation while the save finishes.
       // Account/team changes reset the form separately and must not receive it.
@@ -491,7 +492,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
     } catch (cause) {
       if (controller.signal.aborted || ticket !== generation.current) return;
       setJoinError(cause instanceof Error ? cause.message : '暂时无法确认加入结果，请重试。');
-      if (cause instanceof MemberRpcFailure && (cause.code === '40001' || cause.code === '42501')) setReload(value => value + 1);
+      if (cause instanceof MemberRpcFailure && (isConflictCode(cause.code) || cause.code === '42501')) setReload(value => value + 1);
     } finally {
       if (joinController.current === controller) joinController.current = null;
       if (writing.current === writeTicket) {

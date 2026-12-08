@@ -150,7 +150,7 @@ begin
   result:=public.customer_portal_update_booth_priority(token_a,op,cmd);
   assert result->'updatedTaskVersions'=jsonb_build_object(a1,'2',a2,'2',a3,'2') and result->>'priority'='must' and result->>'revision' is not null;
   assert public.customer_portal_update_booth_priority(token_a,op,cmd)=result;
-  perform pg_temp.expect_err(format('select pg_temp.write_booth(%L,%L)',token_a,cmd),'40001','Refresh this booth before saving.');
+  perform pg_temp.expect_err(format('select pg_temp.write_booth(%L,%L)',token_a,cmd),'PT409','Refresh this booth before saving.');
   perform pg_temp.expect_err(format('select pg_temp.write_booth(%L,%L)',token_ro,cmd),'42501');
   perform pg_temp.expect_err(format('select pg_temp.write_booth(%L,%L)','invalid',cmd),'42501');
   perform pg_temp.expect_err(format('select pg_temp.write_booth(%L,%L)',token_a,cmd||jsonb_build_object('eventDay',null)),'42501');
@@ -178,7 +178,7 @@ begin
     jsonb_build_object('taskId',a2,'locked',false,'priorityLocked',true),
     jsonb_build_object('taskId',a3,'locked',false,'priorityLocked',false));
   cmd:=cmd||'{"priority":"casual"}';
-  perform pg_temp.expect_err(format('select pg_temp.write_booth(%L,%L)',token_a,cmd||jsonb_build_object('expectedVersions',result->'updatedTaskVersions')),'40001');
+  perform pg_temp.expect_err(format('select pg_temp.write_booth(%L,%L)',token_a,cmd||jsonb_build_object('expectedVersions',result->'updatedTaskVersions')),'PT409');
   result:=pg_temp.write_booth(token_a,cmd||jsonb_build_object('expectedVersions',jsonb_build_object(a3,'2')));
   assert result->'updatedTaskVersions'=jsonb_build_object(a3,'3');
   assert (select count(*)=2 from public.booth_tasks t join private.task_booth_effective_requests q on q.id=t.source_request_id

@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   decodeCloudMapDraftRow, ensureMapBackgroundInDraftScope, validateCloudMapScope,
@@ -232,7 +233,7 @@ export async function ensureActivityMapTemplate(
   if (error) {
     if (error.code === 'PGRST202' || error.code === '42883') throw new Error('云端地图库迁移尚未同步，请等待数据库升级完成后重试。');
     if (error.code === '42501') throw new Error('当前账号或活动状态无法编辑这份活动地图。');
-    if (error.code === '40001') throw new Error('活动日期或地图配置已更新，请重新读取后重试。');
+    if (isConflictCode(error.code)) throw new Error('活动日期或地图配置已更新，请重新读取后重试。');
     if (error.code === '23503') throw new Error('此展厅的活动地图或底图暂不可用，请重新读取。');
     if (error.code === '22023') throw new Error('活动地图资料不符合独立编辑要求，请重新读取。');
     if (error.code === '57014') throw new Error('准备大型活动地图副本超时，请稍后重试。');
@@ -323,7 +324,7 @@ export async function saveActivityMapToTeamLibrary(
   if (error) {
     if (error.code === 'PGRST202' || error.code === '42883') throw new Error('云端地图库迁移尚未同步，请等待数据库升级完成后重试。');
     if (error.code === '42501') throw new Error('当前账号无权将活动地图回存至团队模板库（需要活动管理与团队模板编辑权限）。');
-    if (error.code === '40001') {
+    if (isConflictCode(error.code)) {
       if (snapshot.sourceKind === 'event_map' && (snapshot.mode === 'create_new' || /published activity map/i.test(error.message ?? ''))) {
         throw new ActivityMapSourceChangedError();
       }

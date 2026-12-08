@@ -177,7 +177,7 @@ begin
   mother:=res->>'token'; intake:=(res#>>'{intakeLink,intakeId}')::uuid;
   assert mother ~ '^[a-f0-9]{64}$' and res#>>'{intakeLink,token}'=mother and res#>>'{intakeLink,passcode}'='Fixture Secret','manager summary';
   assert res=public.create_customer_portal_intake_link(team,ev,op,payload),'create replay';
-  perform pg_temp.expect_err(format('select public.update_customer_portal_intake_link(%L,%L,gen_random_uuid(),%L,9,''{}'')',team,ev,intake),'40001');
+  perform pg_temp.expect_err(format('select public.update_customer_portal_intake_link(%L,%L,gen_random_uuid(),%L,9,''{}'')',team,ev,intake),'PT409');
   res:=public.update_customer_portal_intake_link(team,ev,gen_random_uuid(),intake,1,'{"label":"Desk"}');
   assert res#>>'{intakeLink,revision}'='2' and res#>>'{intakeLink,passcode}'='Fixture Secret','partial update';
   res:=public.create_customer_portal_intake_link(team,ev,gen_random_uuid(),qa||'{"childExpiryMode":"never","cutoffLocked":true}');
@@ -268,7 +268,7 @@ begin
         'managed append uses selected customer';
     end loop;
     perform pg_temp.expect_err(format('select public.task_entry_add(%L,%L,gen_random_uuid(),%L)',team,ev,
-      command||jsonb_build_object('customerName',b_name,'anchorTaskId',manual_task)),'40001');
+      command||jsonb_build_object('customerName',b_name,'anchorTaskId',manual_task)),'PT409');
     plan:=public.preview_event_customer_rename_merge(team,ev,manual,b_name);
     assert plan->>'mode'='merge' and plan->>'targetCustomerId'=child_customer::text,'disambiguated merge preview';
     res:=public.execute_event_customer_rename_merge(team,ev,manual,b_name,gen_random_uuid(),true,plan->>'previewKey');

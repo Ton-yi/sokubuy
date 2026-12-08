@@ -129,7 +129,7 @@ begin
     perform public.field_command(team,event,gen_random_uuid(),jsonb_build_object(
       'type','assign','taskId',task,'version','2','assigneeIds',array[incumbent]));
     raise exception 'An older assignment form replaced people just added by comment';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   perform pg_temp.comment_actor(first_user);
   begin
     perform public.write_field_task_comment(team,event,task,failure_id,first_user,first_comment_id,'1',
@@ -147,7 +147,7 @@ begin
     perform public.write_field_task_comment(team,event,task,failure_id,author_id,first_comment_id,'1',
       'Stale comment','{}',array[owner_id],false,'{}');
     raise exception 'A stale comment edit assigned a new user';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   perform pg_temp.expect_assignees(team,event,task,'4',array[incumbent,first_user,second_user,later_user]);
   perform pg_temp.expect_assignees(team,event,sibling,'2',array[owner_id,first_user]);
   perform pg_temp.expect_assignees(team,event,next_task,'1','{}');

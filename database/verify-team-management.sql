@@ -86,7 +86,7 @@ begin
   begin
     perform public.update_team_member(v_team,v_runner,gen_random_uuid(),'set_role',0,'member');
     raise exception 'A stale team revision overwrote a concurrent role change.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   perform public.update_team_member(v_team,v_runner,gen_random_uuid(),'set_role',1,'member');
   perform public.update_team_member(v_team,v_runner,gen_random_uuid(),'remove',2);
   if jsonb_array_length(public.get_team_members(v_team)->'members')<>2 then

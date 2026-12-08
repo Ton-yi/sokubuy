@@ -67,7 +67,7 @@ begin
     raise exception 'Editing a sibling created another reminder.';
   end if;
   begin perform public.write_field_booth_deferral(v_team,v_event,gen_random_uuid(),v_cmd);
-  exception when serialization_failure then v_stale:=true; end;
+  exception when sqlstate 'PT409' then v_stale:=true; end;
   begin perform public.write_field_booth_deferral(v_team,v_event,gen_random_uuid(),v_cmd||jsonb_build_object('taskId',v_task1));
   exception when insufficient_privilege then v_denied:=true; end;
   if not v_stale or not v_denied then raise exception 'Stale or mismatched booth writes were accepted.'; end if;

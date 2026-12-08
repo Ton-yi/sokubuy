@@ -88,7 +88,7 @@ begin
   begin
     perform public.save_map_draft(team_key,null,template_key,1,base_file,draft_location,null,gen_random_uuid());
     raise exception 'A stale browser overwrote the newest version.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.save_map_draft(team_key,null,template_key,2,jsonb_set(base_file,'{numbering,numberWidth}','9'),null,null,gen_random_uuid());
     raise exception 'An invalid empty draft numbering rule was accepted.';
@@ -114,7 +114,7 @@ begin
   begin
     perform public.reserve_map_draft_publication(team_key,event_key,activity_key,1);
     raise exception 'A stale browser reserved publication.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   -- A second authorized account sees only its own drafts and cannot access the other image.
   perform set_config('request.jwt.claims',jsonb_build_object('sub',lead_user,'role','authenticated','is_anonymous',false)::text,true);

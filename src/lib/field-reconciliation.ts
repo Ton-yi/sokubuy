@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { mapRequestBearer } from './map-request-auth.ts';
 
@@ -129,7 +130,7 @@ export async function saveReconciliation({ client, userId, teamId, eventId }: Sc
   }).setHeader('Authorization', bearer).abortSignal(signal);
   await mapRequestBearer(client, userId, signal);
   signal.throwIfAborted();
-  if (error?.code === '40001') throw new ReconciliationError('队友更新了这项账目。请核对最新记录后重试。', true);
+  if (isConflictCode(error?.code)) throw new ReconciliationError('队友更新了这项账目。请核对最新记录后重试。', true);
   if (error?.code === '42501') throw new ReconciliationError('当前账号不能修改该活动日的账目。', true);
   if (error || typeof data?.revision !== 'string') throw new Error('账目暂时无法保存。');
   return data.revision as string;

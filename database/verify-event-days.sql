@@ -67,7 +67,7 @@ begin
   begin
     perform public.set_event_days(v_team,v_event,array[v_first,v_second,v_extra],0);
     raise exception 'An outdated date revision replaced the current calendar.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.attach_event_map_hall_for_day(v_team,v_event,v_hall,gen_random_uuid(),v_first+1);
     raise exception 'A map attached to a gap in the event calendar.';

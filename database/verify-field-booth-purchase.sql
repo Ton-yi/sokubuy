@@ -78,7 +78,7 @@ begin
   begin
     perform public.record_field_booth_purchase(v_team,v_event,v_writer,gen_random_uuid(),v_task1,jsonb_set(v_input,'{lines,1,version}','"5"'));
     raise exception 'Stale sibling did not abort whole booth.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if (public.field_snapshot(v_team,v_event)->>'remainingCount')::int<>2 then raise exception 'Partial failure changed the booth.'; end if;
   v_receipt:=public.record_field_booth_purchase(v_team,v_event,v_writer,v_op,v_task1,v_input);
   if public.record_field_booth_purchase(v_team,v_event,v_writer,v_op,v_task1,v_input) is distinct from v_receipt
@@ -139,7 +139,7 @@ begin
   begin
     perform public.allocate_field_booth_purchase(v_team,v_event,v_reader,gen_random_uuid(),(v_r->>'id')::uuid,v_r->>'revision',v_assign);
     raise exception 'Stale allocation accepted.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   v_snapshot:=public.field_snapshot(v_team,v_event);
   if not(v_snapshot->'tasks' @> jsonb_build_array(jsonb_build_object('taskId',v_task1,'purchase',jsonb_build_object(
     'quantity',2,'unitPriceMinor',null,'amountMinor',101,'recordedBy',v_writer)),jsonb_build_object('taskId',v_sibling,'purchase',jsonb_build_object('quantity',0,'amountMinor',0)))) then

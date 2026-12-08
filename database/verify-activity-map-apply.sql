@@ -134,7 +134,7 @@ begin
   begin
     perform public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,1,0,gen_random_uuid(),null);
     raise exception 'An unspecified date applied a map to a multi-day activity.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,99,0,gen_random_uuid(),v_first_day);
     raise exception 'An unavailable saved revision was applied.';
@@ -183,7 +183,7 @@ begin
   begin
     perform public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,2,0,gen_random_uuid(),v_first_day);
     raise exception 'A stale hall configuration overwrote the live map.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,2,2,gen_random_uuid(),v_first_day);
     raise exception 'Initial application silently replaced a live map.';
@@ -234,7 +234,7 @@ begin
   begin
     perform public.apply_activity_map_for_day(v_team,v_legacy_event,v_hall,v_legacy_draft,1,v_legacy_config_revision,gen_random_uuid(),null);
     raise exception 'An older revision of the editable activity draft was applied.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   v_legacy:=public.apply_activity_map_for_day(v_team,v_legacy_event,v_hall,v_legacy_draft,2,v_legacy_config_revision,gen_random_uuid(),null);
   if v_legacy->>'draft_id' is not null or v_legacy->>'draft_revision' is not null or v_legacy->>'draft' is not null
     or not exists(select 1 from public.event_maps m where m.id=(v_legacy->>'published_map_id')::uuid

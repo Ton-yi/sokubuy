@@ -76,7 +76,7 @@ begin
     perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','claim','items',
       jsonb_build_array(jsonb_build_object('taskId',v_second,'version','1'),jsonb_build_object('taskId',v_first,'version','2'))));
     raise exception 'A second runner was able to claim a task already assigned.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if exists(select 1 from public.booth_tasks where id=v_second and (assigned_to is not null or version<>1)) then
     raise exception 'A conflicting batch partially claimed tasks.';
   end if;
@@ -84,7 +84,7 @@ begin
     perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
       'type','record','taskId',v_first,'version','2','quantity',0,'unitPriceMinor',null,'resultStatus','unavailable','note',''));
     raise exception 'A second runner recorded an assigned task.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   perform set_config('request.jwt.claim.sub',v_viewer::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',v_viewer,'role','authenticated','is_anonymous',false)::text,true);
@@ -175,7 +175,7 @@ begin
   begin
     perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','finalize','expectedRevision',v_version));
     raise exception 'Settlement accepted a stale snapshot revision.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   v_snapshot:=public.field_snapshot(v_team,v_event);
   v_payload:=jsonb_build_object('type','finalize','expectedRevision',v_snapshot->>'revision');
   v_receipt:=public.field_command(v_team,v_event,v_finalize,v_payload);

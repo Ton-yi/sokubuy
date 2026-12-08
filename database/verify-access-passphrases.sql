@@ -33,7 +33,7 @@ begin
   if original_settings->>'revision'<>'1' or result->>'enabled'<>'true' or result?'passphrase' or result?'verifier' then raise exception 'Save settings projection invalid.'; end if;
   if public.save_access_settings(team_key,event_key,0,true,'GUEST-MAP-1234','high',event_settings_op)<>original_settings then raise exception 'Normalized settings retry not idempotent.'; end if;
   begin perform public.save_access_settings(team_key,event_key,0,true,null,'low',gen_random_uuid()); raise exception 'Stale settings accepted.';
-    exception when serialization_failure then null; end;
+    exception when sqlstate 'PT409' then null; end;
   begin perform public.save_access_settings(team_key,event_key,1,true,'short','high',gen_random_uuid()); raise exception 'Short phrase accepted.';
     exception when invalid_parameter_value then null; end;
   begin perform public.save_access_settings(team_key,other_event,0,true,'GUEST-MAP-1234','high',gen_random_uuid()); raise exception 'Ambiguous global phrase accepted.';

@@ -150,7 +150,7 @@ begin
   begin
     perform public.commit_demand_import(team_key,event_key,(stale_preview->>'batchId')::uuid);
     raise exception 'A preview with a newly ambiguous booth was committed.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if (select count(*) from public.booth_tasks where event_id=event_key)<>3 then
     raise exception 'Rejecting a stale preview partially changed tasks.';
   end if;

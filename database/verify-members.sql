@@ -127,7 +127,7 @@ do $$ declare r jsonb; begin
     perform public.update_event_member(gen_random_uuid(),(current_setting('stallrun_members.team')::jsonb->>'teamId')::uuid,(current_setting('stallrun_members.team')::jsonb->>'eventId')::uuid,
       current_setting('stallrun_members.guest')::uuid,'runner','active','runner','active');
     raise exception 'Expected stale role rejection.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.update_event_member(gen_random_uuid(),(current_setting('stallrun_members.team')::jsonb->>'teamId')::uuid,(current_setting('stallrun_members.team')::jsonb->>'eventId')::uuid,
       current_setting('stallrun_members.guest')::uuid,'viewer','active','lead','active');

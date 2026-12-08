@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, discardManagedDraftMedia } from './media-storage.ts';
 import { decodeEventPriorityMode, isDemandPriority, normalizeAllowedPriorities, resolveEffectivePortalPriorities, type EventPriorityMode } from '../domain/priority.ts';
 import { summarizePortalPriority } from './customer-portal-settings.ts';
@@ -2311,7 +2312,7 @@ function mapAnonPortalError(
     }
     throw new CustomerPortalAccessError(INVALID_PORTAL_ACCESS_MESSAGE);
   }
-  if (error.code === '40001') {
+  if (isConflictCode(error.code)) {
     if (context.operation === 'add' || context.operation === 'fill_booth') {
       throw new CustomerPortalConflictError('所选摊位当前不可用或活动地图刚刚更新，请刷新页面后重试。');
     }
@@ -2399,7 +2400,7 @@ function mapManagerPortalError(
   if (error.code === '42501') {
     throw new CustomerPortalAccessError('当前账号无权管理本活动的客户分享链接。');
   }
-  if (error.code === '40001') {
+  if (isConflictCode(error.code)) {
     throw new CustomerPortalConflictError(
       operation === 'create'
         ? '分享链接状态已变更，请刷新后重试。'
@@ -3686,7 +3687,7 @@ async function renameCustomerRequest(scope: TaskManagementScope, input: EventCus
     if (error) {
       if (error.code === '42501') throw new CustomerPortalAccessError('当前账号无法修改本活动中的该客户。');
       if (error.code === '23514') throw new CustomerPortalLockedError(error.message);
-      if (error.code === '40001' || error.message === 'TARGET_EXISTS_REQUIRES_MERGE_CONFIRM') {
+      if (isConflictCode(error.code) || error.message === 'TARGET_EXISTS_REQUIRES_MERGE_CONFIRM') {
         throw new CustomerPortalConflictError('客户资料已变更，请核对最新预览后再确认。');
       }
       if (error.code === '22023') throw new Error(error.message);
@@ -3739,7 +3740,7 @@ async function portalSettingsRequest(scope: TaskManagementScope, rpc: SettingsRp
     await mapRequestBearer(client, userId, deadline);
     if (error) {
       if (error.code === '42501') throw new CustomerPortalAccessError('当前账号无权管理所选的活动设置或活动设定档。');
-      if (error.code === '40001') throw new CustomerPortalConflictError('设置已更新，请刷新后重试。');
+      if (isConflictCode(error.code)) throw new CustomerPortalConflictError('设置已更新，请刷新后重试。');
       if (error.code === '23514' && rpc === 'save_customer_portal_profile') throw new Error('每个活动最多可保存 30 个设定档。');
       if (error.code === '23505' && error.message?.trim() === 'A portal profile with this name already exists.') throw new Error('已有同名活动设定档。');
       if (error.code === '23505') throw new Error('此操作编号已保存过其他内容，请刷新后核对。');

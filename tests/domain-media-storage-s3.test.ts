@@ -244,7 +244,7 @@ for (const kind of ['demand', 'chat'] as const) {
       }
       if (name === 'customer_portal_finalize_' + kind + '_image_upload') {
         assert.ok(registered);
-        if (failFinalize) return { error: { code: '40001', message: 'Conflict' } };
+        if (failFinalize) return { error: { code: 'PT409', message: 'Conflict' } };
         finalized = true; return { data: {} };
       }
       if (name === 'customer_portal_authorize_' + kind + '_image_reads') return { data: { paths: [path, oldPath] } };

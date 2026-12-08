@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decodeCloudMapDraftRow, saveCloudMapDraft, validateCloudMapScope, type CloudMapDraft, type CloudMapScope, type CloudMapTemplateSource } from './cloud-map-drafts.ts';
 import { readCloudRows } from './cloud-rows.ts';
@@ -86,7 +87,7 @@ export async function saveEventSchedule(client: SupabaseClient, scope: CloudMapS
   }, signal, error => {
     if (!error) return;
     if (error.code === '42501') throw new Error('当前账号无权编辑举办日期与时间。');
-    if (error.code === '40001') throw new Error('举办日期或时间已在其他页面更新，请重新读取后再编辑。');
+    if (isConflictCode(error.code)) throw new Error('举办日期或时间已在其他页面更新，请重新读取后再编辑。');
     if (error.code === '23503') throw new Error('待移除的举办日仍关联活动资料，请保留该日后再保存。');
     if (error.code === '22023') throw new Error('请核对举办日期和各天的时间。');
     throw new Error('举办日期与时间的保存结果尚未确认，请重试。');
@@ -107,7 +108,7 @@ export async function saveEventDayHours(client: SupabaseClient, scope: CloudMapS
   }, signal, error => {
     if (!error) return;
     if (error.code === '42501') throw new Error('当前账号无权编辑举办日时间。');
-    if (error.code === '40001') throw new Error('当天时间已在其他页面更新，请重新读取举办日后再编辑。');
+    if (isConflictCode(error.code)) throw new Error('当天时间已在其他页面更新，请重新读取举办日后再编辑。');
     if (error.code === '22023') throw new Error('请核对当天的开始和结束时间。');
     throw new Error('当天时间的保存结果尚未确认，请重试。');
   }));
@@ -196,7 +197,7 @@ function eventScope(scope: CloudMapScope): CloudMapScope & { eventId: string } {
 function checkError(error: { code?: string } | null, fallback: string): void {
   if (!error) return;
   if (error.code === '42501') throw new Error('当前账号无权操作这份地图管理资料。');
-  if (error.code === '40001') throw new Error('地图配置已在其他页面更新，请重新读取后操作。');
+  if (isConflictCode(error.code)) throw new Error('地图配置已在其他页面更新，请重新读取后操作。');
   if (error.code === '23505') throw new Error('展厅或地图配置已存在。更换活动地图时请先核对摊位匹配。');
   if (error.code === '23503') throw new Error('所选会场、展厅或模板版本已不可用，请重新读取。');
   if (error.code === '22023') throw new Error('地图管理资料不符合保存要求，请核对后重试。');
@@ -406,7 +407,7 @@ async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
       throw new MissingApplyCopyRpcError();
     }
     if (error.code === '42501') throw new Error('当前账号或活动状态无法套用地图。');
-    if (error.code === '40001') throw new Error('地图或展厅配置已更新，请重新读取后套用。');
+    if (isConflictCode(error.code)) throw new Error('地图或展厅配置已更新，请重新读取后套用。');
     if (error.code === '23505') throw new Error('这个展厅当天已有活动地图，请先核对替换匹配。');
     if (error.code === '23503') throw new Error('地图、底图或展厅暂不可用，请重新读取后套用。');
     if (error.code === '22023' || error.code === '23514') throw new Error('地图内容或活动日期不符合套用要求，请核对摊位、展厅和底图。');

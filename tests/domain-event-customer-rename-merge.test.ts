@@ -85,7 +85,8 @@ test('PostgreSQL fixture exercises event-scoped customer rename and rolls back t
     }
     const fixture = await readFile(new URL('database/verify-event-customer-rename-merge.sql', root), 'utf8');
     assert.ok(fixture.startsWith('begin;') && fixture.trimEnd().endsWith('rollback;'));
-    const results = await db.exec(fixture);
+    const { beforeConflictMigration } = await import(new URL('scripts/historical-conflict-fixture.mjs', root).href);
+    const results = await db.exec(beforeConflictMigration(fixture));
     assert.ok(results.some(result => result.rows.some(row => Boolean(row.verification))));
     assert.deepEqual((await db.query('select count(*)::int as teams from public.teams')).rows, [{ teams: 0 }]);
   } finally {

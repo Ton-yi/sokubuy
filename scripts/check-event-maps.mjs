@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** Disposable PostgreSQL checks with local Supabase Auth and Storage metadata doubles. */
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
@@ -250,7 +251,7 @@ try {
   await db.exec(groupMigration);
   const result = await db.exec(await readFile(new URL('../database/verify-event-maps.sql', import.meta.url), 'utf8'));
   console.log(result.at(-1).rows[0].verification);
-  const drafts = await db.exec(await readFile(new URL('../database/verify-map-drafts.sql', import.meta.url), 'utf8'));
+  const drafts = await db.exec(beforeConflictMigration(await readFile(new URL('../database/verify-map-drafts.sql', import.meta.url), 'utf8')));
   console.log(drafts.at(-1).rows[0].verification);
   const groups = await db.exec(await readFile(new URL('../database/verify-map-groups.sql', import.meta.url), 'utf8'));
   console.log(groups.at(-1).rows[0].verification);

@@ -118,7 +118,7 @@ begin
   begin
     perform public.field_reconciliation_command(v_team,v_event,gen_random_uuid(),v_payload);
     raise exception 'A stale confirmation silently approved a new proposal.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   v_confirmed:=public.field_reconciliation_command(v_team,v_event,gen_random_uuid(),
     v_payload||jsonb_build_object('reviewRevision',v_proposed->>'revision'));
   v_line:=public.field_reconciliation_report(v_team,v_event,v_day1)->'lines'->0;

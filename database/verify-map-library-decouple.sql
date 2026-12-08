@@ -417,7 +417,7 @@ begin
     perform public.save_activity_map_to_team_library(v_team,v_event,'activity_draft',v_activity,3,'overwrite_existing',
       v_team_source,1,'Stale',gen_random_uuid());
     raise exception 'Accepted stale target revision.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.save_activity_map_to_team_library(v_team,v_event,'activity_draft',v_activity,3,'overwrite_existing',
       v_wrong_target,1,'Wrong hall',gen_random_uuid());
@@ -443,7 +443,7 @@ begin
     perform public.save_activity_map_to_team_library(v_team,v_event,'event_map',v_map,null,'create_new',
       null,0,'From publication',gen_random_uuid(),null,null,v_version);
     raise exception 'Saved a stale published version.';
-  exception when serialization_failure then
+  exception when sqlstate 'PT409' then
     perform pg_temp.map_check(sqlerrm='The published activity map changed before saving.','stale published version conflict');
   end;
   select template_version_id into strict v_version from public.event_maps where id=v_map;

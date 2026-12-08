@@ -117,7 +117,7 @@ begin
   begin
     perform public.field_task_location_command(v_team,v_event,v_op,jsonb_set(v_edit,'{items,0,version}','"2"'));
     raise exception 'A stale task version was accepted.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.field_task_location_command(v_team,v_event,v_op,v_edit||jsonb_build_object('targetJoinedBoothId',v_wrong_hall_b));
     raise exception 'A pair spanning two halls was accepted.';
@@ -130,7 +130,7 @@ begin
   begin
     perform public.field_task_location_command(v_team,v_event,v_op,jsonb_set(v_edit,'{expectedBoothName}','"Someone else"'));
     raise exception 'A stale circle name was overwritten.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if public.field_snapshot(v_team,v_event)->>'revision' is distinct from v_revision
     or not exists(select 1 from public.list_demand_tasks(v_team,v_event) task where task->>'taskId'=v_task::text
       and task @> jsonb_build_object('taskVersion','1','itemName','Original item','quantityRequested',1,'eventBoothId',v_source_booth,

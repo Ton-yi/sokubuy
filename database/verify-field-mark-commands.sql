@@ -38,7 +38,7 @@ begin
   begin
     perform public.set_field_mark_commands(team,activity,owner_id,'shared',null,first_op,'[]');
     raise exception 'Reused operation changed content.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if public.set_field_mark_commands(team,activity,owner_id,'personal',null,gen_random_uuid(),my_items)#>'{personal,items}'<>my_items then
     raise exception 'Personal settings not saved.'; end if;
   snapshot:=public.list_field_mark_commands(team,other_event,owner_id);
@@ -80,7 +80,7 @@ begin
   begin
     perform public.set_field_mark_commands(team,activity,owner_id,'shared',1,gen_random_uuid(),shared_items);
     raise exception 'Stale editor overwrote a newer revision.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.set_field_mark_commands(team,activity,owner_id,'shared',2,gen_random_uuid(),shared_items||shared_items);
     raise exception 'Duplicate item IDs accepted.';

@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ChevronDown, RefreshCw, ShieldCheck, UserRound, Users } from 'lucide-react';
@@ -104,13 +105,13 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
       await refresh(ticket);
     } catch (cause) {
       const rejected = cause instanceof MemberRpcFailure &&
-        (canClearMemberAttempt(retry, cause.status, cause.code) || (!retry && cause.code === '40001'));
+        (canClearMemberAttempt(retry, cause.status, cause.code) || (!retry && isConflictCode(cause.code)));
       if (rejected) savePending(key, null);
       if (ticket !== generation.current) return;
       setError(cause instanceof Error ? cause.message : '操作结果尚未确认，请核对上次操作。');
       if (rejected) {
         setPending(null);
-        if (cause.code === '40001' || cause.code === '42501') {
+        if (isConflictCode(cause.code) || cause.code === '42501') {
           setEdit(null); setTransfer(null);
           await refresh(ticket, true);
         }

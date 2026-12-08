@@ -52,7 +52,7 @@ begin
   begin
     perform public.create_team_event_with_members(gen_random_uuid(),v_team,'Invalid member',v_days,v_hours,array[v_outside]);
     raise exception 'An outside account was selected without team membership.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.create_team_event_with_members(gen_random_uuid(),v_team,'Invalid schedule',v_days,'[null]',array[v_runner]);
     raise exception 'An invalid schedule left a selected activity.';
@@ -80,7 +80,7 @@ begin
   if v_result->>'name'<>'Renamed team' or public.rename_team(v_team,'Renamed team','Selected team')<>v_result then
     raise exception 'Administrator rename or same-target retry failed.'; end if;
   begin perform public.rename_team(v_team,'Wrong overwrite','Selected team'); raise exception 'A stale team rename overwrote a newer name.';
-    exception when serialization_failure then null; end;
+    exception when sqlstate 'PT409' then null; end;
 
   perform pg_temp.selected_actor(v_runner);
   if private.can_manage_event(v_team,v_event) then raise exception 'Selected runner manages the activity.'; end if;

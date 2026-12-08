@@ -105,7 +105,7 @@ begin
   begin
     perform public.apply_event_map_template_for_day(v_team,v_event,v_hall,v_template,2,0,gen_random_uuid(),v_day+2);
     raise exception 'A stale unconfigured state overwrote the current day configuration.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   v_second:=public.apply_event_map_template_for_day(v_team,v_event,v_hall,v_template,2,1,gen_random_uuid(),v_day+2);
   if v_second->'source_template_revision' is distinct from '2'::jsonb
     or v_second->>'draft_id' is not distinct from v_first->>'draft_id'

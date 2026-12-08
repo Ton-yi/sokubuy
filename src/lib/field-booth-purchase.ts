@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { signFieldMediaPaths } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
@@ -100,7 +101,7 @@ const validMoney = (v: number | null) => v === null || Number.isSafeInteger(v) &
 function rpcError(error: { code: string; message?: string } | null, fallback: string) {
   if (!error) return;
   if (error.code === '42501') throw new FieldWriteRejectedError('当前账号无权操作这一天的摊位。');
-  if (error.code === '40001') throw new FieldWriteRejectedError('摊位需求或分配状态已更新，请核对最新记录。');
+  if (isConflictCode(error.code)) throw new FieldWriteRejectedError('摊位需求或分配状态已更新，请核对最新记录。');
   if (error.code === '23514') throw new FieldWriteRejectedError('当前账目已锁定，或该商品还需要在对照中分配。');
   if (error.code === '22023' && error.message === 'Invalid quantity.') {
     throw new FieldWriteRejectedError('服务器未接受这项实购数量，请核对数量限制。');

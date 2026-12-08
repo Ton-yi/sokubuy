@@ -382,7 +382,7 @@ begin
       and (select revision=3 and updated_at>=before_delete from private.customer_portal_event_settings where event_id=event_id_),
       'day deletion advances each affected editor revision and timestamp');
     perform pg_temp.expect_err(format('select public.update_customer_portal_link(%L,%L,gen_random_uuid(),%L,4,''editable'')',
-      team,event_id_,writer),'40001');
+      team,event_id_,writer),'PT409');
   end;
   insert into public.event_days(team_id,event_id,day) values(team,event_id_,day_);
   perform pg_temp.check_8m(not exists(select from private.customer_portal_chat_permissions where link_id=writer and room_id=room)

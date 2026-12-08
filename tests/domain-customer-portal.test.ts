@@ -831,7 +831,7 @@ test('anonymous portal RPCs never attach staff auth or send teamId/eventId/custo
       expectedMessage: '此分享链接无效、已过期或已被主办团队撤销。',
     },
     {
-      error: { code: '40001', message: 'Version mismatch' },
+      error: { code: 'PT409', message: 'Version mismatch' },
       ErrorClass: CustomerPortalConflictError,
     },
     {
@@ -1073,8 +1073,8 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
   ));
   assert.equal(rotateFixture.calls.length, 1);
 
-  // Create link SQL error mapping: 40001 rotation conflict + distinct 23505 duplicate customer name vs active link
-  const rotateConflict = createMockClient(() => ({ data: null, error: { code: '40001', message: 'Link revision changed.' } }));
+  // Create link SQL error mapping: PT409 rotation conflict + distinct 23505 duplicate customer name vs active link
+  const rotateConflict = createMockClient(() => ({ data: null, error: { code: 'PT409', message: 'Link revision changed.' } }));
   await assert.rejects(
     createCustomerPortalLink(
       { client: rotateConflict.client, ...scopeBase },
@@ -1174,7 +1174,7 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
   );
   assert.equal(revoked.status, 'revoked');
 
-  const conflictUpdate = createMockClient(() => ({ data: null, error: { code: '40001' } }));
+  const conflictUpdate = createMockClient(() => ({ data: null, error: { code: 'PT409' } }));
   await assert.rejects(
     updateCustomerPortalLink({ client: conflictUpdate.client, ...scopeBase }, { linkId: LINK_ID, expectedRevision: 1, accessMode: 'editable', expiresAt: null }, OP_ID, controller.signal),
     CustomerPortalConflictError,
@@ -2029,6 +2029,7 @@ test('Edge maps upload failures without exposing internals and cleans up each fa
   for (const [stage, sqlstate, message, status, code, tail] of [
     ['prepare_demand_image_upload','23514','Portal demand image draft quota exceeded.',429,'quota_exceeded',[]],
     ['prepare_demand_image_upload','23514','Adding new demands is disabled for this share link.',403,'policy_disabled',[]],
+    ['prepare_demand_image_upload','PT409','internal SQL',409,'conflict',[]],
     ['prepare_demand_image_upload','40001','internal SQL',409,'conflict',[]],
     ['upload','500',serviceSecret,503,'upload_failed',['abort_demand_image_upload','remove','abort_demand_image_upload']],
     ['finalize_demand_image_upload','42501',VALID_TOKEN,403,'access_denied',['abort_demand_image_upload','remove','abort_demand_image_upload']],
@@ -2185,7 +2186,7 @@ test('personal booth priority uses the supplied operation ID, checks returned ve
   assert.deepEqual(calls[0].args, { p_token: VALID_TOKEN, p_operation_id: OP_ID, p_command: {
     eventBoothId: BOOTH_ID_1, eventDay: input.eventDay, priority: 'must', expectedVersions: input.expectedVersions,
   } });
-  for (const [code, expected] of [['42501', CustomerPortalAccessError], ['23514', CustomerPortalLockedError], ['40001', CustomerPortalConflictError]] as const) {
+  for (const [code, expected] of [['42501', CustomerPortalAccessError], ['23514', CustomerPortalLockedError], ['PT409', CustomerPortalConflictError]] as const) {
     const rpc = createMockClient(() => ({ data: null, error: { code } }));
     await assert.rejects(updateCustomerPortalBoothPriority(rpc.client, VALID_TOKEN, input, signal), expected);
   }

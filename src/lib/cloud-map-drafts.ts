@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, downloadManagedMediaBlob, signManagedMediaPaths } from './media-storage.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, serializeMapTemplateFile, validateMapTemplateFile, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
@@ -381,7 +382,7 @@ function isDraftLocationForeignKeyError(error: DraftRpcError | null): boolean {
 
 function checkDraftError(error: DraftRpcError | null, fallback: string) {
   if (!error) return;
-  if (error.code === '40001') throw new CloudMapDraftConflict();
+  if (isConflictCode(error.code)) throw new CloudMapDraftConflict();
   if (error.code === '42501') throw new Error('当前账号无权操作此团队或活动的地图草稿。');
   if (error.code === '57014') throw new CloudMapDraftTimeoutError();
   if (error.code === '23503') {

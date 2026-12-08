@@ -133,15 +133,15 @@ begin
   begin
     perform public.task_booth_edit(v_team,v_event,v_edit_id,jsonb_set(v_edit,'{expectedEventRevision}','"0"'));
     raise exception 'A stale event revision was accepted.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.task_booth_edit(v_team,v_event,v_edit_id,jsonb_set(v_edit,'{items,0,version}','"2"'));
     raise exception 'A stale task version was accepted.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.task_booth_edit(v_team,v_event,v_edit_id,jsonb_set(v_edit,'{items,1,taskId}',to_jsonb(v_second_task)));
     raise exception 'A booth edit modified a different activity day.';
-  exception when invalid_parameter_value or insufficient_privilege or serialization_failure or check_violation then null; end;
+  exception when invalid_parameter_value or insufficient_privilege or sqlstate 'PT409' or check_violation then null; end;
   begin
     perform public.task_booth_edit(v_team,v_event,v_edit_id,jsonb_set(v_edit,'{items,1,customerName}','"Other customer"'));
     raise exception 'A shared customer demand accepted conflicting customer names.';
