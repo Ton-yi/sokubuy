@@ -1,91 +1,149 @@
-import { useEffect, useRef, useState } from 'react';
-import { Clock3, RotateCw } from 'lucide-react';
-import { ledgerResultLabels } from '../lib/field-reconciliation.ts';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle, ArrowRight, ArrowUpRight, Bookmark, CalendarDays, ChevronDown, ChevronUp, ClipboardPen, Clock3, Eraser,
+  Globe, ImageIcon, Images, Inbox, Layers, ListFilter, LoaderCircle, MapPin, MessageCircle, Package, RotateCw, Scale,
+  SearchX, ShoppingBag, Trash2, Users, X, type LucideIcon,
+} from 'lucide-react';
 import {
   loadTaskActivity, taskActivityFilters, type TaskActivityEntry, type TaskActivityKind, type TaskActivityScope,
   type TaskActivitySubject,
 } from '../lib/field-task-activity-log.ts';
+import {
+  activityFilterOptions, classifyActivityEntry, formatJstTimeParts, formatLoadedCount, formatTaskLocation,
+  getActivityActionLabel, getActorInitial, getTaskMetaBadges, getTaskResultTone, groupEntriesByJstDate,
+  summarizeEntryTasks, type ActivityCategory, type TaskMetaBadgeKey,
+} from '../lib/field-task-activity-log-view.ts';
 import './field-task-activity-log.css';
 
-const time = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-});
-
-const commandLabels: Record<string, string> = {
-  commit_demand_import: '导入任务',
-  task_entry_add: '添加任务',
-  task_booth_edit: '编辑摊位资料与需求',
-  field_add: '追加临时订单',
-  field_claim: '旧版领取记录',
-  field_handoff: '旧版交接记录',
-  field_task_assign: '更新任务指派',
-  field_record: '记录购买结果',
-  field_booth_purchase: '记录摊位购买结果',
-  field_booth_allocate: '分配少货商品',
-  field_booth_complete: '完成摊位任务',
-  field_booth_reopen: '取消摊位任务完成',
-  field_mark: '更新购买标记',
-  field_task_relocate: '调整任务位置',
-  field_task_edit: '编辑商品与摊位',
-  field_task_images: '更新任务图片',
-  field_task_remove: '删除摊位任务',
-  field_comment_add: '发表评论',
-  field_comment_edit: '编辑评论',
-  field_comment_remove: '删除评论',
-  field_reconciliation_propose: '提出补正',
-  field_reconciliation_confirm: '确认对照',
-  field_finalize: '确认正式结算',
-  field_formal_settlement_freeze: '确认并冻结当日结算',
-  field_formal_settlement_propose: '提出结算后更正',
-  field_formal_settlement_propose_transfer: '提出结算后移日',
-  field_formal_settlement_approve: '批准正式结算更正',
-  field_formal_settlement_reject: '驳回正式结算更正',
-  customer_portal_add: '客户自主新增需求',
-  customer_portal_edit: '客户自主编辑需求',
-  customer_portal_remove: '客户自主撤回需求',
+const categoryIcons: Record<ActivityCategory, LucideIcon> = {
+  demand: ClipboardPen,
+  purchase: ShoppingBag,
+  field: MapPin,
+  settlement: Scale,
+  portal: Globe,
+  comment: MessageCircle,
+  removed: Trash2,
 };
 
-function taskContext(task: TaskActivitySubject) {
-  const from = [task.eventDay, task.boothCode].filter(Boolean).join(' · ');
-  const to = [task.toEventDay, task.toBoothCode].filter(Boolean).join(' · ');
-  if (from && to && from !== to) return from + ' → ' + to;
-  return from || to;
+const fieldKindIcons: Partial<Record<TaskActivityKind, LucideIcon>> = {
+  assignment: Users,
+  mark: Bookmark,
+  location: MapPin,
+  images: Images,
+};
+
+const metaIcons: Record<TaskMetaBadgeKey, LucideIcon> = {
+  markCleared: Eraser,
+  quantity: Package,
+  assigneeCount: Users,
+  imageCount: ImageIcon,
+};
+
+function categoryIcon(category: ActivityCategory, kind: TaskActivityKind): LucideIcon {
+  return (category === 'field' && fieldKindIcons[kind]) || categoryIcons[category];
 }
 
-function taskDetails(task: TaskActivitySubject) {
-  const result = task.resultStatus && ledgerResultLabels[task.resultStatus as keyof typeof ledgerResultLabels];
-  return [
-    result,
-    task.markCleared && '清除购买标记',
-    task.quantity !== undefined && `数量 ${task.quantity}`,
-    task.assigneeCount !== undefined && (task.assigneeCount ? `已指派 ${task.assigneeCount} 人` : '清除指派'),
-    task.imageCount !== undefined && `${task.imageCount} 张图片`,
-  ].filter(Boolean).join(' · ');
+function TaskActivityTaskRow({ task, onTask }: { task: TaskActivitySubject; onTask?: (taskId: string) => void }) {
+  const title = task.taskLabel?.trim() || '任务';
+  const taskId = task.taskId;
+  const location = formatTaskLocation(task);
+  const result = getTaskResultTone(task.resultStatus);
+  const badges = getTaskMetaBadges(task);
+  return <li className="fal-task">
+    <div className="fal-task-top">
+      {onTask && taskId ? <button type="button" className="fal-task-link" onClick={() => onTask(taskId)}>
+        <span className="fal-task-text">{title}</span>
+        <ArrowUpRight size={13} aria-hidden="true" className="fal-task-link-icon" />
+      </button> : <strong className="fal-task-name">{title}</strong>}
+      {result && <span className="fal-result" data-tone={result.tone}>{result.label}</span>}
+    </div>
+    {(location.display || badges.length > 0) && <div className="fal-task-meta">
+      {location.isRelocated ? <span className="fal-loc" data-relocated="">
+        <MapPin size={12} aria-hidden="true" />
+        <span className="fal-loc-from">{location.from}</span>
+        <ArrowRight size={12} aria-hidden="true" className="fal-loc-arrow" />
+        <span className="fal-sr-only">调整至</span>
+        <span className="fal-loc-to">{location.to}</span>
+      </span> : location.display && <span className="fal-loc">
+        <MapPin size={12} aria-hidden="true" />
+        <span>{location.display}</span>
+      </span>}
+      {badges.map(badge => {
+        const Icon = metaIcons[badge.key];
+        return <span key={badge.key} className="fal-meta" data-tone={badge.tone}>
+          <Icon size={12} aria-hidden="true" />{badge.label}
+        </span>;
+      })}
+    </div>}
+  </li>;
 }
 
 function TaskActivityTimelineEntry({ entry, onTask }: { entry: TaskActivityEntry; onTask?: (taskId: string) => void }) {
-  return <li className="field-activity-log-entry">
-    <time dateTime={entry.occurredAt}>{time.format(new Date(entry.occurredAt))}</time>
-    <p><strong>{entry.actorName}</strong> · {commandLabels[entry.command] ?? taskActivityFilters[entry.kind]}</p>
-    {entry.tasks.length > 0 && <ul className="field-activity-log-tasks">{entry.tasks.map((task, index) => {
-      const title = task.taskLabel ?? '任务';
-      const taskId = task.taskId;
-      const context = taskContext(task);
-      const details = taskDetails(task);
-      return <li key={`${taskId ?? title}:${index}`}>
-        {onTask && taskId ? <button type="button" className="field-activity-log-task-link"
-          onClick={() => onTask(taskId)}>{title}</button> : <strong>{title}</strong>}
-        {(context || details) && <span>{[context, details].filter(Boolean).join('　')}</span>}
-      </li>;
-    })}</ul>}
-    {entry.taskCount > entry.tasks.length && <small>另有 {entry.taskCount - entry.tasks.length} 项任务</small>}
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const classification = classifyActivityEntry(entry);
+  const action = getActivityActionLabel(entry);
+  const time = formatJstTimeParts(entry.occurredAt);
+  const summary = summarizeEntryTasks(entry, expanded);
+  const CategoryIcon = categoryIcon(classification.category, entry.kind);
+  return <li className="fal-entry" data-category={classification.category}
+    data-destructive={classification.isDestructive || undefined}>
+    <span className="fal-rail" aria-hidden="true">
+      <span className="fal-node" data-tone={classification.tone} aria-hidden="true" />
+    </span>
+    <time className="fal-time" dateTime={entry.occurredAt} title={time.fullText}>{time.timeText}</time>
+    <div className="fal-card">
+      <div className="fal-head">
+        <span className="fal-avatar" aria-hidden="true">{getActorInitial(entry.actorName)}</span>
+        <p className="fal-who">
+          <strong className="fal-actor">{entry.actorName}</strong>
+          <span className="fal-action">
+            {classification.isCustomerPortal && classification.isDestructive &&
+              <Trash2 size={12} aria-hidden="true" className="fal-action-icon" />}
+            {action}
+          </span>
+        </p>
+        <span className="fal-badge" data-tone={classification.tone}>
+          <CategoryIcon size={12} aria-hidden="true" />{classification.label}
+        </span>
+      </div>
+      {summary.visibleTasks.length > 0 && <ul id={listId} className="fal-tasks">
+        {summary.visibleTasks.map((task, index) =>
+          <TaskActivityTaskRow key={`${task.taskId ?? task.taskLabel ?? '任务'}:${index}`} task={task} onTask={onTask} />)}
+      </ul>}
+      {summary.isCollapsible && <button type="button" className="fal-toggle" aria-expanded={expanded} aria-controls={listId}
+        onClick={() => setExpanded(value => !value)}>
+        {expanded
+          ? <><ChevronUp size={14} aria-hidden="true" />收起明细</>
+          : <><ChevronDown size={14} aria-hidden="true" />展开其余 {summary.hiddenLoadedCount} 项（共 {entry.tasks.length} 项）</>}
+      </button>}
+      {summary.unloadedCount > 0 && <p className="fal-batch-more">
+        <Layers size={13} aria-hidden="true" />另有 {summary.unloadedCount} 项未展开明细
+      </p>}
+    </div>
   </li>;
+}
+
+function TaskActivitySkeleton() {
+  return <div className="fal-skeleton" aria-hidden="true">
+    {[0, 1, 2].map(row => <div key={row} className="fal-skel-row">
+      <span className="fal-rail"><span className="fal-node" data-tone="muted" /></span>
+      <span className="fal-skel-time fal-shimmer" />
+      <div className="fal-skel-card">
+        <div className="fal-skel-head">
+          <span className="fal-skel-avatar fal-shimmer" />
+          <span className="fal-skel-bar fal-skel-bar--md fal-shimmer" />
+        </div>
+        <span className="fal-skel-bar fal-skel-bar--lg fal-shimmer" />
+        {row !== 1 && <span className="fal-skel-bar fal-skel-bar--sm fal-shimmer" />}
+      </div>
+    </div>)}
+  </div>;
 }
 
 type Props = TaskActivityScope & { taskId?: string; refreshKey?: number; onTask?: (taskId: string) => void };
 
-export default function FieldTaskActivityLog(props: Props) {
+export default function FieldTaskActivityLog(props: TaskActivityScope & { taskId?: string; refreshKey?: number; onTask?: (taskId: string) => void }) {
   const { userId, teamId, eventId, eventDay, taskId } = props;
   return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}`} {...props} />;
 }
@@ -99,6 +157,8 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, tas
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const prevRefreshKey = useRef(refreshKey);
+  const dayIdBase = useId();
+  const groups = useMemo(() => groupEntriesByJstDate(entries), [entries]);
 
   useEffect(() => {
     if (prevRefreshKey.current === refreshKey) return;
@@ -143,25 +203,75 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, tas
   }
 
   return <section className="field-activity-log" aria-label="任务操作记录" aria-busy={loading}>
-    <div className="field-activity-log-toolbar">
-      <label>事件类型<select value={kind ?? ''} onChange={event => reset(event.target.value as TaskActivityKind || null)}>
-        <option value="">全部事件</option>
-        {Object.entries(taskActivityFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
-      <button type="button" className="secondary" onClick={() => reset(kind)} disabled={loading}
-        aria-label="刷新操作记录"><RotateCw size={16} aria-hidden="true" />刷新</button>
+    <div className="fal-toolbar">
+      <div className="fal-filters" role="group" aria-label="事件类型筛选">
+        {activityFilterOptions.map(option => {
+          const active = option.value === kind;
+          return <button key={option.value ?? 'all'} type="button" className="fal-pill" aria-pressed={active}
+            onClick={() => { if (!active) reset(option.value); }}>{option.label}</button>;
+        })}
+      </div>
+      <button type="button" className="fal-refresh" onClick={() => reset(kind)} disabled={loading}
+        data-loading={loading || undefined} aria-label="刷新操作记录">
+        <RotateCw size={15} aria-hidden="true" className="fal-refresh-icon" /><span>刷新</span>
+      </button>
     </div>
-    <p className="field-activity-log-timezone"><Clock3 size={14} aria-hidden="true" />日本时间{eventDay ? ` · ${eventDay} 的任务` : ''}</p>
-    {entries.length > 0 && <ol className="field-activity-log-timeline">
-      {entries.map(entry => <TaskActivityTimelineEntry entry={entry} key={entry.revision} onTask={onTask} />)}
-    </ol>}
-    {loading && <p role="status" className="field-activity-log-message">正在读取操作记录…</p>}
-    {error && <div className="field-error" role="alert">
-      {error} <button type="button" className="secondary" onClick={() => setRefresh(value => value + 1)}>重试</button>
+
+    <div className="fal-status">
+      <span className="fal-chip" data-tone="neutral"><Clock3 size={12} aria-hidden="true" />日本时间 (JST)</span>
+      {eventDay && <span className="fal-chip" data-tone="neutral">
+        <CalendarDays size={12} aria-hidden="true" /><span className="fal-chip-text">{eventDay} 的任务</span>
+      </span>}
+      {kind && <button type="button" className="fal-chip fal-chip-button" data-tone="accent" onClick={() => reset(null)}
+        aria-label={`清除筛选：${taskActivityFilters[kind]}`}>
+        <ListFilter size={12} aria-hidden="true" /><span className="fal-chip-text">{taskActivityFilters[kind]}</span>
+        <X size={12} aria-hidden="true" />
+      </button>}
+      {entries.length > 0 && <span className="fal-count">{formatLoadedCount(entries.length, Boolean(nextBefore))}</span>}
+    </div>
+
+    {groups.length > 0 && <div className="fal-timeline">
+      {groups.map(group => {
+        const labelId = `${dayIdBase}-${group.dateKey}`;
+        return <div key={group.dateKey} className="fal-day" role="group" aria-labelledby={labelId}>
+          <div className="fal-day-head">
+            <CalendarDays size={14} aria-hidden="true" className="fal-day-icon" />
+            <span id={labelId} className="fal-day-label">{group.dateLabel}</span>
+            <span className="fal-day-count">{group.entries.length} 条</span>
+          </div>
+          <ol className="fal-entries">
+            {group.entries.map(entry => <TaskActivityTimelineEntry entry={entry} key={entry.revision} onTask={onTask} />)}
+          </ol>
+        </div>;
+      })}
     </div>}
-    {!loading && !error && entries.length === 0 && <p className="field-activity-log-message">{taskId && nextBefore
-      ? '当前页没有这项任务的操作。' : '暂无符合条件的操作记录。'}</p>}
-    {!loading && !error && nextBefore && <button type="button" className="secondary field-activity-log-more"
-      onClick={() => setBefore(nextBefore)}>查看更多</button>}
+
+    {loading && entries.length === 0 && <div className="fal-initial">
+      <p role="status" className="fal-loading">
+        <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />正在读取操作记录…
+      </p>
+      <TaskActivitySkeleton />
+    </div>}
+    {loading && entries.length > 0 && <p role="status" className="fal-loading fal-paging">
+      <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />正在读取操作记录…
+    </p>}
+
+    {error && <div className="fal-error" role="alert">
+      <AlertCircle size={16} aria-hidden="true" className="fal-error-icon" />
+      <p className="fal-error-text">{error}</p>
+      <button type="button" className="fal-retry" onClick={() => setRefresh(value => value + 1)}>
+        <RotateCw size={13} aria-hidden="true" />重试
+      </button>
+    </div>}
+
+    {!loading && !error && entries.length === 0 && <div className="fal-empty">
+      <span className="fal-empty-icon" aria-hidden="true">{kind ? <SearchX size={20} /> : <Inbox size={20} />}</span>
+      <p className="fal-empty-text">{taskId && nextBefore ? '当前页没有这项任务的操作。' : '暂无符合条件的操作记录。'}</p>
+      {kind !== null && <button type="button" className="fal-ghost" onClick={() => reset(null)}>查看全部事件</button>}
+    </div>}
+
+    {!loading && !error && nextBefore && <button type="button" className="fal-more" onClick={() => setBefore(nextBefore)}>
+      查看更多<ChevronDown size={15} aria-hidden="true" />
+    </button>}
   </section>;
 }
