@@ -90,12 +90,21 @@ import {
   type CustomerPortalIntakeLinkPayloadInput,
 } from '../lib/customer-portal-intake.ts';
 import {
+  applyProfileExpiryToLinkEditor,
+  defaultExpiryDaysToLinkExpiryState,
+  eventSettingsExpiryConfirmationError,
   expiryDaysToState,
+  profileExpiryMatchesEventSettings,
+  resolveEventSettingsProfileExpiry,
   resolveExpiryDays,
+  resolveLinkEditorPresetExpiry,
   resolveProfileExactDateTimeForEvent,
   sanitizeCrossEventNoticeImages,
   tryResolveExpiryDays,
+  type EventSettingsPendingExpiryConfirmation,
+  type EventSettingsPreservedPresetExpiry,
   type ExpiryDaysChoice,
+  type PreservedLinkPresetExpiry,
 } from '../lib/customer-portal-settings.ts';
 import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
 import { ChildLinkExpiryTabs, FrostedDateTimePicker } from './FrostedDateTimePicker.tsx';
@@ -476,14 +485,6 @@ function validateNoticeInput(notice: CustomerPortalNoticeInput): string | null {
   if (!body && !notice.images?.length) return '请填写告知正文或添加附图。';
   if ([...body].length > 4000) return '告知正文最多 4000 个字符。';
   return null;
-}
-
-function defaultExpiryDaysToLinkExpiry(days: number | null): { expiry: Expiry; custom: string } {
-  const fallback = new Date(Date.now() + 14 * DAY_MS).toISOString();
-  if (days === null) return { expiry: 'none', custom: fallback };
-  if (days === 7) return { expiry: '7d', custom: fallback };
-  if (days === 30) return { expiry: '30d', custom: fallback };
-  return { expiry: 'custom', custom: new Date(Date.now() + days * DAY_MS).toISOString() };
 }
 
 function summarizeNoticeShort(
@@ -1585,12 +1586,13 @@ function realtimeSummary(allow: boolean, locked: boolean) {
 }
 
 function initialRules({ eventSettings: defaults, chatRooms }: RuleContext, link?: CustomerPortalLinkSummary) {
-  const mapped = defaultExpiryDaysToLinkExpiry(defaults.defaultExpiryDays);
+  const mapped = defaultExpiryDaysToLinkExpiryState(defaults.defaultExpiryDays);
   const chatCustom = link?.chatPermissionsOverride ?? Boolean(link?.chatPermissions.length);
   return {
     accessMode: link?.accessMode ?? defaults.defaultAccessMode,
     expiry: (link ? 'keep' : mapped.expiry) as EditExpiry,
     customExpiry: mapped.custom,
+    preservedPresetExpiry: (link ? null : mapped.preservedPresetExpiry) as PreservedLinkPresetExpiry | null,
     realtime: link?.allowRealtimeImportOverride ?? null,
     cutoff: link?.cutoffLocked ?? false,
     policyMode: (link?.fieldPolicyOverride ? 'custom' : 'inherit') as OverrideChoice,
@@ -1713,53 +1715,23 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
   const keepExactAt = rules.expiry === 'keep' && link?.expiresAt && isValidIsoDateTime(link.expiresAt)
     ? link.expiresAt
     : null;
-  const presetExpiryMode: CustomerPortalProfileExpiryMode =
-    rules.expiry === 'none' ? 'never'
-    : rules.expiry === '7d' || rules.expiry === '30d' ? 'days'
-    : rules.expiry === 'custom' ? 'exact_datetime'
-    : keepExactAt ? 'exact_datetime' : 'never';
-  const presetDefaultExpiryDays = rules.expiry === '7d' ? 7 : rules.expiry === '30d' ? 30 : null;
-  const presetExpiryExactAt = rules.expiry === 'custom' ? customExpiryIso : keepExactAt;
+  const presetExpiry = resolveLinkEditorPresetExpiry({
+    expiry: rules.expiry,
+    customExpiryIso,
+    keepExactAt,
+    preservedPresetExpiry: rules.preservedPresetExpiry,
+  });
   const applyProfile = (profile: CustomerPortalProfile) => {
-    const mode: CustomerPortalProfileExpiryMode = profile.expiryMode
-      ?? (profile.defaultExpiryDays != null ? 'days' : 'never');
-    let expiry: Expiry;
-    let customExpiry = rules.customExpiry;
-    if (mode === 'exact_datetime') {
-      const res = resolveProfileExactDateTimeForEvent({
-        exactAt: profile.expiryExactAt,
-        profileEventId: profile.sourceEventId,
-        currentEventId: scope.eventId,
-        currentEventEndsAt: context.eventEndsAt,
-      });
-      if (res.resolvedAt) {
-        expiry = 'custom';
-        customExpiry = res.resolvedAt;
-      } else {
-        expiry = 'none';
-      }
-      setAdaptedExpiryNote(res.adaptedToEventEnd
-        ? (res.resolvedAt
-          ? '原跨活动设定档的具体截止时间已过，已自动适配为本活动结束时间。'
-          : '原跨活动设定档的具体截止时间已过，且本活动未设结束时间，暂调整为不设期限。')
-        : '');
-    } else if (mode === 'until_event_end') {
-      setAdaptedExpiryNote('');
-      if (context.eventEndsAt && isValidIsoDateTime(context.eventEndsAt)) {
-        expiry = 'custom';
-        customExpiry = context.eventEndsAt;
-      } else {
-        expiry = 'none';
-      }
-    } else {
-      setAdaptedExpiryNote('');
-      const mapped = defaultExpiryDaysToLinkExpiry(mode === 'days' ? profile.defaultExpiryDays : null);
-      expiry = mapped.expiry;
-      customExpiry = mapped.custom;
-    }
+    const resolvedExpiry = applyProfileExpiryToLinkEditor(profile, {
+      currentEventId: scope.eventId,
+      currentEventEndsAt: context.eventEndsAt,
+      fallbackCustomExpiry: rules.customExpiry,
+    });
+    setAdaptedExpiryNote(resolvedExpiry.adaptedExpiryNote);
     const safeImages = sanitizeCrossEventNoticeImages(profile.notice.images, profile.sourceEventId, scope.eventId);
     uploads.retain(safeImages);
-    patch({ accessMode: profile.accessMode, expiry, customExpiry,
+    patch({ accessMode: profile.accessMode, expiry: resolvedExpiry.expiry, customExpiry: resolvedExpiry.customExpiry,
+      preservedPresetExpiry: resolvedExpiry.preservedPresetExpiry,
       realtime: profile.allowRealtimeImport, cutoff: profile.cutoffLocked, policyMode: 'custom',
       policy: cloneFieldPolicy(profile.fieldPolicy), showProductQuickPresets: profile.showProductQuickPresets,
       noticeMode: 'custom', notice: { ...toNoticeInput(profile.notice), images: safeImages },
@@ -1769,7 +1741,10 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
     uploads.retain();
     setAdaptedExpiryNote('');
     const next = initialRules(context);
-    if (link) next.expiry = 'keep';
+    if (link) {
+      next.expiry = 'keep';
+      next.preservedPresetExpiry = null;
+    }
     setRules(next);
   };
   const select = (profile: CustomerPortalProfile | null, inherit: boolean) => {
@@ -1780,8 +1755,12 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
     }
     applyProfile(profile);
   };
-  const days = rules.expiry === 'none' ? null : rules.expiry === '7d' ? 7 : rules.expiry === '30d' ? 30
-    : rules.expiry === 'custom' ? Math.ceil((Date.parse(rules.customExpiry) - Date.now()) / DAY_MS) : undefined;
+  const days = rules.preservedPresetExpiry?.mode === 'days'
+    ? rules.preservedPresetExpiry.days
+    : rules.preservedPresetExpiry?.mode === 'until_event_end'
+      ? undefined
+      : rules.expiry === 'none' ? null : rules.expiry === '7d' ? 7 : rules.expiry === '30d' ? 30
+        : rules.expiry === 'custom' ? Math.ceil((Date.parse(rules.customExpiry) - Date.now()) / DAY_MS) : undefined;
   const isPureInherit = rules.policyMode === 'inherit' && rules.noticeMode === 'inherit' && rules.chatMode === 'inherit'
     && rules.realtime === null && !rules.cutoff
     && rules.accessMode === defaults.defaultAccessMode
@@ -1790,8 +1769,8 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
     <PortalPolicyPresetBar key={scopeKind} scope={scope} profiles={context.teamProfiles} scopeKind={scopeKind}
       selectedId={preset?.profileId ?? null} loadedPreset={preset}
       mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode}
-      expiryMode={presetExpiryMode} expiryExactAt={presetExpiryExactAt}
-      defaultExpiryDays={context.supportsPortalV050Controls ? presetDefaultExpiryDays : days}
+      expiryMode={presetExpiry.expiryMode} expiryExactAt={presetExpiry.expiryExactAt}
+      defaultExpiryDays={context.supportsPortalV050Controls ? presetExpiry.defaultExpiryDays : days}
       supportsPortalV050Controls={context.supportsPortalV050Controls}
       policy={policyForSubmit(policy, context.supportsPriorityControls)} notice={notice} allowRealtimeImport={value.allowRealtimeImportOverride ?? defaults.allowRealtimeImport}
       cutoffLocked={rules.cutoff} defaultChatPermissions={grants}
@@ -1809,12 +1788,21 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
       <section className="portal-page__flat-section">
         <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
         <AccessControl value={rules.accessMode} onChange={accessMode => patch({ accessMode })} idPrefix={id} disabled={busy} />
-        <ExpiryControl disabled={busy} value={rules.expiry} onChange={expiry => patch({ expiry })} custom={rules.customExpiry}
-          onCustomChange={customExpiry => patch({ customExpiry })} includeKeep={Boolean(link)} idPrefix={id}
+        <ExpiryControl disabled={busy} value={rules.expiry}
+          onChange={expiry => { if (expiry !== rules.expiry) patch({ expiry, preservedPresetExpiry: null }); }}
+          custom={rules.customExpiry}
+          onCustomChange={customExpiry => patch({ customExpiry, preservedPresetExpiry: null })} includeKeep={Boolean(link)} idPrefix={id}
           defaultAnchorIso={context.eventEndsAt} eventStartDate={context.eventStartDate} eventEndDate={context.eventEndDate}
           keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? '保持当前（已过期）' : '保持当前到期时间'}
           keepHint={link?.expiresAt && !isFuture(link.expiresAt)
             ? `原到期时间：${formatTime(link.expiresAt)}（已过期，不调整则维持过期）` : undefined} />
+        {rules.preservedPresetExpiry && (
+          <small className="portal-page__hint" role="status">
+            {rules.preservedPresetExpiry.mode === 'days'
+              ? `当前沿用「${rules.preservedPresetExpiry.days} 天」相对有效期（未改到期时间时更新设定档将保留该相对天数）。`
+              : '当前沿用设定档「直到活动结束」（未改到期时间时更新设定档将保留该模式）。'}
+          </small>
+        )}
       </section>
       {supportsStage8fControls && <section className="portal-page__flat-section">
         <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
@@ -3501,6 +3489,7 @@ function EventSettingsPanel({
   supportsPublicIntake,
   chatRooms,
   eventPriorityMode,
+  eventEndsAt = null,
   onProfileChange,
   onDirtyChange,
   onSaved,
@@ -3517,6 +3506,7 @@ function EventSettingsPanel({
   supportsPublicIntake: boolean;
   chatRooms: RuleContext['chatRooms'];
   eventPriorityMode: EventPriorityMode;
+  eventEndsAt?: string | null;
   onProfileChange: ProfileChange;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (settings: CustomerPortalEventSettings) => void;
@@ -3528,6 +3518,8 @@ function EventSettingsPanel({
   const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(eventSettings.defaultAccessMode);
   const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>(initialExpiry.choice);
   const [customDays, setCustomDays] = useState<string>(initialExpiry.customDays);
+  const [preservedPresetExpiry, setPreservedPresetExpiry] = useState<EventSettingsPreservedPresetExpiry | null>(null);
+  const [pendingExpiryConfirmation, setPendingExpiryConfirmation] = useState<EventSettingsPendingExpiryConfirmation | null>(null);
   const [allowRealtimeImport, setAllowRealtimeImport] = useState<boolean>(eventSettings.allowRealtimeImport);
   const [cutoffLocked, setCutoffLocked] = useState<boolean>(eventSettings.cutoffLocked);
   const [showProductQuickPresets, setShowProductQuickPresets] = useState<boolean>(eventSettings.showProductQuickPresets);
@@ -3545,7 +3537,8 @@ function EventSettingsPanel({
   );
   const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(() =>
     profiles.find(p => p.profileId === eventSettings.sourceProfileId
-      && p.accessMode === eventSettings.defaultAccessMode && p.defaultExpiryDays === eventSettings.defaultExpiryDays
+      && p.accessMode === eventSettings.defaultAccessMode
+      && profileExpiryMatchesEventSettings(p, eventSettings.defaultExpiryDays)
       && (!supportsStage8mControls || sameCustomerPortalChatPermissions(p.defaultChatPermissions, eventSettings.defaultChatPermissions))
       && (!supportsPublicIntake || sameCustomerPortalIntakeDefaults(p.intakeDefaults, eventSettings.intakeDefaults))
       && sameCustomerPortalFieldPolicy(p.fieldPolicy, eventSettings.fieldPolicy)
@@ -3615,13 +3608,18 @@ function EventSettingsPanel({
     (settings: CustomerPortalEventSettings) => {
       const expiryState = expiryDaysToState(settings.defaultExpiryDays);
       uploads.retain(settings.notice.images);
-      setLoadedPreset(previous => previous?.profileId === settings.sourceProfileId ? previous : null);
+      setLoadedPreset(previous =>
+        previous && previous.profileId === settings.sourceProfileId
+        && profileExpiryMatchesEventSettings(previous, settings.defaultExpiryDays)
+          ? previous : null);
       setBaseSettings(settings);
       setChatGrants(activeGrants(settings.defaultChatPermissions, chatRooms));
       setIntakeDefaults(normalizeIntakeDefaults(settings.intakeDefaults));
       setAccessMode(settings.defaultAccessMode);
       setExpiryChoice(expiryState.choice);
       setCustomDays(expiryState.customDays);
+      setPreservedPresetExpiry(null);
+      setPendingExpiryConfirmation(null);
       setAllowRealtimeImport(settings.allowRealtimeImport);
       setCutoffLocked(settings.cutoffLocked);
       setShowProductQuickPresets(settings.showProductQuickPresets);
@@ -3647,9 +3645,19 @@ function EventSettingsPanel({
     uploads.retain(safeImages);
     setLoadedPreset(profile);
     setAccessMode(profile.accessMode);
-    const expiryState = expiryDaysToState(profile.defaultExpiryDays);
-    setExpiryChoice(expiryState.choice);
-    setCustomDays(expiryState.customDays);
+    const expiryResolution = resolveEventSettingsProfileExpiry(profile, {
+      currentEventId: scope.eventId,
+      currentEventEndsAt: eventEndsAt,
+    });
+    if (expiryResolution.kind === 'direct') {
+      setExpiryChoice(expiryResolution.choice);
+      setCustomDays(expiryResolution.customDays);
+      setPreservedPresetExpiry(null);
+      setPendingExpiryConfirmation(null);
+    } else {
+      setPreservedPresetExpiry(expiryResolution.preservedPresetExpiry);
+      setPendingExpiryConfirmation(expiryResolution.confirmation);
+    }
     setChatGrants(activeGrants(profile.defaultChatPermissions, chatRooms));
     setIntakeDefaults(normalizeIntakeDefaults(profile.intakeDefaults));
     setAllowRealtimeImport(profile.allowRealtimeImport);
@@ -3683,6 +3691,11 @@ function EventSettingsPanel({
     event.preventDefault();
     if (busy || submitting.current || serverDrifted) return;
     setError('');
+
+    if (pendingExpiryConfirmation) {
+      setError(eventSettingsExpiryConfirmationError(pendingExpiryConfirmation));
+      return;
+    }
 
     let defaultExpiryDays: number | null;
     try {
@@ -3796,6 +3809,8 @@ function EventSettingsPanel({
                 disabled={busy}
                 onClick={() => {
                   setLoadedPreset(null);
+                  setPreservedPresetExpiry(null);
+                  setPendingExpiryConfirmation(null);
                   setSourceProfileId(null);
                   setSourceProfileName(null);
                   setError('');
@@ -3849,8 +3864,10 @@ function EventSettingsPanel({
       <div className="portal-page__settings-body">
         <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" scopeKind="existing_customer"
           selectedId={loadedPreset?.profileId ?? sourceProfileId} loadedPreset={loadedPreset}
-          accessMode={accessMode} defaultExpiryDays={resolvedDays === 'invalid' ? undefined : resolvedDays}
-          expiryMode={resolvedDays === 'invalid' ? undefined : resolvedDays === null ? 'never' : 'days'}
+          accessMode={accessMode}
+          defaultExpiryDays={preservedPresetExpiry ? null : (resolvedDays === 'invalid' ? undefined : resolvedDays)}
+          expiryMode={preservedPresetExpiry ? preservedPresetExpiry.mode : (resolvedDays === 'invalid' ? undefined : resolvedDays === null ? 'never' : 'days')}
+          expiryExactAt={preservedPresetExpiry ? preservedPresetExpiry.exactAt : null}
           supportsPortalV050Controls={supportsPortalV050Controls}
           defaultChatPermissions={defaultChatGrantList} supportsStage8mControls={supportsStage8mControls}
           policy={policyForSubmit(fieldPolicy, supportsPriorityControls)} notice={normalizedNotice}
@@ -3859,15 +3876,25 @@ function EventSettingsPanel({
           showProductQuickPresets={showProductQuickPresets}
           supportsProductQuickPresets={supportsProductQuickPresets}
           intakeDefaults={intakeDefaults} supportsPublicIntake={supportsPublicIntake}
-          disabled={busy || resolvedDays === 'invalid'} onChange={onProfileChange}
+          disabled={busy || (!preservedPresetExpiry && resolvedDays === 'invalid')} onChange={onProfileChange}
           onRefresh={onRefresh} onBusyChange={setPresetBusy}
           onSelect={profile => {
             if (profile) applyProfileToForm(profile);
-            else { setLoadedPreset(null); setSourceProfileId(null); setSourceProfileName(null); }
+            else {
+              setLoadedPreset(null);
+              setPreservedPresetExpiry(null);
+              setPendingExpiryConfirmation(null);
+              setSourceProfileId(null);
+              setSourceProfileName(null);
+            }
           }}
           onTrack={profile => {
             uploads.commit(profile?.notice.images);
             setLoadedPreset(profile);
+            if (!profile) {
+              setPreservedPresetExpiry(null);
+              setPendingExpiryConfirmation(null);
+            }
             setSourceProfileId(profile?.profileId ?? null);
             setSourceProfileName(profile?.name ?? null);
           }} />
@@ -3884,13 +3911,72 @@ function EventSettingsPanel({
               />
               <DefaultExpiryDaysControl
                 value={expiryChoice}
-                onChange={setExpiryChoice}
+                onChange={next => {
+                  setExpiryChoice(next);
+                  setPendingExpiryConfirmation(null);
+                  setPreservedPresetExpiry(null);
+                  setError('');
+                }}
                 customDays={customDays}
-                onCustomDaysChange={setCustomDays}
+                onCustomDaysChange={next => {
+                  setCustomDays(next);
+                  setPendingExpiryConfirmation(null);
+                  setPreservedPresetExpiry(null);
+                  setError('');
+                }}
                 idPrefix={`${id}-event`}
                 disabled={busy}
               />
             </div>
+            {pendingExpiryConfirmation && (
+              <div className="portal-page__error portal-page__error-row" role="alert">
+                <span>
+                  所选设定档「{pendingExpiryConfirmation.profileName}」的有效期为
+                  {pendingExpiryConfirmation.mode === 'exact_datetime'
+                    ? (pendingExpiryConfirmation.targetAt
+                      ? `「指定具体日期时间（${formatTime(pendingExpiryConfirmation.targetAt)}${pendingExpiryConfirmation.adaptedToEventEnd ? '，已适配为本活动结束时间' : ''}）」`
+                      : '「指定具体日期时间」')
+                    : (pendingExpiryConfirmation.targetAt
+                      ? `「直到活动结束（${formatTime(pendingExpiryConfirmation.targetAt)}）」`
+                      : '「直到活动结束」')}
+                  ，但活动默认规则仅支持按相对天数或不设期限保存。为避免新链接失去截止时间，未改为「不设期限」；请确认或调整上方「默认有效期」后再保存。
+                </span>
+                <div className="portal-page__banner-actions">
+                  {pendingExpiryConfirmation.suggestedDays !== null && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      scene="crisp"
+                      disabled={busy}
+                      onClick={() => {
+                        const next = expiryDaysToState(pendingExpiryConfirmation.suggestedDays);
+                        setExpiryChoice(next.choice);
+                        setCustomDays(next.customDays);
+                        setPendingExpiryConfirmation(null);
+                        setPreservedPresetExpiry(null);
+                        setError('');
+                      }}
+                    >
+                      按约 {pendingExpiryConfirmation.suggestedDays} 天填入
+                    </Button>
+                  )}
+                  {resolvedDays !== 'invalid' && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      scene="crisp"
+                      disabled={busy}
+                      onClick={() => {
+                        setPendingExpiryConfirmation(null);
+                        setError('');
+                      }}
+                    >
+                      维持当前默认（{daysSummary(resolvedDays)}）
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </section>
           <section className="portal-page__flat-section">
             <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
@@ -4021,7 +4107,7 @@ function EventSettingsPanel({
             size="sm"
             scene="crisp"
             loading={saving}
-            disabled={busy || serverDrifted || resolvedDays === 'invalid' || (!isDirty && baseSettings.configured)}
+            disabled={busy || serverDrifted || resolvedDays === 'invalid' || Boolean(pendingExpiryConfirmation) || (!isDirty && baseSettings.configured)}
           >
             <Save size={14} aria-hidden="true" />
             保存活动默认规则
@@ -5227,6 +5313,7 @@ export default function CustomerPortalLinksPage({
                 supportsPublicIntake={Boolean(data.supportsPublicIntake)}
                 chatRooms={data.chatRooms}
                 eventPriorityMode={effectiveEventPriorityMode}
+                eventEndsAt={data.eventEndsAt ?? null}
                 onProfileChange={onProfileChange}
                 onDirtyChange={setSettingsDirty}
                 onRefresh={() => void refresh()}
