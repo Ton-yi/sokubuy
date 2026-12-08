@@ -17,7 +17,7 @@ import { operationId } from '../lib/id.ts';
 import { readMapDrafts, readMapDraftVersions, removeLocalMapDraft } from '../lib/map-drafts.ts';
 import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, migrateLocalMapDrafts,
   saveCloudMapDraft, CloudMapDraftConflict, CloudMapDraftLocationError, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
-import { reconcileTemplateLocation, resolveImportedTemplateLocation, syncEditableDraftLocation } from '../lib/map-draft-location.ts';
+import { isActivityBoundDraft, reconcileTemplateLocation, resolveImportedTemplateLocation, syncEditableDraftLocation } from '../lib/map-draft-location.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
 import {
@@ -102,6 +102,10 @@ function newEdit(file: MapTemplateFile, location?: TemplateLocation, image?: Tem
 
 function draftLocation(draft: { location?: TemplateLocation } | null | undefined) {
   return draft?.location ? `${draft.location.venueName} · ${draft.location.hallName}` : undefined;
+}
+
+function draftAutosaveKey(draft: { id: string; revision: number }): string {
+  return `${draft.id}:${draft.revision}`;
 }
 
 function WorkspaceDialog({ title, children, busy, onClose }: { title: string; children: ReactNode; busy: boolean; onClose: () => void }) {
@@ -192,7 +196,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const saveInFlight = useRef(false);
   const mutationRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
   const saveToLibraryRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
-  const autosaveBlocked = useRef(false);
+  const autosaveBlockedFor = useRef<string | null>(null);
   const failedLiveFile = useRef<MapTemplateFile | undefined>(undefined);
   const history = useRef<EditHistory | undefined>(undefined);
   const versionRequest = useRef<AbortController>(undefined);
@@ -353,7 +357,6 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }, [templateScope, activityScope]);
 
   const activeDirectory = catalogLoading ? undefined : catalog;
-  useEffect(() => { autosaveBlocked.current = false; }, [edit?.id, edit?.revision]);
   useEffect(() => {
     if (!activeDirectory) return;
     const syncedLocation = reconcileTemplateLocation(location, activeDirectory);
@@ -372,7 +375,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         ? { ...current, location: syncedEdit.edit.location, hallId: syncedEdit.edit.hallId, venueId: syncedEdit.edit.venueId }
         : current);
       if (syncedEdit.status === 'cleared') {
-        autosaveBlocked.current = true;
+        autosaveBlockedFor.current = draftAutosaveKey(edit);
         notify('原会场或展厅已变更或移除，已清空位置，请重新选择会场与展厅后保存。');
       }
     }
@@ -422,10 +425,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }, [workspaceOpen, mode, edit?.id, autoSave, fileValidationError]);
   useEffect(() => {
     if (!workspaceOpen || fileValidationError || !edit?.liveDirty || (mode === 'template' && !autoSave) || busy || syncing || editingCell || dialog ||
-      autosaveBlocked.current || failedLiveFile.current === edit.file) return;
+      autosaveBlockedFor.current === draftAutosaveKey(edit) || failedLiveFile.current === edit.file) return;
     const timer = window.setTimeout(() => saveOnTimer('booth'), boothSyncDelay);
     return () => window.clearTimeout(timer);
-  }, [workspaceOpen, mode, autoSave, edit?.id, edit?.file, edit?.liveDirty, busy, syncing, editingCell, dialog, fileValidationError]);
+  }, [workspaceOpen, mode, autoSave, edit?.id, edit?.revision, edit?.file, edit?.liveDirty, busy, syncing, editingCell, dialog, fileValidationError]);
   useEffect(() => {
     if (!dirty && !editingCell) return;
     function beforeUnload(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ''; }
@@ -492,14 +495,17 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setExitConfirm(null);
     setDialog(null);
     const opened = editSaved(draft);
-    const syncedEdit = opened && activeDirectory
-      ? syncEditableDraftLocation(opened, activeDirectory, draft?.location).edit
-      : opened;
+    const synced = opened && activeDirectory
+      ? syncEditableDraftLocation(opened, activeDirectory, draft?.location)
+      : undefined;
+    const syncedEdit = synced ? synced.edit : opened;
+    autosaveBlockedFor.current = synced?.status === 'cleared' && syncedEdit ? draftAutosaveKey(syncedEdit) : null;
     const syncedLocation = reconcileTemplateLocation(syncedEdit?.location ?? null, activeDirectory).location;
     setEdit(syncedEdit);
     setLocation(syncedLocation);
     setError('');
-    setNotice('');
+    if (synced?.status === 'cleared') notify('原会场或展厅已变更或移除，已清空位置，请重新选择会场与展厅后保存。');
+    else setNotice('');
     setTool('select');
     setMainMenuOpen(false);
     fitCanvas();
@@ -596,7 +602,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       setError('所选会场或展厅已失效或不属于当前团队，请重新选择会场与展厅。');
       return;
     }
-    autosaveBlocked.current = false;
+    autosaveBlockedFor.current = null;
     failedLiveFile.current = undefined;
     setLocation(synced.location);
     setEdit({ ...edit, location: synced.location, dirty: true });
@@ -655,8 +661,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     try {
       const imported = await readTemplateImport(file, includeImage.current);
       const synced = resolveImportedTemplateLocation(location, activeDirectory);
+      const created = newEdit(imported.template, synced.location ?? undefined, imported.image);
+      autosaveBlockedFor.current = synced.status === 'cleared' ? draftAutosaveKey(created) : null;
       setLocation(synced.location);
-      setEdit(newEdit(imported.template, synced.location ?? undefined, imported.image));
+      setEdit(created);
       if (synced.status === 'cleared') {
         notify(imported.image
           ? '已导入模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
@@ -715,7 +723,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   async function persist(reason: SaveReason = 'manual'): Promise<Draft | undefined> {
     if ((mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates) || !edit || fileValidationError || busy || editingCell || dialog === 'exit' || !drafts || saveInFlight.current) return;
     if (!edit.dirty && !edit.localOnly) return;
-    if (reason !== 'manual' && (dialog || autosaveBlocked.current || !edit.dirty)) return;
+    if (reason !== 'manual' && (dialog || autosaveBlockedFor.current === draftAutosaveKey(edit) || !edit.dirty)) return;
     const live = reason === 'booth' || (reason === 'interval' && Boolean(edit.liveDirty));
     const target = mode;
     const targetScope = cloudScopes[target];
@@ -725,7 +733,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       const savedLocation = drafts[target].find(draft => draft.id === edit.id)?.location;
       const syncedForSave = syncEditableDraftLocation(edit, activeDirectory, savedLocation);
       if (syncedForSave.status === 'cleared') {
-        autosaveBlocked.current = true;
+        autosaveBlockedFor.current = draftAutosaveKey(edit);
         if (live) failedLiveFile.current = edit.file;
         setLocation(null);
         setCreateLocation(null);
@@ -782,17 +790,26 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     } catch (cause) {
       if (!currentRequest()) return;
       if (cause instanceof CloudMapDraftConflict || cause instanceof CloudMapDraftLocationError) {
-        autosaveBlocked.current = true;
+        autosaveBlockedFor.current = draftAutosaveKey(edit);
       }
-      if (cause instanceof CloudMapDraftLocationError && target === 'template') {
-        setLocation(null);
-        setCreateLocation(null);
-        setEdit(current => current?.id === edit.id
-          ? { ...current, location: undefined, hallId: undefined, venueId: undefined }
-          : current);
+      if (cause instanceof CloudMapDraftLocationError) {
+        if (!isActivityBoundDraft(edit)) {
+          setLocation(null);
+          setCreateLocation(null);
+          setEdit(current => current?.id === edit.id
+            ? { ...current, location: undefined, hallId: undefined, venueId: undefined }
+            : current);
+        }
         if (templateReadAllowed) {
           void loadMapCatalog(client, templateCloudScope).then(directory => {
             if (latestOperationScope.current === request.owner) setCatalog(directory);
+          }).catch(() => { /* Best-effort directory refresh after server-side hall mismatch. */ });
+        } else if (activityCloudScope && capabilities?.canEditActivity) {
+          void loadActivityMapAssets(client, activityCloudScope).then(({ catalog: directory, templates }) => {
+            if (latestOperationScope.current === request.owner) {
+              setCatalog(directory);
+              setDrafts(current => current ? { ...current, template: templates } : current);
+            }
           }).catch(() => { /* Best-effort directory refresh after server-side hall mismatch. */ });
         }
       }
@@ -1362,8 +1379,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     if (mode !== 'template' || !edit || locked || imageUnavailable) return;
     const name = [...edit.file.name].slice(0, 194).join('');
     const synced = resolveImportedTemplateLocation(edit.location, activeDirectory);
+    const created = newEdit({ ...edit.file, name: `${name}（副本）` }, synced.location ?? undefined, edit.image);
+    autosaveBlockedFor.current = synced.status === 'cleared' ? draftAutosaveKey(created) : null;
     setLocation(synced.location);
-    setEdit(newEdit({ ...edit.file, name: `${name}（副本）` }, synced.location ?? undefined, edit.image));
+    setEdit(created);
     notify(synced.status === 'cleared'
       ? '已复制当前模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
       : '已复制当前模板和底图，请保存副本。');
@@ -1397,6 +1416,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const savedLocation = drafts?.[mode].find(draft => draft.id === edit.id)?.location;
     const syncedEdit = syncEditableDraftLocation({ ...edit, location: version.location }, activeDirectory, savedLocation);
     const restoredLocation = syncedEdit.edit.location;
+    if (syncedEdit.status === 'cleared') {
+      autosaveBlockedFor.current = draftAutosaveKey(edit);
+    }
     setEdit({ ...edit, file: version.file, location: restoredLocation, hallId: syncedEdit.edit.hallId, venueId: syncedEdit.edit.venueId,
       image: version.image, imageHash: version.imageHash, imagePath: version.imagePath, dirty: true });
     setLocation(reconcileTemplateLocation(restoredLocation ?? null, activeDirectory).location);
@@ -1460,7 +1482,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   function discardAndClearUnsavedDraft(exitingEdit: Edit) {
     versionRequest.current?.abort();
-    autosaveBlocked.current = false;
+    autosaveBlockedFor.current = null;
     failedLiveFile.current = undefined;
     creationFromManager.current = false;
     resetHistory();
@@ -1513,8 +1535,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   function discardChangesToSaved(closeAfter: boolean) {
     versionRequest.current?.abort();
-    const wasConflict = autosaveBlocked.current;
-    autosaveBlocked.current = false;
+    const wasConflict = Boolean(edit && autosaveBlockedFor.current === draftAutosaveKey(edit));
+    autosaveBlockedFor.current = null;
     failedLiveFile.current = undefined;
     setEditingCell(false);
     setEditorResetKey(key => key + 1);

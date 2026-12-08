@@ -3,6 +3,7 @@ import test from 'node:test';
 import { generateBoothUnits } from '../src/domain/booths.ts';
 import type { BoothCell, NumberingRule, Rect } from '../src/domain/types.ts';
 import {
+  isActivityBoundDraft,
   reconcileTemplateLocation,
   resolveImportedTemplateLocation,
   syncEditableDraftLocation,
@@ -65,11 +66,44 @@ test('reconcileTemplateLocation and resolveImportedTemplateLocation clear archiv
 test('syncEditableDraftLocation clears archived cloud halls and unsaved imports while preserving legacy unassigned labels', () => {
   const legacyLocation = { venueId: venueB, venueName: '旧本机会场', hallId: hallArchived, hallName: '旧本机展厅' };
 
-  // Pre-cloud unassigned draft (revision > 0, no hallId) keeps its unchanged historical label.
+  // Pre-cloud unassigned draft (revision > 0, no hallId) keeps its unchanged historical label,
+  // even when its historical hallId collides with an active cloud hall under a different name.
   const legacySaved = { revision: 3, location: legacyLocation };
   const preserved = syncEditableDraftLocation(legacySaved, directory, legacyLocation);
   assert.equal(preserved.status, 'unchanged');
   assert.equal(preserved.edit, legacySaved);
+
+  const collidingLegacyLocation = { venueId: venueA, venueName: '旧会场名', hallId: hallA, hallName: '历史本地展厅名' };
+  const collidingLegacySaved = { revision: 3, location: collidingLegacyLocation };
+  const preservedCollision = syncEditableDraftLocation(collidingLegacySaved, directory, collidingLegacyLocation);
+  assert.equal(preservedCollision.status, 'unchanged');
+  assert.equal(preservedCollision.edit, collidingLegacySaved);
+  assert.deepEqual(preservedCollision.edit.location, collidingLegacyLocation);
+
+  // Explicitly reassigning that unassigned legacy draft to a cloud hall (distinct from savedLocation) reconciles normally.
+  const explicitlyChosen = {
+    revision: 3,
+    location: { venueId: venueA, venueName: '旧会场名', hallId: hallA, hallName: '東456' },
+  };
+  const reconciledExplicit = syncEditableDraftLocation(explicitlyChosen, directory, collidingLegacyLocation);
+  assert.equal(reconciledExplicit.status, 'renamed');
+  assert.deepEqual(reconciledExplicit.edit.location, {
+    venueId: venueA,
+    venueName: '東京ビッグサイト（新）',
+    hallId: hallA,
+    hallName: '東456（更名）',
+  });
+
+  // Restoring an older version from a deleted hall while current draft belongs to hallA clears the stale hall.
+  const restoredFromDeletedHall = syncEditableDraftLocation(
+    { revision: 5, venueId: venueA, hallId: hallA, location: legacyLocation },
+    directory,
+    { venueId: venueA, venueName: '東京ビッグサイト（新）', hallId: hallA, hallName: '東456（更名）' },
+  );
+  assert.equal(restoredFromDeletedHall.status, 'cleared');
+  assert.equal(restoredFromDeletedHall.edit.location, undefined);
+  assert.equal(restoredFromDeletedHall.edit.hallId, undefined);
+  assert.equal(restoredFromDeletedHall.edit.venueId, undefined);
 
   // Newly imported draft (revision === 0) carrying a stale/legacy hall must clear its location.
   const importedDraft = { revision: 0, location: legacyLocation };
@@ -103,6 +137,10 @@ test('syncEditableDraftLocation clears archived cloud halls and unsaved imports 
 
   // Saved activity-bound draft keeps its hall binding intact if absent from active directory, while still refreshing renames.
   const eventId = '10000000-0000-4000-8000-000000000077';
+  assert.equal(isActivityBoundDraft({ revision: 0, eventId, location: legacyLocation }), false);
+  assert.equal(isActivityBoundDraft({ revision: 2, eventId, hallId: hallA, location: legacyLocation }), true);
+  assert.equal(isActivityBoundDraft({ revision: 2, eventId, hallId: hallA, localOnly: true, location: legacyLocation }), false);
+
   const archivedActivityDraft = {
     revision: 2,
     eventId,

@@ -109,6 +109,9 @@ export function syncEditableDraftLocation<T extends EditableLocationDraft>(
   savedLocation?: TemplateLocation,
 ): { edit: T; status: TemplateLocationSyncStatus } {
   if (!edit.location) return { edit, status: 'empty' };
+  if (shouldPreserveLegacyUnassignedLocation(edit, savedLocation)) {
+    return { edit, status: 'unchanged' };
+  }
   const synced = reconcileTemplateLocation(edit.location, directory);
   if (synced.status === 'unchanged' || synced.status === 'empty') {
     return { edit, status: synced.status };
@@ -123,7 +126,7 @@ export function syncEditableDraftLocation<T extends EditableLocationDraft>(
       status: 'renamed',
     };
   }
-  if (shouldPreserveLegacyUnassignedLocation(edit, savedLocation) || isActivityBoundDraft(edit)) {
+  if (isActivityBoundDraft(edit)) {
     return { edit, status: 'unchanged' };
   }
   return {
