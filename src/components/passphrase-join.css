@@ -1,0 +1,388 @@
+/* ==========================================================================
+   Personal home — unified "凭合言葉加入" card
+   ========================================================================== */
+
+.access-panel.join-card {
+  gap: 18px;
+}
+
+.join-card-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'icon title tabs'
+    'icon subtitle tabs';
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.join-card-icon {
+  grid-area: icon;
+  align-self: start;
+}
+
+.join-card-heading {
+  grid-area: title;
+  margin: 0;
+  font-size: 1.08rem;
+  line-height: 1.35;
+  color: var(--ui-ink);
+  min-width: 0;
+}
+
+.join-card-subtitle {
+  grid-area: subtitle;
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--ui-ink-muted);
+  min-width: 0;
+}
+
+/* --- Header top-right scope tabs (团队 / 活动 ▾) ------------------------- */
+.join-scope-tabs {
+  grid-area: tabs;
+  align-self: start;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-seg-bg);
+  border: var(--ui-seg-border);
+  flex-shrink: 0;
+}
+
+.join-scope-tab,
+.join-scope-activity-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.join-scope-tab {
+  padding: 0 12px;
+  border-radius: var(--ui-seg-item-radius);
+}
+
+.join-scope-tab:hover:not(:disabled),
+.join-scope-activity-caret:hover:not(:disabled) {
+  color: var(--ui-ink);
+}
+
+.join-scope-tab:disabled,
+.join-scope-activity-caret:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.join-scope-tab[data-active] {
+  background-color: var(--ui-seg-active-bg);
+  color: var(--ui-seg-active-fg);
+  font-weight: 600;
+  box-shadow: var(--ui-seg-active-shadow);
+}
+
+.join-scope-activity {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--ui-seg-item-radius);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.join-scope-activity[data-active] {
+  background-color: var(--ui-seg-active-bg);
+  box-shadow: var(--ui-seg-active-shadow);
+}
+
+.join-scope-activity[data-active] .join-scope-activity-main,
+.join-scope-activity[data-active] .join-scope-activity-caret {
+  color: var(--ui-seg-active-fg);
+}
+
+.join-scope-activity[data-active] .join-scope-activity-main {
+  font-weight: 600;
+}
+
+.join-scope-activity-main {
+  padding: 0 4px 0 12px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.join-scope-activity-caret {
+  min-width: 26px;
+  padding: 0 7px 0 3px;
+  border-radius: 0 var(--ui-seg-item-radius) var(--ui-seg-item-radius) 0;
+}
+
+.join-scope-caret-icon {
+  flex-shrink: 0;
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.join-scope-activity[data-open] .join-scope-caret-icon,
+[data-popup-open] .join-scope-caret-icon {
+  transform: rotate(180deg);
+}
+
+.join-scope-menu {
+  min-width: 232px;
+}
+
+.join-scope-menu-item {
+  align-items: flex-start;
+  padding-block: 8px;
+}
+
+.join-scope-menu-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.join-scope-menu-row > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--ui-ink-secondary);
+}
+
+.join-scope-menu-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.join-scope-menu-text strong {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.join-scope-menu-text small {
+  font-size: 0.7rem;
+  line-height: 1.45;
+  color: var(--ui-ink-muted);
+}
+
+.join-card-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+/* --- Scope explainer ---------------------------------------------------- */
+.join-scope-explainer {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.join-scope-explainer > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.join-scope-explainer[data-scope='event'] {
+  border-color: var(--ui-info-border);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+}
+
+.join-scope-explainer[data-scope='day'] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+/* --- Fields ------------------------------------------------------------- */
+.join-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.join-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 24px;
+}
+
+.join-field-label > label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.join-status-tag,
+.join-ghost-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  border-radius: 999px;
+}
+
+.join-status-tag {
+  padding: 2px 8px;
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+  border: 1px solid var(--ui-ok-border);
+}
+
+.join-ghost-link {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.join-ghost-link:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft);
+}
+
+.join-ghost-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* --- Countdown + submit -------------------------------------------------- */
+.join-countdown {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-md);
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  font-size: 0.8rem;
+}
+
+.join-countdown strong {
+  font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
+  min-width: 2ch;
+  text-align: center;
+}
+
+.join-card-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.join-submit {
+  min-width: 180px;
+}
+
+@media (max-width: 650px) {
+  .join-card-header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'icon title tabs'
+      'subtitle subtitle subtitle';
+    column-gap: 9px;
+    row-gap: 8px;
+  }
+
+  .join-card-icon {
+    width: 32px;
+    height: 32px;
+    align-self: center;
+  }
+
+  .join-card-heading {
+    font-size: 0.98rem;
+  }
+
+  .join-scope-tabs {
+    align-self: center;
+  }
+
+  .join-scope-tab {
+    padding: 0 9px;
+    font-size: 0.76rem;
+    min-height: 30px;
+  }
+
+  .join-scope-activity-main {
+    padding: 0 3px 0 9px;
+  }
+
+  .join-scope-activity-caret {
+    min-width: 24px;
+    min-height: 30px;
+    padding: 0 6px 0 2px;
+  }
+
+  .join-card-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+  }
+
+  .join-submit {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 360px) {
+  .join-card-header {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'icon title'
+      'tabs tabs'
+      'subtitle subtitle';
+  }
+
+  .join-scope-tabs {
+    justify-self: end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .join-scope-caret-icon {
+    transition: none;
+  }
+}

@@ -1,84 +1,502 @@
+/* ==========================================================================
+   Event Day Access — Crisp Glass tokens (shared look with access-passphrases)
+   ========================================================================== */
+
 .day-access-panel {
   display: grid;
-  gap: 12px;
-}
-
-.day-access-panel h3,
-.day-access-heading,
-.day-access-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.day-access-heading,
-.day-access-list > li {
-  justify-content: space-between;
-}
-
-.day-access-form,
-.day-access-actions {
-  flex-wrap: wrap;
-}
-
-.day-access-form {
-  display: flex;
-  align-items: end;
-  gap: 12px;
-}
-
-.day-access-form label,
-.day-access-date,
-.day-access-card,
-.day-access-grant {
-  display: grid;
-  gap: 6px;
+  gap: 14px;
+  min-width: 0;
+  color: var(--ui-ink);
 }
 
 .day-access-panel h3,
 .day-access-panel h4,
 .day-access-panel p,
-.day-access-list {
+.day-access-list,
+.day-invite-list,
+.day-access-chips {
   margin: 0;
 }
 
-.day-access-panel .day-access-list {
-  list-style: none;
-  padding: 0;
-}
-
-.day-access-list > li {
+.day-access-panel > h3 {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding-block: 8px;
-  border-bottom: 1px solid var(--ui-border-hairline);
+  gap: 8px;
+  font-size: 0.98rem;
 }
 
-.day-access-list > li > div:first-child {
+.day-access-panel > h3 > svg {
+  color: var(--ui-accent);
+  flex-shrink: 0;
+}
+
+/* --- Heading ------------------------------------------------------------ */
+.day-access-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.day-access-titles {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.day-access-titles h3 {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.day-access-badge {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  border: 1px solid var(--ui-accent-soft-border);
+}
+
+.day-access-subtitle,
+.day-access-muted {
+  font-size: 0.77rem;
+  line-height: 1.6;
+  color: var(--ui-ink-muted);
+}
+
+.day-access-subtitle {
+  margin-top: 2px !important;
+}
+
+.day-access-error,
+.day-access-message {
+  font-size: 0.8rem;
+  line-height: 1.6;
+  border-radius: var(--ui-r-md);
+  padding: 9px 12px;
+}
+
+.day-access-error {
+  color: var(--ui-danger-fg);
+  background-color: var(--ui-danger-bg);
+  border: 1px solid var(--ui-danger-border);
+}
+
+.day-access-message {
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+  border: 1px solid var(--ui-ok-border);
+}
+
+/* --- Per-day invite rows -------------------------------------------------- */
+.day-invite-list {
+  list-style: none;
+  padding: 0;
   display: grid;
-  gap: 4px;
+  gap: 10px;
+}
+
+.day-invite-row {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-low);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.day-invite-row[data-enabled] {
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-strong);
+}
+
+.day-invite-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+
+.day-invite-head strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.day-access-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+  background-color: var(--ui-surface-high);
+}
+
+.day-access-status[data-tone='ok'] {
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+  border-color: var(--ui-ok-border);
+}
+
+.day-invite-code {
+  display: grid;
+  gap: 8px;
   min-width: 0;
 }
 
 .day-access-code {
+  display: block;
+  min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-all;
   user-select: all;
+  padding: 9px 12px;
+  border-radius: var(--ui-r-md);
+  border: 1px dashed var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-ink);
   font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.86rem;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+}
+
+@media (max-width: 440px) {
+  .day-access-code {
+    padding: 8px 10px;
+    font-size: 0.72rem;
+    letter-spacing: 0;
+  }
+}
+
+.day-invite-copy,
+.day-access-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.day-access-danger-ghost {
+  color: var(--ui-danger-fg) !important;
+}
+
+.day-access-danger-ghost:hover:not(:disabled) {
+  background-color: var(--ui-danger-bg) !important;
+}
+
+/* --- Member grants ------------------------------------------------------ */
+.day-access-section-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 6px;
+  font-size: 0.84rem;
+  color: var(--ui-ink-secondary);
+}
+
+.day-access-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 10px;
+}
+
+.day-access-card,
+.day-access-grant {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.day-access-member {
+  padding: 12px 14px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.day-access-member-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.day-access-member-head h4 {
+  font-size: 0.88rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.day-access-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.day-access-chips {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day-access-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  overflow: hidden;
+}
+
+.day-access-chip[data-active] {
+  border-color: var(--ui-ok-border);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.day-access-chip-label {
+  padding: 5px 4px 5px 11px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
-.day-access-check {
-  display: flex;
+.day-access-chip-label em {
+  font-style: normal;
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.day-access-chip-action {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-left: 1px solid var(--ui-border-hairline);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.day-access-chip-action:hover:not(:disabled) {
+  background-color: color-mix(in oklch, currentColor 10%, transparent);
+}
+
+.day-access-chip-action:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .day-access-grant {
   justify-items: start;
 }
 
-.day-access-error {
-  color: var(--ui-danger-fg);
+.day-access-grant fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.day-access-grant legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 0.76rem;
+  color: var(--ui-ink-muted);
+}
+
+.day-access-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day-access-pill {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row;
+  max-width: 100%;
+}
+
+.day-access-pill input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.day-access-pill span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.day-access-pill span svg {
+  display: none;
+}
+
+.day-access-pill input:checked + span {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+}
+
+.day-access-pill input:checked + span svg {
+  display: inline;
+}
+
+.day-access-pill input:focus-visible + span {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.day-access-pill input:disabled + span {
+  opacity: 0.55;
+}
+
+/* --- Join form (legacy JoinEventDay) ------------------------------------ */
+.day-access-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.day-access-input {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 0.8rem;
+}
+
+.day-access-input input,
+.day-access-date select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  padding: 8px 12px;
+  background-color: var(--ui-surface-lowest);
+  color: inherit;
+  font: inherit;
+}
+
+.day-access-mono {
+  font-family: var(--ui-font-mono) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Roster / reminders --------------------------------------------------- */
+.day-access-date {
+  display: grid;
+  gap: 6px;
+  max-width: 320px;
+  font-size: 0.78rem;
+  color: var(--ui-ink-muted);
+}
+
+.day-access-panel .day-access-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+}
+
+.day-access-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  font-size: 0.84rem;
+}
+
+.day-access-list > li:last-child {
+  border-bottom: 0;
+}
+
+.day-access-list > li > div:first-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.day-access-list > li span,
+.day-access-list > li time {
+  color: var(--ui-ink-muted);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.day-access-panel :focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 650px) {
+  .day-invite-row,
+  .day-access-member {
+    padding: 11px 12px;
+  }
+
+  .day-invite-copy > *,
+  .day-access-actions > * {
+    flex: 1 1 auto;
+  }
+
+  .day-access-date {
+    max-width: none;
+  }
 }

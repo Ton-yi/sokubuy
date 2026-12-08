@@ -7,6 +7,8 @@ import {
   ChevronDown,
   ClipboardList,
   FileInput,
+  FlaskConical,
+  Images,
   LayoutDashboard,
   Link2,
   ListTodo,
@@ -87,7 +89,7 @@ import { ActivitySettingsPanel } from './ActivityManagementPanel.tsx';
 import EventMembers from './EventMembers.tsx';
 import TeamMembers from './TeamMembers.tsx';
 import TeamRoutePermissions from './TeamRoutePermissions.tsx';
-import { EventDayAccessManager, EventDayReminders, EventDayRoster, JoinEventDay } from './EventDayAccess.tsx';
+import { EventDayAccessManager, EventDayReminders, EventDayRoster } from './EventDayAccess.tsx';
 import EventMaps from './EventMaps.tsx';
 import CloudDemandImport from './CloudDemandImport.tsx';
 import CloudFixtureSetup from './CloudFixtureSetup.tsx';
@@ -2483,28 +2485,36 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
       {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && dayScope.days.length > 0 && canManageEvent &&
         <EventDayAccessManager key={`day-access:${user.id}:${selectedEvent.id}`} client={client} userId={user.id} teamId={selectedTeam.id}
-          eventId={selectedEvent.id} days={dayScope.days} onAccessChange={refreshDayScope} />}
+          eventId={selectedEvent.id} eventName={selectedEvent.name} days={dayScope.days} onAccessChange={refreshDayScope} />}
       {teamPage && teamSection === 'events' && canCreateEvent && <details className="panel environment-practice"><summary>云端演练工具</summary>
         <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
           userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
           onReady={openCloudFixture} onBusyChange={onFixtureBusy} />
       </details>}
     </>}
-    {profilePage && personalSection === 'home' && client && user && !loading && <JoinEventDay client={client} userId={user.id} onJoined={joinedByPassphrase} />}
     {!managementOnly && client && user && !loading && ((profilePage && personalSection === 'home') || (teamPage && teamSection === 'members' && canCreateEvent)) &&
       <TeamEventAccessPanel key={`access:${user.id}:${workspaceLocation?.eventId ?? workspaceLocation?.teamId ?? 'profile'}`}
         client={client} userId={user.id} mode={profilePage ? 'join' : 'settings'}
         settingsDraftCache={accessSettingsDraftCache.current}
         teamId={teamPage ? selectedTeam?.id : undefined}
         refreshKey={reload} disabled={busy && !accessBusy} onJoined={joinedByPassphrase}
+        defaultDisplayName={profilePage && user ? accountDisplayName(user) : undefined}
         onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
-    {profilePage && personalSection === 'home' && user && !loading && <details className="panel environment-practice">
-      <summary>本机演练</summary>
-      <p>在这台设备上练习订单导入和购买记录。</p>
-      <div className="environment-home-links">
-        <a className="text-button" href="#fixture">订单图片演练</a>
-        <a className="text-button" href="#import">需求导入演练</a>
-        <InstallApp />
+    {profilePage && personalSection === 'home' && user && !loading && <details className="panel environment-practice environment-practice-home">
+      <summary>
+        <span className="environment-practice-icon" aria-hidden="true"><FlaskConical size={18} /></span>
+        <span className="environment-practice-titles">
+          <strong>本机演练</strong>
+          <small>在当前设备离线练习订单导入与现场购买</small>
+        </span>
+        <ChevronDown className="environment-practice-chevron" size={18} aria-hidden="true" />
+      </summary>
+      <div className="environment-practice-body">
+        <div className="environment-home-links">
+          <a className="environment-practice-link" href="#fixture"><Images size={15} aria-hidden="true" />订单图片演练</a>
+          <a className="environment-practice-link" href="#import"><FileInput size={15} aria-hidden="true" />需求导入演练</a>
+          <InstallApp />
+        </div>
       </div>
     </details>}
   </div>, { wide: !managementOnly && Boolean(selectedEvent && canManageEvent && eventSection === 'portal') });
