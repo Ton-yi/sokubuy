@@ -12,6 +12,18 @@ import {
   type PlatformAiSettings,
   type TweetAiProviderEnv,
 } from '../supabase/functions/tweet-ai-autofill/providers.ts';
+
+type EdgeHandlerFactory = (deps: {
+  service: SupabaseClient | null;
+  caller: (jwt: string) => SupabaseClient;
+  env?: TweetAiProviderEnv;
+  fetchImpl?: typeof fetch;
+}) => (request: Request) => Promise<Response>;
+
+const edgeMod = await import(new URL('../supabase/functions/tweet-ai-autofill/index.ts', import.meta.url).href) as {
+  createTweetAiAutofillHandler: EdgeHandlerFactory;
+};
+const { createTweetAiAutofillHandler } = edgeMod;
 import {
   PLATFORM_AI_MODELS,
   PlatformSuperAdminError,
@@ -493,4 +505,239 @@ test('frontend platform-super-admin RPC callers map PT409 conflicts, 42501 denia
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('tweet-ai-autofill handler wires platform_channel_status access control and global AI routing settings', async () => {
+  const EVENT_ID = '22222222-2222-4222-8222-222222222222';
+  const RESERVATION_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const SUPER_ADMIN_ID = '33333333-3333-4333-8333-333333333333';
+  const REGULAR_USER_ID = '44444444-4444-4444-8444-444444444444';
+  const PORTAL_TOKEN = 'b'.repeat(64);
+  const CANARY_GEMINI = 'AIza-SUPER-SECRET-DIRECT-CANARY-999';
+  const CANARY_TR = 'tr-SUPER-SECRET-GATEWAY-CANARY-888';
+
+  const platformSettingsRow = {
+    modelOrder: ['kimi', 'gemini', 'openai', 'agnes'],
+    enabledModels: ['kimi', 'gemini'],
+    defaultChannelOrder: ['tokenrouter', 'direct'],
+    channelOrderByModel: { gemini: ['direct', 'tokenrouter'] },
+    modelOverrides: {
+      kimi: { tokenRouterModel: 'moonshotai/kimi-k2.5-super-override' },
+      gemini: { directModel: 'gemini-3.5-flash-preview' },
+    },
+    version: 3,
+    updatedAt: '2026-12-09T01:00:00Z',
+    updatedBy: SUPER_ADMIN_ID,
+  };
+
+  const providerRequests: Array<{ url: string; body: string }> = [];
+
+  const service = {
+    async rpc(name: string, args?: Record<string, unknown>) {
+      if (name === 'tweet_ai_check_platform_super_admin') {
+        return { data: args?.p_user_id === SUPER_ADMIN_ID, error: null };
+      }
+      if (name === 'tweet_ai_get_platform_settings') {
+        return { data: platformSettingsRow, error: null };
+      }
+      if (name === 'tweet_ai_resolve_context') {
+        return {
+          data: {
+            actorKind: args?.p_actor_kind ?? 'member',
+            teamId: TEAM_ID,
+            eventId: EVENT_ID,
+            eventName: 'Comiket Test',
+            eventStatus: 'active',
+            portalLinkId: null,
+            canUseAi: true,
+            denyReason: null,
+            aiEnabled: true,
+            allowedModels: ['kimi', 'gemini', 'openai', 'agnes'],
+            allowVision: true,
+            allowCatalogImageUpload: true,
+            days: ['2026-12-30'],
+            halls: [],
+            contextHash: 'a'.repeat(64),
+            quota: {
+              monthlyLimit: 500,
+              usedCalls: 2,
+              remainingCalls: 498,
+              usageYm: '2026-12',
+              hourlyLimit: 60,
+              hourlyUsed: 1,
+              totalLimit: null,
+              totalUsed: null,
+            },
+          },
+          error: null,
+        };
+      }
+      if (name === 'tweet_ai_reserve_quota') {
+        return {
+          data: {
+            reservationId: RESERVATION_ID,
+            monthlyLimit: 500,
+            usedCalls: 3,
+            remainingCalls: 497,
+            usageYm: '2026-12',
+            hourlyLimit: 60,
+            hourlyUsed: 2,
+            totalLimit: null,
+            totalUsed: null,
+          },
+          error: null,
+        };
+      }
+      if (name === 'tweet_ai_finalize_quota') {
+        return {
+          data: {
+            reservationId: RESERVATION_ID,
+            status: 'committed',
+            monthlyLimit: 500,
+            usedCalls: 3,
+            remainingCalls: 497,
+            usageYm: '2026-12',
+            hourlyLimit: 60,
+            hourlyUsed: 2,
+            totalLimit: null,
+            totalUsed: null,
+          },
+          error: null,
+        };
+      }
+      if (name === 'tweet_ai_match_booth') {
+        return { data: { matched: false }, error: null };
+      }
+      throw new Error(`Unexpected RPC in handler integration test: ${name}`);
+    },
+  } as unknown as SupabaseClient;
+
+  const caller = (jwt: string) => ({
+    auth: {
+      async getUser() {
+        if (jwt === 'jwt-super') return { data: { user: { id: SUPER_ADMIN_ID } }, error: null };
+        if (jwt === 'jwt-regular') return { data: { user: { id: REGULAR_USER_ID } }, error: null };
+        return { data: { user: null }, error: { message: 'invalid jwt' } };
+      },
+    },
+  }) as unknown as SupabaseClient;
+
+  const env = makeEnv({
+    GEMINI_API_KEY: CANARY_GEMINI,
+    KIMI_API_KEY: 'sk-kimi-direct-secret-777',
+    OPENAI_API_KEY: 'sk-openai-direct-secret-666',
+    TOKENROUTER_API_KEY: CANARY_TR,
+  });
+
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const body = typeof init?.body === 'string' ? init.body : '';
+    providerRequests.push({ url, body });
+    return Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              eventDay: '2026-12-30',
+              hallId: null,
+              hallName: null,
+              boothCode: 'A-01a',
+              circleName: '测试社团',
+              boothNotice: null,
+              products: [{ name: '新刊套装', referenceUnitPriceMinor: 1500, quantity: 1, selected: true }],
+            }),
+          },
+        },
+      ],
+    });
+  };
+
+  const handler = createTweetAiAutofillHandler({ service, caller, env, fetchImpl });
+
+  // 1. platform_channel_status rejects unauthenticated, portal token, and regular authenticated users
+  const anonRes = await handler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'platform_channel_status' }),
+  }));
+  assert.equal(anonRes.status, 401);
+
+  const portalRes = await handler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': PORTAL_TOKEN },
+    body: JSON.stringify({ action: 'platform_channel_status' }),
+  }));
+  assert.equal(portalRes.status, 403);
+
+  const regularRes = await handler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-regular' },
+    body: JSON.stringify({ action: 'platform_channel_status' }),
+  }));
+  assert.equal(regularRes.status, 403);
+
+  // 2. platform_channel_status succeeds for super-admin, respects platform settings, and leaks ZERO keys
+  const superRes = await handler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-super' },
+    body: JSON.stringify({ action: 'platform_channel_status' }),
+  }));
+  assert.equal(superRes.status, 200);
+  const superText = await superRes.text();
+  assert.ok(!superText.includes(CANARY_GEMINI), 'Must never leak GEMINI_API_KEY');
+  assert.ok(!superText.includes(CANARY_TR), 'Must never leak TOKENROUTER_API_KEY');
+  assert.ok(!superText.includes('sk-kimi-direct-secret-777'), 'Must never leak KIMI_API_KEY');
+  const decodedStatus = decodePlatformChannelStatusResponse(JSON.parse(superText));
+  assert.equal(decodedStatus.tokenRouterKeyConfigured, true);
+  assert.deepEqual(decodedStatus.slots.map(s => s.id), ['kimi', 'gemini', 'openai', 'agnes']);
+  assert.equal(decodedStatus.slots[0].activeChannel, 'tokenrouter');
+  assert.equal(decodedStatus.slots[0].tokenrouter.effectiveModel, 'moonshotai/kimi-k2.5-super-override');
+  assert.equal(decodedStatus.slots[1].activeChannel, 'direct');
+  assert.equal(decodedStatus.slots[1].direct.effectiveModel, 'gemini-3.5-flash-preview');
+  assert.equal(decodedStatus.slots[2].enabled, false);
+
+  // 3. capabilities honors platform modelOrder and enabledModels (openai & agnes excluded; kimi before gemini)
+  const capRes = await handler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-regular' },
+    body: JSON.stringify({ action: 'capabilities', teamId: TEAM_ID, eventId: EVENT_ID }),
+  }));
+  assert.equal(capRes.status, 200);
+  const capBody = await capRes.json();
+  assert.deepEqual(capBody.models.map((m: { id: string }) => m.id), ['kimi', 'gemini']);
+
+  // 4. parse blocks globally disabled openai model with 400 model_unavailable
+  const disabledParseRes = await handler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-regular' },
+    body: JSON.stringify({
+      action: 'parse',
+      teamId: TEAM_ID,
+      eventId: EVENT_ID,
+      modelId: 'openai',
+      manualText: 'A-01a 新刊 1500円',
+    }),
+  }));
+  assert.equal(disabledParseRes.status, 400);
+  const disabledParseBody = await disabledParseRes.json();
+  assert.equal(disabledParseBody.code, 'model_unavailable');
+
+  // 5. parse routes kimi through TokenRouter first using the platform model override
+  const kimiParseRes = await handler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-regular' },
+    body: JSON.stringify({
+      action: 'parse',
+      teamId: TEAM_ID,
+      eventId: EVENT_ID,
+      modelId: 'kimi',
+      includeVision: false,
+      manualText: 'A-01a 测试社团 新刊套装 1500円',
+    }),
+  }));
+  assert.equal(kimiParseRes.status, 200);
+  assert.equal(providerRequests.length, 1);
+  assert.ok(providerRequests[0].url.startsWith('https://api.tokenrouter.com/v1/'), `Expected tokenrouter route, got ${providerRequests[0].url}`);
+  const sentPayload = JSON.parse(providerRequests[0].body);
+  assert.equal(sentPayload.model, 'moonshotai/kimi-k2.5-super-override');
 });

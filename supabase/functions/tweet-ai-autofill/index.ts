@@ -19,7 +19,10 @@ import {
   getConfiguredTweetAiProviders,
   isTweetAiModelId,
   normalizeParsedDraft,
+  normalizePlatformAiSettings,
+  probeTweetAiChannelStatus,
   TweetAiProviderError,
+  type PlatformAiSettings,
   type TweetAiHallContext,
   type TweetAiModelId,
   type TweetAiParsedDraft,
@@ -583,6 +586,16 @@ function mergeUpdatedQuota(
   };
 }
 
+async function loadPlatformAiSettings(service: SupabaseClient): Promise<PlatformAiSettings | null> {
+  try {
+    const { data, error } = await service.rpc('tweet_ai_get_platform_settings');
+    if (error || !data || !isRecord(data)) return null;
+    return normalizePlatformAiSettings(data);
+  } catch {
+    return null;
+  }
+}
+
 export function createTweetAiAutofillHandler({
   service,
   caller,
@@ -639,13 +652,43 @@ export function createTweetAiAutofillHandler({
         throw new HttpError(400, 'invalid_request', 'Invalid JSON request body.');
       }
 
-      if (!isRecord(body) || (body.action !== 'capabilities' && body.action !== 'parse')) {
+      if (
+        !isRecord(body)
+        || (body.action !== 'capabilities' && body.action !== 'parse' && body.action !== 'platform_channel_status')
+      ) {
         throw new HttpError(400, 'invalid_request', 'Unsupported action.');
       }
 
       const hasRawManualImages = Array.isArray(body.manualImages) && body.manualImages.length > 0;
-      if ((body.action === 'capabilities' || !hasRawManualImages) && rawBytes.byteLength > MAX_CAPABILITIES_BODY_BYTES) {
+      if ((body.action !== 'parse' || !hasRawManualImages) && rawBytes.byteLength > MAX_CAPABILITIES_BODY_BYTES) {
         throw new HttpError(413, 'payload_too_large', 'Request payload exceeds the size limit.');
+      }
+
+      if (body.action === 'platform_channel_status') {
+        if (actor.kind !== 'member') {
+          throw new HttpError(403, 'access_denied', 'Platform super admin access required.');
+        }
+        let isSuperAdmin = false;
+        try {
+          const { data, error } = await service.rpc('tweet_ai_check_platform_super_admin', {
+            p_user_id: actor.userId,
+          });
+          if (!error && data === true) {
+            isSuperAdmin = true;
+          }
+        } catch {
+          isSuperAdmin = false;
+        }
+        if (!isSuperAdmin) {
+          throw new HttpError(403, 'access_denied', 'Platform super admin access required.');
+        }
+        const platformSettings = await loadPlatformAiSettings(service);
+        const channelStatus = probeTweetAiChannelStatus(env, platformSettings);
+        return reply({
+          status: 'ok',
+          tokenRouterKeyConfigured: channelStatus.tokenRouterKeyConfigured,
+          slots: channelStatus.slots,
+        });
       }
 
       let requestedTeamId: string | null = null;
@@ -664,10 +707,10 @@ export function createTweetAiAutofillHandler({
       const getContext = async (): Promise<ResolvedContext> =>
         preResolvedPortalContext ?? await resolveContext(requestedTeamId, requestedEventId);
 
-      const configuredProviders = getConfiguredTweetAiProviders(env);
-
       if (body.action === 'capabilities') {
         const context = await getContext();
+        const platformSettings = await loadPlatformAiSettings(service);
+        const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
         const allowedSet = new Set(context.allowedModels);
         const models = configuredProviders.filter((provider) => allowedSet.has(provider.id));
         const enabled = Boolean(context.canUseAi && models.length > 0);
@@ -769,6 +812,8 @@ export function createTweetAiAutofillHandler({
         throw safeDenyError(context.denyReason);
       }
 
+      const platformSettings = await loadPlatformAiSettings(service);
+      const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
       const configuredIds = new Set(configuredProviders.map((provider) => provider.id));
       if (!context.allowedModels.includes(modelId) || !configuredIds.has(modelId)) {
         throw new HttpError(400, 'model_unavailable', 'Selected AI model is not available.');
@@ -1059,6 +1104,7 @@ export function createTweetAiAutofillHandler({
           userPurchaseNote: hasUserNote ? userPurchaseNote : null,
           images: promptImages,
           includeVision: effectiveIncludeVision,
+          platformSettings,
           fetchImpl,
           timeoutMs: providerTimeoutMs,
           signal: request.signal,
