@@ -20,6 +20,184 @@ export type JoinedAccess = WorkspaceSelection & { ok: true; teamName: string; ev
 export type JoinAccessResult = JoinedAccess | { ok: false; reason: 'unavailable' | 'rate_limited'; retryAfterSeconds?: number };
 export type AccessSettingsDraft = { settings: AccessSettings; enabled: boolean; joinRole: JoinRole; passphrase: string;
   attempt?: { key: string; id: string } };
+export type AccessRpcErrorKind =
+  | 'service_unavailable'
+  | 'timeout'
+  | 'network'
+  | 'auth'
+  | 'permission'
+  | 'conflict'
+  | 'rate_limited'
+  | 'schema_mismatch'
+  | 'validation'
+  | 'invalid_response'
+  | 'unknown';
+export type AccessReadFailureDiagnostic = {
+  kind: AccessRpcErrorKind;
+  operation?: string;
+  code?: string;
+  status?: number;
+  reason: string;
+};
+
+const safeErrorCodePattern = /^(?:PGRST[0-9]{3}|[0-9A-Z]{5})$/;
+const networkMessagePattern = /(?:failed to fetch|networkerror|load failed|fetch failed|err_network|econnrefused|econnreset|etimedout|offline)/i;
+const serviceUnavailableCodes = new Set(['PGRST000', 'PGRST001', 'PGRST002', 'PGRST003']);
+const authErrorCodes = new Set(['PGRST301', 'PGRST302', 'PGRST303']);
+const schemaMismatchCodes = new Set(['PGRST202', '42883']);
+
+function normalizeSafeErrorCode(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().toUpperCase();
+  return safeErrorCodePattern.test(trimmed) ? trimmed : undefined;
+}
+
+function normalizeSafeHttpStatus(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599 ? value : undefined;
+}
+
+function isServiceUnavailableStatus(status?: number): boolean {
+  return status !== undefined && (status === 500 || status === 502 || status === 503 || (status >= 520 && status <= 530));
+}
+
+function isTimeoutStatus(status?: number): boolean {
+  return status === 408 || status === 504;
+}
+
+export function isAbortError(cause: unknown): boolean {
+  return Boolean(
+    cause &&
+    typeof cause === 'object' &&
+    (('name' in cause && cause.name === 'AbortError') || ('code' in cause && cause.code === 'ABORT_ERR')),
+  );
+}
+
+function isTimeoutCause(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  if ('name' in cause && cause.name === 'TimeoutError') return true;
+  if ('message' in cause && typeof cause.message === 'string' && /(?:超时|timeout|timed out)/i.test(cause.message)) return true;
+  return false;
+}
+
+function isNetworkCause(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  if ('message' in cause && typeof cause.message === 'string' && networkMessagePattern.test(cause.message)) return true;
+  return false;
+}
+
+export class AccessPassphraseError extends Error {
+  readonly kind: AccessRpcErrorKind;
+  readonly operation?: string;
+  readonly code?: string;
+  readonly status?: number;
+
+  constructor(
+    kind: AccessRpcErrorKind,
+    message: string,
+    options?: { operation?: string; code?: string; status?: number },
+  ) {
+    super(message);
+    this.name = 'AccessPassphraseError';
+    this.kind = kind;
+    this.operation = options?.operation;
+    this.code = normalizeSafeErrorCode(options?.code);
+    this.status = normalizeSafeHttpStatus(options?.status);
+  }
+}
+
+function formatDiagnosticTag(code?: string, status?: number): string {
+  const parts: string[] = [];
+  if (code) parts.push(code);
+  if (status !== undefined) parts.push(`HTTP ${status}`);
+  return parts.length ? `（${parts.join(' / ')}）` : '';
+}
+
+export function formatWorkspaceReadError(cause: unknown): string {
+  if (cause instanceof AccessPassphraseError) {
+    const tag = formatDiagnosticTag(cause.code, cause.status);
+    switch (cause.kind) {
+      case 'service_unavailable':
+        return `云端数据服务暂时不可用，请稍后刷新重试。${tag}`;
+      case 'timeout':
+        return `活动目录读取超时，请稍后刷新重试。${tag}`;
+      case 'network':
+        return '无法连接云端服务，请检查网络后刷新。';
+      case 'auth':
+        return `${cause.message}${tag}`;
+      case 'permission':
+        return `当前账号暂时无权读取活动目录，请刷新或重新登录。${tag}`;
+      case 'schema_mismatch':
+        return `云端接口版本尚未同步，请稍后刷新或联系管理员检查数据库迁移。${tag}`;
+      case 'rate_limited':
+        return `请求过于频繁，请稍后刷新重试。${tag}`;
+      case 'invalid_response':
+        return `${cause.message}请刷新页面；若持续出现请联系管理员排查。（响应校验失败）`;
+      default:
+        return `活动暂时无法完整读取，请稍后刷新重试。${tag}`;
+    }
+  }
+  if (isNetworkCause(cause)) return '无法连接云端服务，请检查网络后刷新。';
+  if (isTimeoutCause(cause)) return '活动目录读取超时，请稍后刷新重试。';
+  return '活动暂时无法完整读取，请稍后刷新重试。';
+}
+
+export function formatAuthRestoreError(cause: unknown): string {
+  const rawStatus = cause && typeof cause === 'object' && 'status' in cause ? cause.status : undefined;
+  const status = normalizeSafeHttpStatus(rawStatus);
+  const code = cause && typeof cause === 'object' && 'code' in cause ? normalizeSafeErrorCode(cause.code) : undefined;
+  const isRetryableFetch = Boolean(cause && typeof cause === 'object' && 'name' in cause && cause.name === 'AuthRetryableFetchError');
+  const tag = formatDiagnosticTag(code, status);
+
+  if (isTimeoutStatus(status) || (status === undefined && isTimeoutCause(cause))) {
+    return `登录状态确认超时，请稍后重试。${tag}`;
+  }
+  if (isServiceUnavailableStatus(status)) {
+    return `登录服务暂时不可用，请稍后重试。${tag}`;
+  }
+  if (status === 429) {
+    return `登录请求过于频繁，请稍后重试。${tag}`;
+  }
+  if (status === 401 || status === 403) {
+    return `登录凭证已失效，请重新登录。${tag}`;
+  }
+  if ((isRetryableFetch && (rawStatus === 0 || rawStatus === undefined)) || isNetworkCause(cause)) {
+    return '无法连接登录服务，请检查网络后重试。';
+  }
+  return `暂时无法确认登录状态，请重试。${tag}`;
+}
+
+export function describeAccessReadFailure(cause: unknown): AccessReadFailureDiagnostic {
+  if (cause instanceof AccessPassphraseError) {
+    return {
+      kind: cause.kind,
+      ...(cause.operation ? { operation: cause.operation } : {}),
+      ...(cause.code ? { code: cause.code } : {}),
+      ...(cause.status !== undefined ? { status: cause.status } : {}),
+      reason: cause.message,
+    };
+  }
+  const rawStatus = cause && typeof cause === 'object' && 'status' in cause ? cause.status : undefined;
+  const status = normalizeSafeHttpStatus(rawStatus);
+  const code = cause && typeof cause === 'object' && 'code' in cause ? normalizeSafeErrorCode(cause.code) : undefined;
+  const errorName = cause && typeof cause === 'object' && 'name' in cause && typeof cause.name === 'string' && cause.name
+    ? cause.name
+    : 'UnknownError';
+  const meta = {
+    ...(code ? { code } : {}),
+    ...(status !== undefined ? { status } : {}),
+  };
+  if (isTimeoutStatus(status) || (status === undefined && isTimeoutCause(cause))) {
+    return { kind: 'timeout', ...meta, reason: errorName === 'UnknownError' ? 'TimeoutError' : errorName };
+  }
+  if (isServiceUnavailableStatus(status)) return { kind: 'service_unavailable', ...meta, reason: errorName };
+  if (status === 429) return { kind: 'rate_limited', ...meta, reason: errorName };
+  if (status === 401) return { kind: 'auth', ...meta, reason: errorName };
+  if (status === 403) return { kind: 'permission', ...meta, reason: errorName };
+  if ((errorName === 'AuthRetryableFetchError' && (rawStatus === 0 || rawStatus === undefined)) || isNetworkCause(cause)) {
+    return { kind: 'network', ...meta, reason: errorName === 'UnknownError' ? 'NetworkError' : errorName };
+  }
+  return { kind: 'unknown', ...meta, reason: errorName };
+}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const controls = /[\u0000-\u001f\u007f-\u009f]/u;
@@ -30,8 +208,10 @@ const isJoinRole = (value: unknown): value is JoinRole => value === 'admin' || v
 const isTeamRole = (value: unknown): value is TeamRole => value === 'owner' || isJoinRole(value);
 const statuses = new Set(['draft', 'prepared', 'active', 'settling', 'closed', 'archived']);
 const isDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
-const record = (value: unknown): Record<string, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('账户参与资料无法识别，请重新读取。');
+const record = (value: unknown, operation?: string): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AccessPassphraseError('invalid_response', '账户参与资料无法识别，请重新读取。', { operation });
+  }
   return value as Record<string, unknown>;
 };
 function requireId(...values: string[]): void { if (!values.every(isId)) throw new Error('团队或活动编号无效。'); }
@@ -75,39 +255,119 @@ export function normalizeAccessDisplayName(value: string): string {
   return normalized;
 }
 
-async function bearer(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<string> {
+async function bearer(client: SupabaseClient, userId: string, signal?: AbortSignal, operation?: string): Promise<string> {
   signal?.throwIfAborted(); requireId(userId);
   const { data, error } = await client.auth.getSession();
   signal?.throwIfAborted();
   if (error || data.session?.user.id !== userId || data.session.user.is_anonymous === true ||
-    typeof data.session.access_token !== 'string' || !data.session.access_token.trim()) throw new Error('登录账号已变化，请重新登录后操作。');
+    typeof data.session.access_token !== 'string' || !data.session.access_token.trim()) {
+    throw new AccessPassphraseError('auth', '登录账号已变化，请重新登录后操作。', { operation });
+  }
   return `Bearer ${data.session.access_token}`;
 }
+
+type RpcErrorShape = { code?: unknown; message?: unknown };
+
+function classifyRpcFailure(name: string, error: RpcErrorShape, rawStatus: unknown): AccessPassphraseError {
+  const isRead = name === 'list_my_access_spaces' || name === 'get_access_settings';
+  const code = normalizeSafeErrorCode(error.code);
+  const status = normalizeSafeHttpStatus(rawStatus);
+  const rawMessage = typeof error.message === 'string' ? error.message : '';
+  const meta = { operation: name, code, status };
+
+  if (code === '42501' || status === 403) {
+    const message = name === 'list_my_access_spaces'
+      ? '当前账号暂时无权读取活动目录，请刷新或重新登录。'
+      : name === 'get_access_settings'
+        ? '当前账号无权查看这些加入设置，请刷新权限。'
+        : '当前账号无权修改这些加入设置，请刷新权限。';
+    return new AccessPassphraseError('permission', message, meta);
+  }
+  if (isConflictCode(code) || status === 409) {
+    return new AccessPassphraseError('conflict', '加入设置已被其他页面修改，请重新读取后再保存。', meta);
+  }
+  if (code === '22023') {
+    return new AccessPassphraseError('validation', '请核对合言葉、显示名及加入角色后重试。', meta);
+  }
+  if (code === '23505' && name === 'save_access_role_settings') {
+    return new AccessPassphraseError('validation', '该合言葉已被其他团队或活动占用，请换一个。', meta);
+  }
+  if ((code && authErrorCodes.has(code)) || status === 401) {
+    return new AccessPassphraseError('auth', '登录凭证已失效，请刷新页面或重新登录后重试。', meta);
+  }
+  if (code && schemaMismatchCodes.has(code)) {
+    const message = isRead
+      ? '云端接口版本尚未同步，请稍后刷新或联系管理员检查数据库迁移。'
+      : '云端接口版本尚未同步，请保留当前输入并联系管理员检查数据库迁移。';
+    return new AccessPassphraseError('schema_mismatch', message, meta);
+  }
+  if (code === '57014' || isTimeoutStatus(status) || (!code && status === undefined && isTimeoutCause(error))) {
+    const message = name === 'list_my_access_spaces'
+      ? '活动目录读取超时，请稍后刷新重试。'
+      : isRead
+        ? '云端数据响应超时，请稍后刷新重试。'
+        : '操作请求超时，结果尚未确认，请保留当前输入重试。';
+    return new AccessPassphraseError('timeout', message, meta);
+  }
+  if ((code && serviceUnavailableCodes.has(code)) || isServiceUnavailableStatus(status)) {
+    const message = isRead
+      ? '云端数据服务暂时不可用，请稍后刷新重试。'
+      : '云端数据服务暂时不可用，操作结果尚未确认，请保留当前输入稍后重试。';
+    return new AccessPassphraseError('service_unavailable', message, meta);
+  }
+  if (status === 429) {
+    return new AccessPassphraseError('rate_limited', '请求过于频繁，请稍后重试。', meta);
+  }
+  if ((rawStatus === 0 && !code) || (!code && status === undefined && networkMessagePattern.test(rawMessage))) {
+    const message = name === 'list_my_access_spaces'
+      ? '无法连接云端服务，请检查网络后刷新。'
+      : isRead
+        ? '无法连接云端服务，请检查网络后重试读取。'
+        : '网络连接中断，操作结果尚未确认，请保留当前输入重试。';
+    return new AccessPassphraseError('network', message, { operation: name });
+  }
+  const fallback = name === 'list_my_access_spaces'
+    ? '活动暂时无法完整读取，请稍后刷新重试。'
+    : name === 'get_access_settings'
+      ? '加入设置暂时无法读取，请稍后重试。'
+      : '操作结果尚未确认，请保留当前输入重试。';
+  return new AccessPassphraseError('unknown', fallback, meta);
+}
+
 async function rpc(client: SupabaseClient, userId: string, name: string, parameters: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const selectedUser = userId, input = structuredClone(parameters);
-  const authorization = await bearer(client, selectedUser, signal);
+  const authorization = await bearer(client, selectedUser, signal, name);
   const request = client.rpc(name, input).setHeader('Authorization', authorization);
-  const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  await bearer(client, selectedUser, signal);
-  if (error?.code === '42501') throw new Error('当前账号无权修改这些加入设置，请刷新权限。');
-  if (isConflictCode(error?.code)) throw new Error('加入设置已被其他页面修改，请重新读取后再保存。');
-  if (error?.code === '22023') throw new Error('请核对合言葉、显示名及加入角色后重试。');
-  if (error?.code === '23505' && name === 'save_access_role_settings') throw new Error('该合言葉已被其他团队或活动占用，请换一个。');
-  if (error) throw new Error('操作结果尚未确认，请保留当前输入重试。');
-  return data;
+  let response: { data: unknown; error: RpcErrorShape | null; status?: number };
+  try {
+    response = await (signal ? request.abortSignal(signal) : request);
+  } catch (cause) {
+    signal?.throwIfAborted();
+    if (isAbortError(cause)) throw cause;
+    if (isTimeoutCause(cause)) {
+      throw new AccessPassphraseError('timeout', name === 'list_my_access_spaces' ? '活动目录读取超时，请稍后刷新重试。' : '操作请求超时，结果尚未确认，请保留当前输入重试。', { operation: name });
+    }
+    if (isNetworkCause(cause)) {
+      throw new AccessPassphraseError('network', name === 'list_my_access_spaces' ? '无法连接云端服务，请检查网络后刷新。' : '网络连接中断，操作结果尚未确认，请保留当前输入重试。', { operation: name });
+    }
+    throw new AccessPassphraseError('unknown', name === 'list_my_access_spaces' ? '活动暂时无法完整读取，请稍后刷新重试。' : '操作结果尚未确认，请保留当前输入重试。', { operation: name });
+  }
+  await bearer(client, selectedUser, signal, name);
+  if (response.error) throw classifyRpcFailure(name, response.error, response.status);
+  return response.data;
 }
-function decodeSettings(value: unknown, teamId: string, eventId: string | null): AccessSettings {
-  const row = record(value);
+function decodeSettings(value: unknown, teamId: string, eventId: string | null, operation: string): AccessSettings {
+  const row = record(value, operation);
   if (row.teamId !== teamId || row.eventId !== eventId || typeof row.enabled !== 'boolean' ||
     !Number.isSafeInteger(row.revision) || Number(row.revision) < 0 || !isJoinRole(row.joinRole) ||
     (row.passphrase !== null && (typeof row.passphrase !== 'string' || !row.enabled || normalizeAccessPassphrase(row.passphrase) !== row.passphrase))) {
-    throw new Error('加入设置的范围或版本无法核对，请重新读取。');
+    throw new AccessPassphraseError('invalid_response', '加入设置的范围或版本无法核对，请重新读取。', { operation });
   }
   return { teamId, eventId, enabled: row.enabled, revision: row.revision as number, joinRole: row.joinRole, passphrase: row.passphrase as string | null };
 }
 export async function loadAccessSettings(client: SupabaseClient, userId: string, teamId: string, eventId: string | null, signal?: AbortSignal): Promise<AccessSettings> {
   requireId(teamId, ...(eventId ? [eventId] : []));
-  return decodeSettings(await rpc(client, userId, 'get_access_settings', { p_team_id: teamId, p_event_id: eventId }, signal), teamId, eventId);
+  return decodeSettings(await rpc(client, userId, 'get_access_settings', { p_team_id: teamId, p_event_id: eventId }, signal), teamId, eventId, 'get_access_settings');
 }
 export async function saveAccessSettings(client: SupabaseClient, userId: string, input: AccessSettingsInput, signal?: AbortSignal): Promise<AccessSettings> {
   const selected = { ...input };
@@ -117,20 +377,27 @@ export async function saveAccessSettings(client: SupabaseClient, userId: string,
   const passphrase = selected.passphrase === null ? null : normalizeAccessPassphrase(selected.passphrase);
   const row = decodeSettings(await rpc(client, userId, 'save_access_role_settings', { p_team_id: selected.teamId, p_event_id: selected.eventId,
     p_expected_revision: selected.expectedRevision, p_enabled: selected.enabled, p_passphrase: passphrase,
-    p_join_role: selected.joinRole, p_operation_id: selected.operationId }, signal), selected.teamId, selected.eventId);
-  if (row.revision !== selected.expectedRevision + 1 || row.enabled !== selected.enabled || row.joinRole !== selected.joinRole) throw new Error('保存结果无法核对，请重新读取加入设置。');
+    p_join_role: selected.joinRole, p_operation_id: selected.operationId }, signal), selected.teamId, selected.eventId, 'save_access_role_settings');
+  if (row.revision !== selected.expectedRevision + 1 || row.enabled !== selected.enabled || row.joinRole !== selected.joinRole) {
+    throw new AccessPassphraseError('invalid_response', '保存结果无法核对，请重新读取加入设置。', { operation: 'save_access_role_settings' });
+  }
   return row;
 }
 export async function loadMyAccessSpaces(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<MyAccessSpaces> {
-  const result = record(await rpc(client, userId, 'list_my_access_spaces', {}, signal));
-  if (!Array.isArray(result.teams) || !Array.isArray(result.events)) throw new Error('团队与活动清单无法识别。');
+  const operation = 'list_my_access_spaces';
+  const result = record(await rpc(client, userId, operation, {}, signal), operation);
+  if (!Array.isArray(result.teams) || !Array.isArray(result.events)) {
+    throw new AccessPassphraseError('invalid_response', '团队与活动清单无法识别。', { operation });
+  }
   const teams = result.teams.map(value => {
-    const row = record(value);
-    if (!isId(row.id) || !isName(row.name) || !isTeamRole(row.role) || typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || row.membershipKind !== 'member') throw new Error('团队清单资料无效。');
+    const row = record(value, operation);
+    if (!isId(row.id) || !isName(row.name) || !isTeamRole(row.role) || typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || row.membershipKind !== 'member') {
+      throw new AccessPassphraseError('invalid_response', '团队清单资料无效。', { operation });
+    }
     return { id: row.id, name: row.name, role: row.role, isMine: row.isMine, canManage: row.canManage, membershipKind: 'member' as const };
   });
   const events = result.events.map(value => {
-    const row = record(value);
+    const row = record(value, operation);
     const role = row.activityRole ?? row.role;
     if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(role) || !isTeamRole(row.teamRole) ||
       (row.bannerPath != null && !isValidEventBannerPath(row.teamId, row.id, row.bannerPath)) ||
@@ -141,7 +408,9 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
       (row.effectiveEndsAt !== undefined && row.effectiveEndsAt !== null && !isDate(row.effectiveEndsAt)) ||
       typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || typeof row.isGuest !== 'boolean' ||
       !['member', 'event_guest'].includes(String(row.membershipKind)) || row.isGuest !== (row.membershipKind === 'event_guest') ||
-      !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && !isEventManager(role) && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
+      !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && !isEventManager(role) && row.privacy === 'high' && row.canViewMemberProfiles)) {
+      throw new AccessPassphraseError('invalid_response', '活动清单资料无效。', { operation });
+    }
     return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
       ...(row.bannerPath !== undefined ? { bannerPath: row.bannerPath as string | null } : {}),
       priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status,
@@ -152,21 +421,28 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
       isMine: row.isMine, canManage: row.canManage, isGuest: row.isGuest,
       membershipKind: row.membershipKind as 'member' | 'event_guest', privacy: row.privacy, canViewMemberProfiles: row.canViewMemberProfiles };
   });
-  if (new Set(teams.map(row => row.id)).size !== teams.length || new Set(events.map(row => row.id)).size !== events.length) throw new Error('团队与活动清单出现重复资料，请重新读取。');
+  if (new Set(teams.map(row => row.id)).size !== teams.length || new Set(events.map(row => row.id)).size !== events.length) {
+    throw new AccessPassphraseError('invalid_response', '团队与活动清单出现重复资料，请重新读取。', { operation });
+  }
   return { teams, events };
 }
 export async function joinByPassphrase(client: SupabaseClient, userId: string, input: JoinPassphraseInput, signal?: AbortSignal): Promise<JoinAccessResult> {
+  const operation = 'join_by_passphrase';
   const selected = { ...input }; requireId(selected.operationId);
   if (selected.kind !== 'team' && selected.kind !== 'event') throw new Error('请选择加入团队或活动。');
   const passphrase = normalizeAccessPassphrase(selected.passphrase), displayName = normalizeAccessDisplayName(selected.displayName);
-  const row = record(await rpc(client, userId, 'join_by_passphrase', { p_kind: selected.kind, p_passphrase: passphrase,
-    p_display_name: displayName, p_operation_id: selected.operationId }, signal));
+  const row = record(await rpc(client, userId, operation, { p_kind: selected.kind, p_passphrase: passphrase,
+    p_display_name: displayName, p_operation_id: selected.operationId }, signal), operation);
   if (row.ok === false && (row.reason === 'unavailable' || row.reason === 'rate_limited')) {
-    if (row.retryAfterSeconds !== undefined && (!Number.isSafeInteger(row.retryAfterSeconds) || Number(row.retryAfterSeconds) < 1 || Number(row.retryAfterSeconds) > 86400)) throw new Error('加入结果无法核对，请稍后重新读取。');
+    if (row.retryAfterSeconds !== undefined && (!Number.isSafeInteger(row.retryAfterSeconds) || Number(row.retryAfterSeconds) < 1 || Number(row.retryAfterSeconds) > 86400)) {
+      throw new AccessPassphraseError('invalid_response', '加入结果无法核对，请稍后重新读取。', { operation });
+    }
     return { ok: false, reason: row.reason, ...(row.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: row.retryAfterSeconds as number }) };
   }
   if (row.ok !== true || !isId(row.teamId) || (selected.kind === 'team' ? row.eventId !== null || row.eventName !== null || row.membershipKind !== 'member' : !isId(row.eventId) || !isName(row.eventName)) ||
-    !isName(row.teamName) || !['member', 'event_guest'].includes(String(row.membershipKind)) || typeof row.duplicate !== 'boolean') throw new Error('加入结果的团队或活动范围无法核对，请重新读取。');
+    !isName(row.teamName) || !['member', 'event_guest'].includes(String(row.membershipKind)) || typeof row.duplicate !== 'boolean') {
+    throw new AccessPassphraseError('invalid_response', '加入结果的团队或活动范围无法核对，请重新读取。', { operation });
+  }
   return { ok: true, teamId: row.teamId, eventId: row.eventId as string | null, teamName: row.teamName,
     eventName: row.eventName as string | null, membershipKind: row.membershipKind as 'member' | 'event_guest', duplicate: row.duplicate };
 }

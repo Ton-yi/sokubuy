@@ -99,7 +99,14 @@ import InvitationJoin from './InvitationJoin.tsx';
 import LoginPage from './LoginPage.tsx';
 import InstallApp from './InstallApp.tsx';
 import TeamEventAccessPanel, { ActivityPassphraseSettings } from './AccessPassphrases.tsx';
-import { createAccessSettingsDraftCache, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
+import {
+  createAccessSettingsDraftCache,
+  describeAccessReadFailure,
+  formatAuthRestoreError,
+  formatWorkspaceReadError,
+  isAbortError,
+  normalizeAccessPassphrase,
+} from '../lib/access-passphrases.ts';
 import { EventDayAccessDenied, loadMyEventDayScope } from '../lib/event-day-access.ts';
 import { loadTeamMembers, type TeamMember } from '../lib/team-members.ts';
 import {
@@ -362,6 +369,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     let active = true;
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let restoreRead: AbortController | undefined;
     let foregroundRead: AbortController | undefined;
     let lastDirectoryCheck = -Infinity;
     const workspaceClient = client;
@@ -401,12 +409,20 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       lastDirectoryCheck = now;
       const current = () => active && !request.signal.aborted && verifiedUserId.current === userId && canRefreshDirectory();
       void withFieldRequestDeadline(request.signal, signal => readDirectory(userId, current, signal))
-        .catch(() => { /* Keep the visible directory until a successful recheck or an auth transition. */ })
+        .catch(cause => {
+          if (!request.signal.aborted && !isAbortError(cause)) {
+            console.warn('[sokubuy] Background directory refresh failed:', describeAccessReadFailure(cause));
+          }
+          /* Keep the visible directory until a successful recheck or an auth transition. */
+        })
         .finally(() => { if (foregroundRead === request) foregroundRead = undefined; });
     }
 
     async function restore(ticket: number) {
-      const current = () => active && generation === ticket;
+      const request = new AbortController();
+      restoreRead?.abort();
+      restoreRead = request;
+      const current = () => active && generation === ticket && !request.signal.aborted;
       try {
         const result = await workspaceClient.auth.getUser();
         if (!current()) return;
@@ -419,12 +435,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           if (wasAuthReturn) {
             setError(authReturn.declined ? '登录已取消，可以重新选择登录方式。' : '验证未完成，请在发起登录的浏览器或应用中重新登录。');
           } else if (result.error.name !== 'AuthSessionMissingError') {
-            setError('暂时无法确认登录状态，请重试。');
+            console.error('[sokubuy] Failed to verify auth session:', describeAccessReadFailure(result.error));
+            setError(formatAuthRestoreError(result.error));
           }
           verifiedUserId.current = null;
           setUser(null);
           return;
         }
+        setError('');
         const confirmed = result.data.user;
         if (confirmed && setupUserId.current !== confirmed.id) {
           setupUserId.current = confirmed.id;
@@ -491,10 +509,18 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         setUser(confirmed);
         if (!confirmed) return;
         lastDirectoryCheck = performance.now();
-        await readDirectory(confirmed.id, current);
-      } catch {
-        if (current()) { setReadError('活动暂时无法完整读取，请检查网络后刷新。'); setSelection(null); }
+        await readDirectory(confirmed.id, current, request.signal);
+      } catch (cause) {
+        if (!current() || isAbortError(cause)) return;
+        console.error('[sokubuy] Failed to load workspace directory:', describeAccessReadFailure(cause));
+        if (!verifiedUserId.current) {
+          setError(formatAuthRestoreError(cause));
+        } else {
+          setReadError(formatWorkspaceReadError(cause));
+          setSelection(null);
+        }
       } finally {
+        if (restoreRead === request) restoreRead = undefined;
         if (current()) setLoading(false);
       }
     }
@@ -514,6 +540,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       generation += 1;
       authVersion.current += 1;
       verifiedUserId.current = null;
+      restoreRead?.abort();
+      restoreRead = undefined;
       foregroundRead?.abort();
       foregroundRead = undefined;
       if (event === 'SIGNED_OUT') {
@@ -556,6 +584,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       setUser(null);
       setTeams([]);
       setEvents([]);
+      setError('');
       setReadError('');
       if (timer) clearTimeout(timer);
       const ticket = generation;
@@ -570,6 +599,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       mounted.current = false;
       generation += 1;
       if (timer) clearTimeout(timer);
+      restoreRead?.abort();
       foregroundRead?.abort();
       window.removeEventListener('focus', refreshDirectoryOnReturn);
       document.removeEventListener('visibilitychange', refreshDirectoryOnReturn);
