@@ -349,6 +349,15 @@ test('Preset scope wiring, cross-event event settings, legacy child expiry note,
   assert.match(applySource, /const isRemoteEvent = Boolean\(profile\.sourceEventId/);
   assert.match(applySource, /setSourceProfileId\(isRemoteEvent \? null : profile\.profileId\)/);
   assert.match(applySource, /setSourceProfileName\(isRemoteEvent \? null : profile\.name\)/);
+  assert.match(applySource, /resolveEventSettingsProfileExpiry/);
+  assert.match(panelSource, /if \(pendingExpiryConfirmation\)/);
+  assert.match(panelSource, /Boolean\(pendingExpiryConfirmation\)/);
+  assert.match(panelSource, /expiryMode=\{preservedPresetExpiry \? preservedPresetExpiry\.mode/);
+
+  // LinkRuleEditor: preserves relative custom days (e.g. 14d) and until_event_end until expiry controls change.
+  assert.match(linksPageSource, /applyProfileExpiryToLinkEditor/);
+  assert.match(linksPageSource, /resolveLinkEditorPresetExpiry/);
+  assert.match(linksPageSource, /onCustomChange=\{customExpiry => patch\(\{ customExpiry, preservedPresetExpiry: null \}\)\}/);
 
   // IntakeRuleEditor: legacy until_event_end is preserved until the tabs change, including for preset saves.
   assert.match(linksPageSource, /onChange=\{childExpiry => patch\(\{ childExpiry, preservedChildExpiryMode: null \}\)\}/);

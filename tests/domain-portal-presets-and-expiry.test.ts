@@ -20,7 +20,12 @@ import {
   type CustomerPortalIntakeLinkPayloadInput,
 } from '../src/lib/customer-portal-intake.ts';
 import {
+  applyProfileExpiryToLinkEditor,
+  defaultExpiryDaysToLinkExpiryState,
+  eventSettingsExpiryConfirmationError,
   filterProfilesByScope,
+  resolveEventSettingsProfileExpiry,
+  resolveLinkEditorPresetExpiry,
   resolveProfileExactDateTimeForEvent,
   sanitizeCrossEventNoticeImages,
 } from '../src/lib/customer-portal-settings.ts';
@@ -602,4 +607,183 @@ test('decodeIntakeSnapshot enforces showTeamName/showEventName redaction and all
   // Missing teamName rejected when showTeamName === true
   assert.throws(() => decodeIntakeSnapshot({ ...baseSnap, showTeamName: true, teamName: null, showEventName: true, eventName: 'C109' }));
   assert.throws(() => decodeIntakeSnapshot({ ...baseSnap, showTeamName: true, teamName: '  ', showEventName: true, eventName: 'C109' }));
+});
+
+test('LinkRuleEditor expiry helpers preserve custom relative days (e.g. 14d) and until_event_end on preset update', () => {
+  const nowMs = Date.parse('2026-12-10T00:00:00.000Z');
+  const eventEndsAt = '2026-12-31T08:00:00.000Z';
+  const fallback = '2026-12-24T00:00:00.000Z';
+
+  // Custom relative days (14d, 1d, 90d) convert to a concrete deadline for link creation while
+  // keeping `preservedPresetExpiry` so updating notice alone does NOT freeze the preset to `exact_datetime`.
+  for (const days of [1, 14, 90]) {
+    const applied = applyProfileExpiryToLinkEditor(
+      { expiryMode: 'days', defaultExpiryDays: days, expiryExactAt: null, sourceEventId: EVENT_1 },
+      { currentEventId: EVENT_1, currentEventEndsAt: eventEndsAt, fallbackCustomExpiry: fallback, nowMs },
+    );
+    assert.equal(applied.expiry, 'custom');
+    assert.equal(applied.customExpiry, new Date(nowMs + days * 24 * 60 * 60 * 1000).toISOString());
+    assert.deepEqual(applied.preservedPresetExpiry, { mode: 'days', days });
+    assert.equal(applied.adaptedExpiryNote, '');
+
+    assert.deepEqual(
+      resolveLinkEditorPresetExpiry({
+        expiry: applied.expiry,
+        customExpiryIso: applied.customExpiry,
+        keepExactAt: null,
+        preservedPresetExpiry: applied.preservedPresetExpiry,
+      }),
+      { expiryMode: 'days', defaultExpiryDays: days, expiryExactAt: null },
+    );
+  }
+
+  // Once the user edits the datetime control (`preservedPresetExpiry` cleared), preset updates write `exact_datetime`.
+  assert.deepEqual(
+    resolveLinkEditorPresetExpiry({
+      expiry: 'custom',
+      customExpiryIso: '2026-12-25T12:00:00.000Z',
+      keepExactAt: null,
+      preservedPresetExpiry: null,
+    }),
+    { expiryMode: 'exact_datetime', defaultExpiryDays: null, expiryExactAt: '2026-12-25T12:00:00.000Z' },
+  );
+
+  // Built-in 7d, 30d, never, and exact_datetime presets do not need `preservedPresetExpiry`.
+  const sevenDay = defaultExpiryDaysToLinkExpiryState(7, nowMs);
+  assert.equal(sevenDay.expiry, '7d');
+  assert.equal(sevenDay.preservedPresetExpiry, null);
+
+  const thirtyDay = defaultExpiryDaysToLinkExpiryState(30, nowMs);
+  assert.equal(thirtyDay.expiry, '30d');
+  assert.equal(thirtyDay.preservedPresetExpiry, null);
+
+  const neverState = defaultExpiryDaysToLinkExpiryState(null, nowMs);
+  assert.equal(neverState.expiry, 'none');
+  assert.equal(neverState.preservedPresetExpiry, null);
+
+  // `until_event_end` preset also stays `until_event_end` until expiry is edited (with or without eventEndsAt).
+  const untilEndWithDate = applyProfileExpiryToLinkEditor(
+    { expiryMode: 'until_event_end', defaultExpiryDays: null, expiryExactAt: null, sourceEventId: EVENT_1 },
+    { currentEventId: EVENT_1, currentEventEndsAt: eventEndsAt, fallbackCustomExpiry: fallback, nowMs },
+  );
+  assert.equal(untilEndWithDate.expiry, 'custom');
+  assert.equal(untilEndWithDate.customExpiry, eventEndsAt);
+  assert.deepEqual(untilEndWithDate.preservedPresetExpiry, { mode: 'until_event_end' });
+  assert.deepEqual(
+    resolveLinkEditorPresetExpiry({
+      expiry: untilEndWithDate.expiry,
+      customExpiryIso: untilEndWithDate.customExpiry,
+      keepExactAt: null,
+      preservedPresetExpiry: untilEndWithDate.preservedPresetExpiry,
+    }),
+    { expiryMode: 'until_event_end', defaultExpiryDays: null, expiryExactAt: null },
+  );
+
+  const untilEndWithoutDate = applyProfileExpiryToLinkEditor(
+    { expiryMode: 'until_event_end', defaultExpiryDays: null, expiryExactAt: null, sourceEventId: EVENT_1 },
+    { currentEventId: EVENT_1, currentEventEndsAt: null, fallbackCustomExpiry: fallback, nowMs },
+  );
+  assert.equal(untilEndWithoutDate.expiry, 'none');
+  assert.deepEqual(untilEndWithoutDate.preservedPresetExpiry, { mode: 'until_event_end' });
+  assert.deepEqual(
+    resolveLinkEditorPresetExpiry({
+      expiry: untilEndWithoutDate.expiry,
+      customExpiryIso: null,
+      keepExactAt: null,
+      preservedPresetExpiry: untilEndWithoutDate.preservedPresetExpiry,
+    }),
+    { expiryMode: 'until_event_end', defaultExpiryDays: null, expiryExactAt: null },
+  );
+});
+
+test('EventSettingsPanel profile expiry resolution blocks silent fallback to never for exact_datetime and until_event_end', () => {
+  const nowMs = Date.parse('2026-12-10T00:00:00.000Z');
+  const eventEndsAt = '2026-12-22T06:00:00.000Z';
+
+  // Relative days & never apply directly as before.
+  assert.deepEqual(
+    resolveEventSettingsProfileExpiry(
+      { name: '14天规则', expiryMode: 'days', defaultExpiryDays: 14, expiryExactAt: null, sourceEventId: EVENT_1 },
+      { currentEventId: EVENT_1, currentEventEndsAt: eventEndsAt, nowMs },
+    ),
+    { kind: 'direct', choice: 'custom', customDays: '14' },
+  );
+  assert.deepEqual(
+    resolveEventSettingsProfileExpiry(
+      { name: '不设期限规则', expiryMode: 'never', defaultExpiryDays: null, expiryExactAt: null, sourceEventId: EVENT_1 },
+      { currentEventId: EVENT_1, currentEventEndsAt: eventEndsAt, nowMs },
+    ),
+    { kind: 'direct', choice: 'none', customDays: '14' },
+  );
+
+  // `exact_datetime` requires explicit confirmation instead of silently setting `choice: 'none'`.
+  const exactRes = resolveEventSettingsProfileExpiry(
+    {
+      name: '截单日期模板',
+      expiryMode: 'exact_datetime',
+      defaultExpiryDays: null,
+      expiryExactAt: '2026-12-20T12:00:00.000Z',
+      sourceEventId: EVENT_1,
+    },
+    { currentEventId: EVENT_1, currentEventEndsAt: eventEndsAt, nowMs },
+  );
+  assert.equal(exactRes.kind, 'requires_confirmation');
+  assert.deepEqual(exactRes.preservedPresetExpiry, {
+    mode: 'exact_datetime',
+    exactAt: '2026-12-20T12:00:00.000Z',
+  });
+  assert.equal(exactRes.confirmation.mode, 'exact_datetime');
+  assert.equal(exactRes.confirmation.targetAt, '2026-12-20T12:00:00.000Z');
+  assert.equal(exactRes.confirmation.adaptedToEventEnd, false);
+  assert.equal(exactRes.confirmation.suggestedDays, 11);
+  assert.match(eventSettingsExpiryConfirmationError(exactRes.confirmation), /指定具体日期时间/);
+
+  // Cross-event expired `exact_datetime` adapts its target & suggestion to current eventEndsAt.
+  const expiredRemoteRes = resolveEventSettingsProfileExpiry(
+    {
+      name: '上场截单模板',
+      expiryMode: 'exact_datetime',
+      defaultExpiryDays: null,
+      expiryExactAt: '2026-11-01T12:00:00.000Z',
+      sourceEventId: EVENT_2,
+    },
+    { currentEventId: EVENT_1, currentEventEndsAt: eventEndsAt, nowMs },
+  );
+  assert.equal(expiredRemoteRes.kind, 'requires_confirmation');
+  assert.equal(expiredRemoteRes.confirmation.adaptedToEventEnd, true);
+  assert.equal(expiredRemoteRes.confirmation.targetAt, eventEndsAt);
+  assert.equal(expiredRemoteRes.confirmation.suggestedDays, 13);
+  assert.equal(expiredRemoteRes.preservedPresetExpiry.exactAt, eventEndsAt);
+
+  // `until_event_end` also requires explicit confirmation and offers bounded suggestedDays when eventEndsAt is future.
+  const untilEndRes = resolveEventSettingsProfileExpiry(
+    {
+      name: '活动结束截止',
+      expiryMode: 'until_event_end',
+      defaultExpiryDays: null,
+      expiryExactAt: null,
+      sourceEventId: EVENT_1,
+    },
+    { currentEventId: EVENT_1, currentEventEndsAt: eventEndsAt, nowMs },
+  );
+  assert.equal(untilEndRes.kind, 'requires_confirmation');
+  assert.deepEqual(untilEndRes.preservedPresetExpiry, { mode: 'until_event_end', exactAt: null });
+  assert.equal(untilEndRes.confirmation.targetAt, eventEndsAt);
+  assert.equal(untilEndRes.confirmation.suggestedDays, 13);
+  assert.match(eventSettingsExpiryConfirmationError(untilEndRes.confirmation), /直到活动结束/);
+
+  // Missing or past eventEndsAt yields suggestedDays: null while still blocking silent fallback to 'none'.
+  const untilEndNoDate = resolveEventSettingsProfileExpiry(
+    {
+      name: '活动结束截止',
+      expiryMode: 'until_event_end',
+      defaultExpiryDays: null,
+      expiryExactAt: null,
+      sourceEventId: EVENT_1,
+    },
+    { currentEventId: EVENT_1, currentEventEndsAt: null, nowMs },
+  );
+  assert.equal(untilEndNoDate.kind, 'requires_confirmation');
+  assert.equal(untilEndNoDate.confirmation.targetAt, null);
+  assert.equal(untilEndNoDate.confirmation.suggestedDays, null);
 });
