@@ -101,7 +101,7 @@ begin
     perform public.field_task_location_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','relocate','targetDay',v_day3,
       'items',jsonb_build_array(jsonb_build_object('taskId',v_first_task,'version','3'),jsonb_build_object('taskId',v_second_task,'version','1'))));
     raise exception 'A stale batch operation should be rejected.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if not exists(select 1 from public.list_demand_tasks(v_team,v_event) r where r->>'taskId'=v_first_task::text and r->>'eventDay'=v_day1::text) then
     raise exception 'Partial update survived a failed batch.';
   end if;

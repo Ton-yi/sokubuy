@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Check, ChevronDown, Copy, Link, Plus, RefreshCw, ShieldCheck, UserRound, Users, X } from 'lucide-react';
@@ -127,7 +128,7 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
           setPending(null);
           window.dispatchEvent(new Event('stallrun-member-progress'));
           setError(result.error.code === '42501' ? '当前权限不允许这项操作，请刷新后核对。' : '本次操作未完成，请刷新成员状态后再试。');
-        } else if (replay && ['42501', '40001'].includes(result.error.code)) {
+        } else if (replay && (isConflictCode(result.error.code) || result.error.code === '42501')) {
           setCannotVerify(attempt.id);
           setError('权限或成员状态已变化，暂时无法核对原操作。可以继续保留原操作，或核对现状后结束本机核对。');
         } else setError('上次操作的结果仍待核对。请保留原操作重试；当前权限变化也不会重新生成一次操作。');

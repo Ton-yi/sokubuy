@@ -313,7 +313,7 @@ test('saveActivityMapToTeamLibrary supports create_new, overwrite_existing, imag
 
   // 3. Optimistic lock conflict surfaces TeamLibraryOverwriteConflictError; pinned event_map version drift surfaces ActivityMapSourceChangedError.
   const sourceVersionId = '10000000-0000-4000-8000-000000000099';
-  const conflict = makeRpcFixture(() => ({ data: null, error: { code: '40001' } }));
+  const conflict = makeRpcFixture(() => ({ data: null, error: { code: 'PT409' } }));
   await assert.rejects(
     saveActivityMapToTeamLibrary(conflict.client, activityScope, {
       sourceKind: 'event_map',

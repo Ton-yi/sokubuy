@@ -307,6 +307,7 @@ const codes = [
   ['23514', 'This activity is closed.', 403, 'locked', CustomerPortalLockedError],
   ['23514', 'Portal chat image hourly upload quota exceeded.', 429, 'quota_exceeded', CustomerPortalQuotaError],
   ['42501', 'internal', 403, 'access_denied', CustomerPortalAccessError],
+  ['PT409', 'internal', 409, 'conflict', CustomerPortalConflictError],
   ['40001', 'internal', 409, 'conflict', CustomerPortalConflictError],
 ] as const;
 

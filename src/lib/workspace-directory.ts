@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import {
@@ -249,7 +250,7 @@ export async function renameDirectoryTeam(client: SupabaseClient, userId: string
   const { data, error, status } = await rpcAsMember(client, userId, 'rename_team', {
     p_team_id: teamId, p_name: nextName, p_expected_name: expectedName,
   });
-  if (error) throw new MemberRpcFailure(error.code === '40001' ? '团队名称已由其他人修改，请核对当前名称后再保存。'
+  if (error) throw new MemberRpcFailure(isConflictCode(error.code) ? '团队名称已由其他人修改，请核对当前名称后再保存。'
     : error.code === '42501' ? '当前账号已无法修改团队名称，请刷新团队权限。'
       : '团队名称尚未确认保存，可重试同一个名称。', error.code, status);
   if (data?.teamId !== teamId || data.name !== nextName) throw new Error('团队改名的结果无法核对，请刷新或重试。');

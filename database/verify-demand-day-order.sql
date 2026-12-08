@@ -74,7 +74,7 @@ begin
   begin
     perform public.commit_demand_import(v_team,v_event,(v_before_change->>'batchId')::uuid);
     raise exception 'The old preview changed dates at confirmation.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   perform public.set_event_days(v_team,v_event,array[v_first,v_second],2);
 
   v_preview:=public.preview_demand_import(v_team,v_event,v_document);

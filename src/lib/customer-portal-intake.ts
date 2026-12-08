@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -81,7 +82,7 @@ function mapIntakeRpcError(error: { code?: string; message?: string }, fallback:
   const code = error.code ?? '';
   const msg = (error.message ?? '').trim();
   const lower = msg.toLowerCase();
-  if (code === '40001') {
+  if (isConflictCode(code)) {
     throw new CustomerPortalConflictError('公开招单链接已被其他成员更新，请刷新列表后重试。');
   }
   if (code === '42501') {

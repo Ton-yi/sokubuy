@@ -59,7 +59,7 @@ begin
   begin
     perform public.set_event_day_hours(v_team,v_event,v_second,'10:00','18:00',1);
     raise exception 'A conflicting change was not rejected.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.set_event_day_hours(v_team,v_event,v_second,'10:00',null,2);
     raise exception 'Partial hours were accepted.';

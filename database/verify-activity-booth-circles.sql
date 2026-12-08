@@ -110,7 +110,7 @@ begin
     perform public.task_entry_add(v_team,v_event,gen_random_uuid(),pg_temp.booth_circle_entry(v_booth,v_rejected_task)||
       jsonb_build_object('boothName',v_new_name));
     raise exception 'A stale or absent expected name overwrote a circle name.';
-  exception when serialization_failure then
+  exception when sqlstate 'PT409' then
     get stacked diagnostics v_error=message_text;
     if v_error is distinct from 'The booth circle name changed. Refresh before saving.' then raise; end if;
   end;

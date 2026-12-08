@@ -220,7 +220,7 @@ test('permission rejection of a replay never clears a potentially committed earl
   const response = await invokeMemberOperation(client, attempt);
   assert.equal(response.error?.code, '42501');
   assert.equal(response.data, null);
-  for (const code of ['42501', '22023', '40001', '23505', '23514', 'PGRST202']) {
+  for (const code of ['42501', '22023', 'PT409', '23505', '23514', 'PGRST202']) {
     assert.equal(canClearMemberAttempt(true, 403, code), false);
     assert.equal(canClearMemberAttempt(false, 400, code), true);
   }

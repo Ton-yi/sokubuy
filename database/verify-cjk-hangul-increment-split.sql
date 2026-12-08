@@ -555,7 +555,7 @@ begin
   begin
     perform public.commit_demand_import(team,event_id,(preview->>'batchId')::uuid);
     raise exception 'Accepted a changed second half at commit.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   -- Preview the joined batch before a competing import claims its second half.
   document:=pg_temp.split_demand('A03',4,'must-rollback');

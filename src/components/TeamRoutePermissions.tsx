@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { RefreshCw, Route } from 'lucide-react';
@@ -129,7 +130,7 @@ export default function TeamRoutePermissions({
     } catch (cause) {
       if (ticket !== generation.current) return;
       setError(cause instanceof Error ? cause.message : '团队路线权限尚未确认更新，请重试。');
-      if (cause instanceof MemberRpcFailure && (cause.code === '40001' || cause.code === '42501' || cause.code === '22023')) {
+      if (cause instanceof MemberRpcFailure && (isConflictCode(cause.code) || cause.code === '42501' || cause.code === '22023')) {
         retryAttempt.current = null;
         if (cause.code === '42501') callbacks.current.onAccessChange();
         else await refresh(ticket, true);

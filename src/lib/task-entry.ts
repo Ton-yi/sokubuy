@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { NumberingRule } from '../domain/types.ts';
 import type { BoothExistingProductSource } from './booth-product-catalog.ts';
 import type { BoothTaskNote, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
@@ -175,15 +176,15 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       }).setHeader('Authorization', bearer).abortSignal(deadline);
       await mapRequestBearer(client, userId, deadline);
       if (error?.code === '42501') throw new Error('当前账号无法在这个活动日添加任务。');
-      if (error?.code === '40001' && error.message === 'The booth circle name changed. Refresh before saving.') {
+      if (isConflictCode(error?.code) && error.message === 'The booth circle name changed. Refresh before saving.') {
         if (attempt === current) attempt = undefined;
         throw new TaskEntryConflictError('这个摊位的社团名刚刚有更新，请核对后重试。');
       }
-      if (error?.code === '40001' && (error.message === 'The selected customer no longer matches.'
+      if (isConflictCode(error?.code) && (error.message === 'The selected customer no longer matches.'
         || error.message === 'The task customer changed. Refresh before saving.')) {
         throw new TaskEntryConflictError('客户资料已更新，请核对该商品所属的客户后重试。');
       }
-      if (error?.code === '40001') throw new TaskEntryConflictError('摊位备注或活动地图刚刚有更新，请核对最新资料后重试。');
+      if (isConflictCode(error?.code)) throw new TaskEntryConflictError('摊位备注或活动地图刚刚有更新，请核对最新资料后重试。');
       if (error?.code === '23P01') throw new TaskEntryConflictError(draft.joinedBoothId
         ? '两个半摊中已有独立任务，请核对摊位后再录入合摊。' : '这个半摊已有合摊任务，请输入合摊编号。');
       if (error?.code === '23514') throw new Error('活动或该活动日当前无法接收新任务，请检查结算状态。');

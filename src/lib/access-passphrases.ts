@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isValidEventBannerPath } from './event-banner.ts';
@@ -89,7 +90,7 @@ async function rpc(client: SupabaseClient, userId: string, name: string, paramet
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await bearer(client, selectedUser, signal);
   if (error?.code === '42501') throw new Error('当前账号无权修改这些加入设置，请刷新权限。');
-  if (error?.code === '40001') throw new Error('加入设置已被其他页面修改，请重新读取后再保存。');
+  if (isConflictCode(error?.code)) throw new Error('加入设置已被其他页面修改，请重新读取后再保存。');
   if (error?.code === '22023') throw new Error('请核对合言葉、显示名及加入角色后重试。');
   if (error?.code === '23505' && name === 'save_access_role_settings') throw new Error('该合言葉已被其他团队或活动占用，请换一个。');
   if (error) throw new Error('操作结果尚未确认，请保留当前输入重试。');

@@ -295,7 +295,7 @@ function productEditSession(t: TestContext, options: {
       calls.push({ id, field, value, parent });
       const error = field === 'quantity' && options.rejectExcess && value > products[0].quantity
         ? { code: '22023', message: 'Invalid quantity.' }
-        : revisions[field] !== parent ? { code: '40001', message: 'Product field changed.' } : null;
+        : revisions[field] !== parent ? { code: 'PT409', message: 'Product field changed.' } : null;
       if (!error) revisions[field] = id;
       return { setHeader: () => ({ abortSignal: async () => ({
         data: error ? null : { key: book, [field + 'Revision']: id }, error,

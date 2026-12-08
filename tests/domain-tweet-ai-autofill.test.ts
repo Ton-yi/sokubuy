@@ -1018,7 +1018,7 @@ test('addCustomerPortalDemand optional fill-if-empty metadata and fillCustomerPo
     [{ code: '23514', message: 'This booth already has catalog images.' }, CustomerPortalConflictError],
     [{ code: '42501', message: 'This share link is read-only.' }, CustomerPortalReadOnlyError],
     [{ code: '42501', message: 'Invalid share link.' }, CustomerPortalAccessError],
-    [{ code: '40001', message: 'Stale booth.' }, CustomerPortalConflictError],
+    [{ code: 'PT409', message: 'Stale booth.' }, CustomerPortalConflictError],
     [{ code: '23514', message: 'Event is closed.' }, CustomerPortalLockedError],
   ] as const) {
     rpcReply = { data: null, error };

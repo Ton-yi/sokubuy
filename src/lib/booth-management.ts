@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
@@ -112,7 +113,7 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
         p_team_id: teamId, p_event_id: eventId, p_operation_id: current.id, p_command: current.command,
       }).setHeader('Authorization', bearer).abortSignal(deadline);
       await mapRequestBearer(client, userId, deadline);
-      if (error?.code === '40001') {
+      if (isConflictCode(error?.code)) {
         if (attempt === current) attempt = undefined;
         throw new BoothManagementConflictError('摊位或任务刚刚有更新，已保留输入。请核对最新资料后再保存。');
       }

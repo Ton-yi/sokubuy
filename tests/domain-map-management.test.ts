@@ -237,7 +237,7 @@ test('archiving does not silently move an assigned template, cross teams, or byp
     await assert.rejects(assignMapTemplateHall(client, scope, source, hallRow, venueRow, operation), /未分配/);
     assert.equal(calls.length, 0);
   }
-  const { client } = fixture(() => ({ data: null, error: { code: '40001' } }));
+  const { client } = fixture(() => ({ data: null, error: { code: 'PT409' } }));
   await assert.rejects(assignMapTemplateHall(client, scope, sharedTemplate, hallRow, venueRow, operation), /另一页面或设备/);
 });
 
@@ -267,7 +267,7 @@ test('hall create and rename send stable operation IDs and exact expected revisi
   assert.deepEqual(calls[0].args, { p_team_id: team, p_venue_id: venue, p_hall_id: hall,
     p_expected_revision: 0, p_name: '東４５６', p_operation_id: operation });
   assert.equal((await saveMapHall(client, scope, { ...input, expectedRevision: 1 })).revision, 2);
-  const conflict = fixture(() => ({ data: null, error: { code: '40001' } }));
+  const conflict = fixture(() => ({ data: null, error: { code: 'PT409' } }));
   await assert.rejects(saveMapHall(conflict.client, scope, input), /其他页面更新/);
 });
 

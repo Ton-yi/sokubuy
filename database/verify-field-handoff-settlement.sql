@@ -61,7 +61,7 @@ begin
   begin
     perform public.field_command(v_team,v_event,gen_random_uuid(),v_payload);
     raise exception 'An unrelated runner could reassign another member’s task.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   perform set_config('request.jwt.claim.sub',v_runner::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',v_runner,'role','authenticated','is_anonymous',false)::text,true);
   v_receipt:=public.field_command(v_team,v_event,v_op,v_payload);

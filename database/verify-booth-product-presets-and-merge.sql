@@ -169,7 +169,7 @@ begin
   begin
     perform public.record_field_booth_purchase(team,ev,actor,gen_random_uuid(),ids[1],jsonb_set(payload,'{lines,0,key}',to_jsonb(old_a)));
     raise exception 'Accepted stale product key';
-  exception when serialization_failure then assert sqlerrm='Item changed.'; end;
+  exception when sqlstate 'PT409' then assert sqlerrm='Item changed.'; end;
   perform public.record_field_booth_purchase(team,ev,actor,gen_random_uuid(),ids[1],payload);
   pending:=public.list_field_booth_purchase_allocations(team,ev,actor,day1,false)->0;
   reset role;

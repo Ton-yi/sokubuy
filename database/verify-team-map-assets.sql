@@ -98,7 +98,7 @@ begin
   begin
     perform public.save_map_draft(f.team_id,null,f.template_id,2,f.file_one,f.location,f.image_hash,gen_random_uuid(),f.template_image_path);
     raise exception 'A stale second editor overwrote a shared template.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.save_map_draft(f.team_id,null,f.template_id,3,f.file_one,f.location,f.image_hash,gen_random_uuid(),f.activity_image_path);
     raise exception 'A team-wide template referenced an event-private image.';
@@ -188,7 +188,7 @@ begin
   begin
     perform public.save_map_venue(f.team_id,catalogue_venue,1,'Stale','Osaka',null,gen_random_uuid());
     raise exception 'A stale venue update replaced newer catalogue data.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if public.create_team_venue(gen_random_uuid(),f.team_id,'Legacy create entry','Tokyo',null)->>'name' is distinct from 'Legacy create entry' then
     raise exception 'The original venue creation RPC did not adopt the shared member capability.';
   end if;
@@ -211,7 +211,7 @@ begin
   begin
     perform public.save_map_hall(f.team_id,f.venue_id,hall_key,1,'Stale rename',gen_random_uuid());
     raise exception 'A stale hall rename replaced a newer name.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.save_map_hall(f.team_id,second_venue,hall_key,2,'Moved across venues',gen_random_uuid());
     raise exception 'A hall was silently moved to another venue.';
@@ -311,7 +311,7 @@ begin
   begin
     perform public.apply_event_map_template(f.team_id,f.event_id,hall_key,source_key,1,v_revision,gen_random_uuid());
     raise exception 'A stale hall configuration selected another draft.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin
     perform public.save_map_draft(f.team_id,f.event_id,independent_id,1,source_file,f.location,canonical_hash,gen_random_uuid(),canonical_path);
     raise exception 'Editing a selected activity draft silently moved it to another configured hall.';

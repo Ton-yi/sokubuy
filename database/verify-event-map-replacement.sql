@@ -119,7 +119,7 @@ begin
   begin
     perform public.replace_event_map(v_team,v_event,v_map,v_version,v_template,2,gen_random_uuid());
     raise exception 'The replacement accepted a stale map version.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if not exists(select 1 from public.event_booths where id=v_booth_one and event_map_id=v_map and normalized_booth_code='A-1' and cell_key='b')
     or not exists(select 1 from public.event_booths where id=v_booth_two and event_map_id=v_map and normalized_booth_code='A-2' and cell_key='a')
     or not exists(select 1 from public.event_maps where id=v_other_map and template_version_id=v_other_version)

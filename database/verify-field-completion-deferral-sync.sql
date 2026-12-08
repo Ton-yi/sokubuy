@@ -105,7 +105,7 @@ begin
   begin perform pg_temp.act(booths[1],reopen,op,before_versions); raise exception 'Reused ID accepted.';
   exception when unique_violation then null; end;
   begin perform pg_temp.act(booths[1],reopen,gen_random_uuid(),before_versions); raise exception 'Stale roster accepted.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   report:=public.field_reconciliation_report(s.team,s.event,s.day);
   if jsonb_array_length(report->'lines') is distinct from 2
     or exists(select 1 from jsonb_array_elements(report->'lines') l where l->>'purchaseId' is null)
@@ -319,11 +319,11 @@ begin
     raise exception 'Cancellation accepted as purchase intent.'; exception when invalid_parameter_value then null; end;
   before_versions:=pg_temp.versions(booths[15]); b:=pg_temp.add_task(booths[15],'Late request');
   begin perform public.write_field_booth_deferral(s.team,s.event,gen_random_uuid(),payload||jsonb_build_object('taskVersions',before_versions));
-    raise exception 'Added member was purchased unseen.'; exception when serialization_failure then null; end;
+    raise exception 'Added member was purchased unseen.'; exception when sqlstate 'PT409' then null; end;
   before_versions:=pg_temp.versions(booths[15]);
   perform public.field_command(s.team,s.event,gen_random_uuid(),jsonb_build_object('type','mark','mark','unavailable','taskId',b,'version','1'));
   begin perform public.write_field_booth_deferral(s.team,s.event,gen_random_uuid(),payload||jsonb_build_object('taskVersions',before_versions));
-    raise exception 'Changed task version was ignored.'; exception when serialization_failure then null; end;
+    raise exception 'Changed task version was ignored.'; exception when sqlstate 'PT409' then null; end;
   if exists(select 1 from public.purchase_records where task_id in (a,b))
     or not exists(select 1 from public.field_booth_deferrals where booth_id=booths[15] and revision=1 and resolution is null)
     then raise exception 'Stale roster changed the booth.'; end if;

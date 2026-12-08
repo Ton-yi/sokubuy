@@ -1,3 +1,4 @@
+import { isConflictCode } from '../lib/conflict-code.ts';
 import { type EventPriorityMode } from '../domain/priority.ts';
 import { updateEventPriorityMode } from '../lib/event-priority.ts';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -1198,7 +1199,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           // A definite first response rejects this attempt. A replay failure cannot prove an earlier lost response did not commit.
           clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
           setPendingEvent(null);
-          if (result.error.code === '40001') {
+          if (isConflictCode(result.error.code)) {
             setEventError('团队成员已有变化。请核对重新读取的名单后提交。');
             setRosterReload(value => value + 1);
           } else {

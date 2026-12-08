@@ -23,13 +23,13 @@ begin
   if private.media_object_exists(bucket,path) then raise exception 'Pending upload visible'; end if;
   begin perform public.media_register_pending_upload(bucket,path,bucket,path,null,stranger,null,null,'image/png',128);
     raise exception 'Concurrent owner accepted'; exception when insufficient_privilege then null; end;
-  begin perform public.media_finalize_upload(upload,actor,127); raise exception 'Wrong length accepted'; exception when serialization_failure then null; end;
+  begin perform public.media_finalize_upload(upload,actor,127); raise exception 'Wrong length accepted'; exception when sqlstate 'PT409' then null; end;
   perform public.media_finalize_upload(upload,actor,128);
   if not private.media_object_exists(bucket,path,actor,true) then raise exception 'Ready object missing'; end if;
   result:=public.media_authorize_reads(bucket,array[path]);
   if jsonb_array_length(result->'objects')<>1 or result->'fallbackPaths'<>'[]'::jsonb then raise exception 'Owner read failed'; end if;
   if public.media_authorize_upload(bucket,path,'image/png',128)->>'status'<>'already_exists' then raise exception 'Replay failed'; end if;
-  begin perform public.media_abort_pending_upload(upload,actor); raise exception 'Ready upload aborted'; exception when serialization_failure then null; end;
+  begin perform public.media_abort_pending_upload(upload,actor); raise exception 'Ready upload aborted'; exception when sqlstate 'PT409' then null; end;
   declare other_path text:=actor::text||'/'||gen_random_uuid()||'.png'; other_id uuid;
   begin
     other_id:=(public.media_register_pending_upload(bucket,other_path,bucket,other_path,null,actor,null,null,'image/png',128)->>'id')::uuid;
@@ -84,7 +84,7 @@ begin
         is distinct from 'already_exists' then raise exception 'Shared manager background reuse failed'; end if;
     update storage.objects set metadata='{"size":"invalid","mimetype":"image/png"}' where bucket_id=map_bucket and name=legacy_map;
     begin perform public.media_authorize_upload(map_bucket,legacy_map,'image/png',1); raise exception 'Invalid map metadata accepted';
-      exception when serialization_failure then null; end;
+      exception when sqlstate 'PT409' then null; end;
     update storage.objects set archived_at=now() where bucket_id=map_bucket and name=legacy_map;
     if public.media_authorize_upload(map_bucket,legacy_map,'image/png',1)->>'status' is distinct from 'authorized'
       then raise exception 'Archived map reused'; end if;
@@ -95,7 +95,7 @@ begin
       raise exception 'Event map reservation owner bypass'; exception when insufficient_privilege then null; end;
     perform public.media_register_pending_upload(map_bucket,pending_map,team::text,pending_map,null,actor,team,null,'image/png',128);
     begin perform public.media_register_pending_upload(map_bucket,pending_map,team::text,pending_map,null,manager,team,null,'image/png',128);
-      raise exception 'Overlapping manager reservation accepted'; exception when serialization_failure then null; end;
+      raise exception 'Overlapping manager reservation accepted'; exception when sqlstate 'PT409' then null; end;
     declare stale_id uuid; stale_retry jsonb; stale_cleanup jsonb;
     begin
       select id into strict stale_id from private.media_objects where logical_bucket=map_bucket and logical_path=pending_map;

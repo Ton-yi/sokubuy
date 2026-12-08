@@ -103,7 +103,7 @@ begin
     perform public.field_formal_settlement_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
       'type','freeze','day',v_day,'expectedRevision',v_report->>'revision'));
     raise exception 'A stale draft froze a newer ledger.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   v_payload:=jsonb_build_object('type','freeze','day',v_day,'expectedRevision',v_reconcile->>'revision');
   v_frozen:=public.field_formal_settlement_command(v_team,v_event,v_freeze_op,v_payload);
   if public.field_formal_settlement_command(v_team,v_event,v_freeze_op,v_payload) is distinct from v_frozen then
@@ -130,7 +130,7 @@ begin
     perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','mark','taskId',v_task,
       'version',v_task_version,'mark','partial'));
     raise exception 'A direct mark changed a frozen day.';
-  exception when check_violation or serialization_failure then null; end;
+  exception when check_violation or sqlstate 'PT409' then null; end;
   begin
     perform public.field_reconciliation_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
       'type','propose','taskId',v_task,'purchaseId',v_purchase->>'purchaseId','reviewRevision',v_reconcile->>'revision',
@@ -186,7 +186,7 @@ begin
     perform public.field_formal_settlement_command(v_team,v_event,gen_random_uuid(),
       jsonb_build_object('type','approve','proposalId',v_stale->>'proposalId'));
     raise exception 'A stale correction was approved.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   perform public.field_formal_settlement_command(v_team,v_event,gen_random_uuid(),
     jsonb_build_object('type','reject','proposalId',v_stale->>'proposalId'));
   if jsonb_array_length(public.field_formal_settlement_report(v_team,v_event,v_day)->'proposals')<>0 then

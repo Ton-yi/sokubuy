@@ -74,7 +74,7 @@ begin
     then raise exception 'Staged edits not shared or prematurely completed: %',v_snapshot; end if;
   begin
     perform public.save_field_booth_product_edit(v_team,v_event,v_reader,gen_random_uuid(),v_task1,versions,v_req_key,'price',510,null);
-    raise exception 'Stale patch accepted.'; exception when serialization_failure then null; end;
+    raise exception 'Stale patch accepted.'; exception when sqlstate 'PT409' then null; end;
   begin
     -- Before flexible quantities, the cap was the three requested copies.
     -- Later schemas allow extra copies up to the physical purchase limit.
@@ -92,7 +92,7 @@ begin
     'lines',jsonb_build_array(jsonb_build_object('taskId',v_task1,'version','1','key',v_req_key),jsonb_build_object('taskId',v_sibling,'version','1','key',v_req_key)));
   begin
     perform public.record_field_booth_purchase(v_team,v_event,v_writer,gen_random_uuid(),v_task1,v_input);
-    raise exception 'Stale receipt discarded newer fields.'; exception when serialization_failure then null; end;
+    raise exception 'Stale receipt discarded newer fields.'; exception when sqlstate 'PT409' then null; end;
   v_r:=public.execute_field_booth_action(v_team,v_event,v_writer,complete_op,v_booth1,v_day1,versions,'{"type":"completion","completed":true}');
   if v_r is distinct from public.execute_field_booth_action(v_team,v_event,v_writer,complete_op,v_booth1,v_day1,versions,'{"type":"completion","completed":true}') then raise exception 'Completion replay failed.'; end if;
   v_snapshot:=public.field_snapshot(v_team,v_event);
@@ -101,7 +101,7 @@ begin
     raise exception 'Checkbox did not consume staged observations in the ordinary receipt: %',v_snapshot; end if;
   begin
     perform public.save_field_booth_product_edit(v_team,v_event,v_writer,gen_random_uuid(),v_task1,versions,v_req_key,'price',777,price_op);
-    raise exception 'Delayed blur resurrected consumed edit.'; exception when serialization_failure then null; end;
+    raise exception 'Delayed blur resurrected consumed edit.'; exception when sqlstate 'PT409' then null; end;
   perform public.save_field_booth_product_edit(v_team,v_event,v_writer,price_op,v_task1,versions,v_req_key,'price',420,null);
   if exists(select 1 from jsonb_array_elements(public.field_snapshot(v_team,v_event)->'tasks') t where t?'boothProductEdit') then raise exception 'Replay resurrected consumed draft.'; end if;
   v_review:=public.field_reconciliation_report(v_team,v_event,v_day1);

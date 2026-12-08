@@ -52,12 +52,12 @@ begin
   if v_result->>'changedCount'<>'2' or public.execute_field_booth_action(v_team,v_event,v_owner,v_operation,v_booth2,v_day2,v_versions,v_mark) is distinct from v_result then
     raise exception 'Booth mark or exact replay failed.'; end if;
   begin perform public.execute_field_booth_action(v_team,v_event,v_owner,gen_random_uuid(),v_booth2,v_day2,v_versions,v_mark);
-  exception when serialization_failure then v_stale:=true; end;
+  exception when sqlstate 'PT409' then v_stale:=true; end;
   if not v_stale then raise exception 'Stale booth action accepted.'; end if;
   select jsonb_object_agg(id::text,version::text) into v_versions from public.booth_tasks where id in (v_task2,v_third);
   begin perform public.execute_field_booth_action(v_team,v_event,v_owner,gen_random_uuid(),v_booth2,v_day2,v_versions-v_third::text,v_mark);
     raise exception 'Partial roster unexpectedly accepted.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   begin perform public.execute_field_booth_action(v_team,v_event,v_first,gen_random_uuid(),v_booth2,v_day2,v_versions,v_mark);
   exception when insufficient_privilege then v_denied:=true; end;
   if not v_denied then raise exception 'Wrong account accepted.'; end if;

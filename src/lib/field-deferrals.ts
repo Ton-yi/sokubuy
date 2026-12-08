@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
@@ -288,7 +289,7 @@ export async function requestSnapshot(client: SupabaseClient, scope: FieldDeferr
   const { data, error } = await request.setHeader('Authorization', authorization).abortSignal(signal);
   await bearer(client, scope.userId, signal);
   if (error?.code === '42501') throw new DeferralError('当前账号无权执行此滞后操作。', true, !write);
-  if (error?.code === '40001') throw new DeferralError('其他页面已修改这项安排，请重新打开后核对。', true);
+  if (isConflictCode(error?.code)) throw new DeferralError('其他页面已修改这项安排，请重新打开后核对。', true);
   if (error?.code === 'SR101') throw new DeferralError('请在摊位详情填写少货商品的实购数量，再完成滞后任务。', true);
   if (error?.code === '22023' && write?.command.kind === 'resolve_complete') {
     throw new DeferralError('请刷新页面或等待服务端更新后再完成摊位并结案。', true);

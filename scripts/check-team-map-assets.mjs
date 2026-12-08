@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** Upgrade old personal drafts in a disposable database, then verify shared team assets. */
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
@@ -176,11 +177,11 @@ try {
       and field.attname in ('hall_id','updated_by')`);
   assert.equal(covering.rows.length, 2);
   assert.ok(covering.rows.every(row => row.covered), 'Activity configuration foreign keys need valid covering indexes.');
-  const result = await db.exec(await readFile(new URL('../database/verify-team-map-assets.sql', import.meta.url), 'utf8'));
+  const result = await db.exec(beforeConflictMigration(await readFile(new URL('../database/verify-team-map-assets.sql', import.meta.url), 'utf8')));
   console.log(result.at(-1).rows[0].verification);
   assert.equal((await db.query('select count(*)::int as total from team_map_upgrade_fixture')).rows[0].total, 1);
   await db.exec(await readFile(new URL('../database/event-days.sql', import.meta.url), 'utf8'));
-  const calendar = await db.exec(await readFile(new URL('../database/verify-event-days.sql', import.meta.url), 'utf8'));
+  const calendar = await db.exec(beforeConflictMigration(await readFile(new URL('../database/verify-event-days.sql', import.meta.url), 'utf8')));
   console.log(calendar.at(-1).rows[0].verification);
 } catch (error) {
   console.error(error.message, error.code ?? '', error.detail ?? '', error.where ?? '');

@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { DemandPriority } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandFile, CloudDemandImage } from './cloud-demand-file.ts';
@@ -118,7 +119,7 @@ export async function commitCloudDemand(
   }).abortSignal(signal);
   if (error?.code === '42501') throw new Error('当前账号不能确认这场活动的导入。');
   if (error?.code === '23P01') throw new Error('合摊任务与独立半摊任务重叠，请核对摊位后重新导入。');
-  if (error && ['22023', '40001', '23505'].includes(error.code)) {
+  if (error && (isConflictCode(error.code) || ['22023', '23505'].includes(error.code))) {
     throw new Error('预览已过期或活动资料有变化，请重新预览并核对结果。');
   }
   if (error || data?.batchId !== batchId || !Number.isSafeInteger(data.added) || !Number.isSafeInteger(data.duplicates)) {

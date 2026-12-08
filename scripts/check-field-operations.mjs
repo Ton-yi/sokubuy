@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** Run the hosted rollback checks against an isolated local PostgreSQL runtime. */
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
@@ -28,7 +29,8 @@ try {
   for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql',
     'event-maps.sql', 'demand-import.sql', 'field-operations.sql', 'verify-field-operations.sql',
     'field-handoff-settlement.sql', 'verify-field-handoff-settlement.sql']) {
-    const results = await db.exec(await readFile(new URL('../database/' + file, import.meta.url), 'utf8'));
+    const sql = await readFile(new URL('../database/' + file, import.meta.url), 'utf8');
+    const results = await db.exec(file.startsWith('verify-') ? beforeConflictMigration(sql) : sql);
     const verification = results.at(-1)?.rows[0]?.verification;
     if (verification) console.log(verification);
   }

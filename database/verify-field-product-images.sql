@@ -73,7 +73,7 @@ begin
   insert into storage.objects(bucket_id,name,owner_id) values('stallrun-demand-images',v_new_image,v_reader::text);
   v_changes:=jsonb_build_object(v_task1,jsonb_build_array('https://example.test/first',v_new_image),v_sibling,'["https://example.test/second"]'::jsonb);
   begin perform public.save_field_product_images(v_team,v_event,v_reader,v_operation,v_booth1,v_day1,v_product,v_versions,v_changes||jsonb_build_object(v_other_product,'[]'::jsonb));
-    raise exception 'Wrong product images accepted.'; exception when serialization_failure then null; end;
+    raise exception 'Wrong product images accepted.'; exception when sqlstate 'PT409' then null; end;
   begin perform public.save_field_product_images(v_team,v_event,v_reader,v_operation,v_booth1,v_day1,v_product,v_versions,v_changes||jsonb_build_object(v_next_task,'[]'::jsonb));
     raise exception 'Adjacent booth accepted.'; exception when invalid_parameter_value then null; end;
   begin perform public.save_field_product_images(v_team,v_event,v_reader,v_operation,v_booth1,v_day1,v_product,v_versions,
@@ -82,7 +82,7 @@ begin
   v_changed:=public.save_field_product_images(v_team,v_event,v_reader,v_operation,v_booth1,v_day1,v_product,v_versions,v_changes);
   if v_changed<>public.save_field_product_images(v_team,v_event,v_reader,v_operation,v_booth1,v_day1,v_product,v_versions,v_changes) then raise exception 'Edited image retry duplicated changes.'; end if;
   begin perform public.save_field_product_images(v_team,v_event,v_reader,gen_random_uuid(),v_booth1,v_day1,v_product,v_versions,v_changes);
-    raise exception 'Stale edits accepted.'; exception when serialization_failure then null; end;
+    raise exception 'Stale edits accepted.'; exception when sqlstate 'PT409' then null; end;
   perform pg_temp.product_image_actor(v_other_day);
   begin perform public.save_field_product_images(v_team,v_event,v_other_day,gen_random_uuid(),v_booth1,v_day1,v_product,v_versions,v_changes);
     raise exception 'Wrong day access allowed.'; exception when insufficient_privilege then null; end;

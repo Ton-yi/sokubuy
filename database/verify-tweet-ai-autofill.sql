@@ -260,7 +260,7 @@ begin
   result:=public.tweet_ai_refund_quota(reservation);
   perform pg_temp.check_ai(result @> '{"status":"refunded","refunded":true,"usedCalls":1,"remainingCalls":1}'
     and public.tweet_ai_refund_quota(reservation) @> '{"refunded":false,"usedCalls":1}', 'refund once');
-  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'PT409','AI quota reservation expired or already closed.');
   ctx:=public.tweet_ai_resolve_context('customer_portal',p_portal_token=>s.token);
   perform pg_temp.check_ai(ctx->'quota' @> '{"hourlyUsed":0,"totalUsed":0}', 'refunded portal call releases both rate limits');
   b:=pg_temp.reserve_ai(s,true);
@@ -313,7 +313,7 @@ begin
   perform pg_temp.check_ai((select status='reserved' from private.tweet_ai_usage_events where id=reservation),'invalid cache rolls back commit');
   result:=public.tweet_ai_finalize_quota(reservation,key,false,false,'{"base":true}');
   perform pg_temp.check_ai(result @> '{"cacheWritten":true,"status":"committed"}','commit writes default cache');
-  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'PT409','AI quota reservation expired or already closed.');
   perform pg_temp.expect_ai(format('select public.tweet_ai_refund_quota(%L)',reservation),'23514','AI quota reservation has already been committed.');
   perform pg_temp.check_ai(public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false)->'payload'='{"base":true}'
     and public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false,true,false) is null
@@ -359,12 +359,12 @@ begin
   select used_calls into strict used_before from private.team_ai_quotas where team_id=s.team;
   perform public.tweet_ai_upsert_team_quota(s.team,p_monthly_call_limit=>used_before);
   update private.tweet_ai_usage_events set created_at=clock_timestamp()-interval '4 minutes' where id=reservation;
-  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'PT409','AI quota reservation expired or already closed.');
   result:=pg_temp.reserve_ai(s,true);
   perform pg_temp.check_ai((result->>'usedCalls')::int=used_before and result @> '{"hourlyUsed":1,"totalUsed":60}'
     and (select status='refunded' and not quota_charged from private.tweet_ai_usage_events where id=reservation),
     'reserve reclaims the abandoned monthly and link slots before checking limits');
-  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'PT409','AI quota reservation expired or already closed.');
   reservation:=(result->>'reservationId')::uuid;
   update private.tweet_ai_usage_events set created_at=clock_timestamp()-interval '4 minutes' where id=reservation;
   ctx:=public.tweet_ai_resolve_context('customer_portal',p_portal_token=>s.token);
@@ -372,7 +372,7 @@ begin
     and (select used_calls=used_before-1 from private.team_ai_quotas where team_id=s.team)
     and (select status='refunded' and not quota_charged from private.tweet_ai_usage_events where id=reservation),
     'resolve reclaims abandoned reservations and reports the restored monthly and link slots');
-  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'PT409','AI quota reservation expired or already closed.');
 end $$;
 rollback to quota_scenarios;
 release quota_scenarios;
@@ -432,7 +432,7 @@ begin
   perform pg_temp.expect_ai(format('select public.portal_catalog_image_prepare_upload(%L,''image/png'',0,%L)',s.token,s.single_booth),'22023');
   perform pg_temp.expect_ai(format('select public.portal_catalog_image_prepare_upload(%L,''image/png'',1,%L,%L)',s.token,s.half_b,s.half_a),
     '22023','Select the two halves of the same booth.');
-  perform pg_temp.expect_ai(format('select public.portal_catalog_image_prepare_upload(%L,''image/png'',1,%L,gen_random_uuid())',s.token,s.half_a),'40001');
+  perform pg_temp.expect_ai(format('select public.portal_catalog_image_prepare_upload(%L,''image/png'',1,%L,gen_random_uuid())',s.token,s.half_a),'PT409');
   a_path:=pg_temp.ai_upload(s.token,s.single_booth);
   b_path:=pg_temp.ai_upload(s.other_token,s.single_booth);
   joined_path:=pg_temp.ai_upload(s.token,s.half_a,s.half_b);

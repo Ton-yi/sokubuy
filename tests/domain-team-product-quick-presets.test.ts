@@ -354,7 +354,7 @@ test('loadTeamProductQuickPresets and saveTeamProductQuickPresets enforce auth, 
     TeamProductQuickPresetAccessError,
   );
 
-  const conflict = createMockClient(() => ({ data: null, error: { code: '40001', message: 'conflict' } }));
+  const conflict = createMockClient(() => ({ data: null, error: { code: 'PT409', message: 'conflict' } }));
   await assert.rejects(
     () => saveTeamProductQuickPresets({ client: conflict.client, teamId: TEAM_ID, userId: USER_ID }, {
       expectedRevision: 0,

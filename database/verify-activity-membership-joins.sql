@@ -138,7 +138,7 @@ begin
   begin
     perform public.update_event_member(gen_random_uuid(),v_team,v_selected,v_invited,'runner','active','runner','active');
     raise exception 'A stale activity role replaced a newer promotion.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   -- An activity lead has activity-level member authority independent of team
   -- rank; changing the activity grant cannot change the backing team role.

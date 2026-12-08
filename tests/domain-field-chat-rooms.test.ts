@@ -51,7 +51,7 @@ test('concurrent venue room creation reports conflict without attempting a renam
   const client = clientWithRpc(name => {
     assert.equal(name, 'create_named_field_chat_venue_room');
     calls++;
-    return { error: { code: '40001' } };
+    return { error: { code: 'PT409' } };
   });
   await assert.rejects(createFieldChatVenueRoom(client, scope, '2026-12-20', venue, '东馆联络'),
     (error: unknown) => error instanceof FieldChatError && error.conflict && /已创建/.test(error.message));

@@ -170,7 +170,7 @@ begin
     perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','record','taskId',v_task_two,
       'version','2','quantity',1,'unitPriceMinor',500,'resultStatus','partial','note','Stale runner'));
     raise exception 'A stale write succeeded after handing off the task.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   perform pg_temp.field_test_actor(v_runner);
   if not (public.list_field_chat(v_team,v_event) @> jsonb_build_array(jsonb_build_object('id',v_message,'mentioned',true))) then

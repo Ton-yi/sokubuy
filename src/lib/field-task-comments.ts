@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
@@ -126,7 +127,7 @@ async function commentRpc(client: SupabaseClient, scope: FieldTaskCommentScope, 
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await commentBearer(client, scope, signal);
   if (error?.code === '42501') throw new FieldTaskCommentError('当前账号无法访问这项任务的评论。', true, true);
-  if (error?.code === '40001') throw new FieldTaskCommentError('这条评论已更新。请核对最新版本后再编辑。', true);
+  if (isConflictCode(error?.code)) throw new FieldTaskCommentError('这条评论已更新。请核对最新版本后再编辑。', true);
   if (error && ['22023', '22P02', '23505', '23514'].includes(error.code)) {
     throw new FieldTaskCommentError('请核对评论内容、图片和提及对象。', true);
   }

@@ -75,7 +75,7 @@ begin
   begin
     perform public.save_access_settings(team_key,null,0,true,'UVW789',null,gen_random_uuid());
     raise exception 'Stale revision overwrote a six-byte phrase.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
 
   reset role;
   select p.verifier,p.lookup_digest into strict legacy_verifier,legacy_lookup from private.access_passphrases p

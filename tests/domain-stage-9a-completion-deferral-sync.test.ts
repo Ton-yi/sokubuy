@@ -68,7 +68,7 @@ test('signed resolution binds the roster and maps stale versions, incomplete qua
   for (const [code, message] of [
     ['SR101', '请在摊位详情填写少货商品的实购数量，再完成滞后任务。'],
     ['23514', '活动或当天结算已关闭，无法完成摊位任务。'],
-    ['40001', '其他页面已修改这项安排，请重新打开后核对。'],
+    ['PT409', '其他页面已修改这项安排，请重新打开后核对。'],
   ]) {
     await assert.rejects(requestSnapshot(clientReturning(null, code), scope, new AbortController().signal, write), { message, definitive: true });
   }

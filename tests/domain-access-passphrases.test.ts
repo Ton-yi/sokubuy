@@ -107,7 +107,7 @@ test('settings reject stale or cross-scope responses and surface conflicts witho
   for (const row of [{ ...settings, teamId: other, revision: 3 }, { ...settings, eventId: other, revision: 3 }, { ...settings, revision: 2 }]) {
     const { client } = fixture(() => ({ data: row, error: null })); await assert.rejects(saveAccessSettings(client, user, input));
   }
-  const conflict = fixture(() => ({ data: null, error: { code: '40001' } })); await assert.rejects(saveAccessSettings(conflict.client, user, input), /其他页面修改/);
+  const conflict = fixture(() => ({ data: null, error: { code: 'PT409' } })); await assert.rejects(saveAccessSettings(conflict.client, user, input), /其他页面修改/);
   const occupied = fixture(() => ({ data: null, error: { code: '23505' } })); await assert.rejects(saveAccessSettings(occupied.client, user, input), /合言葉已被其他团队或活动占用/);
 });
 test('joining a specific kind validates success scope and represents unavailable and throttled outcomes without leaking target data', async () => {

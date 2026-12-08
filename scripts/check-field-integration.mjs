@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** Run the combined field schema and hosted-compatible rollback fixture locally. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -14,7 +15,7 @@ let stage = 'Supabase service doubles';
 
 async function verify(file, sql) {
   stage = file;
-  const results = await db.exec(sql ?? await read('database/' + file));
+  const results = await db.exec(beforeConflictMigration(sql ?? await read('database/' + file)));
   const verification = results.find(result => result.rows?.[0]?.verification)?.rows[0].verification;
   assert.ok(verification, 'Integration fixture must report success.');
   console.log(verification);
@@ -1171,6 +1172,11 @@ try {
   assert.equal(renameFixture.split(seedGrants).length, 2, 'Expected one legacy chat grant seed.');
   await verify('verify-event-customer-rename-merge.sql', renameFixture.replace(seedGrants,
     '  update private.customer_portal_links set chat_permissions_override=true where id in (source_link,dest_link);\n' + seedGrants));
+
+  // Also check the final catalog built from the database/ SQL sources and their migration mirrors.
+  stage = 'PT409 final application catalog';
+  await db.exec(await read('supabase/migrations/20261208160000_replace_conflict_40001_with_pt409.sql'));
+  await db.exec(await read('database/verify-conflict-pt409.sql'));
 
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.team_product_quick_presets', 'private.team_product_quick_preset_states', 'private.team_creation_receipts', 'private.event_purge_locks', 'private.event_initial_status_inits', 'private.deleted_event_operation_tombstones', 'private.account_profiles', 'private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',

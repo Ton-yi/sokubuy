@@ -78,7 +78,7 @@ begin
   begin perform public.execute_field_booth_action(team,activity,owner_id,denied_op,booth,day_one,expected_versions,uncheck_it);
     raise exception 'Expected-actor mismatch accepted.'; exception when insufficient_privilege then null; end;
   begin perform public.execute_field_booth_action(team,activity,day_member,denied_op,booth,day_one,expected_versions-untouched::text,uncheck_it);
-    raise exception 'Incomplete booth roster accepted.'; exception when serialization_failure then null; end;
+    raise exception 'Incomplete booth roster accepted.'; exception when sqlstate 'PT409' then null; end;
   begin perform public.execute_field_booth_action(team,activity,day_member,denied_op,booth,day_one,expected_versions,'{"type":"completion","completed":"false"}');
     raise exception 'Textual completion accepted.'; exception when invalid_parameter_value then null; end;
   begin perform public.execute_field_booth_action(team,activity,day_member,denied_op,booth,day_two,expected_versions,uncheck_it);
@@ -95,7 +95,7 @@ begin
   begin perform public.execute_field_booth_action(team,activity,day_member,op,booth,day_one,expected_versions,check_it);
     raise exception 'Conflicting operation reuse accepted.'; exception when unique_violation then null; end;
   begin perform public.execute_field_booth_action(team,activity,day_member,denied_op,booth,day_one,expected_versions,check_it);
-    raise exception 'Stale task versions accepted.'; exception when serialization_failure then null; end;
+    raise exception 'Stale task versions accepted.'; exception when sqlstate 'PT409' then null; end;
   expected_versions:=pg_temp.completion_versions(booth);
   response:=public.execute_field_booth_action(team,activity,day_member,gen_random_uuid(),booth,day_one,expected_versions,uncheck_it);
   if response->>'changedCount' is distinct from '0' or pg_temp.completion_versions(booth) is distinct from expected_versions

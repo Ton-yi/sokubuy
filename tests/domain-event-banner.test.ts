@@ -276,7 +276,7 @@ test('set_event_banner validates successful attach, clear and every field in the
     await assert.rejects(setEventBanner(client, user, team, event, path), /无法核对/);
   }
   for (const [code, message] of [
-    ['42501', /权限/], ['22023', /尚未上传/], ['PGRST202', /迁移/], ['42883', /迁移/], ['40001', /重试/],
+    ['42501', /权限/], ['22023', /尚未上传/], ['PGRST202', /迁移/], ['42883', /迁移/], ['PT409', /重试/],
   ] as const) {
     hooks.rpc = () => ({ data: null, error: { code }, status: 400 });
     await assert.rejects(setEventBanner(client, user, team, event, path), message);

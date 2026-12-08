@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { operationId } from './id.ts';
@@ -387,7 +388,7 @@ function mapPresetRpcError(error: { code?: string; message?: string }, action: '
         : '仅团队拥有者与管理者可修改商品名快捷词条。',
     );
   }
-  if (code === '40001') {
+  if (isConflictCode(code)) {
     throw new TeamProductQuickPresetConflictError();
   }
   if (code === '23505') {

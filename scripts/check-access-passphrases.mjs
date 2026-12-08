@@ -1,3 +1,4 @@
+import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
@@ -30,7 +31,7 @@ try {
   const matches=names.filter(name=>name.endsWith('_access_passphrases.sql')); assert.equal(matches.length,1);
   assert.equal(await readFile(new URL('../supabase/migrations/'+matches[0],import.meta.url),'utf8'),source);
   await db.exec(source);
-  const result=await db.exec(await readFile(new URL('../database/verify-access-passphrases.sql',import.meta.url),'utf8'));
+  const result=await db.exec(beforeConflictMigration(await readFile(new URL('../database/verify-access-passphrases.sql',import.meta.url),'utf8')));
   console.log(result.find(row=>row.rows?.[0]?.verification)?.rows[0].verification);
   assert.equal((await db.query('select count(*)::int as count from auth.users')).rows[0].count,0,'Fixtures must all roll back.');
   const byteSource=await readFile(new URL('../database/access-passphrase-six-bytes.sql',import.meta.url),'utf8');
@@ -61,7 +62,7 @@ try {
   assert.equal((await db.query("select private.access_phrase_valid('abc123') as valid")).rows[0].valid,true);
   await db.exec('rollback;');
   await db.exec(byteSource);
-  const bytesResult=await db.exec(await readFile(new URL('../database/verify-access-passphrase-six-bytes.sql',import.meta.url),'utf8'));
+  const bytesResult=await db.exec(beforeConflictMigration(await readFile(new URL('../database/verify-access-passphrase-six-bytes.sql',import.meta.url),'utf8')));
   console.log(bytesResult.find(row=>row.rows?.[0]?.verification)?.rows[0].verification);
   assert.equal((await db.query('select count(*)::int as count from auth.users')).rows[0].count,0,'Six-byte fixtures must all roll back.');
   for (const file of ['demand-import.sql','field-operations.sql','field-presence.sql','field-deferrals.sql','field-chat.sql','field-notifications.sql','field-deferral-outcomes.sql']) {

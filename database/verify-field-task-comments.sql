@@ -153,7 +153,7 @@ begin
     perform public.write_field_task_comment(v_team,v_event,v_task1,gen_random_uuid(),v_writer,v_first,'1','stale edit',
       '{}','{}',false,'{}');
     raise exception 'A stale comment edit could overwrite a newer one.';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   if exists(select 1 from storage.objects where bucket_id='stallrun-field-task-comments' and name=v_image)
     or public.search_field_task_comments(v_team,v_event,v_day1,'booth') is distinct from '[]'::jsonb then
     raise exception 'A superseded attachment or search term remained visible.';

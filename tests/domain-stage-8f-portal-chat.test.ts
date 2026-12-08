@@ -661,7 +661,7 @@ test('manager controls, chat permissions, and Stage 8F event settings/profile RP
   assert.equal(permFixture.calls.length, 1);
 
   // Conflict error maps cleanly
-  const conflictFixture = createMockClient(() => ({ data: null, error: { code: '40001' } }));
+  const conflictFixture = createMockClient(() => ({ data: null, error: { code: 'PT409' } }));
   await assert.rejects(
     setCustomerPortalChatPermissions(
       { ...scope, client: conflictFixture.client },

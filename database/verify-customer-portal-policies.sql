@@ -187,7 +187,7 @@ begin
   perform pg_temp.check_policy(listing @> '{"isTeamMember":true}'
     and listing#>>'{profiles,0,profileId}'=second_profile::text and listing#>'{profiles,1,isDefault}'='false'
     and listing#>'{profiles,1,revision}'='2' and jsonb_array_length(listing->'profiles')=2,'exclusive event default and profile isolation');
-  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1,%L)',team,event1,profile,payload),'40001');
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1,%L)',team,event1,profile,payload),'PT409');
   perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1,%L)',team,event1,foreign_profile,payload),'42501');
   perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1)',team,event1,foreign_profile),'42501');
 
@@ -229,7 +229,7 @@ begin
     and first_settings->'eventSettings' @> '{"configured":true,"revision":1,"sourceProfileName":"Team template","notice":{"title":"Hello","version":1}}',
     'first event settings and replay');
   perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,%L,1,%L)',team,event1,settings_op,settings),'23505');
-  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event1,settings),'40001');
+  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event1,settings),'PT409');
   data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),1,settings);
   perform pg_temp.check_policy(data#>'{eventSettings,revision}'='2' and data#>'{eventSettings,notice,version}'='1','unchanged notice version');
   reset role;
@@ -247,7 +247,7 @@ begin
   perform pg_temp.actor(owner_id);
   data:=public.save_customer_portal_profile(team,event1,gen_random_uuid(),profile,2,payload||'{"name":"Renamed"}');
   perform pg_temp.check_policy(data#>'{profile,revision}'='3','profile update');
-  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,gen_random_uuid(),%L,2)',team,event1,profile),'40001');
+  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,gen_random_uuid(),%L,2)',team,event1,profile),'PT409');
   data:=public.delete_customer_portal_profile(team,event1,delete_op,profile,3);
   perform pg_temp.check_policy(data=public.delete_customer_portal_profile(team,event1,delete_op,profile,3)
     and (data->>'archivedAt')::timestamptz is not null,'archive replay');

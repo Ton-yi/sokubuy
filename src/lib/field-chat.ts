@@ -1,3 +1,4 @@
+import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
@@ -342,7 +343,7 @@ async function chatRoomRpc(
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await getBearer(client, scope, signal);
   if (error?.code === '42501') throw new FieldChatError('当前账号无法执行此聊天室操作。', { denied: true });
-  if (error?.code === '40001') throw new FieldChatError(name === 'create_named_field_chat_venue_room'
+  if (isConflictCode(error?.code)) throw new FieldChatError(name === 'create_named_field_chat_venue_room'
     ? '这个场馆的聊天室已创建，请刷新列表后进入或编辑。'
     : '其他设备已修改聊天室名称，请读取最新名称。', { conflict: true });
   if (error?.code === '22023' && name === 'set_field_chat_room_name') throw new FieldChatError('请填写有效的聊天室名称。', { rejected: true });

@@ -103,7 +103,7 @@ begin
   perform pg_temp.route_actor(admin_id);
   perform pg_temp.expect_route((public.get_team_route_permissions(t)->'membersCanDeleteRoutes')='false','admin read');
   begin perform public.set_team_route_permissions(t,gen_random_uuid(),true,true,false,true); raise exception 'Stale settings write';
-    exception when serialization_failure then null; end;
+    exception when sqlstate 'PT409' then null; end;
   perform public.set_team_route_permissions(t,gen_random_uuid(),true,false,true,true);
   perform pg_temp.expect_route((select membership_revision from public.teams where id=t)=team_revision,'roster revision');
 
@@ -175,7 +175,7 @@ begin
     and changes#>'{route,stops}'=extra and changes#>'{route,style}'=styled,'co-edit');
   perform pg_temp.route_actor(a);
   begin perform public.save_field_route(t,e,a,gen_random_uuid(),shared_id,m,'Stale',stops,style,'shared',1); raise exception 'Overwrote newer edit';
-    exception when serialization_failure then null; end;
+    exception when sqlstate 'PT409' then null; end;
   perform pg_temp.expect_route((select name='Edited' and version=2 from public.field_routes where id=shared_id),'stale save was atomic');
   begin perform public.save_field_route(t,e,a,gen_random_uuid(),shared_id,m2,'Wrong day',
     jsonb_set(stops,'{0,mapId}',to_jsonb(m2)),style,'shared',2);
@@ -224,7 +224,7 @@ begin
   begin perform public.delete_field_route(t,e,owner_id,gen_random_uuid(),private_id,null); raise exception 'Accepted versionless delete';
     exception when invalid_parameter_value then null; end;
   begin perform public.delete_field_route(t,e,owner_id,gen_random_uuid(),forced_id,1); raise exception 'Stale delete';
-    exception when serialization_failure then null; end;
+    exception when sqlstate 'PT409' then null; end;
   select count(*) into before_changes from public.field_route_changes where event_map_id=m;
   result:=public.delete_field_route(t,e,owner_id,delete_op,forced_id,2);
   perform pg_temp.expect_route(public.delete_field_route(t,e,owner_id,delete_op,forced_id,2)=result,'delete receipt');
