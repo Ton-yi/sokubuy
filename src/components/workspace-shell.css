@@ -352,6 +352,18 @@ html[data-ui-scene='crisp'] body {
   color: var(--ui-accent-soft-fg);
 }
 
+/* Optional Sidebar Bottom Entry (above footer) */
+.ws-sidebar-bottom-entry {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-hairline);
+  width: 100%;
+}
+
+.ws-sidebar-bottom-entry + .ws-sidebar-foot {
+  margin-top: 0;
+}
+
 /* Sidebar Footer */
 .ws-sidebar-foot {
   margin-top: auto;
