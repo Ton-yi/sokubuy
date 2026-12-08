@@ -211,7 +211,10 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     function reconnect() { retryFieldLoads(); probe(); }
     const channel = client.channel(`field-map-revision:${mapId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` },
-        ({ new: change }) => { if (change.command_type === 'replace_event_map') probe(); })
+        ({ new: change }) => {
+          if (change.command_type === 'detach_activity_map_location') setDirectoryRetry(value => value + 1);
+          if (change.command_type === 'replace_event_map' || change.command_type === 'detach_activity_map_location') probe();
+        })
       .subscribe(status => { if (status === 'SUBSCRIBED') probe(); });
     const poll = window.setInterval(probe, 8000);
     window.addEventListener('online', reconnect);

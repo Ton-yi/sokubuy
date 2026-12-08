@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, Layers3, Map as MapIcon, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
+import { activityRemovalPrompt, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
@@ -78,8 +79,8 @@ export type MapManagementProps = {
   onDeleteVenue?: (venue: VenueLabel) => Promise<void>;
   onDeleteHall?: (hall: HallRow) => Promise<void>;
   onDeleteTemplate?: (template: CloudMapDraft) => Promise<void>;
-  onRemoveActivityVenue?: (venue: VenueLabel) => Promise<void>;
-  onRemoveActivityHall?: (hall: HallRow) => Promise<void>;
+  onRemoveActivityVenue?: (venue: VenueLabel, confirmedTaskCount?: number) => Promise<ActivityLocationRemoval>;
+  onRemoveActivityHall?: (hall: HallRow, confirmedTaskCount?: number) => Promise<ActivityLocationRemoval>;
   onRemoveActivityTemplate?: (template: CloudMapDraft) => Promise<void>;
   onOpenActivityDraft?: (draft: CloudMapDraft) => void | Promise<void>;
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow, replacement?: { map: EventMapRow; preview: MapReplacementPreview }) => Promise<void>;
@@ -113,10 +114,10 @@ type ModalState = PickerModal
   | { kind: 'delete-venue'; venue: VenueLabel; picker?: PickerModal }
   | { kind: 'delete-hall'; hall: HallRow; picker?: PickerModal }
   | { kind: 'remove-activity-template'; template: CloudMapDraft }
-  | { kind: 'remove-activity-venue'; venue: VenueLabel }
-  | { kind: 'remove-activity-hall'; hall: HallRow };
+  | { kind: 'remove-activity-venue'; venue: VenueLabel; taskCount?: number }
+  | { kind: 'remove-activity-hall'; hall: HallRow; taskCount?: number };
 
-type Confirmation = { title: string; summary: string; label: string; execute?: () => Promise<void> };
+type Confirmation = { title: string; summary: string; label: string; execute?: () => Promise<void | ActivityLocationRemoval> };
 type DeleteAction = { label: string; shortLabel?: string; onClick: () => void };
 
 const blankVenue = { name: '', address: '', description: '' };
@@ -683,15 +684,13 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         };
       case 'remove-activity-venue':
         return {
-          title: '从本活动移除会场', label: '确认从活动移除',
-          summary: `移除「${modal.venue.name}」及其在本活动各举办日关联的展厅。会场和展厅仍保存在团队目录。`,
-          execute: onRemoveActivityVenue ? () => onRemoveActivityVenue(modal.venue) : undefined,
+          ...activityRemovalPrompt('venue', modal.venue.name, modal.taskCount),
+          execute: onRemoveActivityVenue ? () => onRemoveActivityVenue(modal.venue, modal.taskCount) : undefined,
         };
       case 'remove-activity-hall':
         return {
-          title: '从本活动移除展厅', label: '确认从活动移除',
-          summary: `移除「${modal.hall.name}」在本活动各举办日的关联。展厅仍保存在团队目录。`,
-          execute: onRemoveActivityHall ? () => onRemoveActivityHall(modal.hall) : undefined,
+          ...activityRemovalPrompt('hall', modal.hall.name, modal.taskCount),
+          execute: onRemoveActivityHall ? () => onRemoveActivityHall(modal.hall, modal.taskCount) : undefined,
         };
       case 'remove-activity-template':
         return {
@@ -702,6 +701,22 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     }
   }
   const confirmation = confirmationForModal();
+
+  function submitConfirmation() {
+    const execute = confirmation?.execute;
+    if (!execute) return;
+    void act(async () => {
+      const result = await execute();
+      if (!mounted.current) return;
+      setModal(current => {
+        if (current !== modal) return current;
+        if (result && !result.removed && (current?.kind === 'remove-activity-hall' || current?.kind === 'remove-activity-venue')) {
+          return { ...current, taskCount: result.activeTaskCount };
+        }
+        return returnPicker;
+      });
+    });
+  }
 
   function previewLabelsForModal(): { text: string; tone?: 'team' | 'live' | 'stale' | 'draft' }[] {
     if (modal?.kind !== 'preview' && modal?.kind !== 'apply') return [];
@@ -954,7 +969,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         <div className="map-management-dialog-actions">
           <button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>取消</button>
           <button className="map-management-button map-management-danger is-danger" type="button" disabled={blocked || !confirmation.execute}
-            onClick={() => { if (confirmation.execute) void act(confirmation.execute, () => setModal(returnPicker)); }}>
+            onClick={submitConfirmation}>
             {pending ? '正在处理…' : confirmation.label}
           </button>
         </div>

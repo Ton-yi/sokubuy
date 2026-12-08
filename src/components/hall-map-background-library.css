@@ -73,6 +73,27 @@
   position: relative;
 }
 
+.hall-map-background-library-grid li:has(.hall-map-background-library-rename) .hall-map-background-library-card {
+  height: auto;
+}
+
+.hall-map-background-library-rename {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hall-map-background-library-rename input {
+  min-width: 0;
+  width: 100%;
+}
+
+.hall-map-background-library-rename > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .hall-map-background-library-actions {
   position: absolute;
   inset: 10px 10px auto auto;
