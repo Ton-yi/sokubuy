@@ -147,6 +147,7 @@ export async function previewEventMapReplacement(client: SupabaseClient, input: 
   if (error?.code === '42501') throw new Error('当前账号无权更换这场活动的地图。');
   if (error?.code === '22023') throw new Error('模板内容不符合套用要求，请检查摊位和编号。');
   if (error?.code === '23503') throw new MapReplacementSourceMissingError('地图模板或底图暂不可用，请重新预览。');
+  if (error?.code === '57014') throw new Error('核对大型地图匹配超时，请稍后重新预览。');
   if (error || !data || !uuid.test(data.template_version_id ?? '') || !Array.isArray(data.blocked) ||
     !data.blocked.every((code: unknown) => typeof code === 'string') ||
     !Number.isSafeInteger(data.matched_count) || !Number.isSafeInteger(data.booth_count)) {
@@ -170,6 +171,7 @@ export async function replaceEventMap(client: SupabaseClient, input: MapReplacem
   if (error?.code === '42501') throw new Error('当前账号或活动状态无法更换地图。');
   if (error?.code === '40001' || error?.code === '23514') throw new Error('地图或摊位匹配已变化，请重新核对匹配。');
   if (error?.code === '23503') throw new MapReplacementSourceMissingError('地图模板或底图暂不可用，请重新预览。');
+  if (error?.code === '57014') throw new Error('更换大型地图超时，服务器未能及时完成处理，请稍后重试同一份地图。');
   if (error || !isPublishedMap(data)) throw new Error('更换结果暂未确认。请重试同一份地图。');
   return data;
 }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { CloudMapDraftConflict, decodeCloudMapDraftRow, deleteHallMapBackground, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, loadHallMapBackgrounds, migrateLocalMapDrafts, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
+import { CloudMapDraftConflict, CloudMapDraftLocationError, CloudMapDraftTimeoutError, decodeCloudMapDraftRow, deleteHallMapBackground, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, loadHallMapBackgrounds, migrateLocalMapDrafts, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import type { MapDraft } from '../src/lib/map-drafts.ts';
 
 const userId = '10000000-0000-4000-8000-000000000001';
@@ -17,7 +17,7 @@ const savedAt = '2026-11-06T06:00:00.000Z';
 const file: MapTemplateFile = { format: MAP_TEMPLATE_FILE_FORMAT, name: '地图', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] };
 
 type Params = Record<string, unknown>;
-type Response = { data: unknown; error: { code?: string } | null; count?: number };
+type Response = { data: unknown; error: { code?: string; message?: string; details?: string | null } | null; count?: number };
 function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined, accountId = userId) {
   const rpcCalls: { name: string; args: Params; headers: Record<string, string> }[] = [];
   const uploads: { bucket: string; path: string; blob: Blob; options: Params }[] = [];
@@ -261,4 +261,54 @@ test('draft history refuses rows belonging to another draft or duplicate revisio
     const { client } = fakeClient(() => ({ data: rows, count: rows.length, error: null }));
     await assert.rejects(loadCloudMapDraftVersions(client, scope, id), /版本记录/);
   }
+});
+
+test('save_map_draft distinguishes 23503 venue/hall errors from missing background images and surfaces 57014 timeouts', async () => {
+  const image = { blob: new Blob(['location-vs-image fixture'], { type: 'image/png' }), name: '底图.png', width: 30, height: 20 };
+  const input = {
+    id,
+    revision: 0,
+    file: { ...file, background: { name: image.name, width: image.width, height: image.height, opacity: .5 } },
+    location: { venueId: second, venueName: '旧会场', hallId: third, hallName: '旧展厅' },
+    image,
+  };
+
+  let mode: 'location_23503' | 'image_23503' | 'timeout_57014' | 'ok' = 'location_23503';
+  const { client, uploads } = fakeClient(name => {
+    if (name !== 'save_map_draft') return;
+    if (mode === 'location_23503') {
+      return { data: null, error: { code: '23503', message: 'Choose a cloud venue and hall from this team.' } };
+    }
+    if (mode === 'image_23503') {
+      return { data: null, error: { code: '23503', message: 'The private map image is unavailable.' } };
+    }
+    if (mode === 'timeout_57014') {
+      return { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } };
+    }
+  });
+
+  // Venue/hall 23503 throws CloudMapDraftLocationError and keeps the uploaded image cached (no redundant re-upload).
+  await assert.rejects(
+    saveCloudMapDraft(client, scope, input),
+    err => err instanceof CloudMapDraftLocationError && /会场或展厅/.test(err.message),
+  );
+  assert.equal(uploads.length, 1);
+
+  // Subsequent timeout 57014 reuses the cached upload and throws CloudMapDraftTimeoutError.
+  mode = 'timeout_57014';
+  await assert.rejects(
+    saveCloudMapDraft(client, scope, input),
+    err => err instanceof CloudMapDraftTimeoutError && /超时/.test(err.message),
+  );
+  assert.equal(uploads.length, 1);
+
+  // Genuine image 23503 throws the background message and invalidates the upload cache so retry re-uploads.
+  mode = 'image_23503';
+  await assert.rejects(
+    saveCloudMapDraft(client, scope, input),
+    err => !(err instanceof CloudMapDraftLocationError) && err instanceof Error && /云端底图不可用/.test(err.message),
+  );
+  mode = 'ok';
+  await saveCloudMapDraft(client, scope, input);
+  assert.equal(uploads.length, 2);
 });

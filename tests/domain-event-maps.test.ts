@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 import { generateBoothUnits } from '../src/domain/booths.ts';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { defaultEventMap, eventFieldHash, eventFieldLocation, FieldMapUnavailableError, loadEventBooths, loadEventFieldMap, loadEventMaps, loadEventMapVersionId, replaceEventMap } from '../src/lib/event-maps.ts';
+import { defaultEventMap, eventFieldHash, eventFieldLocation, FieldMapUnavailableError, loadEventBooths, loadEventFieldMap, loadEventMaps, loadEventMapVersionId, previewEventMapReplacement, replaceEventMap } from '../src/lib/event-maps.ts';
 
 function reply(rows: unknown[], total: number) {
   return Response.json(rows, { headers: { 'content-range': `*/${total}` } });
@@ -256,4 +256,23 @@ test('field retries a changing map version before returning the scoped image and
   assert.equal(result.eventDay, '2026-11-12');
   assert.equal(result.venueName, '测试会场');
   assert.equal(await result.image?.text(), 'test image');
+});
+
+test('map replacement preview and execution surface clear timeout errors on SQLSTATE 57014', async () => {
+  const templateId = '00000000-0000-4000-8000-000000000005';
+  const expectedVersionId = '00000000-0000-4000-8000-000000000006';
+  const expectedUserId = '00000000-0000-4000-8000-000000000007';
+  const client = clientWith(async () => Response.json({ code: '57014', message: 'canceling statement due to statement timeout' }, { status: 500 }));
+  Object.defineProperty(client, 'auth', { value: { getSession: async () => ({
+    data: { session: { user: { id: expectedUserId, is_anonymous: false }, access_token: 'member-token' } }, error: null,
+  }) } });
+  const signal = new AbortController().signal;
+  await assert.rejects(
+    previewEventMapReplacement(client, { ...scope, templateId, templateRevision: 2, expectedUserId }, signal),
+    /核对大型地图匹配超时/,
+  );
+  await assert.rejects(
+    replaceEventMap(client, { ...scope, templateId, templateRevision: 2, expectedUserId, expectedVersionId, operationId, reuseDraftBackground: true }, signal),
+    /更换大型地图超时/,
+  );
 });

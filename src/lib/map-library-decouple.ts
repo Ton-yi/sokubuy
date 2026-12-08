@@ -235,6 +235,7 @@ export async function ensureActivityMapTemplate(
     if (error.code === '40001') throw new Error('活动日期或地图配置已更新，请重新读取后重试。');
     if (error.code === '23503') throw new Error('此展厅的活动地图或底图暂不可用，请重新读取。');
     if (error.code === '22023') throw new Error('活动地图资料不符合独立编辑要求，请重新读取。');
+    if (error.code === '57014') throw new Error('准备大型活动地图副本超时，请稍后重试。');
     throw new Error('准备活动独立地图副本尚未确认，请重试。');
   }
 
@@ -330,6 +331,7 @@ export async function saveActivityMapToTeamLibrary(
     }
     if (error.code === '23503') throw new Error('来源活动地图、展厅或底图暂不可用，请刷新后重试。');
     if (error.code === '22023') throw new Error('回存参数不符合要求，请检查模板名称与目标展厅。');
+    if (error.code === '57014') throw new Error('回存大型地图至团队模板库超时，请稍后重试本次操作。');
     throw new Error('回存至团队模板库的结果尚未确认，可安全重试本次操作。');
   }
 
