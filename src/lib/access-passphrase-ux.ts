@@ -154,3 +154,18 @@ export function isJoinDraftDirty({ passphrase, displayName, defaultDisplayName, 
   if ((passphrase ?? '').trim().length > 0) return true;
   return displayNameEdited && (displayName ?? '').normalize('NFKC').trim() !== resolveDefaultJoinDisplayName(defaultDisplayName);
 }
+
+/** Browser timers can be suspended while locked. Always derive remaining time from the server deadline. */
+export function watchJoinDeadline(until: number, report: (seconds: number) => void,
+  page: EventTarget = document, viewport: EventTarget = window, now: () => number = Date.now) {
+  const refresh = () => report(Math.max(0, Math.ceil((until - now()) / 1000)));
+  const timer = setInterval(refresh, 1000);
+  page.addEventListener('visibilitychange', refresh);
+  viewport.addEventListener('focus', refresh);
+  refresh();
+  return () => {
+    clearInterval(timer);
+    page.removeEventListener('visibilitychange', refresh);
+    viewport.removeEventListener('focus', refresh);
+  };
+}

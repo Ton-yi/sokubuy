@@ -142,6 +142,9 @@ test('legacy migration never overwrites an existing cloud draft and isolates per
   assert.deepEqual(result.drafts.map(draft => [draft.id, draft.revision]), [[id, 2], [second, 1]]);
   assert.deepEqual(result.failedIds, [third]);
   assert.deepEqual(rpcCalls.filter(call => call.name === 'save_map_draft').map(call => [call.args.p_draft_id, call.args.p_expected_revision]), [[second, 0], [third, 0]]);
+  const retry = await migrateLocalMapDrafts(client, scope, [{ ...legacy, id: third }], []);
+  assert.deepEqual(retry.failedIds, [third]); // Keep the local file available to export.
+  assert.equal(rpcCalls.filter(call => call.name === 'save_map_draft' && call.args.p_draft_id === third).length, 1);
   await assert.rejects(saveCloudMapDraft(client, scope, { id: third, revision: 1, file }), CloudMapDraftConflict);
 });
 
@@ -311,4 +314,24 @@ test('save_map_draft distinguishes 23503 venue/hall errors from missing backgrou
   mode = 'ok';
   await saveCloudMapDraft(client, scope, input);
   assert.equal(uploads.length, 2);
+});
+
+test('booth ticks and interval ticks share the conflicted draft revision until a newer version opens', async () => {
+  const { draftConflictGuard } = await import('../src/lib/cloud-map-drafts.ts');
+  const guard = draftConflictGuard();
+  const { client, rpcCalls } = fakeClient(() => ({ data: null, error: { code: '40001' } }));
+  const autoSave = async () => {
+    if (guard.has(scope, id, 3)) return;
+    try { await saveCloudMapDraft(client, scope, { id, revision: 3, file }); }
+    catch (error) {
+      assert.ok(error instanceof CloudMapDraftConflict);
+      guard.block(scope, id, 3);
+    }
+  };
+  await autoSave();
+  await autoSave();
+  await autoSave();
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(guard.has(scope, id, 4), false);
+  assert.equal(guard.has({ ...scope, eventId }, id, 3), false);
 });

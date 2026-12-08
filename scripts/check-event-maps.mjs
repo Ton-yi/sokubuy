@@ -12,7 +12,7 @@ async function checkIncrementParity(splits) {
   try {
     await loadFieldTestBaseline(upgraded);
     const migrations = new URL('../supabase/migrations/', import.meta.url);
-    const stageMigration = '20261207150000_optimize_map_units_and_save_validation.sql';
+    const stageMigration = '20261208060000_optimize_large_event_booth_reads.sql';
     // Optional prices are in the fresh schema. The push scheduler requires hosted pg_cron and pg_net.
     const skip = new Set(['20261110133632_optional_purchase_prices.sql', '20261111022807_stallrun_schedule_field_notifications.sql']);
     for (const name of (await readdir(migrations)).sort()) {
@@ -20,6 +20,7 @@ async function checkIncrementParity(splits) {
         await upgraded.exec(await readFile(new URL(name, migrations), 'utf8'));
       }
     }
+    await upgraded.exec(await readFile(new URL('../database/verify-large-map-booth-reads.sql', import.meta.url), 'utf8'));
     const prefixes = ['Ａ', 'か\u3099', 'ｶﾞ', ...'広廣广沢澤泽竜龍龙芸藝艺邨神神々〆ヶ𠀀',
       '가', '나', 'ㄱ', 'ㅏ', '가', '각', 'ﾡ', '神가Ａｶﾞ', '\uFEFF𠀀　가'];
     for (const format of ['compact', 'hyphenated']) {

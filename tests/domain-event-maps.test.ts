@@ -52,21 +52,19 @@ test('the default map uses natural title order within the selected day', () => {
   assert.equal(defaultEventMap(maps, '2026-11-15')?.id, 'one');
 });
 
-test('booth reads include the map ID on every page, even under a server row cap', async () => {
-  const rows = ['A-01a', 'A-01b'].map((code, i) => ({ id: `booth-${i}`, code, geometry: { x: i / 2, y: 0, width: 0.5, height: 1 } }));
-  const offsets: number[] = [];
-  const client = clientWith(async input => {
-    const url = new URL(String(input));
-    assert.equal(url.pathname, '/rest/v1/event_booths');
-    assert.equal(url.searchParams.get('team_id'), 'eq.team');
-    assert.equal(url.searchParams.get('event_id'), 'eq.event');
-    assert.equal(url.searchParams.get('event_map_id'), 'eq.map');
-    const offset = Number(url.searchParams.get('offset'));
-    offsets.push(offset);
-    return reply(rows.slice(offset, offset + 1), rows.length);
+test('5,300 booths arrive in one authorized RPC response', async () => {
+  const rows = Array.from({ length: 5300 }, (_, i) => ({ id: String(i), code: 'A'+i, geometry: { x: 0,y: 0,width: 1,height: 1 } }));
+  let calls = 0;
+  const client = clientWith(async (input, init) => {
+    calls++;
+    assert.equal(new URL(String(input)).pathname, '/rest/v1/rpc/list_event_map_booths');
+    assert.deepEqual(JSON.parse(String(init?.body)), { p_team_id: 'team', p_event_id: 'event', p_map_id: 'map' });
+    return Response.json(rows);
   });
   assert.deepEqual(await loadEventBooths(client, 'team', 'event', 'map', new AbortController().signal), rows);
-  assert.deepEqual(offsets, [0, 1]);
+  assert.equal(calls, 1);
+  const denied = clientWith(async () => Response.json({ code: '42501' }, { status: 403 }));
+  await assert.rejects(loadEventBooths(denied, 'team', 'event', 'map', new AbortController().signal), FieldMapUnavailableError);
 });
 
 test('a changing authorized row count discards the partial map response', async () => {
@@ -135,7 +133,7 @@ function appliedFieldClient(background: unknown, zoomRule?: unknown, labelSettin
       assert.equal(init?.cache, 'no-store');
       return new Response('pinned image', { headers: { 'Content-Type': 'image/png' } });
     }
-    if (url.pathname.endsWith('/event_booths')) {
+    if (url.pathname.endsWith('/rpc/list_event_map_booths')) {
       return reply(units.map(unit => ({ id: unit.id, code: unit.code, geometry: unit.hitArea })), units.length);
     }
     assert.equal(url.pathname, '/rest/v1/event_maps');
@@ -233,9 +231,9 @@ test('field retries a changing map version before returning the scoped image and
       assert.equal(init?.cache, 'no-store');
       return new Response('test image', { headers: { 'Content-Type': 'image/png' } });
     }
-    assert.equal(url.searchParams.get('team_id'), `eq.${scope.teamId}`);
-    assert.equal(url.searchParams.get('event_id'), `eq.${scope.eventId}`);
     if (url.pathname.endsWith('/event_maps')) {
+      assert.equal(url.searchParams.get('team_id'), `eq.${scope.teamId}`);
+      assert.equal(url.searchParams.get('event_id'), `eq.${scope.eventId}`);
       assert.equal(url.searchParams.get('id'), `eq.${scope.mapId}`);
       if (url.searchParams.get('select') === 'template_version_id') return Response.json([{ template_version_id: 'current-version' }]);
       const version = ++detailReads === 1 ? 'previous-version' : 'current-version';
@@ -243,7 +241,8 @@ test('field retries a changing map version before returning the scoped image and
         template_version_id: version, template: { template_id: 'template' }, event: { name: '测试活动' }, hall: { name: '东厅', venue: { name: '测试会场' } },
         schema_version: 1, rules: file.numbering, units: generateBoothUnits(file.cells, file.numbering), background: { ...file.background, path } }]);
     }
-    assert.equal(url.searchParams.get('event_map_id'), `eq.${scope.mapId}`);
+    assert.equal(url.pathname, '/rest/v1/rpc/list_event_map_booths');
+    assert.deepEqual(JSON.parse(String(init?.body)), { p_team_id: scope.teamId, p_event_id: scope.eventId, p_map_id: scope.mapId });
     return reply([1, 0].map((part, index) => ({ id: `cloud-${part}`, code: index === 0 ? 'A-01a' : 'A-01b',
       geometry: { ...geometry, diagonal: { direction: 'diagonal', part } } })), 2);
   });
