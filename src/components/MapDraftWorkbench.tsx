@@ -16,7 +16,7 @@ import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, readMapDraftVersions, removeLocalMapDraft } from '../lib/map-drafts.ts';
 import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, migrateLocalMapDrafts,
-  saveCloudMapDraft, CloudMapDraftConflict, CloudMapDraftLocationError, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
+  saveCloudMapDraft, draftConflictGuard, migrationWasRejected, CloudMapDraftConflict, CloudMapDraftLocationError, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
 import { isActivityBoundDraft, reconcileTemplateLocation, resolveImportedTemplateLocation, syncEditableDraftLocation } from '../lib/map-draft-location.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
@@ -196,6 +196,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const saveInFlight = useRef(false);
   const mutationRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
   const saveToLibraryRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
+  const [conflicts] = useState(draftConflictGuard);
   const autosaveBlockedFor = useRef<string | null>(null);
   const failedLiveFile = useRef<MapTemplateFile | undefined>(undefined);
   const history = useRef<EditHistory | undefined>(undefined);
@@ -728,6 +729,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const target = mode;
     const targetScope = cloudScopes[target];
     if (!targetScope) return;
+    if (reason !== 'manual' && (conflicts.has(targetScope, edit.id, edit.revision)
+      || (edit.localOnly && migrationWasRejected(targetScope, edit.id)))) return;
     let locationToSave = edit.location;
     if (activeDirectory && locationToSave) {
       const savedLocation = drafts[target].find(draft => draft.id === edit.id)?.location;
@@ -789,6 +792,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       return saved;
     } catch (cause) {
       if (!currentRequest()) return;
+      if (cause instanceof CloudMapDraftConflict) {
+        conflicts.block(targetScope, edit.id, edit.revision);
+        failedLiveFile.current = edit.file;
+      }
       if (cause instanceof CloudMapDraftConflict || cause instanceof CloudMapDraftLocationError) {
         autosaveBlockedFor.current = draftAutosaveKey(edit);
       }

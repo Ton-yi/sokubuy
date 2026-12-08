@@ -120,12 +120,15 @@ export function loadTemplateHalls(client: SupabaseClient, teamId: string, signal
     .order('name').order('id').range(from, to).abortSignal(signal).overrideTypes<HallRow[], { merge: false }>(), '展厅暂时无法读取。');
 }
 
-export function loadEventBooths(client: SupabaseClient, teamId: string, eventId: string, eventMapId: string, signal: AbortSignal): Promise<EventBoothRow[]> {
-  return readCloudRows((from, to) => client.from('event_booths')
-    .select('id,code:normalized_booth_code,geometry', { count: 'exact' })
-    .eq('team_id', teamId).eq('event_id', eventId).eq('event_map_id', eventMapId)
-    .order('normalized_booth_code').order('id').range(from, to).abortSignal(signal)
-    .overrideTypes<EventBoothRow[], { merge: false }>(), ...mapReadErrors);
+export async function loadEventBooths(client: SupabaseClient, teamId: string, eventId: string, eventMapId: string, signal: AbortSignal): Promise<EventBoothRow[]> {
+  signal.throwIfAborted();
+  const { data, error } = await client.rpc('list_event_map_booths', {
+    p_team_id: teamId, p_event_id: eventId, p_map_id: eventMapId,
+  }).abortSignal(signal);
+  signal.throwIfAborted();
+  if (error?.code === '42501') throw new FieldMapUnavailableError();
+  if (error || !Array.isArray(data)) throw new Error(mapReadErrors[0]);
+  return data;
 }
 
 

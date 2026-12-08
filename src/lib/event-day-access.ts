@@ -1,3 +1,4 @@
+import { normalizeAccessDisplayName } from './access-passphrases.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EventMember } from './member-operations.ts';
 import { isEventRole } from './workspace-selection.ts';
@@ -73,8 +74,8 @@ export async function loadEventDayReminders(context: Context, signal?: AbortSign
 
 export function joinEventDay(client: SupabaseClient, userId: string, code: string, displayName: string, signal?: AbortSignal) {
   const normalized = code.trim().toLowerCase();
-  const name = displayName.normalize('NFKC').trim();
-  if (!/^[a-f0-9]{32}$/.test(normalized) || !name || name.length > 80) {
+  const name = normalizeAccessDisplayName(displayName);
+  if (!/^[a-f0-9]{32}$/.test(normalized)) {
     throw new Error('请填写管理员提供的单日合言葉和显示名。');
   }
   return request<EventDayJoin>(client, userId, 'join_event_day', { p_code: normalized, p_display_name: name }, signal);

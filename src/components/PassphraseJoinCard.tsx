@@ -5,7 +5,7 @@ import { operationId } from '../lib/id.ts';
 import { joinByPassphrase, normalizeAccessDisplayName, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
 import { joinEventDay } from '../lib/event-day-access.ts';
 import {
-  inspectEventDayCodeInput, inspectPassphraseInput, isJoinDraftDirty, resolveDefaultJoinDisplayName,
+  watchJoinDeadline, inspectEventDayCodeInput, inspectPassphraseInput, isJoinDraftDirty, resolveDefaultJoinDisplayName,
 } from '../lib/access-passphrase-ux.ts';
 import type { WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { Button, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '../ui/index.ts';
@@ -41,6 +41,7 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
   const [passphrase, setPassphrase] = useState('');
   const [nameDraft, setNameDraft] = useState(''), [nameEdited, setNameEdited] = useState(false);
   const [joining, setJoining] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const [retryUntilMs, setRetryUntilMs] = useState(0);
   const [retryCountdown, setRetryCountdown] = useState(0);
   const generation = useRef(0), running = useRef(false), mutation = useRef<AbortController | null>(null);
   const menuWasOpenOnDown = useRef(false);
@@ -62,15 +63,17 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
   useEffect(() => () => { callbacks.current.onBusyChange(false); callbacks.current.onDraftChange(false); }, []);
   useEffect(() => {
     generation.current += 1; mutation.current?.abort(); running.current = false;
-    setJoining(false); setActivityMenuOpen(false); setPassphrase(''); setNameDraft(''); setNameEdited(false); setRetryCountdown(0);
+    setJoining(false); setActivityMenuOpen(false); setPassphrase(''); setNameDraft(''); setNameEdited(false); setRetryUntilMs(0); setRetryCountdown(0);
     previousJoin.current = undefined; setError(''); setMessage('');
     return () => { generation.current += 1; mutation.current?.abort(); };
   }, [client, userId]);
   useEffect(() => {
-    if (!counting) return;
-    const timer = window.setInterval(() => setRetryCountdown(value => Math.max(0, value - 1)), 1000);
-    return () => window.clearInterval(timer);
-  }, [counting]);
+    if (!retryUntilMs) return;
+    return watchJoinDeadline(retryUntilMs, seconds => {
+      setRetryCountdown(seconds);
+      if (!seconds) setRetryUntilMs(0);
+    });
+  }, [retryUntilMs]);
 
   function resetFeedback() { setError(''); setMessage(''); }
   function clearPassphrase() { setPassphrase(''); previousJoin.current = undefined; resetFeedback(); }
@@ -119,8 +122,10 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
       if (ticket !== generation.current || request.signal.aborted) return;
       if (!result.ok) {
         previousJoin.current = undefined;
-        if (result.reason === 'rate_limited' && result.retryAfterSeconds) setRetryCountdown(result.retryAfterSeconds);
-        else setError(result.reason === 'rate_limited' ? '尝试次数较多，请稍后再试。' : '暂时无法通过该合言葉加入。请核对内容，或联系管理者。');
+        if (result.reason === 'rate_limited' && result.retryAfterSeconds) {
+          setRetryUntilMs(Date.now() + result.retryAfterSeconds * 1000);
+          setRetryCountdown(result.retryAfterSeconds);
+        } else setError(result.reason === 'rate_limited' ? '尝试次数较多，请稍后再试。' : '暂时无法通过该合言葉加入。请核对内容，或联系管理者。');
         return;
       }
       await finishJoined(ticket, request.signal, { teamId: result.teamId, eventId: result.eventId },

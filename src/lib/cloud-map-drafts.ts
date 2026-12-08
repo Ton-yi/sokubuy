@@ -418,18 +418,55 @@ export async function saveCloudMapDraft(client: SupabaseClient, scope: CloudMapS
   return { ...saved, image: snapshot.image };
 }
 
+function conflictKey(scope: CloudMapScope, id: string, revision: number) {
+  return JSON.stringify([scope.localScope, scope.userId, scope.teamId, scope.eventId ?? null, id, revision]);
+}
+
+export function draftConflictGuard() {
+  const blocked = new Set<string>();
+  return {
+    has: (scope: CloudMapScope, id: string, revision: number) => blocked.has(conflictKey(scope, id, revision)),
+    block: (scope: CloudMapScope, id: string, revision: number) => blocked.add(conflictKey(scope, id, revision)),
+  };
+}
+
+// A legacy migration always writes expected revision zero. Once that ID conflicts,
+// editing or reloading the local file cannot make the create operation valid again.
+const migrationConflicts = draftConflictGuard();
+const migrating = new Set<string>();
+function migrationMarker(scope: CloudMapScope, id: string) {
+  return 'stallrun.map-migration-conflict:' + conflictKey(scope, id, 0);
+}
+export function migrationWasRejected(scope: CloudMapScope, id: string) {
+  if (migrationConflicts.has(scope, id, 0)) return true;
+  try { return globalThis.localStorage?.getItem(migrationMarker(scope, id)) === '1'; }
+  catch { return false; }
+}
+
 export async function migrateLocalMapDrafts(client: SupabaseClient, scope: CloudMapScope, localDrafts: readonly MapDraft[], cloudDrafts: readonly CloudMapDraft[], signal?: AbortSignal) {
   const drafts = new Map(cloudDrafts.map(draft => [draft.id, draft]));
   const failedIds: string[] = [];
   for (const draft of localDrafts) {
     signal?.throwIfAborted();
     if (draft.scope !== scope.localScope || drafts.has(draft.id)) continue;
+    const key = migrationMarker(scope, draft.id);
+    if (migrating.has(key) || migrationWasRejected(scope, draft.id)) {
+      failedIds.push(draft.id);
+      continue;
+    }
+    migrating.add(key);
     try {
       const saved = await saveCloudMapDraft(client, scope, { ...draft, revision: 0 }, signal);
       drafts.set(saved.id, saved);
-    } catch {
+    } catch (cause) {
+      if (cause instanceof CloudMapDraftConflict) {
+        migrationConflicts.block(scope, draft.id, 0);
+        try { globalThis.localStorage?.setItem(key, '1'); } catch { /* The in-memory guard remains active. */ }
+      }
       signal?.throwIfAborted();
       failedIds.push(draft.id);
+    } finally {
+      migrating.delete(key);
     }
   }
   return { drafts: [...drafts.values()].sort((a, b) => (Date.parse(b.savedAt ?? '') || 0) - (Date.parse(a.savedAt ?? '') || 0) || a.id.localeCompare(b.id)), failedIds };

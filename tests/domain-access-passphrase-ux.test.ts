@@ -198,3 +198,33 @@ test('isJoinDraftDirty never marks auto-prefilled display names dirty while accu
     false,
   );
 });
+
+test('background suspension expires the join lock immediately on visibilitychange', async () => {
+  const { watchJoinDeadline } = await import('../src/lib/access-passphrase-ux.ts');
+  const page = new EventTarget(), windowEvents = new EventTarget();
+  let now = 1000, remaining = -1;
+  const stop = watchJoinDeadline(61000, seconds => { remaining = seconds; }, page, windowEvents, () => now);
+  try {
+    assert.equal(remaining, 60);
+    now = 65000;
+    page.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(remaining, 0);
+  } finally { stop(); }
+});
+
+test('day join accepts 41 non-BMP characters and rejects 81 code points before networking', async () => {
+  const { joinEventDay } = await import('../src/lib/event-day-access.ts');
+  const code = 'a'.repeat(32);
+  const displayName = '🌟'.repeat(41);
+  const joined = { teamId: 'team', eventId: 'event', day: '2026-12-08' };
+  const client = {
+    auth: { getSession: async () => ({ data: { session: { user: { id: 'user' }, access_token: 'test' } } }) },
+    rpc(name: string, args: unknown) {
+      assert.equal(name, 'join_event_day');
+      assert.deepEqual(args, { p_code: code, p_display_name: displayName });
+      return { setHeader: () => Promise.resolve({ data: joined }) };
+    },
+  } as never;
+  assert.deepEqual(await joinEventDay(client, 'user', code, displayName), joined);
+  assert.throws(() => joinEventDay(client, 'user', code, '🌟'.repeat(81)), /80/);
+});
