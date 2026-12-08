@@ -30,7 +30,7 @@ import {
 import type { TweetAiAuthScope } from '../lib/tweet-ai-autofill.ts';
 import {
   buildTaskEntryProductsFromAi,
-  detectTweetUrlFromInput,
+  detectPublicAutofillUrlFromInput,
   mergeBoothNoticeIntoNote,
   mergePurchaseLimitsIntoOrderNote,
   resolveBoothNameApplyAction,
@@ -365,13 +365,13 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && !boothUrlDraft.invalid && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
-  const detectedQuickTweetUrl = useMemo(() => (
-    detectTweetUrlFromInput(currentBoothInfoUrl)?.canonicalUrl
-    ?? detectTweetUrlFromInput(boothField.circleNameValue)?.canonicalUrl
+  const detectedQuickSourceUrl = useMemo(() => (
+    detectPublicAutofillUrlFromInput(currentBoothInfoUrl)?.canonicalUrl
+    ?? detectPublicAutofillUrlFromInput(boothField.circleNameValue)?.canonicalUrl
     ?? null
   ), [currentBoothInfoUrl, boothField.circleNameValue]);
-  const quickTriggerUrl = detectedQuickTweetUrl && detectedQuickTweetUrl !== dismissedTriggerUrl
-    ? detectedQuickTweetUrl
+  const quickTriggerUrl = detectedQuickSourceUrl && detectedQuickSourceUrl !== dismissedTriggerUrl
+    ? detectedQuickSourceUrl
     : null;
   const hasDraft = Boolean(boothNameError) || Boolean(currentBoothUrlError) || isTaskEntryDraftDirty({
     customer,
@@ -634,8 +634,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   }
 
   function reviveDismissedTrigger(url: string | null) {
-    const tweet = detectTweetUrlFromInput(url);
-    if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
+    const source = detectPublicAutofillUrlFromInput(url);
+    if (source && dismissedTriggerUrl === source.canonicalUrl) setDismissedTriggerUrl(null);
   }
 
   // 链接框自由输入：合法即时正规化；非空非法保留原文并阻止保存，同时计入未保存草稿。

@@ -274,6 +274,8 @@ begin
     and jsonb_typeof(res->'channelOrderByModel') = 'object'
     and jsonb_typeof(res->'modelOverrides') = 'object',
     'Unexpected initial platform_ai_settings: ' || res::text;
+  assert res->'inheritsEnvironmentChannelOrder' = to_jsonb(saved_settings_ver = 1),
+    'Only untouched platform settings inherit the Edge environment routing order';
 
   -- Validation checks: bad modelOrder / bad channelOrder / path traversal model override -> 22023
   perform pg_temp.expect_err(
@@ -314,6 +316,8 @@ begin
     and res->'modelOverrides' = '{"gemini":{"directModel":"gemini-3.5-flash","tokenRouterModel":"google/gemini-3.5-flash-lite"},"openai":{"tokenRouterModel":"openai/gpt-5.4-mini"}}'::jsonb
     and (res->>'updatedBy')::uuid = super_u,
     'Update 1 mismatch: ' || res::text;
+  assert res->'inheritsEnvironmentChannelOrder' = 'false'::jsonb,
+    'An explicitly saved channel order must override the environment';
 
   -- Stale version MUST raise PT409
   perform pg_temp.expect_err(
@@ -380,6 +384,57 @@ begin
     and (res#>>'{items,0,usedCalls}')::integer = 0,
     'Team Alpha initial quota item mismatch: ' || res::text;
 
+  -- An administrator can leave a new team's v0 editor open while its first AI call runs.
+  item := public.platform_admin_list_team_ai_quotas(team_beta::text, 10, 0)#>'{items,0}';
+  assert item->'version' = '0' and item->'hasCustomQuota' = 'false';
+  reset role;
+  set local role service_role;
+  resv := public.tweet_ai_reserve_quota('member', owner_u, team_beta, ev_beta, null, 'kimi', false);
+  perform public.tweet_ai_finalize_quota((resv->>'reservationId')::uuid);
+  res := public.tweet_ai_upsert_team_quota(team_beta);
+  assert res->'version' = '0' and res->'usedCalls' = '1',
+    'An empty legacy upsert must not mark the default quota as customized';
+  reset role;
+  set local role authenticated;
+  perform pg_temp.set_actor(super_u);
+  res := public.platform_admin_list_team_ai_quotas(team_beta::text, 10, 0)#>'{items,0}';
+  assert res->'version' = '0' and res->'hasCustomQuota' = 'false' and res->'usedCalls' = '1',
+    'First reservation must keep the settings version and default quota status: ' || res::text;
+  res := public.platform_admin_update_team_ai_quota(
+    team_beta, (item->>'version')::integer, true, array['agnes','gemini','openai','kimi'], true, 500
+  );
+  assert res->'version' = '1' and res->'hasCustomQuota' = 'true' and res->'usedCalls' = '1',
+    'First explicit save must accept the open editor version, even when saving default values';
+  perform pg_temp.expect_err(
+    format($q$select public.platform_admin_update_team_ai_quota(%L, 0, true, array['kimi'], true, 100)$q$, team_beta),
+    'PT409'
+  );
+
+  -- A writer that saw the preceding month must not overwrite the now-advanced usage bucket.
+  -- Stage the post-rollover state directly so this check is deterministic at any time of day.
+  reset role;
+  update private.team_ai_quotas
+    set usage_ym = to_char((clock_timestamp() at time zone 'Asia/Tokyo') + interval '1 month', 'YYYY-MM'),
+        used_calls = 17
+    where team_id = team_beta;
+  set local role authenticated;
+  perform pg_temp.set_actor(super_u);
+  item := public.platform_admin_update_team_ai_quota(team_beta, 1, true, array['kimi'], true, 501);
+  assert item->'version' = '2' and item->>'usageYm' = ym and item->'usedCalls' = '0'
+    and item->'remainingCalls' = '501', 'The editor returns usage for its own current month';
+  reset role;
+  assert (select usage_ym > ym and used_calls = 17 from private.team_ai_quotas where team_id = team_beta),
+    'Admin edit must preserve a different-month usage bucket';
+  set local role service_role;
+  item := public.tweet_ai_upsert_team_quota(team_beta, p_monthly_call_limit => 502);
+  assert item->'version' = '3' and item->>'usageYm' = ym and item->'usedCalls' = '0'
+    and item->'remainingCalls' = '502', 'Legacy upsert returns the same current-month usage view';
+  reset role;
+  assert (select usage_ym > ym and used_calls = 17 from private.team_ai_quotas where team_id = team_beta),
+    'Legacy upsert must also preserve a different-month usage bucket';
+  set local role authenticated;
+  perform pg_temp.set_actor(super_u);
+
   -- Team Alpha has no quota row yet: expected_version = 1 MUST fail PT409
   perform pg_temp.expect_err(
     format($q$select public.platform_admin_update_team_ai_quota(%L, 1, true, array['agnes','gemini','kimi'], true, 300)$q$, team_alpha),
@@ -433,6 +488,8 @@ begin
   -- Team Alpha allows ['agnes','gemini','kimi']; platform order=['kimi','gemini','openai','agnes'], enabled=['kimi','gemini']
   -- Effective intersection ordered by platform model_order MUST be ['kimi','gemini']!
   ctx := public.tweet_ai_resolve_context('member', owner_u, team_alpha, ev_alpha, null);
+  assert ctx->'platformAiGovernanceVersion' = '1'::jsonb,
+    'The existing context RPC must identify a migrated database independently of the settings RPC';
   assert (ctx->>'canUseAi')::boolean = true
     and ctx->'allowedModels' = '["kimi","gemini"]'::jsonb
     and (ctx->>'allowVision')::boolean = false,

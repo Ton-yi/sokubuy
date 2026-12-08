@@ -13,7 +13,7 @@ import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { evaluateBoothUrlDraft } from '../lib/task-booth-shared.ts';
 import { managedTaskStatus, type ManagedTask, type TaskManagementScope } from '../lib/task-management.ts';
-import { computeBoothEditorMetadataUpdate, detectTweetUrlFromInput } from '../lib/tweet-ai-entry-adapters.ts';
+import { computeBoothEditorMetadataUpdate, detectPublicAutofillUrlFromInput } from '../lib/tweet-ai-entry-adapters.ts';
 import { Button } from '../ui/index.ts';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, managedProductLocked, managedProductValues,
@@ -431,11 +431,11 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     lockedLocationLabel,
     lockedHasCatalogImages: values.catalogImages.length > 0,
   };
-  const detectedQuickTweetUrl = detectTweetUrlFromInput(values.boothInfoUrl)?.canonicalUrl
-    ?? detectTweetUrlFromInput(values.boothName)?.canonicalUrl
+  const detectedQuickSourceUrl = detectPublicAutofillUrlFromInput(values.boothInfoUrl)?.canonicalUrl
+    ?? detectPublicAutofillUrlFromInput(values.boothName)?.canonicalUrl
     ?? null;
-  const quickTriggerUrl = detectedQuickTweetUrl && detectedQuickTweetUrl !== dismissedTriggerUrl
-    ? detectedQuickTweetUrl
+  const quickTriggerUrl = detectedQuickSourceUrl && detectedQuickSourceUrl !== dismissedTriggerUrl
+    ? detectedQuickSourceUrl
     : null;
 
   // ── 社团名＋摊位链接 ──
@@ -445,8 +445,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
   function writeBoothUrl(next: string) {
     if (!urlEditable) return;
     update(previous => ({ ...previous, boothInfoUrl: next }));
-    const tweet = detectTweetUrlFromInput(next);
-    if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
+    const source = detectPublicAutofillUrlFromInput(next);
+    if (source && dismissedTriggerUrl === source.canonicalUrl) setDismissedTriggerUrl(null);
   }
 
   // ── 同摊备注／品书图 ──

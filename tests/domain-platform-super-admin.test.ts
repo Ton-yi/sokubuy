@@ -164,6 +164,29 @@ test('resolveEffectivePlatformChannelOrder respects explicit override > platform
   assert.deepEqual(resolveEffectivePlatformChannelOrder('gemini', env, settings, ['direct']), ['direct']);
 });
 
+test('installing governance preserves the configured upstream until a platform administrator saves routing', () => {
+  const env = makeEnv({
+    OPENAI_PROVIDER_ORDER: 'tokenrouter',
+    OPENAI_API_KEY: 'fixture-direct',
+    TOKENROUTER_API_KEY: 'fixture-router',
+    AGNES_API_KEY: 'fixture-single-channel',
+  });
+  const initial = normalizePlatformAiSettings({
+    version: 1, defaultChannelOrder: ['direct', 'tokenrouter'], inheritsEnvironmentChannelOrder: true,
+  });
+  const saved = normalizePlatformAiSettings({
+    version: 2, defaultChannelOrder: ['direct', 'tokenrouter'], inheritsEnvironmentChannelOrder: false,
+  });
+  const order = (settings: PlatformAiSettings) =>
+    resolveTweetAiProviderRoutes('openai', env, { platformSettings: settings }).map(route => route.channel);
+  assert.deepEqual(order(initial), ['tokenrouter']);
+  assert.deepEqual(order(saved), ['direct', 'tokenrouter']);
+
+  const routerOnly = normalizePlatformAiSettings({ version: 3, defaultChannelOrder: ['tokenrouter'] });
+  assert.deepEqual(resolveTweetAiProviderRoutes('agnes', env, { platformSettings: routerOnly }).map(route => route.channel), ['direct']);
+  assert.deepEqual(probeTweetAiChannelStatus(env, routerOnly).slots.find(slot => slot.id === 'agnes')?.effectiveChannelOrder, ['direct']);
+});
+
 test('resolveTweetAiProviderRoutes, getConfiguredTweetAiProviders, and callTweetAiProvider apply platformSettings routing & model overrides', async () => {
   const env = makeEnv({
     AGNES_API_KEY: 'agnes-direct-key',
@@ -779,4 +802,68 @@ test('tweet-ai-autofill handler wires platform_channel_status access control and
     body: JSON.stringify({ action: 'platform_channel_status' }),
   }));
   assert.equal(failProbe.status, 503);
+
+  // A successful governance-aware context (or admin check) proves the migration is installed.
+  for (const code of ['PGRST202', '42883']) {
+    let reservations = 0;
+    const staleCacheService = {
+      async rpc(name: string, args?: Record<string, unknown>) {
+        if (name === 'tweet_ai_get_platform_settings') return { data: null, error: { code } };
+        if (name === 'tweet_ai_reserve_quota') reservations++;
+        const result = await service.rpc(name, args);
+        if (name === 'tweet_ai_resolve_context' && result.data && typeof result.data === 'object') {
+          return { ...result, data: { ...result.data, platformAiGovernanceVersion: 1 } };
+        }
+        return result;
+      },
+    } as unknown as SupabaseClient;
+    const staleHandler = createTweetAiAutofillHandler({ service: staleCacheService, caller, env, fetchImpl });
+    const countBefore: number = providerRequests.length;
+    for (const action of ['capabilities', 'parse', 'platform_channel_status']) {
+      const response = await staleHandler(new Request(ORIGIN, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-super' },
+        body: JSON.stringify({ action, teamId: TEAM_ID, eventId: EVENT_ID, modelId: 'kimi', manualText: 'catalogue' }),
+      }));
+      assert.equal(response.status, 503, action + ' with missing settings: ' + code);
+    }
+    assert.equal(reservations, 0);
+    assert.equal(providerRequests.length, countBefore);
+  }
+
+  // The scrape stays reusable, while changing the governed model invalidates the parsed draft.
+  const parsedDrafts = new Map<string, unknown>();
+  let routing = platformSettingsRow;
+  const cacheService = {
+    async rpc(name: string, args?: Record<string, unknown>) {
+      if (name === 'tweet_ai_get_platform_settings') return { data: routing, error: null };
+      if (name === 'tweet_ai_get_scrape_cache') {
+        return { data: { sourceTier: 'fxtwitter', payload: {
+          statusId: '123', url: 'https://x.com/u/status/123', text: 'catalogue', mediaUrls: [],
+        } }, error: null };
+      }
+      const key = String(args?.p_context_hash);
+      if (name === 'tweet_ai_get_parse_cache') return { data: parsedDrafts.get(key) ?? null, error: null };
+      if (name === 'tweet_ai_finalize_quota') parsedDrafts.set(key, args?.p_parse_payload);
+      return await service.rpc(name, args);
+    },
+  } as unknown as SupabaseClient;
+  const cachedHandler = createTweetAiAutofillHandler({ service: cacheService, caller, env, fetchImpl });
+  async function parseSameTweet() {
+    const response = await cachedHandler(new Request(ORIGIN, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-regular' },
+      body: JSON.stringify({ action: 'parse', teamId: TEAM_ID, eventId: EVENT_ID,
+        modelId: 'kimi', includeVision: false, tweetUrl: 'https://x.com/u/status/123' }),
+    }));
+    assert.equal(response.status, 200);
+    return (await response.json()).cacheHit;
+  }
+  assert.equal(await parseSameTweet(), false);
+  assert.equal(await parseSameTweet(), true);
+  routing = { ...routing, version: routing.version + 1,
+    modelOverrides: { ...routing.modelOverrides, kimi: { tokenRouterModel: 'new-catalogue-model' } } };
+  assert.equal(await parseSameTweet(), false);
+  assert.equal(JSON.parse(providerRequests.at(-1)!.body).model, 'new-catalogue-model');
+  assert.equal(await parseSameTweet(), true);
 });

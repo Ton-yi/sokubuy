@@ -1,9 +1,12 @@
+import { fetchAtPublicAddress } from './public-http-transport.ts';
+
 export type TweetScrapeTier = 'fxtwitter' | 'syndication' | 'vxtwitter' | 'x_api_v2';
 export type GenericScrapeTier = 'generic_web' | 'direct_image';
 
 export type PublicDnsResolver = (
   hostname: string,
   recordType: 'A' | 'AAAA',
+  signal?: AbortSignal,
 ) => Promise<readonly string[]>;
 
 export type PublicUrlFetchResult =
@@ -1068,11 +1071,11 @@ export function validatePublicHttpUrl(raw: string): URL | null {
 
 function getDefaultDenoDnsResolver(): PublicDnsResolver | null {
   const denoObj = (globalThis as {
-    Deno?: { resolveDns?: (query: string, recordType: 'A' | 'AAAA') => Promise<string[]> };
+    Deno?: { resolveDns?: (query: string, recordType: 'A' | 'AAAA', options: { signal?: AbortSignal }) => Promise<string[]> };
   }).Deno;
   if (!denoObj || typeof denoObj.resolveDns !== 'function') return null;
   const fn = denoObj.resolveDns.bind(denoObj);
-  return async (hostname: string, recordType: 'A' | 'AAAA') => await fn(hostname, recordType);
+  return (hostname, recordType, signal) => fn(hostname, recordType, { signal });
 }
 
 function isDnsNotFoundError(reason: unknown): boolean {
@@ -1096,37 +1099,38 @@ function isDnsNotFoundError(reason: unknown): boolean {
     || /\b(?:notfound|nxdomain|nodata|no\s+records?\s+found)\b/i.test(message);
 }
 
-async function verifyHostnameDnsPublic(
+async function resolvePublicAddresses(
   hostname: string,
-  resolveDns?: PublicDnsResolver,
-): Promise<boolean> {
+  resolveDns: PublicDnsResolver | null,
+  signal: AbortSignal,
+): Promise<string[]> {
   const lower = hostname.toLowerCase();
   // IP literals are already validated syntactically; skip DNS lookup.
   if (lower.startsWith('[') || lower.includes(':') || classifyIpv4Literal(lower).kind === 'ipv4') {
-    return isPublicIpAddress(lower);
+    return isPublicIpAddress(lower) ? [lower.replace(/^\[|\]$/g, '')] : [];
   }
 
-  const effectiveResolver = resolveDns ?? getDefaultDenoDnsResolver();
-  if (!effectiveResolver) {
-    // Fail closed inside Deno Edge runtime if Deno.resolveDns is unavailable;
-    // allow Node unit tests that intentionally omit resolveDns to exercise HTTP mocks.
-    const isDenoRuntime = typeof (globalThis as { Deno?: unknown }).Deno !== 'undefined';
-    return !isDenoRuntime;
-  }
+  if (!resolveDns) return [];
 
   const lookupHost = lower.endsWith('.') ? lower.slice(0, -1) : lower;
-  const [aRes, aaaaRes] = await Promise.allSettled([
-    effectiveResolver(lookupHost, 'A'),
-    effectiveResolver(lookupHost, 'AAAA'),
-  ]);
+  const lookups = Promise.allSettled([resolveDns(lookupHost, 'A', signal), resolveDns(lookupHost, 'AAAA', signal)]);
+  // Also bound injected or older resolvers which do not implement cancellation.
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  const [aRes, aaaaRes] = await Promise.race([lookups, aborted])
+    .finally(() => signal.removeEventListener('abort', onAbort));
 
   // Fail closed if either A or AAAA encountered a transient/SERVFAIL error (anything other than NotFound/NXDOMAIN),
   // preventing SERVFAIL pass-through and dual-stack private-record bypasses.
   if (aRes.status === 'rejected' && !isDnsNotFoundError(aRes.reason)) {
-    return false;
+    return [];
   }
   if (aaaaRes.status === 'rejected' && !isDnsNotFoundError(aaaaRes.reason)) {
-    return false;
+    return [];
   }
 
   const records: string[] = [];
@@ -1137,19 +1141,7 @@ async function verifyHostnameDnsPublic(
     records.push(...aaaaRes.value);
   }
 
-  // Fail closed when neither A nor AAAA produced any verifiable IP record.
-  if (records.length === 0) {
-    return false;
-  }
-
-  // Every resolved IP record MUST be strictly public (blocks multi-record & dual-stack SSRF bypasses).
-  for (const ip of records) {
-    if (typeof ip !== 'string' || !isPublicIpAddress(ip)) {
-      return false;
-    }
-  }
-
-  return true;
+  return records.every(ip => typeof ip === 'string' && isPublicIpAddress(ip)) ? [...new Set(records)] : [];
 }
 
 export async function fetchPublicUrlSafe(
@@ -1164,7 +1156,9 @@ export async function fetchPublicUrlSafe(
     headers?: Record<string, string>;
   },
 ): Promise<PublicUrlFetchResult> {
-  const fetchImpl = options?.fetchImpl ?? fetch;
+  // Production passes no replacement. Never hand a generic URL back to native fetch.
+  const mockFetch = options?.fetchImpl !== globalThis.fetch ? options?.fetchImpl : undefined;
+  const resolver = options?.resolveDns ?? getDefaultDenoDnsResolver();
   const maxRedirects = Math.max(0, Math.min(options?.maxRedirects ?? DEFAULT_MAX_REDIRECT_HOPS, DEFAULT_MAX_REDIRECT_HOPS));
   const timeoutMs = options?.timeoutMs ?? DEFAULT_SCRAPE_TIMEOUT_MS;
   const deadlineAt = options?.deadlineAt;
@@ -1186,25 +1180,33 @@ export async function fetchPublicUrlSafe(
       return { ok: false, reason: signal?.aborted ? 'aborted' : 'timeout' };
     }
 
-    const dnsOk = await verifyHostnameDnsPublic(currentValidated.hostname, options?.resolveDns);
-    if (!dnsOk) {
-      return { ok: false, reason: 'ssrf_blocked' };
-    }
-
-    let response: Response;
+    const attemptSignal = buildAttemptSignal(attemptTimeoutMs, signal);
+    let response: Response | undefined;
     try {
-      response = await fetchImpl(currentValidated.href, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; SokubuyBot/1.0)',
-          ...options?.headers,
-        },
-        signal: buildAttemptSignal(attemptTimeoutMs, signal),
-      });
+      const headers = { 'User-Agent': 'Mozilla/5.0 (compatible; SokubuyBot/1.0)', ...options?.headers };
+      // A fetch mock can stand in for the entire network in offline tests.
+      const offline = !!mockFetch && !resolver && !('Deno' in globalThis);
+      const addresses = offline ? [] : await resolvePublicAddresses(currentValidated.hostname, resolver, attemptSignal);
+      attemptSignal.throwIfAborted();
+      if (deadlineAt !== undefined && Date.now() >= deadlineAt) return { ok: false, reason: 'timeout' };
+      if (!offline && !addresses.length) return { ok: false, reason: 'ssrf_blocked' };
+      if (mockFetch) {
+        response = await mockFetch(currentValidated.href, { method: 'GET', redirect: 'manual', headers, signal: attemptSignal });
+      } else {
+        for (const address of addresses) {
+          attemptSignal.throwIfAborted();
+          try {
+            response = await fetchAtPublicAddress(currentValidated, address, headers, attemptSignal);
+            break;
+          } catch {
+            // Another address from this exact DNS snapshot may be reachable.
+          }
+        }
+        if (!response) throw new Error('Public request failed.');
+      }
     } catch {
       if (signal?.aborted) return { ok: false, reason: 'aborted' };
-      if (deadlineAt !== undefined && Date.now() >= deadlineAt) return { ok: false, reason: 'timeout' };
+      if (attemptSignal.aborted || (deadlineAt !== undefined && Date.now() >= deadlineAt)) return { ok: false, reason: 'timeout' };
       return { ok: false, reason: 'network' };
     }
 
@@ -1449,7 +1451,7 @@ function isHtmlTagBoundary(ch: string | undefined): boolean {
 }
 
 function stripHtmlIgnoredBlocksLinear(html: string): string {
-  const lower = html.toLowerCase();
+  const lower = asciiLowercase(html);
   const len = html.length;
   const chunks: string[] = [];
   let cursor = 0;
@@ -1556,9 +1558,37 @@ function findHtmlTagCloseIndex(source: string, attrStart: number): number {
   return source.indexOf('>', attrStart);
 }
 
-export function extractHtmlCatalogMetadata(html: string, baseUrl: string): ExtractedHtmlCatalog {
+// HTML tag names use ASCII folding. Unicode lowercasing (e.g. capital dotted I)
+// can change the length and invalidate offsets used against the original source.
+function asciiLowercase(html: string): string {
+  return html.replace(/[A-Z]+/g, ascii => ascii.toLowerCase());
+}
+
+function documentImageBase(html: string, lower: string, documentUrl: string): string {
+  const startTag = /<[a-z][a-z\d:-]*/g;
+  let match: RegExpExecArray | null;
+  while ((match = startTag.exec(lower)) !== null) {
+    const attrStart = startTag.lastIndex;
+    const end = findHtmlTagCloseIndex(html, attrStart);
+    if (end === -1) break;
+    startTag.lastIndex = end + 1;
+    if (match[0] !== '<base' || !isHtmlTagBoundary(lower[attrStart])) continue;
+    const { href } = parseTagAttributes(html.slice(attrStart, Math.min(end, attrStart + MAX_HTML_TAG_SCAN_CHARS)));
+    if (href === undefined) continue;
+    try {
+      const base = new URL(href, documentUrl);
+      return base.protocol === 'http:' || base.protocol === 'https:' ? base.href : documentUrl;
+    } catch {
+      return documentUrl;
+    }
+  }
+  return documentUrl;
+}
+
+export function extractHtmlCatalogMetadata(html: string, documentUrl: string): ExtractedHtmlCatalog {
   const cleanedHtml = stripHtmlIgnoredBlocksLinear(html);
-  const lowerHtml = cleanedHtml.toLowerCase();
+  const lowerHtml = asciiLowercase(cleanedHtml);
+  const baseUrl = documentImageBase(cleanedHtml, lowerHtml, documentUrl);
 
   let ogTitle: string | null = null;
   let twitterTitle: string | null = null;
@@ -1727,7 +1757,7 @@ export async function scrapeGenericPublicUrl(
     return { status: 'ssrf_blocked', url: rawUrl };
   }
 
-  const fetchImpl = options?.fetchImpl ?? fetch;
+  const fetchImpl = options?.fetchImpl;
   const maxImages = Math.max(0, Math.min(options?.maxImages ?? DEFAULT_MAX_IMAGES, DEFAULT_MAX_IMAGES));
   const maxBytesPerImage = Math.max(1, options?.maxBytesPerImage ?? DEFAULT_MAX_BYTES_PER_IMAGE);
   const maxHtmlBytes = Math.max(1, options?.maxHtmlBytes ?? MAX_GENERIC_HTML_BYTES);

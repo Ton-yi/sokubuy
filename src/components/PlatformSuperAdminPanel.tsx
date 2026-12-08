@@ -360,6 +360,7 @@ function useRoutingWorkbench(client: SupabaseClient, userId: string) {
   }, [notice]);
 
   const reload = useCallback(async (mode: 'replace' | 'keep-draft') => {
+    if (saveCtrl.current) return;
     loadCtrl.current?.abort();
     const ctrl = new AbortController();
     loadCtrl.current = ctrl;
@@ -523,7 +524,7 @@ function useRoutingWorkbench(client: SupabaseClient, userId: string) {
   }, [remote]);
 
   const save = useCallback(async () => {
-    if (!draft || !base || saving) return;
+    if (!draft || !base || saveCtrl.current) return;
 
     const errors: FieldErrors = {};
     const modelOverrides: Partial<Record<ModelId, PlatformAiModelOverride>> = {};
@@ -549,7 +550,10 @@ function useRoutingWorkbench(client: SupabaseClient, userId: string) {
       return;
     }
 
-    saveCtrl.current?.abort();
+    // A refresh that started before this write can only describe the old version.
+    loadCtrl.current?.abort();
+    loadCtrl.current = null;
+    setLoadState('ready');
     const ctrl = new AbortController();
     saveCtrl.current = ctrl;
     setSaving(true);
@@ -585,7 +589,7 @@ function useRoutingWorkbench(client: SupabaseClient, userId: string) {
         setSaving(false);
       }
     }
-  }, [client, userId, draft, base, saving, refreshProbe]);
+  }, [client, userId, draft, base, refreshProbe]);
 
   const refresh = useCallback(() => {
     void reload('keep-draft');
@@ -1301,8 +1305,11 @@ function SlotCard({
             TokenRouter · {tokenRouterState.label}
           </Badge>
           {activeBadge}
+          {routing.base?.version === 1 && slotProbe && (
+            <span className="psa-slot__route">部署顺序 <span className="psa-slot__route-value">{describeOrder(slotProbe.effectiveChannelOrder)}</span></span>
+          )}
           <span className="psa-slot__route">
-            路由 <span className="psa-slot__route-value">{describeOrder(effectiveOrder)}</span>
+            草稿路由 <span className="psa-slot__route-value">{describeOrder(effectiveOrder)}</span>
             {overrideOrder ? <span className="psa-slot__route-tag">单独覆写</span> : null}
           </span>
         </div>
@@ -1512,6 +1519,7 @@ function RoutingWorkbench({ routing }: { routing: RoutingWorkbenchModel }) {
           <div>
             <h2 id="psa-default-order-title" className="psa-section__title">全局默认通道优先级</h2>
             <p className="psa-section__hint">未单独覆写的槽位按此顺序尝试上游；不支持 TokenRouter 的槽位自动只走直连。</p>
+            {base.version === 1 && <p className="psa-section__hint">首次保存前沿用部署环境的通道顺序，实际顺序见通道探测。</p>}
           </div>
         </div>
         <PresetPicker
@@ -1579,7 +1587,7 @@ function RoutingWorkbench({ routing }: { routing: RoutingWorkbenchModel }) {
             variant={BTN_PRIMARY}
             size={BTN_SM}
             onClick={() => void routing.save()}
-            disabled={!dirty || saving || conflict}
+            disabled={(!dirty && base.version !== 1) || saving || conflict}
           >
             {saving
               ? <RefreshCw size={14} className="psa-spin" aria-hidden="true" />
@@ -2165,6 +2173,7 @@ export default function PlatformSuperAdminPanel({ client, userId, onBusyChange }
   };
 
   const refreshing = routing.loadState === 'loading'
+    || routing.saving
     || routing.loadState === 'refreshing'
     || routing.probeLoading
     || (quotaActivated && (quota.loadState === 'loading' || quota.loadState === 'refreshing'));

@@ -123,6 +123,7 @@ export type PlatformAiModelOverride = {
 };
 
 export type PlatformAiSettings = {
+  inheritsEnvironmentChannelOrder: boolean;
   modelOrder: TweetAiModelId[];
   enabledModels: TweetAiModelId[];
   defaultChannelOrder: TweetAiUpstreamChannel[];
@@ -158,6 +159,7 @@ export type TweetAiPlatformChannelStatus = {
 };
 
 export const DEFAULT_PLATFORM_AI_SETTINGS: PlatformAiSettings = Object.freeze({
+  inheritsEnvironmentChannelOrder: true,
   modelOrder: [...TWEET_AI_MODELS],
   enabledModels: [...TWEET_AI_MODELS],
   defaultChannelOrder: [...DEFAULT_TWEET_AI_CHANNEL_ORDER],
@@ -422,6 +424,7 @@ export function normalizePlatformAiSettings(raw: unknown): PlatformAiSettings {
   return {
     modelOrder,
     enabledModels,
+    inheritsEnvironmentChannelOrder: rec?.inheritsEnvironmentChannelOrder === true,
     defaultChannelOrder,
     channelOrderByModel,
     modelOverrides,
@@ -439,8 +442,9 @@ export function resolveEffectivePlatformChannelOrder(
 ): TweetAiUpstreamChannel[] {
   const explicit = parseTweetAiChannelOrder(overrideOrder);
   if (explicit) return explicit;
-  if (settings) {
+  if (settings && !settings.inheritsEnvironmentChannelOrder) {
     const normalized = normalizePlatformAiSettings(settings);
+    if (!TWEET_AI_PROVIDER_REGISTRY[modelId].tokenRouter) return ['direct'];
     const perSlot = normalized.channelOrderByModel[modelId];
     if (perSlot && perSlot.length > 0) return [...perSlot];
     return [...normalized.defaultChannelOrder];

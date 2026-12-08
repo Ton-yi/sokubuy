@@ -34,7 +34,7 @@ import type { TweetAiAuthScope } from '../lib/tweet-ai-autofill.ts';
 import {
   buildPortalProductsFromAi,
   computePortalFillIfEmptyState,
-  detectTweetUrlFromInput,
+  detectPublicAutofillUrlFromInput,
   finalizePortalSubmissionDraft,
   findPortalCatalogSelectedBooth,
   mergeBoothNoticeIntoNote,
@@ -1266,13 +1266,13 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
     resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) =>
       resolveCatalogBoothStateForAi(usableHalls, query, { portalCatalog }),
   }), [dayOptions, usableHalls, portalCatalog]);
-  const detectedQuickTweetUrl = useMemo(() => (
-    detectTweetUrlFromInput(draftBoothInfoUrl)?.canonicalUrl
-    ?? detectTweetUrlFromInput(draftBoothName)?.canonicalUrl
+  const detectedQuickSourceUrl = useMemo(() => (
+    detectPublicAutofillUrlFromInput(draftBoothInfoUrl)?.canonicalUrl
+    ?? detectPublicAutofillUrlFromInput(draftBoothName)?.canonicalUrl
     ?? null
   ), [draftBoothInfoUrl, draftBoothName]);
-  const quickTriggerUrl = aiScope && detectedQuickTweetUrl && detectedQuickTweetUrl !== dismissedTriggerUrl
-    ? detectedQuickTweetUrl
+  const quickTriggerUrl = aiScope && detectedQuickSourceUrl && detectedQuickSourceUrl !== dismissedTriggerUrl
+    ? detectedQuickSourceUrl
     : null;
   useEffect(() => {
     if (!showPriority) return;
@@ -1852,8 +1852,8 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
                     const pasted = event.clipboardData.getData('text');
                     const extracted = extractBoothInfoUrlFromPaste(pasted);
                     if (!extracted) return;
-                    const tweet = detectTweetUrlFromInput(extracted.url);
-                    if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
+                    const source = detectPublicAutofillUrlFromInput(extracted.url);
+                    if (source && dismissedTriggerUrl === source.canonicalUrl) setDismissedTriggerUrl(null);
                     if (fillState.canFillBoothInfoUrl) {
                       event.preventDefault();
                       setDraftBoothInfoUrl(extracted.url);
@@ -1881,8 +1881,8 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
                   onChange={event => {
                     const nextVal = event.currentTarget.value;
                     setDraftBoothInfoUrl(nextVal);
-                    const tweet = detectTweetUrlFromInput(nextVal);
-                    if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
+                    const source = detectPublicAutofillUrlFromInput(nextVal);
+                    if (source && dismissedTriggerUrl === source.canonicalUrl) setDismissedTriggerUrl(null);
                     setError('');
                   }}
                 />

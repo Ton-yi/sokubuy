@@ -130,7 +130,14 @@ values (1)
 on conflict (id) do nothing;
 
 alter table private.team_ai_quotas
-  add column version integer not null default 1 check (version >= 1);
+  add column version integer not null default 0 check (version >= 0);
+
+-- A usage-only row has the same config version as a team with no row. The old
+-- schema did not record edits, so only non-default historical settings prove customization.
+update private.team_ai_quotas
+set version = 1
+where not ai_enabled or not allow_vision or monthly_call_limit <> 500
+   or allowed_models <> array['agnes', 'gemini', 'openai', 'kimi'];
 
 -- ============================================================================
 -- 3. Internal Super-Admin Guard, Serializer, and Runtime Enforcement
@@ -159,6 +166,7 @@ language sql immutable security invoker set search_path = '' as $$
     'modelOrder', to_jsonb(coalesce(p_row.model_order, array['agnes', 'gemini', 'openai', 'kimi'])),
     'enabledModels', to_jsonb(coalesce(p_row.enabled_models, array['agnes', 'gemini', 'openai', 'kimi'])),
     'defaultChannelOrder', to_jsonb(coalesce(p_row.default_channel_order, array['direct', 'tokenrouter'])),
+    'inheritsEnvironmentChannelOrder', p_row.version = 1,
     'channelOrderByModel', coalesce(p_row.channel_order_by_model, '{}'::jsonb),
     'modelOverrides', coalesce(p_row.model_overrides, '{}'::jsonb),
     'version', coalesce(p_row.version, 1),
@@ -284,6 +292,7 @@ begin
 
   return jsonb_build_object(
     'actorKind', p_actor_kind,
+    'platformAiGovernanceVersion', 1,
     'teamId', e.team_id,
     'eventId', e.id,
     'eventName', e.name,
@@ -309,7 +318,8 @@ create or replace function public.tweet_ai_upsert_team_quota(
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   q private.team_ai_quotas;
-  ym text := to_char(clock_timestamp() at time zone 'Asia/Tokyo', 'YYYY-MM');
+  config_edit boolean := p_ai_enabled is not null or p_allowed_models is not null
+    or p_allow_vision is not null or p_monthly_call_limit is not null;
 begin
   if not exists (select from public.teams where id = p_team_id) then
     raise exception 'Team does not exist.' using errcode = '23503';
@@ -318,7 +328,7 @@ begin
     raise exception 'Invalid team AI quota settings.' using errcode = '22023';
   end if;
   insert into private.team_ai_quotas as old(
-    team_id, ai_enabled, allowed_models, allow_vision, monthly_call_limit, usage_ym, version
+    team_id, ai_enabled, allowed_models, allow_vision, monthly_call_limit, version
   )
     values (
       p_team_id,
@@ -326,18 +336,15 @@ begin
       private.tweet_ai_canonical_models(coalesce(p_allowed_models, array['agnes', 'gemini', 'openai', 'kimi'])),
       coalesce(p_allow_vision, true),
       coalesce(p_monthly_call_limit, 500),
-      ym,
-      1
+      config_edit::integer
     )
     on conflict(team_id) do update set
       ai_enabled = coalesce(p_ai_enabled, old.ai_enabled),
       allowed_models = case when p_allowed_models is null then old.allowed_models else excluded.allowed_models end,
       allow_vision = coalesce(p_allow_vision, old.allow_vision),
       monthly_call_limit = coalesce(p_monthly_call_limit, old.monthly_call_limit),
-      used_calls = case when old.usage_ym = ym then old.used_calls else 0 end,
-      usage_ym = ym,
-      version = old.version + 1,
-      updated_at = clock_timestamp()
+      version = old.version + excluded.version,
+      updated_at = case when config_edit then clock_timestamp() else old.updated_at end
     returning * into q;
   return jsonb_build_object(
     'teamId', q.team_id,
@@ -346,11 +353,8 @@ begin
     'allowedModels', q.allowed_models,
     'allowVision', q.allow_vision,
     'monthlyCallLimit', q.monthly_call_limit,
-    'usageYm', q.usage_ym,
-    'usedCalls', q.used_calls,
-    'remainingCalls', greatest(0, q.monthly_call_limit - q.used_calls),
     'updatedAt', q.updated_at
-  );
+  ) || (private.tweet_ai_month_usage(q, clock_timestamp()) - 'monthlyLimit');
 end $$;
 
 -- ============================================================================
@@ -578,7 +582,7 @@ begin
         'createdAt', p.created_at,
         'memberCount', coalesce(mc.cnt, 0),
         'eventCount', coalesce(ec.cnt, 0),
-        'hasCustomQuota', q.team_id is not null,
+        'hasCustomQuota', coalesce(q.version, 0) > 0,
         'version', coalesce(q.version, 0),
         'aiEnabled', coalesce(q.ai_enabled, true),
         'allowedModels', to_jsonb(coalesce(q.allowed_models, array['agnes', 'gemini', 'openai', 'kimi'])),
@@ -624,9 +628,6 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare
   t public.teams;
   q private.team_ai_quotas;
-  v_stamp timestamptz;
-  v_ym text;
-  v_models text[];
   v_member_count integer;
   v_event_count integer;
 begin
@@ -649,44 +650,20 @@ begin
     raise exception 'Team does not exist.' using errcode = '23503';
   end if;
 
-  v_stamp := clock_timestamp();
-  v_ym := to_char(v_stamp at time zone 'Asia/Tokyo', 'YYYY-MM');
-  v_models := private.tweet_ai_canonical_models(p_allowed_models);
-
-  select * into q from private.team_ai_quotas where team_id = p_team_id for update;
-  if not found then
-    if p_expected_version <> 0 then
-      raise exception 'Team AI quota has changed. Reload and try again.' using errcode = 'PT409';
-    end if;
-    insert into private.team_ai_quotas (
-      team_id, ai_enabled, allowed_models, allow_vision, monthly_call_limit,
-      usage_ym, used_calls, version, created_at, updated_at
-    )
-    values (
-      p_team_id, p_ai_enabled, v_models, p_allow_vision, p_monthly_call_limit,
-      v_ym, 0, 1, v_stamp, v_stamp
-    )
-    on conflict (team_id) do nothing
+  -- A first reservation may create this row while the editor is open. Only
+  -- changes to config advance its version; reservations own the usage bucket.
+  insert into private.team_ai_quotas(team_id) values (p_team_id) on conflict (team_id) do nothing;
+  update private.team_ai_quotas
+    set ai_enabled = p_ai_enabled,
+        allowed_models = private.tweet_ai_canonical_models(p_allowed_models),
+        allow_vision = p_allow_vision,
+        monthly_call_limit = p_monthly_call_limit,
+        version = version + 1,
+        updated_at = clock_timestamp()
+    where team_id = p_team_id and version = p_expected_version
     returning * into q;
-
-    if not found then
-      raise exception 'Team AI quota has changed. Reload and try again.' using errcode = 'PT409';
-    end if;
-  else
-    if q.version <> p_expected_version then
-      raise exception 'Team AI quota has changed. Reload and try again.' using errcode = 'PT409';
-    end if;
-    update private.team_ai_quotas
-      set ai_enabled = p_ai_enabled,
-          allowed_models = v_models,
-          allow_vision = p_allow_vision,
-          monthly_call_limit = p_monthly_call_limit,
-          used_calls = case when usage_ym = v_ym then used_calls else 0 end,
-          usage_ym = v_ym,
-          version = version + 1,
-          updated_at = v_stamp
-      where team_id = p_team_id
-      returning * into strict q;
+  if not found then
+    raise exception 'Team AI quota has changed. Reload and try again.' using errcode = 'PT409';
   end if;
 
   select count(*)::integer into v_member_count
@@ -708,11 +685,8 @@ begin
     'allowedModels', to_jsonb(q.allowed_models),
     'allowVision', q.allow_vision,
     'monthlyCallLimit', q.monthly_call_limit,
-    'usageYm', q.usage_ym,
-    'usedCalls', q.used_calls,
-    'remainingCalls', greatest(0, q.monthly_call_limit - q.used_calls),
     'updatedAt', q.updated_at
-  );
+  ) || (private.tweet_ai_month_usage(q, clock_timestamp()) - 'monthlyLimit');
 end $$;
 
 -- ============================================================================

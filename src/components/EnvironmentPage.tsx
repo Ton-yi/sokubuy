@@ -118,6 +118,7 @@ import {
   syncGoogleAccountAvatar,
 } from '../lib/account-profile.ts';
 import { checkPlatformSuperAdmin } from '../lib/platform-super-admin.ts';
+import type { TaskManagementLeaveGuard } from './TaskManagementPage.tsx';
 import PersonalProfile from './PersonalProfile.tsx';
 import WorkspaceShell, {
   type WorkspaceShellBreadcrumbItem,
@@ -261,6 +262,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [superAdminBusy, setSuperAdminBusy] = useState(false);
   const [isPlatformSuperAdmin, setIsPlatformSuperAdmin] = useState(false);
   const [superAdminOpen, setSuperAdminOpen] = useState(false);
+  const taskLeaveGuard = useRef<TaskManagementLeaveGuard | null>(null);
   const [accessDraft, setAccessDraft] = useState(false);
   const accessDraftOpen = useRef(false);
   const childBusy = useRef({ members: false, team: false, routePerms: false, directory: false, profile: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false, superAdmin: false });
@@ -2045,7 +2047,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       disabled: !canSwitchSection,
       onSelect: () => {
         if (!canSwitchSection) return;
-        setSuperAdminOpen(true);
+        const open = () => setSuperAdminOpen(true);
+        if (taskLeaveGuard.current) taskLeaveGuard.current('平台超管', open);
+        else open();
       },
     }
     : undefined;
@@ -2133,6 +2137,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             teamId={team.id}
             eventId={activity.id}
             eventName={activity.name}
+            leaveGuard={taskLeaveGuard}
             embedded
             controlledPage={taskManagement.tab ?? 'tasks'}
             onPageChange={tab => onTaskManagement({ teamId: team.id, eventId: activity.id, tab })}

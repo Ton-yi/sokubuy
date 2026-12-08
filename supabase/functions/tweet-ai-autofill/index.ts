@@ -96,6 +96,7 @@ type ResolvedContext = {
   days: string[];
   halls: TweetAiHallContext[];
   contextHash: string;
+  hasPlatformGovernance: boolean;
   quota: TweetAiQuotaSummary;
 };
 
@@ -328,7 +329,11 @@ async function computeFallbackContextHash(days: readonly string[], halls: readon
       }))
       .sort((a, b) => a.id.localeCompare(b.id) || (a.day ?? '').localeCompare(b.day ?? '')),
   });
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return sha256Hex(canonical);
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -402,6 +407,7 @@ async function normalizeContext(raw: unknown): Promise<ResolvedContext> {
     days,
     halls,
     contextHash,
+    hasPlatformGovernance: Object.hasOwn(raw, 'platformAiGovernanceVersion'),
     quota: normalizeQuota(raw.quota),
   };
 }
@@ -586,7 +592,7 @@ function mergeUpdatedQuota(
   };
 }
 
-async function loadPlatformAiSettings(service: SupabaseClient): Promise<PlatformAiSettings | null> {
+async function loadPlatformAiSettings(service: SupabaseClient, hasPlatformGovernance: boolean): Promise<PlatformAiSettings | null> {
   let data: unknown;
   let error: { code?: string; message?: string } | null;
   try {
@@ -597,7 +603,8 @@ async function loadPlatformAiSettings(service: SupabaseClient): Promise<Platform
     throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
   }
   if (error) {
-    if (error.code === 'PGRST202' || error.code === '42883') {
+    // Only an older database lacks the marker returned by the existing context RPC.
+    if (!hasPlatformGovernance && (error.code === 'PGRST202' || error.code === '42883')) {
       return null;
     }
     throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
@@ -612,9 +619,10 @@ export function createTweetAiAutofillHandler({
   service,
   caller,
   env = { get: () => undefined },
-  fetchImpl = fetch,
+  fetchImpl: injectedFetch,
   resolveDns,
 }: TweetAiAutofillHandlerDeps) {
+  const fetchImpl = injectedFetch ?? fetch;
   return async (request: Request): Promise<Response> => {
     try {
       if (request.method === 'OPTIONS') {
@@ -694,7 +702,7 @@ export function createTweetAiAutofillHandler({
         if (!isSuperAdmin) {
           throw new HttpError(403, 'access_denied', 'Platform super admin access required.');
         }
-        const platformSettings = await loadPlatformAiSettings(service);
+        const platformSettings = await loadPlatformAiSettings(service, true);
         const channelStatus = probeTweetAiChannelStatus(env, platformSettings);
         return reply({
           status: 'ok',
@@ -721,7 +729,7 @@ export function createTweetAiAutofillHandler({
 
       if (body.action === 'capabilities') {
         const context = await getContext();
-        const platformSettings = await loadPlatformAiSettings(service);
+        const platformSettings = await loadPlatformAiSettings(service, context.hasPlatformGovernance);
         const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
         const allowedSet = new Set(context.allowedModels);
         const models = configuredProviders.filter((provider) => allowedSet.has(provider.id));
@@ -824,7 +832,7 @@ export function createTweetAiAutofillHandler({
         throw safeDenyError(context.denyReason);
       }
 
-      const platformSettings = await loadPlatformAiSettings(service);
+      const platformSettings = await loadPlatformAiSettings(service, context.hasPlatformGovernance);
       const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
       const configuredIds = new Set(configuredProviders.map((provider) => provider.id));
       if (!context.allowedModels.includes(modelId) || !configuredIds.has(modelId)) {
@@ -942,7 +950,7 @@ export function createTweetAiAutofillHandler({
 
         const genericBudget = remainingBudgetMs(SCRAPE_STAGE_MAX_MS + IMAGE_STAGE_MAX_MS);
         const genericResult = await scrapeGenericPublicUrl(genericPublicUrl, {
-          fetchImpl,
+          fetchImpl: injectedFetch,
           resolveDns,
           maxImages: effectiveIncludeVision ? remainingAutoImageSlots : 0,
           maxBytesPerImage: MAX_MANUAL_IMAGE_BYTES,
@@ -1022,6 +1030,10 @@ export function createTweetAiAutofillHandler({
       const validHallIds = context.halls.map((hall) => hall.id);
       const validDays = context.days;
       const fetchedSourceUrls = fetchedImages.map((img) => img.sourceUrl);
+      // The initial database settings still use the old routes and can reuse their cache.
+      const parseContextHash = canUseParseCache && platformSettings && !platformSettings.inheritsEnvironmentChannelOrder
+        ? await sha256Hex(JSON.stringify([context.contextHash, platformSettings.version]))
+        : context.contextHash;
 
       if (canUseParseCache && parsedTweetUrl) {
         let cachedDraftRaw: unknown = null;
@@ -1034,7 +1046,7 @@ export function createTweetAiAutofillHandler({
             p_include_vision: effectiveIncludeVision,
             p_has_user_note: hasUserNote,
             p_has_custom_images: hasCustomImages,
-            p_context_hash: context.contextHash,
+            p_context_hash: parseContextHash,
           });
           if (!parseCacheRes.error && parseCacheRes.data) {
             cachedDraftRaw = isRecord(parseCacheRes.data) && isRecord(parseCacheRes.data.payload)
@@ -1149,7 +1161,7 @@ export function createTweetAiAutofillHandler({
         p_has_custom_images: hasCustomImages,
         p_parse_payload: cachedPayload,
         p_cache_ttl_seconds: CACHE_TTL_SECONDS,
-        p_context_hash: context.contextHash,
+        p_context_hash: parseContextHash,
       });
       if (finalizeRes.error) {
         await bestEffortRefundQuota(service, reservationId);
