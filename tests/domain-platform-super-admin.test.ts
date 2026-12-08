@@ -740,4 +740,43 @@ test('tweet-ai-autofill handler wires platform_channel_status access control and
   assert.ok(providerRequests[0].url.startsWith('https://api.tokenrouter.com/v1/'), `Expected tokenrouter route, got ${providerRequests[0].url}`);
   const sentPayload = JSON.parse(providerRequests[0].body);
   assert.equal(sentPayload.model, 'moonshotai/kimi-k2.5-super-override');
+
+  // 6. Transient DB error in tweet_ai_get_platform_settings fails closed (503) across parse, capabilities, and platform_channel_status
+  const failingSettingsService = {
+    async rpc(name: string, args?: Record<string, unknown>) {
+      if (name === 'tweet_ai_get_platform_settings') {
+        return { data: null, error: { code: '57P01', message: 'db restarting' } };
+      }
+      return await service.rpc(name, args);
+    },
+  } as unknown as SupabaseClient;
+  const failingHandler = createTweetAiAutofillHandler({ service: failingSettingsService, caller, env, fetchImpl });
+
+  const failCap = await failingHandler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-regular' },
+    body: JSON.stringify({ action: 'capabilities', teamId: TEAM_ID, eventId: EVENT_ID }),
+  }));
+  assert.equal(failCap.status, 503);
+
+  const failParse = await failingHandler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-regular' },
+    body: JSON.stringify({
+      action: 'parse',
+      teamId: TEAM_ID,
+      eventId: EVENT_ID,
+      modelId: 'kimi',
+      includeVision: false,
+      manualText: 'A-01a 测试社团',
+    }),
+  }));
+  assert.equal(failParse.status, 503);
+
+  const failProbe = await failingHandler(new Request(`${ORIGIN}/functions/v1/tweet-ai-autofill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer jwt-super' },
+    body: JSON.stringify({ action: 'platform_channel_status' }),
+  }));
+  assert.equal(failProbe.status, 503);
 });

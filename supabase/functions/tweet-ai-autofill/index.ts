@@ -587,13 +587,25 @@ function mergeUpdatedQuota(
 }
 
 async function loadPlatformAiSettings(service: SupabaseClient): Promise<PlatformAiSettings | null> {
+  let data: unknown;
+  let error: { code?: string; message?: string } | null;
   try {
-    const { data, error } = await service.rpc('tweet_ai_get_platform_settings');
-    if (error || !data || !isRecord(data)) return null;
-    return normalizePlatformAiSettings(data);
+    const res = await service.rpc('tweet_ai_get_platform_settings');
+    data = res.data;
+    error = res.error;
   } catch {
-    return null;
+    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
   }
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      return null;
+    }
+    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
+  }
+  if (!data || !isRecord(data)) {
+    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
+  }
+  return normalizePlatformAiSettings(data);
 }
 
 export function createTweetAiAutofillHandler({

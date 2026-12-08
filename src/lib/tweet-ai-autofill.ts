@@ -257,6 +257,11 @@ const BLOCKED_PUBLIC_HOST_SUFFIXES = [
   'private',
   'invalid',
   'test',
+  'nip.io',
+  'sslip.io',
+  'xip.io',
+  'localtest.me',
+  'lvh.me',
 ] as const;
 
 const IMAGE_MIME_EXTENSIONS: Readonly<Record<TweetAiImageMimeType, string>> = Object.freeze({

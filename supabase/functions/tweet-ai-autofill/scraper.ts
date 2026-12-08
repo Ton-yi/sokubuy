@@ -100,9 +100,11 @@ const PBS_LAST_SEGMENT_RE = /^[A-Za-z0-9._-]+(?::(?:orig|large|4096x4096|medium|
 
 const MAX_URL_LENGTH = 2048;
 const MAX_SCRAPE_JSON_BYTES = 2 * 1024 * 1024;
-const MAX_GENERIC_HTML_BYTES = 1 * 1024 * 1024;
+const MAX_GENERIC_HTML_BYTES = 512 * 1024;
 const DEFAULT_MAX_REDIRECT_HOPS = 5;
-const MAX_GENERIC_IMAGE_CANDIDATES = 16;
+const MAX_GENERIC_IMAGE_REDIRECT_HOPS = 2;
+const MAX_GENERIC_IMAGE_CANDIDATES = 6;
+const MAX_HTML_TAG_SCAN_CHARS = 16 * 1024;
 const DEFAULT_SCRAPE_TIMEOUT_MS = 8_000;
 const DEFAULT_IMAGE_TIMEOUT_MS = 12_000;
 const DEFAULT_MAX_IMAGES = 4;
@@ -134,6 +136,11 @@ const BLOCKED_HOST_SUFFIXES = [
   'private',
   'invalid',
   'test',
+  'nip.io',
+  'sslip.io',
+  'xip.io',
+  'localtest.me',
+  'lvh.me',
 ] as const;
 
 const DIRECT_IMAGE_EXTENSION_RE = /\.(?:jpe?g|png|webp)(?:$|[?#])/i;
@@ -1068,6 +1075,27 @@ function getDefaultDenoDnsResolver(): PublicDnsResolver | null {
   return async (hostname: string, recordType: 'A' | 'AAAA') => await fn(hostname, recordType);
 }
 
+function isDnsNotFoundError(reason: unknown): boolean {
+  if (!reason || typeof reason !== 'object') return false;
+  const denoNotFound = (globalThis as {
+    Deno?: { errors?: { NotFound?: new (...args: unknown[]) => unknown } };
+  }).Deno?.errors?.NotFound;
+  if (typeof denoNotFound === 'function' && reason instanceof denoNotFound) return true;
+  const name = typeof (reason as { name?: unknown }).name === 'string'
+    ? (reason as { name: string }).name
+    : '';
+  const code = typeof (reason as { code?: unknown }).code === 'string'
+    ? (reason as { code: string }).code
+    : '';
+  const message = typeof (reason as { message?: unknown }).message === 'string'
+    ? (reason as { message: string }).message
+    : '';
+  return name === 'NotFound'
+    || code === 'ENOTFOUND'
+    || code === 'ENODATA'
+    || /\b(?:notfound|nxdomain|nodata|no\s+records?\s+found)\b/i.test(message);
+}
+
 async function verifyHostnameDnsPublic(
   hostname: string,
   resolveDns?: PublicDnsResolver,
@@ -1079,13 +1107,27 @@ async function verifyHostnameDnsPublic(
   }
 
   const effectiveResolver = resolveDns ?? getDefaultDenoDnsResolver();
-  if (!effectiveResolver) return true;
+  if (!effectiveResolver) {
+    // Fail closed inside Deno Edge runtime if Deno.resolveDns is unavailable;
+    // allow Node unit tests that intentionally omit resolveDns to exercise HTTP mocks.
+    const isDenoRuntime = typeof (globalThis as { Deno?: unknown }).Deno !== 'undefined';
+    return !isDenoRuntime;
+  }
 
   const lookupHost = lower.endsWith('.') ? lower.slice(0, -1) : lower;
   const [aRes, aaaaRes] = await Promise.allSettled([
     effectiveResolver(lookupHost, 'A'),
     effectiveResolver(lookupHost, 'AAAA'),
   ]);
+
+  // Fail closed if either A or AAAA encountered a transient/SERVFAIL error (anything other than NotFound/NXDOMAIN),
+  // preventing SERVFAIL pass-through and dual-stack private-record bypasses.
+  if (aRes.status === 'rejected' && !isDnsNotFoundError(aRes.reason)) {
+    return false;
+  }
+  if (aaaaRes.status === 'rejected' && !isDnsNotFoundError(aaaaRes.reason)) {
+    return false;
+  }
 
   const records: string[] = [];
   if (aRes.status === 'fulfilled' && Array.isArray(aRes.value)) {
@@ -1095,16 +1137,16 @@ async function verifyHostnameDnsPublic(
     records.push(...aaaaRes.value);
   }
 
+  // Fail closed when neither A nor AAAA produced any verifiable IP record.
+  if (records.length === 0) {
+    return false;
+  }
+
   // Every resolved IP record MUST be strictly public (blocks multi-record & dual-stack SSRF bypasses).
   for (const ip of records) {
     if (typeof ip !== 'string' || !isPublicIpAddress(ip)) {
       return false;
     }
-  }
-
-  // If caller injected a custom resolver and BOTH A and AAAA threw errors, fail closed.
-  if (resolveDns && aRes.status === 'rejected' && aaaaRes.status === 'rejected') {
-    return false;
   }
 
   return true;
@@ -1391,34 +1433,180 @@ function isLikelyJunkImgElement(attrs: Record<string, string>, resolvedUrl: stri
   return false;
 }
 
+const IGNORED_HTML_BLOCK_TAGS = ['script', 'style', 'svg', 'template'] as const;
+
+function isHtmlTagBoundary(ch: string | undefined): boolean {
+  return (
+    ch === undefined
+    || ch === '>'
+    || ch === '/'
+    || ch === ' '
+    || ch === '\t'
+    || ch === '\n'
+    || ch === '\r'
+    || ch === '\f'
+  );
+}
+
+function stripHtmlIgnoredBlocksLinear(html: string): string {
+  const lower = html.toLowerCase();
+  const len = html.length;
+  const chunks: string[] = [];
+  let cursor = 0;
+  let i = 0;
+
+  while (i < len) {
+    const lt = lower.indexOf('<', i);
+    if (lt === -1) break;
+
+    if (lower.startsWith('<!--', lt)) {
+      chunks.push(html.slice(cursor, lt));
+      const end = lower.indexOf('-->', lt + 4);
+      if (end === -1) {
+        cursor = len;
+        break;
+      }
+      chunks.push(' ');
+      cursor = end + 3;
+      i = cursor;
+      continue;
+    }
+
+    let matchedBlockTag: string | null = null;
+    for (const tagName of IGNORED_HTML_BLOCK_TAGS) {
+      if (lower.startsWith(tagName, lt + 1) && isHtmlTagBoundary(lower[lt + 1 + tagName.length])) {
+        matchedBlockTag = tagName;
+        break;
+      }
+    }
+
+    if (matchedBlockTag) {
+      chunks.push(html.slice(cursor, lt));
+      const openEnd = lower.indexOf('>', lt + 1 + matchedBlockTag.length);
+      if (openEnd === -1) {
+        cursor = len;
+        break;
+      }
+      const closeNeedle = `</${matchedBlockTag}`;
+      let searchFrom = openEnd + 1;
+      let closeEnd = -1;
+      while (searchFrom < len) {
+        const closeStart = lower.indexOf(closeNeedle, searchFrom);
+        if (closeStart === -1) break;
+        const afterName = closeStart + closeNeedle.length;
+        if (isHtmlTagBoundary(lower[afterName])) {
+          const gt = lower.indexOf('>', afterName);
+          closeEnd = gt === -1 ? len : gt + 1;
+          break;
+        }
+        searchFrom = afterName;
+      }
+      chunks.push(' ');
+      if (closeEnd === -1) {
+        cursor = len;
+        break;
+      }
+      cursor = closeEnd;
+      i = cursor;
+      continue;
+    }
+
+    i = lt + 1;
+  }
+
+  if (cursor < len) {
+    chunks.push(html.slice(cursor));
+  }
+  return chunks.join('');
+}
+
+function extractHtmlTitleLinear(cleanedHtml: string, lowerHtml: string): string | null {
+  const len = lowerHtml.length;
+  let i = 0;
+  while (i < len) {
+    const start = lowerHtml.indexOf('<title', i);
+    if (start === -1) return null;
+    if (!isHtmlTagBoundary(lowerHtml[start + 6])) {
+      i = start + 6;
+      continue;
+    }
+    const openEnd = lowerHtml.indexOf('>', start + 6);
+    if (openEnd === -1) return null;
+    const closeStart = lowerHtml.indexOf('</title', openEnd + 1);
+    if (closeStart === -1) return null;
+    const rawTitle = cleanedHtml.slice(openEnd + 1, closeStart).replace(/\s+/g, ' ');
+    return cleanSingleLine(decodeHtmlEntities(rawTitle), 300);
+  }
+  return null;
+}
+
+function findHtmlTagCloseIndex(source: string, attrStart: number): number {
+  const maxEnd = Math.min(source.length, attrStart + MAX_HTML_TAG_SCAN_CHARS);
+  let quote: '"' | "'" | '' = '';
+  for (let pos = attrStart; pos < maxEnd; pos += 1) {
+    const ch = source[pos];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return pos;
+    }
+  }
+  return source.indexOf('>', attrStart);
+}
+
 export function extractHtmlCatalogMetadata(html: string, baseUrl: string): ExtractedHtmlCatalog {
-  const cleanedHtml = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  const cleanedHtml = stripHtmlIgnoredBlocksLinear(html);
+  const lowerHtml = cleanedHtml.toLowerCase();
 
   let ogTitle: string | null = null;
   let twitterTitle: string | null = null;
-  let htmlTitle: string | null = null;
+  const htmlTitle = extractHtmlTitleLinear(cleanedHtml, lowerHtml);
   let ogDescription: string | null = null;
   let twitterDescription: string | null = null;
   let metaDescription: string | null = null;
   let siteName: string | null = null;
-
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(cleanedHtml);
-  if (titleMatch) {
-    htmlTitle = cleanSingleLine(decodeHtmlEntities(titleMatch[1].replace(/\s+/g, ' ')), 300);
-  }
 
   const ogImages: string[] = [];
   const twitterImages: string[] = [];
   const linkImages: string[] = [];
   const bodyImages: string[] = [];
 
-  const tagRe = /<(meta|link|img)\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = tagRe.exec(cleanedHtml)) !== null) {
-    const tag = match[1].toLowerCase();
-    const attrs = parseTagAttributes(match[2]);
+  const len = cleanedHtml.length;
+  let i = 0;
+  while (i < len) {
+    const lt = lowerHtml.indexOf('<', i);
+    if (lt === -1) break;
+
+    let tag: 'meta' | 'link' | 'img' | null = null;
+    let attrStart = lt + 1;
+    if (lowerHtml.startsWith('meta', lt + 1) && isHtmlTagBoundary(lowerHtml[lt + 5])) {
+      tag = 'meta';
+      attrStart = lt + 5;
+    } else if (lowerHtml.startsWith('link', lt + 1) && isHtmlTagBoundary(lowerHtml[lt + 5])) {
+      tag = 'link';
+      attrStart = lt + 5;
+    } else if (lowerHtml.startsWith('img', lt + 1) && isHtmlTagBoundary(lowerHtml[lt + 4])) {
+      tag = 'img';
+      attrStart = lt + 4;
+    }
+
+    if (!tag) {
+      i = lt + 1;
+      continue;
+    }
+
+    const closeIdx = findHtmlTagCloseIndex(cleanedHtml, attrStart);
+    if (closeIdx === -1) {
+      // No closing '>' exists anywhere in the remaining document; terminate scan in O(N).
+      break;
+    }
+
+    const rawAttrs = cleanedHtml.slice(attrStart, Math.min(closeIdx, attrStart + MAX_HTML_TAG_SCAN_CHARS));
+    i = closeIdx + 1;
+
+    const attrs = parseTagAttributes(rawAttrs);
 
     if (tag === 'meta') {
       const key = (attrs.property || attrs.name || '').trim().toLowerCase();
@@ -1653,7 +1841,7 @@ export async function scrapeGenericPublicUrl(
       const imgFetch = await fetchPublicUrlSafe(candidateUrl, {
         fetchImpl,
         resolveDns: options?.resolveDns,
-        maxRedirects,
+        maxRedirects: Math.min(maxRedirects, MAX_GENERIC_IMAGE_REDIRECT_HOPS),
         timeoutMs: Math.min(DEFAULT_IMAGE_TIMEOUT_MS, timeoutMs),
         deadlineAt,
         signal,

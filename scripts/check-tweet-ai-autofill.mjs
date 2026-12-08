@@ -913,6 +913,9 @@ async function verifyEdgeFunctions() {
             error: null,
           });
         }
+        if (name === 'tweet_ai_get_platform_settings') {
+          return Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'not migrated in legacy fixture' } });
+        }
         throw new Error(`Unexpected RPC in tweet-ai-autofill handler test: ${name}`);
       },
     };

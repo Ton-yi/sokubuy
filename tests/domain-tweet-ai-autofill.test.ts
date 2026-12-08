@@ -1224,6 +1224,9 @@ test('Edge Function tweet-ai-autofill and demand-images catalog verification run
           error: null,
         };
       }
+      if (name === 'tweet_ai_get_platform_settings') {
+        return { data: null, error: { code: 'PGRST202', message: 'not migrated in legacy fixture' } };
+      }
       if (name === 'tweet_ai_get_scrape_cache' || name === 'tweet_ai_get_parse_cache') {
         return { data: null, error: null };
       }
@@ -1299,6 +1302,9 @@ test('Edge Function tweet-ai-autofill and demand-images catalog verification run
           },
           error: null,
         };
+      }
+      if (name === 'tweet_ai_get_platform_settings') {
+        return { data: null, error: { code: 'PGRST202', message: 'not migrated in legacy fixture' } };
       }
       if (name === 'tweet_ai_get_scrape_cache') {
         return {

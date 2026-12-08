@@ -151,6 +151,9 @@ function makeHandlerHarness(options: {
       if (name === 'tweet_ai_refund_quota') {
         return Promise.resolve({ data: { refunded: true }, error: null });
       }
+      if (name === 'tweet_ai_get_platform_settings') {
+        return Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'not migrated in unit fixture' } });
+      }
       if (name === 'tweet_ai_match_booth') {
         return Promise.resolve({ data: null, error: null });
       }
@@ -418,6 +421,87 @@ test('fetchPublicUrlSafe blocks every HTTP 3xx redirect SSRF vector, multi-hop p
     assert.equal(res.ok, false, `DNS IP ${ip} must be rejected`);
     if (!res.ok) assert.equal(res.reason, 'ssrf_blocked');
     assert.equal(fetched, false, `fetchImpl must NOT be invoked when DNS resolves to ${ip}`);
+  }
+
+  // Wildcard DNS-to-private-IP helper suffixes must be blocked statically
+  for (const badHost of [
+    'http://127.0.0.1.nip.io/secret',
+    'https://169.254.169.254.sslip.io/latest/meta-data/',
+    'https://10.0.0.1.xip.io/',
+    'http://localtest.me/admin',
+    'http://sub.lvh.me/',
+  ]) {
+    assert.equal(validatePublicHttpUrl(badHost), null, `Expected static block for ${badHost}`);
+    assert.equal(parsePublicAutofillUrl(badHost), null, `Frontend must statically block ${badHost}`);
+  }
+
+  // Empty DNS records (both A and AAAA return []) must fail closed
+  {
+    let fetched = false;
+    const res = await fetchPublicUrlSafe('https://empty-dns.example.com/page', {
+      resolveDns: async () => [],
+      fetchImpl: async () => {
+        fetched = true;
+        return new Response(PNG_BYTES, { status: 200 });
+      },
+    });
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.reason, 'ssrf_blocked');
+    assert.equal(fetched, false);
+  }
+
+  // SERVFAIL on either A or AAAA (non-NotFound rejection) must fail closed even if the other returned a public IP
+  {
+    let fetched = false;
+    const res = await fetchPublicUrlSafe('https://servfail-dualstack.example.com/page', {
+      resolveDns: async (_host, type) => {
+        if (type === 'A') return ['93.184.216.34'];
+        throw new Error('SERVFAIL temporary dns failure');
+      },
+      fetchImpl: async () => {
+        fetched = true;
+        return new Response(PNG_BYTES, { status: 200 });
+      },
+    });
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.reason, 'ssrf_blocked');
+    assert.equal(fetched, false);
+  }
+
+  // Public IPv4-only host where AAAA returns NotFound (NXDOMAIN/ENODATA) must be allowed
+  {
+    let fetched = false;
+    const res = await fetchPublicUrlSafe('https://ipv4-only.example.com/page', {
+      resolveDns: async (_host, type) => {
+        if (type === 'A') return ['93.184.216.34'];
+        const err = new Error('no records found');
+        err.name = 'NotFound';
+        throw err;
+      },
+      fetchImpl: async () => {
+        fetched = true;
+        return new Response(PNG_BYTES, { status: 200 });
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(fetched, true);
+  }
+});
+
+test('extractHtmlCatalogMetadata runs in linear O(N) time on adversarial unclosed-token payloads (anti-ReDoS)', () => {
+  const payloads = [
+    '<!--'.repeat(65_536),
+    '<script>'.repeat(32_768),
+    '<svg class="x">'.repeat(24_000),
+    '<img src="https://example.com/a.png" '.repeat(12_000),
+    '<title>'.repeat(32_768),
+  ];
+  for (const payload of payloads) {
+    const started = performance.now();
+    const out = extractHtmlCatalogMetadata(payload, 'https://booth.pm/ja/items/1');
+    const elapsedMs = performance.now() - started;
+    assert.ok(elapsedMs < 250, `Linear HTML scanner took ${elapsedMs.toFixed(1)}ms on adversarial payload`);
+    assert.equal(out.imageCandidateUrls.length, 0);
   }
 });
 
