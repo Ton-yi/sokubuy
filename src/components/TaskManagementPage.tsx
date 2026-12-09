@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
@@ -75,8 +75,10 @@ import './task-management-mobile.css';
 const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 
 type TaskManagementSubPage = 'tasks' | 'reconciliation' | 'log';
+export type TaskManagementLeaveGuard = (label: string, proceed: () => void) => void;
 type Props = TaskManagementScope & {
   eventName: string;
+  leaveGuard?: Ref<TaskManagementLeaveGuard>;
   onBack?: () => void;
   controlledPage?: TaskManagementSubPage;
   onPageChange?: (page: TaskManagementSubPage) => void;
@@ -278,7 +280,7 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpenBooth }
 }
 
 function ManagementWorkspace({
-  client, teamId, eventId, userId, eventName, onBack,
+  client, teamId, eventId, userId, eventName, onBack, leaveGuard,
   controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, embedded = false,
 }: Props) {
   const scope = { client, teamId, eventId, userId };
@@ -1043,6 +1045,7 @@ function ManagementWorkspace({
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   const activeEditorDirty = editorDirty(renderedEditor, dirty);
+  useImperativeHandle(leaveGuard, () => (label, proceed) => guardSwitch(label, false, proceed));
   const boothDraftBlocksDelete = renderedEditor === 'booth' && dirty.booth;
 
   useEffect(() => {

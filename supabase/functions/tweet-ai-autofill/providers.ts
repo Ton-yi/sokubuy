@@ -117,6 +117,59 @@ export type TweetAiPromptImage = {
   dataBase64: string;
 };
 
+export type PlatformAiModelOverride = {
+  directModel?: string;
+  tokenRouterModel?: string;
+};
+
+export type PlatformAiSettings = {
+  inheritsEnvironmentChannelOrder: boolean;
+  modelOrder: TweetAiModelId[];
+  enabledModels: TweetAiModelId[];
+  defaultChannelOrder: TweetAiUpstreamChannel[];
+  channelOrderByModel: Partial<Record<TweetAiModelId, TweetAiUpstreamChannel[]>>;
+  modelOverrides: Partial<Record<TweetAiModelId, PlatformAiModelOverride>>;
+  version: number;
+  updatedAt: string | null;
+  updatedBy?: string | null;
+};
+
+export type TweetAiChannelReadiness = {
+  supported: boolean;
+  keyConfigured: boolean;
+  routeValid: boolean;
+  effectiveModel: string | null;
+  defaultModel: string | null;
+};
+
+export type TweetAiSlotReadiness = {
+  id: TweetAiModelId;
+  label: string;
+  supportsVision: boolean;
+  enabled: boolean;
+  effectiveChannelOrder: TweetAiUpstreamChannel[];
+  activeChannel: TweetAiUpstreamChannel | null;
+  direct: TweetAiChannelReadiness;
+  tokenrouter: TweetAiChannelReadiness;
+};
+
+export type TweetAiPlatformChannelStatus = {
+  tokenRouterKeyConfigured: boolean;
+  slots: TweetAiSlotReadiness[];
+};
+
+export const DEFAULT_PLATFORM_AI_SETTINGS: PlatformAiSettings = Object.freeze({
+  inheritsEnvironmentChannelOrder: true,
+  modelOrder: [...TWEET_AI_MODELS],
+  enabledModels: [...TWEET_AI_MODELS],
+  defaultChannelOrder: [...DEFAULT_TWEET_AI_CHANNEL_ORDER],
+  channelOrderByModel: Object.freeze({}),
+  modelOverrides: Object.freeze({}),
+  version: 1,
+  updatedAt: null,
+  updatedBy: null,
+});
+
 export type CallTweetAiProviderOptions = {
   modelId: TweetAiModelId;
   env: TweetAiProviderEnv;
@@ -132,6 +185,7 @@ export type CallTweetAiProviderOptions = {
   images?: readonly TweetAiPromptImage[];
   includeVision?: boolean;
   channelOrder?: readonly TweetAiUpstreamChannel[];
+  platformSettings?: PlatformAiSettings | null;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -285,15 +339,135 @@ function normalizeTokenRouterBaseUrl(
   return format === 'gemini_rest' ? `${root}/v1beta` : `${root}/v1`;
 }
 
+const MODEL_OVERRIDE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,119}$/;
+
+function sanitizePlatformModelOverrideName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 120 || !MODEL_OVERRIDE_NAME_RE.test(trimmed)) return undefined;
+  if (trimmed.includes('//') || trimmed.endsWith('/')) return undefined;
+  const segments = trimmed.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) return undefined;
+  return trimmed;
+}
+
+export function normalizePlatformAiSettings(raw: unknown): PlatformAiSettings {
+  const rec = isRecord(raw) ? raw : null;
+
+  const modelOrder: TweetAiModelId[] = [];
+  if (rec && Array.isArray(rec.modelOrder)) {
+    for (const item of rec.modelOrder) {
+      if (isTweetAiModelId(item) && !modelOrder.includes(item)) {
+        modelOrder.push(item);
+      }
+    }
+  }
+  for (const id of TWEET_AI_MODELS) {
+    if (!modelOrder.includes(id)) modelOrder.push(id);
+  }
+
+  let enabledModels: TweetAiModelId[];
+  if (rec && Array.isArray(rec.enabledModels)) {
+    const enabledSet = new Set<TweetAiModelId>();
+    for (const item of rec.enabledModels) {
+      if (isTweetAiModelId(item)) enabledSet.add(item);
+    }
+    enabledModels = modelOrder.filter((id) => enabledSet.has(id));
+  } else {
+    enabledModels = [...modelOrder];
+  }
+
+  const rawDefaultOrder = rec && (typeof rec.defaultChannelOrder === 'string' || Array.isArray(rec.defaultChannelOrder))
+    ? (rec.defaultChannelOrder as string | readonly TweetAiUpstreamChannel[])
+    : null;
+  const defaultChannelOrder = parseTweetAiChannelOrder(rawDefaultOrder) ?? [...DEFAULT_TWEET_AI_CHANNEL_ORDER];
+
+  const channelOrderByModel: Partial<Record<TweetAiModelId, TweetAiUpstreamChannel[]>> = {};
+  if (rec && isRecord(rec.channelOrderByModel)) {
+    for (const id of TWEET_AI_MODELS) {
+      const candidate = rec.channelOrderByModel[id];
+      const parsed = (typeof candidate === 'string' || Array.isArray(candidate))
+        ? parseTweetAiChannelOrder(candidate as string | readonly TweetAiUpstreamChannel[])
+        : null;
+      if (parsed) {
+        channelOrderByModel[id] = parsed;
+      }
+    }
+  }
+
+  const modelOverrides: Partial<Record<TweetAiModelId, PlatformAiModelOverride>> = {};
+  if (rec && isRecord(rec.modelOverrides)) {
+    for (const id of TWEET_AI_MODELS) {
+      const slotRaw = rec.modelOverrides[id];
+      if (!isRecord(slotRaw)) continue;
+      const directModel = sanitizePlatformModelOverrideName(slotRaw.directModel);
+      const tokenRouterModel = sanitizePlatformModelOverrideName(slotRaw.tokenRouterModel);
+      if (directModel || tokenRouterModel) {
+        modelOverrides[id] = {
+          ...(directModel ? { directModel } : {}),
+          ...(tokenRouterModel ? { tokenRouterModel } : {}),
+        };
+      }
+    }
+  }
+
+  const version = rec && typeof rec.version === 'number' && Number.isSafeInteger(rec.version) && rec.version >= 1
+    ? rec.version
+    : 1;
+  const updatedAt = rec && typeof rec.updatedAt === 'string' && rec.updatedAt.trim()
+    ? rec.updatedAt.trim()
+    : null;
+  const updatedBy = rec && typeof rec.updatedBy === 'string' && rec.updatedBy.trim()
+    ? rec.updatedBy.trim()
+    : null;
+
+  return {
+    modelOrder,
+    enabledModels,
+    inheritsEnvironmentChannelOrder: rec?.inheritsEnvironmentChannelOrder === true,
+    defaultChannelOrder,
+    channelOrderByModel,
+    modelOverrides,
+    version,
+    updatedAt,
+    updatedBy,
+  };
+}
+
+export function resolveEffectivePlatformChannelOrder(
+  modelId: TweetAiModelId,
+  env: TweetAiProviderEnv,
+  settings?: PlatformAiSettings | null,
+  overrideOrder?: readonly TweetAiUpstreamChannel[],
+): TweetAiUpstreamChannel[] {
+  const explicit = parseTweetAiChannelOrder(overrideOrder);
+  if (explicit) return explicit;
+  if (settings && !settings.inheritsEnvironmentChannelOrder) {
+    const normalized = normalizePlatformAiSettings(settings);
+    if (!TWEET_AI_PROVIDER_REGISTRY[modelId].tokenRouter) return ['direct'];
+    const perSlot = normalized.channelOrderByModel[modelId];
+    if (perSlot && perSlot.length > 0) return [...perSlot];
+    return [...normalized.defaultChannelOrder];
+  }
+  return resolveTweetAiChannelOrder(modelId, env);
+}
+
 export function resolveTweetAiProviderRoutes(
   modelId: TweetAiModelId,
   env: TweetAiProviderEnv,
-  options: { channelOrder?: readonly TweetAiUpstreamChannel[] } = {},
+  options: {
+    channelOrder?: readonly TweetAiUpstreamChannel[];
+    platformSettings?: PlatformAiSettings | null;
+  } = {},
 ): ResolvedTweetAiProviderRoute[] {
   const spec = TWEET_AI_PROVIDER_REGISTRY[modelId];
   if (!spec) return [];
 
-  const order = resolveTweetAiChannelOrder(modelId, env, options.channelOrder);
+  const normalizedSettings = options.platformSettings
+    ? normalizePlatformAiSettings(options.platformSettings)
+    : null;
+  const order = resolveEffectivePlatformChannelOrder(modelId, env, normalizedSettings, options.channelOrder);
+  const slotOverride = normalizedSettings?.modelOverrides[modelId];
   const directApiKey = env.get(spec.apiKeyEnv)?.trim() ?? '';
   const tokenRouterApiKey = env.get(TOKENROUTER_API_KEY_ENV)?.trim() ?? '';
   const routes: ResolvedTweetAiProviderRoute[] = [];
@@ -303,7 +477,10 @@ export function resolveTweetAiProviderRoutes(
       if (!directApiKey) continue;
       try {
         const baseUrl = validateProviderBaseUrl(env.get(spec.baseUrlEnv)?.trim() || spec.defaultBaseUrl);
-        const model = env.get(spec.modelEnv)?.trim() || spec.defaultModel;
+        const model = slotOverride?.directModel || env.get(spec.modelEnv)?.trim() || spec.defaultModel;
+        if (spec.format === 'gemini_rest') {
+          encodeGeminiModelPath(model);
+        }
         routes.push({
           channel: 'direct',
           format: spec.format,
@@ -322,9 +499,13 @@ export function resolveTweetAiProviderRoutes(
           || env.get(TOKENROUTER_BASE_URL_ENV)?.trim()
           || DEFAULT_TOKENROUTER_BASE_URL;
         const baseUrl = normalizeTokenRouterBaseUrl(rawBaseUrl, spec.tokenRouter.format);
-        const model = env.get(spec.tokenRouter.modelEnv)?.trim()
+        const model = slotOverride?.tokenRouterModel
+          || env.get(spec.tokenRouter.modelEnv)?.trim()
           || (!directApiKey ? env.get(spec.modelEnv)?.trim() : '')
           || spec.tokenRouter.defaultModel;
+        if (spec.tokenRouter.format === 'gemini_rest') {
+          encodeGeminiModelPath(model);
+        }
         routes.push({
           channel: 'tokenrouter',
           format: spec.tokenRouter.format,
@@ -342,17 +523,138 @@ export function resolveTweetAiProviderRoutes(
   return routes;
 }
 
+export function probeTweetAiChannelStatus(
+  env: TweetAiProviderEnv,
+  platformSettings?: PlatformAiSettings | null,
+): TweetAiPlatformChannelStatus {
+  const normalizedSettings = platformSettings
+    ? normalizePlatformAiSettings(platformSettings)
+    : null;
+  const slotOrder = normalizedSettings ? normalizedSettings.modelOrder : [...TWEET_AI_MODELS];
+  const enabledSet = new Set<TweetAiModelId>(
+    normalizedSettings ? normalizedSettings.enabledModels : TWEET_AI_MODELS,
+  );
+  const tokenRouterKeyConfigured = Boolean(env.get(TOKENROUTER_API_KEY_ENV)?.trim());
+
+  const slots: TweetAiSlotReadiness[] = slotOrder.map((id) => {
+    const spec = TWEET_AI_PROVIDER_REGISTRY[id];
+    const slotOverride = normalizedSettings?.modelOverrides[id];
+    const effectiveChannelOrder = resolveEffectivePlatformChannelOrder(id, env, normalizedSettings);
+
+    const directKeyConfigured = Boolean(env.get(spec.apiKeyEnv)?.trim());
+    const directEffectiveModel = slotOverride?.directModel
+      || env.get(spec.modelEnv)?.trim()
+      || spec.defaultModel;
+    let directRouteValid = false;
+    if (directKeyConfigured) {
+      try {
+        validateProviderBaseUrl(env.get(spec.baseUrlEnv)?.trim() || spec.defaultBaseUrl);
+        if (spec.format === 'gemini_rest') {
+          encodeGeminiModelPath(directEffectiveModel);
+        }
+        directRouteValid = true;
+      } catch {
+        directRouteValid = false;
+      }
+    }
+
+    let tokenrouter: TweetAiChannelReadiness;
+    if (!spec.tokenRouter) {
+      tokenrouter = {
+        supported: false,
+        keyConfigured: false,
+        routeValid: false,
+        effectiveModel: null,
+        defaultModel: null,
+      };
+    } else {
+      const trEffectiveModel = slotOverride?.tokenRouterModel
+        || env.get(spec.tokenRouter.modelEnv)?.trim()
+        || (!directKeyConfigured ? env.get(spec.modelEnv)?.trim() : '')
+        || spec.tokenRouter.defaultModel;
+      let trRouteValid = false;
+      if (tokenRouterKeyConfigured) {
+        try {
+          const rawBaseUrl = env.get(spec.tokenRouter.baseUrlEnv)?.trim()
+            || env.get(TOKENROUTER_BASE_URL_ENV)?.trim()
+            || DEFAULT_TOKENROUTER_BASE_URL;
+          normalizeTokenRouterBaseUrl(rawBaseUrl, spec.tokenRouter.format);
+          if (spec.tokenRouter.format === 'gemini_rest') {
+            encodeGeminiModelPath(trEffectiveModel);
+          }
+          trRouteValid = true;
+        } catch {
+          trRouteValid = false;
+        }
+      }
+      tokenrouter = {
+        supported: true,
+        keyConfigured: tokenRouterKeyConfigured,
+        routeValid: trRouteValid,
+        effectiveModel: trEffectiveModel,
+        defaultModel: spec.tokenRouter.defaultModel,
+      };
+    }
+
+    const direct: TweetAiChannelReadiness = {
+      supported: true,
+      keyConfigured: directKeyConfigured,
+      routeValid: directRouteValid,
+      effectiveModel: directEffectiveModel,
+      defaultModel: spec.defaultModel,
+    };
+
+    let activeChannel: TweetAiUpstreamChannel | null = null;
+    for (const ch of effectiveChannelOrder) {
+      if (ch === 'direct' && direct.routeValid) {
+        activeChannel = 'direct';
+        break;
+      }
+      if (ch === 'tokenrouter' && tokenrouter.routeValid) {
+        activeChannel = 'tokenrouter';
+        break;
+      }
+    }
+
+    return {
+      id: spec.id,
+      label: spec.label,
+      supportsVision: spec.supportsVision,
+      enabled: enabledSet.has(id),
+      effectiveChannelOrder,
+      activeChannel,
+      direct,
+      tokenrouter,
+    };
+  });
+
+  return {
+    tokenRouterKeyConfigured,
+    slots,
+  };
+}
+
 export function getConfiguredTweetAiProviders(
   env: TweetAiProviderEnv,
-  options: { channelOrderByModel?: Partial<Record<TweetAiModelId, readonly TweetAiUpstreamChannel[]>> } = {},
+  options: {
+    channelOrderByModel?: Partial<Record<TweetAiModelId, readonly TweetAiUpstreamChannel[]>>;
+    platformSettings?: PlatformAiSettings | null;
+  } = {},
 ): Array<{ id: TweetAiModelId; label: string; supportsVision: boolean }> {
+  const normalizedSettings = options.platformSettings
+    ? normalizePlatformAiSettings(options.platformSettings)
+    : null;
+  const slotOrder = normalizedSettings ? normalizedSettings.modelOrder : TWEET_AI_MODELS;
+  const enabledSet = normalizedSettings ? new Set<TweetAiModelId>(normalizedSettings.enabledModels) : null;
   const configured: Array<{ id: TweetAiModelId; label: string; supportsVision: boolean }> = [];
-  for (const id of TWEET_AI_MODELS) {
+  for (const id of slotOrder) {
+    if (enabledSet && !enabledSet.has(id)) continue;
     const spec = TWEET_AI_PROVIDER_REGISTRY[id];
     let hasRoute = false;
     try {
       hasRoute = resolveTweetAiProviderRoutes(id, env, {
         channelOrder: options.channelOrderByModel?.[id],
+        platformSettings: normalizedSettings,
       }).length > 0;
     } catch {
       hasRoute = false;
@@ -996,8 +1298,16 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
     throw new Error('Unsupported AI model.');
   }
 
+  if (options.platformSettings) {
+    const normalizedSettings = normalizePlatformAiSettings(options.platformSettings);
+    if (!normalizedSettings.enabledModels.includes(options.modelId)) {
+      throw new Error('AI provider is disabled by platform settings.');
+    }
+  }
+
   const routes = resolveTweetAiProviderRoutes(options.modelId, options.env, {
     channelOrder: options.channelOrder,
+    platformSettings: options.platformSettings,
   });
   if (routes.length === 0) {
     throw new Error('AI provider is not configured.');

@@ -19,6 +19,7 @@ import {
   Plus,
   ReceiptText,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   UserRound,
   Users,
@@ -116,6 +117,8 @@ import {
   loadAccountAvatar,
   syncGoogleAccountAvatar,
 } from '../lib/account-profile.ts';
+import { checkPlatformSuperAdmin } from '../lib/platform-super-admin.ts';
+import type { TaskManagementLeaveGuard } from './TaskManagementPage.tsx';
 import PersonalProfile from './PersonalProfile.tsx';
 import WorkspaceShell, {
   type WorkspaceShellBreadcrumbItem,
@@ -129,6 +132,7 @@ import './environment-page.css';
 
 const TaskManagementPage = lazy(() => import('./TaskManagementPage.tsx'));
 const CustomerPortalLinksPage = lazy(() => import('./CustomerPortalLinksPage.tsx'));
+const PlatformSuperAdminPanel = lazy(() => import('./PlatformSuperAdminPanel.tsx'));
 const foregroundRefreshInterval = 15_000;
 
 const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
@@ -255,9 +259,13 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [fixtureBusy, setFixtureBusy] = useState(false);
   const [accessBusy, setAccessBusy] = useState(false);
   const [calendarBusy, setCalendarBusy] = useState(false);
+  const [superAdminBusy, setSuperAdminBusy] = useState(false);
+  const [isPlatformSuperAdmin, setIsPlatformSuperAdmin] = useState(false);
+  const [superAdminOpen, setSuperAdminOpen] = useState(false);
+  const taskLeaveGuard = useRef<TaskManagementLeaveGuard | null>(null);
   const [accessDraft, setAccessDraft] = useState(false);
   const accessDraftOpen = useRef(false);
-  const childBusy = useRef({ members: false, team: false, routePerms: false, directory: false, profile: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false });
+  const childBusy = useRef({ members: false, team: false, routePerms: false, directory: false, profile: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false, superAdmin: false });
   const venueFormOpen = useRef(false);
   const profileFormOpen = useRef(false);
   const creationFormOpen = useRef(false);
@@ -275,8 +283,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setDemandDraft(open);
   }, []);
   const updateNavigationLock = useCallback(() => {
-    const { venue, demand, fixture, access, calendar, team, routePerms, directory, profile } = childBusy.current;
-    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture || access || calendar || team || routePerms || directory || profile);
+    const { venue, demand, fixture, access, calendar, team, routePerms, directory, profile, superAdmin } = childBusy.current;
+    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture || access || calendar || team || routePerms || directory || profile || superAdmin);
   }, [onMapDraftLockChange]);
   const onMapEditorLock = useCallback((locked: boolean) => {
     mapEditorLocked.current = locked;
@@ -328,6 +336,11 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const onCalendarBusy = useCallback((value: boolean) => {
     childBusy.current.calendar = value;
     setCalendarBusy(value);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
+  const onSuperAdminBusy = useCallback((value: boolean) => {
+    childBusy.current.superAdmin = value;
+    setSuperAdminBusy(value);
     updateNavigationLock();
   }, [updateNavigationLock]);
   const onAccessDraft = useCallback((value: boolean) => {
@@ -440,6 +453,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           }
           verifiedUserId.current = null;
           setUser(null);
+          setIsPlatformSuperAdmin(false);
+          setSuperAdminOpen(false);
           return;
         }
         setError('');
@@ -529,6 +544,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setError('');
     setReadError('');
     setUser(null);
+    setIsPlatformSuperAdmin(false);
+    setSuperAdminOpen(false);
     verifiedUserId.current = null;
     setTeams([]);
     setEvents([]);
@@ -582,6 +599,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       setSelection(null);
       setLoading(true);
       setUser(null);
+      setIsPlatformSuperAdmin(false);
+      setSuperAdminOpen(false);
       setTeams([]);
       setEvents([]);
       setError('');
@@ -916,7 +935,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const teamPage = !managementOnly && !taskManagement && !teamMapsTeamId && Boolean(workspaceLocation && !workspaceLocation.eventId);
   const previewEventId = !managementOnly && !taskManagement && !teamMapsTeamId && !selectedEvent && selectedTeam?.membershipKind === 'member'
     ? workspaceLocation?.eventId : null;
-  const teamMapsExternalBusy = submitting || teamCreating || legacyRecovering || eventCreating || membersBusy || teamBusy || routePermsBusy || directoryBusy || joinBusy || venueBusy || accessBusy || calendarBusy || profileBusy;
+  const teamMapsExternalBusy = submitting || teamCreating || legacyRecovering || eventCreating || membersBusy || teamBusy || routePermsBusy || directoryBusy || joinBusy || venueBusy || accessBusy || calendarBusy || profileBusy || superAdminBusy;
   const workspaceBusy = teamMapsExternalBusy || mapDraftLocked;
   const busy = workspaceBusy || demandBusy || fixtureBusy;
   // Do not feed the map editor's own dirty lock (`mapDraftLocked`) back into `TeamVenueWorkspace`,
@@ -979,6 +998,27 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   useEffect(() => {
     setPersonalSection('home');
   }, [accessUserId]);
+
+  useEffect(() => {
+    setIsPlatformSuperAdmin(false);
+    setSuperAdminOpen(false);
+    if (!client || !accessUserId) return;
+    const controller = new AbortController();
+    void checkPlatformSuperAdmin(client, accessUserId, controller.signal)
+      .then(allowed => {
+        if (!controller.signal.aborted && verifiedUserId.current === accessUserId) {
+          setIsPlatformSuperAdmin(allowed);
+          if (!allowed) setSuperAdminOpen(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && verifiedUserId.current === accessUserId) {
+          setIsPlatformSuperAdmin(false);
+          setSuperAdminOpen(false);
+        }
+      });
+    return () => controller.abort();
+  }, [client, accessUserId, reload]);
 
   useEffect(() => {
     setTeamSection('events');
@@ -1466,6 +1506,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   function switchScope(next: WorkspaceScope) {
     if (!canSwitchSection) return;
+    setSuperAdminOpen(false);
     if (next === 'personal') {
       setPersonalSection('home');
       onProfile();
@@ -1485,6 +1526,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   function openEventSection(section: Exclude<EventWorkspaceSection, 'tasks' | 'reconciliation'>) {
     if (!canSwitchSection || !selectedTeam || !selectedEvent) return;
+    setSuperAdminOpen(false);
     setEventSection(section);
     if (taskManagement) {
       chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
@@ -1494,6 +1536,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   function openTeamSection(section: TeamWorkspaceSection) {
     if (!canSwitchSection || !selectedTeam) return;
+    setSuperAdminOpen(false);
     if (section === 'maps') {
       onOpenTeamMaps(selectedTeam.id);
       return;
@@ -1862,9 +1905,20 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   }
 
   // Topbar breadcrumbs
+  const showingSuperAdmin = Boolean(superAdminOpen && isPlatformSuperAdmin && client && user && !loading);
   const activeNavLabel = navItems.find(item => item.active)?.label ?? '工作区';
   const breadcrumbs: WorkspaceShellBreadcrumbItem[] = [];
-  if (managementOnly) {
+  if (showingSuperAdmin) {
+    breadcrumbs.push({
+      label: 'ソクバイ',
+      onClick: () => {
+        setSuperAdminOpen(false);
+        setPersonalSection('home');
+        onProfile();
+      },
+    });
+    breadcrumbs.push({ label: '平台超管' });
+  } else if (managementOnly) {
     breadcrumbs.push({ label: 'ソクバイ', onClick: onProfile });
     breadcrumbs.push({ label: '地图与模板' });
   } else if (activeScope === 'event') {
@@ -1898,7 +1952,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     | { label?: string; options: readonly WorkspaceShellDayOption[]; undatedLabel?: string }
     | undefined;
   if (
-    shouldShowEventTopbarDays({
+    !showingSuperAdmin
+    && shouldShowEventTopbarDays({
       managementOnly,
       hasSelectedEvent: Boolean(selectedEvent),
       activeScope,
@@ -1947,12 +2002,65 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     }
   }
 
+  const shellNavItems: WorkspaceShellNavItem[] = showingSuperAdmin
+    ? navItems.map(item => ({
+      ...item,
+      active: false,
+      onSelect: () => {
+        setSuperAdminOpen(false);
+        item.onSelect();
+      },
+    }))
+    : navItems;
+
+  const shellSecondaryNavItems: WorkspaceShellNavItem[] | undefined = secondaryNavItems && showingSuperAdmin
+    ? secondaryNavItems.map(item => ({
+      ...item,
+      active: false,
+      onSelect: () => {
+        setSuperAdminOpen(false);
+        item.onSelect();
+      },
+    }))
+    : secondaryNavItems;
+
+  const shellContextGroups: WorkspaceShellContextGroup[] = showingSuperAdmin
+    ? contextGroups.map(group => ({
+      ...group,
+      options: group.options.map(option => ({
+        ...option,
+        selected: false,
+        onSelect: () => {
+          setSuperAdminOpen(false);
+          option.onSelect();
+        },
+      })),
+    }))
+    : contextGroups;
+
+  const bottomNavItem: WorkspaceShellNavItem | undefined = isPlatformSuperAdmin && user && !loading
+    ? {
+      id: 'platform-super-admin',
+      label: '平台超管',
+      icon: ShieldCheck,
+      active: showingSuperAdmin,
+      disabled: !canSwitchSection,
+      onSelect: () => {
+        if (!canSwitchSection) return;
+        const open = () => setSuperAdminOpen(true);
+        if (taskLeaveGuard.current) taskLeaveGuard.current('平台超管', open);
+        else open();
+      },
+    }
+    : undefined;
+
   function renderInShell(content: ReactNode, options?: { wide?: boolean }) {
     return (
       <WorkspaceShell
         brandHref="#environment"
         brandAriaLabel="ソクバイ个人档案"
         onBrandClick={() => {
+          setSuperAdminOpen(false);
           setPersonalSection('home');
           onProfile();
         }}
@@ -1970,20 +2078,22 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         context={{
           eyebrow: contextEyebrow,
           title: contextTitle,
-          groups: contextGroups,
+          groups: shellContextGroups,
           emptyLabel: '加入或创建团队与活动后可在此快速切换',
         }}
-        primaryCta={primaryCta}
+        primaryCta={showingSuperAdmin ? undefined : primaryCta}
         navSectionLabel={navSectionLabel}
-        navItems={navItems}
+        navItems={shellNavItems}
         secondaryNavLabel={secondaryNavLabel}
-        secondaryNavItems={secondaryNavItems}
+        secondaryNavItems={shellSecondaryNavItems}
+        bottomNavItem={bottomNavItem}
         user={{
           name: userDisplayName,
           subtitle: userSubtitle,
           initial: userInitial,
           avatarUrl: userAvatarUrl,
           onClick: () => {
+            setSuperAdminOpen(false);
             setPersonalSection('home');
             onProfile();
           },
@@ -1996,6 +2106,20 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       >
         {content}
       </WorkspaceShell>
+    );
+  }
+
+  if (showingSuperAdmin && client && user) {
+    return renderInShell(
+      <Suspense fallback={<p className="environment-loading" role="status">正在打开平台超管控制台…</p>}>
+        <PlatformSuperAdminPanel
+          key={`super-admin:${user.id}`}
+          client={client}
+          userId={user.id}
+          onBusyChange={onSuperAdminBusy}
+        />
+      </Suspense>,
+      { wide: true },
     );
   }
 
@@ -2013,6 +2137,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             teamId={team.id}
             eventId={activity.id}
             eventName={activity.name}
+            leaveGuard={taskLeaveGuard}
             embedded
             controlledPage={taskManagement.tab ?? 'tasks'}
             onPageChange={tab => onTaskManagement({ teamId: team.id, eventId: activity.id, tab })}

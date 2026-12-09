@@ -218,7 +218,7 @@ test('buildQuickBarParseRequest routes tweet URL, single image, prompt-only, non
     assert.equal(tweetWithNoteAndImage.sentImage, true);
   }
 
-  // 2. Single image + prompt + non-tweet URL
+  // 2. Single image + prompt + generic public URL (Booth) -> sent as tweetUrl (not demoted to manualText)
   const imageWithNonTweetLink = buildQuickBarParseRequest({
     link: 'https://booth.pm/ja/items/42',
     prompt: '右下角立牌 1 个',
@@ -231,14 +231,44 @@ test('buildQuickBarParseRequest routes tweet URL, single image, prompt-only, non
     assert.deepEqual(imageWithNonTweetLink.input, {
       modelId: 'agnes',
       includeVision: true,
-      manualImages: [encodedImage],
+      tweetUrl: 'https://booth.pm/ja/items/42',
       userPurchaseNote: '右下角立牌 1 个',
-      manualText: 'https://booth.pm/ja/items/42',
+      manualImages: [encodedImage],
     });
     assert.equal(imageWithNonTweetLink.fallbackBoothInfoUrl, 'https://booth.pm/ja/items/42');
     assert.equal(imageWithNonTweetLink.hasPersonalPurchaseNote, true);
     assert.equal(imageWithNonTweetLink.sentImage, true);
   }
+
+  // 2b. Generic public URL alone (no image) -> sent as tweetUrl
+  const genericUrlOnly = buildQuickBarParseRequest({
+    link: 'https://www.melonbooks.co.jp/detail/detail.php?product_id=98765',
+    prompt: '',
+    encodedImage: null,
+    hasRawImage: false,
+    capabilities: caps,
+  });
+  assert.equal(genericUrlOnly.ok, true);
+  if (genericUrlOnly.ok) {
+    assert.deepEqual(genericUrlOnly.input, {
+      modelId: 'agnes',
+      includeVision: true,
+      tweetUrl: 'https://www.melonbooks.co.jp/detail/detail.php?product_id=98765',
+    });
+    assert.equal(genericUrlOnly.fallbackBoothInfoUrl, 'https://www.melonbooks.co.jp/detail/detail.php?product_id=98765');
+    assert.equal(genericUrlOnly.hasPersonalPurchaseNote, false);
+    assert.equal(genericUrlOnly.sentImage, false);
+  }
+
+  // 2c. Private/SSRF link bound explicitly -> rejected locally
+  const blockedPrivateLink = buildQuickBarParseRequest({
+    link: 'http://169.254.169.254/latest/meta-data/',
+    prompt: '',
+    encodedImage: null,
+    hasRawImage: false,
+    capabilities: caps,
+  });
+  assert.equal(blockedPrivateLink.ok, false);
 
   // 3. Prompt only -> sent as manualText
   const promptOnly = buildQuickBarParseRequest({

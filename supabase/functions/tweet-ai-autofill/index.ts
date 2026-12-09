@@ -2,11 +2,15 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.118.0';
 import {
   fetchTweetImagesSafe,
   parseStrictTweetUrl,
+  scrapeGenericPublicUrl,
   scrapeTweetWithFallback,
   sniffStrictCatalogImageMime,
   validatePbsImageUrl,
+  validatePublicHttpUrl,
   type FetchedTweetImage,
+  type GenericScrapeTier,
   type ParsedTweetUrl,
+  type PublicDnsResolver,
   type ScrapedTweet,
   type TweetScrapeTier,
 } from './scraper.ts';
@@ -15,7 +19,10 @@ import {
   getConfiguredTweetAiProviders,
   isTweetAiModelId,
   normalizeParsedDraft,
+  normalizePlatformAiSettings,
+  probeTweetAiChannelStatus,
   TweetAiProviderError,
+  type PlatformAiSettings,
   type TweetAiHallContext,
   type TweetAiModelId,
   type TweetAiParsedDraft,
@@ -54,6 +61,8 @@ const MSG_UNAVAILABLE = 'AI autofill service is temporarily unavailable.';
 const MSG_PORTAL_DENIED = 'This share link is invalid, expired, or has been revoked.';
 const MSG_UNAUTHORIZED = 'Authentication required.';
 const MSG_SCRAPE_UNAVAILABLE = 'Unable to fetch tweet automatically. Paste tweet text or catalog image instead.';
+const MSG_GENERIC_SCRAPE_NO_IMAGES =
+  '未能从该网页提取到有效品书图片（目标页面可能不含图片、需要登录或限制外链）。原链接已保留，请直接上传或粘贴品书截图后重新解析。';
 const MSG_PROVIDER_FAILED = 'AI parsing failed. Quota was not charged.';
 
 type Actor =
@@ -87,6 +96,7 @@ type ResolvedContext = {
   days: string[];
   halls: TweetAiHallContext[];
   contextHash: string;
+  hasPlatformGovernance: boolean;
   quota: TweetAiQuotaSummary;
 };
 
@@ -111,13 +121,14 @@ type PublicTweetMeta = {
   text: string;
 };
 
-type ScrapeSourceTierWire = TweetScrapeTier | 'cache' | 'manual';
+type ScrapeSourceTierWire = TweetScrapeTier | GenericScrapeTier | 'cache' | 'manual';
 
 export type TweetAiAutofillHandlerDeps = {
   service: SupabaseClient | null;
   caller: (jwt: string) => SupabaseClient;
   env?: TweetAiProviderEnv;
   fetchImpl?: typeof fetch;
+  resolveDns?: PublicDnsResolver;
 };
 
 class HttpError extends Error {
@@ -318,7 +329,11 @@ async function computeFallbackContextHash(days: readonly string[], halls: readon
       }))
       .sort((a, b) => a.id.localeCompare(b.id) || (a.day ?? '').localeCompare(b.day ?? '')),
   });
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return sha256Hex(canonical);
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -392,6 +407,7 @@ async function normalizeContext(raw: unknown): Promise<ResolvedContext> {
     days,
     halls,
     contextHash,
+    hasPlatformGovernance: Object.hasOwn(raw, 'platformAiGovernanceVersion'),
     quota: normalizeQuota(raw.quota),
   };
 }
@@ -576,12 +592,37 @@ function mergeUpdatedQuota(
   };
 }
 
+async function loadPlatformAiSettings(service: SupabaseClient, hasPlatformGovernance: boolean): Promise<PlatformAiSettings | null> {
+  let data: unknown;
+  let error: { code?: string; message?: string } | null;
+  try {
+    const res = await service.rpc('tweet_ai_get_platform_settings');
+    data = res.data;
+    error = res.error;
+  } catch {
+    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
+  }
+  if (error) {
+    // Only an older database lacks the marker returned by the existing context RPC.
+    if (!hasPlatformGovernance && (error.code === 'PGRST202' || error.code === '42883')) {
+      return null;
+    }
+    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
+  }
+  if (!data || !isRecord(data)) {
+    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
+  }
+  return normalizePlatformAiSettings(data);
+}
+
 export function createTweetAiAutofillHandler({
   service,
   caller,
   env = { get: () => undefined },
-  fetchImpl = fetch,
+  fetchImpl: injectedFetch,
+  resolveDns,
 }: TweetAiAutofillHandlerDeps) {
+  const fetchImpl = injectedFetch ?? fetch;
   return async (request: Request): Promise<Response> => {
     try {
       if (request.method === 'OPTIONS') {
@@ -631,13 +672,43 @@ export function createTweetAiAutofillHandler({
         throw new HttpError(400, 'invalid_request', 'Invalid JSON request body.');
       }
 
-      if (!isRecord(body) || (body.action !== 'capabilities' && body.action !== 'parse')) {
+      if (
+        !isRecord(body)
+        || (body.action !== 'capabilities' && body.action !== 'parse' && body.action !== 'platform_channel_status')
+      ) {
         throw new HttpError(400, 'invalid_request', 'Unsupported action.');
       }
 
       const hasRawManualImages = Array.isArray(body.manualImages) && body.manualImages.length > 0;
-      if ((body.action === 'capabilities' || !hasRawManualImages) && rawBytes.byteLength > MAX_CAPABILITIES_BODY_BYTES) {
+      if ((body.action !== 'parse' || !hasRawManualImages) && rawBytes.byteLength > MAX_CAPABILITIES_BODY_BYTES) {
         throw new HttpError(413, 'payload_too_large', 'Request payload exceeds the size limit.');
+      }
+
+      if (body.action === 'platform_channel_status') {
+        if (actor.kind !== 'member') {
+          throw new HttpError(403, 'access_denied', 'Platform super admin access required.');
+        }
+        let isSuperAdmin = false;
+        try {
+          const { data, error } = await service.rpc('tweet_ai_check_platform_super_admin', {
+            p_user_id: actor.userId,
+          });
+          if (!error && data === true) {
+            isSuperAdmin = true;
+          }
+        } catch {
+          isSuperAdmin = false;
+        }
+        if (!isSuperAdmin) {
+          throw new HttpError(403, 'access_denied', 'Platform super admin access required.');
+        }
+        const platformSettings = await loadPlatformAiSettings(service, true);
+        const channelStatus = probeTweetAiChannelStatus(env, platformSettings);
+        return reply({
+          status: 'ok',
+          tokenRouterKeyConfigured: channelStatus.tokenRouterKeyConfigured,
+          slots: channelStatus.slots,
+        });
       }
 
       let requestedTeamId: string | null = null;
@@ -656,10 +727,10 @@ export function createTweetAiAutofillHandler({
       const getContext = async (): Promise<ResolvedContext> =>
         preResolvedPortalContext ?? await resolveContext(requestedTeamId, requestedEventId);
 
-      const configuredProviders = getConfiguredTweetAiProviders(env);
-
       if (body.action === 'capabilities') {
         const context = await getContext();
+        const platformSettings = await loadPlatformAiSettings(service, context.hasPlatformGovernance);
+        const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
         const allowedSet = new Set(context.allowedModels);
         const models = configuredProviders.filter((provider) => allowedSet.has(provider.id));
         const enabled = Boolean(context.canUseAi && models.length > 0);
@@ -701,15 +772,24 @@ export function createTweetAiAutofillHandler({
       const requestedIncludeVision = body.includeVision ?? true;
 
       let parsedTweetUrl: ParsedTweetUrl | null = null;
+      let genericPublicUrl: string | null = null;
       if (body.tweetUrl !== undefined && body.tweetUrl !== null) {
         if (typeof body.tweetUrl !== 'string') {
-          throw new HttpError(400, 'invalid_tweet_url', 'Invalid tweet URL.');
+          throw new HttpError(400, 'invalid_tweet_url', 'Invalid URL.');
         }
         const trimmedUrl = body.tweetUrl.trim();
         if (trimmedUrl.length > 0) {
           parsedTweetUrl = parseStrictTweetUrl(trimmedUrl);
           if (!parsedTweetUrl) {
-            throw new HttpError(400, 'invalid_tweet_url', 'Only x.com and twitter.com status URLs are supported.');
+            const validatedPublic = validatePublicHttpUrl(trimmedUrl);
+            if (!validatedPublic) {
+              throw new HttpError(
+                400,
+                'invalid_tweet_url',
+                'Only public http(s) URLs (X/Twitter, Booth, Melonbooks, Pixiv, Circle.ms, webpages, or direct images) are supported.',
+              );
+            }
+            genericPublicUrl = validatedPublic.href;
           }
         }
       }
@@ -743,8 +823,8 @@ export function createTweetAiAutofillHandler({
       }
       const hasCustomImages = manualImages.length > 0;
 
-      if (!parsedTweetUrl && !hasManualText && !hasCustomImages) {
-        throw new HttpError(400, 'invalid_request', 'Provide a tweet URL, manual text, or catalog image.');
+      if (!parsedTweetUrl && !genericPublicUrl && !hasManualText && !hasCustomImages) {
+        throw new HttpError(400, 'invalid_request', 'Provide a public URL, manual text, or catalog image.');
       }
 
       const context = await getContext();
@@ -752,6 +832,8 @@ export function createTweetAiAutofillHandler({
         throw safeDenyError(context.denyReason);
       }
 
+      const platformSettings = await loadPlatformAiSettings(service, context.hasPlatformGovernance);
+      const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
       const configuredIds = new Set(configuredProviders.map((provider) => provider.id));
       if (!context.allowedModels.includes(modelId) || !configuredIds.has(modelId)) {
         throw new HttpError(400, 'model_unavailable', 'Selected AI model is not available.');
@@ -772,7 +854,12 @@ export function createTweetAiAutofillHandler({
       }
 
       let scraped: ScrapedTweet | null = null;
+      let scrapedMeta: PublicTweetMeta | null = null;
       let scrapeSourceTier: ScrapeSourceTierWire = 'manual';
+      // Reserve slots for explicitly supplied manual images before fetching auto-scraped images
+      // so user-provided catalog scans are never silently dropped and crop indices align.
+      const remainingAutoImageSlots = Math.max(0, MAX_MANUAL_IMAGES - manualImages.length);
+      let fetchedImages: FetchedTweetImage[] = [];
 
       if (parsedTweetUrl) {
         try {
@@ -832,24 +919,82 @@ export function createTweetAiAutofillHandler({
             quota: context.quota,
           });
         }
-      }
 
-      // Reserve slots for explicitly supplied manual images before fetching tweet images
-      // so user-provided catalog scans are never silently dropped and crop indices align.
-      const remainingAutoImageSlots = Math.max(0, MAX_MANUAL_IMAGES - manualImages.length);
-      let fetchedImages: FetchedTweetImage[] = [];
-      if (effectiveIncludeVision && scraped && scraped.mediaUrls.length > 0 && remainingAutoImageSlots > 0) {
-        const imageStageBudget = remainingBudgetMs(IMAGE_STAGE_MAX_MS);
-        const rawFetched = await fetchTweetImagesSafe(scraped.mediaUrls, {
-          fetchImpl,
-          maxImages: remainingAutoImageSlots,
-          timeoutMs: Math.min(IMAGE_FETCH_TIMEOUT_MS, imageStageBudget),
-          deadlineAt: Math.min(parseDeadlineAt, Date.now() + imageStageBudget),
+        if (scraped) {
+          scrapedMeta = toPublicTweetMeta(scraped);
+        }
+
+        if (effectiveIncludeVision && scraped && scraped.mediaUrls.length > 0 && remainingAutoImageSlots > 0) {
+          const imageStageBudget = remainingBudgetMs(IMAGE_STAGE_MAX_MS);
+          const rawFetched = await fetchTweetImagesSafe(scraped.mediaUrls, {
+            fetchImpl,
+            maxImages: remainingAutoImageSlots,
+            timeoutMs: Math.min(IMAGE_FETCH_TIMEOUT_MS, imageStageBudget),
+            deadlineAt: Math.min(parseDeadlineAt, Date.now() + imageStageBudget),
+            signal: request.signal,
+          });
+          fetchedImages = manualImages.length === 0
+            ? rawFetched
+            : rawFetched.map((img, i) => ({ ...img, index: manualImages.length + i }));
+        }
+      } else if (genericPublicUrl) {
+        if (!effectiveIncludeVision && !hasCustomImages && !hasManualText) {
+          return reply({
+            status: 'scrape_unavailable',
+            tweetUrl: genericPublicUrl,
+            tweetStatusId: '',
+            scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
+            quota: context.quota,
+          });
+        }
+
+        const genericBudget = remainingBudgetMs(SCRAPE_STAGE_MAX_MS + IMAGE_STAGE_MAX_MS);
+        const genericResult = await scrapeGenericPublicUrl(genericPublicUrl, {
+          fetchImpl: injectedFetch,
+          resolveDns,
+          maxImages: effectiveIncludeVision ? remainingAutoImageSlots : 0,
+          maxBytesPerImage: MAX_MANUAL_IMAGE_BYTES,
+          timeoutMs: Math.min(IMAGE_FETCH_TIMEOUT_MS, genericBudget),
+          deadlineAt: Math.min(parseDeadlineAt, Date.now() + genericBudget),
           signal: request.signal,
         });
-        fetchedImages = manualImages.length === 0
-          ? rawFetched
-          : rawFetched.map((img, i) => ({ ...img, index: manualImages.length + i }));
+
+        if (genericResult.status === 'ssrf_blocked') {
+          throw new HttpError(400, 'invalid_tweet_url', 'Target URL or redirect points to a blocked address.');
+        }
+
+        if (genericResult.status === 'ok') {
+          const rawFetched = genericResult.fetchedImages;
+          if (rawFetched.length === 0 && !hasCustomImages && !hasManualText) {
+            return reply({
+              status: 'scrape_unavailable',
+              tweetUrl: genericResult.url || genericPublicUrl,
+              tweetStatusId: '',
+              scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
+              quota: context.quota,
+            });
+          }
+
+          fetchedImages = manualImages.length === 0
+            ? rawFetched
+            : rawFetched.map((img, i) => ({ ...img, index: manualImages.length + i }));
+          scrapeSourceTier = rawFetched.length > 0 ? genericResult.sourceTier : 'manual';
+          scrapedMeta = {
+            statusId: '',
+            url: genericResult.url,
+            authorName: genericResult.authorName,
+            authorHandle: null,
+            text: genericResult.text,
+          };
+        } else if (!hasCustomImages && !hasManualText) {
+          return reply({
+            status: 'scrape_unavailable',
+            tweetUrl: genericResult.url || genericPublicUrl,
+            tweetStatusId: '',
+            scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
+            quota: context.quota,
+          });
+        }
       }
 
       const promptImages: TweetAiPromptImage[] = effectiveIncludeVision
@@ -859,7 +1004,7 @@ export function createTweetAiAutofillHandler({
         ]
         : [];
 
-      const hasUsableText = Boolean(scraped?.text.trim()) || hasManualText;
+      const hasUsableText = Boolean(scrapedMeta?.text.trim()) || hasManualText;
       if (!hasUsableText && promptImages.length === 0) {
         if (parsedTweetUrl) {
           return reply({
@@ -870,12 +1015,25 @@ export function createTweetAiAutofillHandler({
             quota: context.quota,
           });
         }
+        if (genericPublicUrl) {
+          return reply({
+            status: 'scrape_unavailable',
+            tweetUrl: scrapedMeta?.url || genericPublicUrl,
+            tweetStatusId: '',
+            scrapeError: MSG_GENERIC_SCRAPE_NO_IMAGES,
+            quota: context.quota,
+          });
+        }
         throw new HttpError(400, 'invalid_request', 'No readable text or images available to parse.');
       }
 
       const validHallIds = context.halls.map((hall) => hall.id);
       const validDays = context.days;
       const fetchedSourceUrls = fetchedImages.map((img) => img.sourceUrl);
+      // The initial database settings still use the old routes and can reuse their cache.
+      const parseContextHash = canUseParseCache && platformSettings && !platformSettings.inheritsEnvironmentChannelOrder
+        ? await sha256Hex(JSON.stringify([context.contextHash, platformSettings.version]))
+        : context.contextHash;
 
       if (canUseParseCache && parsedTweetUrl) {
         let cachedDraftRaw: unknown = null;
@@ -888,7 +1046,7 @@ export function createTweetAiAutofillHandler({
             p_include_vision: effectiveIncludeVision,
             p_has_user_note: hasUserNote,
             p_has_custom_images: hasCustomImages,
-            p_context_hash: context.contextHash,
+            p_context_hash: parseContextHash,
           });
           if (!parseCacheRes.error && parseCacheRes.data) {
             cachedDraftRaw = isRecord(parseCacheRes.data) && isRecord(parseCacheRes.data.payload)
@@ -962,14 +1120,15 @@ export function createTweetAiAutofillHandler({
           eventName: context.eventName,
           days: context.days,
           halls: context.halls,
-          tweetUrl: scraped?.url ?? parsedTweetUrl?.canonicalUrl ?? null,
-          tweetAuthorName: scraped?.authorName ?? null,
-          tweetAuthorHandle: scraped?.authorHandle ?? null,
-          tweetText: scraped?.text ?? null,
+          tweetUrl: scrapedMeta?.url ?? parsedTweetUrl?.canonicalUrl ?? genericPublicUrl ?? null,
+          tweetAuthorName: scrapedMeta?.authorName ?? null,
+          tweetAuthorHandle: scrapedMeta?.authorHandle ?? null,
+          tweetText: scrapedMeta?.text ?? null,
           manualText: hasManualText ? manualText : null,
           userPurchaseNote: hasUserNote ? userPurchaseNote : null,
           images: promptImages,
           includeVision: effectiveIncludeVision,
+          platformSettings,
           fetchImpl,
           timeoutMs: providerTimeoutMs,
           signal: request.signal,
@@ -1002,7 +1161,7 @@ export function createTweetAiAutofillHandler({
         p_has_custom_images: hasCustomImages,
         p_parse_payload: cachedPayload,
         p_cache_ttl_seconds: CACHE_TTL_SECONDS,
-        p_context_hash: context.contextHash,
+        p_context_hash: parseContextHash,
       });
       if (finalizeRes.error) {
         await bestEffortRefundQuota(service, reservationId);
@@ -1018,7 +1177,7 @@ export function createTweetAiAutofillHandler({
         scrapeSourceTier,
         modelId,
         includeVision: effectiveIncludeVision,
-        tweet: scraped ? toPublicTweetMeta(scraped) : null,
+        tweet: scrapedMeta,
         draft,
         boothMatch,
         fetchedImages,

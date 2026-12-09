@@ -22,6 +22,7 @@ import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import {
   TWEET_AI_MODEL_LABELS,
   decodeFetchedTweetImageToFile,
+  formatTweetAiScrapeSourceLabel,
   type TweetAiBoothMatch,
   type TweetAiCropBox,
   type TweetAiModelId,
@@ -356,12 +357,17 @@ export function TweetAiConfirmModal({
     for (const fetched of result.fetchedImages) {
       try {
         const decodedFile = decodeFetchedTweetImageToFile(fetched, 'tweet-catalog');
+        const fetchedLabelPrefix = result.scrapeSourceTier === 'generic_web'
+          ? '网页图'
+          : result.scrapeSourceTier === 'direct_image'
+            ? '直连图'
+            : '推文图';
         mergedSourceImages.push({
           index: fetched.index,
           file: decodedFile,
           previewUrl: trackObjectUrl(decodedFile),
           origin: 'fetched',
-          label: `推文图 ${fetched.index + 1}`,
+          label: `${fetchedLabelPrefix} ${fetched.index + 1}`,
           removed: false,
         });
       } catch {
@@ -846,10 +852,10 @@ export function TweetAiConfirmModal({
                   <span className="tweet-ai-meta-badge tweet-ai-meta-badge--ok">
                     命中品书缓存 · 0 额度
                   </span>
-                ) : parseMeta.scrapeSourceTier === 'manual' ? (
-                  <span className="tweet-ai-meta-badge">手动内容识别</span>
                 ) : (
-                  <span className="tweet-ai-meta-badge">推文抓取</span>
+                  <span className="tweet-ai-meta-badge">
+                    {formatTweetAiScrapeSourceLabel(parseMeta.scrapeSourceTier)}
+                  </span>
                 )}
               </div>
             )}
@@ -967,7 +973,7 @@ export function TweetAiConfirmModal({
                   value={draftBoothInfoUrl}
                   maxLength={2048}
                   disabled={disabled || applying}
-                  placeholder="https://x.com/..."
+                  placeholder="https://x.com/... 或 Booth / 网页链接"
                   onChange={event => {
                     setDraftBoothInfoUrl(event.currentTarget.value);
                     setApplyError(null);

@@ -30,13 +30,16 @@ import {
   TWEET_AI_MODELS,
   TweetAiAutofillError,
   clampTweetAiCropBox,
+  classifyAutofillSourceUrl,
   cropBoxToNormalizedRect,
   decodeFetchedTweetImageToFile,
   decodeTweetAiCapabilities,
   decodeTweetAiParseResult,
   fetchTweetAiCapabilities,
+  formatTweetAiScrapeSourceLabel,
   isTweetAiModelId,
   normalizeAllowedAiModels,
+  parsePublicAutofillUrl,
   parseTweetAiAutofill,
   parseTweetAutofillUrl,
   validateTweetAiCropBox,
@@ -123,6 +126,24 @@ async function verifySdkContracts() {
     'https://x.com/user/status/' + '1'.repeat(31),
   ]) {
     assert.equal(parseTweetAutofillUrl(bad), null, `URL must be rejected: ${bad}`);
+  }
+
+  // 2b. Generic public URL parsing & SSRF rejection
+  assert.equal(parsePublicAutofillUrl('https://booth.pm/ja/items/123456')?.canonicalUrl, 'https://booth.pm/ja/items/123456');
+  assert.equal(classifyAutofillSourceUrl('https://www.pixiv.net/artworks/42')?.kind, 'generic');
+  assert.equal(classifyAutofillSourceUrl('https://x.com/demo/status/42')?.kind, 'tweet');
+  assert.equal(formatTweetAiScrapeSourceLabel('generic_web'), '网页品书');
+  assert.equal(formatTweetAiScrapeSourceLabel('direct_image'), '直连图片');
+  for (const badPublic of [
+    'file:///etc/passwd',
+    'http://127.0.0.1/admin',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[::ffff:127.0.0.1]/a',
+    'https://user:pass@booth.pm/ja/items/1',
+    'https://booth.pm:8080/ja/items/1',
+    'http://metadata.google.internal/computeMetadata/v1/',
+  ]) {
+    assert.equal(parsePublicAutofillUrl(badPublic), null, `Public URL parser must reject SSRF: ${badPublic}`);
   }
 
   // 3. CropBox validation, clamping & normalized Canvas rect
@@ -892,6 +913,9 @@ async function verifyEdgeFunctions() {
             error: null,
           });
         }
+        if (name === 'tweet_ai_get_platform_settings') {
+          return Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'not migrated in legacy fixture' } });
+        }
         throw new Error(`Unexpected RPC in tweet-ai-autofill handler test: ${name}`);
       },
     };
@@ -1155,6 +1179,67 @@ async function verifyEdgeFunctions() {
     const unavailableBody = decodeTweetAiParseResult(await unavailableResp.json());
     assert.equal(unavailableBody.status, 'scrape_unavailable');
     assert.ok(!rpcLog.some(c => c.name === 'tweet_ai_reserve_quota'));
+
+    // 7. Generic public URL & direct image SSRF/extraction checks
+    assert.ok(scraperMod.validatePublicHttpUrl('https://booth.pm/ja/items/123'));
+    assert.equal(scraperMod.validatePublicHttpUrl('http://169.254.169.254/latest/meta-data/'), null);
+    assert.equal(scraperMod.validatePublicHttpUrl('http://[::ffff:127.0.0.1]/img.png'), null);
+    const redirectBlocked = await scraperMod.fetchPublicUrlSafe('https://booth.pm/items/1', {
+      fetchImpl: async (url, init) => {
+        assert.equal(init?.redirect, 'manual');
+        if (String(url) === 'https://booth.pm/items/1') {
+          return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/latest/meta-data/' } });
+        }
+        throw new Error(`SSRF redirect target fetched: ${url}`);
+      },
+    });
+    assert.equal(redirectBlocked.ok, false);
+    assert.equal(redirectBlocked.reason, 'ssrf_blocked');
+
+    const genericHandler = edgeMod.createTweetAiAutofillHandler({
+      service,
+      caller,
+      env,
+      fetchImpl: async (url, init) => {
+        const target = String(url);
+        if (target === 'https://booth.pximg.net/c/620x620/item/menu.png') {
+          assert.equal(init?.redirect, 'manual');
+          return new Response(PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (target === 'https://circle.example.jp/no-images') {
+          return new Response('<html><head><title>Text Only</title></head><body>hi</body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+        }
+        if (target.includes('generativelanguage.googleapis.com')) {
+          return Response.json({ candidates: [{ content: { parts: [{ text: llmJsonPayload }] } }] });
+        }
+        throw new Error(`Unexpected generic handler fetch URL: ${target}`);
+      },
+    });
+    rpcLog.length = 0;
+    const directImgResp = await genericHandler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({ action: 'parse', modelId: 'gemini', tweetUrl: 'https://booth.pximg.net/c/620x620/item/menu.png' }),
+    }));
+    assert.equal(directImgResp.status, 200);
+    const decodedDirect = decodeTweetAiParseResult(await directImgResp.json());
+    assert.equal(decodedDirect.status, 'ok');
+    assert.equal(decodedDirect.scrapeSourceTier, 'direct_image');
+
+    rpcLog.length = 0;
+    const zeroImgResp = await genericHandler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({ action: 'parse', modelId: 'gemini', tweetUrl: 'https://circle.example.jp/no-images' }),
+    }));
+    assert.equal(zeroImgResp.status, 200);
+    const decodedZero = decodeTweetAiParseResult(await zeroImgResp.json());
+    assert.equal(decodedZero.status, 'scrape_unavailable');
+    assert.equal(decodedZero.tweetStatusId, '');
+    assert.ok(!rpcLog.some(c => c.name === 'tweet_ai_reserve_quota'), '0-image generic URL must charge 0 quota');
   }
 
   // --- D. createDemandImagesHandler mode: 'catalog' checks ---

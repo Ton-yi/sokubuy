@@ -34,6 +34,7 @@ import {
   TweetAiAutofillError,
   decodeFetchedTweetImageToFile,
   fetchTweetAiCapabilities,
+  formatTweetAiScrapeSourceLabel,
   parseTweetAiAutofill,
   type TweetAiAuthScope,
   type TweetAiBoothMatch,
@@ -46,11 +47,15 @@ import {
 } from '../lib/tweet-ai-autofill.ts';
 import {
   cropImageFileByBox,
-  detectTweetUrlInText,
+  detectPublicAutofillUrlInText,
   fileToManualTweetImageInput,
   resolveCatalogUploadCheckboxState,
 } from '../lib/tweet-ai-cropper.ts';
-import type { QuickBarScrapeHandoffSeed, TweetAiConfirmSeed } from '../lib/task-ai-quick-bar.ts';
+import {
+  resolveQuickBarScrapeFallbackMessage,
+  type QuickBarScrapeHandoffSeed,
+  type TweetAiConfirmSeed,
+} from '../lib/task-ai-quick-bar.ts';
 import { Button } from '../ui/index.ts';
 import { TweetAiConfirmModal } from './TweetAiConfirmModal.tsx';
 import { TweetAiCropModal, type TweetAiSourceImage } from './TweetAiCropModal.tsx';
@@ -343,7 +348,7 @@ export function TweetUrlQuickTrigger({
   onTrigger,
   onDismiss,
 }: TweetUrlQuickTriggerProps): ReactElement | null {
-  const detected = useMemo(() => detectTweetUrlInText(tweetUrl), [tweetUrl]);
+  const detected = useMemo(() => detectPublicAutofillUrlInText(tweetUrl), [tweetUrl]);
   if (!detected) return null;
 
   return (
@@ -360,13 +365,13 @@ export function TweetUrlQuickTrigger({
         onClick={() => onTrigger(detected.canonicalUrl)}
       >
         <Sparkles size={14} aria-hidden="true" />
-        <span>解析推文与品书填单</span>
+        <span>{detected.kind === 'tweet' ? '解析推文与品书填单' : '解析网页品书填单'}</span>
       </button>
       {onDismiss && (
         <button
           type="button"
           className="tweet-ai-quick-trigger-dismiss"
-          aria-label="忽略推文识别提示"
+          aria-label="忽略链接识别提示"
           title="忽略"
           disabled={disabled}
           onClick={onDismiss}
@@ -573,7 +578,7 @@ export function TweetAiAutofillPanel({
       const nextUrl = (initialTweetUrl ?? '').trim();
       if (nextUrl) {
         setTweetUrlInput(nextUrl);
-        const parsed = detectTweetUrlInText(nextUrl);
+        const parsed = detectPublicAutofillUrlInText(nextUrl);
         if (preservedTweetUrl && parsed?.canonicalUrl !== preservedTweetUrl) {
           setScrapeFallbackActive(false);
           setPreservedTweetUrl(null);
@@ -696,7 +701,7 @@ export function TweetAiAutofillPanel({
   }, [disabled, parsing, manualSectionOpen]);
 
   const activeQuota = latestQuota ?? effectiveCapabilities?.quota ?? null;
-  const detectedTweetUrl = useMemo(() => detectTweetUrlInText(tweetUrlInput), [tweetUrlInput]);
+  const detectedTweetUrl = useMemo(() => detectPublicAutofillUrlInText(tweetUrlInput), [tweetUrlInput]);
 
   const clearDraftResources = useCallback(() => {
     activeCropAbortRef.current?.abort();
@@ -889,7 +894,7 @@ export function TweetAiAutofillPanel({
 
     const trimmedUrl = tweetUrlInput.trim();
     if (trimmedUrl && !detectedTweetUrl) {
-      setParseError('请输入有效的 X / Twitter 推文链接（例如 https://x.com/用户名/status/...）。');
+      setParseError('请输入有效的公开链接（支持 X / Twitter 推文、Booth、Melonbooks、Pixiv、Circle.ms、网页或图片直连，不支持内网地址）。');
       return;
     }
 
@@ -905,18 +910,18 @@ export function TweetAiAutofillPanel({
     const requestTweetUrl = useFallbackManualOnly ? undefined : detectedTweetUrl?.canonicalUrl;
 
     if (useFallbackManualOnly && !trimmedManualText && manualImages.length === 0) {
-      setParseError('请先粘贴推文文字或上传／粘贴品书截图，再使用粘贴内容重新解析。');
+      setParseError('请先粘贴正文文字或上传／粘贴品书截图，再使用补充内容重新解析。');
       return;
     }
     if (!requestTweetUrl && !trimmedManualText && manualImages.length === 0) {
-      setParseError('请输入推文链接、粘贴推文文字，或上传至少一张品书截图。');
+      setParseError('请输入推文或网页链接、粘贴文字内容，或上传至少一张品书截图。');
       return;
     }
     if (!requestTweetUrl && !trimmedManualText && manualImages.length > 0 && !effectiveVision) {
       setParseError(
         !effectiveCapabilities.allowVision
-          ? '当前权限仅支持文字识别，请输入推文链接或粘贴推文文字。'
-          : '当前所选模型仅支持文字识别，请切换支持识图的模型或粘贴推文文字。',
+          ? '当前权限仅支持文字识别，请输入推文链接或粘贴文字内容。'
+          : '当前所选模型仅支持文字识别，请切换支持识图的模型或粘贴文字内容。',
       );
       return;
     }
@@ -961,7 +966,7 @@ export function TweetAiAutofillPanel({
         setPreservedTweetUrl(result.tweetUrl);
         setScrapeFallbackActive(true);
         setScrapeFallbackMessage(
-          '未能自动抓取该推文（可能为锁推、已删除或接口暂不可用）。原推文链接已保留，请直接粘贴推文文字或 Ctrl+V 粘贴品书截图后重新解析。',
+          resolveQuickBarScrapeFallbackMessage(result.scrapeError, result.tweetUrl),
         );
         setManualSectionOpen(true);
         setTweetUrlInput(result.tweetUrl);
@@ -1006,12 +1011,17 @@ export function TweetAiAutofillPanel({
       for (const fetched of result.fetchedImages) {
         try {
           const decodedFile = decodeFetchedTweetImageToFile(fetched, 'tweet-catalog');
+          const fetchedLabelPrefix = result.scrapeSourceTier === 'generic_web'
+            ? '网页图'
+            : result.scrapeSourceTier === 'direct_image'
+              ? '直连图'
+              : '推文图';
           mergedSourceImages.push({
             index: fetched.index,
             file: decodedFile,
             previewUrl: trackObjectUrl(decodedFile),
             origin: 'fetched',
-            label: `推文图 ${fetched.index + 1}`,
+            label: `${fetchedLabelPrefix} ${fetched.index + 1}`,
             removed: false,
           });
         } catch {
@@ -1119,7 +1129,7 @@ export function TweetAiAutofillPanel({
     setTweetUrlInput(nextValue);
     setParseError(null);
     if (scrapeFallbackActive) {
-      const nextDetected = detectTweetUrlInText(nextValue);
+      const nextDetected = detectPublicAutofillUrlInText(nextValue);
       if (!nextValue.trim() || (nextDetected && nextDetected.canonicalUrl !== preservedTweetUrl)) {
         setScrapeFallbackActive(false);
         setPreservedTweetUrl(null);
@@ -1586,7 +1596,7 @@ export function TweetAiAutofillPanel({
             </span>
             {!expanded && (
               <span className="tweet-ai-panel-subtitle">
-                粘贴 X 推文链接或品书截图，自动识别摊位与商品清单
+                粘贴推文、Booth / Melonbooks / Pixiv / Circle.ms 网页或图片直连与截图，自动识别摊位与商品清单
               </span>
             )}
           </span>
@@ -1652,11 +1662,11 @@ export function TweetAiAutofillPanel({
               <div className="tweet-ai-input-card">
                 <div className="tweet-ai-field">
                   <div className="tweet-ai-field-head">
-                    <label htmlFor={urlInputId}>X / Twitter 推文链接</label>
+                    <label htmlFor={urlInputId}>推文 / 品书网页 / 图片直连</label>
                     {detectedTweetUrl && (
                       <span className="tweet-ai-url-ok">
                         <CheckCircle2 size={12} aria-hidden="true" />
-                        <span>已识别推文</span>
+                        <span>{detectedTweetUrl.kind === 'tweet' ? '已识别推文' : '已识别网页链接'}</span>
                       </span>
                     )}
                   </div>
@@ -1670,7 +1680,7 @@ export function TweetAiAutofillPanel({
                         className="tweet-ai-url-input"
                         value={tweetUrlInput}
                         disabled={disabled || parsing}
-                        placeholder="粘贴 x.com / twitter.com 推文链接，或直接 Ctrl+V 粘贴品书图"
+                        placeholder="粘贴 X 推文、Booth / Melonbooks / Pixiv / Circle.ms 网页或图片直连，或 Ctrl+V 粘贴品书图"
                         onChange={event => handleTweetUrlChange(event.currentTarget.value)}
                         onKeyDown={handleUrlInputKeyDown}
                       />
@@ -1993,10 +2003,10 @@ export function TweetAiAutofillPanel({
                           <span className="tweet-ai-meta-badge tweet-ai-meta-badge--ok">
                             命中品书缓存 · 0 额度
                           </span>
-                        ) : parseMeta.scrapeSourceTier === 'manual' ? (
-                          <span className="tweet-ai-meta-badge">手动内容识别</span>
                         ) : (
-                          <span className="tweet-ai-meta-badge">推文抓取</span>
+                          <span className="tweet-ai-meta-badge">
+                            {formatTweetAiScrapeSourceLabel(parseMeta.scrapeSourceTier)}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -2107,7 +2117,7 @@ export function TweetAiAutofillPanel({
                           value={draftBoothInfoUrl}
                           maxLength={2048}
                           disabled={disabled || applying}
-                          placeholder="https://x.com/..."
+                          placeholder="https://x.com/... 或 Booth / 网页链接"
                           onChange={event => {
                             setDraftBoothInfoUrl(event.currentTarget.value);
                             setApplyError(null);
