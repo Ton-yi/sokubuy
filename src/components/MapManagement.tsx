@@ -815,7 +815,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           return <button type="button" className="map-management-row" key={venue.id} aria-pressed={!showUnassigned && selectedVenue?.id === venue.id}
             disabled={blocked} onClick={() => chooseVenue(venue.id)}><Building2 size={17} />
             <span><strong>{venue.name}</strong>
-              {address && <small className="map-management-row-address" title={address}><MapPin size={10} aria-hidden="true" />{address}</small>}
+              {address && <small className="map-management-row-address" title={address}><MapPin size={10} aria-hidden="true" /><span>{address}</span></small>}
               <small className="map-management-count">{venueHallCount} 个展厅</small></span>
             <ChevronRight size={14} /></button>;
         })}</div>
