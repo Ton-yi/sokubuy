@@ -105,9 +105,15 @@ export function TeamEventAccessPanel({ client, userId, teamId, disabled = false,
   }
 
   const selectedTeam = spaces?.teams.find(row => row.id === teamId);
-  return <section className="access-panel" aria-labelledby={listId}>
+  return <section id="team-access-passphrases" className="access-panel access-team-passphrases" aria-labelledby={listId}>
     <header className="access-panel-heading">
-      <h2 id={listId}><span className="access-icon-badge" aria-hidden="true"><KeyRound size={18} /></span>合言葉设置</h2>
+      <div className="access-panel-title">
+        <span className="access-icon-badge" aria-hidden="true"><KeyRound size={18} /></span>
+        <div>
+          <h2 id={listId}>团队合言葉</h2>
+          <small>开启后，持有合言葉的人可加入团队，再于活动预览页确认加入活动。</small>
+        </div>
+      </div>
       <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || busy || loading} onClick={() => setReload(value => value + 1)}>
         <RefreshCw size={14} aria-hidden="true" />刷新</Button>
     </header>

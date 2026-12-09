@@ -24,6 +24,29 @@ export interface TeamMemberUpdateResult {
   duplicate: boolean;
   syncedEventCount?: number;
 }
+export type TeamRosterGroup = 'owner' | 'admin' | 'member';
+export type TeamRosterFilter = 'all' | TeamRosterGroup;
+
+/** Roster group for summary badges and the role filter; legacy guests count as 一般者. */
+export function teamRosterGroup(member: Pick<TeamMember, 'role'>): TeamRosterGroup {
+  return member.role === 'owner' ? 'owner' : member.role === 'admin' ? 'admin' : 'member';
+}
+
+export function countTeamRoster(members: readonly Pick<TeamMember, 'role'>[]): Record<TeamRosterFilter, number> {
+  const counts: Record<TeamRosterFilter, number> = { all: 0, owner: 0, admin: 0, member: 0 };
+  for (const member of members) { counts.all += 1; counts[teamRosterGroup(member)] += 1; }
+  return counts;
+}
+
+/** Width- and case-insensitive name search; an account ID prefix also matches. Keeps roster order. */
+export function filterTeamRoster<T extends Pick<TeamMember, 'userId' | 'displayName' | 'role'>>(members: readonly T[], query: string, filter: TeamRosterFilter): T[] {
+  const needle = query.normalize('NFKC').trim().toLowerCase();
+  return members.filter(member => {
+    if (filter !== 'all' && teamRosterGroup(member) !== filter) return false;
+    if (!needle) return true;
+    return member.displayName.normalize('NFKC').toLowerCase().includes(needle) || member.userId.toLowerCase().startsWith(needle);
+  });
+}
 
 const roles = new Set<TeamRole>(['owner', 'admin', 'member', 'guest']);
 const revisionPattern = /^(0|[1-9]\d{0,18})$/;

@@ -35,6 +35,76 @@
   color: var(--mm-muted);
 }
 
+.hall-map-background-library-title {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.hall-map-background-library-title small {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--mm-muted);
+}
+
+.hall-map-background-library-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--mm-line);
+  background-color: var(--mm-panel);
+  color: var(--ui-ink-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.hall-map-background-library-image {
+  position: relative;
+}
+
+.hall-map-background-library-create-hint {
+  position: absolute;
+  inset: auto 6px 6px auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--mm-accent);
+  color: var(--ui-accent-fg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.6;
+  box-shadow: 0 1px 3px var(--ui-shadow-color);
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+  pointer-events: none;
+}
+
+button.hall-map-background-library-card:hover:not(:disabled) .hall-map-background-library-create-hint,
+button.hall-map-background-library-card:focus-visible .hall-map-background-library-create-hint {
+  opacity: 1;
+  transform: none;
+}
+
+@media (hover: none) {
+  .hall-map-background-library-create-hint {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.hall-map-background-library-rename-hint {
+  font-size: 10px;
+  color: var(--mm-muted);
+}
+
 .hall-map-background-library-chevron {
   margin-inline-start: auto;
   color: var(--mm-muted);
@@ -165,7 +235,8 @@
 @media (prefers-reduced-motion: reduce) {
   .hall-map-background-library-heading,
   .hall-map-background-library-card,
-  .hall-map-background-library-action {
+  .hall-map-background-library-action,
+  .hall-map-background-library-create-hint {
     transition: none;
   }
 

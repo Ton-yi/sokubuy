@@ -91,6 +91,7 @@ import { ActivitySettingsPanel } from './ActivityManagementPanel.tsx';
 import EventMembers from './EventMembers.tsx';
 import TeamMembers from './TeamMembers.tsx';
 import TeamRoutePermissions from './TeamRoutePermissions.tsx';
+import TeamMembersPageHeader from './TeamMembersPageHeader.tsx';
 import { EventDayAccessManager, EventDayReminders, EventDayRoster } from './EventDayAccess.tsx';
 import EventMaps from './EventMaps.tsx';
 import CloudDemandImport from './CloudDemandImport.tsx';
@@ -2505,12 +2506,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 }}
               />
             )}
-          </> : <header className="environment-activity-heading panel">
-            <div>
-              <p>{workspaceTeamLabel(selectedTeam)}</p>
-              <h1>{selectedTeam.name} · 正式成员与合言葉</h1>
-            </div>
-          </header>
+          </> : <TeamMembersPageHeader teamLabel={workspaceTeamLabel(selectedTeam)} teamName={selectedTeam.name}
+            canManage={canCreateEvent && cloudConfig.status === 'configured'} />
         ) : selectedEvent && selectedTeam ? (
           canManageEvent && eventSection === 'portal' ? null : <header className="environment-activity-heading panel">
             <div>
