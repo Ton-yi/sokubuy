@@ -558,6 +558,176 @@
   line-height: 1.8;
 }
 
+/* --------------------------------------------------------------------------
+   Catalogue navigation polish: selection indicator, count pills, addresses
+   -------------------------------------------------------------------------- */
+.map-management-row[aria-pressed='true'] {
+  box-shadow: inset 3px 0 0 var(--mm-accent);
+}
+
+.map-management-row[aria-pressed='true'] strong {
+  font-weight: 600;
+}
+
+.map-management-row-address {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.map-management-row-address > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.map-management-row-address > svg {
+  flex-shrink: 0;
+}
+
+.map-management-count {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  width: fit-content;
+  padding: 0 7px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--mm-line);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary) !important;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-management-row[aria-pressed='true'] .map-management-count {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--mm-panel);
+  color: var(--ui-accent-soft-fg) !important;
+}
+
+.map-management-main-heading h3 > span.map-management-count {
+  margin-left: 6px;
+  vertical-align: 3px;
+  font-size: 11px;
+}
+
+.map-management-heading-address {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  color: var(--mm-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.map-management-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.map-management-empty-actions:empty {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Template card: preview frame, metadata chips and action hierarchy
+   -------------------------------------------------------------------------- */
+.map-management-template {
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-management-template:hover {
+  border-color: var(--mm-cell-line);
+  box-shadow: var(--ui-card-shadow-hover);
+}
+
+.map-management-template-preview:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.map-management-template-preview .map-management-geometry {
+  background-image: radial-gradient(color-mix(in oklch, var(--mm-line) 70%, transparent) 1px, transparent 1px);
+  background-size: 14px 14px;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-management-template-copy strong {
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.map-management-template-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.map-management-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--mm-line);
+  background-color: var(--mm-surface);
+  color: var(--ui-ink-secondary);
+  font-size: 10px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.map-management-meta-chip.is-revision {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--mm-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-management-template-actions:not(.is-single-row) {
+  align-items: center;
+  border-top: 1px solid var(--ui-border-hairline);
+  margin-top: 4px;
+  padding-top: 6px;
+}
+
+.map-management-template-actions:not(.is-single-row) .map-management-link.is-edit {
+  padding: 4px 10px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--mm-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-management-template-actions:not(.is-single-row) .map-management-link.is-edit:hover:not(:disabled) {
+  text-decoration: none;
+  background-color: var(--ui-accent-soft-hover, var(--mm-soft));
+}
+
+.map-management-template-actions:not(:has(.map-management-button)) .map-management-link.is-delete {
+  margin-left: auto;
+}
+
+.map-management .map-management-template-actions:not(.is-single-row) .map-management-link.is-delete {
+  padding: 5px 8px;
+  border-radius: var(--ui-r-pill);
+}
+
+.map-management-template-actions .map-management-link.is-delete:hover:not(:disabled) {
+  text-decoration: none;
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
 .map-management-feedback {
   display: flex;
   align-items: center;

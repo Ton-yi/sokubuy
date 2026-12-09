@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, Layers3, Map as MapIcon, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, LayoutGrid, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
 import { activityRemovalPrompt, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
@@ -193,7 +193,10 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
     <button type="button" className="map-management-template-preview" disabled={blocked} onClick={onPreview} aria-label={`预览 ${template.file.name}`}>
       <MapGeometryPreview file={template.file} />
       <span className="map-management-template-copy"><strong>{template.file.name}</strong>
-        <small>{draftCount(template.file)} 个摊位 · {summary ?? `修订 ${template.revision}`}</small>
+        <span className="map-management-template-meta">
+          <span className="map-management-meta-chip"><LayoutGrid size={11} aria-hidden="true" />{draftCount(template.file)} 个摊位</span>
+          <span className="map-management-meta-chip is-revision">{summary ?? `修订 ${template.revision}`}</span>
+        </span>
         {uses && <small className={`map-management-template-live${usesStale ? ' is-stale' : ''}`}>{uses}</small>}
       </span>
     </button>
@@ -204,14 +207,14 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
             <Eye size={14} aria-hidden="true" />
           </button>
         : <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>}
-      {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}>
+      {onEdit && canEdit && <button type="button" className="map-management-link is-edit" disabled={blocked} onClick={onEdit}>
         <Pencil size={13} aria-hidden="true" />{editLabel ?? '编辑模板'}{compact ? null : <ArrowRight size={13} />}
       </button>}
       {extras?.map(extra => extra.variant === 'button' ? <button key={extra.label} type="button" className="map-management-button" disabled={blocked} onClick={extra.onClick}>
         {extra.icon}{extra.label}</button>
         : <button key={extra.label} type="button" className="map-management-link" disabled={blocked} onClick={extra.onClick}>
           {extra.icon}{extra.label}</button>)}
-      {deleteAction && <button type="button" className="map-management-link map-management-danger" disabled={blocked}
+      {deleteAction && <button type="button" className="map-management-link map-management-danger is-delete" disabled={blocked}
         aria-label={deleteAction.label} title={deleteAction.label} onClick={deleteAction.onClick}>
         <Trash2 size={14} aria-hidden="true" />{deleteAction.shortLabel ?? '删除'}
       </button>}
@@ -808,9 +811,12 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         </div>
         <div className="map-management-navigation-list">{shownVenues.map(venue => {
           const venueHallCount = shownHalls.filter(hall => hall.venue_id === venue.id).length;
+          const address = !activityView ? venues.find(row => row.id === venue.id)?.address?.trim() : undefined;
           return <button type="button" className="map-management-row" key={venue.id} aria-pressed={!showUnassigned && selectedVenue?.id === venue.id}
             disabled={blocked} onClick={() => chooseVenue(venue.id)}><Building2 size={17} />
-            <span><strong>{venue.name}</strong><small>{venueHallCount} 个展厅</small></span>
+            <span><strong>{venue.name}</strong>
+              {address && <small className="map-management-row-address" title={address}><MapPin size={10} aria-hidden="true" /><span>{address}</span></small>}
+              <small className="map-management-count">{venueHallCount} 个展厅</small></span>
             <ChevronRight size={14} /></button>;
         })}</div>
         {!shownVenues.length && !loading && <p className="map-management-empty-copy">{activityView ? '当前活动还没有会场。' : onCreateVenue ? '先创建会场，再添加展厅。' : '暂无可查看的会场。'}</p>}
@@ -843,7 +849,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             const status = activityView ? hallStatus(hallConfigurations.get(hall.id)) : `${templates.filter(template => template.hallId === hall.id).length} 份模板`;
             return <button className="map-management-row" type="button" key={hall.id} aria-pressed={selectedHall?.id === hall.id}
               disabled={blocked} onClick={() => chooseHall(hall.id)}>
-              <span><strong>{hall.name}</strong>{status && <small>{status}</small>}</span><ChevronRight size={14} />
+              <span><strong>{hall.name}</strong>{status && <small className={activityView ? undefined : 'map-management-count'}>{status}</small>}</span><ChevronRight size={14} />
             </button>;
           })}</div>
           {selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">这个会场尚未添加展厅。</p>}
@@ -894,7 +900,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         <div className="map-management-main-heading">
           <div>
             <p className="map-management-breadcrumb">{showUnassigned ? '团队模板库' : [selectedVenue?.name, selectedHall?.name].filter(Boolean).join(' / ') || '团队模板库'}</p>
-            <h3>{showUnassigned ? '未分配模板' : '地图模板'} {!activityView && <span>{displayedTemplates.length}</span>}</h3>
+            <h3>{showUnassigned ? '未分配模板' : '地图模板'} {!activityView && <span className="map-management-count">{displayedTemplates.length}</span>}</h3>
+            {!activityView && !showUnassigned && selectedVenueDetails?.address?.trim() && <p className="map-management-heading-address">
+              <MapPin size={12} aria-hidden="true" />{selectedVenueDetails.address.trim()}</p>}
           </div>
           <div className="map-management-actions">
             {canEdit && onCreateTemplate && (!activityView || selectedCatalogueHall) && <>
@@ -948,8 +956,24 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         })()
           : displayedTemplates.length ? <div className="map-management-template-grid">{displayedTemplates.map(template => renderTemplate(template))}</div>
           : !loading && <div className="map-management-empty">
-            <MapIcon size={28} /><strong>{showUnassigned ? '没有未分配的模板' : selectedHall ? '这个展厅还没有地图模板' : '请先选择展厅'}</strong>
+            <MapIcon size={28} /><strong>{showUnassigned ? '没有未分配的模板' : selectedHall ? '这个展厅还没有地图模板'
+              : !activityView && !shownVenues.length ? '团队目录还没有会场' : !activityView && selectedVenue ? '这个会场还没有展厅' : '请先选择展厅'}</strong>
             {selectedHall && canEdit && !showUnassigned && <p>可新建空白地图模板或上传底图。</p>}
+            {!activityView && !showUnassigned && !selectedHall && <p>{!shownVenues.length
+              ? '先新增会场，再为会场添加展厅，就能在展厅下保存可复用的地图模板。'
+              : '为会场添加展厅后，即可在展厅下新建地图模板并管理底图。'}</p>}
+            {!activityView && !showUnassigned && <div className="map-management-empty-actions">
+              {!shownVenues.length && onCreateVenue && <button className="map-management-button is-primary" type="button" disabled={blocked}
+                onClick={() => openModal({ kind: 'venue' })}><Plus size={15} aria-hidden="true" />新增会场</button>}
+              {!selectedHall && selectedVenueDetails && onCreateHall && <button className="map-management-button is-primary" type="button" disabled={blocked}
+                onClick={() => openModal({ kind: 'hall', venue: selectedVenueDetails })}><Plus size={15} aria-hidden="true" />新增展厅</button>}
+              {selectedHall && canEdit && onCreateTemplate && <>
+                <button className="map-management-button" type="button" disabled={mutationDisabled}
+                  onClick={() => void act(() => onCreateTemplate(selectedHall, 'image'))}><ImagePlus size={15} aria-hidden="true" />上传底图</button>
+                <button className="map-management-button is-primary" type="button" disabled={mutationDisabled}
+                  onClick={() => void act(() => onCreateTemplate(selectedHall, 'blank'))}><FilePlus2 size={15} aria-hidden="true" />空白模板</button>
+              </>}
+            </div>}
           </div>}
         </div>
       </main>

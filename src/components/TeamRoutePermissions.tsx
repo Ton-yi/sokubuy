@@ -1,7 +1,7 @@
 import { isConflictCode } from '../lib/conflict-code.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { RefreshCw, Route } from 'lucide-react';
+import { Eye, RefreshCw, Route, Trash2 } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { MemberRpcFailure } from '../lib/member-operations.ts';
 import {
@@ -9,7 +9,8 @@ import {
   saveTeamRoutePermissions,
   type TeamRoutePermissions as TeamRoutePermissionsValue,
 } from '../lib/team-route-permissions.ts';
-import './event-members.css';
+import { Button } from '../ui/index.ts';
+import './team-members.css';
 
 interface Props {
   client: SupabaseClient;
@@ -28,6 +29,8 @@ type PendingAttempt = {
   membersCanDeleteRoutes: boolean;
 };
 
+type SwitchKey = 'visibility' | 'delete';
+
 export default function TeamRoutePermissions({
   client,
   userId,
@@ -40,6 +43,7 @@ export default function TeamRoutePermissions({
   const [settings, setSettings] = useState<TeamRoutePermissionsValue | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingKey, setSavingKey] = useState<SwitchKey | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const generation = useRef(0);
@@ -82,6 +86,7 @@ export default function TeamRoutePermissions({
     setError('');
     setMessage('');
     setSaving(false);
+    setSavingKey(null);
     void refresh(ticket);
     return () => {
       generation.current += 1;
@@ -108,6 +113,7 @@ export default function TeamRoutePermissions({
     retryAttempt.current = attempt;
     inFlight.current = true;
     setSaving(true);
+    setSavingKey(nextManageVisibility !== settings.membersCanManageRouteVisibility ? 'visibility' : 'delete');
     setError('');
     setMessage('');
     callbacks.current.onBusyChange?.(true);
@@ -139,63 +145,93 @@ export default function TeamRoutePermissions({
       inFlight.current = false;
       if (ticket === generation.current) {
         setSaving(false);
+        setSavingKey(null);
         callbacks.current.onBusyChange?.(false);
       }
     }
   }
 
   const blocked = disabled || saving || loading;
+  const switches: {
+    key: SwitchKey;
+    title: string;
+    on: string;
+    off: string;
+    icon: typeof Eye;
+    checked: boolean;
+    next: (checked: boolean) => [boolean, boolean];
+  }[] = settings ? [
+    {
+      key: 'visibility',
+      title: '允许一般成员设置路线可见性',
+      on: '开启时，成员可将路线设为「他人可见」或「仅自己可见」。',
+      off: '关闭后，一般成员新建路线固定为共享且不可切换可见性。',
+      icon: Eye,
+      checked: settings.membersCanManageRouteVisibility,
+      next: checked => [checked, settings.membersCanDeleteRoutes],
+    },
+    {
+      key: 'delete',
+      title: '允许一般成员删除路线',
+      on: '开启时，当日有访问权限的成员均可删除可见路线。',
+      off: '关闭后，仅团队拥有者与管理者可删除路线。',
+      icon: Trash2,
+      checked: settings.membersCanDeleteRoutes,
+      next: checked => [settings.membersCanManageRouteVisibility, checked],
+    },
+  ] : [];
 
-  return <section className="event-members team-route-permissions" aria-label="团队路线权限">
-    <div className="members-heading">
-      <h3><Route size={18} aria-hidden="true" />团队路线权限</h3>
-      <button type="button" className="text-button" disabled={saving || loading} onClick={() => {
+  return <section id="team-route-permissions" className="team-card team-route-permissions" aria-label="团队路线权限">
+    <header className="team-card-heading">
+      <div className="team-card-title">
+        <span className="team-icon-badge" aria-hidden="true"><Route size={18} /></span>
+        <div>
+          <h2>团队路线权限</h2>
+          <small>控制团队旗下活动现场中，一般成员（非团队拥有者／管理者）对跑摊路线的可见性与删除权限。</small>
+        </div>
+      </div>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={saving || loading} onClick={() => {
         setError('');
         setMessage('');
         void refresh();
-      }}><RefreshCw size={14} aria-hidden="true" />刷新</button>
-    </div>
-    <p className="members-subtle">控制团队旗下活动现场中，一般成员（非团队拥有者／管理者）对跑摊路线的可见性与删除权限。</p>
-    {loading && !settings && <p className="members-subtle" role="status">正在读取团队路线权限…</p>}
-    {settings && <ul className="members-list">
-      <li>
-        <label className="member-row" style={{ cursor: blocked ? 'not-allowed' : 'pointer' }}>
-          <div className="member-identity">
-            <div>
-              <strong>允许一般成员设置路线可见性</strong>
-              <p>开启时，成员可将路线设为「他人可见」或「仅自己可见」；关闭后，一般成员新建路线固定为共享且不可切换可见性。</p>
-            </div>
-          </div>
+      }}><RefreshCw size={14} aria-hidden="true" />刷新</Button>
+    </header>
+    {loading && !settings && <p className="team-muted" role="status">正在读取团队路线权限…</p>}
+    {settings && <div className="team-switch-list">
+      {switches.map(item => {
+        const Icon = item.icon;
+        const rowSaving = saving && savingKey === item.key;
+        return <label key={item.key} className="team-switch-row" data-saving={rowSaving || undefined} data-checked={item.checked || undefined}>
+          <span className="team-switch-text">
+            <span className="team-switch-title">
+              <Icon size={15} aria-hidden="true" />
+              <strong>{item.title}</strong>
+              <span className="team-chip" data-role={item.checked ? 'admin' : 'member'} aria-hidden="true">
+                {rowSaving ? '正在保存…' : item.checked ? '已开启' : '已关闭'}
+              </span>
+            </span>
+            <small>{item.on}{item.off}</small>
+          </span>
           <input
             type="checkbox"
             role="switch"
-            aria-label="允许一般成员设置路线可见性"
-            checked={settings.membersCanManageRouteVisibility}
+            className="team-switch-input"
+            aria-label={item.title}
+            aria-busy={rowSaving || undefined}
+            checked={item.checked}
             disabled={blocked}
-            onChange={event => void updatePermissions(event.currentTarget.checked, settings.membersCanDeleteRoutes)}
+            onChange={event => {
+              const [visibility, remove] = item.next(event.currentTarget.checked);
+              void updatePermissions(visibility, remove);
+            }}
           />
-        </label>
-      </li>
-      <li>
-        <label className="member-row" style={{ cursor: blocked ? 'not-allowed' : 'pointer' }}>
-          <div className="member-identity">
-            <div>
-              <strong>允许一般成员删除路线</strong>
-              <p>开启时，当日有访问权限的成员均可删除可见路线；关闭后，仅团队拥有者与管理者可删除路线。</p>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="允许一般成员删除路线"
-            checked={settings.membersCanDeleteRoutes}
-            disabled={blocked}
-            onChange={event => void updatePermissions(settings.membersCanManageRouteVisibility, event.currentTarget.checked)}
-          />
-        </label>
-      </li>
-    </ul>}
-    {error && <p className="environment-error" role="alert">{error}</p>}
-    {message && <p className="environment-message" role="status">{message}</p>}
+          <span className="team-switch-track" aria-hidden="true">
+            <span className="team-switch-thumb">{rowSaving && <span className="team-switch-spinner" />}</span>
+          </span>
+        </label>;
+      })}
+    </div>}
+    {error && <p className="team-feedback" data-tone="error" role="alert">{error}</p>}
+    {message && <p className="team-feedback" data-tone="ok" role="status">{message}</p>}
   </section>;
 }

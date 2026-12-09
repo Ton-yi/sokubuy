@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronRight, Download, Image as ImageIcon, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
+import { ChevronRight, Download, Image as ImageIcon, LoaderCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { deleteHallMapBackground, loadHallMapBackgrounds, renameHallMapBackground, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
 import { downloadHallMapBackground } from '../lib/hall-map-background-download.ts';
@@ -140,7 +140,9 @@ export default function HallMapBackgroundLibrary({ client, scope, hallId, revisi
   return <section className="hall-map-background-library">
     <button className="hall-map-background-library-heading" type="button" aria-expanded={expanded} aria-controls={contentId}
       disabled={renaming} onClick={() => setExpanded(value => !value)}>
-      <ImageIcon size={16} aria-hidden="true" />地图底图库
+      <ImageIcon size={16} aria-hidden="true" /><span className="hall-map-background-library-title">地图底图库
+        {onCreate && <small>点击底图即可用它新建模板</small>}</span>
+      {rows && <span className="hall-map-background-library-count" aria-label={`共 ${rows.length} 张底图`}>{rows.length}</span>}
       {downloadingHash && <span className="hall-map-background-library-status" aria-hidden="true">正在下载原图…</span>}
       <ChevronRight className="hall-map-background-library-chevron" size={16} aria-hidden="true" />
     </button>
@@ -160,6 +162,7 @@ export default function HallMapBackgroundLibrary({ client, scope, hallId, revisi
               const details = <>
                 <span className="hall-map-background-library-image">
                   {row.previewUrl ? <img src={row.previewUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={22} aria-hidden="true" />}
+                  {onCreate && !editingName && <span className="hall-map-background-library-create-hint" aria-hidden="true"><Plus size={13} />新建模板</span>}
                 </span>
                 <strong>{row.background.name}</strong><small>{row.background.width} × {row.background.height}</small>
               </>;
@@ -178,7 +181,8 @@ export default function HallMapBackgroundLibrary({ client, scope, hallId, revisi
                       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRename(undefined); }
                     }} />
                   {renameError && <span role="alert" className="map-management-error">{renameError}</span>}
-                  <div><button type="submit" className="map-management-button" disabled={disabled || renaming}>保存</button>
+                  <small className="hall-map-background-library-rename-hint" aria-hidden="true">Enter 保存 · Esc 取消</small>
+                  <div><button type="submit" className="map-management-button is-primary" disabled={disabled || renaming}>{renaming ? '保存中…' : '保存'}</button>
                     <button type="button" className="map-management-button" disabled={renaming} onClick={() => setRename(undefined)}>取消</button></div>
                 </form>}
                 {!editingName && <div className="hall-map-background-library-actions">

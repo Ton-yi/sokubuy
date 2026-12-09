@@ -23,6 +23,25 @@
   gap: 16px;
 }
 
+.access-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.access-panel-title small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.74rem;
+  line-height: 1.55;
+  color: var(--ui-ink-muted);
+}
+
+.access-team-passphrases {
+  scroll-margin-top: calc(var(--ui-topbar-height, 56px) + 16px);
+}
+
 .access-panel h2,
 .access-panel h3 {
   margin: 0;
