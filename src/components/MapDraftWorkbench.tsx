@@ -940,17 +940,22 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       notify(`已将「${hall.name}」加入活动。`);
     });
   }
-  async function removeManagedActivityLocation(kind: 'venue' | 'hall', location: Pick<Venue, 'id' | 'name'>) {
+  async function removeManagedActivityLocation(kind: 'venue' | 'hall', location: Pick<Venue, 'id' | 'name'>, confirmedTaskCount?: number) {
     if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法从活动移除场地。');
     const parentVenue = kind === 'hall' ? configurations.find(row => row.hall.id === location.id)?.venue : undefined;
-    await managementMutation(async signal => {
-      const key = `detach:${eventId}:${kind}:${location.id}`;
-      await detachActivityMapLocation(client, activityCloudScope, { kind, id: location.id, operationId: stableManagementOperation(key) }, signal);
+    return managementMutation(async signal => {
+      const key = `detach:${eventId}:${kind}:${location.id}:${confirmedTaskCount ?? 'probe'}`;
+      const result = await detachActivityMapLocation(client, activityCloudScope, {
+        kind, id: location.id, operationId: stableManagementOperation(key), confirmedTaskCount,
+      }, signal);
       managementAttempts.current.delete(key);
+      if (!result.removed) return result;
       setConfigurations(current => current.filter(row => (kind === 'venue' ? row.venue.id : row.hall.id) !== location.id));
       if (kind === 'venue') setExplicitActivityVenues(current => current.filter(venue => venue.id !== location.id));
       else if (parentVenue) setExplicitActivityVenues(current => current.some(venue => venue.id === parentVenue.id) ? current : [...current, parentVenue]);
+      setLoadAttempt(value => value + 1);
       notify(`已从本活动移除「${location.name}」。`);
+      return result;
     });
   }
   async function removeManagedActivityTemplate(template: CloudMapDraft) {
@@ -1857,7 +1862,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
-      <MapManagement teamName={teamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
+      <MapManagement key={`${userId}:${teamId}:${eventId ?? ''}`} teamName={teamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
         appliedActivityTemplates={appliedActivityTemplates}
         activityMapDrafts={activeDrafts}
         publishedActivityRevisions={publishedActivityRevisions}
@@ -1887,8 +1892,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onCreateTemplate={capabilities?.canEditTemplates ? createManagedTemplate : undefined}
         onEditTemplate={openManagedTemplate}
         onDeleteTemplate={capabilities?.canEditTemplates && capabilities?.canManageCatalogue ? deleteManagedTemplate : undefined}
-        onRemoveActivityVenue={capabilities?.canEditActivity ? venue => removeManagedActivityLocation('venue', venue) : undefined}
-        onRemoveActivityHall={capabilities?.canEditActivity ? hall => removeManagedActivityLocation('hall', hall) : undefined}
+        onRemoveActivityVenue={capabilities?.canEditActivity ? (venue, count) => removeManagedActivityLocation('venue', venue, count) : undefined}
+        onRemoveActivityHall={capabilities?.canEditActivity ? (hall, count) => removeManagedActivityLocation('hall', hall, count) : undefined}
         onRemoveActivityTemplate={capabilities?.canEditActivity ? removeManagedActivityTemplate : undefined}
         onOpenActivityDraft={capabilities?.canEditActivity ? openManagedActivityDraft : undefined}
         onApplyTemplate={canApplyActivity ? applyTemplate : undefined}
