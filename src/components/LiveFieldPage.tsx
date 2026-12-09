@@ -53,8 +53,8 @@ import {
 } from '../lib/field-todo-sort.ts';
 import {
   isFieldRouteArrowStyleEqual,
+  parseFieldRouteArrowStyle,
   resolveEffectiveFieldRouteStyle,
-  serializeFieldRouteArrowStyle,
   useFieldRouteArrowStyle,
   type FieldRouteArrowStyle,
 } from '../lib/field-route-arrow-style.ts';
@@ -84,6 +84,7 @@ import type { Rect } from '../domain/types.ts';
 import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import FieldMapViewport from './FieldMapViewport.tsx';
 import { FieldMapSearchBar, FieldMapSearchResults } from './FieldMapSearch.tsx';
+import type { FieldMapSearchFilterContext } from '../lib/field-map-search.ts';
 import FieldEventMenu from './FieldEventMenu.tsx';
 import FieldTodoRows from './FieldTodoRows.tsx';
 import { FieldSheet, type FieldActivity } from './FieldPage.tsx';
@@ -602,6 +603,27 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const visibleReminders = new Set(rows.map(item => deferralRows.get(item.taskId)?.taskId));
     return personalDeferrals.filter(row => !taskIds.has(row.taskId) && !visibleReminders.has(row.taskId));
   }, [data, inDeferred, rows, personalDeferrals, deferralRows]);
+  const deferredSummary = useMemo(() => {
+    if (!preferences.deferral.enabled) return { count: 0, dueCount: 0 };
+    const boothDue = new Map<string, boolean>();
+    for (const row of rows) {
+      const late = deferralRows.get(row.taskId);
+      if (!late) continue;
+      const key = fieldBoothTodoKey(row);
+      const due = Date.parse(late.dueAt) <= deferrals.now;
+      boothDue.set(key, Boolean(boothDue.get(key)) || due);
+    }
+    const taskIds = new Set(rows.map(row => row.taskId));
+    const visibleReminders = new Set(rows.map(item => deferralRows.get(item.taskId)?.taskId));
+    for (const item of personalDeferrals) {
+      if (taskIds.has(item.taskId) || visibleReminders.has(item.taskId)) continue;
+      const due = Date.parse(item.dueAt) <= deferrals.now;
+      boothDue.set(`reminder:${item.taskId}`, due);
+    }
+    let dueCount = 0;
+    for (const due of boothDue.values()) if (due) dueCount++;
+    return { count: boothDue.size, dueCount };
+  }, [preferences.deferral.enabled, rows, deferralRows, personalDeferrals, deferrals.now]);
   const focusedReminder = reminderTask?.id ?? (location.view === 'deferred' ? location.taskId : undefined);
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
@@ -1481,7 +1503,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             isNew: true,
             visibility: 'shared' as const,
             usePersonalStyle: false,
-            style: serializeFieldRouteArrowStyle(routeArrowStyle),
+            style: parseFieldRouteArrowStyle(routeArrowStyle),
           };
       setRouteDraft(created);
     }
@@ -1812,7 +1834,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       }
       return {
         ...current,
-        style: serializeFieldRouteArrowStyle(nextStyle),
+        style: parseFieldRouteArrowStyle(nextStyle),
         stylePatch: undefined,
         styleOverride: undefined,
         styleReset: true,
@@ -1823,7 +1845,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function loadDraftPersonalDefaultStyle() {
     updateRouteDraft(current => ({
       ...current,
-      style: serializeFieldRouteArrowStyle(routeArrowStyle),
+      style: parseFieldRouteArrowStyle(routeArrowStyle),
       stylePatch: undefined,
       styleOverride: undefined,
       styleReset: true,
@@ -2320,6 +2342,72 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const highlight = resolveFieldMapHighlight(preferences.map, active);
     return highlight ? highlight.color + Math.round(highlight.opacity * 255).toString(16).padStart(2, '0') : undefined;
   }
+
+  const boothForMapSearchGroup = useCallback(
+    (group: FieldBoothTodo) => chatBooths.byGroup.get(group.id),
+    [chatBooths.byGroup],
+  );
+  const mapSearchHasRoute = Boolean(routeDisplayed && routeDisplayed.stops.length > 0);
+  const mapSearchFilterContext = useMemo<FieldMapSearchFilterContext>(() => {
+    const markedBoothIds = new Set(mapMarks.marks.map(mark => mark.boothId));
+    const routeStopIds = new Set<string>();
+    const routeStopCodes = new Set<string>();
+    if (routeDisplayed) {
+      for (const stop of routeDisplayed.stops) {
+        if (stop.boothId) routeStopIds.add(`${stop.mapId}:${stop.boothId}`);
+        const stopCode = stop.mapId === mapId ? routeBoothCode(stop) : stop.boothCode;
+        if (stopCode) routeStopCodes.add(`${stop.mapId}:${stopCode}`);
+      }
+    }
+    const matchesMarkedBooth = (booth?: FieldChatBooth) => {
+      if (!booth) return false;
+      if (mentionedBooths.has(fieldChatBoothKey(booth))) return true;
+      if (booth.mapId === mapId) {
+        const joined = joinedBooths.get(booth.code);
+        const ids = joined ? joined.halves.map(unit => unit.id)
+          : boothUnitsByCode.get(booth.code) ? [boothUnitsByCode.get(booth.code)!.id] : [];
+        if (ids.some(id => markedBoothIds.has(id))) return true;
+      } else if (booth.boothId && markedBoothIds.has(booth.boothId)) {
+        return true;
+      }
+      if (previousMapMark && previousMapMark.mapId === booth.mapId) {
+        if (previousMapMark.code === booth.code
+          || booth.aliases?.includes(previousMapMark.code)) return true;
+      }
+      return false;
+    };
+    const matchesRouteBooth = (booth?: FieldChatBooth, fallbackMapId?: string | null, fallbackCode?: string, fallbackBoothIds?: readonly (string | null | undefined)[]) => {
+      const targetMapId = booth?.mapId ?? fallbackMapId ?? undefined;
+      if (!targetMapId) return false;
+      if (booth?.boothId && routeStopIds.has(`${targetMapId}:${booth.boothId}`)) return true;
+      if (fallbackBoothIds?.some(id => id && routeStopIds.has(`${targetMapId}:${id}`))) return true;
+      const code = booth?.code ?? fallbackCode;
+      if (code && routeStopCodes.has(`${targetMapId}:${code}`)) return true;
+      if (booth?.aliases?.some(alias => routeStopCodes.has(`${targetMapId}:${alias}`))) return true;
+      if (targetMapId === mapId && code) {
+        const joined = joinedBooths.get(code);
+        if (joined?.halves.some(half => routeStopIds.has(`${targetMapId}:${half.id}`) || routeStopCodes.has(`${targetMapId}:${half.code}`))) return true;
+      }
+      return false;
+    };
+    return {
+      isPendingGroup: group => group.rows.some(row => (displayedStates.get(row.taskId)?.executionStatus ?? row.executionStatus) !== 'done'),
+      isHighPriorityGroup: group => priorityMode !== 'off' && group.rows.some(row => row.priority === 'must' || row.priority === 'high'),
+      isMarkedGroup: group => {
+        const booth = chatBooths.byGroup.get(group.id);
+        if (matchesMarkedBooth(booth)) return true;
+        return group.rows.some(row => row.eventBoothId && markedBoothIds.has(row.eventBoothId));
+      },
+      isMarkedEmpty: booth => matchesMarkedBooth(booth),
+      isRouteGroup: group => matchesRouteBooth(
+        chatBooths.byGroup.get(group.id),
+        group.task.eventMapId,
+        group.task.boothCode,
+        group.rows.map(row => row.eventBoothId),
+      ),
+      isRouteEmpty: booth => matchesRouteBooth(booth),
+    };
+  }, [mapMarks.marks, routeDisplayed, mapId, routeBoothCode, mentionedBooths, joinedBooths, boothUnitsByCode, previousMapMark, displayedStates, priorityMode, chatBooths.byGroup]);
 
   function mapMarkTarget(id: string, boothId: string | null = null, boothNumber: string | null = null): FieldMarkTarget | undefined {
     const hall = mapsById.get(id)?.hall;
@@ -3311,7 +3399,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </div>}
           </div>
           {tab === 'map' && mapSearch && <FieldMapSearchResults groups={mapGroups} emptyBooths={mapEmptyBooths} query={mapQuery}
-            renderCard={group => card(group, true)} boothForGroup={group => chatBooths.byGroup.get(group.id)} onOpenEmpty={openMapBooth} onClose={closeMapSearch}>
+            renderCard={group => card(group, true)} boothForGroup={boothForMapSearchGroup}
+            filterContext={mapSearchFilterContext} hasRoute={mapSearchHasRoute}
+            onOpenEmpty={openMapBooth} onClose={closeMapSearch}>
             {selected && <div className="live-field-list-tools"><span>已选 {selectedBoothCount} 个摊位 · {selected.size} 项需求</span>
               <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>}
             {combinedDemand()}
@@ -3463,9 +3553,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           if (sheet || item !== tab || !listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
             statusFilter={purchaseFilter}
-            nativeTap={!inDeferred && trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
+            nativeTap={trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
             onToggleStatus={key => { clearListFocus(); setPurchaseFilter(current => cyclePurchaseStatusFilter(current, key)); }}
             onClearStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
+            deferred={item === 'tasks' && preferences.deferral.enabled && !routeDraftState ? {
+              active: inDeferred,
+              count: deferredSummary.count,
+              dueCount: deferredSummary.dueCount,
+              onToggle: toggleDeferred,
+            } : undefined}
             mine={item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);
@@ -3483,7 +3579,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 setFocusedTodoBooth(undefined);
                 setTodoRouteSort(routeId ? { mode: 'manual', routeId } : { mode: 'off' });
               },
-            } : undefined}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldPurchaseFilterMenu>;
+            } : undefined}>{openMenu => button(openMenu)}</FieldPurchaseFilterMenu>;
           return menu;
         })}
       </nav>

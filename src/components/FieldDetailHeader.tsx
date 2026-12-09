@@ -76,8 +76,17 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
   }, [open]);
 
   const circleName = titleCircleName?.trim();
+  const boothCode = titleCode?.trim();
   const safeHref = normalizeBoothInfoUrl(titleHref);
   const hasTitleLink = Boolean(circleName && safeHref);
+  // Booth code + circle name render as an anchor capsule followed by the name.
+  // Without a circle name the caller's plain title remains the fallback.
+  const structured = Boolean(circleName && (boothCode || safeHref));
+  const code = boothCode && <>
+    <span className="field-detail-title-code">{boothCode}</span>
+    {/* Keeps the accessible name identical to the plain "code · name" title. */}
+    <span className="field-detail-title-sep"> · </span>
+  </>;
 
   return <header className="field-booth-detail-header">
     <button type="button" data-no-swipe className="field-detail-header-close" onClick={onClose} aria-label={closeLabel}>
@@ -87,9 +96,9 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
       <span>{subtitle}</span><FieldPriorityPill priority={priority} />{subtitleEnd}
     </small>}
     {status && <div className="field-detail-header-status" data-no-swipe>{status}</div>}
-    <h2 id={titleId} title={title} data-has-link={hasTitleLink || undefined}>
+    <h2 id={titleId} title={title} data-has-link={hasTitleLink || undefined} data-structured={structured || undefined}>
       {hasTitleLink && safeHref ? <>
-        {titleCode && <span className="field-detail-title-code">{titleCode} · </span>}
+        {code}
         <a href={safeHref} target="_blank" rel="noopener noreferrer" data-no-swipe className="field-detail-circle-link"
           onPointerDown={event => event.stopPropagation()}
           onClick={event => {
@@ -100,8 +109,11 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
             }
           }}>
           <span className="field-detail-circle-link-text">{circleName}</span>
-          <ExternalLink size={14} aria-hidden="true" />
+          <span className="field-detail-circle-link-icon" aria-hidden="true"><ExternalLink size={13} /></span>
         </a>
+      </> : structured ? <>
+        {code}
+        <span className="field-detail-title-name">{circleName}</span>
       </> : title}
     </h2>
     {actions.length > 0 && <div className="field-detail-menu" ref={menu} data-no-swipe

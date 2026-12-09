@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  isFieldRouteArrowStyleEqual, parseFieldRouteArrowStyle, requestFieldRouteRpc,
-  serializeFieldRouteArrowStyle, type FieldRouteArrowStyle,
+  isFieldRouteArrowStyleEqual, parseFieldRouteArrowStyle, readDeviceRouteCurveOverrides, requestFieldRouteRpc,
+  serializeFieldRouteArrowStyle, withDeviceRouteStyleFields, writeDeviceRouteCurveOverride, type FieldRouteArrowStyle,
 } from './field-route-arrow-style.ts';
 import {
   duplicateFieldRouteDraft, fieldRouteLibraryKeys, readFieldRouteLibrary, resolveFieldRouteIntrinsicStyle,
@@ -58,7 +58,7 @@ export function extractLegacyLocalRoutesForMigration(storage: Pick<Storage, 'get
     const stableId = deterministicMigrationUuid(seed);
     return { clientRouteKey: route.id.length <= 200 ? route.id : stableId, id: isAccountId(route.id) ? route.id : stableId,
       // The library reader keeps the first occurrence of each boothId on this map.
-      mapId: route.mapId, name: route.name, stops: sharedStops(route.stops.slice(0, 500)), style: resolveFieldRouteIntrinsicStyle(route, personalDefaultStyle) };
+      mapId: route.mapId, name: route.name, stops: sharedStops(route.stops.slice(0, 500)), style: serializeFieldRouteArrowStyle(resolveFieldRouteIntrinsicStyle(route, personalDefaultStyle)) };
   });
 }
 
@@ -75,7 +75,7 @@ function record(raw: unknown): Record<string, unknown> {
   return raw as Record<string, unknown>;
 }
 
-function cloudRoute(raw: unknown): FieldSavedRoute {
+function cloudRoute(raw: unknown, deviceCurves?: Readonly<Record<string, Partial<FieldRouteArrowStyle>>>): FieldSavedRoute {
   const r = record(raw);
   const stops = readFieldRouteStops(r.stops);
   if (!isAccountId(r.id) || !isAccountId(r.mapId) || !isAccountId(r.ownerUserId) ||
@@ -84,17 +84,20 @@ function cloudRoute(raw: unknown): FieldSavedRoute {
     typeof r.usePersonalStyle !== 'boolean' || !Array.isArray(r.stops) || !stops.length || stops.length !== r.stops.length ||
     stops.some(stop => stop.mapId !== r.mapId) || !isAccountId(r.createdBy) || !isAccountId(r.updatedBy) ||
     typeof r.createdAt !== 'string' || typeof r.updatedAt !== 'string') throw new Error('云端路线内容无法核对。');
+  const rawStyle = record(r.style);
+  const parsedStyle = parseFieldRouteArrowStyle(rawStyle);
+  const style = deviceCurves?.[r.id] ? withDeviceRouteStyleFields(parsedStyle, rawStyle, deviceCurves[r.id]) : parsedStyle;
   return { id: r.id, mapId: r.mapId, name: r.name, stops: stops.map(stop => ({ ...stop, visited: false })),
-    style: parseFieldRouteArrowStyle(record(r.style)), visibility: r.visibility, ownerUserId: r.ownerUserId, ownerName: r.ownerName,
+    style, visibility: r.visibility, ownerUserId: r.ownerUserId, ownerName: r.ownerName,
     version: r.version, usePersonalStyle: r.usePersonalStyle, createdBy: r.createdBy, updatedBy: r.updatedBy,
     createdAt: r.createdAt, updatedAt: r.updatedAt };
 }
 
-export function parseFieldCloudRoutesSnapshot(raw: unknown): FieldCloudRoutesSnapshot {
+export function parseFieldCloudRoutesSnapshot(raw: unknown, deviceCurves?: Readonly<Record<string, Partial<FieldRouteArrowStyle>>>): FieldCloudRoutesSnapshot {
   const s = record(raw);
   if (!Array.isArray(s.routes) || typeof s.canManageRouteVisibility !== 'boolean' || typeof s.canDeleteRoutes !== 'boolean' ||
     typeof s.isTeamAdmin !== 'boolean') throw new Error('云端路线权限无法核对。');
-  const routes = s.routes.map(cloudRoute);
+  const routes = s.routes.map(item => cloudRoute(item, deviceCurves));
   if (new Set(routes.map(r => r.id)).size !== routes.length) throw new Error('云端路线编号重复。');
   return { routes, canManageRouteVisibility: s.canManageRouteVisibility, canDeleteRoutes: s.canDeleteRoutes, isTeamAdmin: s.isTeamAdmin,
     personalDefaultStyle: s.personalDefaultStyle === null ? null : parseFieldRouteArrowStyle(record(s.personalDefaultStyle)) };
@@ -154,7 +157,10 @@ function call(live: Session, name: string, args: Record<string, unknown>) {
 }
 
 async function readSnapshot(live: Session) {
-  return parseFieldCloudRoutesSnapshot(await call(live, 'list_field_routes', { p_event_day: live.scope.eventDay ?? null }));
+  return parseFieldCloudRoutesSnapshot(
+    await call(live, 'list_field_routes', { p_event_day: live.scope.eventDay ?? null }),
+    readDeviceRouteCurveOverrides(live.scope.userId),
+  );
 }
 
 async function migrate(live: Session, projectRef: string, mapIds: ReadonlySet<string>, base: FieldRouteArrowStyle) {
@@ -322,13 +328,15 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
 
   async function saveRoute(draft: FieldRouteDraft): Promise<{ ok: true; route: FieldSavedRoute } | Failure> {
     const result = await mutate(async live => {
+      const intrinsicStyle = resolveFieldRouteIntrinsicStyle(draft, options.personalDefaultStyle);
       const args = { p_route_id: draft.id, p_event_map_id: draft.mapId, p_name: draft.name,
-        p_stops: sharedStops(draft.stops), p_style: resolveFieldRouteIntrinsicStyle(draft, options.personalDefaultStyle),
+        p_stops: sharedStops(draft.stops), p_style: serializeFieldRouteArrowStyle(intrinsicStyle),
         p_visibility: draft.visibility ?? 'shared', p_expected_version: draft.isNew || !draft.version ? null : versionArg(draft.version),
         p_use_personal_style: draft.usePersonalStyle ?? null };
       const key = 'save:' + draft.id;
       const data = await call(live, 'save_field_route', { ...args, p_operation_id: operationFor(live, key, args) });
-      const route = cloudRoute(record(data).route);
+      writeDeviceRouteCurveOverride(userId, draft.id, intrinsicStyle);
+      const route = cloudRoute(record(data).route, { [draft.id]: intrinsicStyle });
       if (route.id !== draft.id || route.mapId !== draft.mapId) throw new Error('保存路线的结果无法核对。');
       live.attempts.delete(key);
       const routes = live.snapshot.routes;
@@ -353,6 +361,7 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
         throw cause;
       }
       live.attempts.delete(key);
+      writeDeviceRouteCurveOverride(userId, routeId, undefined);
       live.snapshot = { ...live.snapshot, routes: live.snapshot.routes.filter(r => r.id !== routeId) };
     });
     return result.ok ? { ok: true } : result;
@@ -374,7 +383,7 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
     while (names.includes(`路线${index}`)) index++;
     return { id: operationId(), isNew: true, mapId, stops: stops.filter(s => s.mapId === mapId).map(s => ({ ...s, visited: false })),
       name: `路线${index}`, visibility: 'shared', usePersonalStyle: false,
-      style: serializeFieldRouteArrowStyle(options.personalDefaultStyle) };
+      style: parseFieldRouteArrowStyle(options.personalDefaultStyle) };
   }
   return { ...snapshot, ready: readyScope === scope, unavailable: unavailableScope === scope,
     loading: current?.loading ?? Boolean(enabled && client && isAccountId(userId)), saving: current?.saving ?? false,

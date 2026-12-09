@@ -4,8 +4,8 @@ import { readFieldRouteStops, type FieldRouteScope, type FieldRouteStop } from '
 import {
   FIELD_ROUTE_ARROW_STYLE_KEYS,
   defaultFieldRouteArrowStyle,
+  parseFieldRouteArrowStyle,
   resolveFieldRouteArrowStyle,
-  serializeFieldRouteArrowStyle,
   parseFieldRouteArrowStyleOverride,
   updateFieldRouteArrowStyleOverride,
   type FieldRouteArrowStyle,
@@ -43,7 +43,7 @@ export type FieldRouteDraft = FieldSavedRoute & {
 };
 
 export function resolveFieldRouteIntrinsicStyle(route: FieldSavedRoute, fallbackBase = defaultFieldRouteArrowStyle): FieldRouteArrowStyle {
-  return serializeFieldRouteArrowStyle(route.style ?? resolveFieldRouteArrowStyle(fallbackBase, route.styleOverride));
+  return parseFieldRouteArrowStyle(route.style ?? resolveFieldRouteArrowStyle(fallbackBase, route.styleOverride));
 }
 
 export function duplicateFieldRouteDraft(source: FieldSavedRoute, existingNames: readonly string[],
@@ -63,7 +63,7 @@ export function duplicateFieldRouteDraft(source: FieldSavedRoute, existingNames:
 
 function savedRouteFields(route: Partial<FieldSavedRoute>) {
   return {
-    ...(route.style && typeof route.style === 'object' ? { style: serializeFieldRouteArrowStyle(route.style) } : {}),
+    ...(route.style && typeof route.style === 'object' ? { style: parseFieldRouteArrowStyle(route.style) } : {}),
     ...(route.visibility === 'shared' || route.visibility === 'private' ? { visibility: route.visibility } : {}),
     ...(typeof route.usePersonalStyle === 'boolean' ? { usePersonalStyle: route.usePersonalStyle } : {}),
     ...(typeof route.ownerUserId === 'string' ? { ownerUserId: route.ownerUserId } : {}),

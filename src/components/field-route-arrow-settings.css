@@ -435,6 +435,31 @@
   padding-top: 7px;
 }
 
+/* ── Collinear detour group (direction + curvature) ─────────────────────── */
+.field-route-style-collinear {
+  gap: 7px;
+}
+.field-route-style-editor.is-compact .field-route-style-collinear {
+  gap: 5px;
+}
+.field-route-style-collinear .field-route-style-slider-row {
+  padding-top: 1px;
+}
+.field-route-style-slider-row[data-straight] output,
+.field-route-style-group__status[data-straight] {
+  color: var(--ui-ink-muted);
+}
+.field-route-style-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ui-ink-muted);
+  text-wrap: pretty;
+}
+.field-route-style-editor.is-compact .field-route-style-hint {
+  font-size: 10.5px;
+}
+
 /* ── Conditional slider row (start cap size) ────────────────────────────── */
 .field-route-style-slider-row {
   display: grid;
@@ -660,17 +685,19 @@
 .field-route-style-preview {
   display: grid;
   place-items: center;
-  padding: 14px 12px;
+  padding: 6px 12px;
   background: #ffffff;
   border: 1px solid #d8dbd6;
   border-radius: var(--ui-r-sm);
 }
+/* Three booths in a row; the band leaves room for the detour to bend up or down without clipping. */
 .field-route-style-preview svg {
   display: block;
   width: 100%;
   max-width: 260px;
   height: auto;
-  aspect-ratio: 260 / 72;
+  aspect-ratio: 260 / 96;
+  overflow: visible;
 }
 .field-route-style-preview__label {
   font-size: 12px;

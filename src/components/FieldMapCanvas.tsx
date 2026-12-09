@@ -1,8 +1,8 @@
-import { memo, useMemo, useState, type MouseEvent } from 'react';
+import { memo, useMemo, useState, type CSSProperties, type MouseEvent } from 'react';
 import { boothHitPolygon, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
-import { defaultFieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
+import { defaultFieldRouteArrowStyle, fieldRouteCollinearCurveSetting } from '../lib/field-route-arrow-style.ts';
 import {
   fieldRouteArrowEndpoints,
   fieldRouteArrowMetrics,
@@ -14,6 +14,27 @@ import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
 
 export interface FieldMapBackground { url?: string; width: number; height: number; opacity: number }
+
+export interface FieldMapHighlightPaint {
+  /** Original `#rrggbb` / `#rrggbbaa` fill, kept verbatim so the user opacity is preserved. */
+  fill: string;
+  /** Opaque `#rrggbb` base color used for the same-hue inner frame. */
+  stroke: string;
+  /** Fill alpha in 0–1. */
+  alpha: number;
+  /** Frame alpha: floored so faint fills stay identifiable, capped so dense fills keep a visible edge. */
+  strokeOpacity: number;
+}
+
+const HIGHLIGHT_HEX = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i;
+
+/** Shared by the live map and the settings preview so both render the same fill + frame language. */
+export function fieldMapHighlightPaint(color: string | undefined): FieldMapHighlightPaint | undefined {
+  const match = color ? HIGHLIGHT_HEX.exec(color) : null;
+  if (!color || !match) return undefined;
+  const alpha = match[2] ? parseInt(match[2], 16) / 255 : 1;
+  return { fill: color, stroke: `#${match[1]}`, alpha, strokeOpacity: Math.max(0.55, Math.min(0.95, alpha + 0.35)) };
+}
 
 interface Props {
   map: EventMapSnapshot;
@@ -53,10 +74,18 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
     if (hit) open(joinedByHalf.get(hit.id)?.code ?? hit.code, event.currentTarget);
   }
 
-  function shape(unit: BoothUnit, fill: string | undefined) {
+  const painted = Boolean(managed || routeCodes);
+
+  function shape(unit: BoothUnit, fill: string | undefined, paint: FieldMapHighlightPaint | undefined) {
     const area = unit.hitArea;
     const polygon = boothHitPolygon(area);
-    const appearance = { style: managed || routeCodes ? { fill: fill ?? 'transparent' } : undefined, 'data-field-shape': true };
+    // The frame color travels as custom properties so stylesheet hover/focus strokes still win.
+    const style: CSSProperties | undefined = painted ? paint ? {
+      fill: paint.fill,
+      '--field-highlight-stroke': paint.stroke,
+      '--field-highlight-stroke-opacity': paint.strokeOpacity.toFixed(2),
+    } as CSSProperties : { fill: fill ?? 'transparent' } : undefined;
+    const appearance = { style, 'data-field-shape': true, 'data-field-highlighted': painted && paint ? 'true' : undefined };
     return polygon ? <polygon key={unit.id} {...appearance} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
       : <rect key={unit.id} {...appearance} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height}
         rx={published ? undefined : 12} vectorEffect={published || managed ? 'non-scaling-stroke' : undefined} />;
@@ -71,15 +100,16 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
         const fill = routeCodes
           ? routeStop ? highlight?.(code) ?? (routeStop === 'current' ? '#d6362c96' : '#d66b4152') : undefined
           : highlight?.(code);
+        const paint = fieldMapHighlightPaint(fill);
         return <g key={unit.id} data-field-booth={code} data-field-route-stop={routeStop}
           className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`} role="button" tabIndex={0}
           aria-label={`${code}${joined ? '，合摊' : ''}，${requestLabel?.(code) ?? `${requestCount(code)} 项需求`}`} onClick={event => clickBooth(event, code)}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } }}>
           {joined ? <>
-            {joined.halves.map(half => shape(half, fill))}
+            {joined.halves.map(half => shape(half, fill, paint))}
             <rect className="field-booth-joined-outline" x={area.x * width} y={area.y * height} width={area.width * width}
               height={area.height * height} vectorEffect="non-scaling-stroke" />
-          </> : shape(unit, fill)}
+          </> : shape(unit, fill, paint)}
         </g>;
       })}</>;
 });
@@ -113,11 +143,17 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   const arrowStyle = route?.arrowStyle ?? defaultFieldRouteArrowStyle;
   const routeScale = pixelsPerUnit || 1;
   const arrowMetrics = fieldRouteArrowMetrics(arrowStyle);
-  const routeLines = useMemo(() => routeGeometry?.segments.flatMap(segment => {
-    const endpoints = fieldRouteArrowEndpoints(segment, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels);
-    const shapes = fieldRouteSegmentShapes(endpoints, canvas, routeScale, arrowStyle);
-    return shapes ? [{ index: segment.index, ...shapes }] : [];
-  }), [routeGeometry, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels]);
+  const routeLines = useMemo(() => {
+    if (!routeGeometry) return undefined;
+    // Styles stored before the collinear fields existed (or cloud copies without them) curve with the defaults.
+    const curve = fieldRouteCollinearCurveSetting(arrowStyle);
+    const shapeStyle = { ...arrowStyle, collinearCurveDirection: curve.direction, collinearCurveAmount: curve.amount };
+    return routeGeometry.segments.flatMap(segment => {
+      const endpoints = fieldRouteArrowEndpoints(segment, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels);
+      const shapes = fieldRouteSegmentShapes(endpoints, canvas, routeScale, shapeStyle, segment.collinear);
+      return shapes ? [{ index: segment.index, ...shapes }] : [];
+    });
+  }, [routeGeometry, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels]);
 
   const startCapFill = arrowStyle.startCapColor ?? arrowStyle.color;
   const arrowHeadFill = arrowStyle.arrowHeadColor ?? arrowStyle.color;
@@ -147,11 +183,14 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
         data-field-route-start-cap-size={arrowStyle.startCapSize}
         data-field-route-start-cap-color={startCapFill}
         data-field-route-pattern={arrowStyle.pattern}>
-        {routeLines.map(({ index, x1, y1, x2, y2, strokeWidth, arrowHeadPath, startCap }) => {
+        {routeLines.map(({ index, x1, y1, x2, y2, strokeWidth, arrowHeadPath, startCap, curvePath }) => {
           const dash = arrowStyle.pattern === 'dashed' ? `${strokeWidth * 3} ${strokeWidth * 2.4}` : undefined;
           return <g key={index} data-field-route-segment={index}>
-            <line x1={x1} y1={y1} x2={x2} y2={y2}
-              stroke={arrowStyle.color} strokeWidth={strokeWidth} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
+            {curvePath
+              ? <path d={curvePath} fill="none" stroke={arrowStyle.color} strokeWidth={strokeWidth} strokeDasharray={dash}
+                vectorEffect="non-scaling-stroke" data-field-route-curve="true" />
+              : <line x1={x1} y1={y1} x2={x2} y2={y2}
+                stroke={arrowStyle.color} strokeWidth={strokeWidth} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />}
             {startCap?.kind === 'circle' && <circle data-field-route-start-cap="circle"
               cx={startCap.cx} cy={startCap.cy} r={startCap.r} fill={startCapFill} />}
             {startCap?.kind === 'square' && <polygon data-field-route-start-cap="square"

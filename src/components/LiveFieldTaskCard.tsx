@@ -157,9 +157,12 @@ export default function LiveFieldTaskCard({
     const state = states?.get(row.taskId);
     return state?.purchase || state?.boothPurchase || (state?.resultStatus ?? row.resultStatus) !== 'not_recorded';
   });
+  const shortageTone: 'unavailable' | 'partial' | undefined = pendingAllocation ? 'partial'
+    : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'partial') ? 'partial'
+    : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'unavailable') ? 'unavailable' : undefined;
   const shortageLabel = pendingAllocation ? '少货 · 待分配'
-    : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'partial') ? '少货'
-    : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'unavailable') ? '无货' : '';
+    : shortageTone === 'partial' ? '少货'
+    : shortageTone === 'unavailable' ? '无货' : '';
   const products = summary.products.map(({ name, unitPriceMinor, quantity }) =>
     `${name} ${unitPriceMinor === null ? '—' : yen.format(unitPriceMinor)} ×${quantity}`).join(' · ');
   const total = summary.totalMinor !== null ? yen.format(summary.totalMinor)
@@ -522,7 +525,7 @@ export default function LiveFieldTaskCard({
     </button>;
   }
 
-  return <article className="live-field-task" data-no-swipe data-check={showCheckbox} data-check-side={preferences.checkSide}
+  return <article className="live-field-task" data-no-swipe data-density={preferences.density} data-check={showCheckbox} data-check-side={preferences.checkSide}
     data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-result={status} aria-busy={busy || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || !(activeDirection || menuVisible)) return;
@@ -564,11 +567,14 @@ export default function LiveFieldTaskCard({
               {...bodyGesture}>
               <strong className="live-field-task__title"><span className="live-field-task__heading">{task.boothCode}</span>
                 <FieldPriorityPill priority={priority} />
-                {task.boothName && <span className="live-field-task__circle">{task.boothName}</span>}</strong>
+                {task.boothName && <span className="live-field-task__circle">{task.boothName}</span>}
+                {shortageLabel && <span className="live-field-task__shortage" data-tone={shortageTone}
+                  aria-label={shortageLabel} title={shortageLabel}>
+                  {preferences.density === 'minimal' && pendingAllocation ? '待分配' : shortageLabel}
+                </span>}</strong>
               <span className="live-field-task__products">{products}</span>
               <span className="live-field-task__total"><span>合计</span> {total}</span>
-              {(shortageLabel || provisionalLabel || deferredLabel || purchaseSyncLabel) && <span className="live-field-task__flags">
-                {shortageLabel && <span>{shortageLabel}</span>}
+              {(provisionalLabel || deferredLabel || purchaseSyncLabel) && <span className="live-field-task__flags">
                 {provisionalLabel && <span>{provisionalLabel}</span>}
                 {deferredLabel && <span><Clock size={13} aria-hidden="true" />{deferredLabel}</span>}
                 {purchaseSyncLabel && <span>{purchaseSyncLabel}</span>}

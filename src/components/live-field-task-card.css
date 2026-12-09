@@ -4,6 +4,13 @@
   --task-line: var(--ui-border-subtle);
   --task-check-size: 44px;
   --task-image-size: clamp(48px, 14vw, 67px);
+  /* Density tiers only retune these variables (see the end of this file).
+     `--task-min-height` is a floor, so flags can still grow the card. */
+  --task-min-height: 76px;
+  --task-row-pad-block: 6px;
+  --task-body-gap: 2px;
+  --task-title-size: 15px;
+  --task-more-size: 44px;
   color: var(--task-ink);
 }
 
@@ -47,7 +54,7 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  min-height: 76px;
+  min-height: var(--task-min-height);
   border: 1px solid var(--task-line);
   border-inline-start: 3px solid var(--ui-warn-border);
   border-radius: 13px;
@@ -80,7 +87,9 @@
   background: var(--ui-surface-base);
 }
 .live-field-task[data-result='recorded'] .live-field-task__thumbnail { filter: grayscale(1); }
-.live-field-task[data-result='recorded'] .live-field-task__title { text-decoration: line-through; }
+/* Strike only the booth text: a decoration set on the title row would
+   propagate into the shortage pill and could not be cancelled there. */
+.live-field-task[data-result='recorded'] :is(.live-field-task__heading, .live-field-task__circle) { text-decoration: line-through; }
 
 
 .live-field-task[data-selected='true'] .live-field-task__face {
@@ -158,7 +167,7 @@
   align-items: center;
   min-width: 0;
   gap: 5px;
-  padding: 6px 7px;
+  padding: var(--task-row-pad-block) 7px;
 }
 
 .live-field-task[data-check='true'][data-check-side='left'] .live-field-task__row {
@@ -289,7 +298,7 @@
   flex: 1 1 0;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 2px;
+  gap: var(--task-body-gap);
   min-width: 0;
   padding: 0 1px;
   border-radius: 7px;
@@ -303,8 +312,37 @@
   align-items: baseline;
   gap: 6px;
   min-width: 0;
-  font-size: 15px;
+  overflow: hidden;
+  font-size: var(--task-title-size);
   line-height: 1.3;
+}
+
+/* Shortage status sits on the title row, pinned to the end so a long circle
+   name ellipsizes instead of pushing the pill out of view. */
+.live-field-task__shortage {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-self: center;
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.live-field-task__shortage[data-tone='unavailable'] {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
 }
 
 .live-field-task__heading,
@@ -320,6 +358,10 @@
 .live-field-task__heading {
   flex: 0 0 auto;
   max-width: 58%;
+}
+
+.live-field-task__circle {
+  flex: 1 1 0;
 }
 
 .live-field-task__products {
@@ -364,7 +406,7 @@
   flex: 0 0 44px;
   place-items: center;
   width: 44px;
-  height: 44px;
+  height: var(--task-more-size);
   border-radius: 9px;
   background: transparent;
   color: var(--task-muted);
@@ -442,6 +484,144 @@
   justify-content: center;
   text-align: center;
   overflow-wrap: anywhere;
+}
+
+/* ── Card height tiers ──────────────────────────────────────────────────────
+   standard 76 · medium 64 · compact 52 · minimal 42 (minimum heights).
+   Every tier keeps whole text lines: rows are removed, never clipped. */
+.live-field-task[data-density='medium'] {
+  --task-min-height: 64px;
+  --task-image-size: 48px;
+  --task-row-pad-block: 4px;
+  --task-body-gap: 1px;
+  --task-title-size: 14px;
+}
+
+.live-field-task[data-density='compact'] {
+  --task-min-height: 52px;
+  --task-image-size: 40px;
+  --task-row-pad-block: 3px;
+  --task-body-gap: 2px;
+  --task-title-size: 14px;
+}
+
+.live-field-task[data-density='minimal'] {
+  --task-min-height: 42px;
+  --task-image-size: 32px;
+  --task-row-pad-block: 2px;
+  --task-body-gap: 0px;
+  --task-title-size: 14px;
+  --task-more-size: 36px;
+}
+
+/* Short tiers: the checkbox keeps its 44px-wide hit area and spans the full
+   card height instead of forcing a 44px-tall row. */
+.live-field-task:is([data-density='compact'], [data-density='minimal']) .live-field-task__check {
+  align-self: stretch;
+  height: auto;
+}
+
+.live-field-task:is([data-density='compact'], [data-density='minimal']) .live-field-task__thumbnail > span {
+  display: none;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__thumbnail {
+  border-radius: 7px;
+}
+
+/* compact: title row + one line of "products … total". */
+.live-field-task:is([data-density='compact'], [data-density='minimal']) .live-field-task__body {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: baseline;
+}
+
+.live-field-task[data-density='compact'] .live-field-task__title,
+.live-field-task:is([data-density='compact'], [data-density='minimal']) .live-field-task__flags {
+  grid-column: 1 / -1;
+}
+
+.live-field-task:is([data-density='compact'], [data-density='minimal']) .live-field-task__total {
+  justify-self: end;
+  text-align: end;
+}
+
+/* minimal: one line of "booth · priority · circle … shortage | total". */
+.live-field-task[data-density='minimal'] .live-field-task__title {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__total {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__products {
+  display: none;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__heading {
+  flex: 0 0 auto;
+  max-width: 52%;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__shortage {
+  padding: 0 5px;
+  font-size: 10.5px;
+}
+
+/* Keep "合计" for screen readers while the single line saves width. */
+.live-field-task[data-density='minimal'] .live-field-task__total > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__flags {
+  margin-top: 1px;
+  margin-bottom: 2px;
+}
+
+/* Swipe rails follow the shorter face: single-line labels, smaller icons. */
+.live-field-task:is([data-density='compact'], [data-density='minimal']) .live-field-task__rail .live-field-task__action {
+  gap: 2px;
+  padding: 3px 4px;
+}
+
+.live-field-task:is([data-density='compact'], [data-density='minimal']) .live-field-task__rail .live-field-task__action > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__rail {
+  padding: 3px;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__rail .live-field-task__action {
+  min-height: 0;
+  height: 100%;
+  gap: 1px;
+  padding: 2px 4px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.live-field-task[data-density='minimal'] .live-field-task__rail .live-field-task__action > svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* The inline time wheel needs the standard height; grow the face while the
+   deferral rail is mounted instead of clipping the wheel. */
+.live-field-task:is([data-density='medium'], [data-density='compact'], [data-density='minimal'])
+  .live-field-task__slide:has(> .live-field-task__rail[data-mode='defer']) .live-field-task__face {
+  min-height: 76px;
 }
 
 @media (prefers-reduced-motion: reduce) {
