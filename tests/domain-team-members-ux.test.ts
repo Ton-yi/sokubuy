@@ -51,18 +51,20 @@ test('team route switches keep native switch semantics and escape the global inp
   assert.doesNotMatch(stripComments(css), /#[0-9a-f]{3,8}\b/i, 'team page colours resolve through --ui-* tokens');
 });
 
-test('team member editor keeps pending-retry, conflict and accessibility contracts', () => {
+test('team member editor keeps pending-retry, conflict and inline single-row accessibility contracts', () => {
   const source = read('src/components/TeamMembers.tsx');
   assert.match(source, /`stallrun-team-member-attempt\.v1:\$\{projectRef\}:\$\{userId\}:\$\{teamId\}`/);
   assert.match(source, /window\.sessionStorage\.setItem\(key, JSON\.stringify\(attempt\)\)/);
   assert.match(source, /void execute\(\{ \.\.\.change, id: operationId\(\), revision: roster\.revision \}\)/);
   assert.match(source, /\(!retry && isConflictCode\(cause\.code\)\)/);
   assert.match(source, /aria-label=\{`查看 \$\{member\.displayName\} 的成员名片`\}/);
-  assert.match(source, /aria-label=\{`管理 \$\{member\.displayName\}`\} aria-expanded=\{Boolean\(activeEdit\)\}/);
-  assert.doesNotMatch(source, /<select value=\{activeEdit\.role\}/, 'role editing uses the segmented radio picker');
-  assert.match(source, /<input type="radio" name=\{`\$\{panelId\}-role`\}/);
-  assert.match(source, /同步将该成员在已加入活动中升为活动管理者/);
-  assert.match(source, /className="team-danger-zone"/);
+  assert.doesNotMatch(source, /<option value="admin">/, 'role editing does not use a select dropdown');
+  assert.doesNotMatch(source, /className="team-member-panel"/, 'role editing stays inline on one row without an expanding panel');
+  assert.match(source, /className="team-role-inline" role="radiogroup" aria-label=\{`\$\{member\.displayName\} 的团队角色`\}/);
+  assert.match(source, /<input type="radio" name=\{`\$\{uid\}-role-\$\{member\.userId\}`\}/);
+  assert.match(source, /syncEventLead: true/);
+  assert.match(source, /className="team-member-remove"[^>]*aria-label=\{`将 \$\{member\.displayName\} 移出团队`\}/);
+  assert.match(source, /className="team-member-confirm" role="group" aria-label=\{`确认将 \$\{member\.displayName\} 移出团队`\}/);
   assert.match(source, /className="team-transfer-toggle"[^>]*aria-expanded=\{Boolean\(transfer\)\}/);
 });
 
