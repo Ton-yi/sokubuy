@@ -14,6 +14,7 @@ import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import './field-map-search.css';
 
 const noEmptyBooths: readonly FieldChatBooth[] = [];
+const searchPlaceholder = '搜索摊位号、社团名或描述';
 
 const filterLabels: Record<FieldMapSearchFilter, string> = {
   all: '全部',
@@ -23,9 +24,22 @@ const filterLabels: Record<FieldMapSearchFilter, string> = {
   route: '当前路线',
 };
 
+// Compact chip text; the full wording stays in each chip's aria-label.
+const filterShortLabels: Record<FieldMapSearchFilter, string> = {
+  all: '全部',
+  todo: '待办',
+  high: '高优',
+  marked: '已标记',
+  route: '路线',
+};
+
 function focusedMapSearch() {
   const input = document.activeElement;
   if (input instanceof HTMLInputElement && input.hasAttribute('data-field-map-query')) return input;
+}
+
+function isMapSearchInput(target: EventTarget | null) {
+  return target instanceof Element && target.matches('input[data-field-map-query]');
 }
 
 export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
@@ -36,6 +50,16 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
   onClose: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  // Only a real keyboard activation (Enter / Space) hands focus to the input after
+  // opening; touch taps never focus it, so the soft keyboard waits for a second tap.
+  const focusOnOpen = useRef(false);
+
+  useEffect(() => {
+    if (!open) { focusOnOpen.current = false; return; }
+    if (!focusOnOpen.current) return;
+    focusOnOpen.current = false;
+    input.current?.focus();
+  }, [open]);
 
   function close() {
     focusedMapSearch()?.blur();
@@ -43,21 +67,28 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
   }
 
   function clear() {
+    const typing = focusedMapSearch() === input.current && Boolean(input.current);
     onQuery('');
-    if (open) input.current?.focus();
+    // Never summon the keyboard from a clear; only keep it if it was already up.
+    if (open && typing) input.current?.focus();
   }
 
-  return <form className="live-field-map-search-bar" role="search" aria-label="搜索地图摊位"
+  return <form className="live-field-map-search-bar" role="search" aria-label="搜索地图摊位" data-open={open || undefined}
     onSubmit={event => { event.preventDefault(); onOpen(); focusedMapSearch()?.blur(); }}
     onKeyDown={event => {
       if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     }}>
-    <label>
+    {open ? <label>
       <Search size={20} aria-hidden="true" />
       <input ref={input} type="search" inputMode="search" enterKeyHint="search" autoComplete="off" maxLength={300} data-field-map-query data-field-park-nav
-        aria-label="搜索摊位号、社团名或描述" placeholder="搜索摊位号、社团名或描述" value={query}
-        onFocus={onOpen} onClick={onOpen} onChange={event => onQuery(event.target.value)} />
-    </label>
+        aria-label={searchPlaceholder} placeholder={searchPlaceholder} value={query}
+        onFocus={onOpen} onChange={event => onQuery(event.target.value)} />
+    </label> : <button type="button" className="live-field-map-search-trigger" aria-label={searchPlaceholder}
+      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') focusOnOpen.current = true; }}
+      onClick={onOpen}>
+      <Search size={20} aria-hidden="true" />
+      <span className="live-field-map-search-trigger__text" data-placeholder={query ? undefined : true}>{query || searchPlaceholder}</span>
+    </button>}
     {query && <button type="button" className="live-field-map-search-clear" aria-label="清空搜索文字"
       // Keep the soft keyboard up: clearing must not blur the focused input.
       onPointerDown={event => event.preventDefault()} onClick={clear}>
@@ -85,14 +116,16 @@ export function FieldMapSearchResults({
 }) {
   const panel = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const top = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
   const gripPress = useRef<{ id: number; y: number }>(undefined);
+  // 'all' is the implicit "no chip pressed" state; there is no visible tab for it.
   const [quickFilter, setQuickFilter] = useState<FieldMapSearchFilter>('all');
   const [peek, setPeek] = useState<number | null>(null);
+  const [typing, setTyping] = useState(() => Boolean(focusedMapSearch()));
 
   const counts = useMemo(() => countFieldMapSearchFilters(groups, emptyBooths, query, boothForGroup, filterContext),
     [groups, emptyBooths, query, boothForGroup, filterContext]);
-  const showRoute = hasRoute || counts.route > 0;
+  const showRoute = hasRoute;
   const activeFilter: FieldMapSearchFilter = quickFilter === 'route' && !showRoute ? 'all' : quickFilter;
   const visible = useMemo(() => filterFieldMapBooths(groups, emptyBooths, query, boothForGroup, activeFilter, filterContext),
     [groups, emptyBooths, query, boothForGroup, activeFilter, filterContext]);
@@ -101,6 +134,7 @@ export function FieldMapSearchResults({
   const total = taskCount + emptyCount;
   const filtered = activeFilter !== 'all';
   const peeked = peek !== null;
+  const emptyText = filtered ? `「${filterLabels[activeFilter]}」下没有匹配的摊位` : query.trim() ? '没有符合条件的摊位' : '暂无可浏览的摊位';
 
   function close() {
     focusedMapSearch()?.blur();
@@ -115,8 +149,7 @@ export function FieldMapSearchResults({
 
   useEffect(() => {
     function reopen(event: Event) {
-      const target = event.target;
-      if (!(target instanceof Element) || !target.matches('input[data-field-map-query]')) return;
+      if (!isMapSearchInput(event.target)) return;
       setPeek(null);
       snap('high');
     }
@@ -128,17 +161,32 @@ export function FieldMapSearchResults({
     };
   }, [snap]);
 
+  // Typing state drives the CSS-only "lift to the search bar" height; no per-frame JS.
+  useEffect(() => {
+    function track(event: FocusEvent) {
+      const next = isMapSearchInput(event.type === 'focusin' ? event.target : event.relatedTarget);
+      setTyping(next);
+      if (next) setPeek(null);
+    }
+    document.addEventListener('focusin', track);
+    document.addEventListener('focusout', track);
+    return () => {
+      document.removeEventListener('focusin', track);
+      document.removeEventListener('focusout', track);
+    };
+  }, []);
+
   function requestClose() {
     focusedMapSearch()?.blur();
     snap('closed');
   }
 
-  // Lower the sheet to a compact strip (grip + quick filters) so the map stays visible.
+  // Lower the sheet to its single header row so the map stays visible.
   // Measured once per toggle; the motion itself is a pure transform transition.
   function collapse() {
     focusedMapSearch()?.blur();
-    const head = top.current;
-    setPeek(head ? Math.ceil(head.offsetTop + head.offsetHeight) : 112);
+    const row = head.current;
+    setPeek(row ? Math.ceil(row.offsetTop + row.offsetHeight) : 48);
   }
 
   function togglePeek() {
@@ -187,58 +235,44 @@ export function FieldMapSearchResults({
     if (press.y - event.clientY > 24) setPeek(null);
   }
 
-  const filters = FIELD_MAP_SEARCH_FILTERS.filter(filter => filter !== 'route' || showRoute);
+  const filters = FIELD_MAP_SEARCH_FILTERS.filter(filter => filter !== 'all' && (filter !== 'route' || showRoute));
 
   return <section ref={panel} className="live-field-map-results" aria-label="地图摊位列表"
-    data-peek={peeked || undefined}
+    data-peek={peeked || undefined} data-typing={typing || undefined}
     style={peeked ? { '--field-map-results-peek-visible': `${peek}px` } as CSSProperties : undefined}
     onPointerUp={sheetUp} onPointerCancel={() => { gripPress.current = undefined; }}>
-    <div className="live-field-map-results-header" data-field-sheet-grip onPointerDown={gripDown}>
-      <button type="button" className="live-field-map-results-close" data-no-swipe aria-label="退出摊位搜索" onClick={requestClose}><X size={16} /></button>
+    <div ref={head} className="live-field-map-results-header" data-field-sheet-grip onPointerDown={gripDown}>
       <span className="live-field-map-results-grip" aria-hidden="true" />
-      <button type="button" className="live-field-map-results-peek" data-no-swipe aria-expanded={!peeked}
-        aria-label={peeked ? '展开摊位列表' : '收起摊位列表，查看地图'} onClick={togglePeek}>
-        {peeked ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
-        <span>{peeked ? '展开' : '收起'}</span>
-      </button>
-    </div>
-    <div ref={top} className="live-field-map-results-top">
-      <div className="live-field-map-filters" role="group" aria-label="快捷筛选">
+      <button type="button" className="live-field-map-results-close" data-no-swipe aria-label="退出摊位搜索" onClick={requestClose}><X size={18} /></button>
+      <div className="live-field-map-filters" role="group" aria-label="快捷筛选" data-no-swipe>
         {filters.map(filter => {
           const pressed = activeFilter === filter;
           return <button key={filter} type="button" className="live-field-map-filter" data-filter={filter}
             aria-pressed={pressed} aria-label={`${filterLabels[filter]}，${counts[filter]} 个摊位`}
             onClick={() => chooseFilter(filter)}>
-            <span>{filterLabels[filter]}</span>
+            <span>{filterShortLabels[filter]}</span>
             <span className="live-field-map-filter__count" aria-hidden="true">{counts[filter]}</span>
           </button>;
         })}
       </div>
-      <div className="live-field-map-results-summary" role="status">
-        {total > 0 ? <>
-          <span className="live-field-map-results-summary__total">共 {total} 个摊位</span>
-          <span className="live-field-map-results-summary__detail">有任务 {taskCount} · 空摊位 {emptyCount}</span>
-        </> : <span className="live-field-map-results-summary__total" data-empty>
-          {filtered ? `「${filterLabels[activeFilter]}」下没有匹配的摊位` : query.trim() ? '没有符合条件的摊位' : '暂无可浏览的摊位'}
-        </span>}
-        {filtered && <button type="button" className="live-field-map-results-summary__clear" onClick={() => chooseFilter('all')}>清除筛选</button>}
-      </div>
+      <button type="button" className="live-field-map-results-peek" data-no-swipe aria-expanded={!peeked}
+        aria-label={peeked ? '展开摊位列表' : '收起摊位列表，查看地图'} onClick={togglePeek}>
+        {peeked ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+        <span>{peeked ? '展开' : '收起'}</span>
+      </button>
     </div>
+    {/* Screen-reader-only result count; the visual summary row is intentionally gone. */}
+    <p className="live-field-map-results-status" role="status">{total > 0 ? `共 ${total} 个摊位` : emptyText}</p>
     <div ref={scroller} className="live-field-map-results-scroll" inert={peeked} aria-hidden={peeked || undefined}>
       <div className="field-sheet-content">
       {children}
-      {taskCount > 0 && <div className="live-field-map-result-section" data-kind="task" onClick={handleTaskClick}>
-        <h3 className="live-field-map-section-head">
-          <span>有任务摊位</span>
-          <span className="live-field-map-section-head__count">{taskCount}</span>
-        </h3>
+      {taskCount > 0 && <div className="live-field-map-result-section" data-kind="task" role="group"
+        aria-label={`有任务摊位，${taskCount} 个`} onClick={handleTaskClick}>
         <FieldTodoRows groups={visible.groups} renderCard={renderCard} />
       </div>}
-      {emptyCount > 0 && <div className="live-field-map-result-section" data-kind="empty">
-        <h3 className="live-field-map-section-head" data-kind="empty">
-          <span>空摊位（无任务）</span>
-          <span className="live-field-map-section-head__count">{emptyCount}</span>
-        </h3>
+      {emptyCount > 0 && <div className="live-field-map-result-section" data-kind="empty" role="group"
+        aria-label={`空摊位（无任务），${emptyCount} 个`}>
+        {taskCount > 0 && <span className="live-field-map-results-divider" aria-hidden="true" />}
         <ul className="live-field-map-empty-booths">{visible.emptyBooths.map(booth =>
           <li key={fieldChatBoothKey(booth)}>
             <button type="button" className="live-field-map-empty-booth"
