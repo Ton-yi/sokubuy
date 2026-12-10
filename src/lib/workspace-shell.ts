@@ -111,6 +111,94 @@ export function resolveTargetEventSelection(
   return first ? { teamId: first.team_id, eventId: first.id } : null;
 }
 
+/** Default number of activities / teams listed in the sidebar context switcher. */
+export const SIDEBAR_CONTEXT_LIMIT = 10;
+
+type SwitcherEvent = Pick<EventRow, 'id' | 'status' | 'storedStatus' | 'starts_at' | 'effectiveStartsAt'>;
+type SwitcherTeam = Pick<TeamRow, 'id'>;
+
+export type SidebarSwitcherEvents<T> = {
+  items: T[];
+  /** Non-archived activities left out by the cap. */
+  hiddenCount: number;
+  /** Archived activities omitted from the switcher. */
+  archivedCount: number;
+  hasMore: boolean;
+};
+
+export type SidebarSwitcherTeams<T> = {
+  items: T[];
+  hiddenCount: number;
+  hasMore: boolean;
+};
+
+function normalizeSwitcherLimit(limit: number | undefined): number {
+  if (limit === undefined) return SIDEBAR_CONTEXT_LIMIT;
+  return Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : SIDEBAR_CONTEXT_LIMIT;
+}
+
+export function isArchivedSwitcherEvent(event: Pick<EventRow, 'status' | 'storedStatus'>): boolean {
+  return event.status === 'archived' || event.storedStatus === 'archived';
+}
+
+function switcherEventTime(event: SwitcherEvent): number | null {
+  const raw = event.effectiveStartsAt ?? event.starts_at;
+  if (!raw) return null;
+  const time = Date.parse(raw);
+  return Number.isFinite(time) ? time : null;
+}
+
+/** Keeps `selectedId` visible by swapping it in for the last capped slot while preserving order. */
+function capKeepingSelected<T extends { id: string }>(ordered: readonly T[], limit: number, selectedId?: string | null): T[] {
+  const head = ordered.slice(0, limit);
+  if (!selectedId || head.some(item => item.id === selectedId)) return head;
+  const selected = ordered.find(item => item.id === selectedId);
+  if (!selected) return head;
+  return [...head.slice(0, Math.max(0, limit - 1)), selected];
+}
+
+/**
+ * Sidebar activity switcher: archived activities are left to the full directory, the rest are
+ * ordered most recent first (`effectiveStartsAt ?? starts_at` descending; undated activities follow
+ * in their original order) and capped to `limit`. The currently open activity always stays listed.
+ */
+export function selectSidebarSwitcherEvents<T extends SwitcherEvent>(
+  events: readonly T[],
+  options: { selectedEventId?: string | null; limit?: number } = {},
+): SidebarSwitcherEvents<T> {
+  const limit = normalizeSwitcherLimit(options.limit);
+  const selectedId = options.selectedEventId ?? undefined;
+  const visible: T[] = [];
+  let archivedCount = 0;
+  for (const event of events) {
+    if (isArchivedSwitcherEvent(event) && event.id !== selectedId) archivedCount += 1;
+    else visible.push(event);
+  }
+  const ordered = visible
+    .map((event, index) => ({ event, index, time: switcherEventTime(event) }))
+    .sort((a, b) => {
+      if (a.time !== null && b.time !== null && a.time !== b.time) return b.time - a.time;
+      if (a.time === null && b.time !== null) return 1;
+      if (a.time !== null && b.time === null) return -1;
+      return a.index - b.index;
+    })
+    .map(entry => entry.event);
+  const items = capKeepingSelected(ordered, limit, selectedId);
+  const hiddenCount = ordered.length - items.length;
+  return { items, hiddenCount, archivedCount, hasMore: hiddenCount > 0 || archivedCount > 0 };
+}
+
+/** Sidebar team switcher: keeps the given order, caps to `limit`, and always keeps the open team listed. */
+export function selectSidebarSwitcherTeams<T extends SwitcherTeam>(
+  teams: readonly T[],
+  options: { selectedTeamId?: string | null; limit?: number } = {},
+): SidebarSwitcherTeams<T> {
+  const limit = normalizeSwitcherLimit(options.limit);
+  const items = capKeepingSelected(teams, limit, options.selectedTeamId);
+  const hiddenCount = teams.length - items.length;
+  return { items, hiddenCount, hasMore: hiddenCount > 0 };
+}
+
 export type EventFieldEntryResolution = {
   map: EventMapRow | null;
   dayMapCount: number;

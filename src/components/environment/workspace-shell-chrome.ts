@@ -5,6 +5,8 @@ import { teamRoleLabels, type EventRow, type TeamRow, type WorkspaceSelection } 
 import type { EventMapLocation } from '../../lib/event-maps.ts';
 import {
   formatShellDayShortDate,
+  selectSidebarSwitcherEvents,
+  selectSidebarSwitcherTeams,
   shouldShowEventTopbarDays,
   type EventFieldEntryResolution,
   type EventWorkspaceSection,
@@ -14,6 +16,7 @@ import {
 } from '../../lib/workspace-shell.ts';
 import type {
   WorkspaceShellBreadcrumbItem,
+  WorkspaceShellContextFooterAction,
   WorkspaceShellContextGroup,
   WorkspaceShellDayOption,
   WorkspaceShellNavItem,
@@ -33,8 +36,17 @@ export type ScopeNavigation = {
 
 export type WorkspaceTopbarDays = { label?: string; options: readonly WorkspaceShellDayOption[]; undatedLabel?: string };
 
-/** Context entity picker options (Base UI Menu in left sidebar). */
-export function buildContextGroups({ activeScope, teams, events, userFormalTeams, selectedTeam, selectedEvent, selectedEvents, onOpenWorkspace }: {
+/** Where the sidebar switcher's 查看全部目录 footer leads: the personal profile directory or the team activity directory. */
+export type ContextDirectoryTarget = 'personal' | 'team';
+
+export const VIEW_ALL_DIRECTORY_LABEL = '查看全部目录';
+
+/**
+ * Context entity picker options (Base UI Menu in left sidebar). Lists are capped to
+ * `SIDEBAR_CONTEXT_LIMIT` and archived activities are omitted; whenever anything was left out a
+ * 查看全部目录 footer action points to the full directory.
+ */
+export function buildContextGroups({ activeScope, teams, events, userFormalTeams, selectedTeam, selectedEvent, selectedEvents, onOpenWorkspace, onViewAllDirectory }: {
   activeScope: WorkspaceScope;
   teams: readonly TeamRow[];
   events: readonly EventRow[];
@@ -43,12 +55,25 @@ export function buildContextGroups({ activeScope, teams, events, userFormalTeams
   selectedEvent: EventRow | undefined;
   selectedEvents: readonly EventRow[];
   onOpenWorkspace: (location: WorkspaceSelection) => void;
-}): WorkspaceShellContextGroup[] {
+  onViewAllDirectory?: (target: ContextDirectoryTarget) => void;
+}): { groups: WorkspaceShellContextGroup[]; footerAction?: WorkspaceShellContextFooterAction } {
   const contextGroups: WorkspaceShellContextGroup[] = [];
+  let eventsTruncated = false;
+  let teamsTruncated = false;
+  const switcherEvents = (rows: readonly EventRow[]) => {
+    const result = selectSidebarSwitcherEvents(rows, { selectedEventId: selectedEvent?.id });
+    if (result.hasMore) eventsTruncated = true;
+    return result.items;
+  };
+  const switcherTeams = (rows: readonly TeamRow[], selectedTeamId?: string) => {
+    const result = selectSidebarSwitcherTeams(rows, { selectedTeamId });
+    if (result.hasMore) teamsTruncated = true;
+    return result.items;
+  };
   if (activeScope === 'event') {
     contextGroups.push({
       label: '已加入的活动',
-      options: events.map(activity => {
+      options: switcherEvents(events).map(activity => {
         const hostTeam = teams.find(team => team.id === activity.team_id);
         return {
           id: `event:${activity.id}`,
@@ -64,7 +89,7 @@ export function buildContextGroups({ activeScope, teams, events, userFormalTeams
     if (userFormalTeams.length > 0) {
       contextGroups.push({
         label: '切换团队',
-        options: userFormalTeams.map(team => ({
+        options: switcherTeams(userFormalTeams).map(team => ({
           id: `team:${team.id}`,
           label: team.name,
           badge: teamRoleLabels[team.role],
@@ -77,7 +102,7 @@ export function buildContextGroups({ activeScope, teams, events, userFormalTeams
   } else if (activeScope === 'team') {
     contextGroups.push({
       label: '我的团队',
-      options: userFormalTeams.map(team => ({
+      options: switcherTeams(userFormalTeams, selectedTeam?.id).map(team => ({
         id: `team:${team.id}`,
         label: team.name,
         badge: teamRoleLabels[team.role],
@@ -89,7 +114,7 @@ export function buildContextGroups({ activeScope, teams, events, userFormalTeams
     if (selectedEvents.length > 0) {
       contextGroups.push({
         label: '当前团队活动',
-        options: selectedEvents.map(activity => ({
+        options: switcherEvents(selectedEvents).map(activity => ({
           id: `event:${activity.id}`,
           label: activity.name,
           badge: activityStatusLabel(activity.status),
@@ -103,7 +128,7 @@ export function buildContextGroups({ activeScope, teams, events, userFormalTeams
     if (userFormalTeams.length > 0) {
       contextGroups.push({
         label: '我的团队',
-        options: userFormalTeams.map(team => ({
+        options: switcherTeams(userFormalTeams).map(team => ({
           id: `team:${team.id}`,
           label: team.name,
           badge: teamRoleLabels[team.role],
@@ -115,7 +140,7 @@ export function buildContextGroups({ activeScope, teams, events, userFormalTeams
     if (events.length > 0) {
       contextGroups.push({
         label: '已加入的活动',
-        options: events.map(activity => ({
+        options: switcherEvents(events).map(activity => ({
           id: `event:${activity.id}`,
           label: activity.name,
           meta: teams.find(team => team.id === activity.team_id)?.name,
@@ -126,7 +151,13 @@ export function buildContextGroups({ activeScope, teams, events, userFormalTeams
       });
     }
   }
-  return contextGroups;
+  if (!onViewAllDirectory || (!eventsTruncated && !teamsTruncated)) return { groups: contextGroups };
+  // Team scope: overflowing team activities open the team directory; a long team list opens the profile directory.
+  const target: ContextDirectoryTarget = activeScope === 'team' && selectedTeam && eventsTruncated ? 'team' : 'personal';
+  return {
+    groups: contextGroups,
+    footerAction: { label: VIEW_ALL_DIRECTORY_LABEL, onSelect: () => onViewAllDirectory(target) },
+  };
 }
 
 /** Eyebrow and title of the sidebar context picker. */

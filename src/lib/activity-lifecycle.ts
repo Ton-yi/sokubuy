@@ -4,11 +4,8 @@ import { isDayHours, type DayHours, type EventDayHours } from './event-calendar.
 import { fieldTokyoTimestamp } from './field-deferrals.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
-import {
-  DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
-  type CustomerPortalAccessMode,
-  type CustomerPortalFieldPolicy,
-} from './customer-portal.ts';
+import { DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY } from './customer-portal/field-policy.ts';
+import type { CustomerPortalAccessMode, CustomerPortalFieldPolicy } from './customer-portal/types.ts';
 import {
   DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS,
   type CustomerPortalIntakeDefaults,

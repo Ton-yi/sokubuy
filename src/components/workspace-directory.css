@@ -91,7 +91,7 @@
 /* Team Tile List */
 .workspace-directory-team-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 282px), 1fr));
   gap: 10px;
 }
 
@@ -171,10 +171,10 @@
   transform: translateX(2px);
 }
 
-/* Activity Cards Grid */
+/* Activity Cards Grid: 282px keeps the three footer actions on one line in Chrome and Firefox at 100–150% zoom. */
 .workspace-directory-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 282px), 1fr));
   gap: 12px;
 }
 
@@ -424,11 +424,11 @@ button.workspace-directory-card:active:not(:disabled) {
   white-space: nowrap;
 }
 
-.workspace-directory-card-manage .workspace-directory-card-actions,
 .workspace-directory-card-manage .workspace-directory-meta {
   flex-wrap: wrap;
 }
 
+/* Card footer: one crisp aligned row; buttons never wrap their labels or shrink. */
 .workspace-directory-card-actions {
   margin-top: auto;
   padding-top: 10px;
@@ -436,8 +436,23 @@ button.workspace-directory-card:active:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-directory-card-actions > button,
+.workspace-directory-card-actions .workspace-directory-card-tools > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Very narrow phones: let the footer fall back to wrapping instead of clipping. */
+@media (max-width: 420px) {
+  .workspace-directory-card-actions,
+  .workspace-directory-card-actions .workspace-directory-card-tools {
+    flex-wrap: wrap;
+  }
 }
 
 .workspace-directory-card-action {
@@ -781,7 +796,8 @@ button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
 .workspace-directory-card-tools {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   gap: 2px;
   margin-left: auto;
 }

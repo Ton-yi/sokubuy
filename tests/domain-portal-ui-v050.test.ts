@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -10,6 +10,20 @@ import {
   type CustomerPortalTypedIntakeLinkSummary,
 } from '../src/lib/customer-portal.ts';
 import type { TaskManagementScope } from '../src/lib/task-management.ts';
+
+/**
+ * CustomerPortalLinksPage was sliced into `src/components/customer-portal-links/`. Structural
+ * assertions run against the page plus every sliced module (sorted deterministically) so they keep
+ * their original strength regardless of which file now hosts the code.
+ */
+function readLinksPageSource(): string {
+  const sliceDir = new URL('../src/components/customer-portal-links/', import.meta.url);
+  const slices = readdirSync(sliceDir)
+    .filter(name => /\.tsx?$/.test(name))
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(name => readFileSync(new URL(name, sliceDir), 'utf8'));
+  return [readFileSync(new URL('../src/components/CustomerPortalLinksPage.tsx', import.meta.url), 'utf8'), ...slices].join('\n');
+}
 
 let server: ViteDevServer;
 let presetBarMod: typeof import('../src/components/PortalPolicyPresetBar.tsx');
@@ -288,7 +302,7 @@ test('SafeMarkdown renders sanitized notice markdown safely without raw HTML inj
 });
 
 test('Portal management and public intake pages enforce v0.5.0 structural invariants', () => {
-  const linksPageSource = readFileSync(new URL('../src/components/CustomerPortalLinksPage.tsx', import.meta.url), 'utf8');
+  const linksPageSource = readLinksPageSource();
   const intakePageSource = readFileSync(new URL('../src/components/CustomerPortalIntakePage.tsx', import.meta.url), 'utf8');
   const portalPageSource = readFileSync(new URL('../src/components/CustomerPortalPage.tsx', import.meta.url), 'utf8');
 
@@ -326,7 +340,7 @@ test('Portal management and public intake pages enforce v0.5.0 structural invari
 });
 
 test('Preset scope wiring, cross-event event settings, legacy child expiry note, and hidden event titles stay in place', () => {
-  const linksPageSource = readFileSync(new URL('../src/components/CustomerPortalLinksPage.tsx', import.meta.url), 'utf8');
+  const linksPageSource = readLinksPageSource();
   const presetBarSource = readFileSync(new URL('../src/components/PortalPolicyPresetBar.tsx', import.meta.url), 'utf8');
   const portalPageSource = readFileSync(new URL('../src/components/CustomerPortalPage.tsx', import.meta.url), 'utf8');
 

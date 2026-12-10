@@ -772,11 +772,77 @@
   gap: 8px;
 }
 
-/* Dialog layout for PIN/identity */
+/* Dialog layout for PIN/identity.
+   The dialog is `scrollable`: header and footer stay pinned, only the body scrolls, so the two tall
+   sections never push the header above the bottom-aligned mobile viewport. */
+.cpi-sheet-dialog {
+  min-width: 0;
+  max-width: min(520px, 100%);
+}
+
+.cpi-sheet-dialog__description {
+  overflow-wrap: anywhere;
+}
+
+.cpi-sheet-dialog__body {
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cpi-sheet-dialog__footer {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
 .cpi-sheet {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cpi-sheet .cpi-field,
+.cpi-sheet .cpi-input-group,
+.cpi-sheet .cpi-url-box {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cpi-sheet .cpi-input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 480px) {
+  .cpi-sheet-dialog {
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+  }
+
+  .cpi-sheet-dialog__header {
+    padding: 12px 48px 12px 14px;
+  }
+
+  .cpi-sheet-dialog__body {
+    padding: 12px 14px;
+  }
+
+  .cpi-sheet-dialog__footer {
+    padding-inline: 14px;
+  }
+
+  .cpi-sheet {
+    gap: 12px;
+  }
+
+  .cpi-sheet__section {
+    padding: 12px;
+  }
+
+  .cpi-sheet .cpi-card__actions > .cpi-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
 }
 
 .cpi-sheet__section {

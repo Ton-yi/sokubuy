@@ -939,7 +939,21 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       ? workspaceTeamLabel(selectedTeam)
       : '个人账号';
 
-  const contextGroups = buildContextGroups({ activeScope, teams, events, userFormalTeams, selectedTeam, selectedEvent, selectedEvents, onOpenWorkspace });
+  function viewAllDirectory(target: 'personal' | 'team') {
+    if (!canSwitchSection) return;
+    setSuperAdminOpen(false);
+    if (target === 'team' && selectedTeam) {
+      openTeamSection('events');
+      return;
+    }
+    setPersonalSection('home');
+    onProfile();
+  }
+
+  const { groups: contextGroups, footerAction: contextFooterAction } = buildContextGroups({
+    activeScope, teams, events, userFormalTeams, selectedTeam, selectedEvent, selectedEvents, onOpenWorkspace,
+    onViewAllDirectory: viewAllDirectory,
+  });
   const { eyebrow: contextEyebrow, title: contextTitle } = resolveContextHeading({ managementOnly, activeScope, selectedTeam, selectedEvent, userDisplayName });
   const primaryCta = buildFieldEntryCta({
     managementOnly, activeScope, selectedTeam, selectedEvent, shellMaps: activeShellMaps, fieldEntry,
@@ -1108,6 +1122,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           title: contextTitle,
           groups: shellContextGroups,
           emptyLabel: '加入或创建团队与活动后可在此快速切换',
+          footerAction: contextFooterAction,
         }}
         primaryCta={showingSuperAdmin ? undefined : primaryCta}
         navSectionLabel={navSectionLabel}
