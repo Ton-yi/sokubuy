@@ -3,7 +3,7 @@ import type { NumberingRule } from '../domain/types.ts';
 import type { BoothExistingProductSource } from './booth-product-catalog.ts';
 import type { BoothTaskNote, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
+import { createDemandImagePreparer, demandImagePath, mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskManagementScope } from './task-management.ts';
@@ -163,11 +163,16 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
     }
     const current = prepare(preparedDraft);
     attempt = current;
-    for (const { file, path } of current.uploads) {
-      if (uploaded.has(path)) continue;
+    const seenPaths = new Set<string>();
+    const pendingUploads = current.uploads.filter(({ path }) => {
+      if (uploaded.has(path) || seenPaths.has(path)) return false;
+      seenPaths.add(path);
+      return true;
+    });
+    await mapWithConcurrency(pendingUploads, UPLOAD_IMAGE_CONCURRENCY, async ({ file, path }) => {
       await uploadPreparedDemandImage(scope, path, file, signal);
       uploaded.add(path);
-    }
+    }, signal);
     const { client, teamId, eventId, userId } = scope;
     const taskIds = await withFieldRequestDeadline(signal, async deadline => {
       const bearer = await mapRequestBearer(client, userId, deadline);

@@ -68,6 +68,9 @@ begin
     room := public.create_named_field_chat_venue_room(team_id_,event_,day_,venue,'Venue room',owner_id);
     if event_=empty_event then
       perform public.attach_event_map_hall_for_day(team_id_,empty_event,adjacent_hall,gen_random_uuid(),day_);
+      -- Keep one hall on sibling_venue so detaching adjacent_hall and hall exercises venue-room teardown
+      -- and zero-task hall removal without violating the activity's last-hall deletion guard.
+      perform public.attach_event_map_hall_for_day(team_id_,empty_event,sibling_hall,gen_random_uuid(),day_);
     elsif event_=busy_event then
       perform public.save_map_draft(team_id_,null,sibling_template,0,shared_file-'background',
         jsonb_build_object('venueId',sibling_venue,'venueName','Venue 2','hallId',sibling_hall,'hallName','Other'),null,gen_random_uuid());

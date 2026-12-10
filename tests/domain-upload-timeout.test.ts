@@ -235,13 +235,21 @@ for (const writer of ['entry', 'booth'] as const) {
       new Uint8Array(350_000)], 'menu.png', { type: 'image/png' });
     const requests: { path: string; file: File }[] = [];
     const commands: Record<string, unknown>[] = [];
+    let lostPath: string | undefined;
     const client = { auth,
       storage: { url: 'https://example.test/storage/v1', fetch: async (url: string, init: RequestInit) => {
         assert.deepEqual(qualities, [0.86, 0.82]);
-        requests.push({ path: new URL(url).pathname.split('/object/stallrun-demand-images/')[1], file: init.body as File });
+        const path = new URL(url).pathname.split('/object/stallrun-demand-images/')[1];
+        requests.push({ path, file: init.body as File });
         // Simulate a lost first response, followed by a duplicate on replay.
-        if (requests.length === 1) throw new TypeError('connection lost');
-        return new Response(null, { status: requests.length === 2 ? 409 : 200 });
+        if (!lostPath) {
+          lostPath = path;
+          throw new TypeError('connection lost');
+        }
+        if (path === lostPath && requests.filter(r => r.path === lostPath).length === 2) {
+          return new Response(null, { status: 409 });
+        }
+        return new Response(null, { status: 200 });
       } },
       rpc(_name: string, args: Record<string, unknown>) {
         commands.push(args);
@@ -267,9 +275,12 @@ for (const writer of ['entry', 'booth'] as const) {
     await assert.rejects(save(), /有图片尚未保存成功/);
     assert.equal(requests.length, count);
     await save();
-    assert.deepEqual(requests.slice(count), requests.slice(1, count));
-    assert.equal(requests[1].file, requests[0].file);
-    assert.equal(requests[1].path, requests[0].path);
+    const byPath = (items: { path: string; file: File }[]) => [...items].sort((a, b) => a.path.localeCompare(b.path));
+    assert.deepEqual(byPath(requests.slice(count)), byPath(requests.slice(1, count)));
+    const lostReplays = requests.slice(0, count).filter(r => r.path === lostPath);
+    assert.equal(lostReplays.length, 2);
+    assert.equal(lostReplays[1].file, lostReplays[0].file);
+    assert.equal(lostReplays[1].path, lostReplays[0].path);
     assert.equal(commands.length, 3);
     assert.deepEqual(commands[2], commands[0]);
     if (writer === 'entry') {

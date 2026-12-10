@@ -1,7 +1,7 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
+import { createDemandImagePreparer, demandImagePath, mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskManagementScope } from './task-management.ts';
@@ -41,6 +41,182 @@ type BoothCommand = Omit<BoothManagementDraft, 'catalogImages' | 'items'> & {
 type Attempt = { id: string; signature: string; uploads: Upload[]; command: BoothCommand };
 
 export class BoothManagementConflictError extends Error {}
+
+export type ManagedTaskSaveMeta = {
+  catalogAffected: boolean;
+  markCatalogStale?: boolean;
+  revision?: string;
+  eventChangesCount?: number;
+};
+
+export function shouldRunUnmappedOrderEditStep(input: {
+  rowIsMapped: boolean;
+  orderChanged: boolean;
+  includeOrderInPreMove: boolean;
+  includeOrderInPostMove: boolean;
+  locationChanged: boolean;
+  targetBoothMapped: boolean;
+  unmatchedDateOnly: boolean;
+}): boolean {
+  return !input.rowIsMapped
+    && input.orderChanged
+    && !input.includeOrderInPreMove
+    && !input.includeOrderInPostMove
+    && (!input.locationChanged || input.unmatchedDateOnly);
+}
+
+export type TaskRefreshCoordinatorOptions = {
+  loadTasks: () => Promise<string | undefined>;
+  loadCatalog: () => Promise<void>;
+  isCatalogUiActive: () => boolean;
+  selfEchoTtlMs?: number;
+};
+
+function parseRevision(revision?: string): bigint | null {
+  return revision && /^\d+$/.test(revision) ? BigInt(revision) : null;
+}
+
+/**
+ * Coordinates task-list and entry-catalog refreshes across local saves and Supabase Realtime
+ * `event_changes` events so single-task saves never double-fetch `loadManagedTasks` or trigger
+ * redundant full `loadTaskEntryCatalog` reloads.
+ */
+export function createTaskRefreshCoordinator(options: TaskRefreshCoordinatorOptions) {
+  const ttlMs = options.selfEchoTtlMs ?? 5_000;
+  let latestRevision: bigint | null = null;
+  let inFlightTasks: Promise<string | undefined> | null = null;
+  let queuedTasks: Promise<void> | null = null;
+  let inFlightCatalog: Promise<void> | null = null;
+  let catalogStale = false;
+  let catalogLoaded = false;
+  let stopped = false;
+  const pendingSelfEchoes: number[] = [];
+
+  function pruneSelfEchoes() {
+    const now = Date.now();
+    while (pendingSelfEchoes.length && pendingSelfEchoes[0] <= now) pendingSelfEchoes.shift();
+  }
+
+  function recordSelfEchoes(count: number) {
+    pruneSelfEchoes();
+    const expiry = Date.now() + ttlMs;
+    for (let i = 0; i < count; i++) pendingSelfEchoes.push(expiry);
+  }
+
+  function consumeSelfEcho(): boolean {
+    pruneSelfEchoes();
+    if (!pendingSelfEchoes.length) return false;
+    pendingSelfEchoes.shift();
+    return true;
+  }
+
+  function startTasksLoad(): Promise<string | undefined> {
+    const promise = Promise.resolve().then(() => options.loadTasks()).then(rev => {
+      const parsed = parseRevision(rev);
+      if (parsed !== null && (latestRevision === null || parsed > latestRevision)) {
+        latestRevision = parsed;
+      }
+      return rev;
+    }).finally(() => {
+      if (inFlightTasks === promise) inFlightTasks = null;
+    });
+    inFlightTasks = promise;
+    return promise;
+  }
+
+  function refreshTasks(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (queuedTasks) return queuedTasks;
+    if (inFlightTasks) {
+      const next = inFlightTasks.then(() => {
+        queuedTasks = null;
+        return stopped ? undefined : refreshTasks();
+      }, () => {
+        queuedTasks = null;
+        return stopped ? undefined : refreshTasks();
+      });
+      queuedTasks = next;
+      return next;
+    }
+    return startTasksLoad().then(() => undefined);
+  }
+
+  function refreshCatalog(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (inFlightCatalog) return inFlightCatalog;
+    catalogStale = false;
+    const promise = Promise.resolve().then(() => options.loadCatalog()).then(() => {
+      catalogLoaded = true;
+    }).catch(cause => {
+      catalogStale = true;
+      throw cause;
+    }).finally(() => {
+      if (inFlightCatalog === promise) inFlightCatalog = null;
+    });
+    inFlightCatalog = promise;
+    return promise;
+  }
+
+  async function afterSave(meta: ManagedTaskSaveMeta): Promise<void> {
+    if (stopped) return;
+    const targetRev = parseRevision(meta.revision);
+    const echoCount = Math.max(0, meta.eventChangesCount ?? 1);
+    const catalogPromise = meta.catalogAffected ? refreshCatalog() : undefined;
+
+    let tasksSatisfied = false;
+    if (inFlightTasks) {
+      await inFlightTasks.catch(() => undefined);
+      if (stopped) return;
+      if (targetRev !== null && latestRevision !== null && latestRevision >= targetRev) {
+        tasksSatisfied = true;
+        if (echoCount > 1) recordSelfEchoes(echoCount - 1);
+      }
+    } else if (targetRev !== null && latestRevision !== null && latestRevision >= targetRev) {
+      tasksSatisfied = true;
+      if (echoCount > 1) recordSelfEchoes(echoCount - 1);
+    }
+
+    const tasksPromise = tasksSatisfied
+      ? undefined
+      : (() => {
+        recordSelfEchoes(echoCount);
+        return refreshTasks();
+      })();
+
+    await Promise.all([tasksPromise, catalogPromise]);
+  }
+
+  async function onRealtimeEvent(): Promise<void> {
+    if (stopped) return;
+    if (consumeSelfEcho()) return;
+    const tasksPromise = refreshTasks();
+    if (options.isCatalogUiActive()) {
+      await Promise.all([tasksPromise, refreshCatalog()]);
+    } else {
+      catalogStale = true;
+      await tasksPromise;
+    }
+  }
+
+  function ensureCatalogFresh(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (!catalogLoaded || catalogStale) return refreshCatalog();
+    return Promise.resolve();
+  }
+
+  return {
+    refreshTasks,
+    refreshCatalog,
+    afterSave,
+    onRealtimeEvent,
+    ensureCatalogFresh,
+    markCatalogStale() { catalogStale = true; },
+    stop() {
+      stopped = true;
+      pendingSelfEchoes.length = 0;
+    },
+  };
+}
 
 export function createBoothManagementWriter(scope: TaskManagementScope) {
   const getPrepared = createDemandImagePreparer();
@@ -100,13 +276,18 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
     }
     const current = prepare(preparedDraft, physicalBoothId);
     attempt = current;
-    for (const { path, file } of current.uploads) {
-      if (uploaded.has(path)) continue;
+    const seenPaths = new Set<string>();
+    const pendingUploads = current.uploads.filter(({ path }) => {
+      if (uploaded.has(path) || seenPaths.has(path)) return false;
+      seenPaths.add(path);
+      return true;
+    });
+    await mapWithConcurrency(pendingUploads, UPLOAD_IMAGE_CONCURRENCY, async ({ path, file }) => {
       await uploadPreparedDemandImage(scope, path, file, signal);
       uploaded.add(path);
-    }
+    }, signal);
 
-    await withFieldRequestDeadline(signal, async deadline => {
+    const savedRevision = await withFieldRequestDeadline(signal, async deadline => {
       const { client, teamId, eventId, userId } = scope;
       const bearer = await mapRequestBearer(client, userId, deadline);
       const { data, error } = await client.rpc(current.command.items?.some(item => item.noteImages) ? 'task_booth_edit_with_order_images' : 'task_booth_edit', {
@@ -127,10 +308,12 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
       if (error || typeof data?.revision !== 'string' || !Array.isArray(data.taskIds)) {
         throw new Error('暂时无法确认保存结果。可保留当前输入重试。');
       }
+      return data.revision as string;
     });
     if (attempt === current) {
       attempt = undefined;
       uploaded.clear();
     }
+    return savedRevision;
   };
 }

@@ -87,12 +87,45 @@ function storageFor(client: SupabaseClient, bucket: string, bearer?: string) {
   return bearer ? storage.setHeader('Authorization', bearer) ?? storage : storage;
 }
 
+function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isGatewayConflict(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
+  return status === 409 || String(statusCode) === '409';
+}
+
 export async function uploadManagedMedia(client: SupabaseClient, bucket: string, path: string, file: Blob, signal?: AbortSignal, options: StorageUploadOptions = {}) {
   if (!bucket.startsWith('stallrun-')) return uploadLegacyBinary(client, bucket, path, file, signal, options);
   const bearer = options.headers?.Authorization;
   const active = signal ?? new AbortController().signal;
   const mimeType = options.contentType || file.type || 'application/octet-stream';
-  const prepared = await withFieldRequestDeadline(active, deadline => gateway(client, { action: 'prepare_upload', bucket, path, mimeType, byteSize: file.size }, deadline, bearer));
+  const prepareArgs = { action: 'prepare_upload', bucket, path, mimeType, byteSize: file.size };
+  let prepared: GatewayResult;
+  try {
+    prepared = await withFieldRequestDeadline(active, deadline => gateway(client, prepareArgs, deadline, bearer));
+  } catch (cause) {
+    if (!active.aborted && isGatewayConflict(cause)) {
+      // Recover once from a fleeting concurrent abort_upload finishing on the same path.
+      await waitAbortable(250, active);
+      prepared = await withFieldRequestDeadline(active, deadline => gateway(client, prepareArgs, deadline, bearer));
+    } else {
+      throw cause;
+    }
+  }
   if (prepared.mode === 'supabase_fallback') return uploadLegacyBinary(client, bucket, path, file, signal, options);
   if (prepared.mode === 'already_exists') return;
   if (prepared.mode !== 's3' || !prepared.putUrl || !prepared.uploadId) throw new Error('Invalid upload reservation');
@@ -104,7 +137,8 @@ export async function uploadManagedMedia(client: SupabaseClient, bucket: string,
       if (!response.ok && response.status !== 412) throw new Error('图片上传未确认。');
     }, options.timeoutMs ?? STORAGE_UPLOAD_TIMEOUT_MS);
   } catch (cause) {
-    void gateway(client, { action: 'abort_upload', uploadId }, AbortSignal.timeout(10_000), bearer).catch(() => { });
+    const cleanup = gateway(client, { action: 'abort_upload', uploadId }, AbortSignal.timeout(5_000), bearer).catch(() => { });
+    if (!active.aborted) await cleanup;
     throw cause;
   }
   const result = await withFieldRequestDeadline(active, deadline => gateway(client, { action: 'finalize_upload', uploadId }, deadline, bearer));

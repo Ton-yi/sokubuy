@@ -210,6 +210,42 @@ export type UploadImageOptions = {
   quality?: number;
 };
 
+export type PreparedUploadImage = {
+  file: File;
+  requestedProfile: ImageCompressionProfile;
+  effectiveProfile: ImageCompressionProfile;
+  upgradedByTextDensity: boolean;
+  longStripProtected: boolean;
+  width: number;
+  height: number;
+  originalWidth: number;
+  originalHeight: number;
+  originalBytes: number;
+};
+
+const precompressionCache = new WeakMap<File, Map<string, Promise<PreparedUploadImage>>>();
+
+function normalizedUploadOptionsKey(options: UploadImageOptions = {}): string {
+  const requestedProfile = options.profile ?? 'product';
+  const requested = IMAGE_COMPRESSION_PROFILES[requestedProfile];
+  const maxBytes = options.maxBytes ?? requested.defaultMaxBytes;
+  const quality = options.quality !== undefined && Number.isFinite(options.quality) ? options.quality : null;
+  return JSON.stringify([requestedProfile, maxBytes, Boolean(options.hd), Boolean(options.allowHeic), Boolean(options.preserveType), quality]);
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      cause => { signal.removeEventListener('abort', onAbort); reject(cause); },
+    );
+  });
+}
+
 export function acceptsUploadImageType(type: string) {
   return !type || type === 'application/octet-stream' || type.startsWith('image/');
 }
@@ -221,7 +257,7 @@ export function validateUploadImageInput(file: File) {
   }
 }
 
-export async function prepareUploadImageDetailed(file: File, options: UploadImageOptions = {}, signal?: AbortSignal) {
+async function prepareUploadImageUncached(file: File, options: UploadImageOptions = {}, signal?: AbortSignal): Promise<PreparedUploadImage> {
   signal?.throwIfAborted();
   if (!file.size) throw new Error('收到的图片文件为空。');
   const requestedProfile = options.profile ?? 'product';
@@ -237,7 +273,7 @@ export async function prepareUploadImageDetailed(file: File, options: UploadImag
   const mustConvert = type === heicType && (!options.allowHeic || requestedProfile === 'map-master');
   const fits = original.size <= maxBytes;
   const map = requestedProfile === 'map-master';
-  let effectiveProfile = options.hd && requested.autoUpgradeTo ? requested.autoUpgradeTo : requestedProfile;
+  let effectiveProfile: ImageCompressionProfile = options.hd && requested.autoUpgradeTo ? requested.autoUpgradeTo : requestedProfile;
   let upgradedByTextDensity = false, longStripProtected = false;
   const raster = await readRasterHeader(input, header);
   // Zero denotes unknown dimensions for unchanged files without a readable raster header.
@@ -247,7 +283,7 @@ export async function prepareUploadImageDetailed(file: File, options: UploadImag
     originalWidth = view.getUint16(6, true);
     originalHeight = view.getUint16(8, true);
   }
-  const result = (output = original, width = originalWidth, height = originalHeight) => ({
+  const result = (output = original, width = originalWidth, height = originalHeight): PreparedUploadImage => ({
     file: output, requestedProfile, effectiveProfile, upgradedByTextDensity, longStripProtected,
     width, height, originalWidth, originalHeight, originalBytes: file.size,
   });
@@ -307,6 +343,63 @@ export async function prepareUploadImageDetailed(file: File, options: UploadImag
   }
   if (!fits || mustConvert || map) throw new Error('图片超过 ' + maxSize + ' 或无法转换为可上传的格式。');
   return result();
+}
+
+/**
+ * Starts background compression on file pick/paste/drop and caches the in-flight promise by
+ * `(File, normalizedOptions)`. Failures are isolated (resolving `null`) and evicted from cache so
+ * the final save path retries cleanly and reports real errors.
+ */
+export function precompressUploadImage(file: File, options: UploadImageOptions = {}): Promise<PreparedUploadImage | null> {
+  if (!file.size || !acceptsUploadImageType(file.type)) return Promise.resolve(null);
+  let key: string;
+  try {
+    const requestedProfile = options.profile ?? 'product';
+    const maxBytes = options.maxBytes ?? IMAGE_COMPRESSION_PROFILES[requestedProfile].defaultMaxBytes;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return Promise.resolve(null);
+    key = normalizedUploadOptionsKey(options);
+  } catch {
+    return Promise.resolve(null);
+  }
+  let byKey = precompressionCache.get(file);
+  if (!byKey) {
+    byKey = new Map<string, Promise<PreparedUploadImage>>();
+    precompressionCache.set(file, byKey);
+  }
+  let task = byKey.get(key);
+  if (!task) {
+    const cacheForFile = byKey;
+    const cacheKey = key;
+    task = prepareUploadImageUncached(file, options);
+    cacheForFile.set(cacheKey, task);
+    void task.catch(() => {
+      if (cacheForFile.get(cacheKey) === task) cacheForFile.delete(cacheKey);
+    });
+  }
+  return task.catch(() => null);
+}
+
+export async function prepareUploadImageDetailed(file: File, options: UploadImageOptions = {}, signal?: AbortSignal): Promise<PreparedUploadImage> {
+  signal?.throwIfAborted();
+  if (file.size) {
+    const requestedProfile = options.profile ?? 'product';
+    const requested = IMAGE_COMPRESSION_PROFILES[requestedProfile];
+    const maxBytes = options.maxBytes ?? requested?.defaultMaxBytes;
+    if (requested && Number.isSafeInteger(maxBytes) && maxBytes > 0) {
+      const key = normalizedUploadOptionsKey(options);
+      const byKey = precompressionCache.get(file);
+      const cached = byKey?.get(key);
+      if (cached) {
+        try {
+          return await awaitWithSignal(cached, signal);
+        } catch {
+          signal?.throwIfAborted();
+          if (byKey?.get(key) === cached) byKey.delete(key);
+        }
+      }
+    }
+  }
+  return prepareUploadImageUncached(file, options, signal);
 }
 
 export async function prepareUploadImage(file: File, options: UploadImageOptions = {}, signal?: AbortSignal): Promise<File> {
