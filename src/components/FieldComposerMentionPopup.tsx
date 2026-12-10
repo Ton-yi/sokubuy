@@ -209,8 +209,9 @@ export default function FieldComposerMentionPopup(props: Props) {
         </button>)}
         {!booths.length && <p>没有匹配的摊位。仍可输入编号或其他文字。</p>}
       </div>
-      : <div role="group" aria-label="选择提及对象" className="field-composer-popup-list">
-        {items.map(item => <button key={item.key} type="button" className="field-composer-popup-option"
+      : <div id={listId} role="listbox" aria-label="选择提及对象" className="field-composer-popup-list">
+        {items.map((item, index) => <button key={item.key} id={listId ? `${listId}-${index}` : undefined} role="option"
+          aria-selected={index === activeIndex} type="button" className="field-composer-popup-option"
           onMouseDown={keepComposerFocus} onClick={item.onSelect}>
           <span className="field-composer-popup-primary">@{item.label}</span>{item.hint && <small>{item.hint}</small>}
         </button>)}

@@ -137,7 +137,7 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
   position: absolute; z-index: 0; inset-block: 0; inset-inline-start: 0;
   inset-inline-end: calc(var(--composer-actions-w, 118px) + 8px);
   border: 1px solid var(--ui-border-subtle); border-radius: 22px;
-  background: var(--ui-surface-lowest); pointer-events: none;
+  background: var(--ui-surface-lowest); background-clip: padding-box; pointer-events: none;
   transition: inset-inline-end 210ms var(--ui-ease-spring), border-color 180ms ease,
     border-radius 210ms var(--ui-ease-spring), box-shadow 210ms ease, background-color 180ms ease;
 }
@@ -233,7 +233,7 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
    max-height (~2/3 of the visual viewport) are set inline; everything else lives here. */
 .field-chat-mentions-portal {
   --composer-popup-shift: 10px;
-  position: fixed; z-index: 80; display: flex; flex-direction: column; overflow: hidden;
+  position: fixed; z-index: 120; display: flex; flex-direction: column; overflow: hidden;
   box-sizing: border-box; min-height: 0;
   border: 1px solid var(--ui-border-subtle); border-radius: 16px;
   background: var(--ui-surface-lowest); color: var(--ui-ink);
@@ -267,7 +267,13 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
 }
 .field-composer-popup-list {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 4px;
-  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin;
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  scrollbar-width: thin; scrollbar-color: var(--ui-border-strong) transparent;
+}
+.field-composer-popup-list::-webkit-scrollbar { width: 6px; }
+.field-composer-popup-list::-webkit-scrollbar-track { background: transparent; }
+.field-composer-popup-list::-webkit-scrollbar-thumb {
+  background: var(--ui-border-strong); border-radius: 999px;
 }
 .field-chat-mentions-portal .field-composer-popup-option {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none;
@@ -283,9 +289,12 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
 .field-chat-mentions-portal .field-composer-popup-option[aria-selected="true"] {
   background: var(--ui-accent-soft); box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
 }
-.field-composer-popup-primary { min-width: 0; }
+.field-composer-popup-primary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-composer-popup-primary strong { font-weight: 700; }
-.field-chat-mentions-portal small { max-width: 45%; color: var(--ui-ink-muted); font-size: 12px; text-align: end; }
+.field-chat-mentions-portal small {
+  flex: none; max-width: 52%; color: var(--ui-ink-muted); font-size: 12px; text-align: end;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .field-chat-mentions-portal .field-composer-popup-retry { justify-content: flex-start; color: var(--ui-danger-fg); }
 .field-chat-mentions-portal p { margin: 10px; color: var(--ui-ink-muted); font-size: 13px; line-height: 1.5; }
 /* Room controls */

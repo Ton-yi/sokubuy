@@ -546,6 +546,7 @@ function ChatRoom({
   const draftUnderline = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const ignoreImeBreakUntil = useRef(0);
+  const ignoreCandidateSubmitUntil = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const lastTranscriptHeight = useRef(0);
@@ -567,23 +568,30 @@ function ChatRoom({
   const stageRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const attachmentsRef = useRef<HTMLDivElement>(null);
-  const suppressPullFocusUntil = useRef(0);
+  const dismissSwipeActive = useRef(false);
+  const dismissReleaseTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(dismissReleaseTimer.current), []);
   const composerMotion = useFieldComposerLayout({
     stageRef, textareaRef: input, actionsRef, text: body, enabled: active && canCompose, maxTextareaHeight: 112,
   });
   useReverseSwipeDismissKeyboard({
     containerRef: chatPanel, composerRef: composeRef, inputRef: input, enabled: active && canCompose,
     onDismiss: () => {
-      // Releasing the same downward swipe on a short log must not pull focus straight back.
-      suppressPullFocusUntil.current = performance.now() + 500;
+      // Hold suppression until the dismissing finger actually lifts so a held swipe cannot refocus a short log.
+      window.clearTimeout(dismissReleaseTimer.current);
+      dismissSwipeActive.current = true;
       setQuery(undefined);
+    },
+    onDismissEnd: () => {
+      window.clearTimeout(dismissReleaseTimer.current);
+      dismissReleaseTimer.current = window.setTimeout(() => { dismissSwipeActive.current = false; }, 0);
     },
   });
   const keepComposerFocus = (event: PointerEvent<HTMLButtonElement>) => {
     if (document.activeElement === input.current) event.preventDefault();
   };
   useFieldListPull(transcript, active ? 'chat' : undefined, () => {
-    if (performance.now() < suppressPullFocusUntil.current) return;
+    if (dismissSwipeActive.current) return;
     const editor = input.current;
     if (!archive && !editorDisabled && editor && !editor.closest('[inert]') && editor !== document.activeElement) {
       editor.focus({ preventScroll: true });
@@ -756,7 +764,13 @@ function ChatRoom({
       if (event.defaultPrevented || !event.cancelable || event.isComposing || composing.current ||
         (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
       event.preventDefault();
-      if (performance.now() >= ignoreImeBreakUntil.current && !chooseBoothFromKeyboard.current()) composer?.form?.requestSubmit();
+      if (performance.now() < ignoreImeBreakUntil.current) return;
+      if (chooseBoothFromKeyboard.current()) {
+        ignoreImeBreakUntil.current = performance.now() + 120;
+        ignoreCandidateSubmitUntil.current = performance.now() + 120;
+        return;
+      }
+      composer?.form?.requestSubmit();
     }
     composer.addEventListener('beforeinput', sendOnLineBreak);
     return () => composer.removeEventListener('beforeinput', sendOnLineBreak);
@@ -977,37 +991,43 @@ function ChatRoom({
     const cursor = query.start + inserted.length;
     requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
   }
-  chooseBoothFromKeyboard.current = () => {
-    if (query?.kind !== 'booth' || editorDisabled) return false;
-    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay: boothRoomDay });
-    if (!booth) return false;
-    insertBooth(booth);
-    return true;
-  };
   function composeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Safari can report isComposing=false on the Enter that confirms a candidate.
     if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) {
       if (event.key === 'Enter') ignoreImeBreakUntil.current = performance.now() + 50;
       return;
     }
-    if (event.key === 'Escape') setQuery(undefined);
-    if (query?.kind === 'booth' && boothChoices.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault();
-      const delta = event.key === 'ArrowDown' ? 1 : -1;
-      if (delta === 1 && boothIndex === boothChoices.length - 1 && hasMoreBooths) {
-        setBoothLimit(boothLimit + boothChoiceStep);
-        setBoothIndex(boothIndex + 1);
-        requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+    if (event.key === 'Escape') {
+      setQuery(undefined);
+      setBoothIndex(-1);
+    }
+    if (query && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      const count = query.kind === 'booth' ? boothChoices.length : matching.length;
+      if (count > 0) {
+        event.preventDefault();
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        if (query.kind === 'booth' && delta === 1 && boothIndex === count - 1 && hasMoreBooths) {
+          setBoothLimit(boothLimit + boothChoiceStep);
+          setBoothIndex(boothIndex + 1);
+          requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+          return;
+        }
+        const index = boothIndex < 0 && delta < 0 ? count - 1 : (boothIndex + delta + count) % count;
+        setBoothIndex(index);
+        document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
         return;
       }
-      const index = boothIndex < 0 && delta < 0 ? boothChoices.length - 1 : (boothIndex + delta + boothChoices.length) % boothChoices.length;
-      setBoothIndex(index);
-      document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
-      return;
     }
     if (event.key !== 'Enter' || event.defaultPrevented) return;
     event.preventDefault();
-    if (!event.repeat && !chooseBoothFromKeyboard.current()) event.currentTarget.form?.requestSubmit();
+    if (event.repeat || performance.now() < ignoreImeBreakUntil.current) return;
+    if (chooseBoothFromKeyboard.current()) {
+      ignoreImeBreakUntil.current = performance.now() + 120;
+      ignoreCandidateSubmitUntil.current = performance.now() + 120;
+      return;
+    }
+    ignoreImeBreakUntil.current = performance.now() + 120;
+    event.currentTarget.form?.requestSubmit();
   }
   function addAt() {
     const editor = input.current;
@@ -1126,6 +1146,8 @@ function ChatRoom({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent | undefined)?.submitter;
+    if (!submitter && performance.now() < ignoreCandidateSubmitUntil.current) return;
     if (!active || requestSending.current || status === 'denied') return;
     if (pending) { void executeSend(pending); return; }
     const targets = selected.filter(item => activeMentionRanges.some(range => range.label === item.label));
@@ -1236,6 +1258,21 @@ function ChatRoom({
   const search = query?.kind === 'mention' ? query.text.toLowerCase() : undefined;
   const matching = search === undefined ? [] : options.filter(item => item.label.toLowerCase().includes(search) ||
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
+  chooseBoothFromKeyboard.current = () => {
+    if (!query || editorDisabled) return false;
+    if (query.kind === 'mention') {
+      const target = matching[boothIndex];
+      if (!target) return false;
+      insertMention(target);
+      return true;
+    }
+    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay: boothRoomDay });
+    if (!booth) return false;
+    insertBooth(booth);
+    return true;
+  };
+  const activeOptionId = query && ((query.kind === 'booth' && boothChoices[boothIndex]) || (query.kind === 'mention' && matching[boothIndex]))
+    ? `${boothListId}-${boothIndex}` : undefined;
   const canSend = Boolean(pending || body.trim() || task || mark || files.length) && status !== 'denied';
   const mentionAuthorRef = useRef(mentionAuthor);
   mentionAuthorRef.current = mentionAuthor;
@@ -1443,8 +1480,8 @@ function ChatRoom({
         <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
           disabled={pending !== undefined || !canCompose} readOnly={stagingImages} enterKeyHint="send" onKeyDown={composeKey}
           onFocus={composerMotion.onFocus} onBlur={composerMotion.onBlur}
-          aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
-          aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
+          aria-autocomplete="list" aria-controls={query ? boothListId : undefined}
+          aria-activedescendant={activeOptionId}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
             composing.current = false;
             ignoreImeBreakUntil.current = performance.now() + 50;
@@ -1459,7 +1496,8 @@ function ChatRoom({
         <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅"
           onPointerDown={keepComposerFocus} onClick={addAt}><AtSign size={19} /></button>
         <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={chooseFiles} />
-        <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片" onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
+        <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片"
+          onPointerDown={keepComposerFocus} onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
         <button type="submit" className="field-chat-send" onPointerDown={keepComposerFocus} disabled={!canSend || sending || stagingImages} aria-busy={sending || undefined}
           aria-label={sending ? '发送中' : pending ? '重试发送' : '发送'}
           title={pending && !sending ? '重试发送' : '发送'}>

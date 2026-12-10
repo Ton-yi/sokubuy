@@ -156,6 +156,7 @@ export function useFieldComposerLayout({
   }, [enabled, focused, text, metricsVersion, textareaRef]);
 
   useLayoutEffect(() => {
+    void metricsVersion;
     const textarea = textareaRef.current;
     if (!textarea) return;
     if (!enabled || layoutState !== 'docked' || !text) {
@@ -166,7 +167,7 @@ export function useFieldComposerLayout({
     textarea.style.height = `${COMPOSER_SINGLE_LINE_PX}px`;
     const next = Math.min(ceiling, Math.max(COMPOSER_SINGLE_LINE_PX, textarea.scrollHeight));
     textarea.style.height = `${next}px`;
-  }, [enabled, layoutState, text, maxTextareaHeight, textareaRef]);
+  }, [enabled, layoutState, text, maxTextareaHeight, metricsVersion, textareaRef]);
 
   const onFocus = useCallback(() => {
     setFocused(true);
@@ -191,6 +192,8 @@ export type ReverseSwipeDismissOptions = {
   inputRef: ComposerElementSource<HTMLElement>;
   enabled?: boolean;
   onDismiss?: () => void;
+  /** Called when the touch/pointer gesture that triggered `onDismiss` finishes or cancels. */
+  onDismissEnd?: () => void;
 };
 
 type SwipeGesture = {
@@ -209,10 +212,10 @@ type SwipeGesture = {
  * Listeners are passive and never cancel scrolling; upward pulls are ignored entirely.
  */
 export function useReverseSwipeDismissKeyboard({
-  containerRef, composerRef, inputRef, enabled = true, onDismiss,
+  containerRef, composerRef, inputRef, enabled = true, onDismiss, onDismissEnd,
 }: ReverseSwipeDismissOptions) {
-  const latest = useRef({ composerRef, inputRef, onDismiss });
-  latest.current = { composerRef, inputRef, onDismiss };
+  const latest = useRef({ composerRef, inputRef, onDismiss, onDismissEnd });
+  latest.current = { composerRef, inputRef, onDismiss, onDismissEnd };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -226,8 +229,13 @@ export function useReverseSwipeDismissKeyboard({
       const input = resolveElement(latest.current.inputRef);
       return input && doc.activeElement === input ? input : null;
     }
-    function begin(kind: SwipeGesture['kind'], id: number, target: EventTarget | null, x: number, y: number) {
+    function finishGesture() {
+      const finished = gesture;
       gesture = undefined;
+      if (finished?.done) latest.current.onDismissEnd?.();
+    }
+    function begin(kind: SwipeGesture['kind'], id: number, target: EventTarget | null, x: number, y: number) {
+      finishGesture();
       const input = focusedInput();
       if (!input) return;
       const element = target instanceof Element ? target : null;
@@ -258,16 +266,16 @@ export function useReverseSwipeDismissKeyboard({
       latest.current.onDismiss?.();
     }
     function end(kind: SwipeGesture['kind'], id: number) {
-      if (gesture?.kind === kind && gesture.id === id) gesture = undefined;
+      if (gesture?.kind === kind && gesture.id === id) finishGesture();
     }
 
     container.addEventListener('touchstart', event => {
-      if (event.touches.length !== 1) { gesture = undefined; return; }
+      if (event.touches.length !== 1) { finishGesture(); return; }
       const finger = event.touches[0];
       begin('touch', finger.identifier, event.target, finger.clientX, finger.clientY);
     }, options);
     container.addEventListener('touchmove', event => {
-      if (event.touches.length !== 1) { gesture = undefined; return; }
+      if (event.touches.length !== 1) { finishGesture(); return; }
       const finger = event.touches[0];
       track('touch', finger.identifier, finger.clientX, finger.clientY);
     }, options);
@@ -275,7 +283,7 @@ export function useReverseSwipeDismissKeyboard({
       const finger = event.changedTouches[0];
       if (finger) end('touch', finger.identifier);
     }, options);
-    container.addEventListener('touchcancel', () => { gesture = undefined; }, options);
+    container.addEventListener('touchcancel', finishGesture, options);
     container.addEventListener('pointerdown', event => {
       if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return;
       // Desktop text selection inside the draft stays untouched.
@@ -287,6 +295,6 @@ export function useReverseSwipeDismissKeyboard({
     }, options);
     doc.addEventListener('pointerup', event => end('pointer', event.pointerId), options);
     doc.addEventListener('pointercancel', event => end('pointer', event.pointerId), options);
-    return () => controller.abort();
+    return () => { finishGesture(); controller.abort(); };
   }, [containerRef, enabled]);
 }

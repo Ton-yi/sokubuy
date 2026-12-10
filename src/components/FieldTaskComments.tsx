@@ -123,6 +123,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const targetsCheckedAt = useRef(0);
   const composing = useRef(false);
   const suppressImeEnter = useRef(0);
+  const suppressCandidateSubmitUntil = useRef(0);
   const allowNewline = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -155,11 +156,17 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     const composer = input.current;
     if (!composer) return;
     function onLineBreak(event: InputEvent) {
-      if (!event.cancelable || event.isComposing || composing.current ||
+      if (event.defaultPrevented || !event.cancelable || event.isComposing || composing.current ||
         (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
       if (allowNewline.current) { allowNewline.current = false; return; }
       event.preventDefault();
-      if (performance.now() >= suppressImeEnter.current && !chooseBoothFromKeyboard.current()) composer?.form?.requestSubmit();
+      if (performance.now() < suppressImeEnter.current) return;
+      if (chooseBoothFromKeyboard.current()) {
+        suppressImeEnter.current = performance.now() + 120;
+        suppressCandidateSubmitUntil.current = performance.now() + 120;
+        return;
+      }
+      composer?.form?.requestSubmit();
     }
     composer.addEventListener('beforeinput', onLineBreak);
     return () => composer.removeEventListener('beforeinput', onLineBreak);
@@ -224,20 +231,13 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     setQuery(undefined);
     setBoothIndex(-1);
   }
-  chooseBoothFromKeyboard.current = () => {
-    if (query?.kind !== 'booth' || disabled) return false;
-    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay });
-    if (!booth) return false;
-    insertBooth(booth);
-    return true;
-  };
-
   function insertMention(mention: Mention) {
     if (query?.kind !== 'mention') return;
     const text = `@${mention.label} `;
     setTextAt(body.slice(0, query.start) + text + body.slice(query.end), query.start + text.length);
     setSelected(current => [...current.filter(item => item.id !== mention.id || item.kind !== mention.kind), mention]);
     setQuery(undefined);
+    setBoothIndex(-1);
   }
 
   function chooseFiles(chosen: readonly File[]) {
@@ -258,21 +258,25 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       // Closes only the candidate list; the detail sheet stays open.
       event.stopPropagation();
       setQuery(undefined);
+      setBoothIndex(-1);
     }
     const imeActive = event.nativeEvent.isComposing || composing.current || event.keyCode === 229;
-    if (!imeActive && query?.kind === 'booth' && boothChoices.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault();
-      const delta = event.key === 'ArrowDown' ? 1 : -1;
-      if (delta === 1 && boothIndex === boothChoices.length - 1 && hasMoreBooths) {
-        setBoothLimit(boothLimit + boothChoiceStep);
-        setBoothIndex(boothIndex + 1);
-        requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+    if (!imeActive && query && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      const count = query.kind === 'booth' ? boothChoices.length : matching.length;
+      if (count > 0) {
+        event.preventDefault();
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        if (query.kind === 'booth' && delta === 1 && boothIndex === count - 1 && hasMoreBooths) {
+          setBoothLimit(boothLimit + boothChoiceStep);
+          setBoothIndex(boothIndex + 1);
+          requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+          return;
+        }
+        const index = boothIndex < 0 && delta < 0 ? count - 1 : (boothIndex + delta + count) % count;
+        setBoothIndex(index);
+        document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
         return;
       }
-      const index = boothIndex < 0 && delta < 0 ? boothChoices.length - 1 : (boothIndex + delta + boothChoices.length) % boothChoices.length;
-      setBoothIndex(index);
-      document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
-      return;
     }
     if (event.key !== 'Enter') return;
     allowNewline.current = false;
@@ -286,7 +290,14 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       return;
     }
     event.preventDefault();
-    if (performance.now() >= suppressImeEnter.current && !chooseBoothFromKeyboard.current()) event.currentTarget.form?.requestSubmit();
+    if (event.repeat || performance.now() < suppressImeEnter.current) return;
+    if (chooseBoothFromKeyboard.current()) {
+      suppressImeEnter.current = performance.now() + 120;
+      suppressCandidateSubmitUntil.current = performance.now() + 120;
+      return;
+    }
+    suppressImeEnter.current = performance.now() + 120;
+    event.currentTarget.form?.requestSubmit();
   }
 
   function keepComposerFocus(event: PointerEvent<HTMLButtonElement>) {
@@ -314,6 +325,8 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent | undefined)?.submitter;
+    if (!submitter && performance.now() < suppressCandidateSubmitUntil.current) return;
     if (!lifetime || lifetime.aborted || sendLock.current || (!pending && !body.trim() && !imageCount)) return;
     const draft = pending ?? buildAttempt();
     sendLock.current = true;
@@ -366,6 +379,21 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const search = query?.kind === 'mention' ? query.text.normalize('NFKC').toLowerCase() : undefined;
   const matching = search === undefined ? [] : options.filter(item => item.label.normalize('NFKC').toLowerCase().includes(search) ||
     item.hint?.normalize('NFKC').toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
+  chooseBoothFromKeyboard.current = () => {
+    if (!query || disabled) return false;
+    if (query.kind === 'mention') {
+      const target = matching[boothIndex];
+      if (!target) return false;
+      insertMention(target);
+      return true;
+    }
+    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay });
+    if (!booth) return false;
+    insertBooth(booth);
+    return true;
+  };
+  const activeOptionId = query && ((query.kind === 'booth' && boothChoices[boothIndex]) || (query.kind === 'mention' && matching[boothIndex]))
+    ? `${boothListId}-${boothIndex}` : undefined;
   const sendLabel = sending ? '保存中…' : pending ? '重试保存' : editing ? '保存修改' : '发表评论';
   const canSend = !sending && Boolean(pending || body.trim() || imageCount);
   return <form ref={formRef} className="field-chat-compose field-task-comment-compose" data-field-sheet-keyboard-first=""
@@ -397,9 +425,18 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       <div className="field-chat-draft">
         <textarea ref={input} value={body} rows={1} maxLength={FIELD_TASK_COMMENT_MAX_LENGTH} disabled={disabled}
           data-field-comment aria-label={editing ? '编辑评论' : '评论内容'} placeholder="添加评论，可粘贴图片" enterKeyHint="send"
-          aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
-          aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
-          onFocus={composerMotion.onFocus} onBlur={composerMotion.onBlur}
+          aria-autocomplete="list" aria-controls={query ? boothListId : undefined}
+          aria-activedescendant={activeOptionId}
+          onFocus={composerMotion.onFocus}
+          onBlur={event => {
+            composerMotion.onBlur();
+            // Any real blur (sheet drag keyboard-first, reverse-swipe, or system dismiss) closes the popup cleanly.
+            const next = event.relatedTarget;
+            if (!(next instanceof Element && next.closest('[data-composer-popup]'))) {
+              setQuery(undefined);
+              setBoothIndex(-1);
+            }
+          }}
           onChange={event => { setBody(event.currentTarget.value); trackMention(event.currentTarget.value, event.currentTarget.selectionStart); }}
           onPaste={event => {
             const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
@@ -423,8 +460,9 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
           event.currentTarget.value = '';
         }} />
         <button type="button" className="field-icon-button" aria-label="添加评论图" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
-          onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-        {editing && <button type="button" className="text-button" disabled={disabled} onClick={() => { setHdImages(false); onCancel(); }}>取消</button>}
+          onPointerDown={keepComposerFocus} onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
+        {editing && <button type="button" className="text-button" disabled={disabled}
+          onPointerDown={keepComposerFocus} onClick={() => { setHdImages(false); onCancel(); }}>取消</button>}
         <button type="submit" className="field-chat-send" aria-label={sendLabel} title={sendLabel} aria-busy={sending || undefined}
           onPointerDown={keepComposerFocus} disabled={sending || (!pending && !body.trim() && !imageCount)}>
           <Send size={18} aria-hidden="true" /></button>
