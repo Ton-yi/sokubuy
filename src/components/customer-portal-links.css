@@ -2083,9 +2083,40 @@ label.portal-page__switch-inline {
   border-top: 1px solid var(--ui-border-hairline);
   background: var(--ui-surface-base);
 }
+/* Mobile: BaseDialog.Viewport adds p-3 (12px top + 12px bottom) and aligns the popup to the
+   bottom edge, so the popup must stay within 100dvh minus that 24px (plus safe areas). Anything
+   taller overflows above scrollTop 0 and clips the header. The body scrolls instead. */
 @media (max-width: 859px) {
   .portal-page__dialog-content {
-    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+    padding: 16px 14px 12px;
+    overflow: hidden;
+  }
+  .portal-page__dialog-content .portal-page__form {
+    max-width: 100%;
+  }
+  .portal-page__dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 2px 14px;
+    gap: 12px;
+  }
+  .portal-page__dialog-footer {
+    padding-top: 10px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .portal-page__dialog-body .portal-page__policy-row,
+  .portal-page__dialog-body .portal-page__preset,
+  .portal-page__dialog-body .portal-page__inline-row,
+  .portal-page__dialog-body .portal-page__preset-bar,
+  .portal-page__dialog-body .portal-page__realtime-row {
+    min-width: 0;
+    max-width: 100%;
   }
 }
 
@@ -2342,10 +2373,39 @@ label.portal-page__radio {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-@container event-settings (max-width: 19rem) {
+/* 26rem (416px) covers every 375–430px phone card width so segmented controls drop below their
+   label instead of being clipped by the `minmax(0, 1fr) auto` grid. */
+@container event-settings (max-width: 26rem) {
+  .portal-page__settings-groups .portal-page__policy-row:not(.portal-page__policy-row--tiers),
   .portal-page__policy-row:is([data-mode], [data-perm]) {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
+  }
+
+  .portal-page__policy-row:is([data-mode], [data-perm]) > [role='group'],
+  .portal-page__inline-row > [role='group'] {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+/* Viewport fallback for the same stacking when container queries are unavailable or the editor
+   is rendered outside the settings card (e.g. inside the 设置 / 找回链接 dialogs). */
+@media (max-width: 680px) {
+  .portal-page__settings-groups .portal-page__policy-row:not(.portal-page__policy-row--tiers) {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .portal-page__policy-row:is([data-mode], [data-perm]) > [role='group'],
+  .portal-page__inline-row > [role='group'] {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .portal-page__settings-body > .portal-page__preset,
+  .portal-page__settings-groups .portal-page__flat-section {
+    padding: 10px;
   }
 }
 

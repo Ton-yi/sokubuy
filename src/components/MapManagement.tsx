@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, LayoutGrid, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
-import { activityRemovalPrompt, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
+import { activityRemovalPrompt, getActivityLocationRemovalGuard, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
@@ -146,9 +146,12 @@ function Dialog({ title, subtitle, blocked, onClose, children }: {
   </dialog>;
 }
 
-function DeleteButton({ action, disabled }: { action: DeleteAction; disabled: boolean }) {
-  return <button type="button" className="map-management-icon map-management-danger" disabled={disabled}
-    aria-label={action.label} title={action.label} onClick={action.onClick}><Trash2 size={14} /></button>;
+function DeleteButton({ action, disabled, blockedReason, describedBy }: {
+  action: DeleteAction; disabled: boolean; blockedReason?: string; describedBy?: string;
+}) {
+  return <button type="button" className="map-management-icon map-management-danger" disabled={disabled || Boolean(blockedReason)}
+    aria-label={action.label} title={blockedReason ?? action.label} aria-describedby={blockedReason ? describedBy : undefined}
+    onClick={action.onClick}><Trash2 size={14} /></button>;
 }
 
 function CatalogueOption({ name, detail, icon, action, disabled, onSelect, deleteAction, deleteDisabled }: {
@@ -255,6 +258,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const mounted = useRef(true);
   const venueAttempt = useRef<VenueInput | undefined>(undefined);
   const headingId = useId();
+  const venueRemovalHintId = useId();
+  const hallRemovalHintId = useId();
   const baseBlocked = busy || loading || pending || auxiliaryPending;
   const blocked = baseBlocked || saveModeSubmitting;
   const activeTab = !activity ? 'venues' : activityOnly ? 'activity' : tab;
@@ -471,6 +476,13 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const localError = actionError && <p className="map-management-error" role="alert">{actionError}</p>;
   const mutationDisabled = blocked || !canEdit;
   const activityMutationDisabled = blocked || !canEditActivity;
+  const removalCounts = { venueCount: shownVenues.length, hallCount: shownHalls.length };
+  const venueRemovalGuard = getActivityLocationRemovalGuard('venue', removalCounts);
+  const hallRemovalGuard = getActivityLocationRemovalGuard('hall', removalCounts);
+  const venueRemovalBlockedReason = activityView && selectedVenue && onRemoveActivityVenue && canEditActivity && !venueRemovalGuard.allowed
+    ? venueRemovalGuard.reason : undefined;
+  const hallRemovalBlockedReason = activityView && selectedHall && onRemoveActivityHall && canEditActivity && !hallRemovalGuard.allowed
+    ? hallRemovalGuard.reason : undefined;
 
   const canChooseActivityTemplate = canEditActivity && Boolean(onApplyTemplate && (!selectedConfiguration?.published || onPreviewReplacement));
 
@@ -802,6 +814,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             {!showUnassigned && selectedVenueDetails && onEditVenue && <button className="map-management-icon" type="button"
               aria-label={`修改会场 ${selectedVenueDetails.name}`} disabled={blocked} onClick={() => openModal({ kind: 'venue', venue: selectedVenueDetails })}><Pencil size={14} /></button>}
             {!showUnassigned && (activityView ? selectedVenue && onRemoveActivityVenue && <DeleteButton disabled={activityMutationDisabled}
+              blockedReason={venueRemovalBlockedReason} describedBy={venueRemovalHintId}
               action={{ label: `从本活动移除会场 ${selectedVenue.name}`, onClick: () => openModal({ kind: 'remove-activity-venue', venue: selectedVenue }) }} />
               : selectedVenueDetails && onDeleteVenue && <DeleteButton disabled={blocked}
                 action={{ label: `从团队删除会场 ${selectedVenueDetails.name}`, onClick: () => openModal({ kind: 'delete-venue', venue: selectedVenueDetails }) }} />)}
@@ -819,6 +832,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <small className="map-management-count">{venueHallCount} 个展厅</small></span>
             <ChevronRight size={14} /></button>;
         })}</div>
+        {!showUnassigned && venueRemovalBlockedReason && <p id={venueRemovalHintId} className="map-management-empty-copy map-management-removal-hint">{venueRemovalBlockedReason}</p>}
         {!shownVenues.length && !loading && <p className="map-management-empty-copy">{activityView ? '当前活动还没有会场。' : onCreateVenue ? '先创建会场，再添加展厅。' : '暂无可查看的会场。'}</p>}
         {!activityView && <button type="button" className="map-management-unassigned" aria-pressed={showUnassigned}
           disabled={blocked} onClick={() => setUnassigned(true)}><FolderOpen size={16} /><span>未分配模板</span><small>{unassignedTemplates.length}</small></button>}
@@ -835,6 +849,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             {!showUnassigned && selectedVenueDetails && selectedCatalogueHall && onEditHall && <button className="map-management-icon" type="button"
               aria-label={`修改展厅 ${selectedCatalogueHall.name}`} disabled={blocked} onClick={() => openModal({ kind: 'hall', venue: selectedVenueDetails, hall: selectedCatalogueHall })}><Pencil size={14} /></button>}
             {!showUnassigned && (activityView ? selectedHall && onRemoveActivityHall && <DeleteButton disabled={activityMutationDisabled}
+              blockedReason={hallRemovalBlockedReason} describedBy={hallRemovalHintId}
               action={{ label: `从本活动移除展厅 ${selectedHall.name}`, onClick: () => openModal({ kind: 'remove-activity-hall', hall: selectedHall }) }} />
               : selectedCatalogueHall && onDeleteHall && <DeleteButton disabled={blocked}
                 action={{ label: `从团队删除展厅 ${selectedCatalogueHall.name}`, onClick: () => openModal({ kind: 'delete-hall', hall: selectedCatalogueHall }) }} />)}
@@ -853,6 +868,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             </button>;
           })}</div>
           {selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">这个会场尚未添加展厅。</p>}
+          {hallRemovalBlockedReason && <p id={hallRemovalHintId} className="map-management-empty-copy map-management-removal-hint">{hallRemovalBlockedReason}</p>}
           {activityView && selectedConfiguration && <div className="map-management-hall-actions">
             {selectedConfiguration.published && onViewActivityMap && <button className="map-management-link" type="button" disabled={blocked}
               onClick={() => void act(() => onViewActivityMap(selectedConfiguration.published!))}><Eye size={14} />查看活动地图</button>}

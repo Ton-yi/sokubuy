@@ -65,6 +65,20 @@ export type WorkspaceShellContextGroup = {
   options: readonly WorkspaceShellContextOption[];
 };
 
+/** Bottom entry of the context switcher menu (e.g. 查看全部目录 when lists were capped). */
+export type WorkspaceShellContextFooterAction = {
+  label: string;
+  onSelect: () => void;
+};
+
+export type WorkspaceShellContext = {
+  eyebrow: string;
+  title: string;
+  groups: readonly WorkspaceShellContextGroup[];
+  emptyLabel?: string;
+  footerAction?: WorkspaceShellContextFooterAction;
+};
+
 export type WorkspaceShellDayOption = {
   id: string;
   label: string;
@@ -100,12 +114,7 @@ export type WorkspaceShellProps = {
     canEvent: boolean;
     onChange: (next: WorkspaceScope) => void;
   };
-  context?: {
-    eyebrow: string;
-    title: string;
-    groups: readonly WorkspaceShellContextGroup[];
-    emptyLabel?: string;
-  };
+  context?: WorkspaceShellContext;
   primaryCta?: WorkspaceShellPrimaryCta;
   navSectionLabel: string;
   navItems: readonly WorkspaceShellNavItem[];
@@ -452,7 +461,7 @@ export default function WorkspaceShell({
                 scene="crisp"
                 side="bottom"
                 align="start"
-                className="w-[248px] max-h-[340px] overflow-y-auto"
+                className="ws-context-menu w-[248px] max-h-[340px] overflow-y-auto"
               >
                 {nonEmptyContextGroups.length > 0 ? (
                   nonEmptyContextGroups.map((group, groupIndex) => (
@@ -507,6 +516,23 @@ export default function WorkspaceShell({
                   <div className="px-2.5 py-3 text-xs text-ink-muted">
                     {context.emptyLabel ?? '暂无可切换项目'}
                   </div>
+                )}
+                {context.footerAction && (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem
+                      className="ws-context-footer-action justify-between py-2 font-semibold text-accent"
+                      disabled={navigationLocked}
+                      onClick={() => {
+                        if (navigationLocked) return;
+                        closeMobileNav();
+                        context.footerAction?.onSelect();
+                      }}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{context.footerAction.label}</span>
+                      <ChevronRight size={13} className="shrink-0" aria-hidden="true" />
+                    </MenuItem>
+                  </>
                 )}
               </MenuContent>
             </Menu>

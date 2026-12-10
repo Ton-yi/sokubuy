@@ -1153,12 +1153,33 @@ label.activity-member-item:has(input:disabled) {
   overflow: hidden;
 }
 
+/* Horizontal-only tab strip. `overflow-x: auto` alone computes `overflow-y` to `auto`, and the
+   underline indicator sits at `bottom: -1px`, so the strip used to overflow by 1px vertically and
+   wobble up/down under touch drags. Lock the Y axis and reserve 1px so the 2px indicator is never clipped. */
 .activity-modal-tabs-scroll {
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 1px;
+  touch-action: pan-x;
   overscroll-behavior-x: contain;
+  overscroll-behavior-y: none;
   -webkit-overflow-scrolling: touch;
+}
+
+.activity-modal-tabs-scroll [role='tablist'] {
+  flex-wrap: nowrap;
+}
+
+.activity-modal-tabs-scroll [role='tab'] {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Inset focus ring: the Y-locked strip would otherwise clip the default outward outline. */
+.activity-modal-tabs-scroll [role='tab']:focus-visible {
+  outline-offset: -2px;
 }
 
 .activity-modal-enter-btn {

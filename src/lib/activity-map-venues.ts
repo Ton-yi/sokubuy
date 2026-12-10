@@ -52,6 +52,16 @@ export async function attachActivityVenue(client: SupabaseClient, scope: CloudMa
 
 export type ActivityLocationRemoval = { removed: true } | { removed: false; activeTaskCount: number };
 
+export const LAST_ACTIVITY_VENUE_MESSAGE = '活动至少需保留 1 个关联会场，请先追加其他会场后再移除。';
+export const LAST_ACTIVITY_HALL_MESSAGE = '活动至少需保留 1 个关联展厅，请先追加其他展厅后再移除。';
+
+/** Mirrors the `last_venue` / `last_hall` refusal of `detach_activity_map_location` so the UI can disable removal upfront. */
+export function getActivityLocationRemovalGuard(kind: ActivityLocationKind,
+  counts: { venueCount: number; hallCount: number }): { allowed: boolean; reason?: string } {
+  if (kind === 'venue') return counts.venueCount <= 1 ? { allowed: false, reason: LAST_ACTIVITY_VENUE_MESSAGE } : { allowed: true };
+  return counts.hallCount <= 1 ? { allowed: false, reason: LAST_ACTIVITY_HALL_MESSAGE } : { allowed: true };
+}
+
 export function activityRemovalPrompt(kind: ActivityLocationKind, name: string, taskCount?: number) {
   const label = kind === 'hall' ? '展厅' : '会场';
   return taskCount === undefined ? {
@@ -91,6 +101,8 @@ export async function detachActivityMapLocation(client: SupabaseClient, scope: C
     }
     if (result.reason === 'unpublished_draft') throw new Error(`此场地有待套用的地图草稿${day}，请先处理草稿再移除。`);
     if (result.reason === 'venue_chat') throw new Error(`此场地仍支持活动的会场聊天室${day}，无法从活动移除。`);
+    if (result.reason === 'last_venue') throw new Error(LAST_ACTIVITY_VENUE_MESSAGE);
+    if (result.reason === 'last_hall') throw new Error(LAST_ACTIVITY_HALL_MESSAGE);
   }
   throw new Error('无法核对从活动移除场地的结果，请重新读取。');
 }
