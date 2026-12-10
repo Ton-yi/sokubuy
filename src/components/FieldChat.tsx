@@ -30,7 +30,8 @@ import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
 import FieldChatRoomPresence from './FieldChatRoomPresence.tsx';
-import FieldMessageBubble from './FieldMessageBubble.tsx';
+import FieldMessageBubble, { useFieldMessageJstNow } from './FieldMessageBubble.tsx';
+import { formatFieldMessageTime } from '../lib/field-message-time.ts';
 import FieldChatAvatar, { useFieldChatAvatarUrls } from './FieldChatAvatar.tsx';
 import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
@@ -83,7 +84,6 @@ export type FieldChatProps = FieldChatScope & {
   onBoothMessages?: (messages: readonly FieldChatMessage[], eventDay?: string | null) => void;
 };
 
-const clock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
 const emptyBooths: readonly FieldChatBooth[] = [];
 const emptyComposer: ChatComposer = { text: '', picks: [] };
@@ -1289,6 +1289,7 @@ function ChatRoom({
   const hasMarkOpen = Boolean(onMarkOpen);
   const hasBoothOpen = Boolean(onBoothOpen);
   const jumpId = jump?.id;
+  const messageNow = useFieldMessageJstNow();
 
   const renderedMessages = useMemo(() => visibleMessages.map((message, index) => {
     const showAvatar = endsAuthorGroup(visibleMessages, index);
@@ -1330,11 +1331,11 @@ function ChatRoom({
       : undefined;
     const previousMessage = visibleMessages[index - 1];
     const isContinuation = Boolean(previousMessage && fieldChatAuthorGroupKey(previousMessage) === fieldChatAuthorGroupKey(message));
-    const timeLabel = clock.format(new Date(message.createdAt));
+    const timeLabel = formatFieldMessageTime(message.createdAt, messageNow);
     // Back-to-back messages in the same minute stack without repeating the author line.
-    const sameMinuteContinuation = isContinuation &&
+    const sameMinuteContinuation = isContinuation && Boolean(timeLabel) &&
       Math.abs(Date.parse(message.createdAt) - Date.parse(previousMessage.createdAt)) < 60_000 &&
-      clock.format(new Date(previousMessage.createdAt)) === timeLabel;
+      formatFieldMessageTime(previousMessage.createdAt, messageNow) === timeLabel;
     return <article key={message.id}
       className={`field-chat-message${isOwn ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
       data-author-kind={isCustomer ? 'customer_portal' : undefined}
@@ -1375,7 +1376,7 @@ function ChatRoom({
           active={active} loadImage={loadAttachment} />}
       </FieldMessageBubble>
     </article>;
-  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment]);
+  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment, messageNow]);
 
   return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-field-park-nav="" data-no-swipe
     onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>

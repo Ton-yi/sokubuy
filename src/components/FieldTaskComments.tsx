@@ -14,7 +14,8 @@ import { findFieldChatMentions } from '../lib/field-chat-hall-mentions.ts';
 import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import { operationId } from '../lib/id.ts';
 import { endsAuthorGroup } from '../lib/field-chat-scroll.ts';
-import FieldMessageBubble from './FieldMessageBubble.tsx';
+import FieldMessageBubble, { useFieldMessageJstNow } from './FieldMessageBubble.tsx';
+import { formatFieldMessageTime } from '../lib/field-message-time.ts';
 import FieldChatAvatar from './FieldChatAvatar.tsx';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
@@ -47,9 +48,6 @@ type BoothContext = { booths?: readonly FieldChatBooth[]; eventDay?: string | nu
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
 const emptyBooths: readonly FieldChatBooth[] = [];
 const boothChoiceStep = 50;
-const clock = new Intl.DateTimeFormat('ja-JP', {
-  timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-});
 
 function byTime(a: FieldTaskComment, b: FieldTaskComment) {
   return Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
@@ -496,6 +494,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     return downloadFieldTaskCommentImage(client, original, path, signal);
   }, [client, scopes]);
   const headingId = useId();
+  const messageNow = useFieldMessageJstNow();
   const [comments, setComments] = useState<FieldTaskComment[]>([]);
   const [editing, setEditing] = useState<FieldTaskComment>();
   const [newDirty, setNewDirty] = useState(false);
@@ -703,14 +702,16 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
         const continuation = index > 0 && comments[index - 1].authorId === comment.authorId;
         const showAvatar = endsAuthorGroup(comments, index);
         const isEditing = editing?.id === comment.id;
+        const timeLabel = formatFieldMessageTime(comment.createdAt, messageNow);
+        const editedTimeLabel = comment.editedAt ? formatFieldMessageTime(comment.editedAt, messageNow) : '';
         return <article key={comment.id} tabIndex={-1} id={`field-comment-${headingId}-${comment.id}`}
           className={`field-chat-message field-task-comment${own ? ' own' : ''}`}
           data-chat-highlighted={focusCommentId === comment.id || undefined}
           data-comment-editing={isEditing || undefined} data-continuation={continuation || undefined}>
           {showAvatar ? <FieldChatAvatar authorName={comment.authorName} /> : <span className="field-chat-avatar-space" aria-hidden="true" />}
-          <FieldMessageBubble author={comment.authorName} dateTime={comment.createdAt} timeLabel={clock.format(new Date(comment.createdAt))}
+          <FieldMessageBubble author={comment.authorName} dateTime={comment.createdAt} timeLabel={timeLabel}
             metadata={<>
-              {comment.editedAt && <small title={`编辑于 ${clock.format(new Date(comment.editedAt))}（日本时间）`}>已编辑</small>}
+              {comment.editedAt && <small title={editedTimeLabel ? `编辑于 ${editedTimeLabel}（日本时间）` : '已编辑'}>已编辑</small>}
               {canWrite && own && !editing && !matchingJobs.some(job => job.draft.comment?.id === comment.id) && <button className="field-icon-button field-task-comment-edit" type="button"
                 aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
             </>}>
