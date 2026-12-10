@@ -1,6 +1,6 @@
 import { useRef, useState, type ClipboardEvent, type RefObject } from 'react';
 import { Upload } from 'lucide-react';
-import { acceptsUploadImageType } from '../lib/upload-image.ts';
+import { acceptsUploadImageType, precompressUploadImage, type UploadImageOptions } from '../lib/upload-image.ts';
 import './image-upload.css';
 
 type Props = {
@@ -11,6 +11,7 @@ type Props = {
   dropLabel?: string;
   pastePlaceholder?: string;
   className?: string;
+  precompress?: UploadImageOptions;
 };
 
 export default function ImageUpload({
@@ -21,6 +22,7 @@ export default function ImageUpload({
   dropLabel = '将图片拖到这里，或点击上传',
   pastePlaceholder = '点击此处，粘贴剪贴板图片',
   className,
+  precompress,
 }: Props) {
   const fallbackChooser = useRef<HTMLInputElement | null>(null);
   const chooser = chooserRef ?? fallbackChooser;
@@ -38,6 +40,7 @@ export default function ImageUpload({
       setError('请选择或粘贴图片。');
       return;
     }
+    if (precompress) void precompressUploadImage(file, precompress);
     inFlight.current = true;
     setPending(true);
     setError('');

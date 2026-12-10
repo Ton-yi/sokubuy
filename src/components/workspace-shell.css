@@ -948,6 +948,29 @@ html[data-ui-scene='crisp'] body {
     transform: translateX(0);
   }
 
+  /* Slide-over drawer: keep touch / wheel scrolling but hide the visible scrollbar track. */
+  .ws-sidebar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ws-sidebar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Context switcher popup (portaled outside the drawer) scrolls without a visible track too. */
+  .ws-context-menu {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .ws-context-menu::-webkit-scrollbar {
+    display: none;
+  }
+
   .ws-shell[data-mobile-nav='open'] .ws-sidebar-backdrop {
     display: block;
     position: fixed;

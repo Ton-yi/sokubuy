@@ -2,10 +2,6 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { version as appVersion } from '../package.json';
 import { Boxes, FileInput, FlaskConical, LayoutDashboard, MapPin, Route, Settings2, Zap } from 'lucide-react';
-import RuleLab from './components/RuleLab.tsx';
-import ImportLab from './components/ImportLab.tsx';
-import EnvironmentPage from './components/EnvironmentPage.tsx';
-import WorkspaceShell from './components/WorkspaceShell.tsx';
 import { eventFieldHash, eventFieldLocation, type EventMapLocation } from './lib/event-maps.ts';
 import { blockFieldEdgeNavigation } from './lib/field-viewport.ts';
 import { workspaceHash, workspaceRoute, type WorkspaceSelection } from './lib/workspace-selection.ts';
@@ -20,6 +16,15 @@ const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'))
 const CustomerPortalPage = lazy(() => import('./components/CustomerPortalPage.tsx'));
 const CustomerPortalIntakePage = lazy(() => import('./components/CustomerPortalIntakePage.tsx'));
 const PublicShowcasePages = lazy(() => import('./components/PublicShowcasePages.tsx'));
+// 员工工作区、规则演练与需求导入按需加载：#portal / #intake 等客户首屏不打包桌面工作区与演练模块。
+const EnvironmentPage = lazy(() => import('./components/EnvironmentPage.tsx'));
+const WorkspaceShell = lazy(() => import('./components/WorkspaceShell.tsx'));
+const RuleLab = lazy(() => import('./components/RuleLab.tsx'));
+const ImportLab = lazy(() => import('./components/ImportLab.tsx'));
+
+function RouteFallback({ label }: { label: string }) {
+  return <div role="status" style={{ padding: 24 }}>{label}</div>;
+}
 
 type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'portal' | 'intake';
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
@@ -183,6 +188,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   function frame(content: ReactNode) {
     const currentLabel = navigation.find(item => item.id === page)?.label ?? '工作区';
     return (
+      <Suspense fallback={<RouteFallback label="正在打开工作区…" />}>
       <WorkspaceShell
         brandHref="#environment"
         brandAriaLabel="ソクバイ个人档案"
@@ -214,6 +220,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
         {content}
         <footer><span>即売会オーダーメイド / ソクバイ</span></footer>
       </WorkspaceShell>
+      </Suspense>
     );
   }
 
@@ -244,17 +251,23 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       : <FieldPage onBack={() => navigate('environment')} />}
   </Suspense>;
   else if (page === 'overview' || page === 'model') content = frame(showcase(page));
-  else if (page === 'import') content = frame(<ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />);
-  else if (page === 'lab') content = frame(<RuleLab selectedRef={selectedRef} />);
+  else if (page === 'import') content = frame(<Suspense fallback={<RouteFallback label="正在打开需求导入…" />}>
+    <ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />
+  </Suspense>);
+  else if (page === 'lab') content = frame(<Suspense fallback={<RouteFallback label="正在打开规则演练…" />}>
+    <RuleLab selectedRef={selectedRef} />
+  </Suspense>);
   else content = frame(showcase('roadmap'));
   return <>
     {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
+      <Suspense fallback={<RouteFallback label="正在打开工作区…" />}>
       <EnvironmentPage client={workspaceClient} navigationError={navigationError} onDemo={() => navigate('field')}
         onNavigateOverview={() => navigate('overview')}
         workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} teamMapsTeamId={teamMapsTeamId} onOpenTeamMaps={openTeamMaps} onProfile={() => navigate('environment')}
         onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={viewHash === '#maps'}
         onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}
         onTaskManagement={openTaskManagement} onCloseTaskManagement={() => taskLocation ? openWorkspace({ teamId: taskLocation.teamId, eventId: taskLocation.eventId }) : navigate('environment')} />
+      </Suspense>
     </div>}
     {!workspaceVisible && !taskManagementVisible && <>{navigationError && (page === 'field' || page === 'fixture') && <p className="environment-error" role="alert">{navigationError}</p>}{content}</>}
   </>;

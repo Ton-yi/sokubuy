@@ -2,7 +2,7 @@ import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FieldDemandImage } from './cloud-demand.ts';
 import { signFieldMediaPaths } from './field-media-cache.ts';
-import { prepareUploadImage, validateUploadImageInput } from './upload-image.ts';
+import { precompressUploadImage, prepareUploadImage, validateUploadImageInput } from './upload-image.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { STORAGE_UPLOAD_TIMEOUT_MS, uploadStorageBinary } from './storage-upload.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -39,7 +39,49 @@ export class MissingTaskImageError extends Error {}
 export class ManagedTaskEditConflictError extends Error {}
 
 export { STORAGE_UPLOAD_TIMEOUT_MS };
+export const UPLOAD_IMAGE_CONCURRENCY = 3;
 export type DemandImageProfile = 'default' | 'catalog';
+
+/**
+ * Runs async `worker` across `items` with a strict upper bound on concurrent workers while
+ * preserving exact output ordering. Stops scheduling new items on the first error or abort while
+ * letting already-started sibling workers settle cleanly.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+  signal?: AbortSignal,
+): Promise<R[]> {
+  signal?.throwIfAborted();
+  if (!items.length) return [];
+  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  let failed = false;
+  let firstError: unknown;
+
+  async function runWorker() {
+    while (!failed && !signal?.aborted) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await worker(items[index], index);
+      } catch (cause) {
+        if (!failed) {
+          failed = true;
+          firstError = cause;
+        }
+        return;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, runWorker));
+  signal?.throwIfAborted();
+  if (failed) throw firstError;
+  return results;
+}
 
 const bucket = 'stallrun-demand-images';
 const extensions = new Map([
@@ -67,6 +109,16 @@ export async function prepareDemandImage(
     maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false, hd: options?.hd,
     profile: options?.profile === 'catalog' ? 'catalog-hd' : 'product',
   }, signal);
+}
+
+export function precompressDemandImage(
+  file: File,
+  options?: { profile?: DemandImageProfile; hd?: boolean },
+): Promise<File | null> {
+  return precompressUploadImage(file, {
+    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false, hd: options?.hd,
+    profile: options?.profile === 'catalog' ? 'catalog-hd' : 'product',
+  }).then(prepared => prepared?.file ?? null);
 }
 
 export function createDemandImagePreparer() {
@@ -152,4 +204,5 @@ export async function saveTaskLocation(scope: FieldTaskLocationScope, command: F
   }
   if (error && ['22023', '22P02'].includes(error.code)) throw new Error('请核对摊位号、日期和图片。');
   if (error) throw new Error('任务编辑尚未确认。可重试同一次操作。');
+  return typeof data?.revision === 'string' ? data.revision : undefined;
 }

@@ -9,7 +9,7 @@ import { mergeBoothExistingProducts, type BoothExistingProduct, type BoothExisti
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { classifyTasksForDeletion, customerGroupKey, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
-import { checkDemandImageInput } from '../lib/field-task-location.ts';
+import { checkDemandImageInput, precompressDemandImage } from '../lib/field-task-location.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { evaluateBoothUrlDraft } from '../lib/task-booth-shared.ts';
 import { managedTaskStatus, type ManagedTask, type TaskManagementScope } from '../lib/task-management.ts';
@@ -484,6 +484,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     }
     setCatalogError(problem);
     if (!accepted.length) return;
+    const profile = (values.catalogImagesHd ?? true) ? 'catalog' : 'default';
+    accepted.forEach(file => { void precompressDemandImage(file, { profile }); });
     setBoothNoteExpanded(true);
     update(previous => ({ ...previous, catalogImages: [...previous.catalogImages, ...accepted] }));
   }
@@ -539,6 +541,12 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
       validateFile: checkDemandImageInput,
     });
     if (result.changed) {
+      const profile = (values.catalogImagesHd ?? true) ? 'catalog' : 'default';
+      for (const image of result.next.catalogImages) {
+        if (typeof image !== 'string' && !values.catalogImages.includes(image)) {
+          void precompressDemandImage(image, { profile });
+        }
+      }
       update(previous => ({
         ...previous,
         boothName: result.next.boothName,
@@ -720,7 +728,12 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         onAddImages={addCatalogImages}
         onRemovePendingImage={removePendingCatalogImage}
         catalogImagesHd={values.catalogImagesHd ?? true}
-        onCatalogImagesHdChange={hd => update(previous => ({ ...previous, catalogImagesHd: hd }))}
+        onCatalogImagesHdChange={hd => {
+          for (const image of pendingCatalogImages) {
+            void precompressDemandImage(image.file, { profile: hd ? 'catalog' : 'default' });
+          }
+          update(previous => ({ ...previous, catalogImagesHd: hd }));
+        }}
         expanded={boothNoteExpanded}
         onExpandedChange={setBoothNoteExpanded}
         imageError={catalogError || undefined}

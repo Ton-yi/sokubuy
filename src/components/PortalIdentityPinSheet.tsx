@@ -16,11 +16,11 @@ import {
 import {
   Button,
   Dialog,
-  DialogBody,
+  DialogCompactHeader,
   DialogContent,
   DialogDescription,
-  DialogFooter,
-  DialogHeader,
+  DialogScrollBody,
+  DialogStickyFooter,
   DialogTitle,
 } from '../ui/index.ts';
 import { operationId } from '../lib/id.ts';
@@ -351,15 +351,15 @@ export function PortalIdentityPinDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
+      <DialogContent scrollable size="md" className="cpi-sheet-dialog" closeLabel="关闭客户身份与找回码">
+        <DialogCompactHeader className="cpi-sheet-dialog__header">
           <DialogTitle>客户身份与跨装置找回码</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="cpi-sheet-dialog__description">
             您可以在此调整在本活动中的客户名称与同名尾码，或设置 6 位数字找回码，便于换装置后快速找回本页。
           </DialogDescription>
-        </DialogHeader>
+        </DialogCompactHeader>
 
-        <DialogBody>
+        <DialogScrollBody className="cpi-sheet-dialog__body">
           <div className="cpi-sheet">
             <section className="cpi-sheet__section" aria-label="客户名称与同名尾码">
                 <h3 className="cpi-sheet__heading">
@@ -588,13 +588,13 @@ export function PortalIdentityPinDialog({
               ) : null}
             </section>
           </div>
-        </DialogBody>
+        </DialogScrollBody>
 
-        <DialogFooter>
+        <DialogStickyFooter className="cpi-sheet-dialog__footer">
           <Button onClick={() => onOpenChange(false)}>
             完成
           </Button>
-        </DialogFooter>
+        </DialogStickyFooter>
       </DialogContent>
     </Dialog>
   );

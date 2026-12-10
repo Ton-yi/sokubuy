@@ -1,9 +1,10 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
+import { ManagedTaskEditConflictError, createDemandImagePreparer, demandImagePath, mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import type { TaskManagementEditorMode } from './task-management-ux.ts';
 import type { TaskManagementScope } from './task-management.ts';
 
 export type BoothManagementItem = {
@@ -41,6 +42,195 @@ type BoothCommand = Omit<BoothManagementDraft, 'catalogImages' | 'items'> & {
 type Attempt = { id: string; signature: string; uploads: Upload[]; command: BoothCommand };
 
 export class BoothManagementConflictError extends Error {}
+
+export type ManagedTaskSaveMeta = {
+  catalogAffected: boolean;
+  markCatalogStale?: boolean;
+  revision?: string;
+};
+
+export function assertUnmappedOrderRevision(savedRevision: string | undefined, snapshotRevision: string) {
+  if (savedRevision !== snapshotRevision) {
+    throw new ManagedTaskEditConflictError('商品保存后活动资料已有更新，请重新加载并核对订单后再保存。');
+  }
+}
+
+export function shouldRunUnmappedOrderEditStep(input: {
+  rowIsMapped: boolean;
+  orderChanged: boolean;
+  includeOrderInPreMove: boolean;
+  includeOrderInPostMove: boolean;
+  locationChanged: boolean;
+  targetBoothMapped: boolean;
+  unmatchedDateOnly: boolean;
+}): boolean {
+  return !input.rowIsMapped
+    && input.orderChanged
+    && !input.includeOrderInPreMove
+    && !input.includeOrderInPostMove
+    && (!input.locationChanged || input.unmatchedDateOnly);
+}
+
+export function isTaskCatalogVisible(input: {
+  editor: TaskManagementEditorMode; detailVisible: boolean; taskEditing: boolean; hasAddableBooths: boolean;
+}) {
+  return !input.hasAddableBooths || (input.detailVisible && (
+    input.editor === 'add' || input.editor === 'ai' || input.editor === 'booth' || (input.editor === 'task' && input.taskEditing)
+  ));
+}
+
+export function productPresetChanged(product: Pick<BoothManagementItem, 'itemName' | 'referenceUnitPriceMinor' | 'maxUnitPriceMinor'>) {
+  return product.itemName !== undefined || product.referenceUnitPriceMinor !== undefined || product.maxUnitPriceMinor !== undefined;
+}
+
+export type TaskRefreshCoordinatorOptions = {
+  loadTasks: () => Promise<string | undefined>;
+  loadCatalog: () => Promise<void>;
+  isCatalogUiActive: () => boolean;
+};
+
+function parseRevision(revision?: string): bigint | null {
+  return revision && /^\d+$/.test(revision) ? BigInt(revision) : null;
+}
+
+/** Coordinate task snapshots and the independently loaded entry catalog for one event. */
+export function createTaskRefreshCoordinator(options: TaskRefreshCoordinatorOptions) {
+  let generation = 0;
+  let stopped = false;
+  let coveredRevision: bigint | null = null;
+  let inFlightTasks: Promise<void> | undefined;
+  let queuedTasks: Promise<void> | undefined;
+  let inFlightCatalog: Promise<void> | undefined;
+  let catalogGeneration = 0;
+  let loadedCatalogGeneration = -1;
+  let catalogReadRevision: bigint | null = null;
+  let observedRevision = 0n;
+  let lastCatalogNeutralSave: bigint | null = null;
+
+  function observe(revision: bigint | null) {
+    if (revision !== null && revision > observedRevision) observedRevision = revision;
+  }
+
+  function tasksCover(revision: bigint | null) {
+    return revision !== null && coveredRevision !== null && revision <= coveredRevision;
+  }
+
+  function refreshTasks(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    const mount = generation;
+    if (inFlightTasks) {
+      const runQueued = () => {
+        if (mount !== generation) return;
+        queuedTasks = undefined;
+        return refreshTasks();
+      };
+      return queuedTasks ??= inFlightTasks.then(runQueued, runQueued);
+    }
+    inFlightTasks = (async () => {
+      try {
+        const revision = parseRevision(await options.loadTasks());
+        if (mount === generation && revision !== null) {
+          coveredRevision = revision;
+          observe(revision);
+        }
+      } finally {
+        if (mount === generation) inFlightTasks = undefined;
+      }
+    })();
+    return inFlightTasks;
+  }
+
+  async function refreshTasksThrough(revision: bigint | null) {
+    if (stopped || tasksCover(revision)) return;
+    const mount = generation;
+    if (revision !== null && inFlightTasks) {
+      await inFlightTasks.catch(() => {});
+      if (mount !== generation || tasksCover(revision)) return;
+    }
+    await refreshTasks();
+  }
+
+  function invalidateCatalog() {
+    catalogGeneration++;
+  }
+
+  function refreshCatalog(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (inFlightCatalog) return inFlightCatalog;
+    const mount = generation;
+    inFlightCatalog = (async () => {
+      try {
+        do {
+          const requested = catalogGeneration;
+          // This read starts after all commits observed so far, even if its response is still pending.
+          catalogReadRevision = observedRevision;
+          try {
+            await options.loadCatalog();
+          } catch (cause) {
+            if (mount === generation && requested !== catalogGeneration) continue;
+            if (mount === generation) {
+              loadedCatalogGeneration = -1;
+              catalogReadRevision = null;
+            }
+            throw cause;
+          }
+          if (mount !== generation) return;
+          loadedCatalogGeneration = requested;
+        } while (mount === generation && loadedCatalogGeneration !== catalogGeneration);
+      } finally {
+        if (mount === generation) inFlightCatalog = undefined;
+      }
+    })();
+    return inFlightCatalog;
+  }
+
+  function catalogChanged(revision: bigint | null, refreshNow: boolean) {
+    if (revision === null || catalogReadRevision === null || revision > catalogReadRevision) invalidateCatalog();
+    if (refreshNow) return ensureCatalogFresh();
+  }
+
+  async function afterSave(meta: ManagedTaskSaveMeta): Promise<void> {
+    if (stopped) return;
+    const revision = parseRevision(meta.revision);
+    observe(revision);
+    const affectsCatalog = meta.catalogAffected || meta.markCatalogStale;
+    lastCatalogNeutralSave = affectsCatalog ? null : revision;
+    await Promise.all([
+      refreshTasksThrough(revision),
+      affectsCatalog && catalogChanged(revision, meta.catalogAffected || options.isCatalogUiActive()),
+    ]);
+  }
+
+  async function onRealtimeEvent(revision?: string): Promise<void> {
+    if (stopped) return;
+    const parsed = parseRevision(revision);
+    observe(parsed);
+    const affectsCatalog = parsed === null || parsed !== lastCatalogNeutralSave;
+    // Realtime does not await its callbacks. The loaders report failures to the UI.
+    await Promise.all([
+      refreshTasksThrough(parsed),
+      affectsCatalog && catalogChanged(parsed, options.isCatalogUiActive()),
+    ]).catch(() => {});
+  }
+
+  function ensureCatalogFresh(): Promise<void> {
+    if (inFlightCatalog) return inFlightCatalog;
+    return loadedCatalogGeneration === catalogGeneration ? Promise.resolve() : refreshCatalog();
+  }
+
+  return {
+    refreshTasks, refreshCatalog, afterSave, onRealtimeEvent, ensureCatalogFresh, invalidateCatalog,
+    start() { stopped = false; },
+    stop() {
+      stopped = true;
+      generation++;
+      inFlightTasks = queuedTasks = inFlightCatalog = undefined;
+      coveredRevision = catalogReadRevision = lastCatalogNeutralSave = null;
+      observedRevision = 0n;
+      loadedCatalogGeneration = -1;
+    },
+  };
+}
 
 export function createBoothManagementWriter(scope: TaskManagementScope) {
   const getPrepared = createDemandImagePreparer();
@@ -100,13 +290,18 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
     }
     const current = prepare(preparedDraft, physicalBoothId);
     attempt = current;
-    for (const { path, file } of current.uploads) {
-      if (uploaded.has(path)) continue;
+    const seenPaths = new Set<string>();
+    const pendingUploads = current.uploads.filter(({ path }) => {
+      if (uploaded.has(path) || seenPaths.has(path)) return false;
+      seenPaths.add(path);
+      return true;
+    });
+    await mapWithConcurrency(pendingUploads, UPLOAD_IMAGE_CONCURRENCY, async ({ path, file }) => {
       await uploadPreparedDemandImage(scope, path, file, signal);
       uploaded.add(path);
-    }
+    }, signal);
 
-    await withFieldRequestDeadline(signal, async deadline => {
+    const savedRevision = await withFieldRequestDeadline(signal, async deadline => {
       const { client, teamId, eventId, userId } = scope;
       const bearer = await mapRequestBearer(client, userId, deadline);
       const { data, error } = await client.rpc(current.command.items?.some(item => item.noteImages) ? 'task_booth_edit_with_order_images' : 'task_booth_edit', {
@@ -127,10 +322,12 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
       if (error || typeof data?.revision !== 'string' || !Array.isArray(data.taskIds)) {
         throw new Error('暂时无法确认保存结果。可保留当前输入重试。');
       }
+      return data.revision as string;
     });
     if (attempt === current) {
       attempt = undefined;
       uploaded.clear();
     }
+    return savedRevision;
   };
 }

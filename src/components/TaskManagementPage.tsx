@@ -6,10 +6,12 @@ import {
 } from 'lucide-react';
 import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../domain/priority.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
-import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
+import {
+  BoothManagementConflictError, createBoothManagementWriter, createTaskRefreshCoordinator, isTaskCatalogVisible,
+  type BoothManagementDraft, type ManagedTaskSaveMeta,
+} from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
-import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
 import { taskBoothPhoto } from '../lib/field-task-images.ts';
 import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -424,73 +426,92 @@ function ManagementWorkspace({
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
   const [savedReview, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
   const review = savedReview?.paused ? null : savedReview;
-  const taskEditorsOpen = useRef(false);
+  const catalogUiActiveRef = useRef(false);
   const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const boothWriter = useMemo(() => createBoothManagementWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
 
-  const reader = useMemo(() => createFieldRefresh(async signal => {
-    try {
-      const result = await withFieldRequestDeadline(signal, deadline => loadManagedTasks({ client, teamId, eventId, userId }, deadline));
-      if (signal.aborted) return;
-      setData(result);
-      setError('');
-      setDenied(false);
-    } catch (cause) {
-      if (signal.aborted) return;
-      if (cause instanceof FieldReadAccessError) {
-        setData(undefined);
-        setDenied(true);
+  const tasksLifetimeRef = useRef<AbortController>(undefined);
+  const catalogLifetimeRef = useRef<AbortController>(undefined);
+  const coordinator = useMemo(() => createTaskRefreshCoordinator({
+    async loadTasks() {
+      const controller = new AbortController();
+      tasksLifetimeRef.current = controller;
+      const { signal } = controller;
+      try {
+        const result = await withFieldRequestDeadline(signal, deadline => loadManagedTasks({ client, teamId, eventId, userId }, deadline));
+        if (signal.aborted) return undefined;
+        setData(result);
+        setError('');
+        setDenied(false);
+        return result.snapshot.revision;
+      } catch (cause) {
+        if (signal.aborted) return undefined;
+        if (cause instanceof FieldReadAccessError) {
+          setData(undefined);
+          setDenied(true);
+        }
+        setError(cause instanceof Error ? cause.message : '任务暂时无法读取。');
+        return undefined;
+      } finally {
+        if (tasksLifetimeRef.current === controller) tasksLifetimeRef.current = undefined;
+        if (!signal.aborted) setLoading(false);
       }
-      setError(cause instanceof Error ? cause.message : '任务暂时无法读取。');
-    } finally {
-      if (!signal.aborted) setLoading(false);
-    }
-  }), [client, teamId, eventId, userId]);
-
-  const catalogReader = useMemo(() => createFieldRefresh(async signal => {
-    try {
-      const result = await withFieldRequestDeadline(signal, deadline => loadTaskEntryCatalog({ client, teamId, eventId, userId }, deadline));
-      if (signal.aborted) return;
-      setCatalog(result);
-      setCatalogError('');
-    } catch (cause) {
-      if (!signal.aborted) setCatalogError(cause instanceof Error ? cause.message : '暂时无法读取活动摊位和客户。');
-    }
+    },
+    async loadCatalog() {
+      const controller = new AbortController();
+      catalogLifetimeRef.current = controller;
+      const { signal } = controller;
+      try {
+        const result = await withFieldRequestDeadline(signal, deadline => loadTaskEntryCatalog({ client, teamId, eventId, userId }, deadline));
+        if (signal.aborted) return;
+        setCatalog(result);
+        setCatalogError('');
+      } catch (cause) {
+        if (signal.aborted) return;
+        setCatalogError(cause instanceof Error ? cause.message : '暂时无法读取活动摊位和客户。');
+        throw cause;
+      } finally {
+        if (catalogLifetimeRef.current === controller) catalogLifetimeRef.current = undefined;
+      }
+    },
+    isCatalogUiActive: () => catalogUiActiveRef.current,
   }), [client, teamId, eventId, userId]);
 
   useEffect(() => {
-    void reader.refresh();
-    const refresh = () => {
-      void reader.refresh();
-      if (taskEditorsOpen.current) void catalogReader.refresh();
-    };
-    const unsubscribe = subscribeFieldOperations(client, eventId, refresh);
+    coordinator.start();
+    void coordinator.refreshTasks();
+    const onResume = () => { void coordinator.refreshTasks(); };
+    const unsubscribe = subscribeFieldOperations(client, eventId, coordinator.onRealtimeEvent);
     const unsubscribeComments = subscribeFieldTaskCommentSaves({ teamId, eventId, userId }, comment => {
-      if (comment.mentionUserIds.length) void reader.refresh();
+      if (comment.mentionUserIds.length) void coordinator.refreshTasks();
     });
-    window.addEventListener('online', refresh);
-    window.addEventListener('focus', refresh);
+    window.addEventListener('online', onResume);
+    window.addEventListener('focus', onResume);
     return () => {
-      reader.stop();
+      tasksLifetimeRef.current?.abort();
+      catalogLifetimeRef.current?.abort();
+      coordinator.stop();
       unsubscribe();
       unsubscribeComments();
-      window.removeEventListener('online', refresh);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', onResume);
+      window.removeEventListener('focus', onResume);
     };
-  }, [catalogReader, client, teamId, eventId, userId, reader]);
+  }, [client, coordinator, eventId, teamId, userId]);
 
   const authorized = !!data;
-  useEffect(() => { taskEditorsOpen.current = authorized && page === 'tasks'; }, [authorized, page]);
   useEffect(() => {
     if (!authorized) return;
-    void catalogReader.refresh();
-    const refresh = () => { void catalogReader.refresh(); };
-    window.addEventListener('online', refresh);
-    return () => {
-      window.removeEventListener('online', refresh);
-      catalogReader.stop();
+    void coordinator.ensureCatalogFresh().catch(() => {});
+    const onOnline = () => {
+      coordinator.invalidateCatalog();
+      if (catalogUiActiveRef.current) void coordinator.ensureCatalogFresh().catch(() => {});
     };
-  }, [authorized, catalogReader]);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      catalogLifetimeRef.current?.abort();
+    };
+  }, [authorized, coordinator]);
   useEffect(() => {
     if (!authorized) return;
     const lifetime = new AbortController();
@@ -715,7 +736,7 @@ function ManagementWorkspace({
     setRefreshing(true);
     setMetadataAttempt(value => value + 1);
     const minSpin = new Promise<void>(resolve => { window.setTimeout(resolve, 320); });
-    void Promise.allSettled([reader.refresh(), catalogReader.refresh(), minSpin]).finally(() => {
+    void Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog(), minSpin]).finally(() => {
       if (mountedRef.current && refreshEpochRef.current === epoch) setRefreshing(false);
     });
   }
@@ -734,14 +755,20 @@ function ManagementWorkspace({
   async function saveBooth(draft: BoothManagementDraft, signal: AbortSignal) {
     const row = editingBoothTasks[0]?.row;
     if (!row || row.eventBoothId !== draft.boothId || row.boothIsMapped === false) throw new Error('此摊位的位置已变更。');
+    let savedRevision: string | undefined;
     try {
-      await boothWriter(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
+      savedRevision = await boothWriter(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
     } catch (cause) {
-      if (cause instanceof BoothManagementConflictError) await Promise.all([reader.refresh(), catalogReader.refresh()]);
+      if (cause instanceof BoothManagementConflictError) {
+        await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
+      }
       throw cause;
     }
     if (signal.aborted) return;
-    await Promise.all([reader.refresh(), catalogReader.refresh()]);
+    await coordinator.afterSave({
+      catalogAffected: true,
+      revision: savedRevision,
+    }).catch(() => {});
     if (!signal.aborted) setNotice('摊位资料已保存。');
   }
 
@@ -765,7 +792,7 @@ function ManagementWorkspace({
     setEntryContext(previous => ({ key: previous.key + 1, ...target }));
     setEditor('add');
     setNotice('');
-    void catalogReader.refresh();
+    void coordinator.ensureCatalogFresh().catch(() => {});
   }
 
   async function saveEntry(draft: TaskEntryDraft, signal: AbortSignal) {
@@ -773,14 +800,14 @@ function ManagementWorkspace({
     try {
       taskIds = await entryWriter(draft, signal);
     } catch (cause) {
-      if (cause instanceof TaskEntryConflictError) await catalogReader.refresh();
+      if (cause instanceof TaskEntryConflictError) await coordinator.refreshCatalog().catch(() => {});
       throw cause;
     }
     if (signal.aborted) return;
     setActiveId(taskIds[0]);
     setDetailTab('edit');
     setNotice(`已添加 ${taskIds.length} 项商品。`);
-    await Promise.all([reader.refresh(), catalogReader.refresh()]);
+    await coordinator.afterSave({ catalogAffected: true }).catch(() => {});
   }
 
   function openTask(id: string, fromLog = false) {
@@ -813,18 +840,18 @@ function ManagementWorkspace({
     openTask(taskId);
   }
 
-  async function saved(message: string) {
+  async function saved(message: string, catalogAffected = false) {
     setNotice(message);
-    await reader.refresh();
+    await coordinator.afterSave({ catalogAffected }).catch(() => {});
   }
 
   async function refreshTaskEditor() {
-    await Promise.all([reader.refresh(), catalogReader.refresh()]);
+    await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
   }
 
-  async function savedItem(taskId: string, signal: AbortSignal) {
+  async function savedItem(taskId: string, signal: AbortSignal, meta?: ManagedTaskSaveMeta) {
     setActiveId(taskId);
-    await refreshTaskEditor();
+    await coordinator.afterSave(meta ?? { catalogAffected: false }).catch(() => {});
     if (signal.aborted) return;
     setItemEditorKey(key => key + 1);
     setNotice('商品资料已保存。');
@@ -868,7 +895,13 @@ function ManagementWorkspace({
       }
       setDeleteError(`${removed ? `已删除 ${removed} 项。 ` : ''}${message}`);
     } finally {
-      if (!request.signal.aborted) await refreshTaskEditor();
+      if (!request.signal.aborted) {
+        if (removed > 0) {
+          await coordinator.afterSave({ catalogAffected: true }).catch(() => {});
+        } else {
+          await refreshTaskEditor();
+        }
+      }
       deletion.current = undefined;
       if (!request.signal.aborted) setDeleting(false);
     }
@@ -878,7 +911,7 @@ function ManagementWorkspace({
     setMobileSheetOpen(false);
     setSelected(new Set());
     setEditor('task');
-    void saved('批量改日已保存。');
+    void saved('批量改日已保存。', true);
   }
 
   function clearFilters() {
@@ -1042,6 +1075,14 @@ function ManagementWorkspace({
         : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
   const renderedEditorRef = useRef<Editor>(renderedEditor);
   renderedEditorRef.current = renderedEditor;
+  const catalogVisible = authorized && page === 'tasks' && isTaskCatalogVisible({
+    editor: renderedEditor, detailVisible: !isMobile || mobileSheetOpen, taskEditing: !!current && detailTab === 'edit',
+    hasAddableBooths: !!catalog?.canAdd,
+  });
+  catalogUiActiveRef.current = catalogVisible;
+  useEffect(() => {
+    if (catalogVisible) void coordinator.ensureCatalogFresh().catch(() => {});
+  }, [catalogVisible, coordinator]);
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   const activeEditorDirty = editorDirty(renderedEditor, dirty);
@@ -1165,7 +1206,7 @@ function ManagementWorkspace({
       setAiPanelKey(value => value + 1);
       setEditor('ai');
       setNotice('');
-      void catalogReader.refresh();
+      void coordinator.ensureCatalogFresh().catch(() => {});
     });
   }
 
@@ -1203,7 +1244,7 @@ function ManagementWorkspace({
       setAiPanelKey(value => value + 1);
       setEditor('ai');
       setNotice('');
-      void catalogReader.refresh();
+      void coordinator.ensureCatalogFresh().catch(() => {});
     });
   }
 
@@ -1575,7 +1616,7 @@ function ManagementWorkspace({
           onDayChange={value => setDay(value === 'all' ? '' : value)}
           onHallsChange={setHalls}
           selectedTaskId={activeId ?? null} onSelectTask={id => setActiveId(id ?? undefined)}
-          onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={reader.refresh} />
+          onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={coordinator.refreshTasks} />
       </Suspense>
     </div>}
     {authorized && page === 'log' && <div className="task-management-surface task-management-log">
@@ -1653,7 +1694,7 @@ function ManagementWorkspace({
       </div>}
       {catalogError && <div className="task-management-inline-error" role="status">
         <span>{catalogError}</span>
-        <Button variant="ghost" size="sm" scene="crisp" onClick={() => { void catalogReader.refresh(); }}>重试</Button>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={() => { void coordinator.refreshCatalog().catch(() => {}); }}>重试</Button>
       </div>}
       {commentSearch.error && <div className="task-management-inline-error" role="status">
         <span>评论搜索暂时不可用。</span>

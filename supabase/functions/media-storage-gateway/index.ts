@@ -45,12 +45,20 @@ async function abort(service: SupabaseClient, config: S3, args: Record<string, u
     const head = await s3HeadObject({ config, key });
     if (head.exists) {
       if (head.uploadId !== args.p_upload_id || !head.etag) return false;
-      await s3DeleteObject({ config, key, ifMatch: head.etag });
+      try {
+        await s3DeleteObject({ config, key, ifMatch: head.etag });
+      } catch {
+        const recheck = await s3HeadObject({ config, key });
+        if (recheck.exists) {
+          if (recheck.uploadId !== args.p_upload_id || !recheck.etag) return false;
+          await s3DeleteObject({ config, key, ifMatch: recheck.etag });
+        }
+      }
     }
     await mediaRpc(service, 'media_abort_pending_upload', { ...args, p_storage_deleted: true });
     return true;
   } catch {
-    // Keep the aborted reservation until the cleanup grace period expires.
+    // Keep the aborted reservation until a retry or grace period finishes cleanup.
     return false;
   }
 }
@@ -92,9 +100,26 @@ export function createMediaGatewayHandler({ config, service, caller }: Gateway) 
         };
         let pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
         if (pending.status === 'cleanup_required') {
-          const cleaned = await abort(service, config, { p_upload_id: pending.id, p_owner_id: pending.owner_id });
-          if (!cleaned) throw new MediaError(409, 'Previous upload cleanup is still pending');
-          pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
+          let cleaned = false;
+          let racedClosed = false;
+          try {
+            cleaned = await abort(service, config, { p_upload_id: pending.id, p_owner_id: pending.owner_id });
+          } catch (cause) {
+            // Concurrent abort_upload or finalize_upload can finish closing the stale row first.
+            if (cause instanceof MediaError && cause.status === 409) racedClosed = true;
+            else throw cause;
+          }
+          if (!cleaned && !racedClosed) {
+            const retryPending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
+            if (retryPending.status === 'already_exists') return reply({ mode: 'already_exists' });
+            if (retryPending.status === 'pending' && typeof retryPending.id === 'string') {
+              pending = retryPending;
+            } else {
+              throw new MediaError(409, 'Previous upload cleanup is still pending');
+            }
+          } else {
+            pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
+          }
         }
         if (pending.status === 'already_exists') return reply({ mode: 'already_exists' });
         if (pending.status !== 'pending' || typeof pending.id !== 'string') throw new MediaError(409, 'Upload reservation is unavailable');

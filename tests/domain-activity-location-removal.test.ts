@@ -52,6 +52,38 @@ test('settled tasks block a confirmed deletion and malformed task counts cannot 
   }
 });
 
+test('backend last-location refusals surface the exact keep-one guidance', async () => {
+  const venue = fixture(() => ({ removed: false, reason: 'last_venue', kind: 'venue' }));
+  await assert.rejects(locations.detachActivityMapLocation(venue.client, scope, { ...input, kind: 'venue' }),
+    { message: '活动至少需保留 1 个关联会场，请先追加其他会场后再移除。' });
+  assert.equal(venue.calls.length, 1);
+  const hall = fixture(() => ({ removed: false, reason: 'last_hall' }));
+  await assert.rejects(locations.detachActivityMapLocation(hall.client, scope, input),
+    { message: '活动至少需保留 1 个关联展厅，请先追加其他展厅后再移除。' });
+  assert.equal(hall.calls.length, 1);
+});
+
+test('the shared removal guard blocks the last venue or hall and allows removal once another exists', () => {
+  assert.deepEqual(locations.getActivityLocationRemovalGuard('venue', { venueCount: 1, hallCount: 5 }),
+    { allowed: false, reason: locations.LAST_ACTIVITY_VENUE_MESSAGE });
+  assert.deepEqual(locations.getActivityLocationRemovalGuard('venue', { venueCount: 0, hallCount: 0 }),
+    { allowed: false, reason: locations.LAST_ACTIVITY_VENUE_MESSAGE });
+  assert.deepEqual(locations.getActivityLocationRemovalGuard('venue', { venueCount: 2, hallCount: 1 }), { allowed: true });
+  assert.deepEqual(locations.getActivityLocationRemovalGuard('hall', { venueCount: 3, hallCount: 1 }),
+    { allowed: false, reason: locations.LAST_ACTIVITY_HALL_MESSAGE });
+  assert.deepEqual(locations.getActivityLocationRemovalGuard('hall', { venueCount: 1, hallCount: 2 }), { allowed: true });
+  assert.match(locations.LAST_ACTIVITY_VENUE_MESSAGE, /至少需保留 1 个关联会场/);
+  assert.match(locations.LAST_ACTIVITY_HALL_MESSAGE, /至少需保留 1 个关联展厅/);
+});
+
+test('a venue can be detached only if an associated hall survives or the activity has none', () => {
+  const guard = (hallCount: number, venueHallCount: number) =>
+    locations.getActivityLocationRemovalGuard('venue', { venueCount: 2, hallCount, venueHallCount });
+  assert.deepEqual(guard(1, 1), { allowed: false, reason: '该会场包含当前活动全部已关联展厅，请先为其他会场关联展厅后再移除。' });
+  assert.deepEqual(guard(3, 2), { allowed: true });
+  assert.deepEqual(guard(0, 0), { allowed: true });
+});
+
 test('permission and version failures give actionable messages without issuing another request', async () => {
   for (const [code, message] of [['42501', /无权/], ['PT409', /重新读取/]] as const) {
     const { client, calls } = fixture(() => ({}), { code });

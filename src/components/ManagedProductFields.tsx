@@ -5,7 +5,7 @@ import type { BoothManagementItem } from '../lib/booth-management.ts';
 import type { BoothExistingProduct } from '../lib/booth-product-catalog.ts';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
-import { checkDemandImageInput } from '../lib/field-task-location.ts';
+import { checkDemandImageInput, precompressDemandImage } from '../lib/field-task-location.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
@@ -80,10 +80,11 @@ export function managedProductChanges(row: CloudDemandTask, before: ManagedProdu
   return patch;
 }
 
-export function useManagementPictures({ value, label, disabled, countImages, onChange }: {
+export function useManagementPictures({ value, label, disabled, hd, countImages, onChange }: {
   value: readonly ManagementPicture[];
   label: string;
   disabled: boolean;
+  hd?: boolean;
   countImages?: (value: readonly ManagementPicture[]) => number;
   onChange: (value: ManagementPicture[]) => void;
 }) {
@@ -95,6 +96,7 @@ export function useManagementPictures({ value, label, disabled, countImages, onC
       const count = countImages?.(value) ?? value.length;
       if (count + files.length > 10) throw new Error(`${label}最多上传 10 张。`);
       files.forEach(checkDemandImageInput);
+      files.forEach(file => { void precompressDemandImage(file, { hd }); });
       onChange([...value, ...files]);
       setError('');
     } catch (cause) {
@@ -168,6 +170,7 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
     value: noteImages,
     label: '订单备注图',
     disabled,
+    hd: noteImagesHd,
     countImages,
     onChange: nextImages => onChange({ noteImages: nextImages }),
   });
@@ -209,7 +212,10 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
       </>}
     </div>
     <ManagementPicturePreviews scope={scope} original={original} value={noteImages} label="订单备注图"
-      hd={noteImagesHd} onHdChange={noteImagesHd => onChange({ noteImagesHd })}
+      hd={noteImagesHd} onHdChange={nextHd => {
+        for (const image of noteImages) if (typeof image !== 'string') void precompressDemandImage(image, { hd: nextHd });
+        onChange({ noteImagesHd: nextHd });
+      }}
       disabled={disabled} onRemove={pictures.remove} />
     {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
   </div>;
@@ -240,7 +246,7 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
     setCapOpen(next);
     if (next) window.requestAnimationFrame(() => maxInput.current?.focus({ preventScroll: true }));
   }
-  const pictures = useManagementPictures({ value: value.productImages, label: '商品图', disabled,
+  const pictures = useManagementPictures({ value: value.productImages, label: '商品图', disabled, hd: value.productImagesHd,
     onChange: productImages => onChange({ productImages }) });
   const [nameDragOver, setNameDragOver] = useState(false);
   const [presetDialogOpen, setPresetDialogOpen] = useState(false);
@@ -292,7 +298,10 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
       event.currentTarget.value = '';
     }} />
     <ManagementPicturePreviews scope={scope} original={taskProductImages(row)} value={value.productImages} label="商品图"
-      hd={value.productImagesHd} onHdChange={productImagesHd => onChange({ productImagesHd })}
+      hd={value.productImagesHd} onHdChange={nextHd => {
+        for (const image of value.productImages) if (typeof image !== 'string') void precompressDemandImage(image, { hd: nextHd });
+        onChange({ productImagesHd: nextHd });
+      }}
       disabled={disabled} onRemove={pictures.remove} />
     {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
     <div className="managed-product-pricing">
