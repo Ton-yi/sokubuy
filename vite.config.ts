@@ -21,7 +21,26 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: [tailwindcss(), react()],
-    build: { outDir: 'dist', sourcemap: false },
+    build: {
+      outDir: 'dist',
+      sourcemap: false,
+      rolldownOptions: {
+        output: {
+          // Stable vendor chunks (Vite 8 / Rolldown). Groups capture their dependencies recursively,
+          // so React gets the highest priority: it is claimed first and never duplicated into, or
+          // made circular with, the libraries that depend on it (Base UI, lucide-react).
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-react', test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/, priority: 50 },
+              { name: 'vendor-supabase', test: /[\\/]node_modules[\\/]@supabase[\\/]/, priority: 40 },
+              { name: 'vendor-base-ui', test: /[\\/]node_modules[\\/]@base-ui[\\/]/, priority: 30 },
+              { name: 'vendor-icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/, priority: 20 },
+              { name: 'vendor-dexie', test: /[\\/]node_modules[\\/]dexie[\\/]/, priority: 10 },
+            ],
+          },
+        },
+      },
+    },
     server: { host: '0.0.0.0', allowedHosts: true },
   };
 });

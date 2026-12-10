@@ -49,15 +49,17 @@ import {
   type DemandPriority,
   type EventPriorityMode,
 } from '../domain/priority.ts';
-import {
-  loadCustomerPortalLinks,
-  updateCustomerPortalEventSettings,
-  cloneCustomerPortalFieldPolicy,
-  type CustomerPortalChatPermissionGrant,
-  type CustomerPortalFieldMode,
-  type CustomerPortalFieldPolicy,
-  type CustomerPortalNoticeConfig,
-} from '../lib/customer-portal.ts';
+// Import from the focused sub-modules (not the `customer-portal.ts` barrel) so this panel's chunk
+// never statically pulls in the anonymous portal, media and chat runtime.
+import { loadCustomerPortalLinks } from '../lib/customer-portal/manager-links.ts';
+import { cloneCustomerPortalFieldPolicy } from '../lib/customer-portal/field-policy.ts';
+import { updateCustomerPortalEventSettings } from '../lib/customer-portal-event-settings.ts';
+import type {
+  CustomerPortalChatPermissionGrant,
+  CustomerPortalFieldMode,
+  CustomerPortalFieldPolicy,
+  CustomerPortalNoticeConfig,
+} from '../lib/customer-portal/types.ts';
 import type { CustomerPortalIntakeDefaults } from '../lib/customer-portal-intake-model.ts';
 import {
   expiryDaysToState,
