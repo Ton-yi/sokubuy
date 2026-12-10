@@ -76,6 +76,14 @@ test('the shared removal guard blocks the last venue or hall and allows removal 
   assert.match(locations.LAST_ACTIVITY_HALL_MESSAGE, /至少需保留 1 个关联展厅/);
 });
 
+test('a venue can be detached only if an associated hall survives or the activity has none', () => {
+  const guard = (hallCount: number, venueHallCount: number) =>
+    locations.getActivityLocationRemovalGuard('venue', { venueCount: 2, hallCount, venueHallCount });
+  assert.deepEqual(guard(1, 1), { allowed: false, reason: '该会场包含当前活动全部已关联展厅，请先为其他会场关联展厅后再移除。' });
+  assert.deepEqual(guard(3, 2), { allowed: true });
+  assert.deepEqual(guard(0, 0), { allowed: true });
+});
+
 test('permission and version failures give actionable messages without issuing another request', async () => {
   for (const [code, message] of [['42501', /无权/], ['PT409', /重新读取/]] as const) {
     const { client, calls } = fixture(() => ({}), { code });

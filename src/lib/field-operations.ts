@@ -183,9 +183,12 @@ export async function executeFieldOperation(
   return data as FieldOperationReceipt;
 }
 
-export function subscribeFieldOperations(client: SupabaseClient, eventId: string, refresh: () => void): () => void {
+export function subscribeFieldOperations(client: SupabaseClient, eventId: string, refresh: (revision?: string) => void): () => void {
   const channel = client.channel(`field-changes:${eventId}`)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` }, refresh)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` }, payload => {
+      const revision = payload.new.revision;
+      refresh(typeof revision === 'string' || Number.isSafeInteger(revision) ? String(revision) : undefined);
+    })
     .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
   return () => { void client.removeChannel(channel); };
 }

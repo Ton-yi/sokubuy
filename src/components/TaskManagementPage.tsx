@@ -7,7 +7,7 @@ import {
 import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../domain/priority.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import {
-  BoothManagementConflictError, createBoothManagementWriter, createTaskRefreshCoordinator,
+  BoothManagementConflictError, createBoothManagementWriter, createTaskRefreshCoordinator, isTaskCatalogVisible,
   type BoothManagementDraft, type ManagedTaskSaveMeta,
 } from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
@@ -426,7 +426,6 @@ function ManagementWorkspace({
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
   const [savedReview, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
   const review = savedReview?.paused ? null : savedReview;
-  const taskEditorsOpen = useRef(false);
   const catalogUiActiveRef = useRef(false);
   const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const boothWriter = useMemo(() => createBoothManagementWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
@@ -475,14 +474,14 @@ function ManagementWorkspace({
         if (catalogLifetimeRef.current === controller) catalogLifetimeRef.current = undefined;
       }
     },
-    isCatalogUiActive: () => taskEditorsOpen.current && catalogUiActiveRef.current,
+    isCatalogUiActive: () => catalogUiActiveRef.current,
   }), [client, teamId, eventId, userId]);
 
   useEffect(() => {
+    coordinator.start();
     void coordinator.refreshTasks();
-    const onRealtime = () => { void coordinator.onRealtimeEvent(); };
     const onResume = () => { void coordinator.refreshTasks(); };
-    const unsubscribe = subscribeFieldOperations(client, eventId, onRealtime);
+    const unsubscribe = subscribeFieldOperations(client, eventId, coordinator.onRealtimeEvent);
     const unsubscribeComments = subscribeFieldTaskCommentSaves({ teamId, eventId, userId }, comment => {
       if (comment.mentionUserIds.length) void coordinator.refreshTasks();
     });
@@ -500,13 +499,12 @@ function ManagementWorkspace({
   }, [client, coordinator, eventId, teamId, userId]);
 
   const authorized = !!data;
-  useEffect(() => { taskEditorsOpen.current = authorized && page === 'tasks'; }, [authorized, page]);
   useEffect(() => {
     if (!authorized) return;
     void coordinator.ensureCatalogFresh().catch(() => {});
     const onOnline = () => {
-      if (taskEditorsOpen.current && catalogUiActiveRef.current) void coordinator.refreshCatalog().catch(() => {});
-      else coordinator.markCatalogStale();
+      coordinator.invalidateCatalog();
+      if (catalogUiActiveRef.current) void coordinator.ensureCatalogFresh().catch(() => {});
     };
     window.addEventListener('online', onOnline);
     return () => {
@@ -770,7 +768,6 @@ function ManagementWorkspace({
     await coordinator.afterSave({
       catalogAffected: true,
       revision: savedRevision,
-      eventChangesCount: draft.items?.some(item => item.noteImages) ? 2 : 1,
     }).catch(() => {});
     if (!signal.aborted) setNotice('摊位资料已保存。');
   }
@@ -810,7 +807,7 @@ function ManagementWorkspace({
     setActiveId(taskIds[0]);
     setDetailTab('edit');
     setNotice(`已添加 ${taskIds.length} 项商品。`);
-    await coordinator.afterSave({ catalogAffected: true, eventChangesCount: 1 }).catch(() => {});
+    await coordinator.afterSave({ catalogAffected: true }).catch(() => {});
   }
 
   function openTask(id: string, fromLog = false) {
@@ -845,7 +842,7 @@ function ManagementWorkspace({
 
   async function saved(message: string, catalogAffected = false) {
     setNotice(message);
-    await coordinator.afterSave({ catalogAffected, eventChangesCount: 1 }).catch(() => {});
+    await coordinator.afterSave({ catalogAffected }).catch(() => {});
   }
 
   async function refreshTaskEditor() {
@@ -854,8 +851,7 @@ function ManagementWorkspace({
 
   async function savedItem(taskId: string, signal: AbortSignal, meta?: ManagedTaskSaveMeta) {
     setActiveId(taskId);
-    if (meta?.markCatalogStale) coordinator.markCatalogStale();
-    await coordinator.afterSave(meta ?? { catalogAffected: false, eventChangesCount: 1 }).catch(() => {});
+    await coordinator.afterSave(meta ?? { catalogAffected: false }).catch(() => {});
     if (signal.aborted) return;
     setItemEditorKey(key => key + 1);
     setNotice('商品资料已保存。');
@@ -901,7 +897,7 @@ function ManagementWorkspace({
     } finally {
       if (!request.signal.aborted) {
         if (removed > 0) {
-          await coordinator.afterSave({ catalogAffected: true, eventChangesCount: Math.ceil(removed / 100) }).catch(() => {});
+          await coordinator.afterSave({ catalogAffected: true }).catch(() => {});
         } else {
           await refreshTaskEditor();
         }
@@ -1079,7 +1075,14 @@ function ManagementWorkspace({
         : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
   const renderedEditorRef = useRef<Editor>(renderedEditor);
   renderedEditorRef.current = renderedEditor;
-  catalogUiActiveRef.current = renderedEditor === 'add' || renderedEditor === 'ai';
+  const catalogVisible = authorized && page === 'tasks' && isTaskCatalogVisible({
+    editor: renderedEditor, detailVisible: !isMobile || mobileSheetOpen, taskEditing: !!current && detailTab === 'edit',
+    hasAddableBooths: !!catalog?.canAdd,
+  });
+  catalogUiActiveRef.current = catalogVisible;
+  useEffect(() => {
+    if (catalogVisible) void coordinator.ensureCatalogFresh().catch(() => {});
+  }, [catalogVisible, coordinator]);
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   const activeEditorDirty = editorDirty(renderedEditor, dirty);

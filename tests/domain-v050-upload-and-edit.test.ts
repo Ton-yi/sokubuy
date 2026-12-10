@@ -7,15 +7,20 @@ import { createServer } from 'vite';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { mockImageCodec } from './image-codec-fixture.ts';
 import {
+  assertUnmappedOrderRevision,
   createBoothManagementWriter,
+  isTaskCatalogVisible,
+  productPresetChanged,
   createTaskRefreshCoordinator,
   shouldRunUnmappedOrderEditStep,
 } from '../src/lib/booth-management.ts';
 import {
+  ManagedTaskEditConflictError,
   mapWithConcurrency,
   precompressDemandImage,
   UPLOAD_IMAGE_CONCURRENCY,
 } from '../src/lib/field-task-location.ts';
+import { subscribeFieldOperations } from '../src/lib/field-operations.ts';
 import { uploadManagedMedia } from '../src/lib/media-storage.ts';
 import { createTaskEntryWriter } from '../src/lib/task-entry.ts';
 import {
@@ -446,106 +451,209 @@ test('2(b) mapWithConcurrency and task/booth writers upload concurrently (max 3)
   }
 });
 
-test('3(b) createTaskRefreshCoordinator eliminates post-save double task fetches and unnecessary catalog refetches', async () => {
-  let taskReads = 0;
-  let catalogReads = 0;
-  let currentRev = 10n;
-  let catalogUiOpen = false;
-  let releaseTaskRead: (() => void) | undefined;
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  return { wait, release };
+}
 
+test('effect cleanup and replay isolate pending reads and re-arm tasks, catalog and realtime', async () => {
+  const oldRead = gate();
+  let tasks = 0, catalogs = 0;
   const coordinator = createTaskRefreshCoordinator({
     async loadTasks() {
-      taskReads += 1;
-      if (releaseTaskRead) {
-        await new Promise<void>(resolve => {
-          const prev = releaseTaskRead!;
-          releaseTaskRead = () => { prev(); resolve(); };
-        });
-      }
-      return String(currentRev);
+      if (++tasks === 1) { await oldRead.wait; return '99'; }
+      return String(tasks);
     },
-    async loadCatalog() {
-      catalogReads += 1;
-    },
-    isCatalogUiActive: () => catalogUiOpen,
+    async loadCatalog() { if (++catalogs === 1) await oldRead.wait; },
+    isCatalogUiActive: () => true,
   });
-
-  // Initial load
-  await coordinator.refreshTasks();
-  await coordinator.refreshCatalog();
-  assert.deepEqual([taskReads, catalogReads], [1, 1]);
-
-  // Case 1: Plain single-task save (catalogAffected = false), save triggers refresh BEFORE Realtime echo arrives.
-  currentRev = 11n;
-  await coordinator.afterSave({ catalogAffected: false, revision: '11', eventChangesCount: 1 });
-  // Our own Realtime echo arrives right after save -> MUST NOT trigger a 2nd loadManagedTasks or loadTaskEntryCatalog!
+  coordinator.start();
+  const old = [coordinator.refreshTasks(), coordinator.refreshTasks(), coordinator.refreshCatalog()];
+  coordinator.invalidateCatalog();
+  coordinator.stop();
   await coordinator.onRealtimeEvent();
-  assert.deepEqual([taskReads, catalogReads], [2, 1]);
+  coordinator.start();
+  await Promise.all([coordinator.refreshTasks(), coordinator.ensureCatalogFresh()]);
+  oldRead.release();
+  await Promise.all(old);
+  assert.deepEqual([tasks, catalogs], [2, 2]);
+  await coordinator.onRealtimeEvent('3');
+  assert.deepEqual([tasks, catalogs], [3, 3]);
+});
 
-  // Case 2: Plain single-task save (catalogAffected = false), Realtime arrives FIRST while save is finishing.
-  currentRev = 12n;
-  let releaseGate!: () => void;
-  releaseTaskRead = () => {};
-  const gatePromise = new Promise<void>(resolve => { releaseGate = resolve; });
-  const rtPromise = (async () => {
-    const original = releaseTaskRead;
-    releaseTaskRead = () => {};
-    void original;
-  })();
-  await rtPromise;
-  // Reset with clean controlled deferred loader
-  let deferredResolve: (() => void) | null = null;
-  let taskReads2 = 0;
-  let catalogReads2 = 0;
-  let rev2 = 20n;
-  const coord2 = createTaskRefreshCoordinator({
-    async loadTasks() {
-      taskReads2 += 1;
-      if (deferredResolve) {
-        const wait = new Promise<void>(resolve => { deferredResolve = resolve; });
-        await wait;
-      }
-      return String(rev2);
-    },
-    async loadCatalog() {
-      catalogReads2 += 1;
-    },
-    isCatalogUiActive: () => catalogUiOpen,
+test('realtime skips covered echoes and immediately refreshes newer or unversioned changes after a save', async () => {
+  let revision = 20n, tasks = 0, catalogs = 0;
+  const coordinator = createTaskRefreshCoordinator({
+    async loadTasks() { tasks++; return String(revision); },
+    async loadCatalog() { catalogs++; },
+    isCatalogUiActive: () => true,
   });
-  void gatePromise;
-  void releaseGate;
+  await coordinator.refreshTasks();
+  await coordinator.ensureCatalogFresh();
+  revision++;
+  await coordinator.afterSave({ revision: '21', catalogAffected: false });
+  await coordinator.onRealtimeEvent('21');
+  await coordinator.onRealtimeEvent('20');
+  assert.deepEqual([tasks, catalogs], [2, 1]);
+  revision++;
+  await coordinator.onRealtimeEvent('22');
+  assert.deepEqual([tasks, catalogs], [3, 2]);
+  await coordinator.onRealtimeEvent();
+  assert.deepEqual([tasks, catalogs], [4, 3]);
 
-  // Trigger Realtime first and pause it mid-flight at rev 21
-  rev2 = 21n;
-  deferredResolve = () => {};
-  const inFlightRealtime = coord2.onRealtimeEvent();
-  await Promise.resolve();
-  // Save finishes with revision '21' while Realtime fetch is already in flight
-  const saveRefresh = coord2.afterSave({ catalogAffected: false, revision: '21', eventChangesCount: 1 });
-  // Complete the single in-flight fetch (returns rev '21')
-  const finish = deferredResolve!;
-  deferredResolve = null;
-  finish();
-  await Promise.all([inFlightRealtime, saveRefresh]);
-  assert.equal(taskReads2, 1, 'Realtime-first + afterSave at same revision must coalesce to 1 loadManagedTasks');
-  assert.equal(catalogReads2, 0, 'Plain single-task save must NOT refetch full catalog');
+  // A task-only refresh can see a teammate's revision before their catalog notification.
+  revision++;
+  await coordinator.refreshTasks();
+  await coordinator.onRealtimeEvent('23');
+  assert.deepEqual([tasks, catalogs], [5, 4]);
+});
 
-  // Case 3: Teammate Realtime update (not our save) MUST refresh tasks, and only refresh catalog lazily when opened
-  rev2 = 22n;
-  await coord2.onRealtimeEvent();
-  assert.equal(taskReads2, 2);
-  assert.equal(catalogReads2, 0, 'Background Realtime event should mark catalog stale rather than refetching while task tab is shown');
-  await coord2.ensureCatalogFresh();
-  assert.equal(catalogReads2, 1, 'Opening add/AI editor refreshes stale catalog once');
-  await coord2.ensureCatalogFresh();
-  assert.equal(catalogReads2, 1, 'Clean catalog does not refetch again');
+test('a save shares an in-flight task read if it covers the save revision', async () => {
+  const read = gate();
+  let tasks = 0, catalogs = 0;
+  const coordinator = createTaskRefreshCoordinator({
+    async loadTasks() { tasks++; await read.wait; return '21'; },
+    async loadCatalog() { catalogs++; },
+    isCatalogUiActive: () => false,
+  });
+  const realtime = coordinator.onRealtimeEvent('21');
+  const saved = coordinator.afterSave({ revision: '21', catalogAffected: false });
+  read.release();
+  await Promise.all([realtime, saved]);
+  assert.deepEqual([tasks, catalogs], [1, 0]);
+  await coordinator.ensureCatalogFresh();
+  await coordinator.ensureCatalogFresh();
+  assert.equal(catalogs, 1);
+});
 
-  // Case 4: Save with catalogAffected = true refreshes catalog once (and coalesces with Realtime)
-  rev2 = 23n;
-  await coord2.afterSave({ catalogAffected: true, revision: '23', eventChangesCount: 1 });
-  await coord2.onRealtimeEvent();
-  assert.equal(taskReads2, 3);
-  assert.equal(catalogReads2, 2);
+test('catalog-affecting saves join the read started by their realtime echo', async () => {
+  const read = gate();
+  let catalogs = 0;
+  const coordinator = createTaskRefreshCoordinator({
+    loadTasks: async () => '32', async loadCatalog() { catalogs++; await read.wait; }, isCatalogUiActive: () => true,
+  });
+  const realtime = coordinator.onRealtimeEvent('32');
+  const saved = coordinator.afterSave({ revision: '32', catalogAffected: true });
+  read.release();
+  await Promise.all([realtime, saved]);
+  await coordinator.onRealtimeEvent('32');
+  assert.equal(catalogs, 1);
+});
+
+test('subscription forwards insert revisions losslessly and reconnects without a revision', () => {
+  let insert!: (payload: { new: { revision?: number | string } }) => void;
+  let status!: (state: string) => void;
+  const channel = {
+    on(_event: string, _filter: unknown, callback: typeof insert) { insert = callback; return channel; },
+    subscribe(callback: typeof status) { status = callback; return channel; },
+  };
+  const client = { channel: () => channel, removeChannel() {} } as unknown as SupabaseClient;
+  const seen: (string | undefined)[] = [];
+  const stop = subscribeFieldOperations(client, scope.eventId, revision => seen.push(revision));
+  status('SUBSCRIBED');
+  insert({ new: { revision: 31 } });
+  insert({ new: { revision: '9007199254740993' } });
+  insert({ new: { revision: Number.MAX_SAFE_INTEGER + 1 } });
+  insert({ new: {} });
+  assert.deepEqual(seen, [undefined, '31', '9007199254740993', undefined, undefined]);
+  stop();
+});
+
+test('an intervening event between product save and unmapped order save requires a reload', () => {
+  assert.doesNotThrow(() => assertUnmappedOrderRevision('101', '101'));
+  assert.throws(() => assertUnmappedOrderRevision('101', '102'), ManagedTaskEditConflictError);
+  assert.throws(() => assertUnmappedOrderRevision(undefined, '102'), /重新加载/);
+});
+
+test('catalog consumers include visible editors and the disabled Add control', () => {
+  const visible = { detailVisible: true, taskEditing: false, hasAddableBooths: true };
+  for (const editor of ['ai', 'add', 'booth'] as const) {
+    assert.equal(isTaskCatalogVisible({ ...visible, editor }), true);
+  }
+  assert.equal(isTaskCatalogVisible({ ...visible, editor: 'task', taskEditing: true }), true);
+  assert.equal(isTaskCatalogVisible({ ...visible, editor: 'task' }), false);
+  assert.equal(isTaskCatalogVisible({ ...visible, editor: 'task', taskEditing: true, detailVisible: false }), false);
+  assert.equal(isTaskCatalogVisible({ ...visible, editor: 'batch', detailVisible: false, hasAddableBooths: false }), true);
+});
+
+test('catalog invalidations during an in-flight read coalesce into a trailing reread', async () => {
+  const read = gate();
+  let catalogs = 0;
+  const coordinator = createTaskRefreshCoordinator({
+    loadTasks: async () => '1',
+    async loadCatalog() { if (++catalogs === 1) await read.wait; },
+    isCatalogUiActive: () => false,
+  });
+  const loading = coordinator.refreshCatalog();
+  coordinator.invalidateCatalog();
+  coordinator.invalidateCatalog();
+  const opening = coordinator.ensureCatalogFresh();
+  assert.equal(catalogs, 1);
+  read.release();
+  await Promise.all([loading, opening]);
+  await coordinator.ensureCatalogFresh();
+  assert.equal(catalogs, 2);
+});
+
+test('changing or clearing the maximum unit price invalidates the booth product preset', async () => {
+  let catalogs = 0;
+  const coordinator = createTaskRefreshCoordinator({
+    loadTasks: async () => '1', async loadCatalog() { catalogs++; }, isCatalogUiActive: () => false,
+  });
+  await coordinator.ensureCatalogFresh();
+  for (const maxUnitPriceMinor of [0, 1500, null]) {
+    await coordinator.afterSave({ catalogAffected: false, markCatalogStale: productPresetChanged({ maxUnitPriceMinor }) });
+    await coordinator.ensureCatalogFresh();
+  }
+  assert.equal(catalogs, 4);
+  assert.equal(productPresetChanged({}), false);
+});
+
+test('ten picked photos share two decode slots and a queued file reuses its cached work', async t => {
+  mockImageCodec(t, { width: 2400, height: 1200 });
+  const full = gate(), release = gate();
+  let active = 0, peak = 0, decodes = 0;
+  t.mock.method(Image.prototype, 'decode', async () => {
+    decodes++;
+    peak = Math.max(peak, ++active);
+    if (active === 2) full.release();
+    await release.wait;
+    active--;
+  });
+  const files = Array.from({ length: 10 }, (_, i) => makeJpeg(String(i) + '.jpg'));
+  const started = new Set<File>();
+  for (const file of files) {
+    const slice = file.slice.bind(file);
+    t.mock.method(file, 'slice', (...args: Parameters<File['slice']>) => {
+      started.add(file);
+      return slice(...args);
+    });
+  }
+  const work = files.map(file => precompressUploadImage(file));
+  const save = prepareUploadImageDetailed(files[9]);
+  await full.wait;
+  const admittedWhileBlocked = started.size;
+  release.release();
+  const prepared = await Promise.all(work);
+  assert.ok(prepared.every(Boolean));
+  assert.equal((await save).file, prepared[9]?.file);
+  assert.equal(admittedWhileBlocked, 2);
+  assert.equal(decodes, 10);
+  assert.equal(peak, 2);
+});
+
+test('realtime handles catalog rejection at the subscription boundary and leaves it retryable', async () => {
+  let attempts = 0;
+  const coordinator = createTaskRefreshCoordinator({
+    loadTasks: async () => '12',
+    async loadCatalog() { if (++attempts === 1) throw new Error('transient catalog failure'); },
+    isCatalogUiActive: () => true,
+  });
+  await assert.doesNotReject(coordinator.onRealtimeEvent('12'));
+  await coordinator.ensureCatalogFresh();
+  await coordinator.ensureCatalogFresh();
+  assert.equal(attempts, 2);
 });
 
 test('1(a) ManagedTaskEditor SSR enables order note/image/customer editing on unmapped tasks while keeping booth metadata readonly', async t => {

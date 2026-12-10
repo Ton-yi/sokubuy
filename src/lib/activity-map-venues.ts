@@ -55,10 +55,18 @@ export type ActivityLocationRemoval = { removed: true } | { removed: false; acti
 export const LAST_ACTIVITY_VENUE_MESSAGE = '活动至少需保留 1 个关联会场，请先追加其他会场后再移除。';
 export const LAST_ACTIVITY_HALL_MESSAGE = '活动至少需保留 1 个关联展厅，请先追加其他展厅后再移除。';
 
+export const VENUE_WITH_ALL_HALLS_MESSAGE = '该会场包含当前活动全部已关联展厅，请先为其他会场关联展厅后再移除。';
+
 /** Mirrors the `last_venue` / `last_hall` refusal of `detach_activity_map_location` so the UI can disable removal upfront. */
 export function getActivityLocationRemovalGuard(kind: ActivityLocationKind,
-  counts: { venueCount: number; hallCount: number }): { allowed: boolean; reason?: string } {
-  if (kind === 'venue') return counts.venueCount <= 1 ? { allowed: false, reason: LAST_ACTIVITY_VENUE_MESSAGE } : { allowed: true };
+  counts: { venueCount: number; hallCount: number; venueHallCount?: number }): { allowed: boolean; reason?: string } {
+  if (kind === 'venue') {
+    if (counts.venueCount <= 1) return { allowed: false, reason: LAST_ACTIVITY_VENUE_MESSAGE };
+    if (counts.hallCount > 0 && counts.venueHallCount !== undefined && counts.hallCount <= counts.venueHallCount) {
+      return { allowed: false, reason: VENUE_WITH_ALL_HALLS_MESSAGE };
+    }
+    return { allowed: true };
+  }
   return counts.hallCount <= 1 ? { allowed: false, reason: LAST_ACTIVITY_HALL_MESSAGE } : { allowed: true };
 }
 
@@ -102,7 +110,7 @@ export async function detachActivityMapLocation(client: SupabaseClient, scope: C
     if (result.reason === 'unpublished_draft') throw new Error(`此场地有待套用的地图草稿${day}，请先处理草稿再移除。`);
     if (result.reason === 'venue_chat') throw new Error(`此场地仍支持活动的会场聊天室${day}，无法从活动移除。`);
     if (result.reason === 'last_venue') throw new Error(LAST_ACTIVITY_VENUE_MESSAGE);
-    if (result.reason === 'last_hall') throw new Error(LAST_ACTIVITY_HALL_MESSAGE);
+    if (result.reason === 'last_hall') throw new Error(kind === 'venue' ? VENUE_WITH_ALL_HALLS_MESSAGE : LAST_ACTIVITY_HALL_MESSAGE);
   }
   throw new Error('无法核对从活动移除场地的结果，请重新读取。');
 }

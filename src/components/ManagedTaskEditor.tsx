@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'rea
 import { Plus, X } from 'lucide-react';
 import { resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import {
-  BoothManagementConflictError, createBoothManagementWriter, shouldRunUnmappedOrderEditStep,
+  BoothManagementConflictError, assertUnmappedOrderRevision, createBoothManagementWriter, productPresetChanged, shouldRunUnmappedOrderEditStep,
   type BoothManagementDraft, type BoothManagementItem, type ManagedTaskSaveMeta,
 } from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts } from '../lib/booth-product-catalog.ts';
@@ -383,7 +383,6 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
     const noteTextChanged = note !== (row.note ?? '');
     let version = state.version;
     let lastRevision: string | undefined;
-    let eventChangesCount = 0;
 
     function attachBoothMeta(draft: BoothManagementDraft, includeUrl: boolean) {
       if (includeUrl && boothInfoUrlChanged) draft.boothInfoUrl = nextBoothInfoUrl;
@@ -395,7 +394,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
     }
 
     function applyOrder(item: BoothManagementItem) {
-      item.noteImages = (row.orderNoteImages ?? []).map(managementImageValue);
+      if (imagesChanged) { item.noteImages = noteImages; item.noteImagesHd = noteImagesHd; }
       if (noteTextChanged) item.note = note.trim() || null;
       if (customerChanged) item.customerName = nextCustomerName;
       if (priorityChanged) item.priority = priority;
@@ -422,13 +421,9 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         }
         draft.items = items;
       }
-      const hasRegularChange = plan.includeBoothMetaInPreMove || plan.includeProductInPreMove
-        || (plan.includeOrderInPreMove && (customerChanged || priorityChanged || noteTextChanged));
       steps.push({ label: plan.includeOrderInPreMove ? '订单资料' : '摊位资料', run: async signal => {
         if (plan.includeProductInPreMove && productImages) { item.productImages = productImages; item.productImagesHd = productImagesHd; }
-        if (plan.includeOrderInPreMove && imagesChanged) { item.noteImages = noteImages; item.noteImagesHd = noteImagesHd; }
         lastRevision = await writeBooth(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
-        eventChangesCount += (hasRegularChange ? 1 : 0) + (plan.includeOrderInPreMove && imagesChanged ? 1 : 0);
       } });
     }
     if (plan.runReloadBeforeLocation) steps.push({ label: '核对摊位', run: async signal => {
@@ -464,7 +459,6 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         try {
           const rev = await withFieldRequestDeadline(signal, deadline => saveTaskLocation(scope, command, id, deadline));
           if (rev) lastRevision = rev;
-          eventChangesCount += 1;
         } catch (cause) {
           if (cause instanceof MissingTaskImageError) {
             for (const upload of uploads.values()) upload.uploaded = false;
@@ -475,8 +469,6 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
     }
     if (plan.runPostMoveBoothStep) {
       const writeBooth = createBoothManagementWriter(scope);
-      const hasRegularPostMove = boothNoteChanged || catalogImagesChanged || plan.includeBoothInfoUrlInPostMove
-        || (plan.includeOrderInPostMove && (customerChanged || priorityChanged || noteTextChanged));
       steps.push({ label: '目标摊位资料', run: async signal => {
         const latest = await withFieldRequestDeadline(signal, deadline => loadManagedTasks(scope, deadline));
         const movedTask = latest.tasks.find(item => item.row.taskId === row.taskId);
@@ -493,7 +485,6 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         if (plan.includeOrderInPostMove) {
           const item: BoothManagementItem = { taskId: row.taskId, version: movedTask.state.version };
           applyOrder(item);
-          if (imagesChanged) { item.noteImages = noteImages; item.noteImagesHd = noteImagesHd; }
           const items: BoothManagementItem[] = [item];
           if (customerChanged || priorityChanged) {
             const destBoothTasks = latest.tasks.filter(t => t.row.eventBoothId === movedTask.row.eventBoothId);
@@ -507,12 +498,10 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
           draft.items = items;
         }
         lastRevision = await writeBooth(draft, movedTask.row.joinedBoothIds?.[0] ?? movedTask.row.eventBoothId, signal);
-        eventChangesCount += (hasRegularPostMove ? 1 : 0) + (plan.includeOrderInPostMove && imagesChanged ? 1 : 0);
       } });
     }
     if (runUnmappedOrderStep) {
       const writeBooth = createBoothManagementWriter(scope);
-      const hasRegularUnmapped = customerChanged || priorityChanged || noteTextChanged;
       steps.push({ label: '订单资料', run: async signal => {
         let targetBoothId = row.eventBoothId;
         let targetRevision = revision;
@@ -521,6 +510,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         if (plan.runLocationStep) {
           const latest = await withFieldRequestDeadline(signal, deadline => loadManagedTasks(scope, deadline));
           const updated = latest.tasks.find(item => item.row.taskId === row.taskId);
+          assertUnmappedOrderRevision(lastRevision, latest.snapshot.revision);
           if (!updated) throw new ManagedTaskEditConflictError('任务资料刚刚有更新，请核对后再保存。');
           targetBoothId = updated.row.eventBoothId;
           targetRevision = latest.snapshot.revision;
@@ -529,7 +519,6 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         }
         const item: BoothManagementItem = { taskId: row.taskId, version: targetVersion };
         applyOrder(item);
-        if (imagesChanged) { item.noteImages = noteImages; item.noteImagesHd = noteImagesHd; }
         const items: BoothManagementItem[] = [item];
         if (customerChanged || priorityChanged) {
           for (const sibling of targetSiblings) {
@@ -541,7 +530,6 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         }
         const draft: BoothManagementDraft = { boothId: targetBoothId, expectedEventRevision: targetRevision, items };
         lastRevision = await writeBooth(draft, targetBoothId, signal);
-        eventChangesCount += (hasRegularUnmapped ? 1 : 0) + (imagesChanged ? 1 : 0);
       } });
     }
     if (appended.length) {
@@ -562,11 +550,10 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
       steps.push({ label: '追加商品', run: async signal => {
         await writeEntry(draft, signal);
         lastRevision = undefined;
-        eventChangesCount += 1;
       } });
     }
     const catalogAffected = locationChanged || nameChanged || boothMetaChanged || customerIsNew || appended.length > 0;
-    const markCatalogStale = !catalogAffected && (product.itemName !== undefined || product.referenceUnitPriceMinor !== undefined);
+    const markCatalogStale = !catalogAffected && productPresetChanged(product);
     return {
       steps,
       completed: [],
@@ -574,7 +561,6 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         catalogAffected,
         markCatalogStale,
         revision: lastRevision,
-        eventChangesCount: Math.max(1, eventChangesCount),
       }),
     };
   }

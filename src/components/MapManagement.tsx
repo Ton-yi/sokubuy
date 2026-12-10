@@ -476,7 +476,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const localError = actionError && <p className="map-management-error" role="alert">{actionError}</p>;
   const mutationDisabled = blocked || !canEdit;
   const activityMutationDisabled = blocked || !canEditActivity;
-  const removalCounts = { venueCount: shownVenues.length, hallCount: shownHalls.length };
+  const removalCounts = { venueCount: shownVenues.length, hallCount: shownHalls.length, venueHallCount: venueHalls.length };
   const venueRemovalGuard = getActivityLocationRemovalGuard('venue', removalCounts);
   const hallRemovalGuard = getActivityLocationRemovalGuard('hall', removalCounts);
   const venueRemovalBlockedReason = activityView && selectedVenue && onRemoveActivityVenue && canEditActivity && !venueRemovalGuard.allowed

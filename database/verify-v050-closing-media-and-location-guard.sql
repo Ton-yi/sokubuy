@@ -462,8 +462,15 @@ begin
   assert v_res->>'status' = 'pending' and (v_res->>'id')::uuid <> v_id,
     'Re-registration after cleanup must create a fresh pending reservation';
 
-  -- 2. Same owner retrying active pending upload with different byte_size returns cleanup_required (not 10m PT409)
+  -- 2. A changed size cannot displace a live PUT, but is recoverable after reservation expiry.
   v_id := (public.media_register_pending_upload(v_bucket, v_path_other, 'bkt', 'k2', 'auto', v_owner, null, null, 'image/webp', 100)->>'id')::uuid;
+  begin
+    perform public.media_register_pending_upload(v_bucket, v_path_other, 'bkt', 'k2', 'auto', v_owner, null, null, 'image/webp', 250);
+    raise exception 'A live PUT reservation was displaced';
+  exception when sqlstate 'PT409' then null;
+  end;
+  assert exists(select from private.media_objects where id = v_id and status = 'pending' and byte_size = 100);
+  update private.media_objects set created_at = clock_timestamp() - interval '10 minutes' where id = v_id;
   v_res := public.media_register_pending_upload(v_bucket, v_path_other, 'bkt', 'k2', 'auto', v_owner, null, null, 'image/webp', 250);
   assert v_res->>'status' = 'cleanup_required' and (v_res->>'id')::uuid = v_id,
     'Same-owner metadata-changed retry must request cleanup_required, got: ' || v_res::text;
@@ -548,6 +555,12 @@ begin
   v_res := public.detach_activity_map_location(v_team, v_event_single, 'venue', v_venue1, gen_random_uuid(), true, 1);
   assert v_res @> '{"removed":false,"reason":"last_venue","activeTaskCount":1}'::jsonb,
     'Expected last_venue even with confirm_cascade=true, got: ' || v_res::text;
+
+  perform public.attach_activity_map_venue(v_team, v_event_single, v_venue2, gen_random_uuid());
+  v_res := public.detach_activity_map_location(v_team, v_event_single, 'venue', v_venue1, gen_random_uuid(), true, 1);
+  assert v_res @> '{"removed":false,"reason":"last_hall"}'::jsonb,
+    'An empty second venue cannot protect the only published hall: ' || v_res::text;
+  assert exists(select from public.event_maps where id = v_map);
 
   -- (c) Multi-venue / multi-hall activity: removing non-last succeeds, then removing the final one is blocked!
   perform public.attach_activity_map_venue(v_team, v_event_multi, v_venue1, gen_random_uuid());

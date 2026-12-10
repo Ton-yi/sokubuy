@@ -1,9 +1,10 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { createDemandImagePreparer, demandImagePath, mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
+import { ManagedTaskEditConflictError, createDemandImagePreparer, demandImagePath, mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import type { TaskManagementEditorMode } from './task-management-ux.ts';
 import type { TaskManagementScope } from './task-management.ts';
 
 export type BoothManagementItem = {
@@ -46,8 +47,13 @@ export type ManagedTaskSaveMeta = {
   catalogAffected: boolean;
   markCatalogStale?: boolean;
   revision?: string;
-  eventChangesCount?: number;
 };
+
+export function assertUnmappedOrderRevision(savedRevision: string | undefined, snapshotRevision: string) {
+  if (savedRevision !== snapshotRevision) {
+    throw new ManagedTaskEditConflictError('商品保存后活动资料已有更新，请重新加载并核对订单后再保存。');
+  }
+}
 
 export function shouldRunUnmappedOrderEditStep(input: {
   rowIsMapped: boolean;
@@ -65,155 +71,163 @@ export function shouldRunUnmappedOrderEditStep(input: {
     && (!input.locationChanged || input.unmatchedDateOnly);
 }
 
+export function isTaskCatalogVisible(input: {
+  editor: TaskManagementEditorMode; detailVisible: boolean; taskEditing: boolean; hasAddableBooths: boolean;
+}) {
+  return !input.hasAddableBooths || (input.detailVisible && (
+    input.editor === 'add' || input.editor === 'ai' || input.editor === 'booth' || (input.editor === 'task' && input.taskEditing)
+  ));
+}
+
+export function productPresetChanged(product: Pick<BoothManagementItem, 'itemName' | 'referenceUnitPriceMinor' | 'maxUnitPriceMinor'>) {
+  return product.itemName !== undefined || product.referenceUnitPriceMinor !== undefined || product.maxUnitPriceMinor !== undefined;
+}
+
 export type TaskRefreshCoordinatorOptions = {
   loadTasks: () => Promise<string | undefined>;
   loadCatalog: () => Promise<void>;
   isCatalogUiActive: () => boolean;
-  selfEchoTtlMs?: number;
 };
 
 function parseRevision(revision?: string): bigint | null {
   return revision && /^\d+$/.test(revision) ? BigInt(revision) : null;
 }
 
-/**
- * Coordinates task-list and entry-catalog refreshes across local saves and Supabase Realtime
- * `event_changes` events so single-task saves never double-fetch `loadManagedTasks` or trigger
- * redundant full `loadTaskEntryCatalog` reloads.
- */
+/** Coordinate task snapshots and the independently loaded entry catalog for one event. */
 export function createTaskRefreshCoordinator(options: TaskRefreshCoordinatorOptions) {
-  const ttlMs = options.selfEchoTtlMs ?? 5_000;
-  let latestRevision: bigint | null = null;
-  let inFlightTasks: Promise<string | undefined> | null = null;
-  let queuedTasks: Promise<void> | null = null;
-  let inFlightCatalog: Promise<void> | null = null;
-  let catalogStale = false;
-  let catalogLoaded = false;
+  let generation = 0;
   let stopped = false;
-  const pendingSelfEchoes: number[] = [];
+  let coveredRevision: bigint | null = null;
+  let inFlightTasks: Promise<void> | undefined;
+  let queuedTasks: Promise<void> | undefined;
+  let inFlightCatalog: Promise<void> | undefined;
+  let catalogGeneration = 0;
+  let loadedCatalogGeneration = -1;
+  let catalogReadRevision: bigint | null = null;
+  let observedRevision = 0n;
+  let lastCatalogNeutralSave: bigint | null = null;
 
-  function pruneSelfEchoes() {
-    const now = Date.now();
-    while (pendingSelfEchoes.length && pendingSelfEchoes[0] <= now) pendingSelfEchoes.shift();
+  function observe(revision: bigint | null) {
+    if (revision !== null && revision > observedRevision) observedRevision = revision;
   }
 
-  function recordSelfEchoes(count: number) {
-    pruneSelfEchoes();
-    const expiry = Date.now() + ttlMs;
-    for (let i = 0; i < count; i++) pendingSelfEchoes.push(expiry);
-  }
-
-  function consumeSelfEcho(): boolean {
-    pruneSelfEchoes();
-    if (!pendingSelfEchoes.length) return false;
-    pendingSelfEchoes.shift();
-    return true;
-  }
-
-  function startTasksLoad(): Promise<string | undefined> {
-    const promise = Promise.resolve().then(() => options.loadTasks()).then(rev => {
-      const parsed = parseRevision(rev);
-      if (parsed !== null && (latestRevision === null || parsed > latestRevision)) {
-        latestRevision = parsed;
-      }
-      return rev;
-    }).finally(() => {
-      if (inFlightTasks === promise) inFlightTasks = null;
-    });
-    inFlightTasks = promise;
-    return promise;
+  function tasksCover(revision: bigint | null) {
+    return revision !== null && coveredRevision !== null && revision <= coveredRevision;
   }
 
   function refreshTasks(): Promise<void> {
     if (stopped) return Promise.resolve();
-    if (queuedTasks) return queuedTasks;
+    const mount = generation;
     if (inFlightTasks) {
-      const next = inFlightTasks.then(() => {
-        queuedTasks = null;
-        return stopped ? undefined : refreshTasks();
-      }, () => {
-        queuedTasks = null;
-        return stopped ? undefined : refreshTasks();
-      });
-      queuedTasks = next;
-      return next;
+      const runQueued = () => {
+        if (mount !== generation) return;
+        queuedTasks = undefined;
+        return refreshTasks();
+      };
+      return queuedTasks ??= inFlightTasks.then(runQueued, runQueued);
     }
-    return startTasksLoad().then(() => undefined);
+    inFlightTasks = (async () => {
+      try {
+        const revision = parseRevision(await options.loadTasks());
+        if (mount === generation && revision !== null) {
+          coveredRevision = revision;
+          observe(revision);
+        }
+      } finally {
+        if (mount === generation) inFlightTasks = undefined;
+      }
+    })();
+    return inFlightTasks;
+  }
+
+  async function refreshTasksThrough(revision: bigint | null) {
+    if (stopped || tasksCover(revision)) return;
+    const mount = generation;
+    if (revision !== null && inFlightTasks) {
+      await inFlightTasks.catch(() => {});
+      if (mount !== generation || tasksCover(revision)) return;
+    }
+    await refreshTasks();
+  }
+
+  function invalidateCatalog() {
+    catalogGeneration++;
   }
 
   function refreshCatalog(): Promise<void> {
     if (stopped) return Promise.resolve();
     if (inFlightCatalog) return inFlightCatalog;
-    catalogStale = false;
-    const promise = Promise.resolve().then(() => options.loadCatalog()).then(() => {
-      catalogLoaded = true;
-    }).catch(cause => {
-      catalogStale = true;
-      throw cause;
-    }).finally(() => {
-      if (inFlightCatalog === promise) inFlightCatalog = null;
-    });
-    inFlightCatalog = promise;
-    return promise;
+    const mount = generation;
+    inFlightCatalog = (async () => {
+      try {
+        do {
+          const requested = catalogGeneration;
+          // This read starts after all commits observed so far, even if its response is still pending.
+          catalogReadRevision = observedRevision;
+          try {
+            await options.loadCatalog();
+          } catch (cause) {
+            if (mount === generation && requested !== catalogGeneration) continue;
+            if (mount === generation) {
+              loadedCatalogGeneration = -1;
+              catalogReadRevision = null;
+            }
+            throw cause;
+          }
+          if (mount !== generation) return;
+          loadedCatalogGeneration = requested;
+        } while (mount === generation && loadedCatalogGeneration !== catalogGeneration);
+      } finally {
+        if (mount === generation) inFlightCatalog = undefined;
+      }
+    })();
+    return inFlightCatalog;
+  }
+
+  function catalogChanged(revision: bigint | null, refreshNow: boolean) {
+    if (revision === null || catalogReadRevision === null || revision > catalogReadRevision) invalidateCatalog();
+    if (refreshNow) return ensureCatalogFresh();
   }
 
   async function afterSave(meta: ManagedTaskSaveMeta): Promise<void> {
     if (stopped) return;
-    const targetRev = parseRevision(meta.revision);
-    const echoCount = Math.max(0, meta.eventChangesCount ?? 1);
-    const catalogPromise = meta.catalogAffected ? refreshCatalog() : undefined;
-
-    let tasksSatisfied = false;
-    if (inFlightTasks) {
-      await inFlightTasks.catch(() => undefined);
-      if (stopped) return;
-      if (targetRev !== null && latestRevision !== null && latestRevision >= targetRev) {
-        tasksSatisfied = true;
-        if (echoCount > 1) recordSelfEchoes(echoCount - 1);
-      }
-    } else if (targetRev !== null && latestRevision !== null && latestRevision >= targetRev) {
-      tasksSatisfied = true;
-      if (echoCount > 1) recordSelfEchoes(echoCount - 1);
-    }
-
-    const tasksPromise = tasksSatisfied
-      ? undefined
-      : (() => {
-        recordSelfEchoes(echoCount);
-        return refreshTasks();
-      })();
-
-    await Promise.all([tasksPromise, catalogPromise]);
+    const revision = parseRevision(meta.revision);
+    observe(revision);
+    const affectsCatalog = meta.catalogAffected || meta.markCatalogStale;
+    lastCatalogNeutralSave = affectsCatalog ? null : revision;
+    await Promise.all([
+      refreshTasksThrough(revision),
+      affectsCatalog && catalogChanged(revision, meta.catalogAffected || options.isCatalogUiActive()),
+    ]);
   }
 
-  async function onRealtimeEvent(): Promise<void> {
+  async function onRealtimeEvent(revision?: string): Promise<void> {
     if (stopped) return;
-    if (consumeSelfEcho()) return;
-    const tasksPromise = refreshTasks();
-    if (options.isCatalogUiActive()) {
-      await Promise.all([tasksPromise, refreshCatalog()]);
-    } else {
-      catalogStale = true;
-      await tasksPromise;
-    }
+    const parsed = parseRevision(revision);
+    observe(parsed);
+    const affectsCatalog = parsed === null || parsed !== lastCatalogNeutralSave;
+    // Realtime does not await its callbacks. The loaders report failures to the UI.
+    await Promise.all([
+      refreshTasksThrough(parsed),
+      affectsCatalog && catalogChanged(parsed, options.isCatalogUiActive()),
+    ]).catch(() => {});
   }
 
   function ensureCatalogFresh(): Promise<void> {
-    if (stopped) return Promise.resolve();
-    if (!catalogLoaded || catalogStale) return refreshCatalog();
-    return Promise.resolve();
+    if (inFlightCatalog) return inFlightCatalog;
+    return loadedCatalogGeneration === catalogGeneration ? Promise.resolve() : refreshCatalog();
   }
 
   return {
-    refreshTasks,
-    refreshCatalog,
-    afterSave,
-    onRealtimeEvent,
-    ensureCatalogFresh,
-    markCatalogStale() { catalogStale = true; },
+    refreshTasks, refreshCatalog, afterSave, onRealtimeEvent, ensureCatalogFresh, invalidateCatalog,
+    start() { stopped = false; },
     stop() {
       stopped = true;
-      pendingSelfEchoes.length = 0;
+      generation++;
+      inFlightTasks = queuedTasks = inFlightCatalog = undefined;
+      coveredRevision = catalogReadRevision = lastCatalogNeutralSave = null;
+      observedRevision = 0n;
+      loadedCatalogGeneration = -1;
     },
   };
 }

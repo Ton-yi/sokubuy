@@ -225,6 +225,22 @@ export type PreparedUploadImage = {
 
 const precompressionCache = new WeakMap<File, Map<string, Promise<PreparedUploadImage>>>();
 
+const PRECOMPRESS_CONCURRENCY = 2;
+let activePrecompressions = 0;
+const waitingPrecompressions: (() => void)[] = [];
+
+async function queuePrecompression(file: File, options: UploadImageOptions) {
+  if (activePrecompressions < PRECOMPRESS_CONCURRENCY) activePrecompressions++;
+  else await new Promise<void>(resolve => waitingPrecompressions.push(resolve));
+  try {
+    return await prepareUploadImageUncached(file, options);
+  } finally {
+    const next = waitingPrecompressions.shift();
+    if (next) next(); // Transfer this slot directly to the oldest waiting file.
+    else activePrecompressions--;
+  }
+}
+
 function normalizedUploadOptionsKey(options: UploadImageOptions = {}): string {
   const requestedProfile = options.profile ?? 'product';
   const requested = IMAGE_COMPRESSION_PROFILES[requestedProfile];
@@ -370,7 +386,7 @@ export function precompressUploadImage(file: File, options: UploadImageOptions =
   if (!task) {
     const cacheForFile = byKey;
     const cacheKey = key;
-    task = prepareUploadImageUncached(file, options);
+    task = queuePrecompression(file, options);
     cacheForFile.set(cacheKey, task);
     void task.catch(() => {
       if (cacheForFile.get(cacheKey) === task) cacheForFile.delete(cacheKey);

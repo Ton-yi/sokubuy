@@ -1016,10 +1016,6 @@ begin
       update private.media_objects set created_at = clock_timestamp() where id = existing.id;
       return jsonb_build_object('id', existing.id, 'status', 'pending');
     end if;
-    if existing.owner_id is not distinct from p_owner_id and existing.owner_id is not null and existing.storage_deleted_at is null then
-      return jsonb_build_object('status', 'cleanup_required', 'id', existing.id, 'owner_id', existing.owner_id,
-        'storage_bucket', existing.storage_bucket, 'object_key', existing.object_key);
-    end if;
     if existing.created_at > cutoff then
       if p_bucket = 'stallrun-map-drafts' and existing.owner_id is distinct from p_owner_id then
         raise exception 'serialization_failure' using errcode = 'PT409'; end if;
@@ -1241,23 +1237,16 @@ begin
     ) then
       return result || jsonb_build_object('reason', 'last_venue');
     end if;
-  else
-    if (
-      exists(select 1 from private.event_map_halls c where (c.team_id, c.event_id, c.hall_id) = (p_team_id, p_event_id, p_location_id))
-      or cardinality(maps) > 0
-      or exists(select 1 from private.map_drafts d where (d.team_id, d.event_id, d.hall_id) = (p_team_id, p_event_id, p_location_id) and d.archived_at is null)
-    ) and not exists(
-      select 1 from (
-        select c.hall_id from private.event_map_halls c where (c.team_id, c.event_id) = (p_team_id, p_event_id)
-        union
-        select m.hall_id from public.event_maps m where (m.team_id, m.event_id) = (p_team_id, p_event_id)
-        union
-        select d.hall_id from private.map_drafts d where (d.team_id, d.event_id) = (p_team_id, p_event_id) and d.archived_at is null and d.hall_id is not null
-      ) ah
-      where ah.hall_id <> p_location_id
-    ) then
-      return result || jsonb_build_object('reason', 'last_hall');
-    end if;
+  end if;
+  -- halls contains the full removal set for either a venue or a single hall.
+  if (select bool_and(associated.hall_id = any(halls)) from (
+    select c.hall_id from private.event_map_halls c where (c.team_id, c.event_id) = (p_team_id, p_event_id)
+    union all
+    select m.hall_id from public.event_maps m where (m.team_id, m.event_id) = (p_team_id, p_event_id)
+    union all
+    select d.hall_id from private.map_drafts d where (d.team_id, d.event_id) = (p_team_id, p_event_id) and d.archived_at is null
+  ) associated) then
+    return result || jsonb_build_object('reason', 'last_hall');
   end if;
 
   if active_count > 0 and (not p_confirm_cascade or (p_expected_task_count is not null and p_expected_task_count <> active_count)) then
