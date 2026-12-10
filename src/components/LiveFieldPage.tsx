@@ -3194,6 +3194,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           images: <FieldBoothImages scope={purchaseScope} rows={detailGroup.rows} />,
           comments: <FieldTaskComments client={client} userId={userId} teamId={teamId} eventId={eventId}
             taskId={detailIds[0]} taskIds={detailIds} imageJobs={commentImages} canWrite={!previewDetail && online && Boolean(data?.snapshot.canWrite) && !readError}
+            booths={chatBooths.entries} eventDay={selectedDay} preferredBoothMapId={dayWithoutMap ? undefined : mapId}
             focusImageFailure={detailSheet.kind === 'task' && detailSheet.showCommentFailure}
             focusCommentId={detailSheet.kind === 'task' ? detailSheet.focusCommentId : undefined}
             focusTaskId={detailSheet.kind === 'task' ? detailSheet.id : undefined}

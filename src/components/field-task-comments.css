@@ -20,15 +20,14 @@
 .field-task-comment[data-comment-editing] .field-chat-message-content { width: 100%; max-width: 100%; }
 .field-task-comment[data-comment-editing] :is(.field-chat-avatar, .field-chat-avatar-space) { display: none; }
 .field-task-comment[data-comment-editing] .field-chat-bubble { width: 100%; border: 0; padding: 0; background: transparent; }
+/* Shares the chat composer stage (field-chat.css); only comment-specific spacing lives here. */
 .field-task-comment-compose { min-width: 0; }
-.field-task-comment-compose > .field-error { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.field-task-comment-compose > .field-error { margin: 0; padding-inline: 14px; font-size: 13px; overflow-wrap: anywhere; }
 .field-task-comment-attachments {
-  display: flex; grid-column: 1 / -1; min-width: 0; gap: 4px; overflow-x: auto;
+  display: flex; min-width: 0; gap: 4px; overflow-x: auto; scrollbar-width: thin;
 }
 .field-task-comment-attachments .field-chat-compose-chip { max-width: min(100%, 260px); }
-.field-task-comment[data-comment-editing] .field-task-comment-compose textarea,
-.field-task-comment[data-comment-editing] .field-chat-compose-actions { grid-column: 1 / -1; }
-.field-task-comment[data-comment-editing] .field-chat-compose-actions { justify-self: end; }
+.field-task-comment[data-comment-editing] .field-task-comment-compose { width: 100%; }
 .field-task-comments-older { justify-self: start; }
 .field-task-comments-empty, .field-task-comments-notice {
   margin: 0; color: var(--field-muted, var(--ui-ink-muted)); font-size: 13px;

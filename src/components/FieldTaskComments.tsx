@@ -1,5 +1,5 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, MessageCircle, Pencil, Send, X } from 'lucide-react';
 import { checkFieldChatImageInput, fieldChatImageInputTypes } from '../lib/field-chat.ts';
@@ -17,6 +17,12 @@ import { endsAuthorGroup } from '../lib/field-chat-scroll.ts';
 import FieldMessageBubble from './FieldMessageBubble.tsx';
 import FieldChatAvatar from './FieldChatAvatar.tsx';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
+import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
+import { useFieldComposerLayout, useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
+import { computeAtButtonInsertion, findComposerQuery, type ComposerQuery } from '../lib/field-composer-motion.ts';
+import {
+  createFieldChatBoothIndex, filterFieldChatBooths, resolveFieldChatBooth, type FieldChatBooth,
+} from '../lib/field-chat-booths.ts';
 import './field-chat.css';
 import './field-task-comments.css';
 
@@ -30,11 +36,17 @@ type Props = FieldTaskCommentScope & {
   imageJobs?: readonly CommentImageJob[];
   focusImageFailure?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Booth catalog for `@@` booth references; selecting one inserts its plain code. */
+  booths?: readonly FieldChatBooth[];
+  eventDay?: string | null;
+  preferredBoothMapId?: string;
 };
 
 type Mention = { kind: 'member' | 'hall' | 'all'; id: string; label: string; hint?: string };
-type MentionQuery = { start: number; end: number; text: string };
+type BoothContext = { booths?: readonly FieldChatBooth[]; eventDay?: string | null; preferredBoothMapId?: string };
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
+const emptyBooths: readonly FieldChatBooth[] = [];
+const boothChoiceStep = 50;
 const clock = new Intl.DateTimeFormat('ja-JP', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
 });
@@ -71,7 +83,8 @@ function isExistingMention(mention: Mention, comment: FieldTaskComment) {
   return (mention.kind === 'member' ? comment.mentionUserIds : comment.mentionHallIds).includes(mention.id);
 }
 
-function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, onCancel, onSaved, onDenied, onDirtyChange }: {
+function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, suspended = false, dismissSignal = 0,
+  booths = emptyBooths, eventDay, preferredBoothMapId, onCancel, onSaved, onDenied, onDirtyChange }: BoothContext & {
   client: SupabaseClient;
   scope: FieldTaskCommentScope;
   boothScope: boolean;
@@ -79,6 +92,10 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   restored?: FieldTaskCommentWrite;
   lifetime: AbortSignal | undefined;
   autoFocus?: boolean;
+  /** The new-comment composer stays mounted but hidden while another comment is edited. */
+  suspended?: boolean;
+  /** Incremented when a reverse-swipe dismisses the comment keyboard so any open candidate popup closes too. */
+  dismissSignal?: number;
   onCancel: () => void;
   onSaved: (comment: FieldTaskComment) => void;
   onDenied: () => void;
@@ -90,7 +107,10 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const [files, setFiles] = useState<readonly File[]>(restored?.files ?? []);
   const [targets, setTargets] = useState<FieldTaskCommentTargets>();
   const [selected, setSelected] = useState<Mention[]>([]);
-  const [query, setQuery] = useState<MentionQuery>();
+  const [query, setQuery] = useState<ComposerQuery>();
+  const [boothIndex, setBoothIndex] = useState(-1);
+  const [boothLimit, setBoothLimit] = useState(boothChoiceStep);
+  const boothListId = useId();
   const [pending, setPending] = useState<FieldTaskCommentWrite>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -104,8 +124,23 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const composing = useRef(false);
   const suppressImeEnter = useRef(0);
   const allowNewline = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
   const options = useMemo(() => mentionOptions(targets, scope.userId), [targets, scope.userId]);
   const imageCount = keptImages.length + files.length;
+  const disabled = Boolean(pending);
+  const boothsEnabled = booths.length > 0;
+  const boothLookup = useMemo(() => createFieldChatBoothIndex(booths), [booths]);
+  const filteredBooths = useMemo(() => query?.kind === 'booth'
+    ? filterFieldChatBooths(boothLookup, query.text, { eventDay, mapId: preferredBoothMapId }, boothLimit + 1) : [],
+  [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
+  const boothChoices = filteredBooths.slice(0, boothLimit);
+  const hasMoreBooths = filteredBooths.length > boothLimit;
+  const composerMotion = useFieldComposerLayout({
+    stageRef, textareaRef: input, actionsRef, text: body, enabled: !suspended, maxTextareaHeight: 124,
+  });
   const dirty = isCommentDraftDirty({ body, keptImages, files }, editing);
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -114,6 +149,9 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     if (autoFocus) input.current?.focus({ preventScroll: true });
   }, [autoFocus]);
   useEffect(() => {
+    if (dismissSignal > 0) setQuery(undefined);
+  }, [dismissSignal]);
+  useEffect(() => {
     const composer = input.current;
     if (!composer) return;
     function onLineBreak(event: InputEvent) {
@@ -121,7 +159,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
         (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
       if (allowNewline.current) { allowNewline.current = false; return; }
       event.preventDefault();
-      if (performance.now() >= suppressImeEnter.current) composer?.form?.requestSubmit();
+      if (performance.now() >= suppressImeEnter.current && !chooseBoothFromKeyboard.current()) composer?.form?.requestSubmit();
     }
     composer.addEventListener('beforeinput', onLineBreak);
     return () => composer.removeEventListener('beforeinput', onLineBreak);
@@ -150,10 +188,11 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   }, [editing, restored, refreshTargets]);
 
   function trackMention(text: string, cursor: number) {
-    const match = /(?:^|\s)[@＠]([^\s@＠]*)$/u.exec(text.slice(0, cursor));
-    if (!match) { setQuery(undefined); return; }
-    setQuery({ start: cursor - match[1].length - 1, end: cursor, text: match[1] });
-    refreshTargets();
+    const next = findComposerQuery(text, cursor, boothsEnabled);
+    setBoothIndex(-1);
+    setBoothLimit(boothChoiceStep);
+    setQuery(next);
+    if (next?.kind === 'mention') refreshTargets();
   }
 
   function setTextAt(text: string, cursor: number) {
@@ -165,16 +204,36 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   }
 
   function addAt() {
-    const cursor = input.current?.selectionStart ?? body.length;
-    const prefix = body.slice(0, cursor);
-    const addition = prefix && !/\s$/u.test(prefix) ? ' @' : '@';
-    const next = prefix + addition + body.slice(input.current?.selectionEnd ?? cursor);
-    setTextAt(next, cursor + addition.length);
-    trackMention(next, cursor + addition.length);
+    const editor = input.current;
+    const start = Math.max(0, Math.min(body.length, editor?.selectionStart ?? body.length));
+    const end = Math.max(start, Math.min(body.length, editor?.selectionEnd ?? start));
+    // With a booth catalog, a second tap right after a standalone @ upgrades it to @@.
+    const { nextText, cursor } = computeAtButtonInsertion(body, start, end, boothsEnabled);
+    setTextAt(nextText, cursor);
+    trackMention(nextText, cursor);
   }
 
+  function insertBooth(booth: FieldChatBooth) {
+    if (query?.kind !== 'booth' || disabled) return;
+    const suffix = body.slice(query.end);
+    // Comments store the plain booth code so the body stays readable and searchable.
+    const inserted = booth.code + (/^[\s，。！？；、,.!?;:]/u.test(suffix) ? '' : ' ');
+    const next = body.slice(0, query.start) + inserted + suffix;
+    if (next.length > FIELD_TASK_COMMENT_MAX_LENGTH) return;
+    setTextAt(next, query.start + inserted.length);
+    setQuery(undefined);
+    setBoothIndex(-1);
+  }
+  chooseBoothFromKeyboard.current = () => {
+    if (query?.kind !== 'booth' || disabled) return false;
+    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay });
+    if (!booth) return false;
+    insertBooth(booth);
+    return true;
+  };
+
   function insertMention(mention: Mention) {
-    if (!query) return;
+    if (query?.kind !== 'mention') return;
     const text = `@${mention.label} `;
     setTextAt(body.slice(0, query.start) + text + body.slice(query.end), query.start + text.length);
     setSelected(current => [...current.filter(item => item.id !== mention.id || item.kind !== mention.kind), mention]);
@@ -196,12 +255,28 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
 
   function composeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Escape' && query) {
+      // Closes only the candidate list; the detail sheet stays open.
       event.stopPropagation();
       setQuery(undefined);
     }
+    const imeActive = event.nativeEvent.isComposing || composing.current || event.keyCode === 229;
+    if (!imeActive && query?.kind === 'booth' && boothChoices.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      if (delta === 1 && boothIndex === boothChoices.length - 1 && hasMoreBooths) {
+        setBoothLimit(boothLimit + boothChoiceStep);
+        setBoothIndex(boothIndex + 1);
+        requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+        return;
+      }
+      const index = boothIndex < 0 && delta < 0 ? boothChoices.length - 1 : (boothIndex + delta + boothChoices.length) % boothChoices.length;
+      setBoothIndex(index);
+      document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (event.key !== 'Enter') return;
     allowNewline.current = false;
-    if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) {
+    if (imeActive) {
       suppressImeEnter.current = performance.now() + 50;
       return;
     }
@@ -211,7 +286,11 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       return;
     }
     event.preventDefault();
-    if (performance.now() >= suppressImeEnter.current) event.currentTarget.form?.requestSubmit();
+    if (performance.now() >= suppressImeEnter.current && !chooseBoothFromKeyboard.current()) event.currentTarget.form?.requestSubmit();
+  }
+
+  function keepComposerFocus(event: PointerEvent<HTMLButtonElement>) {
+    if (document.activeElement === input.current) event.preventDefault();
   }
 
   function buildAttempt(): FieldTaskCommentWrite {
@@ -284,12 +363,13 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     }
   }
 
-  const search = query?.text.normalize('NFKC').toLowerCase();
+  const search = query?.kind === 'mention' ? query.text.normalize('NFKC').toLowerCase() : undefined;
   const matching = search === undefined ? [] : options.filter(item => item.label.normalize('NFKC').toLowerCase().includes(search) ||
     item.hint?.normalize('NFKC').toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
-  const disabled = Boolean(pending);
   const sendLabel = sending ? '保存中…' : pending ? '重试保存' : editing ? '保存修改' : '发表评论';
-  return <form className="field-chat-compose field-task-comment-compose" onSubmit={submit}>
+  const canSend = !sending && Boolean(pending || body.trim() || imageCount);
+  return <form ref={formRef} className="field-chat-compose field-task-comment-compose" data-field-sheet-keyboard-first=""
+    data-composer-state={composerMotion.layoutState} data-can-send={canSend || undefined} onSubmit={submit}>
     {(keptImages.length > 0 || files.length > 0) && <div className="field-task-comment-attachments">
       {keptImages.map((path, index) => <div className="field-chat-compose-chip" key={path}><ImagePlus size={16} /><span>评论图 {index + 1}</span>
         <button type="button" className="field-icon-button" aria-label={`移除评论图 ${index + 1}`} disabled={disabled}
@@ -301,40 +381,54 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       </div>)}
       {files.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={disabled} />}
     </div>}
-    {query && !disabled && <div className="field-chat-mentions" aria-label="选择提及对象" data-no-swipe>
-      {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()}
-        onClick={() => insertMention(item)}><span>@{item.label}</span>{item.kind === 'member' ? <small>同时指派</small> : item.hint && <small>展厅 · {item.hint}</small>}</button>)}
-      {targetsLoading && <p role="status">读取成员与展厅…</p>}
-      {!matching.length && !targetsLoading && !targetError && <p>没有匹配的成员或展厅。</p>}
-      {targetError && <button type="button" onClick={refreshTargets}>{targetError} 重试</button>}
-    </div>}
-    <textarea ref={input} value={body} rows={2} maxLength={FIELD_TASK_COMMENT_MAX_LENGTH} disabled={disabled}
-      data-field-comment aria-label={editing ? '编辑评论' : '评论内容'} placeholder="添加评论，可粘贴图片" enterKeyHint="send"
-      onChange={event => { setBody(event.currentTarget.value); trackMention(event.currentTarget.value, event.currentTarget.selectionStart); }}
-      onPaste={event => {
-        const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
-        if (images.length) { event.preventDefault(); chooseFiles(images); }
-      }}
-      onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
-      onDrop={event => {
-        if (!event.dataTransfer.files.length) return;
-        event.preventDefault();
-        chooseFiles([...event.dataTransfer.files]);
-      }}
-      onKeyDown={composeKey} onCompositionStart={() => { composing.current = true; }}
-      onCompositionEnd={() => { composing.current = false; suppressImeEnter.current = performance.now() + 50; }} />
-    <div className="field-chat-compose-actions">
-      <button type="button" className="field-icon-button" aria-label="提及成员或展厅" disabled={disabled} onClick={addAt}><AtSign size={19} /></button>
-      <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={event => {
-        chooseFiles([...(event.currentTarget.files ?? [])]);
-        event.currentTarget.value = '';
-      }} />
-      <button type="button" className="field-icon-button" aria-label="添加评论图" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
-        onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-      {editing && <button type="button" className="text-button" disabled={disabled} onClick={() => { setHdImages(false); onCancel(); }}>取消</button>}
-      <button type="submit" className="field-chat-send" aria-label={sendLabel} title={sendLabel} aria-busy={sending || undefined}
-        disabled={sending || (!pending && !body.trim() && !imageCount)}>
-        <Send size={18} aria-hidden="true" /></button>
+    <FieldComposerMentionPopup open={Boolean(query && !disabled && !suspended)} mode={query?.kind ?? 'mention'}
+      anchorRef={formRef} boothsEnabled={boothsEnabled}
+      mentionItems={matching.map(item => ({
+        key: `${item.kind}:${item.id}`, label: item.label,
+        hint: item.kind === 'member' ? '同时指派' : item.hint ? `展厅 · ${item.hint}` : undefined,
+        onSelect: () => insertMention(item),
+      }))}
+      mentionLoading={targetsLoading} mentionError={targetError} onRetryMentions={refreshTargets}
+      booths={boothChoices} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
+      hasMoreBooths={hasMoreBooths} onLoadMore={() => setBoothLimit(boothLimit + boothChoiceStep)}
+      onRequestClose={() => setQuery(undefined)} />
+    <div ref={stageRef} className="field-composer-stage">
+      <div className="field-composer-surface" aria-hidden="true" />
+      <div className="field-chat-draft">
+        <textarea ref={input} value={body} rows={1} maxLength={FIELD_TASK_COMMENT_MAX_LENGTH} disabled={disabled}
+          data-field-comment aria-label={editing ? '编辑评论' : '评论内容'} placeholder="添加评论，可粘贴图片" enterKeyHint="send"
+          aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
+          aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
+          onFocus={composerMotion.onFocus} onBlur={composerMotion.onBlur}
+          onChange={event => { setBody(event.currentTarget.value); trackMention(event.currentTarget.value, event.currentTarget.selectionStart); }}
+          onPaste={event => {
+            const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+            if (images.length) { event.preventDefault(); chooseFiles(images); }
+          }}
+          onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+          onDrop={event => {
+            if (!event.dataTransfer.files.length) return;
+            event.preventDefault();
+            chooseFiles([...event.dataTransfer.files]);
+          }}
+          onKeyDown={composeKey} onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; suppressImeEnter.current = performance.now() + 50; }} />
+      </div>
+      <div className="field-composer-dock-spacer" aria-hidden="true"><div /></div>
+      <div ref={actionsRef} className="field-chat-compose-actions">
+        <button type="button" className="field-icon-button" aria-label="提及成员或展厅" disabled={disabled}
+          onPointerDown={keepComposerFocus} onClick={addAt}><AtSign size={19} /></button>
+        <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={event => {
+          chooseFiles([...(event.currentTarget.files ?? [])]);
+          event.currentTarget.value = '';
+        }} />
+        <button type="button" className="field-icon-button" aria-label="添加评论图" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
+          onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
+        {editing && <button type="button" className="text-button" disabled={disabled} onClick={() => { setHdImages(false); onCancel(); }}>取消</button>}
+        <button type="submit" className="field-chat-send" aria-label={sendLabel} title={sendLabel} aria-busy={sending || undefined}
+          onPointerDown={keepComposerFocus} disabled={sending || (!pending && !body.trim() && !imageCount)}>
+          <Send size={18} aria-hidden="true" /></button>
+      </div>
     </div>
     {error && <p className="field-error" role="alert">{error}</p>}
   </form>;
@@ -352,7 +446,8 @@ function TaskComments(props: Props & { imageJobs: readonly CommentImageJob[] }) 
 }
 
 function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
-  focusTaskId, autoFocusComposer, imageJobs, focusImageFailure, onDirtyChange }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
+  focusTaskId, autoFocusComposer, imageJobs, focusImageFailure, onDirtyChange, booths, eventDay, preferredBoothMapId,
+}: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
   const group = Boolean(taskIds);
   const readPage = group ? loadFieldBoothComments : loadFieldTaskComments;
@@ -371,6 +466,20 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'offline' | 'denied'>('loading');
+  const sectionRef = useRef<HTMLElement>(null);
+  // Either the new-comment or the editing composer may own the keyboard.
+  const focusedCommentInput = useCallback(() => {
+    const active = document.activeElement;
+    return active instanceof HTMLTextAreaElement && active.hasAttribute('data-field-comment') &&
+      sectionRef.current?.contains(active) ? active : null;
+  }, []);
+  const focusedCommentComposer = useCallback(() => focusedCommentInput()?.closest('form') ?? null, [focusedCommentInput]);
+  const [dismissSignal, setDismissSignal] = useState(0);
+  useReverseSwipeDismissKeyboard({
+    containerRef: sectionRef, composerRef: focusedCommentComposer, inputRef: focusedCommentInput,
+    enabled: canWrite && status !== 'denied',
+    onDismiss: () => setDismissSignal(count => count + 1),
+  });
   const [error, setError] = useState('');
   const [hasOlder, setHasOlder] = useState(false);
   const [readingOlder, setReadingOlder] = useState(false);
@@ -532,7 +641,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     setEditing(current => current?.id === comment.id ? undefined : current);
   }
 
-  return <section className="field-task-comments" aria-labelledby={headingId}>
+  return <section ref={sectionRef} className="field-task-comments" aria-labelledby={headingId}>
     <h3 id={headingId}><MessageCircle size={17} />评论</h3>
     {hasOlder && <button className="text-button field-task-comments-older" type="button" disabled={readingOlder}
       onClick={() => void readOlder()}>{readingOlder ? '读取中…' : '读取较早的评论'}</button>}
@@ -568,6 +677,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
                 aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
             </>}>
             {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
+              dismissSignal={dismissSignal} booths={booths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
               onDirtyChange={onDirtyChange && setEditDirty}
               restored={restored?.draft.comment?.id === comment.id ? restored.draft : undefined}
               lifetime={controller?.signal} autoFocus onCancel={() => { setRestored(undefined); setEditing(undefined); }} onSaved={saved} onDenied={deny} /> : <>
@@ -581,7 +691,8 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
       })}
     </div>}
     {canWrite && status !== 'denied' && <div hidden={Boolean(editing)}>
-      <CommentComposer key={restoredNew?.id ?? 'new'} client={client}
+      <CommentComposer key={restoredNew?.id ?? 'new'} client={client} suspended={Boolean(editing)} dismissSignal={dismissSignal}
+        booths={booths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
         onDirtyChange={onDirtyChange && setNewDirty}
         scope={restoredNew ? scopes.get(restoredNew.taskId)! : scope} boothScope={group} restored={restoredNew?.draft} lifetime={controller?.signal}
         autoFocus={autoFocusComposer || Boolean(restoredNew)} onCancel={() => setRestored(undefined)} onSaved={comment => { saved(comment); setRestored(undefined); }} onDenied={deny} />
