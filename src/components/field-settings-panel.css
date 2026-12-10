@@ -1,7 +1,8 @@
 /* ─────────────────────────────────────────────────────────────────────────
    Mobile #field settings · Expressive Soft grouped settings
    All colors flow through `--ui-*` semantic OKLCH tokens. The only exception
-   is the neutral white booth-cell preview isolation (`.field-highlight-preview*`).
+   is the neutral white booth-cell preview isolation (`.field-highlights-preview-board`
+   and its cells), which mirrors the always-white published map in every theme.
    ──────────────────────────────────────────────────────────────────────── */
 
 /* ── Local surface roles (light ↔ dark) ─────────────────────────────────────
@@ -83,6 +84,7 @@
 }
 .field-settings-card-heading { flex: 1; min-width: 0; }
 .field-settings-card-badge { flex: none; margin-left: auto; letter-spacing: normal; }
+.field-settings-card-badge > .field-settings-status-pill { max-width: none; }
 .field-settings-card-body {
   display: grid; gap: 12px; min-width: 0;
   padding: 4px 14px 14px;
@@ -672,14 +674,20 @@
 /* Miniature field booth card (mirrors `.live-field-task__face`). */
 .field-settings-preview-row {
   display: flex; align-items: center; gap: 6px;
-  min-width: 0; min-height: 80px;
+  min-width: 0; min-height: 76px;
   padding: 6px;
   border: 1px solid var(--ui-border-subtle);
   border-inline-start: 3px solid var(--ui-warn-border);
   border-radius: var(--ui-r-sm);
   background: var(--ui-surface-lowest);
   box-shadow: 0 1px 2px var(--ui-shadow-color);
-  transition: border-color var(--ui-dur-fast), box-shadow var(--ui-dur-base) var(--ui-ease-snappy);
+  transition:
+    border-color var(--ui-dur-fast),
+    box-shadow var(--ui-dur-base) var(--ui-ease-snappy),
+    min-height var(--ui-dur-base) var(--ui-ease-snappy);
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-settings-preview-row { transition: none; }
 }
 .field-settings-preview-row[data-active] {
   border-color: var(--ui-accent);
@@ -711,7 +719,7 @@
 .field-settings-preview-body {
   flex: 1; min-width: 0;
   display: grid; align-content: center; gap: 3px;
-  min-height: 64px; padding: 6px 8px;
+  min-height: 62px; padding: 6px 8px;
   border-radius: 10px;
   background: transparent;
   color: var(--ui-ink);
@@ -732,6 +740,19 @@
   min-width: 0;
   font-size: 13.5px; font-weight: 650; line-height: 1.3;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Mirrors `.live-field-task__shortage`: pinned to the title row's end. */
+.field-settings-preview-shortage {
+  flex: none;
+  display: inline-flex; align-items: center;
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: 999px;
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 11px; font-weight: 650; line-height: 1.3;
+  white-space: nowrap;
 }
 .field-settings-preview-items {
   min-width: 0;
@@ -795,6 +816,38 @@
   border-radius: 8px;
   color: var(--ui-ink-muted);
 }
+
+/* Card height tiers, matching the live card (76 / 64 / 52 / 42 px).
+   Selectors are scoped to the row so they outrank the narrow-screen tweaks. */
+.field-settings-preview-row[data-density="medium"] { min-height: 64px; padding-block: 4px; }
+.field-settings-preview-row[data-density="compact"] { min-height: 52px; padding-block: 3px; }
+.field-settings-preview-row[data-density="minimal"] { min-height: 42px; padding-block: 2px; }
+.field-settings-preview-row:not([data-density="standard"]) .field-settings-preview-body {
+  min-height: 0; padding-block: 2px; gap: 1px;
+}
+.field-settings-preview-row:not([data-density="standard"]) .field-settings-preview-code { line-height: 1.3; }
+.field-settings-preview-row:not([data-density="standard"]) .field-settings-preview-items { font-size: 11px; line-height: 1.3; }
+.field-settings-preview-row:not([data-density="standard"]) .field-settings-preview-total { font-size: 12px; line-height: 1.25; }
+.field-settings-preview-row[data-density="medium"] .field-settings-preview-thumb { width: 48px; height: 48px; }
+.field-settings-preview-row[data-density="medium"] .field-settings-preview-check { height: 44px; }
+.field-settings-preview-row[data-density="compact"] .field-settings-preview-thumb { width: 40px; height: 40px; padding: 2px; }
+.field-settings-preview-row[data-density="compact"] .field-settings-preview-check { height: 44px; }
+.field-settings-preview-row[data-density="minimal"] .field-settings-preview-thumb { width: 32px; height: 32px; padding: 2px; border-radius: 7px; }
+.field-settings-preview-row[data-density="minimal"] .field-settings-preview-check { height: 36px; }
+.field-settings-preview-row[data-density="minimal"] .field-settings-preview-more { height: 32px; }
+.field-settings-preview-row:is([data-density="compact"], [data-density="minimal"]) .field-settings-preview-thumb small { display: none; }
+/* compact: title row + "items … total" row; minimal: one row, items hidden. */
+.field-settings-preview-row:is([data-density="compact"], [data-density="minimal"]) .field-settings-preview-body {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+}
+.field-settings-preview-row[data-density="compact"] .field-settings-preview-title { grid-column: 1 / -1; }
+.field-settings-preview-row:is([data-density="compact"], [data-density="minimal"]) .field-settings-preview-total { justify-self: end; }
+.field-settings-preview-row[data-density="minimal"] .field-settings-preview-title { grid-row: 1; grid-column: 1; }
+.field-settings-preview-row[data-density="minimal"] .field-settings-preview-total { grid-row: 1; grid-column: 2; }
+.field-settings-preview-row[data-density="minimal"] :is(.field-settings-preview-items, .field-settings-preview-total small) { display: none; }
+.field-settings-preview-row[data-density="minimal"] .field-settings-preview-shortage { padding: 0 5px; font-size: 10.5px; }
 .field-settings-preview-swipes {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
 }
@@ -1254,7 +1307,7 @@
 
 /* ── Map highlight list specialization ──────────────────────────────────── */
 .field-reorder-list.field-settings-highlights-list > li {
-  grid-template-columns: 40px minmax(0, 1fr) 40px 40px;
+  grid-template-columns: 40px minmax(0, 1fr);
 }
 .field-reorder-list.field-settings-highlights-list > li:has(> .field-settings-highlight-editor) {
   border-bottom-color: transparent;
@@ -1296,7 +1349,13 @@
     repeating-conic-gradient(var(--ui-surface-high) 0 25%, var(--ui-surface-lowest) 0 50%) 0 0 / 8px 8px;
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ui-ink) 14%, transparent);
 }
-.field-settings-highlight-swatch i { display: block; width: 100%; height: 100%; }
+/* Same fill + same-hue inner frame as the map cell (vars set from fieldMapHighlightPaint). */
+.field-settings-highlight-swatch i {
+  display: block; width: 100%; height: 100%;
+  border-radius: inherit;
+  background: var(--field-highlight-fill, transparent);
+  box-shadow: inset 0 0 0 2px var(--field-highlight-frame, transparent);
+}
 .field-settings-highlight-label {
   flex: 1; min-width: 0;
   font-size: 13.5px; font-weight: 600; line-height: 1.35;
@@ -1334,22 +1393,13 @@
 }
 .field-settings-highlight-editor {
   grid-column: 1 / -1;
-  display: grid; gap: 14px; min-width: 0;
+  display: grid; gap: 12px; min-width: 0;
   margin: 2px 0 10px;
   padding: 12px;
   border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-md);
   background: var(--field-settings-inset-bg);
   animation: field-settings-reveal var(--ui-dur-base) var(--ui-ease-snappy);
-}
-.field-settings-highlight-stage {
-  display: grid; gap: 8px;
-  margin: 0;
-}
-.field-settings-highlight-stage > figcaption {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
-  font-size: 11.5px; font-weight: 600;
-  color: var(--ui-ink-muted);
 }
 .field-settings-colors {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
@@ -1424,38 +1474,125 @@
 .field-settings-opacity-action:active { transform: scale(var(--ui-press-scale)); }
 :is(.field-settings-root, .field-settings-subpage) .field-settings-opacity-action:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 
-/* Neutral white booth-cell preview — Stage 6 isolation parity */
-.field-highlight-preview {
-  display: grid; place-items: center;
-  padding: 14px 10px;
-  background: #ffffff;
-  border-radius: var(--ui-r-sm);
+/* ── Map highlights subpage: sticky live preview ───────────────────────────
+   Cells are painted from resolveFieldMapHighlight + fieldMapHighlightPaint,
+   the same pipeline as the live map, so priority/opacity changes read 1:1. */
+.field-settings-highlights-subpage { gap: 12px; }
+.field-highlights-preview-sticky {
+  position: sticky; top: 0; z-index: 2;
+  min-width: 0;
+  margin-inline: -2px;
+  padding: 2px 2px 8px;
+  background: var(--ui-surface-lowest);
+  border-radius: 0 0 var(--ui-r-lg) var(--ui-r-lg);
+}
+.field-highlights-preview {
+  display: grid; gap: 8px; min-width: 0;
+  padding: 10px 10px 8px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-lg);
+  background: var(--field-settings-card-bg);
+  box-shadow: 0 10px 22px -18px var(--ui-shadow-color-deep);
+  transition: border-color var(--ui-dur-fast);
+}
+.field-highlights-preview[data-editing] { border-color: var(--ui-accent-soft-border, var(--ui-border-subtle)); }
+.field-highlights-preview-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-width: 0; min-height: 24px;
+  padding-inline: 2px;
+}
+.field-highlights-preview-title {
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px; font-weight: 650; line-height: 1.3;
+  color: var(--ui-ink-secondary);
+}
+.field-highlights-preview-title > b {
+  margin-right: 6px;
+  color: var(--ui-accent-soft-fg);
+  font-weight: 700;
+}
+.field-highlights-preview-head > .field-settings-status-pill { max-width: 52%; }
+
+/* Neutral white board — matches the published map canvas in light and dark themes. */
+.field-highlights-preview-board {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px; min-width: 0;
+  padding: 8px 8px 6px;
   border: 1px solid #e4e7e2;
-}
-.field-highlight-preview-cell {
-  position: relative;
-  display: grid; place-items: center;
-  width: 92px; height: 58px;
+  border-radius: var(--ui-r-sm);
   background: #ffffff;
-  border: 1.5px solid #d4d9ce;
-  border-radius: 4px;
+  color-scheme: light;
+}
+.field-highlights-preview-cell { display: grid; gap: 4px; min-width: 0; align-content: start; }
+.field-highlights-preview-tile {
+  display: grid; place-items: center;
+  min-width: 0; height: 40px;
+  border-radius: 3px;
+  background: var(--field-highlight-fill, #ffffff);
+  /* Unhighlighted: the map's slate hairline; highlighted: same-hue inner frame. */
+  box-shadow: inset 0 0 0 1px rgb(100 116 139 / 0.72);
   overflow: hidden;
+  transition: background-color var(--ui-dur-fast), box-shadow var(--ui-dur-fast), outline-color var(--ui-dur-fast);
 }
-.field-highlight-preview-fill {
-  position: absolute; inset: 0;
+.field-highlights-preview-tile[data-highlighted='true'] {
+  box-shadow: inset 0 0 0 2px var(--field-highlight-frame);
 }
-.field-highlight-preview-label {
-  position: relative; z-index: 1;
-  background: transparent;
-  padding: 0;
-  border: 0;
-  font-size: 13px; font-weight: 650;
+.field-highlights-preview-tile[data-off] {
+  box-shadow: none;
+  outline: 1.5px dashed #a3aba6; outline-offset: -1.5px;
+}
+.field-highlights-preview-cell[data-editing] .field-highlights-preview-tile {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.field-highlights-preview-cell[data-editing] .field-highlights-preview-tile[data-off] {
+  outline-style: dashed;
+  outline-offset: 2px;
+}
+.field-highlights-preview-code {
+  max-width: 100%;
+  padding-inline: 2px;
+  overflow: hidden; white-space: nowrap;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
   color: #1a2421;
+  /* Soft white halo — the HTML twin of the map label `paint-order: stroke fill` stroke. */
   text-shadow:
-    -1.2px -1.2px 0 #ffffff,
-    1.2px -1.2px 0 #ffffff,
-    -1.2px 1.2px 0 #ffffff,
-    1.2px 1.2px 0 #ffffff;
+    0 0 1px #ffffff,
+    0 0 2px #ffffff,
+    1px 0 0 rgb(255 255 255 / 0.9),
+    -1px 0 0 rgb(255 255 255 / 0.9),
+    0 1px 0 rgb(255 255 255 / 0.9),
+    0 -1px 0 rgb(255 255 255 / 0.9);
+}
+.field-highlights-preview-tags {
+  display: flex; flex-wrap: wrap; justify-content: center; align-content: start;
+  column-gap: 2px; min-width: 0;
+  min-height: 2.6em;
+  font-size: 10px; font-weight: 550; line-height: 1.3;
+  text-align: center;
+  color: #8a938e;
+}
+.field-highlights-preview-tags > span { white-space: nowrap; }
+.field-highlights-preview-tags > span + span::before {
+  content: '·';
+  margin-right: 2px;
+  color: #b8bfbb;
+  font-weight: 400;
+}
+.field-highlights-preview-tags > [data-win] { color: #1a2421; font-weight: 750; }
+.field-highlights-preview-tags > [data-editing] {
+  text-decoration: underline 1.5px var(--ui-accent);
+  text-underline-offset: 2px;
+}
+.field-highlights-preview-cell[data-probe] .field-highlights-preview-tile[data-off] + .field-highlights-preview-tags > span {
+  text-decoration-line: underline line-through;
+}
+@media (forced-colors: active) {
+  .field-highlights-preview-tile { border: 1px solid CanvasText; }
+  .field-highlights-preview-cell[data-editing] .field-highlights-preview-tile { outline-color: Highlight; }
 }
 
 /* ── Version badge ──────────────────────────────────────────────────────── */
@@ -1564,6 +1701,11 @@
   .field-settings-wheel-col + .field-settings-wheel-col { border-left: 0; border-top: 1px solid var(--ui-border-hairline); }
   .field-settings-highlight-main { gap: 7px; }
   .field-settings-highlight-main small { min-width: 40px; padding: 0 6px; }
+  .field-highlights-preview { padding: 8px 8px 6px; }
+  .field-highlights-preview-board { gap: 4px; padding: 6px 5px 4px; }
+  .field-highlights-preview-tile { height: 36px; }
+  .field-highlights-preview-code { font-size: 10px; padding-inline: 1px; letter-spacing: -0.02em; }
+  .field-highlights-preview-tags { font-size: 9.5px; }
   .field-settings-required-badge { margin-left: 5px; padding: 1px 5px; }
 }
 @media (max-width: 340px) {
@@ -1586,6 +1728,8 @@
   .field-settings-mode-row .field-settings-status-pill,
   .field-settings-preset-mark > svg { animation: none; }
   .field-settings-highlight-editor { animation: none; }
+  .field-highlights-preview,
+  .field-highlights-preview-tile { transition: none; }
   .field-settings-warning-spin { animation-duration: 2.4s; }
   .field-settings-sheet-preview .drawer-area { transition: none; }
   :is(.field-settings-drill, .field-settings-chip, .field-settings-theme, .field-settings-preset,

@@ -42,6 +42,21 @@ export const FIELD_IMAGE_ACTIONS = ['view', 'switch', 'open-booth-url', 'select'
 export type FieldImageAction = typeof FIELD_IMAGE_ACTIONS[number];
 export const FIELD_TASK_CONTROLS = ['both', 'checkbox', 'image', 'none'] as const;
 export const FIELD_THUMBNAILS = ['map', 'catalog', 'booth'] as const;
+export const FIELD_TASK_DENSITIES = ['standard', 'medium', 'compact', 'minimal'] as const;
+export type FieldTaskDensity = typeof FIELD_TASK_DENSITIES[number];
+export const FIELD_TASK_DENSITY_LABELS: Record<FieldTaskDensity, string> = {
+  standard: '标准',
+  medium: '适中',
+  compact: '紧凑',
+  minimal: '极简',
+};
+/** Minimum card height per density; cards may grow when flags wrap. */
+export const FIELD_TASK_DENSITY_HEIGHTS: Record<FieldTaskDensity, number> = {
+  standard: 76,
+  medium: 64,
+  compact: 52,
+  minimal: 42,
+};
 export const FIELD_REMINDER_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45] as const;
 export const FIELD_PURCHASE_SYNC_SECONDS = [15, 30, 60, 120, 300] as const;
 export const FIELD_DETAIL_SECTION_LABELS = {
@@ -53,6 +68,7 @@ const defaultDetailOrder = Object.keys(FIELD_DETAIL_SECTION_LABELS) as FieldDeta
 export type FieldSwipePreferences = { mode: 'icons' | 'defer' | 'none'; actions: FieldAction[] };
 export type FieldTaskPreferences = {
   controls: typeof FIELD_TASK_CONTROLS[number];
+  density: FieldTaskDensity;
   showMoreActions: boolean;
   thumbnail: typeof FIELD_THUMBNAILS[number];
   imageSide: FieldSide;
@@ -94,7 +110,7 @@ export function requiredFieldTab(tab: FieldTab) {
 
 function defaultTaskPreferences(): FieldTaskPreferences {
   return {
-    controls: 'both', showMoreActions: false, thumbnail: 'map', imageSide: 'right', checkSide: 'left',
+    controls: 'both', density: 'standard', showMoreActions: false, thumbnail: 'map', imageSide: 'right', checkSide: 'left',
     image: { single: 'view', double: 'switch', hold: 'select' },
     checkbox: { single: 'complete-full', double: 'complete-unavailable', hold: 'edit-partial' },
     body: { single: 'detail', double: 'locate', hold: 'share' },
@@ -177,6 +193,8 @@ function readTaskPreferences(value: unknown, defaults: FieldTaskPreferences, ver
   if (left.mode === 'defer' && right.mode === 'defer') right.mode = 'icons';
   return {
     controls: choice(entry.controls, FIELD_TASK_CONTROLS, entry.thumbnail === 'none' ? 'checkbox' : defaults.controls),
+    // Profiles saved before card density existed fall back to the standard height.
+    density: choice(entry.density, FIELD_TASK_DENSITIES, defaults.density),
     showMoreActions: boolean(entry.showMoreActions, defaults.showMoreActions),
     thumbnail: version === 1 && entry.thumbnail === 'booth' ? 'map' : choice(entry.thumbnail, FIELD_THUMBNAILS, defaults.thumbnail),
     imageSide: choice(entry.imageSide, sides, defaults.imageSide),

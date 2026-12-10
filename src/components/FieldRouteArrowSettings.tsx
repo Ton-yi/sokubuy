@@ -4,18 +4,23 @@ import {
   FIELD_ROUTE_ARROW_COLOR_PRESETS,
   FIELD_ROUTE_ARROW_HEADS,
   FIELD_ROUTE_ARROW_PATTERNS,
+  FIELD_ROUTE_COLLINEAR_CURVE_DIRECTIONS,
   FIELD_ROUTE_START_CAPS,
   fieldRouteArrowBounds,
   fieldRouteArrowColorLabel,
+  fieldRouteCollinearCurveSetting,
   type FieldRouteArrowHead,
   type FieldRouteArrowPattern,
   type FieldRouteArrowStyle,
+  type FieldRouteCollinearCurveDirection,
   type FieldRouteStartCap,
 } from '../lib/field-route-arrow-style.ts';
 import {
   fieldRouteArrowEndpoints,
   fieldRouteArrowMetrics,
+  fieldRouteCollinearInfo,
   fieldRouteSegmentShapes,
+  type FieldRouteBoothPosition,
 } from '../lib/field-route-map.ts';
 import { summarizeRouteArrowStyle } from '../lib/field-settings-presets.ts';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
@@ -45,31 +50,68 @@ const patternLabels: Record<FieldRouteArrowPattern, string> = {
   dashed: '虚线',
 };
 
-const previewCanvas = { width: 260, height: 72 };
+const collinearDirectionLabels: Record<FieldRouteCollinearCurveDirection, { label: string; title: string }> = {
+  auto: { label: '自动避让', title: '自动选择障碍较少、离地图边缘较远的一侧' },
+  'up-left': { label: '上／左', title: '统一向一侧（上／左）弯曲' },
+  'down-right': { label: '下／右', title: '统一向另一侧（下／右）弯曲' },
+};
+
+/*
+ * Preview geometry: three booths in one row, the route skipping the middle one.
+ * The canvas is taller than the visible band so the control point clamp leaves room to bend either way;
+ * the SVG viewBox only shows the band around the row.
+ */
+const previewCanvas = { width: 260, height: 176 };
+const previewView = { y: 40, height: 96 };
+const previewBoothSize = { width: 52, height: 26 };
+const previewRowY = previewCanvas.height / 2;
+function previewBooth(code: string, centerX: number): FieldRouteBoothPosition {
+  return {
+    code,
+    point: { x: centerX / previewCanvas.width, y: previewRowY / previewCanvas.height },
+    area: {
+      x: (centerX - previewBoothSize.width / 2) / previewCanvas.width,
+      y: (previewRowY - previewBoothSize.height / 2) / previewCanvas.height,
+      width: previewBoothSize.width / previewCanvas.width,
+      height: previewBoothSize.height / previewCanvas.height,
+    },
+  };
+}
+const previewBooths = [previewBooth('A-01a', 44), previewBooth('A-02a', 130), previewBooth('A-03a', 216)] as const;
 const previewSegment = {
   index: 0,
-  from: { x: 44 / previewCanvas.width, y: 0.5 },
-  to: { x: 216 / previewCanvas.width, y: 0.5 },
-  fromBoundary: (72 - 44) / (216 - 44),
-  toBoundary: (188 - 44) / (216 - 44),
+  from: previewBooths[0].point,
+  to: previewBooths[2].point,
+  fromBoundary: previewBoothSize.width / 2 / (216 - 44),
+  toBoundary: 1 - previewBoothSize.width / 2 / (216 - 44),
 };
+const previewCollinear = fieldRouteCollinearInfo(previewBooths[0], previewBooths[2], previewBooths, previewSegment);
+const previewBoothFills = ['#d6362c96', '#eef0ec', '#d66b4152'] as const;
 
 export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle }) {
   const metrics = fieldRouteArrowMetrics(style);
   const shapes = useMemo(() => {
+    const curve = fieldRouteCollinearCurveSetting(style);
+    const shapeStyle = { ...style, collinearCurveDirection: curve.direction, collinearCurveAmount: curve.amount };
     const endpoints = fieldRouteArrowEndpoints(previewSegment, previewCanvas, 1, style, metrics.minArrowPixels);
-    return fieldRouteSegmentShapes(endpoints, previewCanvas, 1, style);
+    return fieldRouteSegmentShapes(endpoints, previewCanvas, 1, shapeStyle, previewCollinear);
   }, [style, metrics.minArrowPixels]);
   const dash = shapes && style.pattern === 'dashed' ? `${shapes.strokeWidth * 3} ${shapes.strokeWidth * 2.4}` : undefined;
   const startCapFill = style.startCapColor ?? style.color;
   const arrowHeadFill = style.arrowHeadColor ?? style.color;
 
   return <div className="field-route-style-preview" aria-hidden="true">
-    <svg viewBox={`0 0 ${previewCanvas.width} ${previewCanvas.height}`} width={previewCanvas.width} height={previewCanvas.height}>
-      <rect x="16" y="14" width="56" height="44" rx="4" fill="#d6362c96" stroke="#c8cfc6" strokeWidth="1.2" />
-      <text x="44" y="40" textAnchor="middle" className="field-route-style-preview__label">A-01a</text>
-      <rect x="188" y="14" width="56" height="44" rx="4" fill="#d66b4152" stroke="#c8cfc6" strokeWidth="1.2" />
-      <text x="216" y="40" textAnchor="middle" className="field-route-style-preview__label">A-02a</text>
+    <svg viewBox={`0 ${previewView.y} ${previewCanvas.width} ${previewView.height}`} width={previewCanvas.width}
+      height={previewView.height} overflow="visible">
+      {previewBooths.map((booth, index) => {
+        const x = booth.area.x * previewCanvas.width, y = booth.area.y * previewCanvas.height;
+        return <g key={booth.code}>
+          <rect x={x} y={y} width={previewBoothSize.width} height={previewBoothSize.height} rx="4"
+            fill={previewBoothFills[index]} stroke="#c8cfc6" strokeWidth="1.2" />
+          <text x={x + previewBoothSize.width / 2} y={previewRowY + 4} textAnchor="middle"
+            className="field-route-style-preview__label">{booth.code}</text>
+        </g>;
+      })}
       {shapes && <g opacity={style.opacity / 100} data-field-route-preview-layer=""
         data-field-route-color={style.color}
         data-field-route-head={style.arrowHead}
@@ -78,8 +120,11 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
         data-field-route-start-cap-size={style.startCapSize}
         data-field-route-start-cap-color={startCapFill}
         data-field-route-pattern={style.pattern}>
-        <line x1={shapes.x1} y1={shapes.y1} x2={shapes.x2} y2={shapes.y2}
-          stroke={style.color} strokeWidth={shapes.strokeWidth} strokeDasharray={dash} />
+        {shapes.curvePath
+          ? <path d={shapes.curvePath} fill="none" stroke={style.color} strokeWidth={shapes.strokeWidth}
+            strokeDasharray={dash} data-field-route-curve="true" />
+          : <line x1={shapes.x1} y1={shapes.y1} x2={shapes.x2} y2={shapes.y2}
+            stroke={style.color} strokeWidth={shapes.strokeWidth} strokeDasharray={dash} />}
         {shapes.startCap?.kind === 'circle' && <circle data-field-route-start-cap="circle"
           cx={shapes.startCap.cx} cy={shapes.startCap.cy} r={shapes.startCap.r} fill={startCapFill} />}
         {shapes.startCap?.kind === 'square' && <polygon data-field-route-start-cap="square"
@@ -194,6 +239,11 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
   const colorGroup = useId();
   const arrowHeadTitleId = useId();
   const startCapTitleId = useId();
+  const collinearTitleId = useId();
+  const collinearHintId = useId();
+  const collinear = fieldRouteCollinearCurveSetting(value);
+  const collinearStraight = collinear.amount === 0;
+  const collinearAmountText = collinearStraight ? '0%（直线）' : `${collinear.amount}%`;
   const isCustomColor = !FIELD_ROUTE_ARROW_COLOR_PRESETS.some(preset => preset.hex === value.color);
   const customInk = isCustomColor ? (isLightHexColor(value.color) ? '#1a2421' : '#ffffff') : undefined;
   const arrowHeadCollapsed = value.arrowHead === 'none';
@@ -307,6 +357,37 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="field-route-style-group" data-group="collinear-curve" role="group"
+        aria-labelledby={collinearTitleId} aria-describedby={collinearHintId}>
+        <div className="field-route-style-group__head">
+          <span id={collinearTitleId} className="field-route-style-label">共线绕行</span>
+          <span className="field-route-style-group__status" data-straight={collinearStraight || undefined}>
+            {collinearStraight ? '直线' : `${collinearDirectionLabels[collinear.direction].label} · ${collinear.amount}%`}
+          </span>
+        </div>
+        <div className="field-route-style-group__body field-route-style-collinear">
+          <SegmentedControl<FieldRouteCollinearCurveDirection> aria-label="共线弯曲方向" value={collinear.direction}
+            onValueChange={collinearCurveDirection => onChange({ collinearCurveDirection }, false)}
+            fullWidth size="sm" scene="expressive">
+            {FIELD_ROUTE_COLLINEAR_CURVE_DIRECTIONS.map(option =>
+              <SegmentedControlItem key={option} value={option} title={collinearDirectionLabels[option].title}>
+                {collinearDirectionLabels[option].label}
+              </SegmentedControlItem>)}
+          </SegmentedControl>
+          <label className="field-route-style-slider-row" data-straight={collinearStraight || undefined}>
+            <span>共线弯曲曲度</span>
+            <output aria-hidden="true">{collinearAmountText}</output>
+            <input type="range" {...fieldRouteArrowBounds.collinearCurveAmount} value={collinear.amount}
+              aria-label="共线弯曲曲度" aria-valuetext={collinearAmountText}
+              onChange={event => onChange({ collinearCurveAmount: event.currentTarget.valueAsNumber }, true)}
+              onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+          </label>
+          <p id={collinearHintId} className="field-route-style-hint">
+            仅在起终点同行／同列且中间隔着其他摊位时弯曲绕开；0% 保持直线。
+          </p>
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { useId, useMemo, useState, type CSSProperties } from 'react';
 import {
-  ArrowDown, ArrowUp, ChevronRight, Compass, GripVertical, Hand, Map as MapIcon, Navigation, Palette, Route,
+  ChevronRight, Compass, GripVertical, Hand, Map as MapIcon, Navigation, Palette, Route,
 } from 'lucide-react';
 import {
   defaultFieldMapPreferences,
@@ -13,10 +13,13 @@ import {
   FIELD_MAP_HIGHLIGHT_LABELS,
   FIELD_MAP_MARK_ACTIONS,
   FIELD_MAP_SHEET_MIDDLE_PERCENT,
+  resolveFieldMapHighlight,
   type FieldMapCorner,
+  type FieldMapHighlightRule,
   type FieldMapHighlightSetting,
   type FieldMapPreferences,
 } from '../lib/field-map-preferences.ts';
+import { fieldMapHighlightPaint, type FieldMapHighlightPaint } from './FieldMapCanvas.tsx';
 import {
   defaultFieldRouteArrowStyle,
   isFieldRouteArrowStyleEqual,
@@ -161,7 +164,7 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
 
 export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsProps) {
   const defaults = useMemo(() => defaultFieldMapPreferences(), []);
-  const [openRule, setOpenRule] = useState<string | null>(null);
+  const [openRule, setOpenRule] = useState<FieldMapHighlightRule | null>(null);
   const highlights = preferences.map.highlights;
   const isDefault = JSON.stringify(highlights) === JSON.stringify(defaults.highlights);
   const enabledCount = highlights.filter(entry => entry.opacity > 0).length;
@@ -173,12 +176,13 @@ export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsPro
     updateHighlights(highlights.map(entry => entry.rule === rule ? { ...entry, ...partial } : entry));
   }
 
-  return <div className="field-settings-subpage">
+  return <div className="field-settings-subpage field-settings-highlights-subpage">
+    <HighlightsLivePreview map={preferences.map} openRule={openRule} />
     <SectionCard title="高亮颜色与优先级" icon={<Palette {...sectionIcon} />}
       badge={<span className="field-settings-status-pill" data-tone={enabledCount > 0 ? 'accent' : undefined}>
         {enabledCount}/{highlights.length} 启用
       </span>}>
-      <p className="field-settings-hint">越靠上优先级越高。点击条目可调整高亮色与不透明度，设为 0% 即关闭。</p>
+      <p className="field-settings-hint">越靠上优先级越高，按住左侧把手拖动排序。点击条目可调整高亮色与不透明度，设为 0% 即关闭。</p>
       <FieldReorderList<FieldMapHighlightSetting>
         items={highlights}
         ariaLabel="高亮优先级"
@@ -187,7 +191,7 @@ export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsPro
         getLabel={item => FIELD_MAP_HIGHLIGHT_LABELS[item.rule]}
         onDragStart={() => setOpenRule(null)}
         onReorder={updateHighlights}
-        renderRow={(item, index, { gripProps, moveUp, moveDown, isFirst, isLast }) => <>
+        renderRow={(item, index, { gripProps }) => <>
           <button {...gripProps} className="field-reorder-grip">
             <GripVertical size={16} aria-hidden="true" />
           </button>
@@ -197,16 +201,12 @@ export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsPro
             onClick={() => setOpenRule(openRule === item.rule ? null : item.rule)}>
             <span className="field-settings-highlight-rank" aria-hidden="true">{index + 1}</span>
             <span className="field-settings-highlight-swatch" aria-hidden="true">
-              <i style={{ backgroundColor: FIELD_MAP_COLORS[item.color].hex, opacity: item.opacity / 100 }} />
+              <i style={highlightTileStyle(fieldMapHighlightPaint(highlightHex(FIELD_MAP_COLORS[item.color].hex, item.opacity / 100)))} />
             </span>
             <span className="field-settings-highlight-label">{FIELD_MAP_HIGHLIGHT_LABELS[item.rule]}</span>
             <small>{item.opacity === 0 ? '已关闭' : `${item.opacity}%`}</small>
             <ChevronRight className="field-settings-highlight-chevron" size={16} aria-hidden="true" />
           </button>
-          <button type="button" className="field-icon-button" aria-label={`${FIELD_MAP_HIGHLIGHT_LABELS[item.rule]}上移`}
-            disabled={isFirst} onClick={moveUp}><ArrowUp size={14} /></button>
-          <button type="button" className="field-icon-button" aria-label={`${FIELD_MAP_HIGHLIGHT_LABELS[item.rule]}下移`}
-            disabled={isLast} onClick={moveDown}><ArrowDown size={14} /></button>
           {openRule === item.rule && <HighlightEditor highlight={item}
             defaultHighlight={defaults.highlights.find(entry => entry.rule === item.rule) ?? item}
             onChange={partial => updateHighlight(item.rule, partial)} />}
@@ -214,6 +214,91 @@ export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsPro
       />
     </SectionCard>
     <ResetFooter disabled={isDefault} onClick={() => updateHighlights(defaults.highlights.map(h => ({ ...h })))} />
+  </div>;
+}
+
+/** Tag names short enough to sit under a ~50px preview cell on a 375px screen. */
+const HIGHLIGHT_SHORT_LABELS: Record<FieldMapHighlightRule, string> = {
+  teammate: '同伴',
+  focused: '聚焦',
+  'route-current': '路线中',
+  previous: '上一个',
+  'route-next': '下一站',
+  deferred: '滞后',
+  normal: '普通',
+  high: '优先',
+  low: '低优先',
+  completed: '已完成',
+  incomplete: '未完成',
+};
+
+type HighlightPreviewSample = { code: string; rules: readonly FieldMapHighlightRule[]; probe?: boolean };
+
+const HIGHLIGHT_PREVIEW_SAMPLES: readonly HighlightPreviewSample[] = [
+  { code: '东A-01a', rules: ['focused', 'high'] },
+  { code: '东A-02a', rules: ['route-current', 'incomplete'] },
+  { code: '东A-03a', rules: ['deferred', 'incomplete'] },
+  { code: '东A-04a', rules: ['completed'] },
+];
+const HIGHLIGHT_PREVIEW_IDLE: HighlightPreviewSample = { code: '东A-05a', rules: ['teammate', 'normal'] };
+
+/** Same `#rrggbbaa` encoding the live map feeds into FieldMapCanvas. */
+function highlightHex(color: string, opacity: number) {
+  return opacity > 0 ? color + Math.round(opacity * 255).toString(16).padStart(2, '0') : undefined;
+}
+
+function highlightTileStyle(paint: FieldMapHighlightPaint | undefined): CSSProperties | undefined {
+  if (!paint) return undefined;
+  return {
+    '--field-highlight-fill': paint.fill,
+    '--field-highlight-frame': `color-mix(in srgb, ${paint.stroke} ${Math.round(paint.strokeOpacity * 100)}%, transparent)`,
+  } as CSSProperties;
+}
+
+function previewSample(map: FieldMapPreferences, rules: readonly FieldMapHighlightRule[]) {
+  const active = new Set(rules);
+  const resolved = resolveFieldMapHighlight(map, active);
+  // Only used to label which tag won; the paint itself always comes from resolveFieldMapHighlight.
+  const winner = resolved ? map.highlights.find(entry => entry.opacity > 0 && active.has(entry.rule))?.rule : undefined;
+  return { winner, paint: fieldMapHighlightPaint(resolved && highlightHex(resolved.color, resolved.opacity)) };
+}
+
+function HighlightsLivePreview({ map, openRule }: { map: FieldMapPreferences; openRule: FieldMapHighlightRule | null }) {
+  const editing = openRule ? map.highlights.find(entry => entry.rule === openRule) : undefined;
+  const samples: readonly HighlightPreviewSample[] = [
+    ...HIGHLIGHT_PREVIEW_SAMPLES,
+    editing ? { code: HIGHLIGHT_PREVIEW_IDLE.code, rules: [editing.rule], probe: true } : HIGHLIGHT_PREVIEW_IDLE,
+  ];
+  const editingOff = editing?.opacity === 0;
+
+  return <div className="field-highlights-preview-sticky" aria-hidden="true">
+    <div className="field-highlights-preview" data-editing={editing ? '' : undefined}>
+      <div className="field-highlights-preview-head">
+        <span className="field-highlights-preview-title">
+          {editing ? <><b>调整中</b>{FIELD_MAP_HIGHLIGHT_LABELS[editing.rule]}</> : '即时效果预览'}
+        </span>
+        <span className="field-settings-status-pill" data-tone={editing && !editingOff ? 'accent' : undefined}>
+          {editing ? editingOff ? '已关闭' : `${FIELD_MAP_COLORS[editing.color].label} · ${editing.opacity}%` : '按优先级叠色'}
+        </span>
+      </div>
+      <div className="field-highlights-preview-board">
+        {samples.map(sample => {
+          const { winner, paint } = previewSample(map, sample.rules);
+          const marked = Boolean(editing && (sample.probe || winner === editing.rule));
+          return <span key={sample.code} className="field-highlights-preview-cell"
+            data-probe={sample.probe || undefined} data-editing={marked || undefined}>
+            <span className="field-highlights-preview-tile" data-highlighted={paint ? 'true' : undefined}
+              data-off={sample.probe && !paint ? '' : undefined} style={highlightTileStyle(paint)}>
+              <span className="field-highlights-preview-code">{sample.code}</span>
+            </span>
+            <span className="field-highlights-preview-tags">
+              {sample.rules.map(rule => <span key={rule} data-win={rule === winner || undefined}
+                data-editing={rule === openRule || undefined}>{HIGHLIGHT_SHORT_LABELS[rule]}</span>)}
+            </span>
+          </span>;
+        })}
+      </div>
+    </div>
   </div>;
 }
 
@@ -225,20 +310,6 @@ function HighlightEditor({ highlight, defaultHighlight, onChange }: {
   const colorGroup = useId();
   const color = FIELD_MAP_COLORS[highlight.color];
   return <div className="field-settings-highlight-editor">
-    <figure className="field-settings-highlight-stage" aria-hidden="true">
-      <div className="field-highlight-preview">
-        <span className="field-highlight-preview-cell">
-          <span className="field-highlight-preview-fill" style={{ backgroundColor: color.hex, opacity: highlight.opacity / 100 }} />
-          <span className="field-highlight-preview-label">东A-12</span>
-        </span>
-      </div>
-      <figcaption>
-        <span>地图格子预览</span>
-        <span className="field-settings-status-pill" data-tone={highlight.opacity > 0 ? 'accent' : undefined}>
-          {highlight.opacity > 0 ? `${color.label} · ${highlight.opacity}%` : '已关闭'}
-        </span>
-      </figcaption>
-    </figure>
     <fieldset className="field-settings-colors">
       <legend>高亮色 · {color.label}</legend>
       {mapColorKeys.map(option => <label key={option} title={FIELD_MAP_COLORS[option].label}>

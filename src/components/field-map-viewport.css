@@ -40,16 +40,36 @@
   stroke-opacity:.72;
   stroke-width:.8px;
 }
+/* Highlighted booths: user fill (with its opacity) + same-hue frame whose
+   opacity is floored in FieldMapCanvas, so faint highlights stay legible.
+   Declared before the hover rule so the focus/hover stroke still wins. */
+.field-map-camera-art .field-map-managed .field-booth [data-field-shape][data-field-highlighted='true'],
+.field-map-published .field-booth [data-field-shape][data-field-highlighted='true'] {
+  stroke:var(--field-highlight-stroke);
+  stroke-opacity:var(--field-highlight-stroke-opacity,.75);
+  stroke-width:1.6px;
+  stroke-linejoin:round;
+}
 .field-map-camera-art .field-map-managed .field-booth:is(:hover,:focus-visible) [data-field-shape] {
   stroke:#1e293b;
   stroke-opacity:1;
   stroke-width:1.5px;
 }
-.field-map-camera-art .field-map-managed .field-map-labels {
+.field-map-camera-art .field-map-managed .field-booth:is(:hover,:focus-visible) [data-field-shape][data-field-highlighted='true'] {
+  stroke-width:2px;
+}
+/* Soft white halo under booth numbers keeps them crisp on both pale and
+   dense highlight fills without darkening the glyphs. */
+.field-map-camera-art .field-map-managed .field-map-labels,
+.field-map-published .field-map-labels {
   fill:#1a2421;
   stroke:#ffffff;
-  stroke-width:1.6px;
+  stroke-opacity:.92;
+  stroke-width:2.2px;
+  stroke-linejoin:round;
+  stroke-linecap:round;
   paint-order:stroke fill;
+  text-rendering:geometricPrecision;
 }
 .field-map-camera-art > .field-background-note {
   position:absolute;

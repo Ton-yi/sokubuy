@@ -14,7 +14,13 @@ import {
   FIELD_MAP_HIGHLIGHT_LABELS,
   type FieldMapPreferences,
 } from './field-map-preferences.ts';
-import { defaultFieldRouteArrowStyle, type FieldRouteArrowStyle } from './field-route-arrow-style.ts';
+import {
+  DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT,
+  DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_DIRECTION,
+  defaultFieldRouteArrowStyle,
+  fieldRouteCollinearCurveSetting,
+  type FieldRouteArrowStyle,
+} from './field-route-arrow-style.ts';
 
 export const FIELD_SETTINGS_SUBPAGES = [
   'nav-device',
@@ -72,6 +78,8 @@ function minimal(): FieldTaskPreferences {
   return {
     ...base,
     controls: 'checkbox',
+    // A dense checklist pairs naturally with the two-line compact card.
+    density: 'compact',
     showMoreActions: false,
     thumbnail: 'map',
     imageSide: 'left',
@@ -86,7 +94,7 @@ function minimal(): FieldTaskPreferences {
 export const FIELD_TASK_PRESETS: readonly FieldTaskPreset[] = [
   { id: 'standard', label: '标准跑摊', caption: '默认均衡 · 左勾选右缩略图', task: standard() },
   { id: 'one-hand', label: '右手单手', caption: '勾选靠右 · 拇指快刷', task: oneHand() },
-  { id: 'minimal', label: '极简清单', caption: '仅勾选框 · 高密列表', task: minimal() },
+  { id: 'minimal', label: '极简清单', caption: '仅勾选框 · 紧凑高密列表', task: minimal() },
 ];
 
 function sameActions(a: readonly FieldAction[], b: readonly FieldAction[]) {
@@ -97,6 +105,7 @@ function sameActions(a: readonly FieldAction[], b: readonly FieldAction[]) {
 
 function sameTask(a: FieldTaskPreferences, b: FieldTaskPreferences): boolean {
   if (a.controls !== b.controls) return false;
+  if (a.density !== b.density) return false;
   if (a.showMoreActions !== b.showMoreActions) return false;
   if (a.thumbnail !== b.thumbnail) return false;
   if (a.imageSide !== b.imageSide) return false;
@@ -205,6 +214,12 @@ const routeStartCapSummaryLabels = {
   square: '方形起点',
 } as const;
 
+const routeCollinearSummaryLabels = {
+  auto: '自动',
+  'up-left': '上／左',
+  'down-right': '下／右',
+} as const;
+
 export function summarizeRouteArrowStyle(style: FieldRouteArrowStyle): string {
   const parts = [
     style.pattern === 'dashed' ? '虚线' : '实线',
@@ -217,6 +232,14 @@ export function summarizeRouteArrowStyle(style: FieldRouteArrowStyle): string {
     parts.push(style.startCapSize !== defaultFieldRouteArrowStyle.startCapSize
       ? `${startCap} ${style.startCapSize} px`
       : startCap);
+  }
+  // Default collinear settings (auto, 35%) keep the summary unchanged.
+  const collinear = fieldRouteCollinearCurveSetting(style);
+  if (collinear.amount === 0) {
+    parts.push('共线直线');
+  } else if (collinear.direction !== DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_DIRECTION
+    || collinear.amount !== DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT) {
+    parts.push(`共线绕行 ${routeCollinearSummaryLabels[collinear.direction]} ${collinear.amount}%`);
   }
   return parts.join(' · ');
 }

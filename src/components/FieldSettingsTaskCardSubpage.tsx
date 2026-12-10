@@ -12,10 +12,14 @@ import {
   FIELD_PURCHASE_CHECKBOX_ACTIONS,
   FIELD_SHORTCUT_ACTIONS,
   FIELD_TASK_CONTROLS,
+  FIELD_TASK_DENSITIES,
+  FIELD_TASK_DENSITY_HEIGHTS,
+  FIELD_TASK_DENSITY_LABELS,
   FIELD_THUMBNAILS,
   type FieldAction,
   type FieldImageAction,
   type FieldSide,
+  type FieldTaskDensity,
   type FieldTaskPreferences,
 } from '../lib/field-preferences.ts';
 import {
@@ -46,6 +50,12 @@ const regionLabels: Record<TaskRegion, string> = {
 };
 const thumbnailIcons = { map: MapPin, booth: Store, catalog: BookOpen } as const;
 const swipeSideNames: Record<FieldSide, string> = { left: '左滑', right: '右滑' };
+const densityLayouts: Record<FieldTaskDensity, string> = {
+  standard: '三行：标题、商品、合计',
+  medium: '三行收紧，缩略图缩小',
+  compact: '两行：标题＋商品与合计',
+  minimal: '单行：摊位、社团与合计，隐藏商品明细',
+};
 
 export function TaskCardSubpage({ preferences, onChange }: FieldSettingsProps) {
   const [list, setList] = useState<'normal' | 'deferred'>('normal');
@@ -166,7 +176,7 @@ function TaskCardPreview({ task, deferralEnabled, region, onRegion }: {
       <span className="field-settings-status-pill" data-tone="accent">正在编辑：{regionLabels[region]}</span>
     </div>
 
-    <div className="field-settings-preview-row" data-active={region === 'layout' ? '' : undefined}>
+    <div className="field-settings-preview-row" data-density={task.density} data-active={region === 'layout' ? '' : undefined}>
       {task.checkSide === 'left' && checkbox}
       {task.imageSide === 'left' && thumb}
       <button type="button" className="field-settings-preview-body" aria-pressed={region === 'body'}
@@ -174,6 +184,7 @@ function TaskCardPreview({ task, deferralEnabled, region, onRegion }: {
         <span className="field-settings-preview-title">
           <span className="field-settings-preview-code">东A-12a</span>
           <strong>样本社团</strong>
+          <span className="field-settings-preview-shortage">少货</span>
         </span>
         <span className="field-settings-preview-items">新刊套装 ×2 · 徽章 ×1</span>
         <span className="field-settings-preview-total"><small>合计</small>¥2,500</span>
@@ -220,6 +231,11 @@ function TaskLayoutRegion({ task, onChange }: { task: FieldTaskPreferences; onCh
   const showCheckbox = task.controls === 'both' || task.controls === 'checkbox';
   const showThumb = task.controls === 'both' || task.controls === 'image';
   return <>
+    <SegmentedRow<FieldTaskDensity> label="卡片高度" value={task.density}
+      options={FIELD_TASK_DENSITIES} labels={FIELD_TASK_DENSITY_LABELS}
+      onChange={density => onChange({ ...task, density })}
+      hint={<>最低 {FIELD_TASK_DENSITY_HEIGHTS[task.density]}px · {densityLayouts[task.density]}。
+        有滞后、待同步等标记时卡片自动增高，文字不裁切；待办与滞后列表可分别设置。</>} />
     <div className="field-settings-segmented-row">
       <span id={controlsLabelId} className="field-settings-label">卡片显示</span>
       <RadioGroup<FieldTaskPreferences['controls']>
