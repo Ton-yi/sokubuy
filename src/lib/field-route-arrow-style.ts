@@ -67,15 +67,6 @@ export const FIELD_ROUTE_ARROW_STYLE_KEYS = [
   'collinearCurveDirection', 'collinearCurveAmount',
 ] as const satisfies readonly (keyof FieldRouteArrowStyle)[];
 
-/**
- * Keys accepted by the hosted `private.valid_field_route_style` whitelist. The collinear curve keys are
- * not in that whitelist yet (any unknown key makes the RPC reject the whole style), so cloud payloads
- * built by `serializeFieldRouteArrowStyle` omit them and they stay on this device until a reviewed
- * migration extends the whitelist.
- */
-export const FIELD_ROUTE_ARROW_DEVICE_STYLE_KEYS = ['collinearCurveDirection', 'collinearCurveAmount'] as const satisfies readonly (keyof FieldRouteArrowStyle)[];
-type FieldRouteArrowDeviceStyleKey = typeof FIELD_ROUTE_ARROW_DEVICE_STYLE_KEYS[number];
-
 export const fieldRouteArrowBounds = {
   opacity: { min: 0, max: 100, step: 1 },
   width: { min: 1, max: 6, step: .5 },
@@ -173,7 +164,7 @@ export function parseFieldRouteArrowStyle(source: unknown): FieldRouteArrowStyle
 }
 
 /** Effective collinear curve settings; objects saved before these fields existed resolve to the defaults. */
-export function fieldRouteCollinearCurveSetting(style: Pick<FieldRouteArrowStyle, FieldRouteArrowDeviceStyleKey>): {
+export function fieldRouteCollinearCurveSetting(style: Pick<FieldRouteArrowStyle, 'collinearCurveDirection' | 'collinearCurveAmount'>): {
   direction: FieldRouteCollinearCurveDirection;
   amount: number;
 } {
@@ -307,68 +298,13 @@ function readArrowStyle(key: string): FieldRouteArrowStyle {
 }
 
 /**
- * Cloud-safe payload: the hosted style whitelist rejects unknown keys, so device-only keys are dropped here.
- * Readers fall back to the collinear defaults through `parseFieldRouteArrowStyle`.
+ * Cloud payload for the hosted `private.valid_field_route_style` whitelist, which accepts the optional
+ * `collinearCurveDirection` ('auto' | 'up-left' | 'down-right') and `collinearCurveAmount` (0..100 integer).
+ * Non-default collinear values are sent as-is; the defaults ('auto' / 35) stay implicit (omitted), so
+ * default styles keep the legacy 9/11-key shape that older readers and stored rows already use.
  */
 export function serializeFieldRouteArrowStyle(style: FieldRouteArrowStyle): FieldRouteArrowStyle {
-  const parsed = parseFieldRouteArrowStyle(style);
-  for (const key of FIELD_ROUTE_ARROW_DEVICE_STYLE_KEYS) delete parsed[key];
-  return parsed;
-}
-
-/** Keeps this device's collinear settings when a cloud payload cannot carry them yet. */
-export function withDeviceRouteStyleFields(remote: FieldRouteArrowStyle, remoteSource: unknown, local?: Partial<FieldRouteArrowStyle>): FieldRouteArrowStyle {
-  if (!local) return remote;
-  const result: FieldRouteArrowStyle = { ...remote };
-  for (const key of FIELD_ROUTE_ARROW_DEVICE_STYLE_KEYS) {
-    if (isObject(remoteSource) && Object.prototype.hasOwnProperty.call(remoteSource, key)) continue;
-    if (local[key] !== undefined) (result as Record<string, unknown>)[key] = local[key];
-  }
-  return parseFieldRouteArrowStyle(result);
-}
-
-type DeviceRouteCurveFields = Pick<FieldRouteArrowStyle, 'collinearCurveDirection' | 'collinearCurveAmount'>;
-
-function deviceRouteCurveKey(userId: string) {
-  return `stallrun.field-route-curve:${userId}`;
-}
-
-export function readDeviceRouteCurveOverrides(userId: string): Record<string, DeviceRouteCurveFields> {
-  try {
-    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(deviceRouteCurveKey(userId)) : null;
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!isObject(parsed)) return {};
-    const result: Record<string, DeviceRouteCurveFields> = {};
-    for (const [routeId, entry] of Object.entries(parsed)) {
-      if (!isObject(entry)) continue;
-      const fields = parseFieldRouteArrowStyle(entry);
-      const saved: DeviceRouteCurveFields = {};
-      if (fields.collinearCurveDirection !== undefined) saved.collinearCurveDirection = fields.collinearCurveDirection;
-      if (fields.collinearCurveAmount !== undefined) saved.collinearCurveAmount = fields.collinearCurveAmount;
-      if (Object.keys(saved).length > 0) result[routeId] = saved;
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-export function writeDeviceRouteCurveOverride(userId: string, routeId: string, style?: FieldRouteArrowStyle) {
-  try {
-    if (typeof window === 'undefined') return;
-    const map = readDeviceRouteCurveOverrides(userId);
-    const parsed = style ? parseFieldRouteArrowStyle(style) : undefined;
-    const saved: DeviceRouteCurveFields = {};
-    if (parsed?.collinearCurveDirection !== undefined) saved.collinearCurveDirection = parsed.collinearCurveDirection;
-    if (parsed?.collinearCurveAmount !== undefined) saved.collinearCurveAmount = parsed.collinearCurveAmount;
-    if (Object.keys(saved).length > 0) map[routeId] = saved;
-    else delete map[routeId];
-    if (Object.keys(map).length > 0) window.localStorage.setItem(deviceRouteCurveKey(userId), JSON.stringify(map));
-    else window.localStorage.removeItem(deviceRouteCurveKey(userId));
-  } catch {
-    /* Storage is optional; the in-memory route retains its style during this session. */
-  }
+  return parseFieldRouteArrowStyle(style);
 }
 
 export function resolveEffectiveFieldRouteStyle(routeStyle: FieldRouteArrowStyle, personalDefaultStyle: FieldRouteArrowStyle,
@@ -406,8 +342,6 @@ export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient)
   const key = `stallrun.field-route-arrow-style:${userId}`;
   const [stored, setStored] = useState(() => ({ key, value: readArrowStyle(key) }));
   if (stored.key !== key) setStored({ key, value: readArrowStyle(key) });
-  const latest = useRef(stored);
-  latest.current = stored;
   const cloud = useRef<{ key: string; queue(style: FieldRouteArrowStyle): void; hasPending(): boolean } | null>(null);
 
   useEffect(() => {
@@ -471,8 +405,8 @@ export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient)
         if (data?.style === null) {
           if (window.localStorage.getItem(key) !== null) { queue(readArrowStyle(key)); await flush(); }
         } else if (data?.style && typeof data.style === 'object') {
-          const local = latest.current.key === key ? latest.current.value : readArrowStyle(key);
-          const value = withDeviceRouteStyleFields(parseFieldRouteArrowStyle(data.style), data.style, local);
+          // The remote style is authoritative, including collinear settings reset to their defaults.
+          const value = parseFieldRouteArrowStyle(data.style);
           setStored({ key, value });
           window.localStorage.setItem(key, JSON.stringify(value));
         }
@@ -504,9 +438,8 @@ export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient)
 
   const applyRemote = useCallback((value: FieldRouteArrowStyle) => {
     if (cloud.current?.key === key && cloud.current.hasPending()) return;
-    // Remote snapshots arrive already parsed (collinear keys defaulted), so this device's values always win.
-    const local = latest.current.key === key ? latest.current.value : readArrowStyle(key);
-    const normalized = withDeviceRouteStyleFields(parseFieldRouteArrowStyle(value), {}, local);
+    // Remote snapshots carry collinear settings, so they replace this device's cached copy (defaults included).
+    const normalized = parseFieldRouteArrowStyle(value);
     setStored(prev => prev.key === key && isFieldRouteArrowStyleEqual(prev.value, normalized) ? prev : { key, value: normalized });
     try { window.localStorage.setItem(key, JSON.stringify(normalized)); }
     catch { /* The remote style is still available in this session. */ }

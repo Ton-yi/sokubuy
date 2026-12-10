@@ -80,7 +80,7 @@ test('route arrow style defaults collinear curve smoothly for legacy stored obje
   const legacy = parseFieldRouteArrowStyle({ color: '#2563eb', width: 3, opacity: 70 });
   assert.deepEqual(fieldRouteCollinearCurveSetting(legacy), { direction: 'auto', amount: 35 });
 
-  // Cloud serialization strips new keys to stay within private.valid_field_route_style whitelist.
+  // Cloud serialization preserves non-default collinear keys and keeps defaults sparsely omitted.
   const custom = parseFieldRouteArrowStyle({
     ...legacy,
     collinearCurveDirection: 'down-right',
@@ -90,8 +90,24 @@ test('route arrow style defaults collinear curve smoothly for legacy stored obje
   assert.equal(isFieldRouteArrowStyleEqual(legacy, custom), false);
 
   const cloudPayload = serializeFieldRouteArrowStyle(custom) as Record<string, unknown>;
-  assert.equal('collinearCurveDirection' in cloudPayload, false);
-  assert.equal('collinearCurveAmount' in cloudPayload, false);
+  assert.equal(cloudPayload.collinearCurveDirection, 'down-right');
+  assert.equal(cloudPayload.collinearCurveAmount, 65);
+
+  const defaultCloudPayload = serializeFieldRouteArrowStyle({
+    ...legacy,
+    collinearCurveDirection: 'auto',
+    collinearCurveAmount: 35,
+  }) as Record<string, unknown>;
+  assert.equal('collinearCurveDirection' in defaultCloudPayload, false);
+  assert.equal('collinearCurveAmount' in defaultCloudPayload, false);
+
+  const straightCloudPayload = serializeFieldRouteArrowStyle({
+    ...legacy,
+    collinearCurveDirection: 'up-left',
+    collinearCurveAmount: 0,
+  }) as Record<string, unknown>;
+  assert.equal(straightCloudPayload.collinearCurveDirection, 'up-left');
+  assert.equal(straightCloudPayload.collinearCurveAmount, 0);
 
   // Local route intrinsic style keeps collinear curve settings intact for drafts and local saves.
   const localRoute: FieldSavedRoute = {
