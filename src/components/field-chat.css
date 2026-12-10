@@ -1,14 +1,40 @@
 .field-chat { position: relative; display: grid; gap: 6px; min-width: 0; }
-.field-chat-heading { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.field-chat-sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+/* Connection pill: visible only while loading / refreshing / offline / denied or browsing an archive. */
+.field-chat-heading {
+  display: flex; align-items: center; align-self: center; justify-self: center; gap: 2px;
+  min-width: 0; max-width: 100%; min-height: 30px; padding: 1px 3px 1px 10px;
+  border: 1px solid var(--ui-border-hairline); border-radius: 999px;
+  background: var(--ui-surface-low); color: var(--ui-ink-secondary);
+  animation: field-chat-heading-in 200ms var(--ui-ease-spring) both;
+}
+.field-chat-heading[data-quiet="true"] {
+  position: absolute; width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; animation: none;
+}
 .field-chat-heading h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.field-chat-heading span { font-size: 10px; color: var(--field-muted, var(--ui-ink-muted)); white-space: nowrap; }
-.field-chat-heading button { min-height: 36px; padding-inline: 4px; white-space: nowrap; font-size: 11px; }
+.field-chat-heading span { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ui-ink-secondary); white-space: nowrap; }
+.field-chat-heading span::before {
+  content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ui-ink-subtle);
+}
+.field-chat-heading[data-status="connected"] span::before { background: var(--ui-ok-fg); }
+.field-chat-heading[data-status="offline"] span::before { background: var(--ui-warn-fg); }
+.field-chat-heading[data-status="denied"] span::before { background: var(--ui-danger-fg); }
+.field-chat-heading button { min-height: 28px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; font-size: 11px; }
+.field-chat-heading button:hover { background: var(--ui-surface-high); }
+@keyframes field-chat-heading-in {
+  from { opacity: 0; transform: translate3d(0, -4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
 .field-chat-transcript {
-  display: flex; flex-direction: column; gap: 14px; min-height: 150px;
+  display: flex; flex-direction: column; gap: 11px; min-height: 150px;
   height: clamp(150px, calc(100dvh - 320px), 580px); overflow-y: auto;
   overscroll-behavior: contain; padding: 10px 5px; scrollbar-width: thin;
 }
-.field-chat-message-list { display: flex; flex: 0 0 auto; flex-direction: column; min-height: 100%; gap: 14px; }
+.field-chat-message-list { display: flex; flex: 0 0 auto; flex-direction: column; min-height: 100%; gap: 11px; }
 .field-chat-empty { margin: auto; color: var(--field-muted, var(--ui-ink-muted)); text-align: center; }
 .field-chat-older { align-self: center; flex: none; min-height: 36px; }
 .field-chat-message { display: flex; align-items: flex-end; gap: 7px; max-width: min(94%, 520px); align-self: flex-start; min-width: 0; contain: layout style; }
@@ -37,16 +63,24 @@
 /* Incoming bubble */
 .field-chat-bubble {
   width: fit-content; max-width: 100%;
-  border: 1px solid var(--ui-border-hairline); border-radius: 14px;
-  padding: 9px 12px; background: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-hairline); border-radius: 16px;
+  padding: 8px 12px; background: var(--ui-surface-lowest);
 }
+/* Grouped bubbles tuck the corners that face their neighbours. */
+.field-chat-message:not(.own)[data-continuation] .field-chat-bubble { border-start-start-radius: 6px; }
+.field-chat-message.own[data-continuation] .field-chat-bubble { border-start-end-radius: 6px; }
+.field-chat-message:not(.own):has(+ .field-chat-message[data-continuation]) .field-chat-bubble { border-end-start-radius: 6px; }
+.field-chat-message.own:has(+ .field-chat-message[data-continuation]) .field-chat-bubble { border-end-end-radius: 6px; }
 /* External customer portal bubble */
 .field-chat-message[data-author-kind="customer_portal"]:not(.own) .field-chat-bubble {
   border-color: var(--ui-warn-border);
   background: color-mix(in oklch, var(--ui-warn-bg) 32%, var(--ui-surface-lowest));
 }
 /* Own bubble */
-.field-chat-message.own .field-chat-bubble { margin-inline-start: auto; background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); }
+.field-chat-message.own .field-chat-bubble {
+  margin-inline-start: auto; background: var(--ui-accent-soft);
+  border-color: color-mix(in oklch, var(--ui-accent-soft-border) 55%, transparent);
+}
 /* Rescue bubble */
 .field-chat-message.rescue .field-chat-bubble { background: var(--ui-warn-bg); border-color: var(--ui-warn-border); }
 .field-chat-bubble > p { margin: 0; min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.5; }
@@ -85,12 +119,48 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
   display: block; width: min(128px, 45vw); height: 105px;
   background: var(--ui-surface-base);
 }
-/* Compose bar */
+/* Compose bar: a borderless wrapper; .field-composer-surface draws the single pill/card.
+   States (data-composer-state): idle = pill beside the actions, overlay = focused full-width
+   pill under dimmed floating actions, docked = card with the actions on their own row. */
 .field-chat-compose {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end; gap: 4px; padding: 6px;
-  border: 1px solid var(--ui-border-hairline); background: var(--ui-surface-lowest); border-radius: 14px;
+  position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  padding: 0; border: 0; background: transparent;
 }
+.field-composer-stage {
+  --composer-text-pad-end: calc(var(--composer-actions-w, 118px) + 20px);
+  position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0;
+}
+.field-chat-compose:is([data-composer-state="overlay"], [data-composer-state="docked"]) .field-composer-stage {
+  --composer-text-pad-end: 14px;
+}
+.field-composer-surface {
+  position: absolute; z-index: 0; inset-block: 0; inset-inline-start: 0;
+  inset-inline-end: calc(var(--composer-actions-w, 118px) + 8px);
+  border: 1px solid var(--ui-border-subtle); border-radius: 22px;
+  background: var(--ui-surface-lowest); background-clip: padding-box; pointer-events: none;
+  transition: inset-inline-end 210ms var(--ui-ease-spring), border-color 180ms ease,
+    border-radius 210ms var(--ui-ease-spring), box-shadow 210ms ease, background-color 180ms ease;
+}
+.field-composer-stage:hover .field-composer-surface { border-color: var(--ui-border-strong); }
+.field-composer-stage:has(textarea:disabled) .field-composer-surface { background: var(--ui-surface-low); }
+.field-chat-compose:is([data-composer-state="overlay"], [data-composer-state="docked"]) .field-composer-surface {
+  inset-inline-end: 0; border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring), 0 6px 18px var(--ui-shadow-color);
+}
+.field-chat-compose[data-composer-state="docked"] .field-composer-surface { border-radius: 18px; }
+/* 0fr → 1fr opens a dedicated 46px action row (4px gap + 42px) under the text. */
+.field-composer-dock-spacer {
+  display: grid; grid-template-rows: 0fr; pointer-events: none;
+  transition: grid-template-rows 220ms var(--ui-ease-spring);
+}
+.field-composer-dock-spacer > div { position: relative; min-height: 0; overflow: hidden; }
+.field-composer-dock-spacer > div::after { content: ""; display: block; height: 46px; }
+.field-composer-dock-spacer > div::before {
+  content: ""; position: absolute; top: 0; inset-inline: 12px; height: 1px;
+  background: var(--ui-border-hairline); opacity: 0; transition: opacity 180ms ease;
+}
+.field-chat-compose[data-composer-state="docked"] .field-composer-dock-spacer { grid-template-rows: 1fr; }
+.field-chat-compose[data-composer-state="docked"] .field-composer-dock-spacer > div::before { opacity: 1; }
 .field-chat-image-drop {
   position: absolute; inset: 0; z-index: 5; display: grid; place-items: center;
   border: 2px dashed var(--ui-accent); border-radius: 14px;
@@ -98,20 +168,46 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
   color: var(--ui-accent-soft-fg); font-size: 14px; font-weight: 700; pointer-events: none;
 }
 .field-chat-image-drop span { padding: 8px 12px; border-radius: 8px; background: var(--ui-surface-lowest); }
-.field-chat-compose textarea { resize: none; min-width: 0; min-height: 44px; height: 44px; max-height: 44px; padding: 10px 8px; line-height: 22px; font-size: 16px; width: 100%; background: transparent; color: var(--ui-ink); }
-.field-chat-draft { position: relative; min-width: 0; }
-.field-chat-draft textarea { display: block; margin: 0; border-width: 1px; }
+.field-chat-draft { position: relative; z-index: 1; width: 100%; min-width: 0; }
+/* The surface draws the only border; the textarea itself stays flat in every state. */
+.field-chat-compose .field-chat-draft textarea,
+.field-chat-compose .field-chat-draft textarea:is(:hover, :focus, :focus-visible) {
+  border: 0; background: transparent; box-shadow: none; outline: none;
+}
+.field-chat-compose .field-chat-draft textarea {
+  display: block; margin: 0; resize: none; width: 100%; min-width: 0;
+  min-height: 44px; height: 44px; max-height: none; border-radius: 0;
+  padding: 10px var(--composer-text-pad-end, 14px) 10px 14px;
+  font-size: 16px; line-height: 22px; color: var(--ui-ink); scrollbar-width: thin;
+}
 .field-chat-draft-underline {
-  position: absolute; inset: 1px auto 1px 1px; overflow: hidden; padding: 10px 8px; pointer-events: none;
+  position: absolute; inset: 0 auto 0 0; overflow: hidden; pointer-events: none;
+  padding: 10px var(--composer-text-pad-end, 14px) 10px 14px;
   color: transparent; user-select: none; white-space: pre-wrap; overflow-wrap: break-word; font-size: 16px; line-height: 22px;
 }
 .field-chat-draft-underline u { text-decoration-color: var(--ui-info-fg); text-underline-offset: .17em; }
-.field-chat-compose-actions { display: flex; align-items: center; gap: 4px; }
-.field-chat-compose-actions .field-icon-button { width: 32px; min-width: 32px; min-height: 44px; }
-.field-chat-send {
-  display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0;
-  background: var(--ui-accent); color: var(--ui-accent-fg); border-radius: 10px; border: none;
+.field-chat-compose-actions {
+  position: absolute; z-index: 2; inset-inline-end: 0; bottom: 0; height: 44px;
+  display: flex; align-items: center; gap: 4px;
+  transition: transform 220ms var(--ui-ease-spring);
 }
+.field-chat-compose-actions > * { transition: opacity 180ms ease, box-shadow 180ms ease; }
+.field-chat-compose-actions .field-icon-button { width: 32px; min-width: 32px; min-height: 44px; }
+.field-chat-compose-actions .text-button { min-height: 36px; padding-inline: 8px; }
+/* Focused: actions float 4px inside the full-width pill; secondary buttons dim. */
+.field-chat-compose[data-composer-state="overlay"] .field-chat-compose-actions { transform: translate3d(-4px, 0, 0); }
+.field-chat-compose[data-composer-state="overlay"] .field-chat-compose-actions > :not(.field-chat-send) { opacity: .36; }
+.field-chat-compose[data-composer-state="overlay"] .field-chat-compose-actions > :not(.field-chat-send):is(:hover, :active, :focus-visible) { opacity: .85; }
+.field-chat-compose[data-composer-state="overlay"] .field-chat-send { opacity: .92; box-shadow: 0 2px 8px var(--ui-shadow-color-deep); }
+.field-chat-compose[data-composer-state="overlay"] .field-chat-send:disabled { opacity: .34; box-shadow: none; }
+/* Docked: actions ride the bottom edge down into the opened row at full brightness. */
+.field-chat-compose[data-composer-state="docked"] .field-chat-compose-actions { transform: translate3d(-6px, -2px, 0); }
+.field-chat-send {
+  position: relative; display: inline-grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0;
+  background: var(--ui-accent); color: var(--ui-accent-fg); border-radius: 50%; border: none;
+}
+.field-chat-send::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; }
+.field-chat-send:not(:disabled):hover { background: var(--ui-accent-hover); }
 .field-chat-send:disabled { opacity: .53; }
 /* Attachments tray */
 .field-chat-attachments {
@@ -133,38 +229,98 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
 .field-chat-compose-error span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-chat-compose-error svg { flex: none; }
 .field-chat:has(.field-chat-attachments) .field-chat-message-list::after { content: ""; flex: none; height: 40px; }
-/* Mentions popup */
-.field-chat-mentions {
-  position: absolute; inset-inline: 0; bottom: calc(100% + 4px); z-index: 4; display: grid;
-  max-height: min(155px, max(40px, calc(var(--live-field-viewport, 100dvh) - var(--live-field-top-height, 59px) - var(--live-field-nav-height, 70px) - 110px)));
-  overflow: auto; overscroll-behavior: none;
-  border: 1px solid var(--ui-border-hairline); border-radius: 9px;
-  background: var(--ui-surface-lowest); box-shadow: 0 3px 14px var(--ui-shadow-color-deep);
+/* `@` / `@@` candidate popup, portaled to <body> (FieldComposerMentionPopup). Coordinates and
+   max-height (~2/3 of the visual viewport) are set inline; everything else lives here. */
+.field-chat-mentions-portal {
+  --composer-popup-shift: 10px;
+  position: fixed; z-index: 120; display: flex; flex-direction: column; overflow: hidden;
+  box-sizing: border-box; min-height: 0;
+  border: 1px solid var(--ui-border-subtle); border-radius: 16px;
+  background: var(--ui-surface-lowest); color: var(--ui-ink);
+  box-shadow: 0 1px 2px var(--ui-shadow-color), 0 12px 32px var(--ui-shadow-color-deep);
+  font-family: var(--ui-font-sans); font-size: 14px; line-height: 1.4;
+  transform-origin: bottom center; will-change: transform, opacity;
+  animation: field-composer-popup-in 190ms var(--ui-ease-spring) both;
 }
-.field-chat-compose:has(.field-chat-attachments) > .field-chat-mentions { bottom: calc(100% + 44px); }
-.field-chat-mentions button {
-  display: flex; justify-content: space-between; gap: 6px; padding: 8px 10px; min-height: 39px;
-  color: var(--field-ink, var(--ui-ink)); text-align: left; background: transparent; overflow-wrap: anywhere;
+.field-chat-mentions-portal[data-placement="below"] { --composer-popup-shift: -10px; transform-origin: top center; }
+.field-chat-mentions-portal[data-state="closing"] {
+  pointer-events: none; animation: field-composer-popup-out 180ms ease both;
 }
-.field-chat-mentions button:hover, .field-chat-mentions button:focus-visible,
-.field-chat-mentions button[aria-selected="true"] { background: var(--ui-surface-base); }
-.field-chat-mentions button + button { border-top: 1px solid var(--ui-border-hairline); }
-.field-chat-mentions small { max-width: 45%; color: var(--field-muted, var(--ui-ink-muted)); text-align: end; }
-.field-chat-mentions p { margin: 8px; color: var(--field-muted, var(--ui-ink-muted)); }
+@keyframes field-composer-popup-in {
+  from { opacity: 0; transform: translate3d(0, var(--composer-popup-shift), 0) scale(.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes field-composer-popup-out {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, var(--composer-popup-shift), 0) scale(.985); }
+}
+.field-composer-popup-header {
+  flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px;
+  border-bottom: 1px solid var(--ui-border-hairline); background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary); font-size: 12px; font-weight: 600;
+}
+.field-composer-popup-header small { margin-inline-start: auto; color: var(--ui-ink-muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.field-composer-popup-token {
+  display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding-inline: 5px;
+  border-radius: 6px; background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+  font-family: var(--ui-font-mono); font-size: 11px; font-weight: 700;
+}
+.field-composer-popup-list {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 4px;
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  scrollbar-width: thin; scrollbar-color: var(--ui-border-strong) transparent;
+}
+.field-composer-popup-list::-webkit-scrollbar { width: 6px; }
+.field-composer-popup-list::-webkit-scrollbar-track { background: transparent; }
+.field-composer-popup-list::-webkit-scrollbar-thumb {
+  background: var(--ui-border-strong); border-radius: 999px;
+}
+.field-chat-mentions-portal .field-composer-popup-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none;
+  width: 100%; min-height: 44px; margin: 0; padding: 8px 10px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--ui-ink);
+  font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-chat-mentions-portal .field-composer-popup-option:hover,
+.field-chat-mentions-portal .field-composer-popup-option:focus-visible { background: var(--ui-surface-base); }
+.field-chat-mentions-portal .field-composer-popup-option:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.field-chat-mentions-portal .field-composer-popup-option[aria-selected="true"] {
+  background: var(--ui-accent-soft); box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
+}
+.field-composer-popup-primary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-composer-popup-primary strong { font-weight: 700; }
+.field-chat-mentions-portal small {
+  flex: none; max-width: 52%; color: var(--ui-ink-muted); font-size: 12px; text-align: end;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.field-chat-mentions-portal .field-composer-popup-retry { justify-content: flex-start; color: var(--ui-danger-fg); }
+.field-chat-mentions-portal p { margin: 10px; color: var(--ui-ink-muted); font-size: 13px; line-height: 1.5; }
 /* Room controls */
 .field-chat-room-controls { display: flex; flex: 1; gap: 4px; min-width: 0; align-items: center; }
 .field-chat-room-trigger {
-  display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
-  flex: 1; min-width: 0; max-width: 100%; min-height: 38px; padding: 0 10px;
-  border-radius: var(--ui-r-sm);
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 4px;
+  flex: 1; min-width: 0; max-width: 100%; min-height: 36px; padding: 0 8px 0 12px;
+  border-radius: var(--ui-r-pill);
   background: var(--ui-surface-base); color: var(--ui-ink);
-  border: 1px solid var(--ui-border-subtle);
-  font-size: 12px; font-weight: 500; cursor: pointer;
+  border: 1px solid var(--ui-border-hairline);
+  font-size: 12px; font-weight: 600; line-height: 1.2; cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-chat-room-trigger:not(:disabled):hover { background: var(--ui-surface-high); }
+.field-chat-room-trigger[aria-expanded="true"] {
+  background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg);
 }
 .field-chat-room-trigger > span {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
 }
-.field-chat-room-trigger > svg { flex: none; color: var(--ui-ink-muted); }
+.field-chat-room-trigger > svg {
+  flex: none; display: block; color: var(--ui-ink-muted);
+  transition: transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-chat-room-trigger[aria-expanded="true"] > svg { color: currentColor; transform: rotate(180deg); }
 .field-chat-room-trigger:disabled { opacity: 0.55; cursor: default; }
 .field-chat-room-trigger:focus-visible {
   outline: 2px solid var(--ui-accent-ring); outline-offset: 2px;
@@ -207,3 +363,17 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
 .field-chat-image-queued small { display: block; margin-top: 3px; font-size: 12px; }
 .field-chat-image-recovery { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; }
 .field-chat-image-recovery button { border: 0; padding: 4px 0; color: inherit; background: transparent; font-size: 13px; text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) {
+  .field-chat-heading,
+  .field-chat-mentions-portal,
+  .field-chat-mentions-portal[data-state="closing"] { animation: none; }
+  .field-chat-mentions-portal { will-change: auto; }
+  .field-composer-surface,
+  .field-composer-dock-spacer,
+  .field-composer-dock-spacer > div::before,
+  .field-chat-compose-actions,
+  .field-chat-compose-actions > *,
+  .field-chat-room-trigger,
+  .field-chat-room-trigger > svg,
+  .field-chat-mentions-portal .field-composer-popup-option { transition: none; }
+}

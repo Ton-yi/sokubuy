@@ -1,5 +1,5 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ChevronDown, ImagePlus, Link2, MapPin, Send, TriangleAlert, X } from 'lucide-react';
@@ -13,7 +13,7 @@ import { operationId } from '../lib/id.ts';
 import { endsAuthorGroup, fieldChatAtEnd, fieldChatAuthorGroupKey, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
   createFieldChatBoothIndex, editFieldChatBoothPicks, fieldChatBoothKey, fieldChatBoothPlainText,
-  filterFieldChatBooths, findFieldChatBoothQuery, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
+  filterFieldChatBooths, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
   serializeFieldChatBoothBody, serializeFieldChatBoothReference, splitFieldChatBoothText, type FieldChatBooth, type FieldChatBoothPick, type FieldChatBoothToken,
 } from '../lib/field-chat-booths.ts';
 import type { FieldGesture } from '../lib/field-preferences.ts';
@@ -35,6 +35,9 @@ import FieldChatAvatar, { useFieldChatAvatarUrls } from './FieldChatAvatar.tsx';
 import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
+import { useFieldComposerLayout, useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
+import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
+import { computeAtButtonInsertion, findComposerQuery } from '../lib/field-composer-motion.ts';
 import './field-chat.css';
 
 type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
@@ -543,6 +546,7 @@ function ChatRoom({
   const draftUnderline = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const ignoreImeBreakUntil = useRef(0);
+  const ignoreCandidateSubmitUntil = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const lastTranscriptHeight = useRef(0);
@@ -560,7 +564,34 @@ function ChatRoom({
   const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
   const canCompose = status !== 'denied';
   const editorDisabled = pending !== undefined || stagingImages || !canCompose;
+  const composeRef = useRef<HTMLFormElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const attachmentsRef = useRef<HTMLDivElement>(null);
+  const dismissSwipeActive = useRef(false);
+  const dismissReleaseTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(dismissReleaseTimer.current), []);
+  const composerMotion = useFieldComposerLayout({
+    stageRef, textareaRef: input, actionsRef, text: body, enabled: active && canCompose, maxTextareaHeight: 112,
+  });
+  useReverseSwipeDismissKeyboard({
+    containerRef: chatPanel, composerRef: composeRef, inputRef: input, enabled: active && canCompose,
+    onDismiss: () => {
+      // Hold suppression until the dismissing finger actually lifts so a held swipe cannot refocus a short log.
+      window.clearTimeout(dismissReleaseTimer.current);
+      dismissSwipeActive.current = true;
+      setQuery(undefined);
+    },
+    onDismissEnd: () => {
+      window.clearTimeout(dismissReleaseTimer.current);
+      dismissReleaseTimer.current = window.setTimeout(() => { dismissSwipeActive.current = false; }, 0);
+    },
+  });
+  const keepComposerFocus = (event: PointerEvent<HTMLButtonElement>) => {
+    if (document.activeElement === input.current) event.preventDefault();
+  };
   useFieldListPull(transcript, active ? 'chat' : undefined, () => {
+    if (dismissSwipeActive.current) return;
     const editor = input.current;
     if (!archive && !editorDisabled && editor && !editor.closest('[inert]') && editor !== document.activeElement) {
       editor.focus({ preventScroll: true });
@@ -583,11 +614,13 @@ function ChatRoom({
   // The noninteractive mirror draws only the underline of selected locations.
   const draftRanges = [...hallDraftRanges, ...composer.picks].sort((a, b) => a.start - b.start);
   const hasDraftRanges = draftRanges.length > 0;
+  const composerLayoutState = composerMotion.layoutState;
   useLayoutEffect(() => {
     const editor = input.current, overlay = draftUnderline.current;
     if (!editor || !overlay || !hasDraftRanges || !active) return;
     function align() {
       if (!editor || !overlay) return;
+      // The mirror shares the textarea's padding via --composer-text-pad-end in every layout state.
       overlay.style.width = editor.clientWidth + 'px';
       overlay.scrollTop = editor.scrollTop;
       overlay.scrollLeft = editor.scrollLeft;
@@ -597,7 +630,7 @@ function ChatRoom({
     observer?.observe(editor);
     editor.addEventListener('scroll', align, { passive: true });
     return () => { observer?.disconnect(); editor.removeEventListener('scroll', align); };
-  }, [active, hasDraftRanges]);
+  }, [active, hasDraftRanges, composerLayoutState, body]);
 
   function merge(next: readonly FieldChatMessage[]) {
     if (!next.length) return;
@@ -731,7 +764,13 @@ function ChatRoom({
       if (event.defaultPrevented || !event.cancelable || event.isComposing || composing.current ||
         (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
       event.preventDefault();
-      if (performance.now() >= ignoreImeBreakUntil.current && !chooseBoothFromKeyboard.current()) composer?.form?.requestSubmit();
+      if (performance.now() < ignoreImeBreakUntil.current) return;
+      if (chooseBoothFromKeyboard.current()) {
+        ignoreImeBreakUntil.current = performance.now() + 120;
+        ignoreCandidateSubmitUntil.current = performance.now() + 120;
+        return;
+      }
+      composer?.form?.requestSubmit();
     }
     composer.addEventListener('beforeinput', sendOnLineBreak);
     return () => composer.removeEventListener('beforeinput', sendOnLineBreak);
@@ -922,14 +961,11 @@ function ChatRoom({
     }).finally(() => { optionsLoading.current = false; });
   }
   function findQuery(text: string, cursor: number) {
-    const booth = findFieldChatBoothQuery(text, cursor);
+    const next = findComposerQuery(text, cursor, true);
     setBoothIndex(-1);
     setBoothLimit(boothChoiceStep);
-    if (booth) { setQuery({ ...booth, kind: 'booth' }); return; }
-    const token = /(?:^|\s)[@＠]([^\s@＠]*)$/u.exec(text.slice(0, cursor));
-    if (!token) { setQuery(undefined); return; }
-    setQuery({ kind: 'mention', start: cursor - token[1].length - 1, end: cursor, text: token[1] });
-    refreshMentionOptions();
+    setQuery(next);
+    if (next?.kind === 'mention') refreshMentionOptions();
   }
   function editBody(event: ChangeEvent<HTMLTextAreaElement>) {
     const { value, selectionStart } = event.currentTarget;
@@ -955,47 +991,52 @@ function ChatRoom({
     const cursor = query.start + inserted.length;
     requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
   }
-  chooseBoothFromKeyboard.current = () => {
-    if (query?.kind !== 'booth' || editorDisabled) return false;
-    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay: boothRoomDay });
-    if (!booth) return false;
-    insertBooth(booth);
-    return true;
-  };
   function composeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Safari can report isComposing=false on the Enter that confirms a candidate.
     if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) {
       if (event.key === 'Enter') ignoreImeBreakUntil.current = performance.now() + 50;
       return;
     }
-    if (event.key === 'Escape') setQuery(undefined);
-    if (query?.kind === 'booth' && boothChoices.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault();
-      const delta = event.key === 'ArrowDown' ? 1 : -1;
-      if (delta === 1 && boothIndex === boothChoices.length - 1 && hasMoreBooths) {
-        setBoothLimit(boothLimit + boothChoiceStep);
-        setBoothIndex(boothIndex + 1);
-        requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+    if (event.key === 'Escape') {
+      setQuery(undefined);
+      setBoothIndex(-1);
+    }
+    if (query && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      const count = query.kind === 'booth' ? boothChoices.length : matching.length;
+      if (count > 0) {
+        event.preventDefault();
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        if (query.kind === 'booth' && delta === 1 && boothIndex === count - 1 && hasMoreBooths) {
+          setBoothLimit(boothLimit + boothChoiceStep);
+          setBoothIndex(boothIndex + 1);
+          requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+          return;
+        }
+        const index = boothIndex < 0 && delta < 0 ? count - 1 : (boothIndex + delta + count) % count;
+        setBoothIndex(index);
+        document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
         return;
       }
-      const index = boothIndex < 0 && delta < 0 ? boothChoices.length - 1 : (boothIndex + delta + boothChoices.length) % boothChoices.length;
-      setBoothIndex(index);
-      document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
-      return;
     }
     if (event.key !== 'Enter' || event.defaultPrevented) return;
     event.preventDefault();
-    if (!event.repeat && !chooseBoothFromKeyboard.current()) event.currentTarget.form?.requestSubmit();
+    if (event.repeat || performance.now() < ignoreImeBreakUntil.current) return;
+    if (chooseBoothFromKeyboard.current()) {
+      ignoreImeBreakUntil.current = performance.now() + 120;
+      ignoreCandidateSubmitUntil.current = performance.now() + 120;
+      return;
+    }
+    ignoreImeBreakUntil.current = performance.now() + 120;
+    event.currentTarget.form?.requestSubmit();
   }
   function addAt() {
-    const position = input.current?.selectionStart ?? body.length;
-    const prefix = body.slice(0, position);
-    const addition = prefix && !/(?:\s|(?:^|\s)[@＠])$/u.test(prefix) ? ' @' : '@';
-    const end = input.current?.selectionEnd ?? position;
-    const next = prefix + addition + body.slice(end);
-    replaceText(position, end, addition);
-    const cursor = position + addition.length;
-    findQuery(next, cursor);
+    const editor = input.current;
+    const start = Math.max(0, Math.min(body.length, editor?.selectionStart ?? body.length));
+    const end = Math.max(start, Math.min(body.length, editor?.selectionEnd ?? start));
+    // A second tap right after a standalone @ upgrades it to @@ for booths.
+    const { nextText, cursor, inserted } = computeAtButtonInsertion(body, start, end, true);
+    replaceText(start, end, inserted);
+    findQuery(nextText, cursor);
     requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
   }
   function writeMention(value: Mention, start: number, end: number, focus: boolean) {
@@ -1105,6 +1146,8 @@ function ChatRoom({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent | undefined)?.submitter;
+    if (!submitter && performance.now() < ignoreCandidateSubmitUntil.current) return;
     if (!active || requestSending.current || status === 'denied') return;
     if (pending) { void executeSend(pending); return; }
     const targets = selected.filter(item => activeMentionRanges.some(range => range.label === item.label));
@@ -1215,6 +1258,21 @@ function ChatRoom({
   const search = query?.kind === 'mention' ? query.text.toLowerCase() : undefined;
   const matching = search === undefined ? [] : options.filter(item => item.label.toLowerCase().includes(search) ||
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
+  chooseBoothFromKeyboard.current = () => {
+    if (!query || editorDisabled) return false;
+    if (query.kind === 'mention') {
+      const target = matching[boothIndex];
+      if (!target) return false;
+      insertMention(target);
+      return true;
+    }
+    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay: boothRoomDay });
+    if (!booth) return false;
+    insertBooth(booth);
+    return true;
+  };
+  const activeOptionId = query && ((query.kind === 'booth' && boothChoices[boothIndex]) || (query.kind === 'mention' && matching[boothIndex]))
+    ? `${boothListId}-${boothIndex}` : undefined;
   const canSend = Boolean(pending || body.trim() || task || mark || files.length) && status !== 'denied';
   const mentionAuthorRef = useRef(mentionAuthor);
   mentionAuthorRef.current = mentionAuthor;
@@ -1272,12 +1330,17 @@ function ChatRoom({
       : undefined;
     const previousMessage = visibleMessages[index - 1];
     const isContinuation = Boolean(previousMessage && fieldChatAuthorGroupKey(previousMessage) === fieldChatAuthorGroupKey(message));
+    const timeLabel = clock.format(new Date(message.createdAt));
+    // Back-to-back messages in the same minute stack without repeating the author line.
+    const sameMinuteContinuation = isContinuation &&
+      Math.abs(Date.parse(message.createdAt) - Date.parse(previousMessage.createdAt)) < 60_000 &&
+      clock.format(new Date(previousMessage.createdAt)) === timeLabel;
     return <article key={message.id}
       className={`field-chat-message${isOwn ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
       data-author-kind={isCustomer ? 'customer_portal' : undefined}
       data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
       tabIndex={highlightedMessage === message.id || jumpId === message.id ? -1 : undefined}
-      data-continuation={isContinuation || undefined}>
+      data-continuation={isContinuation || undefined} data-compact-meta={sameMinuteContinuation || undefined}>
       {showAvatar ? <FieldChatAvatar url={authorAvatarUrl} authorName={message.authorName}
         onOpenProfile={openAuthorProfile}
         onMention={!editorDisabled && !isCustomer && !isOwn && message.authorId ? focus => mentionAuthorRef.current(message, focus) : undefined}
@@ -1285,8 +1348,8 @@ function ChatRoom({
         : <span className="field-chat-avatar-space" aria-hidden="true" />}
       <FieldMessageBubble author={message.authorName}
         authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label="外部客户身份">[客户]</span> : undefined}
-        onAuthorClick={openAuthorProfile}
-        dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
+        onAuthorClick={openAuthorProfile} hideMeta={sameMinuteContinuation}
+        dateTime={message.createdAt} timeLabel={timeLabel}>
         {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
         {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
           const key = `${mark.mapId}/${mark.boothId ?? ''}`;
@@ -1317,7 +1380,8 @@ function ChatRoom({
   return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-field-park-nav="" data-no-swipe
     onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>
     {active && draggingImage && !editorDisabled && <div className="field-chat-image-drop" aria-hidden="true"><span>松手发送图片</span></div>}
-    <header className="field-chat-heading">
+    <header className="field-chat-heading" data-status={status}
+      data-quiet={status === 'connected' && !archive ? 'true' : undefined}>
       <h2>活动聊天</h2>
       <span role="status">{status === 'loading' ? '正在读取…' : status === 'connected' ? '已连接' :
         status === 'refreshing' ? '定时同步' : status === 'denied' ? '无法访问' : '等待重新连接'}</span>
@@ -1376,8 +1440,9 @@ function ChatRoom({
         </article>))}
       </div>
     </div>
-    {canCompose && <form className="field-chat-compose" onSubmit={submit}>
-      {hasAttachments && <div className="field-chat-attachments" aria-label="消息附件与提示">
+    {canCompose && <form ref={composeRef} className="field-chat-compose" data-composer-state={composerMotion.layoutState}
+      data-can-send={canSend || undefined} onSubmit={submit}>
+      {hasAttachments && <div ref={attachmentsRef} className="field-chat-attachments" aria-label="消息附件与提示">
       {restoredId && <button type="button" className="field-chat-compose-chip"
         onClick={() => { finishSend('composer'); setRestoredId(undefined); }}>返回原草稿<X size={14} /></button>}
       {pending?.source === 'drop' && <button type="button" className="field-chat-compose-chip" onClick={() => { setPending(undefined); setError(''); }}>
@@ -1398,30 +1463,25 @@ function ChatRoom({
       </div>)}
       {files.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={editorDisabled} />}
       </div>}
-      {query?.kind === 'mention' && !editorDisabled && <div className="field-chat-mentions" aria-label="选择提及对象">
-        {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertMention(item)}>
-          <span>@{item.label}</span>{item.kind === 'hall' && <small>展厅 · {item.venueName}</small>}
-        </button>)}
-        {!matching.length && <p>没有匹配的成员或展厅。</p>}
-        {mentionError && <button type="button" onClick={refreshMentionOptions}>{mentionError} 重试</button>}
-      </div>}
-      {query?.kind === 'booth' && !editorDisabled && <div id={boothListId} role="listbox" className="field-chat-mentions"
-        aria-label="选择引用摊位" onScroll={event => {
-          const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
-          if (hasMoreBooths && scrollTop + clientHeight >= scrollHeight - 30) setBoothLimit(boothLimit + boothChoiceStep);
-        }}>
-        {boothChoices.map((booth, index) => <button key={fieldChatBoothKey(booth)} id={`${boothListId}-${index}`} role="option"
-          aria-selected={index === boothIndex} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertBooth(booth)}>
-          <span><strong>{booth.code}</strong>{booth.boothName ? ` · ${booth.boothName}` : ''}</span>
-          <small>{[booth.eventDay?.slice(5).replace('-', '/'), booth.hallName, boothStatuses[booth.status]].filter(Boolean).join(' · ')}</small>
-        </button>)}
-        {!boothChoices.length && <p>没有匹配的摊位。仍可输入编号或其他文字。</p>}
-      </div>}
+      <FieldComposerMentionPopup open={Boolean(active && query && !editorDisabled)} mode={query?.kind ?? 'mention'}
+        anchorRef={composeRef} attachmentsRef={attachmentsRef} boothsEnabled
+        mentionItems={matching.map(item => ({
+          key: `${item.kind}:${item.id}`, label: item.label,
+          hint: item.kind === 'hall' ? (item.venueName ? `展厅 · ${item.venueName}` : '展厅') : undefined,
+          onSelect: () => insertMention(item),
+        }))}
+        mentionError={mentionError} onRetryMentions={refreshMentionOptions}
+        booths={boothChoices} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
+        hasMoreBooths={hasMoreBooths} onLoadMore={() => setBoothLimit(boothLimit + boothChoiceStep)}
+        ignoreOutsideSelector=".field-chat-avatar" onRequestClose={() => setQuery(undefined)} />
+      <div ref={stageRef} className="field-composer-stage">
+      <div className="field-composer-surface" aria-hidden="true" />
       <div className="field-chat-draft">
         <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
           disabled={pending !== undefined || !canCompose} readOnly={stagingImages} enterKeyHint="send" onKeyDown={composeKey}
-          aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
-          aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
+          onFocus={composerMotion.onFocus} onBlur={composerMotion.onBlur}
+          aria-autocomplete="list" aria-controls={query ? boothListId : undefined}
+          aria-activedescendant={activeOptionId}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
             composing.current = false;
             ignoreImeBreakUntil.current = performance.now() + 50;
@@ -1431,15 +1491,19 @@ function ChatRoom({
             <u>{body.slice(start, end)}</u></span>)}{body.slice(draftRanges[draftRanges.length - 1].end)}{'\u200b'}
         </div>}
       </div>
-      <div className="field-chat-compose-actions">
-        <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅" onClick={addAt}><AtSign size={19} /></button>
+      <div className="field-composer-dock-spacer" aria-hidden="true"><div /></div>
+      <div ref={actionsRef} className="field-chat-compose-actions">
+        <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅"
+          onPointerDown={keepComposerFocus} onClick={addAt}><AtSign size={19} /></button>
         <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={chooseFiles} />
-        <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片" onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-        <button type="submit" className="field-chat-send" onPointerDown={event => { if (document.activeElement === input.current) event.preventDefault(); }} disabled={!canSend || sending || stagingImages} aria-busy={sending || undefined}
+        <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片"
+          onPointerDown={keepComposerFocus} onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
+        <button type="submit" className="field-chat-send" onPointerDown={keepComposerFocus} disabled={!canSend || sending || stagingImages} aria-busy={sending || undefined}
           aria-label={sending ? '发送中' : pending ? '重试发送' : '发送'}
           title={pending && !sending ? '重试发送' : '发送'}>
-          <Send size={20} aria-hidden="true" />
+          <Send size={19} aria-hidden="true" />
         </button>
+      </div>
       </div>
     </form>}
     <ChatDialog open={active && Boolean(error) && errorOpen} title="发送提示" onClose={() => setErrorOpen(false)}><p>{error}</p></ChatDialog>
