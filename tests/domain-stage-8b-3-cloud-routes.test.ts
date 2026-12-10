@@ -5,9 +5,10 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import * as routeArrowStyleModule from '../src/lib/field-route-arrow-style.ts';
 import {
-  defaultFieldRouteArrowStyle as base, resolveEffectiveFieldRouteStyle, serializeFieldRouteArrowStyle,
-  useFieldRouteArrowStyle,
+  defaultFieldRouteArrowStyle as base, fieldRouteCollinearCurveSetting, resolveEffectiveFieldRouteStyle,
+  serializeFieldRouteArrowStyle, useFieldRouteArrowStyle,
 } from '../src/lib/field-route-arrow-style.ts';
 import {
   commitSavedFieldRoute, duplicateFieldRouteDraft, fieldRouteLibraryKeys, fieldRouteStyleFieldKey,
@@ -677,4 +678,154 @@ test('Part B UI components separate run-mode capsule from draft/editor style con
   } finally {
     await server.close();
   }
+});
+
+test('collinear curve settings sync across personal defaults, cloud shared/private routes and legacy migration without local override staging', async t => {
+  const { local, win, render } = browser(t);
+  const styleStorageKey = 'stallrun.field-route-arrow-style:' + scope.userId;
+  const legacyDeviceCurveKey = 'stallrun.field-route-curve:' + scope.userId;
+
+  // 1. Device-only staging exports are completely removed.
+  for (const removedExport of [
+    'FIELD_ROUTE_ARROW_DEVICE_STYLE_KEYS',
+    'withDeviceRouteStyleFields',
+    'readDeviceRouteCurveOverrides',
+    'writeDeviceRouteCurveOverride',
+  ]) {
+    assert.equal(removedExport in routeArrowStyleModule, false, `${removedExport} should be removed`);
+  }
+
+  // 2. Personal default style sends collinear keys to RPC and accepts remote updates including resets back to defaults.
+  const curvedDefault = { ...blue, collinearCurveDirection: 'up-left' as const, collinearCurveAmount: 65 };
+  const straightRemote = { ...blue, collinearCurveDirection: 'down-right' as const, collinearCurveAmount: 0 };
+  let remoteDefault: unknown = null;
+  const defaultWrites: unknown[] = [];
+  const styleClient = rpcClient((name, args) => {
+    if (name === 'set_user_field_route_style_default') {
+      defaultWrites.push(args.p_style);
+      remoteDefault = args.p_style;
+    }
+    return { style: remoteDefault, updatedAt: null };
+  });
+  let styleHook!: ReturnType<typeof useFieldRouteArrowStyle>;
+  function StyleProbe() { styleHook = useFieldRouteArrowStyle(scope.userId, styleClient); return null; }
+  await render(StyleProbe);
+
+  await act(async () => { styleHook[1](curvedDefault); });
+  await act(async () => { win.dispatchEvent(new Event('pagehide')); });
+  assert.deepEqual(defaultWrites.at(-1), curvedDefault);
+  assert.deepEqual(fieldRouteCollinearCurveSetting(styleHook[0]), { direction: 'up-left', amount: 65 });
+
+  // Remote device changes collinear settings -> online refresh adopts them verbatim.
+  remoteDefault = straightRemote;
+  await act(async () => { win.dispatchEvent(new Event('online')); });
+  assert.deepEqual(fieldRouteCollinearCurveSetting(styleHook[0]), { direction: 'down-right', amount: 0 });
+  assert.equal(JSON.parse(local.getItem(styleStorageKey)!).collinearCurveAmount, 0);
+
+  // Remote device resets back to defaults (sparse 11-key payload without collinear keys) -> local state resets too.
+  remoteDefault = blue;
+  await act(async () => { win.dispatchEvent(new Event('online')); });
+  assert.deepEqual(fieldRouteCollinearCurveSetting(styleHook[0]), { direction: 'auto', amount: 35 });
+  assert.equal('collinearCurveDirection' in JSON.parse(local.getItem(styleStorageKey)!), false);
+  assert.equal('collinearCurveAmount' in JSON.parse(local.getItem(styleStorageKey)!), false);
+
+  // Same reset behavior via applyRemote (triggered from list_field_routes snapshot).
+  await act(async () => { styleHook[1](curvedDefault); });
+  await act(async () => { win.dispatchEvent(new Event('pagehide')); });
+  await act(async () => { styleHook[2](blue); });
+  assert.deepEqual(fieldRouteCollinearCurveSetting(styleHook[0]), { direction: 'auto', amount: 35 });
+
+  // 3. Shared and private cloud routes send & read collinear settings directly from server, ignoring any stale local curve cache.
+  local.setItem(legacyDeviceCurveKey, JSON.stringify({
+    [route.id]: { collinearCurveDirection: 'up-left', collinearCurveAmount: 90 },
+  }));
+  const sharedCurved = { ...blue, collinearCurveDirection: 'down-right' as const, collinearCurveAmount: 75 };
+  const privateCurved = { ...base, collinearCurveDirection: 'up-left' as const, collinearCurveAmount: 0 };
+  const privateRouteId = deterministicMigrationUuid('private-curved-route');
+  let serverRoutes: Array<Omit<typeof route, 'style' | 'visibility'> & { visibility: 'shared' | 'private'; style: routeArrowStyleModule.FieldRouteArrowStyle }> = [
+    { ...route, visibility: 'shared', style: blue },
+    { ...route, id: privateRouteId, name: '私人绕行路线', visibility: 'private', style: privateCurved },
+  ];
+  const savedPayloads: Args[] = [];
+  const cloudClient = rpcClient((name, args) => {
+    if (name === 'list_field_routes') {
+      return { ...snapshot, routes: serverRoutes, personalDefaultStyle: curvedDefault };
+    }
+    if (name === 'save_field_route') {
+      savedPayloads.push(args);
+      const updated = {
+        ...route,
+        id: args.p_route_id as string,
+        name: args.p_name as string,
+        visibility: args.p_visibility as 'shared' | 'private',
+        style: args.p_style as routeArrowStyleModule.FieldRouteArrowStyle,
+        version: '9007199254740994',
+      };
+      serverRoutes = serverRoutes.some(r => r.id === updated.id)
+        ? serverRoutes.map(r => r.id === updated.id ? updated : r)
+        : [...serverRoutes, updated];
+      return { route: updated };
+    }
+    throw new Error('Unexpected RPC ' + name);
+  });
+  let receivedPersonalDefault: unknown = null;
+  let routesHook!: ReturnType<typeof useFieldCloudRoutes>;
+  function RoutesProbe() {
+    routesHook = useFieldCloudRoutes(cloudClient, {
+      ...scope,
+      projectRef: 'collinear-test',
+      personalDefaultStyle: base,
+      onPersonalDefaultStyle: next => { receivedPersonalDefault = next; },
+    });
+    return null;
+  }
+  await render(RoutesProbe);
+
+  // Stale stallrun.field-route-curve cache MUST NOT override server's legacy style.
+  assert.deepEqual(fieldRouteCollinearCurveSetting(routesHook.routes[0].style!), { direction: 'auto', amount: 35 });
+  assert.deepEqual(fieldRouteCollinearCurveSetting(routesHook.routes[1].style!), { direction: 'up-left', amount: 0 });
+  assert.deepEqual(receivedPersonalDefault, curvedDefault);
+
+  // Saving shared route sends collinear curve fields directly to save_field_route and never writes legacyDeviceCurveKey.
+  local.removeItem(legacyDeviceCurveKey);
+  await act(async () => {
+    const res = await routesHook.saveRoute({ ...routesHook.routes[0], style: sharedCurved });
+    assert.equal(res.ok, true);
+  });
+  assert.deepEqual(savedPayloads[0].p_style, sharedCurved);
+  assert.deepEqual(fieldRouteCollinearCurveSetting(routesHook.routes[0].style!), { direction: 'down-right', amount: 75 });
+  assert.equal(local.getItem(legacyDeviceCurveKey), null);
+
+  // Saving private route sends and preserves 0% straight curvature.
+  await act(async () => {
+    const res = await routesHook.saveRoute({ ...routesHook.routes[1], style: privateCurved });
+    assert.equal(res.ok, true);
+  });
+  assert.deepEqual(savedPayloads[1].p_style, privateCurved);
+  assert.deepEqual(fieldRouteCollinearCurveSetting(routesHook.routes[1].style!), { direction: 'up-left', amount: 0 });
+  assert.equal(local.getItem(legacyDeviceCurveKey), null);
+
+  // 4. Legacy local route migration keeps collinear curve fields intact in cloud payload.
+  const migrationStorage = storage();
+  migrationStorage.setItem(keys.saved, JSON.stringify({
+    routes: [{
+      id: 'legacy-curved',
+      name: '旧共线路线',
+      mapId,
+      stops: [stop],
+      styleOverride: { collinearCurveDirection: 'up-left', collinearCurveAmount: 80 },
+    }],
+  }));
+  const migrated = extractLegacyLocalRoutesForMigration(migrationStorage, scope, mapIds, blue);
+  assert.equal(migrated.length, 1);
+  assert.deepEqual(migrated[0].style, { ...blue, collinearCurveDirection: 'up-left', collinearCurveAmount: 80 });
+
+  // Snapshot parser preserves collinear curve fields on both routes and personalDefaultStyle without extra args.
+  const parsedSnap = parseFieldCloudRoutesSnapshot({
+    ...snapshot,
+    routes: [{ ...route, style: sharedCurved }],
+    personalDefaultStyle: curvedDefault,
+  });
+  assert.deepEqual(parsedSnap.routes[0].style, sharedCurved);
+  assert.deepEqual(parsedSnap.personalDefaultStyle, curvedDefault);
 });
