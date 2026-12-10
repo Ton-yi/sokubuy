@@ -123,6 +123,7 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
       </span>}>
       <PillToggle label="启用滞后" checked={deferral.enabled} onChange={enabled => update({ enabled })} />
       {deferral.enabled && <>
+        <p className="field-settings-hint">也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。</p>
         <SegmentedRow<FieldTab>
           label="打开与退出滞后列表的按钮"
           value={deferral.trigger.tab}
