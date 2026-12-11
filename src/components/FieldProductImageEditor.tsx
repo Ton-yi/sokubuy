@@ -7,7 +7,7 @@ import type { FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import { useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
-import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
@@ -119,19 +119,16 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
     setBusy(true);
     setError('');
     try {
-      const uploads = [];
-      const paths = new Map<string, string>();
-      for (const item of added) {
-        const prepared = await getPrepared(item.file, request.signal, 'default', { hd: hdImages });
-        const path = demandImagePath(scope, item.taskId, prepared, item.id);
-        uploads.push({ path, prepared });
-        paths.set(item.id, path);
-      }
-      for (const { path, prepared } of uploads) await uploadPreparedDemandImage(scope, path, prepared, request.signal);
+      const uploads = await Promise.all(added.map(async item => {
+        const file = await getPrepared(item.file, request.signal, 'default', { hd: hdImages });
+        return { id: item.id, path: demandImagePath(scope, item.taskId, file, item.id), file };
+      }));
+      const paths = new Map(uploads.map(item => [item.id, item.path]));
+      const verified = await uploadPreparedDemandImages(scope, uploads, request.signal);
       const savedImages = Object.fromEntries(Object.entries(changes).map(([taskId, images]) =>
         [taskId, images.map(image => paths.get(image) ?? image)]));
       await withFieldRequestDeadline(request.signal, async signal => {
-        const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
+        const bearer = verified ?? await mapRequestBearer(scope.client, scope.userId, signal);
         const { data, error } = await scope.client.rpc('save_field_product_images', { p_team_id: scope.teamId, p_event_id: scope.eventId,
           p_expected_user_id: scope.userId, p_operation_id: id, p_booth_id: initial.boothId, p_event_day: initial.day,
           p_product_key: [product.name, product.unitPriceMinor, product.unitLabel], p_versions: initial.versions, p_images: savedImages,

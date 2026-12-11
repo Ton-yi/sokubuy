@@ -25,11 +25,11 @@ export function storedKey(config: S3, row: Pick<MediaRow, 'storage_bucket' | 'ob
   if (row.storage_bucket !== config.bucket) throw new MediaError(503, 'Media storage unavailable');
   return row.object_key;
 }
-export async function signResult(config: MediaConfig, result: ReadResult, expiresIn?: number) {
+export async function signResult(config: MediaConfig, result: ReadResult, expiresIn?: number, directS3 = false) {
   const urls: Record<string, string> = Object.create(null);
   if (result.objects.length && config.provider !== 's3') throw new MediaError(503, 'Media storage unavailable');
   if (config.provider === 's3') await Promise.all(result.objects.map(async row => {
-    urls[row.logical_path] = await signMediaReadUrl({ config, key: storedKey(config, row), expiresIn });
+    urls[row.logical_path] = await signMediaReadUrl({ config, key: storedKey(config, row), expiresIn, directS3 });
   }));
   return { urls, fallbackPaths: result.fallbackPaths };
 }

@@ -179,8 +179,8 @@ export async function signCloudFrontUrl(args: { domain: string; keyPairId: strin
   const signature = btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/=/g, '_').replace(/\//g, '~');
   return resource + '?Expires=' + args.expiresAtEpoch + '&Signature=' + signature + '&Key-Pair-Id=' + encode(args.keyPairId);
 }
-export function signMediaReadUrl({ config, key, expiresIn = config.readTtl }: ObjectRequest & { expiresIn?: number }) {
+export function signMediaReadUrl({ config, key, expiresIn = config.readTtl, directS3 = false }: ObjectRequest & { expiresIn?: number; directS3?: boolean }) {
   expiresIn = signingTtl(expiresIn, config.readTtl);
-  return config.cloudFront ? signCloudFrontUrl({ ...config.cloudFront, key, expiresAtEpoch: Math.floor(Date.now() / 1000) + expiresIn })
+  return config.cloudFront && !directS3 ? signCloudFrontUrl({ ...config.cloudFront, key, expiresAtEpoch: Math.floor(Date.now() / 1000) + expiresIn })
     : presignS3GetUrl({ config, key, expiresIn });
 }

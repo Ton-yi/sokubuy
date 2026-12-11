@@ -1,38 +1,55 @@
-import { boothHitPolygon } from '../domain/booths.ts';
+import { boothUnitsInBounds } from '../domain/booths.ts';
 import type { BoothUnit } from '../domain/types.ts';
 import type { FieldJoinedBooth } from './field-joined-booths.ts';
+import type { LabelViewportBounds } from './map-label-culling.ts';
 
 export const SPARSE_BOOTH_THRESHOLD = 200;
+export const MAX_VISIBLE_EMPTY_BOOTHS = 1200;
+const minimumCellPixels = 4;
 
-function roundSvgCoord(value: number): string {
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+export function fieldBoothTaskCount(code: string, requestCount: (code: string) => number, joined?: FieldJoinedBooth) {
+  const count = requestCount(code);
+  if (count > 0 || !joined) return count;
+  return requestCount(joined.halves[0].code) + requestCount(joined.halves[1].code);
 }
 
-/**
- * Collapses all booth cell outlines into a single static SVG `<path>` `d` string
- * so 5,000+ empty booths mount 1 DOM node instead of 10,000+ `<g>/<rect>` nodes.
- */
-export function buildEmptyBoothGridPath(units: readonly BoothUnit[], width: number, height: number): string {
-  if (!units.length) return '';
-  const parts = new Array<string>(units.length);
-  for (let i = 0; i < units.length; i++) {
-    const area = units[i].hitArea;
-    const polygon = boothHitPolygon(area);
-    if (polygon) {
-      parts[i] = `M${roundSvgCoord(polygon[0].x * width)} ${roundSvgCoord(polygon[0].y * height)}`
-        + `L${roundSvgCoord(polygon[1].x * width)} ${roundSvgCoord(polygon[1].y * height)}`
-        + `L${roundSvgCoord(polygon[2].x * width)} ${roundSvgCoord(polygon[2].y * height)}Z`;
-    } else {
-      const x = roundSvgCoord(area.x * width);
-      const y = roundSvgCoord(area.y * height);
-      const w = roundSvgCoord(area.width * width);
-      const h = roundSvgCoord(area.height * height);
-      const negW = roundSvgCoord(-area.width * width);
-      parts[i] = `M${x} ${y}h${w}v${h}h${negW}Z`;
-    }
+/** Only pins bypass the viewport and LOD checks. Their visual priority never grants interaction. */
+export function visibleFieldMapBooths(
+  units: readonly BoothUnit[],
+  partition: ReturnType<typeof partitionFieldMapBooths>,
+  joinedByHalf: ReadonlyMap<string, FieldJoinedBooth>,
+  canvas: { width: number; height: number },
+  viewport: LabelViewportBounds | undefined,
+  scale: number,
+): readonly BoothUnit[] {
+  const { activeUnits, activeCodes, sparse } = partition;
+  if (sparse && !(scale > 0)) return activeUnits;
+  const bounds = viewport ? {
+    x: viewport.minX / canvas.width, y: viewport.minY / canvas.height,
+    width: (viewport.maxX - viewport.minX) / canvas.width, height: (viewport.maxY - viewport.minY) / canvas.height,
+  } : { x: 0, y: 0, width: 1, height: 1 };
+  const empty = new Set<BoothUnit>();
+  for (const unit of boothUnitsInBounds(units, bounds)) {
+    if (activeCodes.has(unit.code)) continue;
+    const joined = joinedByHalf.get(unit.id);
+    const area = joined?.area ?? unit.hitArea;
+    if (sparse && Math.min(area.width * canvas.width, area.height * canvas.height) * scale < minimumCellPixels) continue;
+    empty.add(joined?.halves[0] ?? unit);
   }
-  return parts.join('');
+  if (!sparse || empty.size <= MAX_VISIBLE_EMPTY_BOOTHS) return [...empty, ...activeUnits];
+
+  // A representative per screen tile keeps all regions present at overview zoom.
+  // Using a world-aligned grid avoids changing samples on every pan.
+  const side = Math.floor(Math.sqrt(MAX_VISIBLE_EMPTY_BOOTHS)) - 1;
+  const tiles = new Map<string, BoothUnit>();
+  for (const unit of empty) {
+    const area = joinedByHalf.get(unit.id)?.area ?? unit.hitArea;
+    const x = Math.min(bounds.x + bounds.width, Math.max(bounds.x, area.x + area.width / 2));
+    const y = Math.min(bounds.y + bounds.height, Math.max(bounds.y, area.y + area.height / 2));
+    const key = Math.floor(x * side / bounds.width) + ':' + Math.floor(y * side / bounds.height);
+    if (!tiles.has(key)) tiles.set(key, unit);
+  }
+  return [...tiles.values(), ...activeUnits];
 }
 
 export function partitionFieldMapBooths({
@@ -55,8 +72,8 @@ export function partitionFieldMapBooths({
     const joined = joinedByHalf?.get(unit.id);
     if (joined && unit.id !== joined.halves[0].id) continue;
     const code = joined?.code ?? unit.code;
-    const active = Boolean(joined) || isActive(code, unit, joined);
-    if (!sparse || active) {
+    const active = published && (isActive(code, unit, joined) || joined?.halves.some(half => isActive(half.code, half)));
+    if (!published || active) {
       activeUnits.push(unit);
     }
     if (active) {

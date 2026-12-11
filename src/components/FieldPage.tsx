@@ -531,7 +531,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
           <section className="field-map-section" aria-label="活动地图" hidden={tab !== 'map'}>
             <div className="field-map-tools"><div><MapPin size={15} /><span>{activity ? [activity.venueName, activity.hallName, fixture ? '测试地图' : '已套用'].filter(Boolean).join(' · ') : '东展厅 · 示例'}</span></div><div><button className="field-icon-button" aria-label="缩小地图" disabled={zoom <= 1} onClick={() => stepZoom(-1)}><Minus size={19} /></button><button className="field-fit" onClick={() => { setZoom(1); viewport.current?.scrollTo({ top: 0, left: 0 }); }}>{Math.round(zoom * 100)}%</button><button className="field-icon-button" aria-label="放大地图" disabled={zoom >= maxZoom} onClick={() => stepZoom(1)}><Plus size={19} /></button></div></div>
             <div className="field-map-viewport" ref={viewport}>
-              <FieldMapCanvas map={state.map} zoom={zoom} published={Boolean(activity)} background={activity?.background}
+              <FieldMapCanvas map={state.map} zoom={zoom} published={Boolean(activity)} managed={Boolean(activity)} background={activity?.background}
                 tone={tone} requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
             </div>
             <div className="field-map-legend">{sharedRequests && sharedRequests.status !== 'ready' ? <span><i className="unknown" />共享需求状态未知</span> : <><span><i className="pending" />待记录</span><span><i className="recorded" />已记录</span><span><i className="empty" />无需求</span></>}</div>

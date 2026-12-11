@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MapPin, RefreshCw, Smartphone } from 'lucide-react';
 import { boothHitPolygon } from '../domain/booths.ts';
+import type { BoothUnit } from '../domain/types.ts';
 import { defaultEventMap, loadEventFieldMap, loadEventMaps, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
-import { buildEmptyBoothGridPath, SPARSE_BOOTH_THRESHOLD } from '../lib/field-map-sparse.ts';
+import { SPARSE_BOOTH_THRESHOLD } from '../lib/field-map-sparse.ts';
 import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
 import EventMapSelector from './EventMapSelector.tsx';
 import MapBoothLabels from './MapBoothLabels.tsx';
@@ -22,6 +23,34 @@ type PreviewMap = Awaited<ReturnType<typeof loadEventFieldMap>>;
 
 const BOOTH_LIST_BATCH = 200;
 
+function roundSvgCoord(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+// The Events thumbnail is a single read-only picture without a pan or zoom camera.
+function compactPreviewOutline(units: readonly BoothUnit[], width: number, height: number): string {
+  if (!units.length) return '';
+  const parts = new Array<string>(units.length);
+  for (let i = 0; i < units.length; i++) {
+    const area = units[i].hitArea;
+    const polygon = boothHitPolygon(area);
+    if (polygon) {
+      parts[i] = `M${roundSvgCoord(polygon[0].x * width)} ${roundSvgCoord(polygon[0].y * height)}`
+        + `L${roundSvgCoord(polygon[1].x * width)} ${roundSvgCoord(polygon[1].y * height)}`
+        + `L${roundSvgCoord(polygon[2].x * width)} ${roundSvgCoord(polygon[2].y * height)}Z`;
+    } else {
+      const x = roundSvgCoord(area.x * width);
+      const y = roundSvgCoord(area.y * height);
+      const w = roundSvgCoord(area.width * width);
+      const h = roundSvgCoord(area.height * height);
+      const negW = roundSvgCoord(-area.width * width);
+      parts[i] = `M${x} ${y}h${w}v${h}h${negW}Z`;
+    }
+  }
+  return parts.join('');
+}
+
 function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { mapId: string; mapName: string }) {
   const [data, setData] = useState<PreviewMap>();
   const [failed, setFailed] = useState(false);
@@ -32,7 +61,7 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
   const { width, height } = canvas;
   const compactPath = useMemo(() => {
     if (!data || data.map.units.length <= SPARSE_BOOTH_THRESHOLD) return '';
-    return buildEmptyBoothGridPath(data.map.units, width, height);
+    return compactPreviewOutline(data.map.units, width, height);
   }, [data, width, height]);
 
   useEffect(() => {

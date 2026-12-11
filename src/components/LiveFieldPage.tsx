@@ -3388,9 +3388,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             highlight={mapHighlight} route={routeViewport} backgroundOpacity={preferences.map.backgroundOpacity / 100}
             showPrefixOverride={preferences.map.boothPrefix === 'template' ? undefined : preferences.map.boothPrefix === 'show'}
             requestCount={code => rowsByBooth.get(code)?.length ?? 0}
-            requestLabel={code => {
+            requestLabel={(code, count) => {
               const booth = mapBoothEntry(code);
-              return [booth?.boothName, `${rowsByBooth.get(code)?.length ?? 0} 项需求`].filter(Boolean).join('，');
+              return [booth?.boothName, `${count} 项需求`].filter(Boolean).join('，');
             }}
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}

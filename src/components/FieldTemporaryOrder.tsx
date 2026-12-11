@@ -18,7 +18,7 @@ import {
   type FieldOperation,
 } from '../lib/field-operations.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
-import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldInteger } from '../lib/field-money.ts';
 import { loadTaskEntryCatalog } from '../lib/task-entry.ts';
@@ -515,19 +515,14 @@ export default function FieldTemporaryOrder({
         if (reference !== null) command.referenceUnitPriceMinor = reference;
 
         if (row.images.length) {
-          const uploads: { path: string; prepared: File }[] = [];
-          for (const image of row.images) {
+          const uploads = await Promise.all(row.images.map(async image => {
             const prepared = await getPrepared(image.file, controller.signal, 'default', { hd: row.hdImages });
             const filename = demandImagePath(scope, row.taskId, prepared, image.id).split('/').at(-1);
             const path = [teamId, eventId, physicalBoothId, 'field', row.taskId, filename].join('/');
-            uploads.push({ path, prepared });
-          }
-          for (const { path, prepared } of uploads) {
-            if (!uploaded.current.has(path)) {
-              await uploadPreparedDemandImage(scope, path, prepared, controller.signal);
-              uploaded.current.add(path);
-            }
-          }
+            return { path, file: prepared };
+          }));
+          await uploadPreparedDemandImages(scope, uploads.filter(upload => !uploaded.current.has(upload.path)),
+            controller.signal, path => uploaded.current.add(path));
           command.productImages = uploads.map(upload => upload.path);
           command.temporaryTaskId = row.taskId;
         }
