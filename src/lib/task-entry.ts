@@ -3,7 +3,7 @@ import type { NumberingRule } from '../domain/types.ts';
 import type { BoothExistingProductSource } from './booth-product-catalog.ts';
 import type { BoothTaskNote, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { createDemandImagePreparer, demandImagePath, mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
+import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskManagementScope } from './task-management.ts';
@@ -148,34 +148,25 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   return async function save(draft: TaskEntryDraft, signal: AbortSignal): Promise<string[]> {
-    async function prepareImages(files: File[], profile: DemandImageProfile = 'default', hd?: boolean) {
-      const images: File[] = [];
-      for (const file of files) images.push(await getPrepared(file, signal, profile, { hd }));
-      return images;
+    function prepareImages(files: File[], profile: DemandImageProfile = 'default', hd?: boolean) {
+      return Promise.all(files.map(file => getPrepared(file, signal, profile, { hd })));
     }
-    const preparedDraft: TaskEntryDraft = { ...draft, items: [] };
-    if (draft.catalogImages) {
-      preparedDraft.catalogImages = await prepareImages(draft.catalogImages, draft.catalogImagesHd === false ? 'default' : 'catalog');
-    }
-    if (draft.orderNote) preparedDraft.orderNote = { ...draft.orderNote, images: await prepareImages(draft.orderNote.images, 'default', draft.orderNote.hd) };
-    for (const { productImagesHd, ...item } of draft.items) {
-      preparedDraft.items.push({ ...item, productImages: await prepareImages(item.productImages, 'default', productImagesHd) });
-    }
+    const [catalogImages, noteImages, items] = await Promise.all([
+      draft.catalogImages && prepareImages(draft.catalogImages, draft.catalogImagesHd === false ? 'default' : 'catalog'),
+      draft.orderNote && prepareImages(draft.orderNote.images, 'default', draft.orderNote.hd),
+      Promise.all(draft.items.map(async ({ productImagesHd, ...item }) => ({
+        ...item, productImages: await prepareImages(item.productImages, 'default', productImagesHd),
+      }))),
+    ]);
+    const preparedDraft: TaskEntryDraft = { ...draft, items, catalogImages };
+    if (draft.orderNote && noteImages) preparedDraft.orderNote = { ...draft.orderNote, images: noteImages };
     const current = prepare(preparedDraft);
     attempt = current;
-    const seenPaths = new Set<string>();
-    const pendingUploads = current.uploads.filter(({ path }) => {
-      if (uploaded.has(path) || seenPaths.has(path)) return false;
-      seenPaths.add(path);
-      return true;
-    });
-    await mapWithConcurrency(pendingUploads, UPLOAD_IMAGE_CONCURRENCY, async ({ file, path }) => {
-      await uploadPreparedDemandImage(scope, path, file, signal);
-      uploaded.add(path);
-    }, signal);
+    const pendingUploads = current.uploads.filter(({ path }) => !uploaded.has(path));
+    const verified = await uploadPreparedDemandImages(scope, pendingUploads, signal, path => uploaded.add(path));
     const { client, teamId, eventId, userId } = scope;
     const taskIds = await withFieldRequestDeadline(signal, async deadline => {
-      const bearer = await mapRequestBearer(client, userId, deadline);
+      const bearer = verified ?? await mapRequestBearer(client, userId, deadline);
       const { data, error } = await client.rpc('task_entry_add', {
         p_team_id: teamId, p_event_id: eventId, p_operation_id: current.id, p_command: current.command,
       }).setHeader('Authorization', bearer).abortSignal(deadline);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChevronLeft, ChevronRight, LocateFixed, Minus, Plus } from 'lucide-react';
 import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import { fieldBoothTaskCount } from '../lib/field-map-sparse.ts';
 import { FIELD_MAP_CORNERS, type FieldMapCorner } from '../lib/field-map-preferences.ts';
 import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
@@ -28,6 +29,7 @@ export type FieldMapRouteNav = {
 interface Props {
   map: EventMapSnapshot;
   published?: boolean;
+  managed?: boolean;
   background?: FieldMapBackground;
   backgroundOpacity?: number;
   showPrefixOverride?: boolean;
@@ -37,7 +39,7 @@ interface Props {
   highlight?: (code: string) => string | undefined;
   route?: FieldMapRoute;
   requestCount: (code: string) => number;
-  requestLabel?: (code: string) => string;
+  requestLabel?: (code: string, count: number) => string;
   focusCode?: string;
   focusAliases?: readonly string[];
   activeCodes?: ReadonlySet<string>;
@@ -84,7 +86,7 @@ const interactionAvailable = (element: Element) =>
   element.isConnected && !element.ownerDocument.hidden && !element.closest('[hidden],[inert]');
 
 export default function FieldMapViewport({
-  map, published = true, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
+  map, published = true, managed = false, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
   focusRevision, resetRevision, detailLevel, searchOpen, boothProductRows, active = true, controlsVisible = true,
   showZoomButtons = true, controlsCorner = 'bottom-right', routeNav,
@@ -108,8 +110,10 @@ export default function FieldMapViewport({
   const pinch = useRef<Pinch>(undefined);
   const pendingTap = useRef<Tap>(undefined);
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const actions = useRef({ onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction });
-  actions.current = { onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction };
+  const selectable = (code: string) => !published || managed || fieldBoothTaskCount(code, requestCount, joinedBooths?.get(code)) > 0;
+  // A sync can remove the last task while a tap or a hold is waiting for its timer.
+  const actions = useRef({ selectable, onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction });
+  actions.current = { selectable, onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction };
   const canvasSize = fieldMapCanvasSize(background);
   const canvas = useMemo(() => ({ width: canvasSize.width, height: canvasSize.height }), [canvasSize.width, canvasSize.height]);
   const joinedByHalf = useMemo(() => {
@@ -332,10 +336,11 @@ export default function FieldMapViewport({
     const code = element?.dataset.fieldBooth;
     if (element && code) {
       const matrix = published && element.ownerSVGElement?.getScreenCTM();
-      if (!matrix) return { code, element };
+      if (!matrix) return selectable(code) ? { code, element } : undefined;
       const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
       const booth = hitTestBooth(map, { x: x / canvas.width, y: y / canvas.height });
-      return { code: booth ? joinedByHalf.get(booth.id)?.code ?? booth.code : code, element };
+      const hitCode = booth ? joinedByHalf.get(booth.id)?.code ?? booth.code : code;
+      return selectable(hitCode) ? { code: hitCode, element } : undefined;
     }
     if (!published) return;
     const svg = event.target.closest<SVGSVGElement>('svg.field-map')
@@ -358,7 +363,8 @@ export default function FieldMapViewport({
     if (!Number.isFinite(normX) || !Number.isFinite(normY)) return;
     const booth = hitTestBooth(map, { x: normX, y: normY });
     if (!booth) return;
-    return { code: joinedByHalf.get(booth.id)?.code ?? booth.code, element: svg };
+    const hitCode = joinedByHalf.get(booth.id)?.code ?? booth.code;
+    return selectable(hitCode) ? { code: hitCode, element: svg } : undefined;
   }
 
   function pinchPosition() {
@@ -390,7 +396,7 @@ export default function FieldMapViewport({
       event.timeStamp - previous.at <= doubleDelay && distance(previous.point, point) <= doubleTolerance;
     // A booth can slide away between the two taps. Resolve the second tap in the
     // first map frame as well, without swallowing taps on adjacent original cells.
-    if (nearPrevious && previous.booth && previous.camera !== camera && previous.booth.code !== booth?.code &&
+    if (nearPrevious && previous.booth && selectable(previous.booth.code) && previous.camera !== camera && previous.booth.code !== booth?.code &&
       (!booth || distance(previous.point, point) < movementTolerance)) {
       const original = previous.camera;
       const hit = hitTestBooth(map, { x: (point.x - original.x) / (canvas.width * original.scale),
@@ -407,7 +413,7 @@ export default function FieldMapViewport({
       const target = event.currentTarget;
       const { pointerId, pointerType } = event;
       hold.current = setTimeout(() => {
-        if (press.current !== started || started.phase !== 'tap' || !interactionAvailable(booth.element)) return;
+        if (press.current !== started || started.phase !== 'tap' || !interactionAvailable(booth.element) || !actions.current.selectable(booth.code)) return;
         clearTap();
         started.phase = 'held';
         suppressReleaseClick(target, pointerId, pointerType, 'hold');
@@ -469,6 +475,7 @@ export default function FieldMapViewport({
     if (active.phase !== 'tap' || distance(active.point, point) >= movementTolerance) return;
     if (!active.booth && !active.second && event.timeStamp - active.startedAt >= holdDelay) return;
     const booth = active.booth;
+    if (booth && !selectable(booth.code)) return;
     if (active.second) {
       if (booth && interactionAvailable(booth.element)) {
         actions.current.onMapInteraction?.();
@@ -498,7 +505,7 @@ export default function FieldMapViewport({
   }
 
   const openBooth = useCallback((code: string, element: SVGElement) => {
-    if (!interactionAvailable(element)) return;
+    if (!interactionAvailable(element) || !actions.current.selectable(code)) return;
     cancelInertia();
     actions.current.onMapInteraction?.();
     actions.current.onBoothSingle(code, element);
@@ -546,7 +553,7 @@ export default function FieldMapViewport({
         width: canvas.width * camera.scale, height: canvas.height * camera.scale,
         transform: `translate3d(${camera.x}px,${camera.y}px,0)`, visibility: measured ? undefined : 'hidden',
       }}>
-        <FieldMapCanvas map={map} zoom={1} managed published={published} background={background} backgroundOpacity={backgroundOpacity}
+        <FieldMapCanvas map={map} zoom={1} cameraControlled managed={managed} published={published} background={background} backgroundOpacity={backgroundOpacity}
           showPrefixOverride={showPrefixOverride} labelZoom={mapZoomFromScale(camera.scale, viewport, canvas)} labelScale={measured ? camera.scale : 0}
           viewportBounds={labelViewport} activeCodes={effectiveActiveCodes}
           joinedBooths={joinedBooths} tone={tone} highlight={highlight} route={route}

@@ -1,7 +1,7 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { ManagedTaskEditConflictError, createDemandImagePreparer, demandImagePath, mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
+import { ManagedTaskEditConflictError, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskManagementEditorMode } from './task-management-ux.ts';
@@ -270,40 +270,28 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
   }
 
   return async function save(draft: BoothManagementDraft, physicalBoothId: string, signal: AbortSignal) {
-    async function prepareImages(images: (string | File)[], profile: DemandImageProfile = 'default', hd?: boolean) {
-      const result: (string | File)[] = [];
-      for (const image of images) result.push(typeof image === 'string' ? image : await getPrepared(image, signal, profile, { hd }));
-      return result;
+    function prepareImages(images: (string | File)[], profile: DemandImageProfile = 'default', hd?: boolean) {
+      return Promise.all(images.map(image => typeof image === 'string' ? image : getPrepared(image, signal, profile, { hd })));
     }
     const { catalogImagesHd, ...preparedDraft } = draft;
-    if (draft.catalogImages) {
-      preparedDraft.catalogImages = await prepareImages(draft.catalogImages, catalogImagesHd === false ? 'default' : 'catalog');
-    }
-    if (draft.items) {
-      preparedDraft.items = [];
-      for (const { productImagesHd, noteImagesHd, ...item } of draft.items) {
-        preparedDraft.items.push({ ...item,
-          productImages: item.productImages && await prepareImages(item.productImages, 'default', productImagesHd),
-          noteImages: item.noteImages && await prepareImages(item.noteImages, 'default', noteImagesHd),
-        });
-      }
-    }
+    [preparedDraft.catalogImages, preparedDraft.items] = await Promise.all([
+      draft.catalogImages && prepareImages(draft.catalogImages, catalogImagesHd === false ? 'default' : 'catalog'),
+      draft.items && Promise.all(draft.items.map(async ({ productImagesHd, noteImagesHd, ...item }) => {
+        const [productImages, noteImages] = await Promise.all([
+          item.productImages && prepareImages(item.productImages, 'default', productImagesHd),
+          item.noteImages && prepareImages(item.noteImages, 'default', noteImagesHd),
+        ]);
+        return { ...item, productImages, noteImages };
+      })),
+    ]);
     const current = prepare(preparedDraft, physicalBoothId);
     attempt = current;
-    const seenPaths = new Set<string>();
-    const pendingUploads = current.uploads.filter(({ path }) => {
-      if (uploaded.has(path) || seenPaths.has(path)) return false;
-      seenPaths.add(path);
-      return true;
-    });
-    await mapWithConcurrency(pendingUploads, UPLOAD_IMAGE_CONCURRENCY, async ({ path, file }) => {
-      await uploadPreparedDemandImage(scope, path, file, signal);
-      uploaded.add(path);
-    }, signal);
+    const pendingUploads = current.uploads.filter(({ path }) => !uploaded.has(path));
+    const verified = await uploadPreparedDemandImages(scope, pendingUploads, signal, path => uploaded.add(path));
 
     const savedRevision = await withFieldRequestDeadline(signal, async deadline => {
       const { client, teamId, eventId, userId } = scope;
-      const bearer = await mapRequestBearer(client, userId, deadline);
+      const bearer = verified ?? await mapRequestBearer(client, userId, deadline);
       const { data, error } = await client.rpc(current.command.items?.some(item => item.noteImages) ? 'task_booth_edit_with_order_images' : 'task_booth_edit', {
         p_team_id: teamId, p_event_id: eventId, p_operation_id: current.id, p_command: current.command,
       }).setHeader('Authorization', bearer).abortSignal(deadline);

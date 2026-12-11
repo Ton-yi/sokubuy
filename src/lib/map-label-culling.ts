@@ -10,7 +10,7 @@ export interface LabelViewportBounds {
 
 export const LARGE_MAP_LABEL_THRESHOLD = 200;
 export const MIN_READABLE_EMPTY_LABEL_PX = 5.5;
-export const MAX_NON_PRIORITY_LABELS = 500;
+export const MAX_NON_PRIORITY_LABELS = 1200;
 
 /**
  * Computes a padded SVG-coordinate viewport window for label culling.
@@ -121,18 +121,11 @@ export function selectVisibleBoothLabels(
     return priority.length ? [...priority, ...regular] : regular;
   }
 
-  // Screen-space grid deduplication keeps dense ultra-wide views legible and DOM-bounded.
-  const cellSpan = Math.max(1, 28 / Math.max(0.05, pixelsPerUnit));
-  const occupied = new Set<string>();
-  const kept: MapBoothLabel[] = [...priority];
-  let regularCount = 0;
-  for (let i = 0; i < regular.length && regularCount < maxNonPriority; i++) {
-    const label = regular[i];
-    const key = `${Math.floor(label.x / cellSpan)}:${Math.floor(label.y / cellSpan)}`;
-    if (occupied.has(key)) continue;
-    occupied.add(key);
-    kept.push(label);
-    regularCount++;
+  // Bounded overview previews sample the whole region, independent of the source array's order.
+  regular.sort((a, b) => a.y - b.y || a.x - b.x || a.key.localeCompare(b.key));
+  const kept = [...priority];
+  for (let i = 0; i < maxNonPriority; i++) {
+    kept.push(regular[Math.floor((i + .5) * regular.length / maxNonPriority)]);
   }
   return kept;
 }

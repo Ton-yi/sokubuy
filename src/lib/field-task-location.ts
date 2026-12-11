@@ -6,6 +6,7 @@ import { precompressUploadImage, prepareUploadImage, validateUploadImageInput } 
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { STORAGE_UPLOAD_TIMEOUT_MS, uploadStorageBinary } from './storage-upload.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import { uploadManagedMediaBatch, type MediaUpload } from './media-storage.ts';
 
 export type LocationTask = { taskId: string; version: string };
 export type FieldTaskLocationScope = { client: SupabaseClient; teamId: string; eventId: string; userId: string };
@@ -39,49 +40,8 @@ export class MissingTaskImageError extends Error {}
 export class ManagedTaskEditConflictError extends Error {}
 
 export { STORAGE_UPLOAD_TIMEOUT_MS };
-export const UPLOAD_IMAGE_CONCURRENCY = 3;
+export { mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY } from './upload-concurrency.ts';
 export type DemandImageProfile = 'default' | 'catalog';
-
-/**
- * Runs async `worker` across `items` with a strict upper bound on concurrent workers while
- * preserving exact output ordering. Stops scheduling new items on the first error or abort while
- * letting already-started sibling workers settle cleanly.
- */
-export async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
-  signal?: AbortSignal,
-): Promise<R[]> {
-  signal?.throwIfAborted();
-  if (!items.length) return [];
-  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-  let failed = false;
-  let firstError: unknown;
-
-  async function runWorker() {
-    while (!failed && !signal?.aborted) {
-      const index = nextIndex++;
-      if (index >= items.length) return;
-      try {
-        results[index] = await worker(items[index], index);
-      } catch (cause) {
-        if (!failed) {
-          failed = true;
-          firstError = cause;
-        }
-        return;
-      }
-    }
-  }
-
-  await Promise.all(Array.from({ length: limit }, runWorker));
-  signal?.throwIfAborted();
-  if (failed) throw firstError;
-  return results;
-}
 
 const bucket = 'stallrun-demand-images';
 const extensions = new Map([
@@ -133,6 +93,8 @@ export function createDemandImagePreparer() {
     }
     const cached = cache.get(file);
     if (cached) return cached;
+    // Cold files (paste, imports, or a changed HD option) use the same two slots as picked files.
+    void precompressDemandImage(file, { profile, hd: options?.hd });
     const promise = prepareDemandImage(file, signal, { profile, hd: options?.hd }).catch(error => {
       cache.delete(file);
       throw error;
@@ -140,6 +102,25 @@ export function createDemandImagePreparer() {
     cache.set(file, promise);
     return promise;
   };
+}
+
+/** Pin all uploads to one session. The fresh bearer after the batch can also authorize the save RPC. */
+export async function uploadPreparedDemandImages(
+  scope: FieldTaskLocationScope, uploads: readonly MediaUpload[], signal: AbortSignal,
+  onUploaded?: (path: string) => void,
+) {
+  signal.throwIfAborted();
+  if (!uploads.length) return;
+  const currentBearer = () => withFieldRequestDeadline(signal, active => mapRequestBearer(scope.client, scope.userId, active));
+  const bearer = await currentBearer();
+  try {
+    await uploadManagedMediaBatch(scope.client, bucket, uploads, signal, bearer, onUploaded);
+  } catch (cause) {
+    signal.throwIfAborted();
+    await currentBearer();
+    throw new Error('图片上传未确认。可重试同一次操作。', { cause });
+  }
+  return currentBearer();
 }
 
 export async function uploadPreparedDemandImage(

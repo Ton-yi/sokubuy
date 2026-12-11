@@ -8,12 +8,14 @@ const db = new PGlite({ extensions: { pgcrypto } });
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const skipped = new Set(['20261110133632_optional_purchase_prices.sql', '20261111022807_stallrun_schedule_field_notifications.sql']);
 const targetMigration = '20261211160000_large_map_metadata_and_fast_field_load.sql';
+const perfMigration = '20261212040000_large_map_sql_perf_and_media_batch.sql';
 let stage = 'baseline';
 
 try {
   await loadFieldTestBaseline(db);
   const files = (await readdir(migrations)).sort();
   assert.ok(files.includes(targetMigration), `Missing migration ${targetMigration}`);
+  assert.ok(files.includes(perfMigration), `Missing migration ${perfMigration}`);
   for (const file of files) {
     if (!file.endsWith('.sql') || skipped.has(file)) continue;
     if (file === targetMigration) {
@@ -64,11 +66,41 @@ try {
         $$;
       `);
     }
+    if (file === perfMigration) {
+      stage = 'seed pre-existing published map and historical booth';
+      await db.exec(`
+        do $$
+        declare
+          actor uuid := '10000000-0000-4000-8000-000000000001';
+          team uuid := '10000000-0000-4000-8000-000000000002';
+          hall uuid := '10000000-0000-4000-8000-000000000004';
+          draft uuid := '10000000-0000-4000-8000-000000000005';
+          event uuid := '10000000-0000-4000-8000-000000000006';
+        begin
+          insert into public.events(id, team_id, name) values (event, team, 'Before upgrade');
+          set local role authenticated;
+          perform set_config('request.jwt.claim.sub', actor::text, true);
+          perform set_config('request.jwt.claims', jsonb_build_object('sub', actor, 'is_anonymous', false)::text, true);
+          perform public.set_event_days(team, event, array[date '2099-11-01'], 0);
+          perform public.apply_activity_map_copy_for_day(team, event, hall, draft, 2, 0, gen_random_uuid(), '2099-11-01');
+          reset role;
+        end $$;
+      `);
+      // The current validator rejects historical rows. Reproduce one legacy row
+      // only in PGlite, after the real deferred completeness check has fired.
+      await db.exec(`
+        alter table public.event_booths disable trigger event_booth_snapshot;
+        insert into public.event_booths(team_id, event_id, event_map_id, cell_key, unit_suffix, normalized_booth_code, geometry)
+          select team_id, event_id, event_map_id, cell_key, unit_suffix, 'A-04', geometry
+          from public.event_booths where event_id = '10000000-0000-4000-8000-000000000006' and normalized_booth_code = 'A-03';
+        alter table public.event_booths enable trigger event_booth_snapshot;
+      `);
+    }
     stage = file;
     const raw = await readFile(new URL(file, migrations));
-    if (file === targetMigration) {
-      assert.ok(!raw.includes(13), `${targetMigration} requires LF line endings.`);
-      assert.ok(!raw.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${targetMigration} must omit UTF-8 BOM.`);
+    if (file === targetMigration || file === perfMigration) {
+      assert.ok(!raw.includes(13), `${file} requires LF line endings.`);
+      assert.ok(!raw.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${file} must omit UTF-8 BOM.`);
     }
     await db.exec(raw.toString('utf8'));
   }
@@ -96,6 +128,68 @@ try {
   assert.ok(!verifyBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'verify SQL must omit UTF-8 BOM.');
   const results = await db.exec(verifyBytes.toString('utf8'));
   assert.ok(results.some(({ rows }) => rows.some(row => row.verification)), 'Expected verification summary row.');
+
+  stage = 'verify published map backfill, immutability and replacement';
+  await db.exec(`
+    set plpgsql.check_asserts = on;
+    do $$
+    declare
+      actor uuid := '10000000-0000-4000-8000-000000000001';
+      team uuid := '10000000-0000-4000-8000-000000000002';
+      venue uuid := '10000000-0000-4000-8000-000000000003';
+      hall uuid := '10000000-0000-4000-8000-000000000004';
+      draft uuid := '10000000-0000-4000-8000-000000000005';
+      event uuid := '10000000-0000-4000-8000-000000000006';
+      m public.event_maps;
+      legacy public.event_booths;
+      template jsonb;
+      path text;
+    begin
+      select * into strict m from public.event_maps where event_id = event;
+      select * into strict legacy from public.event_booths where event_id = event and normalized_booth_code = 'A-04';
+      assert m.numbering_rules = m.template_snapshot->'rules';
+      assert not private.task_entry_current_booth(legacy, m);
+      assert (select count(*) = 4 from public.event_booths b where event_id = event and private.task_entry_current_booth(b, m));
+      begin
+        update public.event_booths set is_current_unit = true where id = legacy.id;
+        raise exception 'Booth immutability not restored';
+      exception when sqlstate '55000' then null; end;
+      begin
+        update public.event_maps set numbering_rules = '{}' where id = m.id;
+        raise exception 'Map immutability not restored';
+      exception when sqlstate '55000' then null; end;
+      select jsonb_set(jsonb_set(jsonb_set(file, '{cells,2,number}', '4'), '{cells,0,number}', '5'),
+        '{numbering,splitNumbering}', '"increment"') into strict template
+        from private.map_draft_versions where draft_id = draft and revision = 2;
+      path := format('%s/%s/%s/note/%s-%s.webp', team, event, legacy.id, actor, gen_random_uuid());
+      set local role authenticated;
+      perform set_config('request.jwt.claim.sub', actor::text, true);
+      perform set_config('request.jwt.claims', jsonb_build_object('sub', actor, 'is_anonymous', false)::text, true);
+      begin
+        perform public.media_authorize_upload('stallrun-demand-images', path, 'image/webp', 128);
+        raise exception 'Historical booth accepted an upload';
+      exception when insufficient_privilege then null; end;
+      perform public.save_map_draft(team, null, draft, 2, template,
+        jsonb_build_object('venueId', venue, 'venueName', 'V', 'hallId', hall, 'hallName', 'H'), null, gen_random_uuid());
+      perform public.replace_event_map(team, event, m.id, m.template_version_id, draft, 3, gen_random_uuid());
+      reset role;
+      select * into strict m from public.event_maps where event_id = event;
+      assert m.numbering_rules = m.template_snapshot->'rules' and m.numbering_rules->>'splitNumbering' = 'increment';
+      assert (select bool_and(is_current_unit) and count(*) = 4 from public.event_booths b where event_id = event);
+      assert not exists(select from public.event_booths where event_id = event and (normalized_booth_code = 'A-03' or id = legacy.id));
+      select replace(path, legacy.id::text, b.id::text) into strict path from public.event_booths b
+        where b.event_id = event and b.normalized_booth_code = 'A-04';
+      set local role authenticated;
+      assert public.media_authorize_upload('stallrun-demand-images', path, 'image/webp', 128)->>'status' = 'authorized';
+      reset role;
+    end $$;
+  `);
+
+  stage = 'verify-large-map-sql-perf.sql';
+  const perf = await db.exec(await readFile(new URL('../database/' + stage, import.meta.url), 'utf8'));
+  const measurements = perf.flatMap(({ rows }) => rows.filter(row => row.metric));
+  assert.ok(measurements.length >= 12, 'Missing large-map SQL performance measurements.');
+  console.table(measurements);
 
   stage = 'check PT409 invariant';
   const badConflicts = await db.query(`

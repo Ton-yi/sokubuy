@@ -16,7 +16,6 @@ import {
   MAP_BACKGROUND_MAX_CACHE_BYTES,
 } from '../src/lib/field-image-bytes.ts';
 import {
-  buildEmptyBoothGridPath,
   partitionFieldMapBooths,
   SPARSE_BOOTH_THRESHOLD,
 } from '../src/lib/field-map-sparse.ts';
@@ -221,7 +220,7 @@ test('Entry 1: 14 MiB map background is accepted into durable cache with 60s tim
   assert.equal(downloadCalls, 1, 'Second read of 14 MiB background must hit cache');
 });
 
-test('Sparse DOM & hitTestBooth: 5,330 booths render only active nodes while empty clicks hit with O(1) accuracy', () => {
+test('Sparse DOM & hitTestBooth: 5,330 booths keep only active pins while domain geometry stays accurate', () => {
   const { map } = buildLargeMapFixture(2665);
   assert.ok(map.units.length > SPARSE_BOOTH_THRESHOLD);
 
@@ -239,11 +238,10 @@ test('Sparse DOM & hitTestBooth: 5,330 booths render only active nodes while emp
   assert.equal(partition.sparse, true);
   assert.equal(partition.activeUnits.length, 4, 'Only active booths should become interactive <g> nodes');
 
-  const gridPath = buildEmptyBoothGridPath(map.units, 4000, 3000);
-  assert.ok(gridPath.startsWith('M'), 'Empty booths should collapse into a single SVG path');
-  assert.ok(gridPath.length > 5000);
+  assert.deepEqual(partition.activeCodes, activeSet);
+  assert.deepEqual(partition.activeUnits.map(unit => unit.code), [...activeSet]);
 
-  // Verify hitTestBooth accuracy on empty (non-DOM) booths across the entire 5,330-booth grid and diagonal splits.
+  // Geometry remains available to editors; the live viewport separately enforces task-only interactions.
   const samples = [0, 1, 5, 6, 1234, 1235, 3450, 5328, 5329];
   for (const idx of samples) {
     const unit = map.units[idx];

@@ -270,6 +270,40 @@ function spatialGridForUnits(units: readonly BoothUnit[]): Array<BoothUnit[] | u
   return grid;
 }
 
+/** The camera and point hit tests share one spatial index per immutable map snapshot. */
+export function boothUnitsInBounds(units: readonly BoothUnit[], bounds: Rect): readonly BoothUnit[] {
+  if (bounds.width <= 0 || bounds.height <= 0) return [];
+  const right = bounds.x + bounds.width, bottom = bounds.y + bounds.height;
+  if (bounds.x <= 0 && bounds.y <= 0 && right >= 1 && bottom >= 1) return units;
+  const grid = spatialGridForUnits(units);
+  const result = new Set<BoothUnit>();
+  const lastRow = clampGridCell(bottom), lastCol = clampGridCell(right);
+  for (let row = clampGridCell(bounds.y); row <= lastRow; row++) {
+    for (let col = clampGridCell(bounds.x); col <= lastCol; col++) {
+      const bucket = grid[row * SPATIAL_GRID_DIM + col];
+      if (!bucket) continue;
+      for (const unit of bucket) {
+        const a = unit.hitArea;
+        if (a.x >= right || a.x + a.width <= bounds.x || a.y >= bottom || a.y + a.height <= bounds.y) continue;
+        if (a.diagonal) {
+          // The two triangles share a bounding box. Reflect the x-axis for the opposite seam,
+          // then check the viewport corner furthest into this half against y = x.
+          const forward = a.diagonal.direction === 'diagonal';
+          if (a.diagonal.part === 0) {
+            const left = forward ? bounds.x - a.x : a.x + a.width - right;
+            if ((bottom - a.y) / a.height <= left / a.width) continue;
+          } else {
+            const far = forward ? right - a.x : a.x + a.width - bounds.x;
+            if ((bounds.y - a.y) / a.height >= far / a.width) continue;
+          }
+        }
+        result.add(unit);
+      }
+    }
+  }
+  return [...result];
+}
+
 /** All regions use half-open right/bottom bounds and a single owner for each split seam. */
 export function hitTestBooth(map: EventMapSnapshot, point: Point): BoothUnit | undefined {
   assertDomain(Number.isFinite(point.x) && Number.isFinite(point.y), 'INVALID_GEOMETRY', '点击坐标无效。');

@@ -4,7 +4,7 @@ import { ImagePlus, Trash2 } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
-import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, saveTaskLocation, signDemandImages, uploadPreparedDemandImage,
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, saveTaskLocation, signDemandImages, uploadPreparedDemandImages,
   type FieldTaskLocationCommand, type FieldTaskLocationScope, type LocationTask } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
@@ -140,18 +140,13 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     setError('');
     try {
       if (type === 'relocate' && picturesChanged) {
-        const paths: string[] = [];
-        const uploads = [];
-        for (const picture of pictures) {
-          if (picture.file) {
-            const prepared = await getPrepared(picture.file, lifetime.signal, 'default', { hd: hdImages });
-            const path = demandImagePath(scope, initialItems[0].taskId, prepared, picture.value);
-            paths.push(path);
-            uploads.push({ path, prepared });
-          } else paths.push(picture.value);
-        }
-        for (const { path, prepared } of uploads) await uploadPreparedDemandImage(scope, path, prepared, lifetime.signal);
-        command.productImages = paths;
+        const entries = await Promise.all(pictures.map(async picture => {
+          if (!picture.file) return picture.value;
+          const file = await getPrepared(picture.file, lifetime.signal, 'default', { hd: hdImages });
+          return { path: demandImagePath(scope, initialItems[0].taskId, file, picture.value), file };
+        }));
+        await uploadPreparedDemandImages(scope, entries.filter(item => typeof item !== 'string'), lifetime.signal);
+        command.productImages = entries.map(item => typeof item === 'string' ? item : item.path);
       }
       await withFieldRequestDeadline(lifetime.signal, signal => saveTaskLocation(scope, command, id, signal));
       if (!lifetime.signal.aborted) onSaved(type);

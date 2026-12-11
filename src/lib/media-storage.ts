@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withFieldRequestDeadline } from './field-operations.ts';
+import { mapWithConcurrency, UPLOAD_IMAGE_CONCURRENCY } from './upload-concurrency.ts';
 
 export const STORAGE_UPLOAD_TIMEOUT_MS = 60_000;
 
@@ -57,14 +58,15 @@ async function uploadLegacyBinary(
   }, options.timeoutMs ?? STORAGE_UPLOAD_TIMEOUT_MS);
 }
 
-type GatewayResult = {
+type ListedMedia = { logical_path: string; byte_size: number };
+type GatewayResult<Item = ListedMedia> = {
   mode?: string; status?: string; uploadId?: string; putUrl?: string; headers?: Record<string, string>;
-  items?: { logical_path: string; byte_size: number }[]; nextCursor?: string | null; hasMore?: boolean;
+  items?: Item[]; nextCursor?: string | null; hasMore?: boolean;
   urls?: Record<string, string>; fallbackPaths?: string[]; objects?: { logical_path: string; created_at: string; byte_size: number }[]
 };
-const fallback: GatewayResult = { mode: 'supabase_fallback' };
+const fallback = { mode: 'supabase_fallback' };
 
-async function gateway(client: SupabaseClient | null, body: Record<string, unknown>, signal?: AbortSignal, bearer?: string): Promise<GatewayResult> {
+async function gateway<Item = ListedMedia>(client: SupabaseClient | null, body: Record<string, unknown>, signal?: AbortSignal, bearer?: string): Promise<GatewayResult<Item>> {
   signal?.throwIfAborted();
   if (!client || !/^https?:\/\//.test(String(client['functionsUrl'] ?? client['supabaseUrl'] ?? '')) || !client.functions?.invoke) return fallback;
   const { data, error } = await client.functions.invoke('media-storage-gateway', { body, signal, headers: bearer ? { Authorization: bearer } : undefined });
@@ -72,6 +74,11 @@ async function gateway(client: SupabaseClient | null, body: Record<string, unkno
   if (error) {
     // Staged rollout: the Supabase relay explicitly reports a missing function.
     const response = error.context;
+    if (response instanceof Response && response.status === 400 &&
+      (body.action === 'prepare_upload_batch' || body.action === 'finalize_upload_batch')) {
+      const detail = await response.clone().json().catch(() => null);
+      if (detail?.error === 'Invalid upload action') return { mode: 'single_uploads' };
+    }
     if (response instanceof Response && response.status === 404) {
       const body = await response.clone().json().catch(() => null);
       if (body?.code === 'NOT_FOUND') return fallback;
@@ -108,6 +115,14 @@ function isGatewayConflict(error: unknown): boolean {
   return status === 409 || String(statusCode) === '409';
 }
 
+async function putReservedMedia(url: string, file: Blob, headers: Record<string, string> | undefined, signal: AbortSignal, timeoutMs = STORAGE_UPLOAD_TIMEOUT_MS) {
+  await withFieldRequestDeadline(signal, async deadline => {
+    const response = await fetch(url, { method: 'PUT', body: file, headers, signal: deadline, redirect: 'error', credentials: 'omit' });
+    // An immutable PUT can have succeeded before its acknowledgement reached the browser.
+    if (!response.ok && response.status !== 412) throw new Error('图片上传未确认。');
+  }, timeoutMs);
+}
+
 export async function uploadManagedMedia(client: SupabaseClient, bucket: string, path: string, file: Blob, signal?: AbortSignal, options: StorageUploadOptions = {}) {
   if (!bucket.startsWith('stallrun-')) return uploadLegacyBinary(client, bucket, path, file, signal, options);
   const bearer = options.headers?.Authorization;
@@ -131,11 +146,7 @@ export async function uploadManagedMedia(client: SupabaseClient, bucket: string,
   if (prepared.mode !== 's3' || !prepared.putUrl || !prepared.uploadId) throw new Error('Invalid upload reservation');
   const { putUrl, uploadId } = prepared;
   try {
-    await withFieldRequestDeadline(active, async deadline => {
-      const response = await fetch(putUrl, { method: 'PUT', body: file, headers: prepared.headers, signal: deadline, redirect: 'error', credentials: 'omit' });
-      // An immutable PUT can have succeeded before its acknowledgement reached the browser.
-      if (!response.ok && response.status !== 412) throw new Error('图片上传未确认。');
-    }, options.timeoutMs ?? STORAGE_UPLOAD_TIMEOUT_MS);
+    await putReservedMedia(putUrl, file, prepared.headers, active, options.timeoutMs);
   } catch (cause) {
     const cleanup = gateway(client, { action: 'abort_upload', uploadId }, AbortSignal.timeout(5_000), bearer).catch(() => { });
     if (!active.aborted) await cleanup;
@@ -143,6 +154,91 @@ export async function uploadManagedMedia(client: SupabaseClient, bucket: string,
   }
   const result = await withFieldRequestDeadline(active, deadline => gateway(client, { action: 'finalize_upload', uploadId }, deadline, bearer));
   if (result.status !== 'ready') throw new Error('图片上传未确认。');
+}
+
+export type MediaUpload = { path: string; file: File };
+type BatchResult = { mode?: string; status?: number | string; uploadId?: string; putUrl?: string; headers?: Record<string, string> };
+const MAX_UPLOAD_BATCH = 20;
+
+/** The server returns one result per input, in order. Keep each confirmed path for retries. */
+export async function uploadManagedMediaBatch(
+  client: SupabaseClient, bucket: string, uploads: readonly MediaUpload[], signal: AbortSignal,
+  bearer: string, onUploaded: (path: string) => void = () => {},
+) {
+  const options = { headers: { Authorization: bearer }, upsert: false };
+  const invoke = (body: Record<string, unknown>) =>
+    withFieldRequestDeadline(signal, deadline => gateway<BatchResult>(client, body, deadline, bearer));
+  const unique = [...new Map(uploads.map(item => [item.path, item])).values()];
+  for (let offset = 0; offset < unique.length; offset += MAX_UPLOAD_BATCH) {
+    const batch = unique.slice(offset, offset + MAX_UPLOAD_BATCH);
+    const prepared = await invoke({ action: 'prepare_upload_batch', items: batch.map(({ path, file }) =>
+      ({ bucket, path, mimeType: file.type, byteSize: file.size })) });
+    if (prepared.mode === 'single_uploads' || prepared.mode === 'supabase_fallback') {
+      const upload = prepared.mode === 'single_uploads' ? uploadManagedMedia : uploadLegacyBinary;
+      await mapWithConcurrency(batch, UPLOAD_IMAGE_CONCURRENCY, async ({ path, file }) => {
+        await upload(client, bucket, path, file, signal, options);
+        onUploaded(path);
+      }, signal);
+      continue;
+    }
+
+    const reservations = Array.isArray(prepared.items) ? prepared.items : [];
+    const unconfirmed = new Set(reservations.flatMap(item =>
+      item?.mode === 's3' && item.uploadId ? [item.uploadId] : []));
+    let failed = false;
+    try {
+      if (reservations.length !== batch.length) throw new Error('Invalid upload reservations');
+      const put = await mapWithConcurrency(batch, UPLOAD_IMAGE_CONCURRENCY, async ({ path, file }, index) => {
+        const item = reservations[index];
+        try {
+          if (item.mode === 's3' && item.putUrl && item.uploadId) {
+            await putReservedMedia(item.putUrl, file, item.headers, signal);
+            return { path, uploadId: item.uploadId };
+          }
+          if (item.mode === 'supabase_fallback') {
+            await uploadLegacyBinary(client, bucket, path, file, signal, options);
+          } else if (item.status === 409) {
+            // A sibling may have just closed a stale reservation. Retry only this path.
+            await waitAbortable(250, signal);
+            await uploadManagedMedia(client, bucket, path, file, signal, options);
+          } else if (item.mode !== 'already_exists') {
+            throw new Error('Invalid upload reservation');
+          }
+          onUploaded(path);
+        } catch {
+          failed = true;
+        }
+      }, signal);
+      const sent = put.filter(item => item !== undefined);
+      if (sent.length) {
+        const uploadIds = sent.map(item => item.uploadId);
+        // Once verification is in flight, an ambiguous timeout can mean the object
+        // is already ready. Leave those ids for the idempotent reservation retry.
+        for (const id of uploadIds) unconfirmed.delete(id);
+        const finalized = await invoke({ action: 'finalize_upload_batch', uploadIds });
+        const results = finalized.mode === 'single_uploads'
+          ? await mapWithConcurrency(uploadIds, UPLOAD_IMAGE_CONCURRENCY, async uploadId => {
+            try { return await invoke({ action: 'finalize_upload', uploadId }); }
+            catch { return undefined; }
+          }, signal)
+          : finalized.items;
+        if (!Array.isArray(results) || results.length !== sent.length) throw new Error('Invalid upload confirmations');
+        sent.forEach(({ path, uploadId }, i) => {
+          if (results[i]?.status === 'ready') onUploaded(path);
+          else {
+            failed = true;
+            if (results[i]?.status === 422) unconfirmed.add(uploadId);
+          }
+        });
+      }
+      if (failed) throw new Error('图片上传未确认。');
+    } finally {
+      // Include reservations whose PUT never started. Cancellation must not cancel cleanup.
+      const cleanup = Promise.allSettled([...unconfirmed].map(uploadId =>
+        gateway(client, { action: 'abort_upload', uploadId }, AbortSignal.timeout(5_000), bearer)));
+      if (!signal.aborted) await cleanup;
+    }
+  }
 }
 
 // AWS signs absolute deadlines. A shorter configured TTL must also bound UI caches.
@@ -161,8 +257,8 @@ export function mediaUrlExpiresAt(url: string): number | undefined {
   } catch { /* Relative legacy URLs use the caller's normal cache lifetime. */ }
 }
 
-async function readBatch(client: SupabaseClient, bucket: string, paths: string[], expiresIn: number, signal?: AbortSignal, bearer?: string) {
-  const result = await gateway(client, { action: 'sign_reads', bucket, paths, expiresIn }, signal, bearer);
+async function readBatch(client: SupabaseClient, bucket: string, paths: string[], expiresIn: number, signal?: AbortSignal, bearer?: string, directS3 = false) {
+  const result = await gateway(client, { action: 'sign_reads', bucket, paths, expiresIn, ...(directS3 ? { directS3 } : {}) }, signal, bearer);
   return { urls: result.urls ?? {}, legacy: result.mode === 'supabase_fallback' ? paths : (result.fallbackPaths ?? []).filter(p => paths.includes(p)) };
 }
 export async function signManagedMediaPaths(client: SupabaseClient, bucket: string, paths: readonly string[], expiresIn = 300, signal?: AbortSignal, bearer?: string) {
@@ -182,7 +278,7 @@ export async function signManagedMediaPaths(client: SupabaseClient, bucket: stri
 }
 
 export async function downloadManagedMediaBlob(client: SupabaseClient, bucket: string, path: string, signal?: AbortSignal, bearer?: string): Promise<Blob> {
-  const { urls, legacy } = await readBatch(client, bucket, [path], 300, signal, bearer);
+  const { urls, legacy } = await readBatch(client, bucket, [path], 300, signal, bearer, true);
   if (Object.hasOwn(urls, path)) {
     const response = await fetch(urls[path], { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
     if (response.ok) return response.blob();

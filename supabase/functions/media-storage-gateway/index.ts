@@ -63,6 +63,106 @@ async function abort(service: SupabaseClient, config: S3, args: Record<string, u
   }
 }
 
+type UploadItem = { bucket: string; path: string; mimeType: string; byteSize: number; sha256?: string | null };
+type UploadContext = { client: SupabaseClient; service: SupabaseClient; config: MediaConfig; owner: string };
+
+function validUpload(value: unknown): value is UploadItem {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<UploadItem>;
+  return typeof item.bucket === 'string' && item.bucket.length > 0 &&
+    typeof item.path === 'string' && item.path.length > 0 && item.path.length <= 1024 &&
+    typeof item.mimeType === 'string' && item.mimeType.length > 0 &&
+    typeof item.byteSize === 'number' && Number.isSafeInteger(item.byteSize) && item.byteSize > 0 &&
+    (item.sha256 == null || (typeof item.sha256 === 'string' && /^[0-9a-f]{64}$/.test(item.sha256)));
+}
+
+function validUploadId(value: unknown): value is string {
+  return typeof value === 'string' && uuid.test(value);
+}
+
+function readBatch<T>(value: unknown, valid: (item: unknown) => item is T, identity: (item: T) => string): T[] {
+  if (!Array.isArray(value) || !value.length || value.length > 20 || !value.every(valid) ||
+    new Set(value.map(identity)).size !== value.length) throw new MediaError(400, 'Invalid upload batch');
+  return value;
+}
+
+function mediaFailure(cause: unknown) {
+  return cause instanceof MediaError ? { status: cause.status, error: cause.message }
+    : { status: 503, error: 'Media service unavailable' };
+}
+
+async function runBatch<T>(rows: T[], process: (row: T) => Promise<unknown>) {
+  // Keep RPC / S3 concurrency bounded. A failed item must not hide sibling reservations from the client.
+  const items = new Array<unknown>(rows.length);
+  let next = 0;
+  async function worker() {
+    while (next < rows.length) {
+      const index = next++;
+      try { items[index] = await process(rows[index]); }
+      catch (cause) { items[index] = mediaFailure(cause); }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(rows.length, 4) }, worker));
+  return { items };
+}
+
+async function prepareUpload({ client, service, config, owner }: UploadContext, { bucket, path, mimeType, byteSize, sha256 }: UploadItem) {
+  const args = { p_bucket: bucket, p_path: path, p_mime_type: mimeType, p_byte_size: byteSize, p_sha256: sha256 ?? null };
+  const authorization = await mediaRpc(client, 'media_authorize_upload', args);
+  if (authorization.status === 'already_exists') return { mode: 'already_exists' };
+  if (authorization.status !== 'authorized' || authorization.ownerId !== owner) throw new MediaError(403, 'Access denied');
+  if (config.provider === 'supabase') return { mode: 'supabase_fallback' };
+  const key = buildMediaObjectKey(config.prefix, bucket, path);
+  const registerArgs = {
+    ...args, p_owner_id: owner, p_storage_bucket: config.bucket,
+    p_object_key: key, p_region: config.region, ...scopeFor(bucket, path)
+  };
+  let pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
+  if (pending.status === 'cleanup_required') {
+    try {
+      await abort(service, config, { p_upload_id: pending.id, p_owner_id: pending.owner_id });
+    } catch (cause) {
+      // A concurrent abort or finalize can close the stale row before our cleanup.
+      if (!(cause instanceof MediaError && cause.status === 409)) throw cause;
+    }
+    // Re-registration is authoritative even if deletion was still pending when we checked.
+    pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
+    if (pending.status === 'cleanup_required') throw new MediaError(409, 'Previous upload cleanup is still pending');
+  }
+  if (pending.status === 'already_exists') return { mode: 'already_exists' };
+  if (pending.status !== 'pending' || typeof pending.id !== 'string') throw new MediaError(409, 'Upload reservation is unavailable');
+  const uploadId = pending.id;
+  try {
+    const putUrl = await presignS3PutUrl({ config, key, contentType: mimeType, contentLength: byteSize, uploadId });
+    return { mode: 's3', uploadId, putUrl, headers: { 'content-type': mimeType, 'if-none-match': '*', 'x-amz-meta-upload-id': uploadId } };
+  } catch (cause) {
+    // No URL or reservation ID reached the client, so only the gateway can clean up here.
+    await abort(service, config, { p_upload_id: uploadId, p_owner_id: owner }).catch(() => {});
+    throw cause;
+  }
+}
+
+async function finishUpload(service: SupabaseClient, config: S3, owner: string, uploadId: string, action: 'finalize_upload' | 'abort_upload') {
+  const args = { p_upload_id: uploadId, p_owner_id: owner };
+  const row = await mediaRpc(service, 'media_get_upload', args);
+  if (!row || row.id !== uploadId || row.owner_id !== owner) throw new MediaError(403, 'Upload unavailable');
+  if (action === 'abort_upload') {
+    if (row.status !== 'pending' && !(row.status === 'aborted' && !row.storage_deleted_at)) throw new MediaError(409, 'Upload is already complete');
+    const removed = await abort(service, config, args);
+    return { status: 'aborted', cleanupPending: !removed };
+  }
+  if (row.status === 'ready') return { status: 'ready' };
+  const key = storedKey(config, row);
+  if (row.status !== 'pending') throw new MediaError(409, 'Upload is already closed');
+  const head = await s3HeadObject({ config, key });
+  if (!head.exists || head.contentLength !== Number(row.byte_size) || head.contentType !== row.mime_type || head.uploadId !== row.id) {
+    await abort(service, config, args);
+    throw new MediaError(422, 'Uploaded object failed verification');
+  }
+  await mediaRpc(service, 'media_finalize_upload', { ...args, p_verified_byte_size: head.contentLength, p_etag: head.etag });
+  return { status: 'ready' };
+}
+
 export function createMediaGatewayHandler({ config, service, caller }: Gateway) {
   return async (request: Request) => {
     try {
@@ -70,7 +170,7 @@ export function createMediaGatewayHandler({ config, service, caller }: Gateway) 
       if (request.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
       const body = await readBody(request);
       if (!body || typeof body.action !== 'string') throw new MediaError(400, 'Invalid media request');
-      const { action, bucket, path, paths } = body;
+      const { action, bucket, paths } = body;
       if (['sign_reads', 'discard_draft', 'sign_portal_notice_reads'].includes(action) &&
         (!Array.isArray(paths) || paths.length > 100 || paths.some(path => typeof path !== 'string' || !path || path.length > 1024))) {
         throw new MediaError(400, 'Invalid media paths');
@@ -86,51 +186,21 @@ export function createMediaGatewayHandler({ config, service, caller }: Gateway) 
       const { data, error } = await client.auth.getUser(jwt);
       if (error || !data.user) throw new MediaError(401, 'Authentication required');
       const owner = data.user.id;
-      if (action === 'prepare_upload') {
-        if (typeof path !== 'string' || typeof bucket !== 'string' || typeof body.mimeType !== 'string' || !Number.isSafeInteger(body.byteSize)) throw new MediaError(400, 'Invalid media path');
-        const args = { p_bucket: bucket, p_path: path, p_mime_type: body.mimeType, p_byte_size: body.byteSize, p_sha256: body.sha256 ?? null };
-        const authorization = await mediaRpc(client, 'media_authorize_upload', args);
-        if (authorization.status === 'already_exists') return reply({ mode: 'already_exists' });
-        if (authorization.status !== 'authorized' || authorization.ownerId !== owner) throw new MediaError(403, 'Access denied');
-        if (config.provider === 'supabase') return reply({ mode: 'supabase_fallback' });
-        const key = buildMediaObjectKey(config.prefix, bucket, path);
-        const registerArgs = {
-          ...args, p_owner_id: owner, p_storage_bucket: config.bucket,
-          p_object_key: key, p_region: config.region, ...scopeFor(bucket, path)
-        };
-        let pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
-        if (pending.status === 'cleanup_required') {
-          let cleaned = false;
-          let racedClosed = false;
-          try {
-            cleaned = await abort(service, config, { p_upload_id: pending.id, p_owner_id: pending.owner_id });
-          } catch (cause) {
-            // Concurrent abort_upload or finalize_upload can finish closing the stale row first.
-            if (cause instanceof MediaError && cause.status === 409) racedClosed = true;
-            else throw cause;
-          }
-          if (!cleaned && !racedClosed) {
-            const retryPending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
-            if (retryPending.status === 'already_exists') return reply({ mode: 'already_exists' });
-            if (retryPending.status === 'pending' && typeof retryPending.id === 'string') {
-              pending = retryPending;
-            } else {
-              throw new MediaError(409, 'Previous upload cleanup is still pending');
-            }
-          } else {
-            pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
-          }
+      if (action === 'prepare_upload' || action === 'prepare_upload_batch') {
+        const context = { client, service, config, owner };
+        if (action === 'prepare_upload') {
+          if (!validUpload(body)) throw new MediaError(400, 'Invalid media path');
+          return reply(await prepareUpload(context, body));
         }
-        if (pending.status === 'already_exists') return reply({ mode: 'already_exists' });
-        if (pending.status !== 'pending' || typeof pending.id !== 'string') throw new MediaError(409, 'Upload reservation is unavailable');
-        const putUrl = await presignS3PutUrl({ config, key, contentType: body.mimeType, contentLength: body.byteSize, uploadId: pending.id });
-        return reply({ mode: 's3', uploadId: pending.id, putUrl, headers: { 'content-type': body.mimeType, 'if-none-match': '*', 'x-amz-meta-upload-id': pending.id } });
+        const items = readBatch(body.items, validUpload, item => JSON.stringify([item.bucket, item.path]));
+        return reply(await runBatch(items, item => prepareUpload(context, item)));
       }
       if (action === 'sign_reads') {
-        const result = await mediaRpc(client, 'media_authorize_reads', { p_bucket: bucket, p_paths: paths });
-        const expiresIn = body.expiresIn;
+        const { expiresIn, directS3 } = body;
         if (expiresIn !== undefined && (!Number.isSafeInteger(expiresIn) || expiresIn < 1)) throw new MediaError(400, 'Invalid expiry');
-        return reply(await signResult(config, result, expiresIn));
+        if (directS3 !== undefined && typeof directS3 !== 'boolean') throw new MediaError(400, 'Invalid media delivery option');
+        const result = await mediaRpc(client, 'media_authorize_reads', { p_bucket: bucket, p_paths: paths });
+        return reply(await signResult(config, result, expiresIn, directS3));
       }
       if (action === 'list_event_field_photos') {
         return reply(await mediaRpc(client, 'media_list_event_field_photos', {
@@ -149,28 +219,17 @@ export function createMediaGatewayHandler({ config, service, caller }: Gateway) 
         const claimed = await discardClaimed(service, config, bucket, approved);
         return reply({ fallbackPaths: claimed.fallbackPaths });
       }
-      if (!['finalize_upload', 'abort_upload'].includes(action) || typeof body.uploadId !== 'string' || !uuid.test(body.uploadId)) throw new MediaError(400, 'Invalid upload action');
+      if (action === 'finalize_upload_batch') {
+        const ids = readBatch(body.uploadIds, validUploadId, id => id.toLowerCase());
+        if (config.provider !== 's3') throw new MediaError(503, 'Media storage unavailable');
+        return reply(await runBatch(ids, id => finishUpload(service, config, owner, id.toLowerCase(), 'finalize_upload')));
+      }
+      if (!['finalize_upload', 'abort_upload'].includes(action) || !validUploadId(body.uploadId)) throw new MediaError(400, 'Invalid upload action');
       if (config.provider !== 's3') throw new MediaError(503, 'Media storage unavailable');
-      const args = { p_upload_id: body.uploadId, p_owner_id: owner };
-      const row = await mediaRpc(service, 'media_get_upload', args);
-      if (!row || row.id !== body.uploadId || row.owner_id !== owner) throw new MediaError(403, 'Upload unavailable');
-      if (action === 'abort_upload') {
-        if (row.status !== 'pending' && !(row.status === 'aborted' && !row.storage_deleted_at)) throw new MediaError(409, 'Upload is already complete');
-        const removed = await abort(service, config, args);
-        return reply({ status: 'aborted', cleanupPending: !removed });
-      }
-      if (row.status === 'ready') return reply({ status: 'ready' });
-      const key = storedKey(config, row);
-      if (row.status !== 'pending') throw new MediaError(409, 'Upload is already closed');
-      const head = await s3HeadObject({ config, key });
-      if (!head.exists || head.contentLength !== Number(row.byte_size) || head.contentType !== row.mime_type || head.uploadId !== row.id) {
-        await abort(service, config, args);
-        throw new MediaError(422, 'Uploaded object failed verification');
-      }
-      await mediaRpc(service, 'media_finalize_upload', { ...args, p_verified_byte_size: head.contentLength, p_etag: head.etag });
-      return reply({ status: 'ready' });
+      return reply(await finishUpload(service, config, owner, body.uploadId.toLowerCase(), action));
     } catch (cause) {
-      return cause instanceof MediaError ? reply({ error: cause.message }, cause.status) : reply({ error: 'Media service unavailable' }, 503);
+      const { status, error } = mediaFailure(cause);
+      return reply({ error }, status);
     }
   };
 }

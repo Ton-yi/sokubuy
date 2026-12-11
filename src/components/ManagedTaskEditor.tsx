@@ -13,8 +13,8 @@ import { inlineAddSubmitButtonLabel, taskEntryAmount } from '../lib/task-managem
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
-  checkDemandImageInput, demandImagePath, ManagedTaskEditConflictError, mapWithConcurrency, MissingTaskImageError,
-  precompressDemandImage, prepareDemandImage, saveTaskLocation, UPLOAD_IMAGE_CONCURRENCY, uploadPreparedDemandImage,
+  checkDemandImageInput, createDemandImagePreparer, demandImagePath, ManagedTaskEditConflictError, MissingTaskImageError,
+  precompressDemandImage, saveTaskLocation, uploadPreparedDemandImages,
   type ManagedTaskEditCommand,
 } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
@@ -324,31 +324,21 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
     if (booth.nameChangeUnconfirmed) throw new Error('请先确认更新社团名。');
     if (targetLocked || (locationLocked && (locationChanged || nameChanged))) throw new Error('此任务的位置受结算保护。');
     const steps: SaveStep[] = [];
-    const uploads = new Map<File, { path: string; prepared: File; uploaded: boolean }>();
+    const uploads = new Map<File, { path: string; file: File }>();
+    const uploaded = new Set<string>();
+    const getPrepared = createDemandImagePreparer();
     async function uploadPictures(images: ManagementPicture[], signal: AbortSignal) {
-      const paths: string[] = [];
-      const toUpload: { path: string; prepared: File; entry: { path: string; prepared: File; uploaded: boolean } }[] = [];
-      const seenPaths = new Set<string>();
-      for (const image of images) {
-        if (typeof image === 'string') { paths.push(image); continue; }
-        let upload = uploads.get(image);
-        if (!upload) {
-          const prepared = await prepareDemandImage(image, signal, { hd: productImagesHd });
-          const path = demandImagePath(scope, row.taskId, prepared, operationId());
-          upload = { path, prepared, uploaded: false };
-          uploads.set(image, upload);
-        }
-        paths.push(upload.path);
-        if (!upload.uploaded && !seenPaths.has(upload.path)) {
-          seenPaths.add(upload.path);
-          toUpload.push({ path: upload.path, prepared: upload.prepared, entry: upload });
-        }
-      }
-      await mapWithConcurrency(toUpload, UPLOAD_IMAGE_CONCURRENCY, async ({ path, prepared, entry }) => {
-        await uploadPreparedDemandImage(scope, path, prepared, signal);
-        entry.uploaded = true;
-      }, signal);
-      return paths;
+      const files = [...new Set(images.filter(image => typeof image !== 'string'))];
+      const entries = await Promise.all(files.map(async image => {
+        const existing = uploads.get(image);
+        if (existing) return existing;
+        const file = await getPrepared(image, signal, 'default', { hd: productImagesHd });
+        const entry = { file, path: demandImagePath(scope, row.taskId, file, operationId()) };
+        uploads.set(image, entry);
+        return entry;
+      }));
+      await uploadPreparedDemandImages(scope, entries.filter(entry => !uploaded.has(entry.path)), signal, path => uploaded.add(path));
+      return images.map(image => typeof image === 'string' ? image : uploads.get(image)!.path);
     }
 
     const plan = resolveManagedTaskSavePlan({
@@ -461,7 +451,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
           if (rev) lastRevision = rev;
         } catch (cause) {
           if (cause instanceof MissingTaskImageError) {
-            for (const upload of uploads.values()) upload.uploaded = false;
+            uploaded.clear();
           }
           throw cause;
         }

@@ -10,7 +10,7 @@ import {
   fieldRouteSegmentShapes,
   type FieldMapRoute,
 } from '../lib/field-route-map.ts';
-import { buildEmptyBoothGridPath, partitionFieldMapBooths } from '../lib/field-map-sparse.ts';
+import { fieldBoothTaskCount, partitionFieldMapBooths, visibleFieldMapBooths } from '../lib/field-map-sparse.ts';
 import type { LabelViewportBounds } from '../lib/map-label-culling.ts';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
@@ -47,10 +47,12 @@ interface Props {
   background?: FieldMapBackground;
   tone: (code: string) => string;
   requestCount: (code: string) => number;
-  requestLabel?: (code: string) => string;
+  requestLabel?: (code: string, count: number) => string;
   joinedBooths?: ReadonlyMap<string, FieldJoinedBooth>;
   open: (code: string, opener: SVGElement) => void;
   managed?: boolean;
+  /** Pointer gestures belong to the camera, independently of whether empty booths are selectable. */
+  cameraControlled?: boolean;
   highlight?: (code: string) => string | undefined;
   route?: FieldMapRoute;
   backgroundOpacity?: number;
@@ -59,7 +61,7 @@ interface Props {
   activeCodes?: ReadonlySet<string>;
 }
 
-type BoothTargetsProps = Pick<Props, 'map' | 'published' | 'tone' | 'requestCount' | 'requestLabel' | 'open' | 'managed' | 'highlight'> & {
+type BoothTargetsProps = Pick<Props, 'map' | 'published' | 'tone' | 'requestCount' | 'requestLabel' | 'open' | 'managed' | 'cameraControlled' | 'highlight'> & {
   units: readonly BoothUnit[];
   width: number; height: number; joinedByHalf: ReadonlyMap<string, FieldJoinedBooth>;
   routeCodes?: ReadonlySet<string>;
@@ -67,30 +69,31 @@ type BoothTargetsProps = Pick<Props, 'map' | 'published' | 'tone' | 'requestCoun
 };
 
 const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, height, joinedByHalf, published, tone,
-  requestCount, requestLabel, open, managed, highlight, routeCodes, currentRouteCode }: BoothTargetsProps) {
+  requestCount, requestLabel, open, managed, cameraControlled, highlight, routeCodes, currentRouteCode }: BoothTargetsProps) {
 
   function clickBooth(event: MouseEvent<SVGGElement>, code: string) {
-    if (managed && event.detail > 0) return;
+    if (cameraControlled && event.detail > 0) return;
     const transform = published && event.detail > 0 ? event.currentTarget.ownerSVGElement?.getScreenCTM() : null;
     if (!transform) { open(code, event.currentTarget); return; }
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
     // The domain geometry also resolves points on the shared diagonal seam.
     const hit = hitTestBooth(map, { x: point.x / width, y: point.y / height });
-    if (hit) open(joinedByHalf.get(hit.id)?.code ?? hit.code, event.currentTarget);
+    if (!hit) return;
+    const joined = joinedByHalf.get(hit.id);
+    const hitCode = joined?.code ?? hit.code;
+    if (managed || fieldBoothTaskCount(hitCode, requestCount, joined) > 0) open(hitCode, event.currentTarget);
   }
-
-  const painted = Boolean(managed || routeCodes);
 
   function shape(unit: BoothUnit, fill: string | undefined, paint: FieldMapHighlightPaint | undefined) {
     const area = unit.hitArea;
     const polygon = boothHitPolygon(area);
     // The frame color travels as custom properties so stylesheet hover/focus strokes still win.
-    const style: CSSProperties | undefined = painted ? paint ? {
+    const style: CSSProperties | undefined = paint ? {
       fill: paint.fill,
       '--field-highlight-stroke': paint.stroke,
       '--field-highlight-stroke-opacity': paint.strokeOpacity.toFixed(2),
-    } as CSSProperties : { fill: fill ?? 'transparent' } : undefined;
-    const appearance = { style, 'data-field-shape': true, 'data-field-highlighted': painted && paint ? 'true' : undefined };
+    } as CSSProperties : fill ? { fill } : undefined;
+    const appearance = { style, 'data-field-shape': true, 'data-field-highlighted': paint ? 'true' : undefined };
     return polygon ? <polygon key={unit.id} {...appearance} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
       : <rect key={unit.id} {...appearance} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height}
         rx={published ? undefined : 12} vectorEffect={published || managed ? 'non-scaling-stroke' : undefined} />;
@@ -101,15 +104,21 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, h
         if (joined && unit.id !== joined.halves[0].id) return null;
         const code = joined?.code ?? unit.code;
         const area = joined?.area ?? unit.hitArea;
+        const count = fieldBoothTaskCount(code, requestCount, joined);
+        const interactive = !published || managed || count > 0;
         const routeStop = routeCodes?.has(code) ? code === currentRouteCode ? 'current' : 'included' : undefined;
         const fill = routeCodes
           ? routeStop ? highlight?.(code) ?? (routeStop === 'current' ? '#d6362c96' : '#d66b4152') : undefined
           : highlight?.(code);
         const paint = fieldMapHighlightPaint(fill);
         return <g key={unit.id} data-field-booth={code} data-field-route-stop={routeStop}
-          className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`} role="button" tabIndex={0}
-          aria-label={`${code}${joined ? '，合摊' : ''}，${requestLabel?.(code) ?? `${requestCount(code)} 项需求`}`} onClick={event => clickBooth(event, code)}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } }}>
+          className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`}
+          {...(interactive ? {
+            role: 'button', tabIndex: 0,
+            'aria-label': `${code}${joined ? '，合摊' : ''}，${requestLabel?.(code, count) ?? `${count} 项需求`}`,
+            onClick: event => clickBooth(event, code),
+            onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } },
+          } : { pointerEvents: 'none', 'aria-hidden': true })}>
           {joined ? <>
             {joined.halves.map(half => shape(half, fill, paint))}
             <rect className="field-booth-joined-outline" x={area.x * width} y={area.y * height} width={area.width * width}
@@ -120,12 +129,13 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, h
 });
 
 export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, labelScale, published, background, tone, requestCount,
-  requestLabel, joinedBooths, open, managed = false, highlight, route, backgroundOpacity, showPrefixOverride, viewportBounds, activeCodes }: Props) {
+  requestLabel, joinedBooths, open, managed = false, cameraControlled = false, highlight, route, backgroundOpacity, showPrefixOverride, viewportBounds, activeCodes }: Props) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const canvas = useMemo(() => fieldMapCanvasSize(background), [background]);
   const { width, height } = canvas;
   const imageUrl = background?.url;
-  const [svgRef, svgSize] = useMapSvgSize(!managed);
+  const [svgRef, svgSize] = useMapSvgSize(!cameraControlled);
+  const live = published && !managed;
   const joinedByHalf = useMemo(() => {
     const result = new Map<string, FieldJoinedBooth>();
     for (const joined of joinedBooths?.values() ?? []) {
@@ -165,34 +175,25 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   const routeCodes = routeGeometry?.codes;
   const partition = useMemo(() => partitionFieldMapBooths({
     units: map.units,
-    published,
+    published: live,
     joinedByHalf,
     isActive: code => Boolean(
       requestCount(code) > 0
       || highlight?.(code)
       || routeCodes?.has(code)
-      || activeCodes?.has(code)
-      || tone(code) !== 'empty',
+      || activeCodes?.has(code),
     ),
-  }), [map.units, published, joinedByHalf, requestCount, highlight, routeCodes, activeCodes, tone]);
-  const emptyGridPath = useMemo(() => partition.sparse ? buildEmptyBoothGridPath(map.units, width, height) : '',
-    [partition.sparse, map.units, width, height]);
-
-  function clickSparseEmpty(event: MouseEvent<SVGSVGElement>) {
-    if (managed || !partition.sparse || event.detail <= 0) return;
-    if (event.target instanceof Element && event.target.closest('[data-field-booth]')) return;
-    const transform = event.currentTarget.getScreenCTM?.();
-    if (!transform) return;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-    const hit = hitTestBooth(map, { x: point.x / width, y: point.y / height });
-    if (hit) open(joinedByHalf.get(hit.id)?.code ?? hit.code, event.currentTarget);
-  }
+  }), [map.units, live, joinedByHalf, requestCount, highlight, routeCodes, activeCodes]);
+  const visibleUnits = useMemo(() => live
+    ? visibleFieldMapBooths(map.units, partition, joinedByHalf, canvas, viewportBounds, pixelsPerUnit)
+    : partition.activeUnits, [live, map.units, partition, joinedByHalf, canvas, viewportBounds, pixelsPerUnit]);
+  const renderedCodes = useMemo(() => live ? new Set(visibleUnits.map(unit => joinedByHalf.get(unit.id)?.code ?? unit.code)) : undefined,
+    [live, visibleUnits, joinedByHalf]);
 
   return <>
     {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
-    <svg ref={svgRef} className={`field-map${published ? ' field-map-published' : ''}${managed ? ' field-map-managed' : ''}`} viewBox={`0 0 ${width} ${height}`}
-      style={managed ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label={route ? '路线地图' : '点击摊位查看需求'}
-      onClick={partition.sparse && !managed ? clickSparseEmpty : undefined}>
+    <svg ref={svgRef} className={`field-map${published ? ' field-map-published' : ''}${cameraControlled ? ' field-map-managed' : ''}`} viewBox={`0 0 ${width} ${height}`}
+      style={cameraControlled ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label={route ? '路线地图' : '点击摊位查看需求'}>
       {published ? <>
         <rect width={width} height={height} className="field-published-canvas" />
         {imageUrl && failedUrl !== imageUrl && <image href={imageUrl} width={width} height={height} preserveAspectRatio="none"
@@ -202,9 +203,8 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
         <text className="field-map-caption" x="80" y="130">东展厅 / EAST HALL</text>
         <path className="field-aisle" d="M80 510H920" /><text className="field-aisle-label" x="500" y="540" textAnchor="middle">通道</text>
       </>}
-      {partition.sparse && emptyGridPath && <path className="field-booth-empty-grid" d={emptyGridPath} vectorEffect="non-scaling-stroke" aria-hidden="true" pointerEvents="none" />}
-      <FieldBoothTargets map={map} units={partition.activeUnits} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
-        requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} highlight={highlight}
+      <FieldBoothTargets map={map} units={visibleUnits} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
+        requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} cameraControlled={cameraControlled} highlight={highlight}
         routeCodes={routeCodes} currentRouteCode={currentRouteCode} />
       {routeLines && routeLines.length > 0 && <g aria-hidden="true" pointerEvents="none" opacity={arrowStyle.opacity / 100}
         data-field-route-layer=""
@@ -232,10 +232,10 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
           </g>;
         })}
       </g>}
-      <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
+      {visibleUnits.length > 0 && <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}
         pixelsPerUnit={pixelsPerUnit} viewportBounds={viewportBounds} priorityCodes={partition.sparse ? partition.activeCodes : undefined}
-        className="field-map-labels" />
+        renderedCodes={renderedCodes} className="field-map-labels" />}
       {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">入口</text>}
     </svg>
   </>;
