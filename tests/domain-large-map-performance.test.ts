@@ -517,3 +517,32 @@ test('Review regressions: split-cell second half keeps priority label, unbounded
   assert.equal(recovered.height, 600);
   assert.equal(attempt, 2);
 });
+
+test('Entry 1: unresolved cross-hall @@[code](mapId) references in chat messages are extracted for on-demand hydration', async () => {
+  const { createFieldChatBoothIndex, extractUnresolvedFieldChatBoothRefs, splitFieldChatBoothText } = await import('../src/lib/field-chat-booths.ts');
+  const mapA = '00000000-0000-4000-8000-0000000000a1';
+  const mapB = '00000000-0000-4000-8000-0000000000b2';
+  const localIndex = createFieldChatBoothIndex([
+    { code: 'A-01a', mapId: mapA, boothId: '00000000-0000-4000-8000-000000000101', eventDay: '2026-12-12', hallName: '東1', status: 'empty' },
+  ]);
+  const messageBody = `先去 @@[A-01a](${mapA}) 再去 @@[A-01a](${mapB}) 和 @@B-12a，不要触发普通数字 2026`;
+  const unresolved = extractUnresolvedFieldChatBoothRefs(messageBody, localIndex, { eventDay: '2026-12-12' });
+  assert.deepEqual(unresolved, [
+    { code: 'A-01a', mapId: mapB },
+    { code: 'B-12a' },
+  ]);
+
+  // After on-demand hydration merges mapB booths into the index, both links resolve and no unresolved refs remain.
+  const hydratedIndex = createFieldChatBoothIndex([
+    { code: 'A-01a', mapId: mapA, boothId: '00000000-0000-4000-8000-000000000101', eventDay: '2026-12-12', hallName: '東1', status: 'empty' },
+    { code: 'A-01a', mapId: mapB, boothId: '00000000-0000-4000-8000-000000000201', eventDay: '2026-12-12', hallName: '西1', status: 'empty' },
+    { code: 'B-12a', mapId: mapB, boothId: '00000000-0000-4000-8000-000000000202', eventDay: '2026-12-12', hallName: '西1', status: 'empty' },
+  ]);
+  assert.deepEqual(extractUnresolvedFieldChatBoothRefs(messageBody, hydratedIndex, { eventDay: '2026-12-12' }), []);
+  const tokens = splitFieldChatBoothText(messageBody, hydratedIndex, { eventDay: '2026-12-12' });
+  const boothTokens = tokens.filter(token => token.kind === 'booth');
+  assert.equal(boothTokens.length, 3);
+  assert.equal(boothTokens[0].booth.mapId, mapA);
+  assert.equal(boothTokens[1].booth.mapId, mapB);
+  assert.equal(boothTokens[2].booth.code, 'B-12a');
+});

@@ -12,8 +12,8 @@ import { cloudConfig } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import { endsAuthorGroup, fieldChatAtEnd, fieldChatAuthorGroupKey, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
-  createFieldChatBoothIndex, editFieldChatBoothPicks, fieldChatBoothKey, fieldChatBoothPlainText,
-  filterFieldChatBooths, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
+  createFieldChatBoothIndex, editFieldChatBoothPicks, extractUnresolvedFieldChatBoothRefs, fieldChatBoothKey, fieldChatBoothPlainText,
+  filterFieldChatBooths, normalizeFieldChatBoothCode, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
   serializeFieldChatBoothBody, serializeFieldChatBoothReference, splitFieldChatBoothText, type FieldChatBooth, type FieldChatBoothPick, type FieldChatBoothToken,
 } from '../lib/field-chat-booths.ts';
 import type { FieldGesture } from '../lib/field-preferences.ts';
@@ -600,6 +600,9 @@ function ChatRoom({
   });
   const venueByHall = useMemo(() => new Map(markHalls.flatMap(hall => hall.venueName ? [[hall.id, hall.venueName] as const] : [])), [markHalls]);
   const [remoteBooths, setRemoteBooths] = useState<readonly FieldChatBooth[]>(emptyBooths);
+  const [messageBooths, setMessageBooths] = useState<readonly FieldChatBooth[]>(emptyBooths);
+  const attemptedMessageBoothQueries = useRef(new Set<string>());
+  const messageBoothHydrationRef = useRef<AbortController | null>(null);
   const boothQueryText = query?.kind === 'booth' ? query.text.trim() : '';
   useEffect(() => {
     if (!boothQueryText || !onSearchBooths) {
@@ -617,8 +620,62 @@ function ChatRoom({
       controller.abort();
     };
   }, [boothQueryText, onSearchBooths]);
-  const mergedBooths = useMemo(() => remoteBooths.length ? [...remoteBooths, ...booths] : booths, [booths, remoteBooths]);
+  useEffect(() => {
+    attemptedMessageBoothQueries.current.clear();
+    setMessageBooths(emptyBooths);
+    messageBoothHydrationRef.current?.abort();
+    const controller = new AbortController();
+    messageBoothHydrationRef.current = controller;
+    return () => {
+      controller.abort();
+      if (messageBoothHydrationRef.current === controller) messageBoothHydrationRef.current = null;
+    };
+  }, [onSearchBooths, roomId]);
+  const mergedBooths = useMemo(
+    () => (remoteBooths.length || messageBooths.length ? [...messageBooths, ...remoteBooths, ...booths] : booths),
+    [booths, remoteBooths, messageBooths],
+  );
   const boothLookup = useMemo(() => createFieldChatBoothIndex(mergedBooths), [mergedBooths]);
+  useEffect(() => {
+    if (!active || !onSearchBooths) return;
+    const controller = messageBoothHydrationRef.current;
+    if (!controller || controller.signal.aborted) return;
+    const accessibleMapIds = markHalls.length ? new Set(markHalls.map(hall => hall.mapId)) : undefined;
+    const pending: string[] = [];
+    for (const message of visibleMessages) {
+      if (!message.body || (!message.body.includes('@@') && !message.body.includes('＠＠'))) continue;
+      for (const ref of extractUnresolvedFieldChatBoothRefs(message.body, boothLookup, { eventDay: boothRoomDay })) {
+        if (ref.mapId && accessibleMapIds && !accessibleMapIds.has(ref.mapId)) continue;
+        const normalized = normalizeFieldChatBoothCode(ref.code);
+        if (!normalized || attemptedMessageBoothQueries.current.has(normalized)) continue;
+        attemptedMessageBoothQueries.current.add(normalized);
+        pending.push(ref.code);
+        if (pending.length >= 24) break;
+      }
+      if (pending.length >= 24) break;
+    }
+    if (!pending.length) return;
+    const queue = [...pending];
+    const runWorker = async () => {
+      while (queue.length && !controller.signal.aborted) {
+        const code = queue.shift()!;
+        try {
+          const found = await onSearchBooths(code, controller.signal);
+          if (controller.signal.aborted || !found.length) continue;
+          setMessageBooths(previous => {
+            const byKey = new Map<string, FieldChatBooth>();
+            for (const item of previous) byKey.set(fieldChatBoothKey(item), item);
+            for (const item of found) byKey.set(fieldChatBoothKey(item), item);
+            const values = [...byKey.values()];
+            return values.length > 400 ? values.slice(-400) : values;
+          });
+        } catch {
+          // Keep displayed chat readable on transient lookup failure.
+        }
+      }
+    };
+    for (let i = 0; i < Math.min(3, queue.length); i++) void runWorker();
+  }, [active, onSearchBooths, markHalls, visibleMessages, boothLookup, boothRoomDay]);
   const filteredBooths = useMemo(() => query?.kind === 'booth'
     ? filterFieldChatBooths(boothLookup, query.text, { eventDay, mapId: preferredBoothMapId }, boothLimit + 1) : [],
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);

@@ -17,6 +17,7 @@ export type FieldChatBoothContext = { eventDay?: string | null; mapId?: string |
 export type FieldChatBoothToken = { kind: 'text'; text: string }
   | { kind: 'booth'; text: string; booth: FieldChatBooth };
 export type FieldChatBoothPick = { start: number; end: number; booth: FieldChatBooth };
+export type UnresolvedFieldChatBoothRef = { code: string; mapId?: string };
 
 type FieldChatBoothIndex = {
   entries: readonly FieldChatBooth[];
@@ -236,6 +237,51 @@ export function splitFieldChatBoothText(
   }
   pushText(text.slice(cursor));
   return tokens;
+}
+
+/**
+ * Extract cross-hall booth references (`@@[code](mapId)` or explicit `@@code`)
+ * that are not yet present in the local booth index so chat can hydrate only
+ * the specific booths referenced by displayed messages on demand.
+ */
+export function extractUnresolvedFieldChatBoothRefs(
+  text: string,
+  index: FieldChatBoothIndex,
+  context?: FieldChatBoothContext,
+): UnresolvedFieldChatBoothRef[] {
+  const unresolved: UnresolvedFieldChatBoothRef[] = [];
+  const seen = new Set<string>();
+  const protectedRanges = fieldChatProtectedRanges(text);
+  for (const match of text.matchAll(candidateTokens)) {
+    const [raw, encodedCode, encodedLocator] = match;
+    const start = match.index;
+    const end = start + raw.length;
+    if (protectedRanges.some(([left, right]) => left < end && right > start)) continue;
+    if (encodedCode && encodedLocator) {
+      const code = decodeReferencePart(encodedCode);
+      const locator = decodeReferencePart(encodedLocator);
+      if (locator.startsWith('group:')) continue;
+      if (!resolveScopedReference(index, code, locator)) {
+        const key = `${locator}:${normalizeFieldChatBoothCode(code)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          unresolved.push({ code, mapId: locator });
+        }
+      }
+      continue;
+    }
+    if (wordNeighbor.test(text[end] ?? '')) continue;
+    const code = raw.replace(/^[@＠]{2}/u, '');
+    if (code === raw || !cleanCodeNeighbors(text, start, end)) continue;
+    if (!resolveFieldChatBooth(index, code, context)) {
+      const key = `:${normalizeFieldChatBoothCode(code)}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        unresolved.push({ code });
+      }
+    }
+  }
+  return unresolved;
 }
 
 export function rebaseFieldChatBoothPicks(
