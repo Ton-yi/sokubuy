@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="pine" data-variant="a" data-mode="light" data-resolved-mode="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1f463d" />
+    <title>即売会オーダーメイド（ソクバイ）· 互動風格實驗室</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./style-lab/tokens.css" />
+    <link rel="stylesheet" href="./style-lab/style-lab.css" />
+  </head>
+  <body>
+    <!-- Top Sticky Interactive Style Lab Controller -->
+    <header class="lab-bar" id="lab-bar" data-expanded="false">
+      <div class="lab-bar__inner">
+        <div class="lab-bar__brand">
+          <img class="lab-bar__logo" src="./icon.svg" alt="ソクバイ" />
+          <div class="lab-bar__title-wrap">
+            <span class="lab-bar__title">
+              ソクバイ · 互動風格實驗室
+              <span class="lab-bar__tag">HeroUI × M3E</span>
+            </span>
+            <span class="lab-bar__sub">即売会オーダーメイド 新版 UI/UX 定調原型 · OKLCH 本機偏好</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="lab-bar__mobile-toggle"
+          id="lab-mobile-toggle"
+          aria-expanded="false"
+          aria-controls="lab-controls"
+        >
+          <span class="lab-swatch lab-swatch--pine" id="lab-mobile-swatch"></span>
+          <span id="lab-mobile-summary">風格 A · 松綠 · 淺色</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+
+        <div class="lab-bar__controls" id="lab-controls">
+          <!-- View Switcher -->
+          <div class="lab-ctrl-group" role="group" aria-label="預覽檢視模式">
+            <button type="button" class="lab-ctrl-btn" data-set-view="split" aria-pressed="true">雙端並覽</button>
+            <button type="button" class="lab-ctrl-btn" data-set-view="workspace" aria-pressed="false">工作區</button>
+            <button type="button" class="lab-ctrl-btn" data-set-view="mobile" aria-pressed="false">手機現場</button>
+          </div>
+
+          <!-- 3 HeroUI × M3E Variants -->
+          <div class="lab-ctrl-group" role="group" aria-label="風格變體切換">
+            <button type="button" class="lab-ctrl-btn" data-set-variant="a" aria-pressed="true" title="偏 HeroUI：清透毛玻璃、精密細框與輕量銳利陰影">
+              A 清透精密
+            </button>
+            <button type="button" class="lab-ctrl-btn" data-set-variant="b" aria-pressed="false" title="均衡混血：M3E 溫潤表面階層 + HeroUI 清晰交互">
+              B 溫潤層次
+            </button>
+            <button type="button" class="lab-ctrl-btn" data-set-variant="c" aria-pressed="false" title="偏 M3E：大圓角柔塑色塊、無邊框層級與膠囊觸控">
+              C 表現柔塑
+            </button>
+          </div>
+
+          <!-- 4 Dynamic OKLCH Palettes -->
+          <div class="lab-ctrl-group" role="group" aria-label="動態主題色">
+            <button type="button" class="lab-ctrl-btn" data-set-theme="pine" aria-pressed="true">
+              <span class="lab-swatch lab-swatch--pine" aria-hidden="true"></span>松綠
+            </button>
+            <button type="button" class="lab-ctrl-btn" data-set-theme="sky" aria-pressed="false">
+              <span class="lab-swatch lab-swatch--sky" aria-hidden="true"></span>晴空藍
+            </button>
+            <button type="button" class="lab-ctrl-btn" data-set-theme="terracotta" aria-pressed="false">
+              <span class="lab-swatch lab-swatch--terracotta" aria-hidden="true"></span>暖陶
+            </button>
+            <button type="button" class="lab-ctrl-btn" data-set-theme="indigo" aria-pressed="false">
+              <span class="lab-swatch lab-swatch--indigo" aria-hidden="true"></span>靛藍
+            </button>
+          </div>
+
+          <!-- Light / Dark / System -->
+          <div class="lab-ctrl-group" role="group" aria-label="淺色與深色模式">
+            <button type="button" class="lab-ctrl-btn" data-set-mode="light" aria-pressed="true" aria-label="淺色模式">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              淺色
+            </button>
+            <button type="button" class="lab-ctrl-btn" data-set-mode="dark" aria-pressed="false" aria-label="深色模式">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+              深色
+            </button>
+            <button type="button" class="lab-ctrl-btn" data-set-mode="system" aria-pressed="false" aria-label="跟隨系統">
+              系統
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="lab-spec-btn"
+            id="lab-spec-toggle"
+            aria-expanded="false"
+            aria-controls="lab-spec-drawer"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            規格與 Token
+          </button>
+        </div>
+      </div>
+
+      <!-- Collapsible Live Variant Spec & OKLCH Swatches -->
+      <section class="lab-spec-drawer" id="lab-spec-drawer" hidden aria-label="目前風格規格與語意色票"></section>
+    </header>
+
+    <!-- Main Interactive Stage -->
+    <main class="lab-stage" id="lab-stage" data-view="split">
+      <!-- Prototype 1: Desktop / Responsive Workspace Shell -->
+      <section class="workspace-pane" aria-label="桌面與響應式活動工作區原型">
+        <div class="pane-caption">
+          <div class="pane-caption__left">
+            <span>① 桌面／響應式活動工作區</span>
+            <span class="pane-caption__pill">左側上下文側欄 · 全域多日聯動 · 一級導航並列</span>
+          </div>
+          <button type="button" class="btn-ghost" id="quick-toggle-sidebar" style="height:28px;font-size:0.72rem;padding:0 9px;">
+            切換側欄收合
+          </button>
+        </div>
+        <div id="workspace-root"></div>
+      </section>
+
+      <!-- Prototype 2: Mobile Field Console + Redesigned Booth Detail Drawer -->
+      <section class="mobile-showcase" aria-label="手機現場端待辦與攤位詳情抽屜原型">
+        <div class="pane-caption">
+          <div class="pane-caption__left">
+            <span>② 手機現場端</span>
+            <span class="pane-caption__pill" id="mobile-day-pill">第 1 天同步</span>
+          </div>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn-ghost" id="toggle-phone-width" style="height:28px;font-size:0.71rem;padding:0 9px;">
+              390px
+            </button>
+            <button type="button" class="btn-tonal" id="open-sample-drawer" style="height:28px;font-size:0.71rem;padding:0 10px;">
+              展開詳情抽屜
+            </button>
+          </div>
+        </div>
+        <div class="mobile-showcase-grid">
+          <div class="phone-device" id="phone-device" data-width="standard">
+            <div class="phone-screen" id="mobile-root"></div>
+          </div>
+
+          <!-- Explanatory Guide Card (Visible in desktop "手機現場" focused mode) -->
+          <aside class="mobile-guide-card ws-surface" aria-label="手機現場端重梳重點">
+            <div class="ws-surface__head">
+              <h2>手機現場端資訊呈現重梳</h2>
+              <span class="status-badge status-badge--info">保留原有手勢骨架</span>
+            </div>
+            <div class="inspector-body">
+              <div class="inspector-item-line">
+                <div>
+                  <strong>攤位待辦卡片 · 3 層掃描節奏</strong>
+                  <small>① 等寬攤位號 + 社團名 + 合計金額（單眼 0.5 秒定位）<br/>② 高對比中日混排商品摘要<br/>③ 異常／少貨／返攤狀態輕量膠囊，完成後溫和灰階化保留實付</small>
+                </div>
+              </div>
+              <div class="inspector-item-line">
+                <div>
+                  <strong>側滑操作軌 + 左側 44px 勾選靶區</strong>
+                  <small>點擊卡片右側「側滑」按鈕（或左滑手勢）可即時預覽「返攤滯後／少貨／定位」動作軌；點擊左側勾選框立即切換買全／撤銷並同步工作區。</small>
+                </div>
+              </div>
+              <div class="inspector-item-line">
+                <div>
+                  <strong>攤位詳情三檔抽屜（低／中 42%／高）</strong>
+                  <small>覆蓋底欄貼底彈出。支援頂部把手拖曳或快速切換三檔高度；商品單價與實購數量可直接點按微調並即時顯示「原值 vs 現場值」與實付差額；客戶訂單備註依客戶分頁切換。</small>
+                </div>
+              </div>
+              <button type="button" class="btn-primary" id="guide-open-drawer" style="width:100%;">
+                開啟 A-07a 夜航社 詳情抽屜實測
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <!-- Image Lightbox Modal -->
+    <div class="lab-lightbox" id="lab-lightbox" hidden role="dialog" aria-modal="true" aria-label="圖片檢視">
+      <div class="lab-lightbox__card" id="lab-lightbox-card"></div>
+    </div>
+
+    <!-- Live Feedback Toast -->
+    <div class="lab-toast" id="lab-toast" role="status" aria-live="polite" data-visible="false"></div>
+
+    <script defer src="./style-lab/style-lab.js"></script>
+  </body>
+</html>
