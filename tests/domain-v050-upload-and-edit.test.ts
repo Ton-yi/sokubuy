@@ -363,6 +363,42 @@ test('2(a) precompressUploadImage caches by File + options, reuses in prepareUpl
   await assert.rejects(prepareUploadImage(slowFile, { profile: 'product' }, controller.signal), { name: 'AbortError' });
 });
 
+test('precompression transfers one slot at a time and a cancelled waiter leaves shared work usable', async () => {
+  const files = [0, 1, 2].map(i => makeSmallPng(`${i}.png`));
+  const opened: number[] = [];
+  const gates = files.map(() => gate());
+  const started = files.map(() => gate());
+  files.forEach((file, i) => {
+    const slice = file.slice.bind(file);
+    file.slice = (...args) => {
+      const blob = slice(...args);
+      if (!opened.includes(i)) {
+        opened.push(i); started[i].release();
+        const bytes = blob.arrayBuffer.bind(blob);
+        blob.arrayBuffer = async () => { await gates[i].wait; return bytes(); };
+      }
+      return blob;
+    };
+  });
+  const warm = files.map(file => precompressUploadImage(file));
+  try {
+    await Promise.all(started.slice(0, 2).map(g => g.wait));
+    const controller = new AbortController();
+    const cancelled = prepareUploadImage(files[0], {}, controller.signal);
+    const shared = prepareUploadImage(files[0]);
+    controller.abort();
+    await assert.rejects(cancelled, { name: 'AbortError' });
+    assert.deepEqual(opened, [0, 1]);
+    gates[0].release();
+    assert.equal(await shared, files[0]);
+    await started[2].wait;
+    assert.deepEqual(opened, [0, 1, 2]);
+  } finally {
+    gates.forEach(g => g.release());
+  }
+  assert.deepEqual((await Promise.all(warm)).map(image => image?.file), files);
+});
+
 test('2(b) mapWithConcurrency and task/booth writers upload concurrently (max 3), preserve order and retain succeeded paths on partial failure', async () => {
   assert.equal(UPLOAD_IMAGE_CONCURRENCY, 3);
 

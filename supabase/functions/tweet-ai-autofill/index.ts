@@ -1090,7 +1090,7 @@ export function createTweetAiAutofillHandler({
         }
       }
 
-      const providerTimeoutMs = remainingBudgetMs(MAX_PROVIDER_TIMEOUT_MS);
+      remainingBudgetMs(MAX_PROVIDER_TIMEOUT_MS);
 
       const reserveRes = await service.rpc('tweet_ai_reserve_quota', {
         p_actor_kind: actor.kind,
@@ -1111,9 +1111,8 @@ export function createTweetAiAutofillHandler({
 
       let draft: TweetAiParsedDraft;
       try {
-        if (request.signal?.aborted) {
-          throw new Error('Request aborted before provider call.');
-        }
+        // The reservation can wait on the database. Start the provider only with the time still available.
+        const providerTimeoutMs = remainingBudgetMs(MAX_PROVIDER_TIMEOUT_MS);
         draft = await callTweetAiProvider({
           modelId,
           env,
@@ -1134,11 +1133,12 @@ export function createTweetAiAutofillHandler({
           signal: request.signal,
         });
       } catch (providerErr) {
+        await bestEffortRefundQuota(service, reservationId);
+        if (providerErr instanceof HttpError) throw providerErr;
         const diagnostics = providerErr instanceof TweetAiProviderError
           ? providerErr.diagnostics
           : [{ stage: 'unknown' }];
         console.error('[tweet-ai-autofill] provider call failed', { modelId, diagnostics });
-        await bestEffortRefundQuota(service, reservationId);
         if (request.signal?.aborted) {
           throw new HttpError(499, 'request_aborted', 'Request was cancelled.');
         }

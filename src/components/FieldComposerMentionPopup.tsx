@@ -190,12 +190,12 @@ export default function FieldComposerMentionPopup(props: Props) {
     data-composer-popup="" data-no-swipe=""
     data-mode={view.mode} data-state={open ? 'open' : 'closing'} data-placement={placement?.placement ?? 'above'}
     inert={!open || undefined} style={style} onClick={event => event.stopPropagation()}>
-    <div className="field-composer-popup-header" aria-hidden="true">
+    {(!placement || placement.maxHeight >= 80) && <div className="field-composer-popup-header" aria-hidden="true">
       {view.mode === 'booth'
         ? <><span className="field-composer-popup-token">@@</span><span>引用摊位</span></>
         : <><span className="field-composer-popup-token">@</span><span>提及成员与展厅</span>
           {view.boothsEnabled && <small>再点 @ 选摊位</small>}</>}
-    </div>
+    </div>}
     {view.mode === 'booth'
       ? <div id={listId} role="listbox" aria-label="选择引用摊位" className="field-composer-popup-list" onScroll={event => {
         const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;

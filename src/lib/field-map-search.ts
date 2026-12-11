@@ -2,6 +2,15 @@ import type { FieldBoothTodo } from './field-booth-todos.ts';
 import { normalizeFieldChatBoothCode, type FieldChatBooth } from './field-chat-booths.ts';
 import { matchesTaskSearch, taskSearchTerms } from './field-task-search.ts';
 
+/** Native keyboard and assistive-technology activation clicks have a zero click count. */
+export function mapSearchFocusOnActivation(event: Pick<MouseEvent, 'detail'>) {
+  return event.detail === 0;
+}
+
+export function mapSearchDismissOnKey(event: Pick<KeyboardEvent, 'key' | 'isComposing' | 'keyCode'>) {
+  return event.key === 'Escape' && !event.isComposing && event.keyCode !== 229;
+}
+
 export const FIELD_MAP_SEARCH_FILTERS = ['all', 'todo', 'high', 'marked', 'route'] as const;
 export type FieldMapSearchFilter = typeof FIELD_MAP_SEARCH_FILTERS[number];
 export type FieldMapSearchFilterContext = {

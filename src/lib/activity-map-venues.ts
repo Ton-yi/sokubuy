@@ -57,9 +57,34 @@ export const LAST_ACTIVITY_HALL_MESSAGE = '活动至少需保留 1 个关联展�
 
 export const VENUE_WITH_ALL_HALLS_MESSAGE = '该会场包含当前活动全部已关联展厅，请先为其他会场关联展厅后再移除。';
 
+export function activityRemovalDirectory(
+  catalog: { venues: readonly { id: string }[]; halls: readonly { id: string; venue_id: string }[] },
+  explicitVenues: readonly { id: string }[], associatedHallIds: Iterable<string>,
+) {
+  const catalogVenues = new Set(catalog.venues.map(venue => venue.id));
+  const venueIds = new Set(explicitVenues.map(venue => venue.id).filter(id => catalogVenues.has(id)));
+  const associated = new Set(associatedHallIds);
+  const hallVenues = new Map<string, string>();
+  for (const hall of catalog.halls) {
+    if (associated.has(hall.id) && catalogVenues.has(hall.venue_id)) {
+      hallVenues.set(hall.id, hall.venue_id);
+      venueIds.add(hall.venue_id);
+    }
+  }
+  return { venueIds, hallVenues };
+}
+
 /** Mirrors the `last_venue` / `last_hall` refusal of `detach_activity_map_location` so the UI can disable removal upfront. */
 export function getActivityLocationRemovalGuard(kind: ActivityLocationKind,
-  counts: { venueCount: number; hallCount: number; venueHallCount?: number }): { allowed: boolean; reason?: string } {
+  locations: { venueCount: number; hallCount: number; venueHallCount?: number } | ReturnType<typeof activityRemovalDirectory>,
+  id?: string): { allowed: boolean; reason?: string } {
+  if ('venueIds' in locations && (!id || !(kind === 'venue' ? locations.venueIds : locations.hallVenues).has(id))) {
+    return { allowed: true };
+  }
+  const counts = 'venueIds' in locations ? {
+    venueCount: locations.venueIds.size, hallCount: locations.hallVenues.size,
+    venueHallCount: Array.from(locations.hallVenues.values()).filter(venue => venue === id).length,
+  } : locations;
   if (kind === 'venue') {
     if (counts.venueCount <= 1) return { allowed: false, reason: LAST_ACTIVITY_VENUE_MESSAGE };
     if (counts.hallCount > 0 && counts.venueHallCount !== undefined && counts.hallCount <= counts.venueHallCount) {

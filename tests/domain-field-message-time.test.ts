@@ -88,6 +88,19 @@ test('formatFieldMessageTime handles invalid and empty inputs safely without thr
   assert.match(formattedWithInvalidNow, /^(?:\d{4}\/\d{2}\/\d{2} |\d{2}\/\d{2} )?\d{2}:\d{2}$/);
 });
 
+test('JST message dates reject impossible calendar days and parse offsetless ISO consistently', t => {
+  const now = '2028-03-01T01:00:00Z';
+  for (const value of ['2026-02-29T15:00:00Z', '2028-02-30', '2028-04-31T12:30:00+09:00', '0']) {
+    assert.equal(formatFieldMessageTime(value, now), '', value);
+  }
+  const previous = process.env.TZ;
+  t.after(() => { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; });
+  for (const zone of ['UTC', 'America/New_York', 'Asia/Tokyo']) {
+    process.env.TZ = zone;
+    assert.equal(formatFieldMessageTime('2028-02-29T15:05:00', now), '00:05');
+  }
+});
+
 test('jstCalendarDayKey and msUntilNextJstMidnight track JST midnight boundaries accurately', () => {
   assert.equal(jstCalendarDayKey('2026-12-10T14:59:59.999Z'), '2026-12-10');
   assert.equal(jstCalendarDayKey('2026-12-10T15:00:00.000Z'), '2026-12-11');

@@ -23,7 +23,15 @@ function parseTimestampMs(value: FieldMessageTimestamp): number {
   if (typeof value === 'number') return Number.isFinite(value) ? value : Number.NaN;
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    return trimmed ? Date.parse(trimmed) : Number.NaN;
+    const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(trimmed);
+    if (!iso) return Number.NaN;
+    const [, y, m, d, time, zone] = iso;
+    const year = Number(y), month = Number(m), day = Number(d);
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const monthLength = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+    if (!monthLength || day < 1 || day > monthLength) return Number.NaN;
+    // Database timestamps include an offset. Interpret offsetless ISO inputs consistently as UTC.
+    return Date.parse(`${y}-${m}-${d}T${time ?? '00:00'}${zone ?? 'Z'}`);
   }
   return Number.NaN;
 }

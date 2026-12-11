@@ -23,10 +23,12 @@ export function useQuotaWorkbench(client: SupabaseClient, userId: string, active
   const [editorConflict, setEditorConflict] = useState(false);
   const [editorNotice, setEditorNotice] = useState<string | null>(null);
   const editorCtrl = useRef<AbortController | null>(null);
+  const listCtrl = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!active) return undefined;
     const ctrl = new AbortController();
+    listCtrl.current = ctrl;
     setLoadState(prev => (prev === 'ready' || prev === 'refreshing' ? 'refreshing' : 'loading'));
     setLoadError(null);
     listPlatformTeamAiQuotas(
@@ -49,8 +51,13 @@ export function useQuotaWorkbench(client: SupabaseClient, userId: string, active
         if (ctrl.signal.aborted) return;
         setLoadError(describeError(error, '暂时无法读取团队 AI 配额列表，请稍后重试。'));
         setLoadState(prev => (prev === 'refreshing' ? 'ready' : 'error'));
+      }).finally(() => {
+        if (listCtrl.current === ctrl) listCtrl.current = null;
       });
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      if (listCtrl.current === ctrl) listCtrl.current = null;
+    };
   }, [active, client, userId, query, reloadTick]);
 
   useEffect(() => {
@@ -77,10 +84,15 @@ export function useQuotaWorkbench(client: SupabaseClient, userId: string, active
   }, []);
 
   const replaceRow = useCallback((item: PlatformTeamAiQuotaItem) => {
+    // A pending search/page snapshot may predate this confirmed revision.
+    if (listCtrl.current) {
+      listCtrl.current.abort();
+      reload();
+    }
     setPage(prev => (prev
       ? { ...prev, items: prev.items.map(row => (row.teamId === item.teamId ? item : row)) }
       : prev));
-  }, []);
+  }, [reload]);
 
   const openEditor = useCallback((item: PlatformTeamAiQuotaItem) => {
     editorCtrl.current?.abort();

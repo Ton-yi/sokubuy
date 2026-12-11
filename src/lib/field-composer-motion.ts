@@ -195,27 +195,31 @@ export function computeMentionPopupPlacement(input: MentionPopupPlacementInput):
 
   const vpTop = Number.isFinite(input.viewportTop) ? input.viewportTop : 0;
   const vpLeft = Number.isFinite(input.viewportLeft) ? input.viewportLeft : 0;
-  const vpWidth = Math.max(200, Number.isFinite(input.viewportWidth) ? input.viewportWidth : 360);
-  const vpHeight = Math.max(160, Number.isFinite(input.viewportHeight) ? input.viewportHeight : 640);
+  const vpWidth = Math.max(0, Number.isFinite(input.viewportWidth) ? input.viewportWidth : 360);
+  const vpHeight = Math.max(0, Number.isFinite(input.viewportHeight) ? input.viewportHeight : 640);
   const layoutHeight = Math.max(vpHeight, Number.isFinite(input.layoutHeight) ? input.layoutHeight : vpHeight);
   const safeTop = Math.max(0, Number.isFinite(input.safeTopPx) ? input.safeTopPx : 0);
 
-  const safeCeilingY = vpTop + safeTop + topMargin;
-  const safeFloorY = vpTop + vpHeight - bottomMargin;
+  const safeFloorY = Math.floor(vpTop + Math.max(0, vpHeight - bottomMargin));
+  const safeCeilingY = Math.min(safeFloorY, Math.ceil(vpTop + safeTop + topMargin));
   const targetMaxHeight = Math.round(vpHeight * ratio);
 
-  const aboveBottomY = input.anchorTop - gap;
+  // Scrolling or keyboard panning can move the editor or its attachment tray outside the visual viewport.
+  const clampEdge = (y: number) => Math.max(safeCeilingY, Math.min(safeFloorY, Math.round(y)));
+  const aboveBottomY = clampEdge(input.anchorTop - gap);
   const availableAbove = Math.max(0, Math.floor(aboveBottomY - safeCeilingY));
 
-  const belowTopY = input.anchorBottom + gap;
+  const belowTopY = clampEdge(input.anchorBottom + gap);
   const availableBelow = Math.max(0, Math.floor(safeFloorY - belowTopY));
 
-  const maxPopupWidth = Math.max(200, vpWidth - hMargin * 2);
-  const width = Math.round(Math.min(Math.max(200, input.anchorWidth), maxPopupWidth));
+  const minLeft = Math.ceil(vpLeft + Math.min(hMargin, vpWidth / 2));
+  const maxRight = Math.floor(vpLeft + vpWidth - Math.min(hMargin, vpWidth / 2));
+  const width = Math.max(0, Math.min(Math.round(Math.max(200, input.anchorWidth)), maxRight - minLeft));
   const rawLeft = Number.isFinite(input.anchorLeft) ? input.anchorLeft : vpLeft + hMargin;
-  const left = Math.round(Math.max(vpLeft + hMargin, Math.min(rawLeft, vpLeft + vpWidth - width - hMargin)));
+  const left = Math.max(minLeft, Math.min(Math.round(rawLeft), maxRight - width));
 
-  const shouldFlipBelow = availableAbove < 120 && availableBelow > availableAbove + 40;
+  const shouldFlipBelow = availableAbove < 64 ? availableBelow > availableAbove
+    : availableAbove < 120 && availableBelow > availableAbove + 40;
   if (shouldFlipBelow) {
     return {
       placement: 'below',
@@ -223,7 +227,7 @@ export function computeMentionPopupPlacement(input: MentionPopupPlacementInput):
       width,
       top: Math.round(belowTopY),
       anchorEdgeY: Math.round(belowTopY),
-      maxHeight: Math.max(64, Math.min(targetMaxHeight, availableBelow)),
+      maxHeight: Math.min(targetMaxHeight, availableBelow),
     };
   }
 
@@ -233,6 +237,6 @@ export function computeMentionPopupPlacement(input: MentionPopupPlacementInput):
     width,
     bottom: Math.round(layoutHeight - aboveBottomY),
     anchorEdgeY: Math.round(aboveBottomY),
-    maxHeight: Math.max(64, Math.min(targetMaxHeight, availableAbove)),
+    maxHeight: Math.min(targetMaxHeight, availableAbove),
   };
 }

@@ -175,6 +175,7 @@ test('decoupled map template UX renders smart tabs, independent activity sync ba
         days: [{ date: '2026-11-13', number: 1 }, { date: '2026-11-14', number: 2 }],
         venues: [{ id: venueId, name: '東京ビッグサイト' }],
         attachedHalls: [hallObj],
+        removalDirectory: { venueIds: new Set([venueId]), hallVenues: new Map([[hallObj.id, venueId]]) },
         halls: [{ hall: hallObj, venue: { id: venueId, name: '東京ビッグサイト' }, published: liveMap }],
       },
       activityOnly: true,

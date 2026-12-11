@@ -7,7 +7,7 @@ import { eventFieldHash, loadEventMapBackgroundReference, loadEventMaps, loadEve
   type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import { addEventMapTemplate, applyMapTemplateRevision, applySavedActivityMap, attachEventMapHall, cancelMapTemplateApplication, deleteTeamMapAsset, loadActivityMapAssetSummaries, loadEventMapConfigurationSummaries, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
-import { attachActivityVenue, detachActivityMapLocation, loadActivityVenues } from '../lib/activity-map-venues.ts';
+import { activityRemovalDirectory, attachActivityVenue, detachActivityMapLocation, loadActivityVenues } from '../lib/activity-map-venues.ts';
 import { loadAppliedActivityMapTemplateSummaries, removeAppliedActivityMapTemplate, updateAppliedActivityMapTemplates, type AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import { activityApplyActionLabel, activityDraftLabel, activityIndependentTemplateLabel, activityUnsyncedEditLabel, canStartEditorActivityApply, confirmApplyLabel, confirmCopyApplyLabel, eventDayLabel, liveMapLabel,
   replacementCheckKey, replacementConfirmState, teamTemplateLabel } from '../lib/activity-map-template-ux.ts';
@@ -2001,6 +2001,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         activity={eventId && eventName && capabilities?.canReadActivity ? { id: eventId, name: eventName, dayNumber: activityDayContext?.number ?? 1,
           day: activityDay, days: activityDayContext?.numberedDays, onDayChange: activityDayContext?.onDayChange,
           dayChangeDisabled: activityDayContext?.dayChangeDisabled, venues: [...activityVenues.values()],
+          removalDirectory: activityRemovalDirectory({ venues, halls }, explicitActivityVenues, [
+            ...attachedActivityHalls.keys(), ...(drafts?.activity ?? []).flatMap(draft => draft.hallId ? [draft.hallId] : []),
+          ]),
           attachedHalls: [...attachedActivityHalls.values()], halls: [...activeActivityHalls.values()], publishedMaps: activityMaps } : undefined}
         onRetry={retryCloudRead}
         onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}

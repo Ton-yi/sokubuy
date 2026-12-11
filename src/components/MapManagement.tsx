@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, LayoutGrid, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
-import { activityRemovalPrompt, getActivityLocationRemovalGuard, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
+import { activityRemovalPrompt, getActivityLocationRemovalGuard, type activityRemovalDirectory, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
@@ -38,6 +38,7 @@ export type MapManagementActivity = {
   dayChangeDisabled?: boolean;
   venues: readonly VenueLabel[];
   attachedHalls: readonly HallRow[];
+  removalDirectory: ReturnType<typeof activityRemovalDirectory>;
   halls: readonly MapManagementActivityHall[];
   publishedMaps?: readonly EventMapRow[];
 };
@@ -476,12 +477,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const localError = actionError && <p className="map-management-error" role="alert">{actionError}</p>;
   const mutationDisabled = blocked || !canEdit;
   const activityMutationDisabled = blocked || !canEditActivity;
-  const removalCounts = { venueCount: shownVenues.length, hallCount: shownHalls.length, venueHallCount: venueHalls.length };
-  const venueRemovalGuard = getActivityLocationRemovalGuard('venue', removalCounts);
-  const hallRemovalGuard = getActivityLocationRemovalGuard('hall', removalCounts);
-  const venueRemovalBlockedReason = activityView && selectedVenue && onRemoveActivityVenue && canEditActivity && !venueRemovalGuard.allowed
+  const venueRemovalGuard = activity && getActivityLocationRemovalGuard('venue', activity.removalDirectory, selectedVenue?.id);
+  const hallRemovalGuard = activity && getActivityLocationRemovalGuard('hall', activity.removalDirectory, selectedHall?.id);
+  const venueRemovalBlockedReason = activityView && selectedVenue && onRemoveActivityVenue && canEditActivity && venueRemovalGuard && !venueRemovalGuard.allowed
     ? venueRemovalGuard.reason : undefined;
-  const hallRemovalBlockedReason = activityView && selectedHall && onRemoveActivityHall && canEditActivity && !hallRemovalGuard.allowed
+  const hallRemovalBlockedReason = activityView && selectedHall && onRemoveActivityHall && canEditActivity && hallRemovalGuard && !hallRemovalGuard.allowed
     ? hallRemovalGuard.reason : undefined;
 
   const canChooseActivityTemplate = canEditActivity && Boolean(onApplyTemplate && (!selectedConfiguration?.published || onPreviewReplacement));

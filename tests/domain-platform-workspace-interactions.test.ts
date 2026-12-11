@@ -148,6 +148,36 @@ test('a delayed routing refresh never restores v1 after a successful v2 save', a
   assert.match(saveButton(after), /\sdisabled=/);
 });
 
+test('a quota list refresh started before a save cannot put the old quota back in the editor', async t => {
+  const { server, render } = await mountProbe(t);
+  const { useQuotaWorkbench } = await server.ssrLoadModule('/src/components/platform-super-admin/use-quota-workbench.ts') as
+    typeof import('../src/components/platform-super-admin/use-quota-workbench.ts');
+  const v1 = { teamId, teamName: 'Alpha', createdAt: null, memberCount: 1, eventCount: 1, hasCustomQuota: true,
+    version: 1, aiEnabled: true, allowedModels: ['gemini'], allowVision: true, monthlyCallLimit: 500, usageYm: '2026-12',
+    usedCalls: 0, remainingCalls: 500, updatedAt: null };
+  const v2 = { ...v1, version: 2, monthlyCallLimit: 250, remainingCalls: 250 };
+  const page = (item: typeof v1) => ({ items: [item], total: 1, limit: 20, offset: 0, usageYm: item.usageYm });
+  let reads = 0, finishRead!: (result: ReturnType<typeof page>) => void;
+  const client = rpcClient(name => {
+    if (name === 'platform_admin_update_team_ai_quota') return v2;
+    assert.equal(name, 'platform_admin_list_team_ai_quotas');
+    if (++reads === 2) return new Promise<ReturnType<typeof page>>(r => { finishRead = r; });
+    return page(reads === 1 ? v1 : v2);
+  });
+  let view!: ReturnType<typeof useQuotaWorkbench>;
+  await render(function Probe() { view = useQuotaWorkbench(client, userId, true); return null; });
+  await act(async () => view.reload());
+  assert.equal(reads, 2);
+  await act(async () => view.openEditor(view.page!.items[0]));
+  await act(async () => view.updateDraft({ limitText: '250' }));
+  await act(async () => view.saveEditor());
+  assert.equal(view.page!.items[0].version, 2);
+  await act(async () => finishRead(page(v1)));
+  await act(async () => view.openEditor(view.page!.items[0]));
+  assert.equal(view.editor!.item.version, 2);
+  assert.equal(view.editor!.draft.limitText, '250');
+});
+
 test('a booth webpage offers recognition on task entry, can be dismissed, and can be revived by pasting it again', async t => {
   const { server, render } = await mountProbe(t);
   const { default: Entry } = await server.ssrLoadModule('/src/components/TaskEntryPanel.tsx') as typeof import('../src/components/TaskEntryPanel.tsx');

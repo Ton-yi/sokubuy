@@ -568,6 +568,17 @@ begin
     and ctx->'allowedModels' = '["agnes","gemini","openai","kimi"]'::jsonb;
 
   reset role;
+  -- Every committed governance revision remains attributable, including after later saves.
+  -- Normal reservations, finalization and rejected stale edits must not create revisions.
+  assert (select count(*) = 5 from private.platform_ai_governance_audit
+    where actor_id = super_u and team_id is null
+      and version between saved_settings_ver + 1 and saved_settings_ver + 5);
+  assert (select array_agg((settings->>'monthly_call_limit')::integer order by version) = array[300,250,400]
+    from private.platform_ai_governance_audit where actor_id = super_u and team_id = team_alpha);
+  assert not exists (select from private.platform_ai_governance_audit where team_id = team_beta and version = 0);
+  assert (select bool_and(not has_table_privilege(r, 'private.platform_ai_governance_audit', p))
+    from unnest(array['anon','authenticated','service_role']) r,
+         unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) p);
 end $$;
 
 select 'platform super admin verification passed' as verification;
