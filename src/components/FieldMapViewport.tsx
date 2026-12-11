@@ -11,6 +11,7 @@ import {
   type FieldMapCamera, type FieldMapLayout, type FieldMapPanSample, type FieldMapPoint,
 } from '../lib/field-map-camera.ts';
 import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
+import { computeBufferedLabelViewport, type LabelViewportBounds } from '../lib/map-label-culling.ts';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { suppressReleaseClick } from './useFieldGesture.ts';
 import './field-map-viewport.css';
@@ -39,6 +40,7 @@ interface Props {
   requestLabel?: (code: string) => string;
   focusCode?: string;
   focusAliases?: readonly string[];
+  activeCodes?: ReadonlySet<string>;
   focusRevision?: number;
   resetRevision?: number;
   detailLevel?: MapSheetLevel;
@@ -83,7 +85,7 @@ const interactionAvailable = (element: Element) =>
 
 export default function FieldMapViewport({
   map, published = true, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
-  joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases,
+  joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
   focusRevision, resetRevision, detailLevel, searchOpen, boothProductRows, active = true, controlsVisible = true,
   showZoomButtons = true, controlsCorner = 'bottom-right', routeNav,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
@@ -94,6 +96,7 @@ export default function FieldMapViewport({
   const [viewport, setViewport] = useState<MapEditorSize>({ width: 0, height: 0 });
   const [camera, setCamera] = useState<FieldMapCamera>({ x: 0, y: 0, scale: 1 });
   const liveCamera = useRef(camera);
+  const labelViewportRef = useRef<LabelViewportBounds | undefined>(undefined);
   const focusFrame = useRef<number>(undefined);
   const focusTarget = useRef<FieldMapCamera>(undefined);
   const inertiaFrame = useRef<number>(undefined);
@@ -327,12 +330,35 @@ export default function FieldMapViewport({
     if (!(event.target instanceof Element)) return;
     const element = event.target.closest<SVGElement>('[data-field-booth]');
     const code = element?.dataset.fieldBooth;
-    if (!element || !code) return;
-    const matrix = published && element.ownerSVGElement?.getScreenCTM();
-    if (!matrix) return { code, element };
-    const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-    const booth = hitTestBooth(map, { x: x / canvas.width, y: y / canvas.height });
-    return { code: booth ? joinedByHalf.get(booth.id)?.code ?? booth.code : code, element };
+    if (element && code) {
+      const matrix = published && element.ownerSVGElement?.getScreenCTM();
+      if (!matrix) return { code, element };
+      const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      const booth = hitTestBooth(map, { x: x / canvas.width, y: y / canvas.height });
+      return { code: booth ? joinedByHalf.get(booth.id)?.code ?? booth.code : code, element };
+    }
+    if (!published) return;
+    const svg = event.target.closest<SVGSVGElement>('svg.field-map')
+      ?? surface.current?.querySelector<SVGSVGElement>('svg.field-map');
+    if (!svg) return;
+    let normX: number;
+    let normY: number;
+    const matrix = svg.getScreenCTM?.();
+    if (matrix) {
+      const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      normX = x / canvas.width;
+      normY = y / canvas.height;
+    } else {
+      const pt = pointAt(event.clientX, event.clientY);
+      const cam = liveCamera.current;
+      if (!cam.scale) return;
+      normX = (pt.x - cam.x) / (canvas.width * cam.scale);
+      normY = (pt.y - cam.y) / (canvas.height * cam.scale);
+    }
+    if (!Number.isFinite(normX) || !Number.isFinite(normY)) return;
+    const booth = hitTestBooth(map, { x: normX, y: normY });
+    if (!booth) return;
+    return { code: joinedByHalf.get(booth.id)?.code ?? booth.code, element: svg };
   }
 
   function pinchPosition() {
@@ -498,6 +524,17 @@ export default function FieldMapViewport({
 
   const locateLabel = onLocateCurrentRouteStop ? '定位当前路线摊位' : '恢复默认缩放';
   const measured = viewport.width > 0 && viewport.height > 0;
+  const labelViewport = measured
+    ? computeBufferedLabelViewport(labelViewportRef.current, camera, viewport, canvas)
+    : undefined;
+  labelViewportRef.current = labelViewport;
+  const effectiveActiveCodes = useMemo(() => {
+    if (!focusCode && !focusAliases?.length && !activeCodes?.size) return undefined;
+    const set = new Set<string>(activeCodes);
+    if (focusCode) set.add(focusCode);
+    for (const alias of focusAliases ?? []) set.add(alias);
+    return set;
+  }, [activeCodes, focusCode, focusAliases]);
   return <div className="field-map-camera" data-detail-open={detailOpen || undefined}>
     <div ref={surface} className="field-map-camera-surface" onPointerDown={start} onPointerMove={move}
       onPointerUp={event => finish(event, false)} onPointerCancel={event => finish(event, true)}
@@ -511,6 +548,7 @@ export default function FieldMapViewport({
       }}>
         <FieldMapCanvas map={map} zoom={1} managed published={published} background={background} backgroundOpacity={backgroundOpacity}
           showPrefixOverride={showPrefixOverride} labelZoom={mapZoomFromScale(camera.scale, viewport, canvas)} labelScale={measured ? camera.scale : 0}
+          viewportBounds={labelViewport} activeCodes={effectiveActiveCodes}
           joinedBooths={joinedBooths} tone={tone} highlight={highlight} route={route}
           requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
       </div>}

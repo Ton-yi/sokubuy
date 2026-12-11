@@ -24,11 +24,37 @@ export async function readRasterHeader(blob: Blob, head?: Uint8Array) {
   }
 }
 
+function readExifOrientation(segment: Uint8Array): number {
+  if (segment.length < 14) return 1;
+  // "Exif\0\0"
+  if (segment[0] !== 0x45 || segment[1] !== 0x78 || segment[2] !== 0x69 || segment[3] !== 0x66 || segment[4] !== 0 || segment[5] !== 0) {
+    return 1;
+  }
+  const tiff = 6;
+  const littleEndian = segment[tiff] === 0x49 && segment[tiff + 1] === 0x49;
+  const bigEndian = segment[tiff] === 0x4d && segment[tiff + 1] === 0x4d;
+  if (!littleEndian && !bigEndian) return 1;
+  const view = new DataView(segment.buffer, segment.byteOffset + tiff, segment.byteLength - tiff);
+  if (view.byteLength < 8 || view.getUint16(2, littleEndian) !== 42) return 1;
+  const ifd0 = view.getUint32(4, littleEndian);
+  if (ifd0 + 2 > view.byteLength) return 1;
+  const entries = view.getUint16(ifd0, littleEndian);
+  for (let n = 0; n < entries; n++) {
+    const entry = ifd0 + 2 + n * 12;
+    if (entry + 12 > view.byteLength) break;
+    if (view.getUint16(entry, littleEndian) === 0x0112) {
+      return view.getUint16(entry + 8, littleEndian);
+    }
+  }
+  return 1;
+}
+
 // JPEG metadata segments can span many kilobytes. Skip their payloads on the way to the frame header.
 async function readJpegHeader(blob: Blob) {
   let offset = 2;
   let start = 0;
   let bytes = new Uint8Array(0);
+  let orientation = 1;
   while (offset + 9 <= blob.size) {
     if (offset + 9 > start + bytes.length) {
       start = offset;
@@ -41,8 +67,18 @@ async function readJpegHeader(blob: Blob) {
     if (marker === 0xda || marker === 0xd9) return;
     const size = bytes[i + 2] * 256 + bytes[i + 3];
     if (size < 2 || offset + 2 + size > blob.size) return;
+    if (marker === 0xe1 && orientation === 1 && size >= 16) {
+      const payloadLen = Math.min(size - 2, 65536);
+      const exifBytes = offset + 4 + payloadLen <= start + bytes.length
+        ? bytes.subarray(i + 4, i + 4 + payloadLen)
+        : new Uint8Array(await blob.slice(offset + 4, offset + 4 + payloadLen).arrayBuffer());
+      orientation = readExifOrientation(exifBytes);
+    }
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker) && size >= 8) {
-      return { type: 'image/jpeg', width: bytes[i + 7] * 256 + bytes[i + 8], height: bytes[i + 5] * 256 + bytes[i + 6] };
+      const rawWidth = bytes[i + 7] * 256 + bytes[i + 8];
+      const rawHeight = bytes[i + 5] * 256 + bytes[i + 6];
+      const swapped = orientation >= 5 && orientation <= 8;
+      return { type: 'image/jpeg', width: swapped ? rawHeight : rawWidth, height: swapped ? rawWidth : rawHeight };
     }
     offset += 2 + size;
   }

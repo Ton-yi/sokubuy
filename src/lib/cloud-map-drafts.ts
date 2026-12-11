@@ -1,10 +1,12 @@
 import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, downloadManagedMediaBlob, signManagedMediaPaths } from './media-storage.ts';
+import { fieldMediaPathKey, readFieldAttachmentBytes } from './field-media-cache.ts';
+import { fieldImageBytes } from './field-image-bytes.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, serializeMapTemplateFile, validateMapTemplateFile, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { MapDraft, MapDraftVersion } from './map-drafts.ts';
-import { decodeRaster, MAP_IMAGE_MAX_BYTES, type TemplateImage } from './map-template-package.ts';
+import { inspectCloudRaster, MAP_IMAGE_MAX_BYTES, type TemplateImage } from './map-template-package.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type CloudMapScope = { userId: string; teamId: string; eventId?: string | null; localScope: string };
@@ -13,14 +15,29 @@ export type CloudMapTemplateSource = { templateId: string; templateRevision: num
 export type CloudMapDraft = MapDraftVersion & {
   imageHash?: string; imagePath?: string; teamId?: string; eventId?: string | null; venueId?: string; hallId?: string;
   createdBy?: string; createdAt?: string; savedBy?: string; source?: CloudMapTemplateSource;
+  /** True when loaded via lightweight summary endpoints (`file.cells` omitted until fetched on demand). */
+  fileSummaryOnly?: boolean;
+  cellCount?: number;
+  boothCount?: number;
 };
 type SaveInput = Pick<MapDraft, 'id' | 'revision' | 'file' | 'location' | 'image'> & { imageHash?: string; imagePath?: string; operationId?: string };
 export type CloudMapDraftRow = {
   id: string; team_id: string; event_id: string | null; revision: number; file: unknown; location: unknown;
+  cell_count?: number | null; booth_count?: number | null;
   image_hash: string | null; image_path: string | null; created_by: string; created_at: string; saved_by: string; saved_at: string;
   source_template_id: string | null; source_template_revision: number | null; source_applied_at: string | null;
   venue_id: string | null; hall_id: string | null;
 };
+
+export function draftCellCount(draft: Pick<CloudMapDraft, 'file' | 'cellCount' | 'fileSummaryOnly'>): number {
+  if (draft.fileSummaryOnly && typeof draft.cellCount === 'number') return draft.cellCount;
+  return draft.file.cells.length;
+}
+
+export function draftBoothCount(draft: Pick<CloudMapDraft, 'file' | 'boothCount' | 'fileSummaryOnly'>): number {
+  if (draft.fileSummaryOnly && typeof draft.boothCount === 'number') return draft.boothCount;
+  return draft.file.cells.reduce((count, cell) => count + (cell.split === 'double' ? 2 : 1), 0);
+}
 export type HallMapBackground = {
   background: MapTemplateBackground;
   imageHash: string;
@@ -95,7 +112,7 @@ function decodeLocation(value: unknown): MapDraft['location'] {
   return { venueId, venueName, hallId, hallName };
 }
 
-export function decodeCloudMapDraftRow(value: unknown, scope: CloudMapScope): CloudMapDraft {
+export function decodeCloudMapDraftRow(value: unknown, scope: CloudMapScope, summaryOnly = false): CloudMapDraft {
   validateCloudMapScope(scope);
   if (!value || typeof value !== 'object') throw new Error('云端地图草稿的版本信息无效。');
   const row = value as CloudMapDraftRow;
@@ -118,10 +135,81 @@ export function decodeCloudMapDraftRow(value: unknown, scope: CloudMapScope): Cl
       typeof row.source_applied_at !== 'string' || !Number.isFinite(Date.parse(row.source_applied_at))) throw new Error('云端地图的来源模板版本无效。');
     source = { templateId: row.source_template_id!, templateRevision: row.source_template_revision!, appliedAt: row.source_applied_at };
   }
+  const cellCount = typeof row.cell_count === 'number' && Number.isSafeInteger(row.cell_count) && row.cell_count >= 0 ? row.cell_count : undefined;
+  const boothCount = typeof row.booth_count === 'number' && Number.isSafeInteger(row.booth_count) && row.booth_count >= 0 ? row.booth_count : undefined;
   return { scope: scope.localScope, id: row.id, revision: row.revision, file, location, imageHash: image_hash ?? undefined,
     imagePath: image_hash ? checkedImagePath(scope, image_hash, image_path!) : undefined, savedAt: row.saved_at,
     teamId: row.team_id, eventId: row.event_id, venueId: row.venue_id ?? undefined, hallId: row.hall_id ?? undefined,
-    createdBy: row.created_by, createdAt: row.created_at, savedBy: row.saved_by, source };
+    createdBy: row.created_by, createdAt: row.created_at, savedBy: row.saved_by, source,
+    ...(summaryOnly ? { fileSummaryOnly: true } : {}),
+    ...(cellCount !== undefined ? { cellCount } : {}),
+    ...(boothCount !== undefined ? { boothCount } : {}),
+  };
+}
+
+export function decodeCloudMapDraftSummaryRow(value: unknown, scope: CloudMapScope): CloudMapDraft {
+  return decodeCloudMapDraftRow(value, scope, true);
+}
+
+class MissingSummaryRpcError extends Error {}
+
+export async function loadCloudMapDraftSummaries(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<CloudMapDraft[]> {
+  const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
+  const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
+  try {
+    const rows = await readCloudRows<CloudMapDraftRow>(async (from, to) => {
+      await mapRequestBearer(client, selectedScope.userId, signal);
+      const request = client.rpc('list_map_draft_summaries', scopeParameters(selectedScope), { count: 'exact' })
+        .setHeader('Authorization', bearer).order('saved_at', { ascending: false }).order('id')
+        .range(from, Math.min(to, from + 100 - 1));
+      const response = await (signal ? request.abortSignal(signal) : request);
+      await mapRequestBearer(client, selectedScope.userId, signal);
+      if (response.error?.code === 'PGRST202' || response.error?.code === '42883') {
+        throw new MissingSummaryRpcError();
+      }
+      return response;
+    }, '暂时无法读取云端地图草稿，请重试。');
+    const drafts = rows.map(row => decodeCloudMapDraftSummaryRow(row, selectedScope));
+    if (new Set(drafts.map(draft => draft.id)).size !== drafts.length) throw new Error('云端地图草稿清单包含重复编号，请重新读取。');
+    return drafts;
+  } catch (cause) {
+    if (cause instanceof MissingSummaryRpcError) {
+      return loadCloudMapDrafts(client, selectedScope, signal);
+    }
+    throw cause;
+  }
+}
+
+export async function loadCloudMapDraftFile(
+  client: SupabaseClient,
+  scope: CloudMapScope,
+  draftId: string,
+  revision?: number,
+  signal?: AbortSignal,
+  contextEventId?: string | null,
+): Promise<CloudMapDraft> {
+  const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
+  if (!uuid.test(draftId) || (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))) {
+    throw new Error('云端地图编号或版本无效。');
+  }
+  const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
+  const request = client.rpc('get_map_draft_file', {
+    ...scopeParameters(selectedScope),
+    p_draft_id: draftId,
+    p_revision: revision ?? null,
+    p_context_event_id: contextEventId ?? null,
+  }).setHeader('Authorization', bearer);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  await mapRequestBearer(client, selectedScope.userId, signal);
+  if (error?.code === '42501') throw new Error('当前账号无权读取这份地图模板内容。');
+  if (error) throw new Error('地图模板内容暂时无法读取，请重试。');
+  const loaded = decodeCloudMapDraftRow(data, selectedScope, false);
+  if (loaded.id !== draftId || (revision !== undefined && loaded.revision !== revision)) {
+    throw new Error('云端地图内容与所选版本不符，请重新读取。');
+  }
+  return loaded;
 }
 
 export async function loadCloudMapDrafts(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<CloudMapDraft[]> {
@@ -386,16 +474,46 @@ export async function loadCloudMapDraftImage(client: SupabaseClient, scope: Clou
   if (!imageHash) return;
   if (!file.background) throw new Error('云端地图草稿缺少底图尺寸。');
   const path = storedPath ? checkedImagePath(selectedScope, imageHash, storedPath) : imagePath(selectedScope, imageHash);
-  const data = await downloadManagedMediaBlob(client, imageBucket, path, signal, bearer).catch(cause => {
+  const cacheScope = { client, userId: selectedScope.userId, teamId: selectedScope.teamId, eventId: selectedScope.eventId ?? 'template' };
+  const integrityError = new Error('云端底图内容校验失败，请从原浏览器重新上传原图。');
+  const download = async (active: AbortSignal) => {
+    const bytes = await downloadManagedMediaBlob(client, imageBucket, path, active, bearer);
+    // Verify integrity BEFORE retention so corrupt downloads never poison the byte cache.
+    if (bytes.size < 1 || bytes.size > MAP_IMAGE_MAX_BYTES || await blobDigest(bytes) !== imageHash) {
+      throw integrityError;
+    }
+    return bytes;
+  };
+  const data = await readFieldAttachmentBytes(
+    cacheScope,
+    imageBucket,
+    path,
+    download,
+    async bytes => bytes.size > 0 && bytes.size <= MAP_IMAGE_MAX_BYTES && await blobDigest(bytes) === imageHash,
+    signal,
+  ).catch(async cause => {
     signal?.throwIfAborted();
+    await mapRequestBearer(client, selectedScope.userId, signal);
+    if (cause === integrityError) throw cause;
+    if (cause instanceof Error && cause.message.includes('账号')) throw cause;
     throw new Error('云端底图暂时无法读取，请重试。', { cause });
   });
   await mapRequestBearer(client, selectedScope.userId, signal);
-  if (data.size < 1 || data.size > MAP_IMAGE_MAX_BYTES || await blobDigest(data) !== imageHash) throw new Error('云端底图内容校验失败，请从原浏览器重新上传原图。');
+  if (data.size < 1 || data.size > MAP_IMAGE_MAX_BYTES || await blobDigest(data) !== imageHash) {
+    await fieldImageBytes(client).clear(cacheScope, fieldMediaPathKey(imageBucket, path));
+    throw integrityError;
+  }
   await mapRequestBearer(client, selectedScope.userId, signal);
-  const image = await decodeRaster(data, file.background.name);
-  await mapRequestBearer(client, selectedScope.userId, signal);
-  checkImageDimensions(file, image);
+  // Cloud-stored rasters already passed SHA-256 verification; validate header dimensions without allocating an uncompressed RGBA ImageBitmap.
+  let image: TemplateImage;
+  try {
+    image = await inspectCloudRaster(data, file.background.name);
+    await mapRequestBearer(client, selectedScope.userId, signal);
+    checkImageDimensions(file, image);
+  } catch (cause) {
+    await fieldImageBytes(client).clear(cacheScope, fieldMediaPathKey(imageBucket, path));
+    throw cause;
+  }
   digests.set(image.blob, Promise.resolve(imageHash));
   rememberUpload(client, path);
   return image;

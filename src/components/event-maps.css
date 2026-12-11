@@ -80,7 +80,8 @@
 }
 
 .event-map-preview rect,
-.event-map-preview polygon {
+.event-map-preview polygon,
+.event-map-preview path {
   fill: var(--ui-accent-soft);
   stroke: var(--ui-accent);
   stroke-width: 1px;

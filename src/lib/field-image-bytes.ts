@@ -8,8 +8,15 @@ type Download = { blob: Blob; retain?: boolean; maxAge?: number };
 const day = 86_400_000;
 export const fieldPrivateImageAge = 7 * day;
 export const fieldExternalImageAge = 60 * 60_000;
-const memoryLimit = 12 * 1024 * 1024;
+export const MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS = 60_000;
+export const MAP_BACKGROUND_MAX_CACHE_BYTES = 20 * 1024 * 1024;
+export type FieldImageReadOptions = { timeoutMs?: number; maxBytes?: number };
+const memoryLimit = 24 * 1024 * 1024;
 const imageLimit = 10 * 1024 * 1024;
+
+export function isMapBackgroundBucket(bucket?: string): boolean {
+  return bucket === 'stallrun-event-maps' || bucket === 'stallrun-map-drafts';
+}
 
 const disk = { read: readFieldImageBytes, write: writeFieldImageBytes, remove: deleteFieldImageBytes };
 const scopeKey = (scope: FieldImageByteScope) => JSON.stringify([scope.userId, scope.teamId, scope.eventId]);
@@ -69,13 +76,13 @@ export class FieldImageBytes {
     while (this.size > this.capacity || this.memory.size > 64) this.evict(this.memory.keys().next().value!);
   }
 
-  private write(scope: FieldImageByteScope, id: string, key: string, blob: Blob, lifetime: number, preload?: FieldPreloadBudget) {
+  private write(scope: FieldImageByteScope, id: string, key: string, blob: Blob, lifetime: number, preload?: FieldPreloadBudget, maxSingleBytes?: number) {
     // Display immediately. Account/scope invalidation also cancels a pending write.
     const previous = this.writes.get(id);
     previous?.controller.abort();
     const writer = new AbortController();
     const done = Promise.resolve(previous?.done).then(() => {
-      if (!writer.signal.aborted) return this.storage.write(scope, key, blob, lifetime, writer.signal, preload);
+      if (!writer.signal.aborted) return this.storage.write(scope, key, blob, lifetime, writer.signal, preload, maxSingleBytes);
     }).catch(() => {}).finally(() => {
       if (this.writes.get(id)?.controller === writer) this.writes.delete(id);
     });
@@ -111,8 +118,10 @@ export class FieldImageBytes {
   }
 
   async read(scope: FieldImageByteScope, key: string, maxAge: number, download: (signal: AbortSignal) => Promise<Download>,
-    authorizeHit?: (signal: AbortSignal, bytes: Blob, fromDisk: boolean) => Promise<void>, preload?: FieldPreloadBudget): Promise<Blob> {
+    authorizeHit?: (signal: AbortSignal, bytes: Blob, fromDisk: boolean) => Promise<void>, preload?: FieldPreloadBudget, options?: FieldImageReadOptions): Promise<Blob> {
     if (this.actor !== undefined && scope.userId !== this.actor) throw new Error('图片所属账号已变更。');
+    const maxBytes = options?.maxBytes ?? imageLimit;
+    const timeoutMs = options?.timeoutMs;
     const id = JSON.stringify([scopeKey(scope), key]);
     const underway = this.pending.get(id);
     if (underway) return underway.value;
@@ -131,7 +140,7 @@ export class FieldImageBytes {
         if (authorizeHit) await authorizeHit(signal, hit, !current);
         signal.throwIfAborted();
         if (current) {
-          if (preload) this.write(scope, id, key, hit, Math.max(0, current.expires - Date.now()), preload);
+          if (preload) this.write(scope, id, key, hit, Math.max(0, current.expires - Date.now()), preload, maxBytes);
           if (this.memory.get(id) === current) {
             this.memory.delete(id);
             this.memory.set(id, current);
@@ -144,12 +153,12 @@ export class FieldImageBytes {
       const { blob, retain = true, maxAge: responseAge = maxAge } = await download(signal);
       signal.throwIfAborted();
       const lifetime = Math.min(maxAge, responseAge);
-      if (retain && lifetime > 0 && blob.size > 0 && blob.size <= imageLimit) {
+      if (retain && lifetime > 0 && blob.size > 0 && blob.size <= maxBytes) {
         this.remember(id, scope, key, blob, Date.now() + lifetime);
-        this.write(scope, id, key, blob, lifetime, preload);
+        this.write(scope, id, key, blob, lifetime, preload, maxBytes);
       }
       return blob;
-    }).finally(() => { if (this.pending.get(id)?.controller === controller) this.pending.delete(id); });
+    }, timeoutMs).finally(() => { if (this.pending.get(id)?.controller === controller) this.pending.delete(id); });
     this.pending.set(id, { scope, key, controller, value });
     return value;
   }
@@ -179,9 +188,9 @@ export function fieldImageResourceKey(resource: FieldImageResource, url: string)
   } catch { return; }
 }
 
-export async function fetchFieldImageBlob(url: string, signal: AbortSignal, external: boolean): Promise<Download> {
+export async function fetchFieldImageBlob(url: string, signal: AbortSignal, external: boolean, maxBytes = imageLimit): Promise<Download> {
   const reply = await fetch(url, { signal, cache: external ? 'default' : 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
-  if (!reply.ok || Number(reply.headers.get('content-length')) > imageLimit) throw new Error('图片由浏览器直接显示。');
+  if (!reply.ok || Number(reply.headers.get('content-length')) > maxBytes) throw new Error('图片由浏览器直接显示。');
   const contentType = reply.headers.get('content-type')?.split(';')[0] || '';
   if (contentType && !contentType.startsWith('image/') && contentType !== 'application/octet-stream') throw new Error('无法读取图片数据。');
   const reader = reply.body?.getReader();
@@ -193,7 +202,7 @@ export async function fetchFieldImageBlob(url: string, signal: AbortSignal, exte
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > imageLimit) { await reader.cancel(); throw new Error('图片由浏览器直接显示。'); }
+      if (size > maxBytes) { await reader.cancel(); throw new Error('图片由浏览器直接显示。'); }
       parts.push(new Uint8Array(value).buffer);
     }
   } finally { reader.releaseLock(); }

@@ -3,7 +3,7 @@ import {
   AlertTriangle, ArrowLeft, Check, CheckCircle2, CornerDownLeft, FilePlus2, Image as ImageIcon,
   Layers3, Map as MapIcon, Plus, RefreshCw, Search, Upload, X,
 } from 'lucide-react';
-import type { CloudMapDraft, MapBackgroundSourceRef } from '../lib/cloud-map-drafts.ts';
+import { draftBoothCount, type CloudMapDraft, type MapBackgroundSourceRef } from '../lib/cloud-map-drafts.ts';
 import {
   defaultSaveToLibraryName,
   sameHallTeamLibraryTemplates,
@@ -14,7 +14,7 @@ import {
   type SaveToTeamLibraryMode,
 } from '../lib/map-library-decouple.ts';
 import { operationId } from '../lib/id.ts';
-import { MapGeometryPreview } from './MapGeometryPreview.tsx';
+import { LazyMapGeometryPreview } from './MapGeometryPreview.tsx';
 import './team-library-save-mode.css';
 
 export type SaveActivityMapToLibraryRequest = SaveActivityMapToTeamLibraryInput;
@@ -29,13 +29,10 @@ export type TeamLibrarySaveModePanelProps = {
     onProgress: (stage: 'bridging_image' | 'saving') => void,
   ) => Promise<CloudMapDraft>;
   onRefreshTemplates?: () => void | Promise<void>;
+  onLoadDraftFile?: (draft: CloudMapDraft, signal: AbortSignal) => Promise<CloudMapDraft>;
   onSubmittingChange?: (submitting: boolean) => void;
   onClose: () => void;
 };
-
-type CellLike = { split?: 'single' | 'double' | string };
-const countBooths = (cells: readonly CellLike[]): number =>
-  cells.reduce((sum, cell) => sum + (cell.split === 'double' ? 2 : 1), 0);
 
 const sourceDisplayName = (source: SaveActivityMapToLibrarySource): string =>
   source.kind === 'activity_draft' ? source.draft.file.name : source.map.name;
@@ -81,7 +78,7 @@ function formatSavedAt(saved?: string): string {
 type SubPanel = null | 'create' | 'overwrite';
 
 export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanelProps) {
-  const { source, teamTemplates, variant, disabled, onSubmit, onRefreshTemplates, onSubmittingChange, onClose } = props;
+  const { source, teamTemplates, variant, disabled, onSubmit, onRefreshTemplates, onLoadDraftFile, onSubmittingChange, onClose } = props;
 
   const titleId = useId();
   const subTitleId = useId();
@@ -90,7 +87,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
   const hasBackground = sourceHasBackground(source);
   const locationText = `${source.venueName ? source.venueName + ' · ' : ''}${source.hall.name}`;
   const sourceBoothCount = source.kind === 'activity_draft'
-    ? countBooths(source.draft.file.cells)
+    ? draftBoothCount(source.draft)
     : source.boothCount;
   const boothCountText = source.kind === 'activity_draft'
     ? `${sourceBoothCount ?? 0} 个摊位`
@@ -447,7 +444,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                     disabled={submitting || disabled}
                   >
                     <div className="save-library-card-preview">
-                      <MapGeometryPreview file={template.file} />
+                      <LazyMapGeometryPreview draft={template} onLoadDraftFile={onLoadDraftFile} />
                     </div>
                     <div className="save-library-card-body">
                       <div className="save-library-card-head">
@@ -455,7 +452,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                         <span className="save-library-rev-pill">修订 {template.revision}</span>
                       </div>
                       <p className="save-library-card-meta">
-                        {countBooths(template.file.cells)} 个摊位 · {formatSavedAt(template.savedAt)}
+                        {draftBoothCount(template)} 个摊位 · {formatSavedAt(template.savedAt)}
                       </p>
                     </div>
                     <div className="save-library-card-cta">
@@ -668,7 +665,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
 
           <div className="save-library-target-preview">
             <div className="save-library-target-thumb">
-              <MapGeometryPreview file={selectedTarget.file} />
+              <LazyMapGeometryPreview draft={selectedTarget} onLoadDraftFile={onLoadDraftFile} />
             </div>
             <div className="save-library-target-details">
               {(() => {
@@ -708,7 +705,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                 修订 {selectedTarget.revision} <span aria-hidden="true">→</span> 修订 {selectedTarget.revision + 1}
               </span>
               <p className="save-library-target-meta">
-                {countBooths(selectedTarget.file.cells)} 个摊位 · {formatSavedAt(selectedTarget.savedAt)}
+                {draftBoothCount(selectedTarget)} 个摊位 · {formatSavedAt(selectedTarget.savedAt)}
               </p>
               <p className="save-library-target-source">
                 来源：{sourceName}

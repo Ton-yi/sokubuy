@@ -1,6 +1,8 @@
 import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
+import { MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS } from './field-image-bytes.ts';
+import { withFieldRequestDeadline } from './field-operations.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { validMapCellLabelStyle, validMapLabelStyle } from '../domain/map-label-style.ts';
 import { validMapImageSize, type MapTemplateBackground } from '../domain/map-template-file.ts';
@@ -246,7 +248,149 @@ export function validFieldMapImagePath(teamId: string, eventId: string, bucket: 
       (third === 'template' || third === eventId) && /^[0-9a-f]{64}$/u.test(fourth);
 }
 
-async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapId }: EventMapLocation, signal: AbortSignal, downloadBackground: boolean, userId?: string) {
+export type EventMapBackgroundDownloadRef = {
+  bucket: string;
+  path: string;
+};
+export class FieldMapVersionChangedError extends Error {
+  constructor() { super('活动地图已更新，正在重新读取。'); }
+}
+type FastFieldMapRow = {
+  id: string; hall_id: string; name: string; created_at: string; template_id: string; template_version_id: string;
+  event_day: string | null;
+  event_name: string | null;
+  venue_name: string | null;
+  hall_name: string | null;
+  schema_version: number;
+  rules: NumberingRule;
+  zoom_rule?: unknown;
+  label_style?: unknown;
+  cell_label_styles?: unknown;
+  units: BoothUnit[];
+  units_complete?: boolean;
+  background: Background | Record<string, never>;
+};
+
+export async function loadEventFieldMapBackground(
+  client: SupabaseClient,
+  location: EventMapLocation,
+  ref: EventMapBackgroundDownloadRef,
+  expectedVersionId: string,
+  signal: AbortSignal,
+  userId?: string,
+): Promise<Blob> {
+  const { teamId, eventId, mapId } = location;
+  if (!validFieldMapImagePath(teamId, eventId, ref.bucket, ref.path)) {
+    throw new Error('无法识别活动地图的底图路径。');
+  }
+  const download = async (active: AbortSignal) => {
+    const bearer = userId ? await mapRequestBearer(client, userId, active) : undefined;
+    return downloadManagedMediaBlob(client, ref.bucket, ref.path, active, bearer);
+  };
+  try {
+    const image = userId
+      ? await readFieldAttachmentBytes(
+          { client, userId, teamId, eventId },
+          ref.bucket,
+          ref.path,
+          download,
+          async bytes => bytes.size > 0,
+          signal,
+        )
+      : await withFieldRequestDeadline(signal, download, MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS);
+    if (userId) await mapRequestBearer(client, userId, signal);
+    return image;
+  } catch (error) {
+    signal.throwIfAborted();
+    const currentVersion = await withFieldRequestDeadline(
+      signal,
+      active => loadEventMapVersionId(client, { teamId, eventId, mapId }, active),
+      10_000,
+    ).catch(() => undefined);
+    if (currentVersion === null) throw new FieldMapUnavailableError();
+    if (currentVersion && currentVersion !== expectedVersionId) throw new FieldMapVersionChangedError();
+    throw error;
+  }
+}
+
+function isMissingRpcError(error: { code?: string } | null | undefined): boolean {
+  return error?.code === 'PGRST202' || error?.code === '42883';
+}
+
+function parseBackgroundMetadata(teamId: string, eventId: string, raw: Background | Record<string, never> | null | undefined) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const { path, bucket = imageBucket, ...metadata } = source as Background;
+  const background = Object.keys(metadata).length ? metadata as MapTemplateBackground : undefined;
+  const validPath = validFieldMapImagePath(teamId, eventId, bucket, path);
+  if ((background && (!validMapImageSize(background.width, background.height) || typeof background.opacity !== 'number' || background.opacity < 0 || background.opacity > 1)) ||
+    !validPath || (path && !background)) {
+    throw new Error('无法识别活动地图的格式。');
+  }
+  const backgroundRef: EventMapBackgroundDownloadRef | undefined = path ? { bucket, path } : undefined;
+  return { background, backgroundRef };
+}
+
+async function readEventFieldMapFast(
+  client: SupabaseClient,
+  location: EventMapLocation,
+  signal: AbortSignal,
+  downloadBackground: boolean,
+  userId?: string,
+) {
+  const { teamId, eventId, mapId } = location;
+  const { data, error } = await client.rpc('get_event_field_map', {
+    p_team_id: teamId, p_event_id: eventId, p_map_id: mapId,
+  }).abortSignal(signal);
+  if (isMissingRpcError(error)) return 'fallback' as const;
+  if (error?.code === '42501') throw new FieldMapUnavailableError();
+  if (error) throw new Error('活动地图暂时无法读取，请重试。');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new FieldMapUnavailableError();
+  const row = data as FastFieldMapRow;
+  if (!row.id || !row.event_name || !row.hall_name || !row.template_id || !row.template_version_id) {
+    throw new FieldMapUnavailableError();
+  }
+  const { background, backgroundRef } = parseBackgroundMetadata(teamId, eventId, row.background);
+  if (row.schema_version !== 1 || !Array.isArray(row.units) || !row.units.length || !row.rules) {
+    throw new Error('无法识别活动地图的格式。');
+  }
+  if (row.units_complete === false) {
+    throw new Error('活动地图的摊位编号不完整，请重试读取。');
+  }
+  const cellLabelStyles = readCellLabelStyles(row.cell_label_styles);
+  const map: EventMapSnapshot = {
+    id: row.id, eventId, hallId: row.hall_id, name: row.name, createdAt: new Date(row.created_at).toISOString(),
+    templateId: row.template_id, templateVersionId: row.template_version_id, numbering: row.rules,
+    ...(validMapZoomRule(row.zoom_rule) ? { zoomRule: row.zoom_rule } : {}),
+    ...(validMapLabelStyle(row.label_style) ? { labelStyle: row.label_style } : {}),
+    ...(cellLabelStyles ? { cellLabelStyles } : {}),
+    units: row.units,
+  };
+  let image: Blob | undefined;
+  if (backgroundRef && downloadBackground) {
+    try {
+      image = await loadEventFieldMapBackground(client, location, backgroundRef, row.template_version_id, signal, userId);
+    } catch (cause) {
+      if (cause instanceof FieldMapVersionChangedError) return undefined;
+      throw cause;
+    }
+  }
+  return {
+    map,
+    eventDay: row.event_day ?? null,
+    eventName: row.event_name,
+    venueName: row.venue_name ?? undefined,
+    hallName: row.hall_name,
+    background,
+    backgroundRef,
+    image,
+  };
+}
+
+async function readEventFieldMap(client: SupabaseClient, location: EventMapLocation, signal: AbortSignal, downloadBackground: boolean, userId?: string) {
+  const fast = await readEventFieldMapFast(client, location, signal, downloadBackground, userId);
+  if (fast !== 'fallback') return fast;
+
+  const { teamId, eventId, mapId } = location;
   const result = await client.from('event_maps')
     .select('id,hall_id,name,event_day,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,zoom_rule:template_snapshot->zoomRule,label_style:template_snapshot->labelStyle,cell_label_styles:template_snapshot->cellLabelStyles,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId).abortSignal(signal).maybeSingle()
@@ -256,12 +400,8 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   const row = result.data;
   if (!row?.event || !row.hall || !row.template) throw new FieldMapUnavailableError();
 
-  const { path, bucket = imageBucket, ...metadata } = row.background;
-  const background = Object.keys(metadata).length ? metadata as MapTemplateBackground : undefined;
-  const validPath = validFieldMapImagePath(teamId, eventId, bucket, path);
-  if (row.schema_version !== 1 || !Array.isArray(row.units) || !row.units.length || !row.rules ||
-    (background && (!validMapImageSize(background.width, background.height) || typeof background.opacity !== 'number' || background.opacity < 0 || background.opacity > 1)) ||
-    !validPath || (path && !background)) {
+  const { background, backgroundRef } = parseBackgroundMetadata(teamId, eventId, row.background);
+  if (row.schema_version !== 1 || !Array.isArray(row.units) || !row.units.length || !row.rules) {
     throw new Error('无法识别活动地图的格式。');
   }
 
@@ -285,24 +425,15 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
     }),
   };
   let image: Blob | undefined;
-  if (path && downloadBackground) {
-    const download = async (active: AbortSignal) => {
-      const bearer = userId ? await mapRequestBearer(client, userId, active) : undefined;
-      return downloadManagedMediaBlob(client, bucket, path, active, bearer);
-    };
+  if (backgroundRef && downloadBackground) {
     try {
-      image = userId ? await readFieldAttachmentBytes({ client, userId, teamId, eventId }, bucket, path,
-        download, async bytes => bytes.size > 0, signal) : await download(signal);
-      if (userId) await mapRequestBearer(client, userId, signal);
-    } catch (error) {
-      signal.throwIfAborted();
-      const currentVersion = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
-      if (!currentVersion) throw new FieldMapUnavailableError();
-      if (currentVersion !== row.template_version_id) return undefined;
-      throw error;
+      image = await loadEventFieldMapBackground(client, location, backgroundRef, row.template_version_id, signal, userId);
+    } catch (cause) {
+      if (cause instanceof FieldMapVersionChangedError) return undefined;
+      throw cause;
     }
   }
-  return { map, eventDay: row.event_day ?? null, eventName: row.event.name, venueName: row.hall.venue?.name, hallName: row.hall.name, background, image };
+  return { map, eventDay: row.event_day ?? null, eventName: row.event.name, venueName: row.hall.venue?.name, hallName: row.hall.name, background, backgroundRef, image };
 }
 
 export async function loadEventFieldMap(client: SupabaseClient, location: EventMapLocation, signal: AbortSignal, downloadBackground = true, userId?: string) {

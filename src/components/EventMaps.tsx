@@ -4,6 +4,7 @@ import { MapPin, RefreshCw, Smartphone } from 'lucide-react';
 import { boothHitPolygon } from '../domain/booths.ts';
 import { defaultEventMap, loadEventFieldMap, loadEventMaps, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
+import { buildEmptyBoothGridPath, SPARSE_BOOTH_THRESHOLD } from '../lib/field-map-sparse.ts';
 import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
 import EventMapSelector from './EventMapSelector.tsx';
 import MapBoothLabels from './MapBoothLabels.tsx';
@@ -19,17 +20,27 @@ interface Props {
 type ReadState<T> = { status: 'loading' } | { status: 'error' } | { status: 'ready'; rows: T[] };
 type PreviewMap = Awaited<ReturnType<typeof loadEventFieldMap>>;
 
+const BOOTH_LIST_BATCH = 200;
+
 function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { mapId: string; mapName: string }) {
   const [data, setData] = useState<PreviewMap>();
   const [failed, setFailed] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(BOOTH_LIST_BATCH);
   const [svgRef, svgSize] = useMapSvgSize(Boolean(data));
   const canvas = useMemo(() => fieldMapCanvasSize(data?.background), [data?.background]);
   const { width, height } = canvas;
+  const compactPath = useMemo(() => {
+    if (!data || data.map.units.length <= SPARSE_BOOTH_THRESHOLD) return '';
+    return buildEmptyBoothGridPath(data.map.units, width, height);
+  }, [data, width, height]);
 
   useEffect(() => {
     const request = new AbortController();
     setData(undefined);
     setFailed(false);
+    setListOpen(false);
+    setVisibleCount(BOOTH_LIST_BATCH);
     void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, false).then(snapshot => {
       if (!request.signal.aborted) setData(snapshot);
     }).catch(() => {
@@ -43,19 +54,28 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
 
   const { map } = data;
   const canPreview = map.units.every(({ hitArea }) => !('rotation' in hitArea && hitArea.rotation));
+  const useSinglePath = map.units.length > SPARSE_BOOTH_THRESHOLD;
+  const shownUnits = listOpen ? map.units.slice(0, visibleCount) : [];
+  const remaining = Math.max(0, map.units.length - shownUnits.length);
   return <>
     {canPreview ? <svg ref={svgRef} className="event-map-preview" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${mapName}摊位格子预览`}>
-      {map.units.map(({ id, hitArea: area }) => {
+      {useSinglePath ? <path d={compactPath} vectorEffect="non-scaling-stroke" /> : map.units.map(({ id, hitArea: area }) => {
         const polygon = boothHitPolygon(area);
         return polygon ? <polygon key={id} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
           : <rect key={id} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height} vectorEffect="non-scaling-stroke" />;
       })}
       <MapBoothLabels units={map.units} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
-        cellLabelStyles={map.cellLabelStyles} zoom={mapEditorFraming} pixelsPerUnit={mapFitScale(svgSize, canvas)} />
+        cellLabelStyles={map.cellLabelStyles} zoom={mapEditorFraming} pixelsPerUnit={mapFitScale(svgSize, canvas)}
+        viewportBounds={{ minX: 0, minY: 0, maxX: width, maxY: height }} />
     </svg> : <p className="event-map-note">这张地图包含旋转的摊位，请查看下方编号。</p>}
-    <details className="event-map-booths">
+    <details className="event-map-booths" open={listOpen} onToggle={event => setListOpen(event.currentTarget.open)}>
       <summary>摊位编号（{map.units.length}）</summary>
-      <ul>{map.units.map(({ id, code }) => <li key={id}>{code}</li>)}</ul>
+      {listOpen && <>
+        <ul>{shownUnits.map(({ id, code }) => <li key={id}>{code}</li>)}</ul>
+        {remaining > 0 && <button type="button" className="text-button" onClick={() => setVisibleCount(count => count + BOOTH_LIST_BATCH)}>
+          继续展开更多（剩余 {remaining} 个）
+        </button>}
+      </>}
     </details>
   </>;
 }

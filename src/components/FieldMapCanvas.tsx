@@ -10,6 +10,8 @@ import {
   fieldRouteSegmentShapes,
   type FieldMapRoute,
 } from '../lib/field-route-map.ts';
+import { buildEmptyBoothGridPath, partitionFieldMapBooths } from '../lib/field-map-sparse.ts';
+import type { LabelViewportBounds } from '../lib/map-label-culling.ts';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
 
@@ -53,15 +55,18 @@ interface Props {
   route?: FieldMapRoute;
   backgroundOpacity?: number;
   showPrefixOverride?: boolean;
+  viewportBounds?: LabelViewportBounds;
+  activeCodes?: ReadonlySet<string>;
 }
 
 type BoothTargetsProps = Pick<Props, 'map' | 'published' | 'tone' | 'requestCount' | 'requestLabel' | 'open' | 'managed' | 'highlight'> & {
+  units: readonly BoothUnit[];
   width: number; height: number; joinedByHalf: ReadonlyMap<string, FieldJoinedBooth>;
   routeCodes?: ReadonlySet<string>;
   currentRouteCode?: string;
 };
 
-const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, joinedByHalf, published, tone,
+const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, height, joinedByHalf, published, tone,
   requestCount, requestLabel, open, managed, highlight, routeCodes, currentRouteCode }: BoothTargetsProps) {
 
   function clickBooth(event: MouseEvent<SVGGElement>, code: string) {
@@ -91,7 +96,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
         rx={published ? undefined : 12} vectorEffect={published || managed ? 'non-scaling-stroke' : undefined} />;
   }
 
-  return <>{map.units.map(unit => {
+  return <>{units.map(unit => {
         const joined = joinedByHalf.get(unit.id);
         if (joined && unit.id !== joined.halves[0].id) return null;
         const code = joined?.code ?? unit.code;
@@ -115,7 +120,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
 });
 
 export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, labelScale, published, background, tone, requestCount,
-  requestLabel, joinedBooths, open, managed = false, highlight, route, backgroundOpacity, showPrefixOverride }: Props) {
+  requestLabel, joinedBooths, open, managed = false, highlight, route, backgroundOpacity, showPrefixOverride, viewportBounds, activeCodes }: Props) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const canvas = useMemo(() => fieldMapCanvasSize(background), [background]);
   const { width, height } = canvas;
@@ -157,11 +162,37 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
 
   const startCapFill = arrowStyle.startCapColor ?? arrowStyle.color;
   const arrowHeadFill = arrowStyle.arrowHeadColor ?? arrowStyle.color;
+  const routeCodes = routeGeometry?.codes;
+  const partition = useMemo(() => partitionFieldMapBooths({
+    units: map.units,
+    published,
+    joinedByHalf,
+    isActive: code => Boolean(
+      requestCount(code) > 0
+      || highlight?.(code)
+      || routeCodes?.has(code)
+      || activeCodes?.has(code)
+      || tone(code) !== 'empty',
+    ),
+  }), [map.units, published, joinedByHalf, requestCount, highlight, routeCodes, activeCodes, tone]);
+  const emptyGridPath = useMemo(() => partition.sparse ? buildEmptyBoothGridPath(map.units, width, height) : '',
+    [partition.sparse, map.units, width, height]);
+
+  function clickSparseEmpty(event: MouseEvent<SVGSVGElement>) {
+    if (managed || !partition.sparse || event.detail <= 0) return;
+    if (event.target instanceof Element && event.target.closest('[data-field-booth]')) return;
+    const transform = event.currentTarget.getScreenCTM?.();
+    if (!transform) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+    const hit = hitTestBooth(map, { x: point.x / width, y: point.y / height });
+    if (hit) open(joinedByHalf.get(hit.id)?.code ?? hit.code, event.currentTarget);
+  }
 
   return <>
     {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
     <svg ref={svgRef} className={`field-map${published ? ' field-map-published' : ''}${managed ? ' field-map-managed' : ''}`} viewBox={`0 0 ${width} ${height}`}
-      style={managed ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label={route ? '路线地图' : '点击摊位查看需求'}>
+      style={managed ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label={route ? '路线地图' : '点击摊位查看需求'}
+      onClick={partition.sparse && !managed ? clickSparseEmpty : undefined}>
       {published ? <>
         <rect width={width} height={height} className="field-published-canvas" />
         {imageUrl && failedUrl !== imageUrl && <image href={imageUrl} width={width} height={height} preserveAspectRatio="none"
@@ -171,9 +202,10 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
         <text className="field-map-caption" x="80" y="130">东展厅 / EAST HALL</text>
         <path className="field-aisle" d="M80 510H920" /><text className="field-aisle-label" x="500" y="540" textAnchor="middle">通道</text>
       </>}
-      <FieldBoothTargets map={map} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
+      {partition.sparse && emptyGridPath && <path className="field-booth-empty-grid" d={emptyGridPath} vectorEffect="non-scaling-stroke" aria-hidden="true" pointerEvents="none" />}
+      <FieldBoothTargets map={map} units={partition.activeUnits} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
         requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} highlight={highlight}
-        routeCodes={routeGeometry?.codes} currentRouteCode={currentRouteCode} />
+        routeCodes={routeCodes} currentRouteCode={currentRouteCode} />
       {routeLines && routeLines.length > 0 && <g aria-hidden="true" pointerEvents="none" opacity={arrowStyle.opacity / 100}
         data-field-route-layer=""
         data-field-route-color={arrowStyle.color}
@@ -202,7 +234,8 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
       </g>}
       <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}
-        pixelsPerUnit={pixelsPerUnit} className="field-map-labels" />
+        pixelsPerUnit={pixelsPerUnit} viewportBounds={viewportBounds} priorityCodes={partition.sparse ? partition.activeCodes : undefined}
+        className="field-map-labels" />
       {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">入口</text>}
     </svg>
   </>;

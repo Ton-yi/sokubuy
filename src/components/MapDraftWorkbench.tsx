@@ -6,16 +6,16 @@ import { MAP_TEMPLATE_FILE_FORMAT, validateMapTemplateFile, type MapTemplateFile
 import { eventFieldHash, loadEventMapBackgroundReference, loadEventMaps, loadEventMapVersionId, MapReplacementSourceMissingError, previewEventMapReplacement, replaceEventMap,
   type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
-import { addEventMapTemplate, applyMapTemplateRevision, applySavedActivityMap, attachEventMapHall, cancelMapTemplateApplication, deleteTeamMapAsset, loadActivityMapAssets, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
+import { addEventMapTemplate, applyMapTemplateRevision, applySavedActivityMap, attachEventMapHall, cancelMapTemplateApplication, deleteTeamMapAsset, loadActivityMapAssetSummaries, loadEventMapConfigurationSummaries, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
 import { attachActivityVenue, detachActivityMapLocation, loadActivityVenues } from '../lib/activity-map-venues.ts';
-import { loadAppliedActivityMapTemplates, removeAppliedActivityMapTemplate, updateAppliedActivityMapTemplates, type AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
+import { loadAppliedActivityMapTemplateSummaries, removeAppliedActivityMapTemplate, updateAppliedActivityMapTemplates, type AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import { activityApplyActionLabel, activityDraftLabel, activityIndependentTemplateLabel, activityUnsyncedEditLabel, canStartEditorActivityApply, confirmApplyLabel, confirmCopyApplyLabel, eventDayLabel, liveMapLabel,
   replacementCheckKey, replacementConfirmState, teamTemplateLabel } from '../lib/activity-map-template-ux.ts';
 import { ActivityMapSourceChangedError, ensureActivityMapTemplate, isIndependentActivityTemplate, saveActivityMapToTeamLibrary, type SaveActivityMapToLibrarySource } from '../lib/map-library-decouple.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, readMapDraftVersions, removeLocalMapDraft } from '../lib/map-drafts.ts';
-import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, migrateLocalMapDrafts,
+import { draftCellCount, loadCloudMapDraftFile, loadCloudMapDraftSummaries, loadCloudMapDraftVersions, loadCloudMapDraftImage, migrateLocalMapDrafts,
   saveCloudMapDraft, draftConflictGuard, migrationWasRejected, CloudMapDraftConflict, CloudMapDraftLocationError, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
 import { isActivityBoundDraft, reconcileTemplateLocation, resolveImportedTemplateLocation, syncEditableDraftLocation } from '../lib/map-draft-location.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
@@ -196,6 +196,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const saveInFlight = useRef(false);
   const mutationRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
   const saveToLibraryRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
+  const draftFileCache = useRef(new Map<string, CloudMapDraft>());
+  const draftFilePending = useRef(new Map<string, Promise<CloudMapDraft>>());
   const [conflicts] = useState(draftConflictGuard);
   const autosaveBlockedFor = useRef<string | null>(null);
   const failedLiveFile = useRef<MapTemplateFile | undefined>(undefined);
@@ -242,8 +244,58 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     return () => onOpenChange(false);
   }, [workspaceOpen, dialog, onOpenChange]);
 
+  useEffect(() => {
+    draftFileCache.current.clear();
+    draftFilePending.current.clear();
+  }, [client, userId, teamId, eventId]);
+
+  const draftFileCacheKey = (draft: Pick<CloudMapDraft, 'id' | 'revision' | 'eventId'>) =>
+    `${draft.eventId ?? 'template'}:${draft.id}:${draft.revision}`;
+
+  const ensureFullCloudDraft = useCallback(async (draft: Draft, signal?: AbortSignal): Promise<Draft> => {
+    if (!draft.fileSummaryOnly || draft.localOnly || draft.revision < 1) return draft;
+    const key = draftFileCacheKey(draft);
+    const cached = draftFileCache.current.get(key);
+    if (cached) return cached;
+    const scopeForDraft = draft.eventId
+      ? (activityCloudScope ?? { userId, teamId, eventId: draft.eventId, localScope: `${scope}:event:${draft.eventId}` })
+      : templateCloudScope;
+    const existing = draftFilePending.current.get(key);
+    const run = existing ?? loadCloudMapDraftFile(
+      client,
+      scopeForDraft,
+      draft.id,
+      draft.revision,
+      undefined,
+      draft.eventId ? null : (eventId ?? null),
+    ).then(loaded => {
+      if (draftFileCache.current.size >= 48) {
+        const oldest = draftFileCache.current.keys().next().value;
+        if (oldest !== undefined) draftFileCache.current.delete(oldest);
+      }
+      draftFileCache.current.set(key, loaded);
+      return loaded;
+    }).finally(() => {
+      if (draftFilePending.current.get(key) === run) draftFilePending.current.delete(key);
+    });
+    if (!existing) draftFilePending.current.set(key, run);
+    if (!signal) return run;
+    signal.throwIfAborted();
+    return new Promise<Draft>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      run.then(value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      }, error => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      });
+    });
+  }, [activityCloudScope, client, eventId, scope, teamId, templateCloudScope, userId]);
+
   async function loadTarget(selectedScope: CloudMapScope, signal: AbortSignal): Promise<{ rows: Draft[]; warning: boolean }> {
-    const [local, cloud] = await Promise.allSettled([readMapDrafts(selectedScope.localScope), loadCloudMapDrafts(client, selectedScope, signal)]);
+    const [local, cloud] = await Promise.allSettled([readMapDrafts(selectedScope.localScope), loadCloudMapDraftSummaries(client, selectedScope, signal)]);
     signal.throwIfAborted();
     const legacy: Draft[] = local.status === 'fulfilled' ? local.value.map(row => ({ ...row, localOnly: true })) : [];
     if (cloud.status === 'rejected') return { rows: legacy, warning: true };
@@ -270,7 +322,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       setDrafts(current => ({ template: [], activity: current?.activity ?? [] }));
       if (activityCloudScope && capabilities?.canEditActivity) {
         setCatalogLoading(true);
-        void loadActivityMapAssets(client, activityCloudScope, signal).then(({ catalog: directory, templates }) => {
+        void loadActivityMapAssetSummaries(client, activityCloudScope, signal).then(({ catalog: directory, templates }) => {
           if (signal.aborted) return;
           setCatalog(directory);
           setDrafts(current => ({ template: templates, activity: current?.activity ?? [] }));
@@ -312,7 +364,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       if (signal.aborted) return;
       setCatalog(directory);
       setDrafts(current => ({ template: result.rows, activity: current?.activity ?? [] }));
-      setEdit(current => current ?? (workspaceOpen ? editSaved(result.rows[0]) : null));
+      if (workspaceOpen && result.rows[0]) {
+        void ensureFullCloudDraft(result.rows[0], signal).then(full => {
+          if (!signal.aborted) setEdit(current => current ?? editSaved(full));
+        }).catch(() => {});
+      }
       if (result.warning || directoryWarning) setLoadWarning('部分旧浏览器资料尚未同步。未归属团队展厅的模板仍可从「待整理」打开，原资料不会删除。');
     })().catch(cause => {
       if (!signal.aborted) { setLocationError(true); setError(cause instanceof Error ? cause.message : '团队地图资料暂时无法读取。'); }
@@ -327,13 +383,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setDrafts(current => current ? { ...current, activity: [] } : current);
     if (!activityCloudScope || !capabilities?.canReadActivity) { setActivityLoading(false); return () => request.abort(); }
     setActivityLoading(true);
-    void Promise.all([loadTarget(activityCloudScope, signal), loadEventMapConfiguration(client, activityCloudScope, signal),
+    void Promise.all([loadTarget(activityCloudScope, signal), loadEventMapConfigurationSummaries(client, activityCloudScope, signal),
       loadEventMaps(client, teamId, eventId!, signal),
       loadActivityVenues(client, activityCloudScope, signal).catch(cause => {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动会场暂时无法读取。');
         return [];
       }),
-      loadAppliedActivityMapTemplates(client, activityCloudScope, signal).catch(cause => {
+      loadAppliedActivityMapTemplateSummaries(client, activityCloudScope, signal).catch(cause => {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : '已套用的地图模板暂时无法读取。');
         return [];
       })])
@@ -491,6 +547,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
 
   function openDraft(draft: Draft | undefined) {
+    if (draft?.fileSummaryOnly && !draft.localOnly) {
+      setError('地图模板内容尚未加载完成，请重试打开。');
+      return;
+    }
     versionRequest.current?.abort();
     resetHistory();
     setExitConfirm(null);
@@ -584,13 +644,32 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const previousLocation = location;
     const candidates = next === 'activity' ? activeDrafts ?? [] : drafts.template;
     const draft = candidates.find(row => row.location?.hallId === previousLocation?.hallId) ?? candidates[0];
+    if (!draft) {
+      openDraft(undefined);
+      setLocation(previousLocation);
+      return;
+    }
+    if (draft.fileSummaryOnly && !draft.localOnly) {
+      void managementMutation(async signal => {
+        const full = await ensureFullCloudDraft(draft, signal);
+        openDraft(full);
+      }).catch(() => {});
+      return;
+    }
     openDraft(draft);
-    if (!draft) setLocation(previousLocation);
   }
 
   function chooseLocation(next: TemplateLocation | null) {
     if (locked || next?.hallId === location?.hallId) return;
     const matching = next && (mode === 'activity' ? activeDrafts : drafts?.template)?.find(draft => draft.location?.hallId === next.hallId);
+    if (matching && matching.fileSummaryOnly && !matching.localOnly) {
+      void managementMutation(async signal => {
+        const full = await ensureFullCloudDraft(matching, signal);
+        openDraft(full);
+        setLocation(next);
+      }).catch(() => {});
+      return;
+    }
     openDraft(matching || undefined);
     setLocation(next);
   }
@@ -722,7 +801,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   /** Saves the current edit. Resolves with the saved draft, or `undefined` when nothing was saved (skipped, conflict or failure). */
   async function persist(reason: SaveReason = 'manual'): Promise<Draft | undefined> {
-    if ((mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates) || !edit || fileValidationError || busy || editingCell || dialog === 'exit' || !drafts || saveInFlight.current) return;
+    if ((mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates) || !edit || edit.fileSummaryOnly || fileValidationError || busy || editingCell || dialog === 'exit' || !drafts || saveInFlight.current) return;
     if (!edit.dirty && !edit.localOnly) return;
     if (reason !== 'manual' && (dialog || autosaveBlockedFor.current === draftAutosaveKey(edit) || !edit.dirty)) return;
     const live = reason === 'booth' || (reason === 'interval' && Boolean(edit.liveDirty));
@@ -770,7 +849,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       if (!currentRequest()) return;
       failedLiveFile.current = undefined;
       if (target === 'activity' && activityCloudScope) {
-        const latestConfigurations = await loadEventMapConfiguration(client, activityCloudScope, request.controller.signal);
+        const latestConfigurations = await loadEventMapConfigurationSummaries(client, activityCloudScope, request.controller.signal);
         if (!currentRequest()) return;
         setConfigurations(latestConfigurations);
         setAppliedActivityTemplates(current => current.map(use => use.template.id === saved.id ? { ...use, template: saved } : use));
@@ -812,7 +891,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             if (latestOperationScope.current === request.owner) setCatalog(directory);
           }).catch(() => { /* Best-effort directory refresh after server-side hall mismatch. */ });
         } else if (activityCloudScope && capabilities?.canEditActivity) {
-          void loadActivityMapAssets(client, activityCloudScope).then(({ catalog: directory, templates }) => {
+          void loadActivityMapAssetSummaries(client, activityCloudScope).then(({ catalog: directory, templates }) => {
             if (latestOperationScope.current === request.owner) {
               setCatalog(directory);
               setDrafts(current => current ? { ...current, template: templates } : current);
@@ -892,9 +971,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     if (!venue) throw new Error('展厅会场已变化，请重新读取。');
     return { venueId: venue.id, venueName: venue.name, hallId: hall.id, hallName: hall.name };
   }
-  function openManagedTemplate(template: CloudMapDraft) {
+  async function openManagedTemplate(template: CloudMapDraft) {
     if (locked || entryDisabled || !capabilities?.canEditTemplates) return;
-    setMode('template'); openDraft(template); onWorkspaceChange(true);
+    const full = template.fileSummaryOnly
+      ? await managementMutation(signal => ensureFullCloudDraft(template, signal))
+      : template;
+    setMode('template'); openDraft(full); onWorkspaceChange(true);
   }
   function createManagedTemplate(hall: HallRow | undefined, kind: CreateMode) {
     if (locked || entryDisabled || !capabilities?.canEditTemplates || !drafts) return;
@@ -1041,7 +1123,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     if (dirty || !activityCloudScope || !canApplyActivity || ('localOnly' in template && template.localOnly) || template.hallId !== hall.id) {
       throw new Error('请先保存并归档地图模板，再套用到本活动的对应展厅。');
     }
-    if (!template.file.cells.length) throw new Error('请先在地图模板中添加摊位。');
+    if (!draftCellCount(template)) throw new Error('请先在地图模板中添加摊位。');
     if (replacement) return replaceAppliedMap(template, replacement.map, replacement.preview);
     const configuration = activeConfigurations.find(row => row.hall.id === hall.id);
     if (configuration?.publishedMapId || activeMapForHall(hall.id)) {
@@ -1104,15 +1186,21 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setLoadAttempt(value => value + 1);
     onMapApplied(target.eventId, result.id);
   }
-  function openManagedActivityDraft(draft: CloudMapDraft) {
+  async function openManagedActivityDraft(draft: CloudMapDraft) {
     if (locked || entryDisabled || !capabilities?.canEditActivity || !configurations.some(row => row.draft?.id === draft.id)) return;
-    setMode('activity'); openDraft(draft); onWorkspaceChange(true);
+    const full = draft.fileSummaryOnly
+      ? await managementMutation(signal => ensureFullCloudDraft(draft, signal))
+      : draft;
+    setMode('activity'); openDraft(full); onWorkspaceChange(true);
   }
   async function editActivityMap(target: { hall: HallRow; eventDay: string | null; draft?: CloudMapDraft; published?: EventMapRow }) {
     if (locked || entryDisabled || !activityCloudScope || !capabilities?.canEditActivity) return;
     if (target.draft && isIndependentActivityTemplate(target.draft, eventId)) {
+      const full = target.draft.fileSummaryOnly
+        ? await managementMutation(signal => ensureFullCloudDraft(target.draft!, signal))
+        : target.draft;
       setMode('activity');
-      openDraft(target.draft);
+      openDraft(full);
       onWorkspaceChange(true);
       return;
     }
@@ -1142,8 +1230,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       return;
     }
     if (target.draft) {
+      const full = target.draft.fileSummaryOnly
+        ? await managementMutation(signal => ensureFullCloudDraft(target.draft!, signal))
+        : target.draft;
       setMode('activity');
-      openDraft(target.draft);
+      openDraft(full);
       onWorkspaceChange(true);
     }
   }
@@ -1463,7 +1554,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       return;
     }
     const controller = new AbortController();
-    const rows = await loadCloudMapDrafts(client, templateCloudScope, controller.signal);
+    const rows = await loadCloudMapDraftSummaries(client, templateCloudScope, controller.signal);
     if (latestOperationScope.current !== operationScope) return;
     setDrafts(current => current ? { ...current, template: rows } : current);
   }
@@ -1523,19 +1614,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     }
     try {
       await managementMutation(async signal => {
-        const refreshedRows = await loadCloudMapDrafts(client, targetScope, signal);
+        const refreshedRows = await loadCloudMapDraftSummaries(client, targetScope, signal);
         let refreshedConfigurations: EventMapHallConfiguration[] | undefined;
         let refreshedApplied: AppliedActivityMapTemplate[] | undefined;
         if (targetMode === 'activity' && activityCloudScope) {
           [refreshedConfigurations, refreshedApplied] = await Promise.all([
-            loadEventMapConfiguration(client, activityCloudScope, signal),
-            loadAppliedActivityMapTemplates(client, activityCloudScope, signal),
+            loadEventMapConfigurationSummaries(client, activityCloudScope, signal),
+            loadAppliedActivityMapTemplateSummaries(client, activityCloudScope, signal),
           ]);
         }
         setDrafts(current => current ? { ...current, [targetMode]: refreshedRows } : current);
         if (refreshedConfigurations) setConfigurations(refreshedConfigurations);
         if (refreshedApplied) setAppliedActivityTemplates(refreshedApplied);
-        const latest = refreshedRows.find(row => row.id === draftId) ?? saved;
+        const latestSummary = refreshedRows.find(row => row.id === draftId) ?? saved;
+        const latest = latestSummary ? await ensureFullCloudDraft(latestSummary, signal) : undefined;
         setMode(targetMode);
         openDraft(latest);
         if (!latest) setLocation(location);
@@ -1545,16 +1637,16 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     }
   }
 
-  function discardChangesToSaved(closeAfter: boolean) {
+  async function discardChangesToSaved(closeAfter: boolean) {
     versionRequest.current?.abort();
     const wasConflict = Boolean(edit && autosaveBlockedFor.current === draftAutosaveKey(edit));
-    autosaveBlockedFor.current = null;
-    failedLiveFile.current = undefined;
-    setEditingCell(false);
-    setEditorResetKey(key => key + 1);
-    setExitConfirm(null);
-    setDialog(null);
     if (wasConflict) {
+      autosaveBlockedFor.current = null;
+      failedLiveFile.current = undefined;
+      setEditingCell(false);
+      setEditorResetKey(key => key + 1);
+      setExitConfirm(null);
+      setDialog(null);
       if (closeAfter) {
         setMainMenuOpen(false);
         onWorkspaceChange(false);
@@ -1568,9 +1660,29 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       retryCloudRead();
       return;
     }
+    let restoredSaved = saved;
+    if (saved && saved.fileSummaryOnly && !saved.localOnly) {
+      const cached = draftFileCache.current.get(draftFileCacheKey(saved));
+      if (cached) {
+        restoredSaved = cached;
+      } else {
+        try {
+          restoredSaved = await managementMutation(signal => ensureFullCloudDraft(saved, signal));
+        } catch {
+          // Keep the current edit open if fetching the saved revision fails.
+          return;
+        }
+      }
+    }
+    autosaveBlockedFor.current = null;
+    failedLiveFile.current = undefined;
+    setEditingCell(false);
+    setEditorResetKey(key => key + 1);
+    setExitConfirm(null);
+    setDialog(null);
     const previousLocation = location;
-    openDraft(saved);
-    if (!saved) setLocation(previousLocation);
+    openDraft(restoredSaved);
+    if (!restoredSaved) setLocation(previousLocation);
     if (closeAfter) {
       setMainMenuOpen(false);
       onWorkspaceChange(false);
@@ -1597,7 +1709,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       discardAndClearUnsavedDraft(edit);
       return;
     }
-    discardChangesToSaved(true);
+    void discardChangesToSaved(true);
   }
 
   function handleDiscardFromMenu() {
@@ -1606,7 +1718,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       requestWorkspaceExit();
       return;
     }
-    discardChangesToSaved(false);
+    void discardChangesToSaved(false);
   }
 
   const background = edit?.file.background;
@@ -1662,7 +1774,16 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       onSwitchTemplate={id => {
         if (locked) return;
         const entry = switchableTemplates?.find(row => row.id === id);
-        if (entry && (entry.target === 'template' ? capabilities?.canEditTemplates : capabilities?.canEditActivity)) { setMode(entry.target); openDraft(entry.draft); }
+        if (!entry || !(entry.target === 'template' ? capabilities?.canEditTemplates : capabilities?.canEditActivity)) return;
+        if (entry.draft.fileSummaryOnly && !entry.draft.localOnly) {
+          void managementMutation(async signal => {
+            const full = await ensureFullCloudDraft(entry.draft, signal);
+            setMode(entry.target);
+            openDraft(full);
+          }).catch(() => {});
+          return;
+        }
+        setMode(entry.target); openDraft(entry.draft);
       }}
       canRename={Boolean(edit && !busy && !syncing && !editingCell)} onRenameTemplate={name => {
         if (edit && !busy && !syncing && !editingCell && name.trim() && name.trim() !== edit.file.name) {
@@ -1781,6 +1902,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           teamTemplates={drafts?.template ?? []}
           disabled={busy || syncing}
           onSubmit={handleSaveActivityMapToLibrary}
+          onLoadDraftFile={ensureFullCloudDraft}
           onRefreshTemplates={refreshTeamTemplates}
           onClose={() => { setEditorSaveToLibrarySource(null); setDialog(null); }}
         />}
@@ -1903,6 +2025,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onViewActivityMap={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}
         onEditActivityMap={capabilities?.canEditActivity ? editActivityMap : undefined}
         onSaveActivityMapToLibrary={capabilities?.canEditTemplates && capabilities?.canEditActivity ? handleSaveActivityMapToLibrary : undefined}
+        onLoadDraftFile={ensureFullCloudDraft}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
       {!activityView && capabilities?.canEditTemplates && <div className="map-draft-actions" aria-label="导入现有地图模板">
         {[false, true].map(withImage => <button key={String(withImage)} type="button" className="secondary"

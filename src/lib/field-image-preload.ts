@@ -5,7 +5,17 @@ import { listBoothPurchaseNotePaths } from './field-booth-purchase.ts';
 import { downloadFieldChatImage } from './field-chat.ts';
 import { downloadFieldTaskCommentImage } from './field-task-comments.ts';
 import { fieldImageByteLimits, fieldPreloadInventory, type FieldPreloadBudget } from './field-image-byte-store.ts';
-import { fetchFieldImageBlob, fieldExternalImageAge, fieldImageBytes, fieldImageResourceKey, fieldPrivateImageAge, type FieldImageScope } from './field-image-bytes.ts';
+import {
+  fetchFieldImageBlob,
+  fieldExternalImageAge,
+  fieldImageBytes,
+  fieldImageResourceKey,
+  fieldPrivateImageAge,
+  isMapBackgroundBucket,
+  MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS,
+  MAP_BACKGROUND_MAX_CACHE_BYTES,
+  type FieldImageScope,
+} from './field-image-bytes.ts';
 import { fieldMediaPathKey, signFieldMediaPaths } from './field-media-cache.ts';
 import { validFieldMapImagePath } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -278,7 +288,19 @@ export async function preloadFieldEventImages(scope: FieldImageScope, signal: Ab
         const url = item.kind === 'storage' ? (await signFieldMediaPaths(scope, item.bucket, [item.path], active)).get(item.path) : item.url;
         if (!url) throw new Error('图片不可用。');
         active.throwIfAborted();
-        await cache.read(scope, item.key, external ? fieldExternalImageAge : fieldPrivateImageAge, current => fetchFieldImageBlob(url, current, external), undefined, inventory.budget);
+        const isMapBg = item.kind === 'storage' && isMapBackgroundBucket(item.bucket);
+        const readOptions = isMapBg
+          ? { timeoutMs: MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS, maxBytes: MAP_BACKGROUND_MAX_CACHE_BYTES }
+          : undefined;
+        await cache.read(
+          scope,
+          item.key,
+          external ? fieldExternalImageAge : fieldPrivateImageAge,
+          current => fetchFieldImageBlob(url, current, external, readOptions?.maxBytes),
+          undefined,
+          inventory.budget,
+          readOptions,
+        );
       }
     },
   };

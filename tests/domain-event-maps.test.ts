@@ -128,6 +128,9 @@ function appliedFieldClient(background: unknown, zoomRule?: unknown, labelSettin
   const units = generateBoothUnits(file.cells, file.numbering);
   const client = clientWith(async (input, init) => {
     const url = new URL(String(input));
+    if (url.pathname.endsWith('/rpc/get_event_field_map')) {
+      return Response.json({ code: 'PGRST202', message: 'Not deployed in legacy test' }, { status: 404 });
+    }
     if (url.pathname.startsWith('/storage/v1/')) {
       imageRequests.push(url.pathname);
       assert.equal(init?.cache, 'no-store');
@@ -226,6 +229,9 @@ test('field retries a changing map version before returning the scoped image and
   let detailReads = 0;
   const client = clientWith(async (input, init) => {
     const url = new URL(String(input));
+    if (url.pathname.endsWith('/rpc/get_event_field_map')) {
+      return Response.json({ code: 'PGRST202', message: 'Not deployed in legacy test' }, { status: 404 });
+    }
     if (url.pathname.startsWith('/storage/v1/')) {
       assert.equal(url.pathname, `/storage/v1/object/stallrun-event-maps/${path}`);
       assert.equal(init?.cache, 'no-store');

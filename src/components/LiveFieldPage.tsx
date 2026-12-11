@@ -67,7 +67,7 @@ import {
 } from '../lib/field-route-library.ts';
 import { useFieldCloudRoutes } from '../lib/field-cloud-routes.ts';
 import { isAccountId } from '../lib/team-members.ts';
-import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
+import { searchFieldChatBooths, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
 import { taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media-cache.ts';
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
@@ -143,6 +143,9 @@ type Props = {
   location: EventMapLocation;
   activity?: FieldActivity;
   mapError?: string;
+  backgroundError?: string;
+  backgroundLoading?: boolean;
+  onRetryBackground?: () => void;
   maps: readonly EventMapRow[];
   mapsLoaded?: boolean;
   eventDays?: readonly string[];
@@ -270,7 +273,7 @@ export function stepInlineBoothQuantity(group: FieldBoothTodo, states: ReadonlyM
     (value, revision) => productEdits.save(group, versions, key, 'quantity', value, revision));
 }
 
-export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, mapsLoaded = true, eventDays, eventDayHours, onMapChange, onRetryMap, onBack }: Props) {
+export default function LiveFieldPage({ client, userId, location, activity, mapError, backgroundError, backgroundLoading = false, onRetryBackground, maps, mapsLoaded = true, eventDays, eventDayHours, onMapChange, onRetryMap, onBack }: Props) {
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
   const [data, setData] = useState<Data>();
@@ -364,7 +367,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [focusedTodoBooth, setFocusedTodoBooth] = useState<FieldChatBooth>();
   const [focusedComparisonBooth, setFocusedComparisonBooth] = useState<FieldChatBooth>();
   const [boothMentions, setBoothMentions] = useState<Map<string, { eventId: string; taskId: string | null; body: string; eventDay?: string | null }>>(() => new Map());
-  const [chatCatalog, setChatCatalog] = useState<{ scope: string; entries: readonly FieldChatBoothCatalogEntry[] }>();
+  const [discoveredChatBooths, setDiscoveredChatBooths] = useState<{ key: string; entries: readonly FieldChatBoothCatalogEntry[] }>();
+  const chatBoothSearchCache = useRef(new Map<string, readonly FieldChatBoothCatalogEntry[]>());
   const root = useRef<HTMLDivElement>(null);
   const imagePreload = useFieldImagePreload({ client, teamId, eventId, userId }, !accessLost);
   const viewportBounds = useFieldViewport(!accessLost, root);
@@ -470,27 +474,28 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const boothUnitsByCode = useMemo(() => new Map(activity?.map.units.map(unit => [unit.code, unit])), [activity?.map]);
   const joinedBooths = useMemo(() => fieldJoinedBooths(activity?.map, rows), [activity?.map, rows]);
   const chatCatalogScope = `${userId}:${teamId}:${eventId}`;
+  const mapsVersionKey = useMemo(
+    () => maps.map(map => `${map.id}:${map.template_version_id ?? ''}`).join(','),
+    [maps],
+  );
+  const chatSearchGenerationKey = `${chatCatalogScope}:${mapsVersionKey}`;
   useEffect(() => {
-    if ((tab !== 'chat' && tab !== 'map') || !online || accessLost || !maps.length) return;
-    const request = new AbortController();
-    void withFieldRequestDeadline(request.signal, signal => loadFieldChatBoothCatalog(client, { teamId, eventId, userId }, signal))
-      .then(entries => { if (!request.signal.aborted) setChatCatalog({ scope: chatCatalogScope, entries }); })
-      .catch(() => { /* Keep task and active-map lookup available on a temporary catalog failure. */ });
-    return () => request.abort();
-  }, [client, teamId, eventId, userId, chatCatalogScope, tab, online, accessLost, maps]);
+    chatBoothSearchCache.current.clear();
+    setDiscoveredChatBooths(undefined);
+  }, [chatSearchGenerationKey]);
   const chatBooths = useMemo(() => {
     const byKey = new Map<string, FieldChatBooth>();
     const byGroup = new Map<string, FieldChatBooth>();
-    const catalogMaps = new Set<string>();
     const add = (booth: FieldChatBooth) => byKey.set(fieldChatBoothKey(booth), booth);
-    for (const entry of chatCatalog?.scope === chatCatalogScope ? chatCatalog.entries : []) {
+    for (const entry of discoveredChatBooths?.key === chatSearchGenerationKey ? discoveredChatBooths.entries : []) {
       const map = mapsById.get(entry.mapId);
       if (!map) continue;
-      catalogMaps.add(entry.mapId);
-      add({ code: entry.code, mapId: entry.mapId, boothId: entry.boothId, eventDay: entry.eventDay, hallName: entry.hallName,
-        venueName: map.hall?.venue?.name, boothName: entry.name, aliases: entry.aliases, status: 'empty' });
+      add({
+        code: entry.code, mapId: entry.mapId, boothId: entry.boothId, eventDay: entry.eventDay, hallName: entry.hallName,
+        venueName: map.hall?.venue?.name, boothName: entry.name, aliases: entry.aliases, status: 'empty',
+      });
     }
-    if (activity && !catalogMaps.has(activity.map.id)) {
+    if (activity) {
       const location = { mapId: activity.map.id, eventDay: activity.eventDay ?? null, hallName: activity.hallName,
         venueName: activity.venueName, status: 'empty' as const };
       const joinedHalves = new Set([...joinedBooths.values()].flatMap(joined => joined.halves.map(half => half.id)));
@@ -509,9 +514,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         boothName: row.boothName ?? undefined, groupId: group.id, aliases: row.joinedBoothCodes,
         status: chatBoothStatus(group, displayedStates),
       };
-      const catalog = byKey.get(fieldChatBoothKey(booth));
-      if (catalog?.aliases?.length && !booth.aliases?.length) booth.aliases = catalog.aliases;
-      if (catalog?.boothName && !booth.boothName) booth.boothName = catalog.boothName;
+      const existing = byKey.get(fieldChatBoothKey(booth));
+      if (existing?.aliases?.length && !booth.aliases?.length) booth.aliases = existing.aliases;
+      if (existing?.boothName && !booth.boothName) booth.boothName = existing.boothName;
       if (booth.mapId) for (const alias of booth.aliases ?? []) {
         const key = fieldChatBoothKey({ ...booth, code: alias });
         if (byKey.get(key)?.status === 'empty') byKey.delete(key);
@@ -520,7 +525,54 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       byGroup.set(group.id, booth);
     }
     return { entries: [...byKey.values()], byKey, byGroup };
-  }, [chatCatalog, chatCatalogScope, mapsById, activity, joinedBooths, boothsById, displayedStates]);
+  }, [discoveredChatBooths, chatSearchGenerationKey, mapsById, activity, joinedBooths, boothsById, displayedStates]);
+
+  const searchRemoteChatBooths = useCallback(async (rawQuery: string, signal: AbortSignal): Promise<readonly FieldChatBooth[]> => {
+    const normalized = normalizeFieldChatBoothCode(rawQuery).trim();
+    if (!normalized || !online || accessLost || !maps.length) return [];
+    // If this event only has the currently loaded map, local units already cover every booth.
+    if (activity && maps.length === 1 && maps[0].id === activity.map.id) return [];
+    const cacheKey = `${chatSearchGenerationKey}:${normalized.toLowerCase()}`;
+    let entries = chatBoothSearchCache.current.get(cacheKey);
+    if (!entries) {
+      entries = await withFieldRequestDeadline(signal, active =>
+        searchFieldChatBooths(client, { teamId, eventId, userId }, normalized, active, 40));
+      if (signal.aborted) return [];
+      if (chatBoothSearchCache.current.size >= 64) {
+        const oldest = chatBoothSearchCache.current.keys().next().value;
+        if (oldest !== undefined) chatBoothSearchCache.current.delete(oldest);
+      }
+      chatBoothSearchCache.current.set(cacheKey, entries);
+      if (entries.length) {
+        const incoming = entries;
+        setDiscoveredChatBooths(previous => {
+          const merged = new Map<string, FieldChatBoothCatalogEntry>();
+          for (const item of previous?.key === chatSearchGenerationKey ? previous.entries : []) {
+            merged.set(`${item.mapId}:${item.code}`, item);
+          }
+          for (const item of incoming) merged.set(`${item.mapId}:${item.code}`, item);
+          // Bound retained cross-hall discoveries to avoid unbounded growth.
+          const bounded = merged.size > 400 ? [...merged.values()].slice(-400) : [...merged.values()];
+          return { key: chatSearchGenerationKey, entries: bounded };
+        });
+      }
+    }
+    return entries.flatMap(entry => {
+      const map = mapsById.get(entry.mapId);
+      if (!map) return [];
+      return [{
+        code: entry.code,
+        mapId: entry.mapId,
+        boothId: entry.boothId,
+        eventDay: entry.eventDay,
+        hallName: entry.hallName,
+        venueName: map.hall?.venue?.name,
+        boothName: entry.name,
+        aliases: entry.aliases,
+        status: 'empty' as const,
+      }];
+    });
+  }, [accessLost, activity, chatSearchGenerationKey, client, eventId, maps, mapsById, online, teamId, userId]);
   const temporaryBoothMetaIndex = useMemo(
     () => buildFieldBoothExistingMetaIndex(rows, chatBooths.entries, mapId),
     [rows, chatBooths.entries, mapId],
@@ -558,6 +610,18 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   useEffect(() => {
     if (tab === 'map' && fieldMarks.queue.some(mark => mark.mapId === mapId && mark.boothId)) void mapMarks.refresh();
   }, [fieldMarks.queue, mapId, mapMarks.refresh, tab]);
+  const mapActiveBoothCodes = useMemo(() => {
+    const codes = new Set<string>();
+    for (const mark of mapMarks.marks) {
+      if (!mark.boothId) continue;
+      const unit = boothUnits.get(mark.boothId);
+      if (unit) codes.add(unit.code);
+    }
+    if (lastTaskMark?.eventId === eventId && lastTaskMark.mapId === mapId) {
+      codes.add(lastTaskMark.code);
+    }
+    return codes;
+  }, [mapMarks.marks, boothUnits, lastTaskMark, eventId, mapId]);
   const mapScope = useRef(tab);
   mapScope.current = tab;
   const mentionedBooths = useMemo(() => {
@@ -1197,7 +1261,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function openChatBooth(booth: FieldChatBooth, gesture: FieldGesture, target?: HTMLElement) {
     if (write.current || batchWriting.current) return;
-    const entry = chatBooths.byKey.get(fieldChatBoothKey(booth));
+    const entry = chatBooths.byKey.get(fieldChatBoothKey(booth))
+      ?? (booth.mapId && mapsById.has(booth.mapId) ? booth : undefined);
     if (!entry) return;
     if (gesture === 'hold') {
       openSheet({ kind: 'booth', code: entry.code, chatBooth: entry }, target);
@@ -3194,7 +3259,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           images: <FieldBoothImages scope={purchaseScope} rows={detailGroup.rows} />,
           comments: <FieldTaskComments client={client} userId={userId} teamId={teamId} eventId={eventId}
             taskId={detailIds[0]} taskIds={detailIds} imageJobs={commentImages} canWrite={!previewDetail && online && Boolean(data?.snapshot.canWrite) && !readError}
-            booths={chatBooths.entries} eventDay={selectedDay} preferredBoothMapId={dayWithoutMap ? undefined : mapId}
+            booths={chatBooths.entries} onSearchBooths={searchRemoteChatBooths} eventDay={selectedDay} preferredBoothMapId={dayWithoutMap ? undefined : mapId}
             focusImageFailure={detailSheet.kind === 'task' && detailSheet.showCommentFailure}
             focusCommentId={detailSheet.kind === 'task' ? detailSheet.focusCommentId : undefined}
             focusTaskId={detailSheet.kind === 'task' ? detailSheet.id : undefined}
@@ -3329,6 +3394,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             }}
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
+            activeCodes={mapActiveBoothCodes}
             focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? mapSheetLevel : undefined} searchOpen={mapSearch}
             boothProductRows={code => {
               if (routeVisit) {
@@ -3397,6 +3463,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   onClick={() => startRoute(routeDraft, 'practice')}>演练</button>
               </div> : null)}
               {activity && mapError && <p className="field-error" role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>}
+              {activity && !mapError && backgroundError && <p className="field-background-note" role="status">{backgroundError} {onRetryBackground && <button type="button" className="text-button" onClick={onRetryBackground}>重试底图</button>}</p>}
+              {activity && !mapError && !backgroundError && backgroundLoading && <p className="field-background-note" role="status">正在加载底图…</p>}
             </div>}
           </div>
           {tab === 'map' && mapSearch && <FieldMapSearchResults groups={mapGroups} emptyBooths={mapEmptyBooths} query={mapQuery}
@@ -3509,7 +3577,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             eventDay={chatDay} onImageFailureChange={setChatImageFailure} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}
             requestedRoomId={reminderRoom ?? location.chatRoomId}
             requestedMessage={requestedMessage} onRequestedMessageConsumed={() => setRequestedMessage(undefined)}
-            booths={chatBooths.entries} preferredBoothMapId={dayWithoutMap ? undefined : mapId} markHalls={markHalls}
+            booths={chatBooths.entries} onSearchBooths={searchRemoteChatBooths} preferredBoothMapId={dayWithoutMap ? undefined : mapId} markHalls={markHalls}
             onMarkOpen={locateMapMark}
             onBoothOpen={openChatBooth} resolveBoothReference={resolveBoothReference} onBoothMessages={rememberBoothMentions}
             onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}
