@@ -1,6 +1,6 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { decodeCloudMapDraftRow, saveCloudMapDraft, validateCloudMapScope, type CloudMapDraft, type CloudMapScope, type CloudMapTemplateSource } from './cloud-map-drafts.ts';
+import { decodeCloudMapDraftRow, decodeCloudMapDraftSummaryRow, saveCloudMapDraft, validateCloudMapScope, type CloudMapDraft, type CloudMapScope, type CloudMapTemplateSource } from './cloud-map-drafts.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { HallRow } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -295,6 +295,27 @@ export async function loadActivityMapAssets(client: SupabaseClient, scope: Cloud
   return { catalog: { venues, halls }, templates };
 }
 
+class MissingActivitySummaryRpcError extends Error {}
+
+export async function loadActivityMapAssetSummaries(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<{ catalog: MapCatalog; templates: CloudMapDraft[] }> {
+  const selected = { ...scope };
+  if (!selected.eventId) throw new Error('请先选择活动。');
+  try {
+    const result = record(await rpc(client, selected, 'list_activity_map_asset_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId }, signal, (error, fallback) => {
+      if (error?.code === 'PGRST202' || error?.code === '42883') throw new MissingActivitySummaryRpcError();
+      checkError(error, fallback);
+    }));
+    if (!Array.isArray(result.venues) || !Array.isArray(result.halls) || !Array.isArray(result.templates)) throw new Error('活动可用地图资料无法核对。');
+    const venues = result.venues.map(row => decodeVenue(row, selected));
+    const halls = result.halls.map(row => decodeHall(row, selected));
+    const templates = result.templates.map(row => decodeCloudMapDraftSummaryRow(row, { ...selected, eventId: undefined }));
+    return { catalog: { venues, halls }, templates };
+  } catch (cause) {
+    if (cause instanceof MissingActivitySummaryRpcError) return loadActivityMapAssets(client, selected, signal);
+    throw cause;
+  }
+}
+
 export async function saveMapVenue(client: SupabaseClient, scope: CloudMapScope, input: SaveMapVenueInput, signal?: AbortSignal): Promise<MapCatalogVenue> {
   const selected = { ...scope }, snapshot = { ...input };
   requireIds(snapshot.id, snapshot.operationId);
@@ -340,14 +361,14 @@ export async function deleteTeamMapAsset(client: SupabaseClient, scope: CloudMap
   throw new Error('无法核对删除结果，请重新读取目录。');
 }
 
-export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapScope): EventMapHallConfiguration {
+export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapScope, summaryOnly = false): EventMapHallConfiguration {
   const selected = eventScope(scope), row = record(value) as unknown as EventMapConfigurationRow;
   if (row.team_id !== selected.teamId.toLowerCase() || row.event_id !== selected.eventId.toLowerCase() ||
     !isId(row.venue_id) || !isId(row.hall_id) || !isName(row.venue_name) || !isName(row.hall_name, 120) || !positive(row.configuration_revision) ||
     row.event_day != null && !isEventDay(row.event_day) ||
     row.published_draft_revision != null && !positive(row.published_draft_revision) ||
     !isDate(row.updated_at) || row.updated_by !== null && !isId(row.updated_by) || row.published_map_id !== null && !isId(row.published_map_id)) throw new Error('云端活动地图配置范围或版本无效。');
-  const draft = row.draft === null ? undefined : decodeCloudMapDraftRow(row.draft, selected);
+  const draft = row.draft === null ? undefined : decodeCloudMapDraftRow(row.draft, selected, summaryOnly);
   if (draft ? draft.id !== row.draft_id || draft.revision !== row.draft_revision || draft.file.name !== row.draft_name || draft.location?.hallId !== row.hall_id ||
     draft.location.venueId !== row.venue_id : row.draft_id !== null || row.draft_revision !== null || row.draft_name !== null) throw new Error('云端活动地图的草稿引用不一致。');
   let source: EventMapHallConfiguration['source'];
@@ -377,6 +398,30 @@ export async function loadEventMapConfiguration(client: SupabaseClient, scope: C
   const configurations = rows.map(row => decodeEventMapConfigurationRow(row, selected));
   if (new Set(configurations.map(row => `${row.eventDay ?? ''}:${row.hall.id}`)).size !== configurations.length) throw new Error('同一天包含重复展厅配置，请重新读取。');
   return configurations;
+}
+
+export async function loadEventMapConfigurationSummaries(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<EventMapHallConfiguration[]> {
+  const selected = eventScope({ ...scope });
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  try {
+    const rows = await readCloudRows<unknown>(async (from, to) => {
+      await mapRequestBearer(client, selected.userId, signal);
+      const request = client.rpc('list_event_map_configuration_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+        .setHeader('Authorization', bearer).order('event_day').order('venue_name').order('hall_name').order('hall_id').range(from, to);
+      const result = await (signal ? request.abortSignal(signal) : request);
+      await mapRequestBearer(client, selected.userId, signal);
+      if (result.error?.code === 'PGRST202' || result.error?.code === '42883') {
+        throw new MissingActivitySummaryRpcError();
+      }
+      return result;
+    }, '活动地图配置暂时无法读取，请重试。');
+    const configurations = rows.map(row => decodeEventMapConfigurationRow(row, selected, true));
+    if (new Set(configurations.map(row => `${row.eventDay ?? ''}:${row.hall.id}`)).size !== configurations.length) throw new Error('同一天包含重复展厅配置，请重新读取。');
+    return configurations;
+  } catch (cause) {
+    if (cause instanceof MissingActivitySummaryRpcError) return loadEventMapConfiguration(client, selected, signal);
+    throw cause;
+  }
 }
 
 export async function attachEventMapHall(client: SupabaseClient, scope: CloudMapScope, input: { hallId: string; eventDay?: string | null; operationId: string }, signal?: AbortSignal): Promise<EventMapHallConfiguration> {

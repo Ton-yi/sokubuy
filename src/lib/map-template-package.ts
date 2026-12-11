@@ -9,6 +9,19 @@ export const MAP_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 const maxBase64Length = Math.ceil(MAP_IMAGE_MAX_BYTES / 3) * 4;
 const maxPackageBytes = maxTemplateBytes + maxBase64Length + 1024;
 
+/**
+ * Validates size and raster header dimensions without allocating a full uncompressed RGBA ImageBitmap.
+ * Used for cloud-stored rasters already verified by SHA-256 to avoid multi-hundred-MB decode spikes.
+ */
+export async function inspectCloudRaster(blob: Blob, name: string, declaredType?: string): Promise<TemplateImage> {
+  if (blob.size < 1 || blob.size > MAP_IMAGE_MAX_BYTES) throw new Error('底图不能超过 20 MiB。');
+  const header = await readRasterHeader(blob);
+  if (!header || (declaredType !== undefined && declaredType !== header.type)) throw new Error('底图必须是有效的 PNG、JPEG 或 WebP 图片。');
+  if (!validMapImageSize(header.width, header.height)) throw new Error('底图尺寸超过支持范围。');
+  const raster = blob.slice(0, blob.size, header.type);
+  return { blob: raster, name, width: header.width, height: header.height };
+}
+
 export async function decodeRaster(blob: Blob, name: string, declaredType?: string): Promise<TemplateImage> {
   if (blob.size > MAP_IMAGE_MAX_BYTES) throw new Error('底图不能超过 20 MiB。');
   const header = await readRasterHeader(blob);

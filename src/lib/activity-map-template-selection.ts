@@ -52,21 +52,9 @@ export async function removeAppliedActivityMapTemplate(client: SupabaseClient, s
   return { templateId: snapshot.templateId, configurations };
 }
 
-export async function loadAppliedActivityMapTemplates(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<AppliedActivityMapTemplate[]> {
-  const selected = { ...scope };
-  validateCloudMapScope(selected);
-  if (!selected.eventId) throw new Error('请先选择活动。');
-  const errorMessage = '活动已套用模板暂时无法读取，请重试。';
-  const bearer = await mapRequestBearer(client, selected.userId, signal);
-  const rows = await readCloudRows<AppliedTemplateRow>(async (from, to) => {
-    await mapRequestBearer(client, selected.userId, signal);
-    const request = client.rpc('list_applied_activity_map_templates', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
-      .setHeader('Authorization', bearer).order('event_day').order('hall_id').range(from, to);
-    const result = await (signal ? request.abortSignal(signal) : request);
-    await mapRequestBearer(client, selected.userId, signal);
-    return result;
-  }, errorMessage);
+class MissingAppliedSummaryRpcError extends Error {}
 
+function decodeAppliedTemplateRows(rows: readonly AppliedTemplateRow[], selected: CloudMapScope & { eventId: string }, summaryOnly: boolean, errorMessage: string): AppliedActivityMapTemplate[] {
   const seen = new Set<string>();
   const expectedEventId = selected.eventId.toLowerCase();
   return rows.map(row => {
@@ -82,11 +70,55 @@ export async function loadAppliedActivityMapTemplates(client: SupabaseClient, sc
     } else {
       throw new Error(errorMessage);
     }
-    const template = decodeCloudMapDraftRow(row.template, templateScope);
+    const template = decodeCloudMapDraftRow(row.template, templateScope, summaryOnly);
     if (seen.has(key) || template.hallId !== row.hall_id) throw new Error(errorMessage);
     seen.add(key);
     return { eventDay: row.event_day, template, published: row.published };
   });
+}
+
+export async function loadAppliedActivityMapTemplates(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<AppliedActivityMapTemplate[]> {
+  const selected = { ...scope };
+  validateCloudMapScope(selected);
+  if (!selected.eventId) throw new Error('请先选择活动。');
+  const eventSelected = { ...selected, eventId: selected.eventId };
+  const errorMessage = '活动已套用模板暂时无法读取，请重试。';
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  const rows = await readCloudRows<AppliedTemplateRow>(async (from, to) => {
+    await mapRequestBearer(client, selected.userId, signal);
+    const request = client.rpc('list_applied_activity_map_templates', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+      .setHeader('Authorization', bearer).order('event_day').order('hall_id').range(from, to);
+    const result = await (signal ? request.abortSignal(signal) : request);
+    await mapRequestBearer(client, selected.userId, signal);
+    return result;
+  }, errorMessage);
+  return decodeAppliedTemplateRows(rows, eventSelected, false, errorMessage);
+}
+
+export async function loadAppliedActivityMapTemplateSummaries(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<AppliedActivityMapTemplate[]> {
+  const selected = { ...scope };
+  validateCloudMapScope(selected);
+  if (!selected.eventId) throw new Error('请先选择活动。');
+  const eventSelected = { ...selected, eventId: selected.eventId };
+  const errorMessage = '活动已套用模板暂时无法读取，请重试。';
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  try {
+    const rows = await readCloudRows<AppliedTemplateRow>(async (from, to) => {
+      await mapRequestBearer(client, selected.userId, signal);
+      const request = client.rpc('list_applied_activity_map_template_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+        .setHeader('Authorization', bearer).order('event_day').order('hall_id').range(from, to);
+      const result = await (signal ? request.abortSignal(signal) : request);
+      await mapRequestBearer(client, selected.userId, signal);
+      if (result.error?.code === 'PGRST202' || result.error?.code === '42883') {
+        throw new MissingAppliedSummaryRpcError();
+      }
+      return result;
+    }, errorMessage);
+    return decodeAppliedTemplateRows(rows, eventSelected, true, errorMessage);
+  } catch (cause) {
+    if (cause instanceof MissingAppliedSummaryRpcError) return loadAppliedActivityMapTemplates(client, selected, signal);
+    throw cause;
+  }
 }
 
 export function updateAppliedActivityMapTemplates(templates: readonly AppliedActivityMapTemplate[], hallId: string,

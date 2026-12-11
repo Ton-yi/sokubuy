@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, LayoutGrid, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
-import type { MapTemplateFile } from '../domain/map-template-file.ts';
 import { activityRemovalPrompt, getActivityLocationRemovalGuard, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
-import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
+import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import { activityCopyApplyLabel, activityDraftLabel, activityIndependentTemplateLabel, activityUnsyncedEditLabel,
@@ -13,7 +12,7 @@ import { operationId } from '../lib/id.ts';
 import type { SaveActivityMapToLibrarySource } from '../lib/map-library-decouple.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import ActivityMapTemplateTabs, { type ActivityTemplateRenderContext } from './ActivityMapTemplateTabs.tsx';
-import { MapGeometryPreview } from './MapGeometryPreview.tsx';
+import { LazyMapGeometryPreview, MapGeometryPreview } from './MapGeometryPreview.tsx';
 import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from './TeamLibrarySaveModePanel.tsx';
 import './map-management.css';
 
@@ -98,6 +97,7 @@ export type MapManagementProps = {
     request: SaveActivityMapToLibraryRequest,
     onProgress: (stage: 'bridging_image' | 'saving') => void,
   ) => Promise<CloudMapDraft>;
+  onLoadDraftFile?: (draft: CloudMapDraft, signal: AbortSignal) => Promise<CloudMapDraft>;
   onBusyChange?: (busy: boolean) => void;
   onDialogOpenChange?: (open: boolean) => void;
 };
@@ -121,7 +121,6 @@ type Confirmation = { title: string; summary: string; label: string; execute?: (
 type DeleteAction = { label: string; shortLabel?: string; onClick: () => void };
 
 const blankVenue = { name: '', address: '', description: '' };
-const draftCount = (file: MapTemplateFile) => file.cells.reduce((count, cell) => count + (cell.split === 'double' ? 2 : 1), 0);
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作结果暂未确认，请重试。';
 const templateKey = (template: CloudMapDraft) => `${template.id}:${template.revision}`;
 const hallStatus = (row?: MapManagementActivityHall) => row?.published ? '已套用' : row?.draft ? '待套用草稿' : undefined;
@@ -174,7 +173,7 @@ type RevisionUpdate = {
 };
 type TemplateCardExtra = { label: string; icon?: ReactNode; onClick: () => void; variant?: 'link' | 'button' };
 
-function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras, singleRowActions }: {
+function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras, singleRowActions, onLoadDraftFile }: {
   template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; editLabel?: string;
   deleteAction?: DeleteAction;
   apply?: { label: string; onClick: () => void };
@@ -184,6 +183,7 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
   update?: RevisionUpdate;
   extras?: readonly TemplateCardExtra[];
   singleRowActions?: boolean;
+  onLoadDraftFile?: (draft: CloudMapDraft, signal: AbortSignal) => Promise<CloudMapDraft>;
 }) {
   const compact = Boolean(singleRowActions && apply);
   return <article className={`map-management-template${update ? ' has-update' : ''}${update?.activitySync ? ' has-activity-sync' : ''}`}>
@@ -194,10 +194,10 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
         {update.primary.icon}{update.primary.label}</button>}
     </div>}
     <button type="button" className="map-management-template-preview" disabled={blocked} onClick={onPreview} aria-label={`预览 ${template.file.name}`}>
-      <MapGeometryPreview file={template.file} />
+      <LazyMapGeometryPreview draft={template} onLoadDraftFile={onLoadDraftFile} />
       <span className="map-management-template-copy"><strong>{template.file.name}</strong>
         <span className="map-management-template-meta">
-          <span className="map-management-meta-chip"><LayoutGrid size={11} aria-hidden="true" />{draftCount(template.file)} 个摊位</span>
+          <span className="map-management-meta-chip"><LayoutGrid size={11} aria-hidden="true" />{draftBoothCount(template)} 个摊位</span>
           <span className="map-management-meta-chip is-revision">{summary ?? `修订 ${template.revision}`}</span>
         </span>
         {uses && <small className={`map-management-template-live${usesStale ? ' is-stale' : ''}`}>{uses}</small>}
@@ -230,7 +230,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   activityMapDrafts = [], publishedActivityRevisions, activity, renderBackgroundLibrary, venueChatEditor, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onUnapplyTemplate,
-  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary,
+  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary, onLoadDraftFile,
   onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const [tab, setTab] = useState(initialTab);
   const [venueId, setVenueId] = useState('');
@@ -312,7 +312,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const isApplied = modal?.kind === 'apply' && isActivityTemplateApply && Boolean(applyMap) &&
     applyConfiguration?.draft?.id === modal.template.id &&
     applyConfiguration?.publishedDraftRevision === modal.template.revision;
-  const applyEmpty = modal?.kind === 'apply' && !modal.template.file.cells.length;
+  const applyEmpty = modal?.kind === 'apply' && draftCellCount(modal.template) === 0;
   const applyDateChanged = modal?.kind === 'apply' && ((activity?.day ?? null) !== modal.day || activity?.dayNumber !== modal.dayNumber);
   const applyLiveUse = modal?.kind === 'apply'
     ? liveTemplateUses.find(use => use.eventDay === modal.day && use.template.hallId === modal.hall.id) : undefined;
@@ -519,7 +519,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     if (!selectedHall || !onSaveActivityMapToLibrary) return;
     openSaveToLibrary({
       kind: 'event_map', map, hall: selectedHall, venueName: selectedVenue?.name,
-      boothCount: draftCount(template.file),
+      boothCount: draftBoothCount(template),
       hasBackgroundImage: Boolean(template.imageHash || template.imagePath),
       backgroundBucket: template.imagePath ? 'stallrun-map-drafts' : undefined,
       backgroundPath: template.imagePath,
@@ -545,7 +545,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         : undefined;
       return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit}
         onPreview={openPreview} onEdit={() => void act(() => onEditTemplate(template))}
-        deleteAction={deleteAction} summary={teamTemplateLabel(template.revision)} />;
+        deleteAction={deleteAction} summary={teamTemplateLabel(template.revision)} onLoadDraftFile={onLoadDraftFile} />;
     }
 
     // Activity view — split by tab.
@@ -648,7 +648,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={false}
         onPreview={openPreview} deleteAction={deleteAction} summary={summary}
         uses={usageDays.length ? usageDays.join('、') : undefined} usesStale={hasUnsyncedActivityEdits}
-        update={update} extras={extras} apply={apply} />;
+        update={update} extras={extras} apply={apply} onLoadDraftFile={onLoadDraftFile} />;
     }
 
     // Activity view, 'all' tab — team library templates.
@@ -663,7 +663,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       onPreview={openPreview} onEdit={teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined}
       deleteAction={deleteAction} summary={teamTemplateLabel(template.revision)}
       apply={applicable ? { label: activityCopyApplyLabel(Boolean(selectedConfiguration?.published)), onClick: openApply } : undefined}
-      singleRowActions={applicable} />;
+      singleRowActions={applicable} onLoadDraftFile={onLoadDraftFile} />;
   }
 
   function confirmationForModal(): Confirmation | undefined {
@@ -908,6 +908,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           teamTemplates={templates}
           disabled={baseBlocked}
           onSubmit={onSaveActivityMapToLibrary!}
+          onLoadDraftFile={onLoadDraftFile}
           onRefreshTemplates={onRetry}
           onSubmittingChange={handleSaveModeSubmittingChange}
           onClose={() => setSaveToLibrarySession(undefined)}
@@ -1070,9 +1071,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         {localError}<div className="map-management-dialog-actions"><button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>取消</button><button className="map-management-button is-primary" type="submit" disabled={blocked || !hallName.trim()}>{pending ? '正在保存…' : modal.attachToActivity ? '新建并加入活动' : '保存展厅'}</button></div>
       </form>}
       {(modal.kind === 'preview' || modal.kind === 'apply') && <>
-        <MapGeometryPreview file={modal.template.file} large />
+        <LazyMapGeometryPreview draft={modal.template} large onLoadDraftFile={onLoadDraftFile} />
         <div className="map-management-preview-meta">
-          <span>{draftCount(modal.template.file)} 个摊位</span>
+          <span>{draftBoothCount(modal.template)} 个摊位</span>
           {previewLabels.map(label => <span key={label.text} className={label.tone ? `map-management-revision-label is-${label.tone}` : undefined}>{label.text}</span>)}
           <span>{modal.template.file.background ? `底图 ${modal.template.file.background.width} × ${modal.template.file.background.height}` : '空白底图'}</span>
         </div>

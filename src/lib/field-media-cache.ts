@@ -2,7 +2,15 @@ import { signManagedMediaPaths, mediaUrlExpiresAt } from './media-storage.ts';
 import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { fieldImageBytes, fieldPrivateImageAge, type FieldImageScope } from './field-image-bytes.ts';
+import {
+  fieldImageBytes,
+  fieldPrivateImageAge,
+  isMapBackgroundBucket,
+  MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS,
+  MAP_BACKGROUND_MAX_CACHE_BYTES,
+  type FieldImageReadOptions,
+  type FieldImageScope,
+} from './field-image-bytes.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { FieldPhoto } from './field-photos.ts';
 
@@ -134,6 +142,9 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
   signal?.throwIfAborted();
   const cache = fieldImageBytes(scope.client);
   const key = fieldMediaPathKey(bucket, path);
+  const readOptions: FieldImageReadOptions | undefined = isMapBackgroundBucket(bucket)
+    ? { timeoutMs: MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS, maxBytes: MAP_BACKGROUND_MAX_CACHE_BYTES }
+    : undefined;
   try {
     const bytes = await cache.read(scope, key, fieldPrivateImageAge,
       async active => ({ blob: await download(active) }), async (active, bytes, fromDisk) => {
@@ -142,7 +153,7 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
           if ((await signFieldMediaPaths(scope, bucket, [path], active)).has(path)) return;
         } catch { active.throwIfAborted(); }
         throw new RecheckAttachmentAccess();
-      }, preload);
+      }, preload, readOptions);
     signal?.throwIfAborted();
     return bytes;
   } catch (cause) {
@@ -151,6 +162,6 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
     await cache.clear(scope, key);
     signal?.throwIfAborted();
     // A damaged body or unavailable signature requires a fresh authenticated download.
-    return withFieldRequestDeadline(signal ?? new AbortController().signal, download);
+    return withFieldRequestDeadline(signal ?? new AbortController().signal, download, readOptions?.timeoutMs);
   }
 }

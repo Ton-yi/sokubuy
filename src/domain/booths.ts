@@ -233,8 +233,55 @@ function containsBoothPoint(area: BoothHitArea, point: Point): boolean {
   return first === (diagonal.part === 0);
 }
 
+const SPATIAL_GRID_DIM = 64;
+const SPATIAL_INDEX_THRESHOLD = 64;
+const spatialGrids = new WeakMap<readonly BoothUnit[], Array<BoothUnit[] | undefined>>();
+
+function clampGridCell(value: number): number {
+  const index = Math.floor(value * SPATIAL_GRID_DIM);
+  return index < 0 ? 0 : index >= SPATIAL_GRID_DIM ? SPATIAL_GRID_DIM - 1 : index;
+}
+
+function spatialGridForUnits(units: readonly BoothUnit[]): Array<BoothUnit[] | undefined> {
+  let grid = spatialGrids.get(units);
+  if (grid) return grid;
+  grid = new Array<BoothUnit[] | undefined>(SPATIAL_GRID_DIM * SPATIAL_GRID_DIM);
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i];
+    const { x, y, width, height } = unit.hitArea;
+    const minCol = clampGridCell(x);
+    const maxCol = clampGridCell(Math.max(x, x + width - 1e-12));
+    const minRow = clampGridCell(y);
+    const maxRow = clampGridCell(Math.max(y, y + height - 1e-12));
+    for (let row = minRow; row <= maxRow; row++) {
+      const rowOffset = row * SPATIAL_GRID_DIM;
+      for (let col = minCol; col <= maxCol; col++) {
+        const idx = rowOffset + col;
+        let bucket = grid[idx];
+        if (!bucket) {
+          bucket = [];
+          grid[idx] = bucket;
+        }
+        bucket.push(unit);
+      }
+    }
+  }
+  spatialGrids.set(units, grid);
+  return grid;
+}
+
 /** All regions use half-open right/bottom bounds and a single owner for each split seam. */
 export function hitTestBooth(map: EventMapSnapshot, point: Point): BoothUnit | undefined {
   assertDomain(Number.isFinite(point.x) && Number.isFinite(point.y), 'INVALID_GEOMETRY', '点击坐标无效。');
-  return map.units.find(unit => containsBoothPoint(unit.hitArea, point));
+  if (point.x < 0 || point.y < 0 || point.x > 1 + 1e-9 || point.y > 1 + 1e-9) return undefined;
+  if (map.units.length <= SPATIAL_INDEX_THRESHOLD) {
+    return map.units.find(unit => containsBoothPoint(unit.hitArea, point));
+  }
+  const grid = spatialGridForUnits(map.units);
+  const bucket = grid[clampGridCell(point.y) * SPATIAL_GRID_DIM + clampGridCell(point.x)];
+  if (!bucket) return undefined;
+  for (let i = 0; i < bucket.length; i++) {
+    if (containsBoothPoint(bucket[i].hitArea, point)) return bucket[i];
+  }
+  return undefined;
 }

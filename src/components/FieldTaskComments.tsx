@@ -39,12 +39,18 @@ type Props = FieldTaskCommentScope & {
   onDirtyChange?: (dirty: boolean) => void;
   /** Booth catalog for `@@` booth references; selecting one inserts its plain code. */
   booths?: readonly FieldChatBooth[];
+  onSearchBooths?: (query: string, signal: AbortSignal) => Promise<readonly FieldChatBooth[]>;
   eventDay?: string | null;
   preferredBoothMapId?: string;
 };
 
 type Mention = { kind: 'member' | 'hall' | 'all'; id: string; label: string; hint?: string };
-type BoothContext = { booths?: readonly FieldChatBooth[]; eventDay?: string | null; preferredBoothMapId?: string };
+type BoothContext = {
+  booths?: readonly FieldChatBooth[];
+  onSearchBooths?: (query: string, signal: AbortSignal) => Promise<readonly FieldChatBooth[]>;
+  eventDay?: string | null;
+  preferredBoothMapId?: string;
+};
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
 const emptyBooths: readonly FieldChatBooth[] = [];
 const boothChoiceStep = 50;
@@ -82,7 +88,7 @@ function isExistingMention(mention: Mention, comment: FieldTaskComment) {
 }
 
 function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, suspended = false, dismissSignal = 0,
-  booths = emptyBooths, eventDay, preferredBoothMapId, onCancel, onSaved, onDenied, onDirtyChange }: BoothContext & {
+  booths = emptyBooths, onSearchBooths, eventDay, preferredBoothMapId, onCancel, onSaved, onDenied, onDirtyChange }: BoothContext & {
   client: SupabaseClient;
   scope: FieldTaskCommentScope;
   boothScope: boolean;
@@ -130,8 +136,27 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const options = useMemo(() => mentionOptions(targets, scope.userId), [targets, scope.userId]);
   const imageCount = keptImages.length + files.length;
   const disabled = Boolean(pending);
-  const boothsEnabled = booths.length > 0;
-  const boothLookup = useMemo(() => createFieldChatBoothIndex(booths), [booths]);
+  const [remoteBooths, setRemoteBooths] = useState<readonly FieldChatBooth[]>(emptyBooths);
+  const boothQueryText = query?.kind === 'booth' ? query.text.trim() : '';
+  useEffect(() => {
+    if (!boothQueryText || !onSearchBooths) {
+      setRemoteBooths(emptyBooths);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void onSearchBooths(boothQueryText, controller.signal).then(found => {
+        if (!controller.signal.aborted) setRemoteBooths(found);
+      }).catch(() => { /* Keep local booth suggestions available when remote search fails. */ });
+    }, 160);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [boothQueryText, onSearchBooths]);
+  const mergedBooths = useMemo(() => remoteBooths.length ? [...remoteBooths, ...booths] : booths, [booths, remoteBooths]);
+  const boothsEnabled = mergedBooths.length > 0 || Boolean(onSearchBooths);
+  const boothLookup = useMemo(() => createFieldChatBoothIndex(mergedBooths), [mergedBooths]);
   const filteredBooths = useMemo(() => query?.kind === 'booth'
     ? filterFieldChatBooths(boothLookup, query.text, { eventDay, mapId: preferredBoothMapId }, boothLimit + 1) : [],
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
@@ -482,7 +507,7 @@ function TaskComments(props: Props & { imageJobs: readonly CommentImageJob[] }) 
 }
 
 function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
-  focusTaskId, autoFocusComposer, imageJobs, focusImageFailure, onDirtyChange, booths, eventDay, preferredBoothMapId,
+  focusTaskId, autoFocusComposer, imageJobs, focusImageFailure, onDirtyChange, booths, onSearchBooths, eventDay, preferredBoothMapId,
 }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
   const group = Boolean(taskIds);
@@ -716,7 +741,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
                 aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
             </>}>
             {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
-              dismissSignal={dismissSignal} booths={booths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
+              dismissSignal={dismissSignal} booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
               onDirtyChange={onDirtyChange && setEditDirty}
               restored={restored?.draft.comment?.id === comment.id ? restored.draft : undefined}
               lifetime={controller?.signal} autoFocus onCancel={() => { setRestored(undefined); setEditing(undefined); }} onSaved={saved} onDenied={deny} /> : <>
@@ -731,7 +756,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     </div>}
     {canWrite && status !== 'denied' && <div hidden={Boolean(editing)}>
       <CommentComposer key={restoredNew?.id ?? 'new'} client={client} suspended={Boolean(editing)} dismissSignal={dismissSignal}
-        booths={booths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
+        booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
         onDirtyChange={onDirtyChange && setNewDirty}
         scope={restoredNew ? scopes.get(restoredNew.taskId)! : scope} boothScope={group} restored={restoredNew?.draft} lifetime={controller?.signal}
         autoFocus={autoFocusComposer || Boolean(restoredNew)} onCancel={() => setRestored(undefined)} onSaved={comment => { saved(comment); setRestored(undefined); }} onDenied={deny} />

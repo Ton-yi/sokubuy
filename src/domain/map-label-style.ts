@@ -49,6 +49,8 @@ export function validMapLabelStyle(value: unknown): value is MapLabelStyle {
 export interface MapBoothLabel {
   readonly key: string;
   readonly code: string;
+  /** All unit codes represented by a merged split-cell label, so priority checks match either half. */
+  readonly codes?: readonly string[];
   readonly text: string;
   readonly x: number;
   readonly y: number;
@@ -166,7 +168,10 @@ export function layoutMapBoothLabels(
     }
 
     const text = incrementPair ? `${unitText(first)}·${String(second.number).padStart(numbering.numberWidth, '0')}` : unitText(first).slice(0, -1);
-    const merged = labelFor(first, unionBounds(first.hitArea, second.hitArea), text, `${cellId}:merged`, canvas, fontScale);
+    const merged: MapBoothLabel = {
+      ...labelFor(first, unionBounds(first.hitArea, second.hitArea), text, `${cellId}:merged`, canvas, fontScale),
+      codes: [first.code, second.code],
+    };
     if (mode === 'merged') fixed.push(merged);
     else auto.push({ cellId, merged, separated, minPixelsPerUnit: readableLabelPixels / Math.min(...separated.map(label => label.fontSize)) });
   }

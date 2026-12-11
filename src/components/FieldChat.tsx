@@ -76,6 +76,7 @@ export type FieldChatProps = FieldChatScope & {
   onTaskOpen: (taskId: string, referenceKind?: FieldChatReferenceKind) => void;
   taskHref?: (taskId: string, referenceKind?: FieldChatReferenceKind) => string | undefined;
   booths?: readonly FieldChatBooth[];
+  onSearchBooths?: (query: string, signal: AbortSignal) => Promise<readonly FieldChatBooth[]>;
   preferredBoothMapId?: string;
   onBoothOpen?: (booth: FieldChatBooth, gesture: FieldGesture, target?: HTMLElement) => void;
   resolveBoothReference?: (taskId: string) => FieldChatBooth | undefined;
@@ -480,7 +481,7 @@ function RoomSelection(props: ChatDayProps) {
 
 function ChatRoom({
   client, teamId, eventId, userId, roomId, onSendingChange, sharedTask, onSharedTaskConsumed,
-  sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, preferredBoothMapId, onBoothOpen, onMarkOpen,
+  sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, onSearchBooths, preferredBoothMapId, onBoothOpen, onMarkOpen,
   markHalls = [],
   resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages, requestedMessage, onRequestedMessageConsumed,
   unavailableMessageRoom, imageOutbox,
@@ -598,7 +599,26 @@ function ChatRoom({
     }
   });
   const venueByHall = useMemo(() => new Map(markHalls.flatMap(hall => hall.venueName ? [[hall.id, hall.venueName] as const] : [])), [markHalls]);
-  const boothLookup = useMemo(() => createFieldChatBoothIndex(booths), [booths]);
+  const [remoteBooths, setRemoteBooths] = useState<readonly FieldChatBooth[]>(emptyBooths);
+  const boothQueryText = query?.kind === 'booth' ? query.text.trim() : '';
+  useEffect(() => {
+    if (!boothQueryText || !onSearchBooths) {
+      setRemoteBooths(emptyBooths);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void onSearchBooths(boothQueryText, controller.signal).then(found => {
+        if (!controller.signal.aborted) setRemoteBooths(found);
+      }).catch(() => { /* Keep local active-map and task booth suggestions usable on transient failure. */ });
+    }, 160);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [boothQueryText, onSearchBooths]);
+  const mergedBooths = useMemo(() => remoteBooths.length ? [...remoteBooths, ...booths] : booths, [booths, remoteBooths]);
+  const boothLookup = useMemo(() => createFieldChatBoothIndex(mergedBooths), [mergedBooths]);
   const filteredBooths = useMemo(() => query?.kind === 'booth'
     ? filterFieldChatBooths(boothLookup, query.text, { eventDay, mapId: preferredBoothMapId }, boothLimit + 1) : [],
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);

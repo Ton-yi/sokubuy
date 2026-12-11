@@ -135,8 +135,8 @@ export async function fieldPreloadInventory(scope: FieldImageByteScope, keys: re
   };
 }
 
-export async function writeFieldImageBytes(scope: FieldImageByteScope, key: string, blob: Blob, maxAgeMs: number, signal?: AbortSignal, preload?: FieldPreloadBudget): Promise<void> {
-  if (!key || !blob.size || blob.size > fieldImageByteLimits.single || (preload && blob.size > preload.bytes) || !Number.isFinite(maxAgeMs) || maxAgeMs <= 0 ||
+export async function writeFieldImageBytes(scope: FieldImageByteScope, key: string, blob: Blob, maxAgeMs: number, signal?: AbortSignal, preload?: FieldPreloadBudget, maxSingleBytes: number = fieldImageByteLimits.single): Promise<void> {
+  if (!key || !blob.size || blob.size > maxSingleBytes || (preload && blob.size > preload.bytes) || !Number.isFinite(maxAgeMs) || maxAgeMs <= 0 ||
     signal?.aborted || typeof indexedDB === 'undefined') return;
   try {
     const id = await imageId(scope, key);

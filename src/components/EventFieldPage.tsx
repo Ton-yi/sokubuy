@@ -1,6 +1,16 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { isAuthRetryableFetchError, type AuthError, type SupabaseClient } from '@supabase/supabase-js';
-import { FieldMapUnavailableError, loadEventFieldMap, loadEventMaps, loadEventMapVersionId, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
+import {
+  FieldMapUnavailableError,
+  FieldMapVersionChangedError,
+  loadEventFieldMap,
+  loadEventFieldMapBackground,
+  loadEventMaps,
+  loadEventMapVersionId,
+  type EventMapBackgroundDownloadRef,
+  type EventMapLocation,
+  type EventMapRow,
+} from '../lib/event-maps.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import type { FieldActivity } from './FieldPage.tsx';
 import LiveFieldPage from './LiveFieldPage.tsx';
@@ -10,7 +20,8 @@ import { loadEventDays, type EventDays } from '../lib/map-management.ts';
 type LoadError = { error: string; retryable: boolean };
 type Account = { userId: string } | LoadError;
 type Directory = { userId: string } & ({ maps: EventMapRow[] } | LoadError);
-type MapLoad = { userId: string; mapId: string } & ({ activity: FieldActivity } | LoadError);
+type MapLoad = { userId: string; mapId: string } & ({ activity: FieldActivity; backgroundRef?: EventMapBackgroundDownloadRef } | LoadError);
+type BackgroundLoad = { key: string; url?: string; loading?: boolean; error?: string };
 
 const signIn = '请先登录，再从活动工作区打开已套用的地图。';
 const authUnavailable = '暂时无法确认登录状态。恢复网络后会重新尝试。';
@@ -32,11 +43,14 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const [directory, setDirectory] = useState<Directory>();
   const [calendar, setCalendar] = useState<{ userId: string; eventId: string; value: EventDays }>();
   const [mapLoad, setMapLoad] = useState<MapLoad>();
+  const [backgroundLoad, setBackgroundLoad] = useState<BackgroundLoad>();
   const [directoryRetry, setDirectoryRetry] = useState(0);
   const [mapRetry, setMapRetry] = useState(0);
+  const [backgroundRetry, setBackgroundRetry] = useState(0);
   const retryAuth = useRef<(() => void) | undefined>(undefined);
   const directoryRequest = useRef<AbortController | undefined>(undefined);
   const mapRequest = useRef<AbortController | undefined>(undefined);
+  const backgroundRequest = useRef<AbortController | undefined>(undefined);
   const userId = account && 'userId' in account ? account.userId : undefined;
 
   useEffect(() => {
@@ -52,6 +66,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       setDirectory(undefined);
       setCalendar(undefined);
       setMapLoad(undefined);
+      setBackgroundLoad(undefined);
     }
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       // The SDK can report an empty initial session after a failed token refresh.
@@ -148,11 +163,19 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     const { projectRef } = cloudConfig;
     const request = new AbortController();
     mapRequest.current = request;
-    void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, true, userId).then(({ image, background, ...details }) => {
+    // Load map geometry and metadata immediately without blocking on background image bytes.
+    void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, false, userId).then(({ background, backgroundRef, ...details }) => {
       if (request.signal.aborted) return;
-      const imageUrl = image && URL.createObjectURL(image);
-      setMapLoad({ userId, mapId, activity: { ...details, background: background && { ...background, url: imageUrl },
-        scope: `${projectRef}:${userId}:${teamId}:${eventId}:${mapId}` } });
+      setMapLoad({
+        userId,
+        mapId,
+        backgroundRef,
+        activity: {
+          ...details,
+          background: background && { ...background },
+          scope: `${projectRef}:${userId}:${teamId}:${eventId}:${mapId}`,
+        },
+      });
     }).catch(cause => {
       const retryable = !(cause instanceof FieldMapUnavailableError);
       if (!request.signal.aborted) setMapLoad(previous => retryable && previous?.userId === userId && previous.mapId === mapId && 'activity' in previous
@@ -166,8 +189,57 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     };
   }, [client, userId, teamId, eventId, mapId, mapRetry]);
 
-  const imageUrl = mapLoad && 'activity' in mapLoad ? mapLoad.activity.background?.url : undefined;
-  useEffect(() => () => { if (imageUrl) URL.revokeObjectURL(imageUrl); }, [imageUrl]);
+  const currentLoaded = userId && mapLoad?.userId === userId && mapLoad.mapId === mapId && 'activity' in mapLoad ? mapLoad : undefined;
+  const activeBackgroundRef = currentLoaded?.backgroundRef;
+  const activeTemplateVersionId = currentLoaded?.activity.map.templateVersionId;
+  const backgroundKey = userId && activeBackgroundRef && activeTemplateVersionId
+    ? `${userId}:${teamId}:${eventId}:${mapId}:${activeTemplateVersionId}:${activeBackgroundRef.bucket}:${activeBackgroundRef.path}`
+    : undefined;
+
+  useEffect(() => {
+    if (!client || !userId || !activeBackgroundRef || !activeTemplateVersionId || !backgroundKey) {
+      setBackgroundLoad(undefined);
+      return;
+    }
+    const request = new AbortController();
+    backgroundRequest.current = request;
+    let createdUrl: string | undefined;
+    setBackgroundLoad({ key: backgroundKey, loading: true });
+    void loadEventFieldMapBackground(
+      client,
+      { teamId, eventId, mapId },
+      activeBackgroundRef,
+      activeTemplateVersionId,
+      request.signal,
+      userId,
+    ).then(blob => {
+      if (request.signal.aborted) return;
+      createdUrl = URL.createObjectURL(blob);
+      setBackgroundLoad({ key: backgroundKey, url: createdUrl, loading: false });
+    }).catch(cause => {
+      if (request.signal.aborted) return;
+      if (cause instanceof FieldMapUnavailableError) {
+        setMapLoad({ userId, mapId, error: mapUnavailable, retryable: false });
+        setBackgroundLoad(undefined);
+        return;
+      }
+      if (cause instanceof FieldMapVersionChangedError) {
+        setMapRetry(value => value + 1);
+        return;
+      }
+      setBackgroundLoad({ key: backgroundKey, loading: false, error: '底图暂时无法加载，仍可正常使用摊位层。' });
+    }).finally(() => {
+      if (backgroundRequest.current === request) backgroundRequest.current = undefined;
+    });
+    return () => {
+      request.abort();
+      if (backgroundRequest.current === request) backgroundRequest.current = undefined;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+        createdUrl = undefined;
+      }
+    };
+  }, [client, userId, teamId, eventId, mapId, activeBackgroundRef, activeTemplateVersionId, backgroundKey, backgroundRetry]);
 
   const checkMapVersion = useEffectEvent(async (signal: AbortSignal) => {
     const currentVersion = mapLoad?.userId === userId && mapLoad?.mapId === mapId && 'activity' in mapLoad
@@ -191,6 +263,9 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     if (mapLoad?.userId === userId && mapLoad.mapId === mapId && 'error' in mapLoad && mapLoad.retryable && !mapRequest.current) {
       setMapLoad(undefined);
       setMapRetry(value => value + 1);
+    }
+    if (backgroundKey && backgroundLoad?.key === backgroundKey && backgroundLoad.error && !backgroundRequest.current) {
+      setBackgroundRetry(value => value + 1);
     }
   });
   useEffect(() => {
@@ -230,17 +305,32 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   }, [client, userId, teamId, eventId, mapId]);
 
   const current = userId && mapLoad?.userId === userId && mapLoad.mapId === mapId ? mapLoad : undefined;
+  const activeBackground = backgroundKey && backgroundLoad?.key === backgroundKey ? backgroundLoad : undefined;
+  const currentActivity: FieldActivity | undefined = current && 'activity' in current
+    ? {
+        ...current.activity,
+        background: current.activity.background
+          ? { ...current.activity.background, url: activeBackground?.url }
+          : undefined,
+      }
+    : undefined;
   const mapList = userId && directory?.userId === userId ? directory : undefined;
   const maps = mapList && 'maps' in mapList ? mapList.maps : undefined;
   function switchMap(id: string) {
     if (id === mapId || !maps?.some(map => map.id === id)) return;
     setMapLoad(undefined);
+    setBackgroundLoad(undefined);
     onMapChange(id);
   }
   const currentCalendar = calendar && calendar.userId === userId && calendar.eventId === eventId ? calendar.value : undefined;
   if (client && userId) return <LiveFieldPage key={userId} client={client} userId={userId} location={location}
-    activity={current && 'activity' in current ? current.activity : undefined}
+    activity={currentActivity}
     mapError={current && 'error' in current ? current.error : mapList && 'error' in mapList ? mapList.error : undefined}
+    backgroundError={activeBackground?.error}
+    backgroundLoading={Boolean(activeBackground?.loading)}
+    onRetryBackground={backgroundKey ? () => {
+      if (!backgroundRequest.current) setBackgroundRetry(value => value + 1);
+    } : undefined}
     maps={maps ?? []} mapsLoaded={maps !== undefined} eventDays={currentCalendar?.days} eventDayHours={currentCalendar?.schedules} onMapChange={switchMap} onRetryMap={() => {
       if (current && 'error' in current && !mapRequest.current) {
         setMapLoad(undefined);

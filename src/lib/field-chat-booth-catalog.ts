@@ -50,3 +50,26 @@ export async function loadFieldChatBoothCatalog(
   } while (after);
   return booths;
 }
+
+export async function searchFieldChatBooths(
+  client: SupabaseClient,
+  { teamId, eventId, userId }: CatalogScope,
+  query: string,
+  signal: AbortSignal,
+  limit = 40,
+): Promise<readonly FieldChatBoothCatalogEntry[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const bearer = await mapRequestBearer(client, userId, signal);
+  const { data, error } = await client.rpc('search_field_chat_booths', {
+    p_team_id: teamId,
+    p_event_id: eventId,
+    p_query: trimmed,
+    p_limit: Math.max(1, Math.min(60, Math.floor(limit))),
+  }).setHeader('Authorization', bearer).abortSignal(signal);
+  await mapRequestBearer(client, userId, signal);
+  if (error || !Array.isArray(data?.booths) || !data.booths.every(isCatalogEntry)) {
+    throw new Error('展位清单暂时无法检索。');
+  }
+  return data.booths;
+}
