@@ -7,6 +7,8 @@ import type { FieldChatBooth } from '../src/lib/field-chat-booths.ts';
 import {
   countFieldMapSearchFilters,
   filterFieldMapBooths,
+  mapSearchFocusOnActivation,
+  mapSearchDismissOnKey,
   type FieldMapSearchFilterContext,
 } from '../src/lib/field-map-search.ts';
 import {
@@ -129,6 +131,11 @@ test('route arrow style defaults collinear curve smoothly for legacy stored obje
   assert.deepEqual(fieldRouteCollinearCurveSetting(clamped), { direction: 'auto', amount: 100 });
   const negative = parseFieldRouteArrowStyle({ collinearCurveAmount: -20 });
   assert.deepEqual(fieldRouteCollinearCurveSetting(negative), { direction: 'auto', amount: 0 });
+  for (const amount of [NaN, Infinity, -Infinity]) {
+    const invalid = parseFieldRouteArrowStyle({ collinearCurveAmount: amount });
+    assert.equal(fieldRouteCollinearCurveSetting(invalid).amount, 35);
+    assert.equal('collinearCurveAmount' in serializeFieldRouteArrowStyle(invalid), false);
+  }
 
   // Per-route override merges and resets back to account default.
   const override = updateFieldRouteArrowStyleOverride(defaultFieldRouteArrowStyle, undefined, {
@@ -275,6 +282,18 @@ test('task card density parses all 4 levels per list and falls back to standard 
 // ============================================================================
 // ⑤ Map search quick filters & hit counts
 // ============================================================================
+
+test('two-stage map search uses the activation click and leaves candidate cancellation to the IME', () => {
+  // Keyboard and assistive technology may dispatch an activation without any preceding keydown.
+  assert.equal(mapSearchFocusOnActivation({ detail: 0 }), true);
+  // A tap, including one following an abandoned Space keypress, only opens the results.
+  assert.equal(mapSearchFocusOnActivation({ detail: 1 }), false);
+  assert.equal(mapSearchFocusOnActivation({ detail: 2 }), false);
+  assert.equal(mapSearchDismissOnKey({ key: 'Escape', isComposing: true, keyCode: 27 }), false);
+  assert.equal(mapSearchDismissOnKey({ key: 'Escape', isComposing: false, keyCode: 229 }), false);
+  assert.equal(mapSearchDismissOnKey({ key: 'Escape', isComposing: false, keyCode: 27 }), true);
+  assert.equal(mapSearchDismissOnKey({ key: 'Enter', isComposing: false, keyCode: 13 }), false);
+});
 
 test('map search quick filters and counts separate tasked booths from empty booths accurately', () => {
   const highPending = makeTask({ taskId: 't-high', eventBoothId: 'b-1', boothCode: 'A-01', boothName: '重点社', priority: 'high', executionStatus: 'assigned' });

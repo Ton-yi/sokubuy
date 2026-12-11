@@ -385,8 +385,14 @@ begin
     v_avatar_s3 text := v_owner::text || '/' || gen_random_uuid()::text || '.webp';
     v_avatar_legacy text := v_owner::text || '/' || gen_random_uuid()::text || '.png';
     v_avatar_archived text := v_owner::text || '/' || gen_random_uuid()::text || '.png';
+    v_marked text := v_owner::text || '/' || gen_random_uuid()::text || '.png';
     v_avatar_stranger text := v_teammate::text || '/' || gen_random_uuid()::text || '.png';
     v_read_result jsonb;
+    v_bucket text;
+    v_paths text[];
+    v_expected jsonb;
+    v_path text;
+    v_one jsonb;
   begin
     reset role;
     insert into private.media_objects(logical_bucket, logical_path, provider, storage_bucket, object_key, owner_id, mime_type, byte_size, status)
@@ -398,6 +404,9 @@ begin
     values
       ('stallrun-account-avatars', v_avatar_legacy, v_owner::text, null),
       ('stallrun-account-avatars', v_avatar_archived, v_owner::text, now());
+    insert into storage.objects(bucket_id, name, owner_id, is_delete_marker)
+      values ('stallrun-account-avatars', v_marked, v_owner::text, true),
+             ('stallrun-account-avatars', v_avatar_s3, v_teammate::text, true);
 
     set local role authenticated;
     perform pg_temp.v050_actor(v_owner);
@@ -420,6 +429,31 @@ begin
       = array[v_owner_new_note_img, v_portal_product_img, v_portal_catalog_img, v_owner_new_product_img],
       'Batch demand image authorization order or filtering mismatch: ' || v_read_result::text;
     assert v_read_result->'fallbackPaths' = '[]'::jsonb;
+
+    -- Compare the ordered batch with the pre-#98 per-path ownership predicate
+    -- and storage selection, in the presence of ready S3, legacy and missing rows.
+    reset role;
+    v_paths := array[v_avatar_legacy, v_avatar_s3, v_marked, v_avatar_archived, v_avatar_stranger,
+      v_owner_new_note_img, v_portal_catalog_img, v_owner_new_product_img,
+      format('%s/%s/%s', v_team, v_event, gen_random_uuid()),
+      format('%s/%s/%s.png', v_team, v_event, gen_random_uuid()),
+      format('%s/%s/template/%s', v_team, v_team, repeat('a', 64))];
+    foreach v_bucket in array array['stallrun-account-avatars', 'stallrun-booth-notes', 'stallrun-demand-images',
+      'stallrun-event-banners', 'stallrun-event-maps', 'stallrun-field-chat', 'stallrun-field-photos',
+      'stallrun-field-task-comments', 'stallrun-map-drafts', 'stallrun-portal-notice-images'] loop
+      v_expected := '{"objects":[],"fallbackPaths":[]}';
+      foreach v_path in array v_paths loop
+        if private.media_allowed(v_bucket, v_path, false,
+            (select owner_id from private.media_storage_objects where bucket_id = v_bucket and name = v_path
+             and archived_at is null and not coalesce(is_delete_marker, false) limit 1)) then
+          v_one := private.media_read_result(v_bucket, array[v_path]);
+          v_expected := jsonb_build_object('objects', (v_expected->'objects') || (v_one->'objects'),
+            'fallbackPaths', (v_expected->'fallbackPaths') || (v_one->'fallbackPaths'));
+        end if;
+      end loop;
+      assert public.media_authorize_reads(v_bucket, v_paths || v_paths) = v_expected,
+        'Batch routing, deduplication or permission differs for ' || v_bucket;
+    end loop;
   end;
 
   reset role;
@@ -524,7 +558,7 @@ begin
   set local role authenticated;
   perform pg_temp.v050_actor(v_owner);
   perform public.set_event_days(v_team, v_event_single, array[v_day], 0);
-  perform public.set_event_days(v_team, v_event_multi, array[v_day], 0);
+  perform public.set_event_days(v_team, v_event_multi, array[v_day, v_day+1], 0);
   perform public.save_map_draft(v_team, null, v_template1, 0, v_file,
     jsonb_build_object('venueId', v_venue1, 'venueName', 'Venue 1', 'hallId', v_hall1a, 'hallName', 'Hall 1A'), null, gen_random_uuid());
 
@@ -556,6 +590,30 @@ begin
   assert v_res @> '{"removed":false,"reason":"last_venue","activeTaskCount":1}'::jsonb,
     'Expected last_venue even with confirm_cascade=true, got: ' || v_res::text;
 
+  -- A retained historical attachment under an archived catalogue entry is
+  -- not a second usable location when the activity is managed again.
+  perform public.attach_event_map_hall_for_day(v_team, v_event_single, v_hall2a, gen_random_uuid(), v_day);
+  reset role;
+  update public.halls set archived_at = now() where id = v_hall2a;
+  set local role authenticated;
+  v_res := public.detach_activity_map_location(v_team, v_event_single, 'hall', v_hall1a, gen_random_uuid());
+  assert v_res @> '{"removed":false,"reason":"last_hall"}',
+    'Archived hall must not count as a surviving hall: ' || v_res::text;
+  v_res := public.detach_activity_map_location(v_team, v_event_single, 'venue', v_venue1, gen_random_uuid());
+  assert v_res @> '{"removed":false,"reason":"last_venue"}',
+    'Archived hall must not imply a surviving venue: ' || v_res::text;
+  reset role;
+  update public.halls set archived_at = null where id = v_hall2a;
+  update public.venues set archived_at = now() where id = v_venue2;
+  set local role authenticated;
+  v_res := public.detach_activity_map_location(v_team, v_event_single, 'hall', v_hall1a, gen_random_uuid(), true, 1);
+  assert v_res @> '{"removed":false,"reason":"last_hall"}',
+    'A hall in an archived venue must not enable a confirmed cascade: ' || v_res::text;
+  reset role;
+  delete from private.event_map_halls where event_id = v_event_single and hall_id = v_hall2a;
+  update public.venues set archived_at = null where id = v_venue2;
+  set local role authenticated;
+
   perform public.attach_activity_map_venue(v_team, v_event_single, v_venue2, gen_random_uuid());
   v_res := public.detach_activity_map_location(v_team, v_event_single, 'venue', v_venue1, gen_random_uuid(), true, 1);
   assert v_res @> '{"removed":false,"reason":"last_hall"}'::jsonb,
@@ -567,6 +625,7 @@ begin
   perform public.attach_activity_map_venue(v_team, v_event_multi, v_venue2, gen_random_uuid());
   perform public.attach_event_map_hall_for_day(v_team, v_event_multi, v_hall1a, gen_random_uuid(), v_day);
   perform public.attach_event_map_hall_for_day(v_team, v_event_multi, v_hall1b, gen_random_uuid(), v_day);
+  perform public.attach_event_map_hall_for_day(v_team, v_event_multi, v_hall2a, gen_random_uuid(), v_day+1);
   perform public.attach_event_map_hall_for_day(v_team, v_event_multi, v_hall2a, gen_random_uuid(), v_day);
 
   -- Detach Hall 1B (2 halls left: 1A, 2A) -> succeeds
@@ -586,6 +645,20 @@ begin
   reset role;
 end;
 $verify_last_location_guard$;
+
+do $acl$
+declare schema_name text; f regprocedure;
+begin
+  foreach schema_name in array array['public', 'private'] loop
+    assert to_regprocedure(schema_name || '.detach_activity_map_location(uuid,uuid,text,uuid,uuid)') is null,
+      'Obsolete detach overload still exists';
+    f := (schema_name || '.detach_activity_map_location(uuid,uuid,text,uuid,uuid,boolean,integer)')::regprocedure;
+    assert (select pronargdefaults = 2 and prosecdef = (schema_name = 'private') and proconfig = array['search_path=""']
+      from pg_proc where oid = f);
+    assert has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute')
+      and not has_function_privilege('service_role', f, 'execute');
+  end loop;
+end $acl$;
 
 select 'v0.5.0 closing DB verification (unmapped task edit, image preservation, media retry, batch reads, last venue/hall guard) passed.' as verification;
 rollback;

@@ -1886,7 +1886,12 @@ export async function scrapeGenericPublicUrl(
         await imgFetch.response.body?.cancel().catch(() => {});
         continue;
       }
-      if (seenFinalImageUrls.has(imgFetch.finalUrl)) {
+      // CDNs may return an HTML login page for a private image. Discard an
+      // explicitly unsupported type without spending the image download budget.
+      const mime = (imgFetch.response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      if (seenFinalImageUrls.has(imgFetch.finalUrl) || (mime && ![
+        'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/x-png', 'image/webp', 'application/octet-stream',
+      ].includes(mime))) {
         await imgFetch.response.body?.cancel().catch(() => {});
         continue;
       }

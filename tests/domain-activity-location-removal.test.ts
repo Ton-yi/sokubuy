@@ -84,6 +84,21 @@ test('a venue can be detached only if an associated hall survives or the activit
   assert.deepEqual(guard(0, 0), { allowed: true });
 });
 
+test('removal counts distinct active hall and venue associations across all days and independent drafts', () => {
+  const catalog = { venues: [{ id: 'v1' }, { id: 'empty' }, { id: 'ghost-parent' }], halls: [
+    { id: 'h1', venue_id: 'v1' }, { id: 'draft-hall', venue_id: 'empty' },
+    { id: 'orphan', venue_id: 'archived-venue' },
+  ] };
+  const directory = locations.activityRemovalDirectory(catalog, [], ['h1', 'h1', 'archived-hall', 'orphan']);
+  assert.equal(locations.getActivityLocationRemovalGuard('hall', directory, 'h1').allowed, false);
+  assert.equal(locations.getActivityLocationRemovalGuard('venue', directory, 'v1').allowed, false);
+  assert.equal(locations.getActivityLocationRemovalGuard('hall', directory, 'archived-hall').allowed, true);
+  const withStandaloneVenue = locations.activityRemovalDirectory(catalog, [{ id: 'empty' }], ['h1', 'h1']);
+  assert.equal(locations.getActivityLocationRemovalGuard('venue', withStandaloneVenue, 'v1').reason, locations.VENUE_WITH_ALL_HALLS_MESSAGE);
+  const withDraft = locations.activityRemovalDirectory(catalog, [], ['h1', 'draft-hall']);
+  assert.equal(locations.getActivityLocationRemovalGuard('venue', withDraft, 'v1').allowed, true);
+});
+
 test('permission and version failures give actionable messages without issuing another request', async () => {
   for (const [code, message] of [['42501', /无权/], ['PT409', /重新读取/]] as const) {
     const { client, calls } = fixture(() => ({}), { code });

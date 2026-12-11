@@ -242,3 +242,17 @@ test('mention and booth popup reaches ~2/3 viewport height and clamps safely bel
   assert.equal(flipped.placement, 'below');
   assert.ok(flipped.maxHeight >= 400 && flipped.maxHeight <= Math.round(844 * (2 / 3)));
 });
+
+test('panned, zoomed keyboard viewport keeps @/@@ candidates inside the actual visible bounds', () => {
+  const viewport = {
+    viewportTop: 100, viewportLeft: 20, viewportWidth: 180, viewportHeight: 150,
+    layoutHeight: 720, safeTopPx: 20, anchorLeft: 0, anchorWidth: 360,
+  };
+  for (const [anchorTop, anchorBottom] of [[180, 220], [280, 325], [35, 80]]) {
+    const popup = computeMentionPopupPlacement({ ...viewport, anchorTop, anchorBottom });
+    const top = popup.placement === 'above' ? viewport.layoutHeight - popup.bottom! - popup.maxHeight : popup.top!;
+    assert.ok(popup.maxHeight > 0);
+    assert.ok(top >= 128 && top + popup.maxHeight <= 242, `popup outside visible vertical range: ${top} .. ${top + popup.maxHeight}`);
+    assert.ok(popup.left >= 28 && popup.left + popup.width <= 192, `popup outside visible horizontal range: ${popup.left} .. ${popup.left + popup.width}`);
+  }
+});

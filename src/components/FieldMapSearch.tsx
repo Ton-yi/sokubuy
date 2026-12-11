@@ -5,6 +5,8 @@ import { fieldChatBoothKey, type FieldChatBooth } from '../lib/field-chat-booths
 import {
   countFieldMapSearchFilters,
   filterFieldMapBooths,
+  mapSearchDismissOnKey,
+  mapSearchFocusOnActivation,
   FIELD_MAP_SEARCH_FILTERS,
   type FieldMapSearchFilter,
   type FieldMapSearchFilterContext,
@@ -50,8 +52,7 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
   onClose: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  // Only a real keyboard activation (Enter / Space) hands focus to the input after
-  // opening; touch taps never focus it, so the soft keyboard waits for a second tap.
+  // Keyboard/AT activation moves focus to the new input. A tap just opens the results.
   const focusOnOpen = useRef(false);
 
   useEffect(() => {
@@ -76,7 +77,7 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
   return <form className="live-field-map-search-bar" role="search" aria-label="搜索地图摊位" data-open={open || undefined}
     onSubmit={event => { event.preventDefault(); onOpen(); focusedMapSearch()?.blur(); }}
     onKeyDown={event => {
-      if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+      if (open && mapSearchDismissOnKey(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); close(); }
     }}>
     {open ? <label>
       <Search size={20} aria-hidden="true" />
@@ -84,8 +85,7 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
         aria-label={searchPlaceholder} placeholder={searchPlaceholder} value={query}
         onFocus={onOpen} onChange={event => onQuery(event.target.value)} />
     </label> : <button type="button" className="live-field-map-search-trigger" aria-label={searchPlaceholder}
-      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') focusOnOpen.current = true; }}
-      onClick={onOpen}>
+      onClick={event => { focusOnOpen.current = mapSearchFocusOnActivation(event); onOpen(); }}>
       <Search size={20} aria-hidden="true" />
       <span className="live-field-map-search-trigger__text" data-placeholder={query ? undefined : true}>{query || searchPlaceholder}</span>
     </button>}

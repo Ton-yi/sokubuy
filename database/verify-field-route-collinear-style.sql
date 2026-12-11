@@ -27,6 +27,8 @@ declare
   m uuid := gen_random_uuid();
   day1 date := '2099-02-01';
   shared_id uuid := gen_random_uuid();
+  default_route uuid := gen_random_uuid();
+  preference_op uuid := gen_random_uuid();
   private_id uuid := gen_random_uuid();
   migrated_legacy uuid := gen_random_uuid();
   migrated_curved uuid := gen_random_uuid();
@@ -260,6 +262,24 @@ begin
   perform pg_temp.expect_collinear(
     (select style from public.field_routes where id = shared_id) = legacy11,
     'creator observes reset style from teammate');
+
+  -- A capable wire client can send the documented defaults explicitly. The UI
+  -- reads the same defaults sparsely when it next saves the route.
+  perform public.save_field_route(t,e,member_a,gen_random_uuid(),default_route,m,'Default curve',stops,
+    legacy11 || '{"collinearCurveDirection":"auto","collinearCurveAmount":35}', 'shared');
+  perform pg_temp.collinear_actor(member_b);
+  select count(*) into before_changes from public.field_route_changes where event_map_id=m;
+  saved := public.save_field_route(t,e,member_b,preference_op,default_route,m,'Default curve',stops,legacy11,'shared',1,true);
+  perform pg_temp.expect_collinear(saved#>>'{route,version}' = '1'
+    and saved#>'{route,usePersonalStyle}' = 'true'::jsonb
+    and (select count(*) from public.field_route_changes where event_map_id=m) = before_changes,
+    'equivalent explicit and sparse curve defaults must not change the shared revision');
+  perform pg_temp.expect_collinear(
+    public.save_field_route(t,e,member_b,preference_op,default_route,m,'Default curve',stops,legacy11,'shared',1,true) = saved,
+    'equivalent-style replay returns the original preference receipt');
+  perform pg_temp.collinear_actor(member_a);
+  saved := public.save_field_route(t,e,member_a,gen_random_uuid(),default_route,m,'Renamed',stops,legacy11,'shared',1);
+  perform pg_temp.expect_collinear(saved#>>'{route,version}' = '2', 'a genuine concurrent edit still uses its original revision');
 
   -- 7. Legacy local route migration preserves valid collinear styles and skips invalid ones
   routes := jsonb_build_array(

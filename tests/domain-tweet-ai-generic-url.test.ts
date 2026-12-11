@@ -64,6 +64,24 @@ const GIF_BYTES = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
 const SVG_BYTES = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
 const PNG_BASE64 = Buffer.from(PNG_BYTES).toString('base64');
 
+test('an expired parse deadline after quota reservation skips the provider and refunds once', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let providerCalls = 0;
+  const { handler, rpcCalls } = makeHandlerHarness({
+    onReserve: () => { now += 76_000; },
+    fetchImpl: async () => { providerCalls++; return makeGeminiDraftResponse('deadline'); },
+  });
+  const resp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+    body: JSON.stringify({ action: 'parse', modelId: 'gemini', includeVision: false, manualText: 'New catalog' }),
+  }));
+  assert.equal(resp.status, 504);
+  assert.equal(providerCalls, 0);
+  assert.equal(rpcCalls.filter(c => c.name === 'tweet_ai_refund_quota' && c.args.p_reservation_id === RESERVATION_ID).length, 1);
+  assert.ok(!rpcCalls.some(c => c.name === 'tweet_ai_finalize_quota'));
+});
+
 function sampleQuota(overrides: Record<string, unknown> = {}) {
   return {
     monthlyLimit: 500,
@@ -95,6 +113,7 @@ function sampleCapabilities(overrides: Partial<TweetAiCapabilities> = {}): Tweet
 
 function makeHandlerHarness(options: {
   fetchImpl: typeof fetch;
+  onReserve?: () => void;
   resolveDns?: PublicDnsResolver;
   allowVision?: boolean;
 }) {
@@ -132,6 +151,7 @@ function makeHandlerHarness(options: {
         return Promise.resolve({ data: { cached: true }, error: null });
       }
       if (name === 'tweet_ai_reserve_quota') {
+        options.onReserve?.();
         return Promise.resolve({
           data: {
             reservationId: RESERVATION_ID,
