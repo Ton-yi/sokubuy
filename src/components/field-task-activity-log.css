@@ -1092,6 +1092,45 @@
 }
 
 /* --------------------------------------------------------------------------
+   Removed-task purchase audit (warn = moved to unallocated, danger = voided).
+   Colours come from the shared --fal-tone-* tokens, so light/dark and the
+   crisp/expressive scenes follow the same palette as .fal-result.
+   -------------------------------------------------------------------------- */
+.fal-audit {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.3125rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  border: var(--ui-badge-border-width, 1px) solid var(--fal-tone-border);
+  border-inline-start: 3px solid var(--fal-tone-solid);
+  border-radius: var(--ui-r-xs);
+  background: var(--fal-tone-bg);
+  color: var(--fal-tone-fg);
+  font-size: var(--fal-fs-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.fal-audit-icon {
+  flex: none;
+  margin-block-start: 0.125rem;
+}
+
+.fal-audit-text {
+  min-inline-size: 0;
+}
+
+@container activity-log (max-width: 22.5rem) {
+  .fal-audit {
+    padding-inline: 0.4375rem;
+  }
+}
+
+/* --------------------------------------------------------------------------
    Motion
    -------------------------------------------------------------------------- */
 @keyframes fal-spin {

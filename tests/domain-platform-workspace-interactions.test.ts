@@ -63,7 +63,11 @@ test('opening platform administration from the task workspace waits for the dirt
       onDemo: noop, onNavigateOverview: noop, onMapDraftLockChange: noop, onEventField: noop, onMapWorkspaceChange: noop,
       onTaskManagement: noop, onCloseTaskManagement: noop, onOpenWorkspace: noop, onOpenTeamMaps: noop, onProfile: noop });
     nav = shell.props.bottomNavItem;
-    const editor = shell.props.children?.props?.children;
+    // Unwrap RouteErrorBoundary + Suspense to reach the TaskManagementPage element holding leaveGuard.
+    let editor = shell.props.children;
+    while (editor?.props && !editor.props.leaveGuard && editor.props.children && !Array.isArray(editor.props.children)) {
+      editor = editor.props.children;
+    }
     // Stand in for the task editor's discard dialog; exercise the actual sidebar action and panel selection.
     const guard = editor?.props?.leaveGuard;
     if (guard) guard.current = (_label: string, proceed: () => void) => { confirmExit = proceed; };

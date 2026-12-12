@@ -1455,3 +1455,321 @@
   max-height: 40vh;
   overflow-y: auto;
 }
+
+/* ---------------------------------------------------------------------------
+   删除确认（方案 B）：结算保护清单、已购任务摘要与购买记录处理方式单选卡片。
+   颜色全部来自 --ui-* 语意令牌，浅色／深色与 crisp／expressive 由令牌自动切换。
+   --------------------------------------------------------------------------- */
+.tm-delete-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tm-delete-body > p {
+  margin: 0;
+}
+
+.tm-delete-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+}
+
+.tm-delete-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.tm-delete-section-title > svg {
+  flex: none;
+}
+
+.tm-delete-count {
+  margin-left: auto;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-ink-muted);
+}
+
+.tm-delete-scroll {
+  display: grid;
+  gap: 6px;
+  max-height: min(28vh, 220px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border-radius: var(--ui-r-sm);
+}
+
+.tm-delete-scroll:focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: 2px;
+}
+
+/* 受结算保护：灰底＋危险色描边，强调「不会删除」。 */
+.tm-delete-locked-box {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-surface-low);
+}
+
+.tm-delete-locked-box .tm-delete-section-title {
+  color: var(--ui-danger-fg);
+}
+
+.tm-delete-locked-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  padding: 6px 8px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+}
+
+.tm-delete-locked-task {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tm-delete-reason {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 已购／已记录任务摘要：警告语意。 */
+.tm-delete-transacted-box {
+  border-color: var(--ui-warn-border);
+  background: var(--ui-warn-bg);
+}
+
+.tm-delete-transacted-box .tm-delete-section-title {
+  color: var(--ui-warn-fg);
+}
+
+.tm-delete-transacted-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-lowest);
+}
+
+.tm-delete-booth {
+  min-width: 3.5em;
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-high);
+  color: var(--ui-ink);
+  font-size: 12px;
+  text-align: center;
+}
+
+.tm-delete-transacted-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tm-delete-item-name {
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-delete-customer {
+  overflow: hidden;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-delete-transacted-detail {
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 购买记录处理方式：卡片式单选。 */
+.tm-delete-handling-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tm-delete-handling-group:disabled {
+  opacity: 0.6;
+}
+
+.tm-delete-handling-legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.tm-delete-handling-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest);
+  cursor: pointer;
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tm-delete-handling-group:disabled .tm-delete-handling-option {
+  cursor: not-allowed;
+}
+
+.tm-delete-handling-option:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-low);
+}
+
+.tm-delete-handling-option:focus-within {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: 2px;
+}
+
+.tm-delete-handling-radio {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--ui-accent);
+  cursor: inherit;
+}
+
+.tm-delete-handling-radio:focus-visible {
+  outline: none;
+}
+
+.tm-delete-handling-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tm-delete-handling-text > strong {
+  color: var(--ui-ink);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.tm-delete-handling-text > span {
+  color: var(--ui-ink-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* 选中态：作废走危险语意，转未分配走强调语意。 */
+.tm-delete-handling-option[data-value='void']:has(:checked),
+.tm-delete-handling-option[data-value='void'][data-checked] {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-bg);
+}
+
+.tm-delete-handling-option[data-value='void']:has(:checked) .tm-delete-handling-radio,
+.tm-delete-handling-option[data-value='void'][data-checked] .tm-delete-handling-radio {
+  accent-color: var(--ui-danger-fg);
+}
+
+.tm-delete-handling-option[data-value='to_unallocated']:has(:checked),
+.tm-delete-handling-option[data-value='to_unallocated'][data-checked] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
+}
+
+.tm-delete-handling-option:has(:checked) .tm-delete-handling-text > span,
+.tm-delete-handling-option[data-checked] .tm-delete-handling-text > span {
+  color: var(--ui-ink-secondary);
+}
+
+[data-ui-resolved-mode='dark'] .tm-delete-transacted-item,
+[data-ui-resolved-mode='dark'] .tm-delete-locked-item,
+[data-ui-resolved-mode='dark'] .tm-delete-handling-option {
+  background: var(--ui-surface-base);
+}
+
+[data-ui-resolved-mode='dark'] .tm-delete-handling-option[data-value='void']:has(:checked),
+[data-ui-resolved-mode='dark'] .tm-delete-handling-option[data-value='void'][data-checked] {
+  background: var(--ui-danger-bg);
+}
+
+[data-ui-resolved-mode='dark'] .tm-delete-handling-option[data-value='to_unallocated']:has(:checked),
+[data-ui-resolved-mode='dark'] .tm-delete-handling-option[data-value='to_unallocated'][data-checked] {
+  background: var(--ui-accent-soft);
+}
+
+[data-ui-scene='expressive'] .tm-delete-handling-option {
+  padding: 14px 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-delete-handling-option {
+    transition: none;
+  }
+}
+
+/* 窄屏：摘要行的实购明细换到下一行，单选卡片收紧内距。 */
+@media (max-width: 520px) {
+  .tm-delete-transacted-item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .tm-delete-transacted-detail {
+    grid-column: 2;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .tm-delete-handling-option {
+    padding: 12px;
+  }
+
+  .tm-delete-scroll {
+    max-height: 24vh;
+  }
+}

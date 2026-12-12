@@ -577,6 +577,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     () => buildFieldBoothExistingMetaIndex(rows, chatBooths.entries, mapId),
     [rows, chatBooths.entries, mapId],
   );
+  const temporaryTaskBackedBoothIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (row.eventMapId === mapId && row.boothIsMapped !== false && row.eventBoothId) {
+        ids.add(row.eventBoothId);
+      }
+    }
+    return ids;
+  }, [rows, mapId]);
   const temporaryCustomerStats = useMemo(() => {
     const counts = new Map<string, number>();
     const names: string[] = [];
@@ -3316,7 +3325,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
         busy={busy}
         canManageEvent={Boolean(canManageEvent)}
+        revision={progress?.revision}
         boothMetaIndex={temporaryBoothMetaIndex}
+        authoritativeBoothIds={temporaryTaskBackedBoothIds}
         customerCandidates={temporaryCustomerStats.names}
         customerTaskCounts={temporaryCustomerStats.counts}
         getBoothExistingProducts={getTemporaryBoothProducts}

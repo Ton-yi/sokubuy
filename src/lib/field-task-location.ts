@@ -10,12 +10,18 @@ import { uploadManagedMediaBatch, type MediaUpload } from './media-storage.ts';
 
 export type LocationTask = { taskId: string; version: string };
 export type FieldTaskLocationScope = { client: SupabaseClient; teamId: string; eventId: string; userId: string };
+/** How a `remove` command disposes of purchases already recorded on the deleted tasks. */
+export type PurchaseDeletionHandling = 'void' | 'to_unallocated';
 export type FieldTaskLocationCommand = {
   type: 'relocate' | 'remove' | 'images';
   items: LocationTask[];
   targetDay?: string | null;
   boothCode?: string;
   productImages?: string[];
+  /** `remove` only: the caller confirmed deleting tasks that already have purchase records. */
+  allowTransacted?: boolean;
+  /** `remove` only: void the purchases or move them to the booth's unallocated goods. */
+  purchaseHandling?: PurchaseDeletionHandling;
 };
 export type ManagedTaskEditCommand = {
   type: 'edit';
@@ -178,7 +184,14 @@ export async function saveTaskLocation(scope: FieldTaskLocationScope, command: F
   }
   if (error?.code === '42501') throw new Error('当前账号无法编辑这项任务所属的活动日。');
   if (isConflictCode(error?.code)) throw new Error('任务刚刚有更新。请关闭编辑，重新打开后核对。');
-  if (error?.code === '23514') throw new Error('摊位或目标日期受结算保护。请到「对照」核对。');
+  if (error?.code === '23514') {
+    if (command.type === 'remove') {
+      throw new Error(command.allowTransacted
+        ? '摊位或目标日期受结算保护，无法删除。请到「对照」核对。'
+        : '部分任务已有购买记录或受结算保护。请重新确认删除方式或到「对照」核对。');
+    }
+    throw new Error('摊位或目标日期受结算保护。请到「对照」核对。');
+  }
   if (error?.code === '23P01') throw new Error('目标摊位的合摊与独立半摊任务冲突。请选择其他摊位或核对已有任务。');
   if (error?.code === '22023' && error.message === 'The destination map does not contain both booth halves.') {
     throw new Error('目标地图找不到同一双格的两个半摊，任务保留在原位置。请重新选择摊位。');

@@ -8,6 +8,7 @@ import {
   commandLabels,
   formatJstTimeParts,
   formatLoadedCount,
+  formatRemovedPurchaseAudit,
   formatTaskLocation,
   getActivityActionLabel,
   getActorInitial,
@@ -281,13 +282,129 @@ test('getActorInitial, activityFilterOptions, and formatLoadedCount handle edge 
   assert.equal(formatLoadedCount(20, true), '已载入 20 条+');
 });
 
+test('formatRemovedPurchaseAudit formats voided and unallocated-transfer purchase audit lines', () => {
+  // No purchase recorded -> null
+  assert.equal(formatRemovedPurchaseAudit({}), null);
+  assert.equal(formatRemovedPurchaseAudit({ hadPurchase: false, removedQuantity: 2, removedAmountMinor: 2000 }), null);
+
+  // Transferred to booth unallocated goods (with and without amount)
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    purchaseHandling: 'to_unallocated',
+    removedQuantity: 2,
+    removedAmountMinor: 2000,
+    removedResultStatus: 'purchased',
+    transferredToUnallocated: true,
+  }), {
+    label: '原已购 2 件 · ¥2,000 已转为摊位未分配商品',
+    tone: 'warn',
+    transferred: true,
+  });
+
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    purchaseHandling: 'to_unallocated',
+    removedQuantity: 3,
+    transferredToUnallocated: true,
+  }), {
+    label: '原已购 3 件已转为摊位未分配商品',
+    tone: 'warn',
+    transferred: true,
+  });
+
+  // Voided with purchased quantity (with and without amount)
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    purchaseHandling: 'void',
+    removedQuantity: 2,
+    removedAmountMinor: 2000,
+    removedResultStatus: 'purchased',
+    transferredToUnallocated: false,
+  }), {
+    label: '原已购 2 件 · ¥2,000 已作废',
+    tone: 'danger',
+    transferred: false,
+  });
+
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    purchaseHandling: 'void',
+    removedQuantity: 1,
+    transferredToUnallocated: false,
+  }), {
+    label: '原已购 1 件已作废',
+    tone: 'danger',
+    transferred: false,
+  });
+
+  // Voided with 0 purchased quantity (unavailable, cancelled, done, pending allocation / fallback)
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    purchaseHandling: 'void',
+    removedQuantity: 0,
+    removedResultStatus: 'unavailable',
+    transferredToUnallocated: false,
+  }), {
+    label: '原记录（无货）已作废',
+    tone: 'danger',
+    transferred: false,
+  });
+
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    removedResultStatus: 'cancelled',
+    transferredToUnallocated: false,
+  }), {
+    label: '原记录（取消）已作废',
+    tone: 'danger',
+    transferred: false,
+  });
+
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    removedResultStatus: 'done',
+    transferredToUnallocated: false,
+  }), {
+    label: '原已完成记录已作废',
+    tone: 'danger',
+    transferred: false,
+  });
+
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    removedQuantity: 0,
+    removedAmountMinor: 1500,
+    removedResultStatus: 'partial',
+    transferredToUnallocated: false,
+  }), {
+    label: '原购买记录（少货）· ¥1,500 已作废',
+    tone: 'danger',
+    transferred: false,
+  });
+
+  // Prototype-safe & fractional edge case (< 1 treated as no positive count)
+  assert.deepEqual(formatRemovedPurchaseAudit({
+    hadPurchase: true,
+    removedQuantity: 0.5,
+    removedResultStatus: 'constructor',
+    transferredToUnallocated: false,
+  }), {
+    label: '原购买记录已作废',
+    tone: 'danger',
+    transferred: false,
+  });
+});
+
 test('FieldTaskActivityLog isolates from legacy task-management.css selectors and preserves exported contract', () => {
   const tsx = readRepoFile('src/components/FieldTaskActivityLog.tsx');
   const css = readRepoFile('src/components/field-task-activity-log.css');
 
   assert.match(tsx, /export default function FieldTaskActivityLog\(/);
+  assert.match(tsx, /formatRemovedPurchaseAudit/);
+  assert.match(tsx, /fal-audit/);
   assert.doesNotMatch(tsx, /field-activity-log-entry/);
   assert.doesNotMatch(tsx, /<select\b/);
   assert.match(css, /container-type:\s*inline-size/);
   assert.match(css, /container-name:\s*activity-log/);
+  assert.match(css, /\.fal-audit\b/);
 });

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
   CalendarDays,
@@ -820,7 +821,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     if (!client || !user || !selectedTeam || cloudConfig.status !== 'configured' ||
       (selectedTeam.membershipKind === 'event_guest' && !canManageEvent)) return null;
     const mapAccessKey = `${selectedTeam.membershipKind}:${selectedTeam.role}:${selectedEvent?.role}`;
-    return <Suspense fallback={<p className="environment-loading" role="status">正在打开地图工作区…</p>}>
+    return <RouteErrorBoundary variant="panel" resetKey={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`}><Suspense fallback={<p className="environment-loading" role="status">正在打开地图工作区…</p>}>
       <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
         activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={teamMapsDisabled}
         mapWorkspace={mapWorkspace} onMapWorkspaceChange={open => {
@@ -830,7 +831,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         appliedMapId={lastApplied?.eventId === selectedEvent?.id ? lastApplied?.mapId : undefined}
         onMapApplied={(eventId, mapId) => setLastApplied(previous => ({ eventId, mapId, revision: (previous?.revision ?? 0) + 1 }))}
         onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />
-    </Suspense>;
+    </Suspense></RouteErrorBoundary>;
   }
 
   const invitation = <>
@@ -1150,14 +1151,16 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   if (showingSuperAdmin && client && user) {
     return renderInShell(
-      <Suspense fallback={<p className="environment-loading" role="status">正在打开平台超管控制台…</p>}>
-        <PlatformSuperAdminPanel
-          key={`super-admin:${user.id}`}
-          client={client}
-          userId={user.id}
-          onBusyChange={onSuperAdminBusy}
-        />
-      </Suspense>,
+      <RouteErrorBoundary variant="panel" resetKey={`super-admin:${user.id}`}>
+        <Suspense fallback={<p className="environment-loading" role="status">正在打开平台超管控制台…</p>}>
+          <PlatformSuperAdminPanel
+            key={`super-admin:${user.id}`}
+            client={client}
+            userId={user.id}
+            onBusyChange={onSuperAdminBusy}
+          />
+        </Suspense>
+      </RouteErrorBoundary>,
       { wide: true },
     );
   }
@@ -1168,6 +1171,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     const allowed = team && activity && isEventManager(activity.role);
     if (client && user && !loading && !readError && allowed) {
       return renderInShell(
+        <RouteErrorBoundary variant="panel" resetKey={`tasks:${user.id}:${team.id}:${activity.id}:${taskManagement.tab ?? 'tasks'}`}>
         <Suspense fallback={<p className="environment-loading" role="status">正在打开任务管理…</p>}>
           <TaskManagementPage
             key={`${user.id}:${team.id}:${activity.id}`}
@@ -1189,7 +1193,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               onCloseTaskManagement();
             }}
           />
-        </Suspense>,
+        </Suspense>
+        </RouteErrorBoundary>,
         { wide: true },
       );
     }
@@ -1351,6 +1356,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               onBusyChange={onDirectoryBusy} />
             {canCreateEvent && (!pendingEvent || pendingEventForSelectedTeam) && (
               // The wizard is a modal: nothing is visible while its chunk loads.
+              <RouteErrorBoundary variant="panel" resetKey={`create-event:${selectedTeam.id}`}>
               <Suspense fallback={null}>
                 <ActivityCreatePanel
                   open={createModalOpen}
@@ -1418,6 +1424,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   }}
                 />
               </Suspense>
+              </RouteErrorBoundary>
             )}
           </> : <TeamMembersPageHeader teamLabel={workspaceTeamLabel(selectedTeam)} teamName={selectedTeam.name}
             canManage={canCreateEvent && cloudConfig.status === 'configured'} />
@@ -1444,6 +1451,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name}
         disabled={busy && !accessBusy} draftCache={accessSettingsDraftCache.current} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'portal' && (
+        <RouteErrorBoundary variant="panel" resetKey={`portal:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}>
         <Suspense fallback={<p className="environment-loading" role="status">正在打开客户分享…</p>}>
           <CustomerPortalLinksPage
             key={`portal:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}
@@ -1455,6 +1463,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             onOpenReconciliation={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'reconciliation' })}
           />
         </Suspense>
+        </RouteErrorBoundary>
       )}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'schedule' && (
         <section className="panel" aria-label="活动设置与生命周期">
@@ -1511,12 +1520,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 applicationRevision={lastApplied?.eventId === selectedEvent.id ? lastApplied.revision : undefined} disabled={busy} onEventField={onEventField} />}
               {!managementOnly && (eventSection === 'import' || demandDraft) && (
                 <div hidden={eventSection !== 'import'} inert={eventSection !== 'import'}>
+                  <RouteErrorBoundary variant="panel" resetKey={`demand:${user.id}:${selectedEvent.id}`}>
                   <Suspense fallback={<p className="environment-loading" role="status">正在打开需求导入…</p>}>
                     <CloudDemandImport key={`demand:${user.id}:${selectedEvent.id}`} client={client} userId={user.id}
                       teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
                       canManage={canManageEvent && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
                       onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />
                   </Suspense>
+                  </RouteErrorBoundary>
                 </div>
               )}
               {!managementOnly && eventSection === 'members' && dayScope.visibleDays.length > 0 && <>
@@ -1539,11 +1550,13 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         <EventDayAccessManager key={`day-access:${user.id}:${selectedEvent.id}`} client={client} userId={user.id} teamId={selectedTeam.id}
           eventId={selectedEvent.id} eventName={selectedEvent.name} days={dayScope.days} onAccessChange={refreshDayScope} />}
       {teamPage && teamSection === 'events' && canCreateEvent && <details className="panel environment-practice"><summary>云端演练工具</summary>
+        <RouteErrorBoundary variant="panel" resetKey={`fixture:${user.id}:${selectedTeam.id}`}>
         <Suspense fallback={<p className="environment-loading" role="status">正在载入演练工具…</p>}>
           <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
             userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
             onReady={openCloudFixture} onBusyChange={onFixtureBusy} />
         </Suspense>
+        </RouteErrorBoundary>
       </details>}
     </>}
     {!managementOnly && client && user && !loading && ((profilePage && personalSection === 'home') || (teamPage && teamSection === 'members' && canCreateEvent)) &&

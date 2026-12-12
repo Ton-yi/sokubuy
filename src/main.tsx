@@ -6,9 +6,11 @@ import { discardOtherFieldMediaActors } from './lib/field-media-cache.ts';
 import { syncFieldImageByteActor } from './lib/field-image-bytes.ts';
 import { syncFieldPushActor } from './lib/field-notifications.ts';
 import { initAppearance } from './lib/appearance.ts';
+import { installChunkLoadRecovery } from './lib/chunk-load-recovery.ts';
 import './styles/ui-foundation.css';
 
 initAppearance();
+installChunkLoadRecovery();
 
 const gestureListener: AddEventListenerOptions = { capture: true, passive: false };
 const preventPageZoom = (event: Event) => event.preventDefault();

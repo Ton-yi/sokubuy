@@ -44,6 +44,8 @@ type Props = {
   onAiAddDemands?: (payload: TweetAiApplyPayload) => void;
   onAiApplied?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** 已锁定（结算保护）的活动日；这些日期的需求不显示单项删除入口。 */
+  lockedDays?: readonly (string | null)[];
 };
 
 type ItemValues = ManagedProductValues;
@@ -194,8 +196,9 @@ function formatPriceLine(item: ItemValues): string {
   return `${priceRaw} × ${qtyDisplay}`;
 }
 
-function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProducts, onToggle, onChange, onOpenTask, onDelete, navigationDisabled }: {
+function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProducts, lockedDays, onToggle, onChange, onOpenTask, onDelete, navigationDisabled }: {
   scope: TaskManagementScope;
+  lockedDays?: readonly (string | null)[];
   task: ManagedTask;
   item: ItemValues;
   writable: boolean;
@@ -233,13 +236,13 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProd
     {expanded && <div className="booth-edit-item-body" id={bodyId}>
       {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? '结算保护中' : '已有购买结果'}，需求资料已锁定。</p>}
       <ManagedProductFields scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} existingProducts={existingProducts} onChange={onChange} />
-      {classifyTasksForDeletion([task]).canDeleteAll && <Button variant="danger" size="sm" disabled={navigationDisabled} onClick={onDelete}>删除此需求…</Button>}
+      {classifyTasksForDeletion([task], lockedDays).canDeleteAll && <Button variant="danger" size="sm" disabled={navigationDisabled} onClick={onDelete}>删除此需求…</Button>}
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </div>}
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
   const circleInputId = useId();
   const notesId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
@@ -778,6 +781,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
             onDelete={() => onDelete([task])} writable={!inputsDisabled} dirty={dirtyItem}
             expanded={expandedTaskIds.has(task.row.taskId)}
             existingProducts={existingProductsByTaskId.get(task.row.taskId) ?? []}
+            lockedDays={lockedDays}
             onToggle={() => toggleExpanded(task.row.taskId)}
             navigationDisabled={navigationDisabled} onOpenTask={onOpenTask} onChange={next => update(previous => ({
               ...previous, items: { ...previous.items, [task.row.taskId]: { ...previous.items[task.row.taskId], ...next } },

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, use
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
-  ExternalLink, FilterX, Link2, Plus, ReceiptText, RotateCw, Search, Sparkles, UserRound, X,
+  ExternalLink, FilterX, Link2, Lock, Plus, ReceiptText, RotateCw, Search, Sparkles, TriangleAlert, UserRound, X,
 } from 'lucide-react';
 import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../domain/priority.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
@@ -17,8 +17,14 @@ import { taskBoothPhoto } from '../lib/field-task-images.ts';
 import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAssigneeSelection } from './useAssigneeSelection.ts';
 import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
-import { saveTaskLocation } from '../lib/field-task-location.ts';
-import { chunkLocationItems, classifyTasksForDeletion, countCustomerTaskFrequencies, toLocationTasks } from '../lib/task-management-stage-8l.ts';
+import { saveTaskLocation, type PurchaseDeletionHandling } from '../lib/field-task-location.ts';
+import {
+  buildTaskRemoveCommand, chunkLocationItems, classifyTasksForDeletion, countCustomerTaskFrequencies, summarizeTransactedDeleteTask,
+} from '../lib/task-management-stage-8l.ts';
+import {
+  classifyBoothSaveCatalogImpact, classifyTaskDeletionCatalogImpact, classifyTaskEntryCatalogImpact, shouldEagerlyLoadTaskCatalog,
+} from '../lib/task-catalog-throttle.ts';
+import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import { operationId } from '../lib/id.ts';
 import { loadEventDays } from '../lib/map-management.ts';
 import type { EventMember } from '../lib/member-operations.ts';
@@ -339,6 +345,8 @@ function ManagementWorkspace({
   const [deleteIds, setDeleteIds] = useState<ReadonlySet<string>>();
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [deletePurchaseHandling, setDeletePurchaseHandling] = useState<PurchaseDeletionHandling>('void');
+  const deleteHandlingName = useId();
   const deletion = useRef<AbortController>(undefined);
   useEffect(() => () => deletion.current?.abort(), []);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -499,9 +507,13 @@ function ManagementWorkspace({
   }, [client, coordinator, eventId, teamId, userId]);
 
   const authorized = !!data;
+  const eagerCatalog = shouldEagerlyLoadTaskCatalog({ authorized, page });
+  useEffect(() => {
+    // Only the `tasks` sub-page needs the entry catalog up front; reconciliation/log load it lazily.
+    if (eagerCatalog) void coordinator.ensureCatalogFresh().catch(() => {});
+  }, [eagerCatalog, coordinator]);
   useEffect(() => {
     if (!authorized) return;
-    void coordinator.ensureCatalogFresh().catch(() => {});
     const onOnline = () => {
       coordinator.invalidateCatalog();
       if (catalogUiActiveRef.current) void coordinator.ensureCatalogFresh().catch(() => {});
@@ -675,7 +687,9 @@ function ManagementWorkspace({
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
   const deleteTargets = tasks.filter(task => deleteIds?.has(task.row.taskId));
-  const { deletable, protectedTasks, canDeletePartial } = classifyTasksForDeletion(deleteTargets, lockedDates);
+  const {
+    deletable, transactedDeletableTasks, allDeletable, settlementLockedTasks, requiresTransactedConfirmation, canDeletePartial,
+  } = classifyTasksForDeletion(deleteTargets, lockedDates);
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
   const visibleHalls = useMemo(() => visibleTaskEntryHalls(catalog, day, halls), [catalog, day, halls]);
   const showEmptyHalls = shouldShowEmptyTaskHalls(
@@ -766,7 +780,7 @@ function ManagementWorkspace({
     }
     if (signal.aborted) return;
     await coordinator.afterSave({
-      catalogAffected: true,
+      ...classifyBoothSaveCatalogImpact(draft, catalog),
       revision: savedRevision,
     }).catch(() => {});
     if (!signal.aborted) setNotice('摊位资料已保存。');
@@ -807,7 +821,7 @@ function ManagementWorkspace({
     setActiveId(taskIds[0]);
     setDetailTab('edit');
     setNotice(`已添加 ${taskIds.length} 项商品。`);
-    await coordinator.afterSave({ catalogAffected: true }).catch(() => {});
+    await coordinator.afterSave(classifyTaskEntryCatalogImpact(draft, catalog)).catch(() => {});
   }
 
   function openTask(id: string, fromLog = false) {
@@ -859,37 +873,58 @@ function ManagementWorkspace({
 
   function requestDelete(targets: readonly ManagedTask[]) {
     setDeleteError('');
+    setDeletePurchaseHandling('void');
     setDeleteIds(new Set(targets.map(task => task.row.taskId)));
   }
 
+  function closeDeleteDialog() {
+    if (deletion.current) return;
+    setDeleteIds(undefined);
+    setDeletePurchaseHandling('void');
+  }
+
   async function confirmDelete() {
-    if (deletion.current || !writable || !deletable.length || boothDraftBlocksDelete) return;
+    if (deletion.current || !writable || !allDeletable.length || boothDraftBlocksDelete) return;
     const request = new AbortController();
     deletion.current = request;
     setDeleting(true);
     setDeleteError('');
+    // Snapshot everything used after the awaits so concurrent snapshot refreshes cannot skew the result.
+    const targets = allDeletable;
+    const allTasksBefore = tasks;
+    const transactedIds = new Set(transactedDeletableTasks.map(task => task.row.taskId));
+    const handling = deletePurchaseHandling;
+    const hadTransacted = requiresTransactedConfirmation;
     let removed = 0;
+    let savedRevision: string | undefined;
     try {
-      for (const chunk of chunkLocationItems(deletable, 100)) {
+      for (const chunk of chunkLocationItems(targets, 100)) {
         const id = operationId();
-        await withFieldRequestDeadline(request.signal, signal =>
-          saveTaskLocation(scope, { type: 'remove', items: toLocationTasks(chunk) }, id, signal));
+        const command = buildTaskRemoveCommand(chunk, { transactedTaskIds: transactedIds, purchaseHandling: handling });
+        const revision = await withFieldRequestDeadline(request.signal, signal =>
+          saveTaskLocation(scope, command, id, signal));
+        if (revision) savedRevision = revision;
         removed += chunk.length;
       }
       if (request.signal.aborted) return;
       setSelected(new Set());
       setDeleteIds(undefined);
-      if (editor === 'batch' || (editor === 'booth' && editingBoothTasks.every(task => deletable.includes(task)))) setEditor('task');
-      if (current && deletable.includes(current) && editor === 'task') {
+      setDeletePurchaseHandling('void');
+      if (editor === 'batch' || (editor === 'booth' && editingBoothTasks.every(task => targets.includes(task)))) setEditor('task');
+      if (current && targets.includes(current) && editor === 'task') {
         setActiveId(null);
         setMobileSheetOpen(false);
       }
-      setNotice(`已删除 ${removed} 项任务。`);
+      setNotice(hadTransacted && handling === 'to_unallocated'
+        ? `已删除 ${removed} 项任务，对应实购商品已转为摊位未分配商品。`
+        : hadTransacted
+          ? `已删除 ${removed} 项任务（相关购买记录已作废并保留操作日志）。`
+          : `已删除 ${removed} 项任务。`);
     } catch (cause) {
       if (request.signal.aborted) return;
       const message = cause instanceof Error ? cause.message : '暂时无法确认删除结果。';
       if (removed) {
-        const done = new Set(deletable.slice(0, removed).map(task => task.row.taskId));
+        const done = new Set(targets.slice(0, removed).map(task => task.row.taskId));
         setDeleteIds(previous => previous && new Set([...previous].filter(id => !done.has(id))));
         setSelected(previous => new Set([...previous].filter(id => !done.has(id))));
       }
@@ -897,9 +932,10 @@ function ManagementWorkspace({
     } finally {
       if (!request.signal.aborted) {
         if (removed > 0) {
-          await coordinator.afterSave({ catalogAffected: true }).catch(() => {});
+          const impact = classifyTaskDeletionCatalogImpact(targets.slice(0, removed), allTasksBefore);
+          await coordinator.afterSave({ ...impact, revision: savedRevision }).catch(() => {});
         } else {
-          await refreshTaskEditor();
+          await coordinator.refreshTasks().catch(() => {});
         }
       }
       deletion.current = undefined;
@@ -1433,6 +1469,7 @@ function ManagementWorkspace({
     }) : undefined;
     detail = row ? <BoothManagementEditor priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
       revision={data.snapshot.revision} writable={boothWritable} catalogProducts={boothCatalogProducts} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
+      lockedDays={lockedDates}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
       onAddDemand={canAdd && boothWritable && location && booth
         ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined}
@@ -1610,14 +1647,16 @@ function ManagementWorkspace({
     </div>}
     {!authorized && loading && <p className="task-management-empty" role="status">正在读取任务…</p>}
     {authorized && reconciliationOpened && <div hidden={page !== 'reconciliation'} inert={page !== 'reconciliation'}>
-      <Suspense fallback={<p className="task-management-empty" role="status">正在打开对照…</p>}>
-        <DesktopReconciliation scope={scope} tasks={tasks} days={days} day={day || 'all'} halls={halls}
-          active={page === 'reconciliation'} refreshKey={metadataAttempt}
-          onDayChange={value => setDay(value === 'all' ? '' : value)}
-          onHallsChange={setHalls}
-          selectedTaskId={activeId ?? null} onSelectTask={id => setActiveId(id ?? undefined)}
-          onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={coordinator.refreshTasks} />
-      </Suspense>
+      <RouteErrorBoundary variant="panel" resetKey={`${teamId}:${eventId}:${day}`}>
+        <Suspense fallback={<p className="task-management-empty" role="status">正在打开对照…</p>}>
+          <DesktopReconciliation scope={scope} tasks={tasks} days={days} day={day || 'all'} halls={halls}
+            active={page === 'reconciliation'} refreshKey={metadataAttempt}
+            onDayChange={value => setDay(value === 'all' ? '' : value)}
+            onHallsChange={setHalls}
+            selectedTaskId={activeId ?? null} onSelectTask={id => setActiveId(id ?? undefined)}
+            onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={coordinator.refreshTasks} />
+        </Suspense>
+      </RouteErrorBoundary>
     </div>}
     {authorized && page === 'log' && <div className="task-management-surface task-management-log">
       <FieldTaskActivityLog {...scope} refreshKey={metadataAttempt} onTask={id => openTask(id, true)} />
@@ -1800,24 +1839,81 @@ function ManagementWorkspace({
         </>}
       </footer>}
     </>}
-    <Dialog open={!!deleteIds} onOpenChange={open => { if (!open && !deletion.current) setDeleteIds(undefined); }}>
-      <DialogContent scene={viewport.scene} showClose={!deleting}>
-        <DialogTitle>删除任务</DialogTitle>
-        <DialogDescription>{protectedTasks.length
-          ? `已选择 ${deleteTargets.length} 项，其中 ${protectedTasks.length} 项受保护。`
-          : deleteTargets.length ? `确认删除选中的 ${deleteTargets.length} 项任务？此操作不可撤销。` : '所选任务已不在当前清单中。'}</DialogDescription>
+    <Dialog open={!!deleteIds} onOpenChange={open => { if (!open) closeDeleteDialog(); }}>
+      <DialogContent scene={viewport.scene} showClose={!deleting} size={requiresTransactedConfirmation ? 'lg' : 'md'}>
+        <DialogTitle>{requiresTransactedConfirmation ? '确认删除含购买记录的任务' : '删除任务'}</DialogTitle>
+        <DialogDescription>{describeDeleteSelection(deleteTargets.length, settlementLockedTasks.length, transactedDeletableTasks.length)}</DialogDescription>
         <DialogBody>
-          {deleteTargets.length === 1 && !protectedTasks.length && <p>{describeDeleteTask(deleteTargets[0])}</p>}
-          {protectedTasks.length > 0 && <ul className="task-management-delete-list">{protectedTasks.map(({ task, reason }) =>
-            <li key={task.row.taskId}>{describeDeleteTask(task)} · {reason}</li>)}</ul>}
-          {boothDraftBlocksDelete ? <p>此摊位还有未保存的修改。请取消删除，先保存或放弃摊位修改，再删除任务。</p>
-            : activeEditorDirty && <p>删除正在编辑的任务会放弃该任务尚未保存的修改。</p>}
-          {deleteError && <p role="alert" className="task-management-inline-error">{deleteError}</p>}
+          <div className="tm-delete-body">
+            {deleteTargets.length === 1 && !settlementLockedTasks.length && !requiresTransactedConfirmation
+              && <p>{describeDeleteTask(deleteTargets[0])}</p>}
+            {settlementLockedTasks.length > 0 && <section className="tm-delete-section tm-delete-locked-box" aria-labelledby={`${deleteHandlingName}-locked`}>
+              <h3 className="tm-delete-section-title" id={`${deleteHandlingName}-locked`}>
+                <Lock size={14} aria-hidden="true" />
+                <span>受结算保护，不会删除</span>
+                <span className="tm-delete-count ui-num">{settlementLockedTasks.length} 项</span>
+              </h3>
+              <ul className="task-management-delete-list tm-delete-scroll tm-delete-locked-list" tabIndex={0} aria-labelledby={`${deleteHandlingName}-locked`}>
+                {settlementLockedTasks.map(({ task, reason }) => <li key={task.row.taskId} className="tm-delete-locked-item">
+                  <span className="tm-delete-locked-task">{describeDeleteTask(task)}</span>
+                  <span className="tm-delete-reason">{reason}</span>
+                </li>)}
+              </ul>
+            </section>}
+            {transactedDeletableTasks.length > 0 && <section className="tm-delete-section tm-delete-transacted-box" aria-labelledby={`${deleteHandlingName}-transacted`}>
+              <h3 className="tm-delete-section-title" id={`${deleteHandlingName}-transacted`}>
+                <TriangleAlert size={14} aria-hidden="true" />
+                <span>已有购买记录或执行结果</span>
+                <span className="tm-delete-count ui-num">{transactedDeletableTasks.length} 项</span>
+              </h3>
+              <ul className="tm-delete-scroll tm-delete-transacted-list" tabIndex={0} aria-labelledby={`${deleteHandlingName}-transacted`}>
+                {transactedDeletableTasks.map(task => {
+                  const summary = summarizeTransactedDeleteTask(task);
+                  return <li key={summary.taskId} className="tm-delete-transacted-item">
+                    <span className="tm-delete-booth ui-mono">{summary.boothCode || '未匹配'}</span>
+                    <span className="tm-delete-transacted-main">
+                      <strong className="tm-delete-item-name">{summary.itemName}</strong>
+                      <span className="tm-delete-customer">{summary.customerName}</span>
+                    </span>
+                    <span className="tm-delete-transacted-detail ui-mono ui-num" data-status={summary.statusLabel}>{summary.detailText}</span>
+                  </li>;
+                })}
+              </ul>
+            </section>}
+            {requiresTransactedConfirmation && <fieldset className="tm-delete-handling-group" disabled={deleting}>
+              <legend className="tm-delete-handling-legend">选择原购买记录的处理方式</legend>
+              <label className="tm-delete-handling-option" data-value="void" data-checked={deletePurchaseHandling === 'void' || undefined}>
+                <input type="radio" name={deleteHandlingName} value="void" className="tm-delete-handling-radio"
+                  checked={deletePurchaseHandling === 'void'} onChange={() => setDeletePurchaseHandling('void')} />
+                <span className="tm-delete-handling-text">
+                  <strong>连同购买记录一并作废移除</strong>
+                  <span>对照与结算不再计入该笔购买金额，操作日志完整保留作废前的购买快照。</span>
+                </span>
+              </label>
+              <label className="tm-delete-handling-option" data-value="to_unallocated" data-checked={deletePurchaseHandling === 'to_unallocated' || undefined}>
+                <input type="radio" name={deleteHandlingName} value="to_unallocated" className="tm-delete-handling-radio"
+                  checked={deletePurchaseHandling === 'to_unallocated'} onChange={() => setDeletePurchaseHandling('to_unallocated')} />
+                <span className="tm-delete-handling-text">
+                  <strong>删除此客户需求，但将已购商品保留为该摊位「未分配商品（待分配）」</strong>
+                  <span>适合现场确实已付款购入、仅取消原客户需求的情况；实购数量为 0 或仅标记完成无实购商品的任务会自动按作废归档，不产生 0 件未分配项。</span>
+                </span>
+              </label>
+            </fieldset>}
+            {boothDraftBlocksDelete ? <p>此摊位还有未保存的修改。请取消删除，先保存或放弃摊位修改，再删除任务。</p>
+              : activeEditorDirty && <p>删除正在编辑的任务会放弃该任务尚未保存的修改。</p>}
+            {deleteError && <p role="alert" className="task-management-inline-error">{deleteError}</p>}
+          </div>
         </DialogBody>
         <DialogFooter>
-          <Button disabled={deleting} onClick={() => setDeleteIds(undefined)}>取消</Button>
-          <Button variant="danger" disabled={!writable || !deletable.length || boothDraftBlocksDelete} loading={deleting} onClick={confirmDelete}>
-            {canDeletePartial ? `仅删除其中尚未执行的 ${deletable.length} 项任务` : deletable.length ? `删除选中的 ${deletable.length} 项任务` : '没有可删除的任务'}
+          <Button disabled={deleting} onClick={closeDeleteDialog}>取消</Button>
+          <Button variant="danger" disabled={!writable || !allDeletable.length || boothDraftBlocksDelete} loading={deleting} onClick={confirmDelete}>
+            {deleteConfirmLabel({
+              count: allDeletable.length,
+              plainCount: deletable.length,
+              partial: canDeletePartial,
+              transacted: requiresTransactedConfirmation,
+              handling: deletePurchaseHandling,
+            })}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1844,6 +1940,30 @@ function ManagementWorkspace({
 
 function describeDeleteTask({ row }: ManagedTask) {
   return `${row.customerName || '未指定客户'} · ${row.boothCode || '未匹配'} · ${row.itemName} × ${row.quantityRequested}`;
+}
+
+function describeDeleteSelection(total: number, locked: number, transacted: number) {
+  if (!total) return '所选任务已不在当前清单中。';
+  if (!locked && !transacted) return `确认删除选中的 ${total} 项任务？此操作不可撤销。`;
+  const parts = [`已选择 ${total} 项任务`];
+  if (locked) parts.push(`其中 ${locked} 项受结算保护，不会删除`);
+  if (transacted) parts.push(`${transacted} 项已有购买记录或执行结果，需选择原购买记录的处理方式`);
+  return `${parts.join('，')}。删除后不可撤销。`;
+}
+
+function deleteConfirmLabel({ count, plainCount, partial, transacted, handling }: {
+  count: number;
+  plainCount: number;
+  partial: boolean;
+  transacted: boolean;
+  handling: PurchaseDeletionHandling;
+}) {
+  if (!count) return '没有可删除的任务';
+  if (!transacted) return partial ? `仅删除未受结算保护的 ${count} 项任务` : `删除选中的 ${count} 项任务`;
+  const action = handling === 'to_unallocated' ? '实购转为未分配' : '作废购买记录';
+  if (partial) return `仅删除未受结算保护的 ${count} 项（${action}）`;
+  if (!plainCount) return `删除 ${count} 项已购任务并${action}`;
+  return `删除 ${count} 项任务并${action}`;
 }
 
 function getLocalStorage(): Storage | null {

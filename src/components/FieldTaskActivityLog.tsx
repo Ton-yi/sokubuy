@@ -1,16 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle, ArrowRight, ArrowUpRight, Bookmark, CalendarDays, ChevronDown, ChevronUp, ClipboardPen, Clock3, Eraser,
-  Globe, ImageIcon, Images, Inbox, Layers, ListFilter, LoaderCircle, MapPin, MessageCircle, Package, RotateCw, Scale,
-  SearchX, ShoppingBag, Trash2, Users, X, type LucideIcon,
+  AlertCircle, ArrowRight, ArrowUpRight, Ban, Bookmark, CalendarDays, ChevronDown, ChevronUp, ClipboardPen, Clock3, Eraser,
+  Globe, ImageIcon, Images, Inbox, Layers, ListFilter, LoaderCircle, MapPin, MessageCircle, Package, PackageOpen, RotateCw,
+  Scale, SearchX, ShoppingBag, Trash2, Users, X, type LucideIcon,
 } from 'lucide-react';
 import {
   loadTaskActivity, taskActivityFilters, type TaskActivityEntry, type TaskActivityKind, type TaskActivityScope,
   type TaskActivitySubject,
 } from '../lib/field-task-activity-log.ts';
 import {
-  activityFilterOptions, classifyActivityEntry, formatJstTimeParts, formatLoadedCount, formatTaskLocation,
-  getActivityActionLabel, getActorInitial, getTaskMetaBadges, getTaskResultTone, groupEntriesByJstDate,
+  activityFilterOptions, classifyActivityEntry, formatJstTimeParts, formatLoadedCount, formatRemovedPurchaseAudit,
+  formatTaskLocation, getActivityActionLabel, getActorInitial, getTaskMetaBadges, getTaskResultTone, groupEntriesByJstDate,
   summarizeEntryTasks, type ActivityCategory, type TaskMetaBadgeKey,
 } from '../lib/field-task-activity-log-view.ts';
 import './field-task-activity-log.css';
@@ -49,6 +49,8 @@ function TaskActivityTaskRow({ task, onTask }: { task: TaskActivitySubject; onTa
   const location = formatTaskLocation(task);
   const result = getTaskResultTone(task.resultStatus);
   const badges = getTaskMetaBadges(task);
+  const purchaseAudit = formatRemovedPurchaseAudit(task);
+  const AuditIcon = purchaseAudit?.transferred ? PackageOpen : Ban;
   return <li className="fal-task">
     <div className="fal-task-top">
       {onTask && taskId ? <button type="button" className="fal-task-link" onClick={() => onTask(taskId)}>
@@ -75,6 +77,10 @@ function TaskActivityTaskRow({ task, onTask }: { task: TaskActivitySubject; onTa
         </span>;
       })}
     </div>}
+    {purchaseAudit && <p className="fal-audit" data-tone={purchaseAudit.tone}>
+      <AuditIcon size={13} aria-hidden="true" className="fal-audit-icon" />
+      <span className="fal-audit-text"><span className="fal-sr-only">购买记录处置：</span>{purchaseAudit.label}</span>
+    </p>}
   </li>;
 }
 

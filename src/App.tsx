@@ -10,6 +10,7 @@ import {
   parseTaskManagementLocation,
   type TaskManagementLocation,
 } from './lib/workspace-shell.ts';
+import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -181,13 +182,16 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     window.scrollTo({ top: 0 });
   }
   function showcase(section: 'overview' | 'model' | 'roadmap') {
-    return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开系统介绍…</div>}>
-      <PublicShowcasePages section={section} appVersion={appVersion} onNavigate={navigate} />
-    </Suspense>;
+    return <RouteErrorBoundary variant="panel" resetKey={section}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开系统介绍…</div>}>
+        <PublicShowcasePages section={section} appVersion={appVersion} onNavigate={navigate} />
+      </Suspense>
+    </RouteErrorBoundary>;
   }
   function frame(content: ReactNode) {
     const currentLabel = navigation.find(item => item.id === page)?.label ?? '工作区';
     return (
+      <RouteErrorBoundary resetKey={page}>
       <Suspense fallback={<RouteFallback label="正在打开工作区…" />}>
       <WorkspaceShell
         brandHref="#environment"
@@ -221,20 +225,27 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
         <footer><span>即売会オーダーメイド / ソクバイ</span></footer>
       </WorkspaceShell>
       </Suspense>
+      </RouteErrorBoundary>
     );
   }
 
   // 客户分享页与公开招单页独立于员工工作区：不挂载（也不保留）EnvironmentPage，不传入员工会话客户端，
   // 内部只使用匿名客户端；切换到另一条 #portal= / #intake= 链接时以 key 重建。
+  // 顶层保底边界：任何未被子边界接住的渲染或分包错误只显示恢复卡片，不卸载整站。
+  const guarded = (node: ReactNode) => <RouteErrorBoundary resetKey={page}>{node}</RouteErrorBoundary>;
   if (page === 'portal') {
-    return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开客户需求清单…</div>}>
-      <CustomerPortalPage key={portalHash} hash={portalHash} />
-    </Suspense>;
+    return guarded(<RouteErrorBoundary resetKey={portalHash} showReturnWorkspace={false}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开客户需求清单…</div>}>
+        <CustomerPortalPage key={portalHash} hash={portalHash} />
+      </Suspense>
+    </RouteErrorBoundary>);
   }
   if (page === 'intake') {
-    return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开公开招单入口…</div>}>
-      <CustomerPortalIntakePage key={portalHash} hash={portalHash} />
-    </Suspense>;
+    return guarded(<RouteErrorBoundary resetKey={portalHash} showReturnWorkspace={false}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开公开招单入口…</div>}>
+        <CustomerPortalIntakePage key={portalHash} hash={portalHash} />
+      </Suspense>
+    </RouteErrorBoundary>);
   }
 
   const workspaceVisible = page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor';
@@ -243,23 +254,32 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   const taskManagementVisible = page === 'task-management' && Boolean(taskLocation);
   const retainWorkspace = workspaceVisible || taskManagementVisible || (page === 'field' && Boolean(fieldLocation));
   let content: ReactNode;
-  if (page === 'fixture') content = <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
-    <FixtureFieldPage onBack={() => navigate('environment')} />
-  </Suspense>;
-  else if (page === 'field') content = <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}>
-    {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId })} />
-      : <FieldPage onBack={() => navigate('environment')} />}
-  </Suspense>;
+  if (page === 'fixture') content = <RouteErrorBoundary resetKey="fixture">
+    <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
+      <FixtureFieldPage onBack={() => navigate('environment')} />
+    </Suspense>
+  </RouteErrorBoundary>;
+  else if (page === 'field') content = <RouteErrorBoundary resetKey={fieldLocation ? `${fieldLocation.teamId}:${fieldLocation.eventId}:${fieldLocation.mapId}` : 'field'}>
+    <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}>
+      {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId })} />
+        : <FieldPage onBack={() => navigate('environment')} />}
+    </Suspense>
+  </RouteErrorBoundary>;
   else if (page === 'overview' || page === 'model') content = frame(showcase(page));
-  else if (page === 'import') content = frame(<Suspense fallback={<RouteFallback label="正在打开需求导入…" />}>
-    <ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />
-  </Suspense>);
-  else if (page === 'lab') content = frame(<Suspense fallback={<RouteFallback label="正在打开规则演练…" />}>
-    <RuleLab selectedRef={selectedRef} />
-  </Suspense>);
+  else if (page === 'import') content = frame(<RouteErrorBoundary variant="panel" resetKey="import">
+    <Suspense fallback={<RouteFallback label="正在打开需求导入…" />}>
+      <ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />
+    </Suspense>
+  </RouteErrorBoundary>);
+  else if (page === 'lab') content = frame(<RouteErrorBoundary variant="panel" resetKey="lab">
+    <Suspense fallback={<RouteFallback label="正在打开规则演练…" />}>
+      <RuleLab selectedRef={selectedRef} />
+    </Suspense>
+  </RouteErrorBoundary>);
   else content = frame(showcase('roadmap'));
-  return <>
+  return guarded(<>
     {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
+      <RouteErrorBoundary resetKey={viewHash}>
       <Suspense fallback={<RouteFallback label="正在打开工作区…" />}>
       <EnvironmentPage client={workspaceClient} navigationError={navigationError} onDemo={() => navigate('field')}
         onNavigateOverview={() => navigate('overview')}
@@ -268,7 +288,8 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
         onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}
         onTaskManagement={openTaskManagement} onCloseTaskManagement={() => taskLocation ? openWorkspace({ teamId: taskLocation.teamId, eventId: taskLocation.eventId }) : navigate('environment')} />
       </Suspense>
+      </RouteErrorBoundary>
     </div>}
     {!workspaceVisible && !taskManagementVisible && <>{navigationError && (page === 'field' || page === 'fixture') && <p className="environment-error" role="alert">{navigationError}</p>}{content}</>}
-  </>;
+  </>);
 }
