@@ -9,6 +9,7 @@ const migrations = new URL('../supabase/migrations/', import.meta.url);
 const skipped = new Set(['20261110133632_optional_purchase_prices.sql', '20261111022807_stallrun_schedule_field_notifications.sql']);
 const targetMigration = '20261211160000_large_map_metadata_and_fast_field_load.sql';
 const perfMigration = '20261212040000_large_map_sql_perf_and_media_batch.sql';
+const v050PerfMigration = '20261212100000_v050_sql_perf_and_transacted_task_delete.sql';
 let stage = 'baseline';
 
 try {
@@ -16,6 +17,7 @@ try {
   const files = (await readdir(migrations)).sort();
   assert.ok(files.includes(targetMigration), `Missing migration ${targetMigration}`);
   assert.ok(files.includes(perfMigration), `Missing migration ${perfMigration}`);
+  assert.ok(files.includes(v050PerfMigration), `Missing migration ${v050PerfMigration}`);
   for (const file of files) {
     if (!file.endsWith('.sql') || skipped.has(file)) continue;
     if (file === targetMigration) {
@@ -98,7 +100,7 @@ try {
     }
     stage = file;
     const raw = await readFile(new URL(file, migrations));
-    if (file === targetMigration || file === perfMigration) {
+    if (file === targetMigration || file === perfMigration || file === v050PerfMigration) {
       assert.ok(!raw.includes(13), `${file} requires LF line endings.`);
       assert.ok(!raw.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${file} must omit UTF-8 BOM.`);
     }
@@ -155,6 +157,10 @@ try {
         raise exception 'Booth immutability not restored';
       exception when sqlstate '55000' then null; end;
       begin
+        update public.event_booths set unit_order = 999 where id = legacy.id;
+        raise exception 'Booth unit_order immutability not restored';
+      exception when sqlstate '55000' then null; end;
+      begin
         update public.event_maps set numbering_rules = '{}' where id = m.id;
         raise exception 'Map immutability not restored';
       exception when sqlstate '55000' then null; end;
@@ -190,6 +196,16 @@ try {
   const measurements = perf.flatMap(({ rows }) => rows.filter(row => row.metric));
   assert.ok(measurements.length >= 12, 'Missing large-map SQL performance measurements.');
   console.table(measurements);
+
+  stage = 'verify-v050-sql-perf-and-transacted-delete.sql';
+  const v050VerifyBytes = await readFile(new URL('../database/' + stage, import.meta.url));
+  assert.ok(!v050VerifyBytes.includes(13), `${stage} requires LF line endings.`);
+  assert.ok(!v050VerifyBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${stage} must omit UTF-8 BOM.`);
+  const v050Perf = await db.exec(v050VerifyBytes.toString('utf8'));
+  const v050Measurements = v050Perf.flatMap(({ rows }) => rows.filter(row => row.metric));
+  assert.ok(v050Measurements.length >= 8, 'Missing v0.5.0 large-map SQL performance measurements.');
+  assert.ok(v050Perf.some(({ rows }) => rows.some(row => row.verification)), 'Expected v0.5.0 verification summary row.');
+  console.table(v050Measurements);
 
   stage = 'check PT409 invariant';
   const badConflicts = await db.query(`
