@@ -53,7 +53,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
   latest.current = { close, dragBody, disabled, options };
 
   const mapEnabled = Boolean(options?.mapSheet);
-  const controller = useRef<Pick<ReturnType<typeof createMapSheetDrag>, 'settle' | 'sync'> | null>(null);
+  const controller = useRef<Pick<ReturnType<typeof createMapSheetDrag>, 'settle' | 'sync'>
+    & Partial<Pick<ReturnType<typeof createMapSheetDrag>, 'refreshMode'>> | null>(null);
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
@@ -80,6 +81,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     function stopReleaseAnimations() { stopGlide(); stopRebound(); }
 
     function activeScroller(): HTMLElement { return latest.current.options?.scrollArea?.current ?? sheet; }
+    // Stepless map drawer ('free' sheetDragMode); read live so a toggle applies to the next gesture.
+    function freeMapSheet(): boolean { return Boolean(latest.current.options?.mapSheet?.free); }
     function overscrollTargetEl(): HTMLElement {
       const scroller = activeScroller();
       return scroller.querySelector<HTMLElement>('.field-sheet-content') ?? scroller;
@@ -300,7 +303,17 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       // Map handoff is deferred until the finger actually reaches the drawer.
       // Grip always owns the whole drag — including Google Maps' high top bar.
       // Low / middle previews own the whole drag from the first frame.
-      if (map && (drag.grip || catchMap || sheet.dataset.mapLevel !== 'high')) {
+      if (map && freeMapSheet()) {
+        // A free drawer scrolls its content at every parked height. The grip
+        // (and a caught motion) always drives the drawer; a body drag only
+        // does when there is nothing to scroll. Otherwise the content scrolls
+        // first and hands over once it is pulled down past scrollTop 0.
+        const scroller = activeScroller();
+        if (drag.grip || catchMap || scroller.scrollHeight <= scroller.clientHeight + 1) {
+          drag.mapHandoff = true;
+          map.begin(drag.start);
+        }
+      } else if (map && (drag.grip || catchMap || sheet.dataset.mapLevel !== 'high')) {
         drag.mapHandoff = true;
         map.begin(drag.start);
       }
@@ -378,12 +391,18 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         const handoffY = drag.handoffStartY;
         // Only a high-body handoff has a crossing point. Check it before
         // reading layout so ordinary map moves never force a header reflow.
-        if (handoffY === undefined || point.y >= handoffY || scroller.scrollHeight <= scroller.clientHeight) {
+        // A free drawer only records a crossing point when its content was
+        // scrollable at rest; the motion lock stretches the sheet to the high
+        // stop meanwhile, so its live scrollHeight is not re-checked here.
+        if (handoffY === undefined || point.y >= handoffY
+          || (!freeMapSheet() && scroller.scrollHeight <= scroller.clientHeight)) {
           map.move(point);
           return;
         }
         stepY = point.y - handoffY;
-        map.suspend(); // Synchronously snaps drawer back to 'high' + clears rAF.
+        // Synchronously returns the drawer to its resting stop + clears rAF:
+        // 'high', or for a free drawer its current parking height.
+        map.suspend();
         sheet.dataset.sheetMotion = 'dragging';
         drag.mapHandoff = false;
         drag.handoffStartY = undefined;
@@ -724,6 +743,9 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         setBottomPull(0);
         map.settle(next, after);
       },
+      refreshMode() {
+        map.refreshMode();
+      },
     } : {
       sync: () => {},
       settle(next: MapSheetDestination) {
@@ -790,6 +812,10 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
   useLayoutEffect(() => {
     if (options?.mapSheet) controller.current?.sync(options.mapSheet.level);
   }, [options?.mapSheet?.level]);
+  // Toggling the drag mode on an open drawer re-aligns it (snap ↔ free).
+  useLayoutEffect(() => {
+    controller.current?.refreshMode?.();
+  }, [options?.mapSheet?.free]);
   return useCallback((next: MapSheetDestination, after?: () => void) => {
     if (!latest.current.disabled) controller.current?.settle(next, after);
   }, []);

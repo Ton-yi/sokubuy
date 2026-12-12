@@ -1,18 +1,22 @@
-import { useRef, type CSSProperties } from 'react';
+import { useRef } from 'react';
 import {
-  BellRing, BookmarkCheck, Check, Clock, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
-  Moon, Paintbrush, Palette, PanelBottom, RefreshCw, Route, Sun, Timer, ZoomIn,
+  BellRing, BookmarkCheck, Clock, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
+  PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, ZoomIn,
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import {
-  APPEARANCE_THEMES, APPEARANCE_THEME_META, APPEARANCE_MODE_META, isAppearanceTheme,
-  type AppearanceMode, type AppearanceTheme,
-} from '../lib/appearance.ts';
-import { useAppearance } from '../lib/use-appearance.ts';
-import { Radio } from '@base-ui/react/radio';
-import { RadioGroup } from '@base-ui/react/radio-group';
-import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
-import { FIELD_PURCHASE_SYNC_SECONDS } from '../lib/field-preferences.ts';
+  FIELD_PURCHASE_SYNC_SECONDS,
+  FIELD_TASK_DENSITIES,
+  FIELD_TASK_DENSITY_HEIGHTS,
+  FIELD_TASK_DENSITY_LABELS,
+  type FieldTaskDensity,
+} from '../lib/field-preferences.ts';
+import {
+  FIELD_MAP_SHEET_DRAG_MODES,
+  FIELD_MAP_SHEET_DRAG_MODE_HINTS,
+  FIELD_MAP_SHEET_DRAG_MODE_LABELS,
+  type FieldMapSheetDragMode,
+} from '../lib/field-map-preferences.ts';
 import {
   FIELD_SETTINGS_SUBPAGE_TITLES,
   summarizeDeferral,
@@ -31,6 +35,7 @@ import { FieldImagePreload } from './FieldImagePreload.tsx';
 import { FieldSheet } from './FieldPage.tsx';
 import {
   DrillRow,
+  PercentageSlider,
   PillToggle,
   purchaseSyncLabels,
   SectionCard,
@@ -108,10 +113,10 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
   const markSummary = summarizeMarkCommands(personalCount, sharedCount, Boolean(markCommands.error));
 
   return <div className="field-settings-overview">
-    <SectionCard title="外观与导航" icon={<Paintbrush size={CARD_ICON} />}>
-      <AppearanceQuickStrip />
+    <SectionCard title="常用与导航" icon={<SlidersHorizontal size={CARD_ICON} />}>
       <DrillRow id="nav-device" icon={<PanelBottom size={ROW_ICON} />} title="底部菜单与设备操作" summary={navSummary}
         onClick={opener => onOpenSubpage('nav-device', opener)} />
+      <QuickAdjustGroup preferences={preferences} onChange={onChange} />
     </SectionCard>
     <SectionCard title="任务与列表" icon={<ListTodo size={CARD_ICON} />}>
       <PillToggle icon={<Timer size={ROW_ICON} />} label="启用滞后" checked={preferences.deferral.enabled}
@@ -174,47 +179,34 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
   </div>;
 }
 
-function AppearanceQuickStrip() {
-  const { theme, mode, resolvedMode, setTheme, setMode } = useAppearance();
-  const ResolvedIcon = resolvedMode === 'dark' ? Moon : Sun;
-  return <div className="field-settings-appearance">
-    <div className="field-settings-appearance-group">
-      <span className="field-settings-label" aria-hidden="true">主题色</span>
-      <RadioGroup<AppearanceTheme>
-        aria-label="动态主题色"
-        value={theme}
-        onValueChange={next => { if (isAppearanceTheme(next)) setTheme(next); }}
-        className="field-settings-themes"
-      >
-        {APPEARANCE_THEMES.map(option => {
-          const meta = APPEARANCE_THEME_META[option];
-          return <Radio.Root<AppearanceTheme> key={option} value={option} aria-label={`${meta.label}（${meta.note}）`}
-            className="field-settings-theme">
-            <span className="field-settings-theme-swatch" aria-hidden="true"
-              style={{ '--field-settings-swatch': `var(${meta.swatchVar})` } as CSSProperties} />
-            <span className="field-settings-theme-text" aria-hidden="true">
-              <span className="field-settings-theme-label">{meta.label}</span>
-              <span className="field-settings-theme-note">{meta.note}</span>
-            </span>
-            <Radio.Indicator className="field-settings-theme-check">
-              <Check size={11} strokeWidth={3} aria-hidden="true" />
-            </Radio.Indicator>
-          </Radio.Root>;
-        })}
-      </RadioGroup>
+/** High-frequency controls adjusted mid-run without drilling into a subpage.
+ *  They write the same preference keys as their subpages, so both stay in sync. */
+function QuickAdjustGroup({ preferences, onChange }: Pick<FieldSettingsProps, 'preferences' | 'onChange'>) {
+  const density = preferences.normal.density;
+  return <div className="field-settings-quick-group" role="group" aria-label="快捷调整">
+    <div className="field-settings-quick-item">
+      <SegmentedRow<FieldMapSheetDragMode>
+        label="地图抽屉模式"
+        value={preferences.map.sheetDragMode}
+        options={FIELD_MAP_SHEET_DRAG_MODES}
+        labels={FIELD_MAP_SHEET_DRAG_MODE_LABELS}
+        onChange={sheetDragMode => onChange(v => ({ ...v, map: { ...v.map, sheetDragMode } }))}
+        hint={FIELD_MAP_SHEET_DRAG_MODE_HINTS[preferences.map.sheetDragMode]}
+      />
     </div>
-    <div className="field-settings-appearance-group field-settings-mode-row">
-      <div className="field-settings-group-head">
-        <span className="field-settings-label" aria-hidden="true">色彩模式</span>
-        {mode === 'system' && <span className="field-settings-status-pill">
-          <ResolvedIcon size={12} aria-hidden="true" />当前：{resolvedMode === 'dark' ? '深色' : '浅色'}
-        </span>}
-      </div>
-      <SegmentedControl<AppearanceMode> aria-label="色彩模式" value={mode} onValueChange={setMode}
-        fullWidth size="sm" scene="expressive">
-        {(['light', 'dark', 'system'] as const).map(option =>
-          <SegmentedControlItem key={option} value={option}>{APPEARANCE_MODE_META[option].shortLabel}</SegmentedControlItem>)}
-      </SegmentedControl>
+    <div className="field-settings-quick-item">
+      <PercentageSlider label="地图底图不透明度" value={preferences.map.backgroundOpacity}
+        onChange={backgroundOpacity => onChange(v => ({ ...v, map: { ...v.map, backgroundOpacity } }))} />
+    </div>
+    <div className="field-settings-quick-item">
+      <SegmentedRow<FieldTaskDensity>
+        label="待办任务卡片高度"
+        value={density}
+        options={FIELD_TASK_DENSITIES}
+        labels={FIELD_TASK_DENSITY_LABELS}
+        onChange={next => onChange(v => ({ ...v, normal: { ...v.normal, density: next } }))}
+        hint={`最低 ${FIELD_TASK_DENSITY_HEIGHTS[density]}px · 仅影响待办列表，滞后列表可在「任务卡片与手势」单独调整。`}
+      />
     </div>
   </div>;
 }

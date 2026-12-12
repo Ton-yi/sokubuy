@@ -188,7 +188,10 @@ const boothPrefixLabels = {
 } as const;
 
 export function summarizeMapDisplay(map: FieldMapPreferences): string {
-  return `中档 ${map.mapSheetMiddlePercent}% · ${boothPrefixLabels[map.boothPrefix]}`;
+  const prefix = boothPrefixLabels[map.boothPrefix];
+  return map.sheetDragMode === 'free'
+    ? `自由无极 · 初始 ${map.mapSheetMiddlePercent}% · ${prefix}`
+    : `中档 ${map.mapSheetMiddlePercent}% · ${prefix}`;
 }
 
 export type MapHighlightSummary = { count: number; swatches: { color: string; label: string }[] };

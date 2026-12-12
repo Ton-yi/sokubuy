@@ -69,6 +69,23 @@ test('personal map sheet height defaults on old profiles and round-trips a bound
   }
 });
 
+test('map sheet drag mode defaults to snap on old profiles and persists free mode safely', () => {
+  assert.equal(defaultFieldPreferences().map.sheetDragMode, 'snap');
+  for (const version of [1, 2, 3] as const) {
+    const legacy = parseFieldPreferences({ map: { backgroundOpacity: 80 } }, version);
+    assert.equal(legacy.map.sheetDragMode, 'snap');
+    assert.equal(legacy.map.backgroundOpacity, 80);
+  }
+  for (const sheetDragMode of ['snap', 'free'] as const) {
+    const value = parseFieldPreferences({ map: { sheetDragMode } });
+    assert.equal(value.map.sheetDragMode, sheetDragMode);
+    assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))), value);
+  }
+  for (const invalid of ['floating', null, true, 123, '']) {
+    assert.equal(parseFieldPreferences({ map: { sheetDragMode: invalid } }).map.sheetDragMode, 'snap');
+  }
+});
+
 test('map gestures, color, opacity and highlight precedence survive reload with invalid entries repaired', () => {
   const value = parseFieldPreferences({ map: {
     gestures: { single: 'mark', double: 'mark-chat', hold: 'focus-comparison' },

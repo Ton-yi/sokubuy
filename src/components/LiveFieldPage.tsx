@@ -97,6 +97,7 @@ import FieldPurchaseEditor, { FieldTaskAssignment, fieldMoney, suggestedPurchase
 import FieldTemporaryOrder from './FieldTemporaryOrder.tsx';
 import { guardSheetHeaderControls } from './MobileBottomSheet.tsx';
 import { TweetAiHeaderTrigger } from './TweetAiAutofillPanel.tsx';
+import { FieldSettingsAppearanceTrigger } from './FieldSettingsAppearance.tsx';
 import FieldProductImageEditor from './FieldProductImageEditor.tsx';
 import FieldBoothPurchaseEditor, { boothRecordingRows, type BoothPurchaseEditorHandle } from './FieldBoothPurchaseEditor.tsx';
 import { FieldBoothProducts, FieldBoothDetailMedia, FieldBoothNotes, FieldBoothImages } from './FieldBoothDetailSections.tsx';
@@ -386,13 +387,24 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [mapSheetLevel, setMapSheetLevel] = useState<MapSheetLevel>('middle');
   const [mapSubpanelOpen, setMapSubpanelOpen] = useState(false);
   const mapSheetControl = useRef<((level: MapSheetLevel, onSettled?: () => void) => void) | null>(null);
-  const compactMapDetail = baseMapDetailOpen && mapSheetLevel === 'low';
-  const mapAvailable = baseMapDetailOpen && !hasStackedOverlay && mapSheetLevel !== 'high' && !mapSubpanelOpen;
+  const isFreeMapSheet = preferences.map.sheetDragMode === 'free';
+  // Host-owned free parking height so a remounted drawer reopens where it was released.
+  const mapSheetParkedHeight = useRef<number | undefined>(undefined);
+  // Free mode has no low stop; a stale 'low' (e.g. switched mid-session) reads as 'middle'.
+  const effectiveMapSheetLevel: MapSheetLevel = isFreeMapSheet && mapSheetLevel === 'low' ? 'middle' : mapSheetLevel;
+  const compactMapDetail = baseMapDetailOpen && !isFreeMapSheet && mapSheetLevel === 'low';
+  const mapAvailable = baseMapDetailOpen && !hasStackedOverlay && effectiveMapSheetLevel !== 'high' && !mapSubpanelOpen;
   const mapControlsHidden = tab === 'map' && mapChromeHidden && (!sheet || baseMapDetailOpen);
   const expandMapSheet = (onSettled?: () => void) => mapSheetControl.current?.('high', onSettled);
   useLayoutEffect(() => {
-    if (!baseMapDetailOpen) setMapSheetLevel('middle');
+    if (baseMapDetailOpen) return;
+    setMapSheetLevel('middle');
+    mapSheetParkedHeight.current = undefined;
   }, [baseMapDetailOpen]);
+  useLayoutEffect(() => {
+    if (isFreeMapSheet) setMapSheetLevel(level => level === 'low' ? 'middle' : level);
+    else mapSheetParkedHeight.current = undefined;
+  }, [isFreeMapSheet]);
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
   const previousSheetKind = useRef<string | undefined>(undefined);
@@ -2014,7 +2026,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const routeNavPlacement = resolveFieldRouteNavPlacement({
     hasRouteVisit: Boolean(routeVisit),
     baseMapDetailOpen,
-    mapSheetLevel,
+    mapSheetLevel: effectiveMapSheetLevel,
     routeNavLowCorner: preferences.map.routeNavLowCorner,
     routeNavMiddlePlacement: preferences.map.routeNavMiddlePlacement,
   });
@@ -2958,10 +2970,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const { sheet } = entry;
     const closeEntry = () => closeSheet(sheet);
     const entryMapDetail = baseMapDetailOpen && index === 0;
-    const compactMapDetail = entryMapDetail && mapSheetLevel === 'low';
+    const compactMapDetail = entryMapDetail && !isFreeMapSheet && mapSheetLevel === 'low';
     const routeOwnsEntrySheet = entryMapDetail && routeOwnsDetail(sheet);
     const showRouteSheetActions = routeOwnsEntrySheet && !compactMapDetail
-      && (mapSheetLevel !== 'middle' || preferences.map.routeNavMiddlePlacement === 'sheet');
+      && (effectiveMapSheetLevel !== 'middle' || preferences.map.routeNavMiddlePlacement === 'sheet');
     const task = sheet && (sheet.kind === 'task' || sheet.kind === 'legacy-purchase' || sheet.kind === 'image') ? tasksById.get(sheet.id) : undefined;
     const imageViewerCategory = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog') ? sheet.image : undefined;
     const taskState = task && states.get(task.taskId);
@@ -3120,7 +3132,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onClick={() => setTempOrderAiExpanded(prev => !prev)}
           />
         </span>
-        : undefined}
+        : sheet.kind === 'settings'
+          ? <span className="inline-flex" ref={guardSheetHeaderControls} data-no-swipe=""><FieldSettingsAppearanceTrigger /></span>
+          : undefined}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
@@ -3135,8 +3149,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           : '购买结算'}
       beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeEntry(); }, 'close') ?? true : undefined}
       close={() => (!fieldMarks.busy && !mapMarks.busy ? closeEntry() : false)} restoreTo={entry.opener} label="现场操作"
-      mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
-        productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'}
+      mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: effectiveMapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
+        productRows: detailGroup?.summary.products.length ?? 0,
+        dragMode: preferences.map.sheetDragMode, parkedHeightRef: mapSheetParkedHeight } : undefined} settingsList={sheet.kind === 'settings'}
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
       dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy || settleBusy}>
       {errors}{capture}
@@ -3229,7 +3244,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
-        {entryMapDetail && !hiddenDetailSections.includes('notes') && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
+        {entryMapDetail && !hiddenDetailSections.includes('notes') && (effectiveMapSheetLevel === 'low' || effectiveMapSheetLevel === 'middle') && (
           <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
         )}
         <FieldDetailSections order={sectionOrder} sections={{
@@ -3370,7 +3385,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}
-    data-map-sheet-level={baseMapDetailOpen ? mapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
+    data-map-sheet-level={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
     data-route-style-open={routeStyleOpen || undefined}
     data-sheet-navigation={sheet && !baseMapDetailOpen && !hideNavigation || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
@@ -3416,7 +3431,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             activeCodes={mapActiveBoothCodes}
-            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? mapSheetLevel : undefined} searchOpen={mapSearch}
+            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} searchOpen={mapSearch}
+            sheetDragMode={preferences.map.sheetDragMode} freeSheetHeightRef={mapSheetParkedHeight}
             boothProductRows={code => {
               if (routeVisit) {
                 const liveOpts = activeRouteLiveOptions ?? routeLiveOptions(routeVisit.mode);

@@ -6,10 +6,11 @@
    ──────────────────────────────────────────────────────────────────────── */
 
 /* ── Local surface roles (light ↔ dark) ─────────────────────────────────────
-   Declared on both the root and every subpage because stacked subpage sheets
-   may mount outside `.field-settings-root`. */
+   Declared on the root, every subpage and the appearance popover because
+   stacked subpage sheets and subpanel layers mount outside `.field-settings-root`. */
 .field-settings-root,
-.field-settings-subpage {
+.field-settings-subpage,
+.field-settings-appearance-popover {
   --field-settings-card-bg: var(--ui-surface-lowest);
   --field-settings-inset-bg: var(--ui-surface-low);
   --field-settings-icon-bg: var(--ui-surface-base);
@@ -22,7 +23,7 @@
   --field-settings-card-shadow: 0 1px 2px var(--ui-shadow-color), 0 8px 20px -14px var(--ui-shadow-color-deep);
   --field-settings-row-radius: calc(var(--ui-r-lg) - 6px);
 }
-[data-ui-resolved-mode='dark'] :is(.field-settings-root, .field-settings-subpage) {
+[data-ui-resolved-mode='dark'] :is(.field-settings-root, .field-settings-subpage, .field-settings-appearance-popover) {
   --field-settings-card-bg: var(--ui-surface-low);
   --field-settings-inset-bg: var(--ui-surface-base);
   --field-settings-icon-bg: var(--ui-surface-high);
@@ -103,8 +104,7 @@
 .field-settings-card-body > :is(.field-settings-drill, .field-settings-toggle) + :is(.field-settings-drill, .field-settings-toggle) {
   margin-top: -12px;
 }
-.field-settings-card-body > :is(.field-settings-drill, .field-settings-toggle) + :is(.field-settings-drill, .field-settings-toggle)::before,
-.field-settings-card-body > .field-settings-appearance + .field-settings-drill::before {
+.field-settings-card-body > :is(.field-settings-drill, .field-settings-toggle) + :is(.field-settings-drill, .field-settings-toggle)::before {
   content: '';
   position: absolute; top: 0; left: 8px; right: 8px;
   height: 1px;
@@ -557,6 +557,155 @@
   animation: field-settings-pop var(--ui-dur-base) var(--ui-ease-spring);
 }
 .field-settings-mode-row .field-settings-status-pill { animation: field-settings-pop var(--ui-dur-base) var(--ui-ease-spring); }
+
+/* ── Appearance trigger (settings sheet title bar, left of ×) ───────────── */
+.field-sheet-head-actions .field-icon-button.field-settings-appearance-trigger {
+  position: relative;
+  width: 40px; min-width: 40px; height: 40px; min-height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+@media (hover: hover) {
+  .field-sheet-head-actions .field-icon-button.field-settings-appearance-trigger:hover {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+}
+.field-sheet-head-actions .field-icon-button.field-settings-appearance-trigger:active { transform: scale(var(--ui-press-scale)); }
+.field-sheet-head-actions .field-icon-button.field-settings-appearance-trigger[aria-expanded="true"] {
+  border-color: var(--ui-accent-soft-border, var(--ui-border-subtle));
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+.field-sheet-head-actions .field-icon-button.field-settings-appearance-trigger:focus-visible {
+  outline: 2px solid var(--ui-accent); outline-offset: 2px;
+}
+/* Live theme swatch, notched into the icon button like a status badge. */
+.field-settings-appearance-trigger-dot {
+  position: absolute; right: 5px; bottom: 5px;
+  width: 11px; height: 11px;
+  border-radius: 50%;
+  background: var(--field-settings-swatch, var(--ui-accent));
+  box-shadow:
+    0 0 0 2px var(--ui-surface-lowest),
+    inset 0 0 0 1px color-mix(in oklab, var(--ui-ink) 14%, transparent);
+  pointer-events: none;
+  transition: background-color var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+/* ── Appearance popover (mounted in the sheet's subpanel layer) ─────────── */
+.field-sheet-subpanel-layer:has(> .field-settings-appearance-popover) {
+  background: color-mix(in oklab, var(--ui-scrim) 45%, transparent);
+}
+.field-settings-appearance-popover {
+  --appearance-anchor-top: 64px;
+  --appearance-anchor-right: 16px;
+  position: absolute;
+  top: var(--appearance-anchor-top);
+  right: var(--appearance-anchor-right);
+  display: flex; flex-direction: column;
+  width: min(352px, calc(100% - var(--appearance-anchor-right) - 12px));
+  max-height: calc(100% - var(--appearance-anchor-top) - 12px);
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-lg);
+  background: var(--field-settings-card-bg);
+  color: var(--ui-ink);
+  box-shadow:
+    0 2px 6px var(--ui-shadow-color),
+    0 24px 48px -20px var(--ui-shadow-color-deep);
+  transform-origin: top right;
+  animation: field-settings-popover-in var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-appearance-popover:focus { outline: none; }
+@keyframes field-settings-popover-in {
+  from { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.field-settings-appearance-popover-head {
+  display: flex; align-items: center; gap: 10px;
+  flex: none; min-width: 0;
+  padding: 10px 8px 8px 14px;
+}
+.field-settings-appearance-popover-head > h3 {
+  flex: 1; min-width: 0;
+  margin: 0;
+  font-size: 15px; font-weight: 650; line-height: 1.3;
+  letter-spacing: -0.005em;
+  color: var(--ui-ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.field-settings-appearance-popover-head > .field-settings-status-pill { max-width: none; }
+.field-settings-appearance-popover .field-icon-button.field-settings-appearance-close {
+  flex: none;
+  width: 38px; min-width: 38px; height: 38px; min-height: 38px;
+  padding: 0;
+  border: 0; border-radius: 999px;
+  background: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+@media (hover: hover) {
+  .field-settings-appearance-popover .field-icon-button.field-settings-appearance-close:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
+}
+.field-settings-appearance-popover .field-icon-button.field-settings-appearance-close:active { transform: scale(var(--ui-press-scale)); }
+.field-settings-appearance-popover :is(.field-settings-appearance-close, .field-settings-theme):focus-visible {
+  outline: 2px solid var(--ui-accent); outline-offset: 2px;
+}
+.field-settings-appearance-popover-body {
+  flex: 1 1 auto; min-height: 0;
+  padding: 6px 14px 14px;
+  border-top: 1px solid var(--ui-border-hairline);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.field-settings-appearance-popover-body > .field-settings-appearance-group:first-child { padding-top: 6px; }
+/* Phones: a centered inset card that keeps a 12px safe margin on both sides. */
+@media (max-width: 480px) {
+  .field-settings-appearance-popover {
+    left: 12px; right: 12px;
+    width: auto;
+    transform-origin: top center;
+  }
+}
+@media (max-width: 360px) {
+  .field-settings-appearance-popover-head { padding-left: 12px; gap: 8px; }
+  .field-settings-appearance-popover-body { padding-inline: 12px; }
+}
+
+/* ── Overview quick-adjust group (first card) ───────────────────────────── */
+.field-settings-quick-group {
+  display: grid; min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--field-settings-inset-bg);
+}
+.field-settings-card-body > .field-settings-drill + .field-settings-quick-group { margin-top: -2px; }
+.field-settings-quick-item {
+  display: grid; min-width: 0;
+  padding: 12px 0 13px;
+}
+.field-settings-quick-item + .field-settings-quick-item { border-top: 1px solid var(--ui-border-hairline); }
+.field-settings-quick-item > .field-settings-segmented-row > .field-settings-hint { margin-top: -2px; }
+.field-settings-quick-item > .field-settings-percentage { gap: 0; }
+@media (max-width: 360px) {
+  .field-settings-quick-group { padding-inline: 10px; }
+}
 
 /* ── Embedded inset blocks (通知与数据) ──────────────────────────────────── */
 .field-settings-embedded {
@@ -1726,7 +1875,10 @@
   .field-settings-theme-check,
   .field-settings-chip-badge,
   .field-settings-mode-row .field-settings-status-pill,
+  .field-settings-appearance-popover,
   .field-settings-preset-mark > svg { animation: none; }
+  .field-sheet-head-actions .field-icon-button.field-settings-appearance-trigger:active,
+  .field-settings-appearance-popover .field-icon-button.field-settings-appearance-close:active { transform: none; }
   .field-settings-highlight-editor { animation: none; }
   .field-highlights-preview,
   .field-highlights-preview-tile { transition: none; }

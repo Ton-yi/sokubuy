@@ -2,7 +2,12 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMapSheetDrag } from '../src/components/fieldMapSheetDrag.ts';
 import type { MapSheetLevel } from '../src/lib/field-map-sheet-motion.ts';
-import { MAP_SHEET_CLOSE_DURATION_MS, MAP_SHEET_OPEN_DURATION_MS, mapSheetDestination, mapSheetDismissOpacity, mapSheetExpandProgress, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle } from '../src/lib/field-map-sheet-motion.ts';
+import {
+  MAP_SHEET_CLOSE_DURATION_MS, MAP_SHEET_FREE_MAGNET_RATIO, MAP_SHEET_OPEN_DURATION_MS,
+  mapSheetDestination, mapSheetDismissOpacity, mapSheetExpandProgress, mapSheetFreeClamp,
+  mapSheetFreeCloseHeight, mapSheetFreeMagnetHeight, mapSheetFreeRelease, mapSheetLaunchSpeed,
+  mapSheetRubberBandHeight, mapSheetSettle,
+} from '../src/lib/field-map-sheet-motion.ts';
 
 const sizes = { low: 170, middle: 280, high: 680 };
 
@@ -692,7 +697,7 @@ function installDragSheet(initialLevel: MapSheetLevel, heights: Record<MapSheetL
   let level = initialLevel;
   const style = new Map<string, string>();
   const pageStyle = new Map<string, string>();
-  const dataset: { sheetMotion?: string; mapLevel?: string; mapCrossLow?: string; mapTargetLevel?: string; mapBodyHidden?: string } = { mapLevel: level };
+  const dataset: { sheetMotion?: string; mapLevel?: string; mapCrossLow?: string; mapTargetLevel?: string; mapBodyHidden?: string; mapDragMode?: string } = { mapLevel: level };
   // Production code mixes setProperty (for CSS custom props) with direct
   // property assignment (style.transform, style.opacity, style.willChange,
   // style.pointerEvents). A Proxy folds both into the same map so
@@ -721,7 +726,11 @@ function installDragSheet(initialLevel: MapSheetLevel, heights: Record<MapSheetL
     style: properties(style),
     parentElement: { append() {} },
     closest: () => ({ style: properties(pageStyle) }),
-    getBoundingClientRect: () => ({ height: heights[level] }),
+    getBoundingClientRect: () => ({
+      height: dataset.mapDragMode === 'free' && level !== 'high' && style.has('--map-sheet-free-height')
+        ? parseFloat(style.get('--map-sheet-free-height')!)
+        : heights[level],
+    }),
     querySelector: (selector: string) => selector === '.field-sheet-content' ? content : null,
   };
   return { sheet, style, pageStyle, dataset, content, get level() { return level; },
@@ -1569,4 +1578,126 @@ test('a high → low drag marks data-map-cross-low only inside the low band and 
   env.fire();
   assertCleanRest(state, 'low');
   controller.destroy();
+});
+
+test('free-mode physics parks in place with zero velocity, docks in top 8%-10% magnet, and dismisses below close threshold', () => {
+  assert.ok(MAP_SHEET_FREE_MAGNET_RATIO >= 0.08 && MAP_SHEET_FREE_MAGNET_RATIO <= 0.10,
+    `magnet ratio must be within 8%-10%, saw ${MAP_SHEET_FREE_MAGNET_RATIO}`);
+  const magnet = mapSheetFreeMagnetHeight(sizes);
+  const closeAt = mapSheetFreeCloseHeight(sizes);
+  assert.ok(magnet > sizes.middle && magnet < sizes.high);
+  assert.ok(closeAt >= 24 && closeAt < sizes.low);
+
+  // Mid-band and lower-band (including between closeAt and low) park strictly in place, never low.
+  for (const height of [closeAt + 8, sizes.low - 10, sizes.low, 235, sizes.middle, 470, magnet - 1]) {
+    const res = mapSheetFreeRelease(sizes, height, height - sizes.middle + 25, sizes.middle);
+    assert.equal(res.destination, 'middle');
+    assert.equal(res.height, height);
+    assert.equal(res.velocity, 0);
+  }
+
+  // Inside top magnet zone (and rubber-band above high) docks cleanly to high with velocity 0.
+  for (const height of [magnet, sizes.high - 12, sizes.high, sizes.high + 14]) {
+    const res = mapSheetFreeRelease(sizes, height, 120, sizes.middle);
+    assert.equal(res.destination, 'high');
+    assert.equal(res.height, sizes.high);
+    assert.equal(res.velocity, 0);
+  }
+
+  // At or below close threshold dismisses cleanly with velocity 0.
+  for (const height of [0, 12, closeAt]) {
+    const res = mapSheetFreeRelease(sizes, height, -140, sizes.middle);
+    assert.equal(res.destination, 'closed');
+    assert.equal(res.height, 0);
+    assert.equal(res.velocity, 0);
+  }
+
+  // Tiny tap/tremor preserves resting position without jumping.
+  assert.deepEqual(mapSheetFreeRelease(sizes, 314, 4, 310), { destination: 'middle', height: 310, velocity: 0 });
+  assert.deepEqual(mapSheetFreeRelease(sizes, sizes.high - 3, -3, sizes.high), { destination: 'high', height: sizes.high, velocity: 0 });
+
+  // Clamp bounds stay between closeAt and high.
+  assert.equal(mapSheetFreeClamp(closeAt + 12, sizes), closeAt + 12);
+  assert.equal(mapSheetFreeClamp(10, sizes), closeAt);
+  assert.equal(mapSheetFreeClamp(sizes.high + 50, sizes), sizes.high);
+  assert.equal(mapSheetFreeClamp(Number.NaN, sizes), sizes.middle);
+});
+
+test('free-mode drag controller ignores flick velocity, never activates compact low layout, and reports parked height', t => {
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights);
+  const state = installDragSheet('middle', heights);
+  const parked = { current: undefined as number | undefined };
+  const reported: Array<number | undefined> = [];
+  let closedCount = 0;
+  let free = true;
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({
+      level: state.level,
+      free,
+      parked,
+      onParkedChange: h => { reported.push(h); },
+      onLevel: next => { state.level = next; state.dataset.mapLevel = next; },
+    }),
+    () => { closedCount += 1; return true; });
+  env.fire();
+  assert.equal(state.dataset.mapDragMode, 'free');
+  assert.equal(state.level, 'middle');
+
+  // Fast upward flick from middle (+90px in 20ms -> 4.5 px/ms) would fling to high in snap mode,
+  // but in free mode it must park synchronously right at middle + 90 with zero momentum jump.
+  controller.begin({ y: 500, at: 0 });
+  controller.move({ y: 410, at: 20 });
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  controller.release({ y: 410, at: 22 });
+  const parkedMid = heights.middle + 90;
+  assert.equal(state.dataset.sheetMotion, 'rest');
+  assert.equal(state.level, 'middle');
+  assert.equal(parked.current, parkedMid);
+  assert.equal(state.style.get('--map-sheet-free-height'), `${parkedMid}px`);
+  assert.equal(reported.at(-1), parkedMid);
+  assert.equal(state.dataset.mapCrossLow, undefined);
+
+  // Dragging below low stop (above close threshold) still parks in place and never enters low/compact layout.
+  const lowTarget = Math.round(mapSheetFreeCloseHeight(heights) + 20);
+  controller.begin({ y: 400, at: 100 });
+  controller.move({ y: 400 + (parkedMid - lowTarget), at: 140 });
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  assert.equal(state.dataset.mapBodyHidden, undefined);
+  controller.release({ y: 400 + (parkedMid - lowTarget), at: 142 });
+  assert.equal(state.dataset.sheetMotion, 'rest');
+  assert.equal(state.level, 'middle');
+  assert.equal(parked.current, lowTarget);
+  assert.equal(state.style.get('--map-sheet-free-height'), `${lowTarget}px`);
+  assert.equal(reported.at(-1), lowTarget);
+
+  // Releasing inside top magnet band docks smoothly to high; parked.current retains prior parked height.
+  const inMagnet = Math.ceil(mapSheetFreeMagnetHeight(heights) + 4);
+  controller.begin({ y: 600, at: 200 });
+  controller.move({ y: 600 - (inMagnet - lowTarget), at: 260 });
+  controller.release({ y: 600 - (inMagnet - lowTarget), at: 265 });
+  env.fire();
+  assert.equal(state.level, 'high');
+  assert.equal(reported.at(-1), heights.high);
+  assert.equal(parked.current, lowTarget);
+
+  // Switching back to snap mode clears free CSS var & attribute (already at high so no animation).
+  free = false;
+  controller.refreshMode();
+  assert.equal(state.dataset.mapDragMode, undefined);
+  assert.equal(state.style.get('--map-sheet-free-height'), undefined);
+
+  // Switching back to free mode and dragging past close threshold dismisses cleanly.
+  free = true;
+  controller.refreshMode();
+  controller.begin({ y: 100, at: 400 });
+  controller.move({ y: 100 + heights.high - 20, at: 450 });
+  controller.release({ y: 100 + heights.high - 20, at: 455 });
+  env.fire();
+  assert.equal(closedCount, 1);
+  assert.equal(reported.at(-1), undefined);
+
+  controller.destroy();
+  assert.equal(state.dataset.mapDragMode, undefined);
+  assert.equal(state.style.get('--map-sheet-free-height'), undefined);
 });

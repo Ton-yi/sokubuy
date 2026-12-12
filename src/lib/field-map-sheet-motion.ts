@@ -57,6 +57,66 @@ export function mapSheetDestination(level: MapSheetLevel, stops: MapSheetStops,
 export const MAP_SHEET_OPEN_DURATION_MS = 180;
 export const MAP_SHEET_CLOSE_DURATION_MS = 160;
 
+// ---------------------------------------------------------------------------
+// Free (stepless) drawer: the sheet parks wherever the finger lets go.
+// ---------------------------------------------------------------------------
+export type MapSheetDragMode = 'snap' | 'free';
+/** Top magnet band, as a fraction of the high stop height: releasing inside it docks at high. */
+export const MAP_SHEET_FREE_MAGNET_RATIO = 0.09;
+/** Releasing below this fraction of the low stop height dismisses the drawer. */
+export const MAP_SHEET_FREE_CLOSE_RATIO = 0.55;
+/** Finger travel under this many px is a tap/tremor and leaves the drawer where it was. */
+export const MAP_SHEET_FREE_TAP_SLOP = 6;
+
+export type MapSheetFreeRelease = {
+  /** `middle` = parked at `height`; free mode never asks for the compact low layout. */
+  destination: Exclude<MapSheetDestination, 'low'>;
+  height: number;
+  /** Free mode never projects momentum. */
+  velocity: 0;
+};
+
+/** Lowest height inside the top magnet band. */
+export function mapSheetFreeMagnetHeight(stops: MapSheetStops) {
+  return stops.high * (1 - MAP_SHEET_FREE_MAGNET_RATIO);
+}
+
+/** A release at or below this height closes the drawer. */
+export function mapSheetFreeCloseHeight(stops: MapSheetStops) {
+  return Math.max(24, stops.low * MAP_SHEET_FREE_CLOSE_RATIO);
+}
+
+/**
+ * Clamp a parking height to the current layout. The floor is the close
+ * threshold (not the low stop) so a release between the close threshold and
+ * the low stop parks exactly where the finger let go instead of bouncing up.
+ */
+export function mapSheetFreeClamp(height: number, stops: MapSheetStops) {
+  if (!Number.isFinite(height)) return stops.middle;
+  return Math.min(stops.high, Math.max(Math.min(stops.high, mapSheetFreeCloseHeight(stops)), height));
+}
+
+// Release velocity is intentionally not an input: the position alone decides.
+export function mapSheetFreeRelease(stops: MapSheetStops, height: number, travel: number, from: number): MapSheetFreeRelease {
+  if (Math.abs(travel) < MAP_SHEET_FREE_TAP_SLOP) {
+    const resting = mapSheetFreeClamp(from, stops);
+    return { destination: resting >= stops.high - .5 ? 'high' : 'middle', height: resting, velocity: 0 };
+  }
+  if (height >= mapSheetFreeMagnetHeight(stops)) return { destination: 'high', height: stops.high, velocity: 0 };
+  if (height <= mapSheetFreeCloseHeight(stops)) return { destination: 'closed', height: 0, velocity: 0 };
+  return { destination: 'middle', height: mapSheetFreeClamp(height, stops), velocity: 0 };
+}
+
+/**
+ * Height covered by the drawer for camera anchoring. A free drawer reports its
+ * live parked height; the three-stop drawer (or a free drawer that has not
+ * measured yet) uses the stop height for its level.
+ */
+export function mapSheetCameraCover(mode: MapSheetDragMode, stopHeight: number, parkedHeight?: number) {
+  if (mode === 'free' && parkedHeight !== undefined && Number.isFinite(parkedHeight) && parkedHeight > 0) return parkedHeight;
+  return Math.max(0, Number.isFinite(stopHeight) ? stopHeight : 0);
+}
+
 export type MapSheetSettleMode = boolean | 'level' | 'open' | 'close';
 
 // `height` relative to `anchors` as a continuous progress 0 = low, 1 = middle/high.

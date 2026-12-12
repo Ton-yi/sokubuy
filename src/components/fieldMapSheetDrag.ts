@@ -1,7 +1,27 @@
 import { fieldListDragVelocity, fieldListReleaseVelocity } from '../lib/field-list-pull.ts';
-import { mapSheetDestination, mapSheetDismissOpacity, mapSheetExpandProgress, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle, type MapSheetDestination, type MapSheetLevel, type MapSheetSettleMode, type MapSheetStops } from '../lib/field-map-sheet-motion.ts';
+import { mapSheetDestination, mapSheetDismissOpacity, mapSheetExpandProgress, mapSheetFreeClamp, mapSheetFreeCloseHeight, mapSheetFreeRelease, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle, type MapSheetDestination, type MapSheetLevel, type MapSheetSettleMode, type MapSheetStops } from '../lib/field-map-sheet-motion.ts';
 
-export type MapSheetOptions = { level: MapSheetLevel; onLevel: (level: MapSheetLevel) => void };
+export type MapSheetOptions = {
+  level: MapSheetLevel;
+  onLevel: (level: MapSheetLevel) => void;
+  /** Stepless drawer: parks where released, keeps the full layout and never projects momentum. */
+  free?: boolean;
+  /** Host-owned memory of the free parking height, so a remounted drawer reopens where it was parked. */
+  parked?: { current: number | undefined };
+  /**
+   * Free mode only: the height the drawer is resting at / heading to (the
+   * parked height, or the high stop while docked at high). `undefined` once
+   * the drawer closes, unmounts or returns to the three-stop mode. Feed it to
+   * `mapSheetCameraCover('free', stopHeight, height)` for the map anchor.
+   */
+  onParkedChange?: (height: number | undefined) => void;
+};
+
+/** Accessible label of the grip button for the current resting level. */
+export function mapSheetExpandLabel(current: MapSheetLevel, isFree: boolean) {
+  if (isFree) return current === 'high' ? '收至半展开' : '展开至全屏';
+  return current === 'high' ? '收至中档' : '向上展开一档';
+}
 type Point = { y: number; at: number };
 
 // Header geometry and operation-area visibility painted for one frame.
@@ -24,7 +44,7 @@ const BODY_SHIFT_PX = 4;
 const BIAS_TRAVEL_PX = 48;
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
-const restHeaderT = (level: MapSheetLevel | string | undefined) => level === 'low' ? 0 : 1;
+const levelHeaderT = (level: MapSheetLevel | string | undefined) => level === 'low' ? 0 : 1;
 
 export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOptions, close: () => boolean | void) {
   const backdrop = sheet.parentElement!;
@@ -40,10 +60,59 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     return probe;
   }
   const probes = { low: measureStop('low'), middle: measureStop('middle'), high: measureStop('high') };
-  function stops(): MapSheetStops {
+  function baseStops(): MapSheetStops {
     return { low: probes.low.getBoundingClientRect().height, middle: probes.middle.getBoundingClientRect().height,
       high: probes.high.getBoundingClientRect().height };
   }
+  // The host may already have dropped its map options when an unmount runs
+  // destroy(); free-mode reads must not throw there.
+  const currentOptions = (): MapSheetOptions | undefined => options();
+  const free = () => Boolean(currentOptions()?.free);
+  // Mode the controller last applied; refreshMode() compares against it.
+  let freeMode = free();
+  // A free drawer never morphs its header: every resting level uses the full one.
+  const restHeaderT = (next: MapSheetLevel | string | undefined) => free() ? 1 : levelHeaderT(next);
+  let localParked: number | undefined;
+  function readParked() {
+    const store = currentOptions()?.parked;
+    return store ? store.current : localParked;
+  }
+  // In free mode the middle stop is the remembered parking height: every
+  // existing rest / settle / resize path then lands on it without special cases.
+  function stops(): MapSheetStops {
+    const base = baseStops();
+    const parked = free() ? readParked() : undefined;
+    return parked === undefined ? base : { ...base, middle: mapSheetFreeClamp(parked, base) };
+  }
+  // The resting free sheet is sized by CSS from this variable once the motion lock is released.
+  function syncFreeHeight() {
+    const parked = free() ? readParked() : undefined;
+    if (parked === undefined) sheet.style.removeProperty('--map-sheet-free-height');
+    else sheet.style.setProperty('--map-sheet-free-height', `${mapSheetFreeClamp(parked, baseStops())}px`);
+  }
+  // The CSS keys the free resting height and scrolling off this attribute.
+  function syncMode() {
+    if (free()) sheet.dataset.mapDragMode = 'free';
+    else delete sheet.dataset.mapDragMode;
+    syncFreeHeight();
+  }
+  // Last value handed to onParkedChange; `null` = never reported.
+  let reported: number | undefined | null = null;
+  function reportParked(height: number | undefined) {
+    const value = free() && height !== undefined && Number.isFinite(height) && height > 0 ? height : undefined;
+    if (reported !== null && (value === reported
+      || (value !== undefined && reported !== undefined && Math.abs(value - reported) < .5))) return;
+    reported = value;
+    currentOptions()?.onParkedChange?.(value);
+  }
+  function park(height: number | undefined) {
+    const store = currentOptions()?.parked;
+    if (store) store.current = height;
+    else localParked = height;
+    syncFreeHeight();
+    lastStops = stops();
+  }
+  const normalize = (next: MapSheetLevel) => free() && next === 'low' ? 'middle' : next;
 
   let frame = 0;
   let destination: { target: MapSheetDestination; changingLevel: boolean; opening: boolean } | undefined;
@@ -123,7 +192,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   }
 
   function syncExpandLabel(current: MapSheetLevel) {
-    expandButton?.setAttribute('aria-label', current === 'high' ? '收至中档' : '向上展开一档');
+    expandButton?.setAttribute('aria-label', mapSheetExpandLabel(current, free()));
   }
 
   function lockHeight(high: number) {
@@ -200,7 +269,9 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     // layout during a cross-low transition.
     const translateY = anchors.high - height;
     sheet.style.transform = `translate3d(0, ${translateY}px, 0)`;
-    const opacity = mapSheetDismissOpacity(height, anchors.low);
+    // A free drawer may legitimately park below the low stop; it only starts
+    // dimming once it sinks under the close threshold.
+    const opacity = mapSheetDismissOpacity(height, free() ? mapSheetFreeCloseHeight(anchors) : anchors.low);
     if (opacity < 1) sheet.style.opacity = String(opacity);
     else sheet.style.removeProperty('opacity');
     writeVisuals(visuals);
@@ -225,8 +296,10 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   // committed yet, the still-mounted layout stays hidden so dragging after a
   // 2/3 mid-swap grab never flashes the stale layout.
   function dragVisuals(height: number, anchors: MapSheetStops): SheetVisuals {
-    const progress = mapSheetExpandProgress(height, anchors);
+    // A free drawer keeps the full layout: no header morph, no fade.
+    if (free()) return { headerT: 1, body: 1 };
     const mounted = (sheet.dataset.mapLevel as MapSheetLevel | undefined) ?? displayedLevel;
+    const progress = mapSheetExpandProgress(height, anchors);
     const rawBody = displayedLevel === 'low' ? 1 - progress : progress;
     const hidden = !committed() && (hideUntilCommit || (mounted === 'low') !== (displayedLevel === 'low'));
     const decay = drag ? Math.max(0, 1 - drag.biasMaxTravel / BIAS_TRAVEL_PX) : 0;
@@ -244,7 +317,8 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     syncExpandLabel(level);
   }
 
-  function settle(next: MapSheetDestination, speed = 0, opening = false, after?: () => void, immediate = false, retargetOpening = false) {
+  function settle(requested: MapSheetDestination, speed = 0, opening = false, after?: () => void, immediate = false, retargetOpening = false) {
+    const next = requested === 'closed' ? requested : normalize(requested);
     const isOpening = opening || retargetOpening;
     const changingLevel = !isOpening && next !== 'closed' && (next !== level || (destination?.target === next && destination.changingLevel));
     const anchors = stops();
@@ -268,14 +342,15 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     const renderedLevel = (sheet.dataset.mapLevel as MapSheetLevel | undefined) ?? displayedLevel;
     const domCrossesLow = (renderedLevel === 'low') !== (next === 'low');
     const pendingCrossesLow = (displayedLevel === 'low') !== (next === 'low');
-    const crossingLow = !isOpening && next !== 'closed' && (domCrossesLow || pendingCrossesLow);
+    // A free drawer never swaps into the compact layout, so it never fades across low.
+    const crossingLow = !free() && !isOpening && next !== 'closed' && (domCrossesLow || pendingCrossesLow);
     const startHeaderT = lastHeaderT ?? restHeaderT(displayedLevel);
     const startBody = lastBodyOpacity ?? 1;
     const commitCrossing = (headerT: number) => {
       if (next === 'closed' || displayedLevel === next) return;
       hideUntilCommit = true;
       writeVisuals({ headerT, body: 0 });
-      if (next !== 'high') sheet.scrollTop = 0;
+      if (next !== 'high' && !free()) sheet.scrollTop = 0;
       present(next);
     };
 
@@ -287,7 +362,8 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       if (crossingLow) deferredPresent = undefined;
       else {
         deferredPresent = next;
-        if (next !== 'high') sheet.scrollTop = 0;
+        // A parked free drawer keeps its reading position.
+        if (next !== 'high' && !free()) sheet.scrollTop = 0;
       }
     }
 
@@ -299,6 +375,9 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     // DOM suggests a landing level during dismissal.
     if (next === 'closed') delete sheet.dataset.mapTargetLevel;
     else sheet.dataset.mapTargetLevel = next;
+    // Tell the host where a free drawer is heading so the camera can re-anchor
+    // alongside the motion (an in-place park lands synchronously below).
+    if (free()) reportParked(next === 'closed' ? undefined : target);
 
     const finish = () => {
       destination = undefined;
@@ -451,7 +530,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     const from = visibleHeight ?? sheet.getBoundingClientRect().height;
     const anchors = stops();
     if (destination) {
-      const levels: MapSheetLevel[] = ['low', 'middle', 'high'];
+      const levels: MapSheetLevel[] = free() ? ['middle', 'high'] : ['low', 'middle', 'high'];
       level = levels.reduce((near, next) => Math.abs(from - anchors[next]) < Math.abs(from - anchors[near]) ? next : near);
     }
     syncExpandLabel(level);
@@ -501,6 +580,20 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   function release(point: Point) {
     if (!drag) return;
     if (point.y !== drag.last.y) move(point);
+    if (free()) {
+      // Position alone decides; release speed is ignored and the settle starts at rest.
+      const result = mapSheetFreeRelease(drag.stops, visibleHeight ?? drag.from, drag.start.y - point.y, drag.from);
+      if (result.destination === 'middle') {
+        // Park in place: the parked height becomes stops().middle, so the
+        // settle below starts on its target and lands synchronously without
+        // a spring (|start - target| < 1). The high stop keeps the previous
+        // parking memory so collapsing from high returns to it.
+        park(result.height);
+        page?.style.setProperty('--live-field-map-sheet-height', `${result.height}px`);
+      }
+      settle(result.destination, result.velocity);
+      return;
+    }
     const idle = point.at - drag.last.at;
     const speed = fieldListReleaseVelocity(drag.velocity, idle);
     const launch = mapSheetLaunchSpeed(drag.launch, point.at - drag.launchAt, idle, speed);
@@ -509,6 +602,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   }
   let lastStops = stops();
   function resize() {
+    syncFreeHeight();
     const next = stops();
     if (next.low === lastStops.low && next.middle === lastStops.middle && next.high === lastStops.high) return;
     lastStops = next;
@@ -525,10 +619,25 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       if (lockedHigh !== null) paint(height, next, {
         headerT: restHeaderT(pendingUnlock.level), body: lastBodyOpacity ?? 1,
       });
+      if (free()) reportParked(height);
+    } else if (free() && sheet.dataset.sheetMotion === 'rest') {
+      // A parked free drawer is sized by CSS from the re-clamped variable; keep
+      // the page offset and the camera anchor in step with it.
+      const height = next[level];
+      page?.style.setProperty('--live-field-map-sheet-height', `${height}px`);
+      reportParked(height);
     }
   }
   const observer = new ResizeObserver(resize);
   for (const probe of Object.values(probes)) observer.observe(probe);
+  syncMode();
+  // A free drawer opens at its remembered parking height (stops().middle),
+  // or the default middle stop when nothing has been parked yet. It never
+  // mounts the compact low layout, so ask the host for the full one at once.
+  if (free() && level === 'low') {
+    level = 'middle';
+    present('middle');
+  }
   settle(level, 0, true);
   return {
     begin, move, release,
@@ -586,6 +695,49 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       if (next !== displayedLevel) settle(next);
     },
     cancel: () => settle(level),
+    /** Re-read the drag mode after the host toggles it on an open drawer. */
+    refreshMode() {
+      const nextFree = free();
+      if (nextFree === freeMode) {
+        syncMode();
+        syncExpandLabel(level);
+        return;
+      }
+      freeMode = nextFree;
+      // Measure before the CSS rest height changes under the new mode, so the
+      // switch slides from what is on screen instead of jumping.
+      const current = visibleHeight ?? sheet.getBoundingClientRect().height;
+      syncMode();
+      lastStops = stops();
+      syncExpandLabel(level);
+      if (!nextFree) reportParked(undefined);
+      if (drag) {
+        // The finger keeps the sheet; the new mode applies from this frame on.
+        drag.stops = lastStops;
+        paint(current, lastStops, dragVisuals(current, lastStops));
+        return;
+      }
+      visibleHeight = current;
+      if (destination?.target === 'closed') {
+        settle('closed', 0, false, onSettled);
+        return;
+      }
+      if (nextFree) {
+        // Drop any compact / cross-low visuals: a free drawer is always full.
+        clearVisuals();
+        lastHeaderT = undefined;
+        lastBodyOpacity = undefined;
+        if (level === 'low' || displayedLevel === 'low') {
+          settle('middle', 0, false, onSettled);
+          present('middle');
+          return;
+        }
+      }
+      // Free → snap re-aligns to the stop of the current level (base middle /
+      // high); snap → free lands on the remembered parking height.
+      settle(destination ? destination.target : level, 0, false, onSettled,
+        false, destination?.opening ?? false);
+    },
     suspend() {
       if (drag || destination) settle(destination?.target ?? level, 0, false, onSettled, true);
       else if (pendingUnlock) pendingUnlock.fadeIn = false;
@@ -598,6 +750,9 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       pendingCommits.length = 0;
       reset();
       delete sheet.dataset.sheetMotion;
+      delete sheet.dataset.mapDragMode;
+      sheet.style.removeProperty('--map-sheet-free-height');
+      if (free()) reportParked(undefined);
     },
   };
 }
