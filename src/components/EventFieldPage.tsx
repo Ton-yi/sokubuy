@@ -342,9 +342,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     if (signal.aborted || mapRequest.current) return;
     if (!versionId) {
       setMapLoad({ userId, mapId, error: mapUnavailable, retryable: false });
-      setDirectory(undefined);
-      setCalendar(undefined);
-      setAccessLost({ userId, teamId, eventId, mapId, message: mapUnavailable });
+      setDirectoryRetry(value => value + 1);
       void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
     } else if (versionId !== currentVersion) {
       expectedVersionRef.current = { mapId, versionId };

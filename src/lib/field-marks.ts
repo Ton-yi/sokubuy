@@ -224,13 +224,14 @@ export function useFieldMarks(
         refresh();
       })
       .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
-    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
-      if (session?.user.id === userId && session.user.is_anonymous !== true) return;
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION' && !session) return;
+      const switched = event === 'SIGNED_OUT'
+        || Boolean(session && (session.user.id !== userId || session.user.is_anonymous === true));
+      if (!switched) return;
       stopSync();
       setFeed(undefined);
       setWrite(undefined);
-      setAccessLostKey(key);
-      onAccessLostRef.current?.();
     });
     if (polling) {
       poll = window.setInterval(refresh, 7_000);

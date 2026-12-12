@@ -335,6 +335,7 @@ export function useFieldDeferrals(
   scope: FieldDeferralScope | null | undefined,
   options: {
     enabled?: boolean;
+    remindersEnabled?: boolean;
     polling?: boolean;
     onReminder?: (notice: FieldDeferralReminder) => void;
     onAccessLost?: () => void;
@@ -342,6 +343,7 @@ export function useFieldDeferrals(
 ) {
   const { teamId, eventId, userId } = scope ?? {};
   const enabled = options.enabled !== false;
+  const remindersEnabled = options.remindersEnabled ?? enabled;
   const polling = options.polling !== false;
   const key = teamId && eventId && userId ? `${teamId}:${eventId}:${userId}` : '';
   const [state, setState] = useState<ScopedState>();
@@ -426,11 +428,13 @@ export function useFieldDeferrals(
       .on('postgres_changes', { event: '*', schema: 'public', table: 'field_deferrals', filter: `event_id=eq.${eventId}` }, queueRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'field_booth_deferrals', filter: `event_id=eq.${eventId}` }, queueRefresh)
       .subscribe(status => { if (status === 'SUBSCRIBED') queueRefresh(); });
-    const { data: { subscription } } = client.auth.onAuthStateChange((_event, activeSession) => {
-      if (activeSession?.user.id === userId) return;
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, activeSession) => {
+      if (event === 'INITIAL_SESSION' && !activeSession) return;
+      const switched = event === 'SIGNED_OUT'
+        || Boolean(activeSession && (activeSession.user.id !== userId || activeSession.user.is_anonymous === true));
+      if (!switched) return;
       stopSync();
-      setState({ key, error: '账号已变化，请重新进入活动。', offset: 0, accessLost: true });
-      onAccessLostRef.current?.();
+      setState({ key, error: '账号已变化，请重新进入活动。', offset: 0 });
     });
     if (polling) {
       interval = setInterval(() => { if (!stopped && document.visibilityState === 'visible') void read(); }, 15_000);
@@ -444,7 +448,7 @@ export function useFieldDeferrals(
   }, [client, teamId, eventId, userId, key, enabled, polling]);
 
   useEffect(() => {
-    if (options.enabled === false || !snapshot || !userId || !snapshot.rows.length || state?.error) return;
+    if (!remindersEnabled || !snapshot || !userId || !snapshot.rows.length || state?.error) return;
     const storageKey = `stallrun:field-reminders:${key}`;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
@@ -480,7 +484,7 @@ export function useFieldDeferrals(
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [snapshot, key, offset, userId, options.enabled, state?.error]);
+  }, [snapshot, key, offset, userId, remindersEnabled, state?.error]);
 
   async function mutate(command: Command, target: string) {
     const selected = teamId && eventId && userId ? { teamId, eventId, userId } : undefined;

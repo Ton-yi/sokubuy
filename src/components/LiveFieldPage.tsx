@@ -393,8 +393,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [mapSubpanelOpen, setMapSubpanelOpen] = useState(false);
   const mapSheetControl = useRef<((level: MapSheetLevel, onSettled?: () => void) => void) | null>(null);
   const isFreeMapSheet = preferences.map.sheetDragMode === 'free';
-  // Host-owned free parking height so a remounted drawer reopens where it was released.
+  // Host-owned free parking height so a remounted drawer reopens where it was released,
+  // paired with the clamped active cover height reported for map camera anchoring.
   const mapSheetParkedHeight = useRef<number | undefined>(undefined);
+  const mapSheetCoverHeight = useRef<number | undefined>(undefined);
   // Free mode has no low stop; a stale 'low' (e.g. switched mid-session) reads as 'middle'.
   const effectiveMapSheetLevel: MapSheetLevel = isFreeMapSheet && mapSheetLevel === 'low' ? 'middle' : mapSheetLevel;
   const compactMapDetail = baseMapDetailOpen && !isFreeMapSheet && mapSheetLevel === 'low';
@@ -405,10 +407,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (baseMapDetailOpen) return;
     setMapSheetLevel('middle');
     mapSheetParkedHeight.current = undefined;
+    mapSheetCoverHeight.current = undefined;
   }, [baseMapDetailOpen]);
   useLayoutEffect(() => {
     if (isFreeMapSheet) setMapSheetLevel(level => level === 'low' ? 'middle' : level);
-    else mapSheetParkedHeight.current = undefined;
+    else {
+      mapSheetParkedHeight.current = undefined;
+      mapSheetCoverHeight.current = undefined;
+    }
   }, [isFreeMapSheet]);
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
@@ -724,7 +730,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const reminder = useCallback((message: FieldDeferralReminder) => enqueueReminder({ id: message.taskId + ':' + message.dueAt,
     body: message.body, tab: 'deferred', taskId: message.taskId }), [enqueueReminder]);
   const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, {
-    enabled: !accessLost && preferences.deferral.enabled,
+    enabled: !accessLost,
+    remindersEnabled: !accessLost && preferences.deferral.enabled,
     polling: false,
     onReminder: reminder,
     onAccessLost: handleAccessLost,
@@ -790,11 +797,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         setAccessLost(false);
         return;
       }
+      pollerRef.current?.invalidate();
       setReadError('共享待办正在更新，请稍候或重试。');
     } catch (cause) {
       if (signal.aborted) return;
       if (cause instanceof FieldReadAccessError || isAccessLostError(cause)) {
         handleAccessLost();
+      } else {
+        pollerRef.current?.invalidate();
       }
       setReadError(cause instanceof Error ? cause.message : '共享任务暂时无法读取。');
     }
@@ -1567,7 +1577,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     refreshFieldMarks: fieldMarks.refresh,
     refreshMapMarks: mapMarksEnabled ? mapMarks.refresh : undefined,
     refreshCloudRoutes: cloudRoutesEnabled ? cloudRoutes.refresh : undefined,
-    refreshDeferrals: !accessLost && preferences.deferral.enabled ? deferrals.refresh : undefined,
+    refreshDeferrals: !accessLost ? deferrals.refresh : undefined,
   };
   const useCloudRoutes = cloudRoutesEnabled && !cloudRoutes.unavailable;
   const availableRoutes = useMemo(
@@ -3288,7 +3298,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       close={() => (!fieldMarks.busy && !mapMarks.busy ? closeEntry() : false)} restoreTo={entry.opener} label="现场操作"
       mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: effectiveMapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
         productRows: detailGroup?.summary.products.length ?? 0,
-        dragMode: preferences.map.sheetDragMode, parkedHeightRef: mapSheetParkedHeight } : undefined} settingsList={sheet.kind === 'settings'}
+        dragMode: preferences.map.sheetDragMode, parkedHeightRef: mapSheetParkedHeight,
+        onParkedChange: height => { mapSheetCoverHeight.current = height; } } : undefined} settingsList={sheet.kind === 'settings'}
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
       dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy || settleBusy}>
       {errors}{capture}
@@ -3570,7 +3581,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             activeCodes={mapActiveBoothCodes}
             focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} searchOpen={mapSearch}
-            sheetDragMode={preferences.map.sheetDragMode} freeSheetHeightRef={mapSheetParkedHeight}
+            sheetDragMode={preferences.map.sheetDragMode} freeSheetHeightRef={mapSheetCoverHeight}
             boothProductRows={code => {
               if (routeVisit) {
                 const liveOpts = activeRouteLiveOptions ?? routeLiveOptions(routeVisit.mode);

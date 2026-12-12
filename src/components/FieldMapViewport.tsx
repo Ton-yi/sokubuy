@@ -159,6 +159,13 @@ export default function FieldMapViewport({
     const stopHeight = meter.getBoundingClientRect().height;
     if (sheetDragMode === 'free' && useLiveFreeHeight && level !== 'high') {
       const liveParked = freeSheetHeightRef?.current ?? freeSheetHeight;
+      if (liveParked !== undefined && Number.isFinite(liveParked)) {
+        meter.style.height = 'var(--map-sheet-high-height)';
+        const highHeight = meter.getBoundingClientRect().height;
+        const maxCover = highHeight > 0 ? Math.min(size.height, highHeight) : size.height;
+        const clamped = Math.min(Math.max(0, liveParked), maxCover);
+        return fieldMapAnchor(size, mapSheetCameraCover('free', stopHeight, clamped));
+      }
       return fieldMapAnchor(size, mapSheetCameraCover('free', stopHeight, liveParked));
     }
     return fieldMapAnchor(size, stopHeight);

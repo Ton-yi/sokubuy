@@ -659,8 +659,110 @@ test('LiveFieldPage wires single watermark poller, disables sub-hook blind polli
   assert.match(source, /useFieldTaskNotifications\([\s\S]{0,180}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
   assert.match(source, /useFieldMarks\([\s\S]{0,180}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
   assert.match(source, /useFieldBoothMarks\([\s\S]{0,180}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
-  assert.match(source, /useFieldDeferrals\([\s\S]{0,220}!accessLost[\s\S]{0,120}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
+  assert.match(source, /useFieldDeferrals\([\s\S]{0,260}enabled:\s*!accessLost[\s\S]{0,160}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
   assert.match(source, /useFieldCloudRoutes\([\s\S]{0,520}onAccessLost:\s*handleAccessLost[\s\S]{0,180}polling:\s*false/);
   assert.match(source, /poller\.invalidate\(\)/);
   assert.match(source, /pollerRef\.current\?\.recordLocalMutation\(\)/);
+  assert.match(source, /onParkedChange:\s*height\s*=>\s*\{\s*mapSheetCoverHeight\.current\s*=\s*height;\s*\}/);
+});
+
+test('watermark poller falls back to full sync after consecutive RPC errors and preserves lastWatermarks when onSync throws', async () => {
+  let mode: 'ok' | 'error' = 'error';
+  const wm = { ...baseWatermarks, event_revision: 42 };
+  const client = {
+    rpc() {
+      return {
+        setHeader() { return this; },
+        abortSignal: async () => mode === 'error'
+          ? { data: null, error: { code: '57014', message: 'statement timeout' } }
+          : { data: wm, error: null },
+      };
+    },
+  } as unknown as SupabaseClient;
+
+  let syncCount = 0;
+  let shouldThrow = false;
+  const poller = createFieldSyncWatermarkPoller({
+    client,
+    teamId,
+    eventId,
+    maxConsecutiveErrors: 3,
+    onSync: async () => {
+      syncCount++;
+      if (shouldThrow) throw new Error('transient sync error');
+    },
+  });
+
+  await poller.pollNow();
+  await poller.pollNow();
+  assert.equal(syncCount, 0, 'errors below threshold should wait before falling back');
+  await poller.pollNow();
+  assert.equal(syncCount, 1, '3rd consecutive error must degrade to full sync');
+
+  mode = 'ok';
+  shouldThrow = true;
+  await poller.pollNow();
+  assert.equal(syncCount, 2);
+  assert.equal(poller.getLastWatermarks(), null, 'failed onSync must not advance lastWatermarks');
+
+  shouldThrow = false;
+  await poller.pollNow();
+  assert.equal(syncCount, 3, 'next poll must retry after failed onSync');
+  assert.equal(poller.getLastWatermarks()?.event_revision, 42);
+});
+
+test('empty INITIAL_SESSION does not falsely trigger onAccessLost on useFieldMarks or useFieldDeferrals', async t => {
+  const { render } = setupHookBrowser(t);
+  let authCallbacks: Array<(event: string, session: unknown) => void> = [];
+  const client = {
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: { id: userId, is_anonymous: false }, access_token: 'tok' } },
+        error: null,
+      }),
+      onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+        authCallbacks.push(cb);
+        return { data: { subscription: { unsubscribe: () => {} } } };
+      },
+    },
+    channel: () => ({ on() { return this; }, subscribe() { return this; } }),
+    removeChannel: async () => undefined,
+    rpc(name: string) {
+      const data = name === 'get_field_booth_deferrals'
+        ? {
+            teamId, eventId, userId,
+            startsAt: null, endsAt: null, scheduleRevision: '0',
+            canManage: true, canWrite: true, serverNow: '2026-12-12T10:00:00Z',
+            rows: [], outcomes: [],
+          }
+        : [];
+      return {
+        setHeader: () => ({
+          abortSignal: async () => ({ data, error: null }),
+        }),
+      };
+    },
+  } as unknown as SupabaseClient;
+
+  let accessLostCount = 0;
+  let deferralSnapshotLoaded = false;
+  function Probe() {
+    const def = useFieldDeferrals(client, { teamId, eventId, userId }, {
+      enabled: true,
+      remindersEnabled: false,
+      polling: false,
+      onAccessLost: () => { accessLostCount++; },
+    });
+    deferralSnapshotLoaded = Boolean(def.snapshot);
+    useFieldMarks(client, { teamId, eventId, userId, eventDay: '2026-12-12' }, true, {
+      polling: false,
+      onAccessLost: () => { accessLostCount++; },
+    });
+    return null;
+  }
+
+  await render(Probe);
+  assert.equal(deferralSnapshotLoaded, true, 'deferral snapshot must still load when remindersEnabled === false');
+  for (const cb of authCallbacks) cb('INITIAL_SESSION', null);
+  assert.equal(accessLostCount, 0, 'empty INITIAL_SESSION must not invoke onAccessLost');
 });

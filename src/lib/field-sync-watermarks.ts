@@ -251,6 +251,7 @@ export type FieldSyncWatermarkPollerOptions = {
   baseIntervalMs?: number;
   jitterMinMs?: number;
   jitterMaxMs?: number;
+  maxConsecutiveErrors?: number;
   random?: () => number;
   canPoll?: () => boolean;
   onSync: (diff: FieldSyncWatermarkDiff, watermarks: FieldSyncWatermarks | null) => Promise<void> | void;
@@ -281,6 +282,7 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
     baseIntervalMs = 7_000,
     jitterMinMs = 1_000,
     jitterMaxMs = 2_000,
+    maxConsecutiveErrors = 3,
     random = Math.random,
     canPoll = () => true,
     onSync,
@@ -296,6 +298,7 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
   let unsupported = false;
   let inFlight = false;
   let dirty = false;
+  let consecutiveErrors = 0;
   let mutationEpoch = 0;
   let lastWatermarks: FieldSyncWatermarks | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -375,9 +378,15 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
       }
 
       if (result.status === 'error') {
+        consecutiveErrors++;
+        if (consecutiveErrors >= Math.max(1, maxConsecutiveErrors)) {
+          dirty = true;
+          await onSync({ ...ALL_FIELD_SYNC_CHANGED }, null);
+        }
         return;
       }
 
+      consecutiveErrors = 0;
       const next = result.watermarks;
       const baseDiff = diffFieldSyncWatermarks(lastWatermarks, next);
       const effectiveDiff: FieldSyncWatermarkDiff = (wasDirty || mutationEpoch !== epochAtStart)
@@ -398,6 +407,9 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
     } catch (error) {
       if (!controller.signal.aborted && isAccessDeniedError(error)) {
         haltForAccessLost();
+      } else if (!controller.signal.aborted) {
+        dirty = true;
+        mutationEpoch++;
       }
     } finally {
       if (activeRequest === controller) activeRequest = undefined;
