@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { readFileSync } from 'node:fs';
+import { saveTaskLocation } from '../src/lib/field-task-location.ts';
 import {
+  buildTaskRemoveCommand,
   classifyTasksForDeletion,
   chunkLocationItems,
   groupBoothTasksByCustomer,
   customerOrderPictures,
   inlineAddSubmitButtonLabel,
   countCustomerTaskFrequencies,
+  summarizeTransactedDeleteTask,
 } from '../src/lib/task-management-stage-8l.ts';
 import {
   readLastSelectedCustomerName,
@@ -27,6 +32,7 @@ function createMockTask(overrides: {
   version?: string;
   purchase?: unknown;
   resultStatus?: string;
+  executionStatus?: string;
   boothPurchase?: unknown;
   settlementFrozen?: boolean;
   settlementLocationLocked?: boolean;
@@ -53,6 +59,7 @@ function createMockTask(overrides: {
     state: {
       taskId: overrides.taskId,
       version: overrides.version ?? 'v1',
+      executionStatus: overrides.executionStatus ?? 'assigned',
       resultStatus: overrides.resultStatus ?? 'not_recorded',
       purchase: overrides.purchase ?? null,
       boothPurchase: overrides.boothPurchase ?? null,
@@ -63,31 +70,196 @@ function createMockTask(overrides: {
   };
 }
 
-test('Item #2: classifyTasksForDeletion separates deletable from purchase-locked and settlement-locked tasks', () => {
-  const t1 = createMockTask({ taskId: 't1', eventDay: '2026-12-29' }); // deletable
-  const t2 = createMockTask({ taskId: 't2', purchase: { id: 'p1' } }); // purchase locked
-  const t3 = createMockTask({ taskId: 't3', resultStatus: 'purchased' }); // resultStatus locked
-  const t4 = createMockTask({ taskId: 't4', settlementFrozen: true }); // settlement frozen
-  const t5 = createMockTask({ taskId: 't5', eventDay: '2026-12-30' }); // day locked
+test('Item #2: classifyTasksForDeletion separates plain deletable, transacted-confirmable, and settlement-locked tasks', () => {
+  const t1 = createMockTask({ taskId: 't1', eventDay: '2026-12-29' }); // plain deletable
+  const t2 = createMockTask({ taskId: 't2', eventDay: '2026-12-29', purchase: { id: 'p1', quantity: 2, amountMinor: 2000, unitPriceMinor: 1000, resultStatus: 'purchased' } }); // unlocked transacted
+  const t3 = createMockTask({ taskId: 't3', eventDay: '2026-12-29', resultStatus: 'unavailable' }); // unlocked recorded result
+  const t4 = createMockTask({ taskId: 't4', eventDay: '2026-12-29', settlementFrozen: true, purchase: { id: 'p4', quantity: 1, amountMinor: 500, unitPriceMinor: 500, resultStatus: 'purchased' } }); // settlement frozen WINS over purchase
+  const t5 = createMockTask({ taskId: 't5', eventDay: '2026-12-30' }); // locked day
+  const t6 = createMockTask({ taskId: 't6', eventDay: '2026-12-29', settlementLocationLocked: true }); // settlement location locked
+  const t7 = createMockTask({ taskId: 't7', eventDay: '2026-12-29', executionStatus: 'done' }); // done without purchase -> transacted confirmable
+  const t8 = createMockTask({ taskId: 't8', eventDay: '2026-12-30', purchase: { id: 'p8', quantity: 1, amountMinor: 1000, unitPriceMinor: 1000, resultStatus: 'purchased' } }); // locked day WINS over purchase
 
+  // Plain only
   const resAll = classifyTasksForDeletion([t1]);
   assert.equal(resAll.canDeleteAll, true);
   assert.equal(resAll.canDeletePartial, false);
-  assert.equal(resAll.deletable.length, 1);
+  assert.equal(resAll.requiresTransactedConfirmation, false);
+  assert.deepEqual(resAll.deletable.map(t => t.row.taskId), ['t1']);
+  assert.equal(resAll.transactedDeletableTasks.length, 0);
+  assert.deepEqual(resAll.allDeletable.map(t => t.row.taskId), ['t1']);
+  assert.equal(resAll.settlementLockedTasks.length, 0);
   assert.equal(resAll.protectedTasks.length, 0);
 
-  const resMixed = classifyTasksForDeletion([t1, t2, t3, t4, t5], ['2026-12-30']);
+  // Unlocked transacted single task -> deletable with Scheme B confirmation
+  const resTransacted = classifyTasksForDeletion([t2]);
+  assert.equal(resTransacted.canDeleteAll, true);
+  assert.equal(resTransacted.canDeletePartial, false);
+  assert.equal(resTransacted.requiresTransactedConfirmation, true);
+  assert.equal(resTransacted.deletable.length, 0);
+  assert.deepEqual(resTransacted.transactedDeletableTasks.map(t => t.row.taskId), ['t2']);
+  assert.deepEqual(resTransacted.allDeletable.map(t => t.row.taskId), ['t2']);
+  assert.equal(resTransacted.settlementLockedTasks.length, 0);
+
+  // Mixed batch: settlement locks always win even when task also has purchase
+  const resMixed = classifyTasksForDeletion([t1, t2, t3, t4, t5, t6, t7, t8], ['2026-12-30']);
   assert.equal(resMixed.canDeleteAll, false);
   assert.equal(resMixed.canDeletePartial, true);
-  assert.equal(resMixed.deletable.length, 1);
-  assert.equal(resMixed.deletable[0].row.taskId, 't1');
+  assert.equal(resMixed.requiresTransactedConfirmation, true);
+  assert.deepEqual(resMixed.deletable.map(t => t.row.taskId), ['t1']);
+  assert.deepEqual(resMixed.transactedDeletableTasks.map(t => t.row.taskId), ['t2', 't3', 't7']);
+  assert.deepEqual(resMixed.allDeletable.map(t => t.row.taskId), ['t1', 't2', 't3', 't7']);
+  assert.deepEqual(resMixed.settlementLockedTasks.map(x => x.task.row.taskId), ['t4', 't5', 't6', 't8']);
   assert.equal(resMixed.protectedTasks.length, 4);
 
-  const resNone = classifyTasksForDeletion([t2, t4]);
+  // Only settlement-locked tasks -> nothing deletable
+  const resNone = classifyTasksForDeletion([t4, t5, t6], ['2026-12-30']);
   assert.equal(resNone.canDeleteAll, false);
   assert.equal(resNone.canDeletePartial, false);
-  assert.equal(resNone.deletable.length, 0);
-  assert.equal(resNone.protectedTasks.length, 2);
+  assert.equal(resNone.requiresTransactedConfirmation, false);
+  assert.equal(resNone.allDeletable.length, 0);
+  assert.equal(resNone.settlementLockedTasks.length, 3);
+});
+
+test('Scheme B delete helpers summarize transacted tasks and assemble remove commands accurately', () => {
+  const plain = createMockTask({ taskId: 'plain-1', eventDay: '2026-12-29', version: '10' });
+  const bought = createMockTask({
+    taskId: 'bought-1',
+    eventDay: '2026-12-29',
+    version: '11',
+    customerName: '小鸟游',
+    itemName: '新刊套组',
+    purchase: { id: 'p1', quantity: 2, unitPriceMinor: 1000, amountMinor: 2000, resultStatus: 'purchased' },
+  });
+  const unitFallback = createMockTask({
+    taskId: 'bought-2',
+    eventDay: '2026-12-29',
+    version: '12',
+    purchase: { id: 'p2', quantity: 3, unitPriceMinor: 500, amountMinor: null, resultStatus: 'partial' },
+  });
+  const unavail = createMockTask({
+    taskId: 'unavail-1',
+    eventDay: '2026-12-29',
+    version: '13',
+    purchase: { id: 'p3', quantity: 0, unitPriceMinor: null, amountMinor: null, resultStatus: 'unavailable' },
+  });
+  const pendingAlloc = createMockTask({
+    taskId: 'alloc-1',
+    eventDay: '2026-12-29',
+    version: '14',
+    boothPurchase: {
+      id: 'bp1',
+      outcome: 'partial',
+      amountMinor: 3000,
+      note: '',
+      pendingAllocation: true,
+      memberPendingAllocation: true,
+      memberProductKey: '["新刊",1000]',
+      products: [{ key: '["新刊",1000]', quantity: 3, amountMinor: 3000 }],
+    },
+  });
+  const doneOnly = createMockTask({ taskId: 'done-1', eventDay: '2026-12-29', version: '15', executionStatus: 'done' });
+
+  assert.deepEqual(summarizeTransactedDeleteTask(bought), {
+    taskId: 'bought-1',
+    boothCode: 'A01a',
+    itemName: '新刊套组',
+    customerName: '小鸟游',
+    statusLabel: '买全',
+    purchasedQuantity: 2,
+    amountMinor: 2000,
+    detailText: '买全 · 实购 2 件 · ¥2,000',
+  });
+  assert.equal(summarizeTransactedDeleteTask(unitFallback).detailText, '少货 · 实购 3 件 · ¥1,500');
+  assert.equal(summarizeTransactedDeleteTask(unavail).detailText, '无货');
+  assert.equal(summarizeTransactedDeleteTask(pendingAlloc).detailText, '摊位已购（待分配） · 实购 3 件 · ¥3,000');
+  assert.equal(summarizeTransactedDeleteTask(doneOnly).detailText, '已完成');
+
+  // Plain removal keeps exact legacy command shape without allowTransacted/purchaseHandling
+  const plainCmd = buildTaskRemoveCommand([plain], { purchaseHandling: 'void' });
+  assert.deepEqual(plainCmd, { type: 'remove', items: [{ taskId: 'plain-1', version: '10' }] });
+  assert.equal('allowTransacted' in plainCmd, false);
+  assert.equal('purchaseHandling' in plainCmd, false);
+
+  // Transacted removal passes allowTransacted: true and selected purchaseHandling
+  assert.deepEqual(
+    buildTaskRemoveCommand([plain, bought], { purchaseHandling: 'void' }),
+    {
+      type: 'remove',
+      items: [{ taskId: 'plain-1', version: '10' }, { taskId: 'bought-1', version: '11' }],
+      allowTransacted: true,
+      purchaseHandling: 'void',
+    },
+  );
+  assert.deepEqual(
+    buildTaskRemoveCommand([bought], {
+      transactedTaskIds: new Set(['bought-1']),
+      purchaseHandling: 'to_unallocated',
+    }),
+    {
+      type: 'remove',
+      items: [{ taskId: 'bought-1', version: '11' }],
+      allowTransacted: true,
+      purchaseHandling: 'to_unallocated',
+    },
+  );
+
+  // Verify Scheme B dialog options, BoothManagementEditor delete button guard, and DesktopReconciliation error boundary wiring
+  const taskPageTsx = readFileSync(new URL('../src/components/TaskManagementPage.tsx', import.meta.url), 'utf8');
+  const boothEditorTsx = readFileSync(new URL('../src/components/BoothManagementEditor.tsx', import.meta.url), 'utf8');
+  assert.match(taskPageTsx, /连同购买记录一并作废移除/);
+  assert.match(taskPageTsx, /删除此客户需求，但将已购商品保留为该摊位「未分配商品（待分配）」/);
+  assert.match(taskPageTsx, /RouteErrorBoundary/);
+  assert.match(boothEditorTsx, /classifyTasksForDeletion\(\[task\],\s*lockedDays\)\.canDeleteAll/);
+});
+
+test('saveTaskLocation remove forwards Scheme B fields and distinguishes 23514 error guidance', async () => {
+  const sent: Record<string, unknown>[] = [];
+  const userId = crypto.randomUUID();
+  const teamId = crypto.randomUUID();
+  const eventId = crypto.randomUUID();
+  const auth = { getSession: async () => ({ data: { session: { access_token: 'tok', user: { id: userId } } } }) };
+  const makeClient = (reply: { data?: unknown; error?: { code: string; message?: string } | null }) => ({
+    auth,
+    rpc: (_name: string, args: Record<string, unknown>) => {
+      sent.push(args);
+      return { setHeader: () => ({ abortSignal: async () => reply }) };
+    },
+  }) as unknown as SupabaseClient;
+
+  const rev = await saveTaskLocation(
+    { client: makeClient({ data: { revision: '88' }, error: null }), teamId, eventId, userId },
+    { type: 'remove', items: [{ taskId: 'task-1', version: '1' }], allowTransacted: true, purchaseHandling: 'to_unallocated' },
+    'op-1',
+    new AbortController().signal,
+  );
+  assert.equal(rev, '88');
+  assert.deepEqual(sent[0].p_command, {
+    type: 'remove',
+    items: [{ taskId: 'task-1', version: '1' }],
+    allowTransacted: true,
+    purchaseHandling: 'to_unallocated',
+  });
+
+  await assert.rejects(
+    saveTaskLocation(
+      { client: makeClient({ error: { code: '23514', message: 'transacted' } }), teamId, eventId, userId },
+      { type: 'remove', items: [{ taskId: 'task-1', version: '1' }] },
+      'op-2',
+      new AbortController().signal,
+    ),
+    /已有购买记录或受结算保护/,
+  );
+
+  await assert.rejects(
+    saveTaskLocation(
+      { client: makeClient({ error: { code: '23514', message: 'frozen' } }), teamId, eventId, userId },
+      { type: 'remove', items: [{ taskId: 'task-1', version: '1' }], allowTransacted: true, purchaseHandling: 'void' },
+      'op-3',
+      new AbortController().signal,
+    ),
+    /受结算保护，无法删除/,
+  );
 });
 
 test('Item #2: chunkLocationItems splits large arrays into sequential batches of <= 100', () => {

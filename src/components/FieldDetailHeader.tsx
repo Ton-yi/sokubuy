@@ -14,7 +14,7 @@ export type FieldDetailHeaderOptions = {
   titleCircleName?: string;
   titleHref?: string | null;
   onOpenTitleLink?: (url: string) => void;
-  actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean }[];
+  actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean; title?: string }[];
 };
 
 export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
@@ -131,7 +131,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
         <MoreHorizontal size={18} />
       </button>
       {open && <div id={menuId} ref={items} popover={anchorMenu ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label="更多操作">
-        {actions.map(({ label, icon: Icon, onSelect, disabled }) => <button type="button" key={label} disabled={disabled}
+        {actions.map(({ label, icon: Icon, onSelect, disabled, title }) => <button type="button" key={label} disabled={disabled} title={title}
           onClick={() => {
             setOpen(false);
             if (trigger.current) {

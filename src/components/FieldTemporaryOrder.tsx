@@ -23,6 +23,12 @@ import { operationId } from '../lib/id.ts';
 import { fieldInteger } from '../lib/field-money.ts';
 import { loadTaskEntryCatalog } from '../lib/task-entry.ts';
 import {
+  buildFieldBoothCatalogScopeKey,
+  extractBoothMetaFromCatalog,
+  resolveFieldBoothMetaReadStrategy,
+  type CachedFieldBoothCatalog,
+} from '../lib/task-catalog-throttle.ts';
+import {
   buildFieldTempProductsFromAi,
   computeFieldBoothFillIfEmptyDraft,
   matchFieldTempTargetBooth,
@@ -59,8 +65,22 @@ type FieldItemAttempt = {
   uncertain: boolean;
 };
 
+const FIELD_BOOTH_CATALOG_CACHE = new Map<string, CachedFieldBoothCatalog>();
+const MAX_CACHED_FIELD_CATALOGS = 4;
+
+function putCachedFieldBoothCatalog(entry: CachedFieldBoothCatalog) {
+  FIELD_BOOTH_CATALOG_CACHE.delete(entry.key);
+  FIELD_BOOTH_CATALOG_CACHE.set(entry.key, entry);
+  while (FIELD_BOOTH_CATALOG_CACHE.size > MAX_CACHED_FIELD_CATALOGS) {
+    const oldest = FIELD_BOOTH_CATALOG_CACHE.keys().next().value;
+    if (oldest === undefined) break;
+    FIELD_BOOTH_CATALOG_CACHE.delete(oldest);
+  }
+}
+
 async function readConsistentFieldBoothMeta(
   scope: FieldTaskLocationScope,
+  cacheKey: string,
   targetBoothId: string,
   physicalBoothId: string,
   fallbackMeta: FieldBoothExistingMeta,
@@ -75,33 +95,15 @@ async function readConsistentFieldBoothMeta(
     ]));
     if (snapBefore.revision !== snapAfter.revision) continue;
 
-    let liveName: string | null = fallbackMeta.boothName;
-    let liveUrl: string | null = fallbackMeta.boothInfoUrl;
-    let liveHasCatalog = fallbackMeta.hasCatalogImages;
-    for (const hall of catalog.halls) {
-      for (const booth of hall.booths) {
-        if (booth.joinedBooth && booth.joinedBooth.id === targetBoothId) {
-          liveName = liveName || booth.joinedBooth.boothName?.trim() || null;
-          liveUrl = liveUrl || resolveBoothInfoUrl(booth.joinedBooth) || null;
-          liveHasCatalog = liveHasCatalog
-            || (booth.joinedBooth.catalogImages?.length ?? 0) > 0
-            || (booth.joinedBooth.note?.images?.length ?? 0) > 0;
-        } else if (booth.id === targetBoothId || booth.id === physicalBoothId) {
-          liveName = liveName || booth.boothName?.trim() || null;
-          liveUrl = liveUrl || resolveBoothInfoUrl(booth) || null;
-          liveHasCatalog = liveHasCatalog
-            || (booth.catalogImages?.length ?? 0) > 0
-            || (booth.note?.images?.length ?? 0) > 0;
-        }
-      }
-    }
+    putCachedFieldBoothCatalog({
+      key: cacheKey,
+      revision: snapAfter.revision,
+      fetchedAt: Date.now(),
+      catalog,
+    });
     return {
       revision: snapAfter.revision,
-      existing: {
-        boothName: liveName,
-        boothInfoUrl: liveUrl,
-        hasCatalogImages: liveHasCatalog,
-      },
+      existing: extractBoothMetaFromCatalog(catalog, targetBoothId, physicalBoothId, fallbackMeta, resolveBoothInfoUrl),
     };
   }
   return null;
@@ -137,7 +139,9 @@ export default function FieldTemporaryOrder({
   joinedBooths,
   busy,
   canManageEvent = false,
+  revision,
   boothMetaIndex,
+  authoritativeBoothIds,
   aiExpanded,
   onAiExpandedChange,
   onAiDraftStateChange,
@@ -155,7 +159,11 @@ export default function FieldTemporaryOrder({
   busy: boolean;
   canManageEvent?: boolean;
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
+  /** Latest event snapshot revision already loaded by the parent field view. */
+  revision?: string;
   boothMetaIndex?: ReadonlyMap<string, FieldBoothExistingMeta>;
+  /** Booth IDs whose metadata in `boothMetaIndex` was derived from live tasks on the current map. */
+  authoritativeBoothIds?: ReadonlySet<string>;
   aiExpanded?: boolean;
   onAiExpandedChange?: (expanded: boolean) => void;
   onAiDraftStateChange?: (hasDraft: boolean) => void;
@@ -577,37 +585,89 @@ export default function FieldTemporaryOrder({
         || pendingBoothMeta.catalogImages.length > 0,
       );
       if (canManageEvent && latestRevision && hasPendingMeta) {
-        try {
-          const consistent = await readConsistentFieldBoothMeta(
-            scope,
-            currentBoothId,
-            physicalBoothId,
-            existingMetaForBooth(currentBoothId),
-            controller.signal,
-          );
-          if (!consistent) {
-            metadataWarning = '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。';
-          } else {
-            const metaDraft = computeFieldBoothFillIfEmptyDraft({
-              canManageEvent,
-              boothId: currentBoothId,
-              expectedEventRevision: consistent.revision,
-              existing: consistent.existing,
-              pending: {
-                boothName: pendingBoothMeta.boothName,
-                boothInfoUrl: pendingBoothMeta.boothInfoUrl,
-                catalogImageFiles: pendingBoothMeta.catalogImages.map(image => image.file),
-              },
-            });
-            if (metaDraft) {
-              await boothWriter(metaDraft, physicalBoothId, controller.signal);
+        const cacheKey = buildFieldBoothCatalogScopeKey({
+          userId,
+          teamId,
+          eventId,
+          mapId: activity.map.id,
+          eventDay: activity.eventDay ?? null,
+        });
+        const localExisting = existingMetaForBooth(currentBoothId);
+        const pendingMetaInput = {
+          boothName: pendingBoothMeta.boothName,
+          boothInfoUrl: pendingBoothMeta.boothInfoUrl,
+          catalogImageFiles: pendingBoothMeta.catalogImages.map(image => image.file),
+        };
+        const localDraftNeeded = computeFieldBoothFillIfEmptyDraft({
+          canManageEvent,
+          boothId: currentBoothId,
+          expectedEventRevision: latestRevision,
+          existing: localExisting,
+          pending: pendingMetaInput,
+        }) !== null;
+        const cachedCatalog = FIELD_BOOTH_CATALOG_CACHE.get(cacheKey) ?? null;
+        const readStrategy = resolveFieldBoothMetaReadStrategy({
+          hasPendingMeta,
+          localDraftNeeded,
+          hasAuthoritativeLocalMeta: Boolean(
+            aiBoothMatchMeta?.boothId === currentBoothId || authoritativeBoothIds?.has(currentBoothId),
+          ),
+          knownSnapshotRevision: revision,
+          latestRevision,
+          savedInThisRun,
+          cachedCatalog,
+          expectedCacheKey: cacheKey,
+          now: Date.now(),
+        });
+        if (readStrategy !== 'skip') {
+          try {
+            let consistent: { revision: string; existing: FieldBoothExistingMeta } | null;
+            if (readStrategy === 'use-local') {
+              consistent = { revision: latestRevision, existing: localExisting };
+            } else if (readStrategy === 'use-cache' && cachedCatalog) {
+              consistent = {
+                revision: latestRevision,
+                existing: extractBoothMetaFromCatalog(
+                  cachedCatalog.catalog,
+                  currentBoothId,
+                  physicalBoothId,
+                  localExisting,
+                  resolveBoothInfoUrl,
+                ),
+              };
+            } else {
+              consistent = await readConsistentFieldBoothMeta(
+                scope,
+                cacheKey,
+                currentBoothId,
+                physicalBoothId,
+                localExisting,
+                controller.signal,
+              );
             }
+            if (!consistent) {
+              metadataWarning = '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。';
+            } else {
+              const metaDraft = computeFieldBoothFillIfEmptyDraft({
+                canManageEvent,
+                boothId: currentBoothId,
+                expectedEventRevision: consistent.revision,
+                existing: consistent.existing,
+                pending: pendingMetaInput,
+              });
+              if (metaDraft) {
+                await boothWriter(metaDraft, physicalBoothId, controller.signal);
+                // Booth metadata just changed on the server; drop cached catalog so future reads stay fresh.
+                FIELD_BOOTH_CATALOG_CACHE.delete(cacheKey);
+              }
+            }
+          } catch (metaCause) {
+            if (controller.signal.aborted) return;
+            FIELD_BOOTH_CATALOG_CACHE.delete(cacheKey);
+            metadataWarning = metaCause instanceof BoothManagementConflictError
+              ? '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。'
+              : '临时商品已添加到共享待办；摊位补空资料暂未保存，可在摊位编辑中补充。';
           }
-        } catch (metaCause) {
-          if (controller.signal.aborted) return;
-          metadataWarning = metaCause instanceof BoothManagementConflictError
-            ? '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。'
-            : '临时商品已添加到共享待办；摊位补空资料暂未保存，可在摊位编辑中补充。';
         }
       }
 

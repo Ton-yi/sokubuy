@@ -1,55 +1,186 @@
 import type { DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { customerNameKey, normalizeCustomerName } from './customer-selection-memory.ts';
 import { orderPictureKey } from './field-order-notes.ts';
-import type { LocationTask } from './field-task-location.ts';
+import type { FieldTaskLocationCommand, LocationTask, PurchaseDeletionHandling } from './field-task-location.ts';
 import type { ManagedTask } from './task-management.ts';
 
+export type ProtectedTaskReason = { task: ManagedTask; reason: string };
+
 export type TaskDeleteClassification = {
+  /** 普通尚未执行、可直接删除的任务 */
   deletable: ManagedTask[];
-  protectedTasks: { task: ManagedTask; reason: string }[];
+  /** 未结算锁定但已有购买记录或执行结果、需二次确认删除的任务 */
+  transactedDeletableTasks: ManagedTask[];
+  /** 全部允许删除的任务（保持原始顺序：`deletable` + `transactedDeletableTasks`） */
+  allDeletable: ManagedTask[];
+  /** 结算冻结／结算位置锁定／活动日锁定的任务，严禁删除 */
+  settlementLockedTasks: ProtectedTaskReason[];
+  /** 与 `settlementLockedTasks` 等价（受结算硬锁定而不可删的任务） */
+  protectedTasks: ProtectedTaskReason[];
+  /** 待删集合中是否包含需二次确认的已购／已记录任务 */
+  requiresTransactedConfirmation: boolean;
+  /** 选中任务全部可删（无结算硬锁定且至少 1 项可删） */
   canDeleteAll: boolean;
+  /** 部分可删、部分受结算硬锁定阻断 */
   canDeletePartial: boolean;
 };
 
+/** Task already has a purchase record, a recorded result or was marked done. */
+export function isTransactedTask(task: ManagedTask): boolean {
+  const { state } = task;
+  return state.purchase != null
+    || state.boothPurchase != null
+    || state.resultStatus !== 'not_recorded'
+    || state.executionStatus === 'done';
+}
+
+function settlementLockReason(task: ManagedTask, lockedDays?: readonly (string | null)[]): string | null {
+  const { row, state } = task;
+  if (state.settlementFrozen) return '结算已冻结';
+  if (state.settlementLocationLocked) return '结算位置已锁定';
+  if (lockedDays && lockedDays.includes(row.eventDay ?? null)) return '活动日已锁定';
+  return null;
+}
+
 /**
  * Classify tasks for deletion safety guardrails.
- * Never allow deletion of transacted (purchased/recorded) or settlement-locked tasks.
+ * Settlement-locked tasks (frozen, location locked or locked day) can never be deleted,
+ * even when they also carry purchases. Unlocked transacted tasks may be deleted only
+ * after an explicit second confirmation choosing how to handle the purchase records.
  */
 export function classifyTasksForDeletion(
   tasks: readonly ManagedTask[],
   lockedDays?: readonly (string | null)[],
 ): TaskDeleteClassification {
   const deletable: ManagedTask[] = [];
-  const protectedTasks: { task: ManagedTask; reason: string }[] = [];
+  const transactedDeletableTasks: ManagedTask[] = [];
+  const allDeletable: ManagedTask[] = [];
+  const settlementLockedTasks: ProtectedTaskReason[] = [];
 
   for (const task of tasks) {
-    const { row, state } = task;
-    const isTransacted =
-      state.purchase != null ||
-      state.resultStatus !== 'not_recorded' ||
-      state.boothPurchase != null ||
-      state.executionStatus === 'done';
-    const isSettlementLocked = Boolean(
-      state.settlementFrozen ||
-      state.settlementLocationLocked ||
-      (lockedDays && lockedDays.includes(row.eventDay ?? null)),
-    );
-
-    if (isTransacted) {
-      protectedTasks.push({ task, reason: '已有购买记录或执行结果' });
-    } else if (isSettlementLocked) {
-      protectedTasks.push({ task, reason: '处于结算保护或活动日已锁定' });
+    const lockReason = settlementLockReason(task, lockedDays);
+    if (lockReason) {
+      settlementLockedTasks.push({ task, reason: lockReason });
+    } else if (isTransactedTask(task)) {
+      transactedDeletableTasks.push(task);
+      allDeletable.push(task);
     } else {
       deletable.push(task);
+      allDeletable.push(task);
     }
   }
 
   return {
     deletable,
-    protectedTasks,
-    canDeleteAll: protectedTasks.length === 0 && deletable.length > 0,
-    canDeletePartial: protectedTasks.length > 0 && deletable.length > 0,
+    transactedDeletableTasks,
+    allDeletable,
+    settlementLockedTasks,
+    protectedTasks: settlementLockedTasks,
+    requiresTransactedConfirmation: transactedDeletableTasks.length > 0,
+    canDeleteAll: settlementLockedTasks.length === 0 && allDeletable.length > 0,
+    canDeletePartial: settlementLockedTasks.length > 0 && allDeletable.length > 0,
   };
+}
+
+export type TransactedDeleteTaskSummary = {
+  taskId: string;
+  boothCode: string;
+  itemName: string;
+  customerName: string;
+  statusLabel: string;
+  purchasedQuantity: number | null;
+  amountMinor: number | null;
+  detailText: string;
+};
+
+const RESULT_LABELS: Record<string, string> = {
+  purchased: '买全',
+  partial: '少货',
+  unavailable: '无货',
+  cancelled: '取消',
+};
+
+const yenFormatter = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 });
+
+export function formatDeleteYen(amountMinor: number): string {
+  return `¥${yenFormatter.format(amountMinor)}`;
+}
+
+function purchaseDetail(label: string, quantity: number | null, amountMinor: number | null): string {
+  if (quantity == null || quantity <= 0) return label;
+  const parts = [label, `实购 ${quantity} 件`];
+  if (amountMinor != null) parts.push(formatDeleteYen(amountMinor));
+  return parts.join(' · ');
+}
+
+/** Human-readable summary of what a transacted task already recorded, for the delete confirmation. */
+export function summarizeTransactedDeleteTask(task: ManagedTask): TransactedDeleteTaskSummary {
+  const { row, state } = task;
+  const base = {
+    taskId: row.taskId,
+    boothCode: row.boothCode,
+    itemName: row.itemName,
+    customerName: normalizeCustomerName(row.customerName) || '未指定客户',
+  };
+
+  if (state.purchase != null) {
+    const purchase = state.purchase;
+    const statusLabel = RESULT_LABELS[purchase.resultStatus] ?? '已记录';
+    const amountMinor = purchase.amountMinor
+      ?? (purchase.unitPriceMinor != null ? purchase.unitPriceMinor * purchase.quantity : null);
+    return {
+      ...base,
+      statusLabel,
+      purchasedQuantity: purchase.quantity,
+      amountMinor,
+      detailText: purchaseDetail(statusLabel, purchase.quantity, amountMinor),
+    };
+  }
+
+  if (state.boothPurchase != null) {
+    const booth = state.boothPurchase;
+    const product = booth.memberProductKey
+      ? booth.products.find(item => item.key === booth.memberProductKey)
+      : undefined;
+    const quantity = product ? product.quantity : null;
+    const amountMinor = product ? product.amountMinor ?? null : null;
+    if (booth.memberPendingAllocation || booth.pendingAllocation) {
+      const detail = quantity != null && quantity > 0
+        ? purchaseDetail('摊位已购（待分配）', quantity, amountMinor)
+        : '摊位已购（待分配）';
+      return { ...base, statusLabel: '待分配', purchasedQuantity: quantity, amountMinor, detailText: detail };
+    }
+    const statusLabel = RESULT_LABELS[booth.outcome] ?? '已记录';
+    return {
+      ...base,
+      statusLabel,
+      purchasedQuantity: quantity,
+      amountMinor,
+      detailText: purchaseDetail(statusLabel, quantity, amountMinor),
+    };
+  }
+
+  if (state.resultStatus !== 'not_recorded') {
+    const statusLabel = RESULT_LABELS[state.resultStatus] ?? '已记录';
+    return { ...base, statusLabel, purchasedQuantity: null, amountMinor: null, detailText: statusLabel };
+  }
+
+  return { ...base, statusLabel: '已完成', purchasedQuantity: null, amountMinor: null, detailText: '已完成' };
+}
+
+/**
+ * Build the `remove` command for one batch. Only batches that actually contain transacted
+ * tasks carry `allowTransacted` + `purchaseHandling`, so plain deletions stay unchanged.
+ */
+export function buildTaskRemoveCommand(
+  tasks: readonly ManagedTask[],
+  options: { transactedTaskIds?: ReadonlySet<string>; purchaseHandling: PurchaseDeletionHandling },
+): FieldTaskLocationCommand {
+  const ids = options.transactedTaskIds;
+  const hasTransacted = tasks.some(task => (ids ? ids.has(task.row.taskId) : isTransactedTask(task)));
+  const items = toLocationTasks(tasks);
+  if (!hasTransacted) return { type: 'remove', items };
+  return { type: 'remove', items, allowTransacted: true, purchaseHandling: options.purchaseHandling };
 }
 
 /**

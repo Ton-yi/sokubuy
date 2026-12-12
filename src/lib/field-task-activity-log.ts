@@ -27,6 +27,13 @@ export type TaskActivitySubject = {
   quantity?: number;
   assigneeCount?: number;
   imageCount?: number;
+  /** `field_task_remove`: the deleted task had recorded purchases. */
+  hadPurchase?: boolean;
+  purchaseHandling?: 'void' | 'to_unallocated';
+  removedQuantity?: number;
+  removedAmountMinor?: number;
+  removedResultStatus?: string;
+  transferredToUnallocated?: boolean;
 };
 
 export type TaskActivityEntry = {

@@ -253,6 +253,61 @@ export function getTaskMetaBadges(
 }
 
 /* --------------------------------------------------------------------------
+   Removed-task purchase audit
+   -------------------------------------------------------------------------- */
+
+export type RemovedPurchaseAuditView = {
+  label: string;
+  tone: 'warn' | 'danger';
+  transferred: boolean;
+};
+
+/** ASCII `¥` + ja-JP grouping (`¥2,000`); `style: 'currency'` would render a full-width `￥`. */
+const yenFormatter = new Intl.NumberFormat('ja-JP');
+
+/** Fixed wording for voided records that carry no purchased quantity. */
+const voidedWithoutQuantityLabels: Readonly<Record<string, string>> = Object.freeze({
+  unavailable: '原记录（无货）已作废',
+  cancelled: '原记录（取消）已作废',
+  done: '原已完成记录已作废',
+});
+
+/**
+ * Describes how a deleted task's recorded purchase was handled (`field_task_remove`):
+ * transferred to the booth's unallocated goods (`warn`) or voided (`danger`).
+ * Returns `null` when the task had no purchase.
+ */
+export function formatRemovedPurchaseAudit(
+  task: Pick<
+    TaskActivitySubject,
+    'hadPurchase' | 'purchaseHandling' | 'removedQuantity' | 'removedAmountMinor' | 'removedResultStatus' | 'transferredToUnallocated'
+  >,
+): RemovedPurchaseAuditView | null {
+  if (task.hadPurchase !== true) return null;
+  const flooredQty = isCount(task.removedQuantity) ? Math.floor(task.removedQuantity) : 0;
+  const qty = flooredQty > 0 ? flooredQty : null;
+  const amountText = isCount(task.removedAmountMinor) && task.removedAmountMinor >= 0
+    ? `¥${yenFormatter.format(task.removedAmountMinor)}` : null;
+
+  if (task.transferredToUnallocated === true) {
+    const subject = qty !== null
+      ? (amountText ? `原已购 ${qty} 件 · ${amountText} ` : `原已购 ${qty} 件`)
+      : (amountText ? `原购买记录 · ${amountText} ` : '原购买记录');
+    return { label: `${subject}已转为摊位未分配商品`, tone: 'warn', transferred: true };
+  }
+
+  const voided = (label: string): RemovedPurchaseAuditView => ({ label, tone: 'danger', transferred: false });
+  if (qty !== null) return voided(amountText ? `原已购 ${qty} 件 · ${amountText} 已作废` : `原已购 ${qty} 件已作废`);
+  const fixed = ownLabel(voidedWithoutQuantityLabels, task.removedResultStatus);
+  if (fixed) return voided(fixed);
+  const statusLabel = ownLabel(ledgerResultLabels, task.removedResultStatus);
+  if (statusLabel) {
+    return voided(amountText ? `原购买记录（${statusLabel}）· ${amountText} 已作废` : `原购买记录（${statusLabel}）已作废`);
+  }
+  return voided(amountText ? `原购买记录 · ${amountText} 已作废` : '原购买记录已作废');
+}
+
+/* --------------------------------------------------------------------------
    Batch preview (multi-task entries)
    -------------------------------------------------------------------------- */
 

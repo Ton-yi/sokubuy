@@ -1,0 +1,226 @@
+/* RouteErrorBoundary 恢复卡片：仅使用 .reb-* 命名空间与 --ui-* OKLCH 令牌。
+   颜色随 [data-ui-resolved-mode] 自动切换，圆角／边框／阴影随 [data-ui-scene] 的 --ui-card-* / --ui-r-* 变化。 */
+
+.reb-root {
+  --reb-tone-bg: var(--ui-warn-bg);
+  --reb-tone-fg: var(--ui-warn-fg);
+  --reb-tone-border: var(--ui-warn-border);
+  --reb-ring-mix: 42%;
+
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  min-inline-size: 0;
+  font-family: var(--ui-font-sans);
+  color: var(--ui-ink);
+}
+
+.reb-root *,
+.reb-root *::before,
+.reb-root *::after {
+  box-sizing: border-box;
+}
+
+.reb-root[data-tone='error'] {
+  --reb-tone-bg: var(--ui-danger-bg);
+  --reb-tone-fg: var(--ui-danger-fg);
+  --reb-tone-border: var(--ui-danger-border);
+}
+
+[data-ui-resolved-mode='dark'] .reb-root,
+.reb-root[data-ui-resolved-mode='dark'] {
+  --reb-ring-mix: 30%;
+}
+
+/* ---------- Page：居中、舒适留白、占满可视高度 ---------- */
+.reb-root[data-variant='page'] {
+  min-block-size: min(72dvh, 520px);
+  padding: clamp(20px, 6vw, 56px) clamp(16px, 5vw, 40px);
+}
+
+/* ---------- Panel：工作区内嵌，不撑开父容器 ---------- */
+.reb-root[data-variant='panel'] {
+  justify-content: stretch;
+  max-inline-size: 100%;
+  margin-block: 8px;
+}
+
+.reb-card {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  inline-size: 100%;
+  max-inline-size: 520px;
+  padding: 30px clamp(18px, 4vw, 28px) 26px;
+  text-align: center;
+  background: var(--ui-card-bg);
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-xl);
+  box-shadow: var(--ui-card-shadow);
+  overflow-wrap: anywhere;
+}
+
+.reb-root[data-variant='panel'] .reb-card {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  justify-items: stretch;
+  column-gap: 14px;
+  max-inline-size: none;
+  padding: var(--ui-density-pad-y) var(--ui-density-pad-x);
+  text-align: start;
+  border-radius: var(--ui-r-lg);
+}
+
+/* ---------- 图示徽章 ---------- */
+.reb-badge {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 52px;
+  block-size: 52px;
+  color: var(--reb-tone-fg);
+  background: var(--reb-tone-bg);
+  border: var(--ui-badge-border-width) solid var(--reb-tone-border);
+  border-radius: var(--ui-r-lg);
+  box-shadow: 0 0 0 5px color-mix(in oklch, var(--reb-tone-bg) var(--reb-ring-mix), transparent);
+}
+
+.reb-badge-icon {
+  inline-size: 24px;
+  block-size: 24px;
+}
+
+.reb-root[data-variant='panel'] .reb-badge {
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: var(--ui-r-md);
+  box-shadow: none;
+}
+
+.reb-root[data-variant='panel'] .reb-badge-icon {
+  inline-size: 19px;
+  block-size: 19px;
+}
+
+[data-ui-scene='expressive'] .reb-badge,
+.reb-root[data-ui-scene='expressive'] .reb-badge {
+  border-radius: var(--ui-r-pill);
+}
+
+.reb-root[data-reloading] .reb-badge-icon {
+  animation: reb-spin 1.1s linear infinite;
+}
+
+@keyframes reb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reb-root[data-reloading] .reb-badge-icon {
+    animation: none;
+  }
+}
+
+/* ---------- 文案 ---------- */
+.reb-body {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.reb-title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: var(--ui-ink);
+}
+
+.reb-root[data-variant='panel'] .reb-title {
+  font-size: 0.975rem;
+}
+
+.reb-description,
+.reb-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--ui-ink-secondary);
+}
+
+.reb-hint {
+  font-size: 0.8125rem;
+  color: var(--ui-ink-muted);
+}
+
+.reb-detail {
+  font-size: 0.8125rem;
+  color: var(--ui-ink-muted);
+  text-align: start;
+}
+
+.reb-detail summary {
+  cursor: pointer;
+  inline-size: fit-content;
+  border-radius: var(--ui-r-xs);
+}
+
+.reb-root[data-variant='page'] .reb-detail summary {
+  margin-inline: auto;
+}
+
+.reb-detail summary:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.reb-detail code {
+  display: block;
+  margin-block-start: 6px;
+  padding: 8px 10px;
+  max-block-size: 9em;
+  overflow: auto;
+  font-family: var(--ui-font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--ui-ink-secondary);
+  background: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+}
+
+/* ---------- 操作列 ---------- */
+.reb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin-block-start: 6px;
+}
+
+.reb-root[data-variant='panel'] .reb-actions {
+  justify-content: flex-start;
+  margin-block-start: 4px;
+}
+
+.reb-button-icon {
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+}
+
+@media (max-width: 480px) {
+  .reb-root[data-variant='page'] .reb-actions > * {
+    flex: 1 1 100%;
+  }
+
+  .reb-root[data-variant='panel'] .reb-card {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 10px;
+  }
+}

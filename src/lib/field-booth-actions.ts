@@ -12,6 +12,41 @@ export type FieldBoothAction = { type: 'mark'; mark: 'partial' | 'unavailable' }
   | { type: 'cancel' } | { type: 'remove' }
   | { type: 'assign'; assigneeIds: string[] };
 
+// Mirrors isTransactedTask in task-management-stage-8l.ts: such tasks need the
+// task-management confirmation (allowTransacted) instead of the field quick remove.
+export function isFieldTaskTransacted(
+  state: Pick<FieldTaskState, 'purchase' | 'boothPurchase' | 'resultStatus' | 'executionStatus'>,
+): boolean {
+  return state.purchase != null
+    || state.boothPurchase != null
+    || state.resultStatus !== 'not_recorded'
+    || state.executionStatus === 'done';
+}
+
+export type FieldBoothQuickRemoveState =
+  | { allowed: true; reason: null; message: null }
+  | { allowed: false; reason: 'missing' | 'settlement_locked' | 'pending_allocation' | 'transacted'; message: string };
+
+export function inspectFieldBoothQuickRemove(
+  taskStates: readonly (FieldTaskState | undefined)[],
+): FieldBoothQuickRemoveState {
+  if (!taskStates.length || taskStates.some(state => state === undefined)) {
+    return { allowed: false, reason: 'missing', message: '任务状态尚未同步，请刷新摊位后再试。' };
+  }
+  const states = taskStates as readonly FieldTaskState[];
+  if (states.some(state => state.settlementFrozen || state.settlementLocationLocked)) {
+    return { allowed: false, reason: 'settlement_locked', message: '此摊位受结算保护，无法删除。请到「对照」核对。' };
+  }
+  if (states.some(state => state.boothPurchase?.pendingAllocation)) {
+    return { allowed: false, reason: 'pending_allocation',
+      message: '此摊位有待分配购买记录，请到「任务管理」确认处理方式后再删除，或到「对照」分配。' };
+  }
+  if (states.some(isFieldTaskTransacted)) {
+    return { allowed: false, reason: 'transacted', message: '此摊位已有购买或执行记录，请到「任务管理」进行二次确认删除。' };
+  }
+  return { allowed: true, reason: null, message: null };
+}
+
 export function displayBoothCompletions(states: ReadonlyMap<string, FieldTaskState>, groups: ReadonlyMap<string, FieldBoothTodo>,
   attempts: ReadonlyMap<string, Pick<BoothCompletionAttempt, 'rows' | 'states' | 'target' | 'completed' | 'rejected' | 'acknowledged' | 'confirmedVersions'>>) {
   if (!attempts.size) return states;
@@ -58,7 +93,7 @@ export async function executeFieldBoothAction(
   if (isConflictCode(error?.code)) throw new FieldWriteRejectedError('摊位的任务或状态已变化，请刷新后核对。');
   if (error?.code === '42501') throw new FieldWriteRejectedError('当前账号或所选成员无法操作这个摊位。');
   if (error?.code === '23514' && action.type === 'remove') {
-    throw new FieldWriteRejectedError('该摊位有受结算保护或仍待分配的记录，暂时无法删除。');
+    throw new FieldWriteRejectedError('该摊位已有购买或执行记录、受结算保护或仍待分配，请到「任务管理」二次确认删除或到「对照」核对。');
   }
   if (error?.code === '22023' && action.type === 'complete_purchase') {
     throw new FieldWriteRejectedError('请刷新页面或等待服务端更新后再完成摊位。');
