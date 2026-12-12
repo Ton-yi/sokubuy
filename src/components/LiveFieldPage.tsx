@@ -106,7 +106,7 @@ import { useBoothProductEdits } from './useBoothProductEdits.ts';
 import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
 import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, stepBoothProductQuantity, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
 import { matchBoothReceiptProduct, type BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
-import { displayBoothCompletions, executeFieldBoothAction, type FieldBoothAction } from '../lib/field-booth-actions.ts';
+import { displayBoothCompletions, executeFieldBoothAction, inspectFieldBoothQuickRemove, type FieldBoothAction } from '../lib/field-booth-actions.ts';
 import FieldSettlementReview, { FieldAllocationDrawer, FieldSingleReconciliationDrawer, MobileReconciliationPanel } from './FieldSettlementReview.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
 import FieldPurchaseFilterMenu from './FieldPurchaseFilterMenu.tsx';
@@ -3083,12 +3083,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
           actions.push({ label: '添加临时订单', icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' });} });
         }
-        if (!compactMapDetail) actions.push({ label: '删除该摊位', icon: Trash2,
-          disabled: busy || members.some(row => {
-            const state = states.get(row.taskId);
-            return !state || state.settlementFrozen || state.settlementLocationLocked || state.boothPurchase?.pendingAllocation;
-          }),
-          onSelect: () => { void groupAction(detailGroup, { type: 'remove' }); } });
+        if (!compactMapDetail) {
+          const quickRemove = inspectFieldBoothQuickRemove(members.map(row => states.get(row.taskId)));
+          const viaTaskManagement = !quickRemove.allowed && (quickRemove.reason === 'transacted' || quickRemove.reason === 'pending_allocation');
+          actions.push({ label: viaTaskManagement ? '删除该摊位（请到任务管理）' : '删除该摊位', icon: Trash2,
+            disabled: busy || !quickRemove.allowed,
+            title: quickRemove.message ?? undefined,
+            onSelect: () => {
+              if (!quickRemove.allowed) return;
+              void groupAction(detailGroup, { type: 'remove' });
+            } });
+        }
       }
       header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
         subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
@@ -3211,6 +3216,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           lockLocation={locationItems.some(item => states.get(item.taskId)?.settlementFrozen || states.get(item.taskId)?.settlementLocationLocked)}
           boothCode={sheet.mode === 'day' ? undefined : locationRows[0].boothCode}
           images={sheet.mode === 'task' ? taskProductImages(locationRows[0]) : undefined} allowRemove={sheet.mode === 'booth'}
+          removeBlockedReason={(() => {
+            if (sheet.mode !== 'booth') return undefined;
+            const locationRemoveGuard = inspectFieldBoothQuickRemove(locationItems.map(item => states.get(item.taskId)));
+            return !locationRemoveGuard.allowed && locationRemoveGuard.reason !== 'settlement_locked' ? locationRemoveGuard.message : undefined;
+          })()}
           onCancel={closeEntry} onSaved={type => {
             setSelected(null);
             setNotice({ body: type === 'remove' ? '摊位已移出当前清单。' : '任务调整已保存。' });

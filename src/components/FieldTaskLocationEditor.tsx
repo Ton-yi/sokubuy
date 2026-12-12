@@ -20,6 +20,7 @@ type Props = FieldTaskLocationScope & {
   lockLocation?: boolean;
   lockedDates?: readonly (string | null)[];
   allowRemove?: boolean;
+  removeBlockedReason?: string;
   saveDisabled?: boolean;
   onSaved: (type: FieldTaskLocationCommand['type']) => void;
   onCancel: () => void;
@@ -78,7 +79,7 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId, la
   </>;
 }
 
-export default function FieldTaskLocationEditor({ items, sourceDay, dates, boothCode, images, allowRemove, lockLocation, lockedDates, saveDisabled,
+export default function FieldTaskLocationEditor({ items, sourceDay, dates, boothCode, images, allowRemove, removeBlockedReason, lockLocation, lockedDates, saveDisabled,
   client, teamId, eventId, userId, onSaved, onCancel, onDirtyChange }: Props) {
   const scope = { client, teamId, eventId, userId };
   const [initialItems] = useState(items);
@@ -119,7 +120,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   }
 
   async function submit(type: FieldTaskLocationCommand['type']) {
-    if (saveDisabled || request.current || !withinLimit || (stale && !attempt.current) || (type === 'remove' && lockLocation)
+    if (saveDisabled || request.current || !withinLimit || (stale && !attempt.current) || (type === 'remove' && (lockLocation || Boolean(removeBlockedReason)))
       || (type === 'relocate' && (!changed || targetLocked || (!lockLocation && boothCode !== undefined && !code.trim())))) return;
     const command: FieldTaskLocationCommand = { type, items: initialItems };
     if (type === 'relocate') {
@@ -197,16 +198,18 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     </section>}
     {stale && <p className="field-notice" role="status">任务有更新。若上次保存结果未知，可重试原提交。</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
+    {allowRemove && !lockLocation && removeBlockedReason && <p className="field-notice" role="status">{removeBlockedReason}</p>}
     {removing ? <div className="field-task-location-remove">
       <p>删除这个摊位的 {items.length} 项任务？购买与操作历史仍可追溯。</p>
-      <button type="button" className="secondary" disabled={saveDisabled || busy || (stale && !attempt.current)} onClick={() => void submit('remove')}>确认删除</button>
+      <button type="button" className="secondary" disabled={saveDisabled || busy || (stale && !attempt.current) || Boolean(removeBlockedReason)}
+        onClick={() => void submit('remove')}>确认删除</button>
       <button type="button" className="text-button" disabled={busy} onClick={() => setRemoving(false)}>取消删除</button>
     </div> : <div className="live-field-detail-actions">
       <button type="submit" className="field-primary" disabled={saveDisabled || busy || !changed || targetLocked || !withinLimit || (stale && !attempt.current)}>
         {busy ? '正在保存…' : '保存调整'}</button>
       <button type="button" className="secondary" disabled={busy} onClick={onCancel}>返回</button>
-      {allowRemove && !lockLocation && <button type="button" className="text-button field-task-location-delete" disabled={saveDisabled || busy || !withinLimit || stale}
-        onClick={() => setRemoving(true)}>删除摊位</button>}
+      {allowRemove && !lockLocation && <button type="button" className="text-button field-task-location-delete" disabled={saveDisabled || busy || !withinLimit || stale || Boolean(removeBlockedReason)}
+        title={removeBlockedReason || undefined} onClick={() => setRemoving(true)}>删除摊位</button>}
     </div>}
   </form>;
 }
