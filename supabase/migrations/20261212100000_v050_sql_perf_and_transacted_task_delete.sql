@@ -85,6 +85,9 @@ create index if not exists booth_tasks_active_page_idx
   on public.booth_tasks (team_id, event_id, id)
   where archived_at is null;
 
+alter table private.field_booth_purchase_receipts
+  add column if not exists expense_retained boolean not null default false;
+
 alter table private.field_booth_unallocated_items
   add column if not exists active boolean not null default true;
 
@@ -1504,14 +1507,19 @@ begin
     update private.field_booth_purchase_members set active = false
     where active and task_id = any(expected_ids)
     returning receipt_id, product_key
+  ),
+  clear_unalloc as (
+    update private.field_booth_unallocated_items u set active = false
+    where u.active
+      and (u.receipt_id, u.product_key) in (select distinct receipt_id, product_key from deactivated)
+      and not exists (
+        select 1 from private.field_booth_purchase_members m
+        where m.receipt_id = u.receipt_id and m.product_key = u.product_key and m.active
+      )
   )
-  update private.field_booth_unallocated_items u set active = false
-  where u.active
-    and (u.receipt_id, u.product_key) in (select distinct receipt_id, product_key from deactivated)
-    and not exists (
-      select 1 from private.field_booth_purchase_members m
-      where m.receipt_id = u.receipt_id and m.product_key = u.product_key and m.active
-    );
+  update private.field_booth_purchase_receipts r set expense_retained = false
+  where r.expense_retained
+    and r.id in (select distinct receipt_id from deactivated);
   insert into private.field_booth_purchase_receipts(team_id, event_id, event_day, booth_group_id, hall_id, booth_code, actor_id, outcome, amount_minor, note, products, image_paths, amount_source)
     values (p_team_id, p_event_id, anchor.event_day, anchor.booth_group_id, anchor.hall_id, anchor.booth_code, actor, mode, total, note, priced_products, saved_paths, source) returning * into receipt;
 
@@ -1657,7 +1665,8 @@ begin
   end if;
   response := private.booth_operation_replay(p_team_id, p_event_id, p_operation_id, actor, kind, digest);
   if response is not null then return response; end if;
-  if not exists (select 1 from private.field_booth_purchase_members m where m.receipt_id = r.id and m.active)
+  if not (r.has_booth_expense and r.expense_retained)
+    and not exists (select 1 from private.field_booth_purchase_members m where m.receipt_id = r.id and m.active)
     and not exists (select 1 from private.field_booth_unallocated_items u where u.receipt_id = r.id and u.active) then
     raise exception 'Receipt replaced.' using errcode = 'PT409';
   end if;
@@ -1841,7 +1850,8 @@ begin
       and (v_full or r.event_day = any(v_allowed_days))
       and (p_event_day is null or r.event_day = p_event_day)
       and (
-        exists (select 1 from private.field_booth_purchase_members m where m.receipt_id = r.id and m.active)
+        (r.has_booth_expense and r.expense_retained)
+        or exists (select 1 from private.field_booth_purchase_members m where m.receipt_id = r.id and m.active)
         or exists (select 1 from private.field_booth_unallocated_items u where u.receipt_id = r.id and u.active)
       );
 
@@ -2232,7 +2242,8 @@ begin
   where r.has_booth_expense and (r.team_id, r.event_id) = (p_team_id, p_event_id)
     and (v_full or r.event_day = any(v_allowed_days))
     and (
-      exists (select 1 from private.field_booth_purchase_members m where m.receipt_id = r.id and m.active)
+      (r.has_booth_expense and r.expense_retained)
+      or exists (select 1 from private.field_booth_purchase_members m where m.receipt_id = r.id and m.active)
       or exists (select 1 from private.field_booth_unallocated_items u where u.receipt_id = r.id and u.active)
     );
 
@@ -2430,6 +2441,15 @@ begin
   for update;
 
   if found and v_existing.active then
+    if (
+      select x.action
+      from private.field_booth_unallocated_reviews x
+      where x.unallocated_id = v_existing.id
+      order by x.revision desc
+      limit 1
+    ) = 'propose' then
+      raise exception 'Resolve the pending unallocated item correction proposal before transferring more copies.' using errcode = '23514';
+    end if;
     v_was_active := true;
     v_new_qty := v_existing.quantity + p_qty;
     v_new_amount := case
@@ -2619,6 +2639,8 @@ declare
   v_acc_qty integer;
   v_acc_amount bigint;
   v_acc_unit bigint;
+  v_has_other_receipt_members boolean;
+  v_expense_amount bigint;
 begin
   if p_operation_id is null or jsonb_typeof(p_command) is distinct from 'object'
     or v_type is null or v_type not in ('relocate', 'remove', 'images', 'edit')
@@ -2845,6 +2867,21 @@ begin
       where m.task_id = v_task.id and m.active
       for update;
 
+      v_receipt := null;
+      if v_active_member.receipt_id is not null then
+        select * into strict v_receipt
+        from private.field_booth_purchase_receipts r
+        where r.id = v_active_member.receipt_id
+        for update;
+        if not private.can_operate_event_day(p_team_id, p_event_id, v_actor, v_receipt.event_day) then
+          raise exception 'The activity day of the purchase receipt is unavailable.' using errcode = '42501';
+        end if;
+        if private.field_settlement_day_frozen(p_team_id, p_event_id, v_receipt.event_day)
+          or private.field_settlement_pending_arrival(p_team_id, p_event_id, v_task.id, v_receipt.event_day) then
+          raise exception 'This activity day has an immutable settlement. Submit a formal correction.' using errcode = '23514';
+        end if;
+      end if;
+
       v_latest_purchase := null;
       select p.* into v_latest_purchase
       from public.purchase_records p
@@ -2879,11 +2916,6 @@ begin
 
         if v_active_member.receipt_id is not null and v_active_member.quantity is null then
           -- Pending shortage booth receipt member: settle before archiving so pending move guard stays intact for relocate/edit.
-          select * into strict v_receipt
-          from private.field_booth_purchase_receipts r
-          where r.id = v_active_member.receipt_id
-          for update;
-
           update private.field_booth_purchase_members
           set active = false
           where receipt_id = v_receipt.id and task_id = v_task.id;
@@ -2960,11 +2992,6 @@ begin
         elsif v_active_member.receipt_id is not null
           and (v_latest_purchase.id is null or v_active_member.purchase_id = v_latest_purchase.id) then
           -- Allocated booth receipt member
-          select * into strict v_receipt
-          from private.field_booth_purchase_receipts r
-          where r.id = v_active_member.receipt_id
-          for update;
-
           update private.field_booth_purchase_members
           set active = false
           where receipt_id = v_receipt.id and task_id = v_task.id;
@@ -3088,6 +3115,32 @@ begin
         else
           -- Marked done or recorded result without any purchase record / receipt member
           v_removed_status := coalesce(nullif(v_task.result_status, 'not_recorded'), 'done');
+        end if;
+
+        if v_active_member.receipt_id is not null and v_receipt.has_booth_expense then
+          select exists (
+            select 1 from private.field_booth_purchase_members x
+            where x.receipt_id = v_receipt.id and x.active
+          ) into v_has_other_receipt_members;
+          if not v_has_other_receipt_members then
+            select coalesce(
+              (select x.amount_minor from private.field_booth_expense_reviews x
+               where x.receipt_id = v_receipt.id and x.action = 'confirm'
+               order by x.revision desc limit 1),
+              v_receipt.amount_minor
+            ) into v_expense_amount;
+            if v_purchase_handling = 'to_unallocated' then
+              update private.field_booth_purchase_receipts
+              set expense_retained = true, revision = revision + 1
+              where id = v_receipt.id;
+            end if;
+            if v_expense_amount is not null then
+              v_removed_amount := case
+                when coalesce(v_removed_qty, 0) = 0 then v_expense_amount
+                else coalesce(v_removed_amount, 0) + v_expense_amount
+              end;
+            end if;
+          end if;
         end if;
 
         v_change := v_change || jsonb_build_object(

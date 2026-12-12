@@ -829,6 +829,163 @@ begin
   reset role;
 end $hard_locks$;
 
+do $review_booth_expense_closure$
+declare
+  s pg_temp.scenarios;
+  task uuid;
+  receipt uuid;
+  item jsonb;
+  line jsonb;
+  snapshot jsonb;
+  report jsonb;
+  formal jsonb;
+begin
+  -- P1a: deleting the last member of a has_booth_expense receipt with to_unallocated retains the fee for reconciliation & formal freeze without creating a 0-qty unallocated row.
+  s := pg_temp.make_scenario('booth expense to_unallocated');
+  set local role authenticated;
+  task := pg_temp.add_task(s, s.b1, 'Alice', 1);
+  receipt := pg_temp.receipt(s, array[task], 0, 800, 'unavailable');
+  item := pg_temp.remove_task(s, task, 'to_unallocated');
+  assert item @> jsonb_build_object(
+    'taskLabel', 'Book', 'hadPurchase', true, 'purchaseHandling', 'to_unallocated',
+    'removedQuantity', 0, 'removedAmountMinor', 800, 'transferredToUnallocated', false
+  ), 'to_unallocated booth expense audit mismatch: ' || item::text;
+  reset role;
+  assert (select has_booth_expense and expense_retained from private.field_booth_purchase_receipts where id = receipt),
+    'Booth expense receipt must be marked expense_retained on to_unallocated';
+  assert not exists (select 1 from private.field_booth_purchase_members where receipt_id = receipt and active);
+  assert not exists (select 1 from private.field_booth_unallocated_items where receipt_id = receipt),
+    'Zero-quantity booth expense must not create an unallocated merchandise row';
+  set local role authenticated;
+  snapshot := public.field_snapshot(s.team, s.event_id);
+  report := public.field_reconciliation_report(s.team, s.event_id, s.day1);
+  assert (snapshot->>'knownTotalMinor')::int = 800 and snapshot->'unallocatedItems' = '[]'::jsonb
+    and snapshot->'boothExpenses' = jsonb_build_array(jsonb_build_object('receiptId', receipt, 'eventDay', s.day1, 'amountMinor', 800)),
+    'Retained booth expense missing from snapshot';
+  select l into strict line from jsonb_array_elements(report->'lines') l where l->>'boothExpenseId' = receipt::text;
+  assert line->>'actualMinor' = '800', 'Retained booth expense missing from reconciliation';
+  perform pg_temp.confirm_line(s, line);
+  formal := public.field_formal_settlement_report(s.team, s.event_id, s.day1);
+  formal := public.field_formal_settlement_command(s.team, s.event_id, gen_random_uuid(), jsonb_build_object(
+    'type', 'freeze', 'day', s.day1, 'expectedRevision', formal->>'revision'));
+  formal := public.field_formal_settlement_report(s.team, s.event_id, s.day1);
+  assert formal->'version'->>'actualMinor' = '800', 'Retained booth expense must be frozen into formal settlement';
+  reset role;
+
+  -- P1b: deleting the last member of a has_booth_expense receipt with void drops it from reconciliation but logs the true 800 fee in audit.
+  s := pg_temp.make_scenario('booth expense void audit');
+  set local role authenticated;
+  task := pg_temp.add_task(s, s.b1, 'Alice', 1);
+  receipt := pg_temp.receipt(s, array[task], 0, 800, 'unavailable');
+  item := pg_temp.remove_task(s, task, 'void');
+  assert item @> jsonb_build_object(
+    'taskLabel', 'Book', 'hadPurchase', true, 'purchaseHandling', 'void',
+    'removedQuantity', 0, 'removedAmountMinor', 800, 'transferredToUnallocated', false
+  ), 'void booth expense audit must record actual fee amount: ' || item::text;
+  assert public.field_reconciliation_report(s.team, s.event_id, s.day1)->'lines' = '[]'::jsonb;
+  assert public.field_snapshot(s.team, s.event_id) @> '{"boothExpenses":[],"unallocatedItems":[],"knownTotalMinor":0}'::jsonb;
+  reset role;
+  assert (select has_booth_expense and not expense_retained from private.field_booth_purchase_receipts where id = receipt);
+end $review_booth_expense_closure$;
+
+do $review_cross_day_receipt_guard$
+declare
+  s pg_temp.scenarios := pg_temp.make_scenario('cross day receipt guard');
+  day2_runner uuid := gen_random_uuid();
+  moved uuid;
+  stay uuid;
+  receipt uuid;
+  purchase uuid;
+  line jsonb;
+  formal jsonb;
+  mode text;
+begin
+  insert into auth.users(id) values (day2_runner);
+  insert into public.team_members(team_id, user_id, role, membership_kind, display_name)
+    values (s.team, day2_runner, 'member', 'event_guest', 'Day2Runner');
+  insert into private.event_day_members(team_id, event_id, user_id, day)
+    values (s.team, s.event_id, day2_runner, s.day2);
+
+  set local role authenticated;
+  perform pg_temp.actor(s.owner_id);
+  moved := pg_temp.add_task(s, s.b1, 'Alice', 1);
+  receipt := pg_temp.receipt(s, array[moved], 1, 500, 'purchased');
+  -- Relocate the Day 1 purchased task to Day 2 while Day 1 is still open, then add a Day 1 task so Day 1 can be frozen cleanly.
+  perform pg_temp.location(s, moved, jsonb_build_object('type', 'relocate', 'targetBoothId', s.b2));
+  stay := pg_temp.add_task(s, s.b1, 'Bob', 1);
+  purchase := pg_temp.record_task(s, stay, 'purchased');
+
+  -- Day-2-only member cannot mutate a Day 1 receipt when removing on Day 2.
+  perform pg_temp.actor(day2_runner);
+  foreach mode in array array['void', 'to_unallocated'] loop
+    perform pg_temp.reject_location(s, moved, jsonb_build_object('type', 'remove', 'allowTransacted', true, 'purchaseHandling', mode), '42501');
+  end loop;
+
+  -- Freeze Day 1 while Day 2 stays open.
+  perform pg_temp.actor(s.owner_id);
+  select l into strict line from jsonb_array_elements(public.field_reconciliation_report(s.team, s.event_id, s.day1)->'lines') l
+    where l->>'purchaseId' = purchase::text;
+  perform pg_temp.confirm_line(s, line);
+  formal := public.field_formal_settlement_report(s.team, s.event_id, s.day1);
+  perform public.field_formal_settlement_command(s.team, s.event_id, gen_random_uuid(), jsonb_build_object(
+    'type', 'freeze', 'day', s.day1, 'expectedRevision', formal->>'revision'));
+
+  -- Full-event owner cannot remove moved task on open Day 2 because its receipt belongs to frozen Day 1.
+  foreach mode in array array['void', 'to_unallocated'] loop
+    perform pg_temp.reject_location(s, moved, jsonb_build_object('type', 'remove', 'allowTransacted', true, 'purchaseHandling', mode), '23514');
+  end loop;
+  reset role;
+  assert (select archived_at is null from public.booth_tasks where id = moved);
+  assert (select active from private.field_booth_purchase_members where receipt_id = receipt and task_id = moved);
+  assert not exists (select 1 from private.field_booth_unallocated_items where receipt_id = receipt);
+end $review_cross_day_receipt_guard$;
+
+do $review_unallocated_pending_propose_guard$
+declare
+  s pg_temp.scenarios := pg_temp.make_scenario('unallocated pending propose');
+  alice uuid;
+  bob uuid;
+  receipt uuid;
+  line jsonb;
+  unalloc_id uuid;
+begin
+  set local role authenticated;
+  alice := pg_temp.add_task(s, s.b1, 'Alice', 1);
+  bob := pg_temp.add_task(s, s.b1, 'Bob', 1);
+  receipt := pg_temp.receipt(s, array[alice, bob], 2, 1000, 'purchased');
+  -- First to_unallocated removal creates an active unallocated item (qty 1, 500 minor) while Bob remains active.
+  perform pg_temp.remove_task(s, alice, 'to_unallocated');
+  select l into strict line from jsonb_array_elements(public.field_reconciliation_report(s.team, s.event_id, s.day1)->'lines') l
+    where l ? 'unallocatedItemId';
+  unalloc_id := (line->>'unallocatedItemId')::uuid;
+  assert (line->>'quantity')::int = 1 and line->>'actualMinor' = '500';
+
+  -- Submit an unconfirmed correction proposal on the active unallocated item.
+  perform public.field_reconciliation_command(s.team, s.event_id, gen_random_uuid(), jsonb_build_object(
+    'type', 'propose', 'taskId', unalloc_id, 'purchaseId', receipt, 'reviewRevision', line->'reviewRevision',
+    'quantity', 2, 'unitPriceMinor', 500, 'cancelled', false, 'note', 'Found extra copy'));
+
+  -- Transferring Bob's copy into the same active unallocated item while a proposal is pending must fail with 23514.
+  perform pg_temp.reject_location(s, bob, jsonb_build_object(
+    'type', 'remove', 'allowTransacted', true, 'purchaseHandling', 'to_unallocated'), '23514');
+  reset role;
+  assert (select archived_at is null from public.booth_tasks where id = bob);
+  assert (select quantity = 1 and amount_minor = 500 and active from private.field_booth_unallocated_items where id = unalloc_id);
+
+  -- Confirming the pending proposal unblocks subsequent to_unallocated accumulation (2 confirmed + 1 transferred = 3).
+  set local role authenticated;
+  select l into strict line from jsonb_array_elements(public.field_reconciliation_report(s.team, s.event_id, s.day1)->'lines') l
+    where l->>'unallocatedItemId' = unalloc_id::text;
+  assert (line->'proposal'->>'quantity')::int = 2;
+  perform pg_temp.confirm_line(s, line);
+  perform pg_temp.remove_task(s, bob, 'to_unallocated');
+  select l into strict line from jsonb_array_elements(public.field_reconciliation_report(s.team, s.event_id, s.day1)->'lines') l
+    where l->>'unallocatedItemId' = unalloc_id::text;
+  assert (line->>'quantity')::int = 3 and line->>'actualMinor' = '1500',
+    'Accumulated unallocated item after proposal confirm mismatch: ' || line::text;
+  reset role;
+end $review_unallocated_pending_propose_guard$;
+
 select metric,round(ms,2) as elapsed_ms from pg_temp.timings order by metric;
 select 'Large-map RPCs and transacted deletion ledger verified' as verification;
 rollback;
