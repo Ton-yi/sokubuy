@@ -11,6 +11,7 @@ import {
 import { readFieldRouteStops, type FieldRouteScope, type FieldRouteStop } from './field-route.ts';
 import { operationId } from './id.ts';
 import { isAccountId } from './team-members.ts';
+import { isAccessLostError } from './field-sync-watermarks.ts';
 
 // Stable 128-bit FNV-1a fingerprint with UUID version/variant bits. The server
 // uses the original client key for idempotency and resolves actual UUID collisions.
@@ -115,8 +116,10 @@ export type FieldCloudRouteOptions = FieldRouteScope & {
   activeRouteId?: string;
   onRouteVanished?(routeId: string): void;
   onAccessDenied?(): void;
+  onAccessLost?(): void;
   onPersonalDefaultStyle?(style: FieldRouteArrowStyle): void;
   enabled?: boolean;
+  polling?: boolean;
 };
 
 type Failure = { ok: false; code?: string; message: string };
@@ -144,6 +147,8 @@ type Session = {
   reread: boolean;
   sequence: number;
   migrated: boolean;
+  accessLost: boolean;
+  stopPolling?: () => void;
   attempts: Map<string, { payload: string; id: string }>;
   selfDeletedIds: Set<string>;
 };
@@ -192,7 +197,7 @@ function versionArg(version?: string) {
 }
 
 export function useFieldCloudRoutes(client: SupabaseClient | undefined, options: FieldCloudRouteOptions) {
-  const { teamId, eventId, userId, eventDay, projectRef, enabled = true } = options;
+  const { teamId, eventId, userId, eventDay, projectRef, enabled = true, polling = true } = options;
   const scope = useMemo(() => ({ teamId, eventId, userId, eventDay, projectRef, client, enabled }),
     [teamId, eventId, userId, eventDay, projectRef, client, enabled]);
   const currentOptions = useRef(options);
@@ -201,31 +206,36 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
   const [readyScope, setReadyScope] = useState<typeof scope>();
   const [unavailableScope, setUnavailableScope] = useState<typeof scope>();
   const [state, setState] = useState<{ scope: typeof scope; snapshot: FieldCloudRoutesSnapshot; loading: boolean;
-    saving: boolean; error?: string; vanishedRouteId?: string }>();
+    saving: boolean; error?: string; vanishedRouteId?: string; accessLost?: boolean }>();
   const current = state?.scope === scope ? state : undefined;
   const snapshot = current?.snapshot ?? empty;
 
   const denyAccess = useCallback((live: Session, message: string) => {
-    const { activeRouteId, onRouteVanished, onAccessDenied } = currentOptions.current;
+    const { activeRouteId, onRouteVanished, onAccessDenied, onAccessLost } = currentOptions.current;
+    live.accessLost = true;
+    live.reread = false;
+    live.stopPolling?.();
     live.snapshot = empty;
     setReadyScope(undefined);
     setUnavailableScope(undefined);
-    setState({ scope, snapshot: empty, loading: false, saving: false, error: message, vanishedRouteId: activeRouteId });
+    setState({ scope, snapshot: empty, loading: false, saving: false, error: message, vanishedRouteId: activeRouteId, accessLost: true });
     if (activeRouteId) onRouteVanished?.(activeRouteId);
     onAccessDenied?.();
+    onAccessLost?.();
   }, [scope]);
 
   const refresh = useCallback(async () => {
     const live = session.current;
-    if (!live || live.scope !== scope) return;
+    if (!live || live.scope !== scope || live.life.signal.aborted) return;
     if (live.reading || live.writing) { live.reread = true; return; }
     live.reading = true;
     live.reread = false;
     const sequence = live.sequence;
-    const valid = () => session.current === live && live.sequence === sequence;
+    const valid = () => session.current === live && live.sequence === sequence && !live.life.signal.aborted;
     try {
       let next = await readSnapshot(live);
       if (!valid()) return;
+      live.accessLost = false;
       setUnavailableScope(undefined);
       const opts = currentOptions.current;
       if (!live.migrated && opts.mapIds && await migrate(live, projectRef, opts.mapIds, next.personalDefaultStyle ?? opts.personalDefaultStyle)) {
@@ -237,7 +247,7 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
       live.selfDeletedIds.clear();
       live.snapshot = next;
       setReadyScope(scope);
-      setState(old => ({ scope, snapshot: next, loading: false, saving: false,
+      setState(old => ({ scope, snapshot: next, loading: false, saving: false, accessLost: false,
         vanishedRouteId: vanished ? activeRouteId : old?.scope === scope ? old.vanishedRouteId : undefined }));
       if (vanished && activeRouteId) onRouteVanished?.(activeRouteId);
       if (next.personalDefaultStyle && !isFieldRouteArrowStyleEqual(next.personalDefaultStyle, currentOptions.current.personalDefaultStyle)) {
@@ -250,42 +260,63 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
         live.snapshot = empty;
         setReadyScope(undefined);
         setUnavailableScope(scope);
-        setState({ scope, snapshot: empty, loading: false, saving: false });
-      } else if (problem.code === '42501' || problem.code === 'SESSION_CHANGED') denyAccess(live, problem.message);
-      else setState({ scope, snapshot: live.snapshot, loading: false, saving: false, error: problem.message });
+        setState({ scope, snapshot: empty, loading: false, saving: false, accessLost: false });
+      } else if (problem.code === '42501' || problem.code === 'SESSION_CHANGED' || isAccessLostError(cause)) {
+        denyAccess(live, problem.message);
+      } else {
+        setState({ scope, snapshot: live.snapshot, loading: false, saving: false, error: problem.message, accessLost: false });
+      }
     } finally {
       live.reading = false;
-      if (session.current === live && live.reread && !live.writing) void refresh();
+      if (session.current === live && !live.accessLost && !live.life.signal.aborted && live.reread && !live.writing) void refresh();
     }
   }, [scope, projectRef, denyAccess]);
 
   useEffect(() => {
     if (!enabled || !client || !isAccountId(userId)) return;
     const live: Session = { client, scope, life: new AbortController(), snapshot: empty, reading: false, writing: false,
-      reread: false, sequence: 0, migrated: false, attempts: new Map(), selfDeletedIds: new Set() };
+      reread: false, sequence: 0, migrated: false, accessLost: false, attempts: new Map(), selfDeletedIds: new Set() };
     session.current = live;
-    setState({ scope, snapshot: empty, loading: true, saving: false });
-    void refresh();
-    let debounce: ReturnType<typeof setTimeout>;
-    const notify = () => { clearTimeout(debounce); debounce = setTimeout(() => void refresh(), 150); };
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let stopped = false;
+    const notify = () => {
+      if (stopped || live.accessLost) return;
+      clearTimeout(debounce);
+      debounce = setTimeout(() => void refresh(), 150);
+    };
+    const foreground = () => { if (!stopped && !live.accessLost && !document.hidden) notify(); };
     const channel = client.channel(`field-routes:${eventId}:${operationId()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'field_routes', filter: `event_id=eq.${eventId}` }, notify)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'field_route_changes', filter: `event_id=eq.${eventId}` }, notify)
       .subscribe(status => { if (status === 'SUBSCRIBED') notify(); });
-    const foreground = () => { if (!document.hidden) notify(); };
-    const timer = setInterval(() => void refresh(), 30_000);
-    document.addEventListener('visibilitychange', foreground);
-    window.addEventListener('online', notify);
-    return () => {
-      session.current = null;
-      live.life.abort();
+    const stopPolling = () => {
+      if (stopped) return;
+      stopped = true;
       clearTimeout(debounce);
-      clearInterval(timer);
+      debounce = undefined;
+      if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
       document.removeEventListener('visibilitychange', foreground);
       window.removeEventListener('online', notify);
       void client.removeChannel(channel);
     };
-  }, [scope, client, enabled, eventId, userId, refresh]);
+    live.stopPolling = stopPolling;
+    setState({ scope, snapshot: empty, loading: true, saving: false, accessLost: false });
+    if (polling) {
+      timer = setInterval(() => { if (!stopped && !live.accessLost) void refresh(); }, 30_000);
+    }
+    document.addEventListener('visibilitychange', foreground);
+    window.addEventListener('online', notify);
+    void refresh();
+    return () => {
+      session.current = null;
+      live.life.abort();
+      stopPolling();
+    };
+  }, [scope, client, enabled, polling, eventId, userId, refresh]);
 
   // Undefined means the map directory is still loading. Never seal an unexamined day.
   const mapKey = options.mapIds && JSON.stringify([...options.mapIds].sort());
@@ -295,7 +326,7 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
 
   async function mutate<T>(work: (live: Session) => Promise<T>): Promise<{ ok: true; value: T } | Failure> {
     const live = session.current;
-    if (!live || live.scope !== scope || live.writing) return { ok: false, message: '请稍后重试。' };
+    if (!live || live.scope !== scope || live.writing || live.accessLost) return { ok: false, message: '请稍后重试。' };
     live.writing = true;
     live.sequence++;
     const previous = live.snapshot;
@@ -317,7 +348,7 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
       return problem;
     } finally {
       live.writing = false;
-      if (session.current === live) void refresh();
+      if (session.current === live && !live.life.signal.aborted) void refresh();
     }
   }
 
@@ -378,6 +409,7 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
       style: parseFieldRouteArrowStyle(options.personalDefaultStyle) };
   }
   return { ...snapshot, ready: readyScope === scope, unavailable: unavailableScope === scope,
+    accessLost: Boolean(current?.accessLost),
     loading: current?.loading ?? Boolean(enabled && client && isAccountId(userId)), saving: current?.saving ?? false,
     error: current?.error, vanishedRouteId: current?.vanishedRouteId, refresh, saveRoute, deleteRoute, togglePersonalStyle, createDraft,
     duplicateDraft: (route: FieldSavedRoute, visibility: 'shared' | 'private' = 'shared') =>

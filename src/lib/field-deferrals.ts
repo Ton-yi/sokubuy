@@ -5,6 +5,7 @@ import type { CloudDemandTask } from './cloud-demand.ts';
 import { operationId } from './id.ts';
 import { checkBoothPurchaseDraft, hasCompletedPurchase } from './field-booth-outbox.ts';
 import type { FieldTaskState } from './field-operations.ts';
+import { isAccessLostError } from './field-sync-watermarks.ts';
 
 export type FieldDeferralScope = { teamId: string; eventId: string; userId: string };
 export type FieldDeferralAudience = { kind: 'self' } | { kind: 'all' }
@@ -248,11 +249,13 @@ function decodeSnapshot(value: unknown, scope: FieldDeferralScope): FieldDeferra
 class DeferralError extends Error {
   readonly definitive: boolean;
   readonly accessLost: boolean;
+  readonly code?: string;
 
-  constructor(message: string, definitive: boolean, accessLost = false) {
+  constructor(message: string, definitive: boolean, accessLost = false, code?: string) {
     super(message);
     this.definitive = definitive;
     this.accessLost = accessLost;
+    this.code = code;
   }
 }
 
@@ -288,7 +291,7 @@ export async function requestSnapshot(client: SupabaseClient, scope: FieldDeferr
     : client.rpc('get_field_booth_deferrals', { p_team_id: scope.teamId, p_event_id: scope.eventId });
   const { data, error } = await request.setHeader('Authorization', authorization).abortSignal(signal);
   await bearer(client, scope.userId, signal);
-  if (error?.code === '42501') throw new DeferralError('当前账号无权执行此滞后操作。', true, !write);
+  if (error?.code === '42501') throw new DeferralError('当前账号无权执行此滞后操作。', true, !write, !write ? '42501' : undefined);
   if (isConflictCode(error?.code)) throw new DeferralError('其他页面已修改这项安排，请重新打开后核对。', true);
   if (error?.code === 'SR101') throw new DeferralError('请在摊位详情填写少货商品的实购数量，再完成滞后任务。', true);
   if (error?.code === '22023' && write?.command.kind === 'resolve_complete') {
@@ -323,16 +326,23 @@ function reportOnce(storageKey: string, delivery: string, active: () => boolean,
   else deliver();
 }
 
-type ScopedState = { key: string; snapshot?: FieldDeferralSnapshot; error: string; offset: number };
+type ScopedState = { key: string; snapshot?: FieldDeferralSnapshot; error: string; offset: number; accessLost?: boolean };
 type Attempt = { intent: string; id: string; command: Command };
 type Connection = { key: string; signal: AbortSignal; attempts: Map<string, Attempt>; writes: Set<string>; refresh: () => void };
 
 export function useFieldDeferrals(
   client: SupabaseClient | null | undefined,
   scope: FieldDeferralScope | null | undefined,
-  options: { enabled?: boolean; onReminder?: (notice: FieldDeferralReminder) => void } = {},
+  options: {
+    enabled?: boolean;
+    polling?: boolean;
+    onReminder?: (notice: FieldDeferralReminder) => void;
+    onAccessLost?: () => void;
+  } = {},
 ) {
   const { teamId, eventId, userId } = scope ?? {};
+  const enabled = options.enabled !== false;
+  const polling = options.polling !== false;
   const key = teamId && eventId && userId ? `${teamId}:${eventId}:${userId}` : '';
   const [state, setState] = useState<ScopedState>();
   const [, setClock] = useState(Date.now);
@@ -340,26 +350,49 @@ export function useFieldDeferrals(
   const generation = useRef(0);
   const callback = useRef(options.onReminder);
   callback.current = options.onReminder;
+  const onAccessLostRef = useRef(options.onAccessLost);
+  onAccessLostRef.current = options.onAccessLost;
   const reported = useRef(new Set<string>());
   const snapshot = state?.key === key ? state.snapshot : undefined;
   const offset = state?.key === key ? state.offset : 0;
   const refresh = useCallback(() => connection.current?.refresh(), []);
 
   useEffect(() => {
-    if (!client || !teamId || !eventId || !userId) return;
+    if (!enabled || !client || !teamId || !eventId || !userId) return;
     const controller = new AbortController();
     const session = { key, signal: controller.signal, attempts: new Map<string, Attempt>(), writes: new Set<string>(), refresh: queueRefresh };
     connection.current = session;
     const selected = { teamId, eventId, userId };
     let inFlight = false;
     let needsRefresh = false;
+    let stopped = false;
     let burstTimer: ReturnType<typeof setTimeout> | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    function stopSync() {
+      if (stopped) return;
+      stopped = true;
+      needsRefresh = false;
+      controller.abort();
+      if (interval !== undefined) {
+        clearInterval(interval);
+        interval = undefined;
+      }
+      if (burstTimer !== undefined) {
+        clearTimeout(burstTimer);
+        burstTimer = undefined;
+      }
+      window.removeEventListener('online', resume);
+      document.removeEventListener('visibilitychange', resume);
+      subscription.unsubscribe();
+      void client!.removeChannel(channel);
+      if (connection.current === session) connection.current = undefined;
+    }
     function queueRefresh() {
-      if (controller.signal.aborted || burstTimer !== undefined) return;
+      if (stopped || controller.signal.aborted || burstTimer !== undefined) return;
       burstTimer = setTimeout(() => { burstTimer = undefined; void read(); }, 180);
     }
     async function read() {
-      if (controller.signal.aborted) return;
+      if (stopped || controller.signal.aborted) return;
       if (inFlight || session.writes.size) { needsRefresh = true; return; }
       inFlight = true;
       needsRefresh = false;
@@ -367,45 +400,48 @@ export function useFieldDeferrals(
       const started = Date.now();
       try {
         const result = await requestSnapshot(client!, selected, controller.signal);
-        if (!controller.signal.aborted && requestGeneration === generation.current) {
-          setState({ key, snapshot: result, error: '', offset: Date.parse(result.serverNow) - (started + Date.now()) / 2 });
+        if (!stopped && !controller.signal.aborted && requestGeneration === generation.current) {
+          setState({ key, snapshot: result, error: '', offset: Date.parse(result.serverNow) - (started + Date.now()) / 2, accessLost: false });
         }
       } catch (cause) {
-        if (!controller.signal.aborted && requestGeneration === generation.current) {
+        if (!stopped && !controller.signal.aborted && requestGeneration === generation.current) {
           const error = cause instanceof Error ? cause.message : '暂时无法读取滞后列表。';
+          const lost = cause instanceof DeferralError ? cause.accessLost : isAccessLostError(cause);
+          if (lost) {
+            stopSync();
+            setState({ key, error, offset: 0, snapshot: undefined, accessLost: true });
+            onAccessLostRef.current?.();
+            return;
+          }
           setState(old => ({ key, error, offset: old?.key === key ? old.offset : 0,
-            snapshot: old?.key === key && !(cause instanceof DeferralError && cause.accessLost) ? old.snapshot : undefined }));
+            snapshot: old?.key === key ? old.snapshot : undefined, accessLost: false }));
         }
       } finally {
         inFlight = false;
-        if (needsRefresh && !session.writes.size) queueRefresh();
+        if (!stopped && needsRefresh && !session.writes.size) queueRefresh();
       }
     }
-    void read();
+    const resume = () => { if (!stopped && document.visibilityState === 'visible') queueRefresh(); };
     const channel = client.channel(`field-deferrals:${eventId}:${operationId()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'field_deferrals', filter: `event_id=eq.${eventId}` }, queueRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'field_booth_deferrals', filter: `event_id=eq.${eventId}` }, queueRefresh)
       .subscribe(status => { if (status === 'SUBSCRIBED') queueRefresh(); });
-    const interval = setInterval(() => { if (document.visibilityState === 'visible') void read(); }, 15_000);
-    const resume = () => { if (document.visibilityState === 'visible') queueRefresh(); };
-    window.addEventListener('online', resume);
-    document.addEventListener('visibilitychange', resume);
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, activeSession) => {
       if (activeSession?.user.id === userId) return;
-      controller.abort();
-      setState({ key, error: '账号已变化，请重新进入活动。', offset: 0 });
+      stopSync();
+      setState({ key, error: '账号已变化，请重新进入活动。', offset: 0, accessLost: true });
+      onAccessLostRef.current?.();
     });
+    if (polling) {
+      interval = setInterval(() => { if (!stopped && document.visibilityState === 'visible') void read(); }, 15_000);
+    }
+    window.addEventListener('online', resume);
+    document.addEventListener('visibilitychange', resume);
+    void read();
     return () => {
-      controller.abort();
-      clearInterval(interval);
-      clearTimeout(burstTimer);
-      window.removeEventListener('online', resume);
-      document.removeEventListener('visibilitychange', resume);
-      subscription.unsubscribe();
-      void client.removeChannel(channel);
-      if (connection.current === session) connection.current = undefined;
+      stopSync();
     };
-  }, [client, teamId, eventId, userId, key]);
+  }, [client, teamId, eventId, userId, key, enabled, polling]);
 
   useEffect(() => {
     if (options.enabled === false || !snapshot || !userId || !snapshot.rows.length || state?.error) return;
@@ -477,6 +513,7 @@ export function useFieldDeferrals(
     snapshot,
     now: Date.now() + offset,
     error: state?.key === key ? state.error : '',
+    accessLost: Boolean(state?.key === key && state.accessLost),
     refresh,
     saveBooth: async (task: BoothTask, input: FieldDeferralInput) => {
       if (!snapshot) throw new Error('正在读取活动时间和滞后列表，请稍后重试。');

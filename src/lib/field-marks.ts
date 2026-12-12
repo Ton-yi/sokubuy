@@ -4,6 +4,7 @@ import { withFieldRequestDeadline } from './field-operations.ts';
 import { createFieldRefresh } from './field-refresh.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import { isAccessLostError } from './field-sync-watermarks.ts';
 
 export type FieldMarkTarget = {
   mapId: string;
@@ -42,7 +43,15 @@ const pageSize = 100;
 const clockGraceMs = 15_000;
 const emptyQueue: readonly FieldLocationMark[] = [];
 
-class FieldMarkRejected extends Error {}
+class FieldMarkRejected extends Error {
+  readonly accessLost: boolean;
+  readonly code?: string;
+  constructor(message: string, accessLost = false, code?: string) {
+    super(message);
+    this.accessLost = accessLost;
+    this.code = code;
+  }
+}
 
 function isId(value: unknown): value is string {
   return typeof value === 'string' && uuidPattern.test(value);
@@ -85,7 +94,7 @@ async function requestMarks(client: SupabaseClient, scope: Scope, lifetime: Abor
     }) : client.rpc('list_field_location_marks', { ...args, p_event_day: scope.eventDay, p_after_sequence: after });
     const { data, error } = await request.setHeader('Authorization', bearer).abortSignal(signal);
     await mapRequestBearer(client, scope.userId, signal);
-    if (error?.code === '42501') throw new FieldMarkRejected('当前账号无法操作这一天的标记。');
+    if (error?.code === '42501') throw new FieldMarkRejected('当前账号无法操作这一天的标记。', !attempt, !attempt ? '42501' : undefined);
     if (error?.code === '22023') throw new FieldMarkRejected('所选展厅或摊位已变化，请重新选择。');
     if (error?.code === '23505') throw new FieldMarkRejected('标记已发生变化，请重试。');
     if (error) throw new Error(attempt ? '暂时无法确认标记，请重试。' : '暂时无法读取展厅和摊位标记。');
@@ -123,29 +132,56 @@ function saveCursor(key: string, sequence: string) {
   } catch { /* This view still tracks delivery while open. */ }
 }
 
-export function useFieldMarks(client: SupabaseClient, { teamId, eventId, userId, eventDay }: Scope, enabled: boolean) {
+export function useFieldMarks(
+  client: SupabaseClient,
+  { teamId, eventId, userId, eventDay }: Scope,
+  enabled: boolean,
+  options?: { onAccessLost?: () => void; polling?: boolean },
+) {
+  const polling = options?.polling !== false;
   const key = `stallrun:field-location-notice:${teamId}:${eventId}:${userId}:${eventDay ?? 'undated'}`;
   const [feed, setFeed] = useState<{ key: string; queue: FieldLocationMark[] }>();
   const [write, setWrite] = useState<{ key: string; busy?: boolean; error?: string }>();
+  const [accessLostKey, setAccessLostKey] = useState<string>();
+  const onAccessLostRef = useRef(options?.onAccessLost);
+  onAccessLostRef.current = options?.onAccessLost;
   const connection = useRef<Connection>(undefined);
   const queue = enabled && feed?.key === key ? feed.queue : emptyQueue;
 
   useEffect(() => {
     setFeed(undefined);
     setWrite(undefined);
+    setAccessLostKey(undefined);
     if (!enabled) return;
     const lifetime = new AbortController();
     const scope = { teamId, eventId, userId, eventDay };
     const openedAt = Date.now() - clockGraceMs;
     const arrivals = new Set<string>();
     let cursor = savedCursor(key);
+    let stopped = false;
+    let poll: number | undefined;
     const observe = (id: string) => { if (cursor === null) arrivals.add(id); };
+    function stopSync() {
+      if (stopped) return;
+      stopped = true;
+      lifetime.abort();
+      reads.stop();
+      connection.current = undefined;
+      if (poll !== undefined) {
+        window.clearInterval(poll);
+        poll = undefined;
+      }
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      subscription.unsubscribe();
+      void client.removeChannel(channel);
+    }
     const reads = createFieldRefresh(async signal => {
-      if (!navigator.onLine || document.hidden) return;
+      if (stopped || !navigator.onLine || document.hidden) return;
       try {
-        while (!signal.aborted) {
+        while (!signal.aborted && !stopped) {
           const marks = await requestMarks(client, scope, signal, cursor);
-          if (signal.aborted) break;
+          if (signal.aborted || stopped) break;
           let unread = marks;
           if (cursor === null) {
             // A first visit starts at recent marks. Persist the boundary so arriving marks survive reloads.
@@ -163,42 +199,49 @@ export function useFieldMarks(client: SupabaseClient, { teamId, eventId, userId,
           if (marks.length < pageSize) break;
         }
       } catch (cause) {
-        if (!signal.aborted && cause instanceof FieldMarkRejected) {
-          setFeed(undefined);
-          cursor = savedCursor(key);
+        if (!signal.aborted && !stopped) {
+          const lost = cause instanceof FieldMarkRejected ? cause.accessLost : isAccessLostError(cause);
+          if (lost) {
+            stopSync();
+            setFeed(undefined);
+            setWrite(undefined);
+            setAccessLostKey(key);
+            onAccessLostRef.current?.();
+            return;
+          }
+          if (cause instanceof FieldMarkRejected) {
+            setFeed(undefined);
+            cursor = savedCursor(key);
+          }
         }
       }
     });
     connection.current = { key, signal: lifetime.signal, attempts: new Map(), refresh: reads.refresh, observe, writing: false };
-    const refresh = () => { if (!lifetime.signal.aborted) void reads.refresh(); };
+    const refresh = () => { if (!stopped && !lifetime.signal.aborted) void reads.refresh(); };
     const channel = client.channel(`field-location-notices:${eventId}:${operationId()}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'field_location_marks', filter: `event_id=eq.${eventId}` }, payload => {
         if (isId(payload.new.id)) observe(payload.new.id);
         refresh();
       })
       .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
-    const poll = window.setInterval(refresh, 7_000);
-    window.addEventListener('online', refresh);
-    document.addEventListener('visibilitychange', refresh);
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
       if (session?.user.id === userId && session.user.is_anonymous !== true) return;
-      lifetime.abort();
-      reads.stop();
+      stopSync();
       setFeed(undefined);
       setWrite(undefined);
+      setAccessLostKey(key);
+      onAccessLostRef.current?.();
     });
+    if (polling) {
+      poll = window.setInterval(refresh, 7_000);
+    }
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
     refresh();
     return () => {
-      lifetime.abort();
-      reads.stop();
-      connection.current = undefined;
-      window.clearInterval(poll);
-      window.removeEventListener('online', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-      subscription.unsubscribe();
-      void client.removeChannel(channel);
+      stopSync();
     };
-  }, [client, enabled, eventDay, eventId, key, teamId, userId]);
+  }, [client, enabled, eventDay, eventId, key, teamId, userId, polling]);
 
   async function mark(mapId: string, boothId: string | null = null): Promise<FieldLocationMark | undefined> {
     const current = connection.current;
@@ -240,5 +283,6 @@ export function useFieldMarks(client: SupabaseClient, { teamId, eventId, userId,
   }, [key]);
 
   return { queue, mark, dismiss, refresh,
+    accessLost: Boolean(enabled && accessLostKey === key),
     busy: Boolean(enabled && write?.key === key && write.busy), error: enabled && write?.key === key ? write.error : undefined };
 }
