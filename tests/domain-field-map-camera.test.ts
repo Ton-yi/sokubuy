@@ -4,6 +4,7 @@ import {
   boundFieldMapCamera, coastFieldMapCamera, defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, fieldMapFocusDuration, focusFieldMapFrame, moveFieldMapCamera,
   positionFieldMap, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout, type FieldMapLayout, type FieldMapPanSample,
 } from '../src/lib/field-map-camera.ts';
+import { mapSheetCameraCover } from '../src/lib/field-map-sheet-motion.ts';
 
 test('field map zoom uses the full requested axis and preserves the editor percentage baseline', () => {
   const viewport = { width: 390, height: 720 };
@@ -111,4 +112,34 @@ test('field map inertia decelerates, caps travel and follows the same camera bou
   assert.deepEqual(coastFieldMapCamera(start, velocity, 300), end);
   assert.deepEqual(boundFieldMapCamera(end.camera, { x: 25, y: 25 }, { width: 200, height: 100 }),
     { x: 25, y: 10, scale: .5 });
+});
+
+test('free-mode camera anchor dynamically centers the visible map above the live parked sheet height', () => {
+  const viewport = { width: 390, height: 800 };
+  const middleStop = 336;
+  // Snap mode always uses the stop height even if a stale parked height exists.
+  assert.equal(mapSheetCameraCover('snap', middleStop, 510), middleStop);
+  assert.deepEqual(fieldMapAnchor(viewport, mapSheetCameraCover('snap', middleStop, 510)), { x: 195, y: (800 - 336) / 2 });
+
+  // Free mode uses the live parked height whenever present, falling back to middleStop before first drag.
+  assert.equal(mapSheetCameraCover('free', middleStop, undefined), middleStop);
+  assert.equal(mapSheetCameraCover('free', middleStop, 0), middleStop);
+  assert.equal(mapSheetCameraCover('free', middleStop, 220), 220);
+  assert.equal(mapSheetCameraCover('free', middleStop, 540), 540);
+
+  const lowParkedAnchor = fieldMapAnchor(viewport, mapSheetCameraCover('free', middleStop, 220));
+  const highParkedAnchor = fieldMapAnchor(viewport, mapSheetCameraCover('free', middleStop, 540));
+  assert.deepEqual(lowParkedAnchor, { x: 195, y: 290 });
+  assert.deepEqual(highParkedAnchor, { x: 195, y: 130 });
+
+  // Focusing a booth centers it on the dynamic anchor; closing the drawer preserves the camera position.
+  const rule = { mode: 'width', percent: 100 } as const;
+  const base: FieldMapLayout = {
+    mapId: 'hall-a', viewport, canvas: { width: 1000, height: 1000 }, focusCode: 'A-01', focusRevision: 1, focus: { x: .4, y: .6 },
+  };
+  const nextBooth: FieldMapLayout = { ...base, focusCode: 'B-02', focusRevision: 2, focus: { x: .7, y: .25 } };
+  const startCamera = positionFieldMap(1, lowParkedAnchor, { x: 400, y: 600 });
+  const focused = updateFieldMapLayout(startCamera, base, nextBooth, rule, highParkedAnchor);
+  assert.deepEqual(focused, positionFieldMap(1, highParkedAnchor, { x: 700, y: 250 }));
+  assert.equal(updateFieldMapLayout(focused, nextBooth, { ...nextBooth, focusCode: undefined }, rule, fieldMapAnchor(viewport)), focused);
 });

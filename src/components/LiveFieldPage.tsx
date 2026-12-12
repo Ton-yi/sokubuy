@@ -18,6 +18,11 @@ import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, withFieldRequestDeadline, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
 import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordCommand } from '../lib/field-purchase-recovery.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
+import {
+  createFieldSyncWatermarkPoller,
+  isAccessLostError,
+  type FieldSyncWatermarkPoller,
+} from '../lib/field-sync-watermarks.ts';
 import { moveFieldChromeScroll, type FieldChromeScroll } from '../lib/field-chrome.ts';
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldSide, type FieldTab } from '../lib/field-preferences.ts';
 import { boothDeferralActions, useFieldDeferrals, fieldBoothDeferralIndex, resolvedReminderTaskIds, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
@@ -97,6 +102,7 @@ import FieldPurchaseEditor, { FieldTaskAssignment, fieldMoney, suggestedPurchase
 import FieldTemporaryOrder from './FieldTemporaryOrder.tsx';
 import { guardSheetHeaderControls } from './MobileBottomSheet.tsx';
 import { TweetAiHeaderTrigger } from './TweetAiAutofillPanel.tsx';
+import { FieldSettingsAppearanceTrigger } from './FieldSettingsAppearance.tsx';
 import FieldProductImageEditor from './FieldProductImageEditor.tsx';
 import FieldBoothPurchaseEditor, { boothRecordingRows, type BoothPurchaseEditorHandle } from './FieldBoothPurchaseEditor.tsx';
 import { FieldBoothProducts, FieldBoothDetailMedia, FieldBoothNotes, FieldBoothImages } from './FieldBoothDetailSections.tsx';
@@ -386,13 +392,30 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [mapSheetLevel, setMapSheetLevel] = useState<MapSheetLevel>('middle');
   const [mapSubpanelOpen, setMapSubpanelOpen] = useState(false);
   const mapSheetControl = useRef<((level: MapSheetLevel, onSettled?: () => void) => void) | null>(null);
-  const compactMapDetail = baseMapDetailOpen && mapSheetLevel === 'low';
-  const mapAvailable = baseMapDetailOpen && !hasStackedOverlay && mapSheetLevel !== 'high' && !mapSubpanelOpen;
+  const isFreeMapSheet = preferences.map.sheetDragMode === 'free';
+  // Host-owned free parking height so a remounted drawer reopens where it was released,
+  // paired with the clamped active cover height reported for map camera anchoring.
+  const mapSheetParkedHeight = useRef<number | undefined>(undefined);
+  const mapSheetCoverHeight = useRef<number | undefined>(undefined);
+  // Free mode has no low stop; a stale 'low' (e.g. switched mid-session) reads as 'middle'.
+  const effectiveMapSheetLevel: MapSheetLevel = isFreeMapSheet && mapSheetLevel === 'low' ? 'middle' : mapSheetLevel;
+  const compactMapDetail = baseMapDetailOpen && !isFreeMapSheet && mapSheetLevel === 'low';
+  const mapAvailable = baseMapDetailOpen && !hasStackedOverlay && effectiveMapSheetLevel !== 'high' && !mapSubpanelOpen;
   const mapControlsHidden = tab === 'map' && mapChromeHidden && (!sheet || baseMapDetailOpen);
   const expandMapSheet = (onSettled?: () => void) => mapSheetControl.current?.('high', onSettled);
   useLayoutEffect(() => {
-    if (!baseMapDetailOpen) setMapSheetLevel('middle');
+    if (baseMapDetailOpen) return;
+    setMapSheetLevel('middle');
+    mapSheetParkedHeight.current = undefined;
+    mapSheetCoverHeight.current = undefined;
   }, [baseMapDetailOpen]);
+  useLayoutEffect(() => {
+    if (isFreeMapSheet) setMapSheetLevel(level => level === 'low' ? 'middle' : level);
+    else {
+      mapSheetParkedHeight.current = undefined;
+      mapSheetCoverHeight.current = undefined;
+    }
+  }, [isFreeMapSheet]);
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
   const previousSheetKind = useRef<string | undefined>(undefined);
@@ -440,23 +463,62 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const boothsById = useMemo(() => new Map(groupFieldBoothTodos(rows).map(group => [group.id, group])), [rows]);
   const states = useMemo(() => new Map((data?.snapshot.tasks ?? emptyStates).map(state => [state.taskId, state])), [data?.snapshot]);
   const refreshDeferralsRef = useRef<() => void>(() => {});
+  const pollerRef = useRef<FieldSyncWatermarkPoller | null>(null);
+  const readsStopRef = useRef<() => void>(() => {});
+  const syncTargetsRef = useRef<{
+    refresh: () => Promise<void>;
+    refreshTaskNotifications: () => Promise<void> | undefined;
+    refreshFieldMarks: () => Promise<void> | undefined;
+    refreshMapMarks?: () => Promise<void>;
+    refreshCloudRoutes?: () => Promise<void>;
+    refreshDeferrals?: () => void;
+  }>({
+    refresh: () => Promise.resolve(),
+    refreshTaskNotifications: () => undefined,
+    refreshFieldMarks: () => undefined,
+  });
+  const handleAccessLost = useCallback(() => {
+    pollerRef.current?.stop();
+    readsStopRef.current();
+    write.current?.abort();
+    setData(undefined);
+    setSheetStack([]);
+    setWriteError('');
+    setEventMenuOpen(false);
+    setMapSearch(false);
+    setMapQuery('');
+    setSelected(null);
+    setLoadingRoute(undefined);
+    setRouteVisit(undefined);
+    setRouteDraft(undefined);
+    setRouteStyleOpen(false);
+    setRouteStyleNotice(undefined);
+    setAccessLost(true);
+  }, []);
   const boothQueue = useBoothPurchaseQueue(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
   }, Boolean(data) && !accessLost, preferences.purchaseSyncSeconds, () => {
+    pollerRef.current?.recordLocalMutation();
     refreshDeferralsRef.current();
     return refresh();
   }, states, data?.snapshot.revision);
   const displayedStates = useMemo(() => displayBoothCompletions(states, boothsById, boothQueue.completions),
     [states, boothsById, boothQueue.completions]);
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
-  const taskNotifications = useFieldTaskNotifications(client, teamId, eventId, userId, Boolean(data) && !accessLost);
+  const taskNotifications = useFieldTaskNotifications(client, teamId, eventId, userId, Boolean(data) && !accessLost, {
+    polling: false,
+    onAccessLost: handleAccessLost,
+  });
   const taskDetailOpen = sheetStack.some(entry => isDetailSheet(entry.sheet) || entry.sheet.kind === 'booth-tools');
   const mapsById = useMemo(() => new Map(maps.map(map => [map.id, map])), [maps]);
   const orderedMaps = useMemo(() => orderFieldEventMaps(maps), [maps]);
   const activeMap = mapsById.get(mapId);
   const selectedDay = dayWithoutMap ?? activeMap?.event_day ?? activity?.eventDay ?? null;
   const chatDay = activeMap || activity?.eventDay !== undefined ? selectedDay : undefined;
-  const fieldMarks = useFieldMarks(client, { teamId, eventId, userId, eventDay: selectedDay }, !accessLost && chatDay !== undefined);
+  const fieldMarks = useFieldMarks(client, { teamId, eventId, userId, eventDay: selectedDay }, !accessLost && chatDay !== undefined, {
+    polling: false,
+    onAccessLost: handleAccessLost,
+  });
   const markNotice = fieldMarks.queue[0];
   const markHalls = useMemo(() => orderFieldEventMaps(maps).flatMap(map => map.hall
     ? [{ id: map.hall.id, mapId: map.id, name: map.hall.name, venueName: map.hall.venue?.name, eventDay: map.event_day ?? null }] : []), [maps]);
@@ -615,10 +677,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return mergeBoothExistingProducts({ rows: matched });
   }, [rows, joinedBooths]);
 
-  const mapMarks = useFieldBoothMarks(client, { teamId, eventId, userId, mapId }, tab === 'map' && Boolean(activity) && !dayWithoutMap && !accessLost);
+  const mapMarksEnabled = tab === 'map' && Boolean(activity) && !dayWithoutMap && !accessLost;
+  const mapMarks = useFieldBoothMarks(client, { teamId, eventId, userId, mapId }, mapMarksEnabled, {
+    polling: false,
+    onAccessLost: handleAccessLost,
+  });
   useEffect(() => {
-    if (tab === 'map' && fieldMarks.queue.some(mark => mark.mapId === mapId && mark.boothId)) void mapMarks.refresh();
-  }, [fieldMarks.queue, mapId, mapMarks.refresh, tab]);
+    if (mapMarksEnabled && fieldMarks.queue.some(mark => mark.mapId === mapId && mark.boothId)) void mapMarks.refresh();
+  }, [fieldMarks.queue, mapId, mapMarks.refresh, mapMarksEnabled]);
   const mapActiveBoothCodes = useMemo(() => {
     const codes = new Set<string>();
     for (const mark of mapMarks.marks) {
@@ -663,7 +729,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const enqueueReminder = useCallback((value: Reminder) => setReminders(queue => queue.some(item => item.id === value.id) ? queue : [...queue, value]), []);
   const reminder = useCallback((message: FieldDeferralReminder) => enqueueReminder({ id: message.taskId + ':' + message.dueAt,
     body: message.body, tab: 'deferred', taskId: message.taskId }), [enqueueReminder]);
-  const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, { enabled: preferences.deferral.enabled, onReminder: reminder });
+  const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, {
+    enabled: !accessLost,
+    remindersEnabled: !accessLost && preferences.deferral.enabled,
+    polling: false,
+    onReminder: reminder,
+    onAccessLost: handleAccessLost,
+  });
   refreshDeferralsRef.current = deferrals.refresh;
   const personalDeferrals = useMemo(() => (deferrals.snapshot?.rows ?? []).filter(row => row.recipientId === userId || row.notifyMe), [deferrals.snapshot, userId]);
   const deferralRows = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows), [personalDeferrals, rows]);
@@ -725,18 +797,24 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         setAccessLost(false);
         return;
       }
+      pollerRef.current?.invalidate();
       setReadError('共享待办正在更新，请稍候或重试。');
     } catch (cause) {
       if (signal.aborted) return;
-      if (cause instanceof FieldReadAccessError) {
-        setData(undefined);
-        clearSheets();
-        setAccessLost(true);
+      if (cause instanceof FieldReadAccessError || isAccessLostError(cause)) {
+        handleAccessLost();
+      } else {
+        pollerRef.current?.invalidate();
       }
       setReadError(cause instanceof Error ? cause.message : '共享任务暂时无法读取。');
     }
-  }), [client, teamId, eventId, userId]);
+  }), [client, teamId, eventId, userId, handleAccessLost]);
   const { refresh } = reads;
+  readsStopRef.current = reads.stop;
+  const refreshAfterMutation = useCallback(() => {
+    pollerRef.current?.recordLocalMutation();
+    return refresh();
+  }, [refresh]);
   const handleTemporaryBusyChange = useCallback((active: boolean) => {
     batchWriting.current = active;
     setBatchBusy(active);
@@ -759,17 +837,18 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setNotice({
       body: metadataWarning ?? (count > 1 ? `已批量加入 ${count} 项到共享待办` : '已加入共享待办'),
     });
-    void refresh();
-  }, [refresh]);
+    void refreshAfterMutation();
+  }, [refreshAfterMutation]);
 
   const productEdits = useBoothProductEdits(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
-  }, !accessLost, refresh);
+  }, !accessLost, refreshAfterMutation);
   const [syncedPurchases, setSyncedPurchases] = useState(() => new Map<string, { receiptId: string; version: string }>());
   const purchaseQueue = useFieldPurchaseQueue(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
   }, !accessLost, preferences.purchaseSyncSeconds, {
     onConfirmed(attempt, receipt) {
+      pollerRef.current?.recordLocalMutation();
       refreshDeferralsRef.current();
       const { taskId, quantity } = attempt.command;
       const version = receipt.taskVersion;
@@ -777,15 +856,71 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       setNotice({ body: '购买记录已同步', signingTask: quantity > 0 && preferences.deferral.enabled ? taskId : undefined });
       void refresh();
     },
-    onRejected() { void refresh(); },
+    onRejected() { void refreshAfterMutation(); },
   });
   const canSavePurchase = (state?: FieldTaskState) => Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && state && !state.settlementFrozen);
 
   useEffect(() => {
     mounted.current = true;
+    setAccessLost(false);
+    return () => {
+      mounted.current = false;
+      write.current?.abort();
+    };
+  }, [client, teamId, eventId, userId]);
+
+  useEffect(() => {
+    const updateOnline = () => setOnline(navigator.onLine);
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (accessLost) {
+      pollerRef.current?.stop();
+      pollerRef.current = null;
+      reads.stop();
+      return;
+    }
     void refresh();
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    const poller = createFieldSyncWatermarkPoller({
+      client,
+      teamId,
+      eventId,
+      expectedUserId: userId,
+      enabled: true,
+      baseIntervalMs: 7_000,
+      canPoll: () => !document.hidden && navigator.onLine && !write.current && !batchWriting.current,
+      onSync: async diff => {
+        const targets = syncTargetsRef.current;
+        const tasks: Promise<unknown>[] = [];
+        if (diff.fieldDataChanged) {
+          tasks.push(Promise.resolve(targets.refresh()));
+          tasks.push(Promise.resolve(targets.refreshTaskNotifications()));
+        }
+        if (diff.marksChanged) {
+          tasks.push(Promise.resolve(targets.refreshFieldMarks()));
+          if (targets.refreshMapMarks) tasks.push(Promise.resolve(targets.refreshMapMarks()));
+        }
+        if (diff.routesChanged && targets.refreshCloudRoutes) {
+          tasks.push(Promise.resolve(targets.refreshCloudRoutes()));
+        }
+        if (diff.deferralsChanged && targets.refreshDeferrals) {
+          tasks.push(Promise.resolve(targets.refreshDeferrals()));
+        }
+        await Promise.allSettled(tasks);
+      },
+      onAccessLost: handleAccessLost,
+    });
+    pollerRef.current = poller;
+    poller.start();
     const refreshSoon = () => {
+      poller.invalidate();
       clearTimeout(debounce);
       debounce = setTimeout(() => void refresh(), 120);
     };
@@ -793,44 +928,45 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const unsubscribeComments = subscribeFieldTaskCommentSaves({ teamId, eventId, userId }, comment => {
       if (comment.mentionUserIds.length) refreshSoon();
     });
-    const poll = setInterval(() => { if (!document.hidden && navigator.onLine && !write.current) void refresh(); }, 7000);
-    function connectivity() { setOnline(navigator.onLine); if (navigator.onLine && !document.hidden) void refresh(); }
-    window.addEventListener('online', connectivity);
-    window.addEventListener('offline', connectivity);
-    document.addEventListener('visibilitychange', connectivity);
+    function wake() {
+      if (navigator.onLine && !document.hidden) {
+        poller.invalidate();
+        void refresh();
+      }
+    }
+    window.addEventListener('online', wake);
+    document.addEventListener('visibilitychange', wake);
     return () => {
-      mounted.current = false;
+      poller.stop();
+      if (pollerRef.current === poller) pollerRef.current = null;
       reads.stop();
-      write.current?.abort();
       clearTimeout(debounce);
-      clearInterval(poll);
       unsubscribe();
       unsubscribeComments();
-      window.removeEventListener('online', connectivity);
-      window.removeEventListener('offline', connectivity);
-      document.removeEventListener('visibilitychange', connectivity);
+      window.removeEventListener('online', wake);
+      document.removeEventListener('visibilitychange', wake);
     };
-  }, [client, teamId, eventId, userId, reads, refresh]);
+  }, [accessLost, client, teamId, eventId, userId, reads, refresh, handleAccessLost]);
 
   useEffect(() => {
     setMembers([]);
-    if (chatDay === undefined) return;
+    if (accessLost || chatDay === undefined) return;
     const request = new AbortController();
     void loadEventDayRoster(client, userId, teamId, eventId, chatDay, request.signal).then(roster => {
       if (!request.signal.aborted) setMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
     }).catch(() => { if (!request.signal.aborted) setMembers([]); });
     return () => request.abort();
-  }, [client, userId, teamId, eventId, chatDay, taskDetailOpen]);
+  }, [accessLost, client, userId, teamId, eventId, chatDay, taskDetailOpen]);
 
   useEffect(() => {
     setAssignmentMembers([]);
-    if (assignmentDay === undefined) return;
+    if (accessLost || assignmentDay === undefined) return;
     const request = new AbortController();
     void loadEventDayRoster(client, userId, teamId, eventId, assignmentDay, request.signal).then(roster => {
       if (!request.signal.aborted) setAssignmentMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
     }).catch(() => { if (!request.signal.aborted) setAssignmentMembers([]); });
     return () => request.abort();
-  }, [client, userId, teamId, eventId, assignmentDay]);
+  }, [accessLost, client, userId, teamId, eventId, assignmentDay]);
 
   useEffect(() => {
     if (!preferences.rotate) return;
@@ -1050,6 +1186,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       }
       try {
         purchaseQueue.journal.queue(command, draft, id);
+        pollerRef.current?.recordLocalMutation();
         trackTaskMark(command.taskId);
         retry.current = undefined;
         if (close) popSheet(sheet);
@@ -1093,7 +1230,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         : command.type === 'finalize' ? '结算已确认' : command.type === 'mark' ? '任务标记已同步'
           : '购买记录已同步',
         signingTask: command.type === 'record' && command.quantity > 0 && preferences.deferral.enabled ? command.taskId : undefined });
-      await refresh();
+      await refreshAfterMutation();
       return true;
     } catch (cause) {
       if (!request.signal.aborted && mounted.current) {
@@ -1143,6 +1280,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     try {
       await saveFieldPhoto(client, { teamId, eventId, userId, taskId: photo.taskId }, photo.file, photo.id, request.signal);
       if (request.signal.aborted || !mounted.current) return;
+      pollerRef.current?.recordLocalMutation();
       setPhotoRevision(previous => previous + 1);
     } catch (cause) {
       if (!request.signal.aborted && mounted.current) {
@@ -1199,14 +1337,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       alreadyCompleted={actions.alreadyCompleted}
       members={members} venues={venues} showNote={detail}
       disabled={!deferrals.snapshot.canWrite || Boolean(existing && !existing.canEdit) || !online}
-      onSave={input => {
+      onSave={async input => {
         actions.checkSave();
-        return deferrals.saveBooth(row, input);
+        const saved = await deferrals.saveBooth(row, input);
+        pollerRef.current?.recordLocalMutation();
+        return saved;
       }}
       onResolve={detail && existing?.canEdit ? async (resolution, revision) => {
         const taskVersions = resolution === 'signed' ? await actions.completionVersions(() => readLocalBoothDraft(group)) : undefined;
         if (resolution === 'signed' && group) await productEdits.flush(group);
         await deferrals.resolveBooth(row, resolution, revision, taskVersions);
+        pollerRef.current?.recordLocalMutation();
         if (resolution === 'signed') await refresh();
         const taskIds = resolvedReminderTaskIds(resolution, membersOfBooth, existing.taskId ?? row.taskId);
         setReminders(queue => queue.filter(item => item.tab !== 'deferred' || !item.taskId || !taskIds.has(item.taskId)));
@@ -1425,9 +1566,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     activeRouteId: activeCloudRouteId,
     onRouteVanished: handleCloudRouteVanished,
     onAccessDenied: handleCloudRouteAccessDenied,
+    onAccessLost: handleAccessLost,
     onPersonalDefaultStyle: applyRemoteRouteArrowStyle,
     enabled: cloudRoutesEnabled,
+    polling: false,
   });
+  syncTargetsRef.current = {
+    refresh,
+    refreshTaskNotifications: taskNotifications.refresh,
+    refreshFieldMarks: fieldMarks.refresh,
+    refreshMapMarks: mapMarksEnabled ? mapMarks.refresh : undefined,
+    refreshCloudRoutes: cloudRoutesEnabled ? cloudRoutes.refresh : undefined,
+    refreshDeferrals: !accessLost ? deferrals.refresh : undefined,
+  };
   const useCloudRoutes = cloudRoutesEnabled && !cloudRoutes.unavailable;
   const availableRoutes = useMemo(
     () => useCloudRoutes
@@ -1666,6 +1817,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         setRouteError(result.message);
         return;
       }
+      pollerRef.current?.recordLocalMutation();
       setRouteDraft(undefined);
       setRouteVisit(undefined);
       setRouteError('');
@@ -1691,6 +1843,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         setRouteError(result.message);
         return;
       }
+      pollerRef.current?.recordLocalMutation();
       setRouteDraft(undefined);
       setRouteVisit(undefined);
       setRouteError('');
@@ -1935,6 +2088,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setRouteStyleNotice(undefined);
     if (useCloudRoutes) {
       const ok = await cloudRoutes.togglePersonalStyle(routeDisplayed.id, usePersonalStyle);
+      if (ok) pollerRef.current?.recordLocalMutation();
       if (mounted.current && !ok) {
         setRouteStyleNotice('个人路线样式开关未能同步，请重试。');
       }
@@ -2014,7 +2168,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const routeNavPlacement = resolveFieldRouteNavPlacement({
     hasRouteVisit: Boolean(routeVisit),
     baseMapDetailOpen,
-    mapSheetLevel,
+    mapSheetLevel: effectiveMapSheetLevel,
     routeNavLowCorner: preferences.map.routeNavLowCorner,
     routeNavMiddlePlacement: preferences.map.routeNavMiddlePlacement,
   });
@@ -2519,6 +2673,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   async function saveLocationMark(target: FieldMarkTarget, expected = sheet) {
     const result = await fieldMarks.mark(target.mapId, target.boothId);
     if (!result || !mounted.current) return;
+    pollerRef.current?.recordLocalMutation();
     if (result.boothNumber && result.mapId === mapId) {
       setLastTaskMark({ eventId, mapId, code: result.boothNumber, at: Date.parse(result.createdAt) });
       void mapMarks.refresh();
@@ -2699,6 +2854,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         executeFieldBoothAction(client, { teamId,eventId,userId }, id, group.rows, states, action, signal));
       if (request.signal.aborted) return;
       retry.current = undefined;
+      pollerRef.current?.recordLocalMutation();
       if (action.type === 'remove' || action.type === 'cancel') deferrals.refresh();
       await refresh();
       setNotice({ body: action.type === 'remove' ? '已删除摊位任务' : action.type === 'assign' ? '摊位指派已保存' : action.type === 'cancel' ? '摊位任务已取消' : '已暂记' + (action.mark === 'partial' ? '少货' : '无货') });
@@ -2905,7 +3061,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       chooseTab('tasks');
     }}>
     {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
-      scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
+      scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={async (startsAt, endsAt, expectedRevision) => {
+        await deferrals.saveSchedule(startsAt, endsAt, expectedRevision);
+        pollerRef.current?.recordLocalMutation();
+      }} />}
     {tab !== 'differences' && routeVisit && <button type="button" className="field-event-menu__log" disabled={busy || batchBusy} onClick={() => {
       setEventMenuOpen(false);
       stopRoute();
@@ -2958,10 +3117,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const { sheet } = entry;
     const closeEntry = () => closeSheet(sheet);
     const entryMapDetail = baseMapDetailOpen && index === 0;
-    const compactMapDetail = entryMapDetail && mapSheetLevel === 'low';
+    const compactMapDetail = entryMapDetail && !isFreeMapSheet && mapSheetLevel === 'low';
     const routeOwnsEntrySheet = entryMapDetail && routeOwnsDetail(sheet);
     const showRouteSheetActions = routeOwnsEntrySheet && !compactMapDetail
-      && (mapSheetLevel !== 'middle' || preferences.map.routeNavMiddlePlacement === 'sheet');
+      && (effectiveMapSheetLevel !== 'middle' || preferences.map.routeNavMiddlePlacement === 'sheet');
     const task = sheet && (sheet.kind === 'task' || sheet.kind === 'legacy-purchase' || sheet.kind === 'image') ? tasksById.get(sheet.id) : undefined;
     const imageViewerCategory = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog') ? sheet.image : undefined;
     const taskState = task && states.get(task.taskId);
@@ -3120,7 +3279,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onClick={() => setTempOrderAiExpanded(prev => !prev)}
           />
         </span>
-        : undefined}
+        : sheet.kind === 'settings'
+          ? <span className="inline-flex" ref={guardSheetHeaderControls} data-no-swipe=""><FieldSettingsAppearanceTrigger /></span>
+          : undefined}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
@@ -3135,8 +3296,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           : '购买结算'}
       beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeEntry(); }, 'close') ?? true : undefined}
       close={() => (!fieldMarks.busy && !mapMarks.busy ? closeEntry() : false)} restoreTo={entry.opener} label="现场操作"
-      mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
-        productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'}
+      mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: effectiveMapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
+        productRows: detailGroup?.summary.products.length ?? 0,
+        dragMode: preferences.map.sheetDragMode, parkedHeightRef: mapSheetParkedHeight,
+        onParkedChange: height => { mapSheetCoverHeight.current = height; } } : undefined} settingsList={sheet.kind === 'settings'}
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
       dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy || settleBusy}>
       {errors}{capture}
@@ -3202,6 +3365,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <button type="button" className="text-button" disabled={!online || mapMarks.busy || fieldMarks.busy} onClick={async () => {
             const ownMark = mapMarks.marks.find(mark => mark.userId === userId && mapBoothIds(focusedMarkBooth.code).includes(mark.boothId));
             if (!ownMark || !await mapMarks.setMarked(ownMark.boothId, false) || !mounted.current) return;
+            pollerRef.current?.recordLocalMutation();
             setLastTaskMark(previous => previous?.eventId === eventId && previous.mapId === mapId &&
               previous.code === focusedMarkBooth.code ? undefined : previous);
             closeEntry();
@@ -3225,11 +3389,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             setSelected(null);
             setNotice({ body: type === 'remove' ? '摊位已移出当前清单。' : '任务调整已保存。' });
             finishBoothEdit(sheet, type === 'remove');
-            void refresh();
+            void refreshAfterMutation();
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
-        {entryMapDetail && !hiddenDetailSections.includes('notes') && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
+        {entryMapDetail && !hiddenDetailSections.includes('notes') && (effectiveMapSheetLevel === 'low' || effectiveMapSheetLevel === 'middle') && (
           <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
         )}
         <FieldDetailSections order={sectionOrder} sections={{
@@ -3312,7 +3476,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <FieldProductImageEditor key={product.key} scope={purchaseScope} product={product}
             boothVersions={Object.fromEntries(toolGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? '']))}
             disabled={!canWrite} onCancel={closeEntry}
-            onSaved={() => { void refresh(); finishBoothEdit(sheet); setNotice({ body: '商品图已保存' }); }} />)}
+            onSaved={() => { void refreshAfterMutation(); finishBoothEdit(sheet); setNotice({ body: '商品图已保存' }); }} />)}
         {sheet.view === 'assign' && states.has(toolGroup.task.taskId) && <FieldTaskAssignment
           key={toolGroup.id} state={{ ...states.get(toolGroup.task.taskId)!, assigneeIds: [...new Set(toolGroup.rows.flatMap(row => states.get(row.taskId)?.assigneeIds ?? []))] }}
           members={assignmentMembers} busy={busy} onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
@@ -3352,15 +3516,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       {sheet.kind === 'settle' && (
         sheet.mode === 'single' ? <FieldSingleReconciliationDrawer client={client} userId={userId} teamId={teamId} eventId={eventId}
           eventDay={selectedDay} taskId={sheet.taskId} unallocatedItemId={sheet.unallocatedItemId}
-          revision={progress?.revision} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
+          revision={progress?.revision} eventDays={eventDays} onRevision={refreshAfterMutation} onBusyChange={setSettleBusy}
           onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
           onOpenAllocation={() => openSheet({ kind: 'settle', scope: 'day', mode: 'allocation' })}
           catalogImages={singleSettleCatalogImages(sheet.taskId, sheet.unallocatedItemId)} mediaScope={purchaseScope} />
         : sheet.mode === 'allocation' ? <FieldAllocationDrawer client={client} userId={userId} teamId={teamId} eventId={eventId}
-          day={selectedDay} revision={progress?.revision} onSaved={refresh} />
+          day={selectedDay} revision={progress?.revision} onSaved={refreshAfterMutation} />
         : <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
           revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
-          scope={sheet.scope} allowScopeSwitch={Boolean(selectedDay)} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
+          scope={sheet.scope} allowScopeSwitch={Boolean(selectedDay)} eventDays={eventDays} onRevision={refreshAfterMutation} onBusyChange={setSettleBusy}
           onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
           onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids }) : undefined} />
       )}
@@ -3370,7 +3534,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}
-    data-map-sheet-level={baseMapDetailOpen ? mapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
+    data-map-sheet-level={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
     data-route-style-open={routeStyleOpen || undefined}
     data-sheet-navigation={sheet && !baseMapDetailOpen && !hideNavigation || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
@@ -3416,7 +3580,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             activeCodes={mapActiveBoothCodes}
-            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? mapSheetLevel : undefined} searchOpen={mapSearch}
+            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} searchOpen={mapSearch}
+            sheetDragMode={preferences.map.sheetDragMode} freeSheetHeightRef={mapSheetCoverHeight}
             boothProductRows={code => {
               if (routeVisit) {
                 const liveOpts = activeRouteLiveOptions ?? routeLiveOptions(routeVisit.mode);
@@ -3541,6 +3706,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               {row.signingNote && <p>{row.signingNote}</p>}
               {row.canEdit && row.boothId && <button className="text-button" disabled={!online} onClick={() => {
                 void deferrals.resolveBooth({ taskId: row.taskId, eventBoothId: row.boothId!, eventDay: row.eventDay }, 'cancelled', row.revision)
+                  .then(() => pollerRef.current?.recordLocalMutation())
                   .catch(cause => setWriteError(cause instanceof Error ? cause.message : '暂时无法取消返摊。'));
               }}>取消返摊</button>}
             </article>)}
@@ -3590,7 +3756,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onOpenSettlement={opener => openSheet({ kind: 'settle', scope: 'day', mode: 'settlement' }, opener)}
             onOpenAllocation={opener => openSheet({ kind: 'settle', scope: 'day', mode: 'allocation' }, opener)}
             onOpenItem={(target, opener) => openSheet({ kind: 'settle', scope: 'day', mode: 'single', ...target }, opener)}
-            onRevision={refresh}
+            onRevision={refreshAfterMutation}
           />
         </section>
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, LocateFixed, Minus, Plus } from 'lucide-react';
 import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldBoothTaskCount } from '../lib/field-map-sparse.ts';
 import { FIELD_MAP_CORNERS, type FieldMapCorner } from '../lib/field-map-preferences.ts';
-import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
+import { mapSheetCameraCover, type MapSheetDragMode, type MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
   boundFieldMapCamera, coastFieldMapCamera, defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, locateFieldMap,
@@ -46,6 +46,12 @@ interface Props {
   focusRevision?: number;
   resetRevision?: number;
   detailLevel?: MapSheetLevel;
+  /** Detail drawer drag mode; 'snap' (default) anchors on the stop height of detailLevel. */
+  sheetDragMode?: MapSheetDragMode;
+  /** Static / controlled free parking height in px (fallback when the ref is empty). */
+  freeSheetHeight?: number;
+  /** Live free parking height in px, read on demand without re-rendering. */
+  freeSheetHeightRef?: RefObject<number | undefined>;
   searchOpen?: boolean;
   boothProductRows: (code: string) => number | undefined;
   active?: boolean;
@@ -88,7 +94,7 @@ const interactionAvailable = (element: Element) =>
 export default function FieldMapViewport({
   map, published = true, managed = false, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
-  focusRevision, resetRevision, detailLevel, searchOpen, boothProductRows, active = true, controlsVisible = true,
+  focusRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
   showZoomButtons = true, controlsCorner = 'bottom-right', routeNav,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
@@ -141,14 +147,28 @@ export default function FieldMapViewport({
     focus: focusPoint ?? centerPoint,
   }), [map.id, viewport, canvas, focusCode, focusRevision, resetRevision, focusPoint]);
   const focusedProductRows = useMemo(() => focusCode ? boothProductRows(focusCode) : 0, [focusCode, boothProductRows]);
-  function mapAnchor(size: MapEditorSize, level?: MapSheetLevel, productRows = 0) {
+  // useLiveFreeHeight: an open free drawer anchors above its actual parked
+  // height. A closed drawer about to open (booth tap) uses the default middle stop.
+  function mapAnchor(size: MapEditorSize, level?: MapSheetLevel, productRows = 0, useLiveFreeHeight = detailOpen) {
     const meter = stopMeter.current;
     if (!meter || !level) return fieldMapAnchor(size);
     const rows = String(Math.min(2, productRows));
     const height = `var(--map-sheet-${level}-height)`;
     if (meter.dataset.mapProductRows !== rows) meter.dataset.mapProductRows = rows;
     if (meter.style.height !== height) meter.style.height = height;
-    return fieldMapAnchor(size, meter.getBoundingClientRect().height);
+    const stopHeight = meter.getBoundingClientRect().height;
+    if (sheetDragMode === 'free' && useLiveFreeHeight && level !== 'high') {
+      const liveParked = freeSheetHeightRef?.current ?? freeSheetHeight;
+      if (liveParked !== undefined && Number.isFinite(liveParked)) {
+        meter.style.height = 'var(--map-sheet-high-height)';
+        const highHeight = meter.getBoundingClientRect().height;
+        const maxCover = highHeight > 0 ? Math.min(size.height, highHeight) : size.height;
+        const clamped = Math.min(Math.max(0, liveParked), maxCover);
+        return fieldMapAnchor(size, mapSheetCameraCover('free', stopHeight, clamped));
+      }
+      return fieldMapAnchor(size, mapSheetCameraCover('free', stopHeight, liveParked));
+    }
+    return fieldMapAnchor(size, stopHeight);
   }
   function currentAnchor() {
     return mapAnchor(viewport, detailLevel, focusedProductRows);

@@ -61,6 +61,15 @@ export const FIELD_MAP_CORNER_LABELS: Record<FieldMapCorner, string> = {
 
 export const FIELD_MAP_SHEET_MIDDLE_PERCENT = { min: 25, max: 75, default: 42 } as const;
 
+/** `snap`: low / middle / high stops with flick projection. `free`: the drawer parks wherever it is released. */
+export const FIELD_MAP_SHEET_DRAG_MODES = ['snap', 'free'] as const;
+export type FieldMapSheetDragMode = typeof FIELD_MAP_SHEET_DRAG_MODES[number];
+export const FIELD_MAP_SHEET_DRAG_MODE_LABELS: Record<FieldMapSheetDragMode, string> = { snap: '三档吸附', free: '自由无极' };
+export const FIELD_MAP_SHEET_DRAG_MODE_HINTS: Record<FieldMapSheetDragMode, string> = {
+  snap: '松手按速度吸附到低、中、高三档，低档切换为精简布局。',
+  free: '松手即原地停驻，无惯性；靠近顶部吸附全屏，拖到底部关闭。',
+};
+
 export type FieldMapHighlightSetting = { rule: FieldMapHighlightRule; color: FieldMapColor; opacity: number };
 export type FieldMapPreferences = {
   gestures: { double: FieldMapBoothAction; hold: FieldMapBoothAction };
@@ -68,6 +77,7 @@ export type FieldMapPreferences = {
   backgroundOpacity: number;
   showZoomButtons: boolean;
   mapSheetMiddlePercent: number;
+  sheetDragMode: FieldMapSheetDragMode;
   boothPrefix: FieldMapBoothPrefix;
   mapControlsCorner: FieldMapCorner;
   routeNavLowCorner: FieldMapCorner;
@@ -94,6 +104,7 @@ export function defaultFieldMapPreferences(): FieldMapPreferences {
     highlights: defaultHighlights.map(highlight => ({ ...highlight })),
     backgroundOpacity: 100,
     mapSheetMiddlePercent: FIELD_MAP_SHEET_MIDDLE_PERCENT.default,
+    sheetDragMode: 'snap',
     showZoomButtons: true,
     boothPrefix: 'template',
     mapControlsCorner: 'bottom-right',
@@ -156,6 +167,8 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
     showZoomButtons: typeof settings.showZoomButtons === 'boolean' ? settings.showZoomButtons : defaults.showZoomButtons,
     mapSheetMiddlePercent: readPercent(settings.mapSheetMiddlePercent, defaults.mapSheetMiddlePercent,
       FIELD_MAP_SHEET_MIDDLE_PERCENT.min, FIELD_MAP_SHEET_MIDDLE_PERCENT.max),
+    // Profiles saved before the drag mode existed keep the three-stop drawer.
+    sheetDragMode: FIELD_MAP_SHEET_DRAG_MODES.find(mode => mode === settings.sheetDragMode) ?? defaults.sheetDragMode,
     boothPrefix: FIELD_MAP_BOOTH_PREFIX_OPTIONS.find(option => option === settings.boothPrefix) ?? defaults.boothPrefix,
     mapControlsCorner: readCorner(settings.mapControlsCorner, defaults.mapControlsCorner),
     routeNavLowCorner: readCorner(settings.routeNavLowCorner, defaults.routeNavLowCorner),

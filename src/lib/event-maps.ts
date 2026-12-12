@@ -1,3 +1,4 @@
+import Dexie, { type Table } from 'dexie';
 import { isConflictCode } from './conflict-code.ts';
 import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
@@ -89,7 +90,11 @@ export function eventFieldHash({ teamId, eventId, mapId, taskId, taskReferenceKi
 const mapReadErrors = ['地图暂时无法读取。', '地图清单有变化，请重新读取。'] as const;
 const tokyoDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' });
 export class FieldMapUnavailableError extends Error {
-  constructor() { super('此地图不可用，请回到活动工作区核对访问权限。'); }
+  readonly code = '42501';
+  constructor() {
+    super('此地图不可用，请回到活动工作区核对访问权限。');
+    this.name = 'FieldMapUnavailableError';
+  }
 }
 export class MapReplacementSourceMissingError extends Error {
   readonly code = '23503';
@@ -436,10 +441,393 @@ async function readEventFieldMap(client: SupabaseClient, location: EventMapLocat
   return { map, eventDay: row.event_day ?? null, eventName: row.event.name, venueName: row.hall.venue?.name, hallName: row.hall.name, background, backgroundRef, image };
 }
 
-export async function loadEventFieldMap(client: SupabaseClient, location: EventMapLocation, signal: AbortSignal, downloadBackground = true, userId?: string) {
+export type EventMapGeometryCacheKey = {
+  userId: string;
+  teamId: string;
+  eventId: string;
+  mapId: string;
+  templateVersionId: string;
+};
+
+export type EventMapGeometryScopeKey = Omit<EventMapGeometryCacheKey, 'templateVersionId'>;
+
+export type CachedEventMapGeometryPayload = {
+  map: EventMapSnapshot;
+  eventDay: string | null;
+  eventName: string;
+  venueName?: string;
+  hallName: string;
+  background?: MapTemplateBackground;
+  backgroundRef?: EventMapBackgroundDownloadRef;
+};
+
+export type EventMapGeometryCacheEntry = EventMapGeometryCacheKey & {
+  cachedAt: number;
+  payload: CachedEventMapGeometryPayload;
+};
+
+export interface EventMapGeometryCacheStore {
+  get(id: string): Promise<EventMapGeometryCacheEntry | undefined>;
+  findByMapScope(mapScope: string): Promise<EventMapGeometryCacheEntry | undefined>;
+  put(id: string, mapScope: string, entry: EventMapGeometryCacheEntry): Promise<void>;
+  deleteByMapScope(mapScope: string): Promise<void>;
+  deleteByMapScopeExcept(mapScope: string, keepId: string): Promise<void>;
+  deleteOtherUsers(keepUserId: string): Promise<void>;
+  clearAll(): Promise<void>;
+}
+
+type StoredEventMapGeometryRecord = EventMapGeometryCacheEntry & {
+  id: string;
+  mapScope: string;
+};
+
+let geometryCacheDb: Dexie | undefined;
+let geometryCacheTable: Table<StoredEventMapGeometryRecord, string> | undefined;
+
+function getGeometryCacheTable(): { db: Dexie; table: Table<StoredEventMapGeometryRecord, string> } | undefined {
+  if (typeof indexedDB === 'undefined') return undefined;
+  if (!geometryCacheDb || !geometryCacheTable) {
+    const db = new Dexie('sokubuy-event-map-geometry-cache');
+    db.version(1).stores({ snapshots: 'id, userId, mapScope, cachedAt' });
+    geometryCacheDb = db;
+    geometryCacheTable = db.table<StoredEventMapGeometryRecord, string>('snapshots');
+  }
+  return { db: geometryCacheDb, table: geometryCacheTable };
+}
+
+const defaultEventMapGeometryCacheStore: EventMapGeometryCacheStore = {
+  async get(id) {
+    const target = getGeometryCacheTable();
+    if (!target) return undefined;
+    try {
+      return await target.table.get(id);
+    } catch {
+      return undefined;
+    }
+  },
+  async findByMapScope(mapScope) {
+    const target = getGeometryCacheTable();
+    if (!target) return undefined;
+    try {
+      const rows = await target.table.where('mapScope').equals(mapScope).toArray();
+      if (!rows.length) return undefined;
+      rows.sort((a, b) => b.cachedAt - a.cachedAt);
+      return rows[0];
+    } catch {
+      return undefined;
+    }
+  },
+  async put(id, mapScope, entry) {
+    const target = getGeometryCacheTable();
+    if (!target) return;
+    try {
+      await target.table.put({ ...entry, id, mapScope });
+    } catch { /* Private browsing and quota failures leave network map loading available. */ }
+  },
+  async deleteByMapScope(mapScope) {
+    const target = getGeometryCacheTable();
+    if (!target) return;
+    try {
+      await target.table.where('mapScope').equals(mapScope).delete();
+    } catch { /* Storage may be unavailable. */ }
+  },
+  async deleteByMapScopeExcept(mapScope, keepId) {
+    const target = getGeometryCacheTable();
+    if (!target) return;
+    try {
+      const keys = await target.table.where('mapScope').equals(mapScope).primaryKeys();
+      const stale = keys.filter(key => key !== keepId);
+      if (stale.length) await target.table.bulkDelete(stale);
+    } catch { /* Storage may be unavailable. */ }
+  },
+  async deleteOtherUsers(keepUserId) {
+    const target = getGeometryCacheTable();
+    if (!target) return;
+    try {
+      const stale = await target.table.where('userId').notEqual(keepUserId).primaryKeys();
+      if (stale.length) await target.table.bulkDelete(stale);
+    } catch { /* Storage may be unavailable. */ }
+  },
+  async clearAll() {
+    const target = getGeometryCacheTable();
+    if (!target) return;
+    try {
+      await target.table.clear();
+    } catch { /* Storage may be unavailable. */ }
+  },
+};
+
+export function createMemoryEventMapGeometryCacheStore(): EventMapGeometryCacheStore & { size(): number } {
+  const rows = new Map<string, StoredEventMapGeometryRecord>();
+  return {
+    size: () => rows.size,
+    async get(id) {
+      return rows.get(id);
+    },
+    async findByMapScope(mapScope) {
+      let newest: StoredEventMapGeometryRecord | undefined;
+      for (const row of rows.values()) {
+        if (row.mapScope !== mapScope) continue;
+        if (!newest || row.cachedAt >= newest.cachedAt) newest = row;
+      }
+      return newest;
+    },
+    async put(id, mapScope, entry) {
+      rows.set(id, { ...entry, id, mapScope });
+    },
+    async deleteByMapScope(mapScope) {
+      for (const [key, row] of rows) {
+        if (row.mapScope === mapScope) rows.delete(key);
+      }
+    },
+    async deleteByMapScopeExcept(mapScope, keepId) {
+      for (const [key, row] of rows) {
+        if (row.mapScope === mapScope && key !== keepId) rows.delete(key);
+      }
+    },
+    async deleteOtherUsers(keepUserId) {
+      for (const [key, row] of rows) {
+        if (row.userId !== keepUserId) rows.delete(key);
+      }
+    },
+    async clearAll() {
+      rows.clear();
+    },
+  };
+}
+
+function nonEmptyKeyPart(value: string | undefined): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validGeometryScope(scope: EventMapGeometryScopeKey): boolean {
+  return nonEmptyKeyPart(scope.userId)
+    && nonEmptyKeyPart(scope.teamId)
+    && nonEmptyKeyPart(scope.eventId)
+    && nonEmptyKeyPart(scope.mapId);
+}
+
+function validGeometryKey(key: EventMapGeometryCacheKey): boolean {
+  return validGeometryScope(key) && nonEmptyKeyPart(key.templateVersionId);
+}
+
+function geometryMapScopeKey(scope: EventMapGeometryScopeKey): string {
+  return JSON.stringify([scope.userId, scope.teamId, scope.eventId, scope.mapId]);
+}
+
+function geometryCacheId(key: EventMapGeometryCacheKey): string {
+  return JSON.stringify([key.userId, key.teamId, key.eventId, key.mapId, key.templateVersionId]);
+}
+
+function isValidCachedGeometryPayload(key: EventMapGeometryCacheKey, payload: unknown): payload is CachedEventMapGeometryPayload {
+  if (!payload || typeof payload !== 'object') return false;
+  const candidate = payload as Partial<CachedEventMapGeometryPayload>;
+  if (
+    !candidate.map
+    || typeof candidate.map !== 'object'
+    || candidate.map.id !== key.mapId
+    || candidate.map.eventId !== key.eventId
+    || candidate.map.templateVersionId !== key.templateVersionId
+    || !Array.isArray(candidate.map.units)
+    || candidate.map.units.length === 0
+    || !candidate.map.numbering
+    || typeof candidate.eventName !== 'string'
+    || !candidate.eventName
+    || typeof candidate.hallName !== 'string'
+    || !candidate.hallName
+  ) {
+    return false;
+  }
+  if (candidate.backgroundRef) {
+    if (
+      typeof candidate.backgroundRef.bucket !== 'string'
+      || typeof candidate.backgroundRef.path !== 'string'
+      || !validFieldMapImagePath(key.teamId, key.eventId, candidate.backgroundRef.bucket, candidate.backgroundRef.path)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function clearEventMapGeometryCache(
+  options?: { keepUserId?: string },
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<void> {
+  const keepUserId = options?.keepUserId;
+  if (nonEmptyKeyPart(keepUserId)) {
+    await store.deleteOtherUsers(keepUserId);
+  } else {
+    await store.clearAll();
+  }
+}
+
+export async function deleteEventMapGeometryCache(
+  scope: EventMapGeometryScopeKey,
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<void> {
+  if (!validGeometryScope(scope)) return;
+  await store.deleteByMapScope(geometryMapScopeKey(scope));
+}
+
+export async function readEventMapGeometryCache(
+  key: EventMapGeometryCacheKey,
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<CachedEventMapGeometryPayload | undefined> {
+  if (!validGeometryKey(key)) return undefined;
+  await store.deleteOtherUsers(key.userId);
+  const entry = await store.get(geometryCacheId(key));
+  if (
+    !entry
+    || entry.userId !== key.userId
+    || entry.teamId !== key.teamId
+    || entry.eventId !== key.eventId
+    || entry.mapId !== key.mapId
+    || entry.templateVersionId !== key.templateVersionId
+    || !isValidCachedGeometryPayload(key, entry.payload)
+  ) {
+    return undefined;
+  }
+  return structuredClone(entry.payload);
+}
+
+export async function writeEventMapGeometryCache(
+  key: EventMapGeometryCacheKey,
+  payload: CachedEventMapGeometryPayload,
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<void> {
+  if (!validGeometryKey(key) || !isValidCachedGeometryPayload(key, payload)) return;
+  const id = geometryCacheId(key);
+  const mapScope = geometryMapScopeKey(key);
+  await store.deleteOtherUsers(key.userId);
+  await store.deleteByMapScopeExcept(mapScope, id);
+  await store.put(id, mapScope, {
+    ...key,
+    cachedAt: Date.now(),
+    payload: structuredClone(payload),
+  });
+}
+
+async function peekEventMapGeometryCacheForMap(
+  scope: EventMapGeometryScopeKey,
+  store: EventMapGeometryCacheStore,
+): Promise<{ templateVersionId: string; payload: CachedEventMapGeometryPayload } | undefined> {
+  if (!validGeometryScope(scope)) return undefined;
+  await store.deleteOtherUsers(scope.userId);
+  const entry = await store.findByMapScope(geometryMapScopeKey(scope));
+  if (
+    !entry
+    || entry.userId !== scope.userId
+    || entry.teamId !== scope.teamId
+    || entry.eventId !== scope.eventId
+    || entry.mapId !== scope.mapId
+    || !nonEmptyKeyPart(entry.templateVersionId)
+    || !isValidCachedGeometryPayload(entry, entry.payload)
+  ) {
+    return undefined;
+  }
+  return {
+    templateVersionId: entry.templateVersionId,
+    payload: structuredClone(entry.payload),
+  };
+}
+
+export type LoadEventFieldMapOptions = {
+  expectedTemplateVersionId?: string;
+  cacheStore?: EventMapGeometryCacheStore;
+  bypassCache?: boolean;
+};
+
+async function hydrateCachedFieldMap(
+  client: SupabaseClient,
+  location: EventMapLocation,
+  cached: CachedEventMapGeometryPayload,
+  signal: AbortSignal,
+  downloadBackground: boolean,
+  userId?: string,
+) {
+  let image: Blob | undefined;
+  if (cached.backgroundRef && downloadBackground) {
+    try {
+      image = await loadEventFieldMapBackground(
+        client,
+        location,
+        cached.backgroundRef,
+        cached.map.templateVersionId,
+        signal,
+        userId,
+      );
+    } catch (cause) {
+      if (cause instanceof FieldMapVersionChangedError) return undefined;
+      throw cause;
+    }
+  }
+  return { ...cached, image };
+}
+
+export async function loadEventFieldMap(
+  client: SupabaseClient,
+  location: EventMapLocation,
+  signal: AbortSignal,
+  downloadBackground = true,
+  userId?: string,
+  options?: LoadEventFieldMapOptions,
+) {
+  const cacheStore = options?.cacheStore ?? defaultEventMapGeometryCacheStore;
+  const cacheEnabled = nonEmptyKeyPart(userId) && !options?.bypassCache;
+
+  if (cacheEnabled) {
+    const scopeKey: EventMapGeometryScopeKey = {
+      userId,
+      teamId: location.teamId,
+      eventId: location.eventId,
+      mapId: location.mapId,
+    };
+    if (nonEmptyKeyPart(options?.expectedTemplateVersionId)) {
+      const cached = await readEventMapGeometryCache(
+        { ...scopeKey, templateVersionId: options.expectedTemplateVersionId },
+        cacheStore,
+      );
+      if (cached) {
+        const hydrated = await hydrateCachedFieldMap(client, location, cached, signal, downloadBackground, userId);
+        if (hydrated) return hydrated;
+      }
+    } else {
+      const existing = await peekEventMapGeometryCacheForMap(scopeKey, cacheStore);
+      if (existing) {
+        const remoteVersionId = await loadEventMapVersionId(client, location, signal);
+        signal.throwIfAborted();
+        if (!remoteVersionId) {
+          await deleteEventMapGeometryCache(scopeKey, cacheStore);
+          throw new FieldMapUnavailableError();
+        }
+        if (remoteVersionId === existing.templateVersionId) {
+          const hydrated = await hydrateCachedFieldMap(client, location, existing.payload, signal, downloadBackground, userId);
+          if (hydrated) return hydrated;
+        }
+      }
+    }
+  }
+
   for (let attempt = 0; attempt < 2; attempt++) {
-    const map = await readEventFieldMap(client, location, signal, downloadBackground, userId);
-    if (map) return map;
+    const loaded = await readEventFieldMap(client, location, signal, downloadBackground, userId);
+    if (loaded) {
+      if (cacheEnabled) {
+        const { image: _image, ...cacheable } = loaded;
+        await writeEventMapGeometryCache(
+          {
+            userId,
+            teamId: location.teamId,
+            eventId: location.eventId,
+            mapId: location.mapId,
+            templateVersionId: loaded.map.templateVersionId,
+          },
+          cacheable,
+          cacheStore,
+        );
+      }
+      return loaded;
+    }
   }
   throw new Error('活动地图正在更新，请稍候重试。');
 }

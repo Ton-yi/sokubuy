@@ -275,13 +275,32 @@
   max-height:min(62%, var(--map-sheet-high-height));
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="high"] { --map-sheet-rest-height:var(--map-sheet-high-height); }
-.field-page .field-backdrop[data-map-preview] .field-sheet:is([data-map-level="low"],[data-map-level="middle"]) {
+/* Free (stepless) drawer: fieldMapSheetDrag sets data-map-drag-mode="free" and
+   writes the parked height to --map-sheet-free-height. Below high it rests at
+   that height (default middle stop); at high it docks at the high stop. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-drag-mode="free"]:not([data-map-level="high"]) {
+  --map-sheet-rest-height:var(--map-sheet-free-height,var(--map-sheet-middle-height));
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-drag-mode="free"][data-map-level="high"] {
+  --map-sheet-rest-height:var(--map-sheet-high-height);
+}
+/* :where() keeps the three-stop selectors at their original specificity. */
+.field-page .field-backdrop[data-map-preview] .field-sheet:is([data-map-level="low"],[data-map-level="middle"]):where(:not([data-map-drag-mode="free"])) {
   overflow:clip;
   touch-action:pan-x pinch-zoom;
 }
 /* A horizontal gallery is itself a scroll container, so it needs the same gesture directions. */
-.field-sheet:is([data-map-level="low"],[data-map-level="middle"]) :is([data-field-sheet-pull], .booth-order-note-tabs) {
+.field-sheet:is([data-map-level="low"],[data-map-level="middle"]):where(:not([data-map-drag-mode="free"])) :is([data-field-sheet-pull], .booth-order-note-tabs) {
   touch-action:pan-x pinch-zoom;
+}
+/* A parked free drawer reads like the high stop: its content scrolls at any
+   height while the sticky grip above it can always grab the drawer. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-drag-mode="free"] {
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-drag-mode="free"] > .field-sheet-grip {
+  position:sticky; top:0; touch-action:none;
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); touch-action:none;

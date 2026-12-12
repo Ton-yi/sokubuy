@@ -21,7 +21,8 @@ import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
-import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
+import { mapSheetExpandLabel } from './fieldMapSheetDrag.ts';
+import type { MapSheetDragMode, MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import { fieldEditorScrollDelta } from '../lib/field-viewport.ts';
 import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
@@ -66,6 +67,12 @@ type MapSheet = {
   control?: RefObject<((level: MapSheetLevel, onSettled?: () => void) => void) | null>;
   productRows: number;
   onSubpanelChange?: (open: boolean) => void;
+  /** 'snap' (default) = three stops; 'free' = stepless drawer that parks where released. */
+  dragMode?: MapSheetDragMode;
+  /** Host-owned free parking height, so a remounted drawer reopens where it was parked. */
+  parkedHeightRef?: { current: number | undefined };
+  /** Free mode: the height the drawer rests at / heads to; `undefined` once closed or back in snap mode. */
+  onParkedChange?: (height: number | undefined) => void;
 };
 
 export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, headerAction, revealEditor = false, navigation, back, stacked = false }: {
@@ -80,6 +87,7 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
   const backdrop = useRef<HTMLDivElement>(null);
   const parentLayers = useContext(FieldSheetLayers);
   const mapPreview = Boolean(mapSheet);
+  const freeMapSheet = mapSheet?.dragMode === 'free';
   const titleId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -99,7 +107,7 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
     mapSheet: mapSheet && { level: mapSheet.level, onLevel(level) {
       if (level !== 'high') returnAfterDeferral.current = null;
       mapSheet.onLevel(level);
-    } },
+    }, free: freeMapSheet, parked: mapSheet.parkedHeightRef, onParkedChange: mapSheet.onParkedChange },
   });
   function activeMapLevel(fallback: MapSheetLevel) {
     return (panel.current?.dataset.mapTargetLevel as MapSheetLevel | undefined) ?? fallback;
@@ -132,8 +140,13 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
     const drawer = panel.current;
     if (!previous || !next || next.identity === previous || !drawer) return;
     returnAfterDeferral.current = null;
+    // A free drawer keeps its parked height across booths (stops().middle is the
+    // parking memory); only the reading position resets to the top.
     drawer.scrollTop = 0;
-    if (drawer.dataset.sheetMotion && drawer.dataset.sheetMotion !== 'rest') snap(next.level);
+    if (drawer.dataset.sheetMotion && drawer.dataset.sheetMotion !== 'rest') {
+      // A free drawer lets an in-flight park / expand land where it was heading.
+      snap(next.dragMode === 'free' ? (drawer.dataset.mapTargetLevel as MapSheetLevel | undefined) ?? next.level : next.level);
+    }
   }, [mapSheet?.identity, snap]);
   const requestClose = () => {
     if (beforeCloseRef.current?.() === false) return;
@@ -254,16 +267,27 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
       }}>
       <section className="field-sheet" ref={panel} role="dialog" aria-modal={!navigation && (!mapSheet || mapSheet.level === 'high') || undefined} aria-labelledby={titleId}
         data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level}
+        data-map-drag-mode={freeMapSheet ? 'free' : undefined}
         data-settings-sheet={settingsList ? '' : undefined}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}
         onFocusCapture={event => revealPreviewFocus(event.target)}>
         <div className="field-sheet-grip">
-          {mapSheet ? <button type="button" className="field-detail-expand" aria-label={mapSheet.level === 'high' ? '收至中档' : '向上展开一档'}
-            onClick={() => snap(activeMapLevel(mapSheet.level) === 'middle' ? 'high' : 'middle')}
+          {mapSheet ? <button type="button" className="field-detail-expand" aria-label={mapSheetExpandLabel(mapSheet.level, freeMapSheet)}
+            onClick={() => {
+              const activeLevel = activeMapLevel(mapSheet.level);
+              // Free: 'middle' is the parked height (or the default middle stop before any park).
+              if (freeMapSheet) snap(activeLevel === 'high' ? 'middle' : 'high');
+              else snap(activeLevel === 'middle' ? 'high' : 'middle');
+            }}
             onKeyDown={event => {
               if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
               event.preventDefault();
               const activeLevel = activeMapLevel(mapSheet.level);
+              if (freeMapSheet) {
+                if (event.key === 'ArrowUp') snap('high');
+                else snap(activeLevel === 'high' ? 'middle' : 'closed');
+                return;
+              }
               if (event.key === 'ArrowUp') snap(activeLevel === 'low' ? 'middle' : 'high');
               else snap(activeLevel === 'high' ? 'middle' : activeLevel === 'middle' ? 'low' : 'closed');
             }}><span className="field-sheet-handle" /></button> : <div className="field-sheet-handle" />}

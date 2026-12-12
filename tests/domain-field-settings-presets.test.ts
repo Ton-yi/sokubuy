@@ -94,6 +94,8 @@ test('map display summary combines sheet percent and prefix label', () => {
   assert.equal(summarizeMapDisplay(defaults.map), '中档 42% · 跟随模板');
   const custom = { ...defaults.map, mapSheetMiddlePercent: 55 as number, boothPrefix: 'show' as const };
   assert.equal(summarizeMapDisplay(custom), '中档 55% · 显示前缀');
+  const free = { ...defaults.map, sheetDragMode: 'free' as const, mapSheetMiddlePercent: 48, boothPrefix: 'hide' as const };
+  assert.equal(summarizeMapDisplay(free), '自由无极 · 初始 48% · 隐藏前缀');
 });
 
 test('map highlights summary tracks active rules and top swatches', () => {

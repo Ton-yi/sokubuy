@@ -1,5 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { defaultFieldMapPreferences, parseFieldMapPreferences, type FieldMapPreferences } from './field-map-preferences.ts';
+export { FIELD_MAP_SHEET_DRAG_MODES, FIELD_MAP_SHEET_DRAG_MODE_HINTS, FIELD_MAP_SHEET_DRAG_MODE_LABELS, type FieldMapSheetDragMode } from './field-map-preferences.ts';
 
 export const FIELD_TAB_LABELS = { map: '地图', tasks: '待办', differences: '对照', chat: '聊天' } as const;
 export type FieldTab = keyof typeof FIELD_TAB_LABELS;

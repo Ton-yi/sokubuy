@@ -12,12 +12,16 @@ import {
   FIELD_MAP_CORNER_LABELS,
   FIELD_MAP_HIGHLIGHT_LABELS,
   FIELD_MAP_MARK_ACTIONS,
+  FIELD_MAP_SHEET_DRAG_MODES,
+  FIELD_MAP_SHEET_DRAG_MODE_HINTS,
+  FIELD_MAP_SHEET_DRAG_MODE_LABELS,
   FIELD_MAP_SHEET_MIDDLE_PERCENT,
   resolveFieldMapHighlight,
   type FieldMapCorner,
   type FieldMapHighlightRule,
   type FieldMapHighlightSetting,
   type FieldMapPreferences,
+  type FieldMapSheetDragMode,
 } from '../lib/field-map-preferences.ts';
 import { fieldMapHighlightPaint, type FieldMapHighlightPaint } from './FieldMapCanvas.tsx';
 import {
@@ -45,6 +49,7 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
   const defaults = useMemo(() => defaultFieldMapPreferences(), []);
   const map = preferences.map;
   const isDefault = map.mapSheetMiddlePercent === defaults.mapSheetMiddlePercent
+    && map.sheetDragMode === defaults.sheetDragMode
     && map.backgroundOpacity === defaults.backgroundOpacity
     && map.showZoomButtons === defaults.showZoomButtons
     && map.boothPrefix === defaults.boothPrefix
@@ -53,6 +58,8 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
     && map.routeNavMiddlePlacement === defaults.routeNavMiddlePlacement
     && map.gestures.double === defaults.gestures.double && map.gestures.hold === defaults.gestures.hold;
   const middleInSheet = map.routeNavMiddlePlacement === 'sheet';
+  // Free mode has no fixed middle stop; the same value sets where a fresh drawer first opens.
+  const freeSheet = map.sheetDragMode === 'free';
   const tierId = useId();
 
   function updateMap(partial: Partial<FieldMapPreferences>) {
@@ -61,7 +68,15 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
 
   return <div className="field-settings-subpage">
     <SectionCard title="地图显示" icon={<MapIcon {...sectionIcon} />}>
-      <PercentageSlider label="详情抽屉中档高度" value={map.mapSheetMiddlePercent}
+      <SegmentedRow<FieldMapSheetDragMode>
+        label="地图抽屉模式"
+        value={map.sheetDragMode}
+        options={FIELD_MAP_SHEET_DRAG_MODES}
+        labels={FIELD_MAP_SHEET_DRAG_MODE_LABELS}
+        onChange={sheetDragMode => updateMap({ sheetDragMode })}
+        hint={FIELD_MAP_SHEET_DRAG_MODE_HINTS[map.sheetDragMode]}
+      />
+      <PercentageSlider label={freeSheet ? '详情抽屉初始展开高度' : '详情抽屉中档高度'} value={map.mapSheetMiddlePercent}
         min={FIELD_MAP_SHEET_MIDDLE_PERCENT.min} max={FIELD_MAP_SHEET_MIDDLE_PERCENT.max}
         defaultValue={FIELD_MAP_SHEET_MIDDLE_PERCENT.default}
         onChange={mapSheetMiddlePercent => updateMap({ mapSheetMiddlePercent })} />
@@ -73,11 +88,12 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
         </span>
         <span className="drawer-area">
           <span className="drawer-grabber" />
-          <span className="drawer-badge">抽屉 · {map.mapSheetMiddlePercent}%</span>
+          <span className="drawer-badge">{freeSheet ? '初始' : '抽屉'} · {map.mapSheetMiddlePercent}%</span>
           <span className="drawer-line" />
           <span className="drawer-line short" />
         </span>
       </div>
+      {freeSheet && <p className="field-settings-hint">点开摊位详情时按此高度展开，拖动后停在松手位置。</p>}
       <PercentageSlider label="地图底图不透明度" value={map.backgroundOpacity}
         onChange={backgroundOpacity => updateMap({ backgroundOpacity })} />
       <PillToggle label="显示地图缩放按钮（＋／－）" checked={map.showZoomButtons}
@@ -153,7 +169,8 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
       </div>
     </SectionCard>
     <ResetFooter disabled={isDefault} onClick={() => onChange(v => ({ ...v, map: { ...v.map,
-      mapSheetMiddlePercent: defaults.mapSheetMiddlePercent, backgroundOpacity: defaults.backgroundOpacity,
+      mapSheetMiddlePercent: defaults.mapSheetMiddlePercent, sheetDragMode: defaults.sheetDragMode,
+      backgroundOpacity: defaults.backgroundOpacity,
       showZoomButtons: defaults.showZoomButtons, boothPrefix: defaults.boothPrefix,
       mapControlsCorner: defaults.mapControlsCorner,
       routeNavLowCorner: defaults.routeNavLowCorner,
