@@ -56,6 +56,8 @@ export function useFieldBoothMarks(
   const scope = useMemo(() => ({ teamId, eventId, userId, mapId }), [teamId, eventId, userId, mapId]);
   const key = `${teamId}/${eventId}/${userId}/${mapId}`;
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const write = useRef<AbortController>(undefined);
   const stopPollingRef = useRef<(() => void) | undefined>(undefined);
   const onAccessLostRef = useRef(options?.onAccessLost);
@@ -143,6 +145,11 @@ export function useFieldBoothMarks(
     }
   }, [client, enabled, key, mapId, reads, scope]);
 
+  const refresh = useCallback(() => {
+    if (!enabledRef.current || !mapId) return Promise.resolve();
+    return reads.refresh();
+  }, [mapId, reads]);
+
   const current = snapshot?.key === key ? snapshot : undefined;
   return {
     marks: current?.marks ?? emptyMarks,
@@ -150,6 +157,6 @@ export function useFieldBoothMarks(
     error: current?.error,
     accessLost: Boolean(current?.accessLost),
     setMarked,
-    refresh: reads.refresh,
+    refresh,
   };
 }

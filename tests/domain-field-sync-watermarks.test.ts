@@ -636,3 +636,31 @@ test('all 5 field polling hooks skip background intervals when polling === false
   await render(ProbeAll);
   assert.equal(activeIntervals.size, 0, 'polling: false must not allocate any background setInterval across the 5 hooks');
 });
+
+test('useFieldBoothMarks.refresh is a no-op while disabled', async t => {
+  const { render } = setupHookBrowser(t);
+  let rpcCount = 0;
+  const { client } = make42501HookClient(() => { rpcCount++; });
+  let result!: ReturnType<typeof useFieldBoothMarks>;
+  function Probe({ enabled }: { enabled: boolean }) {
+    result = useFieldBoothMarks(client, { teamId, eventId, userId, mapId }, enabled, { polling: false });
+    return null;
+  }
+  await render(() => Probe({ enabled: false }));
+  await result.refresh();
+  assert.equal(rpcCount, 0, 'useFieldBoothMarks.refresh must not fire RPC when enabled === false');
+});
+
+test('LiveFieldPage wires single watermark poller, disables sub-hook blind polling, and preserves immediate realtime/mutation sync', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/components/LiveFieldPage.tsx', import.meta.url), 'utf8');
+  assert.match(source, /createFieldSyncWatermarkPoller\(/);
+  assert.doesNotMatch(source, /setInterval\([^)]*7000/);
+  assert.match(source, /useFieldTaskNotifications\([\s\S]{0,180}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
+  assert.match(source, /useFieldMarks\([\s\S]{0,180}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
+  assert.match(source, /useFieldBoothMarks\([\s\S]{0,180}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
+  assert.match(source, /useFieldDeferrals\([\s\S]{0,220}!accessLost[\s\S]{0,120}polling:\s*false[\s\S]{0,120}onAccessLost:\s*handleAccessLost/);
+  assert.match(source, /useFieldCloudRoutes\([\s\S]{0,520}onAccessLost:\s*handleAccessLost[\s\S]{0,180}polling:\s*false/);
+  assert.match(source, /poller\.invalidate\(\)/);
+  assert.match(source, /pollerRef\.current\?\.recordLocalMutation\(\)/);
+});
