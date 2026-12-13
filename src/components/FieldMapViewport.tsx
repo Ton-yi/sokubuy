@@ -27,6 +27,7 @@ import {
   stepLocateJoystickCamera,
   type LocateGestureContext,
   type LocateGestureState,
+  type LocateJoystickDockSide,
   type LocatePointerSession,
 } from '../lib/field-map-locate-gesture.ts';
 import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
@@ -149,6 +150,9 @@ export default function FieldMapViewport({
   const locateButtonRef = useRef<HTMLButtonElement | null>(null);
   const locateDragModeRef = useRef<FieldMapLocateDragMode>(locateDragMode);
   locateDragModeRef.current = locateDragMode;
+  const locateDockSide: LocateJoystickDockSide = controlsCorner === 'bottom-left' || controlsCorner === 'top-left' ? 'left' : 'right';
+  const locateDockSideRef = useRef<LocateJoystickDockSide>(locateDockSide);
+  locateDockSideRef.current = locateDockSide;
   const [locateDragActive, setLocateDragActive] = useState<'idle' | FieldMapLocateDragMode>('idle');
   const [locateInOverview, setLocateInOverview] = useState(false);
   const prevReadableRevision = useRef<number>(0);
@@ -748,6 +752,7 @@ export default function FieldMapViewport({
         dtMs,
         gestureAnchor.current,
         canvasRef.current,
+        locateDockSideRef.current,
       );
       if (next !== liveCamera.current) place(next);
       locateJoystickFrame.current = requestAnimationFrame(stepFrame);
@@ -802,7 +807,7 @@ export default function FieldMapViewport({
     }
 
     if (locateDragMode === 'joystick') {
-      const velocity = computeLocateJoystickVelocity(next.dx, next.dy);
+      const velocity = computeLocateJoystickVelocity(next.dx, next.dy, locateDockSide);
       button.style.setProperty('--locate-joy-x', `${velocity.visualOffset.x.toFixed(2)}px`);
       button.style.setProperty('--locate-joy-y', `${velocity.visualOffset.y.toFixed(2)}px`);
       startLocateJoystickLoop(button);

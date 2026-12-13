@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { positionFieldMap } from '../src/lib/field-map-camera.ts';
+import {
+  computeLocateJoystickVelocity,
+  LOCATE_DRAG_DEADZONE_PX,
+  LOCATE_JOYSTICK_EDGE_MAX_RADIUS_PX,
+  LOCATE_JOYSTICK_MAX_RADIUS_PX,
+  LOCATE_JOYSTICK_MAX_SPEED_PX_S,
+  stepLocateJoystickCamera,
+} from '../src/lib/field-map-locate-gesture.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -94,4 +103,52 @@ test('LiveFieldPage promotes stacked detail sheet, clears section autofocus flag
   // Readable zoom strictly scoped to the triggering focus revision
   assert.match(pageTsx, /readableRevision:\s*readable \? nextRevision : 0/);
   assert.match(pageTsx, /mapFocus\.readableRevision === mapFocus\.revision/);
+});
+
+test('joystick adapts sensitivity toward the docked screen edge with exact left/right mirror symmetry', () => {
+  const edgeR = LOCATE_JOYSTICK_EDGE_MAX_RADIUS_PX;
+  const fullR = LOCATE_JOYSTICK_MAX_RADIUS_PX;
+  const maxSpeed = LOCATE_JOYSTICK_MAX_SPEED_PX_S;
+  assert.ok(edgeR > LOCATE_DRAG_DEADZONE_PX && edgeR < fullR);
+
+  // Right-docked: dragging right reaches top speed at edgeR while dragging left keeps fullR
+  const rightAtEdge = computeLocateJoystickVelocity(edgeR, 0, 'right');
+  const leftAtEdgeWhenDockedRight = computeLocateJoystickVelocity(-edgeR, 0, 'right');
+  assert.ok(Math.abs(rightAtEdge.vx - maxSpeed) < 1e-3, 'right-docked rightward drag reaches top speed at edgeR');
+  assert.ok(Math.abs(leftAtEdgeWhenDockedRight.vx) < maxSpeed * 0.5, 'away-from-edge drag keeps full radius ramp');
+
+  // Pure vertical drag is unaffected by horizontal dock side
+  const upDefault = computeLocateJoystickVelocity(0, -30);
+  const upRight = computeLocateJoystickVelocity(0, -30, 'right');
+  const upLeft = computeLocateJoystickVelocity(0, -30, 'left');
+  assert.deepEqual(upRight, upDefault);
+  assert.deepEqual(upLeft, upDefault);
+
+  // Exact mirror symmetry between right-docked and left-docked across cardinal & diagonal vectors
+  for (const [dx, dy] of [[20, 0], [edgeR, 0], [-24, 0], [22, 18], [22, -26], [-30, 15]]) {
+    const r = computeLocateJoystickVelocity(dx, dy, 'right');
+    const l = computeLocateJoystickVelocity(-dx, dy, 'left');
+    assert.equal(l.active, r.active);
+    assert.ok(Math.abs(l.vx + r.vx) < 1e-6);
+    assert.ok(Math.abs(l.vy - r.vy) < 1e-6);
+    assert.ok(Math.abs(l.visualOffset.x + r.visualOffset.x) < 1e-6);
+    assert.ok(Math.abs(l.visualOffset.y - r.visualOffset.y) < 1e-6);
+  }
+
+  // Camera stepping pans faster toward the near edge than away at the same small displacement
+  const anchor = { x: 195, y: 240 };
+  const canvas = { width: 1000, height: 1000 };
+  const start = positionFieldMap(1, anchor, { x: 500, y: 500 });
+  const panRight = stepLocateJoystickCamera(start, 26, 0, 32, anchor, canvas, 'right');
+  const panLeft = stepLocateJoystickCamera(start, -26, 0, 32, anchor, canvas, 'right');
+  assert.ok(Math.abs(panRight.x - start.x) > Math.abs(panLeft.x - start.x));
+
+  // Left-docked mirrors camera stepping displacement
+  const leftDockedPanLeft = stepLocateJoystickCamera(start, -26, 0, 32, anchor, canvas, 'left');
+  assert.ok(Math.abs(Math.abs(leftDockedPanLeft.x - start.x) - Math.abs(panRight.x - start.x)) < 1e-6);
+
+  // FieldMapViewport wires dockSide into both velocity and camera step
+  const mapTsx = read('src/components/FieldMapViewport.tsx');
+  assert.match(mapTsx, /locateDockSideRef\.current/);
+  assert.match(mapTsx, /computeLocateJoystickVelocity\(next\.dx,\s*next\.dy,\s*locateDockSide\)/);
 });

@@ -6,9 +6,12 @@ import {
 export const LOCATE_DOUBLE_TAP_DELAY_MS = 260;
 export const LOCATE_DRAG_DEADZONE_PX = 10;
 export const LOCATE_JOYSTICK_MAX_RADIUS_PX = 68;
+export const LOCATE_JOYSTICK_EDGE_MAX_RADIUS_PX = 36;
 export const LOCATE_JOYSTICK_MAX_SPEED_PX_S = 680;
 export const LOCATE_JOYSTICK_VISUAL_MAX_PX = 10;
 export const LOCATE_ZOOM_SENSITIVITY = 0.008;
+
+export type LocateJoystickDockSide = 'left' | 'right';
 
 const DEFAULT_ALIGN_TOLERANCE_PX = 6;
 const DEFAULT_SCALE_TOLERANCE = 0.015;
@@ -180,16 +183,29 @@ export function resolveLocateDoubleClick(
   };
 }
 
-export function computeLocateJoystickVelocity(dx: number, dy: number): LocateJoystickVelocity {
+function directionalJoystickMaxRadius(ux: number, dockSide?: LocateJoystickDockSide): number {
+  const edgeWeight = dockSide === 'right' ? Math.max(0, ux) : dockSide === 'left' ? Math.max(0, -ux) : 0;
+  if (edgeWeight <= 0) return LOCATE_JOYSTICK_MAX_RADIUS_PX;
+  // Smooth half-ellipse radius: full travel away from the screen edge, shortened
+  // toward the docked bezel so thumbs can still reach top speed before the edge.
+  const invEdge = edgeWeight / LOCATE_JOYSTICK_EDGE_MAX_RADIUS_PX;
+  const invFullSq = (1 - edgeWeight * edgeWeight) / (LOCATE_JOYSTICK_MAX_RADIUS_PX * LOCATE_JOYSTICK_MAX_RADIUS_PX);
+  return 1 / Math.sqrt(invEdge * invEdge + invFullSq);
+}
+
+export function computeLocateJoystickVelocity(
+  dx: number, dy: number, dockSide?: LocateJoystickDockSide,
+): LocateJoystickVelocity {
   const radius = Math.hypot(dx, dy);
   if (!Number.isFinite(radius) || radius <= LOCATE_DRAG_DEADZONE_PX) {
     return { active: false, vx: 0, vy: 0, visualOffset: { x: 0, y: 0 } };
   }
-  const span = Math.max(1, LOCATE_JOYSTICK_MAX_RADIUS_PX - LOCATE_DRAG_DEADZONE_PX);
-  const norm = Math.min(1, (radius - LOCATE_DRAG_DEADZONE_PX) / span);
-  const speed = LOCATE_JOYSTICK_MAX_SPEED_PX_S * norm * norm;
   const ux = dx / radius;
   const uy = dy / radius;
+  const maxRadius = directionalJoystickMaxRadius(ux, dockSide);
+  const span = Math.max(1, maxRadius - LOCATE_DRAG_DEADZONE_PX);
+  const norm = Math.min(1, (radius - LOCATE_DRAG_DEADZONE_PX) / span);
+  const speed = LOCATE_JOYSTICK_MAX_SPEED_PX_S * norm * norm;
   const visualDist = norm * LOCATE_JOYSTICK_VISUAL_MAX_PX;
   return {
     active: true,
@@ -201,9 +217,10 @@ export function computeLocateJoystickVelocity(dx: number, dy: number): LocateJoy
 
 export function stepLocateJoystickCamera(
   camera: FieldMapCamera, dx: number, dy: number, dtMs: number, anchor: FieldMapPoint, canvas: LocateGestureSize,
+  dockSide?: LocateJoystickDockSide,
 ): FieldMapCamera {
   if (!Number.isFinite(dtMs) || dtMs <= 0) return camera;
-  const velocity = computeLocateJoystickVelocity(dx, dy);
+  const velocity = computeLocateJoystickVelocity(dx, dy, dockSide);
   if (!velocity.active) return camera;
   const dtSec = Math.min(dtMs, MAX_JOYSTICK_STEP_MS) / 1000;
   return boundFieldMapCamera(
