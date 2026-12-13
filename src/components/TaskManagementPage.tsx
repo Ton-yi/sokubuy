@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
+  ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck,
   ExternalLink, FilterX, Link2, Lock, Plus, ReceiptText, RotateCw, Search, Sparkles, TriangleAlert, UserRound, X,
 } from 'lucide-react';
 import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../domain/priority.ts';
@@ -70,10 +70,11 @@ import {
 } from '../lib/task-ai-quick-bar.ts';
 import type { TweetAiAuthScope, TweetAiCapabilities, TweetAiParseResult } from '../lib/tweet-ai-autofill.ts';
 import { resolveCatalogBoothStateForAi } from '../lib/tweet-ai-entry-adapters.ts';
-import TaskManagementGroups, { taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
+import TaskManagementGroups, { collectDesktopCollapsibleGroups, taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
-import { cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
+import { buildAdaptiveTaskGroups, cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
   TASK_MANAGEMENT_MOBILE_QUERY, TASK_MANAGEMENT_TABLET_QUERY, type ReviewFilter } from '../lib/task-management-adaptive.ts';
+import { applyGlobalCollapseToggle, collectCollapsibleGroupIds, computeGlobalCollapseState } from '../lib/task-management-collapse.ts';
 import { TaskManagementMobileFilters, TaskManagementMobileList, TaskManagementMobileSheet,
   TaskManagementMobileSummary } from './TaskManagementMobileShell.tsx';
 import './field-page.css';
@@ -350,6 +351,7 @@ function ManagementWorkspace({
   const deletion = useRef<AbortController>(undefined);
   useEffect(() => () => deletion.current?.abort(), []);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [activeId, setActiveId] = useState<string | null>();
   const [detailTab, setDetailTab] = useState<DetailTab>('edit');
   const [editor, setEditor] = useState<Editor>('task');
@@ -696,6 +698,30 @@ function ManagementWorkspace({
     { statuses, members, customers, priorities, reviewFilter },
     { priorityMode, reviewActive: Boolean(review), terms },
   );
+  // 手机列表只折叠摊位；桌面分组表同时折叠摊位与客户。两者共用同一组折叠状态。
+  // 「全部收起／展开」以摊位为单位判断与收起，手动收起全部摊位后按钮即切换为「全部展开」。
+  const desktopCollapsibleGroups = useMemo(() => collectDesktopCollapsibleGroups(displayed, visibleHalls, showEmptyHalls),
+    [displayed, visibleHalls, showEmptyHalls]);
+  const collapsibleBoothIds = useMemo(() => collectCollapsibleGroupIds(isMobile
+    ? buildAdaptiveTaskGroups(displayed, visibleHalls, showEmptyHalls)
+      .flatMap(dayGroup => dayGroup.halls.flatMap(hall => hall.booths.map(booth => ({ id: booth.id }))))
+    : desktopCollapsibleGroups.map(group => ({ id: group.id }))),
+  [isMobile, displayed, visibleHalls, showEmptyHalls, desktopCollapsibleGroups]);
+  const globalCollapse = useMemo(() => computeGlobalCollapseState(collapsibleBoothIds, collapsedGroups),
+    [collapsibleBoothIds, collapsedGroups]);
+  function handleToggleGlobalCollapse() {
+    setCollapsedGroups(previous => {
+      const wasAllCollapsed = computeGlobalCollapseState(collapsibleBoothIds, previous).allCollapsed;
+      const next = applyGlobalCollapseToggle(collapsibleBoothIds, previous);
+      if (wasAllCollapsed) {
+        // 无论从桌面还是手机点击「全部展开」，一并清掉对应桌面客户分组的折叠状态，避免切回桌面时客户行仍停留在收起态。
+        for (const group of desktopCollapsibleGroups) {
+          for (const customerId of group.customerIds ?? []) next.delete(customerId);
+        }
+      }
+      return next;
+    });
+  }
   const hasActiveFilters = hasActiveTaskManagementFilters(
     { query, day, halls, statuses, members, customers, priorities, reviewFilter },
     { priorityMode, reviewActive: Boolean(review) },
@@ -1759,6 +1785,16 @@ function ManagementWorkspace({
             <Button variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>批量删除</Button>
             <Button variant="ghost" size="sm" scene="crisp" onClick={clearSelection}>清除选择</Button>
           </div>}
+          {globalCollapse.total > 0 && <button type="button" className="task-management-collapse-toggle"
+            aria-pressed={globalCollapse.allCollapsed}
+            aria-label={globalCollapse.allCollapsed ? '全部展开当前分组' : '全部收起当前分组'}
+            title={globalCollapse.allCollapsed ? '全部展开' : '全部收起'}
+            onClick={handleToggleGlobalCollapse}>
+            {globalCollapse.allCollapsed
+              ? <ChevronsUpDown size={14} aria-hidden="true" />
+              : <ChevronsDownUp size={14} aria-hidden="true" />}
+            <span>{globalCollapse.allCollapsed ? '全部展开' : '全部收起'}</span>
+          </button>}
         </div>
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
@@ -1767,7 +1803,8 @@ function ManagementWorkspace({
           dayLabel={value => dayLabel(value, days)} lockedDays={lockedDates} selected={selected} memberNames={memberNames}
           review={review} activeTaskId={activeTaskId} activeBoothId={activeBoothId} empty={emptyList}
           onTask={requestOpenTask} onBooth={requestOpenBooth} onAdd={canAdd ? requestOpenEntry : undefined}
-          onSelect={selectTasks} onConfirm={confirmTasks} /> : <div className="task-management-surface task-management-table-wrap">
+          onSelect={selectTasks} onConfirm={confirmTasks}
+          collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} /> : <div className="task-management-surface task-management-table-wrap">
           <div className="task-management-table-scroll">
             {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
               <thead><tr>
@@ -1781,6 +1818,7 @@ function ManagementWorkspace({
                 dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={halls}
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}
                 showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
+                collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups}
                 onSelectBooth={requestOpenBooth}
                 onQuickAddBooth={canAdd ? requestOpenEntry : undefined}
                 onAddHall={canAdd ? requestOpenEntry : undefined} renderTask={(task, meta) => {

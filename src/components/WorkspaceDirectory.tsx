@@ -601,7 +601,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
         title={summary.openActionLabel} onClick={() => openEntry(entry)}>
         {joinable ? '预览' : '进入'}<ArrowRight size={13} aria-hidden="true" />
       </Button>
-      {manageable && <>
+      {manageable && <span className="workspace-directory-row-tools">
         <button type="button" className="workspace-directory-icon-btn" disabled={locked}
           aria-label={`管理 ${entry.name}`} title="管理设置" onClick={() => setManageTargetId(entry.id)}>
           <Settings2 size={15} aria-hidden="true" />
@@ -610,7 +610,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
           aria-label={`删除 ${entry.name}`} title="删除" onClick={() => setDeleteTarget(entry)}>
           <Trash2 size={15} aria-hidden="true" />
         </button>
-      </>}
+      </span>}
     </span>;
   }
 
@@ -622,8 +622,10 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
         <thead>
           <tr>
             {batchMode && <th scope="col" className="workspace-directory-col-check">
-              <input type="checkbox" checked={allSelected} disabled={mutationBusy || manageableRows.length === 0}
-                aria-label={allSelected ? '取消全选' : '全选可管理的活动'} onChange={toggleSelectAll} />
+              <label className="workspace-directory-check-hit">
+                <input type="checkbox" checked={allSelected} disabled={mutationBusy || manageableRows.length === 0}
+                  aria-label={allSelected ? '取消全选' : '全选可管理的活动'} onChange={toggleSelectAll} />
+              </label>
             </th>}
             <SortHeader sortKey="name" sort={sort} onSort={onSort} className="workspace-directory-col-name">活动</SortHeader>
             <SortHeader sortKey="status" sort={sort} onSort={onSort} className="workspace-directory-col-status" />
@@ -755,13 +757,15 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       <Button variant="ghost" size="sm" scene="crisp" disabled={loading || actionBusy} onClick={() => { setJoinError(''); setReload(value => value + 1); }}>刷新</Button>
     </div>}
     {notice && <p className="workspace-directory-notice" role="status"><Check size={14} aria-hidden="true" />{notice}</p>}
-    <div className="workspace-directory-heading">
-      <h2>
-        <span className="workspace-directory-heading-icon"><CalendarDays size={16} aria-hidden="true" /></span>
-        <span>团队活动</span>
-      </h2>
-      <div className="workspace-directory-heading-right">
+    <div className="workspace-directory-heading" data-activity-heading="">
+      <div className="workspace-directory-heading-lead">
+        <h2>
+          <span className="workspace-directory-heading-icon"><CalendarDays size={16} aria-hidden="true" /></span>
+          <span>团队活动</span>
+        </h2>
         <span className="workspace-directory-count ui-num">{rows.length} 场活动</span>
+      </div>
+      <div className="workspace-directory-heading-right">
         {manageableRows.length > 0 && <Button variant={batchMode ? 'tonal' : 'secondary'} size="sm" scene="crisp"
           disabled={loading || actionBusy || mutationBusy}
           onClick={() => { setBatchMode(value => !value); setSelectedIds(new Set()); }}>

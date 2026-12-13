@@ -49,6 +49,23 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  margin-left: auto;
+}
+
+/* Title + activity-count pill share one row (TeamDirectory). */
+.workspace-directory-heading-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.workspace-directory-heading-lead h2 {
+  min-width: 0;
+}
+
+.workspace-directory-heading-lead .workspace-directory-count {
+  flex-shrink: 0;
 }
 
 .workspace-directory-count {
@@ -1028,6 +1045,18 @@ button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
   gap: 4px;
 }
 
+/* Groups the manage/delete icons; same 4px rhythm as before on desktop. */
+.workspace-directory-row-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Select-all hit area: no box on desktop, becomes a 36px target on phones. */
+.workspace-directory-check-hit {
+  display: contents;
+}
+
 .workspace-directory-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -1234,67 +1263,214 @@ button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
   }
 }
 
-/* Phones: list rows collapse into compact stacked cards with no horizontal overflow. */
+/* Phones (< 640px, where split view is unavailable): detail pane follows content height. */
 @media (max-width: 639.98px) {
+  .workspace-directory-detail {
+    height: auto;
+    min-height: 0;
+  }
+}
+
+/* ==========================================================================
+   Portrait phones (<= 720px)
+   C1-1: two-row heading — title + count, then a single-line toolbar.
+   C1-2: dense list becomes stacked portrait cards with a slim sort bar.
+   ========================================================================== */
+@media (max-width: 720px) {
+  /* ----- Heading row 1: title left, count pill on the right edge ----- */
+  .workspace-directory-heading-lead {
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* ----- Heading row 2: actions + view switch on one line, never a 3rd row ----- */
   .workspace-directory-heading-right {
     width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 5px;
+    margin-left: 0;
+    /* Room for focus rings inside the scroll box without shifting layout. */
+    padding-block: 3px;
+    margin-block: -3px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .workspace-directory-heading-right::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Never squeeze CJK labels into vertical stacks; scroll instead. */
+  .workspace-directory-heading-right > * {
+    flex-shrink: 0;
+  }
+
+  .workspace-directory-heading .workspace-directory-heading-right > button {
+    flex-shrink: 0;
+    height: 32px;
+    gap: 4px;
+    padding: 0 7px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .workspace-directory-heading .workspace-directory-heading-right > button svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* 我的团队: count + 创建团队 fit beside the title, so they stay on row 1. */
+  .workspace-directory-heading:not([data-activity-heading]) > .workspace-directory-heading-right {
+    width: auto;
+    margin-left: auto;
   }
 
   .workspace-directory-view-switch {
     margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .workspace-directory-heading-right .workspace-directory-view-switch > button {
+    min-width: 30px;
+    padding: 0 7px;
+  }
+
+  /* ----- List view: transparent wrap, each row is its own card ----- */
+  .workspace-directory-table-wrap {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
   }
 
   .workspace-directory-table,
-  .workspace-directory-table thead,
-  .workspace-directory-table tbody {
+  .workspace-directory-table thead {
     display: block;
   }
 
+  /* Sort bar: slim surface strip with 36px tap targets. */
   .workspace-directory-table thead {
-    border-bottom: 1px solid var(--ui-border-hairline);
-    background-color: var(--ui-surface-low);
+    margin-bottom: 10px;
   }
 
   .workspace-directory-table thead tr {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-    padding: 8px 12px;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--ui-border-hairline);
+    border-radius: var(--ui-r-md);
+    background-color: var(--ui-surface-low);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .workspace-directory-table thead tr::-webkit-scrollbar {
+    display: none;
   }
 
   .workspace-directory-table thead th {
     display: block;
+    flex: 1 1 auto;
     padding: 0;
     border: 0;
     background: none;
+  }
+
+  .workspace-directory-table thead .workspace-directory-col-check {
+    display: flex;
+    flex: none;
+    width: auto;
+    margin-right: 2px;
+    padding: 0 3px 0 0;
+    border-right: 1px solid var(--ui-border-hairline);
+  }
+
+  .workspace-directory-table thead .workspace-directory-check-hit {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--ui-r-sm);
+    cursor: pointer;
   }
 
   .workspace-directory-table thead .workspace-directory-col-actions {
     display: none;
   }
 
+  .workspace-directory-table .workspace-directory-sort {
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 0 10px;
+    border-radius: var(--ui-r-sm);
+    font-size: 0.74rem;
+  }
+
+  .workspace-directory-table .workspace-directory-sort[data-active] {
+    background-color: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+    box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
+  }
+
+  .workspace-directory-table tbody {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  /* Card bands: header (thumb + title/tags) / meta (status + counts) / footer actions. */
   .workspace-directory-table tbody tr {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
-      'main main actions'
-      'status records records';
+      'main main'
+      'status records'
+      'actions actions';
     align-items: center;
-    gap: 8px 10px;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--ui-border-hairline);
+    gap: 10px;
+    padding: 12px;
+    border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+    border-radius: var(--ui-r-lg);
+    background-color: var(--ui-card-bg);
+    box-shadow: var(--ui-card-shadow);
+    transition:
+      background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
   }
 
+  /* Batch mode: a selection gutter spans the header + meta bands. */
   .workspace-directory-table[data-batch] tbody tr {
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto minmax(0, 1fr);
     grid-template-areas:
-      'check main main actions'
-      'check status records records';
+      'check main main'
+      'check status records'
+      'actions actions actions';
   }
 
-  .workspace-directory-table tbody tr:last-child {
-    border-bottom: 0;
+  .workspace-directory-table .workspace-directory-row:hover {
+    background-color: var(--ui-card-bg);
+  }
+
+  .workspace-directory-table .workspace-directory-row.is-selected,
+  .workspace-directory-table .workspace-directory-row.is-selected:hover {
+    border-color: var(--ui-accent);
+    background-color: color-mix(in oklch, var(--ui-accent-soft) 45%, var(--ui-card-bg));
+    box-shadow: 0 0 0 2px var(--ui-accent-ring);
+  }
+
+  .workspace-directory-table .workspace-directory-row:focus-visible {
+    outline-offset: 2px;
   }
 
   .workspace-directory-table tbody td {
@@ -1304,29 +1480,146 @@ button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
     border: 0;
   }
 
-  .workspace-directory-table tbody .workspace-directory-col-check { grid-area: check; width: auto; }
-  .workspace-directory-table tbody .workspace-directory-col-name { grid-area: main; }
+  .workspace-directory-table tbody .workspace-directory-col-name { grid-area: main; align-self: start; }
   .workspace-directory-table tbody .workspace-directory-col-status { grid-area: status; }
   .workspace-directory-table tbody .workspace-directory-col-records { grid-area: records; }
-  .workspace-directory-table tbody .workspace-directory-col-actions { grid-area: actions; align-self: start; }
   .workspace-directory-table tbody .workspace-directory-col-date { display: none; }
+
+  .workspace-directory-table tbody tr.workspace-directory-row .workspace-directory-col-check {
+    grid-area: check;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--ui-border-subtle);
+    border-radius: var(--ui-r-md);
+    background-color: var(--ui-surface-lowest);
+    transition:
+      background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  }
+
+  .workspace-directory-table .workspace-directory-row.is-selected .workspace-directory-col-check {
+    border-color: var(--ui-accent-soft-border);
+    background-color: var(--ui-accent-soft);
+  }
+
+  /* Header band: 16:9 thumb + full-width title with date/role tags beneath. */
+  .workspace-directory-table .workspace-directory-row-main {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .workspace-directory-table .workspace-directory-thumb.event-banner-art {
+    width: 80px;
+    border-radius: var(--ui-r-sm);
+  }
+
+  .workspace-directory-table .workspace-directory-row-text {
+    flex: 1 1 auto;
+    gap: 5px;
+  }
+
+  .workspace-directory-table .workspace-directory-row-text strong {
+    font-size: 0.94rem;
+    font-weight: 700;
+    line-height: 1.32;
+    letter-spacing: -0.015em;
+  }
 
   .workspace-directory-row-date-inline {
     display: inline;
+    color: var(--ui-ink-secondary);
+    font-size: 0.74rem;
+  }
+
+  /* Meta band: status pill + record counts (+ shield in batch). */
+  .workspace-directory-table .workspace-directory-records-cell {
+    display: flex;
+    gap: 4px 10px;
   }
 
   .workspace-directory-counts {
     flex-wrap: wrap;
+    gap: 2px 10px;
     white-space: normal;
   }
 
-  .workspace-directory-row-actions {
-    flex-wrap: wrap;
+  .workspace-directory-counts > span {
+    white-space: nowrap;
   }
 
-  .workspace-directory-detail {
-    height: auto;
-    min-height: 0;
+  /* Footer band: primary action left, manage/delete tools right. */
+  .workspace-directory-table tbody .workspace-directory-col-actions {
+    grid-area: actions;
+    padding-top: 10px;
+    border-top: 1px solid var(--ui-border-hairline);
+    text-align: left;
+    white-space: normal;
+  }
+
+  .workspace-directory-table .workspace-directory-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+  }
+
+  .workspace-directory-table .workspace-directory-row-actions > button {
+    flex-shrink: 0;
+    height: 38px;
+    min-height: 38px;
+    gap: 6px;
+    padding: 0 14px;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
+  .workspace-directory-table .workspace-directory-row-tools {
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  .workspace-directory-table .workspace-directory-icon-btn {
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--ui-border-hairline);
+    border-radius: var(--ui-r-sm);
+    background-color: var(--ui-surface-low);
+    color: var(--ui-ink-secondary);
+    transition:
+      background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      color var(--ui-dur-fast) var(--ui-ease-snappy);
+  }
+
+  .workspace-directory-table .workspace-directory-icon-btn:hover:not(:disabled),
+  .workspace-directory-table .workspace-directory-icon-btn:active:not(:disabled) {
+    border-color: var(--ui-border-subtle);
+    background-color: var(--ui-surface-high);
+    color: var(--ui-ink);
+  }
+
+  .workspace-directory-table .workspace-directory-icon-btn[data-tone='danger'] {
+    color: color-mix(in oklch, var(--ui-danger-fg) 78%, var(--ui-ink-muted));
+  }
+
+  .workspace-directory-table .workspace-directory-icon-btn[data-tone='danger']:hover:not(:disabled),
+  .workspace-directory-table .workspace-directory-icon-btn[data-tone='danger']:active:not(:disabled) {
+    border-color: color-mix(in oklch, var(--ui-danger-fg) 35%, transparent);
+    background-color: var(--ui-danger-bg);
+    color: var(--ui-danger-fg);
+  }
+
+  /* Batch mode: the footer stops swallowing taps so the whole card toggles selection
+     (the global rule already dims .workspace-directory-row-actions to 0.45). */
+  .workspace-directory-table .workspace-directory-row.is-batch .workspace-directory-col-actions {
+    pointer-events: none;
   }
 }
 

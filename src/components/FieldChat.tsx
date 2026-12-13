@@ -2,7 +2,7 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AtSign, ChevronDown, ImagePlus, Link2, MapPin, Send, TriangleAlert, X } from 'lucide-react';
+import { AtSign, ChevronDown, ImagePlus, Link2, MapPin, RefreshCw, Send, TriangleAlert, X } from 'lucide-react';
 import {
   Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger,
 } from '../ui/Menu.tsx';
@@ -39,6 +39,11 @@ import { useFieldGesture } from './useFieldGesture.ts';
 import { useFieldComposerLayout, useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
 import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
 import { computeAtButtonInsertion, findComposerQuery } from '../lib/field-composer-motion.ts';
+import { withFieldRequestDeadline } from '../lib/field-operations.ts';
+import {
+  createOptimisticSendEntry, markOptimisticSendFailed, markOptimisticSendRetrying, reconcileOptimisticSendEntries,
+  type OptimisticSendEntry,
+} from '../lib/field-chat-send-state.ts';
 import './field-chat.css';
 
 type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
@@ -56,6 +61,18 @@ type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
 export type FieldChatMessageTarget = { roomId: string; id: string; sequence: string };
 type PendingChatSend = { input: FieldChatSend; source: 'composer' | 'drop' };
+type ChatDraftSnapshot = { composer: ChatComposer; selected: Mention[]; kind: FieldChatMessage['kind']; task: SharedTask | null; mark?: FieldMarkTarget };
+/** What a text send looks like before the server row exists, plus the draft to hand back if the server rejects it. */
+type OptimisticChatDisplay = {
+  kind: FieldChatMessage['kind'];
+  taskLabel?: string;
+  markLabel?: string;
+  mentionLabels: readonly string[];
+  draft?: ChatDraftSnapshot;
+};
+/** `rejected` marks a payload the server refused: replaying it cannot succeed, so the row offers 恢复 instead of 重试. */
+type OptimisticChatPayload = OptimisticChatDisplay & { attempt: PendingChatSend; rejected?: boolean };
+type OptimisticChatStore = { entries: OptimisticSendEntry[]; payloads: Map<string, OptimisticChatPayload> };
 export type FieldChatImageFailure = { count: number; roomId: string; operationId: string; eventDay?: string | null };
 export type FieldChatProps = FieldChatScope & {
   onImageFailureChange?: (failure: FieldChatImageFailure | null) => void;
@@ -89,6 +106,31 @@ const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
 const emptyBooths: readonly FieldChatBooth[] = [];
 const emptyComposer: ChatComposer = { text: '', picks: [] };
 const boothChoiceStep = 50;
+const noIds: ReadonlySet<string> = new Set();
+/** Long enough for the 220ms rise to finish, short enough that a hidden tab does not replay it later. */
+const enterHoldMs = 700;
+/** A reconnect can deliver a backlog; only the newest few rows rise. */
+const enterBurstLimit = 6;
+const sendDeadlineMs = 45_000;
+const unconfirmedSend = '发送结果未确认，请重试同一条消息。';
+const restoreBlockedHint = '清空输入框后可恢复此草稿';
+/**
+ * Unresolved text sends outlive a room view: switching rooms, a requested-message jump or a day change
+ * remounts ChatRoom, and the rows must come back as recoverable instead of silently disappearing.
+ * Keyed per account and room; an entry leaves once its room has nothing pending.
+ */
+const chatOptimisticStores = new Map<string, OptimisticChatStore>();
+function chatOptimisticKey(teamId: string, eventId: string, userId: string, roomId: string) {
+  return `${teamId}:${eventId}:${userId}:${roomId}`;
+}
+/** A send whose request was cut off has an unknown outcome; it waits as a failed row for the same-operation retry. */
+function settleUnconfirmedSends(entries: readonly OptimisticSendEntry[]) {
+  let next = [...entries];
+  for (const entry of entries) {
+    if (entry.status === 'sending') next = markOptimisticSendFailed(next, entry.operationId, unconfirmedSend);
+  }
+  return next;
+}
 const boothStatuses: Record<FieldChatBooth['status'], string> = {
   pending: '待采购', partial: '部分完成', complete: '已完成', unavailable: '无货或取消', empty: '暂无任务',
 };
@@ -495,6 +537,7 @@ function ChatRoom({
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
   const latestMessages = useRef(messages);
   latestMessages.current = messages;
+  const messageIds = useMemo(() => new Set(messages.map(message => message.id)), [messages]);
   const [archive, setArchive] = useState<{ messages: FieldChatMessage[]; older: boolean }>();
   const currentArchive = useRef(archive);
   currentArchive.current = archive;
@@ -526,15 +569,47 @@ function ChatRoom({
   const [boothLimit, setBoothLimit] = useState(boothChoiceStep);
   const boothListId = useId();
   const [pending, setPending] = useState<PendingChatSend>();
-  const [sending, setSending] = useState(false);
+  // Text sends render at once as optimistic rows and leave in submission order.
+  // The server row reuses the operation id, so any read that returns it confirms the row.
+  // Unresolved rows from an earlier visit to this room come back from the module store.
+  const optimisticStoreKey = chatOptimisticKey(teamId, eventId, userId, roomId);
+  const [optimisticStore] = useState<OptimisticChatStore>(() => {
+    const stored = chatOptimisticStores.get(optimisticStoreKey);
+    return stored ? { entries: settleUnconfirmedSends(stored.entries), payloads: stored.payloads } : { entries: [], payloads: new Map() };
+  });
+  const [optimisticEntries, setOptimisticEntries] = useState<OptimisticSendEntry[]>(optimisticStore.entries);
+  const latestOptimistic = useRef(optimisticEntries);
+  latestOptimistic.current = optimisticEntries;
+  const optimisticPayloads = useRef(optimisticStore.payloads);
+  const optimisticInFlight = useRef(new Set<string>());
+  const sendQueue = useRef<Promise<void>>(Promise.resolve());
+  // A read that confirms an in-flight operation releases the serialized queue at once instead of
+  // leaving it blocked on a stalled HTTP response until the send deadline.
+  const confirmWaiters = useRef(new Map<string, () => void>());
+  const optimisticSending = optimisticEntries.some(entry => entry.status === 'sending');
+  // Rows that rise once on arrival. Ids leave the set after the animation so tab switches never replay it.
+  const [enteringIds, setEnteringIds] = useState<ReadonlySet<string>>(noIds);
+  const enterTimers = useRef(new Set<number>());
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const [draggingImage, setDraggingImage] = useState(false);
   const chatPanel = useRef<HTMLElement>(null);
   const imageDragActive = useRef(false);
   const dragLeaveTimer = useRef<number | undefined>(undefined);
   const [stagingImages, setStagingImages] = useState(false);
   const [restoredId, setRestoredId] = useState<string>();
+  // A rejected send hands its draft back only when that cannot overwrite newer typing.
+  const composerIdle = useRef(true);
+  composerIdle.current = !body.trim() && !task && !mark && !files.length && !restoredId && pending === undefined && !stagingImages;
+  const composerIdleNow = composerIdle.current;
   const [profileTarget, setProfileTarget] = useState<MemberProfileCardTarget | null>(null);
   const roomJobs = useMemo(() => imageOutbox.entries.filter(job => job.input.roomId === roomId), [imageOutbox.entries, roomId]);
+  const latestRoomJobs = useRef(roomJobs);
+  latestRoomJobs.current = roomJobs;
+  const seenJobIds = useRef<Set<string>>(undefined);
+  // Every image job this view has shown as a queued card. Its server row replaces the card without rising again,
+  // even after the outbox already dropped the job.
+  const seenQueuedJobIds = useRef(new Set<string>());
   const activeMentionRanges = useMemo(() => findFieldChatMentions(body, selected.map(item => item.label)), [body, selected]);
   const hallDraftRanges = activeMentionRanges.filter(range => selected.some(item => item.kind === 'hall' && item.label === range.label));
   const inlineDraftMark = mark && mark.boothId === null && selected.some(item => item.kind === 'hall' && item.id === mark.hallId
@@ -681,10 +756,15 @@ function ChatRoom({
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
   const boothChoices = filteredBooths.slice(0, boothLimit);
   const hasMoreBooths = filteredBooths.length > boothLimit;
-  const avatarAuthors = useMemo(() => visibleMessages
-    .filter((message, index) => endsAuthorGroup(visibleMessages, index)
-      && message.authorKind !== 'customer_portal' && message.authorId !== null)
-    .map(message => message.authorId as string), [visibleMessages]);
+  const hasOptimisticRows = optimisticEntries.length > 0;
+  const avatarAuthors = useMemo(() => {
+    const authors = visibleMessages
+      .filter((message, index) => endsAuthorGroup(visibleMessages, index)
+        && message.authorKind !== 'customer_portal' && message.authorId !== null)
+      .map(message => message.authorId as string);
+    // Optimistic rows carry the own avatar before the server row exists.
+    return hasOptimisticRows ? [...authors, userId] : authors;
+  }, [visibleMessages, hasOptimisticRows, userId]);
   const avatarUrls = useFieldChatAvatarUrls(client, scope, avatarAuthors);
 
   // Keep the native editor in charge of selection, IME, keyboard and scrolling.
@@ -709,10 +789,59 @@ function ChatRoom({
     return () => { observer?.disconnect(); editor.removeEventListener('scroll', align); };
   }, [active, hasDraftRanges, composerLayoutState, body]);
 
-  function merge(next: readonly FieldChatMessage[]) {
-    if (!next.length) return;
-    setMessages(current => mergeFieldChatMessages(current, next));
+  function holdEntering(ids: readonly string[]) {
+    if (!ids.length) return;
+    setEnteringIds(current => {
+      const next = new Set(current);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      enterTimers.current.delete(timer);
+      setEnteringIds(current => {
+        if (!ids.some(id => current.has(id))) return current;
+        const next = new Set(current);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+    }, enterHoldMs);
+    enterTimers.current.add(timer);
   }
+
+  // `arriving` marks live deliveries after the first page. History, older pages and archives never rise,
+  // and a row that was already on screen as an optimistic send keeps its node instead of rising again.
+  function merge(next: readonly FieldChatMessage[], arriving = false) {
+    if (!next.length) return;
+    if (arriving && activeRef.current) {
+      const known = new Set(latestMessages.current.map(message => message.id));
+      for (const entry of latestOptimistic.current) known.add(entry.operationId);
+      // A queued image card already rose; its confirmed message takes over without a second entrance.
+      for (const job of latestRoomJobs.current) known.add(job.id);
+      for (const id of seenQueuedJobIds.current) known.add(id);
+      holdEntering(next.filter(message => !known.has(message.id)).slice(-enterBurstLimit).map(message => message.id));
+    }
+    setMessages(current => mergeFieldChatMessages(current, next));
+    releaseConfirmedSends(next.map(message => message.id));
+  }
+
+  function releaseConfirmedSends(ids: Iterable<string>) {
+    const waiters = confirmWaiters.current;
+    if (!waiters.size) return;
+    for (const id of ids) {
+      const confirm = waiters.get(id);
+      if (!confirm) continue;
+      waiters.delete(id);
+      confirm();
+    }
+  }
+
+  useEffect(() => {
+    const timers = enterTimers.current;
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   const resetImageDrag = useCallback(() => {
     window.clearTimeout(dragLeaveTimer.current);
@@ -753,7 +882,7 @@ function ChatRoom({
     const notified = new Set<string>();
 
     function receive(next: readonly FieldChatMessage[]) {
-      merge(next);
+      merge(next, !initial);
       if (next.length) onBoothMessages?.(next, boothRoomDay);
       for (const message of next) {
         if (!message.mentioned || notified.has(message.id)) continue;
@@ -792,7 +921,13 @@ function ChatRoom({
       } catch (cause) {
         if (controller.signal.aborted) return;
         denied = cause instanceof FieldChatError && cause.denied;
-        if (denied) { setMessages([]); setArchive(undefined); setOlder(false); }
+        if (denied) {
+          setMessages([]); setArchive(undefined); setOlder(false);
+          // A room this account can no longer read keeps no pending sends, here or in the store.
+          optimisticPayloads.current.clear();
+          setOptimisticEntries([]);
+          chatOptimisticStores.delete(optimisticStoreKey);
+        }
         setStatus(denied ? 'denied' : 'offline');
       } finally {
         receiving = false;
@@ -826,12 +961,27 @@ function ChatRoom({
       window.removeEventListener('online', reconnect);
       void client.removeChannel(channel);
     };
-  }, [client, scope, teamId, eventId, roomId, boothRoomDay, onBoothMessages]);
+  }, [client, scope, teamId, eventId, roomId, boothRoomDay, onBoothMessages, optimisticStoreKey]);
 
   useEffect(() => {
-    onSendingChange(sending);
+    // Sending and queued rows both hold 'sending', so a room switch waits for the queue to drain.
+    // Failed rows do not trap the user here: the store brings them back when this room reopens.
+    onSendingChange(optimisticSending);
     return () => onSendingChange(false);
-  }, [sending, onSendingChange]);
+  }, [optimisticSending, onSendingChange]);
+
+  useEffect(() => {
+    // Payloads share one Map with the store, so only the entry list needs copying back.
+    if (optimisticEntries.length) chatOptimisticStores.set(optimisticStoreKey, { entries: optimisticEntries, payloads: optimisticPayloads.current });
+    else chatOptimisticStores.delete(optimisticStoreKey);
+  }, [optimisticStoreKey, optimisticEntries]);
+
+  useEffect(() => () => {
+    // Leaving aborts the session, which cuts off in-flight and queued sends. Their outcome is unknown,
+    // so they return as failed rows for the same-operation retry; a read on remount clears any that landed.
+    const stored = chatOptimisticStores.get(optimisticStoreKey);
+    if (stored) stored.entries = settleUnconfirmedSends(stored.entries);
+  }, [optimisticStoreKey]);
 
   useEffect(() => {
     const composer = input.current;
@@ -946,9 +1096,10 @@ function ChatRoom({
       log.scrollTop = log.scrollHeight - restoreScroll.current;
       restoreScroll.current = null;
     } else if (followEnd.current && !touchingTranscript.current) {
+      // Also runs for a new optimistic row or queued image, which sit after the server messages.
       log.scrollTop = log.scrollHeight;
     }
-  }, [visibleMessages, active, hasAttachments, jump, requestedMessage]);
+  }, [visibleMessages, active, hasAttachments, jump, requestedMessage, optimisticEntries.length, roomJobs.length]);
 
   useLayoutEffect(() => {
     const log = transcript.current;
@@ -982,17 +1133,44 @@ function ChatRoom({
   }, []);
 
   useEffect(() => {
-    if (sending || !pending || !messages.some(message =>
+    if (!pending || !messages.some(message =>
       message.id === pending.input.operationId && message.authorKind !== 'customer_portal' && message.authorId === userId)) return;
     // The stream can confirm a message whose original HTTP response was lost.
     finishSend(pending.source);
-  }, [finishSend, messages, pending, sending, userId]);
+  }, [finishSend, messages, pending, userId]);
+
+  useEffect(() => {
+    // Any read that returns the operation id confirms the optimistic row, including one
+    // that already failed locally after its HTTP response was lost.
+    if (!messageIds.size) return;
+    releaseConfirmedSends(messageIds);
+    for (const id of optimisticPayloads.current.keys()) {
+      if (messageIds.has(id)) optimisticPayloads.current.delete(id);
+    }
+    setOptimisticEntries(current => {
+      if (!current.length) return current;
+      const next = reconcileOptimisticSendEntries(current, messageIds);
+      return next.length === current.length ? current : next;
+    });
+  }, [messageIds]);
+
+  useEffect(() => {
+    const ids = roomJobs.map(job => job.id);
+    const seen = seenJobIds.current;
+    seenJobIds.current = new Set(ids);
+    const shown = seenQueuedJobIds.current;
+    for (const id of ids) shown.add(id);
+    if (shown.size > 1024) seenQueuedJobIds.current = new Set([...shown].slice(-512));
+    // Jobs restored from a previous visit are already settled; only newly queued images rise.
+    if (!seen || !activeRef.current) return;
+    holdEntering(ids.filter(id => !seen.has(id)));
+  }, [roomJobs]);
 
   useEffect(() => {
     const receive = (event: Event) => {
       const message = (event as CustomEvent<FieldChatMessage>).detail;
       if (message.roomId === roomId) {
-        merge([message]);
+        merge([message], true);
         refresh.current();
       }
     };
@@ -1255,10 +1433,139 @@ function ChatRoom({
       mentionUsers: targets.filter(item => item.kind === 'user').map(item => item.id),
       mentionAll: targets.some(item => item.kind === 'all'),
       mentionHallIds: hallIds,
-    } });
+    } }, {
+      kind,
+      taskLabel: task?.label,
+      markLabel: attachmentMark && attachmentMark.boothId !== null ? fieldMarkLabel(attachmentMark) : undefined,
+      mentionLabels: targets.filter(item => item.kind !== 'hall').map(item => item.label),
+      draft: { composer, selected, kind, task, mark },
+    });
   }
 
-  async function executeSend(attempt: PendingChatSend) {
+  function startOptimisticSend(attempt: PendingChatSend, display: OptimisticChatDisplay) {
+    const id = attempt.input.operationId;
+    if (optimisticPayloads.current.has(id)) return;
+    optimisticPayloads.current.set(id, { ...display, attempt });
+    const entry = createOptimisticSendEntry({
+      operationId: id, roomOrTaskKey: roomId, body: fieldChatBoothPlainText(attempt.input.body),
+      createdAt: new Date().toISOString(), imageCount: 0,
+    });
+    setOptimisticEntries(current => [...current.filter(item => item.operationId !== id), entry]);
+    holdEntering([id]);
+    // The composer clears at once; the row carries the send from here.
+    setQuery(undefined);
+    finishSend(attempt.source);
+    setArchive(undefined);
+    setHighlightedMessage(undefined);
+    if (!touchingTranscript.current) followEnd.current = true;
+    dispatchOptimisticSend(id);
+  }
+
+  function dispatchOptimisticSend(id: string) {
+    if (optimisticInFlight.current.has(id)) return;
+    optimisticInFlight.current.add(id);
+    // One request at a time keeps server order equal to submission order.
+    sendQueue.current = sendQueue.current.then(() => deliverOptimisticSend(id)).catch(() => {});
+  }
+
+  function applyChatDraft(draft: ChatDraftSnapshot) {
+    setComposer(draft.composer);
+    setSelected(draft.selected);
+    setKind(draft.kind);
+    setTask(draft.task);
+    setMark(draft.mark);
+  }
+
+  async function deliverOptimisticSend(id: string) {
+    const payload = optimisticPayloads.current.get(id);
+    const current = session.current;
+    // Per-operation request: leaving the room aborts it through the session, and a read that confirms
+    // the operation aborts it too, so a stalled response never holds the queue to the deadline.
+    const request = new AbortController();
+    const cancel = () => request.abort(current?.signal.reason);
+    let confirmedBySync = false;
+    try {
+      if (!payload) {
+        // Confirmed or discarded while it waited in the queue.
+        setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+        return;
+      }
+      if (latestMessages.current.some(message => message.id === id)) {
+        // A read confirmed it while it waited in the queue.
+        optimisticPayloads.current.delete(id);
+        setOptimisticEntries(entries => reconcileOptimisticSendEntries(entries, new Set([id])));
+        return;
+      }
+      if (!current || current.signal.aborted) throw new Error(unconfirmedSend);
+      current.signal.addEventListener('abort', cancel, { once: true });
+      confirmWaiters.current.set(id, () => { confirmedBySync = true; request.abort(); });
+      // The deadline helper races the request against `request.signal`, so a confirmation settles this await at once.
+      const message = await withFieldRequestDeadline(request.signal,
+        signal => sendFieldChatMessage(client, payload.attempt.input, signal), sendDeadlineMs);
+      confirmWaiters.current.delete(id);
+      merge([message], true);
+      optimisticPayloads.current.delete(id);
+      setOptimisticEntries(entries => reconcileOptimisticSendEntries(entries, new Set([id, message.id])));
+      refresh.current();
+    } catch (cause) {
+      // Confirmed by a read (or the room was denied) while the request was open: the late abort or error is moot.
+      if (confirmedBySync || !optimisticPayloads.current.has(id) || latestMessages.current.some(message => message.id === id)) return;
+      const aborted = !current || current.signal.aborted;
+      if (!aborted && cause instanceof FieldChatError && cause.rejected) {
+        // The server refused this payload; replaying the same operation cannot succeed.
+        optionsCheckedAt.current = 0;
+        const reason = cause.message;
+        const draft = payload?.draft;
+        if (draft && composerIdle.current) {
+          optimisticPayloads.current.delete(id);
+          setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+          applyChatDraft(draft);
+          setError(reason);
+        } else {
+          // Newer typing owns the composer. Keep the refused draft as a failed row the user can restore later.
+          if (payload) payload.rejected = true;
+          setOptimisticEntries(entries => markOptimisticSendFailed(entries, id, reason));
+        }
+      } else {
+        setOptimisticEntries(entries => markOptimisticSendFailed(entries, id,
+          !aborted && cause instanceof Error && cause.message ? cause.message : unconfirmedSend));
+      }
+      if (!aborted) refresh.current();
+    } finally {
+      confirmWaiters.current.delete(id);
+      current?.signal.removeEventListener('abort', cancel);
+      optimisticInFlight.current.delete(id);
+    }
+  }
+
+  function retryOptimisticSend(id: string) {
+    const payload = optimisticPayloads.current.get(id);
+    // A refused payload fails the same way again; it can only be restored and edited.
+    if (optimisticInFlight.current.has(id) || !payload || payload.rejected) return;
+    setOptimisticEntries(entries => markOptimisticSendRetrying(entries, id));
+    dispatchOptimisticSend(id);
+  }
+
+  function restoreRejectedSend(id: string) {
+    const payload = optimisticPayloads.current.get(id);
+    if (optimisticInFlight.current.has(id) || !payload?.rejected || !payload.draft || editorDisabled || !composerIdle.current) return;
+    const reason = latestOptimistic.current.find(entry => entry.operationId === id)?.errorMessage;
+    optimisticPayloads.current.delete(id);
+    setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+    applyChatDraft(payload.draft);
+    setQuery(undefined);
+    // The refusal reason stays beside the restored draft so the user knows what to change.
+    setError(reason ?? '');
+    input.current?.focus({ preventScroll: true });
+  }
+
+  function discardOptimisticSend(id: string) {
+    if (optimisticInFlight.current.has(id)) return;
+    optimisticPayloads.current.delete(id);
+    setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+  }
+
+  async function executeSend(attempt: PendingChatSend, display?: OptimisticChatDisplay) {
     if (attempt.input.files?.length || (restoredId && attempt.source === 'composer')) {
       const fromComposer = attempt.source === 'composer';
       const current = session.current;
@@ -1286,40 +1593,8 @@ function ChatRoom({
       }
       return;
     }
-    requestSending.current = true;
-    setSending(true);
-    setPending(attempt);
-    setQuery(undefined);
-    setError('');
-    const current = session.current;
-    try {
-      const { input } = attempt;
-      const message = await sendFieldChatMessage(client, input, current?.signal);
-      if (current?.signal.aborted) return;
-      // A realtime receipt may have already merged this message. Sending is an
-      // explicit return to the conversation end even when that merge is a no-op.
-      // A delayed receipt must still yield to a finger currently moving the log.
-      if (!touchingTranscript.current) {
-        followEnd.current = true;
-        if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-      }
-      setArchive(undefined);
-      setHighlightedMessage(undefined);
-      merge([message]);
-      finishSend(attempt.source);
-      refresh.current();
-    } catch (cause) {
-      if (current?.signal.aborted) return;
-      if (cause instanceof FieldChatError && cause.rejected) {
-        setPending(undefined);
-        optionsCheckedAt.current = 0;
-      }
-      setError(cause instanceof Error ? cause.message : '发送结果未确认，请重试同一条消息。');
-      refresh.current();
-    } finally {
-      requestSending.current = false;
-      if (!current?.signal.aborted) setSending(false);
-    }
+    // Text sends never block the composer: the optimistic row owns retry from here.
+    startOptimisticSend(attempt, display ?? { kind: attempt.input.kind ?? 'message', mentionLabels: [] });
   }
 
   const options = useMemo<Mention[]>(() => {
@@ -1367,9 +1642,24 @@ function ChatRoom({
   const hasBoothOpen = Boolean(onBoothOpen);
   const jumpId = jump?.id;
   const messageNow = useFieldMessageJstNow();
+  // A row confirmed by a read renders from `messages` in the same commit, before the reconcile effect runs.
+  const pendingRows: OptimisticSendEntry[] = archive ? [] : optimisticEntries.filter(entry => !messageIds.has(entry.operationId));
+  const trailingOwnSend = pendingRows.length > 0;
+  const ownAuthorName = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index];
+      if (message.authorKind !== 'customer_portal' && message.authorId === userId) return message.authorName;
+    }
+    return '我';
+  }, [messages, userId]);
 
   const renderedMessages = useMemo(() => visibleMessages.map((message, index) => {
-    const showAvatar = endsAuthorGroup(visibleMessages, index);
+    const isCustomer = message.authorKind === 'customer_portal';
+    const isOwn = !isCustomer && message.authorId === userId;
+    // Trailing optimistic sends continue the own group, so the avatar moves to the newest of them.
+    const showAvatar = endsAuthorGroup(visibleMessages, index) &&
+      !(trailingOwnSend && isOwn && index === visibleMessages.length - 1);
+    const entering = enteringIds.has(message.id);
     const attachmentBooth = message.referenceKind === 'booth' && message.taskId ? resolveBoothRef.current?.(message.taskId) : undefined;
     const marks = message.marks ?? (message.mark ? [message.mark] : []);
     const messageHalls = fieldChatHallContent(message, venueByHall);
@@ -1394,8 +1684,6 @@ function ChatRoom({
       }
       return piece.text;
     });
-    const isCustomer = message.authorKind === 'customer_portal';
-    const isOwn = !isCustomer && message.authorId === userId;
     const authorAvatarUrl = !isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined;
     const openAuthorProfile = !isCustomer && message.authorId
       ? () => setProfileTarget({
@@ -1414,7 +1702,8 @@ function ChatRoom({
       Math.abs(Date.parse(message.createdAt) - Date.parse(previousMessage.createdAt)) < 60_000 &&
       formatFieldMessageTime(previousMessage.createdAt, messageNow) === timeLabel;
     return <article key={message.id}
-      className={`field-chat-message${isOwn ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
+      className={`field-chat-message${isOwn ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}${entering ? ' field-chat-message--enter' : ''}`}
+      data-enter={entering || undefined}
       data-author-kind={isCustomer ? 'customer_portal' : undefined}
       data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
       tabIndex={highlightedMessage === message.id || jumpId === message.id ? -1 : undefined}
@@ -1453,7 +1742,58 @@ function ChatRoom({
           active={active} loadImage={loadAttachment} />}
       </FieldMessageBubble>
     </article>;
-  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment, messageNow]);
+  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment, messageNow, trailingOwnSend, enteringIds]);
+
+  // Optimistic rows share the message array and key (key === operation id === server id), so React keeps
+  // the same node when the server row replaces one: the bubble eases from muted to confirmed in place.
+  const lastVisible = visibleMessages.at(-1);
+  const optimisticRows = pendingRows.map((entry, index) => {
+    const payload = optimisticPayloads.current.get(entry.operationId);
+    const previousAt = index > 0 ? pendingRows[index - 1].createdAt
+      : lastVisible && lastVisible.authorKind !== 'customer_portal' && lastVisible.authorId === userId ? lastVisible.createdAt : undefined;
+    const sendTimeLabel = formatFieldMessageTime(entry.createdAt, messageNow);
+    const compactMeta = previousAt !== undefined && Boolean(sendTimeLabel) &&
+      Math.abs(Date.parse(entry.createdAt) - Date.parse(previousAt)) < 60_000 &&
+      formatFieldMessageTime(previousAt, messageNow) === sendTimeLabel;
+    const entering = enteringIds.has(entry.operationId);
+    const failed = entry.status === 'failed';
+    return <article key={entry.operationId}
+      className={`field-chat-message own${payload?.kind === 'rescue' ? ' rescue' : ''}${entering ? ' field-chat-message--enter' : ''}`}
+      data-chat-message-id={entry.operationId} data-send-state={entry.status} data-enter={entering || undefined}
+      data-continuation={previousAt !== undefined || undefined} data-compact-meta={compactMeta || undefined}>
+      {index === pendingRows.length - 1
+        ? <FieldChatAvatar url={avatarUrls.get(userId)} authorName={ownAuthorName} />
+        : <span className="field-chat-avatar-space" aria-hidden="true" />}
+      <FieldMessageBubble author={ownAuthorName} hideMeta={compactMeta} dateTime={entry.createdAt} timeLabel={sendTimeLabel}>
+        {payload?.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
+        {payload?.markLabel && <span className="field-chat-task field-chat-mark"><MapPin size={16} aria-hidden="true" />{payload.markLabel}</span>}
+        {payload && payload.mentionLabels.length > 0 && <div className="field-chat-tags">
+          {payload.mentionLabels.map((label, tagIndex) => <span key={`${tagIndex}:${label}`}>@{label}</span>)}</div>}
+        {entry.body && <p>{entry.body}</p>}
+        {payload?.taskLabel && <span className="field-chat-task"><Link2 size={16} aria-hidden="true" />{payload.taskLabel}</span>}
+        {failed && <div className="field-chat-send-failure">
+          <span role="alert">{entry.errorMessage || unconfirmedSend}</span>
+          <span className="field-chat-send-actions">
+            {payload?.rejected
+              // A refused payload cannot be replayed; it goes back to the composer for editing instead.
+              ? payload.draft && <button type="button" className="field-chat-send-retry" disabled={editorDisabled || !composerIdleNow}
+                title={composerIdleNow ? '恢复到输入框修改后再发送' : restoreBlockedHint}
+                onClick={() => restoreRejectedSend(entry.operationId)}>恢复</button>
+              : <button type="button" className="field-chat-send-retry" onClick={() => retryOptimisticSend(entry.operationId)}>
+                <RefreshCw size={13} aria-hidden="true" />重试</button>}
+            <button type="button" className="field-chat-send-dismiss" onClick={() => discardOptimisticSend(entry.operationId)}>放弃</button>
+          </span>
+          {payload?.rejected && payload.draft && !composerIdleNow && <small className="field-chat-send-hint">{restoreBlockedHint}</small>}
+        </div>}
+      </FieldMessageBubble>
+      <span className="field-chat-send-status" data-send-state={entry.status}>
+        {failed ? <TriangleAlert size={15} aria-hidden="true" /> : <span className="field-chat-send-spinner" aria-hidden="true" />}
+        <span className="field-chat-sr-only">{failed ? '发送失败' : '发送中'}</span>
+      </span>
+    </article>;
+  });
+  const transcriptRows = optimisticRows.length ? [...renderedMessages, ...optimisticRows] : renderedMessages;
+  const queuedJobs = roomJobs.filter(job => job.id !== restoredId && !messageIds.has(job.id));
 
   return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-field-park-nav="" data-no-swipe
     onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>
@@ -1503,19 +1843,30 @@ function ChatRoom({
         <button type="button" className="text-button" onClick={() => setJumpAttempt(value => value + 1)}>重试</button>
         <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>关闭</button></div>}
       {(archive?.older ?? older) && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
-      {!visibleMessages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
+      {!visibleMessages.length && !optimisticEntries.length && !queuedJobs.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
         status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}
-      {renderedMessages}
-      {roomJobs.filter(job => job.id !== restoredId && !messages.some(message => message.id === job.id)).map(job => (
-        <article key={job.id} className="field-chat-image-queued" aria-label="待发送图片消息">
-          <div><ImagePlus size={16} aria-hidden="true" /><span>{job.draft?.composer.text || job.input.body || job.input.files?.map(file => file.name).join('、')}</span></div>
-          <small role="status">{job.state === 'failed' ? job.error : job.owner ? '正在发送图片…' : '等待发送图片…'}</small>
-          {job.state === 'failed' && <div className="field-chat-image-recovery">
-            <button type="button" onClick={() => void imageOutbox.change(job.id, 'retry').catch(cause => setError(cause.message))}>重试发送</button>
-            {job.editable && <button type="button" disabled={editorDisabled || !!(body.trim() || task || mark || files.length)} onClick={() => restoreImageDraft(job)}>恢复到输入框</button>}
-            <button type="button" onClick={() => void imageOutbox.change(job.id, 'discard').catch(cause => setError(cause.message))}>移除草稿</button>
-          </div>}
-        </article>))}
+      {transcriptRows}
+      {queuedJobs.map(job => {
+        const failed = job.state === 'failed';
+        const entering = enteringIds.has(job.id);
+        // Same row geometry as an own message: avatar gutter right, card centre, send status left.
+        return <article key={job.id} className={`field-chat-image-queued${entering ? ' field-chat-message--enter' : ''}`}
+          data-send-state={failed ? 'failed' : 'sending'} data-enter={entering || undefined} aria-label="待发送图片消息">
+          <span className="field-chat-avatar-space" aria-hidden="true" />
+          <div className="field-chat-image-queued-card">
+            <div className="field-chat-image-queued-title"><ImagePlus size={16} aria-hidden="true" /><span>{job.draft?.composer.text || job.input.body || job.input.files?.map(file => file.name).join('、')}</span></div>
+            <small role="status">{failed ? job.error : job.owner ? '正在发送图片…' : '等待发送图片…'}</small>
+            {failed && <div className="field-chat-image-recovery">
+              <button type="button" onClick={() => void imageOutbox.change(job.id, 'retry').catch(cause => setError(cause.message))}>重试发送</button>
+              {job.editable && <button type="button" disabled={editorDisabled || !!(body.trim() || task || mark || files.length)} onClick={() => restoreImageDraft(job)}>恢复到输入框</button>}
+              <button type="button" onClick={() => void imageOutbox.change(job.id, 'discard').catch(cause => setError(cause.message))}>移除草稿</button>
+            </div>}
+          </div>
+          <span className="field-chat-send-status" data-send-state={failed ? 'failed' : 'sending'} aria-hidden="true">
+            {failed ? <TriangleAlert size={15} /> : <span className="field-chat-send-spinner" />}
+          </span>
+        </article>;
+      })}
       </div>
     </div>
     {canCompose && <form ref={composeRef} className="field-chat-compose" data-composer-state={composerMotion.layoutState}
@@ -1576,9 +1927,9 @@ function ChatRoom({
         <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={chooseFiles} />
         <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片"
           onPointerDown={keepComposerFocus} onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-        <button type="submit" className="field-chat-send" onPointerDown={keepComposerFocus} disabled={!canSend || sending || stagingImages} aria-busy={sending || undefined}
-          aria-label={sending ? '发送中' : pending ? '重试发送' : '发送'}
-          title={pending && !sending ? '重试发送' : '发送'}>
+        <button type="submit" className="field-chat-send" onPointerDown={keepComposerFocus} disabled={!canSend || stagingImages}
+          aria-label={pending ? '重试发送' : '发送'}
+          title={pending ? '重试发送' : '发送'}>
           <Send size={19} aria-hidden="true" />
         </button>
       </div>

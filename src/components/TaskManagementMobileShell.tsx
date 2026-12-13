@@ -1,5 +1,5 @@
 import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ChevronDown, ExternalLink, FilterX, Plus, SlidersHorizontal } from 'lucide-react';
 import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
@@ -85,6 +85,9 @@ type ListProps = {
   onAdd?: (hall: TaskEntryHall, booth?: TaskEntryBooth, joinedCode?: string) => void;
   onSelect: (tasks: ManagedTask[], checked: boolean) => void; onConfirm: (tasks: ManagedTask[], checked: boolean) => void;
   empty: ReactNode;
+  /** 受控折叠状态；省略时列表自行维护。 */
+  collapsed?: ReadonlySet<string>;
+  onCollapsedChange?: Dispatch<SetStateAction<Set<string>>>;
 };
 const statusLabels = Object.fromEntries(purchaseFilters);
 
@@ -122,9 +125,30 @@ function TaskTouchRow({ task, selected, memberNames, review, activeTaskId, onTas
 export function TaskManagementMobileList(props: ListProps) {
   const { tasks, halls, showEmptyHalls, dayLabel, onAdd, onBooth, lockedDays, activeBoothId } = props;
   const groups = useMemo(() => buildAdaptiveTaskGroups(tasks, halls, showEmptyHalls), [tasks, halls, showEmptyHalls]);
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [internalCollapsed, setInternalCollapsed] = useState<Set<string>>(() => new Set());
+  const collapsed = props.collapsed ?? internalCollapsed;
+  const updateCollapsed = props.onCollapsedChange ?? setInternalCollapsed;
+  const updateCollapsedRef = useRef(updateCollapsed);
+  updateCollapsedRef.current = updateCollapsed;
+  const activeTaskBoothId = useMemo(() => {
+    if (!props.activeTaskId) return undefined;
+    for (const dayGroup of groups) for (const hall of dayGroup.halls) for (const booth of hall.booths) {
+      if (booth.customers.some(customer => customer.tasks.some(task => task.row.taskId === props.activeTaskId))) return booth.id;
+    }
+    return undefined;
+  }, [groups, props.activeTaskId]);
+  // 当前任务切换时自动展开其所在摊位；依赖只含当前任务，「全部收起」不会被立即撤销。
+  useEffect(() => {
+    if (!activeTaskBoothId) return;
+    updateCollapsedRef.current(previous => {
+      if (!previous.has(activeTaskBoothId)) return previous;
+      const next = new Set(previous);
+      next.delete(activeTaskBoothId);
+      return next;
+    });
+  }, [props.activeTaskId, activeTaskBoothId]);
   function toggle(id: string) {
-    setCollapsed(previous => {
+    updateCollapsed(previous => {
       const next = new Set(previous);
       if (!next.delete(id)) next.add(id);
       return next;
