@@ -176,9 +176,9 @@ export function syncFieldImageByteActor(client: SupabaseClient, userId: string |
   return retainFieldImageByteActor(userId);
 }
 
-export function fieldImageResourceKey(resource: FieldImageResource, url: string) {
+export function fieldImageResourceKey(resource: FieldImageResource, url?: string) {
   if (resource.bucket && resource.path) return JSON.stringify([resource.bucket, resource.path]);
-  if (!/^https?:\/\//i.test(url)) return;
+  if (!url || !/^https?:\/\//i.test(url)) return;
   try {
     const parsed = new URL(url);
     // A legacy bearer URL is an expiring capability, not a public cache identity.

@@ -40,7 +40,9 @@ test('image caches expire before a URL expires and stay separate by actor and ev
   await urls.read(['a'], async () => new Map([['a', 'original']]));
   assert.equal(fieldMediaCache({ ...scope, userId: 'second' }).urls.peek('a'), undefined);
   assert.equal(fieldMediaCache({ ...scope, eventId: 'another' }).urls.peek('a'), undefined);
-  t.mock.timers.tick(81_000);
+  t.mock.timers.tick(20 * 60 * 1000);
+  assert.equal(urls.peek('a'), 'original');
+  t.mock.timers.tick(5 * 60 * 1000 + 1_000);
   assert.equal(urls.peek('a'), undefined);
   await urls.read(['a'], async () => new Map([['a', 'fresh']]));
   assert.equal(urls.peek('a'), 'fresh');

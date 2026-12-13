@@ -77,10 +77,71 @@ export class FieldMediaCache<T> {
   }
 }
 
+const SIGN_COALESCE_WINDOW_MS = 16;
+const SIGN_MAX_BATCH_PATHS = 100;
+const SIGN_EXPIRES_IN_SECONDS = 1800;
+const SIGN_RAM_CACHE_TTL_MS = 25 * 60 * 1000;
+
 type Scope = { client: SupabaseClient; teamId: string; eventId: string; userId: string };
-type Media = { urls: FieldMediaCache<string>; albums: FieldMediaCache<FieldPhoto[]> };
+type PendingSignWaiter = {
+  resolve: (url: string | undefined) => void;
+  reject: (error: unknown) => void;
+};
+type BucketSignQueue = {
+  timer?: ReturnType<typeof setTimeout>;
+  bearer: string;
+  entries: Map<string, PendingSignWaiter[]>;
+};
+type Media = {
+  urls: FieldMediaCache<string>;
+  albums: FieldMediaCache<FieldPhoto[]>;
+  signQueues: Map<string, BucketSignQueue>;
+};
 const scopes = new WeakMap<SupabaseClient, Map<string, Media>>();
 const scopeKey = (scope: Scope) => JSON.stringify([scope.userId, scope.teamId, scope.eventId]);
+
+function errorHttpStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const record = error as { status?: unknown; statusCode?: unknown; context?: unknown };
+  const fromStatus = Number(record.status);
+  if (Number.isFinite(fromStatus) && fromStatus > 0) return fromStatus;
+  const fromCode = Number(record.statusCode);
+  if (Number.isFinite(fromCode) && fromCode > 0) return fromCode;
+  if (typeof Response !== 'undefined' && record.context instanceof Response) return record.context.status;
+  return undefined;
+}
+
+export function isExplicitMediaAuthDenial(error: unknown): boolean {
+  const status = errorHttpStatus(error);
+  if (status === 401 || status === 403) return true;
+  if (error && typeof error === 'object' && (error as { code?: unknown }).code === '42501') return true;
+  return false;
+}
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      error => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+function cancelSignQueues(media: Media) {
+  for (const [bucket, queue] of media.signQueues) {
+    if (queue.timer !== undefined) clearTimeout(queue.timer);
+    media.signQueues.delete(bucket);
+    const error = new Error('媒体缓存已重置。');
+    for (const waiters of queue.entries.values()) {
+      for (const waiter of waiters) waiter.reject(error);
+    }
+    queue.entries.clear();
+  }
+}
 
 export function fieldMediaCache(scope: Scope) {
   let byScope = scopes.get(scope.client);
@@ -88,7 +149,11 @@ export function fieldMediaCache(scope: Scope) {
   const key = scopeKey(scope);
   let cache = byScope.get(key);
   if (!cache) {
-    cache = { urls: new FieldMediaCache<string>(80_000, 384, mediaUrlExpiresAt), albums: new FieldMediaCache<FieldPhoto[]>(40_000, 64) };
+    cache = {
+      urls: new FieldMediaCache<string>(SIGN_RAM_CACHE_TTL_MS, 1024, mediaUrlExpiresAt),
+      albums: new FieldMediaCache<FieldPhoto[]>(40_000, 64),
+      signQueues: new Map(),
+    };
     byScope.set(key, cache);
   }
   return cache;
@@ -97,8 +162,11 @@ export function fieldMediaCache(scope: Scope) {
 export function releaseFieldMediaCache(scope: Scope) {
   const group = scopes.get(scope.client);
   const cache = group?.get(scopeKey(scope));
-  cache?.urls.clear();
-  cache?.albums.clear();
+  if (cache) {
+    cancelSignQueues(cache);
+    cache.urls.clear();
+    cache.albums.clear();
+  }
   group?.delete(scopeKey(scope));
 }
 
@@ -109,14 +177,112 @@ export function clearFieldMediaCache(scope: Scope) {
 
 export const fieldMediaPathKey = (bucket: string, path: string) => JSON.stringify([bucket, path]);
 
+function getBucketSignQueue(media: Media, bucket: string, bearer: string): BucketSignQueue {
+  let queue = media.signQueues.get(bucket);
+  if (!queue) {
+    queue = { bearer, entries: new Map() };
+    media.signQueues.set(bucket, queue);
+  } else {
+    queue.bearer = bearer;
+  }
+  return queue;
+}
+
+function flushBucketSignQueue(scope: FieldImageScope, media: Media, bucket: string, queue: BucketSignQueue, maxCount = SIGN_MAX_BATCH_PATHS) {
+  if (!queue.entries.size) {
+    if (queue.timer !== undefined) {
+      clearTimeout(queue.timer);
+      queue.timer = undefined;
+    }
+    if (media.signQueues.get(bucket) === queue) media.signQueues.delete(bucket);
+    return;
+  }
+  const chunk: Array<[string, PendingSignWaiter[]]> = [];
+  for (const [path, waiters] of queue.entries) {
+    chunk.push([path, waiters]);
+    queue.entries.delete(path);
+    if (chunk.length >= maxCount) break;
+  }
+  if (!queue.entries.size) {
+    if (queue.timer !== undefined) {
+      clearTimeout(queue.timer);
+      queue.timer = undefined;
+    }
+    if (media.signQueues.get(bucket) === queue) media.signQueues.delete(bucket);
+  }
+  const batchPaths = chunk.map(([path]) => path);
+  const bearer = queue.bearer;
+  void (async () => {
+    try {
+      const signed = await withFieldRequestDeadline(new AbortController().signal, async active => {
+        const result = await signManagedMediaPaths(scope.client, bucket, batchPaths, SIGN_EXPIRES_IN_SECONDS, active, bearer);
+        await mapRequestBearer(scope.client, scope.userId, active);
+        return result;
+      });
+      const omitted = batchPaths.filter(path => !signed.has(path));
+      if (omitted.length) {
+        const byteCache = fieldImageBytes(scope.client);
+        await Promise.all(omitted.map(path => byteCache.clear(scope, fieldMediaPathKey(bucket, path))));
+      }
+      for (const [path, waiters] of chunk) {
+        const url = signed.get(path);
+        for (const waiter of waiters) waiter.resolve(url);
+      }
+    } catch (error) {
+      if (isExplicitMediaAuthDenial(error)) {
+        const byteCache = fieldImageBytes(scope.client);
+        media.urls.forget(batchPaths.map(path => fieldMediaPathKey(bucket, path)));
+        await Promise.all(batchPaths.map(path => byteCache.clear(scope, fieldMediaPathKey(bucket, path))));
+      }
+      for (const [, waiters] of chunk) {
+        for (const waiter of waiters) waiter.reject(error);
+      }
+    }
+  })();
+}
+
+function enqueueSignPaths(scope: FieldImageScope, media: Media, bucket: string, paths: readonly string[], bearer: string): Promise<Map<string, string>> {
+  const promises = paths.map(path => new Promise<[string, string | undefined]>((resolve, reject) => {
+    const queue = getBucketSignQueue(media, bucket, bearer);
+    let waiters = queue.entries.get(path);
+    if (!waiters) {
+      waiters = [];
+      queue.entries.set(path, waiters);
+    }
+    waiters.push({
+      resolve: url => resolve([path, url]),
+      reject,
+    });
+    if (queue.entries.size >= SIGN_MAX_BATCH_PATHS) {
+      flushBucketSignQueue(scope, media, bucket, queue, SIGN_MAX_BATCH_PATHS);
+    }
+  }));
+  const activeQueue = media.signQueues.get(bucket);
+  if (activeQueue && activeQueue.entries.size > 0 && activeQueue.timer === undefined) {
+    activeQueue.timer = setTimeout(() => {
+      activeQueue.timer = undefined;
+      while (activeQueue.entries.size > 0) {
+        flushBucketSignQueue(scope, media, bucket, activeQueue, SIGN_MAX_BATCH_PATHS);
+      }
+    }, SIGN_COALESCE_WINDOW_MS);
+  }
+  return Promise.all(promises).then(results =>
+    new Map(results.flatMap(([path, url]) => url === undefined ? [] : [[fieldMediaPathKey(bucket, path), url] as const])),
+  );
+}
+
 export async function signFieldMediaPaths(scope: FieldImageScope, bucket: string, paths: string[], signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (!paths.length) return new Map<string, string>();
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
-  const urls = await fieldMediaCache(scope).urls.read(paths.map(path => fieldMediaPathKey(bucket, path)), async (keys, active) => {
-    const missing = keys.map(key => (JSON.parse(key) as [string, string])[1]);
-    const signed = await signManagedMediaPaths(scope.client, bucket, missing, 120, active, bearer);
-    await mapRequestBearer(scope.client, scope.userId, active);
-    return new Map([...signed].map(([path, url]) => [fieldMediaPathKey(bucket, path), url]));
-  });
+  const media = fieldMediaCache(scope);
+  const urls = await raceAbort(
+    media.urls.read(paths.map(path => fieldMediaPathKey(bucket, path)), async keys => {
+      const missing = keys.map(key => (JSON.parse(key) as [string, string])[1]);
+      return enqueueSignPaths(scope, media, bucket, missing, bearer);
+    }),
+    signal,
+  );
   await mapRequestBearer(scope.client, scope.userId, signal);
   return new Map(paths.flatMap(path => {
     const url = urls.get(fieldMediaPathKey(bucket, path));
@@ -129,13 +295,14 @@ export function discardOtherFieldMediaActors(client: SupabaseClient, userId: str
   if (!entries) return;
   for (const [key, cache] of entries) {
     if (userId !== null && JSON.parse(key)[0] === userId) continue;
+    cancelSignQueues(cache);
     cache.albums.clear();
     cache.urls.clear();
     entries.delete(key);
   }
 }
 
-class RecheckAttachmentAccess extends Error {}
+class CorruptedAttachmentBytes extends Error {}
 
 export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: string, path: string,
   download: (signal: AbortSignal) => Promise<Blob>, verify: (bytes: Blob) => Promise<boolean>, signal?: AbortSignal, preload?: FieldPreloadBudget) {
@@ -146,22 +313,41 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
     ? { timeoutMs: MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS, maxBytes: MAP_BACKGROUND_MAX_CACHE_BYTES }
     : undefined;
   try {
-    const bytes = await cache.read(scope, key, fieldPrivateImageAge,
-      async active => ({ blob: await download(active) }), async (active, bytes, fromDisk) => {
-        if (fromDisk && !await verify(bytes)) throw new RecheckAttachmentAccess();
-        try {
-          if ((await signFieldMediaPaths(scope, bucket, [path], active)).has(path)) return;
-        } catch { active.throwIfAborted(); }
-        throw new RecheckAttachmentAccess();
-      }, preload, readOptions);
+    const bytes = await raceAbort(
+      cache.read(
+        scope,
+        key,
+        fieldPrivateImageAge,
+        async active => ({ blob: await download(active) }),
+        async (_active, cachedBytes) => {
+          if (!await verify(cachedBytes)) throw new CorruptedAttachmentBytes();
+        },
+        preload,
+        readOptions,
+      ),
+      signal,
+    );
     signal?.throwIfAborted();
     return bytes;
   } catch (cause) {
     signal?.throwIfAborted();
-    if (!(cause instanceof RecheckAttachmentAccess)) throw cause;
+    if (!(cause instanceof CorruptedAttachmentBytes)) throw cause;
     await cache.clear(scope, key);
     signal?.throwIfAborted();
-    // A damaged body or unavailable signature requires a fresh authenticated download.
-    return withFieldRequestDeadline(signal ?? new AbortController().signal, download, readOptions?.timeoutMs);
+    // Corrupted cached bytes are cleared and re-fetched into the local cache.
+    const repaired = await raceAbort(
+      cache.read(
+        scope,
+        key,
+        fieldPrivateImageAge,
+        async active => ({ blob: await download(active) }),
+        undefined,
+        preload,
+        readOptions,
+      ),
+      signal,
+    );
+    signal?.throwIfAborted();
+    return repaired;
   }
 }

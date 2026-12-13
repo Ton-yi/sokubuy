@@ -42,7 +42,7 @@ test('explicit preload can retain a medium convention over both ordinary browsin
   const result = await warmEventImages(items(200), io, signal, () => {});
   assert.equal(result.retained, 200); assert.equal(result.notStored, 0);
   assert.ok([...entries.values()].reduce((a,b) => a+b,0) > fieldImageByteLimits.bytes);
-  assert.equal(peak, 3);
+  assert.equal(peak, 6);
   const retry = await warmEventImages(items(200), io, signal, () => {});
   assert.equal(retry.retained, 200); assert.equal(loads, 200);
   assert.equal(fieldPreloadBudget({ quota: 2 * MiB, usage: MiB }).bytes, MiB / 2);

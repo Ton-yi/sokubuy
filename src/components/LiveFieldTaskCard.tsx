@@ -7,7 +7,7 @@ import type { FieldBoothTodoSummary } from '../lib/field-booth-todos.ts';
 import { matchesBoothPurchaseFilter } from '../lib/field-task-search.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
-import { signDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { taskCardSwipeArmed, taskCardSwipePosition, taskCardSwipeSettleMs } from '../lib/swipe.ts';
@@ -118,8 +118,6 @@ export default function LiveFieldTaskCard({
   const [directFallbackDirection, setDirectFallbackDirection] = useState<Direction>();
   const [imageOverride, setImageOverride] = useState<{ preference: ImageKind; kind: ImageKind }>();
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
-  const [signedPreview, setSignedPreview] = useState<{ path: string; url: string }>();
-  const thumbnail = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const collapseButton = useRef<HTMLButtonElement>(null);
@@ -143,8 +141,6 @@ export default function LiveFieldTaskCard({
     const boothPhoto = taskBoothPhoto(row);
     return boothPhoto ? [boothPhoto] : [];
   }), failedImages) : undefined;
-  const imagePath = image?.path;
-  const imageUrl = imagePath ? (signedPreview?.path === imagePath ? signedPreview.url : undefined) : image?.url;
   const nextImage = imageKind === 'catalog' ? 'booth' : 'catalog';
   const directFallbackOpen = Boolean(swipeDirection && directFallbackDirection === swipeDirection && isDirectSwipe(swipeDirection));
   const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection)
@@ -167,27 +163,6 @@ export default function LiveFieldTaskCard({
     `${name} ${unitPriceMinor === null ? '—' : yen.format(unitPriceMinor)} ×${quantity}`).join(' · ');
   const total = summary.totalMinor !== null ? yen.format(summary.totalMinor)
     : summary.unpricedCount > 0 ? `${summary.pricedSubtotalMinor === null ? '' : `${yen.format(summary.pricedSubtotalMinor)} + `}待补价` : '—';
-
-  const { client, teamId, eventId, userId } = scope;
-  useEffect(() => {
-    const target = thumbnail.current;
-    if (!imagePath || !target) return;
-    const request = new AbortController();
-    function sign() {
-      void signDemandImages({ client, teamId, eventId, userId }, [{ path: imagePath, url: '', alt: '' }], request.signal).then(([signed]) => {
-        if (!request.signal.aborted && signed?.url && imagePath) setSignedPreview({ path: imagePath, url: signed.url });
-      }).catch(() => { /* The full gallery can retry an unavailable preview. */ });
-    }
-    if (typeof IntersectionObserver === 'undefined') sign();
-    else {
-      const observer = new IntersectionObserver(entries => {
-        if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); sign(); }
-      }, { rootMargin: '80px' });
-      observer.observe(target);
-      return () => { observer.disconnect(); request.abort(); };
-    }
-    return () => request.abort();
-  }, [client, teamId, eventId, userId, imagePath]);
 
   useLayoutEffect(() => {
     if (!activeDirection || !focusRail.current) return;
@@ -498,12 +473,12 @@ export default function LiveFieldTaskCard({
     <span className="live-field-task__check-mark">{status === 'partial' && !selecting
       ? <Minus size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}</span>
   </button>;
-  const thumbnailButton = showThumbnail && <button ref={thumbnail} type="button" className="live-field-task__thumbnail"
+  const thumbnailButton = showThumbnail && <button type="button" className="live-field-task__thumbnail"
     aria-label={thumbnailLabel} aria-pressed={selecting ? selected : undefined}
     tabIndex={activeDirection ? -1 : undefined}
     onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
     {...imageGesture}>
-    {image && imageUrl ? <FieldCachedImage resource={{ scope, bucket: 'stallrun-demand-images', path: image.path }} src={imageUrl} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+    {image ? <FieldCachedImage resource={{ scope, bucket: 'stallrun-demand-images', path: image.path }} src={image.path ? undefined : image.url} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
       onError={() => setFailedImages(previous => new Set([...previous, image.path ?? image.url]))} />
       : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
     <span>{imageLabels[imageKind]}</span>

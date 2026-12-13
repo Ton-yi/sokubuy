@@ -1,9 +1,20 @@
 import Dexie, { type Table } from 'dexie';
 
 export type FieldImageByteScope = { userId: string; teamId: string; eventId: string };
+export type FieldImageCacheSummary = {
+  count: number;
+  preloadedCount: number;
+  bytes: number;
+  updatedAt: number | null;
+  manifestTotal?: number;
+};
 
 const MiB = 1024 * 1024;
 export const fieldImageByteLimits = { bytes: 64 * MiB, count: 160, single: 10 * MiB } as const;
+const manifestTotalStorageKey = 'stallrun.fieldImagePreloadManifest.v1';
+
+type ManifestTotalRecord = { total: number; updatedAt: number };
+type ManifestTotalStore = { userId: string; scopes: Record<string, ManifestTotalRecord> };
 
 type ImageSize = { id: string; size: number; lastUsed: number; expiresAt: number };
 export type FieldPreloadBudget = { bytes: number; count: number };
@@ -17,6 +28,76 @@ const images: Table<StoredImage, string> = db.table('images');
 
 function scopeKey({ userId, teamId, eventId }: FieldImageByteScope) {
   return JSON.stringify([userId, teamId, eventId]);
+}
+
+function readManifestTotalStore(): ManifestTotalStore | undefined {
+  if (typeof localStorage === 'undefined') return undefined;
+  try {
+    const raw = localStorage.getItem(manifestTotalStorageKey);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<ManifestTotalStore> | null;
+    if (!parsed || typeof parsed.userId !== 'string' || !parsed.scopes || typeof parsed.scopes !== 'object') return undefined;
+    return { userId: parsed.userId, scopes: parsed.scopes as Record<string, ManifestTotalRecord> };
+  } catch { return undefined; }
+}
+
+function writeManifestTotalStore(store: ManifestTotalStore | null) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (!store || !Object.keys(store.scopes).length) localStorage.removeItem(manifestTotalStorageKey);
+    else localStorage.setItem(manifestTotalStorageKey, JSON.stringify(store));
+  } catch { /* Storage may be restricted in private browsing. */ }
+}
+
+export function writeFieldImagePreloadManifestTotal(scope: FieldImageByteScope, total: number): void {
+  if (!Number.isFinite(total) || total < 0) return;
+  const existing = readManifestTotalStore();
+  const scopes = existing && existing.userId === scope.userId ? { ...existing.scopes } : {};
+  scopes[scopeKey(scope)] = { total: Math.floor(total), updatedAt: Date.now() };
+  writeManifestTotalStore({ userId: scope.userId, scopes });
+}
+
+export function readFieldImagePreloadManifestTotal(scope: FieldImageByteScope): number | undefined {
+  const store = readManifestTotalStore();
+  if (!store || store.userId !== scope.userId) return undefined;
+  const record = store.scopes[scopeKey(scope)];
+  return record && Number.isFinite(record.total) && record.total >= 0 ? Math.floor(record.total) : undefined;
+}
+
+export async function readFieldImageCacheSummary(scope: FieldImageByteScope): Promise<FieldImageCacheSummary> {
+  const manifestTotal = readFieldImagePreloadManifestTotal(scope);
+  const empty: FieldImageCacheSummary = {
+    count: 0,
+    preloadedCount: 0,
+    bytes: 0,
+    updatedAt: null,
+    ...(manifestTotal !== undefined ? { manifestTotal } : {}),
+  };
+  if (typeof indexedDB === 'undefined') return empty;
+  try {
+    const rows = await metadata.where('scope').equals(scopeKey(scope)).toArray();
+    const now = Date.now();
+    let count = 0;
+    let preloadedCount = 0;
+    let bytes = 0;
+    let updatedAt: number | null = null;
+    for (const row of rows) {
+      if (row.expiresAt <= now || row.storedAt > now) continue;
+      count++;
+      if (row.preloaded) preloadedCount++;
+      bytes += row.size;
+      if (updatedAt === null || row.storedAt > updatedAt) updatedAt = row.storedAt;
+    }
+    return {
+      count,
+      preloadedCount,
+      bytes,
+      updatedAt,
+      ...(manifestTotal !== undefined ? { manifestTotal } : {}),
+    };
+  } catch {
+    return empty;
+  }
 }
 
 async function imageId(scope: FieldImageByteScope, key: string) {
@@ -113,10 +194,12 @@ export async function fieldPreloadInventory(scope: FieldImageByteScope, keys: re
       return entries;
     },
     promote: async (allowed: ReadonlySet<string>) => {
+      let changed = false;
       await db.transaction('rw', metadata, images, async () => {
         const rows = await metadata.toArray();
         let lastUsed = rows.reduce((n, row) => Math.max(n, row.lastUsed), 0);
         const promoted = rows.filter(row => !row.preloaded && row.scope === scoped && allowed.has(byId.get(row.id) ?? ''));
+        if (!promoted.length) return;
         let pool = rows.filter(row => row.preloaded);
         for (const row of promoted) {
           if (row.size > budget.bytes) continue;
@@ -129,8 +212,10 @@ export async function fieldPreloadInventory(scope: FieldImageByteScope, keys: re
           const next = { ...row, preloaded: true, lastUsed: ++lastUsed };
           await metadata.put(next);
           pool.push(next);
+          changed = true;
         }
       });
+      return changed;
     },
   };
 }
@@ -161,6 +246,14 @@ export async function writeFieldImageBytes(scope: FieldImageByteScope, key: stri
 }
 
 export async function deleteFieldImageBytes(scope: FieldImageByteScope, key?: string): Promise<void> {
+  if (key === undefined) {
+    const store = readManifestTotalStore();
+    if (store && store.userId === scope.userId && Object.hasOwn(store.scopes, scopeKey(scope))) {
+      const nextScopes = { ...store.scopes };
+      delete nextScopes[scopeKey(scope)];
+      writeManifestTotalStore({ userId: store.userId, scopes: nextScopes });
+    }
+  }
   if (typeof indexedDB === 'undefined') return;
   try {
     const id = key === undefined ? undefined : await imageId(scope, key);
@@ -172,6 +265,8 @@ export async function deleteFieldImageBytes(scope: FieldImageByteScope, key?: st
 }
 
 export async function retainFieldImageByteActor(userId: string | null): Promise<void> {
+  const store = readManifestTotalStore();
+  if (store && (userId === null || store.userId !== userId)) writeManifestTotalStore(null);
   if (typeof indexedDB === 'undefined') return;
   try {
     await db.transaction('rw', metadata, images, async () => {
