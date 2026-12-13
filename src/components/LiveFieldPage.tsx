@@ -3631,6 +3631,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             controlsCorner={preferences.map.mapControlsCorner}
             locateDragMode={preferences.map.locateDragMode}
             routeStopAlreadyOpen={routeStopAlreadyOpen}
+            routeStopKey={routeVisit && locateRouteIndex !== undefined ? `${routeVisit.route.id}:${routeVisit.mode}:${locateRouteIndex}` : undefined}
             routeNav={routeVisit && routeNavPlacement.mapCorner ? {
               corner: routeNavPlacement.mapCorner,
               canPrev: canStepRoutePrev,

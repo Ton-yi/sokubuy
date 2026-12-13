@@ -78,6 +78,9 @@ test('FieldMapViewport cancels delayed locate taps on route navigation, zoom, fo
   assert.match(mapTsx, /onClick=\{\(\) => \{ cancelPendingLocateTap\(\); actions\.current\.onMapInteraction\?\.\(\); routeNav\.onNext\(\); \}\}/);
   assert.match(mapTsx, /function stepZoom[\s\S]*?cancelPendingLocateTap\(\);/);
   assert.match(mapTsx, /focusReadableRevision === layout\.focusRevision/);
+  // Must cancel on stable primitive routeStopKey / hasRouteLocate, NOT inline callback identity
+  assert.match(mapTsx, /const hasRouteLocate = Boolean\(onLocateCurrentRouteStop\);/);
+  assert.doesNotMatch(mapTsx, /\[active,\s*map\.id,\s*focusCode,\s*focusRevision,\s*resetRevision,\s*routeStopAlreadyOpen,\s*onLocateCurrentRouteStop/);
 });
 
 test('LiveFieldPage promotes stacked detail sheet, clears section autofocus flags, and scopes readable zoom to focusRevision', () => {

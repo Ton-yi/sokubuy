@@ -79,6 +79,8 @@ interface Props {
   controlsCorner?: FieldMapCorner;
   locateDragMode?: FieldMapLocateDragMode;
   routeStopAlreadyOpen?: boolean;
+  /** Stable identifier for the active route stop (e.g. routeId:mode:index) used to cancel stale locate taps without reacting to callback identity changes. */
+  routeStopKey?: string;
   routeNav?: FieldMapRouteNav;
   onBoothSingle: (code: string, opener: SVGElement) => void;
   onBoothDouble: (code: string, opener: SVGElement) => void;
@@ -116,7 +118,7 @@ export default function FieldMapViewport({
   map, published = true, managed = false, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
   focusRevision, focusReadableRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
-  showZoomButtons = true, controlsCorner = 'bottom-right', locateDragMode = 'joystick', routeStopAlreadyOpen = false, routeNav,
+  showZoomButtons = true, controlsCorner = 'bottom-right', locateDragMode = 'joystick', routeStopAlreadyOpen = false, routeStopKey, routeNav,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
   const detailOpen = Boolean(detailLevel);
@@ -486,9 +488,12 @@ export default function FieldMapViewport({
 
   // Cancel any delayed single-tap locate when external navigation/focus/route state changes
   // so a stale callback from an earlier render cannot reopen a previous route stop.
+  // Depend on the primitive `routeStopKey` (not callback identity) so unrelated parent re-renders
+  // during the 240ms double-tap window never silently drop a locate tap.
+  const hasRouteLocate = Boolean(onLocateCurrentRouteStop);
   useEffect(() => {
     cancelPendingLocateTap();
-  }, [active, map.id, focusCode, focusRevision, resetRevision, routeStopAlreadyOpen, onLocateCurrentRouteStop, cancelPendingLocateTap]);
+  }, [active, map.id, focusCode, focusRevision, resetRevision, routeStopAlreadyOpen, hasRouteLocate, routeStopKey, cancelPendingLocateTap]);
 
   function boothAt(event: PointerEvent<HTMLDivElement>): BoothTarget | undefined {
     if (!(event.target instanceof Element)) return;
