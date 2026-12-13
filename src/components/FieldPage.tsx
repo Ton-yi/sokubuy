@@ -18,7 +18,7 @@ import type { ActivityRehearsal } from '../lib/demo-store.ts';
 import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import type { MapSheetDragMode, MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import { fieldEditorScrollDelta } from '../lib/field-viewport.ts';
-import { createRehearsalSupabaseClient, type RehearsalFieldSandbox } from '../lib/rehearsal-field-client.ts';
+import { createRehearsalSupabaseClient, stripRehearsalResetParam, type RehearsalFieldSandbox } from '../lib/rehearsal-field-client.ts';
 import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import type { FieldMapBackground } from './FieldMapCanvas.tsx';
 import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
@@ -304,17 +304,12 @@ function hasRehearsalResetFlag(): boolean {
     || new URLSearchParams(window.location.search).get('reset') === '1';
 }
 
-function clearRehearsalResetHashParam() {
+function clearRehearsalResetParam() {
   if (typeof window === 'undefined') return;
-  const hash = window.location.hash;
-  const queryIndex = hash.indexOf('?');
-  if (queryIndex < 0) return;
-  const base = hash.slice(0, queryIndex);
-  const params = new URLSearchParams(hash.slice(queryIndex + 1));
-  if (!params.has('reset')) return;
-  params.delete('reset');
-  const nextHash = params.size ? `${base}?${params.toString()}` : base;
-  window.history.replaceState(window.history.state, '', nextHash);
+  const nextUrl = stripRehearsalResetParam(window.location);
+  if (nextUrl !== null) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
 }
 
 /* Rehearsal dock: a slim right-edge tab tucked under the live topbar. It sits
@@ -511,20 +506,51 @@ function RehearsalDock({ resetNotice, onReset, onBack }: { resetNotice: boolean;
 }
 
 export default function FieldPage({ onBack }: { onBack: () => void }) {
-  const [session, setSession] = useState<{ sandbox: RehearsalFieldSandbox; generation: number }>(() => {
+  const [session, setSession] = useState<{ sandbox: RehearsalFieldSandbox; generation: number; needsIdbClear: boolean }>(() => {
     const shouldReset = hasRehearsalResetFlag();
     const sandbox = createRehearsalSupabaseClient({ reset: shouldReset });
-    if (shouldReset) clearRehearsalResetHashParam();
-    return { sandbox, generation: 1 };
+    if (shouldReset) clearRehearsalResetParam();
+    return { sandbox, generation: 1, needsIdbClear: shouldReset };
   });
   const [mapId, setMapId] = useState(() => session.sandbox.location.mapId);
   const [resetNotice, setResetNotice] = useState(false);
+  const [resetting, setResetting] = useState(() => session.needsIdbClear);
+  const sessionRef = useRef(session.sandbox);
+  sessionRef.current = session.sandbox;
+  const resetSeq = useRef(0);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => { unmountedRef.current = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!session.needsIdbClear) return;
+    let cancelled = false;
+    const seq = resetSeq.current;
+    void session.sandbox.clearIndexedDb().finally(() => {
+      if (cancelled || unmountedRef.current || resetSeq.current !== seq) return;
+      setSession(prev => ({ ...prev, needsIdbClear: false }));
+      setResetting(false);
+    });
+    return () => { cancelled = true; };
+  }, [session.needsIdbClear, session.sandbox]);
 
   const performReset = useCallback(() => {
-    const nextSandbox = createRehearsalSupabaseClient({ reset: true });
-    setSession(prev => ({ sandbox: nextSandbox, generation: prev.generation + 1 }));
-    setMapId(nextSandbox.location.mapId);
-    setResetNotice(true);
+    const seq = ++resetSeq.current;
+    setResetting(true);
+    const activeSandbox = sessionRef.current;
+    void Promise.resolve()
+      .then(() => activeSandbox.clearIndexedDb())
+      .finally(() => {
+        if (unmountedRef.current || resetSeq.current !== seq) return;
+        const nextSandbox = createRehearsalSupabaseClient({ reset: true });
+        setSession(prev => ({ sandbox: nextSandbox, generation: prev.generation + 1, needsIdbClear: false }));
+        setMapId(nextSandbox.location.mapId);
+        setResetting(false);
+        setResetNotice(true);
+      });
   }, []);
 
   useEffect(() => {
@@ -536,7 +562,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     function onHashChange() {
       if (!hasRehearsalResetFlag()) return;
-      clearRehearsalResetHashParam();
+      clearRehearsalResetParam();
       performReset();
     }
     window.addEventListener('hashchange', onHashChange);
@@ -552,7 +578,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   const activity = useMemo(() => sandbox.getActivity(activeMapId), [sandbox, activeMapId]);
 
   return <>
-    <LiveFieldPage
+    {!resetting && <LiveFieldPage
       key={generation}
       client={sandbox.client}
       userId={sandbox.userId}
@@ -565,7 +591,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
       onMapChange={setMapId}
       onRetryMap={() => {}}
       onBack={onBack}
-    />
+    />}
     <RehearsalDock resetNotice={resetNotice} onReset={performReset} onBack={onBack} />
   </>;
 }

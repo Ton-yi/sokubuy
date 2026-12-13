@@ -1,6 +1,20 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeft, Check, FlaskConical, RotateCcw } from 'lucide-react';
-import { createRehearsalSupabaseClient, type RehearsalFieldSandbox } from '../lib/rehearsal-field-client.ts';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+import { ArrowLeft, Check, FlaskConical, RotateCcw, Upload } from 'lucide-react';
+import { readPrivateRehearsal, type PrivateRehearsal } from '../lib/private-rehearsal.ts';
+import {
+  createRehearsalSupabaseClient,
+  stripRehearsalResetParam,
+  type RehearsalFieldSandbox,
+} from '../lib/rehearsal-field-client.ts';
 import LiveFieldPage from './LiveFieldPage.tsx';
 
 function hasResetParam(): boolean {
@@ -12,15 +26,10 @@ function hasResetParam(): boolean {
 
 function clearResetParam() {
   if (typeof window === 'undefined') return;
-  const hash = window.location.hash;
-  const queryIndex = hash.indexOf('?');
-  if (queryIndex < 0) return;
-  const base = hash.slice(0, queryIndex);
-  const params = new URLSearchParams(hash.slice(queryIndex + 1));
-  if (!params.has('reset')) return;
-  params.delete('reset');
-  const nextHash = params.size ? `${base}?${params.toString()}` : base;
-  window.history.replaceState(window.history.state, '', nextHash);
+  const nextUrl = stripRehearsalResetParam(window.location);
+  if (nextUrl !== null) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
 }
 
 /* Rehearsal dock: a slim right-edge tab tucked under the live topbar. It sits
@@ -107,13 +116,23 @@ const REHEARSAL_DOCK_CSS = `
 .rehearsal-dock__action[data-variant='reset'][data-confirming] {
   color: var(--ui-danger-fg); background: var(--ui-danger-bg); border-color: var(--ui-danger-border);
 }
+.rehearsal-dock__action[data-variant='secondary'] {
+  color: var(--ui-ink); background: var(--ui-surface-high); border-color: var(--ui-border-subtle);
+}
 .rehearsal-dock__action[data-variant='back'] { color: var(--ui-ink-secondary); background: transparent; }
+.rehearsal-dock__action:disabled { opacity: .55; cursor: progress; }
 @media (hover: hover) and (pointer: fine) {
   .rehearsal-dock__action[data-variant='reset']:not([data-confirming]):hover { background: var(--ui-accent-soft-hover, var(--ui-accent-soft)); }
+  .rehearsal-dock__action[data-variant='secondary']:not(:disabled):hover { border-color: var(--ui-border-strong, var(--ui-border-subtle)); }
   .rehearsal-dock__action[data-variant='back']:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
 }
 .rehearsal-dock__hint { min-height: 1em; font-size: 11px; line-height: 1.4; text-align: center; color: var(--ui-ink-subtle); }
 .rehearsal-dock__hint:empty { min-height: 0; margin-top: -6px; }
+.rehearsal-dock__error {
+  padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.45;
+  color: var(--ui-danger-fg); background: var(--ui-danger-bg); border: 1px solid var(--ui-danger-border);
+}
+.rehearsal-dock__file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .rehearsal-dock__toast {
   position: absolute; top: 50%; right: calc(100% + 8px); display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 12px 7px 9px; border-radius: 999px; white-space: nowrap; font-size: 12px; font-weight: 650;
@@ -133,13 +152,42 @@ const REHEARSAL_DOCK_CSS = `
 }
 `;
 
-function RehearsalDock({ resetNotice, onReset, onBack }: { resetNotice: boolean; onReset: () => void; onBack: () => void }) {
+type RehearsalDockProps = {
+  notice: string | null;
+  collapseSignal: number;
+  privateInfo: { title: string; requestCount: number } | null;
+  importBusy: boolean;
+  importError: string | null;
+  onReset: () => void;
+  onImportPrivate: (file: File) => void;
+  onExitPrivate: () => void;
+  onBack: () => void;
+};
+
+function RehearsalDock({
+  notice,
+  collapseSignal,
+  privateInfo,
+  importBusy,
+  importError,
+  onReset,
+  onImportPrivate,
+  onExitPrivate,
+  onBack,
+}: RehearsalDockProps) {
   const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const dock = useRef<HTMLElement>(null);
   const tab = useRef<HTMLButtonElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const panelId = useId();
   const titleId = useId();
+
+  useEffect(() => {
+    if (collapseSignal <= 1) return;
+    setExpanded(false);
+    setConfirming(false);
+  }, [collapseSignal]);
 
   const collapse = useCallback((restoreFocus: boolean) => {
     setExpanded(false);
@@ -180,10 +228,31 @@ function RehearsalDock({ resetNotice, onReset, onBack }: { resetNotice: boolean;
     collapse(true);
   }
 
+  function onFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    setConfirming(false);
+    onImportPrivate(file);
+  }
+
+  function onExitPrivateClick() {
+    onExitPrivate();
+    collapse(true);
+  }
+
   return <aside ref={dock} className="rehearsal-dock" aria-label="本机演练模式控制" data-expanded={expanded || undefined} onKeyDown={onKeyDown}>
     <style>{REHEARSAL_DOCK_CSS}</style>
+    <input
+      ref={fileInput}
+      type="file"
+      accept=".json,application/json"
+      className="rehearsal-dock__file"
+      aria-label="选择本机演练包 JSON 文件"
+      onChange={onFileChange}
+    />
     <button ref={tab} type="button" className="rehearsal-dock__tab" aria-expanded={expanded} aria-controls={panelId}
-      aria-label={expanded ? '收起演练控制' : '本机演练模式 · 展开重置'} title="本机演练模式"
+      aria-label={expanded ? '收起演练控制' : '本机演练模式 · 展开重置与导入'} title="本机演练模式"
       onClick={() => expanded ? collapse(false) : setExpanded(true)}>
       <span className="rehearsal-dock__beacon" aria-hidden="true" />
       <span className="rehearsal-dock__tab-label" aria-hidden="true">演练</span>
@@ -193,63 +262,204 @@ function RehearsalDock({ resetNotice, onReset, onBack }: { resetNotice: boolean;
       <div className="rehearsal-dock__head">
         <span className="rehearsal-dock__glyph" aria-hidden="true"><FlaskConical size={17} /></span>
         <div>
-          <h2 id={titleId} className="rehearsal-dock__title">本机演练模式</h2>
-          <p className="rehearsal-dock__desc">操作仅保存在此浏览器，不会同步云端</p>
+          <h2 id={titleId} className="rehearsal-dock__title">{privateInfo ? '私有演练包' : '本机演练模式'}</h2>
+          <p className="rehearsal-dock__desc">
+            {privateInfo
+              ? `${privateInfo.title} · ${privateInfo.requestCount} 项需求（图片仅留在本机内存）`
+              : '操作仅保存在此浏览器，不会同步云端'}
+          </p>
         </div>
       </div>
+      {importError && <p className="rehearsal-dock__error" role="alert">{importError}</p>}
       <div className="rehearsal-dock__actions">
         <button type="button" className="rehearsal-dock__action" data-variant="reset" data-confirming={confirming || undefined} onClick={onResetClick}>
           <RotateCcw size={15} aria-hidden="true" />
           {confirming ? '再点一次确认重置' : <>重置演练数据</>}
         </button>
         <p className="rehearsal-dock__hint" aria-live="polite">{confirming ? '本机改动将清空，恢复为初始演练数据' : ''}</p>
+        <button
+          type="button"
+          className="rehearsal-dock__action"
+          data-variant="secondary"
+          disabled={importBusy}
+          onClick={() => fileInput.current?.click()}
+        >
+          <Upload size={15} aria-hidden="true" />
+          {importBusy ? '正在读取演练包…' : privateInfo ? '更换演练包 (JSON)' : '导入演练包 (JSON)'}
+        </button>
+        {privateInfo && (
+          <button type="button" className="rehearsal-dock__action" data-variant="secondary" onClick={onExitPrivateClick}>
+            <FlaskConical size={15} aria-hidden="true" />
+            切回内置演练
+          </button>
+        )}
         <button type="button" className="rehearsal-dock__action" data-variant="back" onClick={onBack}>
           <ArrowLeft size={15} aria-hidden="true" />
           返回个人档案
         </button>
       </div>
     </section>
-    <p className="rehearsal-dock__toast" data-visible={resetNotice || undefined} aria-hidden="true">
-      <Check size={14} strokeWidth={2.6} />已恢复初始演练数据
+    <p className="rehearsal-dock__toast" data-visible={Boolean(notice) || undefined} aria-hidden="true">
+      <Check size={14} strokeWidth={2.6} />{notice ?? ''}
     </p>
-    <p className="rehearsal-dock__sr" role="status" aria-live="polite">{resetNotice ? '已恢复初始演练数据' : ''}</p>
+    <p className="rehearsal-dock__sr" role="status" aria-live="polite">{notice ?? ''}</p>
   </aside>;
 }
 
 export default function FixtureFieldPage({ onBack }: { onBack: () => void }) {
-  const [session, setSession] = useState<{ sandbox: RehearsalFieldSandbox; generation: number }>(() => {
+  const [session, setSession] = useState<{
+    sandbox: RehearsalFieldSandbox;
+    generation: number;
+    needsIdbClear: boolean;
+    privateInfo: { title: string; requestCount: number } | null;
+  }>(() => {
     const reset = hasResetParam();
     const sandbox = createRehearsalSupabaseClient({ reset });
     if (reset) clearResetParam();
-    return { sandbox, generation: 1 };
+    return { sandbox, generation: 1, needsIdbClear: reset, privateInfo: null };
   });
   const [mapId, setMapId] = useState(() => session.sandbox.location.mapId);
-  const [resetNotice, setResetNotice] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(() => session.needsIdbClear);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
 
-  const handleReset = useCallback(() => {
-    const nextSandbox = createRehearsalSupabaseClient({ reset: true });
-    setSession(prev => ({ sandbox: nextSandbox, generation: prev.generation + 1 }));
-    setMapId(nextSandbox.location.mapId);
-    setResetNotice(true);
+  const sessionSandboxRef = useRef(session.sandbox);
+  sessionSandboxRef.current = session.sandbox;
+  const privatePkgRef = useRef<PrivateRehearsal | null>(null);
+  const retiredPkgsRef = useRef<PrivateRehearsal[]>([]);
+  const resetSeqRef = useRef(0);
+  const importSeqRef = useRef(0);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      for (const retired of retiredPkgsRef.current.splice(0)) retired.release();
+      privatePkgRef.current?.release();
+      privatePkgRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    if (!resetNotice) return;
-    const timer = window.setTimeout(() => setResetNotice(false), 2400);
+    for (const retired of retiredPkgsRef.current.splice(0)) retired.release();
+  }, [session.generation]);
+
+  useEffect(() => {
+    if (!session.needsIdbClear) return;
+    let cancelled = false;
+    const seq = resetSeqRef.current;
+    void session.sandbox.clearIndexedDb().finally(() => {
+      if (cancelled || unmountedRef.current || resetSeqRef.current !== seq) return;
+      setSession(prev => ({ ...prev, needsIdbClear: false }));
+      setResetting(false);
+    });
+    return () => { cancelled = true; };
+  }, [session.needsIdbClear, session.sandbox]);
+
+  const handleReset = useCallback((forceBuiltIn = false) => {
+    const seq = ++resetSeqRef.current;
+    setResetting(true);
+    setImportError(null);
+    const activeSandbox = sessionSandboxRef.current;
+    if (forceBuiltIn && privatePkgRef.current) {
+      retiredPkgsRef.current.push(privatePkgRef.current);
+      privatePkgRef.current = null;
+    }
+    const activePrivate = forceBuiltIn ? null : privatePkgRef.current;
+    void Promise.resolve()
+      .then(() => activeSandbox.clearIndexedDb())
+      .finally(() => {
+        if (unmountedRef.current || resetSeqRef.current !== seq) return;
+        const nextSandbox = createRehearsalSupabaseClient({
+          reset: true,
+          ...(activePrivate ? { privateRehearsal: activePrivate } : {}),
+        });
+        setSession(prev => ({
+          sandbox: nextSandbox,
+          generation: prev.generation + 1,
+          needsIdbClear: false,
+          privateInfo: activePrivate
+            ? {
+              title: activePrivate.title,
+              requestCount: activePrivate.fixture.halls.reduce((sum, h) => sum + h.initial.requests.length, 0),
+            }
+            : null,
+        }));
+        setMapId(nextSandbox.location.mapId);
+        setResetting(false);
+        setNotice('已恢复初始演练数据');
+      });
+  }, []);
+
+  const handleImportPrivate = useCallback((file: File) => {
+    const importSeq = ++importSeqRef.current;
+    setImportBusy(true);
+    setImportError(null);
+    void readPrivateRehearsal(file).then(nextPkg => {
+      if (unmountedRef.current || importSeqRef.current !== importSeq) {
+        nextPkg.release();
+        return;
+      }
+      if (privatePkgRef.current) retiredPkgsRef.current.push(privatePkgRef.current);
+      privatePkgRef.current = nextPkg;
+      const nextSandbox = createRehearsalSupabaseClient({ privateRehearsal: nextPkg });
+      const requestCount = nextPkg.fixture.halls.reduce((sum, h) => sum + h.initial.requests.length, 0);
+      setSession(prev => ({
+        sandbox: nextSandbox,
+        generation: prev.generation + 1,
+        needsIdbClear: false,
+        privateInfo: { title: nextPkg.title, requestCount },
+      }));
+      setMapId(nextSandbox.location.mapId);
+      setResetting(false);
+      setImportBusy(false);
+      setNotice(`已载入演练包：${nextPkg.title}`);
+    }).catch(error => {
+      if (unmountedRef.current || importSeqRef.current !== importSeq) return;
+      setImportBusy(false);
+      setImportError(error instanceof Error ? error.message : '无法读取该演练包文件。');
+    });
+  }, []);
+
+  const handleExitPrivate = useCallback(() => {
+    importSeqRef.current += 1;
+    setImportBusy(false);
+    setImportError(null);
+    if (privatePkgRef.current) {
+      retiredPkgsRef.current.push(privatePkgRef.current);
+      privatePkgRef.current = null;
+    }
+    const nextSandbox = createRehearsalSupabaseClient();
+    setSession(prev => ({
+      sandbox: nextSandbox,
+      generation: prev.generation + 1,
+      needsIdbClear: false,
+      privateInfo: null,
+    }));
+    setMapId(nextSandbox.location.mapId);
+    setResetting(false);
+    setNotice('已切回内置演练数据');
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 2600);
     return () => window.clearTimeout(timer);
-  }, [resetNotice]);
+  }, [notice]);
 
   useEffect(() => {
     function onHashChange() {
       if (!hasResetParam()) return;
       clearResetParam();
-      handleReset();
+      handleReset(true);
     }
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [handleReset]);
 
-  const { sandbox, generation } = session;
+  const { sandbox, generation, privateInfo } = session;
   const activeMapId = sandbox.maps.some(m => m.id === mapId) ? mapId : sandbox.location.mapId;
   const location = useMemo(() => ({
     ...sandbox.location,
@@ -258,7 +468,7 @@ export default function FixtureFieldPage({ onBack }: { onBack: () => void }) {
   const activity = useMemo(() => sandbox.getActivity(activeMapId), [sandbox, activeMapId]);
 
   return <>
-    <LiveFieldPage
+    {!resetting && <LiveFieldPage
       key={generation}
       client={sandbox.client}
       userId={sandbox.userId}
@@ -271,7 +481,17 @@ export default function FixtureFieldPage({ onBack }: { onBack: () => void }) {
       onMapChange={setMapId}
       onRetryMap={() => {}}
       onBack={onBack}
+    />}
+    <RehearsalDock
+      notice={notice}
+      collapseSignal={generation}
+      privateInfo={privateInfo}
+      importBusy={importBusy}
+      importError={importError}
+      onReset={() => handleReset(false)}
+      onImportPrivate={handleImportPrivate}
+      onExitPrivate={handleExitPrivate}
+      onBack={onBack}
     />
-    <RehearsalDock resetNotice={resetNotice} onReset={handleReset} onBack={onBack} />
   </>;
 }

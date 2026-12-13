@@ -16,6 +16,7 @@ import type { FieldRouteArrowStyle } from './field-route-arrow-style.ts';
 import type { FieldSavedRoute } from './field-route-library.ts';
 import type { TaskActivityEntry } from './field-task-activity-log.ts';
 import type { FieldTaskComment } from './field-task-comments.ts';
+import type { PrivateRehearsal } from './private-rehearsal.ts';
 import { formatJoinedBoothCode } from './task-entry-booth.ts';
 
 export type RehearsalMapBackground = { url?: string; width: number; height: number; opacity: number };
@@ -96,6 +97,7 @@ export type RehearsalPersistedState = {
   tasks: CloudDemandTask[];
   taskStates: FieldTaskState[];
   allocations: BoothPurchaseAllocation[];
+  receiptMeta: Record<string, { buyerId: string; boughtAt: string }>;
   unallocatedItems: RehearsalUnallocatedItem[];
   boothPurchaseImages: Record<string, string[]>;
   chatRooms: FieldChatRoom[];
@@ -110,6 +112,7 @@ export type RehearsalPersistedState = {
     personal: FieldMarkCommandSet;
   };
   presence: FieldVenueMark[];
+  presenceByDay: Record<string, FieldVenueMark[]>;
   deferrals: FieldDeferral[];
   deferralOutcomes: FieldDeferralOutcome[];
   routes: FieldSavedRoute[];
@@ -1911,6 +1914,13 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
     tasks,
     taskStates,
     allocations,
+    receiptMeta: {
+      [REHEARSAL_IDS.receiptPartialA03a]: { buyerId: REHEARSAL_IDS.userMisaki, boughtAt: '2026-12-30T01:58:00.000Z' },
+      [REHEARSAL_IDS.receiptDoneA05a]: { buyerId: REHEARSAL_IDS.userMisaki, boughtAt: '2026-12-30T01:52:00.000Z' },
+      [REHEARSAL_IDS.receiptUnavailB02b]: { buyerId: REHEARSAL_IDS.userSelf, boughtAt: '2026-12-30T02:10:00.000Z' },
+      [REHEARSAL_IDS.receiptDoneW02]: { buyerId: REHEARSAL_IDS.userKenta, boughtAt: '2026-12-30T02:05:00.000Z' },
+      [REHEARSAL_IDS.receiptPartialS05]: { buyerId: REHEARSAL_IDS.userKenta, boughtAt: '2026-12-30T02:18:00.000Z' },
+    },
     unallocatedItems: [],
     boothPurchaseImages: {},
     chatRooms,
@@ -1930,6 +1940,9 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       personal: { revision: null, items: [] },
     },
     presence,
+    presenceByDay: {
+      [REHEARSAL_DAY_1]: presence,
+    },
     deferrals,
     deferralOutcomes: [],
     routes,
@@ -1957,5 +1970,256 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
     },
     appliedOps: {},
     storageFiles: {},
+  };
+}
+
+function deterministicUuid(seed: string): string {
+  let hash = 0x6c62272e07bb014262b821756295c58dn;
+  for (const byte of new TextEncoder().encode(seed)) {
+    hash = BigInt.asUintN(128, (hash ^ BigInt(byte)) * 0x1000000000000000000013bn);
+  }
+  const hex = hash.toString(16).padStart(32, '0');
+  const variant = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20)}`;
+}
+
+export function createPrivateRehearsalDataset(pkg: PrivateRehearsal): {
+  meta: RehearsalDatasetMeta;
+  createInitialState: () => RehearsalPersistedState;
+  storageKey: string;
+} {
+  const baseMeta = createRehearsalDatasetMeta();
+  const teamId = REHEARSAL_IDS.teamId;
+  const eventId = deterministicUuid(`${pkg.scope}:event`);
+  const venueId = deterministicUuid(`${pkg.scope}:venue:${pkg.fixture.halls[0]?.venueName ?? 'venue'}`);
+  const venueName = pkg.fixture.halls[0]?.venueName ?? REHEARSAL_VENUE_NAME;
+  const eventDay = REHEARSAL_DAY_1;
+
+  const halls: RehearsalHallDefinition[] = pkg.fixture.halls.map((fixtureHall, hallIndex) => {
+    const hallId = deterministicUuid(`${pkg.scope}:hall:${hallIndex}:${fixtureHall.hallName}`);
+    const mapId = deterministicUuid(`${pkg.scope}:map:${hallIndex}:${fixtureHall.map.id}`);
+    const templateId = deterministicUuid(`${pkg.scope}:tpl:${hallIndex}`);
+    const templateVersionId = deterministicUuid(`${pkg.scope}:tplv:${hallIndex}`);
+    const units: readonly BoothUnit[] = fixtureHall.map.units.map((unit, unitIndex) => ({
+      ...unit,
+      id: deterministicUuid(`${pkg.scope}:unit:${hallIndex}:${unitIndex}:${unit.code}`),
+    }));
+    const map: EventMapSnapshot = {
+      ...fixtureHall.map,
+      id: mapId,
+      eventId,
+      hallId,
+      templateId,
+      templateVersionId,
+      units,
+    };
+    const background: RehearsalMapBackground = {
+      url: createFloorplanSvg(fixtureHall.hallName, `${fixtureHall.venueName} · 本机演练包`, '#2d6a4f'),
+      width: 1200,
+      height: 900,
+      opacity: 0.92,
+    };
+    const row: EventMapRow = {
+      id: mapId,
+      name: fixtureHall.hallName,
+      event_day: eventDay,
+      template_version_id: templateVersionId,
+      hall: {
+        id: hallId,
+        name: fixtureHall.hallName,
+        venue: { id: venueId, name: fixtureHall.venueName },
+      },
+      template: { version: 1 },
+    };
+    const activity: RehearsalFieldActivity = {
+      scope: `rehearsal-private:${teamId}:${eventId}:${mapId}`,
+      map,
+      eventName: pkg.title,
+      eventDay,
+      venueName: fixtureHall.venueName,
+      hallName: fixtureHall.hallName,
+      background,
+    };
+    return {
+      hallId,
+      hallName: fixtureHall.hallName,
+      venueId,
+      venueName: fixtureHall.venueName,
+      mapId,
+      mapName: row.name,
+      templateId,
+      templateVersionId,
+      eventDay,
+      numbering: map.numbering,
+      map,
+      background,
+      row,
+      activity,
+    };
+  });
+
+  const meta: RehearsalDatasetMeta = {
+    userId: baseMeta.userId,
+    teamId,
+    eventId,
+    eventName: pkg.title,
+    venueId,
+    venueName,
+    eventDays: [eventDay],
+    eventDayHours: [{ date: eventDay, openTime: '10:30', closeTime: '16:00', revision: '1' }],
+    roster: baseMeta.roster,
+    halls,
+    maps: halls.map(h => h.row),
+    initialLocation: { teamId, eventId, mapId: halls[0].mapId },
+  };
+
+  const createInitialState = (): RehearsalPersistedState => {
+    const tasks: CloudDemandTask[] = [];
+    const taskStates: FieldTaskState[] = [];
+
+    pkg.fixture.halls.forEach((fixtureHall, hallIndex) => {
+      const hall = halls[hallIndex];
+      const unitByCodeMap = new Map(hall.map.units.map(u => [u.code, u]));
+      for (const req of fixtureHall.initial.requests) {
+        const unit = unitByCodeMap.get(req.boothCode);
+        if (!unit) continue;
+        const details = fixtureHall.requestsById.get(req.id);
+        const boothMeta = fixtureHall.boothsByCode.get(req.boothCode);
+        const taskId = deterministicUuid(`${pkg.scope}:task:${hallIndex}:${req.id}`);
+        const requestId = deterministicUuid(`${pkg.scope}:req:${hallIndex}:${req.id}`);
+        const catalogImages: FieldDemandImage[] = (boothMeta?.catalogImages ?? []).map(imgItem => ({
+          url: imgItem.url,
+          alt: imgItem.alt,
+        }));
+        tasks.push({
+          taskId,
+          taskVersion: '1',
+          requestId,
+          eventMapId: hall.mapId,
+          eventBoothId: unit.id,
+          day: 1,
+          eventDay,
+          venueName: hall.venueName,
+          hallName: hall.hallName,
+          boothCode: unit.code,
+          boothName: null,
+          boothIsMapped: true,
+          sourceType: 'manual',
+          customerRef: details?.customerRef ?? 'PRIVATE-CUST',
+          customerName: details?.customerName ?? '演练客户',
+          itemName: req.itemName,
+          quantityRequested: req.quantityRequested,
+          unitLabel: details?.unitLabel ?? '件',
+          maxUnitPriceMinor: req.maxUnitPriceJpy,
+          referenceUnitPriceMinor: req.maxUnitPriceJpy,
+          priority: details?.priority ?? 'normal',
+          catalogImages,
+          productImages: [],
+          note: req.note || null,
+          boothCustomerNote: details?.boothCustomerNote ?? null,
+          boothInfoUrl: null,
+          boothURL: null,
+          executionStatus: 'assigned',
+          resultStatus: 'not_recorded',
+        });
+        taskStates.push({
+          taskId,
+          version: '1',
+          assigneeIds: [meta.userId],
+          executionStatus: 'assigned',
+          resultStatus: 'not_recorded',
+          provisional: null,
+          purchase: null,
+        });
+      }
+    });
+
+    const roomMainId = deterministicUuid(`${pkg.scope}:room:main`);
+    const roomDay1Id = deterministicUuid(`${pkg.scope}:room:day1`);
+    const welcomeMsgId = deterministicUuid(`${pkg.scope}:msg:welcome`);
+    const firstCode = tasks[0]?.boothCode ?? 'A-01';
+    const baseState = createInitialRehearsalState(baseMeta);
+
+    return {
+      ...baseState,
+      revision: 1,
+      scheduleRevision: 1,
+      finalized: false,
+      frozenDays: [],
+      settlementId: null,
+      watermarks: {
+        fieldData: 'rehearsal-private-field-1',
+        marks: 'rehearsal-private-marks-1',
+        routes: 'rehearsal-private-routes-1',
+        deferrals: 'rehearsal-private-deferrals-1',
+      },
+      tasks,
+      taskStates,
+      allocations: [],
+      receiptMeta: {},
+      unallocatedItems: [],
+      boothPurchaseImages: {},
+      chatRooms: [
+        {
+          id: roomDay1Id,
+          kind: 'day',
+          eventDay,
+          venueId: null,
+          label: `第 1 天 · ${eventDay}`,
+          customName: null,
+          defaultLabel: `第 1 天 · ${eventDay}`,
+        },
+        {
+          id: roomMainId,
+          kind: 'main',
+          eventDay: null,
+          venueId: null,
+          label: '活动主聊天室',
+          customName: null,
+          defaultLabel: '活动主聊天室',
+        },
+      ],
+      chatMessages: [
+        {
+          id: welcomeMsgId,
+          roomId: roomDay1Id,
+          sequence: '1',
+          authorId: meta.userId,
+          authorKind: 'member',
+          authorName: '小林',
+          kind: 'message',
+          body: `@全体 已载入本机图片演练包「${pkg.title}」（共 ${tasks.length} 项需求），可点击 @@${firstCode} 核对品书图并记录购买。`,
+          taskId: tasks[0]?.taskId ?? null,
+          taskLabel: tasks[0] ? `${tasks[0].boothCode} · ${tasks[0].itemName}` : null,
+          ...(tasks[0] ? { referenceKind: 'booth' as const } : {}),
+          images: [],
+          mentionLabels: ['全体'],
+          mentioned: true,
+          createdAt: SEED_CREATED_AT,
+        },
+      ],
+      nextChatSequence: 2,
+      taskComments: [],
+      locationMarks: [],
+      nextMarkSequence: 1,
+      boothMarks: Object.fromEntries(halls.map(h => [h.mapId, []])),
+      presence: [],
+      presenceByDay: {},
+      deferrals: [],
+      deferralOutcomes: [],
+      routes: [],
+      activityLog: [],
+      reconciliation: {},
+      formalVersions: [],
+      formalProposals: [],
+      appliedOps: {},
+      storageFiles: {},
+    };
+  };
+
+  return {
+    meta,
+    createInitialState,
+    storageKey: `sokubuy.rehearsal-field-state.v1:${eventId}`,
   };
 }

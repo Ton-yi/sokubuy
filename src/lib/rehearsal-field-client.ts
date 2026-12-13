@@ -17,7 +17,7 @@ import type { FieldBoothAction } from './field-booth-actions.ts';
 import type { FieldChatMessage, FieldChatRoom } from './field-chat.ts';
 import type { FieldChatBoothCatalogEntry } from './field-chat-booth-catalog.ts';
 import type { FieldDeferral, FieldDeferralAudience, FieldDeferralResolution, FieldDeferralSnapshot } from './field-deferrals.ts';
-import type { FormalCommand, FormalDay, FormalReport, FormalVersionSummary } from './field-formal-settlement.ts';
+import type { FormalCommand, FormalDay, FormalProposal, FormalReport, FormalVersionSummary } from './field-formal-settlement.ts';
 import { fieldJoinedBooths } from './field-joined-booths.ts';
 import type { FieldLocationMark, FieldMarkTarget } from './field-marks.ts';
 import type { FieldMarkCommand, FieldMarkCommandScope } from './field-mark-commands.ts';
@@ -31,9 +31,12 @@ import type { TaskActivityEntry, TaskActivityKind } from './field-task-activity-
 import type { FieldTaskComment } from './field-task-comments.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from './task-entry.ts';
 import { formatJoinedBoothCode } from './task-entry-booth.ts';
+import type { PrivateRehearsal } from './private-rehearsal.ts';
 import {
   createInitialRehearsalState,
+  createPrivateRehearsalDataset,
   createRehearsalDatasetMeta,
+  REHEARSAL_DAY_1,
   REHEARSAL_IDS,
   type RehearsalDatasetMeta,
   type RehearsalFieldActivity,
@@ -41,6 +44,7 @@ import {
 } from './rehearsal-field-dataset.ts';
 
 export const REHEARSAL_STATE_STORAGE_KEY = 'sokubuy.rehearsal-field-state.v1';
+export const MAX_REHEARSAL_INLINE_UPLOAD_BYTES = 512 * 1024;
 
 export type RehearsalFieldSandbox = {
   client: SupabaseClient;
@@ -53,6 +57,7 @@ export type RehearsalFieldSandbox = {
   eventDayHours: EventDayHours[];
   getActivity: (mapId: string) => RehearsalFieldActivity | undefined;
   reset: () => void;
+  clearIndexedDb: () => Promise<void>;
 };
 
 type RpcError = { code: string; message: string };
@@ -127,20 +132,114 @@ function decodeDataUrlToBlob(dataUrl: string, fallbackType: string): Blob {
   return new Blob([decodeURIComponent(match[3])], { type: mime });
 }
 
-export function resetRehearsalFieldState(storage?: Storage): void {
-  const target = storage ?? defaultStorage();
+const REHEARSAL_IDB_STORES: readonly { dbName: string; stores: readonly string[] }[] = [
+  { dbName: 'stallrun-outbox-v1', stores: ['operations', 'sequences', 'chatImages', 'commentImages'] },
+  { dbName: 'stallrun-booth-purchase-drafts', stores: ['drafts', 'photos'] },
+  { dbName: 'stallrun-field-image-bytes', stores: ['metadata', 'images'] },
+  { dbName: 'sokubuy-event-map-geometry-cache', stores: ['snapshots'] },
+];
+
+function recordMatchesMarkers(key: unknown, value: unknown, markers: readonly string[]): boolean {
+  const candidates: string[] = [];
+  if (typeof key === 'string') candidates.push(key);
+  else if (Array.isArray(key)) {
+    for (const part of key) if (typeof part === 'string') candidates.push(part);
+  }
+  if (value && typeof value === 'object') {
+    const row = value as Record<string, unknown>;
+    for (const field of ['key', 'scope', 'id', 'eventId', 'teamId', 'userId', 'mapScope']) {
+      if (typeof row[field] === 'string') candidates.push(row[field] as string);
+    }
+  }
+  return candidates.some(text => markers.some(marker => text.includes(marker)));
+}
+
+async function purgeExistingIdbStores(dbName: string, storeNames: readonly string[], markers: readonly string[]): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
   try {
-    target.removeItem(REHEARSAL_STATE_STORAGE_KEY);
-    // Also remove rehearsal-scoped auxiliary caches (route migration markers, notice cursors, reminder dedupe keys).
+    if (typeof indexedDB.databases === 'function') {
+      const existing = await indexedDB.databases();
+      if (!existing.some(entry => entry.name === dbName && (entry.version ?? 0) > 0)) return;
+    }
+  } catch {
+    // Fall through to guarded open when indexedDB.databases() is unavailable.
+  }
+
+  let db: IDBDatabase | null = null;
+  try {
+    db = await new Promise<IDBDatabase | null>(resolve => {
+      const request = indexedDB.open(dbName);
+      let aborted = false;
+      request.onupgradeneeded = () => {
+        // Never create an empty schema-less database that wasn't initialized by the app.
+        aborted = true;
+        try { request.transaction?.abort(); } catch { /* ignore */ }
+      };
+      request.onsuccess = () => {
+        if (aborted) {
+          request.result.close();
+          resolve(null);
+        } else {
+          resolve(request.result);
+        }
+      };
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    });
+    if (!db) return;
+
+    const targetStores = storeNames.filter(name => db!.objectStoreNames.contains(name));
+    if (!targetStores.length) return;
+
+    await new Promise<void>(resolve => {
+      const tx = db!.transaction(targetStores, 'readwrite');
+      for (const storeName of targetStores) {
+        const store = tx.objectStore(storeName);
+        const cursorReq = store.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) return;
+          if (recordMatchesMarkers(cursor.key, cursor.value, markers)) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // Ignore restricted IndexedDB environments.
+  } finally {
+    db?.close();
+  }
+}
+
+export async function clearRehearsalIndexedDbStores(
+  markers: readonly string[] = [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf],
+): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  await Promise.allSettled(
+    REHEARSAL_IDB_STORES.map(({ dbName, stores }) => purgeExistingIdbStores(dbName, stores, markers)),
+  );
+}
+
+export function resetRehearsalFieldState(
+  storage?: Storage,
+  options?: { storageKey?: string; markers?: readonly string[] },
+): void {
+  const target = storage ?? defaultStorage();
+  const storageKey = options?.storageKey ?? REHEARSAL_STATE_STORAGE_KEY;
+  const markers = options?.markers ?? [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf];
+  try {
+    target.removeItem(storageKey);
+    // Also remove rehearsal-scoped auxiliary caches (route migration markers, notice cursors, purchase recovery, reminders).
     const toRemove: string[] = [];
     for (let i = 0; i < target.length; i++) {
       const key = target.key(i);
       if (!key) continue;
-      if (
-        key.includes(REHEARSAL_IDS.eventId)
-        || key.includes(REHEARSAL_IDS.teamId)
-        || key.includes(REHEARSAL_IDS.userSelf)
-      ) {
+      if (markers.some(marker => key.includes(marker))) {
         toRemove.push(key);
       }
     }
@@ -148,30 +247,104 @@ export function resetRehearsalFieldState(storage?: Storage): void {
   } catch {
     // Ignore restricted storage environments.
   }
+  if (typeof indexedDB !== 'undefined' && (storage === undefined || (typeof window !== 'undefined' && storage === window.localStorage))) {
+    void clearRehearsalIndexedDbStores(markers);
+  }
 }
 
-function readPersistedState(storage: Storage, meta: RehearsalDatasetMeta): RehearsalPersistedState {
-  try {
-    const raw = storage.getItem(REHEARSAL_STATE_STORAGE_KEY);
-    if (raw) {
+export function stripRehearsalResetParam(loc: { pathname: string; search: string; hash: string }): string | null {
+  let changed = false;
+
+  const searchParams = new URLSearchParams(loc.search);
+  if (searchParams.has('reset')) {
+    searchParams.delete('reset');
+    changed = true;
+  }
+  const nextSearch = searchParams.size ? `?${searchParams.toString()}` : '';
+
+  let nextHash = loc.hash;
+  const hashQueryIndex = loc.hash.indexOf('?');
+  if (hashQueryIndex >= 0) {
+    const hashBase = loc.hash.slice(0, hashQueryIndex);
+    const hashParams = new URLSearchParams(loc.hash.slice(hashQueryIndex + 1));
+    if (hashParams.has('reset')) {
+      hashParams.delete('reset');
+      changed = true;
+      nextHash = hashParams.size ? `${hashBase}?${hashParams.toString()}` : hashBase;
+    }
+  }
+
+  if (!changed) return null;
+  return `${loc.pathname}${nextSearch}${nextHash}`;
+}
+
+function hydratePersistedState(
+  raw: string | null,
+  createBaseline: () => RehearsalPersistedState,
+  refreshCatalogImages = false,
+): { state: RehearsalPersistedState; raw: string | null } {
+  if (raw) {
+    try {
       const parsed = JSON.parse(raw) as Partial<RehearsalPersistedState>;
       if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.tasks) && Array.isArray(parsed.taskStates)) {
-        const baseline = createInitialRehearsalState(meta);
+        const baseline = createBaseline();
+        const baselineCatalogByTask = refreshCatalogImages
+          ? new Map(baseline.tasks.map(t => [t.taskId, t.catalogImages]))
+          : null;
+        const tasks = baselineCatalogByTask
+          ? parsed.tasks.map(task => {
+            const liveCatalog = baselineCatalogByTask.get(task.taskId);
+            return liveCatalog ? { ...task, catalogImages: liveCatalog } : task;
+          })
+          : parsed.tasks;
+        const presenceByDay = parsed.presenceByDay && typeof parsed.presenceByDay === 'object'
+          ? parsed.presenceByDay
+          : Array.isArray(parsed.presence)
+            ? { [REHEARSAL_DAY_1]: parsed.presence }
+            : baseline.presenceByDay;
         return {
-          ...baseline,
-          ...parsed,
-          watermarks: { ...baseline.watermarks, ...(parsed.watermarks ?? {}) },
-          markCommands: parsed.markCommands ?? baseline.markCommands,
-          quickPresets: parsed.quickPresets ?? baseline.quickPresets,
-          appliedOps: parsed.appliedOps ?? {},
-          storageFiles: parsed.storageFiles ?? {},
+          raw,
+          state: {
+            ...baseline,
+            ...parsed,
+            tasks,
+            watermarks: { ...baseline.watermarks, ...(parsed.watermarks ?? {}) },
+            receiptMeta: { ...baseline.receiptMeta, ...(parsed.receiptMeta ?? {}) },
+            presenceByDay,
+            markCommands: parsed.markCommands ?? baseline.markCommands,
+            quickPresets: parsed.quickPresets ?? baseline.quickPresets,
+            appliedOps: parsed.appliedOps ?? {},
+            storageFiles: parsed.storageFiles ?? {},
+          },
         };
       }
+    } catch {
+      // Corrupt JSON falls back cleanly to initial seed.
     }
-  } catch {
-    // Corrupt or inaccessible storage falls back cleanly to initial seed.
   }
-  return createInitialRehearsalState(meta);
+  return { state: createBaseline(), raw: null };
+}
+
+function apportionAmountMinor(totalAmountMinor: number | null, weights: readonly number[]): (number | null)[] {
+  if (totalAmountMinor === null) return weights.map(w => (w === 0 ? 0 : null));
+  const totalWeight = weights.reduce((acc, w) => acc + BigInt(Math.max(0, w)), 0n);
+  if (totalWeight === 0n) return weights.map(() => 0);
+  const totalAmt = BigInt(totalAmountMinor);
+  let accWeight = 0n;
+  let lastAllocated = 0n;
+  return weights.map(w => {
+    const safeW = BigInt(Math.max(0, w));
+    if (safeW === 0n) return 0;
+    accWeight += safeW;
+    const nextAllocated = (totalAmt * accWeight) / totalWeight;
+    const share = Number(nextAllocated - lastAllocated);
+    lastAllocated = nextAllocated;
+    return share;
+  });
+}
+
+function presenceDayKey(day: unknown): string {
+  return typeof day === 'string' && day.trim() ? day.trim() : '__undated__';
 }
 
 type RealtimeListener = {
@@ -313,13 +486,36 @@ function createFluentRequest<T>(executor: (signal?: AbortSignal) => Promise<Quer
   return builder;
 }
 
-export function createRehearsalSupabaseClient(options?: { storage?: Storage; reset?: boolean }): RehearsalFieldSandbox {
+export function createRehearsalSupabaseClient(options?: {
+  storage?: Storage;
+  reset?: boolean;
+  privateRehearsal?: PrivateRehearsal;
+}): RehearsalFieldSandbox {
   const storage = options?.storage ?? defaultStorage();
+  const privateDataset = options?.privateRehearsal ? createPrivateRehearsalDataset(options.privateRehearsal) : null;
+  const meta: RehearsalDatasetMeta = privateDataset ? privateDataset.meta : createRehearsalDatasetMeta();
+  const storageKey = privateDataset ? privateDataset.storageKey : REHEARSAL_STATE_STORAGE_KEY;
+  const resetMarkers = privateDataset
+    ? [meta.eventId]
+    : [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf];
+  const createInitial = () => (privateDataset ? privateDataset.createInitialState() : createInitialRehearsalState(meta));
+
   if (options?.reset) {
-    resetRehearsalFieldState(storage);
+    resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
   }
-  const meta = createRehearsalDatasetMeta();
-  let state = readPersistedState(storage, meta);
+
+  function safeReadRaw(): string | null {
+    try {
+      return storage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  }
+
+  const refreshCatalogImages = Boolean(privateDataset);
+  const initialHydrated = hydratePersistedState(safeReadRaw(), createInitial, refreshCatalogImages);
+  let state = initialHydrated.state;
+  let loadedStorageRaw = initialHydrated.raw;
   const blobCache = new Map<string, Blob>();
   const channels = new Set<MockRealtimeChannel>();
 
@@ -328,11 +524,22 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
   const rosterById = new Map(meta.roster.map(m => [m.userId, m]));
   const selfMember = rosterById.get(meta.userId)!;
 
-  function persist() {
+  function syncFromStorage() {
+    const currentRaw = safeReadRaw();
+    if (currentRaw === loadedStorageRaw) return;
+    const hydrated = hydratePersistedState(currentRaw, createInitial, refreshCatalogImages);
+    state = hydrated.state;
+    loadedStorageRaw = hydrated.raw;
+  }
+
+  function persist(): boolean {
     try {
-      storage.setItem(REHEARSAL_STATE_STORAGE_KEY, JSON.stringify(state));
+      const serialized = JSON.stringify(state);
+      storage.setItem(storageKey, serialized);
+      loadedStorageRaw = serialized;
+      return true;
     } catch {
-      // Keep working in memory even if browser storage quota is exceeded.
+      return false;
     }
   }
 
@@ -526,7 +733,8 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
       }
 
       const correction = planned !== null && actual !== null ? actual - planned : null;
-      const buyerId = purchase?.recordedBy ?? (bp ? meta.userId : null);
+      const receiptOrigin = bp ? state.receiptMeta[bp.id] : undefined;
+      const buyerId = purchase?.recordedBy ?? receiptOrigin?.buyerId ?? (bp ? meta.userId : null);
       const buyerName = buyerId ? (rosterById.get(buyerId)?.displayName ?? '小林') : null;
 
       let boothPricing: ReconciliationLine['boothPricing'];
@@ -579,12 +787,58 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
         purchaseId: purchase?.id ?? null,
         buyerId,
         buyerName,
-        boughtAt: purchase?.recordedAt ?? null,
+        boughtAt: purchase?.recordedAt ?? receiptOrigin?.boughtAt ?? null,
         recorderId: rec?.recorderId ?? null,
         recorderName: rec?.recorderName ?? null,
         reconciledAt: rec?.reconciledAt ?? null,
         reviewRevision: rec?.reviewRevision ?? null,
         proposal: rec?.proposal ?? null,
+      });
+    }
+
+    const targetUnallocated = eventDay
+      ? state.unallocatedItems.filter(u => (u.eventDay ?? null) === eventDay)
+      : state.unallocatedItems;
+    for (const item of targetUnallocated) {
+      const origin = state.receiptMeta[item.receiptId];
+      const buyerId = origin?.buyerId ?? meta.userId;
+      const buyerName = rosterById.get(buyerId)?.displayName ?? '小林';
+      const actualMinor = item.amountMinor !== null ? String(item.amountMinor) : null;
+      lines.push({
+        unallocatedItemId: item.id,
+        requestId: item.id,
+        taskId: null,
+        boothId: null,
+        boothCode: item.boothCode,
+        boothName: item.boothName ?? null,
+        boothInfoUrl: null,
+        eventDay: item.eventDay ?? null,
+        dayNumber: item.eventDay ? Math.max(1, meta.eventDays.indexOf(item.eventDay) + 1) : 1,
+        venueName: meta.venueName,
+        hallName: item.hallName,
+        itemName: item.itemName,
+        unitLabel: item.unitLabel,
+        quantityRequested: 0,
+        referencePriceMinor: item.unitPriceMinor,
+        plannedMinor: '0',
+        correctionMinor: actualMinor,
+        actualMinor,
+        quantity: item.quantity,
+        unitPriceMinor: item.unitPriceMinor,
+        resultStatus: item.quantity > 0 ? 'purchased' : 'unavailable',
+        note: null,
+        customerName: null,
+        customerRef: null,
+        customerSource: null,
+        purchaseId: null,
+        buyerId,
+        buyerName,
+        boughtAt: origin?.boughtAt ?? null,
+        recorderId: null,
+        recorderName: null,
+        reconciledAt: null,
+        reviewRevision: null,
+        proposal: null,
       });
     }
 
@@ -602,6 +856,10 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
       let unpriced = 0;
       let unconfirmed = 0;
       for (const line of report.lines) {
+        if (line.unallocatedItemId) {
+          if (line.actualMinor === null) unpriced++;
+          continue;
+        }
         if (!line.resultStatus) unrecorded++;
         else if (line.boothPricing?.pendingAllocation) unconfirmed++;
         else if (line.actualMinor === null) unpriced++;
@@ -775,6 +1033,7 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
   }
 
   function handleRpc(name: string, rawArgs?: Record<string, unknown>): QueryResult {
+    syncFromStorage();
     const args = rawArgs ?? {};
 
     switch (name) {
@@ -1018,10 +1277,99 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
           bumpFieldData('booth_remove');
           appendActivity('execute_field_booth_action', 'removed', taskIds.map(id => ({ taskId: id })));
         } else {
+          const isCompleting = action.type === 'complete_purchase' || (action.type === 'completion' && action.completed);
+          if (isCompleting) {
+            for (const taskId of taskIds) {
+              const ts = state.taskStates.find(s => s.taskId === taskId);
+              if (!ts) continue;
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (!alreadyRecorded && ts.provisional === 'partial' && typeof ts.boothProductEdit?.quantity !== 'number') {
+                return {
+                  data: null,
+                  error: { code: 'SR101', message: 'Partial quantity required before completing booth.' },
+                };
+              }
+            }
+          }
+
           for (const taskId of taskIds) {
             const ts = state.taskStates.find(s => s.taskId === taskId);
             const task = state.tasks.find(t => t.taskId === taskId);
             if (!ts || !task) continue;
+
+            if (action.type === 'completion' && !action.completed) {
+              // Reopening a completed booth reverts only executionStatus, preserving all purchase/allocation/provisional facts.
+              if (ts.executionStatus !== 'done') {
+                taskVersions[taskId] = ts.version;
+                continue;
+              }
+              ts.version = nextRevisionString(versions[taskId] ?? ts.version);
+              ts.executionStatus = 'assigned';
+              taskVersions[taskId] = ts.version;
+              changedCount++;
+              task.taskVersion = ts.version;
+              task.executionStatus = ts.executionStatus;
+              continue;
+            }
+
+            if (isCompleting) {
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (alreadyRecorded) {
+                if (ts.executionStatus === 'done') {
+                  taskVersions[taskId] = ts.version;
+                  continue;
+                }
+                // Re-completing a reopened booth preserves its existing purchase and allocation facts.
+                ts.version = nextRevisionString(versions[taskId] ?? ts.version);
+                ts.executionStatus = 'done';
+                taskVersions[taskId] = ts.version;
+                changedCount++;
+                task.taskVersion = ts.version;
+                task.executionStatus = ts.executionStatus;
+                continue;
+              }
+              ts.version = nextRevisionString(versions[taskId] ?? ts.version);
+              ts.executionStatus = 'done';
+              if (ts.provisional === 'unavailable') {
+                ts.resultStatus = 'unavailable';
+                ts.provisional = null;
+                ts.purchase = {
+                  id: generateUuid(),
+                  quantity: 0,
+                  unitPriceMinor: null,
+                  amountMinor: 0,
+                  note: '',
+                  resultStatus: 'unavailable',
+                  recordedBy: meta.userId,
+                  recordedAt: now,
+                };
+              } else {
+                const unitPrice = ts.boothProductEdit?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
+                const qty = typeof ts.boothProductEdit?.quantity === 'number'
+                  ? ts.boothProductEdit.quantity
+                  : task.quantityRequested;
+                const resultStatus = qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
+                ts.resultStatus = resultStatus;
+                ts.provisional = null;
+                ts.purchase = {
+                  id: generateUuid(),
+                  quantity: qty,
+                  unitPriceMinor: qty === 0 ? null : unitPrice,
+                  amountMinor: qty === 0 ? 0 : unitPrice !== null ? qty * unitPrice : null,
+                  note: '',
+                  resultStatus,
+                  recordedBy: meta.userId,
+                  recordedAt: now,
+                };
+              }
+              taskVersions[taskId] = ts.version;
+              changedCount++;
+              task.taskVersion = ts.version;
+              task.executionStatus = ts.executionStatus;
+              task.resultStatus = ts.resultStatus;
+              continue;
+            }
+
             ts.version = nextRevisionString(versions[taskId] ?? ts.version);
             taskVersions[taskId] = ts.version;
             changedCount++;
@@ -1045,48 +1393,22 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
                 recordedAt: now,
               };
               ts.boothPurchase = undefined;
-            } else if (action.type === 'complete_purchase' || (action.type === 'completion' && action.completed)) {
-              ts.executionStatus = 'done';
-              if (ts.resultStatus === 'not_recorded') {
-                const unitPrice = ts.boothProductEdit?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
-                const qty = ts.boothProductEdit?.quantity ?? task.quantityRequested;
-                const resultStatus = qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
-                ts.resultStatus = resultStatus;
-                ts.provisional = null;
-                ts.purchase = {
-                  id: generateUuid(),
-                  quantity: qty,
-                  unitPriceMinor: unitPrice,
-                  amountMinor: qty === 0 ? 0 : unitPrice !== null ? qty * unitPrice : null,
-                  note: '',
-                  resultStatus,
-                  recordedBy: meta.userId,
-                  recordedAt: now,
-                };
-              }
-            } else if (action.type === 'completion' && !action.completed) {
-              if (ts.boothPurchase?.id) {
-                state.allocations = state.allocations.filter(a => a.id !== ts.boothPurchase?.id);
-              }
-              ts.executionStatus = 'assigned';
-              ts.resultStatus = 'not_recorded';
-              ts.provisional = null;
-              ts.purchase = null;
-              ts.boothPurchase = undefined;
             }
             task.taskVersion = ts.version;
             task.executionStatus = ts.executionStatus;
             task.resultStatus = ts.resultStatus;
           }
-          bumpFieldData(`booth_${action.type}`);
-          appendActivity(
-            'execute_field_booth_action',
-            action.type === 'assign' ? 'assignment' : action.type === 'mark' ? 'mark' : 'purchase',
-            taskIds.map(id => {
-              const t = state.tasks.find(row => row.taskId === id);
-              return { taskId: id, boothCode: t?.boothCode, eventDay: t?.eventDay ?? undefined };
-            }),
-          );
+          if (changedCount > 0) {
+            bumpFieldData(`booth_${action.type}`);
+            appendActivity(
+              'execute_field_booth_action',
+              action.type === 'assign' ? 'assignment' : action.type === 'mark' ? 'mark' : 'purchase',
+              taskIds.map(id => {
+                const t = state.tasks.find(row => row.taskId === id);
+                return { taskId: id, boothCode: t?.boothCode, eventDay: t?.eventDay ?? undefined };
+              }),
+            );
+          }
         }
 
         const receipt = { operationId: opId, boothId, changedCount, taskVersions };
@@ -1187,15 +1509,82 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
           };
         });
 
+        // Clean up allocations & unallocated items from any superseded receipts on these tasks.
+        const replacedReceiptIds = new Set<string>();
+        for (const line of record.lines) {
+          const existingState = state.taskStates.find(s => s.taskId === line.taskId);
+          if (existingState?.boothPurchase?.id) replacedReceiptIds.add(existingState.boothPurchase.id);
+        }
+        if (replacedReceiptIds.size) {
+          state.allocations = state.allocations.filter(a => !replacedReceiptIds.has(a.id));
+          state.unallocatedItems = state.unallocatedItems.filter(item => !replacedReceiptIds.has(item.receiptId));
+        }
+
+        state.receiptMeta[receiptId] = { buyerId: meta.userId, boughtAt: now };
+
+        // Precompute exact per-task quantities, apportioned amounts, and surplus unallocated items.
+        const perTaskDistribution = new Map<string, { quantity: number; amountMinor: number | null; unitPriceMinor: number | null; resultStatus: 'purchased' | 'partial' | 'unavailable' }>();
+        for (const prod of record.products) {
+          const group = byProductKey.get(prod.key);
+          if (!group || pendingKeys.has(prod.key)) continue;
+          const totalReq = group.rows.reduce((sum, r) => sum + r.quantityRequested, 0);
+          const effectiveQty = record.outcome === 'unavailable' ? 0 : Math.max(0, Math.floor(prod.quantity));
+
+          let rowQtys: number[];
+          let surplus = 0;
+          if (effectiveQty === 0) {
+            rowQtys = group.rows.map(() => 0);
+          } else if (group.rows.length === 1) {
+            rowQtys = [effectiveQty];
+          } else {
+            rowQtys = group.rows.map(r => r.quantityRequested);
+            surplus = Math.max(0, effectiveQty - totalReq);
+          }
+
+          const weights = surplus > 0 ? [...rowQtys, surplus] : rowQtys;
+          const apportioned = apportionAmountMinor(effectiveQty === 0 ? 0 : prod.amountMinor, weights);
+          const fallbackUnitPrice = prod.actualUnitPriceMinor ?? group.unitPriceMinor ?? null;
+
+          group.rows.forEach((row, index) => {
+            const qty = rowQtys[index];
+            const amountMinor = apportioned[index];
+            const unitPriceMinor = qty === 0
+              ? null
+              : amountMinor !== null && amountMinor % qty === 0
+                ? amountMinor / qty
+                : fallbackUnitPrice;
+            const resultStatus: 'purchased' | 'partial' | 'unavailable' = record.outcome === 'unavailable' || qty === 0
+              ? 'unavailable'
+              : qty >= row.quantityRequested ? 'purchased' : 'partial';
+            perTaskDistribution.set(row.taskId, { quantity: qty, amountMinor, unitPriceMinor, resultStatus });
+          });
+
+          if (surplus > 0) {
+            const sample = group.rows[0];
+            const surplusAmount = apportioned[group.rows.length];
+            state.unallocatedItems.push({
+              id: generateUuid(),
+              receiptId,
+              eventDay: sample.eventDay ?? null,
+              hallName: sample.hallName,
+              boothCode: sample.boothCode,
+              boothName: sample.boothName ?? null,
+              itemName: group.name,
+              unitLabel: group.unitLabel,
+              quantity: surplus,
+              unitPriceMinor: surplusAmount !== null && surplusAmount % surplus === 0
+                ? surplusAmount / surplus
+                : fallbackUnitPrice,
+              amountMinor: surplusAmount,
+            });
+          }
+        }
+
         const purchaseIds: string[] = [];
         for (const line of record.lines) {
           const ts = state.taskStates.find(s => s.taskId === line.taskId);
           const task = tasksById.get(line.taskId);
           if (!ts || !task) continue;
-          if (ts.boothPurchase?.id) {
-            state.allocations = state.allocations.filter(a => a.id !== ts.boothPurchase?.id);
-          }
-          const prod = productRecords.get(line.key);
           const memberPending = pendingKeys.has(line.key);
           const summary: BoothPurchaseSummary = {
             id: receiptId,
@@ -1210,30 +1599,29 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
           };
           ts.version = nextRevisionString(line.version);
           ts.executionStatus = 'done';
-          ts.resultStatus = record.outcome;
           ts.provisional = null;
           ts.boothPurchase = summary;
           if (memberPending) {
+            ts.resultStatus = record.outcome;
             ts.purchase = null;
           } else {
-            const group = byProductKey.get(line.key);
-            const qty = record.outcome === 'unavailable'
-              ? 0
-              : group && group.rows.length === 1
-                ? (prod?.quantity ?? task.quantityRequested)
-                : task.quantityRequested;
-            const unitPrice = prod?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
+            const dist = perTaskDistribution.get(line.taskId);
+            const qty = dist ? dist.quantity : (record.outcome === 'unavailable' ? 0 : task.quantityRequested);
+            const amountMinor = dist ? dist.amountMinor : (qty === 0 ? 0 : null);
+            const unitPrice = dist ? dist.unitPriceMinor : (qty === 0 ? null : suggestedPurchasePrice(task) ?? null);
+            const rowStatus = dist
+              ? dist.resultStatus
+              : (record.outcome === 'unavailable' || qty === 0 ? 'unavailable' : qty >= task.quantityRequested ? 'purchased' : 'partial');
             const purchaseId = generateUuid();
             purchaseIds.push(purchaseId);
+            ts.resultStatus = rowStatus;
             ts.purchase = {
               id: purchaseId,
               quantity: qty,
               unitPriceMinor: unitPrice,
-              amountMinor: qty === 0 ? 0 : unitPrice !== null ? qty * unitPrice : null,
+              amountMinor,
               note: record.note,
-              resultStatus: record.outcome === 'unavailable'
-                ? 'unavailable'
-                : qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable',
+              resultStatus: rowStatus,
               recordedBy: meta.userId,
               recordedAt: now,
             };
@@ -1303,14 +1691,28 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
           return { data: null, error: { code: '40001', message: 'Allocation already completed.' } };
         }
         const now = new Date().toISOString();
+        const origin = state.receiptMeta[receiptId];
+        const buyerId = origin?.buyerId ?? meta.userId;
+        const boughtAt = origin?.boughtAt ?? now;
         const tasksById = taskMap();
         for (const prod of allocation.products) {
-          const unitPrice = prod.actualUnitPriceMinor ?? prod.referenceUnitPriceMinor ?? null;
-          for (const req of prod.requests) {
-            const qty = Math.max(0, Math.floor(quantities[req.taskId] ?? 0));
+          const fallbackUnitPrice = prod.actualUnitPriceMinor ?? prod.referenceUnitPriceMinor ?? null;
+          const reqQtys = prod.requests.map(req => Math.max(0, Math.floor(quantities[req.taskId] ?? 0)));
+          const leftover = Math.max(0, Math.floor(unallocated[prod.key] ?? 0));
+          const weights = leftover > 0 ? [...reqQtys, leftover] : reqQtys;
+          const apportioned = apportionAmountMinor(prod.amountMinor, weights);
+
+          prod.requests.forEach((req, idx) => {
+            const qty = reqQtys[idx];
+            const amountMinor = apportioned[idx];
+            const unitPrice = qty === 0
+              ? null
+              : amountMinor !== null && amountMinor % qty === 0
+                ? amountMinor / qty
+                : fallbackUnitPrice;
             const ts = state.taskStates.find(s => s.taskId === req.taskId);
             const task = tasksById.get(req.taskId);
-            if (!ts || !task) continue;
+            if (!ts || !task) return;
             const status = qty >= req.requested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
             ts.version = nextRevisionString(ts.version);
             ts.executionStatus = 'done';
@@ -1326,19 +1728,19 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
               id: generateUuid(),
               quantity: qty,
               unitPriceMinor: unitPrice,
-              amountMinor: qty === 0 ? 0 : unitPrice !== null ? qty * unitPrice : null,
+              amountMinor,
               note: allocation.note,
               resultStatus: status,
-              recordedBy: meta.userId,
-              recordedAt: now,
+              recordedBy: buyerId,
+              recordedAt: boughtAt,
             };
             task.taskVersion = ts.version;
             task.executionStatus = 'done';
             task.resultStatus = status;
-          }
-          const leftover = Math.max(0, Math.floor(unallocated[prod.key] ?? 0));
+          });
           if (leftover > 0) {
             const sampleTask = tasksById.get(prod.requests[0]?.taskId ?? '');
+            const leftoverAmount = apportioned[prod.requests.length];
             state.unallocatedItems.push({
               id: generateUuid(),
               receiptId: allocation.id,
@@ -1349,8 +1751,10 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
               itemName: prod.name,
               unitLabel: prod.unitLabel,
               quantity: leftover,
-              unitPriceMinor: unitPrice,
-              amountMinor: unitPrice !== null ? leftover * unitPrice : null,
+              unitPriceMinor: leftoverAmount !== null && leftoverAmount % leftover === 0
+                ? leftoverAmount / leftover
+                : fallbackUnitPrice,
+              amountMinor: leftoverAmount,
             });
           }
         }
@@ -1806,16 +2210,18 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
       }
 
       case 'get_field_day_presence': {
-        return { data: clone(state.presence), error: null };
+        const key = presenceDayKey(args.p_day);
+        return { data: clone(state.presenceByDay[key] ?? []), error: null };
       }
 
       case 'set_field_day_hall_presence': {
+        const key = presenceDayKey(args.p_day);
         const hallId = typeof args.p_hall_id === 'string' ? args.p_hall_id : null;
-        state.presence = state.presence.filter(p => p.userId !== meta.userId);
+        const dayMarks = (state.presenceByDay[key] ?? []).filter(p => p.userId !== meta.userId);
         if (hallId) {
           const hall = hallById.get(hallId);
           if (!hall) return { data: null, error: { code: '22023', message: 'Hall not found.' } };
-          state.presence.unshift({
+          dayMarks.unshift({
             userId: meta.userId,
             displayName: selfMember.displayName,
             venueId: hall.venueId,
@@ -1825,8 +2231,10 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
             markedAt: new Date().toISOString(),
           });
         }
+        state.presenceByDay[key] = dayMarks;
+        if (key === REHEARSAL_DAY_1) state.presence = dayMarks;
         persist();
-        return { data: clone(state.presence), error: null };
+        return { data: clone(dayMarks), error: null };
       }
 
       case 'get_field_booth_deferrals': {
@@ -1909,6 +2317,19 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
         }
 
         if (command.kind === 'resolve' || command.kind === 'resolve_complete') {
+          if (command.kind === 'resolve_complete' && command.taskVersions) {
+            for (const taskId of Object.keys(command.taskVersions)) {
+              const ts = state.taskStates.find(s => s.taskId === taskId);
+              if (!ts) continue;
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (!alreadyRecorded && ts.provisional === 'partial' && typeof ts.boothProductEdit?.quantity !== 'number') {
+                return {
+                  data: null,
+                  error: { code: 'SR101', message: 'Partial quantity required before completing deferred booth.' },
+                };
+              }
+            }
+          }
           const existing = state.deferrals.find(
             d => d.boothId === command.boothId && (d.eventDay ?? null) === (command.eventDay ?? null),
           );
@@ -1935,19 +2356,40 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
               if (!ts || !task) continue;
               ts.version = nextRevisionString(version);
               ts.executionStatus = 'done';
-              if (ts.resultStatus === 'not_recorded') {
-                const price = suggestedPurchasePrice(task) ?? null;
-                ts.resultStatus = 'purchased';
-                ts.purchase = {
-                  id: generateUuid(),
-                  quantity: task.quantityRequested,
-                  unitPriceMinor: price,
-                  amountMinor: price !== null ? price * task.quantityRequested : null,
-                  note: existing?.signingNote ?? '',
-                  resultStatus: 'purchased',
-                  recordedBy: meta.userId,
-                  recordedAt: now,
-                };
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (!alreadyRecorded) {
+                if (ts.provisional === 'unavailable') {
+                  ts.resultStatus = 'unavailable';
+                  ts.provisional = null;
+                  ts.purchase = {
+                    id: generateUuid(),
+                    quantity: 0,
+                    unitPriceMinor: null,
+                    amountMinor: 0,
+                    note: existing?.signingNote ?? '',
+                    resultStatus: 'unavailable',
+                    recordedBy: meta.userId,
+                    recordedAt: now,
+                  };
+                } else {
+                  const price = ts.boothProductEdit?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
+                  const qty = typeof ts.boothProductEdit?.quantity === 'number'
+                    ? ts.boothProductEdit.quantity
+                    : task.quantityRequested;
+                  const status = qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
+                  ts.resultStatus = status;
+                  ts.provisional = null;
+                  ts.purchase = {
+                    id: generateUuid(),
+                    quantity: qty,
+                    unitPriceMinor: qty === 0 ? null : price,
+                    amountMinor: qty === 0 ? 0 : price !== null ? price * qty : null,
+                    note: existing?.signingNote ?? '',
+                    resultStatus: status,
+                    recordedBy: meta.userId,
+                    recordedAt: now,
+                  };
+                }
               }
               task.taskVersion = ts.version;
               task.executionStatus = ts.executionStatus;
@@ -2154,13 +2596,187 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
             adjustments: [],
           });
           if (!state.frozenDays.includes(command.day)) state.frozenDays.push(command.day);
+          for (const task of state.tasks) {
+            if ((task.eventDay ?? null) === command.day) {
+              const ts = state.taskStates.find(s => s.taskId === task.taskId);
+              if (ts) ts.settlementFrozen = true;
+            }
+          }
           bumpFieldData('formal_freeze');
           persist();
           return { data: { revision: String(state.revision), versionId }, error: null };
         }
-        bumpFieldData('formal_command');
-        persist();
-        return { data: { revision: String(state.revision) }, error: null };
+
+        if (command.type === 'propose' || command.type === 'propose_transfer') {
+          const baseVersion = state.formalVersions.find(v => v.id === command.baseVersionId && v.day === command.day);
+          const targetLine = baseVersion?.lines.find(line => line.taskId === command.taskId);
+          if (!baseVersion || !targetLine) {
+            return { data: null, error: { code: '22023', message: 'Formal settlement version or task not found.' } };
+          }
+          if (state.formalProposals.some(p => p.status === 'pending' && p.taskId === command.taskId && p.day === command.day)) {
+            return { data: null, error: { code: '23505', message: 'Pending proposal already exists for this task.' } };
+          }
+          if (command.type === 'propose_transfer' && command.targetDay === command.day) {
+            return { data: null, error: { code: '22023', message: 'Target day must differ from source day.' } };
+          }
+          const prevActual = BigInt(targetLine.actualMinor ?? '0');
+          const nextQuantity = command.type === 'propose' ? (command.cancelled ? 0 : command.quantity) : (targetLine.quantity ?? 0);
+          const nextUnitPrice = command.type === 'propose' ? (command.cancelled || nextQuantity === 0 ? null : command.unitPriceMinor) : targetLine.unitPriceMinor;
+          const nextResult: ReconciliationLine['resultStatus'] = command.type === 'propose'
+            ? (command.cancelled ? 'cancelled' : nextQuantity === 0 ? 'unavailable' : nextQuantity >= targetLine.quantityRequested ? 'purchased' : 'partial')
+            : targetLine.resultStatus;
+          if (command.type === 'propose' && !command.cancelled && nextQuantity > 0 && nextUnitPrice === null) {
+            return { data: null, error: { code: '22023', message: 'Unit price is required for a formal correction.' } };
+          }
+          const nextActual = command.type === 'propose_transfer'
+            ? 0n
+            : (nextQuantity === 0 || nextUnitPrice === null ? 0n : BigInt(nextQuantity) * BigInt(nextUnitPrice));
+          const proposalId = generateUuid();
+          const proposal: FormalProposal = {
+            id: proposalId,
+            day: command.day,
+            taskId: command.taskId,
+            baseVersionId: command.baseVersionId,
+            kind: command.type === 'propose_transfer' ? 'transfer' : 'correction',
+            reason: command.reason,
+            createdAt: now,
+            createdByName: selfMember.displayName,
+            quantity: nextQuantity,
+            unitPriceMinor: nextUnitPrice,
+            resultStatus: nextResult,
+            previousActualMinor: prevActual.toString(),
+            nextActualMinor: nextActual.toString(),
+            deltaMinor: (nextActual - prevActual).toString(),
+            previousBoothCode: targetLine.boothCode,
+            nextBoothCode: command.boothCode ?? targetLine.boothCode,
+            ...(command.type === 'propose_transfer' ? { targetDay: command.targetDay } : {}),
+            status: 'pending',
+          };
+          state.formalProposals.push(proposal);
+          bumpFieldData(`formal_${command.type}`);
+          persist();
+          return { data: { revision: String(state.revision), proposalId }, error: null };
+        }
+
+        if (command.type === 'reject') {
+          const idx = state.formalProposals.findIndex(p => p.id === command.proposalId);
+          if (idx < 0) return { data: null, error: { code: '40001', message: 'Proposal not found.' } };
+          state.formalProposals.splice(idx, 1);
+          bumpFieldData('formal_reject');
+          persist();
+          return { data: { revision: String(state.revision) }, error: null };
+        }
+
+        if (command.type === 'approve') {
+          const idx = state.formalProposals.findIndex(p => p.id === command.proposalId && p.status === 'pending');
+          if (idx < 0) return { data: null, error: { code: '40001', message: 'Proposal no longer pending.' } };
+          const proposal = state.formalProposals[idx];
+          const dayVersions = state.formalVersions.filter(v => v.day === proposal.day).sort((a, b) => a.version - b.version);
+          const latest = dayVersions.at(-1);
+          if (!latest || latest.id !== proposal.baseVersionId) {
+            proposal.status = 'stale';
+            persist();
+            return { data: null, error: { code: '40001', message: 'Base version changed before approval.' } };
+          }
+
+          const task = state.tasks.find(t => t.taskId === proposal.taskId);
+          const ts = state.taskStates.find(s => s.taskId === proposal.taskId);
+          if (task && ts) {
+            if (proposal.kind === 'transfer' && proposal.targetDay) {
+              task.eventDay = proposal.targetDay;
+              if (proposal.nextBoothCode) task.boothCode = proposal.nextBoothCode;
+            } else {
+              if (proposal.nextBoothCode) task.boothCode = proposal.nextBoothCode;
+              const nextStatus = proposal.resultStatus ?? 'purchased';
+              ts.resultStatus = nextStatus;
+              ts.executionStatus = 'done';
+              ts.purchase = {
+                id: ts.purchase?.id ?? generateUuid(),
+                quantity: proposal.quantity,
+                unitPriceMinor: proposal.unitPriceMinor,
+                amountMinor: Number(proposal.nextActualMinor),
+                note: proposal.reason,
+                resultStatus: nextStatus,
+                recordedBy: ts.purchase?.recordedBy ?? meta.userId,
+                recordedAt: ts.purchase?.recordedAt ?? now,
+              };
+              task.resultStatus = nextStatus;
+            }
+            ts.version = nextRevisionString(ts.version);
+            task.taskVersion = ts.version;
+          }
+
+          const updatedLines: ReconciliationLine[] = proposal.kind === 'transfer'
+            ? latest.lines.filter(line => line.taskId !== proposal.taskId)
+            : latest.lines.map(line => {
+                if (line.taskId !== proposal.taskId) return line;
+                const planned = line.plannedMinor !== null ? BigInt(line.plannedMinor) : null;
+                const actual = BigInt(proposal.nextActualMinor);
+                return {
+                  ...line,
+                  boothCode: proposal.nextBoothCode ?? line.boothCode,
+                  quantity: proposal.quantity,
+                  unitPriceMinor: proposal.unitPriceMinor,
+                  actualMinor: actual.toString(),
+                  correctionMinor: planned !== null ? (actual - planned).toString() : null,
+                  resultStatus: proposal.resultStatus,
+                  note: proposal.reason,
+                  originalQuantity: line.originalQuantity ?? line.quantity,
+                  originalUnitPriceMinor: line.originalUnitPriceMinor ?? line.unitPriceMinor,
+                  originalActualMinor: line.originalActualMinor ?? line.actualMinor,
+                  originalResultStatus: line.originalResultStatus ?? line.resultStatus,
+                };
+              });
+
+          let plannedTotal = 0n;
+          let actualTotal = 0n;
+          let allPlanned = true;
+          for (const line of updatedLines) {
+            if (line.plannedMinor !== null) plannedTotal += BigInt(line.plannedMinor);
+            else allPlanned = false;
+            if (line.actualMinor !== null) actualTotal += BigInt(line.actualMinor);
+          }
+
+          const versionId = generateUuid();
+          const transferId = proposal.kind === 'transfer' ? generateUuid() : undefined;
+          state.formalVersions.push({
+            id: versionId,
+            version: latest.version + 1,
+            day: proposal.day,
+            kind: proposal.kind,
+            createdAt: now,
+            createdByName: selfMember.displayName,
+            reason: proposal.reason,
+            previousId: latest.id,
+            plannedMinor: allPlanned ? plannedTotal.toString() : null,
+            actualMinor: actualTotal.toString(),
+            correctionMinor: allPlanned ? (actualTotal - plannedTotal).toString() : null,
+            eventName: meta.eventName,
+            lines: updatedLines,
+            adjustments: [{
+              taskId: proposal.taskId,
+              kind: proposal.kind === 'transfer' ? 'transfer_out' : 'correction',
+              previousActualMinor: proposal.previousActualMinor,
+              nextActualMinor: proposal.nextActualMinor,
+              deltaMinor: proposal.deltaMinor,
+              previousBoothCode: proposal.previousBoothCode,
+              nextBoothCode: proposal.nextBoothCode,
+              ...(proposal.kind === 'transfer' ? { sourceDay: proposal.day, targetDay: proposal.targetDay, transferId } : {}),
+            }],
+          });
+
+          state.formalProposals.splice(idx, 1);
+          for (const other of state.formalProposals) {
+            if (other.day === proposal.day && other.baseVersionId === latest.id && other.status === 'pending') {
+              other.status = 'stale';
+            }
+          }
+          bumpFieldData('formal_approve');
+          persist();
+          return { data: { revision: String(state.revision), versionId }, error: null };
+        }
+
+        return { data: null, error: { code: '22023', message: 'Unsupported formal settlement command.' } };
       }
 
       case 'list_field_task_activity': {
@@ -2496,6 +3112,7 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
   }
 
   function handleTable(table: string): QueryResult<Record<string, unknown>[]> {
+    syncFromStorage();
     if (table === 'event_maps') {
       return {
         data: meta.halls.map(h => ({
@@ -2565,27 +3182,57 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
         return bucketApi;
       },
       async upload(path: string, file: Blob | File, opts?: { contentType?: string }) {
+        syncFromStorage();
+        if (file.size > MAX_REHEARSAL_INLINE_UPLOAD_BYTES) {
+          return {
+            data: null,
+            error: {
+              status: 413,
+              statusCode: '413',
+              message: '本机演练仅支持 512 KB 以内的图片上传。',
+            },
+          };
+        }
         const storageKey = `${bucket}/${path}`;
         const contentType = opts?.contentType || file.type || 'application/octet-stream';
-        blobCache.set(storageKey, file);
         try {
-          if (file.size <= 512 * 1024) {
-            const buffer = new Uint8Array(await file.arrayBuffer());
-            const base64 = encodeBytesToBase64(buffer);
-            state.storageFiles[storageKey] = {
-              dataUrl: `data:${contentType};base64,${base64}`,
-              contentType,
-              size: file.size,
-              createdAt: new Date().toISOString(),
+          const buffer = new Uint8Array(await file.arrayBuffer());
+          const base64 = encodeBytesToBase64(buffer);
+          state.storageFiles[storageKey] = {
+            dataUrl: `data:${contentType};base64,${base64}`,
+            contentType,
+            size: file.size,
+            createdAt: new Date().toISOString(),
+          };
+          if (!persist()) {
+            delete state.storageFiles[storageKey];
+            blobCache.delete(storageKey);
+            return {
+              data: null,
+              error: {
+                status: 507,
+                statusCode: '507',
+                message: '浏览器本机存储空间不足，无法保存演练图片。',
+              },
             };
-            persist();
           }
+          blobCache.set(storageKey, file);
+          return { data: { path }, error: null };
         } catch {
-          // Keep in-memory blob even if serialization fails.
+          delete state.storageFiles[storageKey];
+          blobCache.delete(storageKey);
+          return {
+            data: null,
+            error: {
+              status: 500,
+              statusCode: '500',
+              message: '演练图片暂时无法保存，请重试。',
+            },
+          };
         }
-        return { data: { path }, error: null };
       },
       async download(path: string) {
+        syncFromStorage();
         const storageKey = `${bucket}/${path}`;
         const cached = blobCache.get(storageKey);
         if (cached) return { data: cached, error: null };
@@ -2598,6 +3245,7 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
         return { data: null, error: { status: 404, statusCode: '404', message: 'Object not found' } };
       },
       async createSignedUrls(paths: string[]) {
+        syncFromStorage();
         const rows = paths.map(path => {
           const storageKey = `${bucket}/${path}`;
           const persisted = state.storageFiles[storageKey];
@@ -2613,6 +3261,7 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
         return { data: rows, error: null };
       },
       async list(prefix = '', opts?: { limit?: number; offset?: number }) {
+        syncFromStorage();
         const cleanPrefix = prefix ? `${prefix.replace(/\/+$/, '')}/` : '';
         const fullPrefix = `${bucket}/${cleanPrefix}`;
         const allKeys = new Set<string>([
@@ -2647,6 +3296,7 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
         return { data: entries.slice(offset, offset + limit), error: null };
       },
       async remove(paths: string[]) {
+        syncFromStorage();
         for (const path of paths) {
           const storageKey = `${bucket}/${path}`;
           blobCache.delete(storageKey);
@@ -2736,9 +3386,13 @@ export function createRehearsalSupabaseClient(options?: { storage?: Storage; res
       return hall ? clone(hall.activity) : undefined;
     },
     reset() {
-      resetRehearsalFieldState(storage);
+      resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
       blobCache.clear();
-      state = createInitialRehearsalState(meta);
+      state = createInitial();
+      loadedStorageRaw = null;
+    },
+    clearIndexedDb() {
+      return clearRehearsalIndexedDbStores(resetMarkers);
     },
   };
 }
