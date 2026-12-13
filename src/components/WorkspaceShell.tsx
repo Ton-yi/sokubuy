@@ -1,7 +1,16 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  advanceWorkspaceSwipe, canScrollWorkspaceSwipe, shouldReserveWorkspaceEdge,
-  startWorkspaceSwipe, workspaceSwipeTarget,
+  canScrollWorkspaceSwipe,
+  createWorkspaceSwipeSession,
+  isWorkspaceEdgeTap,
+  shouldReserveWorkspaceEdge,
+  stepEdgeHorizontalScroll,
+  stepWorkspaceSwipeSession,
+  workspaceEdgeTapTargets,
+  workspaceSwipeTarget,
+  type EdgeHorizontalScrollSession,
+  type WorkspaceSwipePoint,
+  type WorkspaceSwipeSession,
 } from '../lib/workspace-edge-swipe.ts';
 import {
   CalendarDays,
@@ -141,6 +150,43 @@ export type WorkspaceShellProps = {
   children: ReactNode;
 };
 
+const EXCLUDED_SWIPE_TARGETS =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], dialog, [role="dialog"]';
+
+const FOCUSABLE_EDGE_TAP_TARGETS =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [tabindex]';
+
+function peekElementUnderEdgeStrip(strip: HTMLElement, clientX: number, clientY: number): Element | null {
+  if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return null;
+  const previousPointerEvents = strip.style.pointerEvents;
+  strip.style.pointerEvents = 'none';
+  try {
+    return document.elementFromPoint(clientX, clientY);
+  } finally {
+    strip.style.pointerEvents = previousPointerEvents;
+  }
+}
+
+function isDisabledEdgeTapControl(el: HTMLElement): boolean {
+  if (el.getAttribute('aria-disabled') === 'true') return true;
+  return 'disabled' in el && Boolean((el as HTMLButtonElement).disabled);
+}
+
+function forwardEdgeStripTap(strip: HTMLElement, clientX: number, clientY: number): boolean {
+  const underneath = peekElementUnderEdgeStrip(strip, clientX, clientY);
+  if (!underneath || underneath === strip || strip.contains(underneath)) return false;
+  const interactive = underneath.closest(workspaceEdgeTapTargets);
+  if (!(interactive instanceof HTMLElement) || interactive === strip || strip.contains(interactive)) {
+    return false;
+  }
+  if (isDisabledEdgeTapControl(interactive)) return false;
+  if (interactive.matches(FOCUSABLE_EDGE_TAP_TARGETS)) {
+    interactive.focus({ preventScroll: true });
+  }
+  interactive.click();
+  return true;
+}
+
 function useNarrowViewport(query = '(max-width: 640px)'): boolean {
   const [narrow, setNarrow] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -189,6 +235,9 @@ export default function WorkspaceShell({
   const isDrawerViewport = useNarrowViewport('(max-width: 1060px)');
   const drawerInert = isDrawerViewport && !mobileNavOpen;
   const shellRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const topbarRef = useRef<HTMLElement>(null);
+  const edgeStripRef = useRef<HTMLDivElement>(null);
   const userAvatarUrl = typeof user?.avatarUrl === 'string' && user.avatarUrl.trim() ? user.avatarUrl.trim() : null;
   const showUserAvatar = Boolean(userAvatarUrl && failedAvatarUrl !== userAvatarUrl);
   const hasDayOptions = Boolean(days && days.options.length > 0);
@@ -258,49 +307,365 @@ export default function WorkspaceShell({
     };
   }, [isNarrow, hasDayOptions, dayOptionCount, dayOptionsKey]);
 
+  // Keep --ws-topbar-height synchronized with the actual sticky topbar height (including two-row mobile
+  // topbars with day switchers) so the fixed left-edge touch sensor strip never covers topbar controls.
+  useEffect(() => {
+    const shell = shellRef.current;
+    const topbar = topbarRef.current;
+    if (!shell || !topbar || !isDrawerViewport) {
+      shell?.style.removeProperty('--ws-topbar-height');
+      return;
+    }
+
+    const syncTopbarHeight = () => {
+      const height = Math.ceil(topbar.getBoundingClientRect().height);
+      if (height > 0) {
+        shell.style.setProperty('--ws-topbar-height', `${height}px`);
+      }
+    };
+
+    syncTopbarHeight();
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncTopbarHeight);
+      observer.observe(topbar);
+    }
+    window.addEventListener('resize', syncTopbarHeight, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', syncTopbarHeight);
+    };
+  }, [isDrawerViewport, hasTopbarDays, isNarrow, collapsedToDropdown]);
+
   useEffect(() => {
     const shell = shellRef.current;
     if (!shell || !isDrawerViewport) return;
-    let swipe: ReturnType<typeof startWorkspaceSwipe> = null;
-    let reserved = false;
-    function cancel() { swipe = null; reserved = false; }
-    function hasSelection() { return window.getSelection()?.isCollapsed === false; }
-    function start(event: TouchEvent) {
-      cancel();
-      const target = workspaceSwipeTarget(event.target);
-      if (event.defaultPrevented || event.touches.length !== 1 || event.changedTouches.length !== 1 || !target || hasSelection() ||
-        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], dialog, [role="dialog"]')) return;
-      const candidate = startWorkspaceSwipe(event.changedTouches[0], mobileNavOpen);
-      if (!candidate) return;
+    const edgeStrip = !mobileNavOpen ? edgeStripRef.current : null;
+
+    let session: WorkspaceSwipeSession | null = null;
+    let hScroll: { element: HTMLElement; state: EdgeHorizontalScrollSession } | null = null;
+    let edgeTapCandidate: {
+      startPoint: WorkspaceSwipePoint;
+      startScrollY: number;
+      dragged: boolean;
+    } | null = null;
+    let lastForwardedTapAt = 0;
+
+    function hasSelection() {
+      return typeof window.getSelection === 'function' && window.getSelection()?.isCollapsed === false;
+    }
+
+    function prefersReducedMotion() {
+      return (
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    }
+
+    function clearDragPreview() {
+      if (!shell) return;
+      shell.removeAttribute('data-mobile-nav-dragging');
+      shell.style.removeProperty('--ws-drawer-drag-x');
+      shell.style.removeProperty('--ws-drawer-drag-progress');
+    }
+
+    function applyDragPreview(dragOffsetPx: number, drawerOpen: boolean) {
+      if (!shell || prefersReducedMotion()) return;
+      const sidebarWidth = Math.max(180, sidebarRef.current?.getBoundingClientRect().width || 292);
+      const clampedX = drawerOpen
+        ? Math.min(0, Math.max(-sidebarWidth, dragOffsetPx))
+        : Math.max(0, Math.min(sidebarWidth, dragOffsetPx));
+      const progress = drawerOpen
+        ? Math.max(0, Math.min(1, 1 + clampedX / sidebarWidth))
+        : Math.max(0, Math.min(1, clampedX / sidebarWidth));
+      shell.setAttribute('data-mobile-nav-dragging', 'true');
+      shell.style.setProperty('--ws-drawer-drag-x', `${Math.round(clampedX)}px`);
+      shell.style.setProperty('--ws-drawer-drag-progress', progress.toFixed(4));
+    }
+
+    function cancel() {
+      session = null;
+      hScroll = null;
+      edgeTapCandidate = null;
+      clearDragPreview();
+    }
+
+    function isFromEdgeStrip(target: EventTarget | null): boolean {
+      if (!edgeStrip) return false;
+      const el = workspaceSwipeTarget(target);
+      return Boolean(el && (el === edgeStrip || edgeStrip.contains(el)));
+    }
+
+    function findHorizontalScroller(target: Element): HTMLElement | null {
       for (let el: Element | null = target; el && el !== shell; el = el.parentElement) {
-        if (canScrollWorkspaceSwipe(el, mobileNavOpen) && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowX)) return;
+        if (
+          el instanceof HTMLElement &&
+          el.scrollWidth > el.clientWidth + 1 &&
+          /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowX)
+        ) {
+          return el;
+        }
       }
-      swipe = candidate;
-      if (event.cancelable && shouldReserveWorkspaceEdge(swipe, navigator, target)) {
+      return null;
+    }
+
+    function handleTouchStart(event: TouchEvent, fromEdgeStrip: boolean) {
+      cancel();
+      if (!event.touches || !event.changedTouches) return;
+      const target = workspaceSwipeTarget(event.target);
+      if (
+        event.defaultPrevented ||
+        event.touches.length !== 1 ||
+        event.changedTouches.length !== 1 ||
+        !target ||
+        hasSelection()
+      ) {
+        return;
+      }
+
+      const touch = event.changedTouches[0];
+      const startPoint: WorkspaceSwipePoint = {
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+      };
+
+      // Record clean tap candidate on the fixed edge strip before target exclusion
+      // so tapping the left edge of an input or button underneath is never blocked.
+      let effectiveTarget: Element = target;
+      if (fromEdgeStrip && edgeStrip) {
+        edgeTapCandidate = {
+          startPoint,
+          startScrollY: window.scrollY,
+          dragged: false,
+        };
+        effectiveTarget = peekElementUnderEdgeStrip(edgeStrip, startPoint.clientX, startPoint.clientY) ?? target;
+      }
+
+      if (effectiveTarget.closest(EXCLUDED_SWIPE_TARGETS)) return;
+      const scroller = findHorizontalScroller(effectiveTarget);
+      if (scroller) {
+        const blocksDrawerSwipe = canScrollWorkspaceSwipe(scroller, mobileNavOpen);
+        if (fromEdgeStrip) {
+          hScroll = {
+            element: scroller,
+            state: {
+              startX: startPoint.clientX,
+              startY: startPoint.clientY,
+              startScrollLeft: scroller.scrollLeft,
+              maxScrollLeft: Math.max(0, scroller.scrollWidth - scroller.clientWidth),
+              locked: false,
+            },
+          };
+        }
+        if (blocksDrawerSwipe) return;
+      }
+
+      const candidate = createWorkspaceSwipeSession(startPoint, mobileNavOpen, {
+        fromEdgeStrip,
+        reserved: false,
+      });
+      if (!candidate) return;
+
+      let reserved = false;
+      if (event.cancelable && shouldReserveWorkspaceEdge(candidate, navigator, effectiveTarget)) {
         event.preventDefault();
         reserved = event.defaultPrevented;
       }
+      session = reserved ? { ...candidate, reserved: true } : candidate;
     }
-    function move(event: TouchEvent) {
-      if (!swipe) return;
-      if (event.touches.length !== 1 || (!reserved && !event.cancelable) || event.defaultPrevented || hasSelection()) return cancel();
-      const action = advanceWorkspaceSwipe(swipe, event.touches[0]);
-      if (action === 'ignore') return cancel();
-      if (action === 'wait') return;
-      if (event.cancelable) event.preventDefault();
-      if (action === 'capture') return;
+
+    function handleTouchMove(event: TouchEvent) {
+      if (!event.touches) return;
+      const touch = event.touches[0];
+      if (edgeTapCandidate && !edgeTapCandidate.dragged) {
+        if (
+          event.touches.length !== 1 ||
+          !touch ||
+          !isWorkspaceEdgeTap(edgeTapCandidate.startPoint, {
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+          })
+        ) {
+          edgeTapCandidate.dragged = true;
+        }
+      }
+
+      if (hScroll && (!session || hScroll.state.locked)) {
+        if (event.touches.length !== 1 || !touch || event.defaultPrevented || hasSelection()) {
+          hScroll = null;
+        } else {
+          const step = stepEdgeHorizontalScroll(hScroll.state, {
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+          });
+          if (step.decision === 'scroll' && step.session) {
+            hScroll = { element: hScroll.element, state: step.session };
+            session = null;
+            clearDragPreview();
+            if (edgeTapCandidate) edgeTapCandidate.dragged = true;
+            if (event.cancelable) event.preventDefault();
+            hScroll.element.scrollLeft = step.nextScrollLeft;
+            return;
+          }
+          if (step.decision === 'ignore') {
+            hScroll = null;
+          }
+        }
+      }
+
+      if (!session) return;
+
+      const result = stepWorkspaceSwipeSession(session, {
+        point: touch
+          ? { clientX: touch.clientX, clientY: touch.clientY }
+          : { clientX: session.lastX, clientY: session.lastY },
+        touchCount: event.touches.length,
+        cancelable: event.cancelable,
+        defaultPrevented: event.defaultPrevented,
+        hasSelection: hasSelection(),
+      });
+
+      if (result.decision === 'ignore') {
+        session = null;
+        clearDragPreview();
+        if (event.touches.length !== 1) {
+          edgeTapCandidate = null;
+          hScroll = null;
+        } else if (hScroll && touch && !event.defaultPrevented && !hasSelection()) {
+          // Drawer open ignored (e.g. leftward drag on a left-aligned horizontal scroller):
+          // hand off immediately to the underlying horizontal scroller.
+          const step = stepEdgeHorizontalScroll(hScroll.state, {
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+          });
+          if (step.decision === 'scroll' && step.session) {
+            hScroll = { element: hScroll.element, state: step.session };
+            if (edgeTapCandidate) edgeTapCandidate.dragged = true;
+            if (event.cancelable) event.preventDefault();
+            hScroll.element.scrollLeft = step.nextScrollLeft;
+          } else if (step.decision === 'ignore') {
+            hScroll = null;
+          }
+        }
+        return;
+      }
+
+      if (result.decision === 'wait') {
+        session = result.session;
+        return;
+      }
+
+      hScroll = null;
+      if (edgeTapCandidate) {
+        edgeTapCandidate.dragged = true;
+      }
+
+      if (result.shouldPreventDefault && event.cancelable) {
+        event.preventDefault();
+      }
+
+      if (result.decision === 'capture') {
+        session = result.session;
+        applyDragPreview(result.dragOffsetPx, mobileNavOpen);
+        return;
+      }
+
       cancel();
-      setMobileNavOpen(action === 'open');
+      setMobileNavOpen(result.decision === 'open');
     }
-    shell.addEventListener('touchstart', start, { capture: true, passive: false });
-    shell.addEventListener('touchmove', move, { passive: false });
-    shell.addEventListener('touchend', cancel);
-    shell.addEventListener('touchcancel', cancel);
+
+    function handleEdgeStripTouchEnd(event: TouchEvent) {
+      const candidate = edgeTapCandidate;
+      const touch = event.changedTouches?.[0];
+      cancel();
+      if (
+        !edgeStrip ||
+        !candidate ||
+        candidate.dragged ||
+        (event.touches?.length ?? 0) !== 0 ||
+        (event.changedTouches?.length ?? 0) !== 1 ||
+        !touch
+      ) {
+        return;
+      }
+      const endPoint: WorkspaceSwipePoint = {
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+      };
+      if (
+        Math.abs(window.scrollY - candidate.startScrollY) < 4 &&
+        isWorkspaceEdgeTap(candidate.startPoint, endPoint) &&
+        forwardEdgeStripTap(edgeStrip, endPoint.clientX, endPoint.clientY)
+      ) {
+        lastForwardedTapAt = Date.now();
+        if (event.cancelable) event.preventDefault();
+      }
+    }
+
+    function handleEdgeStripClick(event: MouseEvent) {
+      if (!edgeStrip) return;
+      if (Date.now() - lastForwardedTapAt < 400) return;
+      forwardEdgeStripTap(edgeStrip, event.clientX, event.clientY);
+    }
+
+    function onEdgeStripTouchStart(event: TouchEvent) {
+      handleTouchStart(event, true);
+    }
+
+    function onEdgeStripTouchMove(event: TouchEvent) {
+      handleTouchMove(event);
+    }
+
+    function onEdgeStripTouchEnd(event: TouchEvent) {
+      handleEdgeStripTouchEnd(event);
+    }
+
+    function onShellTouchStart(event: TouchEvent) {
+      if (isFromEdgeStrip(event.target)) return;
+      handleTouchStart(event, false);
+    }
+
+    function onShellTouchMove(event: TouchEvent) {
+      if (isFromEdgeStrip(event.target)) return;
+      handleTouchMove(event);
+    }
+
+    function onShellTouchEnd(event: TouchEvent) {
+      if (isFromEdgeStrip(event.target)) return;
+      cancel();
+    }
+
+    function onShellTouchCancel() {
+      cancel();
+    }
+
+    if (edgeStrip) {
+      edgeStrip.addEventListener('touchstart', onEdgeStripTouchStart, { passive: false });
+      edgeStrip.addEventListener('touchmove', onEdgeStripTouchMove, { passive: false });
+      edgeStrip.addEventListener('touchend', onEdgeStripTouchEnd, { passive: false });
+      edgeStrip.addEventListener('touchcancel', cancel);
+      edgeStrip.addEventListener('click', handleEdgeStripClick);
+    }
+
+    shell.addEventListener('touchstart', onShellTouchStart, { capture: true, passive: false });
+    shell.addEventListener('touchmove', onShellTouchMove, { passive: false });
+    shell.addEventListener('touchend', onShellTouchEnd);
+    shell.addEventListener('touchcancel', onShellTouchCancel);
+
     return () => {
-      shell.removeEventListener('touchstart', start, true);
-      shell.removeEventListener('touchmove', move);
-      shell.removeEventListener('touchend', cancel);
-      shell.removeEventListener('touchcancel', cancel);
+      cancel();
+      if (edgeStrip) {
+        edgeStrip.removeEventListener('touchstart', onEdgeStripTouchStart);
+        edgeStrip.removeEventListener('touchmove', onEdgeStripTouchMove);
+        edgeStrip.removeEventListener('touchend', onEdgeStripTouchEnd);
+        edgeStrip.removeEventListener('touchcancel', cancel);
+        edgeStrip.removeEventListener('click', handleEdgeStripClick);
+      }
+      shell.removeEventListener('touchstart', onShellTouchStart, true);
+      shell.removeEventListener('touchmove', onShellTouchMove);
+      shell.removeEventListener('touchend', onShellTouchEnd);
+      shell.removeEventListener('touchcancel', onShellTouchCancel);
     };
   }, [isDrawerViewport, mobileNavOpen]);
 
@@ -339,6 +704,16 @@ export default function WorkspaceShell({
       data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
       data-mobile-nav={mobileNavOpen ? 'open' : 'closed'}
     >
+      {/* Fixed Left-Edge Touch Sensor Strip (narrow/drawer viewports while drawer is closed) */}
+      {isDrawerViewport && !mobileNavOpen && (
+        <div
+          ref={edgeStripRef}
+          className="ws-edge-swipe-zone"
+          data-ws-edge-strip="true"
+          aria-hidden="true"
+        />
+      )}
+
       {/* Mobile Drawer Backdrop */}
       <div
         className="ws-sidebar-backdrop"
@@ -348,6 +723,7 @@ export default function WorkspaceShell({
 
       {/* Left Context Sidebar (Crisp Style A) */}
       <aside
+        ref={sidebarRef}
         id="ws-sidebar"
         data-ui-root=""
         data-ui-scene="crisp"
@@ -726,6 +1102,7 @@ export default function WorkspaceShell({
       <div className="ws-main">
         {/* Sticky Topbar */}
         <header
+          ref={topbarRef}
           data-ui-root=""
           data-ui-scene="crisp"
           className="ws-topbar"
@@ -820,7 +1197,7 @@ export default function WorkspaceShell({
                         scene="crisp"
                         side="bottom"
                         align="start"
-                        className="min-w-[184px] max-h-[340px] overflow-y-auto"
+                        className="ws-day-dropdown-menu min-w-[184px] max-h-[340px] overflow-y-auto"
                       >
                         {days.options.map(option => (
                           <MenuItem

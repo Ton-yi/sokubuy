@@ -114,6 +114,20 @@
 .booth-detail-products .booth-product-value:hover { background-color:color-mix(in oklch, var(--ui-accent-soft) 85%, transparent); color:var(--ui-accent-soft-fg); }
 .booth-detail-products .booth-product-value:active { background-color:var(--ui-accent-soft-hover); color:var(--ui-accent-soft-fg); }
 .booth-detail-products .booth-product-stepper .booth-product-value { text-align:center; }
+/* Quantity / needed count sits inside the stepper capsule, which already reads
+   as an editable control, so it drops the dotted underline. The unit price
+   keeps it. Symmetric 2px padding plus zero letter-spacing keeps the digits
+   centred between − and +; the 2px inline padding is also what the lift
+   animation aligns with, so no extra min-width is introduced. */
+.booth-detail-products .booth-product-quantity .booth-product-value,
+.booth-detail-products .booth-product-stepper .booth-product-value {
+  text-decoration:none;
+  letter-spacing:0;
+}
+.booth-detail-products :is(.booth-product-quantity, .booth-product-stepper) .booth-product-value:focus-visible {
+  outline:2px solid var(--ui-accent-ring); outline-offset:1px;
+  background-color:color-mix(in oklch, var(--ui-accent-soft) 85%, transparent); color:var(--ui-accent-soft-fg);
+}
 .booth-detail-note-head { justify-content:flex-start; align-items:center; }
 .booth-order-note-tabs { display:flex; position:relative; z-index:2; align-items:center; gap:5px; min-width:0; overflow-x:auto; scrollbar-width:none; padding:1px; }
 .booth-order-note-tabs button {
@@ -149,5 +163,5 @@
 }
 @media (prefers-reduced-motion:reduce) {
   .booth-detail-image-strip .booth-detail-image-placeholder { animation:none; background:var(--ui-surface-base); }
-  .booth-product-step, .booth-detail-note-toggle::after { transition:none; }
+  .booth-product-step, .booth-detail-note-toggle::after, .booth-detail-products .booth-product-value { transition:none; }
 }

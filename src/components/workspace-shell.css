@@ -11,6 +11,12 @@ html[data-ui-scene='crisp'] body {
   color: var(--ui-ink);
 }
 
+/* Uniformly block horizontal browser back/forward overscroll when the workspace shell is active */
+html:has(.ws-shell),
+body:has(.ws-shell) {
+  overscroll-behavior-x: none;
+}
+
 /* Scope native scrollbars & form controls inside the workspace shell */
 [data-ui-resolved-mode='light'] .ws-shell {
   color-scheme: light;
@@ -30,11 +36,16 @@ html[data-ui-scene='crisp'] body {
   min-height: 100dvh;
   background-color: var(--ui-canvas);
   color: var(--ui-ink);
+  overscroll-behavior-x: none;
   transition: grid-template-columns var(--ui-dur-base) var(--ui-ease-spring);
 }
 
 .ws-shell[data-sidebar-collapsed='true'] {
   grid-template-columns: var(--ui-sidebar-collapsed-width) minmax(0, 1fr);
+}
+
+.ws-edge-swipe-zone {
+  display: none;
 }
 
 /* --------------------------------------------------------------------------
@@ -59,6 +70,7 @@ html[data-ui-scene='crisp'] body {
   border-right: var(--ui-rail-border);
   overflow-y: auto;
   overscroll-behavior: contain;
+  overscroll-behavior-x: none;
   min-width: 0;
   transition: padding var(--ui-dur-base) var(--ui-ease-spring),
     background-color var(--ui-dur-base) var(--ui-ease-snappy);
@@ -524,6 +536,7 @@ html[data-ui-scene='crisp'] body {
   min-width: 0;
   min-height: 100dvh;
   background-color: var(--ui-canvas);
+  overscroll-behavior-x: none;
 }
 
 .ws-topbar {
@@ -613,6 +626,7 @@ html[data-ui-scene='crisp'] body {
   border: var(--ui-seg-border);
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: none;
   scrollbar-width: none;
 }
 
@@ -809,6 +823,13 @@ html[data-ui-scene='crisp'] body {
   padding: clamp(16px, 2.4vw, 28px) clamp(14px, 2.6vw, 28px) 44px;
   min-width: 0;
   flex: 1;
+  overscroll-behavior-x: none;
+}
+
+.ws-context-menu,
+.ws-day-dropdown-menu {
+  overscroll-behavior: contain;
+  overscroll-behavior-x: none;
 }
 
 .ws-body[data-wide='true'] {
@@ -900,13 +921,30 @@ html[data-ui-scene='crisp'] body {
    4. Responsive Breakpoints (<= 1060px Slide-Over Drawer, <= 640px Mobile)
    -------------------------------------------------------------------------- */
 @media (max-width: 1060px) {
-  /* The field route can keep a hidden workspace mounted behind it. */
-  html:has(.ws-shell):not(:has([hidden] .ws-shell)) {
+  .ws-topbar {
+    z-index: 30;
+  }
+
+  /* Fixed left-edge touch sensor strip outside the scrolling content layer */
+  .ws-edge-swipe-zone {
+    display: block;
+    position: fixed;
+    left: 0;
+    top: var(--ws-topbar-height, 60px);
+    bottom: 0;
+    width: 18px;
+    z-index: 20;
+    background: transparent;
+    touch-action: pan-y;
     overscroll-behavior-x: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
   }
 
   .ws-sidebar-backdrop {
     touch-action: pan-y pinch-zoom;
+    overscroll-behavior-x: none;
   }
 
   .ws-shell,
@@ -941,11 +979,26 @@ html[data-ui-scene='crisp'] body {
     padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
     transform: translateX(-106%);
     box-shadow: 16px 0 40px -8px var(--ui-shadow-color-deep);
+    overscroll-behavior: contain;
+    overscroll-behavior-x: none;
     transition: transform 240ms var(--ui-ease-spring);
   }
 
   .ws-shell[data-mobile-nav='open'] .ws-sidebar {
     transform: translateX(0);
+  }
+
+  .ws-shell[data-mobile-nav-dragging='true'] .ws-sidebar {
+    transition: none;
+    will-change: transform;
+  }
+
+  .ws-shell[data-mobile-nav='closed'][data-mobile-nav-dragging='true'] .ws-sidebar {
+    transform: translateX(calc(-100% + var(--ws-drawer-drag-x, 0px)));
+  }
+
+  .ws-shell[data-mobile-nav='open'][data-mobile-nav-dragging='true'] .ws-sidebar {
+    transform: translateX(var(--ws-drawer-drag-x, 0px));
   }
 
   /* Slide-over drawer: keep touch / wheel scrolling but hide the visible scrollbar track. */
@@ -960,18 +1013,22 @@ html[data-ui-scene='crisp'] body {
   }
 
   /* Context switcher popup (portaled outside the drawer) scrolls without a visible track too. */
-  .ws-context-menu {
+  .ws-context-menu,
+  .ws-day-dropdown-menu {
     scrollbar-width: none;
     -ms-overflow-style: none;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
+    overscroll-behavior-x: none;
   }
 
-  .ws-context-menu::-webkit-scrollbar {
+  .ws-context-menu::-webkit-scrollbar,
+  .ws-day-dropdown-menu::-webkit-scrollbar {
     display: none;
   }
 
-  .ws-shell[data-mobile-nav='open'] .ws-sidebar-backdrop {
+  .ws-shell[data-mobile-nav='open'] .ws-sidebar-backdrop,
+  .ws-shell[data-mobile-nav-dragging='true'] .ws-sidebar-backdrop {
     display: block;
     position: fixed;
     inset: 0;
@@ -979,6 +1036,12 @@ html[data-ui-scene='crisp'] body {
     background-color: var(--ui-scrim);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
+  }
+
+  .ws-shell[data-mobile-nav-dragging='true'] .ws-sidebar-backdrop {
+    opacity: var(--ws-drawer-drag-progress, 0);
+    pointer-events: none;
+    transition: none;
   }
 
   /* Inside slide-over mobile drawer, always show expanded sidebar controls */
@@ -1148,6 +1211,7 @@ html[data-ui-scene='crisp'] body {
 .ws-body-content {
   min-width: 0;
   color: var(--ui-ink);
+  overscroll-behavior-x: none;
 }
 
 .ws-body-content .task-management {
@@ -1158,6 +1222,7 @@ html[data-ui-scene='crisp'] body {
 @media (prefers-reduced-motion: reduce) {
   .ws-shell,
   .ws-sidebar,
+  .ws-sidebar-backdrop,
   .ws-context-trigger,
   .ws-enter-field,
   .ws-nav-item,

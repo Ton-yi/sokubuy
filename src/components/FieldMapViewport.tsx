@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, LocateFixed, Minus, Plus } from 'lucide-react';
 import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldBoothTaskCount } from '../lib/field-map-sparse.ts';
-import { FIELD_MAP_CORNERS, type FieldMapCorner } from '../lib/field-map-preferences.ts';
+import { FIELD_MAP_CORNERS, type FieldMapCorner, type FieldMapLocateDragMode } from '../lib/field-map-preferences.ts';
 import { mapSheetCameraCover, type MapSheetDragMode, type MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
@@ -11,6 +11,25 @@ import {
   focusFieldMapFrame, moveFieldMapCamera, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout,
   type FieldMapCamera, type FieldMapLayout, type FieldMapPanSample, type FieldMapPoint,
 } from '../lib/field-map-camera.ts';
+import {
+  LOCATE_DOUBLE_TAP_DELAY_MS,
+  advanceLocatePointerDrag,
+  clearLocateOverviewOnManualMove,
+  computeLocateJoystickVelocity,
+  computeLocateZoomCamera,
+  createLocateGestureState,
+  createLocatePointerSession,
+  readableFieldMapScale,
+  recordLocateTapStart,
+  resolveLocateDoubleClick,
+  resolveLocateSingleClick,
+  shouldSuppressLocateClick,
+  stepLocateJoystickCamera,
+  type LocateGestureContext,
+  type LocateGestureState,
+  type LocateJoystickDockSide,
+  type LocatePointerSession,
+} from '../lib/field-map-locate-gesture.ts';
 import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
 import { computeBufferedLabelViewport, type LabelViewportBounds } from '../lib/map-label-culling.ts';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
@@ -44,6 +63,7 @@ interface Props {
   focusAliases?: readonly string[];
   activeCodes?: ReadonlySet<string>;
   focusRevision?: number;
+  focusReadableRevision?: number;
   resetRevision?: number;
   detailLevel?: MapSheetLevel;
   /** Detail drawer drag mode; 'snap' (default) anchors on the stop height of detailLevel. */
@@ -58,6 +78,10 @@ interface Props {
   controlsVisible?: boolean;
   showZoomButtons?: boolean;
   controlsCorner?: FieldMapCorner;
+  locateDragMode?: FieldMapLocateDragMode;
+  routeStopAlreadyOpen?: boolean;
+  /** Stable identifier for the active route stop (e.g. routeId:mode:index) used to cancel stale locate taps without reacting to callback identity changes. */
+  routeStopKey?: string;
   routeNav?: FieldMapRouteNav;
   onBoothSingle: (code: string, opener: SVGElement) => void;
   onBoothDouble: (code: string, opener: SVGElement) => void;
@@ -94,8 +118,8 @@ const interactionAvailable = (element: Element) =>
 export default function FieldMapViewport({
   map, published = true, managed = false, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
-  focusRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
-  showZoomButtons = true, controlsCorner = 'bottom-right', routeNav,
+  focusRevision, focusReadableRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
+  showZoomButtons = true, controlsCorner = 'bottom-right', locateDragMode = 'joystick', routeStopAlreadyOpen = false, routeStopKey, routeNav,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
   const detailOpen = Boolean(detailLevel);
@@ -116,12 +140,30 @@ export default function FieldMapViewport({
   const pinch = useRef<Pinch>(undefined);
   const pendingTap = useRef<Tap>(undefined);
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const locateState = useRef<LocateGestureState>(createLocateGestureState());
+  const locateSingleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const locateSession = useRef<LocatePointerSession>(undefined);
+  const locatePendingDoubleCamera = useRef<FieldMapCamera>(undefined);
+  const locateSuppressedAt = useRef<number>(undefined);
+  const locateJoystickFrame = useRef<number>(undefined);
+  const locateJoystickLastAt = useRef<number>(0);
+  const locateButtonRef = useRef<HTMLButtonElement | null>(null);
+  const locateDragModeRef = useRef<FieldMapLocateDragMode>(locateDragMode);
+  locateDragModeRef.current = locateDragMode;
+  const locateDockSide: LocateJoystickDockSide = controlsCorner === 'bottom-left' || controlsCorner === 'top-left' ? 'left' : 'right';
+  const locateDockSideRef = useRef<LocateJoystickDockSide>(locateDockSide);
+  locateDockSideRef.current = locateDockSide;
+  const [locateDragActive, setLocateDragActive] = useState<'idle' | FieldMapLocateDragMode>('idle');
+  const [locateInOverview, setLocateInOverview] = useState(false);
+  const prevReadableRevision = useRef<number>(0);
   const selectable = (code: string) => !published || managed || fieldBoothTaskCount(code, requestCount, joinedBooths?.get(code)) > 0;
   // A sync can remove the last task while a tap or a hold is waiting for its timer.
   const actions = useRef({ selectable, onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction });
   actions.current = { selectable, onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction };
   const canvasSize = fieldMapCanvasSize(background);
   const canvas = useMemo(() => ({ width: canvasSize.width, height: canvasSize.height }), [canvasSize.width, canvasSize.height]);
+  const canvasRef = useRef(canvas);
+  canvasRef.current = canvas;
   const joinedByHalf = useMemo(() => {
     const result = new Map<string, FieldJoinedBooth>();
     for (const joined of joinedBooths?.values() ?? []) {
@@ -135,12 +177,31 @@ export default function FieldMapViewport({
     if (joined) return { x: joined.area.x + joined.area.width / 2, y: joined.area.y + joined.area.height / 2 };
     return unit && boothLabelPoint(unit.hitArea);
   }, [map.units, joinedBooths, joinedByHalf]);
+  const boothSize = useCallback((code: string) => {
+    const unit = map.units.find(item => item.code === code);
+    const joined = joinedBooths?.get(code) ?? (unit && joinedByHalf.get(unit.id));
+    if (joined) return { width: joined.area.width, height: joined.area.height };
+    return unit ? { width: unit.hitArea.width, height: unit.hitArea.height } : undefined;
+  }, [map.units, joinedBooths, joinedByHalf]);
   const focusPoint = useMemo(() => {
     for (const code of [focusCode, ...(focusAliases ?? [])]) {
       const point = code && boothCenter(code);
       if (point) return point;
     }
   }, [focusCode, focusAliases, boothCenter]);
+  const focusBoothSize = useMemo(() => {
+    for (const code of [focusCode, ...(focusAliases ?? [])]) {
+      const size = code && boothSize(code);
+      if (size) return size;
+    }
+  }, [focusCode, focusAliases, boothSize]);
+  const scaleBounds = useCallback(() => {
+    const safeCanvasW = Math.max(1, canvas.width);
+    const safeCanvasH = Math.max(1, canvas.height);
+    const minScale = Math.min(viewport.width / safeCanvasW, viewport.height / safeCanvasH) / 8;
+    const maxScale = Math.max(viewport.width / safeCanvasW, viewport.height / safeCanvasH) * 24;
+    return { minScale: Math.max(1e-4, minScale), maxScale: Math.max(1e-3, maxScale) };
+  }, [viewport.width, viewport.height, canvas.width, canvas.height]);
   const defaultScale = defaultFieldMapScale(zoomRule, viewport, canvas);
   const layout = useMemo<FieldMapLayout>(() => ({
     mapId: map.id, viewport, canvas, focusCode: focusPoint ? focusCode : undefined, focusRevision, resetRevision,
@@ -194,6 +255,45 @@ export default function FieldMapViewport({
     clearTimeout(pendingTap.current?.timer);
     pendingTap.current = undefined;
   }, []);
+  const clearLocateVisualOffset = useCallback(() => {
+    const button = locateButtonRef.current;
+    if (!button) return;
+    button.style.removeProperty('--locate-joy-x');
+    button.style.removeProperty('--locate-joy-y');
+  }, []);
+  const stopLocateJoystick = useCallback(() => {
+    if (locateJoystickFrame.current !== undefined) {
+      cancelAnimationFrame(locateJoystickFrame.current);
+      locateJoystickFrame.current = undefined;
+    }
+    locateJoystickLastAt.current = 0;
+  }, []);
+  const clearLocateSingleTimer = useCallback(() => {
+    if (locateSingleTimer.current !== undefined) {
+      clearTimeout(locateSingleTimer.current);
+      locateSingleTimer.current = undefined;
+    }
+  }, []);
+  const cancelPendingLocateTap = useCallback(() => {
+    clearLocateSingleTimer();
+    locatePendingDoubleCamera.current = undefined;
+    locateState.current = {
+      ...locateState.current,
+      pendingTapAt: undefined,
+      pendingTapCamera: undefined,
+    };
+  }, [clearLocateSingleTimer]);
+  const clearLocateOverview = useCallback(() => {
+    locateState.current = clearLocateOverviewOnManualMove(locateState.current);
+    setLocateInOverview(false);
+  }, []);
+  const cancelLocateGesture = useCallback(() => {
+    cancelPendingLocateTap();
+    stopLocateJoystick();
+    locateSession.current = undefined;
+    clearLocateVisualOffset();
+    setLocateDragActive('idle');
+  }, [cancelPendingLocateTap, stopLocateJoystick, clearLocateVisualOffset]);
   const flyTo = useCallback((target: FieldMapCamera, start = performance.now()) => {
     const currentTarget = focusTarget.current;
     // Opening the drawer confirms the same selection after the double-tap window.
@@ -235,25 +335,51 @@ export default function FieldMapViewport({
     if (!active || !layout.viewport.width || !layout.viewport.height) return;
     const previous = prevLayout.current;
     prevLayout.current = layout;
+    const readableRefocus = Boolean(
+      focusReadableRevision
+      && layout.focusRevision
+      && focusReadableRevision === layout.focusRevision
+      && prevReadableRevision.current !== focusReadableRevision
+      && layout.focusCode,
+    );
+    if (readableRefocus) prevReadableRevision.current = focusReadableRevision!;
+    else if (!focusReadableRevision) prevReadableRevision.current = 0;
     const refocus = previous && previous.mapId === layout.mapId && layout.focusCode &&
-      (previous.focusRevision !== layout.focusRevision || previous.focusCode !== layout.focusCode);
+      (previous.focusRevision !== layout.focusRevision || previous.focusCode !== layout.focusCode || readableRefocus);
     if (searchOpen || (closing && !refocus)) {
       clearTap(); cancelFocus(); cancelInertia();
     }
-    const anchor = mapAnchor(layout.viewport, detailLevel, focusedProductRows);
+    const anchorLevel = readableRefocus && detailLevel === 'high' ? 'middle' : detailLevel;
+    const anchor = mapAnchor(layout.viewport, anchorLevel, focusedProductRows);
+    if (readableRefocus) {
+      clearLocateOverview();
+      const { minScale, maxScale } = scaleBounds();
+      const readableScale = readableFieldMapScale(defaultScale, layout.viewport, layout.canvas, minScale, maxScale, focusBoothSize);
+      const target = locateFieldMap(layout, readableScale, anchor);
+      if (previous && previous.mapId === layout.mapId) {
+        flyTo(target);
+      } else {
+        cancelFocus(); cancelInertia(); place(target);
+      }
+      return;
+    }
     const next = updateFieldMapLayout(liveCamera.current, previous, layout, zoomRule, anchor);
     if (next === liveCamera.current) return;
+    if (refocus || !previous || previous.mapId !== layout.mapId || previous.resetRevision !== layout.resetRevision) {
+      clearLocateOverview();
+    }
     if (refocus) {
       flyTo(next);
     } else {
       cancelFocus(); cancelInertia(); place(next);
     }
-  }, [active, layout, zoomRule, detailOpen, detailLevel, focusedProductRows, searchOpen, clearTap, cancelFocus, cancelInertia, flyTo]);
+  }, [active, layout, zoomRule, detailOpen, detailLevel, focusedProductRows, searchOpen, focusReadableRevision, focusBoothSize, defaultScale, scaleBounds, clearTap, cancelFocus, cancelInertia, clearLocateOverview, flyTo]);
 
   function scrollToCamera(next: FieldMapCamera) {
     const bounded = boundFieldMapCamera(next, gestureAnchor.current, canvas, liveCamera.current);
     const current = liveCamera.current;
     if (bounded.x === current.x && bounded.y === current.y && bounded.scale === current.scale) return false;
+    clearLocateOverview();
     place(bounded);
     return true;
   }
@@ -275,10 +401,9 @@ export default function FieldMapViewport({
   }
 
   function zoomAt(base: FieldMapCamera, source: FieldMapPoint, destination: FieldMapPoint, multiplier: number) {
-    cancelInertia(); cancelFocus();
-    const minimum = Math.min(viewport.width / canvas.width, viewport.height / canvas.height) / 8;
-    const maximum = Math.max(viewport.width / canvas.width, viewport.height / canvas.height) * 24;
-    const scale = Math.max(minimum, Math.min(maximum, base.scale * multiplier));
+    cancelInertia(); cancelFocus(); clearLocateOverview();
+    const { minScale, maxScale } = scaleBounds();
+    const scale = Math.max(minScale, Math.min(maxScale, base.scale * multiplier));
     scrollToCamera(moveFieldMapCamera(base, source, destination, scale));
   }
 
@@ -290,6 +415,7 @@ export default function FieldMapViewport({
   const wheelZoom = useRef<(event: WheelEvent) => void>(undefined);
   wheelZoom.current = event => {
     cancelInertia();
+    cancelPendingLocateTap();
     if (!active || !viewport.width || !viewport.height || !event.deltaY || pointers.current.size) return;
     event.preventDefault();
     gestureAnchor.current = currentAnchor();
@@ -325,9 +451,17 @@ export default function FieldMapViewport({
     if (!active || !node) return;
     const clearOutside = (event: Event) => {
       cancelInertia();
-      if (event.composedPath().includes(node)) return;
-      if (event.type === 'pointerdown') { cancelFocus(); clearTap(); }
-      else if (pendingTap.current && !pendingTap.current.booth) clearTap();
+      const path = event.composedPath();
+      if (path.includes(node)) return;
+      if (event.type === 'pointerdown') {
+        cancelFocus();
+        clearTap();
+        if (!locateButtonRef.current || !path.includes(locateButtonRef.current)) {
+          cancelPendingLocateTap();
+        }
+      } else if (pendingTap.current && !pendingTap.current.booth) {
+        clearTap();
+      }
     };
     node.ownerDocument.addEventListener('pointerdown', clearOutside, true);
     node.ownerDocument.addEventListener('focusin', clearOutside, true);
@@ -339,16 +473,31 @@ export default function FieldMapViewport({
       node.ownerDocument.removeEventListener('visibilitychange', cancelInertia);
       node.ownerDocument.defaultView?.removeEventListener('blur', cancelInertia);
     };
-  }, [active, clearTap, cancelFocus, cancelInertia]);
+  }, [active, clearTap, cancelFocus, cancelInertia, cancelPendingLocateTap]);
 
   useLayoutEffect(() => () => {
     cancelInertia(); cancelFocus();
     clearTap();
+    cancelLocateGesture();
     clearTimeout(hold.current);
     press.current = undefined;
     pinch.current = undefined;
     pointers.current.clear();
-  }, [active, map.id, clearTap, cancelFocus, cancelInertia]);
+  }, [active, map.id, clearTap, cancelFocus, cancelInertia, cancelLocateGesture]);
+
+  useEffect(() => {
+    locateState.current = createLocateGestureState();
+    setLocateInOverview(false);
+  }, [map.id]);
+
+  // Cancel any delayed single-tap locate when external navigation/focus/route state changes
+  // so a stale callback from an earlier render cannot reopen a previous route stop.
+  // Depend on the primitive `routeStopKey` (not callback identity) so unrelated parent re-renders
+  // during the 240ms double-tap window never silently drop a locate tap.
+  const hasRouteLocate = Boolean(onLocateCurrentRouteStop);
+  useEffect(() => {
+    cancelPendingLocateTap();
+  }, [active, map.id, focusCode, focusRevision, resetRevision, routeStopAlreadyOpen, hasRouteLocate, routeStopKey, cancelPendingLocateTap]);
 
   function boothAt(event: PointerEvent<HTMLDivElement>): BoothTarget | undefined {
     if (!(event.target instanceof Element)) return;
@@ -393,7 +542,7 @@ export default function FieldMapViewport({
   }
 
   function start(event: PointerEvent<HTMLDivElement>) {
-    cancelInertia(); cancelFocus();
+    cancelInertia(); cancelFocus(); cancelPendingLocateTap();
     if (!active || event.button !== 0 || !viewport.width || !viewport.height || pointers.current.size >= 2 || press.current?.phase === 'held') return;
     event.preventDefault();
     gestureAnchor.current = currentAnchor();
@@ -532,24 +681,208 @@ export default function FieldMapViewport({
   }, [cancelInertia]);
 
   function stepZoom(multiplier: number) {
+    cancelPendingLocateTap();
     actions.current.onMapInteraction?.();
     const anchor = currentAnchor();
     gestureAnchor.current = anchor;
     zoomAt(liveCamera.current, anchor, anchor, multiplier);
   }
 
-  function locate(trigger: HTMLButtonElement) {
+  function buildLocateContext(cameraOverride = liveCamera.current): LocateGestureContext {
+    const { minScale, maxScale } = scaleBounds();
+    return {
+      camera: cameraOverride,
+      viewport,
+      canvas,
+      anchor: currentAnchor(),
+      targetPoint: { x: canvas.width * layout.focus.x, y: canvas.height * layout.focus.y },
+      defaultScale,
+      minScale,
+      maxScale,
+    };
+  }
+
+  function runLocateSingleClick(trigger: HTMLButtonElement) {
     cancelInertia();
     actions.current.onMapInteraction?.();
-    if (onLocateCurrentRouteStop) {
+    clearLocateSingleTimer();
+    if (onLocateCurrentRouteStop && !routeStopAlreadyOpen) {
       clearTap();
+      clearLocateOverview();
+      locateState.current = { ...locateState.current, pendingTapAt: undefined, pendingTapCamera: undefined };
       onLocateCurrentRouteStop(trigger);
+      return;
+    }
+    const result = resolveLocateSingleClick(locateState.current, buildLocateContext());
+    locateState.current = result.state;
+    setLocateInOverview(false);
+    if (result.phase !== 'noop') flyTo(result.target);
+  }
+
+  const runLocateSingleClickRef = useRef(runLocateSingleClick);
+  runLocateSingleClickRef.current = runLocateSingleClick;
+
+  function runLocateDoubleClick(preFirstTapCamera?: FieldMapCamera) {
+    cancelInertia();
+    actions.current.onMapInteraction?.();
+    clearLocateSingleTimer();
+    clearTap();
+    const result = resolveLocateDoubleClick(locateState.current, buildLocateContext(), preFirstTapCamera);
+    locateState.current = result.state;
+    setLocateInOverview(result.mode === 'overview');
+    flyTo(result.target);
+  }
+
+  function startLocateJoystickLoop(button: HTMLButtonElement) {
+    if (locateJoystickFrame.current !== undefined) return;
+    locateJoystickLastAt.current = performance.now();
+    const stepFrame = (now: number) => {
+      const session = locateSession.current;
+      if (!session || !session.dragging || locateDragModeRef.current !== 'joystick' || !interactionAvailable(button)) {
+        locateJoystickFrame.current = undefined;
+        locateJoystickLastAt.current = 0;
+        return;
+      }
+      const dtMs = now - locateJoystickLastAt.current;
+      locateJoystickLastAt.current = now;
+      const next = stepLocateJoystickCamera(
+        liveCamera.current,
+        session.dx,
+        session.dy,
+        dtMs,
+        gestureAnchor.current,
+        canvasRef.current,
+        locateDockSideRef.current,
+      );
+      if (next !== liveCamera.current) place(next);
+      locateJoystickFrame.current = requestAnimationFrame(stepFrame);
+    };
+    locateJoystickFrame.current = requestAnimationFrame(stepFrame);
+  }
+
+  function handleLocatePointerDown(event: PointerEvent<HTMLButtonElement>) {
+    if (!active || !measured || event.button !== 0 || locateSession.current) return;
+    event.stopPropagation();
+    cancelInertia();
+    const button = event.currentTarget;
+    try { button.setPointerCapture(event.pointerId); }
+    catch { /* Synthetic or already-released pointers may not support capture. */ }
+    gestureAnchor.current = currentAnchor();
+    const startCamera = { ...liveCamera.current };
+    locateSession.current = createLocatePointerSession(
+      event.pointerId,
+      { x: event.clientX, y: event.clientY },
+      startCamera,
+    );
+    const tap = recordLocateTapStart(locateState.current, startCamera, event.timeStamp);
+    locateState.current = tap.state;
+    if (tap.kind === 'double') {
+      clearLocateSingleTimer();
+      locatePendingDoubleCamera.current = tap.preFirstTapCamera;
     } else {
-      flyTo(locateFieldMap(layout, defaultScale, currentAnchor()));
+      locatePendingDoubleCamera.current = undefined;
     }
   }
 
-  const locateLabel = onLocateCurrentRouteStop ? '定位当前路线摊位' : '恢复默认缩放';
+  function handleLocatePointerMove(event: PointerEvent<HTMLButtonElement>) {
+    const current = locateSession.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    const next = advanceLocatePointerDrag(current, { x: event.clientX, y: event.clientY });
+    locateSession.current = next;
+    if (!next.dragging) return;
+
+    const button = event.currentTarget;
+    if (!current.dragging) {
+      clearLocateSingleTimer();
+      clearTap();
+      cancelFocus();
+      cancelInertia();
+      clearLocateOverview();
+      locatePendingDoubleCamera.current = undefined;
+      locateState.current = { ...locateState.current, pendingTapAt: undefined, pendingTapCamera: undefined };
+      suppressReleaseClick(button, event.pointerId, event.pointerType, 'drag');
+      actions.current.onMapInteraction?.();
+      setLocateDragActive(locateDragMode);
+    }
+
+    if (locateDragMode === 'joystick') {
+      const velocity = computeLocateJoystickVelocity(next.dx, next.dy, locateDockSide);
+      button.style.setProperty('--locate-joy-x', `${velocity.visualOffset.x.toFixed(2)}px`);
+      button.style.setProperty('--locate-joy-y', `${velocity.visualOffset.y.toFixed(2)}px`);
+      startLocateJoystickLoop(button);
+    } else {
+      const { minScale, maxScale } = scaleBounds();
+      const zoomed = computeLocateZoomCamera(
+        next.startCamera,
+        next.dy,
+        gestureAnchor.current,
+        canvas,
+        minScale,
+        maxScale,
+      );
+      button.style.setProperty('--locate-joy-x', '0px');
+      button.style.setProperty('--locate-joy-y', `${zoomed.visualOffsetY.toFixed(2)}px`);
+      place(zoomed.camera);
+    }
+  }
+
+  function finishLocatePointer(event: PointerEvent<HTMLButtonElement>, cancelled: boolean) {
+    const session = locateSession.current;
+    if (!session || session.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    locateSession.current = undefined;
+    stopLocateJoystick();
+    clearLocateVisualOffset();
+    setLocateDragActive('idle');
+    const button = event.currentTarget;
+    if (button.hasPointerCapture?.(event.pointerId)) {
+      try { button.releasePointerCapture(event.pointerId); }
+      catch { /* Pointer capture may already have ended. */ }
+    }
+    const pendingDouble = locatePendingDoubleCamera.current;
+    locatePendingDoubleCamera.current = undefined;
+
+    if (session.dragging || session.suppressClick) {
+      locateSuppressedAt.current = event.timeStamp;
+      if (cancelled) suppressReleaseClick(button, event.pointerId, event.pointerType, 'released');
+      return;
+    }
+    if (cancelled) {
+      clearLocateSingleTimer();
+      locateState.current = { ...locateState.current, pendingTapAt: undefined, pendingTapCamera: undefined };
+      return;
+    }
+
+    locateSuppressedAt.current = event.timeStamp;
+    if (pendingDouble) {
+      runLocateDoubleClick(pendingDouble);
+      return;
+    }
+
+    clearLocateSingleTimer();
+    locateSingleTimer.current = setTimeout(() => {
+      locateSingleTimer.current = undefined;
+      if (!interactionAvailable(button)) return;
+      runLocateSingleClickRef.current(button);
+    }, LOCATE_DOUBLE_TAP_DELAY_MS);
+  }
+
+  function handleLocateClick(event: ReactMouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    if (event.detail === 0) {
+      runLocateSingleClick(event.currentTarget);
+      return;
+    }
+    if (shouldSuppressLocateClick(locateSuppressedAt.current, event.timeStamp)) return;
+    runLocateSingleClick(event.currentTarget);
+  }
+
+  const locateLabel = onLocateCurrentRouteStop && !routeStopAlreadyOpen
+    ? '定位当前路线摊位（双击全景，按住拖动）'
+    : locateInOverview
+      ? '双击恢复视角或单击定位'
+      : '定位并切换缩放（双击全景，按住拖动）';
   const measured = viewport.width > 0 && viewport.height > 0;
   const labelViewport = measured
     ? computeBufferedLabelViewport(labelViewportRef.current, camera, viewport, canvas)
@@ -587,22 +920,41 @@ export default function FieldMapViewport({
       const isTop = corner === 'top-left' || corner === 'top-right';
       const isRight = corner === 'bottom-right' || corner === 'top-right';
       const controls = hasControls && <div className="field-map-camera-controls" role="group" aria-label="地图工具"
-        data-map-float-top={isTop || undefined}>
+        data-map-float-top={isTop || undefined} data-no-swipe="" data-locate-drag={locateDragActive !== 'idle' ? locateDragActive : undefined}>
         {showZoomButtons && <>
           <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
           <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
         </>}
-        <button type="button" title={locateLabel} aria-label={locateLabel} onClick={event => locate(event.currentTarget)}><LocateFixed size={18} /></button>
+        <button
+          ref={locateButtonRef}
+          type="button"
+          className="field-map-locate-button"
+          title={locateLabel}
+          aria-label={locateLabel}
+          data-no-swipe=""
+          data-locate-drag={locateDragActive !== 'idle' ? locateDragActive : undefined}
+          data-locate-overview={locateInOverview ? 'true' : undefined}
+          onPointerDown={handleLocatePointerDown}
+          onPointerMove={handleLocatePointerMove}
+          onPointerUp={event => finishLocatePointer(event, false)}
+          onPointerCancel={event => finishLocatePointer(event, true)}
+          onLostPointerCapture={event => { if (event.target === event.currentTarget) finishLocatePointer(event, true); }}
+          onClick={handleLocateClick}
+          onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); }}
+          onContextMenu={event => event.preventDefault()}
+        >
+          <LocateFixed size={18} />
+        </button>
       </div>;
       const nav = hasRouteNav && routeNav && <div className="field-map-route-nav" role="group" aria-label="切换路线摊位" data-no-swipe="">
         <button type="button" title="上一摊" aria-label="上一摊"
           disabled={routeNav.disabled || !routeNav.canPrev}
-          onClick={() => { actions.current.onMapInteraction?.(); routeNav.onPrev(); }}>
+          onClick={() => { cancelPendingLocateTap(); actions.current.onMapInteraction?.(); routeNav.onPrev(); }}>
           <ChevronLeft size={20} aria-hidden="true" />
         </button>
         <button type="button" title="下一摊" aria-label="下一摊"
           disabled={routeNav.disabled || !routeNav.canNext}
-          onClick={() => { actions.current.onMapInteraction?.(); routeNav.onNext(); }}>
+          onClick={() => { cancelPendingLocateTap(); actions.current.onMapInteraction?.(); routeNav.onNext(); }}>
           <ChevronRight size={20} aria-hidden="true" />
         </button>
       </div>;
