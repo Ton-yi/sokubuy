@@ -81,11 +81,12 @@ function pageFromHash(): Page {
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (workspaceRoute(hash)) return 'environment';
   if (teamMapsLocation(hash)) return 'team-maps';
-  if (hash === '#field' || eventFieldLocation(hash)) return 'field';
+  const baseHash = hash.split('?')[0];
+  if (baseHash === '#field' || eventFieldLocation(hash)) return 'field';
   if (taskManagementLocation(hash)) return 'task-management';
-  if (hash === '#fixture') return 'fixture';
-  if (hash === '#map-editor') return 'map-editor';
-  return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'environment';
+  if (baseHash === '#fixture') return 'fixture';
+  if (baseHash === '#map-editor') return 'map-editor';
+  return navigation.find(item => `#${item.id}` === baseHash)?.id ?? 'environment';
 }
 
 export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){

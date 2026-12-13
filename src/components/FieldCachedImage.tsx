@@ -1,26 +1,32 @@
 import { useEffect, useMemo, useRef, useState, type ImgHTMLAttributes } from 'react';
-import { fetchFieldImageBlob, fieldExternalImageAge, fieldImageBytes, fieldImageResourceKey, fieldPrivateImageAge, openFieldImageBlob, type FieldImageResource } from '../lib/field-image-bytes.ts';
+import { DirectImageFallback, fetchFieldImageBlob, fieldExternalImageAge, fieldImageBytes, fieldImageResourceKey, fieldPrivateImageAge, openFieldImageBlob, type FieldImageResource } from '../lib/field-image-bytes.ts';
+import { FIELD_MEDIA_LOCAL_URL_PREFIX } from '../lib/field-image-gallery.ts';
 import { signFieldMediaPaths } from '../lib/field-media-cache.ts';
 
-class DirectImageFallback extends Error {}
+function isLocalPlaceholderUrl(url?: string): boolean {
+  return Boolean(url && url.startsWith(FIELD_MEDIA_LOCAL_URL_PREFIX));
+}
 
 type Props = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'resource' | 'onError'> & {
-  src: string; resource?: FieldImageResource; onError?: () => void;
+  src?: string; resource?: FieldImageResource; onError?: () => void;
 };
 
 /** Keep native img sizing, decoding, and error behavior while sharing the response body. */
 export default function FieldCachedImage({ src, resource, onError, loading, ...attributes }: Props) {
-  const cacheKey = resource && fieldImageResourceKey(resource, src);
+  const safeSrc = isLocalPlaceholderUrl(src) ? undefined : src;
+  const cacheKey = resource && fieldImageResourceKey(resource, safeSrc);
   const { client, teamId, eventId, userId } = resource?.scope ?? {};
   const { bucket, path } = resource ?? {};
   const request = useMemo(() => {
     if (!client || !teamId || !eventId || !userId || !cacheKey) return;
-    return { scope: { client, teamId, eventId, userId }, key: cacheKey, bucket, path, src };
-  }, [client, teamId, eventId, userId, cacheKey, bucket, path, src]);
+    return { scope: { client, teamId, eventId, userId }, key: cacheKey, bucket, path, src: safeSrc, token: src };
+  }, [client, teamId, eventId, userId, cacheKey, bucket, path, safeSrc, src]);
   const ref = useRef<HTMLImageElement>(null);
   const failure = useRef(onError);
   failure.current = onError;
-  const [result, setResult] = useState<{ request: typeof request; url: string; direct?: string }>();
+  const [result, setResult] = useState<{ request: typeof request; url: string; direct?: string; fromCache?: boolean }>();
+  const [recovery, setRecovery] = useState<{ request: typeof request; count: number }>();
+  const recoverCount = recovery && recovery.request === request ? recovery.count : 0;
   const current = request && request === result?.request ? result : undefined;
 
   useEffect(() => {
@@ -31,35 +37,36 @@ export default function FieldCachedImage({ src, resource, onError, loading, ...a
     const signal = controller.signal;
     async function load() {
       if (!request) return;
-      const { scope, key, bucket, path, src } = request;
-      let url = src;
+      const { scope, key, bucket, path, src: fallbackSrc } = request;
+      let directUrl = bucket && path ? undefined : fallbackSrc;
       try {
-        if (bucket && path) {
-          // A new login/page needs a current storage grant even on a durable byte hit.
-          const grants = await signFieldMediaPaths(scope, bucket, [path], signal);
-          const granted = grants.get(path);
-          if (!granted) throw new Error('当前账号无法查看图片。');
-          url = granted;
-        }
-        signal.throwIfAborted();
-      } catch {
-        if (!signal.aborted) failure.current?.();
-        return;
-      }
-      try {
-        const blob = await fieldImageBytes(scope.client).read(scope, key, path ? fieldPrivateImageAge : fieldExternalImageAge,
+        const blob = await fieldImageBytes(scope.client).read(
+          scope,
+          key,
+          path ? fieldPrivateImageAge : fieldExternalImageAge,
           async active => {
-            try { return await fetchFieldImageBlob(url, active, !path); }
-            catch (error) { active.throwIfAborted(); throw new DirectImageFallback(String(error)); }
-          });
+            let downloadUrl = directUrl;
+            if (bucket && path) {
+              const grants = await signFieldMediaPaths(scope, bucket, [path], active);
+              const granted = grants.get(path);
+              if (!granted) throw new Error('当前账号无法查看图片。');
+              downloadUrl = granted;
+              directUrl = granted;
+            }
+            if (!downloadUrl) throw new Error('图片地址不可用。');
+            active.throwIfAborted();
+            try { return await fetchFieldImageBlob(downloadUrl, active, !path); }
+            catch (error) { active.throwIfAborted(); throw new DirectImageFallback(downloadUrl, String(error)); }
+          },
+        );
         if (signal.aborted) return;
         view = openFieldImageBlob(blob);
-        setResult({ request, url: view.url, direct: url });
+        setResult({ request, url: view.url, direct: directUrl, fromCache: true });
       } catch (error) {
         // External servers can permit embedding without CORS, and large images are
-        // streamed directly by the browser. Only use the URL authorized above.
+        // streamed directly by the browser. Only use an authorized URL.
         if (!signal.aborted) {
-          if (error instanceof DirectImageFallback) setResult({ request, url });
+          if (error instanceof DirectImageFallback && error.url) setResult({ request, url: error.url, fromCache: false });
           else failure.current?.();
         }
       }
@@ -71,13 +78,20 @@ export default function FieldCachedImage({ src, resource, onError, loading, ...a
       observer.observe(ref.current);
     } else void load();
     return () => { controller.abort(); observer?.disconnect(); view?.release(); };
-  }, [request, loading]);
+  }, [request, loading, recoverCount]);
 
-  return <img {...attributes} ref={ref} loading={loading} src={request ? current?.url : src}
+  return <img {...attributes} ref={ref} loading={loading} src={request ? current?.url : safeSrc}
     onError={() => {
-      if (current?.direct && request) {
-        void fieldImageBytes(request.scope.client).clear(request.scope, request.key);
-        setResult({ request, url: current.direct });
+      if (current?.fromCache && request && recoverCount === 0) {
+        const activeRequest = request;
+        if (current.direct) {
+          void fieldImageBytes(activeRequest.scope.client).clear(activeRequest.scope, activeRequest.key);
+          setResult({ request: activeRequest, url: current.direct, fromCache: false });
+        } else {
+          void fieldImageBytes(activeRequest.scope.client).clear(activeRequest.scope, activeRequest.key).finally(() => {
+            setRecovery({ request: activeRequest, count: 1 });
+          });
+        }
       } else failure.current?.();
     }} />;
 }

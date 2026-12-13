@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { CloudDemandTask, FieldDemandImage } from './cloud-demand.ts';
 import type { FieldImageResource } from './field-image-bytes.ts';
 import { fieldMediaCache, fieldMediaPathKey } from './field-media-cache.ts';
-import { withFieldRequestDeadline } from './field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from './field-task-images.ts';
-import { signDemandImages, type FieldTaskLocationScope } from './field-task-location.ts';
+import type { FieldTaskLocationScope } from './field-task-location.ts';
+
+export const FIELD_MEDIA_LOCAL_URL_PREFIX = 'field-media://';
+const DEMAND_IMAGE_BUCKET = 'stallrun-demand-images';
+
+export function fieldMediaLocalUrl(bucket: string, path: string, attempt = 0): string {
+  return `${FIELD_MEDIA_LOCAL_URL_PREFIX}${bucket}/${encodeURIComponent(path)}${attempt > 0 ? `#retry=${attempt}` : ''}`;
+}
 
 export type FieldImageGalleryKind = 'catalog' | 'booth' | 'product' | 'actual' | 'note';
 export type FieldImageGalleryEntry = {
@@ -42,40 +48,31 @@ export function buildFieldImageGallery(rows: readonly CloudDemandTask[]): FieldI
   return [...entries('catalog', '品书图', catalog), ...entries('booth', '摊位图', booths)];
 }
 
-type SignedImages = { key: string; client: FieldTaskLocationScope['client']; urls: Map<string, string> };
-
 export function useFieldImageSource({ client, teamId, eventId, userId }: FieldTaskLocationScope, entries: readonly FieldImageGalleryEntry[]) {
   const [attempt, setAttempt] = useState(0);
-  const [signed, setSigned] = useState<SignedImages>();
   const pathsKey = useMemo(() => JSON.stringify([...new Set(entries.flatMap(
     ({ image }) => image.path ? [image.path] : [],
   ))].sort()), [entries]);
-  const key = JSON.stringify([teamId, eventId, userId, pathsKey, attempt]);
   const cache = fieldMediaCache({ client, teamId, eventId, userId }).urls;
-  const available = signed?.client === client && signed.key === key ? signed.urls : undefined;
-
-  useEffect(() => {
-    const paths = JSON.parse(pathsKey) as string[];
-    if (!paths.length) return;
-    const request = new AbortController();
-    const images = paths.map(path => ({ path, url: '', alt: '' }));
-    void withFieldRequestDeadline(request.signal, signal => signDemandImages({ client, teamId, eventId, userId }, images, signal))
-      .then(result => {
-        if (!request.signal.aborted) setSigned({ key, client, urls: new Map(result.flatMap(({ path, url }) => path && url ? [[path, url]] : [])) });
-      }, () => {
-        if (!request.signal.aborted) setSigned({ key, client, urls: new Map() });
-      });
-    return () => request.abort();
-  }, [client, teamId, eventId, userId, key, pathsKey]);
 
   const images = useMemo(() => entries.map(({ id, kind, label, image }): FieldImageSource => {
-    const url = image.path ? (available?.get(image.path) ?? cache.peek(fieldMediaPathKey('stallrun-demand-images', image.path))) : image.url || undefined;
-    const loading = Boolean(image.path && !url && !available);
-    const resource = { scope: { client, teamId, eventId, userId }, bucket: 'stallrun-demand-images', path: image.path };
-    return { id, kind, label, resource, alt: image.alt || label, url, loading, failed: !loading && !url };
-  }), [entries, available, cache, client, teamId, eventId, userId]);
+    const resource: FieldImageResource = {
+      scope: { client, teamId, eventId, userId },
+      bucket: DEMAND_IMAGE_BUCKET,
+      path: image.path,
+    };
+    if (image.path) {
+      // Expose a stable local-first sentinel URL so mounted views render FieldCachedImage
+      // immediately from RAM/IndexedDB without waiting on a signing round-trip.
+      const url = fieldMediaLocalUrl(DEMAND_IMAGE_BUCKET, image.path, attempt);
+      return { id, kind, label, resource, alt: image.alt || label, url, loading: false, failed: false };
+    }
+    const url = image.url || undefined;
+    return { id, kind, label, resource, alt: image.alt || label, url, loading: false, failed: !url };
+  }), [entries, attempt, client, teamId, eventId, userId]);
+
   const retry = useCallback(() => {
-    cache.forget((JSON.parse(pathsKey) as string[]).map(path => fieldMediaPathKey('stallrun-demand-images', path)));
+    cache.forget((JSON.parse(pathsKey) as string[]).map(path => fieldMediaPathKey(DEMAND_IMAGE_BUCKET, path)));
     setAttempt(previous => previous + 1);
   }, [cache, pathsKey]);
   return { images, retry };

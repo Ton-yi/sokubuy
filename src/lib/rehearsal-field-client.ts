@@ -1,0 +1,3407 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { CloudDemandTask, DemandPriority } from './cloud-demand.ts';
+import type { EventDayHours } from './event-calendar.ts';
+import type { EventMapLocation, EventMapRow } from './event-maps.ts';
+import {
+  fieldBoothProductGroups,
+  suggestedPurchasePrice,
+} from './field-booth-todos.ts';
+import type {
+  BoothPaidSource,
+  BoothProductEdit,
+  BoothPurchaseAllocation,
+  BoothPurchaseOutcome,
+  BoothPurchaseSummary,
+} from './field-booth-purchase.ts';
+import type { FieldBoothAction } from './field-booth-actions.ts';
+import type { FieldChatMessage, FieldChatRoom } from './field-chat.ts';
+import type { FieldChatBoothCatalogEntry } from './field-chat-booth-catalog.ts';
+import type { FieldDeferral, FieldDeferralAudience, FieldDeferralResolution, FieldDeferralSnapshot } from './field-deferrals.ts';
+import type { FormalCommand, FormalDay, FormalProposal, FormalReport, FormalVersionSummary } from './field-formal-settlement.ts';
+import { fieldJoinedBooths } from './field-joined-booths.ts';
+import type { FieldLocationMark, FieldMarkTarget } from './field-marks.ts';
+import type { FieldMarkCommand, FieldMarkCommandScope } from './field-mark-commands.ts';
+import type { FieldOperation, FieldOperationsSnapshot, FieldTaskState } from './field-operations.ts';
+import type { FieldVenueMark } from './field-presence.ts';
+import type { ReconciliationCommand, ReconciliationLine, ReconciliationReport } from './field-reconciliation.ts';
+import type { FieldRouteArrowStyle } from './field-route-arrow-style.ts';
+import type { FieldSavedRoute } from './field-route-library.ts';
+import type { FieldSyncWatermarks } from './field-sync-watermarks.ts';
+import type { TaskActivityEntry, TaskActivityKind } from './field-task-activity-log.ts';
+import type { FieldTaskComment } from './field-task-comments.ts';
+import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from './task-entry.ts';
+import { formatJoinedBoothCode } from './task-entry-booth.ts';
+import type { PrivateRehearsal } from './private-rehearsal.ts';
+import {
+  createInitialRehearsalState,
+  createPrivateRehearsalDataset,
+  createRehearsalDatasetMeta,
+  REHEARSAL_DAY_1,
+  REHEARSAL_IDS,
+  type RehearsalDatasetMeta,
+  type RehearsalFieldActivity,
+  type RehearsalPersistedState,
+} from './rehearsal-field-dataset.ts';
+
+export const REHEARSAL_STATE_STORAGE_KEY = 'sokubuy.rehearsal-field-state.v1';
+export const MAX_REHEARSAL_INLINE_UPLOAD_BYTES = 512 * 1024;
+
+export type RehearsalFieldSandbox = {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  eventId: string;
+  location: EventMapLocation;
+  maps: EventMapRow[];
+  eventDays: string[];
+  eventDayHours: EventDayHours[];
+  getActivity: (mapId: string) => RehearsalFieldActivity | undefined;
+  reset: () => void;
+  clearIndexedDb: () => Promise<void>;
+};
+
+type RpcError = { code: string; message: string };
+type QueryResult<T = unknown> = { data: T; error: RpcError | null; count?: number | null };
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() { return store.size; },
+    clear() { store.clear(); },
+    getItem(key: string) { return store.has(key) ? store.get(key)! : null; },
+    key(index: number) { return [...store.keys()][index] ?? null; },
+    removeItem(key: string) { store.delete(key); },
+    setItem(key: string, value: string) { store.set(String(key), String(value)); },
+  };
+}
+
+function defaultStorage(): Storage {
+  if (typeof window !== 'undefined') {
+    try {
+      return window.localStorage;
+    } catch {
+      // Fallback when localStorage is blocked by browser privacy settings.
+    }
+  }
+  return createMemoryStorage();
+}
+
+function generateUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID().toLowerCase();
+  }
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function nextRevisionString(value: string): string {
+  return /^\d+$/.test(value) ? (BigInt(value) + 1n).toString() : '2';
+}
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function decodeDataUrlToBlob(dataUrl: string, fallbackType: string): Blob {
+  const match = /^data:([^;,]+)?(?:;(base64))?,([\s\S]*)$/i.exec(dataUrl);
+  if (!match) return new Blob([], { type: fallbackType });
+  const mime = match[1] || fallbackType || 'application/octet-stream';
+  if (match[2]) {
+    if (typeof Buffer !== 'undefined') {
+      const buf = Buffer.from(match[3], 'base64');
+      return new Blob([new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)], { type: mime });
+    }
+    const binary = atob(match[3]);
+    const arr = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) arr[i] = binary.charCodeAt(i);
+    return new Blob([arr], { type: mime });
+  }
+  return new Blob([decodeURIComponent(match[3])], { type: mime });
+}
+
+const REHEARSAL_IDB_STORES: readonly { dbName: string; stores: readonly string[] }[] = [
+  { dbName: 'stallrun-outbox-v1', stores: ['operations', 'sequences', 'chatImages', 'commentImages'] },
+  { dbName: 'stallrun-booth-purchase-drafts', stores: ['drafts', 'photos'] },
+  { dbName: 'stallrun-field-image-bytes', stores: ['metadata', 'images'] },
+  { dbName: 'sokubuy-event-map-geometry-cache', stores: ['snapshots'] },
+];
+
+function recordMatchesMarkers(key: unknown, value: unknown, markers: readonly string[]): boolean {
+  const candidates: string[] = [];
+  if (typeof key === 'string') candidates.push(key);
+  else if (Array.isArray(key)) {
+    for (const part of key) if (typeof part === 'string') candidates.push(part);
+  }
+  if (value && typeof value === 'object') {
+    const row = value as Record<string, unknown>;
+    for (const field of ['key', 'scope', 'id', 'eventId', 'teamId', 'userId', 'mapScope']) {
+      if (typeof row[field] === 'string') candidates.push(row[field] as string);
+    }
+  }
+  return candidates.some(text => markers.some(marker => text.includes(marker)));
+}
+
+async function purgeExistingIdbStores(dbName: string, storeNames: readonly string[], markers: readonly string[]): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    if (typeof indexedDB.databases === 'function') {
+      const existing = await indexedDB.databases();
+      if (!existing.some(entry => entry.name === dbName && (entry.version ?? 0) > 0)) return;
+    }
+  } catch {
+    // Fall through to guarded open when indexedDB.databases() is unavailable.
+  }
+
+  let db: IDBDatabase | null = null;
+  try {
+    db = await new Promise<IDBDatabase | null>(resolve => {
+      const request = indexedDB.open(dbName);
+      let aborted = false;
+      request.onupgradeneeded = () => {
+        // Never create an empty schema-less database that wasn't initialized by the app.
+        aborted = true;
+        try { request.transaction?.abort(); } catch { /* ignore */ }
+      };
+      request.onsuccess = () => {
+        if (aborted) {
+          request.result.close();
+          resolve(null);
+        } else {
+          resolve(request.result);
+        }
+      };
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    });
+    if (!db) return;
+
+    const targetStores = storeNames.filter(name => db!.objectStoreNames.contains(name));
+    if (!targetStores.length) return;
+
+    await new Promise<void>(resolve => {
+      const tx = db!.transaction(targetStores, 'readwrite');
+      for (const storeName of targetStores) {
+        const store = tx.objectStore(storeName);
+        const cursorReq = store.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) return;
+          if (recordMatchesMarkers(cursor.key, cursor.value, markers)) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // Ignore restricted IndexedDB environments.
+  } finally {
+    db?.close();
+  }
+}
+
+export async function clearRehearsalIndexedDbStores(
+  markers: readonly string[] = [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf],
+): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  await Promise.allSettled(
+    REHEARSAL_IDB_STORES.map(({ dbName, stores }) => purgeExistingIdbStores(dbName, stores, markers)),
+  );
+}
+
+export function resetRehearsalFieldState(
+  storage?: Storage,
+  options?: { storageKey?: string; markers?: readonly string[] },
+): void {
+  const target = storage ?? defaultStorage();
+  const storageKey = options?.storageKey ?? REHEARSAL_STATE_STORAGE_KEY;
+  const markers = options?.markers ?? [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf];
+  try {
+    target.removeItem(storageKey);
+    // Also remove rehearsal-scoped auxiliary caches (route migration markers, notice cursors, purchase recovery, reminders).
+    const toRemove: string[] = [];
+    for (let i = 0; i < target.length; i++) {
+      const key = target.key(i);
+      if (!key) continue;
+      if (markers.some(marker => key.includes(marker))) {
+        toRemove.push(key);
+      }
+    }
+    for (const key of toRemove) target.removeItem(key);
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  if (typeof indexedDB !== 'undefined' && (storage === undefined || (typeof window !== 'undefined' && storage === window.localStorage))) {
+    void clearRehearsalIndexedDbStores(markers);
+  }
+}
+
+export function stripRehearsalResetParam(loc: { pathname: string; search: string; hash: string }): string | null {
+  let changed = false;
+
+  const searchParams = new URLSearchParams(loc.search);
+  if (searchParams.has('reset')) {
+    searchParams.delete('reset');
+    changed = true;
+  }
+  const nextSearch = searchParams.size ? `?${searchParams.toString()}` : '';
+
+  let nextHash = loc.hash;
+  const hashQueryIndex = loc.hash.indexOf('?');
+  if (hashQueryIndex >= 0) {
+    const hashBase = loc.hash.slice(0, hashQueryIndex);
+    const hashParams = new URLSearchParams(loc.hash.slice(hashQueryIndex + 1));
+    if (hashParams.has('reset')) {
+      hashParams.delete('reset');
+      changed = true;
+      nextHash = hashParams.size ? `${hashBase}?${hashParams.toString()}` : hashBase;
+    }
+  }
+
+  if (!changed) return null;
+  return `${loc.pathname}${nextSearch}${nextHash}`;
+}
+
+function hydratePersistedState(
+  raw: string | null,
+  createBaseline: () => RehearsalPersistedState,
+  refreshCatalogImages = false,
+): { state: RehearsalPersistedState; raw: string | null } {
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<RehearsalPersistedState>;
+      if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.tasks) && Array.isArray(parsed.taskStates)) {
+        const baseline = createBaseline();
+        const baselineCatalogByTask = refreshCatalogImages
+          ? new Map(baseline.tasks.map(t => [t.taskId, t.catalogImages]))
+          : null;
+        const tasks = baselineCatalogByTask
+          ? parsed.tasks.map(task => {
+            const liveCatalog = baselineCatalogByTask.get(task.taskId);
+            return liveCatalog ? { ...task, catalogImages: liveCatalog } : task;
+          })
+          : parsed.tasks;
+        const presenceByDay = parsed.presenceByDay && typeof parsed.presenceByDay === 'object'
+          ? parsed.presenceByDay
+          : Array.isArray(parsed.presence)
+            ? { [REHEARSAL_DAY_1]: parsed.presence }
+            : baseline.presenceByDay;
+        return {
+          raw,
+          state: {
+            ...baseline,
+            ...parsed,
+            tasks,
+            watermarks: { ...baseline.watermarks, ...(parsed.watermarks ?? {}) },
+            receiptMeta: { ...baseline.receiptMeta, ...(parsed.receiptMeta ?? {}) },
+            presenceByDay,
+            markCommands: parsed.markCommands ?? baseline.markCommands,
+            quickPresets: parsed.quickPresets ?? baseline.quickPresets,
+            appliedOps: parsed.appliedOps ?? {},
+            storageFiles: parsed.storageFiles ?? {},
+          },
+        };
+      }
+    } catch {
+      // Corrupt JSON falls back cleanly to initial seed.
+    }
+  }
+  return { state: createBaseline(), raw: null };
+}
+
+function apportionAmountMinor(totalAmountMinor: number | null, weights: readonly number[]): (number | null)[] {
+  if (totalAmountMinor === null) return weights.map(w => (w === 0 ? 0 : null));
+  const totalWeight = weights.reduce((acc, w) => acc + BigInt(Math.max(0, w)), 0n);
+  if (totalWeight === 0n) return weights.map(() => 0);
+  const totalAmt = BigInt(totalAmountMinor);
+  let accWeight = 0n;
+  let lastAllocated = 0n;
+  return weights.map(w => {
+    const safeW = BigInt(Math.max(0, w));
+    if (safeW === 0n) return 0;
+    accWeight += safeW;
+    const nextAllocated = (totalAmt * accWeight) / totalWeight;
+    const share = Number(nextAllocated - lastAllocated);
+    lastAllocated = nextAllocated;
+    return share;
+  });
+}
+
+function presenceDayKey(day: unknown): string {
+  return typeof day === 'string' && day.trim() ? day.trim() : '__undated__';
+}
+
+type RealtimeListener = {
+  event: string;
+  table?: string;
+  callback: (payload: { eventType: string; new: Record<string, unknown>; old: Record<string, unknown> }) => void;
+};
+
+class MockRealtimeChannel {
+  readonly topic: string;
+  readonly listeners: RealtimeListener[] = [];
+  removed = false;
+  private readonly onRemove: (channel: MockRealtimeChannel) => void;
+
+  constructor(topic: string, onRemove: (channel: MockRealtimeChannel) => void) {
+    this.topic = topic;
+    this.onRemove = onRemove;
+  }
+
+  on(
+    _type: string,
+    filter: { event?: string; table?: string } | ((payload: never) => void),
+    callback?: (payload: { eventType: string; new: Record<string, unknown>; old: Record<string, unknown> }) => void,
+  ): this {
+    if (typeof filter === 'object' && filter && typeof callback === 'function') {
+      this.listeners.push({
+        event: filter.event ?? '*',
+        table: filter.table,
+        callback,
+      });
+    }
+    return this;
+  }
+
+  subscribe(callback?: (status: string, err?: Error) => void): this {
+    queueMicrotask(() => {
+      if (!this.removed) callback?.('SUBSCRIBED');
+    });
+    return this;
+  }
+
+  unsubscribe(): Promise<'ok'> {
+    this.removed = true;
+    this.onRemove(this);
+    return Promise.resolve('ok');
+  }
+}
+
+function createFluentRequest<T>(executor: (signal?: AbortSignal) => Promise<QueryResult<T>> | QueryResult<T>) {
+  let signal: AbortSignal | undefined;
+  let singleMode: 'none' | 'maybeSingle' | 'single' = 'none';
+  let sortColumns: { column: string; ascending: boolean }[] = [];
+  let rangeBounds: [number, number] | undefined;
+  let limitCount: number | undefined;
+  const filters: { op: 'eq' | 'neq' | 'gt' | 'in'; col: string; val: unknown }[] = [];
+
+  const run = async (): Promise<QueryResult<T>> => {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+    }
+    const raw = await executor(signal);
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+    }
+    if (raw.error || !Array.isArray(raw.data)) {
+      if (singleMode === 'maybeSingle' && Array.isArray(raw.data)) {
+        return { ...raw, data: (raw.data[0] ?? null) as T };
+      }
+      return raw;
+    }
+    let rows = [...(raw.data as Record<string, unknown>[])];
+    for (const f of filters) {
+      rows = rows.filter(row => {
+        const value = row[f.col];
+        if (f.op === 'eq') return value === f.val;
+        if (f.op === 'neq') {
+          if (f.val === '{}' && Array.isArray(value)) return value.length > 0;
+          return value !== f.val;
+        }
+        if (f.op === 'gt') return String(value ?? '') > String(f.val ?? '');
+        if (f.op === 'in') return Array.isArray(f.val) && f.val.includes(value);
+        return true;
+      });
+    }
+    const totalCount = rows.length;
+    if (sortColumns.length) {
+      rows.sort((a, b) => {
+        for (const { column, ascending } of sortColumns) {
+          const av = String(a[column] ?? '');
+          const bv = String(b[column] ?? '');
+          const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+          if (cmp !== 0) return ascending ? cmp : -cmp;
+        }
+        return 0;
+      });
+    }
+    if (rangeBounds) rows = rows.slice(rangeBounds[0], rangeBounds[1] + 1);
+    if (limitCount !== undefined) rows = rows.slice(0, limitCount);
+    if (singleMode === 'maybeSingle') {
+      return { data: (rows[0] ?? null) as T, error: null, count: totalCount };
+    }
+    if (singleMode === 'single') {
+      if (!rows.length) return { data: null as T, error: { code: 'PGRST116', message: 'Not found' }, count: 0 };
+      return { data: rows[0] as T, error: null, count: totalCount };
+    }
+    return { data: rows as T, error: null, count: totalCount };
+  };
+
+  const builder = {
+    setHeader(_key: string, _value: string) { return builder; },
+    abortSignal(next: AbortSignal) { signal = next; return builder; },
+    select(_columns?: string, _options?: unknown) { return builder; },
+    eq(col: string, val: unknown) { filters.push({ op: 'eq', col, val }); return builder; },
+    neq(col: string, val: unknown) { filters.push({ op: 'neq', col, val }); return builder; },
+    gt(col: string, val: unknown) { filters.push({ op: 'gt', col, val }); return builder; },
+    in(col: string, val: unknown[]) { filters.push({ op: 'in', col, val }); return builder; },
+    order(column: string, opts?: { ascending?: boolean }) {
+      sortColumns.push({ column, ascending: opts?.ascending !== false });
+      return builder;
+    },
+    range(from: number, to: number) { rangeBounds = [from, to]; return builder; },
+    limit(count: number) { limitCount = count; return builder; },
+    maybeSingle() { singleMode = 'maybeSingle'; return builder; },
+    single() { singleMode = 'single'; return builder; },
+    overrideTypes() { return builder; },
+    then<TResult1 = QueryResult<T>, TResult2 = never>(
+      onfulfilled?: ((value: QueryResult<T>) => TResult1 | PromiseLike<TResult1>) | null,
+      onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+    ) {
+      return run().then(onfulfilled, onrejected);
+    },
+    catch<TResult = never>(onrejected?: ((reason: unknown) => TResult | PromiseLike<TResult>) | null) {
+      return run().catch(onrejected);
+    },
+    finally(onfinally?: (() => void) | null) {
+      return run().finally(onfinally);
+    },
+  };
+  return builder;
+}
+
+export function createRehearsalSupabaseClient(options?: {
+  storage?: Storage;
+  reset?: boolean;
+  privateRehearsal?: PrivateRehearsal;
+}): RehearsalFieldSandbox {
+  const storage = options?.storage ?? defaultStorage();
+  const privateDataset = options?.privateRehearsal ? createPrivateRehearsalDataset(options.privateRehearsal) : null;
+  const meta: RehearsalDatasetMeta = privateDataset ? privateDataset.meta : createRehearsalDatasetMeta();
+  const storageKey = privateDataset ? privateDataset.storageKey : REHEARSAL_STATE_STORAGE_KEY;
+  const resetMarkers = privateDataset
+    ? [meta.eventId]
+    : [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf];
+  const createInitial = () => (privateDataset ? privateDataset.createInitialState() : createInitialRehearsalState(meta));
+
+  if (options?.reset) {
+    resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
+  }
+
+  function safeReadRaw(): string | null {
+    try {
+      return storage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  }
+
+  const refreshCatalogImages = Boolean(privateDataset);
+  const initialHydrated = hydratePersistedState(safeReadRaw(), createInitial, refreshCatalogImages);
+  let state = initialHydrated.state;
+  let loadedStorageRaw = initialHydrated.raw;
+  const blobCache = new Map<string, Blob>();
+  const channels = new Set<MockRealtimeChannel>();
+
+  const hallById = new Map(meta.halls.map(h => [h.hallId, h]));
+  const hallByMapId = new Map(meta.halls.map(h => [h.mapId, h]));
+  const rosterById = new Map(meta.roster.map(m => [m.userId, m]));
+  const selfMember = rosterById.get(meta.userId)!;
+
+  function syncFromStorage() {
+    const currentRaw = safeReadRaw();
+    if (currentRaw === loadedStorageRaw) return;
+    const hydrated = hydratePersistedState(currentRaw, createInitial, refreshCatalogImages);
+    state = hydrated.state;
+    loadedStorageRaw = hydrated.raw;
+  }
+
+  function persist(): boolean {
+    try {
+      const serialized = JSON.stringify(state);
+      storage.setItem(storageKey, serialized);
+      loadedStorageRaw = serialized;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function emitRealtime(table: string, eventType: string, row: Record<string, unknown>) {
+    const active = [...channels];
+    if (!active.length) return;
+    queueMicrotask(() => {
+      for (const ch of active) {
+        if (ch.removed) continue;
+        for (const listener of ch.listeners) {
+          if (listener.table && listener.table !== table) continue;
+          if (listener.event !== '*' && listener.event !== eventType) continue;
+          try {
+            listener.callback({ eventType, new: row, old: {} });
+          } catch {
+            // Ignore listener errors in synthetic broadcast.
+          }
+        }
+      }
+    });
+  }
+
+  function bumpFieldData(commandType = 'field_command') {
+    state.revision += 1;
+    state.watermarks.fieldData = `rehearsal-field-${state.revision}`;
+    emitRealtime('event_changes', 'INSERT', {
+      event_id: meta.eventId,
+      revision: String(state.revision),
+      command_type: commandType,
+    });
+  }
+
+  function bumpMarks() {
+    const n = Number(state.watermarks.marks.split('-').pop() ?? '1') + 1;
+    state.watermarks.marks = `rehearsal-marks-${n}`;
+  }
+
+  function bumpRoutes() {
+    const n = Number(state.watermarks.routes.split('-').pop() ?? '1') + 1;
+    state.watermarks.routes = `rehearsal-routes-${n}`;
+    emitRealtime('field_route_changes', 'INSERT', { event_id: meta.eventId });
+  }
+
+  function bumpDeferrals() {
+    const n = Number(state.watermarks.deferrals.split('-').pop() ?? '1') + 1;
+    state.watermarks.deferrals = `rehearsal-deferrals-${n}`;
+    emitRealtime('field_booth_deferrals', 'UPDATE', { event_id: meta.eventId });
+  }
+
+  function appendActivity(
+    command: string,
+    kind: TaskActivityKind,
+    subjects: TaskActivityEntry['tasks'],
+    actorId = meta.userId,
+  ) {
+    state.activityLog.unshift({
+      revision: String(state.revision),
+      command,
+      kind,
+      occurredAt: new Date().toISOString(),
+      actorName: rosterById.get(actorId)?.displayName ?? selfMember.displayName,
+      tasks: subjects,
+      taskCount: subjects.length,
+    });
+    if (state.activityLog.length > 200) state.activityLog.length = 200;
+  }
+
+  function stateMap(): Map<string, FieldTaskState> {
+    return new Map(state.taskStates.map(s => [s.taskId, s]));
+  }
+
+  function taskMap(): Map<string, CloudDemandTask> {
+    return new Map(state.tasks.map(t => [t.taskId, t]));
+  }
+
+  function syncTaskSummaryFields(task: CloudDemandTask, taskState: FieldTaskState | undefined): CloudDemandTask {
+    if (!taskState) return clone(task);
+    return clone({
+      ...task,
+      taskVersion: taskState.version,
+      executionStatus: taskState.executionStatus,
+      resultStatus: taskState.resultStatus,
+    });
+  }
+
+  function buildFieldSnapshot(): FieldOperationsSnapshot {
+    let remainingCount = 0;
+    let pendingPriceCount = 0;
+    let knownTotal = 0;
+    let allPriced = true;
+    const seenReceipts = new Set<string>();
+
+    for (const taskState of state.taskStates) {
+      if (taskState.executionStatus !== 'done') remainingCount++;
+      if (taskState.boothPurchase) {
+        if (!seenReceipts.has(taskState.boothPurchase.id)) {
+          seenReceipts.add(taskState.boothPurchase.id);
+          if (taskState.boothPurchase.amountMinor !== null) {
+            knownTotal += taskState.boothPurchase.amountMinor;
+          } else if (taskState.boothPurchase.outcome !== 'unavailable') {
+            pendingPriceCount++;
+            allPriced = false;
+          }
+        }
+      } else if (taskState.purchase) {
+        if (taskState.purchase.amountMinor !== null) {
+          knownTotal += taskState.purchase.amountMinor;
+        } else if (taskState.purchase.quantity > 0) {
+          pendingPriceCount++;
+          allPriced = false;
+        }
+      }
+    }
+
+    return {
+      priorityMode: 'five_tier',
+      tasks: clone(state.taskStates),
+      boothExpenses: [],
+      unallocatedItems: clone(state.unallocatedItems),
+      revision: String(state.revision),
+      startsAt: state.startsAt,
+      canWrite: true,
+      canFinalize: true,
+      canManageEvent: true,
+      finalized: state.finalized,
+      frozenDays: clone(state.frozenDays),
+      settlementId: state.settlementId,
+      remainingCount,
+      pendingPriceCount,
+      knownTotalMinor: knownTotal,
+      totalMinor: allPriced ? knownTotal : null,
+    };
+  }
+
+  function buildChatBoothCatalog(): FieldChatBoothCatalogEntry[] {
+    const entries: FieldChatBoothCatalogEntry[] = [];
+    for (const hall of meta.halls) {
+      const hallTasks = state.tasks.filter(t => t.eventMapId === hall.mapId);
+      const joined = fieldJoinedBooths(hall.map, hallTasks);
+      const joinedHalfIds = new Set<string>();
+      for (const jb of joined.values()) {
+        joinedHalfIds.add(jb.halves[0].id);
+        joinedHalfIds.add(jb.halves[1].id);
+        const sample = hallTasks.find(t => t.eventBoothId === jb.id);
+        entries.push({
+          code: jb.code,
+          mapId: hall.mapId,
+          boothId: jb.id,
+          eventDay: hall.eventDay,
+          hallName: hall.hallName,
+          ...(sample?.boothName ? { name: sample.boothName } : {}),
+          aliases: [jb.halves[0].code, jb.halves[1].code],
+        });
+      }
+      for (const unit of hall.map.units) {
+        if (joinedHalfIds.has(unit.id)) continue;
+        const sample = hallTasks.find(t => t.eventBoothId === unit.id);
+        entries.push({
+          code: unit.code,
+          mapId: hall.mapId,
+          boothId: unit.id,
+          eventDay: hall.eventDay,
+          hallName: hall.hallName,
+          ...(sample?.boothName ? { name: sample.boothName } : {}),
+        });
+      }
+    }
+    return entries;
+  }
+
+  function buildReconciliationReport(eventDay: string | null): ReconciliationReport {
+    const states = stateMap();
+    const lines: ReconciliationLine[] = [];
+    const targetTasks = eventDay
+      ? state.tasks.filter(t => (t.eventDay ?? null) === eventDay)
+      : state.tasks;
+
+    for (const task of targetTasks) {
+      const ts = states.get(task.taskId);
+      const rec = state.reconciliation[task.taskId];
+      const refPrice = suggestedPurchasePrice(task) ?? null;
+      const planned = refPrice !== null ? BigInt(refPrice) * BigInt(task.quantityRequested) : null;
+      const bp = ts?.boothPurchase;
+      const purchase = ts?.purchase;
+
+      let actual: bigint | null = null;
+      if (purchase && purchase.amountMinor !== null) {
+        actual = BigInt(purchase.amountMinor);
+      } else if (purchase && purchase.quantity === 0) {
+        actual = 0n;
+      }
+
+      const correction = planned !== null && actual !== null ? actual - planned : null;
+      const receiptOrigin = bp ? state.receiptMeta[bp.id] : undefined;
+      const buyerId = purchase?.recordedBy ?? receiptOrigin?.buyerId ?? (bp ? meta.userId : null);
+      const buyerName = buyerId ? (rosterById.get(buyerId)?.displayName ?? '小林') : null;
+
+      let boothPricing: ReconciliationLine['boothPricing'];
+      if (bp) {
+        const prod = bp.products.find(p => p.key === bp.memberProductKey) ?? bp.products[0];
+        const pendingPeers = state.taskStates.filter(
+          other => other.boothPurchase?.id === bp.id && other.boothPurchase.memberProductKey === prod?.key,
+        );
+        boothPricing = {
+          receiptId: bp.id,
+          productKey: prod?.key ?? bp.memberProductKey ?? JSON.stringify([task.itemName, refPrice, task.unitLabel]),
+          pendingRequestCount: Math.max(1, pendingPeers.length),
+          amountSource: bp.amountSource ?? 'products',
+          referenceUnitPriceMinor: prod?.referenceUnitPriceMinor ?? refPrice,
+          actualUnitPriceMinor: prod?.actualUnitPriceMinor ?? purchase?.unitPriceMinor ?? refPrice,
+          productQuantity: prod?.quantity ?? purchase?.quantity ?? 0,
+          productRequestedQuantity: prod?.requestedQuantity ?? task.quantityRequested,
+          productAmountMinor: prod?.amountMinor ?? bp.amountMinor,
+          receiptAmountMinor: bp.amountMinor,
+          pendingAllocation: Boolean(bp.pendingAllocation),
+        };
+      }
+
+      lines.push({
+        ...(boothPricing ? { boothPricing } : {}),
+        requestId: task.requestId,
+        taskId: task.taskId,
+        boothId: task.eventBoothId,
+        boothCode: task.boothCode,
+        boothName: task.boothName ?? null,
+        boothInfoUrl: task.boothInfoUrl ?? null,
+        eventDay: task.eventDay ?? null,
+        dayNumber: task.day ?? 1,
+        venueName: task.venueName,
+        hallName: task.hallName,
+        itemName: task.itemName,
+        unitLabel: task.unitLabel,
+        quantityRequested: task.quantityRequested,
+        referencePriceMinor: refPrice,
+        plannedMinor: planned !== null ? planned.toString() : null,
+        correctionMinor: correction !== null ? correction.toString() : null,
+        actualMinor: actual !== null ? actual.toString() : null,
+        quantity: purchase ? purchase.quantity : null,
+        unitPriceMinor: purchase ? purchase.unitPriceMinor : null,
+        resultStatus: ts && ts.resultStatus !== 'not_recorded' ? ts.resultStatus : null,
+        note: purchase?.note ?? bp?.note ?? null,
+        customerName: task.customerName,
+        customerRef: task.customerRef,
+        customerSource: task.sourceSystem ?? 'rehearsal',
+        purchaseId: purchase?.id ?? null,
+        buyerId,
+        buyerName,
+        boughtAt: purchase?.recordedAt ?? receiptOrigin?.boughtAt ?? null,
+        recorderId: rec?.recorderId ?? null,
+        recorderName: rec?.recorderName ?? null,
+        reconciledAt: rec?.reconciledAt ?? null,
+        reviewRevision: rec?.reviewRevision ?? null,
+        proposal: rec?.proposal ?? null,
+      });
+    }
+
+    const targetUnallocated = eventDay
+      ? state.unallocatedItems.filter(u => (u.eventDay ?? null) === eventDay)
+      : state.unallocatedItems;
+    for (const item of targetUnallocated) {
+      const origin = state.receiptMeta[item.receiptId];
+      const buyerId = origin?.buyerId ?? meta.userId;
+      const buyerName = rosterById.get(buyerId)?.displayName ?? '小林';
+      const actualMinor = item.amountMinor !== null ? String(item.amountMinor) : null;
+      lines.push({
+        unallocatedItemId: item.id,
+        requestId: item.id,
+        taskId: null,
+        boothId: null,
+        boothCode: item.boothCode,
+        boothName: item.boothName ?? null,
+        boothInfoUrl: null,
+        eventDay: item.eventDay ?? null,
+        dayNumber: item.eventDay ? Math.max(1, meta.eventDays.indexOf(item.eventDay) + 1) : 1,
+        venueName: meta.venueName,
+        hallName: item.hallName,
+        itemName: item.itemName,
+        unitLabel: item.unitLabel,
+        quantityRequested: 0,
+        referencePriceMinor: item.unitPriceMinor,
+        plannedMinor: '0',
+        correctionMinor: actualMinor,
+        actualMinor,
+        quantity: item.quantity,
+        unitPriceMinor: item.unitPriceMinor,
+        resultStatus: item.quantity > 0 ? 'purchased' : 'unavailable',
+        note: null,
+        customerName: null,
+        customerRef: null,
+        customerSource: null,
+        purchaseId: null,
+        buyerId,
+        buyerName,
+        boughtAt: origin?.boughtAt ?? null,
+        recorderId: null,
+        recorderName: null,
+        reconciledAt: null,
+        reviewRevision: null,
+        proposal: null,
+      });
+    }
+
+    return {
+      eventName: meta.eventName,
+      revision: String(state.revision),
+      lines,
+    };
+  }
+
+  function buildFormalReport(day: string | null, versionId: string | null): FormalReport {
+    const days: FormalDay[] = meta.eventDays.map((d, idx) => {
+      const report = buildReconciliationReport(d);
+      let unrecorded = 0;
+      let unpriced = 0;
+      let unconfirmed = 0;
+      for (const line of report.lines) {
+        if (line.unallocatedItemId) {
+          if (line.actualMinor === null) unpriced++;
+          continue;
+        }
+        if (!line.resultStatus) unrecorded++;
+        else if (line.boothPricing?.pendingAllocation) unconfirmed++;
+        else if (line.actualMinor === null) unpriced++;
+        else if (!line.recorderId) unconfirmed++;
+      }
+      const latest = state.formalVersions.filter(v => v.day === d).sort((a, b) => b.version - a.version)[0] ?? null;
+      const latestSummary: FormalVersionSummary | null = latest ? {
+        id: latest.id,
+        version: latest.version,
+        day: latest.day,
+        kind: latest.kind,
+        createdAt: latest.createdAt,
+        createdByName: latest.createdByName,
+        reason: latest.reason,
+        previousId: latest.previousId,
+        plannedMinor: latest.plannedMinor,
+        actualMinor: latest.actualMinor,
+        correctionMinor: latest.correctionMinor,
+      } : null;
+      return {
+        day: d,
+        dayNumber: idx + 1,
+        latestVersion: latestSummary,
+        blockers: { unrecorded, unpriced, unconfirmed },
+      };
+    });
+
+    const filteredVersions = day
+      ? state.formalVersions.filter(v => v.day === day)
+      : state.formalVersions;
+    const versions: FormalVersionSummary[] = filteredVersions.map(v => ({
+      id: v.id,
+      version: v.version,
+      day: v.day,
+      kind: v.kind,
+      createdAt: v.createdAt,
+      createdByName: v.createdByName,
+      reason: v.reason,
+      previousId: v.previousId,
+      plannedMinor: v.plannedMinor,
+      actualMinor: v.actualMinor,
+      correctionMinor: v.correctionMinor,
+    }));
+    const selectedVersion = versionId
+      ? state.formalVersions.find(v => v.id === versionId) ?? null
+      : filteredVersions.at(-1) ?? null;
+
+    return {
+      eventName: meta.eventName,
+      revision: String(state.revision),
+      canManage: true,
+      legacyFinalized: state.finalized,
+      days,
+      version: selectedVersion ? clone(selectedVersion) : null,
+      versions,
+      proposals: clone(state.formalProposals),
+    };
+  }
+
+  function buildTaskEntryCatalog(): TaskEntryCatalog {
+    const halls: TaskEntryHall[] = meta.halls.map(hall => {
+      const hallTasks = state.tasks.filter(t => t.eventMapId === hall.mapId);
+      const joined = fieldJoinedBooths(hall.map, hallTasks);
+      const joinedByHalfId = new Map<string, ReturnType<typeof fieldJoinedBooths> extends Map<string, infer V> ? V : never>();
+      for (const jb of joined.values()) {
+        joinedByHalfId.set(jb.halves[0].id, jb);
+        joinedByHalfId.set(jb.halves[1].id, jb);
+      }
+
+      const booths: TaskEntryBooth[] = hall.map.units.map(unit => {
+        const unitTasks = hallTasks.filter(t => t.eventBoothId === unit.id);
+        const jb = joinedByHalfId.get(unit.id);
+        const jbTasks = jb ? hallTasks.filter(t => t.eventBoothId === jb.id) : [];
+        const sample = unitTasks[0];
+        const jbSample = jbTasks[0];
+        return {
+          id: unit.id,
+          code: unit.code,
+          prefix: unit.prefix,
+          number: unit.number,
+          suffix: unit.suffix,
+          cellId: unit.cellId,
+          hasIndependentTasks: unitTasks.length > 0,
+          ...(sample?.boothName ? { boothName: sample.boothName } : {}),
+          ...(sample?.boothInfoUrl ? { boothInfoUrl: sample.boothInfoUrl } : {}),
+          ...(sample?.boothTaskNote ? { note: clone(sample.boothTaskNote) } : {}),
+          ...(sample?.catalogImages ? { catalogImages: clone(sample.catalogImages) } : {}),
+          ...(jb ? {
+            joinedBooth: {
+              id: jb.id,
+              code: jb.code,
+              boothIds: [jb.halves[0].id, jb.halves[1].id],
+              boothCodes: [jb.halves[0].code, jb.halves[1].code],
+              hasTasks: jbTasks.length > 0,
+              ...(jbSample?.boothName ? { boothName: jbSample.boothName } : {}),
+              ...(jbSample?.boothTaskNote ? { note: clone(jbSample.boothTaskNote) } : {}),
+              ...(jbSample?.catalogImages ? { catalogImages: clone(jbSample.catalogImages) } : {}),
+            },
+          } : {}),
+        };
+      });
+      return {
+        id: hall.hallId,
+        day: hall.eventDay,
+        name: hall.hallName,
+        venueName: hall.venueName,
+        mapId: hall.mapId,
+        numbering: hall.numbering,
+        canAdd: true,
+        booths,
+      };
+    });
+    const customers = [...new Set(state.tasks.map(t => t.customerName).filter(Boolean))];
+    return {
+      days: [...meta.eventDays],
+      halls,
+      customers,
+      canAdd: true,
+    };
+  }
+
+  function buildDeferralSnapshot(): FieldDeferralSnapshot {
+    return {
+      teamId: meta.teamId,
+      eventId: meta.eventId,
+      userId: meta.userId,
+      startsAt: state.startsAt,
+      endsAt: state.endsAt,
+      scheduleRevision: String(state.scheduleRevision),
+      canManage: true,
+      canWrite: true,
+      serverNow: new Date().toISOString(),
+      rows: clone(state.deferrals),
+      outcomes: clone(state.deferralOutcomes),
+    };
+  }
+
+  function resolveMarkTarget(mapId: string, boothId: string | null): FieldMarkTarget | null {
+    const hall = hallByMapId.get(mapId);
+    if (!hall) return null;
+    if (boothId === null) {
+      return {
+        mapId: hall.mapId,
+        hallId: hall.hallId,
+        hallName: hall.hallName,
+        boothId: null,
+        boothNumber: null,
+      };
+    }
+    const unit = hall.map.units.find(u => u.id === boothId);
+    if (unit) {
+      return {
+        mapId: hall.mapId,
+        hallId: hall.hallId,
+        hallName: hall.hallName,
+        boothId: unit.id,
+        boothNumber: unit.code,
+      };
+    }
+    const task = state.tasks.find(t => t.eventMapId === mapId && t.eventBoothId === boothId);
+    if (task) {
+      return {
+        mapId: hall.mapId,
+        hallId: hall.hallId,
+        hallName: hall.hallName,
+        boothId: task.eventBoothId,
+        boothNumber: task.boothCode,
+      };
+    }
+    return null;
+  }
+
+  function handleRpc(name: string, rawArgs?: Record<string, unknown>): QueryResult {
+    syncFromStorage();
+    const args = rawArgs ?? {};
+
+    switch (name) {
+      case 'list_demand_tasks': {
+        const after = typeof args.p_after === 'string' ? args.p_after : null;
+        const states = stateMap();
+        const sorted = [...state.tasks]
+          .sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0))
+          .filter(t => !after || t.taskId > after)
+          .slice(0, 100)
+          .map(t => syncTaskSummaryFields(t, states.get(t.taskId)));
+        return { data: sorted, error: null };
+      }
+
+      case 'field_snapshot': {
+        return { data: buildFieldSnapshot(), error: null };
+      }
+
+      case 'get_field_sync_watermarks': {
+        const payload: FieldSyncWatermarks = {
+          event_revision: state.revision,
+          schedule_revision: state.scheduleRevision,
+          field_data_watermark: state.watermarks.fieldData,
+          marks_watermark: state.watermarks.marks,
+          routes_watermark: state.watermarks.routes,
+          deferrals_watermark: state.watermarks.deferrals,
+        };
+        return { data: payload, error: null };
+      }
+
+      case 'field_command': {
+        const opId = String(args.p_operation_id ?? '');
+        const opKey = `field_command:${opId}`;
+        if (opId && Object.hasOwn(state.appliedOps, opKey)) {
+          return { data: clone(state.appliedOps[opKey]), error: null };
+        }
+        const command = args.p_command as FieldOperation | undefined;
+        if (!command || typeof command !== 'object') {
+          return { data: null, error: { code: '22023', message: 'Missing command.' } };
+        }
+        const now = new Date().toISOString();
+
+        if (command.type === 'record') {
+          const ts = state.taskStates.find(s => s.taskId === command.taskId);
+          const task = state.tasks.find(t => t.taskId === command.taskId);
+          if (!ts || !task) return { data: null, error: { code: '22023', message: 'Task not found.' } };
+          const purchaseId = generateUuid();
+          const amountMinor = command.quantity === 0
+            ? 0
+            : command.unitPriceMinor !== null
+              ? command.quantity * command.unitPriceMinor
+              : null;
+          ts.version = nextRevisionString(command.version);
+          ts.executionStatus = 'done';
+          ts.resultStatus = command.resultStatus;
+          ts.provisional = null;
+          ts.purchase = {
+            id: purchaseId,
+            quantity: command.quantity,
+            unitPriceMinor: command.unitPriceMinor,
+            amountMinor,
+            note: command.note,
+            resultStatus: command.resultStatus,
+            recordedBy: meta.userId,
+            recordedAt: now,
+          };
+          if (ts.boothPurchase?.pendingAllocation) {
+            state.allocations = state.allocations.filter(a => a.id !== ts.boothPurchase?.id);
+          }
+          ts.boothPurchase = undefined;
+          task.taskVersion = ts.version;
+          task.executionStatus = ts.executionStatus;
+          task.resultStatus = ts.resultStatus;
+          bumpFieldData('field_record');
+          appendActivity('field_command', 'purchase', [{
+            taskId: task.taskId,
+            boothCode: task.boothCode,
+            eventDay: task.eventDay ?? undefined,
+            resultStatus: command.resultStatus,
+            quantity: command.quantity,
+          }]);
+          const receipt = {
+            revision: String(state.revision),
+            taskId: task.taskId,
+            taskVersion: ts.version,
+            purchaseId,
+          };
+          if (opId) state.appliedOps[opKey] = receipt;
+          persist();
+          return { data: clone(receipt), error: null };
+        }
+
+        if (command.type === 'assign') {
+          const ts = state.taskStates.find(s => s.taskId === command.taskId);
+          const task = state.tasks.find(t => t.taskId === command.taskId);
+          if (!ts || !task) return { data: null, error: { code: '22023', message: 'Task not found.' } };
+          ts.assigneeIds = [...new Set(command.assigneeIds)];
+          ts.version = nextRevisionString(command.version);
+          task.taskVersion = ts.version;
+          bumpFieldData('field_assign');
+          appendActivity('field_command', 'assignment', [{
+            taskId: task.taskId,
+            boothCode: task.boothCode,
+            eventDay: task.eventDay ?? undefined,
+            assigneeCount: ts.assigneeIds.length,
+          }]);
+          const receipt = { revision: String(state.revision), taskId: task.taskId, taskVersion: ts.version };
+          if (opId) state.appliedOps[opKey] = receipt;
+          persist();
+          return { data: clone(receipt), error: null };
+        }
+
+        if (command.type === 'mark') {
+          const ts = state.taskStates.find(s => s.taskId === command.taskId);
+          const task = state.tasks.find(t => t.taskId === command.taskId);
+          if (!ts || !task) return { data: null, error: { code: '22023', message: 'Task not found.' } };
+          ts.provisional = command.mark;
+          ts.version = nextRevisionString(command.version);
+          task.taskVersion = ts.version;
+          bumpFieldData('field_mark');
+          appendActivity('field_command', 'mark', [{
+            taskId: task.taskId,
+            boothCode: task.boothCode,
+            eventDay: task.eventDay ?? undefined,
+            markCleared: command.mark === null,
+          }]);
+          const receipt = { revision: String(state.revision), taskId: task.taskId, taskVersion: ts.version };
+          if (opId) state.appliedOps[opKey] = receipt;
+          persist();
+          return { data: clone(receipt), error: null };
+        }
+
+        if (command.type === 'add') {
+          const newTaskId = command.temporaryTaskId ?? generateUuid();
+          const newReqId = generateUuid();
+          let foundHall = meta.halls[0];
+          let boothCode = 'A-02a';
+          for (const hall of meta.halls) {
+            const unit = hall.map.units.find(u => u.id === command.boothId);
+            if (unit) {
+              foundHall = hall;
+              boothCode = unit.code;
+              break;
+            }
+          }
+          const newTask: CloudDemandTask = {
+            taskId: newTaskId,
+            taskVersion: '1',
+            requestId: newReqId,
+            eventMapId: foundHall.mapId,
+            eventBoothId: command.boothId,
+            day: 1,
+            eventDay: foundHall.eventDay,
+            venueName: foundHall.venueName,
+            hallName: foundHall.hallName,
+            boothCode,
+            boothIsMapped: true,
+            sourceType: 'manual',
+            customerRef: 'TEMP-' + newTaskId.slice(0, 6),
+            customerName: command.customerName || '临时加单',
+            itemName: command.itemName,
+            quantityRequested: command.quantity,
+            unitLabel: '件',
+            maxUnitPriceMinor: command.unitPriceMinor,
+            referenceUnitPriceMinor: command.referenceUnitPriceMinor ?? command.unitPriceMinor,
+            priority: 'normal',
+            catalogImages: [],
+            productImages: (command.productImages ?? []).map((path, i) => ({
+              path,
+              url: '',
+              alt: `商品图 ${i + 1}`,
+            })),
+            note: command.note || null,
+            boothCustomerNote: null,
+            boothInfoUrl: null,
+            boothURL: null,
+            executionStatus: 'assigned',
+            resultStatus: 'not_recorded',
+          };
+          const newState: FieldTaskState = {
+            taskId: newTaskId,
+            version: '1',
+            assigneeIds: [meta.userId],
+            executionStatus: 'assigned',
+            resultStatus: 'not_recorded',
+            provisional: null,
+            purchase: null,
+          };
+          state.tasks.push(newTask);
+          state.taskStates.push(newState);
+          bumpFieldData('field_add');
+          appendActivity('field_command', 'created', [{
+            taskId: newTaskId,
+            boothCode,
+            eventDay: foundHall.eventDay,
+          }]);
+          const receipt = { revision: String(state.revision), taskId: newTaskId, taskVersion: '1' };
+          if (opId) state.appliedOps[opKey] = receipt;
+          persist();
+          return { data: clone(receipt), error: null };
+        }
+
+        if (command.type === 'finalize') {
+          state.finalized = true;
+          state.settlementId = generateUuid();
+          bumpFieldData('field_finalize');
+          const snap = buildFieldSnapshot();
+          const receipt = {
+            revision: String(state.revision),
+            settlementId: state.settlementId,
+            totalMinor: snap.knownTotalMinor ?? 0,
+          };
+          if (opId) state.appliedOps[opKey] = receipt;
+          persist();
+          return { data: clone(receipt), error: null };
+        }
+
+        return { data: null, error: { code: '22023', message: 'Unsupported field command.' } };
+      }
+
+      case 'execute_field_booth_action': {
+        const opId = String(args.p_operation_id ?? '');
+        const opKey = `execute_field_booth_action:${opId}`;
+        if (opId && Object.hasOwn(state.appliedOps, opKey)) {
+          return { data: clone(state.appliedOps[opKey]), error: null };
+        }
+        const boothId = String(args.p_booth_id ?? '');
+        const versions = (args.p_versions ?? {}) as Record<string, string>;
+        const action = args.p_action as FieldBoothAction | undefined;
+        if (!action) return { data: null, error: { code: '22023', message: 'Missing booth action.' } };
+        const taskIds = Object.keys(versions);
+        const now = new Date().toISOString();
+        const taskVersions: Record<string, string> = {};
+        let changedCount = 0;
+
+        if (action.type === 'remove') {
+          const removeSet = new Set(taskIds);
+          state.tasks = state.tasks.filter(t => !removeSet.has(t.taskId));
+          state.taskStates = state.taskStates.filter(s => !removeSet.has(s.taskId));
+          changedCount = removeSet.size;
+          bumpFieldData('booth_remove');
+          appendActivity('execute_field_booth_action', 'removed', taskIds.map(id => ({ taskId: id })));
+        } else {
+          const isCompleting = action.type === 'complete_purchase' || (action.type === 'completion' && action.completed);
+          if (isCompleting) {
+            for (const taskId of taskIds) {
+              const ts = state.taskStates.find(s => s.taskId === taskId);
+              if (!ts) continue;
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (!alreadyRecorded && ts.provisional === 'partial' && typeof ts.boothProductEdit?.quantity !== 'number') {
+                return {
+                  data: null,
+                  error: { code: 'SR101', message: 'Partial quantity required before completing booth.' },
+                };
+              }
+            }
+          }
+
+          for (const taskId of taskIds) {
+            const ts = state.taskStates.find(s => s.taskId === taskId);
+            const task = state.tasks.find(t => t.taskId === taskId);
+            if (!ts || !task) continue;
+
+            if (action.type === 'completion' && !action.completed) {
+              // Reopening a completed booth reverts only executionStatus, preserving all purchase/allocation/provisional facts.
+              if (ts.executionStatus !== 'done') {
+                taskVersions[taskId] = ts.version;
+                continue;
+              }
+              ts.version = nextRevisionString(versions[taskId] ?? ts.version);
+              ts.executionStatus = 'assigned';
+              taskVersions[taskId] = ts.version;
+              changedCount++;
+              task.taskVersion = ts.version;
+              task.executionStatus = ts.executionStatus;
+              continue;
+            }
+
+            if (isCompleting) {
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (alreadyRecorded) {
+                if (ts.executionStatus === 'done') {
+                  taskVersions[taskId] = ts.version;
+                  continue;
+                }
+                // Re-completing a reopened booth preserves its existing purchase and allocation facts.
+                ts.version = nextRevisionString(versions[taskId] ?? ts.version);
+                ts.executionStatus = 'done';
+                taskVersions[taskId] = ts.version;
+                changedCount++;
+                task.taskVersion = ts.version;
+                task.executionStatus = ts.executionStatus;
+                continue;
+              }
+              ts.version = nextRevisionString(versions[taskId] ?? ts.version);
+              ts.executionStatus = 'done';
+              if (ts.provisional === 'unavailable') {
+                ts.resultStatus = 'unavailable';
+                ts.provisional = null;
+                ts.purchase = {
+                  id: generateUuid(),
+                  quantity: 0,
+                  unitPriceMinor: null,
+                  amountMinor: 0,
+                  note: '',
+                  resultStatus: 'unavailable',
+                  recordedBy: meta.userId,
+                  recordedAt: now,
+                };
+              } else {
+                const unitPrice = ts.boothProductEdit?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
+                const qty = typeof ts.boothProductEdit?.quantity === 'number'
+                  ? ts.boothProductEdit.quantity
+                  : task.quantityRequested;
+                const resultStatus = qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
+                ts.resultStatus = resultStatus;
+                ts.provisional = null;
+                ts.purchase = {
+                  id: generateUuid(),
+                  quantity: qty,
+                  unitPriceMinor: qty === 0 ? null : unitPrice,
+                  amountMinor: qty === 0 ? 0 : unitPrice !== null ? qty * unitPrice : null,
+                  note: '',
+                  resultStatus,
+                  recordedBy: meta.userId,
+                  recordedAt: now,
+                };
+              }
+              taskVersions[taskId] = ts.version;
+              changedCount++;
+              task.taskVersion = ts.version;
+              task.executionStatus = ts.executionStatus;
+              task.resultStatus = ts.resultStatus;
+              continue;
+            }
+
+            ts.version = nextRevisionString(versions[taskId] ?? ts.version);
+            taskVersions[taskId] = ts.version;
+            changedCount++;
+
+            if (action.type === 'assign') {
+              ts.assigneeIds = [...new Set(action.assigneeIds)];
+            } else if (action.type === 'mark') {
+              ts.provisional = action.mark;
+            } else if (action.type === 'cancel') {
+              ts.executionStatus = 'done';
+              ts.resultStatus = 'cancelled';
+              ts.provisional = null;
+              ts.purchase = {
+                id: generateUuid(),
+                quantity: 0,
+                unitPriceMinor: null,
+                amountMinor: 0,
+                note: '现场取消',
+                resultStatus: 'cancelled',
+                recordedBy: meta.userId,
+                recordedAt: now,
+              };
+              ts.boothPurchase = undefined;
+            }
+            task.taskVersion = ts.version;
+            task.executionStatus = ts.executionStatus;
+            task.resultStatus = ts.resultStatus;
+          }
+          if (changedCount > 0) {
+            bumpFieldData(`booth_${action.type}`);
+            appendActivity(
+              'execute_field_booth_action',
+              action.type === 'assign' ? 'assignment' : action.type === 'mark' ? 'mark' : 'purchase',
+              taskIds.map(id => {
+                const t = state.tasks.find(row => row.taskId === id);
+                return { taskId: id, boothCode: t?.boothCode, eventDay: t?.eventDay ?? undefined };
+              }),
+            );
+          }
+        }
+
+        const receipt = { operationId: opId, boothId, changedCount, taskVersions };
+        if (opId) state.appliedOps[opKey] = receipt;
+        persist();
+        return { data: clone(receipt), error: null };
+      }
+
+      case 'save_field_booth_product_edit': {
+        const opId = String(args.p_operation_id ?? generateUuid());
+        const versions = (args.p_versions ?? {}) as Record<string, string>;
+        const key = String(args.p_key ?? '');
+        const field = args.p_field as 'price' | 'quantity';
+        const value = args.p_value as number | null;
+        let updated: BoothProductEdit = { key };
+        for (const taskId of Object.keys(versions)) {
+          const ts = state.taskStates.find(s => s.taskId === taskId);
+          if (!ts) continue;
+          const prev = ts.boothProductEdit?.key === key ? ts.boothProductEdit : { key };
+          const nextEdit: BoothProductEdit = {
+            ...prev,
+            ...(field === 'price'
+              ? { actualUnitPriceMinor: value, priceRevision: opId }
+              : { quantity: value ?? undefined, quantityRevision: opId }),
+          };
+          ts.boothProductEdit = nextEdit;
+          updated = nextEdit;
+        }
+        bumpFieldData('booth_product_edit');
+        persist();
+        return { data: clone(updated), error: null };
+      }
+
+      case 'record_field_booth_purchase': {
+        const opId = String(args.p_operation_id ?? '');
+        const opKey = `record_field_booth_purchase:${opId}`;
+        if (opId && Object.hasOwn(state.appliedOps, opKey)) {
+          return { data: clone(state.appliedOps[opKey]), error: null };
+        }
+        const record = args.p_record as {
+          outcome: BoothPurchaseOutcome;
+          amountMinor: number | null;
+          amountSource?: BoothPaidSource;
+          note: string;
+          products: { key: string; quantity: number; actualUnitPriceMinor?: number | null; amountMinor: number | null }[];
+          lines: { taskId: string; version: string; key: string }[];
+          imagePaths: string[];
+        };
+        if (!record || !Array.isArray(record.lines) || !record.lines.length) {
+          return { data: null, error: { code: '22023', message: 'Invalid booth purchase payload.' } };
+        }
+        const receiptId = generateUuid();
+        const now = new Date().toISOString();
+        const tasksById = taskMap();
+        const lineTasks = record.lines
+          .map(line => tasksById.get(line.taskId))
+          .filter((t): t is CloudDemandTask => Boolean(t));
+        const groupedProducts = fieldBoothProductGroups(lineTasks);
+        const byProductKey = new Map(groupedProducts.map(g => [g.key, g]));
+        const productRecords = new Map(record.products.map(p => [p.key, p]));
+
+        // Determine which product keys need multi-customer shortage allocation.
+        const allocationProducts: BoothPurchaseAllocation['products'] = [];
+        const pendingKeys = new Set<string>();
+        for (const prod of record.products) {
+          const group = byProductKey.get(prod.key);
+          if (!group) continue;
+          const totalReq = group.rows.reduce((sum, r) => sum + r.quantityRequested, 0);
+          if (record.outcome === 'partial' && group.rows.length > 1 && prod.quantity > 0 && prod.quantity < totalReq) {
+            pendingKeys.add(prod.key);
+            allocationProducts.push({
+              key: prod.key,
+              name: group.name,
+              unitLabel: group.unitLabel,
+              quantity: prod.quantity,
+              actualUnitPriceMinor: prod.actualUnitPriceMinor ?? group.unitPriceMinor ?? null,
+              referenceUnitPriceMinor: group.unitPriceMinor ?? null,
+              amountMinor: prod.amountMinor,
+              requests: group.rows.map(r => ({
+                taskId: r.taskId,
+                customerName: r.customerName,
+                requested: r.quantityRequested,
+              })),
+            });
+          }
+        }
+
+        const pendingAllocation = allocationProducts.length > 0;
+        const summaryProducts = record.products.map(prod => {
+          const group = byProductKey.get(prod.key);
+          return {
+            key: prod.key,
+            quantity: prod.quantity,
+            requestedQuantity: group?.quantity,
+            amountMinor: prod.amountMinor,
+            actualUnitPriceMinor: prod.actualUnitPriceMinor ?? group?.unitPriceMinor ?? null,
+            referenceUnitPriceMinor: group?.unitPriceMinor ?? null,
+          };
+        });
+
+        // Clean up allocations & unallocated items from any superseded receipts on these tasks.
+        const replacedReceiptIds = new Set<string>();
+        for (const line of record.lines) {
+          const existingState = state.taskStates.find(s => s.taskId === line.taskId);
+          if (existingState?.boothPurchase?.id) replacedReceiptIds.add(existingState.boothPurchase.id);
+        }
+        if (replacedReceiptIds.size) {
+          state.allocations = state.allocations.filter(a => !replacedReceiptIds.has(a.id));
+          state.unallocatedItems = state.unallocatedItems.filter(item => !replacedReceiptIds.has(item.receiptId));
+        }
+
+        state.receiptMeta[receiptId] = { buyerId: meta.userId, boughtAt: now };
+
+        // Precompute exact per-task quantities, apportioned amounts, and surplus unallocated items.
+        const perTaskDistribution = new Map<string, { quantity: number; amountMinor: number | null; unitPriceMinor: number | null; resultStatus: 'purchased' | 'partial' | 'unavailable' }>();
+        for (const prod of record.products) {
+          const group = byProductKey.get(prod.key);
+          if (!group || pendingKeys.has(prod.key)) continue;
+          const totalReq = group.rows.reduce((sum, r) => sum + r.quantityRequested, 0);
+          const effectiveQty = record.outcome === 'unavailable' ? 0 : Math.max(0, Math.floor(prod.quantity));
+
+          let rowQtys: number[];
+          let surplus = 0;
+          if (effectiveQty === 0) {
+            rowQtys = group.rows.map(() => 0);
+          } else if (group.rows.length === 1) {
+            rowQtys = [effectiveQty];
+          } else {
+            rowQtys = group.rows.map(r => r.quantityRequested);
+            surplus = Math.max(0, effectiveQty - totalReq);
+          }
+
+          const weights = surplus > 0 ? [...rowQtys, surplus] : rowQtys;
+          const apportioned = apportionAmountMinor(effectiveQty === 0 ? 0 : prod.amountMinor, weights);
+          const fallbackUnitPrice = prod.actualUnitPriceMinor ?? group.unitPriceMinor ?? null;
+
+          group.rows.forEach((row, index) => {
+            const qty = rowQtys[index];
+            const amountMinor = apportioned[index];
+            const unitPriceMinor = qty === 0
+              ? null
+              : amountMinor !== null && amountMinor % qty === 0
+                ? amountMinor / qty
+                : fallbackUnitPrice;
+            const resultStatus: 'purchased' | 'partial' | 'unavailable' = record.outcome === 'unavailable' || qty === 0
+              ? 'unavailable'
+              : qty >= row.quantityRequested ? 'purchased' : 'partial';
+            perTaskDistribution.set(row.taskId, { quantity: qty, amountMinor, unitPriceMinor, resultStatus });
+          });
+
+          if (surplus > 0) {
+            const sample = group.rows[0];
+            const surplusAmount = apportioned[group.rows.length];
+            state.unallocatedItems.push({
+              id: generateUuid(),
+              receiptId,
+              eventDay: sample.eventDay ?? null,
+              hallName: sample.hallName,
+              boothCode: sample.boothCode,
+              boothName: sample.boothName ?? null,
+              itemName: group.name,
+              unitLabel: group.unitLabel,
+              quantity: surplus,
+              unitPriceMinor: surplusAmount !== null && surplusAmount % surplus === 0
+                ? surplusAmount / surplus
+                : fallbackUnitPrice,
+              amountMinor: surplusAmount,
+            });
+          }
+        }
+
+        const purchaseIds: string[] = [];
+        for (const line of record.lines) {
+          const ts = state.taskStates.find(s => s.taskId === line.taskId);
+          const task = tasksById.get(line.taskId);
+          if (!ts || !task) continue;
+          const memberPending = pendingKeys.has(line.key);
+          const summary: BoothPurchaseSummary = {
+            id: receiptId,
+            outcome: record.outcome,
+            amountMinor: record.amountMinor,
+            note: record.note,
+            amountSource: record.amountSource ?? 'products',
+            products: clone(summaryProducts),
+            pendingAllocation,
+            memberPendingAllocation: memberPending,
+            memberProductKey: line.key,
+          };
+          ts.version = nextRevisionString(line.version);
+          ts.executionStatus = 'done';
+          ts.provisional = null;
+          ts.boothPurchase = summary;
+          if (memberPending) {
+            ts.resultStatus = record.outcome;
+            ts.purchase = null;
+          } else {
+            const dist = perTaskDistribution.get(line.taskId);
+            const qty = dist ? dist.quantity : (record.outcome === 'unavailable' ? 0 : task.quantityRequested);
+            const amountMinor = dist ? dist.amountMinor : (qty === 0 ? 0 : null);
+            const unitPrice = dist ? dist.unitPriceMinor : (qty === 0 ? null : suggestedPurchasePrice(task) ?? null);
+            const rowStatus = dist
+              ? dist.resultStatus
+              : (record.outcome === 'unavailable' || qty === 0 ? 'unavailable' : qty >= task.quantityRequested ? 'purchased' : 'partial');
+            const purchaseId = generateUuid();
+            purchaseIds.push(purchaseId);
+            ts.resultStatus = rowStatus;
+            ts.purchase = {
+              id: purchaseId,
+              quantity: qty,
+              unitPriceMinor: unitPrice,
+              amountMinor,
+              note: record.note,
+              resultStatus: rowStatus,
+              recordedBy: meta.userId,
+              recordedAt: now,
+            };
+          }
+          task.taskVersion = ts.version;
+          task.executionStatus = ts.executionStatus;
+          task.resultStatus = ts.resultStatus;
+
+          if (record.imagePaths?.length) {
+            const existing = state.boothPurchaseImages[task.taskId] ?? [];
+            state.boothPurchaseImages[task.taskId] = [...new Set([...existing, ...record.imagePaths])];
+          }
+        }
+
+        if (pendingAllocation && lineTasks[0]) {
+          state.allocations.push({
+            id: receiptId,
+            revision: '1',
+            eventDay: lineTasks[0].eventDay ?? null,
+            boothCode: lineTasks[0].boothCode,
+            note: record.note,
+            amountMinor: record.amountMinor,
+            amountSource: record.amountSource ?? 'products',
+            products: allocationProducts,
+          });
+        }
+
+        bumpFieldData('record_field_booth_purchase');
+        appendActivity('record_field_booth_purchase', 'purchase', lineTasks.map(t => ({
+          taskId: t.taskId,
+          boothCode: t.boothCode,
+          eventDay: t.eventDay ?? undefined,
+          resultStatus: record.outcome,
+        })));
+        const receipt = { revision: String(state.revision), purchaseIds };
+        if (opId) state.appliedOps[opKey] = receipt;
+        persist();
+        return { data: clone(receipt), error: null };
+      }
+
+      case 'list_field_booth_purchase_images': {
+        const taskIds = Array.isArray(args.p_task_ids) ? (args.p_task_ids as string[]) : [];
+        const paths = [...new Set(taskIds.flatMap(id => state.boothPurchaseImages[id] ?? []))];
+        return { data: paths, error: null };
+      }
+
+      case 'list_field_booth_purchase_allocations': {
+        const allDays = args.p_all_days === true;
+        const eventDay = (args.p_event_day as string | null | undefined) ?? null;
+        const list = allDays
+          ? state.allocations
+          : state.allocations.filter(a => (a.eventDay ?? null) === eventDay);
+        return { data: clone(list), error: null };
+      }
+
+      case 'allocate_field_booth_purchase': {
+        const opId = String(args.p_operation_id ?? '');
+        const opKey = `allocate_field_booth_purchase:${opId}`;
+        if (opId && Object.hasOwn(state.appliedOps, opKey)) {
+          return { data: clone(state.appliedOps[opKey]), error: null };
+        }
+        const receiptId = String(args.p_receipt_id ?? '');
+        const quantities = (args.p_quantities ?? {}) as Record<string, number>;
+        const unallocated = (args.p_unallocated ?? {}) as Record<string, number>;
+        const allocation = state.allocations.find(a => a.id === receiptId);
+        if (!allocation) {
+          return { data: null, error: { code: '40001', message: 'Allocation already completed.' } };
+        }
+        const now = new Date().toISOString();
+        const origin = state.receiptMeta[receiptId];
+        const buyerId = origin?.buyerId ?? meta.userId;
+        const boughtAt = origin?.boughtAt ?? now;
+        const tasksById = taskMap();
+        for (const prod of allocation.products) {
+          const fallbackUnitPrice = prod.actualUnitPriceMinor ?? prod.referenceUnitPriceMinor ?? null;
+          const reqQtys = prod.requests.map(req => Math.max(0, Math.floor(quantities[req.taskId] ?? 0)));
+          const leftover = Math.max(0, Math.floor(unallocated[prod.key] ?? 0));
+          const weights = leftover > 0 ? [...reqQtys, leftover] : reqQtys;
+          const apportioned = apportionAmountMinor(prod.amountMinor, weights);
+
+          prod.requests.forEach((req, idx) => {
+            const qty = reqQtys[idx];
+            const amountMinor = apportioned[idx];
+            const unitPrice = qty === 0
+              ? null
+              : amountMinor !== null && amountMinor % qty === 0
+                ? amountMinor / qty
+                : fallbackUnitPrice;
+            const ts = state.taskStates.find(s => s.taskId === req.taskId);
+            const task = tasksById.get(req.taskId);
+            if (!ts || !task) return;
+            const status = qty >= req.requested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
+            ts.version = nextRevisionString(ts.version);
+            ts.executionStatus = 'done';
+            ts.resultStatus = status;
+            if (ts.boothPurchase) {
+              ts.boothPurchase = {
+                ...ts.boothPurchase,
+                pendingAllocation: false,
+                memberPendingAllocation: false,
+              };
+            }
+            ts.purchase = {
+              id: generateUuid(),
+              quantity: qty,
+              unitPriceMinor: unitPrice,
+              amountMinor,
+              note: allocation.note,
+              resultStatus: status,
+              recordedBy: buyerId,
+              recordedAt: boughtAt,
+            };
+            task.taskVersion = ts.version;
+            task.executionStatus = 'done';
+            task.resultStatus = status;
+          });
+          if (leftover > 0) {
+            const sampleTask = tasksById.get(prod.requests[0]?.taskId ?? '');
+            const leftoverAmount = apportioned[prod.requests.length];
+            state.unallocatedItems.push({
+              id: generateUuid(),
+              receiptId: allocation.id,
+              eventDay: allocation.eventDay,
+              hallName: sampleTask?.hallName ?? meta.halls[0].hallName,
+              boothCode: allocation.boothCode,
+              boothName: sampleTask?.boothName ?? null,
+              itemName: prod.name,
+              unitLabel: prod.unitLabel,
+              quantity: leftover,
+              unitPriceMinor: leftoverAmount !== null && leftoverAmount % leftover === 0
+                ? leftoverAmount / leftover
+                : fallbackUnitPrice,
+              amountMinor: leftoverAmount,
+            });
+          }
+        }
+        state.allocations = state.allocations.filter(a => a.id !== receiptId);
+        bumpFieldData('allocate_field_booth_purchase');
+        appendActivity('allocate_field_booth_purchase', 'settlement', allocation.products.flatMap(p =>
+          p.requests.map(r => ({ taskId: r.taskId, boothCode: allocation.boothCode, eventDay: allocation.eventDay ?? undefined })),
+        ));
+        const receipt = { revision: String(state.revision) };
+        if (opId) state.appliedOps[opKey] = receipt;
+        persist();
+        return { data: clone(receipt), error: null };
+      }
+
+      case 'get_event_day_roster': {
+        return {
+          data: meta.roster.map(m => ({
+            userId: m.userId,
+            displayName: m.displayName,
+            role: m.role,
+            activityRole: m.activityRole,
+            email: m.email,
+          })),
+          error: null,
+        };
+      }
+
+      case 'get_my_event_day_scope': {
+        return {
+          data: { full: true, days: [...meta.eventDays], visibleDays: [...meta.eventDays] },
+          error: null,
+        };
+      }
+
+      case 'list_field_chat_rooms': {
+        const eventDay = (args.p_event_day as string | null | undefined) ?? null;
+        const rooms = state.chatRooms.filter(r => r.kind === 'main' || r.eventDay === eventDay);
+        return {
+          data: {
+            rooms: clone(rooms),
+            venueOptions: [{ id: meta.venueId, name: meta.venueName }],
+            canManage: true,
+          },
+          error: null,
+        };
+      }
+
+      case 'list_field_chat_room_messages':
+      case 'list_field_chat': {
+        const roomId = typeof args.p_room_id === 'string' ? args.p_room_id : undefined;
+        const after = typeof args.p_after === 'string' && /^\d+$/.test(args.p_after) ? BigInt(args.p_after) : null;
+        const before = typeof args.p_before === 'string' && /^\d+$/.test(args.p_before) ? BigInt(args.p_before) : null;
+        const filtered = state.chatMessages
+          .filter(msg => (!roomId || msg.roomId === roomId))
+          .filter(msg => after === null || BigInt(msg.sequence) > after)
+          .filter(msg => before === null || BigInt(msg.sequence) < before)
+          .sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : BigInt(a.sequence) > BigInt(b.sequence) ? 1 : 0));
+        return { data: clone(filtered), error: null };
+      }
+
+      case 'send_field_chat_message':
+      case 'send_field_chat_room_message':
+      case 'send_field_chat_room_message_with_halls':
+      case 'send_field_chat_room_message_with_booth':
+      case 'send_field_chat_room_message_with_mark': {
+        const opId = String(args.p_operation_id ?? generateUuid());
+        const existing = state.chatMessages.find(m => m.id === opId);
+        if (existing) return { data: clone(existing), error: null };
+
+        const roomId = typeof args.p_room_id === 'string' ? args.p_room_id : REHEARSAL_IDS.roomMainId;
+        const body = String(args.p_body ?? '');
+        const kind = (args.p_kind === 'rescue' ? 'rescue' : 'message') as FieldChatMessage['kind'];
+        const taskId = typeof args.p_task_id === 'string' ? args.p_task_id : null;
+        const images = Array.isArray(args.p_images) ? (args.p_images as string[]) : [];
+        const mentionUsers = Array.isArray(args.p_mention_users) ? (args.p_mention_users as string[]) : [];
+        const mentionAll = args.p_mention_all === true;
+        const mentionHallIds = Array.isArray(args.p_mention_hall_ids) ? (args.p_mention_hall_ids as string[]) : [];
+        const isBoothRef = args.p_booth_reference === true || name === 'send_field_chat_room_message_with_booth';
+        const rawMarkTargets = Array.isArray(args.p_mark_targets)
+          ? (args.p_mark_targets as { mapId: string; boothId: string | null }[])
+          : [];
+
+        const mentionLabels: string[] = [];
+        if (mentionAll) mentionLabels.push('全体');
+        for (const uid of mentionUsers) {
+          const member = rosterById.get(uid);
+          if (member) mentionLabels.push(member.displayName);
+        }
+        const hallMentionLabels = mentionHallIds
+          .map(id => hallById.get(id)?.hallName)
+          .filter((label): label is string => Boolean(label));
+
+        const linkedTask = taskId ? state.tasks.find(t => t.taskId === taskId) : undefined;
+        const taskLabel = linkedTask
+          ? (linkedTask.boothName ? `${linkedTask.boothCode} · ${linkedTask.boothName}` : `${linkedTask.boothCode} · ${linkedTask.itemName}`)
+          : null;
+
+        const resolvedMarks: FieldMarkTarget[] = [];
+        for (const target of rawMarkTargets) {
+          const resolved = resolveMarkTarget(target.mapId, target.boothId);
+          if (resolved) resolvedMarks.push(resolved);
+        }
+
+        const seq = String(state.nextChatSequence++);
+        const now = new Date().toISOString();
+        const message: FieldChatMessage = {
+          id: opId,
+          roomId,
+          sequence: seq,
+          authorId: meta.userId,
+          authorKind: 'member',
+          authorName: selfMember.displayName,
+          kind,
+          body,
+          taskId,
+          taskLabel,
+          ...(isBoothRef && taskId ? { referenceKind: 'booth' as const } : {}),
+          ...(resolvedMarks.length === 1 ? { mark: resolvedMarks[0] } : {}),
+          ...(resolvedMarks.length > 0 ? { marks: resolvedMarks } : {}),
+          ...(hallMentionLabels.length > 0 ? { hallMentionLabels } : {}),
+          images: [...images],
+          mentionLabels,
+          mentioned: mentionAll || mentionUsers.includes(meta.userId),
+          createdAt: now,
+        };
+        state.chatMessages.push(message);
+
+        if (resolvedMarks.length) {
+          const room = state.chatRooms.find(r => r.id === roomId);
+          for (const target of resolvedMarks) {
+            const markSeq = String(state.nextMarkSequence++);
+            state.locationMarks.push({
+              ...target,
+              id: generateUuid(),
+              sequence: markSeq,
+              eventDay: room?.eventDay ?? meta.eventDays[0] ?? null,
+              actorId: meta.userId,
+              actorName: selfMember.displayName,
+              roomId,
+              messageId: message.id,
+              messageSequence: message.sequence,
+              createdAt: now,
+            });
+          }
+          bumpMarks();
+        }
+        emitRealtime('field_chat_messages', 'INSERT', { id: message.id, room_id: roomId, event_id: meta.eventId });
+        persist();
+        return { data: clone(message), error: null };
+      }
+
+      case 'list_field_chat_room_members': {
+        return {
+          data: meta.roster.map(m => ({ userId: m.userId, displayName: m.displayName })),
+          error: null,
+        };
+      }
+
+      case 'pulse_field_chat_presence': {
+        return { data: null, error: null };
+      }
+
+      case 'list_field_chat_presence': {
+        return {
+          data: meta.roster.map(m => ({ userId: m.userId, displayName: m.displayName, online: m.online })),
+          error: null,
+        };
+      }
+
+      case 'list_field_chat_room_halls': {
+        return {
+          data: meta.halls.map(h => ({ id: h.hallId, name: h.hallName, venueName: h.venueName })),
+          error: null,
+        };
+      }
+
+      case 'set_field_chat_room_name': {
+        const roomId = String(args.p_room_id ?? '');
+        const nextName = (args.p_name as string | null) ?? null;
+        const room = state.chatRooms.find(r => r.id === roomId);
+        if (!room) return { data: null, error: { code: '22023', message: 'Room not found.' } };
+        room.customName = nextName;
+        room.label = nextName ?? room.defaultLabel;
+        persist();
+        return { data: clone(room), error: null };
+      }
+
+      case 'create_named_field_chat_venue_room': {
+        const eventDay = String(args.p_event_day ?? meta.eventDays[0]);
+        const venueId = String(args.p_venue_id ?? meta.venueId);
+        const roomName = String(args.p_name ?? '').trim();
+        const newRoom: FieldChatRoom = {
+          id: generateUuid(),
+          kind: 'venue',
+          eventDay,
+          venueId,
+          label: roomName || meta.venueName,
+          customName: roomName || null,
+          defaultLabel: meta.venueName,
+        };
+        state.chatRooms.push(newRoom);
+        persist();
+        return { data: newRoom.id, error: null };
+      }
+
+      case 'list_field_chat_main_grants': {
+        return {
+          data: meta.roster.map(m => ({
+            userId: m.userId,
+            displayName: m.displayName,
+            granted: m.mainChatGranted,
+          })),
+          error: null,
+        };
+      }
+
+      case 'set_field_chat_main_grant': {
+        const targetId = String(args.p_user_id ?? '');
+        const granted = args.p_granted === true;
+        const target = rosterById.get(targetId);
+        if (target) target.mainChatGranted = granted;
+        return {
+          data: meta.roster.map(m => ({
+            userId: m.userId,
+            displayName: m.displayName,
+            granted: m.mainChatGranted,
+          })),
+          error: null,
+        };
+      }
+
+      case 'list_field_chat_author_avatars':
+      case 'list_member_avatars': {
+        return { data: [], error: null };
+      }
+
+      case 'get_member_profile_card': {
+        const targetId = String(args.p_target_user_id ?? '');
+        const member = rosterById.get(targetId);
+        if (!member) return { data: null, error: { code: '42501', message: 'Member not found.' } };
+        return {
+          data: {
+            userId: member.userId,
+            displayName: member.displayName,
+            avatarPath: null,
+            fallbackAvatarUrl: null,
+            bio: member.bio,
+            bioImages: [],
+          },
+          error: null,
+        };
+      }
+
+      case 'list_field_chat_booths': {
+        return { data: { booths: buildChatBoothCatalog(), next: null }, error: null };
+      }
+
+      case 'search_field_chat_booths': {
+        const query = String(args.p_query ?? '').trim().toLowerCase();
+        const limit = typeof args.p_limit === 'number' ? args.p_limit : 40;
+        const booths = buildChatBoothCatalog()
+          .filter(entry => {
+            const hay = [entry.code, entry.name ?? '', entry.hallName, ...(entry.aliases ?? [])]
+              .join(' ')
+              .toLowerCase();
+            return hay.includes(query) || hay.replaceAll('-', '').includes(query.replaceAll('-', ''));
+          })
+          .slice(0, limit);
+        return { data: { booths }, error: null };
+      }
+
+      case 'list_field_task_comments': {
+        const taskId = String(args.p_task_id ?? '');
+        const comments = state.taskComments
+          .filter(c => c.taskId === taskId)
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        return { data: clone(comments), error: null };
+      }
+
+      case 'list_field_booth_comments': {
+        const taskId = String(args.p_task_id ?? '');
+        const anchor = state.tasks.find(t => t.taskId === taskId);
+        const peerIds = anchor
+          ? new Set(state.tasks.filter(t => t.eventBoothId === anchor.eventBoothId && t.eventDay === anchor.eventDay).map(t => t.taskId))
+          : new Set([taskId]);
+        const comments = state.taskComments
+          .filter(c => peerIds.has(c.taskId))
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        return { data: clone(comments), error: null };
+      }
+
+      case 'get_field_task_comment': {
+        const commentId = String(args.p_comment_id ?? '');
+        const found = state.taskComments.find(c => c.id === commentId) ?? null;
+        return { data: found ? clone(found) : null, error: null };
+      }
+
+      case 'list_field_task_comment_targets': {
+        return {
+          data: {
+            members: meta.roster.map(m => ({ userId: m.userId, displayName: m.displayName })),
+            halls: meta.halls.map(h => ({ id: h.hallId, name: h.hallName, venueName: h.venueName })),
+          },
+          error: null,
+        };
+      }
+
+      case 'write_field_task_comment':
+      case 'write_field_booth_comment': {
+        const opId = String(args.p_operation_id ?? generateUuid());
+        const taskId = String(args.p_task_id ?? '');
+        const commentId = typeof args.p_comment_id === 'string' ? args.p_comment_id : null;
+        const body = String(args.p_body ?? '');
+        const images = Array.isArray(args.p_images) ? (args.p_images as string[]) : [];
+        const mentionUserIds = Array.isArray(args.p_mention_users) ? (args.p_mention_users as string[]) : [];
+        const mentionAll = args.p_mention_all === true;
+        const mentionHallIds = Array.isArray(args.p_mention_hall_ids) ? (args.p_mention_hall_ids as string[]) : [];
+        const mentionLabels: string[] = [];
+        if (mentionAll) mentionLabels.push('全体');
+        for (const uid of mentionUserIds) {
+          const member = rosterById.get(uid);
+          if (member) mentionLabels.push(member.displayName);
+        }
+        const now = new Date().toISOString();
+
+        if (commentId) {
+          const existing = state.taskComments.find(c => c.id === commentId);
+          if (!existing) return { data: null, error: { code: '22023', message: 'Comment not found.' } };
+          existing.body = body;
+          existing.images = [...images];
+          existing.mentionUserIds = mentionUserIds;
+          existing.mentionAll = mentionAll;
+          existing.mentionHallIds = mentionHallIds;
+          existing.mentionLabels = mentionLabels;
+          existing.editedAt = now;
+          existing.version = nextRevisionString(existing.version);
+          persist();
+          return { data: clone(existing), error: null };
+        }
+
+        const existingByOp = state.taskComments.find(c => c.id === opId);
+        if (existingByOp) return { data: clone(existingByOp), error: null };
+
+        const created: FieldTaskComment = {
+          id: opId,
+          taskId,
+          authorId: meta.userId,
+          authorName: selfMember.displayName,
+          body,
+          images: [...images],
+          mentionUserIds,
+          mentionAll,
+          mentionHallIds,
+          mentionLabels,
+          createdAt: now,
+          editedAt: null,
+          version: '1',
+        };
+        state.taskComments.push(created);
+        appendActivity(name, 'comment', [{ taskId }]);
+        persist();
+        return { data: clone(created), error: null };
+      }
+
+      case 'list_field_location_marks': {
+        const eventDay = (args.p_event_day as string | null | undefined) ?? null;
+        const after = typeof args.p_after_sequence === 'string' && /^\d+$/.test(args.p_after_sequence)
+          ? BigInt(args.p_after_sequence)
+          : 0n;
+        const list = state.locationMarks
+          .filter(m => m.eventDay === eventDay && BigInt(m.sequence) > after)
+          .sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1));
+        return { data: clone(list), error: null };
+      }
+
+      case 'mark_field_location': {
+        const opId = String(args.p_operation_id ?? generateUuid());
+        const existing = state.locationMarks.find(m => m.id === opId);
+        if (existing) return { data: clone(existing), error: null };
+        const mapId = String(args.p_map_id ?? '');
+        const boothId = typeof args.p_booth_id === 'string' ? args.p_booth_id : null;
+        const target = resolveMarkTarget(mapId, boothId);
+        if (!target) return { data: null, error: { code: '22023', message: 'Invalid mark target.' } };
+        const hall = hallByMapId.get(mapId);
+        const mark: FieldLocationMark = {
+          ...target,
+          id: opId,
+          sequence: String(state.nextMarkSequence++),
+          eventDay: hall?.eventDay ?? meta.eventDays[0] ?? null,
+          actorId: meta.userId,
+          actorName: selfMember.displayName,
+          roomId: null,
+          messageId: null,
+          messageSequence: null,
+          createdAt: new Date().toISOString(),
+        };
+        state.locationMarks.push(mark);
+        bumpMarks();
+        emitRealtime('field_location_marks', 'INSERT', { id: mark.id, event_id: meta.eventId });
+        persist();
+        return { data: clone(mark), error: null };
+      }
+
+      case 'get_field_booth_marks': {
+        const mapId = String(args.p_map_id ?? '');
+        return { data: clone(state.boothMarks[mapId] ?? []), error: null };
+      }
+
+      case 'set_field_booth_mark': {
+        const mapId = String(args.p_map_id ?? '');
+        const boothId = String(args.p_booth_id ?? '');
+        const marked = args.p_marked === true;
+        const current = (state.boothMarks[mapId] ?? []).filter(
+          m => !(m.boothId === boothId && m.userId === meta.userId),
+        );
+        if (marked) {
+          current.push({ boothId, userId: meta.userId, markedAt: new Date().toISOString() });
+        }
+        state.boothMarks[mapId] = current;
+        bumpMarks();
+        persist();
+        return { data: clone(current), error: null };
+      }
+
+      case 'list_field_mark_commands': {
+        return {
+          data: {
+            shared: clone(state.markCommands.shared),
+            personal: state.markCommands.personal.revision ? clone(state.markCommands.personal) : null,
+            canManage: true,
+          },
+          error: null,
+        };
+      }
+
+      case 'set_field_mark_commands': {
+        const scope = args.p_scope as FieldMarkCommandScope;
+        const items = Array.isArray(args.p_items) ? (args.p_items as FieldMarkCommand[]) : [];
+        const prevRev = state.markCommands[scope]?.revision ?? '0';
+        state.markCommands[scope] = {
+          revision: nextRevisionString(prevRev),
+          items: clone(items),
+        };
+        persist();
+        return {
+          data: {
+            shared: clone(state.markCommands.shared),
+            personal: state.markCommands.personal.revision ? clone(state.markCommands.personal) : null,
+            canManage: true,
+          },
+          error: null,
+        };
+      }
+
+      case 'get_field_day_presence': {
+        const key = presenceDayKey(args.p_day);
+        return { data: clone(state.presenceByDay[key] ?? []), error: null };
+      }
+
+      case 'set_field_day_hall_presence': {
+        const key = presenceDayKey(args.p_day);
+        const hallId = typeof args.p_hall_id === 'string' ? args.p_hall_id : null;
+        const dayMarks = (state.presenceByDay[key] ?? []).filter(p => p.userId !== meta.userId);
+        if (hallId) {
+          const hall = hallById.get(hallId);
+          if (!hall) return { data: null, error: { code: '22023', message: 'Hall not found.' } };
+          dayMarks.unshift({
+            userId: meta.userId,
+            displayName: selfMember.displayName,
+            venueId: hall.venueId,
+            venueName: hall.venueName,
+            hallId: hall.hallId,
+            hallName: hall.hallName,
+            markedAt: new Date().toISOString(),
+          });
+        }
+        state.presenceByDay[key] = dayMarks;
+        if (key === REHEARSAL_DAY_1) state.presence = dayMarks;
+        persist();
+        return { data: clone(dayMarks), error: null };
+      }
+
+      case 'get_field_booth_deferrals': {
+        return { data: buildDeferralSnapshot(), error: null };
+      }
+
+      case 'write_field_booth_deferral': {
+        const command = args.p_command as
+          | { kind: 'schedule'; startsAt: string; endsAt: string; revision: string }
+          | {
+              kind: 'save';
+              taskId: string;
+              boothId: string;
+              eventDay: string | null;
+              dueAt: string;
+              leadMinutes: number;
+              messageTemplate: string;
+              signingNote: string;
+              revision: string | null;
+              audience: FieldDeferralAudience;
+            }
+          | {
+              kind: 'resolve' | 'resolve_complete';
+              taskId: string;
+              boothId: string;
+              eventDay: string | null;
+              resolution: FieldDeferralResolution;
+              taskVersions?: Record<string, string>;
+            };
+        if (!command) return { data: null, error: { code: '22023', message: 'Missing deferral command.' } };
+
+        if (command.kind === 'schedule') {
+          state.startsAt = command.startsAt;
+          state.endsAt = command.endsAt;
+          state.scheduleRevision += 1;
+          bumpDeferrals();
+          persist();
+          return { data: buildDeferralSnapshot(), error: null };
+        }
+
+        if (command.kind === 'save') {
+          const task = state.tasks.find(t => t.taskId === command.taskId);
+          const existingIdx = state.deferrals.findIndex(
+            d => d.boothId === command.boothId && (d.eventDay ?? null) === (command.eventDay ?? null),
+          );
+          const prevRev = existingIdx >= 0 ? state.deferrals[existingIdx].revision : '0';
+          const audience = command.audience ?? { kind: 'self' as const };
+          const audienceLabel = audience.kind === 'all'
+            ? '提醒全员'
+            : audience.kind === 'person'
+              ? `提醒 ${rosterById.get(audience.userId)?.displayName ?? '队友'}`
+              : audience.kind === 'venue'
+                ? `提醒 ${meta.venueName}`
+                : '仅提醒自己';
+          const recipientId = audience.kind === 'person' ? audience.userId : meta.userId;
+          const row: FieldDeferral = {
+            deferralId: existingIdx >= 0 ? state.deferrals[existingIdx].deferralId : generateUuid(),
+            taskId: command.taskId,
+            boothId: command.boothId,
+            eventDay: command.eventDay,
+            dueAt: command.dueAt,
+            leadMinutes: command.leadMinutes,
+            messageTemplate: command.messageTemplate,
+            signingNote: command.signingNote,
+            audience,
+            recipientId,
+            recipientName: rosterById.get(recipientId)?.displayName ?? selfMember.displayName,
+            audienceLabel,
+            notifyMe: audience.kind === 'self' || audience.kind === 'all' || recipientId === meta.userId,
+            boothCode: task?.boothCode ?? 'A-01a',
+            itemName: task?.itemName ?? '演练商品',
+            revision: nextRevisionString(prevRev),
+            canEdit: true,
+          };
+          if (existingIdx >= 0) state.deferrals[existingIdx] = row;
+          else state.deferrals.push(row);
+          bumpDeferrals();
+          persist();
+          return { data: buildDeferralSnapshot(), error: null };
+        }
+
+        if (command.kind === 'resolve' || command.kind === 'resolve_complete') {
+          if (command.kind === 'resolve_complete' && command.taskVersions) {
+            for (const taskId of Object.keys(command.taskVersions)) {
+              const ts = state.taskStates.find(s => s.taskId === taskId);
+              if (!ts) continue;
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (!alreadyRecorded && ts.provisional === 'partial' && typeof ts.boothProductEdit?.quantity !== 'number') {
+                return {
+                  data: null,
+                  error: { code: 'SR101', message: 'Partial quantity required before completing deferred booth.' },
+                };
+              }
+            }
+          }
+          const existing = state.deferrals.find(
+            d => d.boothId === command.boothId && (d.eventDay ?? null) === (command.eventDay ?? null),
+          );
+          state.deferrals = state.deferrals.filter(
+            d => !(d.boothId === command.boothId && (d.eventDay ?? null) === (command.eventDay ?? null)),
+          );
+          state.deferralOutcomes = state.deferralOutcomes.filter(
+            o => !(o.boothId === command.boothId && (o.eventDay ?? null) === (command.eventDay ?? null)),
+          );
+          state.deferralOutcomes.push({
+            deferralId: existing?.deferralId,
+            taskId: command.taskId,
+            boothId: command.boothId,
+            eventDay: command.eventDay,
+            resolution: command.resolution,
+            resolvedAt: new Date().toISOString(),
+            signingNote: existing?.signingNote ?? '',
+          });
+          if (command.kind === 'resolve_complete' && command.taskVersions) {
+            const now = new Date().toISOString();
+            for (const [taskId, version] of Object.entries(command.taskVersions)) {
+              const ts = state.taskStates.find(s => s.taskId === taskId);
+              const task = state.tasks.find(t => t.taskId === taskId);
+              if (!ts || !task) continue;
+              ts.version = nextRevisionString(version);
+              ts.executionStatus = 'done';
+              const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
+              if (!alreadyRecorded) {
+                if (ts.provisional === 'unavailable') {
+                  ts.resultStatus = 'unavailable';
+                  ts.provisional = null;
+                  ts.purchase = {
+                    id: generateUuid(),
+                    quantity: 0,
+                    unitPriceMinor: null,
+                    amountMinor: 0,
+                    note: existing?.signingNote ?? '',
+                    resultStatus: 'unavailable',
+                    recordedBy: meta.userId,
+                    recordedAt: now,
+                  };
+                } else {
+                  const price = ts.boothProductEdit?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
+                  const qty = typeof ts.boothProductEdit?.quantity === 'number'
+                    ? ts.boothProductEdit.quantity
+                    : task.quantityRequested;
+                  const status = qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
+                  ts.resultStatus = status;
+                  ts.provisional = null;
+                  ts.purchase = {
+                    id: generateUuid(),
+                    quantity: qty,
+                    unitPriceMinor: qty === 0 ? null : price,
+                    amountMinor: qty === 0 ? 0 : price !== null ? price * qty : null,
+                    note: existing?.signingNote ?? '',
+                    resultStatus: status,
+                    recordedBy: meta.userId,
+                    recordedAt: now,
+                  };
+                }
+              }
+              task.taskVersion = ts.version;
+              task.executionStatus = ts.executionStatus;
+              task.resultStatus = ts.resultStatus;
+            }
+            bumpFieldData('deferral_resolve_complete');
+          }
+          bumpDeferrals();
+          persist();
+          return { data: buildDeferralSnapshot(), error: null };
+        }
+
+        return { data: buildDeferralSnapshot(), error: null };
+      }
+
+      case 'list_field_routes': {
+        const eventDay = (args.p_event_day as string | null | undefined) ?? null;
+        const mapIdsForDay = new Set(
+          meta.halls.filter(h => !eventDay || h.eventDay === eventDay).map(h => h.mapId),
+        );
+        const routes = state.routes.filter(r => mapIdsForDay.has(r.mapId));
+        return {
+          data: {
+            routes: clone(routes),
+            canManageRouteVisibility: true,
+            canDeleteRoutes: true,
+            isTeamAdmin: true,
+            personalDefaultStyle: clone(state.routeArrowStyle),
+          },
+          error: null,
+        };
+      }
+
+      case 'save_field_route': {
+        const routeId = String(args.p_route_id ?? generateUuid());
+        const mapId = String(args.p_event_map_id ?? meta.halls[0].mapId);
+        const routeName = String(args.p_name ?? '演练路线').trim() || '演练路线';
+        const rawStops = Array.isArray(args.p_stops)
+          ? (args.p_stops as { mapId: string; boothId: string; boothCode: string }[])
+          : [];
+        const style = (args.p_style ?? state.routeArrowStyle) as FieldRouteArrowStyle;
+        const visibility = args.p_visibility === 'private' ? 'private' : 'shared';
+        const usePersonalStyle = args.p_use_personal_style === true;
+        const now = new Date().toISOString();
+        const existingIdx = state.routes.findIndex(r => r.id === routeId);
+        const prev = existingIdx >= 0 ? state.routes[existingIdx] : undefined;
+        const saved: FieldSavedRoute = {
+          id: routeId,
+          mapId,
+          name: routeName,
+          stops: rawStops.map(s => ({ mapId: s.mapId, boothId: s.boothId, boothCode: s.boothCode, visited: false })),
+          style: clone(style),
+          visibility,
+          ownerUserId: prev?.ownerUserId ?? meta.userId,
+          ownerName: prev?.ownerName ?? selfMember.displayName,
+          version: prev?.version ? nextRevisionString(prev.version) : '1',
+          usePersonalStyle,
+          createdBy: prev?.createdBy ?? meta.userId,
+          updatedBy: meta.userId,
+          createdAt: prev?.createdAt ?? now,
+          updatedAt: now,
+        };
+        if (existingIdx >= 0) state.routes[existingIdx] = saved;
+        else state.routes.push(saved);
+        bumpRoutes();
+        persist();
+        return { data: { route: clone(saved) }, error: null };
+      }
+
+      case 'delete_field_route': {
+        const routeId = String(args.p_route_id ?? '');
+        state.routes = state.routes.filter(r => r.id !== routeId);
+        bumpRoutes();
+        persist();
+        return { data: { deletedRouteId: routeId }, error: null };
+      }
+
+      case 'set_field_route_personal_style': {
+        const routeId = String(args.p_route_id ?? '');
+        const usePersonalStyle = args.p_use_personal_style === true;
+        const route = state.routes.find(r => r.id === routeId);
+        if (route) route.usePersonalStyle = usePersonalStyle;
+        bumpRoutes();
+        persist();
+        return { data: { routeId, usePersonalStyle }, error: null };
+      }
+
+      case 'migrate_local_field_routes': {
+        return { data: { migratedCount: 0 }, error: null };
+      }
+
+      case 'get_user_field_route_style_default': {
+        return { data: { style: clone(state.routeArrowStyle) }, error: null };
+      }
+
+      case 'set_user_field_route_style_default': {
+        if (args.p_style && typeof args.p_style === 'object') {
+          state.routeArrowStyle = clone(args.p_style as FieldRouteArrowStyle);
+          persist();
+        }
+        return { data: { style: clone(state.routeArrowStyle) }, error: null };
+      }
+
+      case 'field_reconciliation_report': {
+        const eventDay = (args.p_event_day as string | null | undefined) ?? null;
+        return { data: buildReconciliationReport(eventDay), error: null };
+      }
+
+      case 'field_reconciliation_command': {
+        const command = args.p_command as ReconciliationCommand | undefined;
+        if (!command) return { data: null, error: { code: '22023', message: 'Missing reconciliation command.' } };
+        const ts = state.taskStates.find(s => s.taskId === command.taskId);
+        const task = state.tasks.find(t => t.taskId === command.taskId);
+        if (!ts || !task) return { data: null, error: { code: '22023', message: 'Task not found.' } };
+        const now = new Date().toISOString();
+        const prev = state.reconciliation[command.taskId];
+        const nextRev = nextRevisionString(prev?.reviewRevision ?? '0');
+
+        if (command.type === 'confirm') {
+          if (prev?.proposal && ts.purchase) {
+            ts.purchase.quantity = prev.proposal.quantity;
+            ts.purchase.unitPriceMinor = prev.proposal.unitPriceMinor;
+            ts.purchase.amountMinor = prev.proposal.amountMinor !== null ? Number(prev.proposal.amountMinor) : null;
+            ts.purchase.resultStatus = prev.proposal.resultStatus;
+            ts.purchase.note = prev.proposal.note;
+            ts.resultStatus = prev.proposal.resultStatus;
+            task.resultStatus = prev.proposal.resultStatus;
+          }
+          state.reconciliation[command.taskId] = {
+            recorderId: meta.userId,
+            recorderName: selfMember.displayName,
+            reconciledAt: now,
+            reviewRevision: nextRev,
+            proposal: null,
+          };
+        } else if (command.type === 'propose') {
+          const resultStatus = command.cancelled
+            ? 'cancelled'
+            : command.quantity === 0
+              ? 'unavailable'
+              : command.quantity >= task.quantityRequested ? 'purchased' : 'partial';
+          const amountMinor = command.quantity === 0
+            ? '0'
+            : command.unitPriceMinor !== null
+              ? String(command.quantity * command.unitPriceMinor)
+              : null;
+          state.reconciliation[command.taskId] = {
+            recorderId: prev?.recorderId ?? null,
+            recorderName: prev?.recorderName ?? null,
+            reconciledAt: prev?.reconciledAt ?? null,
+            reviewRevision: nextRev,
+            proposal: {
+              quantity: command.quantity,
+              unitPriceMinor: command.unitPriceMinor,
+              amountMinor,
+              resultStatus,
+              note: command.note,
+              actorName: selfMember.displayName,
+              proposedAt: now,
+            },
+          };
+        }
+        bumpFieldData('field_reconciliation');
+        persist();
+        return { data: { revision: String(state.revision) }, error: null };
+      }
+
+      case 'field_formal_settlement_report': {
+        const day = (args.p_event_day as string | null | undefined) ?? null;
+        const versionId = (args.p_version_id as string | null | undefined) ?? null;
+        return { data: buildFormalReport(day, versionId), error: null };
+      }
+
+      case 'field_formal_settlement_command': {
+        const command = args.p_command as FormalCommand | undefined;
+        if (!command) return { data: null, error: { code: '22023', message: 'Missing formal command.' } };
+        const now = new Date().toISOString();
+        if (command.type === 'freeze') {
+          const report = buildReconciliationReport(command.day);
+          let planned = 0n;
+          let actual = 0n;
+          let allPlanned = true;
+          for (const line of report.lines) {
+            if (line.plannedMinor !== null) planned += BigInt(line.plannedMinor);
+            else allPlanned = false;
+            if (line.actualMinor !== null) actual += BigInt(line.actualMinor);
+          }
+          const prevVersions = state.formalVersions.filter(v => v.day === command.day);
+          const versionId = generateUuid();
+          state.formalVersions.push({
+            id: versionId,
+            version: prevVersions.length + 1,
+            day: command.day,
+            kind: 'freeze',
+            createdAt: now,
+            createdByName: selfMember.displayName,
+            reason: null,
+            previousId: prevVersions.at(-1)?.id ?? null,
+            plannedMinor: allPlanned ? planned.toString() : null,
+            actualMinor: actual.toString(),
+            correctionMinor: allPlanned ? (actual - planned).toString() : null,
+            eventName: meta.eventName,
+            lines: report.lines,
+            adjustments: [],
+          });
+          if (!state.frozenDays.includes(command.day)) state.frozenDays.push(command.day);
+          for (const task of state.tasks) {
+            if ((task.eventDay ?? null) === command.day) {
+              const ts = state.taskStates.find(s => s.taskId === task.taskId);
+              if (ts) ts.settlementFrozen = true;
+            }
+          }
+          bumpFieldData('formal_freeze');
+          persist();
+          return { data: { revision: String(state.revision), versionId }, error: null };
+        }
+
+        if (command.type === 'propose' || command.type === 'propose_transfer') {
+          const baseVersion = state.formalVersions.find(v => v.id === command.baseVersionId && v.day === command.day);
+          const targetLine = baseVersion?.lines.find(line => line.taskId === command.taskId);
+          if (!baseVersion || !targetLine) {
+            return { data: null, error: { code: '22023', message: 'Formal settlement version or task not found.' } };
+          }
+          if (state.formalProposals.some(p => p.status === 'pending' && p.taskId === command.taskId && p.day === command.day)) {
+            return { data: null, error: { code: '23505', message: 'Pending proposal already exists for this task.' } };
+          }
+          if (command.type === 'propose_transfer' && command.targetDay === command.day) {
+            return { data: null, error: { code: '22023', message: 'Target day must differ from source day.' } };
+          }
+          const prevActual = BigInt(targetLine.actualMinor ?? '0');
+          const nextQuantity = command.type === 'propose' ? (command.cancelled ? 0 : command.quantity) : (targetLine.quantity ?? 0);
+          const nextUnitPrice = command.type === 'propose' ? (command.cancelled || nextQuantity === 0 ? null : command.unitPriceMinor) : targetLine.unitPriceMinor;
+          const nextResult: ReconciliationLine['resultStatus'] = command.type === 'propose'
+            ? (command.cancelled ? 'cancelled' : nextQuantity === 0 ? 'unavailable' : nextQuantity >= targetLine.quantityRequested ? 'purchased' : 'partial')
+            : targetLine.resultStatus;
+          if (command.type === 'propose' && !command.cancelled && nextQuantity > 0 && nextUnitPrice === null) {
+            return { data: null, error: { code: '22023', message: 'Unit price is required for a formal correction.' } };
+          }
+          const nextActual = command.type === 'propose_transfer'
+            ? 0n
+            : (nextQuantity === 0 || nextUnitPrice === null ? 0n : BigInt(nextQuantity) * BigInt(nextUnitPrice));
+          const proposalId = generateUuid();
+          const proposal: FormalProposal = {
+            id: proposalId,
+            day: command.day,
+            taskId: command.taskId,
+            baseVersionId: command.baseVersionId,
+            kind: command.type === 'propose_transfer' ? 'transfer' : 'correction',
+            reason: command.reason,
+            createdAt: now,
+            createdByName: selfMember.displayName,
+            quantity: nextQuantity,
+            unitPriceMinor: nextUnitPrice,
+            resultStatus: nextResult,
+            previousActualMinor: prevActual.toString(),
+            nextActualMinor: nextActual.toString(),
+            deltaMinor: (nextActual - prevActual).toString(),
+            previousBoothCode: targetLine.boothCode,
+            nextBoothCode: command.boothCode ?? targetLine.boothCode,
+            ...(command.type === 'propose_transfer' ? { targetDay: command.targetDay } : {}),
+            status: 'pending',
+          };
+          state.formalProposals.push(proposal);
+          bumpFieldData(`formal_${command.type}`);
+          persist();
+          return { data: { revision: String(state.revision), proposalId }, error: null };
+        }
+
+        if (command.type === 'reject') {
+          const idx = state.formalProposals.findIndex(p => p.id === command.proposalId);
+          if (idx < 0) return { data: null, error: { code: '40001', message: 'Proposal not found.' } };
+          state.formalProposals.splice(idx, 1);
+          bumpFieldData('formal_reject');
+          persist();
+          return { data: { revision: String(state.revision) }, error: null };
+        }
+
+        if (command.type === 'approve') {
+          const idx = state.formalProposals.findIndex(p => p.id === command.proposalId && p.status === 'pending');
+          if (idx < 0) return { data: null, error: { code: '40001', message: 'Proposal no longer pending.' } };
+          const proposal = state.formalProposals[idx];
+          const dayVersions = state.formalVersions.filter(v => v.day === proposal.day).sort((a, b) => a.version - b.version);
+          const latest = dayVersions.at(-1);
+          if (!latest || latest.id !== proposal.baseVersionId) {
+            proposal.status = 'stale';
+            persist();
+            return { data: null, error: { code: '40001', message: 'Base version changed before approval.' } };
+          }
+
+          const task = state.tasks.find(t => t.taskId === proposal.taskId);
+          const ts = state.taskStates.find(s => s.taskId === proposal.taskId);
+          if (task && ts) {
+            if (proposal.kind === 'transfer' && proposal.targetDay) {
+              task.eventDay = proposal.targetDay;
+              if (proposal.nextBoothCode) task.boothCode = proposal.nextBoothCode;
+            } else {
+              if (proposal.nextBoothCode) task.boothCode = proposal.nextBoothCode;
+              const nextStatus = proposal.resultStatus ?? 'purchased';
+              ts.resultStatus = nextStatus;
+              ts.executionStatus = 'done';
+              ts.purchase = {
+                id: ts.purchase?.id ?? generateUuid(),
+                quantity: proposal.quantity,
+                unitPriceMinor: proposal.unitPriceMinor,
+                amountMinor: Number(proposal.nextActualMinor),
+                note: proposal.reason,
+                resultStatus: nextStatus,
+                recordedBy: ts.purchase?.recordedBy ?? meta.userId,
+                recordedAt: ts.purchase?.recordedAt ?? now,
+              };
+              task.resultStatus = nextStatus;
+            }
+            ts.version = nextRevisionString(ts.version);
+            task.taskVersion = ts.version;
+          }
+
+          const updatedLines: ReconciliationLine[] = proposal.kind === 'transfer'
+            ? latest.lines.filter(line => line.taskId !== proposal.taskId)
+            : latest.lines.map(line => {
+                if (line.taskId !== proposal.taskId) return line;
+                const planned = line.plannedMinor !== null ? BigInt(line.plannedMinor) : null;
+                const actual = BigInt(proposal.nextActualMinor);
+                return {
+                  ...line,
+                  boothCode: proposal.nextBoothCode ?? line.boothCode,
+                  quantity: proposal.quantity,
+                  unitPriceMinor: proposal.unitPriceMinor,
+                  actualMinor: actual.toString(),
+                  correctionMinor: planned !== null ? (actual - planned).toString() : null,
+                  resultStatus: proposal.resultStatus,
+                  note: proposal.reason,
+                  originalQuantity: line.originalQuantity ?? line.quantity,
+                  originalUnitPriceMinor: line.originalUnitPriceMinor ?? line.unitPriceMinor,
+                  originalActualMinor: line.originalActualMinor ?? line.actualMinor,
+                  originalResultStatus: line.originalResultStatus ?? line.resultStatus,
+                };
+              });
+
+          let plannedTotal = 0n;
+          let actualTotal = 0n;
+          let allPlanned = true;
+          for (const line of updatedLines) {
+            if (line.plannedMinor !== null) plannedTotal += BigInt(line.plannedMinor);
+            else allPlanned = false;
+            if (line.actualMinor !== null) actualTotal += BigInt(line.actualMinor);
+          }
+
+          const versionId = generateUuid();
+          const transferId = proposal.kind === 'transfer' ? generateUuid() : undefined;
+          state.formalVersions.push({
+            id: versionId,
+            version: latest.version + 1,
+            day: proposal.day,
+            kind: proposal.kind,
+            createdAt: now,
+            createdByName: selfMember.displayName,
+            reason: proposal.reason,
+            previousId: latest.id,
+            plannedMinor: allPlanned ? plannedTotal.toString() : null,
+            actualMinor: actualTotal.toString(),
+            correctionMinor: allPlanned ? (actualTotal - plannedTotal).toString() : null,
+            eventName: meta.eventName,
+            lines: updatedLines,
+            adjustments: [{
+              taskId: proposal.taskId,
+              kind: proposal.kind === 'transfer' ? 'transfer_out' : 'correction',
+              previousActualMinor: proposal.previousActualMinor,
+              nextActualMinor: proposal.nextActualMinor,
+              deltaMinor: proposal.deltaMinor,
+              previousBoothCode: proposal.previousBoothCode,
+              nextBoothCode: proposal.nextBoothCode,
+              ...(proposal.kind === 'transfer' ? { sourceDay: proposal.day, targetDay: proposal.targetDay, transferId } : {}),
+            }],
+          });
+
+          state.formalProposals.splice(idx, 1);
+          for (const other of state.formalProposals) {
+            if (other.day === proposal.day && other.baseVersionId === latest.id && other.status === 'pending') {
+              other.status = 'stale';
+            }
+          }
+          bumpFieldData('formal_approve');
+          persist();
+          return { data: { revision: String(state.revision), versionId }, error: null };
+        }
+
+        return { data: null, error: { code: '22023', message: 'Unsupported formal settlement command.' } };
+      }
+
+      case 'list_field_task_activity': {
+        const kind = (args.p_kind as TaskActivityKind | null | undefined) ?? null;
+        const eventDay = (args.p_event_day as string | null | undefined) ?? null;
+        const entries = state.activityLog.filter(entry => {
+          if (kind && entry.kind !== kind) return false;
+          if (eventDay && entry.tasks.length && !entry.tasks.some(t => !t.eventDay || t.eventDay === eventDay)) {
+            return false;
+          }
+          return true;
+        });
+        return { data: { entries: clone(entries), nextBefore: null }, error: null };
+      }
+
+      case 'task_entry_catalog': {
+        return { data: buildTaskEntryCatalog(), error: null };
+      }
+
+      case 'task_entry_add': {
+        const command = args.p_command as {
+          boothId: string;
+          joinedBoothId?: string;
+          boothName?: string;
+          boothInfoUrl?: string | null;
+          customerName: string;
+          priority: DemandPriority;
+          boothNote?: { text: string; images: string[] };
+          items: {
+            taskId: string;
+            name: string;
+            referenceUnitPriceMinor: number | null;
+            quantity: number;
+            maxUnitPriceMinor: number | null;
+            images: string[];
+            orderNote?: { text: string; images: string[] };
+          }[];
+        };
+        if (!command || !Array.isArray(command.items) || !command.items.length) {
+          return { data: null, error: { code: '22023', message: 'Invalid task entry payload.' } };
+        }
+        let targetHall = meta.halls[0];
+        let boothCode = 'A-02a';
+        let eventBoothId = command.boothId;
+        let joinedBoothIds: [string, string] | undefined;
+        let joinedBoothCodes: [string, string] | undefined;
+
+        for (const hall of meta.halls) {
+          const unit = hall.map.units.find(u => u.id === command.boothId);
+          if (unit) {
+            targetHall = hall;
+            boothCode = unit.code;
+            if (command.joinedBoothId) {
+              const partner = hall.map.units.find(u => u.id === command.joinedBoothId);
+              if (partner) {
+                const pair = [unit, partner].sort((a, b) => a.number - b.number || a.suffix.localeCompare(b.suffix));
+                boothCode = formatJoinedBoothCode(pair[0], pair[1]);
+                joinedBoothIds = [pair[0].id, pair[1].id];
+                joinedBoothCodes = [pair[0].code, pair[1].code];
+                const existingJoined = state.tasks.find(t =>
+                  t.eventMapId === hall.mapId
+                  && t.joinedBoothIds?.length === 2
+                  && ((t.joinedBoothIds[0] === pair[0].id && t.joinedBoothIds[1] === pair[1].id)
+                    || (t.joinedBoothIds[0] === pair[1].id && t.joinedBoothIds[1] === pair[0].id)),
+                );
+                eventBoothId = existingJoined?.eventBoothId ?? generateUuid();
+              }
+            }
+            break;
+          }
+        }
+
+        const createdIds: string[] = [];
+        for (const item of command.items) {
+          const taskId = item.taskId || generateUuid();
+          createdIds.push(taskId);
+          state.tasks.push({
+            taskId,
+            taskVersion: '1',
+            requestId: generateUuid(),
+            eventMapId: targetHall.mapId,
+            eventBoothId,
+            ...(joinedBoothIds ? { joinedBoothIds, joinedBoothCodes } : {}),
+            day: 1,
+            eventDay: targetHall.eventDay,
+            venueName: targetHall.venueName,
+            hallName: targetHall.hallName,
+            boothCode,
+            boothName: command.boothName ?? null,
+            boothInfoUrl: command.boothInfoUrl ?? null,
+            boothURL: null,
+            boothIsMapped: true,
+            sourceType: 'manual',
+            customerRef: 'REHEARSAL-' + taskId.slice(0, 6),
+            customerName: command.customerName || '临时客户',
+            itemName: item.name,
+            quantityRequested: item.quantity,
+            unitLabel: '件',
+            maxUnitPriceMinor: item.maxUnitPriceMinor,
+            referenceUnitPriceMinor: item.referenceUnitPriceMinor,
+            priority: command.priority ?? 'normal',
+            catalogImages: (command.boothNote?.images ?? []).map((path, i) => ({ path, url: '', alt: `品书图 ${i + 1}` })),
+            productImages: (item.images ?? []).map((path, i) => ({ path, url: '', alt: `商品图 ${i + 1}` })),
+            note: item.orderNote?.text || null,
+            ...(item.orderNote?.images?.length
+              ? { orderNoteImages: item.orderNote.images.map((path, i) => ({ path, url: '', alt: `订单备注图 ${i + 1}` })) }
+              : {}),
+            boothCustomerNote: null,
+            ...(command.boothNote ? { boothTaskNote: { text: command.boothNote.text, images: [], version: '1' } } : {}),
+            executionStatus: 'assigned',
+            resultStatus: 'not_recorded',
+          });
+          state.taskStates.push({
+            taskId,
+            version: '1',
+            assigneeIds: [meta.userId],
+            executionStatus: 'assigned',
+            resultStatus: 'not_recorded',
+            provisional: null,
+            purchase: null,
+          });
+        }
+        bumpFieldData('task_entry_add');
+        appendActivity('task_entry_add', 'created', createdIds.map(id => ({ taskId: id, boothCode, eventDay: targetHall.eventDay })));
+        persist();
+        return { data: { taskIds: createdIds }, error: null };
+      }
+
+      case 'task_booth_edit':
+      case 'task_booth_edit_with_order_images': {
+        const command = args.p_command as {
+          boothId: string;
+          boothName?: string | null;
+          boothInfoUrl?: string | null;
+          boothNote?: { text: string };
+          items?: {
+            taskId: string;
+            version: string;
+            customerName?: string;
+            itemName?: string;
+            quantityRequested?: number;
+            referenceUnitPriceMinor?: number | null;
+            maxUnitPriceMinor?: number | null;
+            priority?: DemandPriority;
+            note?: string | null;
+          }[];
+        };
+        const updatedTaskIds: string[] = [];
+        for (const task of state.tasks) {
+          if (task.eventBoothId === command?.boothId) {
+            if (command.boothName !== undefined) task.boothName = command.boothName;
+            if (command.boothInfoUrl !== undefined) task.boothInfoUrl = command.boothInfoUrl;
+            if (command.boothNote !== undefined) {
+              task.boothTaskNote = {
+                text: command.boothNote.text,
+                images: task.boothTaskNote?.images ?? [],
+                version: nextRevisionString(task.boothTaskNote?.version ?? '0'),
+              };
+            }
+          }
+        }
+        for (const item of command?.items ?? []) {
+          const task = state.tasks.find(t => t.taskId === item.taskId);
+          const ts = state.taskStates.find(s => s.taskId === item.taskId);
+          if (!task || !ts) continue;
+          if (item.customerName !== undefined) task.customerName = item.customerName;
+          if (item.itemName !== undefined) task.itemName = item.itemName;
+          if (item.quantityRequested !== undefined) task.quantityRequested = item.quantityRequested;
+          if (item.referenceUnitPriceMinor !== undefined) task.referenceUnitPriceMinor = item.referenceUnitPriceMinor;
+          if (item.maxUnitPriceMinor !== undefined) task.maxUnitPriceMinor = item.maxUnitPriceMinor;
+          if (item.priority !== undefined) task.priority = item.priority;
+          if (item.note !== undefined) task.note = item.note;
+          ts.version = nextRevisionString(item.version ?? ts.version);
+          task.taskVersion = ts.version;
+          updatedTaskIds.push(task.taskId);
+        }
+        bumpFieldData('task_booth_edit');
+        persist();
+        return { data: { revision: String(state.revision), taskIds: updatedTaskIds }, error: null };
+      }
+
+      case 'field_task_location_command': {
+        const command = args.p_command as {
+          type: 'relocate' | 'remove' | 'images' | 'edit';
+          items: { taskId: string; version: string }[];
+          targetDay?: string | null;
+          boothCode?: string;
+          boothName?: string;
+          boothInfoUrl?: string | null;
+          product?: {
+            itemName?: string;
+            quantityRequested?: number;
+            referenceUnitPriceMinor?: number | null;
+            maxUnitPriceMinor?: number | null;
+          };
+          productImages?: string[];
+        };
+        if (!command) return { data: null, error: { code: '22023', message: 'Missing location command.' } };
+        const ids = new Set(command.items.map(i => i.taskId));
+        if (command.type === 'remove') {
+          state.tasks = state.tasks.filter(t => !ids.has(t.taskId));
+          state.taskStates = state.taskStates.filter(s => !ids.has(s.taskId));
+        } else {
+          for (const item of command.items) {
+            const task = state.tasks.find(t => t.taskId === item.taskId);
+            const ts = state.taskStates.find(s => s.taskId === item.taskId);
+            if (!task || !ts) continue;
+            if (command.targetDay !== undefined) task.eventDay = command.targetDay;
+            if (command.boothCode) {
+              task.boothCode = command.boothCode;
+              for (const hall of meta.halls) {
+                const matched = hall.map.units.find(u => u.code === command.boothCode);
+                if (matched) {
+                  task.eventMapId = hall.mapId;
+                  task.eventBoothId = matched.id;
+                  task.hallName = hall.hallName;
+                  task.joinedBoothIds = undefined;
+                  task.joinedBoothCodes = undefined;
+                  break;
+                }
+              }
+            }
+            if (command.boothName !== undefined) task.boothName = command.boothName;
+            if (command.boothInfoUrl !== undefined) task.boothInfoUrl = command.boothInfoUrl;
+            if (command.product) {
+              if (command.product.itemName !== undefined) task.itemName = command.product.itemName;
+              if (command.product.quantityRequested !== undefined) task.quantityRequested = command.product.quantityRequested;
+              if (command.product.referenceUnitPriceMinor !== undefined) task.referenceUnitPriceMinor = command.product.referenceUnitPriceMinor;
+              if (command.product.maxUnitPriceMinor !== undefined) task.maxUnitPriceMinor = command.product.maxUnitPriceMinor;
+            }
+            if (command.productImages) {
+              task.productImages = command.productImages.map((val, idx) =>
+                val.startsWith('data:')
+                  ? { url: val, alt: `商品图 ${idx + 1}` }
+                  : { path: val, url: '', alt: `商品图 ${idx + 1}` },
+              );
+            }
+            ts.version = nextRevisionString(item.version ?? ts.version);
+            task.taskVersion = ts.version;
+          }
+        }
+        bumpFieldData(`task_location_${command.type}`);
+        persist();
+        return { data: { revision: String(state.revision), updatedCount: command.items.length }, error: null };
+      }
+
+      case 'save_field_product_images': {
+        const opId = String(args.p_operation_id ?? generateUuid());
+        const boothId = String(args.p_booth_id ?? '');
+        const imagesByTask = (args.p_images ?? {}) as Record<string, string[]>;
+        for (const [taskId, entries] of Object.entries(imagesByTask)) {
+          const task = state.tasks.find(t => t.taskId === taskId);
+          const ts = state.taskStates.find(s => s.taskId === taskId);
+          if (!task || !ts) continue;
+          task.productImages = entries.map((val, idx) =>
+            val.startsWith('data:')
+              ? { url: val, alt: `商品图 ${idx + 1}` }
+              : { path: val, url: '', alt: `商品图 ${idx + 1}` },
+          );
+          ts.version = nextRevisionString(ts.version);
+          task.taskVersion = ts.version;
+        }
+        bumpFieldData('save_field_product_images');
+        persist();
+        return { data: { operationId: opId, boothId }, error: null };
+      }
+
+      case 'list_team_product_quick_presets': {
+        return {
+          data: {
+            teamId: meta.teamId,
+            revision: state.quickPresets.revision,
+            canManage: true,
+            presets: clone(state.quickPresets.presets),
+          },
+          error: null,
+        };
+      }
+
+      case 'save_team_product_quick_presets': {
+        const rawPresets = Array.isArray(args.p_presets)
+          ? (args.p_presets as { id?: string; shortLabel: string; fillText: string; applyMode: 'overwrite' | 'prefix' | 'suffix' }[])
+          : [];
+        state.quickPresets = {
+          revision: state.quickPresets.revision + 1,
+          presets: rawPresets.map((item, idx) => ({
+            id: item.id ?? generateUuid(),
+            sortOrder: idx,
+            shortLabel: item.shortLabel,
+            fillText: item.fillText,
+            applyMode: item.applyMode,
+          })),
+        };
+        persist();
+        return {
+          data: {
+            teamId: meta.teamId,
+            revision: state.quickPresets.revision,
+            canManage: true,
+            presets: clone(state.quickPresets.presets),
+          },
+          error: null,
+        };
+      }
+
+      case 'field_push_browser': {
+        return {
+          data: { publicKey: null, subscribed: false, subscriptionId: null },
+          error: null,
+        };
+      }
+
+      case 'get_event_field_map': {
+        const mapId = String(args.p_map_id ?? meta.halls[0].mapId);
+        const hall = hallByMapId.get(mapId);
+        if (!hall) return { data: null, error: { code: '42501', message: 'Map unavailable.' } };
+        return {
+          data: {
+            id: hall.mapId,
+            hall_id: hall.hallId,
+            name: hall.mapName,
+            event_day: hall.eventDay,
+            created_at: hall.map.createdAt,
+            template_id: hall.templateId,
+            template_version_id: hall.templateVersionId,
+            schema_version: 1,
+            rules: hall.numbering,
+            units: hall.map.units,
+            units_complete: true,
+            background: null,
+            hall_name: hall.hallName,
+            venue_name: hall.venueName,
+            event_name: meta.eventName,
+          },
+          error: null,
+        };
+      }
+
+      default:
+        return { data: null, error: { code: 'PGRST202', message: `Rehearsal mock RPC not implemented: ${name}` } };
+    }
+  }
+
+  function handleTable(table: string): QueryResult<Record<string, unknown>[]> {
+    syncFromStorage();
+    if (table === 'event_maps') {
+      return {
+        data: meta.halls.map(h => ({
+          id: h.mapId,
+          team_id: meta.teamId,
+          event_id: meta.eventId,
+          name: h.mapName,
+          event_day: h.eventDay,
+          template_version_id: h.templateVersionId,
+          background: null,
+          hall: h.row.hall,
+          template: h.row.template ? { ...h.row.template, background: null } : { version: 1, background: null },
+        })),
+        error: null,
+      };
+    }
+    if (table === 'field_chat_messages') {
+      return {
+        data: state.chatMessages.map(m => ({
+          id: m.id,
+          team_id: meta.teamId,
+          event_id: meta.eventId,
+          image_paths: m.images,
+          owner: m.roomId ?? REHEARSAL_IDS.roomMainId,
+        })),
+        error: null,
+      };
+    }
+    if (table === 'field_task_comments') {
+      return {
+        data: state.taskComments.map(c => ({
+          id: c.id,
+          team_id: meta.teamId,
+          event_id: meta.eventId,
+          image_paths: c.images,
+          owner: c.taskId,
+        })),
+        error: null,
+      };
+    }
+    return { data: [], error: null };
+  }
+
+  const rehearsalUser = {
+    id: meta.userId,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email: selfMember.email,
+    is_anonymous: false,
+    app_metadata: { provider: 'rehearsal' },
+    user_metadata: { display_name: selfMember.displayName },
+    created_at: '2026-12-30T00:00:00.000Z',
+  };
+
+  const rehearsalSession = {
+    access_token: 'rehearsal-offline-sandbox-token',
+    refresh_token: 'rehearsal-offline-refresh-token',
+    token_type: 'bearer',
+    expires_in: 86400,
+    expires_at: Math.floor(Date.now() / 1000) + 86400,
+    user: rehearsalUser,
+  };
+
+  function createStorageBucket(bucket: string) {
+    const bucketApi = {
+      setHeader(_key: string, _value: string) {
+        return bucketApi;
+      },
+      async upload(path: string, file: Blob | File, opts?: { contentType?: string }) {
+        syncFromStorage();
+        if (file.size > MAX_REHEARSAL_INLINE_UPLOAD_BYTES) {
+          return {
+            data: null,
+            error: {
+              status: 413,
+              statusCode: '413',
+              message: '本机演练仅支持 512 KB 以内的图片上传。',
+            },
+          };
+        }
+        const storageKey = `${bucket}/${path}`;
+        const contentType = opts?.contentType || file.type || 'application/octet-stream';
+        try {
+          const buffer = new Uint8Array(await file.arrayBuffer());
+          const base64 = encodeBytesToBase64(buffer);
+          state.storageFiles[storageKey] = {
+            dataUrl: `data:${contentType};base64,${base64}`,
+            contentType,
+            size: file.size,
+            createdAt: new Date().toISOString(),
+          };
+          if (!persist()) {
+            delete state.storageFiles[storageKey];
+            blobCache.delete(storageKey);
+            return {
+              data: null,
+              error: {
+                status: 507,
+                statusCode: '507',
+                message: '浏览器本机存储空间不足，无法保存演练图片。',
+              },
+            };
+          }
+          blobCache.set(storageKey, file);
+          return { data: { path }, error: null };
+        } catch {
+          delete state.storageFiles[storageKey];
+          blobCache.delete(storageKey);
+          return {
+            data: null,
+            error: {
+              status: 500,
+              statusCode: '500',
+              message: '演练图片暂时无法保存，请重试。',
+            },
+          };
+        }
+      },
+      async download(path: string) {
+        syncFromStorage();
+        const storageKey = `${bucket}/${path}`;
+        const cached = blobCache.get(storageKey);
+        if (cached) return { data: cached, error: null };
+        const persisted = state.storageFiles[storageKey];
+        if (persisted) {
+          const blob = decodeDataUrlToBlob(persisted.dataUrl, persisted.contentType);
+          blobCache.set(storageKey, blob);
+          return { data: blob, error: null };
+        }
+        return { data: null, error: { status: 404, statusCode: '404', message: 'Object not found' } };
+      },
+      async createSignedUrls(paths: string[]) {
+        syncFromStorage();
+        const rows = paths.map(path => {
+          const storageKey = `${bucket}/${path}`;
+          const persisted = state.storageFiles[storageKey];
+          if (persisted) {
+            return { path, signedUrl: persisted.dataUrl, error: null };
+          }
+          const cached = blobCache.get(storageKey);
+          if (cached && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            return { path, signedUrl: URL.createObjectURL(cached), error: null };
+          }
+          return { path, signedUrl: null, error: 'Not found' };
+        });
+        return { data: rows, error: null };
+      },
+      async list(prefix = '', opts?: { limit?: number; offset?: number }) {
+        syncFromStorage();
+        const cleanPrefix = prefix ? `${prefix.replace(/\/+$/, '')}/` : '';
+        const fullPrefix = `${bucket}/${cleanPrefix}`;
+        const allKeys = new Set<string>([
+          ...blobCache.keys(),
+          ...Object.keys(state.storageFiles),
+        ]);
+        const folderNames = new Set<string>();
+        const files: { id: string; name: string; created_at: string; metadata: { size: number } }[] = [];
+        for (const key of allKeys) {
+          if (!key.startsWith(fullPrefix)) continue;
+          const rest = key.slice(fullPrefix.length);
+          const slash = rest.indexOf('/');
+          if (slash >= 0) {
+            folderNames.add(rest.slice(0, slash));
+          } else if (rest) {
+            const stored = state.storageFiles[key];
+            const blob = blobCache.get(key);
+            files.push({
+              id: key,
+              name: rest,
+              created_at: stored?.createdAt ?? new Date().toISOString(),
+              metadata: { size: stored?.size ?? blob?.size ?? 0 },
+            });
+          }
+        }
+        const entries = [
+          ...[...folderNames].sort().map(name => ({ id: null, name, created_at: null, metadata: null })),
+          ...files.sort((a, b) => a.name.localeCompare(b.name)),
+        ];
+        const offset = opts?.offset ?? 0;
+        const limit = opts?.limit ?? 100;
+        return { data: entries.slice(offset, offset + limit), error: null };
+      },
+      async remove(paths: string[]) {
+        syncFromStorage();
+        for (const path of paths) {
+          const storageKey = `${bucket}/${path}`;
+          blobCache.delete(storageKey);
+          delete state.storageFiles[storageKey];
+        }
+        persist();
+        return { data: [], error: null };
+      },
+    };
+    return bucketApi;
+  }
+
+  const mockClient = {
+    auth: {
+      async getUser() {
+        return { data: { user: clone(rehearsalUser) }, error: null };
+      },
+      async getSession() {
+        return { data: { session: clone(rehearsalSession) }, error: null };
+      },
+      onAuthStateChange(_callback: (event: string, session: unknown) => void) {
+        return {
+          data: {
+            subscription: {
+              id: 'rehearsal-auth-subscription',
+              unsubscribe() {},
+            },
+          },
+        };
+      },
+      async signOut() {
+        return { error: null };
+      },
+    },
+    rpc(name: string, args?: Record<string, unknown>) {
+      return createFluentRequest(() => handleRpc(name, args));
+    },
+    from(table: string) {
+      return createFluentRequest(() => handleTable(table));
+    },
+    storage: {
+      from(bucket: string) {
+        return createStorageBucket(bucket);
+      },
+    },
+    functions: {
+      async invoke(fnName: string) {
+        if (fnName === 'media-storage-gateway') {
+          return { data: { mode: 'supabase_fallback' }, error: null };
+        }
+        return { data: null, error: { message: `Rehearsal function unavailable: ${fnName}` } };
+      },
+    },
+    channel(topic: string) {
+      const ch = new MockRealtimeChannel(topic, removed => {
+        channels.delete(removed);
+      });
+      channels.add(ch);
+      return ch;
+    },
+    async removeChannel(channel: MockRealtimeChannel) {
+      if (channel && typeof channel.unsubscribe === 'function') {
+        await channel.unsubscribe();
+      }
+      channels.delete(channel);
+      return 'ok';
+    },
+    async removeAllChannels() {
+      const list = [...channels];
+      channels.clear();
+      for (const ch of list) ch.removed = true;
+      return list.map(() => 'ok');
+    },
+  } as unknown as SupabaseClient;
+
+  return {
+    client: mockClient,
+    userId: meta.userId,
+    teamId: meta.teamId,
+    eventId: meta.eventId,
+    location: { ...meta.initialLocation },
+    maps: clone(meta.maps),
+    eventDays: [...meta.eventDays],
+    eventDayHours: clone(meta.eventDayHours),
+    getActivity(mapId: string): RehearsalFieldActivity | undefined {
+      const hall = hallByMapId.get(mapId);
+      return hall ? clone(hall.activity) : undefined;
+    },
+    reset() {
+      resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
+      blobCache.clear();
+      state = createInitial();
+      loadedStorageRaw = null;
+    },
+    clearIndexedDb() {
+      return clearRehearsalIndexedDbStores(resetMarkers);
+    },
+  };
+}

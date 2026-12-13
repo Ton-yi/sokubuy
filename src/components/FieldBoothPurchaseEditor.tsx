@@ -1,4 +1,5 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
+import FieldCachedImage from './FieldCachedImage.tsx';
 import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Camera, Image as ImageIcon, X } from 'lucide-react';
@@ -67,7 +68,7 @@ function DraftPhotos({ images, remove }: { images: BoothPurchaseDraft['images'];
   return <div className="booth-purchase-photos" aria-label="购买备注附图">
     {entries.map(item => <div key={item.id} className="booth-purchase-photo">
       <button type="button" aria-label={'查看' + item.label} className="booth-purchase-preview"
-        onClick={event => setOpening({ id: item.id, trigger: event.currentTarget })}><img src={item.url} draggable={false} alt={item.alt ?? ''} /></button>
+        onClick={event => setOpening({ id: item.id, trigger: event.currentTarget })}><FieldCachedImage src={item.url} draggable={false} alt={item.alt ?? ''} /></button>
       {remove && <button type="button" aria-label={'移除' + item.label} className="booth-purchase-remove" onClick={() => remove(item.id)}><X size={11} /></button>}
     </div>)}
     {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger} onClose={() => setOpening(undefined)} />}

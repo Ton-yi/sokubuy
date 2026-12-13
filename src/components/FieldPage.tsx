@@ -1,37 +1,34 @@
-import { highestPriority, isDemandPriority } from '../domain/priority.ts';
-import { FieldPriorityPill } from './FieldPriorityPill.tsx';
-import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
-import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { AppearanceSwitcher } from '../ui/index.ts';
-import { liveQuery } from 'dexie';
-import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
-import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
-import { ArrowLeft, Check, CheckCircle2, ChevronRight, ClipboardList, CloudOff, ListChecks, Map as MapIcon, MapPin, Minus, Plus, Search, X } from 'lucide-react';
-import { DEMO_ACTORS } from '../data/demo.ts';
-import { normalizeBoothText, type PurchaseRecord, type WorkbenchState } from '../domain/index.ts';
-import { commitDemo, loadDemo, saveFieldRehearsalRequest, type ActivityRehearsal } from '../lib/demo-store.ts';
-import { buildFieldBooths, createFieldRehearsal, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../lib/field-view.ts';
-import { operationId } from '../lib/id.ts';
-import type { EventMapRow } from '../lib/event-maps.ts';
+import { ArrowLeft, Check, FlaskConical, RotateCcw, X } from 'lucide-react';
+import type { ActivityRehearsal } from '../lib/demo-store.ts';
 import type { CloudDemandTask } from '../lib/cloud-demand.ts';
-import type { FixtureHall } from '../lib/fixture-rehearsal.ts';
-import { SharedDemandTasks } from './CloudDemandImport.tsx';
-import EventMapSelector from './EventMapSelector.tsx';
-import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
-import { FieldImageGallery } from './FieldPhotoGallery.tsx';
-import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
-import { mapSheetExpandLabel } from './fieldMapSheetDrag.ts';
 import type { MapSheetDragMode, MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import { fieldEditorScrollDelta } from '../lib/field-viewport.ts';
-import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
+import { createRehearsalSupabaseClient, stripRehearsalResetParam, type RehearsalFieldSandbox } from '../lib/rehearsal-field-client.ts';
 import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
-import { useSwipe } from './useSwipe.ts';
+import type { FieldMapBackground } from './FieldMapCanvas.tsx';
+import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
+import LiveFieldPage from './LiveFieldPage.tsx';
+import { mapSheetExpandLabel } from './fieldMapSheetDrag.ts';
+import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
+import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
+import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 import './field-page.css';
 
-type Tab = 'map' | 'tasks' | 'differences';
-type Draft = ReturnType<typeof purchaseDraft>;
-type DraftEntry = { value: Draft; initial: string; recordId: string | null };
 export interface FieldActivity extends ActivityRehearsal {
   eventName: string;
   eventDay?: string | null;
@@ -39,26 +36,10 @@ export interface FieldActivity extends ActivityRehearsal {
   hallName: string;
   background?: FieldMapBackground;
 }
+
 export type FieldSharedRequests = { onRefresh: () => void } & (
   { status: 'loading' } | { status: 'error'; error: string } | { status: 'ready'; rows: readonly CloudDemandTask[] }
 );
-type Props = {
-  onBack: () => void;
-  activity?: FieldActivity;
-  maps?: readonly EventMapRow[];
-  onMapChange?: (id: string) => void;
-  mapListNotice?: ReactNode;
-  sharedRequests?: FieldSharedRequests;
-  fixture?: { hall: FixtureHall; generation: number };
-};
-const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
-const money = (amount: number | null) => amount === null ? '待补价' : yen.format(amount);
-const resultLabels = { not_recorded: '待记录', purchased: '全部买到', partial: '部分买到', unavailable: '无货', cancelled: '已取消' };
-const dirty = (entry: DraftEntry) => JSON.stringify(entry.value) !== entry.initial;
-const noSharedRows: readonly CloudDemandTask[] = [];
-// Retain local-preview input when hash-history navigation remounts this screen.
-// Saved purchase facts still live only in demo-store; a hard unload warns below.
-const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
 
 type MapSheet = {
   identity: string;
@@ -316,338 +297,301 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
   return content;
 }
 
-export default function FieldPage(props: Props) {
-  const scope = props.fixture ? `fixture:${props.fixture.generation}:${props.fixture.hall.map.id}`
-    : props.activity ? `activity:${props.activity.scope}:${props.activity.map.id}` : 'demo';
-  return <FieldWorkbench key={scope} scope={scope} {...props} />;
+function hasRehearsalResetFlag(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hashQuery = window.location.hash.includes('?') ? window.location.hash.slice(window.location.hash.indexOf('?') + 1) : '';
+  return new URLSearchParams(hashQuery).get('reset') === '1'
+    || new URLSearchParams(window.location.search).get('reset') === '1';
 }
 
-function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNotice, sharedRequests, fixture }: Props & { scope: string }) {
-  const [state, setState] = useState<WorkbenchState | null>(() => activity ? createFieldRehearsal(activity.map) : null);
-  const [localReady, setLocalReady] = useState(false);
-  const [localLoadError, setLocalLoadError] = useState('');
-  const [tab, setTab] = useState<Tab>('map');
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'pending' | 'recorded'>('all');
-  const [zoom, setZoom] = useState(1);
-  const maxZoom = activity ? 8 : 2.5;
-  const [boothCode, setBoothCode] = useState<string | null>(null);
-  const [mapSheetLevel, setMapSheetLevel] = useState<MapSheetLevel>('middle');
-  const [requestId, setRequestId] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, DraftEntry>>(() => retainedDrafts.get(scope) ?? {});
-  const currentDrafts = useRef(drafts);
-  currentDrafts.current = drafts;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-  const [savedMessage, setSavedMessage] = useState('');
-  const pending = useRef(false);
-  const mounted = useRef(false);
-  const viewport = useRef<HTMLDivElement>(null);
-  const sheetOpener = useRef<HTMLElement | SVGElement | null>(null);
-  const navigation = useRef<HTMLElement>(null);
-  useEffect(() => () => {
-    const dirtyDrafts = Object.fromEntries(Object.entries(currentDrafts.current).filter(([, draft]) => dirty(draft)));
-    if (Object.keys(dirtyDrafts).length) retainedDrafts.set(scope, dirtyDrafts);
-    else retainedDrafts.delete(scope);
-  }, [scope]);
-  const tabScroll = useRef<Record<Tab, number>>({ map: 0, tasks: 0, differences: 0 });
+function clearRehearsalResetParam() {
+  if (typeof window === 'undefined') return;
+  const nextUrl = stripRehearsalResetParam(window.location);
+  if (nextUrl !== null) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
+}
 
-  useLayoutEffect(() => { window.scrollTo({ top: tabScroll.current[tab] }); }, [tab]);
+/* Rehearsal dock: a slim right-edge tab tucked under the live topbar. It sits
+   outside LiveFieldPage's stacking context, so it hides itself (sibling
+   selectors) whenever a sheet, dialog, keyboard or map-chrome-hide is active
+   instead of relying on z-index alone. Kept identical to FixtureFieldPage.tsx. */
+const REHEARSAL_DOCK_CSS = `
+.rehearsal-dock {
+  --rd-top: calc(59px + env(safe-area-inset-top, 0px) + 10px);
+  position: fixed; z-index: 42; top: var(--rd-top); right: env(safe-area-inset-right, 0px);
+  pointer-events: none; font-family: var(--ui-font-sans, system-ui, sans-serif); color: var(--ui-ink);
+  transition: opacity 160ms ease, visibility 0s linear 0s, top 220ms var(--ui-ease-spring, ease);
+}
+.live-field-page[data-panel='map'] ~ .rehearsal-dock { --rd-top: calc(env(safe-area-inset-top, 0px) + 136px); }
+.live-field-page:is([data-sheet-navigation], [data-map-sheet-level='middle'], [data-map-sheet-level='high'], [data-map-chrome-hidden],
+  [data-chat-keyboard], [data-sheet-keyboard], [data-map-keyboard], [data-nav-keyboard], [data-route-editing]) ~ .rehearsal-dock {
+  opacity: 0; visibility: hidden; transition-delay: 0s, 160ms, 0s;
+}
+.live-field-page:has(.field-backdrop, .field-sheet, [aria-modal='true'], .live-field-workspace[inert], .field-frame[data-chrome-hidden='true']) ~ .rehearsal-dock {
+  opacity: 0; visibility: hidden; transition-delay: 0s, 160ms, 0s;
+}
+.rehearsal-dock :where(button, p, h2) { margin: 0; font: inherit; color: inherit; }
+.rehearsal-dock__tab {
+  position: relative; pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  width: 30px; padding: 11px 0 10px 2px; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  color: var(--ui-ink-secondary); background: var(--ui-surface-glass-strong);
+  border: 1px solid var(--ui-border-subtle); border-right: 0; border-radius: 15px 0 0 15px;
+  box-shadow: var(--ui-specular-top, inset 0 0 0 transparent), -2px 6px 18px var(--ui-shadow-color-deep, rgba(0,0,0,.12)), 0 1px 2px var(--ui-shadow-color);
+  -webkit-backdrop-filter: saturate(145%) blur(18px); backdrop-filter: saturate(145%) blur(18px);
+  transition: transform 200ms var(--ui-ease-spring, ease), background-color 160ms ease, color 160ms ease;
+}
+.rehearsal-dock__tab::after { content: ''; position: absolute; inset: -8px 0 -8px -12px; }
+.rehearsal-dock__tab-label { writing-mode: vertical-rl; font-size: 11px; font-weight: 700; letter-spacing: .14em; line-height: 1; }
+.rehearsal-dock__tab > svg { opacity: .72; }
+.rehearsal-dock__beacon {
+  position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+.rehearsal-dock__beacon::after {
+  content: ''; position: absolute; inset: -3px; border-radius: inherit; border: 1.5px solid var(--ui-accent);
+  opacity: 0; animation: rehearsal-dock-ping 2.8s var(--ui-ease-snappy, ease-out) infinite;
+}
+@keyframes rehearsal-dock-ping { 0% { transform: scale(.6); opacity: .55; } 70%, 100% { transform: scale(2.1); opacity: 0; } }
+@media (hover: hover) and (pointer: fine) {
+  .rehearsal-dock__tab:hover { transform: translateX(-3px); color: var(--ui-ink); }
+}
+.rehearsal-dock__tab:active { transform: translateX(-1px) scale(.97); }
+.rehearsal-dock[data-expanded] .rehearsal-dock__tab {
+  color: var(--ui-accent-soft-fg); background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border);
+}
+.rehearsal-dock[data-expanded] .rehearsal-dock__tab > svg { opacity: 1; }
+.rehearsal-dock button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.rehearsal-dock .rehearsal-dock__tab:focus-visible { outline-offset: -4px; }
+.rehearsal-dock__panel {
+  position: absolute; top: 0; right: calc(100% + 8px); box-sizing: border-box; width: min(288px, calc(100vw - 54px - env(safe-area-inset-left, 0px)));
+  display: grid; gap: 12px; padding: 14px; border-radius: 18px;
+  background: var(--ui-surface-glass-strong); border: 1px solid var(--ui-border-subtle);
+  box-shadow: var(--ui-popup-shadow, 0 8px 28px -6px rgba(0,0,0,.2));
+  -webkit-backdrop-filter: saturate(150%) blur(22px); backdrop-filter: saturate(150%) blur(22px);
+  transform-origin: top right; opacity: 0; visibility: hidden; transform: translateX(10px) scale(.96);
+  transition: opacity 160ms ease, transform 220ms var(--ui-ease-spring, ease), visibility 0s linear 220ms;
+}
+.rehearsal-dock[data-expanded] .rehearsal-dock__panel {
+  pointer-events: auto; opacity: 1; visibility: visible; transform: none; transition-delay: 0s;
+}
+.rehearsal-dock__head { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 10px; }
+.rehearsal-dock__glyph {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px;
+  color: var(--ui-accent-soft-fg); background: var(--ui-accent-soft); border: 1px solid var(--ui-accent-soft-border);
+}
+.rehearsal-dock__title { font-size: 14px; font-weight: 700; line-height: 1.3; color: var(--ui-ink); }
+.rehearsal-dock__desc { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--ui-ink-muted); }
+.rehearsal-dock__actions { display: grid; gap: 6px; }
+.rehearsal-dock__action {
+  display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 12px;
+  border-radius: 12px; border: 1px solid transparent; cursor: pointer; touch-action: manipulation;
+  font-size: 13px; font-weight: 650; white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+.rehearsal-dock__action:active { transform: scale(.98); }
+.rehearsal-dock__action[data-variant='reset'] {
+  color: var(--ui-accent-soft-fg); background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border);
+}
+.rehearsal-dock__action[data-variant='reset'][data-confirming] {
+  color: var(--ui-danger-fg); background: var(--ui-danger-bg); border-color: var(--ui-danger-border);
+}
+.rehearsal-dock__action[data-variant='back'] { color: var(--ui-ink-secondary); background: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  .rehearsal-dock__action[data-variant='reset']:not([data-confirming]):hover { background: var(--ui-accent-soft-hover, var(--ui-accent-soft)); }
+  .rehearsal-dock__action[data-variant='back']:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
+}
+.rehearsal-dock__hint { min-height: 1em; font-size: 11px; line-height: 1.4; text-align: center; color: var(--ui-ink-subtle); }
+.rehearsal-dock__hint:empty { min-height: 0; margin-top: -6px; }
+.rehearsal-dock__toast {
+  position: absolute; top: 50%; right: calc(100% + 8px); display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px 7px 9px; border-radius: 999px; white-space: nowrap; font-size: 12px; font-weight: 650;
+  color: var(--ui-ok-fg); background: var(--ui-ok-bg); border: 1px solid var(--ui-ok-border);
+  box-shadow: 0 6px 18px var(--ui-shadow-color-deep, rgba(0,0,0,.12));
+  opacity: 0; visibility: hidden; transform: translate(8px, -50%);
+  transition: opacity 160ms ease, transform 240ms var(--ui-ease-spring, ease), visibility 0s linear 240ms;
+}
+.rehearsal-dock__toast[data-visible] { opacity: 1; visibility: visible; transform: translate(0, -50%); transition-delay: 0s; }
+.rehearsal-dock__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (orientation: landscape) and (max-height: 600px) {
+  .rehearsal-dock { --rd-top: calc(51px + env(safe-area-inset-top, 0px) + 8px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rehearsal-dock, .rehearsal-dock *, .rehearsal-dock *::after { transition-duration: 0s !important; animation: none !important; }
+  .rehearsal-dock__panel, .rehearsal-dock[data-expanded] .rehearsal-dock__panel { transform: none; }
+}
+`;
 
-  useEffect(() => {
-    if (!savedMessage) return;
-    const timer = setTimeout(() => setSavedMessage(''), NOTICE_DURATION_MS);
-    return () => clearTimeout(timer);
-  }, [savedMessage]);
+function RehearsalDock({ resetNotice, onReset, onBack }: { resetNotice: boolean; onReset: () => void; onBack: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const dock = useRef<HTMLElement>(null);
+  const tab = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const titleId = useId();
 
-  useEffect(() => {
-    mounted.current = true;
-    const subscription = liveQuery(() => loadDemo(activity)).subscribe({
-      next: next => { if (mounted.current) { setState(current => !current || next.revision >= current.revision ? next : current); setLocalReady(true); } },
-      error: () => { if (mounted.current) { const notice = '无法读取本机演练数据，请确认浏览器允许保存本站数据。共享地图与需求仍可查看。'; setLocalLoadError(notice); setError(notice); } },
-    });
-    return () => { mounted.current = false; subscription.unsubscribe(); };
-  }, [activity]);
-
-  const draftCount = Object.values(drafts).filter(dirty).length;
-  const hasDraft = draftCount > 0;
-  useEffect(() => {
-    function beforeUnload(event: BeforeUnloadEvent) { if (hasDraft) { event.preventDefault(); event.returnValue = ''; } }
-    window.addEventListener('beforeunload', beforeUnload);
-    return () => window.removeEventListener('beforeunload', beforeUnload);
-  }, [hasDraft]);
-
-  const records = useMemo(() => state ? findFieldRecords(state) : new Map<string, PurchaseRecord>(), [state]);
-  const allBooths = useMemo(() => state ? buildFieldBooths(state, 'all', '') : [], [state]);
-  const boothsByCode = useMemo(() => new Map(allBooths.map(booth => [booth.code, booth])), [allBooths]);
-  const sharedRows = sharedRequests?.status === 'ready' ? sharedRequests.rows : noSharedRows;
-  const sharedByBooth = useMemo(() => {
-    const groups = new Map<string, CloudDemandTask[]>();
-    for (const row of sharedRows) {
-      const group = groups.get(row.boothCode) ?? [];
-      group.push(row); groups.set(row.boothCode, group);
-    }
-    return groups;
-  }, [sharedRows]);
-  const visibleSharedBooths = useMemo(() => {
-    const search = normalizeBoothText(query).trim();
-    return [...sharedByBooth].filter(([code, rows]) =>
-      (!search || [code, ...rows.flatMap(row => [row.itemName, row.customerName, row.customerRef])].some(value => normalizeBoothText(value).includes(search))) &&
-      (filter === 'all' || rows.some(row => (row.resultStatus !== 'not_recorded') === (filter === 'recorded'))));
-  }, [sharedByBooth, query, filter]);
-  const selectedSharedRows = boothCode ? sharedByBooth.get(boothCode) ?? noSharedRows : noSharedRows;
-  const requestCount = useCallback((code: string) => (boothsByCode.get(code)?.requests.length ?? 0) + (sharedByBooth.get(code)?.length ?? 0), [boothsByCode, sharedByBooth]);
-  const requestLabel = useCallback((code: string) => {
-    if (!sharedRequests) return `${boothsByCode.get(code)?.requests.length ?? 0} 项需求`;
-    const shared = sharedRequests.status === 'ready' ? `${sharedByBooth.get(code)?.length ?? 0} 项共享需求` : sharedRequests.status === 'loading' ? '共享需求读取中' : '共享需求暂不可读';
-    const local = boothsByCode.get(code)?.requests.length ?? 0;
-    return `${shared}${local ? `，${local} 项本机演练需求` : ''}`;
-  }, [sharedRequests, boothsByCode, sharedByBooth]);
-  const booths = useMemo(() => state ? buildFieldBooths(state, filter, query) : [], [state, filter, query]);
-  const selectedBooth = boothCode ? boothsByCode.get(boothCode) : undefined;
-  const emptyMapPreview = tab === 'map' && boothCode !== null && !selectedBooth?.requests.length &&
-    (!sharedRequests || (sharedRequests.status === 'ready' && !selectedSharedRows.length));
-  useEffect(() => { if (!emptyMapPreview) setMapSheetLevel('middle'); }, [emptyMapPreview]);
-  const request = selectedBooth?.requests.find(row => row.id === requestId) ?? selectedBooth?.requests[0];
-  const requestMeta = request && fixture?.hall.requestsById.get(request.id);
-  const boothMeta = boothCode ? fixture?.hall.boothsByCode.get(boothCode) : undefined;
-  const task = state?.tasks.find(row => row.requestId === request?.id);
-  const record = request ? records.get(request.id) : undefined;
-  const entry = request ? drafts[request.id] : undefined;
-  const frozen = state?.settlements.some(snapshot => snapshot.status === 'finalized') ?? false;
-  const runner = activity ? { ...DEMO_ACTORS.runner, eventId: activity.map.eventId } : DEMO_ACTORS.runner;
-  const stale = Boolean(entry && (record?.id ?? null) !== entry.recordId);
-  const zeroQuantity = Boolean(entry && /^0+$/.test(entry.value.quantity.normalize('NFKC').trim()));
-  useEffect(() => {
-    if (!request || entry) return;
-    const value = purchaseDraft(request, record);
-    setDrafts(current => current[request.id] ? current : { ...current,
-      [request.id]: { value, initial: JSON.stringify(value), recordId: record?.id ?? null } });
-  }, [request, record, entry]);
-  const viewSwipe = useSwipe({
-    axis: 'horizontal',
-    ignoreSelector: '.field-map-viewport,.field-map-tools,.field-filters,.field-map-picker',
-    onSwipe: direction => {
-      const tabs: Tab[] = ['map', 'tasks', 'differences'];
-      const next = tabs[tabs.indexOf(tab) + (direction === 'left' ? 1 : -1)];
-      if (next) chooseTab(next);
-    },
-  });
-  let parsed: ReturnType<typeof parseFieldPurchase> | null = null;
-  if (entry && request) { try { parsed = parseFieldPurchase(entry.value, request.quantityRequested); } catch { /* Incomplete inputs remain editable. */ } }
-
-  const openBooth = useCallback((code: string, opener?: HTMLElement | SVGElement, id?: string) => {
-    if (pending.current) return;
-    sheetOpener.current = opener ?? (document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null);
-    setBoothCode(code); setMessage(''); setSavedMessage(''); setError('');
-    setRequestId(id ?? null);
+  const collapse = useCallback((restoreFocus: boolean) => {
+    setExpanded(false);
+    setConfirming(false);
+    if (restoreFocus) tab.current?.focus({ preventScroll: true });
   }, []);
-  function closeSheet() {
-    if (pending.current) return;
-    setBoothCode(null); setMessage(''); setError('');
-  }
-  function chooseTab(next: Tab) {
-    if (boothCode !== null) {
-      navigation.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus({ preventScroll: true });
-      setBoothCode(null);
-      setMessage('');
-      setError('');
+
+  useEffect(() => {
+    if (!expanded) return;
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && dock.current?.contains(event.target)) return;
+      setExpanded(false);
+      setConfirming(false);
     }
-    if (tab === next) return;
-    tabScroll.current[tab] = window.scrollY;
-    setTab(next);
-  }
-  function back() {
-    if (pending.current || (hasDraft && !window.confirm('还有未保存的现场输入。确定离开现场界面吗？'))) return;
-    onBack();
-  }
-  function changeMap(id: string) {
-    if (pending.current || (hasDraft && !window.confirm('当前地图有未保存输入，切回时会恢复。确定切换地图吗？'))) return;
-    onMapChange?.(id);
-  }
-  function edit(change: Partial<Draft>) {
-    if (!request || !entry) return;
-    setDrafts(current => ({ ...current, [request.id]: { ...current[request.id], value: { ...current[request.id].value, ...change } } }));
-    setError(''); setMessage('');
-  }
-  function stepQuantity(step: number) {
-    if (!entry) return;
-    const value = entry.value.quantity.normalize('NFKC').trim();
-    const next = Math.max(0, (/^\d+$/.test(value) ? Number(value) : 0) + step);
-    if (!Number.isSafeInteger(next)) { setError('数量超出可安全保存的范围。'); return; }
-    edit({ quantity: String(next) });
-  }
-  function loadLatest() {
-    if (!request || !entry || (dirty(entry) && !window.confirm('载入最新记录会替换当前未保存的输入，确定吗？'))) return;
-    const value = purchaseDraft(request, record);
-    setDrafts(current => ({ ...current, [request.id]: { value, initial: JSON.stringify(value), recordId: record?.id ?? null } }));
-    setError(''); setMessage('已载入这项需求的最新记录。');
-  }
-  async function update(work: (current: WorkbenchState) => Promise<WorkbenchState>, onSuccess: (next: WorkbenchState) => void) {
-    if (!state || pending.current) return;
-    pending.current = true; setBusy(true); setError(''); setMessage('');
-    try {
-      const next = await work(state);
-      if (!mounted.current) return;
-      setState(current => !current || next.revision >= current.revision ? next : current);
-      onSuccess(next);
-    } catch (cause) {
-      if (!mounted.current) return;
-      setError((cause instanceof Error ? cause.message : '暂时无法保存。') + ' 当前输入已保留。');
-      void loadDemo(activity).then(next => { if (mounted.current) setState(current => !current || next.revision >= current.revision ? next : current); }).catch(() => { /* Keep the visible state and draft if storage is unavailable. */ });
-    } finally { pending.current = false; if (mounted.current) setBusy(false); }
-  }
-  function addRehearsal() {
-    if (!activity || !selectedBooth || !localReady) return;
-    const { code } = selectedBooth;
-    return update(() => saveFieldRehearsalRequest(activity, code), () => setMessage('演练需求已添加。'));
-  }
-  function save(event: React.FormEvent) {
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setTimeout(() => setConfirming(false), 3200);
+    return () => window.clearTimeout(timer);
+  }, [confirming]);
+
+  function onKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || !expanded) return;
     event.preventDefault();
-    if (!request || !entry || !task || frozen || (record && !dirty(entry))) return;
-    if (stale) { setError('其他页面已更新这项记录，请先核对并载入最新记录。当前输入已保留。'); return; }
-    try {
-      const value = parseFieldPurchase(entry.value, request.quantityRequested);
-      void update(current => commitDemo({
-        type: 'record_purchase', taskId: task.id, recordId: operationId(), opId: operationId(), expectedVersion: current.revision,
-        ...value, reason: entry.value.reason, note: record?.note ?? '', occurredAt: new Date().toISOString(),
-      }, runner, activity), next => {
-        const saved = findFieldRecords(next).get(request.id);
-        setDrafts(current => ({ ...current, [request.id]: { value: entry.value, initial: JSON.stringify(entry.value), recordId: saved?.id ?? null } }));
-        setSavedMessage(`${request.boothCode} · ${record ? '已保存更正' : '已保存'}${value.quantity > 0 && value.unitPriceJpy === null ? ' · 单价待补' : ''}`);
-        setBoothCode(null);
-      });
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '请检查数量与单价。'); }
-  }
-  const tone = useCallback((code: string) => {
-    const booth = boothsByCode.get(code);
-    const shared = sharedByBooth.get(code) ?? noSharedRows;
-    if (sharedRequests && sharedRequests.status !== 'ready') return 'unknown';
-    if (shared.some(row => row.resultStatus === 'not_recorded')) return 'pending';
-    if (shared.length && !booth?.requests.length) return 'recorded';
-    if (!booth?.requests.length) return 'empty';
-    if (booth.recorded === booth.requests.length) return 'recorded';
-    return 'pending';
-  }, [boothsByCode, sharedByBooth, sharedRequests]);
-  function stepZoom(direction: -1 | 1) {
-    setZoom(value => {
-      const step = activity && (direction === 1 ? value >= 2 : value > 2) ? .5 : .25;
-      return Math.max(1, Math.min(maxZoom, value + direction * step));
-    });
+    event.stopPropagation();
+    collapse(true);
   }
 
-  return <div className="field-page field-rehearsal" data-ui-root="" data-ui-scene="expressive" data-sheet-navigation={boothCode !== null || undefined}>
-    <div className="field-frame" inert={boothCode !== null && (!emptyMapPreview || mapSheetLevel === 'high')}>
-      <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : sharedRequests ? '共享地图' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />演练仅本机</span><AppearanceSwitcher variant="popover" compact scene="expressive" /></header>
-      <main className="field-main" {...viewSwipe}>
-        {activity && maps && maps.length > 1 && <div className="field-map-picker">
-          <EventMapSelector maps={maps} selectedMapId={activity.map.id} disabled={busy} onChange={changeMap} />
-        </div>}
-        {mapListNotice}
-        {sharedRequests && <div className={`field-shared-status${sharedRequests.status === 'error' ? ' field-error' : ''}`} role={sharedRequests.status === 'error' ? 'alert' : 'status'}>
-          <span>{sharedRequests.status === 'ready' ? `当前地图共享需求 ${sharedRows.length} 项 · 只读` : sharedRequests.status === 'loading' ? '正在读取活动共享需求…' : `共享需求暂不可读：${sharedRequests.error}`}</span>
-          <button type="button" className="text-button" disabled={sharedRequests.status === 'loading'} onClick={sharedRequests.onRefresh}>刷新共享需求</button>
-        </div>}
-        {localLoadError && <p className="field-error" role="alert">{localLoadError}</p>}
-        {state ? <>
-          <div className="field-progress"><span>{sharedRequests && '本机演练 · '}{!localReady ? localLoadError ? '数据暂不可读' : '正在读取…' : state.requests.length ? <><strong>{records.size}</strong> / {state.requests.length} 项已记录</> : '尚无本机演练需求'}</span><span aria-live="polite">{draftCount ? `${draftCount} 项输入尚未保存` : frozen ? '已结算冻结' : state.requests.length ? '实际数量与价格均可调整' : ''}</span>{state.requests.length > 0 && <div><i style={{ width: `${records.size / state.requests.length * 100}%` }} /></div>}</div>
-          <section className="field-map-section" aria-label="活动地图" hidden={tab !== 'map'}>
-            <div className="field-map-tools"><div><MapPin size={15} /><span>{activity ? [activity.venueName, activity.hallName, fixture ? '测试地图' : '已套用'].filter(Boolean).join(' · ') : '东展厅 · 示例'}</span></div><div><button className="field-icon-button" aria-label="缩小地图" disabled={zoom <= 1} onClick={() => stepZoom(-1)}><Minus size={19} /></button><button className="field-fit" onClick={() => { setZoom(1); viewport.current?.scrollTo({ top: 0, left: 0 }); }}>{Math.round(zoom * 100)}%</button><button className="field-icon-button" aria-label="放大地图" disabled={zoom >= maxZoom} onClick={() => stepZoom(1)}><Plus size={19} /></button></div></div>
-            <div className="field-map-viewport" ref={viewport}>
-              <FieldMapCanvas map={state.map} zoom={zoom} published={Boolean(activity)} managed={Boolean(activity)} background={activity?.background}
-                tone={tone} requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
-            </div>
-            <div className="field-map-legend">{sharedRequests && sharedRequests.status !== 'ready' ? <span><i className="unknown" />共享需求状态未知</span> : <><span><i className="pending" />待记录</span><span><i className="recorded" />已记录</span><span><i className="empty" />无需求</span></>}</div>
-            <p className="field-map-help">{sharedRequests ? '点摊位查看共享购买需求 · 本机演练与共享需求分开记录' : activity && !state.requests.length ? '点摊位添加一项本机演练需求' : '拖动浏览地图 · 左右滑动底栏切换视图'}</p>
-          </section><section className="field-task-section" hidden={tab !== 'tasks'}>
-            <label className="field-search"><Search size={18} /><input aria-label="搜索摊位或商品" placeholder="搜索摊位或商品" value={query} onChange={event => setQuery(event.target.value)} /></label>
-            <div className="field-filters" aria-label="筛选需求">{([['all', '全部'], ['pending', '待记录'], ['recorded', '已记录']] as const).map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
-            {sharedRequests && <section className="field-shared-task-section" aria-label="共享需求待办"><div className="field-section-heading"><h2>共享购买需求</h2><p>此处可查看云端清单。</p></div>
-              <div className="field-task-list">{visibleSharedBooths.map(([code, rows]) => <button key={code} className={`field-task-card ${rows.some(row => row.resultStatus === 'not_recorded') ? 'pending' : 'recorded'}`} onClick={event => openBooth(code, event.currentTarget)}>
-                <div><strong>{code}</strong><span>共享 · 只读</span></div><h2>{rows.map(row => row.itemName).join(' / ')}</h2><p>{rows.length} 项需求 · {new Set(rows.map(row => row.customerRef)).size} 位客户<ChevronRight size={18} /></p>
-              </button>)}</div>
-              {sharedRequests.status === 'ready' && !visibleSharedBooths.length && <p className="field-shared-empty">没有符合当前条件的共享需求。</p>}
-              {sharedRequests.status !== 'ready' && <p className="field-shared-empty">{sharedRequests.status === 'loading' ? '正在读取共享需求…' : '共享需求暂不可读，请使用上方刷新按钮重试。'}</p>}
-            </section>}
-            {sharedRequests && state.requests.length > 0 && <div className="field-section-heading"><h2>本机演练待办</h2><p>此设备的测试记录，不会更改共享清单。</p></div>}
-            <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong>{fixture && <FieldPriorityPill priority={highestPriority(
-              booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.priority).filter(isDemandPriority))} />}<span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求{fixture ? ` · ${new Set(booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.customerRef)).size} 位客户` : ` · 需求数量 ${Number.isSafeInteger(booth.quantity) ? booth.quantity : '超出可显示范围'}`}<ChevronRight size={18} /></p></button>)}</div>
-            {!booths.some(booth => booth.requests.length) && !sharedRequests && <div className="field-empty"><Search size={26} /><h2>没有符合条件的需求</h2><p>换个摊位号、商品名或筛选试试。</p></div>}
-          </section>
-          <section className="field-differences" hidden={tab !== 'differences'}>
-            <div className="field-section-heading"><h2>{sharedRequests && '本机演练 · '}原需求与现场结果</h2><p>{sharedRequests ? '此处仅对照本机演练结果，共享需求请在地图或待办中查看。' : '未记录的需求会保留在这里。'}</p></div>
-            {state.requests.map(row => {
-              const meta = fixture?.hall.requestsById.get(row.id);
-              const actual = records.get(row.id);
-              const delta = actual ? actual.quantity - row.quantityRequested : 0;
-              const over = actual && actual.quantity > 0 && actual.unitPriceJpy !== null && row.maxUnitPriceJpy !== null
-                ? Math.max(0, actual.unitPriceJpy - row.maxUnitPriceJpy) : 0;
-              return <button className="field-difference-card" key={row.id} onClick={event => openBooth(row.boothCode, event.currentTarget, row.id)}>
-                <div><strong>{row.boothCode}</strong><span>{actual ? resultLabels[actual.result] : '尚未记录'}</span></div>
-                {meta && <p className="field-fixture-customer">{meta.customerName} · {meta.customerRef}</p>}
-                <h3>{row.itemName}</h3>
-                <dl><div><dt>原需求</dt><dd>{row.quantityRequested}<span>单价上限 {row.maxUnitPriceJpy === null ? '未设' : money(row.maxUnitPriceJpy)}</span></dd></div>
-                  <div><dt>实际记录</dt><dd>{actual?.quantity ?? '—'}<span>{actual ? actual.unitPriceJpy === null ? '单价待补' : `实际单价 ${money(actual.unitPriceJpy)}` : '等待录入'}</span></dd></div></dl>
-                {actual && <p className={delta || over ? 'field-delta' : 'field-matched'}>{delta === 0 ? '数量一致' : `数量${delta < 0 ? '少' : '多'} ${Math.abs(delta)}`}{over > 0 ? ` · 单价超预算 ${money(over)}` : ''}<b>{money(actual.totalJpy)}</b></p>}
-              </button>;
-            })}
-          </section>
-        </> : <div className="field-empty"><MapPin size={28} /><h2>{error ? '暂时无法打开演练' : '正在读取本机数据…'}</h2><p>{error || '需求和已保存的记录会一同恢复。'}</p></div>}
-      </main>
-      <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
-    </div>
-    <nav ref={navigation} className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button type="button" key={value} data-tab={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
-    {boothCode !== null && <FieldSheet navigation={navigation} title={boothCode} close={closeSheet}
-      mapSheet={emptyMapPreview ? { identity: boothCode, level: mapSheetLevel, onLevel: setMapSheetLevel, productRows: 0 } : undefined}
-      restoreTo={sheetOpener.current} dragBody dismissDisabled={busy}>
-      {sharedRequests && <section className="field-shared-booth" aria-label="此摊位的共享购买需求">
-        <h3>共享购买需求{sharedRequests.status === 'ready' ? ` · ${selectedSharedRows.length} 项` : ''}<small>只读</small></h3>
-        {sharedRequests.status === 'ready' ? selectedSharedRows.length ? <SharedDemandTasks rows={selectedSharedRows} /> : <p>这个摊位暂无共享购买需求。</p>
-          : <p role={sharedRequests.status === 'error' ? 'alert' : 'status'}>{sharedRequests.status === 'loading' ? '正在读取共享购买需求…' : `共享购买需求暂不可读：${sharedRequests.error}`}</p>}
-        {sharedRequests.status !== 'loading' && <button type="button" className="text-button" onClick={sharedRequests.onRefresh}>刷新共享需求</button>}
-        <p className="field-shared-boundary">下面的购买记录仅保存在此设备。</p>
-      </section>}
-      {boothMeta && (boothMeta.catalogImages.length > 0 || boothMeta.url) && <details className="field-fixture-booth">
-        <summary>{boothMeta.catalogImages.length > 0 ? '品书图' : '摊位资料'}</summary>
-        <FieldImageGallery images={boothMeta.catalogImages} label="品书图" className="field-fixture-images" empty={null} />
-        {boothMeta.url && <a href={boothMeta.url} target="_blank" rel="noreferrer">摊位信息示例链接 ↗</a>}
-      </details>}
-      {selectedBooth?.requests.length ? <>
-        {sharedRequests && <h3 className="field-local-heading">本机演练</h3>}
-        {selectedBooth.requests.length > 1 && <div className="field-request-switch" aria-label="摊位内需求">{selectedBooth.requests.map(row => {
-          const meta = fixture?.hall.requestsById.get(row.id);
-          return <button key={row.id} aria-pressed={row.id === request?.id} onClick={() => setRequestId(row.id)} disabled={busy}>
-            {meta && <small>{meta.customerName} · {meta.customerRef}</small>}{row.itemName}
-          </button>;
-        })}</div>}
-        {request && entry && task && <div className="field-detail">
-          {requestMeta && <p className="field-fixture-customer">{requestMeta.customerName} · {requestMeta.customerRef}</p>}
-          <h3>{request.itemName} <FieldPriorityPill priority={requestMeta?.priority} /></h3>
-          {request.note && <p className="field-request-note">{request.note}</p>}
-          {requestMeta?.boothCustomerNote && <p className="field-fixture-note"><strong>客户在此摊位的备注</strong>{requestMeta.boothCustomerNote}</p>}
-          <div className="field-original"><span>需求数量 <strong>{request.quantityRequested}</strong></span><span>单价上限 <strong>{request.maxUnitPriceJpy === null ? '未设置' : money(request.maxUnitPriceJpy)}</strong></span></div>
-          {frozen && <p className="field-notice">此演练已结算冻结，现场记录只供查看。</p>}
-          <form onSubmit={save}>
-            {stale && <div className="field-notice">这项记录已在其他页面更新。当前输入已保留。<button type="button" onClick={loadLatest} disabled={busy}>载入最新记录</button></div>}
-            <fieldset disabled={busy || frozen}>
-              <div className="field-quick-actions"><button type="button" onClick={() => edit({ quantity: String(request.quantityRequested) })}>全部数量</button><button type="button" onClick={() => edit({ quantity: '0', zeroResult: 'unavailable' })} aria-pressed={zeroQuantity && entry.value.zeroResult === 'unavailable'}>无货</button><button type="button" onClick={() => edit({ quantity: '0', zeroResult: 'cancelled' })} aria-pressed={zeroQuantity && entry.value.zeroResult === 'cancelled'}>记为取消</button></div>
-              <div className="field-entry-grid"><label>实际数量<div className="field-stepper"><button type="button" aria-label="减少购买数量" onClick={() => stepQuantity(-1)}><Minus size={18} /></button><input aria-label="实际购买数量" inputMode="numeric" pattern="[0-9０-９]*" value={entry.value.quantity} onChange={event => edit({ quantity: event.target.value })} required /><button type="button" aria-label="增加购买数量" onClick={() => stepQuantity(1)}><Plus size={18} /></button></div></label><label>实际单价 / 日元（选填）<div className="field-price"><span>¥</span><input aria-label="实际单价" inputMode="numeric" pattern="[0-9０-９]*" placeholder="可留空" value={entry.value.price} onChange={event => edit({ price: event.target.value })}  /></div></label></div>
-              <label className="field-reason">现场说明（选填）<input value={entry.value.reason} onChange={event => edit({ reason: event.target.value })} placeholder="限购、价格变化，或其他备注" maxLength={500} /></label>
-            </fieldset>
-            {parsed && <div className="field-result-preview"><div><span>{resultLabels[parsed.result]}</span><strong>{money(parsed.quantity === 0 ? 0 : parsed.unitPriceJpy === null ? null : parsed.quantity * parsed.unitPriceJpy)}</strong></div><p>{parsed.quantity === request.quantityRequested ? '数量与需求一致' : `数量${parsed.quantity < request.quantityRequested ? '少' : '多'} ${Math.abs(parsed.quantity - request.quantityRequested)}`}{parsed.quantity > 0 && parsed.unitPriceJpy !== null && request.maxUnitPriceJpy !== null && parsed.unitPriceJpy > request.maxUnitPriceJpy ? ` · 单价超预算 ${money(parsed.unitPriceJpy - request.maxUnitPriceJpy)}` : ''}</p></div>}
-            <div className="field-save-area"><button type="submit" className="field-primary" disabled={busy || frozen || stale || Boolean(record && !dirty(entry))}>{busy ? '正在保存…' : frozen ? '已结算冻结' : record && !dirty(entry) ? '已保存' : record ? '保存更正记录' : '保存现场记录'}<Check size={19} /></button><small>单价与说明均可留空 · 仅保存在此设备</small></div>
-          </form>
-          <div className="field-feedback" aria-live="polite">{error && <p className="field-error" role="alert">{error}</p>}{message && <p className="field-success" role="status"><CheckCircle2 size={17} />{message}</p>}</div>
-        </div>}
-      </> : <div className="field-empty"><MapPin size={26} /><h3>{sharedRequests ? '此摊位暂无本机演练需求' : '这个摊位暂无购买需求'}</h3>{activity && !fixture && selectedBooth ? <>
-        <p>添加一项演练需求，试走录入与对照。演练记录仅保存在此设备。</p>
-        {localLoadError && <p className="field-error" role="alert">{localLoadError}</p>}
-        <button type="button" className="field-primary field-add-rehearsal" disabled={busy || !localReady} onClick={addRehearsal}>
-          <Plus size={18} />{busy ? '正在添加…' : !localReady ? localLoadError ? '本机演练不可用' : '正在读取本机演练…' : '添加演练需求'}
+  function onResetClick() {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    onReset();
+    collapse(true);
+  }
+
+  return <aside ref={dock} className="rehearsal-dock" aria-label="本机演练模式控制" data-expanded={expanded || undefined} onKeyDown={onKeyDown}>
+    <style>{REHEARSAL_DOCK_CSS}</style>
+    <button ref={tab} type="button" className="rehearsal-dock__tab" aria-expanded={expanded} aria-controls={panelId}
+      aria-label={expanded ? '收起演练控制' : '本机演练模式 · 展开重置'} title="本机演练模式"
+      onClick={() => expanded ? collapse(false) : setExpanded(true)}>
+      <span className="rehearsal-dock__beacon" aria-hidden="true" />
+      <span className="rehearsal-dock__tab-label" aria-hidden="true">演练</span>
+      <RotateCcw size={12} strokeWidth={2.4} aria-hidden="true" />
+    </button>
+    <section id={panelId} className="rehearsal-dock__panel" role="group" aria-labelledby={titleId} inert={!expanded || undefined}>
+      <div className="rehearsal-dock__head">
+        <span className="rehearsal-dock__glyph" aria-hidden="true"><FlaskConical size={17} /></span>
+        <div>
+          <h2 id={titleId} className="rehearsal-dock__title">本机演练模式</h2>
+          <p className="rehearsal-dock__desc">操作仅保存在此浏览器，不会同步云端</p>
+        </div>
+      </div>
+      <div className="rehearsal-dock__actions">
+        <button type="button" className="rehearsal-dock__action" data-variant="reset" data-confirming={confirming || undefined} onClick={onResetClick}>
+          <RotateCcw size={15} aria-hidden="true" />
+          {confirming ? '再点一次确认重置' : <>重置演练数据</>}
         </button>
-        {error && <p className="field-error" role="alert">{error}</p>}
-      </> : <p>可在工作台导入清单，再回到地图查看。</p>}</div>}
-    </FieldSheet>}
-  </div>;
+        <p className="rehearsal-dock__hint" aria-live="polite">{confirming ? '本机改动将清空，恢复为初始演练数据' : ''}</p>
+        <button type="button" className="rehearsal-dock__action" data-variant="back" onClick={onBack}>
+          <ArrowLeft size={15} aria-hidden="true" />
+          返回个人档案
+        </button>
+      </div>
+    </section>
+    <p className="rehearsal-dock__toast" data-visible={resetNotice || undefined} aria-hidden="true">
+      <Check size={14} strokeWidth={2.6} />已恢复初始演练数据
+    </p>
+    <p className="rehearsal-dock__sr" role="status" aria-live="polite">{resetNotice ? '已恢复初始演练数据' : ''}</p>
+  </aside>;
+}
+
+export default function FieldPage({ onBack }: { onBack: () => void }) {
+  const [session, setSession] = useState<{ sandbox: RehearsalFieldSandbox; generation: number; needsIdbClear: boolean }>(() => {
+    const shouldReset = hasRehearsalResetFlag();
+    const sandbox = createRehearsalSupabaseClient({ reset: shouldReset });
+    if (shouldReset) clearRehearsalResetParam();
+    return { sandbox, generation: 1, needsIdbClear: shouldReset };
+  });
+  const [mapId, setMapId] = useState(() => session.sandbox.location.mapId);
+  const [resetNotice, setResetNotice] = useState(false);
+  const [resetting, setResetting] = useState(() => session.needsIdbClear);
+  const sessionRef = useRef(session.sandbox);
+  sessionRef.current = session.sandbox;
+  const resetSeq = useRef(0);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => { unmountedRef.current = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!session.needsIdbClear) return;
+    let cancelled = false;
+    const seq = resetSeq.current;
+    void session.sandbox.clearIndexedDb().finally(() => {
+      if (cancelled || unmountedRef.current || resetSeq.current !== seq) return;
+      setSession(prev => ({ ...prev, needsIdbClear: false }));
+      setResetting(false);
+    });
+    return () => { cancelled = true; };
+  }, [session.needsIdbClear, session.sandbox]);
+
+  const performReset = useCallback(() => {
+    const seq = ++resetSeq.current;
+    setResetting(true);
+    const activeSandbox = sessionRef.current;
+    void Promise.resolve()
+      .then(() => activeSandbox.clearIndexedDb())
+      .finally(() => {
+        if (unmountedRef.current || resetSeq.current !== seq) return;
+        const nextSandbox = createRehearsalSupabaseClient({ reset: true });
+        setSession(prev => ({ sandbox: nextSandbox, generation: prev.generation + 1, needsIdbClear: false }));
+        setMapId(nextSandbox.location.mapId);
+        setResetting(false);
+        setResetNotice(true);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!resetNotice) return;
+    const timer = window.setTimeout(() => setResetNotice(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [resetNotice]);
+
+  useEffect(() => {
+    function onHashChange() {
+      if (!hasRehearsalResetFlag()) return;
+      clearRehearsalResetParam();
+      performReset();
+    }
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [performReset]);
+
+  const { sandbox, generation } = session;
+  const activeMapId = sandbox.maps.some(m => m.id === mapId) ? mapId : sandbox.location.mapId;
+  const location = useMemo(() => ({
+    ...sandbox.location,
+    mapId: activeMapId,
+  }), [sandbox.location, activeMapId]);
+  const activity = useMemo(() => sandbox.getActivity(activeMapId), [sandbox, activeMapId]);
+
+  return <>
+    {!resetting && <LiveFieldPage
+      key={generation}
+      client={sandbox.client}
+      userId={sandbox.userId}
+      location={location}
+      activity={activity}
+      maps={sandbox.maps}
+      mapsLoaded
+      eventDays={sandbox.eventDays}
+      eventDayHours={sandbox.eventDayHours}
+      onMapChange={setMapId}
+      onRetryMap={() => {}}
+      onBack={onBack}
+    />}
+    <RehearsalDock resetNotice={resetNotice} onReset={performReset} onBack={onBack} />
+  </>;
 }

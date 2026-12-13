@@ -4,6 +4,13 @@ import { withFieldRequestDeadline } from './field-operations.ts';
 
 export type FieldImageScope = FieldImageByteScope & { client: SupabaseClient };
 export type FieldImageResource = { scope: FieldImageScope; bucket?: string; path?: string };
+export class DirectImageFallback extends Error {
+  readonly url: string;
+  constructor(url: string, message?: string) {
+    super(message);
+    this.url = url;
+  }
+}
 type Download = { blob: Blob; retain?: boolean; maxAge?: number };
 const day = 86_400_000;
 export const fieldPrivateImageAge = 7 * day;
@@ -176,9 +183,9 @@ export function syncFieldImageByteActor(client: SupabaseClient, userId: string |
   return retainFieldImageByteActor(userId);
 }
 
-export function fieldImageResourceKey(resource: FieldImageResource, url: string) {
+export function fieldImageResourceKey(resource: FieldImageResource, url?: string) {
   if (resource.bucket && resource.path) return JSON.stringify([resource.bucket, resource.path]);
-  if (!/^https?:\/\//i.test(url)) return;
+  if (!url || !/^https?:\/\//i.test(url)) return;
   try {
     const parsed = new URL(url);
     // A legacy bearer URL is an expiring capability, not a public cache identity.
