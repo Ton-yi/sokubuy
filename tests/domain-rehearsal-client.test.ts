@@ -849,3 +849,49 @@ test('Fix #10: cross-tab storage updates do not get clobbered, and storage.uploa
   const dlAfterFail = await tabA.client.storage.from('stallrun-booth-notes').download('quota-fail.png');
   assert.ok(dlAfterFail.error, 'Rolled-back upload must not linger in memory');
 });
+
+test('Review PR #107 P2: task_entry_add reuses existing joined booth identity and preserves orderNote.images', async () => {
+  const signal = new AbortController().signal;
+  const storage = createMemoryStorage();
+  const sandbox = createRehearsalSupabaseClient({ storage, reset: true });
+  const beforeTasks = await loadCloudDemandTasks(sandbox.client, sandbox.teamId, sandbox.eventId, signal, sandbox.userId);
+  const joinedTask = beforeTasks.find(t => t.joinedBoothIds?.length === 2);
+  assert.ok(joinedTask && joinedTask.joinedBoothIds, 'Seed dataset must include a joined booth');
+
+  const addedTaskId = randomUUID();
+  const orderNoteImagePath = `${sandbox.teamId}/${sandbox.eventId}/${addedTaskId}/note-1.png`;
+  const { data, error } = await sandbox.client.rpc('task_entry_add', {
+    p_team_id: sandbox.teamId,
+    p_event_id: sandbox.eventId,
+    p_operation_id: randomUUID(),
+    p_command: {
+      boothId: joinedTask.joinedBoothIds[0],
+      joinedBoothId: joinedTask.joinedBoothIds[1],
+      boothName: joinedTask.boothName,
+      customerName: '追加客户',
+      priority: 'high',
+      items: [{
+        taskId: addedTaskId,
+        name: '连摊追加画集',
+        referenceUnitPriceMinor: 1500,
+        quantity: 1,
+        maxUnitPriceMinor: 1500,
+        images: [],
+        orderNote: { text: '附参考图', images: [orderNoteImagePath] },
+      }],
+    },
+  });
+  assert.equal(error, null);
+  assert.deepEqual((data as { taskIds: string[] }).taskIds, [addedTaskId]);
+
+  const reloaded = createRehearsalSupabaseClient({ storage });
+  const afterTasks = await loadCloudDemandTasks(reloaded.client, reloaded.teamId, reloaded.eventId, signal, reloaded.userId);
+  const created = afterTasks.find(t => t.taskId === addedTaskId);
+  assert.ok(created, 'Newly added task must persist across reload');
+  assert.equal(created.eventBoothId, joinedTask.eventBoothId, 'Adding to existing joined booth must reuse its eventBoothId');
+  assert.deepEqual(
+    created.orderNoteImages?.map(img => img.path),
+    [orderNoteImagePath],
+    'orderNote.images must persist into orderNoteImages',
+  );
+});

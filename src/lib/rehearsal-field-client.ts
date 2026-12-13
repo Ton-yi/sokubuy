@@ -2834,9 +2834,15 @@ export function createRehearsalSupabaseClient(options?: {
               if (partner) {
                 const pair = [unit, partner].sort((a, b) => a.number - b.number || a.suffix.localeCompare(b.suffix));
                 boothCode = formatJoinedBoothCode(pair[0], pair[1]);
-                eventBoothId = generateUuid();
                 joinedBoothIds = [pair[0].id, pair[1].id];
                 joinedBoothCodes = [pair[0].code, pair[1].code];
+                const existingJoined = state.tasks.find(t =>
+                  t.eventMapId === hall.mapId
+                  && t.joinedBoothIds?.length === 2
+                  && ((t.joinedBoothIds[0] === pair[0].id && t.joinedBoothIds[1] === pair[1].id)
+                    || (t.joinedBoothIds[0] === pair[1].id && t.joinedBoothIds[1] === pair[0].id)),
+                );
+                eventBoothId = existingJoined?.eventBoothId ?? generateUuid();
               }
             }
             break;
@@ -2875,6 +2881,9 @@ export function createRehearsalSupabaseClient(options?: {
             catalogImages: (command.boothNote?.images ?? []).map((path, i) => ({ path, url: '', alt: `品书图 ${i + 1}` })),
             productImages: (item.images ?? []).map((path, i) => ({ path, url: '', alt: `商品图 ${i + 1}` })),
             note: item.orderNote?.text || null,
+            ...(item.orderNote?.images?.length
+              ? { orderNoteImages: item.orderNote.images.map((path, i) => ({ path, url: '', alt: `订单备注图 ${i + 1}` })) }
+              : {}),
             boothCustomerNote: null,
             ...(command.boothNote ? { boothTaskNote: { text: command.boothNote.text, images: [], version: '1' } } : {}),
             executionStatus: 'assigned',
