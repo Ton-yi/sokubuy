@@ -76,11 +76,14 @@ function finiteOr(value: number, fallback: number): number {
   return Number.isFinite(value) ? value : fallback;
 }
 
-/** Viewport-space rect for the corner badge, tucked inside the thumbnail's bottom-right corner. */
+/**
+ * Viewport-space rect for the corner badge inside the thumbnail's bottom-right corner. By default
+ * it sits flush (zero gap) against the right and bottom edges; a positive `inset` tucks it inward.
+ */
 export function computeThumbnailCornerBadgeRect(
   imgRect: { left: number; top: number; width: number; height: number },
   size = 18,
-  inset = 4,
+  inset = 0,
 ): ThumbnailCornerBadgeRect {
   const left = finiteOr(imgRect.left, 0);
   const top = finiteOr(imgRect.top, 0);

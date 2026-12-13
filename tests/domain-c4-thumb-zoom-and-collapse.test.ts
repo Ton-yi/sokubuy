@@ -52,6 +52,42 @@ function extractBalancedMediaBlocks(css: string, predicate: (header: string) => 
   return blocks.join('\n');
 }
 
+function stripCssComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+/** Top-level CSS only: every (balanced) @media block removed. */
+function stripMediaBlocks(css: string): string {
+  let result = css;
+  for (let start = result.indexOf('@media'); start >= 0; start = result.indexOf('@media', start)) {
+    const openBrace = result.indexOf('{', start);
+    if (openBrace < 0) break;
+    let depth = 1;
+    let index = openBrace + 1;
+    while (index < result.length && depth > 0) {
+      if (result[index] === '{') depth += 1;
+      else if (result[index] === '}') depth -= 1;
+      index += 1;
+    }
+    result = result.slice(0, start) + result.slice(index);
+  }
+  return result;
+}
+
+/** Joined declaration bodies of the rules whose selector list contains exactly `selector`. */
+function cssRuleBodies(css: string, selector: string): string {
+  const bodies: string[] = [];
+  for (const [, selectors, body] of stripCssComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (selectors.split(',').some(entry => entry.trim() === selector)) bodies.push(body);
+  }
+  return bodies.join('\n');
+}
+
+/** Value of a declared property (not a mention inside another value such as `transition`). */
+function cssDeclarationValue(body: string, property: string): string | undefined {
+  return body.match(new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([^;]+)`))?.[1]?.trim();
+}
+
 // ============================================================================
 // C4-1: Desktop Thumbnail Hover Preview Pure Helpers
 // ============================================================================
@@ -123,6 +159,10 @@ test('corner badge rect stays 16-18px by default and sits strictly inside bottom
   // Placed inside bottom-right quadrant of the thumbnail.
   assert.ok(defaultBadge.left >= imgRect.left + imgRect.width / 2);
   assert.ok(defaultBadge.top >= imgRect.top + imgRect.height / 2);
+
+  // By default the badge sits completely flush against the bottom-right corner: zero gap.
+  assert.equal(defaultBadge.left + defaultBadge.size, imgRect.left + imgRect.width, 'default badge must be flush with the right edge');
+  assert.equal(defaultBadge.top + defaultBadge.size, imgRect.top + imgRect.height, 'default badge must be flush with the bottom edge');
 
   const explicit = computeThumbnailCornerBadgeRect(imgRect, 16, 4);
   assert.deepEqual(explicit, { left: 200, top: 260, size: 16 });
@@ -317,6 +357,55 @@ test('FieldCachedImage returns raw <img> root and FieldThumbnailHoverPreview por
 
   const reducedMotionCss = extractBalancedMediaBlocks(previewCss, header => /prefers-reduced-motion\s*:\s*reduce/.test(header));
   assert.ok(reducedMotionCss.length > 0, 'field-thumbnail-hover-preview.css must include @media (prefers-reduced-motion: reduce)');
+});
+
+test('thumbnail hover preview badge rests flush at ~40% opacity, hides during the fullscreen peek, and fades in/out with a reduced-motion fallback', () => {
+  const previewCss = readWorktreeFile('src/components/field-thumbnail-hover-preview.css');
+  const topLevelCss = stripMediaBlocks(stripCssComments(previewCss));
+  const fadeTransition = /transition\s*:[^;]*\bopacity\s+1[4-6]\dms\s+ease-out/;
+
+  // Resting badge: quiet ~40% opacity, flush right/bottom edges, still the pointer hit target.
+  const badgeRest = cssRuleBodies(topLevelCss, '.field-thumb-preview__badge');
+  const restOpacity = Number(cssDeclarationValue(badgeRest, 'opacity'));
+  assert.ok(restOpacity >= 0.35 && restOpacity <= 0.45, `resting badge opacity must be ~0.4, got ${restOpacity}`);
+  assert.equal(cssDeclarationValue(badgeRest, 'border-right'), '0', 'badge must sit flush against the right edge');
+  assert.equal(cssDeclarationValue(badgeRest, 'border-bottom'), '0', 'badge must sit flush against the bottom edge');
+  assert.equal(cssDeclarationValue(badgeRest, 'pointer-events'), 'auto', 'badge must stay the hit target');
+  assert.match(badgeRest, fadeTransition, 'badge must fade its opacity over ~140-160ms ease-out');
+  assert.match(badgeRest, /animation\s*:[^;]*\b1[4-6]\dms\s+ease-out/, 'badge must fade in over ~140-160ms ease-out');
+
+  // Fullscreen peek active: badge fully invisible (no ghosting over the zoomed image) but still interactive.
+  const badgeActive = cssRuleBodies(topLevelCss, '.field-thumb-preview__badge[data-active]');
+  assert.equal(cssDeclarationValue(badgeActive, 'opacity'), '0', 'badge must be hidden while the fullscreen preview is shown');
+  assert.equal(cssDeclarationValue(badgeActive, 'backdrop-filter'), 'none', 'hidden badge must not blur the zoomed image');
+  assert.equal(cssDeclarationValue(badgeActive, 'box-shadow'), 'none', 'hidden badge must not cast a shadow over the zoomed image');
+  assert.equal(cssDeclarationValue(badgeActive, 'background'), 'transparent', 'hidden badge must not tint the zoomed image');
+  assert.equal(cssDeclarationValue(badgeActive, 'border-color'), 'transparent', 'hidden badge must not outline over the zoomed image');
+  assert.doesNotMatch(badgeActive, /pointer-events\s*:\s*none/, 'previewing badge must keep its hit target for follow, exit and click-through');
+
+  // Exit hold: fading badge and overlay go transparent and inert.
+  for (const selector of ['.field-thumb-preview__badge[data-leaving]', '.field-thumb-preview__overlay[data-leaving]']) {
+    const leaving = cssRuleBodies(topLevelCss, selector);
+    assert.equal(cssDeclarationValue(leaving, 'opacity'), '0', `${selector} must fade to transparent`);
+    assert.equal(cssDeclarationValue(leaving, 'pointer-events'), 'none', `${selector} must not block clicks or steal hover`);
+  }
+  const overlay = cssRuleBodies(topLevelCss, '.field-thumb-preview__overlay');
+  assert.match(overlay, fadeTransition, 'fullscreen overlay must fade its opacity over ~140-160ms ease-out');
+  assert.match(overlay, /animation\s*:[^;]*\b1[4-6]\dms\s+ease-out/, 'fullscreen overlay must fade in over ~140-160ms ease-out');
+
+  const reducedMotionCss = extractBalancedMediaBlocks(previewCss, header => /prefers-reduced-motion\s*:\s*reduce/.test(header));
+  for (const selector of ['.field-thumb-preview__badge', '.field-thumb-preview__overlay']) {
+    const reduced = cssRuleBodies(reducedMotionCss, selector);
+    assert.equal(cssDeclarationValue(reduced, 'animation'), 'none', `${selector} must not animate under reduced motion`);
+    assert.equal(cssDeclarationValue(reduced, 'transition'), 'none', `${selector} must not fade under reduced motion`);
+  }
+
+  // Component: fading elements are flagged, the exit hold matches the fade, and badge clicks / reduced motion skip it.
+  const previewSource = readWorktreeFile('src/components/FieldThumbnailHoverPreview.tsx');
+  assert.match(previewSource, /\bEXIT_HOLD_MS\s*=\s*1[4-6]\d\b/, 'exit hold must match the ~150ms fade');
+  assert.match(previewSource, /data-leaving=/, 'fading elements must be flagged with data-leaving');
+  assert.match(previewSource, /\bimmediate\s*=\s*reducedMotion\b[^;\n]*'badge-click'/, 'reduced motion and badge clicks must unmount without the exit hold');
+  assert.match(previewSource, /flushSync\(\(\)\s*=>\s*dispatch\(\{\s*type:\s*'badge-click'/, 'badge click must unmount before forwarding the click');
 });
 
 test('TaskManagementPage, TaskManagementGroups, and TaskManagementMobileShell expose synchronized global collapse/expand-all controls', () => {

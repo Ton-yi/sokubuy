@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { ZoomIn } from 'lucide-react';
 import {
   computeThumbnailCornerBadgeRect, computeThumbnailPreviewFollowOffset, isThumbnailImageEligible, isThumbnailPointerEligible,
@@ -19,11 +19,14 @@ const TRACKED_POINTER_EVENTS = ['pointerover', 'pointerout', 'pointermove'] as c
 const FOLLOW_MAX_OFFSET_PX = 12;
 const PREVIEW_MAX_UPSCALE = 4;
 const TARGET_WATCH_MS = 250;
+const EXIT_HOLD_MS = 150; // fade-out hold before unmounting; matches the stylesheet's 150ms opacity fade
 
 type FollowOffset = { tx: number; ty: number };
-type PreviewView = { state: ThumbnailHoverPreviewState; img: HTMLImageElement | null; badge: ThumbnailCornerBadgeRect | null };
+type BadgeBox = ThumbnailCornerBadgeRect & { radius: string };
+/** `exit` is what stays mounted, fading out and inert, during the exit hold. */
+type PreviewView = { state: ThumbnailHoverPreviewState; img: HTMLImageElement | null; badge: BadgeBox | null; exit: { img: HTMLImageElement; badge: BadgeBox; previewing: boolean } | null };
 
-const IDLE_VIEW: PreviewView = { state: THUMBNAIL_HOVER_PREVIEW_IDLE, img: null, badge: null };
+const IDLE_VIEW: PreviewView = { state: THUMBNAIL_HOVER_PREVIEW_IDLE, img: null, badge: null, exit: null };
 const NO_FOLLOW: FollowOffset = { tx: 0, ty: 0 };
 const thumbnailIds = new WeakMap<HTMLImageElement, string>();
 let lastThumbnailId = 0;
@@ -115,15 +118,24 @@ function fitPreviewSize(img: HTMLImageElement): { width: number; height: number 
   return { width: Math.round(img.naturalWidth * scale), height: Math.round(img.naturalHeight * scale) };
 }
 
-function sameBadge(a: ThumbnailCornerBadgeRect | null, b: ThumbnailCornerBadgeRect): boolean {
-  return a !== null && a.left === b.left && a.top === b.top && a.size === b.size;
+function sameBadge(a: BadgeBox | null, b: BadgeBox): boolean {
+  return a !== null && a.left === b.left && a.top === b.top && a.size === b.size && a.radius === b.radius;
+}
+
+/** Flush corner badge whose outer corner mirrors the radius clipping the thumbnail (its own, or a corner-sharing parent's). */
+function measureBadge(img: HTMLImageElement): BadgeBox {
+  const rect = img.getBoundingClientRect();
+  const own = getComputedStyle(img).borderBottomRightRadius;
+  const parent = parseFloat(own) > 0 ? null : img.parentElement;
+  const host = parent?.getBoundingClientRect();
+  const clip = parent && host && Math.abs(host.right - rect.right) <= 2 && Math.abs(host.bottom - rect.bottom) <= 2 ? getComputedStyle(parent) : null;
+  return { ...computeThumbnailCornerBadgeRect(rect), radius: clip && clip.overflow !== 'visible' ? clip.borderBottomRightRadius : own };
 }
 
 /**
- * Site-wide desktop thumbnail hover preview. Hovering a thumbnail with a mouse shows a tiny
- * corner zoom badge; resting on the badge shows a fullscreen peek that disappears the moment
- * the pointer leaves it; clicking the badge forwards to the thumbnail's own click (the formal
- * image viewer). Touch and pen input never activate it.
+ * Site-wide desktop thumbnail hover preview. Hovering a thumbnail with a mouse shows a quiet flush corner zoom
+ * badge; resting on it shows a fullscreen peek that fades out as soon as the pointer leaves; clicking the badge
+ * forwards to the thumbnail's own click (the formal image viewer). Touch and pen input never activate it.
  */
 export default function FieldThumbnailHoverPreview() {
   const hoverHover = useMediaQuery(HOVER_QUERY);
@@ -135,24 +147,30 @@ export default function FieldThumbnailHoverPreview() {
   const stateRef = useRef<ThumbnailHoverPreviewState>(THUMBNAIL_HOVER_PREVIEW_IDLE);
   const targetRef = useRef<HTMLImageElement | null>(null);
   const badgeRef = useRef<HTMLButtonElement | null>(null);
+  const exitTimerRef = useRef<number | undefined>(undefined);
 
   const dispatch = useCallback((event: ThumbnailHoverPreviewEvent, img?: HTMLImageElement): ThumbnailHoverPreviewTransition => {
-    const transition = reduceThumbnailHoverPreviewState(stateRef.current, event);
+    const prev = stateRef.current;
+    const transition = reduceThumbnailHoverPreviewState(prev, event);
     const next = transition.state;
-    if (next === stateRef.current) return transition;
-    if (img) targetRef.current = img;
-    const target = next.phase === 'idle' ? null : targetRef.current;
-    if (target) {
-      stateRef.current = next;
-      setView({ state: next, img: target, badge: computeThumbnailCornerBadgeRect(target.getBoundingClientRect()) });
-    } else {
-      stateRef.current = THUMBNAIL_HOVER_PREVIEW_IDLE;
-      targetRef.current = null;
-      setView(IDLE_VIEW);
-    }
-    if (next.phase !== 'preview') setFollow(NO_FOLLOW);
+    if (next === prev) return transition;
+    const target = next.phase === 'idle' ? null : img ?? targetRef.current;
+    stateRef.current = target ? next : THUMBNAIL_HOVER_PREVIEW_IDLE;
+    targetRef.current = target;
+    // What disappears fades out through a brief inert hold; badge clicks, hard dismissals and reduced motion unmount at once.
+    const immediate = reducedMotion || event.type === 'badge-click' || event.type === 'dismiss';
+    const fades = !immediate && (!target || prev.phase === 'preview');
+    const keepExit = !immediate && !fades && next.phase === 'badge'; // a returning badge lets a fading preview finish
+    const badge = target ? measureBadge(target) : null;
+    setView(current => {
+      const exit = fades && current.img && current.badge
+        ? { img: current.img, badge: current.badge, previewing: current.state.phase === 'preview' } : keepExit ? current.exit : null;
+      return target && badge ? { state: next, img: target, badge, exit } : { ...IDLE_VIEW, exit };
+    });
+    if (!keepExit) window.clearTimeout(exitTimerRef.current);
+    if (fades) exitTimerRef.current = window.setTimeout(() => setView(v => (v.exit ? { ...v, exit: null } : v)), EXIT_HOLD_MS);
     return transition;
-  }, []);
+  }, [reducedMotion]);
 
   // Global mouse tracking; touch and pen pointers are ignored outright.
   useEffect(() => {
@@ -209,7 +227,7 @@ export default function FieldThumbnailHoverPreview() {
     for (const [type, listener, options] of listeners) window.addEventListener(type, listener, options);
     const watch = window.setInterval(() => {
       const img = targetRef.current;
-      const badge = img?.isConnected ? computeThumbnailCornerBadgeRect(img.getBoundingClientRect()) : null;
+      const badge = img?.isConnected ? measureBadge(img) : null;
       if (!img || !badge || badge.size <= 0) dispatch({ type: 'dismiss' });
       else setView(prev => (prev.img === img && !sameBadge(prev.badge, badge) ? { ...prev, badge } : prev));
     }, TARGET_WATCH_MS);
@@ -219,10 +237,11 @@ export default function FieldThumbnailHoverPreview() {
     };
   }, [active, dispatch]);
 
-  if (!active || typeof document === 'undefined') return null;
-  const { state, img, badge } = view;
-  if (!img || !badge) return null;
+  const { state, img, exit } = view;
   const previewing = state.phase === 'preview';
+  const leaving = state.phase === 'idle'; // only a fading exit snapshot can still be on screen
+  const badge = leaving ? exit?.badge : view.badge;
+  if (!enabled || !badge || typeof document === 'undefined') return null;
 
   const updateFollow = (x: number, y: number) => {
     const next = computeThumbnailPreviewFollowOffset({ x, y }, badge, FOLLOW_MAX_OFFSET_PX, reducedMotion);
@@ -247,26 +266,26 @@ export default function FieldThumbnailHoverPreview() {
     event.preventDefault();
     event.stopPropagation();
     const target = targetRef.current;
-    const transition = dispatch({ type: 'badge-click' });
-    // Hand the click to the thumbnail's own control so the formal viewer / lightbox opens;
-    // controls whose click would change purchase, selection or swipe state are never triggered.
+    // Unmount at once (no fade), then forward to the thumbnail's own viewer-opening control (see resolveSafeClickTarget).
+    const transition = flushSync(() => dispatch({ type: 'badge-click' }));
     const clickTarget = transition.forwardClick && target?.isConnected ? resolveSafeClickTarget(target) : null;
     clickTarget?.click();
   };
 
-  const fitted = previewing ? fitPreviewSize(img) : null;
+  const overlayImg = previewing ? img : exit?.previewing ? exit.img : null; // the live peek, or one fading out
+  const fitted = overlayImg ? fitPreviewSize(overlayImg) : null;
   const imageStyle = fitted
     && ({ width: fitted.width, height: fitted.height, '--thumb-follow-x': `${follow.tx}px`, '--thumb-follow-y': `${follow.ty}px` } as CSSProperties);
 
   return createPortal(
     <div className="field-thumb-preview" data-thumbnail-preview="off">
-      {previewing && imageStyle && <div className="field-thumb-preview__overlay" aria-hidden="true">
-        <img className="field-thumb-preview__image" src={imageSource(img)} alt={img.alt} referrerPolicy="no-referrer"
+      {overlayImg && imageStyle && <div className="field-thumb-preview__overlay" aria-hidden="true" data-leaving={previewing ? undefined : ''}>
+        <img className="field-thumb-preview__image" src={imageSource(overlayImg)} alt={overlayImg.alt} referrerPolicy="no-referrer"
           decoding="sync" draggable={false} style={imageStyle} />
       </div>}
       <button ref={badgeRef} type="button" className="field-thumb-preview__badge" tabIndex={-1} aria-label="放大预览"
-        data-active={previewing ? '' : undefined}
-        style={{ left: badge.left, top: badge.top, width: badge.size, height: badge.size }}
+        data-active={previewing ? '' : undefined} data-leaving={leaving ? '' : undefined}
+        style={{ left: badge.left, top: badge.top, width: badge.size, height: badge.size, '--thumb-corner-radius': badge.radius } as CSSProperties}
         onPointerEnter={onBadgeEnter} onPointerMove={onBadgeMove} onPointerLeave={onBadgeLeave}
         onMouseDown={event => event.preventDefault()} onClick={onBadgeClick}>
         <ZoomIn size={11} strokeWidth={2.25} aria-hidden="true" />

@@ -1,8 +1,10 @@
 /* C4-1 · Desktop thumbnail hover preview.
-   A tiny glass zoom badge tucked into the hovered thumbnail's bottom-right corner;
-   resting on it shows a fullscreen peek that vanishes the instant the pointer leaves.
-   The scrim and the preview image never take pointer events, so the badge (stacked
-   above them) stays the only hit target under the cursor. */
+   A quiet (~40% opacity) zoom badge sits flush in the hovered thumbnail's bottom-right
+   corner; resting on it shows a fullscreen peek. While the peek is up the badge is fully
+   invisible yet stays the hit target (follow, exit, click-through). The scrim and the
+   preview image never take pointer events, so the badge (stacked above them) stays the
+   only hit target under the cursor. Badge and peek fade in and out over 150ms, matching
+   EXIT_HOLD_MS in FieldThumbnailHoverPreview.tsx; a badge click unmounts at once. */
 
 .field-thumb-preview {
   display: contents;
@@ -21,32 +23,51 @@
   min-height: 0;
   margin: 0;
   padding: 0;
-  border: 1px solid oklch(1 0 0 / 0.24);
-  border-radius: 5px;
-  background: oklch(0.14 0.01 var(--ui-hue-neutral, 150) / 0.62);
-  color: oklch(0.97 0.005 150);
-  box-shadow:
-    0 1px 3px oklch(0 0 0 / 0.28),
-    inset 0 1px 0 oklch(1 0 0 / 0.08);
+  /* Flush with the thumbnail's right and bottom edges: a hairline on the inner edges only,
+     a soft inner corner, and an outer corner mirroring the radius that clips the thumbnail. */
+  border: 1px solid oklch(1 0 0 / 0.22);
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 5px 0 0 0;
+  border-bottom-right-radius: var(--thumb-corner-radius, 0);
+  background: oklch(0.14 0.01 var(--ui-hue-neutral, 150) / 0.72);
+  color: oklch(0.98 0.005 150);
+  box-shadow: none;
   -webkit-backdrop-filter: blur(6px) saturate(1.4);
   backdrop-filter: blur(6px) saturate(1.4);
   font: inherit;
   line-height: 0;
+  opacity: 0.4;
   cursor: zoom-in;
   pointer-events: auto;
   user-select: none;
   -webkit-appearance: none;
   appearance: none;
-  animation: field-thumb-preview-badge-in var(--ui-dur-fast, 140ms) var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation: field-thumb-preview-fade-in 150ms ease-out backwards;
   transition:
-    background-color var(--ui-dur-fast, 140ms) ease-out,
-    border-color var(--ui-dur-fast, 140ms) ease-out;
+    opacity 150ms ease-out,
+    background-color 150ms ease-out,
+    border-color 150ms ease-out;
 }
 
-.field-thumb-preview__badge:hover,
-.field-thumb-preview__badge[data-active] {
-  border-color: oklch(1 0 0 / 0.42);
-  background: oklch(0.12 0.01 var(--ui-hue-neutral, 150) / 0.84);
+/* Hidden while the fullscreen peek is up and while fading out: no fill, hairline, shadow
+   or blur may ghost over the zoomed image. The previewing badge keeps the base
+   `pointer-events: auto` as the invisible bottom-right hit zone. */
+.field-thumb-preview__badge[data-active],
+.field-thumb-preview__badge[data-leaving] {
+  opacity: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Fading out during the exit hold: inert, so nothing blocks clicks or steals hover. */
+.field-thumb-preview__badge[data-leaving],
+.field-thumb-preview__overlay[data-leaving] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .field-thumb-preview__badge:focus {
@@ -69,7 +90,8 @@
   place-items: center;
   background: oklch(0.10 0.008 var(--ui-hue-neutral, 150) / 0.78);
   pointer-events: none;
-  animation: field-thumb-preview-fade-in 120ms ease-out both;
+  animation: field-thumb-preview-fade-in 150ms ease-out backwards;
+  transition: opacity 150ms ease-out;
 }
 
 .field-thumb-preview__image {
@@ -90,12 +112,9 @@
   animation: field-thumb-preview-image-in var(--ui-dur-base, 210ms) var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
-/* Entrance only: leaving unmounts immediately so no scrim lingers. `scale` composes
-   with the follow `transform` instead of overriding it during the animation. */
-@keyframes field-thumb-preview-badge-in {
-  from { opacity: 0; scale: 0.82; }
-}
-
+/* Entrances. Exits are the opacity transitions on [data-leaving]; the entrance fade uses
+   `backwards` fill so a finished entrance never pins opacity over those transitions.
+   `scale` composes with the follow `transform` instead of overriding it. */
 @keyframes field-thumb-preview-fade-in {
   from { opacity: 0; }
 }
@@ -104,6 +123,7 @@
   from { opacity: 0; scale: 0.975; }
 }
 
+/* No fades: the component also skips the exit hold and unmounts at once. */
 @media (prefers-reduced-motion: reduce) {
   .field-thumb-preview__badge,
   .field-thumb-preview__overlay,
