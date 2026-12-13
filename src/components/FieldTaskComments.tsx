@@ -1,7 +1,7 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AtSign, ImagePlus, MessageCircle, Pencil, Send, X } from 'lucide-react';
+import { AtSign, ImagePlus, MessageCircle, Pencil, RefreshCw, Send, TriangleAlert, X } from 'lucide-react';
 import { checkFieldChatImageInput, fieldChatImageInputTypes } from '../lib/field-chat.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
@@ -24,6 +24,10 @@ import { computeAtButtonInsertion, findComposerQuery, type ComposerQuery } from 
 import {
   createFieldChatBoothIndex, filterFieldChatBooths, resolveFieldChatBooth, type FieldChatBooth,
 } from '../lib/field-chat-booths.ts';
+import {
+  createOptimisticSendEntry, markOptimisticSendFailed, markOptimisticSendRetrying, reconcileOptimisticSendEntries,
+  type OptimisticSendEntry,
+} from '../lib/field-chat-send-state.ts';
 import './field-chat.css';
 import './field-task-comments.css';
 
@@ -51,9 +55,34 @@ type BoothContext = {
   eventDay?: string | null;
   preferredBoothMapId?: string;
 };
+type NewCommentMeta = { mentionLabels: readonly string[]; scope: FieldTaskCommentScope };
+/** `rejected` marks a draft the server refused: replaying it cannot succeed, so the row offers 恢复 instead of 重试. */
+type OptimisticCommentPayload = NewCommentMeta & { draft: FieldTaskCommentWrite; rejected?: boolean };
+type OptimisticCommentStore = { entries: OptimisticSendEntry[]; payloads: Map<string, OptimisticCommentPayload> };
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
 const emptyBooths: readonly FieldChatBooth[] = [];
 const boothChoiceStep = 50;
+const noIds: ReadonlySet<string> = new Set();
+/** Long enough for the 220ms rise to finish, short enough that reopening the sheet does not replay it. */
+const enterHoldMs = 700;
+const enterBurstLimit = 6;
+const commentDeadlineMs = 45_000;
+const unconfirmedComment = '保存结果尚未确认，可重试同一条评论。';
+const restoreBlockedHint = '清空输入框后可恢复此草稿';
+/**
+ * Unresolved new comments outlive the drawer: closing a task or booth sheet unmounts the thread,
+ * and reopening it must bring the rows back as recoverable instead of silently dropping them.
+ * Keyed per account and task set; an entry leaves once nothing is pending or access is denied.
+ */
+const commentOptimisticStores = new Map<string, OptimisticCommentStore>();
+/** A write whose request was cut off has an unknown outcome; it waits as a failed row for the same-operation retry. */
+function settleUnconfirmedComments(entries: readonly OptimisticSendEntry[]) {
+  let next = [...entries];
+  for (const entry of entries) {
+    if (entry.status === 'sending') next = markOptimisticSendFailed(next, entry.operationId, unconfirmedComment);
+  }
+  return next;
+}
 
 function byTime(a: FieldTaskComment, b: FieldTaskComment) {
   return Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
@@ -88,7 +117,7 @@ function isExistingMention(mention: Mention, comment: FieldTaskComment) {
 }
 
 function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, suspended = false, dismissSignal = 0,
-  booths = emptyBooths, onSearchBooths, eventDay, preferredBoothMapId, onCancel, onSaved, onDenied, onDirtyChange }: BoothContext & {
+  booths = emptyBooths, onSearchBooths, eventDay, preferredBoothMapId, onCancel, onSaved, onDenied, onDirtyChange, onSubmitNew }: BoothContext & {
   client: SupabaseClient;
   scope: FieldTaskCommentScope;
   boothScope: boolean;
@@ -104,6 +133,8 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   onSaved: (comment: FieldTaskComment) => void;
   onDenied: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** New text comments hand off here: the thread shows them at once and owns the write and its retry. */
+  onSubmitNew?: (draft: FieldTaskCommentWrite, meta: NewCommentMeta) => void;
 }) {
   const [body, setBody] = useState(restored?.body ?? editing?.body ?? '');
   const [keptImages, setKeptImages] = useState<readonly string[]>(restored?.keptImages ?? editing?.images ?? []);
@@ -327,7 +358,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     if (document.activeElement === input.current) event.preventDefault();
   }
 
-  function buildAttempt(): FieldTaskCommentWrite {
+  function buildAttempt(): { draft: FieldTaskCommentWrite; mentionLabels: string[] } {
     const restoredMention = (item: Mention) => restored && (item.kind === 'all' ? restored.mentionAll :
       (item.kind === 'member' ? restored.mentionUsers : restored.mentionHallIds).includes(item.id));
     const candidates = [...selected, ...options.filter(item => editing && isExistingMention(item, editing) || restoredMention(item))];
@@ -336,14 +367,14 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     const keepOriginalTargets = editing && (editing.body === body || (editing.mentionLabels.length > 0 &&
       new Set(editing.mentionLabels).size === editing.mentionLabels.length && editing.mentionLabels.every(label => labels.has(label))));
     const keepRestored = restored?.body === body ? restored : undefined;
-    return {
+    return { mentionLabels: [...new Set(active.map(item => item.label))], draft: {
       operationId: operationId(), boothScope: restored ? Boolean(restored.boothScope) : boothScope, comment: editing, body, keptImages, files, hdImages: hdImages || undefined,
       mentionUsers: [...(keepRestored?.mentionUsers ?? []), ...(keepOriginalTargets ? editing.mentionUserIds : []),
         ...active.filter(item => item.kind === 'member').map(item => item.id)],
       mentionAll: active.some(item => item.kind === 'all') || Boolean(keepRestored?.mentionAll || keepOriginalTargets && editing.mentionAll),
       mentionHallIds: [...(keepRestored?.mentionHallIds ?? []), ...(keepOriginalTargets ? editing.mentionHallIds : []),
         ...active.filter(item => item.kind === 'hall').map(item => item.id)],
-    };
+    } };
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -351,7 +382,21 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     const submitter = (event.nativeEvent as SubmitEvent | undefined)?.submitter;
     if (!submitter && performance.now() < suppressCandidateSubmitUntil.current) return;
     if (!lifetime || lifetime.aborted || sendLock.current || (!pending && !body.trim() && !imageCount)) return;
-    const draft = pending ?? buildAttempt();
+    const attempt = pending ? { draft: pending, mentionLabels: [] } : buildAttempt();
+    const draft = attempt.draft;
+    if (onSubmitNew && !editing && !draft.files.length) {
+      // The draft clears at once; the thread shows the comment as sending and keeps it retryable.
+      setBody('');
+      setKeptImages([]);
+      setFiles([]); setHdImages(false);
+      setSelected([]);
+      setQuery(undefined);
+      setBoothIndex(-1);
+      setPending(undefined);
+      setError('');
+      onSubmitNew(draft, { mentionLabels: attempt.mentionLabels, scope });
+      return;
+    }
     sendLock.current = true;
     if (draft.files.length) {
       setSending(true);
@@ -521,13 +566,64 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
   const headingId = useId();
   const messageNow = useFieldMessageJstNow();
   const [comments, setComments] = useState<FieldTaskComment[]>([]);
+  const latestComments = useRef(comments);
+  latestComments.current = comments;
+  const commentIds = useMemo(() => new Set(comments.map(comment => comment.id)), [comments]);
   const [editing, setEditing] = useState<FieldTaskComment>();
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  // Without write access the new composer is not rendered, so a refused draft must stay on its row.
+  const canWriteRef = useRef(canWrite);
+  canWriteRef.current = canWrite;
+  // New text comments render at once as optimistic rows and are written in submission order.
+  // The saved comment reuses the operation id, so any read that returns it confirms the row.
+  // Unresolved rows from an earlier opening of this task set come back from the module store.
+  const optimisticStoreKey = JSON.stringify([teamId, eventId, userId, tasksKey]);
+  const [optimisticStore] = useState<OptimisticCommentStore>(() => {
+    const stored = commentOptimisticStores.get(optimisticStoreKey);
+    return stored ? { entries: settleUnconfirmedComments(stored.entries), payloads: stored.payloads } : { entries: [], payloads: new Map() };
+  });
+  const [optimisticEntries, setOptimisticEntries] = useState<OptimisticSendEntry[]>(optimisticStore.entries);
+  const latestOptimistic = useRef(optimisticEntries);
+  latestOptimistic.current = optimisticEntries;
+  const optimisticPayloads = useRef(optimisticStore.payloads);
+  const optimisticInFlight = useRef(new Set<string>());
+  const sendQueue = useRef<Promise<void>>(Promise.resolve());
+  // A read that confirms an in-flight write releases the serialized queue at once instead of
+  // leaving it blocked on a stalled HTTP response until the write deadline.
+  const confirmWaiters = useRef(new Map<string, () => void>());
+  const [sendError, setSendError] = useState('');
+  // Rows that rise once on arrival; ids leave the set after the animation so it never replays.
+  const [enteringIds, setEnteringIds] = useState<ReadonlySet<string>>(noIds);
+  const enterTimers = useRef(new Set<number>());
+  const loaded = useRef(false);
   const [newDirty, setNewDirty] = useState(false);
   const [editDirty, setEditDirty] = useState(false);
-  const dirty = newDirty || editDirty;
+  // Only the new composer's own text and images: a refused draft is handed back only when this is clear.
+  const newComposerDirty = useRef(false);
+  const trackNewDirty = useCallback((value: boolean) => {
+    newComposerDirty.current = value;
+    setNewDirty(value);
+  }, []);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'offline' | 'denied'>('loading');
+  // A comment confirmed by a read renders from `comments` in the same commit, before the reconcile effect runs.
+  const pendingComments: OptimisticSendEntry[] = status === 'denied' ? [] : optimisticEntries.filter(entry => !commentIds.has(entry.operationId));
+  // Sending, queued and failed comments are unsaved work, so the sheet's close guard covers them too.
+  const hasUnresolvedOptimistic = status !== 'denied' && pendingComments.length > 0;
+  const dirty = newDirty || editDirty || hasUnresolvedOptimistic;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'offline' | 'denied'>('loading');
+  useEffect(() => {
+    // Payloads share one Map with the store, so only the entry list needs copying back.
+    if (optimisticEntries.length) commentOptimisticStores.set(optimisticStoreKey, { entries: optimisticEntries, payloads: optimisticPayloads.current });
+    else commentOptimisticStores.delete(optimisticStoreKey);
+  }, [optimisticStoreKey, optimisticEntries]);
+  useEffect(() => () => {
+    // Closing aborts the thread lifetime, which cuts off in-flight and queued writes. Their outcome is unknown,
+    // so they return as failed rows for the same-operation retry; a read on reopen clears any that landed.
+    const stored = commentOptimisticStores.get(optimisticStoreKey);
+    if (stored) stored.entries = settleUnconfirmedComments(stored.entries);
+  }, [optimisticStoreKey]);
   const sectionRef = useRef<HTMLElement>(null);
   // Either the new-comment or the editing composer may own the keyboard.
   const focusedCommentInput = useCallback(() => {
@@ -551,8 +647,44 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
   const refresh = useRef<() => void>(() => {});
   const focused = useRef<string | undefined>(undefined);
 
-  function merge(incoming: readonly FieldTaskComment[]) {
+  function holdEntering(ids: readonly string[]) {
+    if (!ids.length) return;
+    setEnteringIds(current => {
+      const next = new Set(current);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      enterTimers.current.delete(timer);
+      setEnteringIds(current => {
+        if (!ids.some(id => current.has(id))) return current;
+        const next = new Set(current);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+    }, enterHoldMs);
+    enterTimers.current.add(timer);
+  }
+
+  useEffect(() => {
+    const timers = enterTimers.current;
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  // `arriving` marks live deliveries after the first read. Older pages and focused lookups never rise,
+  // and a comment already on screen as an optimistic row keeps its node instead of rising again.
+  function merge(incoming: readonly FieldTaskComment[], arriving = false) {
     if (!incoming.length) return;
+    if (arriving && loaded.current) {
+      const known = new Set(latestComments.current.map(comment => comment.id));
+      for (const entry of latestOptimistic.current) known.add(entry.operationId);
+      // Pages arrive newest first; sort so a backlog animates only its newest few.
+      holdEntering(incoming.filter(comment => scopes.has(comment.taskId) && !known.has(comment.id))
+        .sort(byTime).slice(-enterBurstLimit).map(comment => comment.id));
+    }
     setComments(previous => {
       const rows = new Map(previous.map(item => [item.id, item]));
       for (const item of incoming) {
@@ -562,6 +694,18 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
       }
       return [...rows.values()].sort(byTime);
     });
+    releaseConfirmedComments(incoming.filter(comment => scopes.has(comment.taskId)).map(comment => comment.id));
+  }
+
+  function releaseConfirmedComments(ids: Iterable<string>) {
+    const waiters = confirmWaiters.current;
+    if (!waiters.size) return;
+    for (const id of ids) {
+      const confirm = waiters.get(id);
+      if (!confirm) continue;
+      waiters.delete(id);
+      confirm();
+    }
   }
 
   const deny = useCallback(() => {
@@ -570,7 +714,11 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     setHasOlder(false);
     setEditing(undefined);
     setError('当前账号无法访问这项任务的评论。');
-  }, []);
+    // A task set this account can no longer read keeps no pending comments, here or in the store.
+    optimisticPayloads.current.clear();
+    setOptimisticEntries([]);
+    commentOptimisticStores.delete(optimisticStoreKey);
+  }, [optimisticStoreKey]);
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -584,7 +732,8 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
       try {
         const rows = await withFieldRequestDeadline(lifetime.signal, signal => readPage(client, scope, undefined, signal));
         if (lifetime.signal.aborted) return;
-        merge(rows);
+        merge(rows, true);
+        loaded.current = true;
         if (!hasLoadedOlder.current) {
           oldest.current = rows.at(-1);
           setHasOlder(rows.length === FIELD_TASK_COMMENT_PAGE_SIZE);
@@ -610,7 +759,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
         void withFieldRequestDeadline(lifetime.signal, signal => loadFieldTaskComment(client, original, id, signal))
           .then(row => {
             if (lifetime.signal.aborted || !row) return;
-            merge([row]);
+            merge([row], true);
           }).catch(() => { if (!lifetime.signal.aborted) void read(); });
       })
       .subscribe(status => { if (status === 'SUBSCRIBED') void read(); });
@@ -685,8 +834,137 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
   }, [focusImageFailure, firstFailure]);
 
   useEffect(() => subscribeFieldTaskCommentSaves(scope, comment => {
-    if (scopes.has(comment.taskId)) merge([comment]);
+    if (scopes.has(comment.taskId)) merge([comment], true);
   }), [scope, scopes]);
+
+  useEffect(() => {
+    // Any read that returns the operation id confirms the optimistic row, including one
+    // that already failed locally after its response was lost.
+    if (!commentIds.size) return;
+    releaseConfirmedComments(commentIds);
+    for (const id of optimisticPayloads.current.keys()) {
+      if (commentIds.has(id)) optimisticPayloads.current.delete(id);
+    }
+    setOptimisticEntries(current => {
+      if (!current.length) return current;
+      const next = reconcileOptimisticSendEntries(current, commentIds);
+      return next.length === current.length ? current : next;
+    });
+  }, [commentIds]);
+
+  const lifetimeSignal = useRef<AbortSignal>(undefined);
+  lifetimeSignal.current = controller?.signal;
+
+  function startOptimisticComment(draft: FieldTaskCommentWrite, meta: NewCommentMeta) {
+    const id = draft.operationId;
+    if (optimisticPayloads.current.has(id)) return;
+    optimisticPayloads.current.set(id, { ...meta, draft });
+    const entry = createOptimisticSendEntry({
+      operationId: id, roomOrTaskKey: meta.scope.taskId, body: draft.body,
+      createdAt: new Date().toISOString(), imageCount: draft.keptImages.length + draft.files.length,
+    });
+    setOptimisticEntries(current => [...current.filter(item => item.operationId !== id), entry]);
+    holdEntering([id]);
+    setSendError('');
+    // A retrieved new-comment draft has now been sent; the composer returns to a blank draft.
+    setRestored(current => current && !current.draft.comment ? undefined : current);
+    dispatchOptimisticComment(id);
+  }
+
+  function dispatchOptimisticComment(id: string) {
+    if (optimisticInFlight.current.has(id)) return;
+    optimisticInFlight.current.add(id);
+    // One write at a time keeps saved order equal to submission order.
+    sendQueue.current = sendQueue.current.then(() => deliverOptimisticComment(id)).catch(() => {});
+  }
+
+  async function deliverOptimisticComment(id: string) {
+    const payload = optimisticPayloads.current.get(id);
+    const lifetime = lifetimeSignal.current;
+    // Per-operation request: closing the thread aborts it through the lifetime, and a read that confirms
+    // the operation aborts it too, so a stalled response never holds the queue to the deadline.
+    const request = new AbortController();
+    const cancel = () => request.abort(lifetime?.reason);
+    let confirmedBySync = false;
+    try {
+      if (!payload) {
+        // Confirmed or discarded while it waited in the queue.
+        setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+        return;
+      }
+      if (latestComments.current.some(comment => comment.id === id)) {
+        // A read confirmed it while it waited in the queue.
+        optimisticPayloads.current.delete(id);
+        setOptimisticEntries(entries => reconcileOptimisticSendEntries(entries, new Set([id])));
+        return;
+      }
+      if (!lifetime || lifetime.aborted) throw new Error(unconfirmedComment);
+      lifetime.addEventListener('abort', cancel, { once: true });
+      confirmWaiters.current.set(id, () => { confirmedBySync = true; request.abort(); });
+      // The deadline helper races the write against `request.signal`, so a confirmation settles this await at once.
+      const saved = await withFieldRequestDeadline(request.signal,
+        signal => writeFieldTaskComment(client, payload.scope, payload.draft, signal), commentDeadlineMs);
+      confirmWaiters.current.delete(id);
+      merge([saved], true);
+      optimisticPayloads.current.delete(id);
+      setOptimisticEntries(entries => reconcileOptimisticSendEntries(entries, new Set([id, saved.id])));
+    } catch (cause) {
+      // Confirmed by a read (or access was denied) while the write was open: the late abort or error is moot.
+      if (confirmedBySync || !optimisticPayloads.current.has(id) || latestComments.current.some(comment => comment.id === id)) return;
+      const aborted = !lifetime || lifetime.aborted;
+      if (!aborted && cause instanceof FieldTaskCommentError && cause.denied) {
+        deny();
+      } else if (!aborted && cause instanceof FieldTaskCommentError && cause.rejected) {
+        // The server refused this payload; replaying the same operation cannot succeed.
+        const reason = cause.message;
+        // Hand the draft back for editing unless that would replace newer typing or an open edit.
+        if (payload && canWriteRef.current && !editingRef.current && !newComposerDirty.current) {
+          optimisticPayloads.current.delete(id);
+          setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+          // The composer builds a fresh operation id for the edited resend.
+          setRestored({ id: `rejected:${id}`, taskId: payload.scope.taskId, draft: payload.draft });
+          setSendError(reason);
+        } else {
+          // Keep the refused draft as a failed row the user can restore once the composer is free.
+          if (payload) payload.rejected = true;
+          setOptimisticEntries(entries => markOptimisticSendFailed(entries, id, reason));
+        }
+      } else {
+        setOptimisticEntries(entries => markOptimisticSendFailed(entries, id,
+          !aborted && cause instanceof Error && cause.message ? cause.message : unconfirmedComment));
+      }
+    } finally {
+      confirmWaiters.current.delete(id);
+      lifetime?.removeEventListener('abort', cancel);
+      optimisticInFlight.current.delete(id);
+    }
+  }
+
+  function retryOptimisticComment(id: string) {
+    const payload = optimisticPayloads.current.get(id);
+    // A refused draft fails the same way again; it can only be restored and edited.
+    if (optimisticInFlight.current.has(id) || !payload || payload.rejected) return;
+    setOptimisticEntries(entries => markOptimisticSendRetrying(entries, id));
+    setSendError('');
+    dispatchOptimisticComment(id);
+  }
+
+  function restoreRejectedComment(id: string) {
+    const payload = optimisticPayloads.current.get(id);
+    if (optimisticInFlight.current.has(id) || !payload?.rejected || !canWriteRef.current || editingRef.current || newComposerDirty.current) return;
+    const reason = latestOptimistic.current.find(entry => entry.operationId === id)?.errorMessage;
+    // Restore first; the row and payload leave only once the draft is back in the composer.
+    setRestored({ id: `rejected:${id}`, taskId: payload.scope.taskId, draft: payload.draft });
+    optimisticPayloads.current.delete(id);
+    setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+    setSendError(reason ?? '');
+  }
+
+  function discardOptimisticComment(id: string) {
+    if (optimisticInFlight.current.has(id)) return;
+    optimisticPayloads.current.delete(id);
+    setOptimisticEntries(entries => entries.filter(entry => entry.operationId !== id));
+  }
 
   async function retrieve(job: CommentImageJob) {
     const original = job.draft.comment && comments.find(comment => comment.id === job.draft.comment?.id);
@@ -702,6 +980,88 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
   function saved(comment: FieldTaskComment) {
     setEditing(current => current?.id === comment.id ? undefined : current);
   }
+
+  let ownName = '我';
+  for (let index = comments.length - 1; index >= 0; index--) {
+    if (comments[index].authorId === userId) { ownName = comments[index].authorName; break; }
+  }
+  const commentRows = comments.map((comment, index) => {
+    const own = comment.authorId === userId;
+    const continuation = index > 0 && comments[index - 1].authorId === comment.authorId;
+    // Trailing optimistic comments continue the own group, so the avatar moves to the newest of them.
+    const showAvatar = endsAuthorGroup(comments, index) && !(pendingComments.length > 0 && own && index === comments.length - 1);
+    const isEditing = editing?.id === comment.id;
+    const entering = enteringIds.has(comment.id);
+    const timeLabel = formatFieldMessageTime(comment.createdAt, messageNow);
+    const editedTimeLabel = comment.editedAt ? formatFieldMessageTime(comment.editedAt, messageNow) : '';
+    return <article key={comment.id} tabIndex={-1} id={`field-comment-${headingId}-${comment.id}`}
+      className={`field-chat-message field-task-comment${own ? ' own' : ''}${entering ? ' field-task-comment--enter' : ''}`}
+      data-enter={entering || undefined}
+      data-chat-highlighted={focusCommentId === comment.id || undefined}
+      data-comment-editing={isEditing || undefined} data-continuation={continuation || undefined}>
+      {showAvatar ? <FieldChatAvatar authorName={comment.authorName} /> : <span className="field-chat-avatar-space" aria-hidden="true" />}
+      <FieldMessageBubble author={comment.authorName} dateTime={comment.createdAt} timeLabel={timeLabel}
+        metadata={<>
+          {comment.editedAt && <small title={editedTimeLabel ? `编辑于 ${editedTimeLabel}（日本时间）` : '已编辑'}>已编辑</small>}
+          {canWrite && own && !editing && !matchingJobs.some(job => job.draft.comment?.id === comment.id) && <button className="field-icon-button field-task-comment-edit" type="button"
+            aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
+        </>}>
+        {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
+          dismissSignal={dismissSignal} booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
+          onDirtyChange={onDirtyChange && setEditDirty}
+          restored={restored?.draft.comment?.id === comment.id ? restored.draft : undefined}
+          lifetime={controller?.signal} autoFocus onCancel={() => { setRestored(undefined); setEditing(undefined); }} onSaved={saved} onDenied={deny} /> : <>
+          {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
+            {comment.mentionLabels.map((label, i) => <span key={`${label}:${i}`}>@{label}</span>)}</div>}
+          {comment.body && <p>{comment.body}</p>}
+          {comment.images.length > 0 && <FieldAttachmentGallery paths={comment.images} label="评论图" loadImage={loadAttachment} />}
+        </>}
+      </FieldMessageBubble>
+    </article>;
+  });
+  // Plain <article> rows with the same key as the saved comment (operation id === saved id), so the saved
+  // comment takes over this node and its bubble eases from muted to confirmed in place.
+  const lastComment = comments.at(-1);
+  // A refused draft returns to the composer only when that cannot replace newer typing or an open edit.
+  const restoreBlocked = !canWrite || Boolean(editing) || newDirty;
+  const restoreHint = editing ? '完成当前编辑后可恢复此草稿' : restoreBlockedHint;
+  const optimisticCommentRows = pendingComments.map((entry, index) => {
+    const payload = optimisticPayloads.current.get(entry.operationId);
+    const continuation = index > 0 || lastComment?.authorId === userId;
+    const entering = enteringIds.has(entry.operationId);
+    const failed = entry.status === 'failed';
+    // Third child of a row-reverse own row, so the send status sits just left of the bubble.
+    return <article key={entry.operationId} tabIndex={-1} id={`field-comment-${headingId}-${entry.operationId}`}
+      className={`field-chat-message field-task-comment own${entering ? ' field-task-comment--enter' : ''}`}
+      data-enter={entering || undefined} data-send-state={entry.status} data-continuation={continuation || undefined}>
+      {index === pendingComments.length - 1
+        ? <FieldChatAvatar authorName={ownName} />
+        : <span className="field-chat-avatar-space" aria-hidden="true" />}
+      <FieldMessageBubble author={ownName} dateTime={entry.createdAt} timeLabel={formatFieldMessageTime(entry.createdAt, messageNow)}>
+        {payload && payload.mentionLabels.length > 0 && <div className="field-chat-tags">
+          {payload.mentionLabels.map((label, i) => <span key={`${label}:${i}`}>@{label}</span>)}</div>}
+        {entry.body && <p>{entry.body}</p>}
+        {failed && <div className="field-chat-send-failure">
+          <span role="alert">{entry.errorMessage || unconfirmedComment}</span>
+          <span className="field-chat-send-actions">
+            {payload?.rejected
+              // A refused draft cannot be replayed; it goes back to the composer for editing instead.
+              ? <button type="button" className="field-chat-send-retry" disabled={restoreBlocked}
+                title={restoreBlocked ? restoreHint : '恢复到输入框修改后再发送'}
+                onClick={() => restoreRejectedComment(entry.operationId)}>恢复</button>
+              : <button type="button" className="field-chat-send-retry" onClick={() => retryOptimisticComment(entry.operationId)}>
+                <RefreshCw size={13} aria-hidden="true" />重试</button>}
+            <button type="button" className="field-chat-send-dismiss" onClick={() => discardOptimisticComment(entry.operationId)}>移除</button>
+          </span>
+          {payload?.rejected && restoreBlocked && canWrite && <small className="field-chat-send-hint">{restoreHint}</small>}
+        </div>}
+      </FieldMessageBubble>
+      <span className="field-chat-send-status" data-send-state={entry.status}>
+        {failed ? <TriangleAlert size={15} aria-hidden="true" /> : <span className="field-chat-send-spinner" aria-hidden="true" />}
+        <span className="field-chat-sr-only">{failed ? '保存失败' : '保存中'}</span>
+      </span>
+    </article>;
+  });
 
   return <section ref={sectionRef} className="field-task-comments" aria-labelledby={headingId}>
     <h3 id={headingId}><MessageCircle size={17} />评论</h3>
@@ -719,47 +1079,19 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
         {job.editable && canWrite && <button className="text-button" type="button" onClick={() => void retrieve(job)}>取回输入</button>}
       </>}
     </div>)}
-    {status === 'loading' && !comments.length && <p className="field-task-comments-empty" role="status">正在读取评论…</p>}
-    {status === 'ready' && !comments.length && <p className="field-task-comments-empty">暂无评论</p>}
+    {status === 'loading' && !comments.length && !optimisticEntries.length && <p className="field-task-comments-empty" role="status">正在读取评论…</p>}
+    {status === 'ready' && !comments.length && !optimisticEntries.length && <p className="field-task-comments-empty">暂无评论</p>}
     {status !== 'denied' && <div className="field-task-comment-list">
-      {comments.map((comment, index) => {
-        const own = comment.authorId === userId;
-        const continuation = index > 0 && comments[index - 1].authorId === comment.authorId;
-        const showAvatar = endsAuthorGroup(comments, index);
-        const isEditing = editing?.id === comment.id;
-        const timeLabel = formatFieldMessageTime(comment.createdAt, messageNow);
-        const editedTimeLabel = comment.editedAt ? formatFieldMessageTime(comment.editedAt, messageNow) : '';
-        return <article key={comment.id} tabIndex={-1} id={`field-comment-${headingId}-${comment.id}`}
-          className={`field-chat-message field-task-comment${own ? ' own' : ''}`}
-          data-chat-highlighted={focusCommentId === comment.id || undefined}
-          data-comment-editing={isEditing || undefined} data-continuation={continuation || undefined}>
-          {showAvatar ? <FieldChatAvatar authorName={comment.authorName} /> : <span className="field-chat-avatar-space" aria-hidden="true" />}
-          <FieldMessageBubble author={comment.authorName} dateTime={comment.createdAt} timeLabel={timeLabel}
-            metadata={<>
-              {comment.editedAt && <small title={editedTimeLabel ? `编辑于 ${editedTimeLabel}（日本时间）` : '已编辑'}>已编辑</small>}
-              {canWrite && own && !editing && !matchingJobs.some(job => job.draft.comment?.id === comment.id) && <button className="field-icon-button field-task-comment-edit" type="button"
-                aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
-            </>}>
-            {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
-              dismissSignal={dismissSignal} booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
-              onDirtyChange={onDirtyChange && setEditDirty}
-              restored={restored?.draft.comment?.id === comment.id ? restored.draft : undefined}
-              lifetime={controller?.signal} autoFocus onCancel={() => { setRestored(undefined); setEditing(undefined); }} onSaved={saved} onDenied={deny} /> : <>
-              {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
-                {comment.mentionLabels.map((label, i) => <span key={`${label}:${i}`}>@{label}</span>)}</div>}
-              {comment.body && <p>{comment.body}</p>}
-              {comment.images.length > 0 && <FieldAttachmentGallery paths={comment.images} label="评论图" loadImage={loadAttachment} />}
-            </>}
-          </FieldMessageBubble>
-        </article>;
-      })}
+      {pendingComments.length ? [...commentRows, ...optimisticCommentRows] : commentRows}
     </div>}
+    {sendError && <p className="field-error field-task-comment-send-error" role="alert">{sendError}</p>}
     {canWrite && status !== 'denied' && <div hidden={Boolean(editing)}>
       <CommentComposer key={restoredNew?.id ?? 'new'} client={client} suspended={Boolean(editing)} dismissSignal={dismissSignal}
         booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
-        onDirtyChange={onDirtyChange && setNewDirty}
+        onDirtyChange={trackNewDirty} onSubmitNew={startOptimisticComment}
         scope={restoredNew ? scopes.get(restoredNew.taskId)! : scope} boothScope={group} restored={restoredNew?.draft} lifetime={controller?.signal}
         autoFocus={autoFocusComposer || Boolean(restoredNew)} onCancel={() => setRestored(undefined)} onSaved={comment => { saved(comment); setRestored(undefined); }} onDenied={deny} />
     </div>}
   </section>;
 }
+

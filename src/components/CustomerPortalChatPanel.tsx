@@ -3,11 +3,14 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import {
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -73,6 +76,8 @@ type RoomDraftState = {
   body: string;
   attempt: { body: string; imagesKey: string; operationId: string } | null;
 };
+
+type PortalChatSyncStatus = 'loading' | 'ready' | 'offline' | 'denied';
 
 const MAX_CHAT_BODY = 2000;
 const CHAT_PAGE_SIZE = 50;
@@ -180,6 +185,71 @@ export function PortalChatRoomTabs({
   );
 }
 
+/**
+ * Single slim header row. With `roomTabs` (mobile in-panel strip) the selected room pill already
+ * carries the room title and permission, so the header merges the strip instead of repeating them.
+ * The sync indicator only appears for abnormal states; the normal polling state stays silent.
+ */
+function PortalChatHeader({
+  scene,
+  status,
+  heading,
+  permission,
+  roomTabs,
+  onRefresh,
+}: {
+  scene: NonNullable<CustomerPortalChatPanelProps['scene']>;
+  status: PortalChatSyncStatus;
+  heading: string;
+  permission: CustomerPortalAuthorizedChatRoom['permission'];
+  roomTabs?: ReactNode;
+  onRefresh: () => void;
+}) {
+  return (
+    <header className="portal-chat__header" data-layout={roomTabs ? 'tabs' : 'title'}>
+      {roomTabs ?? (
+        <div className="portal-chat__header-main">
+          <strong className="portal-chat__header-title" title={heading}>{heading}</strong>
+          <span className="portal-chat__header-perm" data-permission={permission}>
+            {permission === 'write' ? '可发言' : '仅查看'}
+          </span>
+        </div>
+      )}
+      {status !== 'ready' && (
+        <span className="portal-chat__sync-status" data-status={status} role="status">
+          {status === 'loading' ? '同步中…' : status === 'denied' ? '权限已变更' : '同步异常'}
+        </span>
+      )}
+      {roomTabs ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          scene={scene}
+          className="portal-chat__refresh size-8"
+          aria-label="刷新消息"
+          title="刷新消息"
+          disabled={status === 'loading'}
+          onClick={onRefresh}
+        >
+          <RotateCw size={15} aria-hidden="true" />
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          size="sm"
+          scene={scene}
+          className="portal-chat__refresh h-7 px-2"
+          disabled={status === 'loading'}
+          onClick={onRefresh}
+        >
+          <RotateCw size={13} aria-hidden="true" />
+          刷新
+        </Button>
+      )}
+    </header>
+  );
+}
+
 export default function CustomerPortalChatPanel({
   scene = 'crisp',
   mobileShell = false,
@@ -200,6 +270,10 @@ export default function CustomerPortalChatPanel({
   const [internalRoomId, setInternalRoomId] = useState<string>(() => rooms[0]?.roomId ?? '');
   const selectedRoomId = controlledRoomId !== undefined ? controlledRoomId : internalRoomId;
   const [sendingRoomId, setSendingRoomId] = useState<string | null>(null);
+  // The keyed room view reports its sync status and refresh action up so the header (and the
+  // merged mobile room strip) stays mounted across room switches and keeps its scroll position.
+  const [roomStatus, setRoomStatus] = useState<PortalChatSyncStatus>('loading');
+  const roomRefreshRef = useRef<() => void>(() => {});
   const draftsRef = useRef<Map<string, RoomDraftState>>(new Map());
   const onSelectRoomRef = useRef(onSelectRoom);
   onSelectRoomRef.current = onSelectRoom;
@@ -239,6 +313,10 @@ export default function CustomerPortalChatPanel({
     () => rooms.find(room => room.roomId === selectedRoomId) ?? rooms[0],
     [rooms, selectedRoomId],
   );
+  const currentHeading = useMemo(
+    () => (currentRoom ? formatPortalChatRoomDisplay(currentRoom, effectiveDays).heading : ''),
+    [currentRoom, effectiveDays],
+  );
 
   if (!rooms.length || !currentRoom) {
     return (
@@ -251,29 +329,40 @@ export default function CustomerPortalChatPanel({
 
   return (
     <section data-mobile-shell={mobileShell || undefined} className="portal-chat" aria-label="现场聊天" data-ui-scene={scene}>
-      {!hideRoomTabs && (
-        <PortalChatRoomTabs
-          rooms={rooms}
-          days={effectiveDays}
-          selectedRoomId={currentRoom.roomId}
-          sendingRoomId={sendingRoomId}
-          onSelectRoom={selectRoom}
+      <div className="portal-chat__shell">
+        <PortalChatHeader
+          scene={scene}
+          status={roomStatus}
+          heading={currentHeading}
+          permission={currentRoom.permission}
+          roomTabs={hideRoomTabs ? undefined : (
+            <PortalChatRoomTabs
+              rooms={rooms}
+              days={effectiveDays}
+              selectedRoomId={currentRoom.roomId}
+              sendingRoomId={sendingRoomId}
+              onSelectRoom={selectRoom}
+            />
+          )}
+          onRefresh={() => (roomStatus === 'denied' ? onReloadPortal() : roomRefreshRef.current())}
         />
-      )}
 
-      <PortalChatRoomView scene={scene}
-        key={portal.linkId + '/' + currentRoom.roomId}
-        client={client}
-        token={token}
-        portal={portal}
-        days={effectiveDays}
-        room={currentRoom}
-        active={active}
-        initialDraft={draftsRef.current.get(currentRoom.roomId)}
-        onDraftChange={handleDraftChange}
-        onSendingChange={busy => updateSendingRoom(busy ? currentRoom.roomId : null)}
-        onReloadPortal={onReloadPortal}
-      />
+        <PortalChatRoomView scene={scene}
+          key={portal.linkId + '/' + currentRoom.roomId}
+          client={client}
+          token={token}
+          portal={portal}
+          days={effectiveDays}
+          room={currentRoom}
+          active={active}
+          initialDraft={draftsRef.current.get(currentRoom.roomId)}
+          refreshHandleRef={roomRefreshRef}
+          onStatusChange={setRoomStatus}
+          onDraftChange={handleDraftChange}
+          onSendingChange={busy => updateSendingRoom(busy ? currentRoom.roomId : null)}
+          onReloadPortal={onReloadPortal}
+        />
+      </div>
     </section>
   );
 }
@@ -388,6 +477,8 @@ function PortalChatRoomView({
   room,
   active,
   initialDraft,
+  refreshHandleRef,
+  onStatusChange,
   onDraftChange,
   onSendingChange,
   onReloadPortal,
@@ -400,12 +491,15 @@ function PortalChatRoomView({
   room: CustomerPortalAuthorizedChatRoom;
   active: boolean;
   initialDraft?: RoomDraftState;
+  /** Host-owned handle so the persistent header can trigger this room's sync. */
+  refreshHandleRef: { current: () => void };
+  onStatusChange: (status: PortalChatSyncStatus) => void;
   onDraftChange: (roomId: string, next: RoomDraftState) => void;
   onSendingChange: (sending: boolean) => void;
   onReloadPortal: () => void;
 }) {
   const [messages, setMessages] = useState<CustomerPortalChatMessage[]>([]);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'offline' | 'denied'>('loading');
+  const [status, setStatus] = useState<PortalChatSyncStatus>('loading');
   const [syncError, setSyncError] = useState('');
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -430,11 +524,13 @@ function PortalChatRoomView({
 
   const followEndRef = useRef(true);
   const restoreScrollRef = useRef<number | null>(null);
+  // Last measured transcript height: a change means the composer or viewport resized the log, not the user scrolling.
+  const lastTranscriptHeightRef = useRef(0);
   const composingRef = useRef(false);
   const attemptRef = useRef<RoomDraftState['attempt']>(initialDraft?.attempt ?? null);
 
   const roomDisplay = useMemo(() => formatPortalChatRoomDisplay(room, days), [room, days]);
-  const trimmedCustomerName = portal.customerName.trim();
+  const draftLimitId = useId();
   const canWritePermission = room.permission === 'write';
   const eventClosed = portal.eventClosed;
   const missingCustomerName = canWritePermission && !eventClosed && !portal.hasValidCustomerName;
@@ -554,6 +650,57 @@ function PortalChatRoomView({
   useEffect(() => {
     onDraftChange(room.roomId, { body: draft, attempt: attemptRef.current });
   }, [room.roomId, draft, onDraftChange]);
+
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
+  useEffect(() => {
+    onStatusChangeRef.current(status);
+  }, [status]);
+
+  useEffect(() => {
+    refreshHandleRef.current = () => refreshRef.current();
+    return () => {
+      refreshHandleRef.current = () => {};
+    };
+  }, [refreshHandleRef]);
+
+  // Single-row composer that grows with content up to the CSS max-height.
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    if (!textarea.scrollHeight) {
+      // Hidden tab (display: none): fall back to CSS sizing until the pane is visible again.
+      textarea.style.height = '';
+      return;
+    }
+    const borderY = textarea.offsetHeight - textarea.clientHeight;
+    textarea.style.height = `${textarea.scrollHeight + borderY}px`;
+    // A growing composer shrinks the transcript in the same layout pass; keep the newest message in view.
+    const log = transcriptRef.current;
+    if (active && log && followEndRef.current && restoreScrollRef.current === null) {
+      log.scrollTop = log.scrollHeight;
+      if (log.clientHeight > 0) lastTranscriptHeightRef.current = log.clientHeight;
+    }
+  }, [draft, active]);
+
+  useLayoutEffect(() => {
+    const log = transcriptRef.current;
+    if (!active || !log) return;
+    lastTranscriptHeightRef.current = log.clientHeight;
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const height = log.clientHeight;
+      if (height <= 0 || height === lastTranscriptHeightRef.current) return;
+      lastTranscriptHeightRef.current = height;
+      if (followEndRef.current && restoreScrollRef.current === null) {
+        const target = Math.max(0, log.scrollHeight - height);
+        if (Math.abs(log.scrollTop - target) > 1) log.scrollTop = target;
+      }
+    });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [active]);
 
   useEffect(() => {
     if (!active) {
@@ -795,35 +942,7 @@ function PortalChatRoomView({
     || (pendingImages.length > 0 && !canSendImages) || (!draft.trim() && !readyImagePaths.length);
 
   return (
-    <div className="portal-chat__shell">
-      <header className="portal-chat__header">
-        <div className="portal-chat__header-main">
-          <strong>{roomDisplay.heading}</strong>
-          <span className="portal-chat__header-perm" data-permission={room.permission}>
-            {canWritePermission ? '可发言' : '仅查看'}
-          </span>
-          <span className="portal-chat__sync-status" role="status">
-            {status === 'loading'
-              ? '正在同步…'
-              : status === 'denied'
-                ? '访问权限已变更'
-                : status === 'offline'
-                  ? '同步异常'
-                  : '每 5 秒自动同步'}
-          </span>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          scene={scene}
-          disabled={status === 'loading'}
-          onClick={() => (status === 'denied' ? onReloadRef.current() : refreshRef.current())}
-        >
-          <RotateCw size={13} aria-hidden="true" />
-          刷新
-        </Button>
-      </header>
-
+    <>
       {syncError && (
         <div className="portal-chat__alert" data-tone={status === 'denied' ? 'danger' : 'warn'} role="alert">
           <AlertTriangle size={14} aria-hidden="true" />
@@ -846,9 +965,19 @@ function PortalChatRoomView({
         aria-label={`${roomDisplay.heading} 消息记录`}
         aria-live="polite"
         onScroll={event => {
-          if (active && event.currentTarget.clientHeight > 0) {
-            followEndRef.current = fieldChatAtEnd(event.currentTarget);
+          const log = event.currentTarget;
+          // Hidden tabs report zero-sized logs; resize-induced scroll events before
+          // ResizeObserver adjusts scrollTop must not falsely cancel followEnd.
+          if (!active || log.clientHeight <= 0) return;
+          if (log.clientHeight !== lastTranscriptHeightRef.current) {
+            lastTranscriptHeightRef.current = log.clientHeight;
+            if (followEndRef.current && restoreScrollRef.current === null) {
+              const target = Math.max(0, log.scrollHeight - log.clientHeight);
+              if (Math.abs(log.scrollTop - target) > 1) log.scrollTop = target;
+              return;
+            }
           }
+          followEndRef.current = fieldChatAtEnd(log);
         }}
       >
         {hasOlder && status !== 'denied' && (
@@ -978,7 +1107,7 @@ function PortalChatRoomView({
             </div>
             <div className="portal-chat__composer portal-chat__composer--disabled" aria-disabled="true">
               <textarea
-                rows={2}
+                rows={1}
                 disabled
                 value=""
                 aria-label="聊天输入框（已禁用）"
@@ -1010,6 +1139,12 @@ function PortalChatRoomView({
                 )}
               </div>
             )}
+            {draftOverLimit && (
+              <div id={draftLimitId} className="portal-chat__send-error" data-kind="limit" role="status">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>{`消息最多 ${MAX_CHAT_BODY} 个字符（已超出 ${draftLength - MAX_CHAT_BODY} 字）`}</span>
+              </div>
+            )}
             {chatImagesSupported && <input type="file" hidden multiple ref={picker} accept={CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT}
               onChange={event => { handleAddImageFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />}
             <div className="portal-chat__composer" data-drag-over={dragOver || undefined} {...(chatImagesSupported ? imageEvents : {})}
@@ -1028,14 +1163,15 @@ function PortalChatRoomView({
               }}
               onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragOver(false); }}
               onDrop={!chatImagesSupported ? undefined : event => { dragDepth.current = 0; setDragOver(false); imageEvents.onDrop(event); }}>
-              <div className="portal-chat__composer-input">
+              <div className="portal-chat__composer-input" data-attach={chatImagesSupported || undefined}>
                 <textarea
                   ref={textareaRef}
-                  rows={2}
+                  rows={1}
                   value={draft}
                   disabled={!canSendNow || sending}
                   aria-label="发送现场消息"
                   aria-invalid={draftOverLimit || undefined}
+                  aria-describedby={draftOverLimit ? draftLimitId : undefined}
                   placeholder="输入消息，按 Enter 发送，Shift + Enter 换行…"
                   onChange={event => {
                     setDraft(event.currentTarget.value);
@@ -1072,16 +1208,12 @@ function PortalChatRoomView({
             {pendingImages.length > 0 && <ul className="portal-chat__composer-thumbs" aria-label="待发送图片">
               {pendingImages.map(item => <PortalChatPendingThumbnail key={item.id} item={item} sending={sending} onRemove={handleRemoveDraftImage} />)}
             </ul>}
-            <div className="portal-chat__composer-meta">
-              {chatImagesSupported && canSendNow && <ImageHdToggle scene={scene} mode="next" pressed={hdImages} onPressedChange={setHdImages} disabled={!canSendImages || sending} />}
-              {chatImagesSupported && canSendNow && !canSendImages && <small>{imageDisabledReason}</small>}
-              <span className="portal-chat__privacy-hint">
-                此聊天室与跑摊现场联通，发言将显示为「{trimmedCustomerName} [客户]」
-              </span>
-              <span className="portal-chat__char-count ui-num" data-over-limit={draftOverLimit || undefined}>
-                {draftLength} / {MAX_CHAT_BODY}
-              </span>
-            </div>
+            {chatImagesSupported && canSendNow && (
+              <div className="portal-chat__composer-meta">
+                <ImageHdToggle scene={scene} mode="next" pressed={hdImages} onPressedChange={setHdImages} disabled={!canSendImages || sending} />
+                {!canSendImages && <small>{imageDisabledReason}</small>}
+              </div>
+            )}
           </form>
         )}
       </div>
@@ -1089,6 +1221,6 @@ function PortalChatRoomView({
         items={lightbox.items} index={lightbox.index} signedUrls={signedUrls} failedPaths={failedPaths}
         onImageError={markFailedPath} onRetry={retrySignedImage} onIndexChange={index => setLightbox({ ...lightbox, index })}
         onOpenChange={open => { if (!open) setLightbox(null); }} />}
-    </div>
+    </>
   );
 }

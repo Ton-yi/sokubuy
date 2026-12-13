@@ -352,21 +352,108 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
 .field-chat-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .field-chat-dialog > header h2 { margin: 0; font-size: 17px; }
 .field-chat-dialog .field-chat-room-actions { margin-bottom: 12px; }
-/* Queued image notice */
+/* Queued image send: laid out like an own message (avatar gutter right, card centre, send status left). */
 .field-chat-image-queued {
-  align-self: end; margin: 4px 0 6px auto; max-width: min(88%, 30rem); padding: 8px 12px;
-  border: 1px solid var(--ui-border-hairline); border-radius: 12px;
-  color: var(--ui-ink-secondary); background: var(--ui-surface-base);
+  display: flex; flex-direction: row-reverse; align-items: flex-end; gap: 7px;
+  align-self: flex-end; min-width: 0; max-width: min(94%, 520px); margin: 4px 0 6px auto;
 }
-.field-chat-image-queued > div:first-child { display: flex; align-items: center; gap: 6px; }
-.field-chat-image-queued > div:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-chat-image-queued-card {
+  min-width: 0; max-width: min(100%, 30rem); padding: 8px 12px;
+  border: 1px solid var(--ui-border-hairline); border-radius: 16px;
+  color: var(--ui-ink-muted); background: var(--ui-surface-base);
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
+}
+.field-chat-image-queued[data-send-state="failed"] .field-chat-image-queued-card {
+  border-color: var(--ui-danger-border); color: var(--ui-ink-secondary);
+  background: color-mix(in oklch, var(--ui-danger-bg) 42%, var(--ui-surface-lowest));
+}
+.field-chat-image-queued-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.field-chat-image-queued-title svg { flex: none; }
+.field-chat-image-queued-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-chat-image-queued small { display: block; margin-top: 3px; font-size: 12px; }
+.field-chat-image-queued[data-send-state="failed"] small { color: var(--ui-danger-fg); }
 .field-chat-image-recovery { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; }
 .field-chat-image-recovery button { border: 0; padding: 4px 0; color: inherit; background: transparent; font-size: 13px; text-decoration: underline; }
+/* Send motion. New rows rise once into place; optimistic rows stay muted until the server row
+   replaces them on the same node, so the bubble eases into the confirmed own colours. */
+@keyframes field-chat-message-rise {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes field-chat-send-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes field-chat-send-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.field-chat-message--enter,
+.field-chat-message[data-enter="true"] {
+  transform-origin: 0 100%;
+  animation: field-chat-message-rise 220ms var(--ui-ease-spring) both;
+}
+.field-chat-message.own:is(.field-chat-message--enter, [data-enter="true"]),
+.field-chat-image-queued.field-chat-message--enter { transform-origin: 100% 100%; }
+.field-chat-bubble {
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, opacity 200ms ease;
+}
+.field-chat-message[data-send-state="sending"] .field-chat-bubble {
+  background: var(--ui-surface-base); border-color: var(--ui-border-hairline); color: var(--ui-ink-muted);
+}
+.field-chat-message[data-send-state="sending"] :is(.field-chat-tags, .field-chat-task, .field-chat-rescue) { color: var(--ui-ink-muted); }
+.field-chat-message[data-send-state="sending"] .field-chat-task { background: var(--ui-surface-high); }
+.field-chat-message[data-send-state="failed"] .field-chat-bubble {
+  border-color: var(--ui-danger-border);
+  background: color-mix(in oklch, var(--ui-danger-bg) 42%, var(--ui-surface-lowest));
+}
+/* Third child of a row-reverse own row, so it sits just left of the bubble's lower edge.
+   The short reveal delay keeps fast sends from flashing a spinner. */
+.field-chat-send-status {
+  display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; margin-bottom: 10px;
+  color: var(--ui-ink-muted); animation: field-chat-send-reveal 180ms ease 150ms both;
+}
+.field-chat-send-status[data-send-state="failed"] { color: var(--ui-danger-fg); animation: none; }
+.field-chat-send-spinner {
+  display: block; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;
+  border: 1.75px solid var(--ui-border-strong); border-top-color: var(--ui-ink-muted);
+  animation: field-chat-send-spin 720ms linear infinite;
+}
+.field-chat-send-failure {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0;
+  margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--ui-danger-border);
+  color: var(--ui-danger-fg); font-size: 12px; line-height: 1.4;
+}
+.field-chat-send-failure > [role="alert"] { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
+.field-chat-send-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto; }
+.field-chat-send-failure button {
+  position: relative; display: inline-flex; align-items: center; gap: 4px; min-height: 30px; margin: 0; padding: 4px 10px;
+  border: 1px solid transparent; border-radius: 999px; background: transparent; color: inherit;
+  font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+/* Compact pills inside the bubble, with a taller invisible hit area for thumbs. */
+.field-chat-send-failure button::before { content: ""; position: absolute; inset: -4px -1px; }
+.field-chat-send-failure button svg { flex: none; }
+.field-chat-send-failure .field-chat-send-retry { border-color: var(--ui-danger-border); background: var(--ui-surface-lowest); }
+.field-chat-send-failure .field-chat-send-retry:hover { background: var(--ui-danger-bg); }
+.field-chat-send-failure .field-chat-send-dismiss { color: var(--ui-ink-muted); font-weight: 500; }
+.field-chat-send-failure .field-chat-send-dismiss:hover { background: var(--ui-surface-base); color: var(--ui-ink-secondary); }
+.field-chat-send-failure button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.field-chat-send-failure button:disabled { cursor: default; opacity: .55; }
+.field-chat-send-failure .field-chat-send-retry:disabled:hover { background: var(--ui-surface-lowest); }
+.field-chat-send-hint { flex: 1 0 100%; color: var(--ui-ink-muted); font-size: 11px; text-align: end; }
 @media (prefers-reduced-motion: reduce) {
   .field-chat-heading,
   .field-chat-mentions-portal,
   .field-chat-mentions-portal[data-state="closing"] { animation: none; }
+  .field-chat-message--enter,
+  .field-chat-message[data-enter="true"],
+  .field-chat-send-status { animation: none; }
+  .field-chat-send-spinner { animation-duration: 1.6s; }
+  .field-chat-bubble,
+  .field-chat-image-queued-card,
+  .field-chat-send-failure button { transition: none; }
   .field-chat-mentions-portal { will-change: auto; }
   .field-composer-surface,
   .field-composer-dock-spacer,

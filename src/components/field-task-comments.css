@@ -36,3 +36,15 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px;
 }
 .field-task-comments-notice button { min-height: 36px; }
+/* Optimistic comments reuse the chat send motion and states from field-chat.css (rise, muted
+   sending bubble, danger-tinted failure, left-side status). Comment bubbles use a tighter
+   6px 10px padding, so the status and failure row sit a little closer to the text. */
+.field-task-comment--enter { animation: field-chat-message-rise 220ms var(--ui-ease-spring) both; }
+.field-task-comment .field-chat-send-status { margin-bottom: 7px; }
+.field-task-comment[data-send-state="sending"] .field-chat-message-meta { color: var(--ui-ink-subtle); }
+.field-task-comment[data-send-state="failed"] .field-chat-send-failure { margin-top: 5px; padding-top: 4px; }
+.field-task-comment-send-error { margin: 0; padding-inline: 14px; font-size: 13px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .field-task-comment--enter,
+  .field-task-comment[data-enter="true"] { animation: none; }
+}

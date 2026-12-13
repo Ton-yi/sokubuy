@@ -1,0 +1,130 @@
+/* C4-1 · Desktop thumbnail hover preview.
+   A tiny glass zoom badge tucked into the hovered thumbnail's bottom-right corner;
+   resting on it shows a fullscreen peek that vanishes the instant the pointer leaves.
+   The scrim and the preview image never take pointer events, so the badge (stacked
+   above them) stays the only hit target under the cursor. */
+
+.field-thumb-preview {
+  display: contents;
+}
+
+.field-thumb-preview__badge {
+  --thumb-badge-size: 18px;
+  position: fixed;
+  z-index: 9992;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--thumb-badge-size);
+  height: var(--thumb-badge-size);
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid oklch(1 0 0 / 0.24);
+  border-radius: 5px;
+  background: oklch(0.14 0.01 var(--ui-hue-neutral, 150) / 0.62);
+  color: oklch(0.97 0.005 150);
+  box-shadow:
+    0 1px 3px oklch(0 0 0 / 0.28),
+    inset 0 1px 0 oklch(1 0 0 / 0.08);
+  -webkit-backdrop-filter: blur(6px) saturate(1.4);
+  backdrop-filter: blur(6px) saturate(1.4);
+  font: inherit;
+  line-height: 0;
+  cursor: zoom-in;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  animation: field-thumb-preview-badge-in var(--ui-dur-fast, 140ms) var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  transition:
+    background-color var(--ui-dur-fast, 140ms) ease-out,
+    border-color var(--ui-dur-fast, 140ms) ease-out;
+}
+
+.field-thumb-preview__badge:hover,
+.field-thumb-preview__badge[data-active] {
+  border-color: oklch(1 0 0 / 0.42);
+  background: oklch(0.12 0.01 var(--ui-hue-neutral, 150) / 0.84);
+}
+
+.field-thumb-preview__badge:focus {
+  outline: none;
+}
+
+.field-thumb-preview__badge svg {
+  display: block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  pointer-events: none;
+}
+
+.field-thumb-preview__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  display: grid;
+  place-items: center;
+  background: oklch(0.10 0.008 var(--ui-hue-neutral, 150) / 0.78);
+  pointer-events: none;
+  animation: field-thumb-preview-fade-in 120ms ease-out both;
+}
+
+.field-thumb-preview__image {
+  display: block;
+  box-sizing: border-box;
+  max-width: min(92vw, 1600px);
+  max-height: 90vh;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px oklch(1 0 0 / 0.14),
+    0 2px 8px oklch(0 0 0 / 0.32),
+    0 28px 72px oklch(0 0 0 / 0.5);
+  pointer-events: none;
+  user-select: none;
+  transform: translate3d(var(--thumb-follow-x, 0px), var(--thumb-follow-y, 0px), 0);
+  transition: transform 220ms var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+  animation: field-thumb-preview-image-in var(--ui-dur-base, 210ms) var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+/* Entrance only: leaving unmounts immediately so no scrim lingers. `scale` composes
+   with the follow `transform` instead of overriding it during the animation. */
+@keyframes field-thumb-preview-badge-in {
+  from { opacity: 0; scale: 0.82; }
+}
+
+@keyframes field-thumb-preview-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes field-thumb-preview-image-in {
+  from { opacity: 0; scale: 0.975; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-thumb-preview__badge,
+  .field-thumb-preview__overlay,
+  .field-thumb-preview__image {
+    animation: none;
+    transition: none;
+  }
+
+  .field-thumb-preview__image {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .field-thumb-preview__badge {
+    border-color: ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  .field-thumb-preview__image {
+    outline: 1px solid CanvasText;
+  }
+}

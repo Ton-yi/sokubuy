@@ -11,6 +11,7 @@ import {
   type TaskManagementLocation,
 } from './lib/workspace-shell.ts';
 import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
+import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.tsx';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -233,7 +234,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   // 客户分享页与公开招单页独立于员工工作区：不挂载（也不保留）EnvironmentPage，不传入员工会话客户端，
   // 内部只使用匿名客户端；切换到另一条 #portal= / #intake= 链接时以 key 重建。
   // 顶层保底边界：任何未被子边界接住的渲染或分包错误只显示恢复卡片，不卸载整站。
-  const guarded = (node: ReactNode) => <RouteErrorBoundary resetKey={page}>{node}</RouteErrorBoundary>;
+  const guarded = (node: ReactNode) => <RouteErrorBoundary resetKey={page}>{node}<FieldThumbnailHoverPreview /></RouteErrorBoundary>;
   if (page === 'portal') {
     return guarded(<RouteErrorBoundary resetKey={portalHash} showReturnWorkspace={false}>
       <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开客户需求清单…</div>}>

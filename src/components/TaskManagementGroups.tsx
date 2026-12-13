@@ -1,5 +1,5 @@
 import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
-import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
 import { ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
 import { customerGroupKey } from '../lib/task-management-stage-8l.ts';
@@ -9,6 +9,7 @@ import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/tas
 import { sortManagedTasks, taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
 import { taskEntryHallFilter, visibleTaskEntryHalls } from '../lib/task-management-filters.ts';
 import { isInteractiveRowTarget } from '../lib/task-management-ux.ts';
+import type { CollapsibleGroupEntry } from '../lib/task-management-collapse.ts';
 import './task-management-groups.css';
 
 export { taskEntryHallFilter, visibleTaskEntryHalls };
@@ -58,6 +59,9 @@ type Props = {
   onSelectBooth?: (task: ManagedTask) => void;
   onQuickAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) => void;
   onAddHall?: (hall: TaskEntryHall) => void;
+  /** 受控折叠状态；省略时组件自行维护（客户入口沿用）。 */
+  collapsed?: ReadonlySet<string>;
+  onCollapsedChange?: Dispatch<SetStateAction<Set<string>>>;
 };
 
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
@@ -149,19 +153,38 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
   return { days, taskGroups };
 }
 
+/** \u4e0e\u6e32\u67d3\u4f7f\u7528\u540c\u4e00\u5206\u7ec4\u903b\u8f91\uff0c\u5217\u51fa\u5f53\u524d\u53ef\u6298\u53e0\u7684\u644a\u4f4d\u53ca\u5176\u5ba2\u6237\u5206\u7ec4\u3002 */
+export function collectDesktopCollapsibleGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean,
+  hideCustomerRows = false): CollapsibleGroupEntry[] {
+  const entries: CollapsibleGroupEntry[] = [];
+  for (const day of buildGroups(tasks, halls, showEmptyHalls).days) {
+    for (const hall of day.halls.values()) {
+      for (const booth of hall.booths.values()) {
+        entries.push({ id: booth.id, customerIds: hideCustomerRows ? undefined : [...booth.customers.keys()] });
+      }
+    }
+  }
+  return entries;
+}
+
 export default function TaskManagementGroups({ priorityMode = 'three_tier', tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
   showEmptyHalls = true, hideCustomerRows = false, activeTaskId, activeBoothId, lockedDays,
-  onSelectBooth, onQuickAddBooth, onAddHall }: Props) {
+  onSelectBooth, onQuickAddBooth, onAddHall, collapsed: controlledCollapsed, onCollapsedChange }: Props) {
   const { days, taskGroups } = useMemo(() => buildGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
     [tasks, catalog, selectedDay, selectedHall, showEmptyHalls]);
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [internalCollapsed, setInternalCollapsed] = useState<Set<string>>(() => new Set());
+  const collapsed = controlledCollapsed ?? internalCollapsed;
+  const updateCollapsed = onCollapsedChange ?? setInternalCollapsed;
+  // \u901a\u8fc7 ref \u8bfb\u53d6\u6700\u65b0\u7684\u66f4\u65b0\u51fd\u6570\uff0c\u4f7f\u4e0b\u65b9\u6548\u679c\u53ea\u968f\u5f53\u524d\u4efb\u52a1\u53d8\u5316\uff0c\u4e0d\u4f1a\u5728\u201c\u5168\u90e8\u6536\u8d77\u201d\u540e\u91cd\u65b0\u5c55\u5f00\u5f53\u524d\u644a\u4f4d\u3002
+  const updateCollapsedRef = useRef(updateCollapsed);
+  updateCollapsedRef.current = updateCollapsed;
   const activeGroup = activeTaskId ? taskGroups.get(activeTaskId) : undefined;
   const activeBooth = activeGroup?.[0];
   const activeCustomer = activeGroup?.[1];
 
   useEffect(() => {
     if (!activeBooth || !activeCustomer) return;
-    setCollapsed(previous => {
+    updateCollapsedRef.current(previous => {
       if (!previous.has(activeBooth) && !previous.has(activeCustomer)) return previous;
       const next = new Set(previous);
       next.delete(activeBooth);
@@ -171,9 +194,24 @@ export default function TaskManagementGroups({ priorityMode = 'three_tier', task
   }, [activeTaskId, activeBooth, activeCustomer]);
 
   function toggle(id: string) {
-    setCollapsed(previous => {
+    updateCollapsed(previous => {
       const next = new Set(previous);
       if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  // \u5c55\u5f00\u644a\u4f4d\u65f6\u82e5\u5176\u5ba2\u6237\u5206\u7ec4\u5168\u90e8\u5904\u4e8e\u6536\u8d77\u72b6\u6001\uff08\u5982\u521a\u70b9\u8fc7\u201c\u5168\u90e8\u6536\u8d77\u201d\uff09\uff0c\u4e00\u5e76\u5c55\u5f00\u5ba2\u6237\uff0c\u5355\u51fb\u5373\u53ef\u770b\u5230\u4efb\u52a1\u3002
+  function toggleBooth(boothId: string, customerIds: readonly string[]) {
+    updateCollapsed(previous => {
+      const next = new Set(previous);
+      if (!next.delete(boothId)) {
+        next.add(boothId);
+        return next;
+      }
+      if (customerIds.length && customerIds.every(id => previous.has(id))) {
+        for (const id of customerIds) next.delete(id);
+      }
       return next;
     });
   }
@@ -225,7 +263,7 @@ export default function TaskManagementGroups({ priorityMode = 'three_tier', task
                   <div className="task-management-booth-row">
                     <button type="button" className="task-management-booth-caret" aria-expanded={boothExpanded}
                       aria-label={`${boothExpanded ? '收起' : '展开'}摊位 ${booth.code || '未匹配摊位'}`}
-                      onClick={() => toggle(booth.id)}>
+                      onClick={() => toggleBooth(booth.id, hideCustomerRows ? [] : customers.map(customer => customer.id))}>
                       <ChevronRight size={14} aria-hidden="true" />
                     </button>
                     <button type="button" className="task-management-booth-select" aria-pressed={isActiveBooth}
