@@ -4,9 +4,11 @@ import {
   createWorkspaceSwipeSession,
   isWorkspaceEdgeTap,
   shouldReserveWorkspaceEdge,
+  stepEdgeHorizontalScroll,
   stepWorkspaceSwipeSession,
   workspaceEdgeTapTargets,
   workspaceSwipeTarget,
+  type EdgeHorizontalScrollSession,
   type WorkspaceSwipePoint,
   type WorkspaceSwipeSession,
 } from '../lib/workspace-edge-swipe.ts';
@@ -342,6 +344,7 @@ export default function WorkspaceShell({
     const edgeStrip = !mobileNavOpen ? edgeStripRef.current : null;
 
     let session: WorkspaceSwipeSession | null = null;
+    let hScroll: { element: HTMLElement; state: EdgeHorizontalScrollSession } | null = null;
     let edgeTapCandidate: {
       startPoint: WorkspaceSwipePoint;
       startScrollY: number;
@@ -383,6 +386,7 @@ export default function WorkspaceShell({
 
     function cancel() {
       session = null;
+      hScroll = null;
       edgeTapCandidate = null;
       clearDragPreview();
     }
@@ -393,20 +397,22 @@ export default function WorkspaceShell({
       return Boolean(el && (el === edgeStrip || edgeStrip.contains(el)));
     }
 
-    function hasHorizontalScroller(target: Element): boolean {
+    function findHorizontalScroller(target: Element): HTMLElement | null {
       for (let el: Element | null = target; el && el !== shell; el = el.parentElement) {
         if (
-          canScrollWorkspaceSwipe(el, mobileNavOpen) &&
+          el instanceof HTMLElement &&
+          el.scrollWidth > el.clientWidth + 1 &&
           /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowX)
         ) {
-          return true;
+          return el;
         }
       }
-      return false;
+      return null;
     }
 
     function handleTouchStart(event: TouchEvent, fromEdgeStrip: boolean) {
       cancel();
+      if (!event.touches || !event.changedTouches) return;
       const target = workspaceSwipeTarget(event.target);
       if (
         event.defaultPrevented ||
@@ -437,7 +443,23 @@ export default function WorkspaceShell({
       }
 
       if (effectiveTarget.closest(EXCLUDED_SWIPE_TARGETS)) return;
-      if (hasHorizontalScroller(effectiveTarget)) return;
+      const scroller = findHorizontalScroller(effectiveTarget);
+      if (scroller) {
+        const blocksDrawerSwipe = canScrollWorkspaceSwipe(scroller, mobileNavOpen);
+        if (fromEdgeStrip) {
+          hScroll = {
+            element: scroller,
+            state: {
+              startX: startPoint.clientX,
+              startY: startPoint.clientY,
+              startScrollLeft: scroller.scrollLeft,
+              maxScrollLeft: Math.max(0, scroller.scrollWidth - scroller.clientWidth),
+              locked: false,
+            },
+          };
+        }
+        if (blocksDrawerSwipe) return;
+      }
 
       const candidate = createWorkspaceSwipeSession(startPoint, mobileNavOpen, {
         fromEdgeStrip,
@@ -454,6 +476,7 @@ export default function WorkspaceShell({
     }
 
     function handleTouchMove(event: TouchEvent) {
+      if (!event.touches) return;
       const touch = event.touches[0];
       if (edgeTapCandidate && !edgeTapCandidate.dragged) {
         if (
@@ -465,6 +488,29 @@ export default function WorkspaceShell({
           })
         ) {
           edgeTapCandidate.dragged = true;
+        }
+      }
+
+      if (hScroll && (!session || hScroll.state.locked)) {
+        if (event.touches.length !== 1 || !touch || event.defaultPrevented || hasSelection()) {
+          hScroll = null;
+        } else {
+          const step = stepEdgeHorizontalScroll(hScroll.state, {
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+          });
+          if (step.decision === 'scroll' && step.session) {
+            hScroll = { element: hScroll.element, state: step.session };
+            session = null;
+            clearDragPreview();
+            if (edgeTapCandidate) edgeTapCandidate.dragged = true;
+            if (event.cancelable) event.preventDefault();
+            hScroll.element.scrollLeft = step.nextScrollLeft;
+            return;
+          }
+          if (step.decision === 'ignore') {
+            hScroll = null;
+          }
         }
       }
 
@@ -485,6 +531,22 @@ export default function WorkspaceShell({
         clearDragPreview();
         if (event.touches.length !== 1) {
           edgeTapCandidate = null;
+          hScroll = null;
+        } else if (hScroll && touch && !event.defaultPrevented && !hasSelection()) {
+          // Drawer open ignored (e.g. leftward drag on a left-aligned horizontal scroller):
+          // hand off immediately to the underlying horizontal scroller.
+          const step = stepEdgeHorizontalScroll(hScroll.state, {
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+          });
+          if (step.decision === 'scroll' && step.session) {
+            hScroll = { element: hScroll.element, state: step.session };
+            if (edgeTapCandidate) edgeTapCandidate.dragged = true;
+            if (event.cancelable) event.preventDefault();
+            hScroll.element.scrollLeft = step.nextScrollLeft;
+          } else if (step.decision === 'ignore') {
+            hScroll = null;
+          }
         }
         return;
       }
@@ -494,6 +556,7 @@ export default function WorkspaceShell({
         return;
       }
 
+      hScroll = null;
       if (edgeTapCandidate) {
         edgeTapCandidate.dragged = true;
       }
@@ -514,14 +577,14 @@ export default function WorkspaceShell({
 
     function handleEdgeStripTouchEnd(event: TouchEvent) {
       const candidate = edgeTapCandidate;
-      const touch = event.changedTouches[0];
+      const touch = event.changedTouches?.[0];
       cancel();
       if (
         !edgeStrip ||
         !candidate ||
         candidate.dragged ||
-        event.touches.length !== 0 ||
-        event.changedTouches.length !== 1 ||
+        (event.touches?.length ?? 0) !== 0 ||
+        (event.changedTouches?.length ?? 0) !== 1 ||
         !touch
       ) {
         return;

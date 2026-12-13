@@ -7,6 +7,7 @@ import { createServer } from 'vite';
 import {
   createWorkspaceSwipeSession,
   isWorkspaceEdgeTap,
+  stepEdgeHorizontalScroll,
   stepWorkspaceSwipeSession,
   workspaceEdgeStripWidth,
 } from '../src/lib/workspace-edge-swipe.ts';
@@ -17,7 +18,7 @@ const shellTsx = readFileSync(new URL('../src/components/WorkspaceShell.tsx', im
 test('workspace-shell.css enforces uniform overscroll-behavior-x: none across html, body, shell, and internal scrollers', () => {
   assert.match(
     shellCss,
-    /html:has\(\.ws-shell\):not\(:has\(\[hidden\] \.ws-shell\)\),\s*body:has\(\.ws-shell\):not\(:has\(\[hidden\] \.ws-shell\)\)\s*\{[^}]*overscroll-behavior-x:\s*none;/,
+    /html:has\(\.ws-shell\),\s*body:has\(\.ws-shell\)\s*\{[^}]*overscroll-behavior-x:\s*none;/,
   );
   assert.match(shellCss, /\.ws-shell\s*\{[^}]*overscroll-behavior-x:\s*none;/);
   assert.match(shellCss, /\.ws-main\s*\{[^}]*overscroll-behavior-x:\s*none;/);
@@ -51,7 +52,7 @@ test('workspace-shell.css defines fixed left-edge touch sensor strip and interac
   assert.match(
     drawerBlock,
     new RegExp(
-      `\\.ws-edge-swipe-zone\\s*\\{[^}]*position:\\s*fixed;[^}]*left:\\s*0;[^}]*top:\\s*var\\(--ws-topbar-height,\\s*56px\\);[^}]*bottom:\\s*0;[^}]*width:\\s*${workspaceEdgeStripWidth}px;[^}]*z-index:\\s*20;[^}]*background:\\s*transparent;[^}]*touch-action:\\s*pan-y;[^}]*overscroll-behavior-x:\\s*none;`,
+      `\\.ws-edge-swipe-zone\\s*\\{[^}]*position:\\s*fixed;[^}]*left:\\s*0;[^}]*top:\\s*var\\(--ws-topbar-height,\\s*60px\\);[^}]*bottom:\\s*0;[^}]*width:\\s*${workspaceEdgeStripWidth}px;[^}]*z-index:\\s*20;[^}]*background:\\s*transparent;[^}]*touch-action:\\s*pan-y;[^}]*overscroll-behavior-x:\\s*none;`,
     ),
   );
   assert.match(drawerBlock, /\.ws-sidebar\s*\{[^}]*z-index:\s*50;/);
@@ -223,4 +224,42 @@ test('captured swipe session tolerates natural thumb arc, clamps reverse pull, a
   assert.equal(isWorkspaceEdgeTap({ clientX: 10, clientY: 100 }, { clientX: 10, clientY: 100 }, Number.NaN), false);
   assert.equal(isWorkspaceEdgeTap({ clientX: 10, clientY: 100 }, { clientX: 16, clientY: 108 }, 10), true);
   assert.equal(isWorkspaceEdgeTap({ clientX: 10, clientY: 100 }, { clientX: 17, clientY: 108 }, 10), false);
+});
+
+test('stepEdgeHorizontalScroll forwards horizontal drags for underlying horizontal scrollers while yielding vertical drags', () => {
+  // Scrolled right (scrollLeft = 60, maxScrollLeft = 200): dragging right scrolls back toward 0
+  const scrolled = { startX: 14, startY: 180, startScrollLeft: 60, maxScrollLeft: 200, locked: false };
+  const wait = stepEdgeHorizontalScroll(scrolled, { clientX: 16, clientY: 181 });
+  assert.equal(wait.decision, 'wait');
+  assert.equal(wait.nextScrollLeft, 60);
+
+  const dragBack = stepEdgeHorizontalScroll(wait.session!, { clientX: 44, clientY: 182 });
+  assert.equal(dragBack.decision, 'scroll');
+  assert.equal(dragBack.nextScrollLeft, 30);
+  assert.equal(dragBack.session?.locked, true);
+
+  // Clamps cleanly at 0 when dragged past left boundary
+  const clampZero = stepEdgeHorizontalScroll(dragBack.session!, { clientX: 120, clientY: 182 });
+  assert.equal(clampZero.decision, 'scroll');
+  assert.equal(clampZero.nextScrollLeft, 0);
+
+  // Left-aligned scroller (scrollLeft = 0): dragging right yields ('ignore') so drawer swipe can open
+  const atLeft = { startX: 14, startY: 180, startScrollLeft: 0, maxScrollLeft: 200, locked: false };
+  const rightFromZero = stepEdgeHorizontalScroll(atLeft, { clientX: 40, clientY: 181 });
+  assert.equal(rightFromZero.decision, 'ignore');
+  assert.equal(rightFromZero.session, null);
+
+  // Left-aligned scroller: dragging left scrolls right into the overflow chips
+  const leftFromZero = stepEdgeHorizontalScroll(atLeft, { clientX: -10, clientY: 181 });
+  assert.equal(leftFromZero.decision, 'scroll');
+  assert.equal(leftFromZero.nextScrollLeft, 24);
+
+  // Pure vertical drag yields to native pan-y
+  const vertical = stepEdgeHorizontalScroll(scrolled, { clientX: 16, clientY: 220 });
+  assert.equal(vertical.decision, 'ignore');
+  assert.equal(vertical.session, null);
+
+  // WorkspaceShell wires horizontal scroller forwarding
+  assert.match(shellTsx, /stepEdgeHorizontalScroll/);
+  assert.match(shellTsx, /findHorizontalScroller/);
 });

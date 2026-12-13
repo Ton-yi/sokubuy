@@ -268,18 +268,26 @@ export default function FieldMapViewport({
       locateSingleTimer.current = undefined;
     }
   }, []);
+  const cancelPendingLocateTap = useCallback(() => {
+    clearLocateSingleTimer();
+    locatePendingDoubleCamera.current = undefined;
+    locateState.current = {
+      ...locateState.current,
+      pendingTapAt: undefined,
+      pendingTapCamera: undefined,
+    };
+  }, [clearLocateSingleTimer]);
   const clearLocateOverview = useCallback(() => {
     locateState.current = clearLocateOverviewOnManualMove(locateState.current);
     setLocateInOverview(false);
   }, []);
   const cancelLocateGesture = useCallback(() => {
-    clearLocateSingleTimer();
+    cancelPendingLocateTap();
     stopLocateJoystick();
     locateSession.current = undefined;
-    locatePendingDoubleCamera.current = undefined;
     clearLocateVisualOffset();
     setLocateDragActive('idle');
-  }, [clearLocateSingleTimer, stopLocateJoystick, clearLocateVisualOffset]);
+  }, [cancelPendingLocateTap, stopLocateJoystick, clearLocateVisualOffset]);
   const flyTo = useCallback((target: FieldMapCamera, start = performance.now()) => {
     const currentTarget = focusTarget.current;
     // Opening the drawer confirms the same selection after the double-tap window.
@@ -323,6 +331,8 @@ export default function FieldMapViewport({
     prevLayout.current = layout;
     const readableRefocus = Boolean(
       focusReadableRevision
+      && layout.focusRevision
+      && focusReadableRevision === layout.focusRevision
       && prevReadableRevision.current !== focusReadableRevision
       && layout.focusCode,
     );
@@ -399,6 +409,7 @@ export default function FieldMapViewport({
   const wheelZoom = useRef<(event: WheelEvent) => void>(undefined);
   wheelZoom.current = event => {
     cancelInertia();
+    cancelPendingLocateTap();
     if (!active || !viewport.width || !viewport.height || !event.deltaY || pointers.current.size) return;
     event.preventDefault();
     gestureAnchor.current = currentAnchor();
@@ -434,9 +445,17 @@ export default function FieldMapViewport({
     if (!active || !node) return;
     const clearOutside = (event: Event) => {
       cancelInertia();
-      if (event.composedPath().includes(node)) return;
-      if (event.type === 'pointerdown') { cancelFocus(); clearTap(); }
-      else if (pendingTap.current && !pendingTap.current.booth) clearTap();
+      const path = event.composedPath();
+      if (path.includes(node)) return;
+      if (event.type === 'pointerdown') {
+        cancelFocus();
+        clearTap();
+        if (!locateButtonRef.current || !path.includes(locateButtonRef.current)) {
+          cancelPendingLocateTap();
+        }
+      } else if (pendingTap.current && !pendingTap.current.booth) {
+        clearTap();
+      }
     };
     node.ownerDocument.addEventListener('pointerdown', clearOutside, true);
     node.ownerDocument.addEventListener('focusin', clearOutside, true);
@@ -448,7 +467,7 @@ export default function FieldMapViewport({
       node.ownerDocument.removeEventListener('visibilitychange', cancelInertia);
       node.ownerDocument.defaultView?.removeEventListener('blur', cancelInertia);
     };
-  }, [active, clearTap, cancelFocus, cancelInertia]);
+  }, [active, clearTap, cancelFocus, cancelInertia, cancelPendingLocateTap]);
 
   useLayoutEffect(() => () => {
     cancelInertia(); cancelFocus();
@@ -464,6 +483,12 @@ export default function FieldMapViewport({
     locateState.current = createLocateGestureState();
     setLocateInOverview(false);
   }, [map.id]);
+
+  // Cancel any delayed single-tap locate when external navigation/focus/route state changes
+  // so a stale callback from an earlier render cannot reopen a previous route stop.
+  useEffect(() => {
+    cancelPendingLocateTap();
+  }, [active, map.id, focusCode, focusRevision, resetRevision, routeStopAlreadyOpen, onLocateCurrentRouteStop, cancelPendingLocateTap]);
 
   function boothAt(event: PointerEvent<HTMLDivElement>): BoothTarget | undefined {
     if (!(event.target instanceof Element)) return;
@@ -508,7 +533,7 @@ export default function FieldMapViewport({
   }
 
   function start(event: PointerEvent<HTMLDivElement>) {
-    cancelInertia(); cancelFocus(); clearLocateSingleTimer();
+    cancelInertia(); cancelFocus(); cancelPendingLocateTap();
     if (!active || event.button !== 0 || !viewport.width || !viewport.height || pointers.current.size >= 2 || press.current?.phase === 'held') return;
     event.preventDefault();
     gestureAnchor.current = currentAnchor();
@@ -647,6 +672,7 @@ export default function FieldMapViewport({
   }, [cancelInertia]);
 
   function stepZoom(multiplier: number) {
+    cancelPendingLocateTap();
     actions.current.onMapInteraction?.();
     const anchor = currentAnchor();
     gestureAnchor.current = anchor;
@@ -683,6 +709,9 @@ export default function FieldMapViewport({
     setLocateInOverview(false);
     if (result.phase !== 'noop') flyTo(result.target);
   }
+
+  const runLocateSingleClickRef = useRef(runLocateSingleClick);
+  runLocateSingleClickRef.current = runLocateSingleClick;
 
   function runLocateDoubleClick(preFirstTapCamera?: FieldMapCamera) {
     cancelInertia();
@@ -825,7 +854,7 @@ export default function FieldMapViewport({
     locateSingleTimer.current = setTimeout(() => {
       locateSingleTimer.current = undefined;
       if (!interactionAvailable(button)) return;
-      runLocateSingleClick(button);
+      runLocateSingleClickRef.current(button);
     }, LOCATE_DOUBLE_TAP_DELAY_MS);
   }
 
@@ -910,12 +939,12 @@ export default function FieldMapViewport({
       const nav = hasRouteNav && routeNav && <div className="field-map-route-nav" role="group" aria-label="切换路线摊位" data-no-swipe="">
         <button type="button" title="上一摊" aria-label="上一摊"
           disabled={routeNav.disabled || !routeNav.canPrev}
-          onClick={() => { actions.current.onMapInteraction?.(); routeNav.onPrev(); }}>
+          onClick={() => { cancelPendingLocateTap(); actions.current.onMapInteraction?.(); routeNav.onPrev(); }}>
           <ChevronLeft size={20} aria-hidden="true" />
         </button>
         <button type="button" title="下一摊" aria-label="下一摊"
           disabled={routeNav.disabled || !routeNav.canNext}
-          onClick={() => { actions.current.onMapInteraction?.(); routeNav.onNext(); }}>
+          onClick={() => { cancelPendingLocateTap(); actions.current.onMapInteraction?.(); routeNav.onNext(); }}>
           <ChevronRight size={20} aria-hidden="true" />
         </button>
       </div>;

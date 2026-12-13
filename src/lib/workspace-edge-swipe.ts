@@ -201,3 +201,55 @@ export function isWorkspaceEdgeTap(
   if (!Number.isFinite(maxSlopPx) || maxSlopPx < 0) return false;
   return Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) <= maxSlopPx;
 }
+
+export type EdgeHorizontalScrollSession = {
+  startX: number;
+  startY: number;
+  startScrollLeft: number;
+  maxScrollLeft: number;
+  locked: boolean;
+};
+
+export type EdgeHorizontalScrollStep = {
+  decision: 'wait' | 'scroll' | 'ignore';
+  nextScrollLeft: number;
+  session: EdgeHorizontalScrollSession | null;
+};
+
+/**
+ * Pure step function used when a touch on the fixed left-edge sensor strip lands
+ * over an underlying horizontal scroller (e.g. mobile filter chips whose left
+ * edge extends into the 18px strip). Allows dragging horizontally to scroll that
+ * container cleanly while yielding pure vertical drags to native `pan-y`.
+ */
+export function stepEdgeHorizontalScroll(
+  session: EdgeHorizontalScrollSession,
+  point: WorkspaceSwipePoint,
+): EdgeHorizontalScrollStep {
+  const dx = point.clientX - session.startX;
+  const dy = point.clientY - session.startY;
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+  if (!session.locked) {
+    if (Math.max(absX, absY) < 4) {
+      return { decision: 'wait', nextScrollLeft: session.startScrollLeft, session };
+    }
+    if (absX <= absY * 1.1) {
+      return { decision: 'ignore', nextScrollLeft: session.startScrollLeft, session: null };
+    }
+    const canScrollInDirection = dx > 0
+      ? session.startScrollLeft > 0
+      : session.startScrollLeft < session.maxScrollLeft - 1;
+    if (!canScrollInDirection) {
+      return { decision: 'ignore', nextScrollLeft: session.startScrollLeft, session: null };
+    }
+    const nextScrollLeft = Math.max(0, Math.min(session.maxScrollLeft, session.startScrollLeft - dx));
+    return {
+      decision: 'scroll',
+      nextScrollLeft,
+      session: { ...session, locked: true },
+    };
+  }
+  const nextScrollLeft = Math.max(0, Math.min(session.maxScrollLeft, session.startScrollLeft - dx));
+  return { decision: 'scroll', nextScrollLeft, session };
+}

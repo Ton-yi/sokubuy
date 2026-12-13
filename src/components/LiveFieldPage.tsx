@@ -353,8 +353,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [editingOriginalVisibility, setEditingOriginalVisibility] = useState<'shared' | 'private'>('shared');
   const [routeError, setRouteError] = useState('');
   const editingRoute = Boolean(routeDraftState);
-  const [mapFocusRevision, setMapFocusRevision] = useState(0);
-  const [mapFocusReadable, setMapFocusReadable] = useState<{ mapId: string; revision: number }>({ mapId: '', revision: 0 });
+  const [mapFocus, setMapFocus] = useState<{ revision: number; readableRevision: number; readableMapId: string }>({
+    revision: 0,
+    readableRevision: 0,
+    readableMapId: '',
+  });
   const [mapResetRevision, setMapResetRevision] = useState(0);
   const [mapChromeHidden, setMapChromeHidden] = useState(false);
   const [eventMenuOpen, setEventMenuOpen] = useState(false);
@@ -1046,8 +1049,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function focusMapBooth(id: string, code: string, aliases?: readonly string[], restoreZoom = false, readable = false) {
     setActiveBooth({ mapId: id, code, aliases });
-    setMapFocusRevision(previous => previous + 1);
-    if (readable) setMapFocusReadable(previous => ({ mapId: id, revision: previous.revision + 1 }));
+    setMapFocus(previous => {
+      const nextRevision = previous.revision + 1;
+      return {
+        revision: nextRevision,
+        readableRevision: readable ? nextRevision : 0,
+        readableMapId: readable ? id : '',
+      };
+    });
     if (restoreZoom) setMapResetRevision(previous => previous + 1);
   }
 
@@ -2543,11 +2552,28 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function locateDetailBooth(row: CloudDemandTask) {
     if (row.boothIsMapped === false || !row.eventMapId) return;
     const targetMapId = row.eventMapId;
-    const alreadyMapDetail = tab === 'map' && baseMapDetailOpen;
-    if (sheetStack.length > 1) setSheetStack(stack => stack.slice(0, 1));
+    const alreadyMapDetail = tab === 'map' && baseMapDetailOpen && sheetStack.length === 1;
+    // Promote the currently viewed detail sheet to be the sole base sheet (so opening from a stacked
+    // parent such as the purchase-sync drawer never leaves that parent covering the map) and strip
+    // one-shot section-focus flags so switching to map does not auto-expand back to the high stop.
+    setSheetStack(stack => {
+      const activeDetail = [...stack].reverse().find(entry => isDetailSheet(entry.sheet));
+      if (!activeDetail || !isDetailSheet(activeDetail.sheet)) return [];
+      const sanitized: Sheet = activeDetail.sheet.kind === 'task'
+        ? { ...activeDetail.sheet, showDeferral: undefined, focusCommentId: undefined, showCommentFailure: undefined }
+        : { ...activeDetail.sheet, showDeferral: undefined, focusComments: undefined };
+      return [{ ...activeDetail, sheet: sanitized }];
+    });
     if (!alreadyMapDetail) {
       setMapSheetLevel('middle');
-      chooseTab('map');
+      if (tab === 'map') {
+        setMapChromeHidden(false);
+        setEventMenuOpen(false);
+        if (mapSearch) closeMapSearch();
+        mapSheetControl.current?.('middle');
+      } else {
+        chooseTab('map');
+      }
     } else {
       setMapChromeHidden(false);
       setEventMenuOpen(false);
@@ -3624,8 +3650,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             activeCodes={mapActiveBoothCodes}
-            focusRevision={mapFocusRevision}
-            focusReadableRevision={mapFocusReadable.mapId === mapId && activeBooth?.mapId === mapId ? mapFocusReadable.revision : 0}
+            focusRevision={mapFocus.revision}
+            focusReadableRevision={
+              mapFocus.readableRevision > 0
+              && mapFocus.readableRevision === mapFocus.revision
+              && mapFocus.readableMapId === mapId
+              && activeBooth?.mapId === mapId
+                ? mapFocus.readableRevision
+                : 0
+            }
             resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} searchOpen={mapSearch}
             sheetDragMode={preferences.map.sheetDragMode} freeSheetHeightRef={mapSheetCoverHeight}
             boothProductRows={code => {

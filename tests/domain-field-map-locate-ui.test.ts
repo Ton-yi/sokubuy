@@ -68,3 +68,27 @@ test('LiveFieldPage enforces strict mobile vertical viewport lock and overscroll
   assert.match(pageTsx, /routeStopAlreadyOpen=\{routeStopAlreadyOpen\}/);
   assert.match(pageTsx, /onLocateBooth:\s*canLocateOnMap \? \(\) => locateDetailBooth\(anchor\) : undefined/);
 });
+
+test('FieldMapViewport cancels delayed locate taps on route navigation, zoom, focus, and outside pointer events', () => {
+  const mapTsx = read('src/components/FieldMapViewport.tsx');
+
+  assert.match(mapTsx, /const cancelPendingLocateTap = useCallback\(/);
+  assert.match(mapTsx, /runLocateSingleClickRef\.current\(button\)/);
+  assert.match(mapTsx, /onClick=\{\(\) => \{ cancelPendingLocateTap\(\); actions\.current\.onMapInteraction\?\.\(\); routeNav\.onPrev\(\); \}\}/);
+  assert.match(mapTsx, /onClick=\{\(\) => \{ cancelPendingLocateTap\(\); actions\.current\.onMapInteraction\?\.\(\); routeNav\.onNext\(\); \}\}/);
+  assert.match(mapTsx, /function stepZoom[\s\S]*?cancelPendingLocateTap\(\);/);
+  assert.match(mapTsx, /focusReadableRevision === layout\.focusRevision/);
+});
+
+test('LiveFieldPage promotes stacked detail sheet, clears section autofocus flags, and scopes readable zoom to focusRevision', () => {
+  const pageTsx = read('src/components/LiveFieldPage.tsx');
+
+  // Stacked detail promotion & stripping showDeferral / focusComments / focusCommentId / showCommentFailure
+  assert.match(pageTsx, /const activeDetail = \[\.\.\.stack\]\.reverse\(\)\.find\(entry => isDetailSheet\(entry\.sheet\)\)/);
+  assert.match(pageTsx, /showDeferral:\s*undefined,\s*focusCommentId:\s*undefined,\s*showCommentFailure:\s*undefined/);
+  assert.match(pageTsx, /showDeferral:\s*undefined,\s*focusComments:\s*undefined/);
+
+  // Readable zoom strictly scoped to the triggering focus revision
+  assert.match(pageTsx, /readableRevision:\s*readable \? nextRevision : 0/);
+  assert.match(pageTsx, /mapFocus\.readableRevision === mapFocus\.revision/);
+});

@@ -12,8 +12,8 @@ html[data-ui-scene='crisp'] body {
 }
 
 /* Uniformly block horizontal browser back/forward overscroll when the workspace shell is active */
-html:has(.ws-shell):not(:has([hidden] .ws-shell)),
-body:has(.ws-shell):not(:has([hidden] .ws-shell)) {
+html:has(.ws-shell),
+body:has(.ws-shell) {
   overscroll-behavior-x: none;
 }
 
@@ -930,7 +930,7 @@ body:has(.ws-shell):not(:has([hidden] .ws-shell)) {
     display: block;
     position: fixed;
     left: 0;
-    top: var(--ws-topbar-height, 56px);
+    top: var(--ws-topbar-height, 60px);
     bottom: 0;
     width: 18px;
     z-index: 20;
