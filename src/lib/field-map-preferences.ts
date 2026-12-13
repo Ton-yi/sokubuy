@@ -70,6 +70,18 @@ export const FIELD_MAP_SHEET_DRAG_MODE_HINTS: Record<FieldMapSheetDragMode, stri
   free: '松手即原地停驻，无惯性；靠近顶部吸附全屏，拖到底部关闭。',
 };
 
+/** `joystick`: hold-drag pans smoothly at radial velocity. `zoom`: hold-drag vertically zooms smoothly. */
+export const FIELD_MAP_LOCATE_DRAG_MODES = ['joystick', 'zoom'] as const;
+export type FieldMapLocateDragMode = typeof FIELD_MAP_LOCATE_DRAG_MODES[number];
+export const FIELD_MAP_LOCATE_DRAG_MODE_LABELS: Record<FieldMapLocateDragMode, string> = {
+  joystick: '摇杆移动',
+  zoom: '滑动缩放',
+};
+export const FIELD_MAP_LOCATE_DRAG_MODE_HINTS: Record<FieldMapLocateDragMode, string> = {
+  joystick: '按住定位按钮朝任意方向拖动，地图按拉动幅度平滑平移，松手即停。',
+  zoom: '按住定位按钮上滑放大、下滑缩小，围绕画面中心平滑无极缩放。',
+};
+
 export type FieldMapHighlightSetting = { rule: FieldMapHighlightRule; color: FieldMapColor; opacity: number };
 export type FieldMapPreferences = {
   gestures: { double: FieldMapBoothAction; hold: FieldMapBoothAction };
@@ -78,6 +90,7 @@ export type FieldMapPreferences = {
   showZoomButtons: boolean;
   mapSheetMiddlePercent: number;
   sheetDragMode: FieldMapSheetDragMode;
+  locateDragMode: FieldMapLocateDragMode;
   boothPrefix: FieldMapBoothPrefix;
   mapControlsCorner: FieldMapCorner;
   routeNavLowCorner: FieldMapCorner;
@@ -105,6 +118,7 @@ export function defaultFieldMapPreferences(): FieldMapPreferences {
     backgroundOpacity: 100,
     mapSheetMiddlePercent: FIELD_MAP_SHEET_MIDDLE_PERCENT.default,
     sheetDragMode: 'snap',
+    locateDragMode: 'joystick',
     showZoomButtons: true,
     boothPrefix: 'template',
     mapControlsCorner: 'bottom-right',
@@ -169,6 +183,7 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
       FIELD_MAP_SHEET_MIDDLE_PERCENT.min, FIELD_MAP_SHEET_MIDDLE_PERCENT.max),
     // Profiles saved before the drag mode existed keep the three-stop drawer.
     sheetDragMode: FIELD_MAP_SHEET_DRAG_MODES.find(mode => mode === settings.sheetDragMode) ?? defaults.sheetDragMode,
+    locateDragMode: FIELD_MAP_LOCATE_DRAG_MODES.find(mode => mode === settings.locateDragMode) ?? defaults.locateDragMode,
     boothPrefix: FIELD_MAP_BOOTH_PREFIX_OPTIONS.find(option => option === settings.boothPrefix) ?? defaults.boothPrefix,
     mapControlsCorner: readCorner(settings.mapControlsCorner, defaults.mapControlsCorner),
     routeNavLowCorner: readCorner(settings.routeNavLowCorner, defaults.routeNavLowCorner),

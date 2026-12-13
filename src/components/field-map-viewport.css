@@ -3,6 +3,9 @@
   position:absolute;
   inset:0;
   overflow:hidden;
+  /* Block pull-to-refresh / rubber-band bounce while panning or dragging the locate stick. */
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
 }
 .field-map-camera {
   background:var(--ui-surface-base);
@@ -170,13 +173,79 @@
   background:var(--ui-surface-high,var(--ui-surface-base));
   transition-duration:0s;
 }
+/* Locate button doubles as a press-and-drag stick (joystick pan or vertical zoom).
+   The button keeps its 44×44 cell; only the glyph moves, clamped inside the cell so
+   the group's rounded overflow clip never shows a cut-off icon. */
+.field-map-camera-controls > .field-map-locate-button {
+  position:relative;
+  touch-action:none;
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;
+  user-select:none;
+  transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,box-shadow 120ms ease;
+}
+.field-map-locate-button > svg {
+  transform:translate3d(
+    clamp(-10px,var(--locate-joy-x,0px),10px),
+    clamp(-10px,var(--locate-joy-y,0px),10px),
+    0
+  );
+  transition:transform 180ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+  pointer-events:none;
+}
+/* Follow the finger 1:1 while dragging; the spring above only runs on release. */
+.field-map-locate-button[data-locate-drag] > svg { transition:none; will-change:transform; }
+/* Zoom-axis guide ticks (hidden unless dragging in zoom mode). */
+.field-map-locate-button::before,
+.field-map-locate-button::after {
+  content:'';
+  position:absolute;
+  left:50%;
+  width:12px;
+  height:2px;
+  margin-left:-6px;
+  border-radius:1px;
+  background:currentColor;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity 120ms ease;
+}
+.field-map-locate-button::before { top:5px; }
+.field-map-locate-button::after { bottom:5px; }
+/* Active drag states outrank sticky touch :hover/:active (0,3,1). */
+.field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-drag='joystick'],
+.field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-drag='zoom'] {
+  color:var(--ui-accent-soft-fg,var(--ui-ink));
+  background:var(--ui-accent-soft,var(--ui-surface-base));
+  box-shadow:inset 0 0 0 1.5px var(--ui-accent-ring,currentColor);
+  transition-duration:0s;
+}
+.field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-drag='zoom'] {
+  box-shadow:inset 0 0 0 1px var(--ui-accent-ring,currentColor);
+}
+.field-map-locate-button[data-locate-drag='zoom']::before,
+.field-map-locate-button[data-locate-drag='zoom']::after { opacity:.45; }
+/* Overview (zoomed-out) mode: quiet accent tint; double-tap restores. */
+.field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-overview='true']:not([data-locate-drag]) {
+  color:var(--ui-accent-soft-fg,var(--ui-ink));
+  background:color-mix(in srgb,var(--ui-accent-soft,var(--ui-surface-base)) 60%,var(--ui-surface-lowest));
+}
+.field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-overview='true']:not([data-locate-drag]):active {
+  background:var(--ui-accent-soft,var(--ui-surface-base));
+}
 @media (max-height:500px) and (orientation:landscape) {
   .field-map-camera[data-detail-open] .field-map-camera-controls { grid-auto-flow:column; }
   .field-map-camera[data-detail-open] .field-map-camera-controls > button + button { border-top:0; border-inline-start:1px solid var(--ui-border-subtle); }
+  /* Row layout keeps each cell 44×44, so the clamped glyph travel and the
+     absolutely positioned zoom ticks need no landscape override. */
 }
 @media (prefers-reduced-motion:reduce) {
   .field-map-corner-dock,
   .field-map-corner-dock[data-controls-hidden],
   .field-map-camera-controls > button,
+  .field-map-camera-controls > .field-map-locate-button,
+  .field-map-locate-button > svg,
+  .field-map-locate-button::before,
+  .field-map-locate-button::after,
   .field-map-route-nav > button { transition:none; }
 }

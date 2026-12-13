@@ -98,6 +98,70 @@
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums slashed-zero;
 }
+/* Tappable booth code (map locate). Only UA button defaults are reset; the
+   capsule's font-size, line-height 1.3 and inline padding above are kept, so
+   its ≈20px box still fits the 21px compact row at --map-header-t: 0. */
+button.field-detail-title-code {
+  min-height: 0;
+  height: auto;
+  margin-block: 0;
+  border: 0;
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+/* Plain-title fallback (no circle name): the whole title locates the booth.
+   No vertical padding and vertical-align: top keep the line box unchanged. */
+.field-detail-title-locate {
+  display: inline-block;
+  box-sizing: border-box;
+  vertical-align: top;
+  min-height: 0;
+  height: auto;
+  max-width: 100%;
+  margin: 0;
+  margin-inline-start: -4px;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+@media (hover: hover) {
+  button.field-detail-title-code:hover { background: var(--ui-accent-soft-hover); }
+  .field-detail-title-locate:hover { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+}
+button.field-detail-title-code:active {
+  background: var(--ui-accent-soft-hover);
+  transform: scale(0.96);
+}
+.field-detail-title-locate:active {
+  background: var(--ui-accent-soft-hover);
+  color: var(--ui-accent-soft-fg);
+  transform: scale(0.96);
+}
+/* The h2 clips horizontally, so the ring is drawn inside the box. */
+:is(button.field-detail-title-code, .field-detail-title-locate):focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: -2px;
+}
+button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-hover); }
+.field-detail-title-locate:focus-visible { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+@media (prefers-reduced-motion: reduce) {
+  :is(button.field-detail-title-code, .field-detail-title-locate) { transition: none; }
+  :is(button.field-detail-title-code, .field-detail-title-locate):active { transform: none; }
+}
 /* Read by assistive technology only, preserving the "code · name" title. */
 .field-detail-title-sep {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre;
@@ -196,7 +260,11 @@
 .field-detail-menu-items[popover] {
   position:fixed; inset:auto; margin:0; overflow-y:auto; overscroll-behavior:contain;
 }
-.field-page .field-backdrop[data-map-preview] { overflow:hidden; }
+.field-page .field-backdrop[data-map-preview] {
+  overflow:hidden;
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
+}
 .field-page :is(.field-backdrop[data-map-preview], .field-map-camera-stop) {
   /* Drawer and gesture measurements share this full-height containing block. */
   --map-sheet-high-height:calc(100% - var(--live-field-safe-top,env(safe-area-inset-top,0px)) - 8px);
@@ -233,7 +301,8 @@
   --map-body-shift:0px;
   position:relative;
   pointer-events:auto; box-sizing:border-box; width:min(100%,640px); max-width:none;
-  height:var(--map-sheet-motion-height,var(--map-sheet-rest-height)); max-height:100%; overflow-x:hidden;
+  height:var(--map-sheet-motion-height,var(--map-sheet-rest-height)); min-height:0; max-height:100%; overflow-x:hidden;
+  overscroll-behavior-y:contain;
   animation:none; transition:none;
   /* 12px + safe-bottom at t=1, --map-compact-bottom at t=0, continuous between. */
   padding-bottom:calc(var(--map-compact-bottom) + 8px * var(--map-header-t));
@@ -298,6 +367,7 @@
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-drag-mode="free"] {
   overflow-y:auto;
   overscroll-behavior:contain;
+  overscroll-behavior-y:contain;
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-drag-mode="free"] > .field-sheet-grip {
   position:sticky; top:0; touch-action:none;

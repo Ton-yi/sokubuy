@@ -354,6 +354,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [routeError, setRouteError] = useState('');
   const editingRoute = Boolean(routeDraftState);
   const [mapFocusRevision, setMapFocusRevision] = useState(0);
+  const [mapFocusReadable, setMapFocusReadable] = useState<{ mapId: string; revision: number }>({ mapId: '', revision: 0 });
   const [mapResetRevision, setMapResetRevision] = useState(0);
   const [mapChromeHidden, setMapChromeHidden] = useState(false);
   const [eventMenuOpen, setEventMenuOpen] = useState(false);
@@ -1043,9 +1044,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setMapChromeHidden(previous => !previous);
   }
 
-  function focusMapBooth(id: string, code: string, aliases?: readonly string[], restoreZoom = false) {
+  function focusMapBooth(id: string, code: string, aliases?: readonly string[], restoreZoom = false, readable = false) {
     setActiveBooth({ mapId: id, code, aliases });
     setMapFocusRevision(previous => previous + 1);
+    if (readable) setMapFocusReadable(previous => ({ mapId: id, revision: previous.revision + 1 }));
     if (restoreZoom) setMapResetRevision(previous => previous + 1);
   }
 
@@ -2182,6 +2184,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         })()
       : routeStop ? routeVisit.index : undefined
     : undefined;
+  const locateRouteStop = routeVisit && locateRouteIndex !== undefined ? routeVisit.route.stops[locateRouteIndex] : undefined;
+  const locateRouteCode = locateRouteStop ? routeBoothCode(locateRouteStop) : undefined;
+  const routeStopAlreadyOpen = Boolean(
+    locateRouteStop
+      && baseMapDetailOpen
+      && baseEntry?.sheet.kind === 'booth'
+      && baseEntry.sheet.routeVisit === routeVisit?.route.id
+      && baseEntry.sheet.routeTarget?.boothId === locateRouteStop.boothId
+      && activeBooth?.mapId === mapId
+      && (!locateRouteCode || activeBooth.code === locateRouteCode),
+  );
   const routeNavigation = routeVisit && <div className="live-field-route-navigation" role="group" aria-label="切换路线摊位" data-no-swipe>
     <button type="button" className="secondary" disabled={busy || batchBusy || !canStepRoutePrev}
       onClick={() => stepRoute(-1)}><ChevronLeft size={16} aria-hidden="true" />上一摊</button>
@@ -2525,6 +2538,31 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setDayWithoutMap(undefined);
     focusMapBooth(row.eventMapId, row.boothCode, row.joinedBoothCodes, tab !== 'map');
     if (row.eventMapId !== mapId) onMapChange(row.eventMapId);
+  }
+
+  function locateDetailBooth(row: CloudDemandTask) {
+    if (row.boothIsMapped === false || !row.eventMapId) return;
+    const targetMapId = row.eventMapId;
+    const alreadyMapDetail = tab === 'map' && baseMapDetailOpen;
+    if (sheetStack.length > 1) setSheetStack(stack => stack.slice(0, 1));
+    if (!alreadyMapDetail) {
+      setMapSheetLevel('middle');
+      chooseTab('map');
+    } else {
+      setMapChromeHidden(false);
+      setEventMenuOpen(false);
+      if (mapSearch) closeMapSearch();
+      if (effectiveMapSheetLevel === 'high') {
+        if (mapSheetControl.current) mapSheetControl.current('middle');
+        else setMapSheetLevel('middle');
+      }
+    }
+    setDayWithoutMap(undefined);
+    focusMapBooth(targetMapId, row.boothCode, row.joinedBoothCodes, false, true);
+    if (targetMapId !== mapId) {
+      if (routeVisitState?.route.mapId !== targetMapId) setRouteVisit(undefined);
+      onMapChange(targetMapId);
+    }
   }
 
   function mapBoothIds(code: string) {
@@ -3254,6 +3292,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             } });
         }
       }
+      const canLocateOnMap = anchor.boothIsMapped !== false
+        && Boolean(anchor.eventMapId)
+        && (!mapsLoaded || anchor.eventMapId === mapId || mapsById.has(anchor.eventMapId) || anchor.eventMapId === activity?.map.id);
       header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
         subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
         status: <span ref={setStatusTarget} />,
@@ -3264,6 +3305,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         onOpenTitleLink: url => {
           if (!openBoothInfoUrl(url)) setNotice({ body: '此摊位暂无资讯链接' });
         },
+        onLocateBooth: canLocateOnMap ? () => locateDetailBooth(anchor) : undefined,
         actions };
     }
 
@@ -3561,6 +3603,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch && (!baseMapDetailOpen || mapAvailable)}
             showZoomButtons={preferences.map.showZoomButtons}
             controlsCorner={preferences.map.mapControlsCorner}
+            locateDragMode={preferences.map.locateDragMode}
+            routeStopAlreadyOpen={routeStopAlreadyOpen}
             routeNav={routeVisit && routeNavPlacement.mapCorner ? {
               corner: routeNavPlacement.mapCorner,
               canPrev: canStepRoutePrev,
@@ -3580,7 +3624,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             activeCodes={mapActiveBoothCodes}
-            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} searchOpen={mapSearch}
+            focusRevision={mapFocusRevision}
+            focusReadableRevision={mapFocusReadable.mapId === mapId && activeBooth?.mapId === mapId ? mapFocusReadable.revision : 0}
+            resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} searchOpen={mapSearch}
             sheetDragMode={preferences.map.sheetDragMode} freeSheetHeightRef={mapSheetCoverHeight}
             boothProductRows={code => {
               if (routeVisit) {

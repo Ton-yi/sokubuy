@@ -1,14 +1,24 @@
 /* The live field owns its local scrollers; the document behind them must not
    add a second elastic scroll surface. The sheet's overflow lock is separate. */
-html.field-document-lock { overflow:hidden; overscroll-behavior:none; }
+html.field-document-lock {
+  height:100%;
+  height:100dvh;
+  max-height:100dvh;
+  overflow:hidden;
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
+}
 body.field-document-lock {
   position:fixed;
   top:var(--field-document-top,0px);
   left:var(--field-document-left,0px);
   width:100%;
   height:100%;
+  height:100dvh;
+  max-height:100dvh;
   overflow:hidden;
   overscroll-behavior:none;
+  overscroll-behavior-y:none;
 }
 .live-field-page {
   --live-field-content-inset:16px;
@@ -23,18 +33,33 @@ body.field-document-lock {
   position:fixed;
   inset:var(--live-field-viewport-top,0px) 0 auto;
   height:100vh;
+  height:100dvh;
   height:var(--live-field-viewport,100dvh);
+  max-height:var(--live-field-viewport,100dvh);
   min-height:0;
   overflow:hidden;
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
 }
 .live-field-page .field-frame {
   position:relative;
   --live-field-visible-nav:var(--live-field-nav-height);
   height:100%;
+  max-height:100%;
   min-height:0;
   overflow:hidden;
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
 }
-.live-field-workspace { height:100%; }
+.live-field-workspace {
+  position:relative;
+  height:100%;
+  max-height:100%;
+  min-height:0;
+  overflow:hidden;
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
+}
 .live-field-page .field-frame[data-chrome-hidden="true"] {
   --live-field-visible-nav:var(--live-field-safe-bottom);
 }
@@ -65,20 +90,31 @@ body.field-document-lock {
 .live-field-page [data-chrome-hidden="true"] .field-main:is([data-panel="tasks"],[data-panel="differences"]) > .field-topbar:not(:focus-within) { opacity:0; pointer-events:none; }
 .live-field-page .field-main {
   height:100%;
+  max-height:100%;
   box-sizing:border-box;
   min-height:0;
   min-width:0;
   overflow-x:hidden;
   overflow-y:auto;
+  -webkit-overflow-scrolling:touch;
   overscroll-behavior:none;
+  overscroll-behavior-y:none;
   padding-top:calc(var(--live-field-top-height) + 12px);
   padding-inline:var(--live-field-content-left) var(--live-field-content-right);
   padding-bottom:calc(var(--live-field-nav-height) + 16px);
   scroll-padding-block:calc(var(--live-field-top-height) + 12px) calc(var(--live-field-nav-height) + 16px);
 }
+.live-field-page .field-main > section {
+  min-width:0;
+  min-height:0;
+}
 .live-field-page .field-main:has(.field-task-section:not([hidden]) .live-field-add) {
-  padding-bottom:calc(var(--live-field-nav-height) + 68px);
-  scroll-padding-bottom:calc(var(--live-field-nav-height) + 68px);
+  padding-bottom:calc(var(--live-field-nav-height) + 76px);
+  scroll-padding-bottom:calc(var(--live-field-nav-height) + 76px);
+}
+.live-field-page[data-route-editing] .field-main {
+  padding-bottom:calc(max(var(--live-field-nav-height), 68px + var(--live-field-safe-bottom)) + 20px);
+  scroll-padding-bottom:calc(max(var(--live-field-nav-height), 68px + var(--live-field-safe-bottom)) + 20px);
 }
 .live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]) { padding-top:0; scroll-padding-top:calc(var(--live-field-safe-top) + 64px); }
 .live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]) > .field-topbar {
@@ -122,9 +158,19 @@ body.field-document-lock {
   touch-action:pan-x pan-y;
 }
 .live-field-page[data-panel='map'] .field-frame { max-width:none; border:0; }
-.live-field-page .field-main[data-panel='map'] { position:relative; overflow:hidden; padding:0; }
+.live-field-page .field-main[data-panel='map'] {
+  position:relative;
+  max-height:100%;
+  min-height:0;
+  overflow:hidden;
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
+  padding:0;
+}
 .live-field-map-panel {
-  position:absolute; inset:0; overflow:hidden; isolation:isolate; background:var(--ui-canvas);
+  position:absolute; inset:0; max-height:100%; min-height:0; overflow:hidden;
+  overscroll-behavior:none; overscroll-behavior-y:none;
+  isolation:isolate; background:var(--ui-canvas);
   user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
   --field-map-search-top:calc(var(--live-field-safe-top) + 72px);
   --field-map-controls-bottom:calc(var(--live-field-nav-height) + 12px);
@@ -223,7 +269,11 @@ body.field-document-lock {
 .live-field-page .field-main[data-panel="chat"] {
   display:flex;
   flex-direction:column;
+  max-height:100%;
+  min-height:0;
   overflow:hidden;
+  overscroll-behavior:none;
+  overscroll-behavior-y:none;
   /* The composer runs nearly edge to edge (8px safe inset); the transcript adds its own breathing room. */
   padding-inline:max(8px,env(safe-area-inset-left,0px)) max(8px,env(safe-area-inset-right,0px));
   padding-bottom:calc(var(--live-field-nav-visible) + 10px);
@@ -237,13 +287,29 @@ body.field-document-lock {
   -webkit-backdrop-filter:none;
   backdrop-filter:none;
 }
-.live-field-page .live-field-chat-panel { flex:1 1 0; min-height:0; overflow:hidden; }
-.live-field-page .field-chat { display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden; }
+.live-field-page .live-field-chat-panel {
+  flex:1 1 0;
+  min-height:0;
+  max-height:100%;
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+}
+.live-field-page .field-chat {
+  display:flex;
+  flex-direction:column;
+  flex:1 1 0;
+  height:100%;
+  min-height:0;
+  max-height:100%;
+  overflow:hidden;
+}
 .live-field-page .field-chat > :not(.field-chat-transcript) { flex:none; }
 .live-field-page .field-chat-transcript {
   flex:1 1 0;
   min-height:0;
   overscroll-behavior:none;
+  overscroll-behavior-y:none;
   height:0;
 }
 .live-field-status-bar { flex:none; display:block; width:100%; min-height:28px; margin:0 0 6px; padding:3px 8px;
@@ -347,12 +413,23 @@ body.field-document-lock {
 .live-field-gallery img { width:100%; max-height:380px; object-fit:contain; border-radius:10px; background:var(--ui-surface-base); }
 .live-field-route-stop { margin-top:10px; }
 .live-field-mini-map { display:block; width:100%; max-width:65px; height:auto; }
-.live-field-page .field-backdrop { position:absolute; inset:0; padding-top:max(12px,env(safe-area-inset-top,0px)); }
-.live-field-page .field-sheet { max-height:100%; min-height:0; }
-.field-sheet-subpanel-host { position:absolute; inset:0; z-index:51; pointer-events:none; }
+.live-field-page .field-backdrop {
+  position:absolute; inset:0; box-sizing:border-box; overflow:hidden;
+  overscroll-behavior:none; overscroll-behavior-y:none;
+  padding-top:max(12px,env(safe-area-inset-top,0px));
+}
+.live-field-page .field-sheet {
+  box-sizing:border-box; max-height:100%; min-height:0;
+  overscroll-behavior:contain; overscroll-behavior-y:contain;
+}
+.field-sheet-subpanel-host {
+  position:absolute; inset:0; z-index:51; pointer-events:none;
+  overflow:hidden; overscroll-behavior:none;
+}
 .field-sheet-subpanel-layer {
-  position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
-  pointer-events:auto; background:var(--ui-scrim); overscroll-behavior:contain;
+  position:absolute; inset:0; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
+  pointer-events:auto; background:var(--ui-scrim); overflow:hidden;
+  overscroll-behavior:none; overscroll-behavior-y:none;
 }
 body > .field-sheet-subpanel-layer { position:fixed; z-index:51; }
 /* Stacked bottom-sheet drawer: a child FieldSheet portaled over its parent.
@@ -360,10 +437,12 @@ body > .field-sheet-subpanel-layer { position:fixed; z-index:51; }
    behind the scrim so the hierarchy reads immediately. */
 .field-sheet-subpanel-host > .field-backdrop[data-stacked] {
   position:absolute; inset:0; z-index:1; pointer-events:auto;
+  box-sizing:border-box; overflow:hidden; overscroll-behavior:none; overscroll-behavior-y:none;
   padding-top:max(38px,calc(env(safe-area-inset-top,0px) + 20px));
 }
 body > .field-backdrop[data-stacked] {
   position:fixed; z-index:51;
+  box-sizing:border-box; overflow:hidden; overscroll-behavior:none; overscroll-behavior-y:none;
   padding-top:max(38px,calc(env(safe-area-inset-top,0px) + 20px));
 }
 .live-field-page[data-sheet-navigation] > :is(.field-backdrop,.field-sheet-subpanel-host) {

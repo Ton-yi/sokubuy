@@ -14,10 +14,12 @@ export type FieldDetailHeaderOptions = {
   titleCircleName?: string;
   titleHref?: string | null;
   onOpenTitleLink?: (url: string) => void;
+  /** Focuses the map on this booth when the title's booth identity is tapped. */
+  onLocateBooth?: () => void;
   actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean; title?: string }[];
 };
 
-export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
+export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, onLocateBooth, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
   title: string; titleId: string; onClose: () => void; closeLabel: string; anchorMenu: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -83,7 +85,15 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
   // Without a circle name the caller's plain title remains the fallback.
   const structured = Boolean(circleName && (boothCode || safeHref));
   const code = boothCode && <>
-    <span className="field-detail-title-code">{boothCode}</span>
+    {onLocateBooth
+      ? <button type="button" data-no-swipe className="field-detail-title-code"
+        aria-label={`在地图定位 ${boothCode}`} title="在地图定位此摊位"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation();
+          onLocateBooth();
+        }}>{boothCode}</button>
+      : <span className="field-detail-title-code">{boothCode}</span>}
     {/* Keeps the accessible name identical to the plain "code · name" title. */}
     <span className="field-detail-title-sep"> · </span>
   </>;
@@ -114,7 +124,13 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
       </> : structured ? <>
         {code}
         <span className="field-detail-title-name">{circleName}</span>
-      </> : title}
+      </> : onLocateBooth ? <button type="button" data-no-swipe className="field-detail-title-locate"
+        aria-label={`在地图定位 ${title}`} title="在地图定位此摊位"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation();
+          onLocateBooth();
+        }}>{title}</button> : title}
     </h2>
     {actions.length > 0 && <div className="field-detail-menu" ref={menu} data-no-swipe
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}

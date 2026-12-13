@@ -11,6 +11,9 @@ import {
   FIELD_MAP_CORNERS,
   FIELD_MAP_CORNER_LABELS,
   FIELD_MAP_HIGHLIGHT_LABELS,
+  FIELD_MAP_LOCATE_DRAG_MODES,
+  FIELD_MAP_LOCATE_DRAG_MODE_HINTS,
+  FIELD_MAP_LOCATE_DRAG_MODE_LABELS,
   FIELD_MAP_MARK_ACTIONS,
   FIELD_MAP_SHEET_DRAG_MODES,
   FIELD_MAP_SHEET_DRAG_MODE_HINTS,
@@ -20,6 +23,7 @@ import {
   type FieldMapCorner,
   type FieldMapHighlightRule,
   type FieldMapHighlightSetting,
+  type FieldMapLocateDragMode,
   type FieldMapPreferences,
   type FieldMapSheetDragMode,
 } from '../lib/field-map-preferences.ts';
@@ -54,6 +58,7 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
     && map.showZoomButtons === defaults.showZoomButtons
     && map.boothPrefix === defaults.boothPrefix
     && map.mapControlsCorner === defaults.mapControlsCorner
+    && map.locateDragMode === defaults.locateDragMode
     && map.routeNavLowCorner === defaults.routeNavLowCorner
     && map.routeNavMiddlePlacement === defaults.routeNavMiddlePlacement
     && map.gestures.double === defaults.gestures.double && map.gestures.hold === defaults.gestures.hold;
@@ -114,6 +119,14 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
         labels={FIELD_MAP_CORNER_LABELS}
         onChange={mapControlsCorner => updateMap({ mapControlsCorner })}
       />
+      <SegmentedRow<FieldMapLocateDragMode>
+        label="按住定位按钮拖动动作"
+        value={map.locateDragMode}
+        options={FIELD_MAP_LOCATE_DRAG_MODES}
+        labels={FIELD_MAP_LOCATE_DRAG_MODE_LABELS}
+        onChange={locateDragMode => updateMap({ locateDragMode })}
+        hint={FIELD_MAP_LOCATE_DRAG_MODE_HINTS[map.locateDragMode]}
+      />
       <div className="field-settings-subblock">
         <div className="field-settings-subblock-head">
           <span className="field-settings-subblock-title"><Navigation size={14} strokeWidth={2.25} aria-hidden="true" />摊位切换按钮组</span>
@@ -173,6 +186,7 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
       backgroundOpacity: defaults.backgroundOpacity,
       showZoomButtons: defaults.showZoomButtons, boothPrefix: defaults.boothPrefix,
       mapControlsCorner: defaults.mapControlsCorner,
+      locateDragMode: defaults.locateDragMode,
       routeNavLowCorner: defaults.routeNavLowCorner,
       routeNavMiddlePlacement: defaults.routeNavMiddlePlacement,
       gestures: { ...defaults.gestures } } }))} />
