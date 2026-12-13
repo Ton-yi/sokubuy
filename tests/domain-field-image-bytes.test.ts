@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { FieldImageBytes, fetchFieldImageBlob, fieldImageResourceKey, openFieldImageBlob } from '../src/lib/field-image-bytes.ts';
+import { DirectImageFallback, FieldImageBytes, fetchFieldImageBlob, fieldImageResourceKey, openFieldImageBlob } from '../src/lib/field-image-bytes.ts';
 import type { FieldImageByteScope } from '../src/lib/field-image-byte-store.ts';
 
 const scope = { userId: 'buyer', teamId: 'team', eventId: 'event' };
@@ -132,4 +132,28 @@ test('a memory hit evicted while its grant is being checked does not return to t
   await pending;
   await cache.read(scope, 'a', 5000, load);
   assert.equal(loads, 3);
+});
+
+test('concurrent FieldImageBytes waiters sharing a DirectImageFallback rejection both receive the authorized fallback URL', async () => {
+  const cache = new FieldImageBytes(noDisk);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const authorizedUrl = 'https://cdn.example/stallrun-demand-images/huge.png?sig=ok';
+
+  const first = cache.read(scope, 'huge', 5_000, async () => {
+    await gate;
+    throw new DirectImageFallback(authorizedUrl, 'oversized');
+  });
+  const second = cache.read(scope, 'huge', 5_000, async () => {
+    throw new Error('second download callback must not run');
+  });
+
+  release();
+  const [r1, r2] = await Promise.allSettled([first, second]);
+  assert.equal(r1.status, 'rejected');
+  assert.equal(r2.status, 'rejected');
+  assert.ok(r1.reason instanceof DirectImageFallback);
+  assert.ok(r2.reason instanceof DirectImageFallback);
+  assert.equal(r1.reason.url, authorizedUrl);
+  assert.equal(r2.reason.url, authorizedUrl);
 });

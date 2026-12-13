@@ -4,7 +4,7 @@ import { taskBoothPhoto, taskCatalogImages, taskProductImages } from './field-ta
 import { listBoothPurchaseNotePaths } from './field-booth-purchase.ts';
 import { downloadFieldChatImage } from './field-chat.ts';
 import { downloadFieldTaskCommentImage } from './field-task-comments.ts';
-import { fieldImageByteLimits, fieldPreloadInventory, writeFieldImagePreloadManifestTotal, type FieldPreloadBudget } from './field-image-byte-store.ts';
+import { fieldImageByteLimits, fieldPreloadInventory, writeFieldImagePreloadManifest, type FieldPreloadBudget } from './field-image-byte-store.ts';
 import {
   fetchFieldImageBlob,
   fieldExternalImageAge,
@@ -25,7 +25,7 @@ type StoredItem = { kind: 'storage'; key: string; path: string; bucket: string; 
 export type PreloadImage = StoredItem | { kind: 'external' | 'inline' | 'direct'; key: string; url: string };
 export type PreloadProgress = {
   phase: 'collect' | 'load' | 'done'; total: number; processed: number; retained: number;
-  failed: number; inline: number; notStored: number;
+  failed: number; inline: number; notStored: number; partialDiscovery?: boolean;
 };
 export const initialPreloadProgress: PreloadProgress = { phase: 'collect', total: 0, processed: 0, retained: 0, failed: 0, inline: 0, notStored: 0 };
 const demandBucket = 'stallrun-demand-images', photoBucket = 'stallrun-field-photos';
@@ -175,7 +175,17 @@ export async function collectEventFieldPhotos(scope: FieldImageScope, signal: Ab
   await collectManagedEventFieldPhotos(scope, signal, add, update);
 }
 
-export async function collectFieldEventImages(scope: FieldImageScope, signal: AbortSignal, update?: (count: number) => void): Promise<PreloadImage[]> {
+export type FieldEventImageManifest = {
+  images: PreloadImage[];
+  partialDiscovery: boolean;
+  failedSources: number;
+};
+
+export async function collectFieldEventImageManifest(
+  scope: FieldImageScope,
+  signal: AbortSignal,
+  update?: (count: number) => void,
+): Promise<FieldEventImageManifest> {
   const tier1Maps = new Map<string, PreloadImage>();
   const tier2Demand = new Map<string, PreloadImage>();
   const tier3Photos = new Map<string, PreloadImage>();
@@ -189,6 +199,7 @@ export async function collectFieldEventImages(scope: FieldImageScope, signal: Ab
   };
 
   let succeededSources = 0;
+  let failedSources = 0;
   let firstError: unknown;
   const runSource = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
     signal.throwIfAborted();
@@ -200,6 +211,7 @@ export async function collectFieldEventImages(scope: FieldImageScope, signal: Ab
     } catch (error) {
       signal.throwIfAborted();
       if (isSessionAccountChangedError(error)) throw error;
+      failedSources++;
       if (firstError === undefined) firstError = error;
       return undefined;
     }
@@ -275,7 +287,15 @@ export async function collectFieldEventImages(scope: FieldImageScope, signal: Ab
     }
   }
   update?.(ordered.size);
-  return [...ordered.values()];
+  return {
+    images: [...ordered.values()],
+    partialDiscovery: failedSources > 0,
+    failedSources,
+  };
+}
+
+export async function collectFieldEventImages(scope: FieldImageScope, signal: AbortSignal, update?: (count: number) => void): Promise<PreloadImage[]> {
+  return (await collectFieldEventImageManifest(scope, signal, update)).images;
 }
 
 type PreloadIO = {
@@ -335,9 +355,17 @@ export async function warmEventImages(images: readonly PreloadImage[], io: Prelo
 }
 
 export async function preloadFieldEventImages(scope: FieldImageScope, signal: AbortSignal, update: (progress: PreloadProgress) => void) {
-  const items = await collectFieldEventImages(scope, signal, count => update({ ...initialPreloadProgress, total: count }));
+  const { images: items, partialDiscovery } = await collectFieldEventImageManifest(
+    scope,
+    signal,
+    count => update({ ...initialPreloadProgress, total: count }),
+  );
   const cacheableKeys = items.filter(item => item.kind === 'storage' || item.kind === 'external').map(item => item.key);
-  writeFieldImagePreloadManifestTotal(scope, cacheableKeys.length);
+  // Only persist the authoritative manifest when every discovery source succeeded so a
+  // transient source timeout never overwrites the previous known manifest (especially with 0).
+  if (!partialDiscovery) {
+    await writeFieldImagePreloadManifest(scope, cacheableKeys);
+  }
   const cache = fieldImageBytes(scope.client);
   const inventory = await fieldPreloadInventory(scope, cacheableKeys);
   let firstRead = true;
@@ -397,7 +425,9 @@ export async function preloadFieldEventImages(scope: FieldImageScope, signal: Ab
     },
   };
   await mapRequestBearer(scope.client, scope.userId, signal);
-  const result = await warmEventImages(items, io, signal, update);
+  const emit = (progress: PreloadProgress) =>
+    update(partialDiscovery ? { ...progress, partialDiscovery: true } : progress);
+  const result = await warmEventImages(items, io, signal, emit);
   await mapRequestBearer(scope.client, scope.userId, signal);
-  return result;
+  return partialDiscovery ? { ...result, partialDiscovery: true } : result;
 }

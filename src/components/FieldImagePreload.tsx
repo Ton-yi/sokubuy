@@ -88,11 +88,19 @@ const sizeBadge: CSSProperties = {
 };
 
 function doneText(p: PreloadProgress) {
-  if (!p.total) return '本次活动暂无可预载的图片。';
-  return [`共 ${p.total} 张，已缓存 ${p.retained} 张${p.retained ? '（离线可用）' : ''}`,
+  if (!p.total) {
+    return p.partialDiscovery
+      ? '部分图片来源读取失败，暂未发现可预载图片，请稍后重试。'
+      : '本次活动暂无可预载的图片。';
+  }
+  const parts = [
+    p.partialDiscovery ? '部分图片来源读取失败，已先预载可用图片，稍后可重试' : '',
+    `共 ${p.total} 张，已缓存 ${p.retained} 张${p.retained ? '（离线可用）' : ''}`,
     p.inline && `${p.inline} 张内嵌图无需下载`,
     p.notStored && `${p.notStored} 张受缓存容量或图片来源限制未留存`,
-    p.failed && `${p.failed} 张读取失败，可再次预载`].filter(Boolean).join('，') + '。';
+    p.failed && `${p.failed} 张读取失败，可再次预载`,
+  ].filter(Boolean);
+  return parts.join('，') + '。';
 }
 
 export function FieldImagePreload({ current, summary, start, stop, refreshSummary }: ReturnType<typeof useFieldImagePreload>) {
@@ -101,31 +109,37 @@ export function FieldImagePreload({ current, summary, start, stop, refreshSummar
 
   const p = current?.progress;
   const running = current?.running ?? false;
-  const cached = summary && summary.count > 0 ? summary : undefined;
-  const manifest = cached?.manifestTotal !== undefined && cached.manifestTotal > 0 ? cached.manifestTotal : undefined;
-  const complete = cached !== undefined && manifest !== undefined && cached.count >= manifest;
+  const manifest = summary?.manifestTotal !== undefined && summary.manifestTotal > 0 ? summary.manifestTotal : undefined;
+  const manifestReady = manifest !== undefined && summary?.manifestReadyCount !== undefined
+    ? Math.min(summary.manifestReadyCount, manifest)
+    : undefined;
+  const hasCachedBytes = summary !== undefined && summary.count > 0;
+  const showReadiness = !running && (manifestReady !== undefined || hasCachedBytes);
+  const complete = manifest !== undefined && manifestReady !== undefined && manifestReady >= manifest;
   const ReadinessIcon = complete ? CheckCircle2 : HardDrive;
   const ActionIcon = running ? Square : Download;
 
   const action = running ? '停止预载'
     : complete ? '更新活动图片预载'
-    : cached ? '重新检查并补齐预载'
+    : (manifestReady !== undefined || hasCachedBytes) ? '重新检查并补齐预载'
     : '预载本次活动所有图片';
-  const readiness = cached && (manifest !== undefined
-    ? `本机已就绪 ${Math.min(cached.count, manifest)} / ${manifest} 张（离线可用）`
-    : `本机已缓存 ${cached.count} 张（离线可用）`);
+  const readiness = manifest !== undefined && manifestReady !== undefined
+    ? (manifestReady > 0
+      ? `本机已就绪 ${manifestReady} / ${manifest} 张（离线可用）`
+      : `本机已就绪 0 / ${manifest} 张（待预载）`)
+    : hasCachedBytes ? `本机已缓存 ${summary.count} 张（离线可用）` : undefined;
   const status = current?.message ?? (p?.phase === 'collect' ? `正在查找活动图片，已找到 ${p.total} 张…`
     : p?.phase === 'load' ? `已处理 ${p.processed} / ${p.total} 张 · 本机已缓存 ${p.retained} 张`
     : p?.phase === 'done' ? doneText(p)
     : complete ? '活动图片已全部留存在本机，离线时可直接查看。'
-    : cached ? '可补齐尚未留存的图片。退出设置后仍会继续。'
+    : (manifestReady !== undefined || hasCachedBytes) ? '可补齐尚未留存的图片。退出设置后仍会继续。'
     : '按设备可用空间预载。退出设置后仍会继续。');
 
   return <section className="field-image-preload" aria-label="活动图片预载">
-    {!running && cached && <div style={readinessRow}>
+    {showReadiness && readiness && <div style={readinessRow}>
       <ReadinessIcon size={16} aria-hidden="true" style={{ flex: 'none', color: complete ? 'var(--ui-accent)' : 'var(--ui-ink-secondary)' }} />
       <span style={readinessText}>{readiness}</span>
-      <span style={sizeBadge}>{formatCacheSize(cached.bytes)}</span>
+      {summary && summary.bytes > 0 && <span style={sizeBadge}>{formatCacheSize(summary.bytes)}</span>}
     </div>}
     <button type="button" className="secondary" onClick={running ? stop : start}>
       <ActionIcon size={17} aria-hidden="true" />{action}

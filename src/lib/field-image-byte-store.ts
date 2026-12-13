@@ -7,14 +7,19 @@ export type FieldImageCacheSummary = {
   bytes: number;
   updatedAt: number | null;
   manifestTotal?: number;
+  manifestReadyCount?: number;
+};
+export type FieldImageManifestRecord = {
+  total: number;
+  hashes?: string[];
+  updatedAt: number;
 };
 
 const MiB = 1024 * 1024;
 export const fieldImageByteLimits = { bytes: 64 * MiB, count: 160, single: 10 * MiB } as const;
 const manifestTotalStorageKey = 'stallrun.fieldImagePreloadManifest.v1';
 
-type ManifestTotalRecord = { total: number; updatedAt: number };
-type ManifestTotalStore = { userId: string; scopes: Record<string, ManifestTotalRecord> };
+type ManifestTotalStore = { userId: string; scopes: Record<string, FieldImageManifestRecord> };
 
 type ImageSize = { id: string; size: number; lastUsed: number; expiresAt: number };
 export type FieldPreloadBudget = { bytes: number; count: number };
@@ -37,7 +42,7 @@ function readManifestTotalStore(): ManifestTotalStore | undefined {
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<ManifestTotalStore> | null;
     if (!parsed || typeof parsed.userId !== 'string' || !parsed.scopes || typeof parsed.scopes !== 'object') return undefined;
-    return { userId: parsed.userId, scopes: parsed.scopes as Record<string, ManifestTotalRecord> };
+    return { userId: parsed.userId, scopes: parsed.scopes as Record<string, FieldImageManifestRecord> };
   } catch { return undefined; }
 }
 
@@ -49,6 +54,29 @@ function writeManifestTotalStore(store: ManifestTotalStore | null) {
   } catch { /* Storage may be restricted in private browsing. */ }
 }
 
+export async function fieldImageByteKeyHash(key: string): Promise<string> {
+  // Imported external URLs can contain private query strings. Store only their digest.
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+}
+
+export async function fieldImageByteId(scope: FieldImageByteScope, key: string): Promise<string> {
+  return JSON.stringify([scopeKey(scope), await fieldImageByteKeyHash(key)]);
+}
+
+export async function writeFieldImagePreloadManifest(scope: FieldImageByteScope, keys: readonly string[]): Promise<void> {
+  const unique = [...new Set(keys.filter(Boolean))];
+  const hashes: string[] = [];
+  for (let index = 0; index < unique.length; index += 100) {
+    const batch = await Promise.all(unique.slice(index, index + 100).map(key => fieldImageByteKeyHash(key)));
+    hashes.push(...batch);
+  }
+  const existing = readManifestTotalStore();
+  const scopes = existing && existing.userId === scope.userId ? { ...existing.scopes } : {};
+  scopes[scopeKey(scope)] = { total: hashes.length, hashes, updatedAt: Date.now() };
+  writeManifestTotalStore({ userId: scope.userId, scopes });
+}
+
 export function writeFieldImagePreloadManifestTotal(scope: FieldImageByteScope, total: number): void {
   if (!Number.isFinite(total) || total < 0) return;
   const existing = readManifestTotalStore();
@@ -57,54 +85,72 @@ export function writeFieldImagePreloadManifestTotal(scope: FieldImageByteScope, 
   writeManifestTotalStore({ userId: scope.userId, scopes });
 }
 
-export function readFieldImagePreloadManifestTotal(scope: FieldImageByteScope): number | undefined {
+export function readFieldImagePreloadManifest(scope: FieldImageByteScope): FieldImageManifestRecord | undefined {
   const store = readManifestTotalStore();
   if (!store || store.userId !== scope.userId) return undefined;
   const record = store.scopes[scopeKey(scope)];
-  return record && Number.isFinite(record.total) && record.total >= 0 ? Math.floor(record.total) : undefined;
+  if (!record || !Number.isFinite(record.total) || record.total < 0) return undefined;
+  const hashes = Array.isArray(record.hashes) && record.hashes.every(item => typeof item === 'string')
+    ? record.hashes
+    : undefined;
+  return {
+    total: hashes ? hashes.length : Math.floor(record.total),
+    ...(hashes ? { hashes } : {}),
+    updatedAt: Number.isFinite(record.updatedAt) ? record.updatedAt : 0,
+  };
+}
+
+export function readFieldImagePreloadManifestTotal(scope: FieldImageByteScope): number | undefined {
+  return readFieldImagePreloadManifest(scope)?.total;
+}
+
+export function summarizeFieldImageCacheRows(
+  rows: readonly Pick<Metadata, 'id' | 'size' | 'storedAt' | 'expiresAt' | 'preloaded'>[],
+  scope: FieldImageByteScope,
+  now = Date.now(),
+  manifest?: FieldImageManifestRecord,
+): FieldImageCacheSummary {
+  const scoped = scopeKey(scope);
+  const manifestIds = manifest?.hashes
+    ? new Set(manifest.hashes.map(hex => JSON.stringify([scoped, hex])))
+    : undefined;
+  let count = 0;
+  let preloadedCount = 0;
+  let bytes = 0;
+  let updatedAt: number | null = null;
+  let manifestReadyCount = 0;
+  for (const row of rows) {
+    if (row.expiresAt <= now || row.storedAt > now) continue;
+    count++;
+    if (row.preloaded) preloadedCount++;
+    bytes += row.size;
+    if (updatedAt === null || row.storedAt > updatedAt) updatedAt = row.storedAt;
+    if (manifestIds?.has(row.id)) manifestReadyCount++;
+  }
+  return {
+    count,
+    preloadedCount,
+    bytes,
+    updatedAt,
+    ...(manifest !== undefined ? { manifestTotal: manifest.total } : {}),
+    ...(manifestIds !== undefined ? { manifestReadyCount } : {}),
+  };
 }
 
 export async function readFieldImageCacheSummary(scope: FieldImageByteScope): Promise<FieldImageCacheSummary> {
-  const manifestTotal = readFieldImagePreloadManifestTotal(scope);
-  const empty: FieldImageCacheSummary = {
-    count: 0,
-    preloadedCount: 0,
-    bytes: 0,
-    updatedAt: null,
-    ...(manifestTotal !== undefined ? { manifestTotal } : {}),
-  };
+  const manifest = readFieldImagePreloadManifest(scope);
+  const empty = summarizeFieldImageCacheRows([], scope, Date.now(), manifest);
   if (typeof indexedDB === 'undefined') return empty;
   try {
     const rows = await metadata.where('scope').equals(scopeKey(scope)).toArray();
-    const now = Date.now();
-    let count = 0;
-    let preloadedCount = 0;
-    let bytes = 0;
-    let updatedAt: number | null = null;
-    for (const row of rows) {
-      if (row.expiresAt <= now || row.storedAt > now) continue;
-      count++;
-      if (row.preloaded) preloadedCount++;
-      bytes += row.size;
-      if (updatedAt === null || row.storedAt > updatedAt) updatedAt = row.storedAt;
-    }
-    return {
-      count,
-      preloadedCount,
-      bytes,
-      updatedAt,
-      ...(manifestTotal !== undefined ? { manifestTotal } : {}),
-    };
+    return summarizeFieldImageCacheRows(rows, scope, Date.now(), manifest);
   } catch {
     return empty;
   }
 }
 
 async function imageId(scope: FieldImageByteScope, key: string) {
-  // Imported external URLs can contain private query strings. Store only their digest.
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
-  const hex = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
-  return JSON.stringify([scopeKey(scope), hex]);
+  return fieldImageByteId(scope, key);
 }
 
 export function fieldImageByteEvictions(rows: readonly ImageSize[], incoming: Pick<ImageSize, 'id' | 'size'>, now: number, limit: FieldPreloadBudget = fieldImageByteLimits) {

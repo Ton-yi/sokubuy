@@ -4,6 +4,13 @@ import { withFieldRequestDeadline } from './field-operations.ts';
 
 export type FieldImageScope = FieldImageByteScope & { client: SupabaseClient };
 export type FieldImageResource = { scope: FieldImageScope; bucket?: string; path?: string };
+export class DirectImageFallback extends Error {
+  readonly url: string;
+  constructor(url: string, message?: string) {
+    super(message);
+    this.url = url;
+  }
+}
 type Download = { blob: Blob; retain?: boolean; maxAge?: number };
 const day = 86_400_000;
 export const fieldPrivateImageAge = 7 * day;

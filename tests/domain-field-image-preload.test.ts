@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
-import { fieldImageByteLimits, fieldImageByteEvictions, fieldPreloadBudget } from '../src/lib/field-image-byte-store.ts';
-import { preloadDemandImages, warmEventImages, type PreloadImage } from '../src/lib/field-image-preload.ts';
+import {
+  fieldImageByteLimits,
+  fieldImageByteEvictions,
+  fieldPreloadBudget,
+  readFieldImagePreloadManifest,
+  writeFieldImagePreloadManifest,
+} from '../src/lib/field-image-byte-store.ts';
+import { collectFieldEventImageManifest, preloadDemandImages, warmEventImages, type PreloadImage } from '../src/lib/field-image-preload.ts';
 const scope = { client: {} as SupabaseClient, teamId: 't', eventId: 'e', userId: 'u' };
 const MiB = 1024 * 1024;
 const signal = new AbortController().signal;
@@ -81,4 +88,49 @@ test('stopping a preload never announces completion', async () => {
     finishWrites: async () => {},
   }, controller.signal, progress => phases.push(progress.phase)));
   assert.ok(!phases.includes('done'));
+});
+
+test('collectFieldEventImageManifest marks partialDiscovery when a core source fails and preserves previous authoritative manifest', async t => {
+  const kv = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => kv.get(k) ?? null,
+    setItem: (k: string, v: string) => { kv.set(k, v); },
+    removeItem: (k: string) => { kv.delete(k); },
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: mockStorage });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+
+  const userId = randomUUID();
+  const teamId = randomUUID();
+  const eventId = randomUUID();
+  const makeChain = (result: { data: unknown; error: unknown }) => {
+    const chain: Record<string, unknown> = {
+      eq: () => chain, neq: () => chain, gt: () => chain, order: () => chain,
+      limit: () => chain, setHeader: () => chain, abortSignal: () => chain,
+      then: (ok?: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve(result).then(ok, err),
+    };
+    return chain;
+  };
+  const client = {
+    supabaseUrl: 'https://partial-discovery.supabase.example',
+    auth: { async getSession() { return { data: { session: { user: { id: userId, is_anonymous: false }, access_token: 'tok' } }, error: null }; } },
+    rpc: (name: string) => makeChain(name === 'list_demand_tasks' ? { data: null, error: { message: 'timeout' } } : { data: [], error: null }),
+    from: () => ({ select: () => makeChain({ data: [], error: null }) }),
+    storage: { from: () => ({ setHeader() { return this; }, list: async () => ({ data: [], error: null }) }) },
+    functions: { invoke: async () => ({ data: { items: [], hasMore: false, nextCursor: null }, error: null }) },
+  } as unknown as SupabaseClient;
+
+  const partialScope = { client, userId, teamId, eventId };
+  await writeFieldImagePreloadManifest(partialScope, ['existing-a', 'existing-b']);
+
+  const manifest = await collectFieldEventImageManifest(partialScope, new AbortController().signal);
+  assert.equal(manifest.images.length, 0);
+  assert.equal(manifest.partialDiscovery, true);
+  assert.ok(manifest.failedSources >= 1);
+  // Previous authoritative manifest must remain untouched when discovery is partial.
+  assert.equal(readFieldImagePreloadManifest(partialScope)?.total, 2);
 });

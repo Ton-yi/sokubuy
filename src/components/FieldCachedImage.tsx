@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ImgHTMLAttributes } from 'react';
-import { fetchFieldImageBlob, fieldExternalImageAge, fieldImageBytes, fieldImageResourceKey, fieldPrivateImageAge, openFieldImageBlob, type FieldImageResource } from '../lib/field-image-bytes.ts';
+import { DirectImageFallback, fetchFieldImageBlob, fieldExternalImageAge, fieldImageBytes, fieldImageResourceKey, fieldPrivateImageAge, openFieldImageBlob, type FieldImageResource } from '../lib/field-image-bytes.ts';
 import { FIELD_MEDIA_LOCAL_URL_PREFIX } from '../lib/field-image-gallery.ts';
 import { signFieldMediaPaths } from '../lib/field-media-cache.ts';
-
-class DirectImageFallback extends Error {}
 
 function isLocalPlaceholderUrl(url?: string): boolean {
   return Boolean(url && url.startsWith(FIELD_MEDIA_LOCAL_URL_PREFIX));
@@ -58,7 +56,7 @@ export default function FieldCachedImage({ src, resource, onError, loading, ...a
             if (!downloadUrl) throw new Error('图片地址不可用。');
             active.throwIfAborted();
             try { return await fetchFieldImageBlob(downloadUrl, active, !path); }
-            catch (error) { active.throwIfAborted(); throw new DirectImageFallback(String(error)); }
+            catch (error) { active.throwIfAborted(); throw new DirectImageFallback(downloadUrl, String(error)); }
           },
         );
         if (signal.aborted) return;
@@ -68,7 +66,7 @@ export default function FieldCachedImage({ src, resource, onError, loading, ...a
         // External servers can permit embedding without CORS, and large images are
         // streamed directly by the browser. Only use an authorized URL.
         if (!signal.aborted) {
-          if (error instanceof DirectImageFallback && directUrl) setResult({ request, url: directUrl, fromCache: false });
+          if (error instanceof DirectImageFallback && error.url) setResult({ request, url: error.url, fromCache: false });
           else failure.current?.();
         }
       }

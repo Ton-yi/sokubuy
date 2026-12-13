@@ -1,7 +1,6 @@
 import { signManagedMediaPaths, mediaUrlExpiresAt } from './media-storage.ts';
 import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { withFieldRequestDeadline } from './field-operations.ts';
 import {
   fieldImageBytes,
   fieldPrivateImageAge,
@@ -13,6 +12,40 @@ import {
 } from './field-image-bytes.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { FieldPhoto } from './field-photos.ts';
+
+function unrefTimer(timer: ReturnType<typeof setTimeout>) {
+  if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+    timer.unref();
+  }
+}
+
+function refTimer(timer: ReturnType<typeof setTimeout>) {
+  if (typeof timer === 'object' && timer !== null && 'ref' in timer && typeof timer.ref === 'function') {
+    timer.ref();
+  }
+}
+
+async function withMediaRequestDeadline<T>(
+  lifetime: AbortSignal,
+  run: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 15_000,
+  unref = false,
+): Promise<T> {
+  lifetime.throwIfAborted();
+  const request = new AbortController();
+  const cancel = () => request.abort(lifetime.reason);
+  const timer = setTimeout(() => request.abort(new Error('连接超时，未及时收到服务器响应。')), timeoutMs);
+  if (unref) unrefTimer(timer);
+  lifetime.addEventListener('abort', cancel, { once: true });
+  const stopped = new Promise<never>((_, reject) => {
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true });
+  });
+  try { return await Promise.race([stopped, run(request.signal)]); }
+  finally {
+    clearTimeout(timer);
+    lifetime.removeEventListener('abort', cancel);
+  }
+}
 
 type Entry<T> = { expires: number; value?: T; pending?: Promise<T | undefined> };
 
@@ -35,13 +68,22 @@ export class FieldMediaCache<T> {
     return entry && entry.expires > Date.now() ? entry.value : undefined;
   }
 
+  hasActive(key: string) {
+    const entry = this.entries.get(key);
+    return Boolean(entry && entry.expires > Date.now() && (entry.value !== undefined || entry.pending !== undefined));
+  }
+
   clear() { this.entries.clear(); }
 
   forget(keys: readonly string[]) {
     for (const key of keys) this.entries.delete(key);
   }
 
-  async read(keys: readonly string[], fetch: (missing: string[], signal: AbortSignal) => Promise<Map<string,T>>) {
+  async read(
+    keys: readonly string[],
+    fetch: (missing: string[], signal: AbortSignal) => Promise<Map<string,T>>,
+    options?: { unref?: boolean },
+  ) {
     const unique = [...new Set(keys)];
     const now = Date.now();
     const missing = unique.filter(key => {
@@ -49,7 +91,7 @@ export class FieldMediaCache<T> {
       return !entry || entry.expires <= now;
     });
     if (missing.length) {
-      const batch = withFieldRequestDeadline(new AbortController().signal, signal => fetch(missing, signal));
+      const batch = withMediaRequestDeadline(new AbortController().signal, signal => fetch(missing, signal), 15_000, options?.unref);
       for (const key of missing) {
         const entry: Entry<T> = { expires: now + this.lifetime };
         entry.pending = batch.then(values => {
@@ -90,6 +132,7 @@ type PendingSignWaiter = {
 type BucketSignQueue = {
   timer?: ReturnType<typeof setTimeout>;
   bearer: string;
+  hasForeground: boolean;
   entries: Map<string, PendingSignWaiter[]>;
 };
 type Media = {
@@ -177,13 +220,17 @@ export function clearFieldMediaCache(scope: Scope) {
 
 export const fieldMediaPathKey = (bucket: string, path: string) => JSON.stringify([bucket, path]);
 
-function getBucketSignQueue(media: Media, bucket: string, bearer: string): BucketSignQueue {
+function getBucketSignQueue(media: Media, bucket: string, bearer: string, background: boolean): BucketSignQueue {
   let queue = media.signQueues.get(bucket);
   if (!queue) {
-    queue = { bearer, entries: new Map() };
+    queue = { bearer, hasForeground: !background, entries: new Map() };
     media.signQueues.set(bucket, queue);
   } else {
     queue.bearer = bearer;
+    if (!background && !queue.hasForeground) {
+      queue.hasForeground = true;
+      if (queue.timer !== undefined) refTimer(queue.timer);
+    }
   }
   return queue;
 }
@@ -203,6 +250,7 @@ function flushBucketSignQueue(scope: FieldImageScope, media: Media, bucket: stri
     queue.entries.delete(path);
     if (chunk.length >= maxCount) break;
   }
+  const backgroundOnly = !queue.hasForeground;
   if (!queue.entries.size) {
     if (queue.timer !== undefined) {
       clearTimeout(queue.timer);
@@ -214,11 +262,11 @@ function flushBucketSignQueue(scope: FieldImageScope, media: Media, bucket: stri
   const bearer = queue.bearer;
   void (async () => {
     try {
-      const signed = await withFieldRequestDeadline(new AbortController().signal, async active => {
+      const signed = await withMediaRequestDeadline(new AbortController().signal, async active => {
         const result = await signManagedMediaPaths(scope.client, bucket, batchPaths, SIGN_EXPIRES_IN_SECONDS, active, bearer);
         await mapRequestBearer(scope.client, scope.userId, active);
         return result;
-      });
+      }, 15_000, backgroundOnly);
       const omitted = batchPaths.filter(path => !signed.has(path));
       if (omitted.length) {
         const byteCache = fieldImageBytes(scope.client);
@@ -241,9 +289,16 @@ function flushBucketSignQueue(scope: FieldImageScope, media: Media, bucket: stri
   })();
 }
 
-function enqueueSignPaths(scope: FieldImageScope, media: Media, bucket: string, paths: readonly string[], bearer: string): Promise<Map<string, string>> {
+function enqueueSignPaths(
+  scope: FieldImageScope,
+  media: Media,
+  bucket: string,
+  paths: readonly string[],
+  bearer: string,
+  background = false,
+): Promise<Map<string, string>> {
   const promises = paths.map(path => new Promise<[string, string | undefined]>((resolve, reject) => {
-    const queue = getBucketSignQueue(media, bucket, bearer);
+    const queue = getBucketSignQueue(media, bucket, bearer, background);
     let waiters = queue.entries.get(path);
     if (!waiters) {
       waiters = [];
@@ -265,22 +320,33 @@ function enqueueSignPaths(scope: FieldImageScope, media: Media, bucket: string, 
         flushBucketSignQueue(scope, media, bucket, activeQueue, SIGN_MAX_BATCH_PATHS);
       }
     }, SIGN_COALESCE_WINDOW_MS);
+    if (!activeQueue.hasForeground) unrefTimer(activeQueue.timer);
   }
   return Promise.all(promises).then(results =>
     new Map(results.flatMap(([path, url]) => url === undefined ? [] : [[fieldMediaPathKey(bucket, path), url] as const])),
   );
 }
 
-export async function signFieldMediaPaths(scope: FieldImageScope, bucket: string, paths: string[], signal?: AbortSignal) {
+async function signFieldMediaPathsInternal(
+  scope: FieldImageScope,
+  bucket: string,
+  paths: string[],
+  signal?: AbortSignal,
+  background = false,
+) {
   signal?.throwIfAborted();
   if (!paths.length) return new Map<string, string>();
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
   const media = fieldMediaCache(scope);
   const urls = await raceAbort(
-    media.urls.read(paths.map(path => fieldMediaPathKey(bucket, path)), async keys => {
-      const missing = keys.map(key => (JSON.parse(key) as [string, string])[1]);
-      return enqueueSignPaths(scope, media, bucket, missing, bearer);
-    }),
+    media.urls.read(
+      paths.map(path => fieldMediaPathKey(bucket, path)),
+      async keys => {
+        const missing = keys.map(key => (JSON.parse(key) as [string, string])[1]);
+        return enqueueSignPaths(scope, media, bucket, missing, bearer, background);
+      },
+      background ? { unref: true } : undefined,
+    ),
     signal,
   );
   await mapRequestBearer(scope.client, scope.userId, signal);
@@ -288,6 +354,17 @@ export async function signFieldMediaPaths(scope: FieldImageScope, bucket: string
     const url = urls.get(fieldMediaPathKey(bucket, path));
     return url ? [[path, url] as const] : [];
   }));
+}
+
+export function signFieldMediaPaths(scope: FieldImageScope, bucket: string, paths: string[], signal?: AbortSignal) {
+  return signFieldMediaPathsInternal(scope, bucket, paths, signal, false);
+}
+
+function revalidateAttachmentGrantInBackground(scope: FieldImageScope, bucket: string, path: string, key: string) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const media = fieldMediaCache(scope);
+  if (media.urls.hasActive(key)) return;
+  void signFieldMediaPathsInternal(scope, bucket, [path], undefined, true).catch(() => {});
 }
 
 export function discardOtherFieldMediaActors(client: SupabaseClient, userId: string | null) {
@@ -312,6 +389,7 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
   const readOptions: FieldImageReadOptions | undefined = isMapBackgroundBucket(bucket)
     ? { timeoutMs: MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS, maxBytes: MAP_BACKGROUND_MAX_CACHE_BYTES }
     : undefined;
+  let cacheHit = false;
   try {
     const bytes = await raceAbort(
       cache.read(
@@ -321,6 +399,7 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
         async active => ({ blob: await download(active) }),
         async (_active, cachedBytes) => {
           if (!await verify(cachedBytes)) throw new CorruptedAttachmentBytes();
+          cacheHit = true;
         },
         preload,
         readOptions,
@@ -328,6 +407,11 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
       signal,
     );
     signal?.throwIfAborted();
+    if (cacheHit) {
+      // Non-blocking online SWR revalidation: evicts cached bytes only on explicit
+      // 401/403/omission while leaving offline/503/timeout hits intact.
+      revalidateAttachmentGrantInBackground(scope, bucket, path, key);
+    }
     return bytes;
   } catch (cause) {
     signal?.throwIfAborted();
