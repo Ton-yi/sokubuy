@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { PGlite } from '@electric-sql/pglite';
-import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import type { PGlite } from '@electric-sql/pglite';
 // @ts-expect-error -- existing untyped database fixture
-import { loadFieldTestBaseline } from '../scripts/field-test-database.mjs';
+import { openFullMigratedDatabase } from '../scripts/pglite-snapshot.mjs';
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);
 const target = '20261213020000_v050_nano_sql_perf_and_watermarks.sql';
 const verify = new URL('../database/verify-v050-nano-sql-perf-and-watermarks.sql', import.meta.url);
-const db = new PGlite({ extensions: { pgcrypto } });
+let db: PGlite;
 const judge = await readFile(verify);
 const [setup, ...sections] = judge.toString('utf8').split(/^-- case: /m);
 
@@ -36,19 +35,7 @@ test('nano migration exists, uses LF and has no UTF-8 BOM', async () => {
 });
 
 before(async () => {
-  await loadFieldTestBaseline(db);
-  for (const file of (await readdir(migrationDir)).filter(f => f.endsWith('.sql')).sort()) {
-    if (file === '20261110133632_optional_purchase_prices.sql') continue;
-    const sql = await readFile(new URL(file, migrationDir), 'utf8');
-    if (file === '20261111022807_stallrun_schedule_field_notifications.sql') {
-      // Install the real function and ACL only. Never install pg_cron or execute the bootstrap tick.
-      const definition = sql.match(/create or replace function private\.kick_field_push\(\)[\s\S]+?revoke all on function private\.kick_field_push\(\)[^;]+;/i);
-      assert.ok(definition, 'Historical scheduler definition missing');
-      await execute(definition[0], file);
-    } else {
-      await execute(sql, file);
-    }
-  }
+  db = await openFullMigratedDatabase();
   assert.match(setup, /^begin;/);
   assert.match(sections.at(-1) ?? '', /\brollback;\s*$/);
   await db.exec("set nano.local_pglite = 'yes'");
@@ -56,6 +43,7 @@ before(async () => {
 });
 
 after(async () => {
+  if (!db) return;
   try {
     await db.exec('rollback');
   } finally {

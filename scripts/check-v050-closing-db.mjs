@@ -1,27 +1,18 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
-import { PGlite } from '@electric-sql/pglite';
-import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
-import { loadFieldTestBaseline } from './field-test-database.mjs';
+import { readFile } from 'node:fs/promises';
+import { openFullMigratedDatabase } from './pglite-snapshot.mjs';
 
-const db = new PGlite({ extensions: { pgcrypto } });
 const migrations = new URL('../supabase/migrations/', import.meta.url);
-// Optional prices are already in the baseline. The push scheduler needs hosted pg_cron and pg_net.
-const skipped = new Set(['20261110133632_optional_purchase_prices.sql', '20261111022807_stallrun_schedule_field_notifications.sql']);
-let stage = 'baseline';
+let stage = 'migration encoding check';
+let db;
 
 try {
-  await loadFieldTestBaseline(db);
-  for (const file of (await readdir(migrations)).sort()) {
-    if (!file.endsWith('.sql') || skipped.has(file)) continue;
-    stage = file;
-    const raw = await readFile(new URL(file, migrations));
-    if (file === '20261210230000_v050_closing_media_and_location_guard.sql') {
-      assert.ok(!raw.includes(13), 'v0.5.0 closing SQL migration requires LF line endings.');
-      assert.ok(!raw.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'v0.5.0 closing SQL migration must omit the UTF-8 BOM.');
-    }
-    await db.exec(raw.toString('utf8'));
-  }
+  const closingMigration = '20261210230000_v050_closing_media_and_location_guard.sql';
+  const raw = await readFile(new URL(closingMigration, migrations));
+  assert.ok(!raw.includes(13), 'v0.5.0 closing SQL migration requires LF line endings.');
+  assert.ok(!raw.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'v0.5.0 closing SQL migration must omit the UTF-8 BOM.');
+  stage = 'open migrated database';
+  db = await openFullMigratedDatabase();
 
   stage = 'verify-v050-closing-media-and-location-guard.sql';
   const verifyBytes = await readFile(new URL('../database/verify-v050-closing-media-and-location-guard.sql', import.meta.url));
@@ -45,5 +36,5 @@ try {
   console.error(stage, error.code ?? '', error.message, error.detail ?? '', error.where ?? '');
   process.exitCode = 1;
 } finally {
-  await db.close();
+  if (db) await db.close();
 }
