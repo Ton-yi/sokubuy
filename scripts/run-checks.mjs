@@ -12,43 +12,46 @@ const domainTestFiles = readdirSync(join(projectRoot, 'tests'))
   .sort()
   .map(file => join('tests', file));
 
-function parseConcurrency() {
+function parseThreadBudget() {
   if (serial) return 1;
   const raw = Number.parseInt(process.env.SOKUBUY_CHECK_CONCURRENCY ?? '', 10);
   if (Number.isFinite(raw) && raw >= 1) return raw;
-  return Math.max(2, Math.min(availableParallelism(), 4));
+  return Math.max(2, Math.min(availableParallelism(), 6));
 }
 
-const testConcurrency = serial ? 1 : Math.max(2, Math.min(availableParallelism(), 4));
+const threadBudget = parseThreadBudget();
+const fieldIntegrationWorkers = serial ? 0 : (threadBudget >= 6 ? 2 : 1);
+const testConcurrency = serial ? 1 : (threadBudget >= 6 ? 3 : 2);
 
-// Ordered longest-processing-time first so critical-path suites start immediately
-// and short scripts fill remaining slots without tail stragglers.
+// Weighted thread-budget schedule so total active CPU threads never oversubscribe
+// a 4-vCPU CI runner. Timing-sensitive `check-large-map-performance-db` runs with
+// reserved CPU headroom (weight 2) after `typecheck` and `test` have launched.
 const CHECKS = [
-  { name: 'test:field:integration', args: ['scripts/check-field-integration.mjs'], needsSnapshot: false },
-  { name: 'test', args: ['--experimental-strip-types', '--test', `--test-concurrency=${testConcurrency}`, ...domainTestFiles], needsSnapshot: true },
-  { name: 'check-large-map-performance-db', args: ['scripts/check-large-map-performance-db.mjs'], needsSnapshot: false },
-  { name: 'typecheck', args: [tscEntry, '--noEmit'], needsSnapshot: false },
-  { name: 'test:event-maps', args: ['--experimental-strip-types', 'scripts/check-event-maps.mjs'], needsSnapshot: false },
-  { name: 'check-conflict-pt409', args: ['scripts/check-conflict-pt409.mjs'], needsSnapshot: false },
-  { name: 'test:access', args: ['scripts/check-access-passphrases.mjs'], needsSnapshot: false },
-  { name: 'check-activity-hall-delete', args: ['scripts/check-activity-hall-delete.mjs'], needsSnapshot: false },
-  { name: 'test:schema', args: ['scripts/check-schema.mjs'], needsSnapshot: false },
-  { name: 'check-v050-closing-db', args: ['scripts/check-v050-closing-db.mjs'], needsSnapshot: true },
-  { name: 'check-field-route-collinear-style', args: ['scripts/check-field-route-collinear-style.mjs'], needsSnapshot: true },
-  { name: 'test:platform-super-admin', args: ['scripts/check-platform-super-admin.mjs'], needsSnapshot: true },
-  { name: 'test:members', args: ['scripts/check-members.mjs'], needsSnapshot: false },
-  { name: 'test:field:notifications', args: ['scripts/check-field-notifications.mjs'], needsSnapshot: false },
-  { name: 'test:field:chat', args: ['scripts/check-field-chat.mjs'], needsSnapshot: false },
-  { name: 'test:team-maps', args: ['scripts/check-team-map-assets.mjs'], needsSnapshot: false },
-  { name: 'test:demand-import', args: ['--experimental-strip-types', 'scripts/check-demand-import.mjs'], needsSnapshot: false },
-  { name: 'test:optional-price-upgrade', args: ['scripts/check-optional-price-upgrade.mjs'], needsSnapshot: false },
-  { name: 'test:workspace', args: ['scripts/check-workspace.mjs'], needsSnapshot: false },
-  { name: 'test:bootstrap', args: ['scripts/check-bootstrap.mjs'], needsSnapshot: false },
-  { name: 'test:map-presets', args: ['scripts/check-map-draw-presets.mjs'], needsSnapshot: false },
-  { name: 'test:account-profile', args: ['scripts/check-account-profile.mjs'], needsSnapshot: false },
-  { name: 'test:field:operations', args: ['scripts/check-field-operations.mjs'], needsSnapshot: false },
-  { name: 'test:field:presence', args: ['scripts/check-field-presence.mjs'], needsSnapshot: false },
-  { name: 'test:field:deferrals', args: ['scripts/check-field-deferrals.mjs'], needsSnapshot: false },
+  { name: 'test:field:integration', args: ['scripts/check-field-integration.mjs'], needsSnapshot: false, weight: Math.min(threadBudget, 1 + fieldIntegrationWorkers) },
+  { name: 'typecheck', args: [tscEntry, '--noEmit'], needsSnapshot: false, weight: 1 },
+  { name: 'test', args: ['--experimental-strip-types', '--test', `--test-concurrency=${testConcurrency}`, ...domainTestFiles], needsSnapshot: true, weight: Math.min(threadBudget, testConcurrency) },
+  { name: 'check-large-map-performance-db', args: ['scripts/check-large-map-performance-db.mjs'], needsSnapshot: false, weight: Math.min(threadBudget, 2) },
+  { name: 'test:event-maps', args: ['--experimental-strip-types', 'scripts/check-event-maps.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'check-conflict-pt409', args: ['scripts/check-conflict-pt409.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:access', args: ['scripts/check-access-passphrases.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'check-activity-hall-delete', args: ['scripts/check-activity-hall-delete.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:schema', args: ['scripts/check-schema.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'check-v050-closing-db', args: ['scripts/check-v050-closing-db.mjs'], needsSnapshot: true, weight: 1 },
+  { name: 'check-field-route-collinear-style', args: ['scripts/check-field-route-collinear-style.mjs'], needsSnapshot: true, weight: 1 },
+  { name: 'test:platform-super-admin', args: ['scripts/check-platform-super-admin.mjs'], needsSnapshot: true, weight: 1 },
+  { name: 'test:members', args: ['scripts/check-members.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:field:notifications', args: ['scripts/check-field-notifications.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:field:chat', args: ['scripts/check-field-chat.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:team-maps', args: ['scripts/check-team-map-assets.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:demand-import', args: ['--experimental-strip-types', 'scripts/check-demand-import.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:optional-price-upgrade', args: ['scripts/check-optional-price-upgrade.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:workspace', args: ['scripts/check-workspace.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:bootstrap', args: ['scripts/check-bootstrap.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:map-presets', args: ['scripts/check-map-draw-presets.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:account-profile', args: ['scripts/check-account-profile.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:field:operations', args: ['scripts/check-field-operations.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:field:presence', args: ['scripts/check-field-presence.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'test:field:deferrals', args: ['scripts/check-field-deferrals.mjs'], needsSnapshot: false, weight: 1 },
 ];
 
 const activeChildren = new Set();
@@ -89,7 +92,6 @@ function runNode(name, args, env) {
 
 async function main() {
   const totalStart = performance.now();
-  const concurrency = parseConcurrency();
   const tempDir = mkdtempSync(join(tmpdir(), 'sokubuy-pglite-'));
   const snapshotPath = join(tempDir, 'full-migrated.tar');
 
@@ -122,20 +124,23 @@ async function main() {
   process.on('SIGTERM', handleSignal);
   process.on('exit', cleanupTempDir);
 
-  console.log(`Running ${CHECKS.length} verification checks (${serial ? 'serial' : `parallel x${concurrency}`})...`);
+  console.log(`Running ${CHECKS.length} verification checks (${serial ? 'serial' : `parallel budget=${threadBudget}`})...`);
 
   let snapshotReady = false;
   let snapshotError = null;
   const results = [];
   const remaining = [...CHECKS];
   let active = 0;
+  let usedThreads = 0;
 
   try {
-    // Build the immutable full-migration PGlite snapshot while respecting the concurrency budget.
+    // Build the immutable full-migration PGlite snapshot while respecting the thread budget.
     active++;
+    usedThreads++;
     const snapshotTask = runNode('pglite-snapshot', ['scripts/pglite-snapshot.mjs', snapshotPath], { ...process.env })
       .then(result => {
         active--;
+        usedThreads--;
         results.push(result);
         if (result.code === 0) {
           snapshotReady = true;
@@ -153,7 +158,9 @@ async function main() {
     await new Promise(resolveAll => {
       function nextRunnableIndex() {
         for (let i = 0; i < remaining.length; i++) {
-          if (!remaining[i].needsSnapshot || snapshotReady) return i;
+          const task = remaining[i];
+          if (task.needsSnapshot && !snapshotReady) continue;
+          if (usedThreads + task.weight <= threadBudget) return i;
         }
         return -1;
       }
@@ -169,16 +176,19 @@ async function main() {
             if (remaining[i].needsSnapshot) remaining.splice(i, 1);
           }
         }
-        while (active < concurrency) {
+        while (usedThreads < threadBudget) {
           const idx = nextRunnableIndex();
           if (idx === -1) break;
           const [task] = remaining.splice(idx, 1);
           active++;
+          usedThreads += task.weight;
           const env = { ...process.env };
           if (task.needsSnapshot && snapshotReady) env[FULL_SNAPSHOT_ENV] = snapshotPath;
           if (serial) env.SOKUBUY_FIELD_INTEGRATION_SERIAL = '1';
+          else env.SOKUBUY_FIELD_INTEGRATION_WORKERS = String(fieldIntegrationWorkers);
           runNode(task.name, task.args, env).then(result => {
             active--;
+            usedThreads -= task.weight;
             results.push(result);
             const sec = (result.durationMs / 1000).toFixed(1);
             if (result.code === 0) console.log(`  PASS ${result.name} (${sec}s)`);

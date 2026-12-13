@@ -21,9 +21,13 @@ const HEAVY_ROLLBACK_FIXTURES = new Set([
   'verify-field-completion-deferral-sync.sql',
 ]);
 const WORKER_SCRIPT = new URL('./field-integration-worker.mjs', import.meta.url);
-const MAX_HEAVY_WORKERS = process.env.SOKUBUY_FIELD_INTEGRATION_SERIAL === '1'
-  ? 0
-  : Math.max(1, Math.min(3, availableParallelism() - 1));
+function parseHeavyWorkerCount() {
+  if (process.env.SOKUBUY_FIELD_INTEGRATION_SERIAL === '1') return 0;
+  const raw = Number.parseInt(process.env.SOKUBUY_FIELD_INTEGRATION_WORKERS ?? '', 10);
+  if (Number.isFinite(raw) && raw >= 0) return Math.min(3, raw);
+  return Math.max(1, Math.min(2, availableParallelism() - 1));
+}
+const MAX_HEAVY_WORKERS = parseHeavyWorkerCount();
 const heavyQueue = [];
 const activeWorkers = new Set();
 const heavyPromises = [];
