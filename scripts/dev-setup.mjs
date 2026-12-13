@@ -18,7 +18,7 @@ try {
     run(command, args);
   } else console.log('The installed dependency tree matches the lockfile; skipping installation.');
   run(process.execPath, [join(projectRoot, 'scripts/dev-doctor.mjs')]);
-  for (const script of ['check', 'build']) {
+  for (const script of ['check', 'build:bundle']) {
     const [command, args] = npmInvocation(['run', script]);
     run(command, args);
   }

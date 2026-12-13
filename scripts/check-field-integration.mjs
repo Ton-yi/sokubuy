@@ -2,6 +2,8 @@ import { beforeConflictMigration } from './historical-conflict-fixture.mjs';
 /** Run the combined field schema and hosted-compatible rollback fixture locally. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
 import { normalizeProductName } from '../src/domain/product-names.ts';
 import { fieldBoothProductGroups } from '../src/lib/field-booth-todos.ts';
 import { loadFieldTestBaseline } from './field-test-database.mjs';
@@ -13,9 +15,94 @@ const db = new PGlite({ extensions: { pgcrypto } });
 const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 let stage = 'Supabase service doubles';
 
+const HEAVY_ROLLBACK_FIXTURES = new Set([
+  'verify-remove-field-booth.sql',
+  'verify-cjk-hangul-increment-split.sql',
+  'verify-field-completion-deferral-sync.sql',
+]);
+const WORKER_SCRIPT = new URL('./field-integration-worker.mjs', import.meta.url);
+const MAX_HEAVY_WORKERS = process.env.SOKUBUY_FIELD_INTEGRATION_SERIAL === '1'
+  ? 0
+  : Math.max(1, Math.min(3, availableParallelism() - 1));
+const heavyQueue = [];
+const activeWorkers = new Set();
+const heavyPromises = [];
+let firstWorkerError = null;
+
+function isStrictlyRollbackFixture(sql) {
+  const withoutLeadingComments = sql.replace(/^(?:\s*--[^\r\n]*\r?\n|\s)+/, '');
+  return /^begin\s*;/i.test(withoutLeadingComments) && /\brollback\s*;\s*$/i.test(sql.trimEnd());
+}
+
+function pumpHeavyQueue() {
+  if (firstWorkerError) return;
+  while (activeWorkers.size < MAX_HEAVY_WORKERS && heavyQueue.length > 0) {
+    const job = heavyQueue.shift();
+    const worker = new Worker(WORKER_SCRIPT, {
+      workerData: {
+        snapshot: job.snapshot,
+        stage: job.stage,
+        file: job.file,
+        sql: job.sql,
+      },
+      transferList: [job.snapshot.buffer],
+    });
+    activeWorkers.add(worker);
+    let settled = false;
+    const finish = (err, verification) => {
+      if (settled) return;
+      settled = true;
+      activeWorkers.delete(worker);
+      if (err) {
+        if (!firstWorkerError) firstWorkerError = err;
+        job.reject(err);
+      } else {
+        console.log(verification);
+        job.resolve();
+      }
+      pumpHeavyQueue();
+    };
+    worker.on('message', msg => {
+      if (msg?.ok) finish(null, msg.verification);
+      else finish(new Error(`${msg?.stage ?? job.stage} (${msg?.file ?? job.file}): ${msg?.error ?? 'Worker failed.'}`));
+    });
+    worker.on('error', err => finish(err));
+    worker.on('exit', code => {
+      if (!settled && code !== 0) {
+        finish(new Error(`${job.stage} (${job.file}): worker exited with code ${code}.`));
+      }
+    });
+  }
+}
+
+async function terminateHeavyWorkers() {
+  heavyQueue.length = 0;
+  await Promise.allSettled([...activeWorkers].map(worker => worker.terminate()));
+  activeWorkers.clear();
+}
+
 async function verify(file, sql) {
   stage = file;
-  const results = await db.exec(beforeConflictMigration(sql ?? await read('database/' + file)));
+  if (firstWorkerError) throw firstWorkerError;
+  const resolvedSql = beforeConflictMigration(sql ?? await read('database/' + file));
+  if (MAX_HEAVY_WORKERS > 0 && HEAVY_ROLLBACK_FIXTURES.has(file)) {
+    assert.ok(isStrictlyRollbackFixture(resolvedSql), `${file} must be strictly begin...rollback to offload.`);
+    const tar = await db.dumpDataDir('none');
+    const snapshot = new Uint8Array(await tar.arrayBuffer());
+    const jobStage = stage;
+    const promise = new Promise((resolve, reject) => {
+      const job = { snapshot, stage: jobStage, file, sql: resolvedSql, resolve, reject };
+      // Prioritize verify-remove-field-booth.sql (longest critical-path fixture) ahead of shorter fixtures.
+      if (file === 'verify-remove-field-booth.sql') heavyQueue.unshift(job);
+      else heavyQueue.push(job);
+    });
+    // Attach a no-op catch handler so background rejections never trigger unhandledRejection before drain.
+    promise.catch(() => {});
+    heavyPromises.push(promise);
+    pumpHeavyQueue();
+    return;
+  }
+  const results = await db.exec(resolvedSql);
   const verification = results.find(result => result.rows?.[0]?.verification)?.rows[0].verification;
   assert.ok(verification, 'Integration fixture must report success.');
   console.log(verification);
@@ -1196,9 +1283,13 @@ try {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }
+
+  stage = 'drain parallel heavy rollback fixtures';
+  await Promise.all(heavyPromises);
 } catch (error) {
   console.error(stage + ':', [error.message, error.detail, error.where].filter(Boolean).join('\n'));
   process.exitCode = 1;
 } finally {
+  await terminateHeavyWorkers();
   await db.close();
 }
