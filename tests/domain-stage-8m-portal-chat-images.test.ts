@@ -11,6 +11,7 @@ import {
   updateCustomerPortalLink, uploadCustomerPortalChatImage, type CustomerPortalLinkSummary,
 } from '../src/lib/customer-portal.ts';
 import { downloadFieldChatImage, loadFieldChat } from '../src/lib/field-chat.ts';
+import { clearFieldMediaCache } from '../src/lib/field-media-cache.ts';
 
 const VALID_TOKEN = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
 const TEAM_ID = '70000000-0000-4000-8000-000000000001';
@@ -291,6 +292,7 @@ test('field chat scopes both kinds of image and verifies the downloaded bytes', 
     } }) };
   } } });
   assert.deepEqual(new Uint8Array(await (await downloadFieldChatImage(client, scope, path)).arrayBuffer()), pngBytes);
+  await clearFieldMediaCache({ ...scope, client });
   bytes = new Uint8Array([1, 2, 3]);
   await assert.rejects(downloadFieldChatImage(client, scope, path), /图片/);
 });
