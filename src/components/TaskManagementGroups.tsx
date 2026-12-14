@@ -1,12 +1,12 @@
 import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
 import { ChevronRight, ExternalLink, Plus } from 'lucide-react';
-import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
-import { customerGroupKey } from '../lib/task-management-stage-8l.ts';
-import { normalizeCustomerName } from '../lib/customer-selection-memory.ts';
-import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { compareMapPrefixes } from '../domain/map-order.ts';
+import { hallBoothIndex } from '../lib/task-entry-booth.ts';
+import { buildDesktopTaskGroups } from '../lib/task-management-adaptive.ts';
+import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
-import { sortManagedTasks, taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
+import { taskBoothGroup, type ManagedTask } from '../lib/task-management.ts';
 import { taskEntryHallFilter, visibleTaskEntryHalls } from '../lib/task-management-filters.ts';
 import { isInteractiveRowTarget } from '../lib/task-management-ux.ts';
 import type { CollapsibleGroupEntry } from '../lib/task-management-collapse.ts';
@@ -19,30 +19,9 @@ export type TaskRenderMeta = {
   hideCustomerRow: boolean;
 };
 
-type CustomerGroup = { id: string; name: string; tasks: ManagedTask[] };
-type BoothGroup = {
-  id: string;
-  code: string;
-  boothName?: string | null;
-  boothInfoUrl?: string | null;
-  booth?: TaskEntryBooth;
-  joined: boolean;
-  unmatched: boolean;
-  customers: Map<string, CustomerGroup>;
-  count: number;
-  recorded: number;
-};
-type HallGroup = {
-  id: string;
-  name: string;
-  venueName: string;
-  hall?: TaskEntryHall;
-  booths: Map<string, BoothGroup>;
-  count: number;
-};
-type DayGroup = { day: string | null; halls: Map<string, HallGroup> };
-
+type DesktopGroups = ReturnType<typeof buildDesktopTaskGroups>;
 type Props = {
+  groups?: DesktopGroups;
   priorityMode?: EventPriorityMode;
   tasks: readonly ManagedTask[];
   catalog?: TaskEntryCatalog;
@@ -66,98 +45,9 @@ type Props = {
 
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
 
-function prefixRanges(booths: readonly TaskEntryBooth[]): string {
-  const prefixes = [...new Set(booths.map(booth => booth.prefix).filter(Boolean))].sort(compareMapPrefixes);
-  const ranges: string[] = [];
-  let first = '';
-  let last = '';
-  for (const prefix of prefixes) {
-    if (last && stepMapPrefix(last, 1) !== prefix) {
-      ranges.push(first === last ? first : `${first}–${last}`);
-      first = '';
-    }
-    first ||= prefix;
-    last = prefix;
-  }
-  if (last) ranges.push(first === last ? first : `${first}–${last}`);
-  return ranges.join('、');
-}
-
-function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean) {
-  const byDay = new Map<string | null, DayGroup>();
-  const catalogByBooth = new Map<string, { hall: TaskEntryHall; booth: TaskEntryBooth }>();
-  const catalogByMap = new Map<string, TaskEntryHall>();
-  const catalogByHall = new Map<string, TaskEntryHall | null>();
-  const taskGroups = new Map<string, readonly [string, string]>();
-
-  function getHall(day: string | null, name: string, venueName: string, hall?: TaskEntryHall): HallGroup {
-    let dayGroup = byDay.get(day);
-    if (!dayGroup) {
-      dayGroup = { day, halls: new Map() };
-      byDay.set(day, dayGroup);
-    }
-    const id = JSON.stringify([day, hall?.id ?? null, venueName, name]);
-    let hallGroup = dayGroup.halls.get(id);
-    if (!hallGroup) {
-      hallGroup = { id, name, venueName, hall, booths: new Map(), count: 0 };
-      dayGroup.halls.set(id, hallGroup);
-    }
-    return hallGroup;
-  }
-
-  for (const hall of halls) {
-    if (showEmptyHalls) getHall(hall.day, hall.name, hall.venueName, hall);
-    if (hall.mapId) catalogByMap.set(hall.mapId, hall);
-    const key = JSON.stringify([hall.day, taskEntryHallFilter(hall)]);
-    catalogByHall.set(key, catalogByHall.has(key) ? null : hall);
-    for (const booth of hall.booths) catalogByBooth.set(booth.id, { hall, booth });
-  }
-
-  for (const task of [...tasks].sort(sortManagedTasks)) {
-    const { row } = task;
-    const day = row.eventDay ?? null;
-    const location = catalogByBooth.get(row.joinedBoothIds?.[0] ?? row.eventBoothId);
-    const applied = location?.hall ?? catalogByMap.get(row.eventMapId)
-      ?? catalogByHall.get(JSON.stringify([day, taskHallFilter(row)])) ?? undefined;
-    const hall = getHall(day, applied?.name ?? row.hallName, applied?.venueName ?? row.venueName, applied);
-    hall.count += 1;
-    const boothId = JSON.stringify([hall.id, row.eventBoothId || row.taskId]);
-    let booth = hall.booths.get(boothId);
-    if (!booth) {
-      booth = { id: boothId, code: row.boothCode, boothName: row.boothName, booth: location?.booth,
-        joined: !!row.joinedBoothIds, unmatched: row.boothIsMapped === false,
-        customers: new Map(), count: 0, recorded: 0 };
-      hall.booths.set(boothId, booth);
-    }
-    if (!booth.boothName && row.boothName) booth.boothName = row.boothName;
-    if (!booth.boothInfoUrl) {
-      // 任务行带有 boothInfoUrl 栏位时以任务行为准（含显式清空的 null），不回退目录；
-      // 仅旧资料缺少该栏位时才回退目录，合摊使用合摊记录而不是第一半摊。
-      const resolved = Object.hasOwn(row, 'boothInfoUrl') ? resolveBoothInfoUrl(row)
-        : resolveBoothInfoUrl(row) ?? resolveBoothInfoUrl(row.joinedBoothIds ? location?.booth.joinedBooth : location?.booth);
-      if (resolved) booth.boothInfoUrl = resolved;
-    }
-    booth.count += 1;
-    if (task.state.resultStatus !== 'not_recorded') booth.recorded += 1;
-    const customerId = JSON.stringify([booth.id, customerGroupKey(row)]);
-    let customer = booth.customers.get(customerId);
-    if (!customer) {
-      customer = { id: customerId, name: normalizeCustomerName(row.customerName), tasks: [] };
-      booth.customers.set(customerId, customer);
-    }
-    customer.tasks.push(task);
-    taskGroups.set(row.taskId, [boothId, customerId]);
-  }
-
-  const days = [...byDay.values()].sort((a, b) => (a.day ?? '\uffff').localeCompare(b.day ?? '\uffff'));
-  return { days, taskGroups };
-}
-
-/** \u4e0e\u6e32\u67d3\u4f7f\u7528\u540c\u4e00\u5206\u7ec4\u903b\u8f91\uff0c\u5217\u51fa\u5f53\u524d\u53ef\u6298\u53e0\u7684\u644a\u4f4d\u53ca\u5176\u5ba2\u6237\u5206\u7ec4\u3002 */
-export function collectDesktopCollapsibleGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean,
-  hideCustomerRows = false): CollapsibleGroupEntry[] {
+export function collectDesktopCollapsibleGroups(groups: DesktopGroups, hideCustomerRows = false): CollapsibleGroupEntry[] {
   const entries: CollapsibleGroupEntry[] = [];
-  for (const day of buildGroups(tasks, halls, showEmptyHalls).days) {
+  for (const day of groups.days) {
     for (const hall of day.halls.values()) {
       for (const booth of hall.booths.values()) {
         entries.push({ id: booth.id, customerIds: hideCustomerRows ? undefined : [...booth.customers.keys()] });
@@ -167,11 +57,11 @@ export function collectDesktopCollapsibleGroups(tasks: readonly ManagedTask[], h
   return entries;
 }
 
-export default function TaskManagementGroups({ priorityMode = 'three_tier', tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
+export default function TaskManagementGroups({ groups, priorityMode = 'three_tier', tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
   showEmptyHalls = true, hideCustomerRows = false, activeTaskId, activeBoothId, lockedDays,
   onSelectBooth, onQuickAddBooth, onAddHall, collapsed: controlledCollapsed, onCollapsedChange }: Props) {
-  const { days, taskGroups } = useMemo(() => buildGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
-    [tasks, catalog, selectedDay, selectedHall, showEmptyHalls]);
+  const { days, taskGroups } = useMemo(() => groups ?? buildDesktopTaskGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
+    [groups, tasks, catalog, selectedDay, selectedHall, showEmptyHalls]);
   const [internalCollapsed, setInternalCollapsed] = useState<Set<string>>(() => new Set());
   const collapsed = controlledCollapsed ?? internalCollapsed;
   const updateCollapsed = onCollapsedChange ?? setInternalCollapsed;
@@ -221,7 +111,7 @@ export default function TaskManagementGroups({ priorityMode = 'three_tier', task
       {[...halls.values()].sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)).map(hall => {
         const hallLabel = [hall.venueName, hall.name].filter(Boolean).join(' · ') || '未指定展厅';
         const appliedHall = hall.hall;
-        const prefixes = appliedHall && prefixRanges(appliedHall.booths);
+        const prefixes = appliedHall && hallBoothIndex(appliedHall.booths).prefixRanges;
         const canAddAtHall = appliedHall && appliedHall.canAdd !== false && !lockedDays?.includes(appliedHall.day);
         const emptyHallStatus = appliedHall?.booths.length ? '暂无任务'
           : appliedHall?.mapId ? '地图无摊位' : appliedHall ? '未套用地图' : '暂无任务';

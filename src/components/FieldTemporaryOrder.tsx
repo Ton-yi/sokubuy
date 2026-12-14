@@ -21,7 +21,7 @@ import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldInteger } from '../lib/field-money.ts';
-import { loadTaskEntryCatalog } from '../lib/task-entry.ts';
+import { loadTaskEntryBoothMeta, loadTaskEntryCatalog } from '../lib/task-entry.ts';
 import {
   buildFieldBoothCatalogScopeKey,
   extractBoothMetaFromCatalog,
@@ -86,6 +86,20 @@ async function readConsistentFieldBoothMeta(
   fallbackMeta: FieldBoothExistingMeta,
   signal: AbortSignal,
 ): Promise<{ revision: string; existing: FieldBoothExistingMeta } | null> {
+  const point = await withFieldRequestDeadline(signal, deadline => loadTaskEntryBoothMeta(scope, targetBoothId, deadline));
+  if (point) {
+    const { booth, revision } = point;
+    const selected = booth.joinedBooth?.id === targetBoothId ? booth.joinedBooth : booth;
+    return {
+      revision,
+      existing: {
+        boothName: fallbackMeta.boothName || selected.boothName?.trim() || null,
+        boothInfoUrl: fallbackMeta.boothInfoUrl || resolveBoothInfoUrl(selected),
+        hasCatalogImages: fallbackMeta.hasCatalogImages || !!selected.catalogImages?.length || !!selected.note?.images.length,
+      },
+    };
+  }
+  // Legacy servers lack the atomic point RPC. Bracket their catalog with revision checks.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const snapBefore = await withFieldRequestDeadline(signal, deadline =>
       loadFieldOperations(scope.client, scope.teamId, scope.eventId, deadline, scope.userId));
@@ -194,8 +208,10 @@ export default function FieldTemporaryOrder({
     });
   }, [activity.map.units, boothCode, joinedBooths, aiMatchedJoinedId]);
 
-  const [boothId, setBoothId] = useState(booths.find(booth => booth.code === boothCode)?.id ?? '');
-  const currentBoothId = booths.some(booth => booth.id === boothId) ? boothId : '';
+  const [boothId, setBoothId] = useState(() => booths.find(booth => booth.code === boothCode)?.id ?? '');
+  const availableIds = useMemo(() => new Set(booths.map(booth => booth.id)), [booths]);
+  const boothOptions = useMemo(() => booths.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>), [booths]);
+  const currentBoothId = availableIds.has(boothId) ? boothId : '';
   const scope = useMemo(() => ({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const boothWriter = useMemo(() => createBoothManagementWriter(scope), [scope]);
   const quickPresets = useTeamProductQuickPresets(scope);
@@ -286,7 +302,7 @@ export default function FieldTemporaryOrder({
       },
     ],
     resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) => resolveFieldTempBoothStateForAi({
-      booths: activity.map.units.map(unit => ({ id: unit.id, code: unit.code })),
+      booths: activity.map.units,
       joinedBooths,
       boothMetaIndex,
       activeEventDay: activity.eventDay ?? null,
@@ -363,7 +379,7 @@ export default function FieldTemporaryOrder({
     const notices: string[] = [];
 
     const matchResult = matchFieldTempTargetBooth({
-      units: activity.map.units.map(unit => ({ id: unit.id, code: unit.code })),
+      units: activity.map.units,
       joinedBooths,
       payload,
       activeEventDay: activity.eventDay ?? null,
@@ -738,7 +754,7 @@ export default function FieldTemporaryOrder({
           clearPendingBoothMeta();
           setError('');
         }} required>
-          <option value="">选择摊位</option>{booths.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>)}
+          <option value="">选择摊位</option>{boothOptions}
         </select></label>
         {boothId && !currentBoothId && <p className="field-notice" role="status">选中的摊位已更新，请重新选择。可从地图打开合摊后追加订单。</p>}
 

@@ -29,7 +29,7 @@ import type { FieldSavedRoute } from './field-route-library.ts';
 import type { FieldSyncWatermarks } from './field-sync-watermarks.ts';
 import type { TaskActivityEntry, TaskActivityKind } from './field-task-activity-log.ts';
 import type { FieldTaskComment } from './field-task-comments.ts';
-import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from './task-entry.ts';
+import { taskBoothMetadata, type SparseTaskEntryCatalog, type TaskEntryCatalog, type TaskEntryJoinedBooth } from './task-entry.ts';
 import { formatJoinedBoothCode } from './task-entry-booth.ts';
 import type { PrivateRehearsal } from './private-rehearsal.ts';
 import {
@@ -514,9 +514,30 @@ export function createRehearsalSupabaseClient(options?: {
 
   const refreshCatalogImages = Boolean(privateDataset);
   const initialHydrated = hydratePersistedState(safeReadRaw(), createInitial, refreshCatalogImages);
-  let state = initialHydrated.state;
+  // The real catalog keeps booth metadata after the last demand is removed.
+  type RetainedBooth = ReturnType<typeof taskBoothMetadata> & {
+    id: string; code: string; boothIds?: [string, string]; boothCodes?: [string, string];
+  };
+  let state: RehearsalPersistedState & { retainedBooths?: Record<string, RetainedBooth> } = initialHydrated.state;
   let loadedStorageRaw = initialHydrated.raw;
   const blobCache = new Map<string, Blob>();
+  // Fixture SVGs are embedded for offline use. Keep them in storage, but return
+  // short, reusable image references just like the member RPCs return paths.
+  const fixtureUrls = new Map<string, string>();
+  function catalogImageRefs(images: CloudDemandTask['catalogImages']) {
+    if (!images || typeof URL.createObjectURL !== 'function') return images;
+    const prefix = 'data:image/svg+xml;charset=utf-8,';
+    return images.map(image => {
+      if (!image.url?.startsWith(prefix)) return image;
+      let url = fixtureUrls.get(image.url);
+      if (!url) {
+        const svg = decodeURIComponent(image.url.slice(prefix.length));
+        url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+        fixtureUrls.set(image.url, url);
+      }
+      return { ...image, url };
+    });
+  }
   const channels = new Set<MockRealtimeChannel>();
 
   const hallById = new Map(meta.halls.map(h => [h.hallId, h]));
@@ -619,6 +640,7 @@ export function createRehearsalSupabaseClient(options?: {
     if (!taskState) return clone(task);
     return clone({
       ...task,
+      catalogImages: catalogImageRefs(task.catalogImages),
       taskVersion: taskState.version,
       executionStatus: taskState.executionStatus,
       resultStatus: taskState.resultStatus,
@@ -919,66 +941,108 @@ export function createRehearsalSupabaseClient(options?: {
     };
   }
 
-  function buildTaskEntryCatalog(): TaskEntryCatalog {
-    const halls: TaskEntryHall[] = meta.halls.map(hall => {
-      const hallTasks = state.tasks.filter(t => t.eventMapId === hall.mapId);
-      const joined = fieldJoinedBooths(hall.map, hallTasks);
-      const joinedByHalfId = new Map<string, ReturnType<typeof fieldJoinedBooths> extends Map<string, infer V> ? V : never>();
-      for (const jb of joined.values()) {
-        joinedByHalfId.set(jb.halves[0].id, jb);
-        joinedByHalfId.set(jb.halves[1].id, jb);
-      }
+  type Hall = RehearsalDatasetMeta['halls'][number];
+  type Unit = Hall['map']['units'][number];
+  const units = new Map<string, { hall: Hall; unit: Unit }>();
+  const ordered = new Map<string, Unit[]>();
+  for (const hall of meta.halls) {
+    for (const unit of hall.map.units) units.set(unit.id, { hall, unit });
+  }
 
-      const booths: TaskEntryBooth[] = hall.map.units.map(unit => {
-        const unitTasks = hallTasks.filter(t => t.eventBoothId === unit.id);
-        const jb = joinedByHalfId.get(unit.id);
-        const jbTasks = jb ? hallTasks.filter(t => t.eventBoothId === jb.id) : [];
-        const sample = unitTasks[0];
-        const jbSample = jbTasks[0];
-        return {
-          id: unit.id,
-          code: unit.code,
-          prefix: unit.prefix,
-          number: unit.number,
-          suffix: unit.suffix,
-          cellId: unit.cellId,
-          hasIndependentTasks: unitTasks.length > 0,
-          ...(sample?.boothName ? { boothName: sample.boothName } : {}),
-          ...(sample?.boothInfoUrl ? { boothInfoUrl: sample.boothInfoUrl } : {}),
-          ...(sample?.boothTaskNote ? { note: clone(sample.boothTaskNote) } : {}),
-          ...(sample?.catalogImages ? { catalogImages: clone(sample.catalogImages) } : {}),
-          ...(jb ? {
-            joinedBooth: {
-              id: jb.id,
-              code: jb.code,
-              boothIds: [jb.halves[0].id, jb.halves[1].id],
-              boothCodes: [jb.halves[0].code, jb.halves[1].code],
-              hasTasks: jbTasks.length > 0,
-              ...(jbSample?.boothName ? { boothName: jbSample.boothName } : {}),
-              ...(jbSample?.boothTaskNote ? { note: clone(jbSample.boothTaskNote) } : {}),
-              ...(jbSample?.catalogImages ? { catalogImages: clone(jbSample.catalogImages) } : {}),
-            },
-          } : {}),
-        };
-      });
-      return {
-        id: hall.hallId,
-        day: hall.eventDay,
-        name: hall.hallName,
-        venueName: hall.venueName,
-        mapId: hall.mapId,
-        numbering: hall.numbering,
-        canAdd: true,
-        booths,
+  function publishedUnits(hall: Hall) {
+    let sorted = ordered.get(hall.mapId);
+    if (!sorted) {
+      const compare = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1;
+      sorted = [...hall.map.units].sort((a, b) => compare(a.prefix, b.prefix) || a.number - b.number
+        || compare(a.suffix, b.suffix) || compare(a.id, b.id));
+      ordered.set(hall.mapId, sorted);
+    }
+    return sorted;
+  }
+
+  function physical({ id, code, prefix, number, suffix, cellId }: Unit) {
+    return { id, code, prefix, number, suffix, cellId };
+  }
+
+  function retainBoothMetadata(ids: Set<string>) {
+    for (const row of state.tasks) {
+      if (!ids.has(row.taskId) || row.boothIsMapped === false) continue;
+      const retained = state.retainedBooths ??= {};
+      retained[row.eventBoothId] = {
+        id: row.eventBoothId, code: row.boothCode, boothIds: row.joinedBoothIds, boothCodes: row.joinedBoothCodes,
+        ...taskBoothMetadata([row]), existingProducts: [],
       };
+    }
+  }
+
+  function boothRows(target?: string) {
+    const groups = new Map<string, CloudDemandTask[]>();
+    const joinedByHalf = new Map<string, CloudDemandTask>();
+    const retainedPairs = new Map<string, TaskEntryJoinedBooth>();
+    for (const booth of Object.values(state.retainedBooths ?? {})) {
+      const { boothIds, boothCodes } = booth;
+      if (boothIds && boothCodes) {
+        for (const id of boothIds) retainedPairs.set(id, { ...booth, boothIds, boothCodes, hasTasks: false });
+      }
+    }
+    for (const row of state.tasks) {
+      if (row.boothIsMapped === false) continue;
+      if (target && row.eventBoothId !== target && !row.joinedBoothIds?.includes(target)) continue;
+      const rows = groups.get(row.eventBoothId);
+      if (rows) rows.push(row);
+      else groups.set(row.eventBoothId, [row]);
+      if (row.joinedBoothIds) for (const id of row.joinedBoothIds) joinedByHalf.set(id, row);
+    }
+    function metadata(id: string, forResponse = true) {
+      const rows = groups.get(id) ?? [];
+      const pair = joinedByHalf.get(id);
+      const ids = pair?.joinedBoothIds;
+      const left = ids && units.get(ids[0]), right = ids && units.get(ids[1]);
+      const joinedBooth: TaskEntryJoinedBooth | undefined = pair && ids && left && right ? {
+        id: pair.eventBoothId, code: pair.boothCode, boothIds: ids, boothCodes: [left.unit.code, right.unit.code],
+        hasTasks: true, ...taskBoothMetadata(groups.get(pair.eventBoothId)!),
+      } : retainedPairs.get(id);
+      const retained = state.retainedBooths?.[id];
+      const info = rows.length || !retained ? taskBoothMetadata(rows) : {
+        boothName: retained.boothName, boothInfoUrl: retained.boothInfoUrl, boothURL: retained.boothURL,
+        catalogImages: retained.catalogImages, existingProducts: [], ...(retained.note && { note: retained.note }),
+      };
+      if (forResponse) {
+        info.catalogImages = catalogImageRefs(info.catalogImages) ?? [];
+        if (joinedBooth) joinedBooth.catalogImages = catalogImageRefs(joinedBooth.catalogImages);
+      }
+      return { id, hasIndependentTasks: !!rows.length, ...info, ...(joinedBooth && { joinedBooth }) };
+    }
+    return { groups, joinedByHalf, retainedPairs, metadata };
+  }
+
+  function buildSparseCatalog(): SparseTaskEntryCatalog {
+    const { groups, joinedByHalf, retainedPairs, metadata } = boothRows();
+    const halls: SparseTaskEntryCatalog['halls'] = meta.halls.map(hall => ({
+      id: hall.hallId, day: hall.eventDay, name: hall.hallName, venueId: hall.venueId, venueName: hall.venueName,
+      mapId: hall.mapId, templateVersionId: hall.templateVersionId, boothCount: hall.map.units.length,
+      numbering: hall.numbering, activeBooths: [],
+      canAdd: !state.finalized && !state.frozenDays.includes(hall.eventDay) && hall.map.units.length > 0,
+    }));
+    const byMap = new Map(halls.map(h => [h.mapId, h]));
+    for (const id of [...new Set([...groups.keys(), ...joinedByHalf.keys(), ...retainedPairs.keys(), ...Object.keys(state.retainedBooths ?? {})])].sort()) {
+      const unit = units.get(id);
+      if (unit) byMap.get(unit.hall.mapId)!.activeBooths.push(metadata(id));
+    }
+    return clone({ days: [...meta.eventDays], halls, canAdd: halls.some(h => h.canAdd),
+      customers: [...new Set(state.tasks.map(t => t.customerName.trim()).filter(Boolean))].sort() });
+  }
+
+  function buildTaskEntryCatalog(): TaskEntryCatalog {
+    const sparse = buildSparseCatalog();
+    const halls = sparse.halls.map(({ activeBooths, numbering, ...hall }) => {
+      const active = new Map(activeBooths.map(b => [b.id, b]));
+      const booths = publishedUnits(hallByMapId.get(hall.mapId!)!).map(unit => ({
+        ...physical(unit), hasIndependentTasks: false, ...taskBoothMetadata([]), ...active.get(unit.id),
+      }));
+      return { ...hall, numbering: numbering ?? undefined, booths };
     });
-    const customers = [...new Set(state.tasks.map(t => t.customerName).filter(Boolean))];
-    return {
-      days: [...meta.eventDays],
-      halls,
-      customers,
-      canAdd: true,
-    };
+    return { ...sparse, halls };
   }
 
   function buildDeferralSnapshot(): FieldDeferralSnapshot {
@@ -1271,6 +1335,7 @@ export function createRehearsalSupabaseClient(options?: {
 
         if (action.type === 'remove') {
           const removeSet = new Set(taskIds);
+          retainBoothMetadata(removeSet);
           state.tasks = state.tasks.filter(t => !removeSet.has(t.taskId));
           state.taskStates = state.taskStates.filter(s => !removeSet.has(s.taskId));
           changedCount = removeSet.size;
@@ -2792,6 +2857,33 @@ export function createRehearsalSupabaseClient(options?: {
         return { data: { entries: clone(entries), nextBefore: null }, error: null };
       }
 
+      case 'task_entry_catalog_sparse':
+      case 'get_event_map_booth_dictionary':
+      case 'task_entry_booth_meta': {
+        if (args.p_team_id !== meta.teamId || args.p_event_id !== meta.eventId) {
+          return { data: null, error: { code: '42501', message: 'This activity is unavailable.' } };
+        }
+        if (name === 'task_entry_catalog_sparse') return { data: buildSparseCatalog(), error: null };
+        if (name === 'get_event_map_booth_dictionary') {
+          if (!Array.isArray(args.p_map_ids) || args.p_map_ids.some(id => !hallByMapId.has(id))) {
+            return { data: null, error: { code: '42501', message: 'Map is unavailable.' } };
+          }
+          const data = [...new Set<string>(args.p_map_ids)].map(mapId => {
+            const hall = hallByMapId.get(mapId)!;
+            return { mapId, templateVersionId: hall.templateVersionId,
+              booths: publishedUnits(hall).map(u => [u.id, u.code, u.prefix, u.number, u.suffix, u.cellId]) };
+          });
+          return { data, error: null };
+        }
+        const requested = String(args.p_booth_id);
+        const id = state.tasks.find(t => t.eventBoothId === requested && t.joinedBoothIds)?.joinedBoothIds?.[0] ?? state.retainedBooths?.[requested]?.boothIds?.[0] ?? requested;
+        const target = units.get(id);
+        if (!target) return { data: null, error: { code: '42501', message: 'Booth is unavailable.' } };
+        const booth = { ...physical(target.unit), ...boothRows(id).metadata(id) };
+        return { data: { revision: String(state.revision), day: target.hall.eventDay,
+          mapId: target.hall.mapId, booth: clone(booth) }, error: null };
+      }
+
       case 'task_entry_catalog': {
         return { data: buildTaskEntryCatalog(), error: null };
       }
@@ -2818,37 +2910,37 @@ export function createRehearsalSupabaseClient(options?: {
         if (!command || !Array.isArray(command.items) || !command.items.length) {
           return { data: null, error: { code: '22023', message: 'Invalid task entry payload.' } };
         }
-        let targetHall = meta.halls[0];
-        let boothCode = 'A-02a';
+        const target = units.get(command.boothId);
+        if (!target) return { data: null, error: { code: '42501', message: 'Booth is unavailable.' } };
+        const { unit, hall: targetHall } = target;
+        let boothCode = unit.code;
         let eventBoothId = command.boothId;
         let joinedBoothIds: [string, string] | undefined;
         let joinedBoothCodes: [string, string] | undefined;
-
-        for (const hall of meta.halls) {
-          const unit = hall.map.units.find(u => u.id === command.boothId);
-          if (unit) {
-            targetHall = hall;
-            boothCode = unit.code;
-            if (command.joinedBoothId) {
-              const partner = hall.map.units.find(u => u.id === command.joinedBoothId);
-              if (partner) {
-                const pair = [unit, partner].sort((a, b) => a.number - b.number || a.suffix.localeCompare(b.suffix));
-                boothCode = formatJoinedBoothCode(pair[0], pair[1]);
-                joinedBoothIds = [pair[0].id, pair[1].id];
-                joinedBoothCodes = [pair[0].code, pair[1].code];
-                const existingJoined = state.tasks.find(t =>
-                  t.eventMapId === hall.mapId
-                  && t.joinedBoothIds?.length === 2
-                  && ((t.joinedBoothIds[0] === pair[0].id && t.joinedBoothIds[1] === pair[1].id)
-                    || (t.joinedBoothIds[0] === pair[1].id && t.joinedBoothIds[1] === pair[0].id)),
-                );
-                eventBoothId = existingJoined?.eventBoothId ?? generateUuid();
-              }
-            }
-            break;
+        const physicalInfo = boothRows(unit.id).metadata(unit.id, false);
+        if (command.joinedBoothId) {
+          const partner = units.get(command.joinedBoothId);
+          if (!partner || partner.hall !== targetHall || partner.unit.id === unit.id || partner.unit.cellId !== unit.cellId) {
+            return { data: null, error: { code: '22023', message: 'Invalid booth pair.' } };
           }
+          const pair = [unit, partner.unit].sort((a, b) => a.number - b.number || a.suffix.localeCompare(b.suffix));
+          boothCode = formatJoinedBoothCode(pair[0], pair[1]);
+          joinedBoothIds = [pair[0].id, pair[1].id];
+          joinedBoothCodes = [pair[0].code, pair[1].code];
+          eventBoothId = physicalInfo.joinedBooth?.id ?? generateUuid();
         }
-
+        const previous = joinedBoothIds ? physicalInfo.joinedBooth : physicalInfo;
+        const addedImages = (command.boothNote?.images ?? []).map((path, i) => ({ path, url: '', alt: `品书图 ${i + 1}` }));
+        const boothInfoUrl = command.boothInfoUrl === undefined ? previous?.boothInfoUrl ?? null : command.boothInfoUrl;
+        const shared = {
+          boothName: command.boothName ?? previous?.boothName ?? null, boothInfoUrl, boothURL: boothInfoUrl,
+          catalogImages: [...(previous?.catalogImages ?? []), ...addedImages],
+          boothTaskNote: command.boothNote ? {
+            text: command.boothNote.text, images: [...(previous?.note?.images ?? []), ...addedImages],
+            version: nextRevisionString(previous?.note?.version ?? '0'),
+          } : previous?.note,
+        };
+        for (const row of state.tasks) if (row.eventBoothId === eventBoothId) Object.assign(row, shared);
         const createdIds: string[] = [];
         for (const item of command.items) {
           const taskId = item.taskId || generateUuid();
@@ -2865,9 +2957,7 @@ export function createRehearsalSupabaseClient(options?: {
             venueName: targetHall.venueName,
             hallName: targetHall.hallName,
             boothCode,
-            boothName: command.boothName ?? null,
-            boothInfoUrl: command.boothInfoUrl ?? null,
-            boothURL: null,
+            ...shared,
             boothIsMapped: true,
             sourceType: 'manual',
             customerRef: 'REHEARSAL-' + taskId.slice(0, 6),
@@ -2878,14 +2968,12 @@ export function createRehearsalSupabaseClient(options?: {
             maxUnitPriceMinor: item.maxUnitPriceMinor,
             referenceUnitPriceMinor: item.referenceUnitPriceMinor,
             priority: command.priority ?? 'normal',
-            catalogImages: (command.boothNote?.images ?? []).map((path, i) => ({ path, url: '', alt: `品书图 ${i + 1}` })),
             productImages: (item.images ?? []).map((path, i) => ({ path, url: '', alt: `商品图 ${i + 1}` })),
             note: item.orderNote?.text || null,
             ...(item.orderNote?.images?.length
               ? { orderNoteImages: item.orderNote.images.map((path, i) => ({ path, url: '', alt: `订单备注图 ${i + 1}` })) }
               : {}),
             boothCustomerNote: null,
-            ...(command.boothNote ? { boothTaskNote: { text: command.boothNote.text, images: [], version: '1' } } : {}),
             executionStatus: 'assigned',
             resultStatus: 'not_recorded',
           });
@@ -2912,6 +3000,7 @@ export function createRehearsalSupabaseClient(options?: {
           boothName?: string | null;
           boothInfoUrl?: string | null;
           boothNote?: { text: string };
+          catalogImages?: string[];
           items?: {
             taskId: string;
             version: string;
@@ -2928,11 +3017,16 @@ export function createRehearsalSupabaseClient(options?: {
         for (const task of state.tasks) {
           if (task.eventBoothId === command?.boothId) {
             if (command.boothName !== undefined) task.boothName = command.boothName;
-            if (command.boothInfoUrl !== undefined) task.boothInfoUrl = command.boothInfoUrl;
-            if (command.boothNote !== undefined) {
+            if (command.boothInfoUrl !== undefined) task.boothURL = task.boothInfoUrl = command.boothInfoUrl;
+            if (command.catalogImages) {
+              const existing = task.catalogImages;
+              task.catalogImages = command.catalogImages.map((path, i) =>
+                existing?.find(image => (image.path || image.url) === path || fixtureUrls.get(image.url) === path) ?? { path, url: '', alt: `品书图 ${i + 1}` });
+            }
+            if (command.boothNote || command.catalogImages) {
               task.boothTaskNote = {
-                text: command.boothNote.text,
-                images: task.boothTaskNote?.images ?? [],
+                text: command.boothNote?.text ?? task.boothTaskNote?.text ?? '',
+                images: (command.catalogImages ? task.catalogImages : task.boothTaskNote?.images) ?? [],
                 version: nextRevisionString(task.boothTaskNote?.version ?? '0'),
               };
             }
@@ -2976,6 +3070,7 @@ export function createRehearsalSupabaseClient(options?: {
         };
         if (!command) return { data: null, error: { code: '22023', message: 'Missing location command.' } };
         const ids = new Set(command.items.map(i => i.taskId));
+        if (command.type === 'remove' || command.type === 'relocate' || command.boothCode) retainBoothMetadata(ids);
         if (command.type === 'remove') {
           state.tasks = state.tasks.filter(t => !ids.has(t.taskId));
           state.taskStates = state.taskStates.filter(s => !ids.has(s.taskId));
@@ -3397,6 +3492,8 @@ export function createRehearsalSupabaseClient(options?: {
     reset() {
       resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
       blobCache.clear();
+      for (const url of fixtureUrls.values()) URL.revokeObjectURL(url);
+      fixtureUrls.clear();
       state = createInitial();
       loadedStorageRaw = null;
     },

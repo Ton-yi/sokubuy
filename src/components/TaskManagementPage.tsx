@@ -7,28 +7,27 @@ import {
 import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../domain/priority.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import {
-  BoothManagementConflictError, createBoothManagementWriter, createTaskRefreshCoordinator, isTaskCatalogVisible,
+  BoothManagementConflictError, createBoothManagementWriter, createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges,
   type BoothManagementDraft, type ManagedTaskSaveMeta,
 } from '../lib/booth-management.ts';
-import { mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
+import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
 import { taskBoothPhoto } from '../lib/field-task-images.ts';
-import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAssigneeSelection } from './useAssigneeSelection.ts';
 import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
 import { saveTaskLocation, type PurchaseDeletionHandling } from '../lib/field-task-location.ts';
 import {
   buildTaskRemoveCommand, chunkLocationItems, classifyTasksForDeletion, countCustomerTaskFrequencies, summarizeTransactedDeleteTask,
 } from '../lib/task-management-stage-8l.ts';
-import {
-  classifyBoothSaveCatalogImpact, classifyTaskDeletionCatalogImpact, classifyTaskEntryCatalogImpact, shouldEagerlyLoadTaskCatalog,
-} from '../lib/task-catalog-throttle.ts';
+import { shouldEagerlyLoadTaskCatalog } from '../lib/task-catalog-throttle.ts';
+import { catalogLookupIndex } from '../lib/task-entry-booth.ts';
 import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import { operationId } from '../lib/id.ts';
 import { loadEventDays } from '../lib/map-management.ts';
 import type { EventMember } from '../lib/member-operations.ts';
-import { createTaskEntryWriter, loadTaskEntryCatalog, TaskEntryConflictError,
+import { createTaskEntryWriter, loadTaskEntryCatalog, patchTaskEntryCatalog, TaskEntryConflictError,
   type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall } from '../lib/task-entry.ts';
 import {
   loadManagedTasks, managedTaskStatus, sortManagedTasks, summarizeManagedTasks, taskBoothGroup, taskHallFilter,
@@ -72,7 +71,7 @@ import type { TweetAiAuthScope, TweetAiCapabilities, TweetAiParseResult } from '
 import { resolveCatalogBoothStateForAi } from '../lib/tweet-ai-entry-adapters.ts';
 import TaskManagementGroups, { collectDesktopCollapsibleGroups, taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
-import { buildAdaptiveTaskGroups, cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
+import { buildAdaptiveTaskGroups, buildDesktopTaskGroups, cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
   TASK_MANAGEMENT_MOBILE_QUERY, TASK_MANAGEMENT_TABLET_QUERY, type ReviewFilter } from '../lib/task-management-adaptive.ts';
 import { applyGlobalCollapseToggle, collectCollapsibleGroupIds, computeGlobalCollapseState } from '../lib/task-management-collapse.ts';
 import { TaskManagementMobileFilters, TaskManagementMobileList, TaskManagementMobileSheet,
@@ -442,7 +441,9 @@ function ManagementWorkspace({
 
   const tasksLifetimeRef = useRef<AbortController>(undefined);
   const catalogLifetimeRef = useRef<AbortController>(undefined);
+  const latestTasks = useRef<ManagedTask[]>(undefined);
   const coordinator = useMemo(() => createTaskRefreshCoordinator({
+    catalogFromTasks: true,
     async loadTasks() {
       const controller = new AbortController();
       tasksLifetimeRef.current = controller;
@@ -450,6 +451,9 @@ function ManagementWorkspace({
       try {
         const result = await withFieldRequestDeadline(signal, deadline => loadManagedTasks({ client, teamId, eventId, userId }, deadline));
         if (signal.aborted) return undefined;
+        const previous = latestTasks.current;
+        latestTasks.current = result.tasks;
+        if (previous) setCatalog(current => current && patchTaskEntryCatalog(current, previous, result.tasks));
         setData(result);
         setError('');
         setDenied(false);
@@ -457,6 +461,10 @@ function ManagementWorkspace({
       } catch (cause) {
         if (signal.aborted) return undefined;
         if (cause instanceof FieldReadAccessError) {
+          latestTasks.current = undefined;
+          coordinator.invalidateCatalog();
+          catalogLifetimeRef.current?.abort();
+          setCatalog(undefined);
           setData(undefined);
           setDenied(true);
         }
@@ -470,11 +478,13 @@ function ManagementWorkspace({
     async loadCatalog() {
       const controller = new AbortController();
       catalogLifetimeRef.current = controller;
+      const baseline = latestTasks.current;
       const { signal } = controller;
       try {
         const result = await withFieldRequestDeadline(signal, deadline => loadTaskEntryCatalog({ client, teamId, eventId, userId }, deadline));
         if (signal.aborted) return;
-        setCatalog(result);
+        const latest = latestTasks.current;
+        setCatalog(baseline && latest && baseline !== latest ? patchTaskEntryCatalog(result, baseline, latest) : result);
         setCatalogError('');
       } catch (cause) {
         if (signal.aborted) return;
@@ -488,10 +498,12 @@ function ManagementWorkspace({
   }), [client, teamId, eventId, userId]);
 
   useEffect(() => {
+    latestTasks.current = undefined;
+    setCatalog(undefined);
     coordinator.start();
     void coordinator.refreshTasks();
     const onResume = () => { void coordinator.refreshTasks(); };
-    const unsubscribe = subscribeFieldOperations(client, eventId, coordinator.onRealtimeEvent);
+    const unsubscribe = subscribeTaskManagementChanges(client, eventId, coordinator.onRealtimeEvent);
     const unsubscribeComments = subscribeFieldTaskCommentSaves({ teamId, eventId, userId }, comment => {
       if (comment.mentionUserIds.length) void coordinator.refreshTasks();
     });
@@ -700,8 +712,10 @@ function ManagementWorkspace({
   );
   // 手机列表只折叠摊位；桌面分组表同时折叠摊位与客户。两者共用同一组折叠状态。
   // 「全部收起／展开」以摊位为单位判断与收起，手动收起全部摊位后按钮即切换为「全部展开」。
-  const desktopCollapsibleGroups = useMemo(() => collectDesktopCollapsibleGroups(displayed, visibleHalls, showEmptyHalls),
-    [displayed, visibleHalls, showEmptyHalls]);
+  const desktopGroups = useMemo(() => isMobile ? undefined : buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls),
+    [isMobile, displayed, visibleHalls, showEmptyHalls]);
+  const desktopCollapsibleGroups = useMemo(() => desktopGroups ? collectDesktopCollapsibleGroups(desktopGroups) : [],
+    [desktopGroups]);
   const collapsibleBoothIds = useMemo(() => collectCollapsibleGroupIds(isMobile
     ? buildAdaptiveTaskGroups(displayed, visibleHalls, showEmptyHalls)
       .flatMap(dayGroup => dayGroup.halls.flatMap(hall => hall.booths.map(booth => ({ id: booth.id }))))
@@ -805,10 +819,7 @@ function ManagementWorkspace({
       throw cause;
     }
     if (signal.aborted) return;
-    await coordinator.afterSave({
-      ...classifyBoothSaveCatalogImpact(draft, catalog),
-      revision: savedRevision,
-    }).catch(() => {});
+    await coordinator.afterSave({ catalogAffected: false, revision: savedRevision }).catch(() => {});
     if (!signal.aborted) setNotice('摊位资料已保存。');
   }
 
@@ -847,7 +858,7 @@ function ManagementWorkspace({
     setActiveId(taskIds[0]);
     setDetailTab('edit');
     setNotice(`已添加 ${taskIds.length} 项商品。`);
-    await coordinator.afterSave(classifyTaskEntryCatalogImpact(draft, catalog)).catch(() => {});
+    await coordinator.afterSave({ catalogAffected: false }).catch(() => {});
   }
 
   function openTask(id: string, fromLog = false) {
@@ -880,9 +891,9 @@ function ManagementWorkspace({
     openTask(taskId);
   }
 
-  async function saved(message: string, catalogAffected = false) {
+  async function saved(message: string) {
     setNotice(message);
-    await coordinator.afterSave({ catalogAffected }).catch(() => {});
+    await coordinator.afterSave({ catalogAffected: false }).catch(() => {});
   }
 
   async function refreshTaskEditor() {
@@ -917,7 +928,6 @@ function ManagementWorkspace({
     setDeleteError('');
     // Snapshot everything used after the awaits so concurrent snapshot refreshes cannot skew the result.
     const targets = allDeletable;
-    const allTasksBefore = tasks;
     const transactedIds = new Set(transactedDeletableTasks.map(task => task.row.taskId));
     const handling = deletePurchaseHandling;
     const hadTransacted = requiresTransactedConfirmation;
@@ -958,8 +968,7 @@ function ManagementWorkspace({
     } finally {
       if (!request.signal.aborted) {
         if (removed > 0) {
-          const impact = classifyTaskDeletionCatalogImpact(targets.slice(0, removed), allTasksBefore);
-          await coordinator.afterSave({ ...impact, revision: savedRevision }).catch(() => {});
+          await coordinator.afterSave({ catalogAffected: false, revision: savedRevision }).catch(() => {});
         } else {
           await coordinator.refreshTasks().catch(() => {});
         }
@@ -973,7 +982,7 @@ function ManagementWorkspace({
     setMobileSheetOpen(false);
     setSelected(new Set());
     setEditor('task');
-    void saved('批量改日已保存。', true);
+    void saved('批量改日已保存。');
   }
 
   function clearFilters() {
@@ -1486,13 +1495,10 @@ function ManagementWorkspace({
     const row = editingBoothTasks[0]?.row;
     const mapped = !!row && row.boothIsMapped !== false;
     const boothWritable = mapped && writable && !lockedDates?.includes(row.eventDay ?? null);
-    const location = row && catalog?.halls.find(item => item.mapId === row.eventMapId && item.canAdd !== false);
-    const booth = row && location?.booths.find(item => item.id === (row.joinedBoothIds?.[0] ?? row.eventBoothId));
-    const boothCatalogProducts = row ? resolveBoothCatalogProducts(catalog, {
-      eventBoothId: row.eventBoothId,
-      boothId: row.joinedBoothIds?.[0],
-      joinedBoothId: row.joinedBoothIds?.[1],
-    }) : undefined;
+    const target = row && catalog && catalogLookupIndex(catalog).byId.get(row.joinedBoothIds?.[0] ?? row.eventBoothId);
+    const location = target?.hall.canAdd !== false && target?.hall.mapId === row?.eventMapId ? target?.hall : undefined;
+    const booth = target?.booth;
+    const boothCatalogProducts = (row?.joinedBoothIds ? booth?.joinedBooth : booth)?.existingProducts;
     detail = row ? <BoothManagementEditor priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
       revision={data.snapshot.revision} writable={boothWritable} catalogProducts={boothCatalogProducts} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
       lockedDays={lockedDates}
@@ -1814,7 +1820,7 @@ function ManagementWorkspace({
                 <th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
                 {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
               </tr></thead>
-              <TaskManagementGroups priorityMode={priorityMode} tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review))}
+              <TaskManagementGroups groups={desktopGroups} priorityMode={priorityMode} tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review))}
                 dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={halls}
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}
                 showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}

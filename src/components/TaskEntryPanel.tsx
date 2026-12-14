@@ -11,6 +11,7 @@ import { BOOTH_URL_INVALID_MESSAGE, evaluateBoothUrlDraft } from '../lib/task-bo
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
+import { catalogLookupIndex } from '../lib/task-entry-booth.ts';
 import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
 import { customerNameKey, readLastSelectedCustomerName, sortCustomerCandidates, writeLastSelectedCustomerName, type CustomerSelectionScope } from '../lib/customer-selection-memory.ts';
 import { taskEntryAmount } from '../lib/task-management-stage-8l.ts';
@@ -216,9 +217,9 @@ function DraftImages({ images, label, disabled, onRemove, children }: { images: 
 export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode,
   initialCustomer, initialCustomerId, entrySource, initialAiPrefill, lockedDays,
   onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied }: Props) {
-  const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
-    && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
-    ?? (initialBoothId ? catalog.halls.find(hall => hall.booths.some(booth => booth.id === initialBoothId)) : undefined);
+  const initialLocation = initialBoothId ? catalogLookupIndex(catalog).byId.get(initialBoothId) : undefined;
+  const firstHall = initialLocation?.hall ?? catalog.halls.find(hall => hall.id === initialHallId
+    && (initialDay === undefined || hall.day === initialDay));
   const firstOpenDay = catalog.days.findIndex(date => !lockedDays?.includes(date));
   const [day, setDay] = useState(initialDay !== undefined && catalog.days.includes(initialDay) ? initialDay
     : firstHall ? firstHall.day : catalog.days[Math.max(0, firstOpenDay)] ?? null);
@@ -227,7 +228,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const hall = halls.find(current => current.id === hallId);
   const singleHall = halls.length === 1 && hall ? hall : undefined;
   const singleHallLabel = singleHall ? (singleHall.venueName ? `${singleHall.venueName} · ${singleHall.name}` : singleHall.name) : '';
-  const firstBooth = firstHall?.booths.find(booth => booth.id === initialBoothId);
+  const firstBooth = initialLocation?.booth;
   const boothField = useTaskBoothInput(hall?.booths, {
     code: initialJoinedBoothCode ?? firstBooth?.code,
     boothId: firstBooth?.id,

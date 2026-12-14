@@ -46,7 +46,7 @@ begin
     ('private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text,boolean)', true, 'v', false, true),
     ('private.customer_portal_change_link(uuid,uuid,uuid,uuid,integer,text,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb,boolean)', false, 'v', false, false),
     ('private.customer_portal_apply_intake_payload(private.customer_portal_intake_links,jsonb,uuid)', false, 'v', false, false),
-    ('public.customer_portal_snapshot(text)', true, 'v', true, true),
+    (case when to_regprocedure('public.customer_portal_snapshot(text,text)') is not null then 'public.customer_portal_snapshot(text,text)' else 'public.customer_portal_snapshot(text)' end, true, 'v', true, true),
     ('public.customer_portal_intake_claim(text,uuid,text,text,text)', true, 'v', true, true)
   ) as funcs(signature, definer, volatility, allow_anon, allow_authenticated) loop
     assert (
