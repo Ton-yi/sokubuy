@@ -24,7 +24,7 @@ import {
   type FieldSyncWatermarkPoller,
 } from '../lib/field-sync-watermarks.ts';
 import { moveFieldChromeScroll, type FieldChromeScroll } from '../lib/field-chrome.ts';
-import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldSide, type FieldTab } from '../lib/field-preferences.ts';
+import { DEFAULT_FIELD_REMINDER, resolveVisibleFieldTab, useFieldPreferences, type FieldAction, type FieldGesture, type FieldSide, type FieldTab } from '../lib/field-preferences.ts';
 import { boothDeferralActions, useFieldDeferrals, fieldBoothDeferralIndex, resolvedReminderTaskIds, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { checkBoothPurchaseDraft } from '../lib/field-booth-outbox.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
@@ -116,6 +116,7 @@ import { displayBoothCompletions, executeFieldBoothAction, inspectFieldBoothQuic
 import FieldSettlementReview, { FieldAllocationDrawer, FieldSingleReconciliationDrawer, MobileReconciliationPanel } from './FieldSettlementReview.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
 import FieldPurchaseFilterMenu from './FieldPurchaseFilterMenu.tsx';
+import FieldMapNavMenu from './FieldMapNavMenu.tsx';
 import { FieldNavDialogs } from './FieldNavDialog.tsx';
 import { FieldSearchBox } from './FieldTaskSearch.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
@@ -293,7 +294,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [preparingMark, setPreparingMark] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [tab, setTab] = useState<FieldTab>(() => location.view === 'chat' ? 'chat'
-    : location.view === 'deferred' ? 'tasks' : preferences.rotate && landscape() ? 'map' : 'tasks');
+    : location.view === 'deferred' ? 'tasks' : resolveVisibleFieldTab(preferences.nav, preferences.rotate && landscape() ? 'map' : 'tasks'));
+  const fieldNavPreference = useRef(preferences.nav);
+  fieldNavPreference.current = preferences.nav;
   const [dayWithoutMap, setDayWithoutMap] = useState<string>();
   const [deferred, setDeferred] = useState(location.view === 'deferred');
   const [sheetStack, setSheetStack] = useState<SheetEntry[]>([]);
@@ -982,9 +985,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (previous === next) return;
       previous = next;
       if (routeVisitState || loadingRoute || document.querySelector('dialog.field-image-viewer[open], [data-field-sheet-subpanel]')) return;
+      const target: FieldTab = next ? 'map' : 'tasks';
+      // Rotation never opens a tab the member hid from the bottom navigation.
+      if (!fieldNavPreference.current.some(row => row.tab === target && row.visible)) return;
       setChromeHidden(false);
       setDeferred(false);
-      setTab(next ? 'map' : 'tasks');
+      setTab(target);
     }
     orientation?.addEventListener('change', rotated);
     window.addEventListener('orientationchange', rotated);
@@ -1004,6 +1010,24 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (location.view === 'chat') { setTab('chat'); setDeferred(false); }
     if (location.view === 'deferred') { setTab('tasks'); setDeferred(true); }
   }, [mapId, location.view, location.taskId, location.chatRoomId]);
+
+  // When the member hides the tab now on screen, move to the first tab still shown.
+  // Links and reminders may still open a hidden tab; only a settings change triggers this.
+  const visibleNavKey = preferences.nav.filter(row => row.visible).map(row => row.tab).join(',');
+  const previousVisibleNavKey = useRef(visibleNavKey);
+  useEffect(() => {
+    if (previousVisibleNavKey.current === visibleNavKey) return;
+    previousVisibleNavKey.current = visibleNavKey;
+    const shown = fieldNavPreference.current;
+    if (shown.some(row => row.tab === tab && row.visible)) return;
+    const next = resolveVisibleFieldTab(shown, tab);
+    if (next === tab) return;
+    setChromeHidden(false);
+    setMapChromeHidden(false);
+    setEventMenuOpen(false);
+    if (next !== 'tasks') setDeferred(false);
+    setTab(next);
+  }, [visibleNavKey, tab]);
 
   useEffect(() => {
     if (!inDeferred || !focusedReminder) { scrolledReminder.current = undefined; return; }
@@ -3098,6 +3122,29 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <strong>{activity?.eventName ?? '活动现场'}</strong>
     {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}
   </span>;
+  function changeMapFromMenu(id: string) {
+    if (id === mapId) setRouteVisit(undefined);
+    selectFieldMap(id);
+  }
+  function showDayWithoutMap(date: string) {
+    setLoadingRoute(undefined);
+    setRouteVisit(undefined);
+    setRouteDraft(undefined);
+    setDayWithoutMap(date);
+    setActiveBooth(undefined);
+    chooseTab('tasks');
+  }
+  const mapMenuDisabled = busy || batchBusy || cloudRoutes.saving || Boolean(routeDraft);
+  const routeMenuProps = {
+    routes: availableRoutes,
+    currentRouteId: routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id,
+    onRouteSelect: (route: FieldSavedRoute) => startRoute(route, 'live'),
+    onRouteEdit: editRoute,
+    onRouteDuplicate: duplicateRoute,
+    onRouteAdd: dayMaps.length && data && (!useCloudRoutes || cloudRoutes.ready) ? () => editRoute() : undefined,
+    routeError: useCloudRoutes ? cloudRoutes.error : undefined,
+    onRouteRetry: useCloudRoutes && cloudRoutes.error ? () => void cloudRoutes.refresh() : undefined,
+  };
   const eventMenu = <FieldEventMenu triggerHeading={listPanel ? eventHeading : undefined} open={eventMenuOpen} onOpenChange={open => {
     if (open) {
       if (baseMapDetailOpen) clearSheets();
@@ -3107,23 +3154,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setEventMenuOpen(open);
   }} onBack={onBack} onLog={trigger => openSheet({ kind: 'log' }, trigger)}
     maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
-    {...(tab !== 'differences' && { routes: availableRoutes, currentRouteId: routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id,
-      onRouteSelect: (route: FieldSavedRoute) => startRoute(route, 'live'), onRouteEdit: editRoute, onRouteDuplicate: duplicateRoute,
-      onRouteAdd: dayMaps.length && data && (!useCloudRoutes || cloudRoutes.ready) ? () => editRoute() : undefined,
-      routeError: useCloudRoutes ? cloudRoutes.error : undefined,
-      onRouteRetry: useCloudRoutes && cloudRoutes.error ? () => void cloudRoutes.refresh() : undefined })}
+    {...(tab !== 'differences' && routeMenuProps)}
     eventDays={eventDays} selectableDays={selectableDays} eventName={activity?.eventName}
     venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
     hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
-    dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy || cloudRoutes.saving || Boolean(routeDraft)}
-    onMapChange={id => { if (id === mapId) setRouteVisit(undefined); selectFieldMap(id); }} onDayWithoutMap={date => {
-      setLoadingRoute(undefined);
-      setRouteVisit(undefined);
-      setRouteDraft(undefined);
-      setDayWithoutMap(date);
-      setActiveBooth(undefined);
-      chooseTab('tasks');
-    }}>
+    dayHoursLabel={dayHoursLabel} disabled={mapMenuDisabled}
+    onMapChange={changeMapFromMenu} onDayWithoutMap={showDayWithoutMap}>
     {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
       scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={async (startsAt, endsAt, expectedRevision) => {
         await deferrals.saveSchedule(startsAt, endsAt, expectedRevision);
@@ -3886,7 +3922,25 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           const button = (onSelect = selectTab) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
             trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred}
             onNextMap={!sheet && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
-          if (sheet || item !== tab || !listPanel) return button();
+          if (sheet || item !== tab) return button();
+          if (item === 'map') return <FieldMapNavMenu key={item}
+            maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
+            eventDays={eventDays} selectableDays={selectableDays} disabled={mapMenuDisabled}
+            {...routeMenuProps}
+            activeRoute={routeVisit ? {
+              name: routeVisit.route.name,
+              practice: routeVisit.mode === 'practice',
+              onStop: stopRoute,
+              stopDisabled: busy || batchBusy,
+            } : undefined}
+            onMapChange={changeMapFromMenu} onDayWithoutMap={showDayWithoutMap}
+            onHold={trigger === 'hold' ? toggleDeferred : undefined}
+            onOpen={() => {
+              setEventMenuOpen(false);
+              if (mapSearch) closeMapSearch();
+              setChromeHidden(false);
+            }}>{openMenu => button(openMenu)}</FieldMapNavMenu>;
+          if (!listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
             statusFilter={purchaseFilter}
             nativeTap={trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}

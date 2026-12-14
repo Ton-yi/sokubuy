@@ -3,6 +3,7 @@ import {
   FIELD_ACTION_LABELS,
   FIELD_TAB_LABELS,
   FIELD_DETAIL_SECTION_LABELS,
+  parseFieldPreferences,
   type FieldAction,
   type FieldPreferencesValue,
   type FieldSwipePreferences,
@@ -120,9 +121,177 @@ function sameTask(a: FieldTaskPreferences, b: FieldTaskPreferences): boolean {
   return true;
 }
 
-export function detectFieldTaskPreset(task: FieldTaskPreferences): FieldTaskPresetId | null {
-  for (const preset of FIELD_TASK_PRESETS) if (sameTask(task, preset.task)) return preset.id;
+export function isSameFieldTaskPreferences(a: FieldTaskPreferences, b: FieldTaskPreferences): boolean {
+  return sameTask(a, b);
+}
+
+/**
+ * Returns the first preset (factory presets by default, or the user's custom slots) whose task matches.
+ * Single-argument calls behave exactly as before.
+ */
+export function detectFieldTaskPreset(
+  task: FieldTaskPreferences,
+  presets: readonly { id: FieldTaskPresetId; task: FieldTaskPreferences }[] = FIELD_TASK_PRESETS,
+): FieldTaskPresetId | null {
+  for (const preset of presets) if (sameTask(task, preset.task)) return preset.id;
   return null;
+}
+
+// ── Custom preset slots ────────────────────────────────────────────────────
+
+export const FIELD_TASK_PRESET_NAME_MAX = 16;
+export const FIELD_TASK_PRESETS_STORAGE_PREFIX = 'stallrun.field-task-presets.v1:';
+const FIELD_TASK_PRESET_IDS: readonly FieldTaskPresetId[] = ['standard', 'one-hand', 'minimal'];
+
+export type FieldTaskPresetSlot = {
+  id: FieldTaskPresetId;
+  label: string;
+  caption: string;
+  task: FieldTaskPreferences;
+  customized: boolean;
+};
+
+export function cloneFieldTaskPreferences(task: FieldTaskPreferences): FieldTaskPreferences {
+  return {
+    ...task,
+    image: { ...task.image },
+    checkbox: { ...task.checkbox },
+    body: { ...task.body },
+    swipe: {
+      left: { ...task.swipe.left, actions: [...task.swipe.left.actions] },
+      right: { ...task.swipe.right, actions: [...task.swipe.right.actions] },
+    },
+  };
+}
+
+function factoryPreset(id: FieldTaskPresetId): FieldTaskPreset {
+  return FIELD_TASK_PRESETS.find(preset => preset.id === id) ?? FIELD_TASK_PRESETS[0];
+}
+
+function factorySlot(id: FieldTaskPresetId): FieldTaskPresetSlot {
+  const preset = factoryPreset(id);
+  return { id: preset.id, label: preset.label, caption: preset.caption, task: cloneFieldTaskPreferences(preset.task), customized: false };
+}
+
+/** Builds a consistent slot: derives caption and the customized flag from the label and task. */
+function buildSlot(id: FieldTaskPresetId, label: string, task: FieldTaskPreferences): FieldTaskPresetSlot {
+  const factory = factoryPreset(id);
+  const cleanLabel = label.trim().slice(0, FIELD_TASK_PRESET_NAME_MAX) || factory.label;
+  const taskChanged = !sameTask(task, factory.task);
+  return {
+    id,
+    label: cleanLabel,
+    caption: taskChanged ? summarizeTaskCard(task, true) : factory.caption,
+    task: cloneFieldTaskPreferences(task),
+    customized: taskChanged || cleanLabel !== factory.label,
+  };
+}
+
+export function defaultFieldTaskPresetSlots(): FieldTaskPresetSlot[] {
+  return FIELD_TASK_PRESET_IDS.map(factorySlot);
+}
+
+export function isFieldTaskPresetSlotCustomized(slot: FieldTaskPresetSlot): boolean {
+  const factory = factoryPreset(slot.id);
+  return slot.label !== factory.label || !sameTask(slot.task, factory.task);
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function isPresetId(value: unknown): value is FieldTaskPresetId {
+  return FIELD_TASK_PRESET_IDS.includes(value as FieldTaskPresetId);
+}
+
+function readSlotEntries(raw: unknown): Partial<Record<FieldTaskPresetId, Record<string, unknown>>> {
+  const container = record(raw);
+  const list: unknown = Array.isArray(raw) ? raw : container && Array.isArray(container.slots) ? container.slots : null;
+  const entries: Partial<Record<FieldTaskPresetId, Record<string, unknown>>> = {};
+  if (Array.isArray(list)) {
+    list.forEach((item, index) => {
+      const entry = record(item);
+      if (!entry) return;
+      // Entries without an id fall back to their position.
+      const id = isPresetId(entry.id) ? entry.id : FIELD_TASK_PRESET_IDS[index];
+      if (id && !entries[id]) entries[id] = entry;
+    });
+    return entries;
+  }
+  if (container) {
+    for (const id of FIELD_TASK_PRESET_IDS) {
+      const entry = record(container[id]);
+      if (entry) entries[id] = entry;
+    }
+  }
+  return entries;
+}
+
+/** Parses stored slots (versioned, array, id-keyed or broken data) into exactly three ordered slots. */
+export function parseFieldTaskPresetSlots(raw: unknown): FieldTaskPresetSlot[] {
+  let entries: Partial<Record<FieldTaskPresetId, Record<string, unknown>>> = {};
+  try { entries = readSlotEntries(raw); }
+  catch { entries = {}; }
+  return FIELD_TASK_PRESET_IDS.map(id => {
+    const entry = entries[id];
+    if (!entry) return factorySlot(id);
+    const factory = factoryPreset(id);
+    let task: FieldTaskPreferences;
+    try {
+      task = record(entry.task) ? parseFieldPreferences({ normal: entry.task }).normal : cloneFieldTaskPreferences(factory.task);
+    }
+    catch { task = cloneFieldTaskPreferences(factory.task); }
+    const label = typeof entry.label === 'string' ? entry.label : factory.label;
+    return buildSlot(id, label, task);
+  });
+}
+
+export function serializeFieldTaskPresetSlots(slots: readonly FieldTaskPresetSlot[]): {
+  version: 1; slots: { id: FieldTaskPresetId; label: string; task: FieldTaskPreferences }[];
+} {
+  return {
+    version: 1,
+    slots: slots.map(slot => ({ id: slot.id, label: slot.label, task: cloneFieldTaskPreferences(slot.task) })),
+  };
+}
+
+export function overwriteFieldTaskPresetSlot(
+  slots: readonly FieldTaskPresetSlot[], id: FieldTaskPresetId, task: FieldTaskPreferences,
+): FieldTaskPresetSlot[] {
+  return slots.map(slot => slot.id === id ? buildSlot(id, slot.label, task) : slot);
+}
+
+export function renameFieldTaskPresetSlot(
+  slots: readonly FieldTaskPresetSlot[], id: FieldTaskPresetId, nextLabel: string,
+): FieldTaskPresetSlot[] {
+  return slots.map(slot => slot.id === id ? buildSlot(id, nextLabel, slot.task) : slot);
+}
+
+export function resetFieldTaskPresetSlot(slots: readonly FieldTaskPresetSlot[], id: FieldTaskPresetId): FieldTaskPresetSlot[] {
+  return slots.map(slot => slot.id === id ? factorySlot(id) : slot);
+}
+
+function presetStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  }
+  catch { return null; }
+}
+
+export function readStoredFieldTaskPresetSlots(scope: string): FieldTaskPresetSlot[] {
+  try {
+    const saved = presetStorage()?.getItem(FIELD_TASK_PRESETS_STORAGE_PREFIX + scope);
+    if (saved) return parseFieldTaskPresetSlots(JSON.parse(saved));
+  }
+  catch { /* Fall back to factory slots when saved slots are unavailable. */ }
+  return defaultFieldTaskPresetSlots();
+}
+
+export function writeStoredFieldTaskPresetSlots(scope: string, slots: readonly FieldTaskPresetSlot[]): void {
+  try {
+    presetStorage()?.setItem(FIELD_TASK_PRESETS_STORAGE_PREFIX + scope, JSON.stringify(serializeFieldTaskPresetSlots(slots)));
+  }
+  catch { /* Keep the current session's slots when storage is unavailable. */ }
 }
 
 const controlLabels = {

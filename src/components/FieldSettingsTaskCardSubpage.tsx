@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, Check, Lightbulb, MapPin, MoreHorizontal, Pointer, Store } from 'lucide-react';
+import {
+  ArrowLeft, ArrowRight, BookOpen, Check, Lightbulb, MapPin, MoreHorizontal, Pencil, Pointer, RotateCcw, Save, Store, X,
+} from 'lucide-react';
 import { Radio } from '@base-ui/react/radio';
 import { RadioGroup } from '@base-ui/react/radio-group';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
@@ -23,10 +25,20 @@ import {
   type FieldTaskPreferences,
 } from '../lib/field-preferences.ts';
 import {
+  cloneFieldTaskPreferences,
   detectFieldTaskPreset,
   effectiveSwipePreviewLabel,
+  FIELD_TASK_PRESET_NAME_MAX,
   FIELD_TASK_PRESETS,
   isEffectiveSwipeActive,
+  isSameFieldTaskPreferences,
+  overwriteFieldTaskPresetSlot,
+  readStoredFieldTaskPresetSlots,
+  renameFieldTaskPresetSlot,
+  resetFieldTaskPresetSlot,
+  writeStoredFieldTaskPresetSlots,
+  type FieldTaskPresetId,
+  type FieldTaskPresetSlot,
 } from '../lib/field-settings-presets.ts';
 import {
   ChoiceSelect,
@@ -57,10 +69,94 @@ const densityLayouts: Record<FieldTaskDensity, string> = {
   minimal: '单行：摊位、社团与合计，隐藏商品明细',
 };
 
-export function TaskCardSubpage({ preferences, onChange }: FieldSettingsProps) {
+type SlotFeedback = { kind: 'saved' | 'reset'; key: number };
+
+export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettingsProps) {
   const [list, setList] = useState<'normal' | 'deferred'>('normal');
   const task = preferences[list];
   const [region, setRegion] = useState<TaskRegion>('layout');
+
+  // Per-account custom preset slots, refreshed whenever the signed-in account changes.
+  const slotScope = `stallrun:${userId}`;
+  const [slotState, setSlotState] = useState(() => ({ scope: slotScope, slots: readStoredFieldTaskPresetSlots(slotScope) }));
+  const [selectedSlotId, setSelectedSlotId] = useState<FieldTaskPresetId>(
+    () => detectFieldTaskPreset(task, slotState.slots) ?? 'standard');
+  let slots = slotState.slots;
+  if (slotState.scope !== slotScope) {
+    slots = readStoredFieldTaskPresetSlots(slotScope);
+    setSlotState({ scope: slotScope, slots });
+    setSelectedSlotId(detectFieldTaskPreset(task, slots) ?? 'standard');
+  }
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [feedback, setFeedback] = useState<SlotFeedback | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  useEffect(() => {
+    if (renaming) renameInputRef.current?.select();
+  }, [renaming]);
+
+  function updateSlots(next: FieldTaskPresetSlot[]) {
+    setSlotState({ scope: slotScope, slots: next });
+    writeStoredFieldTaskPresetSlots(slotScope, next);
+  }
+
+  function changeList(next: 'normal' | 'deferred') {
+    setList(next);
+    const matched = detectFieldTaskPreset(preferences[next], slots);
+    if (matched) setSelectedSlotId(matched);
+    setFeedback(null);
+  }
+
+  const selectedSlot = slots.find(slot => slot.id === selectedSlotId) ?? slots[0];
+  const factoryTask = (FIELD_TASK_PRESETS.find(preset => preset.id === selectedSlot.id) ?? FIELD_TASK_PRESETS[0]).task;
+  const slotInSync = isSameFieldTaskPreferences(task, selectedSlot.task);
+  const canRestoreSlot = selectedSlot.customized || !isSameFieldTaskPreferences(task, factoryTask);
+
+  function selectSlot(slot: FieldTaskPresetSlot) {
+    setSelectedSlotId(slot.id);
+    setRenaming(false);
+    setFeedback(null);
+    applyTask(cloneFieldTaskPreferences(slot.task));
+  }
+  function overwriteSlot() {
+    if (slotInSync) return;
+    updateSlots(overwriteFieldTaskPresetSlot(slots, selectedSlot.id, task));
+    setFeedback({ kind: 'saved', key: Date.now() });
+  }
+  function startRename() {
+    setRenameDraft(selectedSlot.label);
+    setRenaming(true);
+    setFeedback(null);
+  }
+  function commitRename() {
+    updateSlots(renameFieldTaskPresetSlot(slots, selectedSlot.id, renameDraft));
+    setRenaming(false);
+  }
+  function restoreSlot() {
+    if (!canRestoreSlot) return;
+    updateSlots(resetFieldTaskPresetSlot(slots, selectedSlot.id));
+    applyTask(cloneFieldTaskPreferences(factoryTask));
+    setRenaming(false);
+    setFeedback({ kind: 'reset', key: Date.now() });
+  }
+  function handleRenameKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitRename();
+    } else if (event.key === 'Escape') {
+      // Keep Escape from also closing the settings sheet.
+      event.preventDefault();
+      event.stopPropagation();
+      setRenaming(false);
+    }
+  }
 
   const regions = useMemo(() => {
     const items: TaskRegion[] = ['layout'];
@@ -81,8 +177,11 @@ export function TaskCardSubpage({ preferences, onChange }: FieldSettingsProps) {
   }
   function resetTask() { applyTask(defaults); }
 
-  const activePreset = detectFieldTaskPreset(task);
-  const activePresetLabel = FIELD_TASK_PRESETS.find(preset => preset.id === activePreset)?.label;
+  const activePreset = detectFieldTaskPreset(task, slots);
+  const activePresetLabel = slots.find(slot => slot.id === activePreset)?.label;
+  const slotStatus = feedback && slotInSync
+    ? { tone: 'accent' as const, text: feedback.kind === 'saved' ? '已覆盖保存' : '已恢复预设' }
+    : slotInSync ? { tone: undefined, text: '已同步' } : { tone: 'warning' as const, text: '有未保存修改' };
   const tabIdPrefix = useId();
   const tablistRef = useRef<HTMLDivElement>(null);
 
@@ -101,7 +200,7 @@ export function TaskCardSubpage({ preferences, onChange }: FieldSettingsProps) {
 
   return <div className="field-settings-subpage field-settings-task-subpage">
     <div className="field-settings-list-toggle">
-      <SegmentedControl<'normal' | 'deferred'> aria-label="任务列表" value={list} onValueChange={setList} fullWidth size="sm" scene="expressive">
+      <SegmentedControl<'normal' | 'deferred'> aria-label="任务列表" value={list} onValueChange={changeList} fullWidth size="sm" scene="expressive">
         <SegmentedControlItem value="normal">待办</SegmentedControlItem>
         <SegmentedControlItem value="deferred">滞后</SegmentedControlItem>
       </SegmentedControl>
@@ -117,17 +216,64 @@ export function TaskCardSubpage({ preferences, onChange }: FieldSettingsProps) {
         </span>
       </div>
       <div className="field-settings-preset-strip" role="group" aria-label="一键方案">
-        {FIELD_TASK_PRESETS.map(preset => {
-          const active = activePreset === preset.id;
-          return <button key={preset.id} type="button" className="field-settings-preset" aria-pressed={active}
-            onClick={() => applyTask(preset.task)}>
+        {slots.map(slot => {
+          const matched = activePreset === slot.id;
+          return <button key={slot.id} type="button" className="field-settings-preset" aria-pressed={matched}
+            data-selected={selectedSlotId === slot.id ? '' : undefined}
+            data-customized={slot.customized ? '' : undefined}
+            aria-label={`${slot.label}${slot.customized ? '（自订）' : ''}：${slot.caption}`}
+            onClick={() => selectSlot(slot)}>
             <span className="field-settings-preset-mark" aria-hidden="true">
-              {active && <Check size={11} strokeWidth={3} />}
+              {matched && <Check size={11} strokeWidth={3} />}
             </span>
-            <strong>{preset.label}</strong>
-            <small>{preset.caption}</small>
+            <strong>
+              {slot.label}
+              {slot.customized && <span className="field-settings-preset-custom-dot" title="已自订" aria-hidden="true">自订</span>}
+            </strong>
+            <small>{slot.caption}</small>
           </button>;
         })}
+      </div>
+      <div className="field-settings-slot-bar" role="group" aria-label={`槽位管理：${selectedSlot.label}`}>
+        {renaming
+          ? <div className="field-settings-slot-rename">
+            <input ref={renameInputRef} type="text" className="field-settings-slot-input"
+              aria-label="槽位名称" maxLength={FIELD_TASK_PRESET_NAME_MAX} value={renameDraft}
+              placeholder={FIELD_TASK_PRESETS.find(preset => preset.id === selectedSlot.id)?.label}
+              onChange={event => setRenameDraft(event.currentTarget.value)}
+              onKeyDown={handleRenameKeyDown} />
+            <button type="button" className="secondary field-settings-slot-action" data-tone="accent"
+              aria-label="确定改名" onClick={commitRename}>
+              <Check size={15} strokeWidth={2.5} aria-hidden="true" /><span>确定</span>
+            </button>
+            <button type="button" className="secondary field-settings-slot-action"
+              aria-label="取消改名" onClick={() => setRenaming(false)}>
+              <X size={15} strokeWidth={2.5} aria-hidden="true" /><span>取消</span>
+            </button>
+          </div>
+          : <>
+            <div className="field-settings-slot-head">
+              <span className="field-settings-slot-name">槽位：<strong>{selectedSlot.label}</strong></span>
+              <span className="field-settings-status-pill" data-tone={slotStatus.tone} role="status" aria-live="polite">
+                {slotStatus.text}
+              </span>
+            </div>
+            <div className="field-settings-slot-actions">
+              <button type="button" className="secondary field-settings-slot-action" disabled={slotInSync}
+                title={slotInSync ? '当前设置已与此槽位一致' : `将当前设置覆盖保存到「${selectedSlot.label}」`}
+                onClick={overwriteSlot}>
+                <Save size={15} strokeWidth={2.25} aria-hidden="true" /><span>覆盖保存</span>
+              </button>
+              <button type="button" className="secondary field-settings-slot-action"
+                title={`重命名「${selectedSlot.label}」`} onClick={startRename}>
+                <Pencil size={15} strokeWidth={2.25} aria-hidden="true" /><span>改名</span>
+              </button>
+              <button type="button" className="secondary field-settings-slot-action" disabled={!canRestoreSlot}
+                title="恢复出厂名称与配置并应用到当前列表" onClick={restoreSlot}>
+                <RotateCcw size={15} strokeWidth={2.25} aria-hidden="true" /><span>恢复预设</span>
+              </button>
+            </div>
+          </>}
       </div>
     </div>
 
