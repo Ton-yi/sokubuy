@@ -177,7 +177,7 @@ export function TaskManagementMobileList(props: ListProps) {
       return <section key={hall.id} className="tm-hall">
         <header className="tm-hall-header">
           <div><small className="tm-hall-eyebrow">{dayLabel(day)} · {hall.count ? `${hall.count} 项商品` : hall.emptyStatus}</small>
-            <strong>{name}</strong>{hall.prefixes && <small className="tm-hall-prefixes ui-mono">摊位前缀 {hall.prefixes}</small>}
+            <strong title={name}>{name}</strong>{hall.prefixes && <small className="tm-hall-prefixes ui-mono" title={`摊位前缀 ${hall.prefixes}`}>摊位前缀 {hall.prefixes}</small>}
           </div>
           {canAddAtHall && location.booths.length > 0 && <Button scene="expressive" size="sm" variant="secondary"
             aria-label={`在${name}添加任务`} onClick={() => onAdd(location)}><Plus size={14} />任务</Button>}
