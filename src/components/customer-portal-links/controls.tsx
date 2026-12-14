@@ -121,6 +121,25 @@ export function LinkOverrideBadges({
 }
 
 /* --------------------------------------------------------------------------
+   Rule editor grouping: "advanced / override" header with a custom-count chip.
+   Shared by LinkRuleEditor and IntakeRuleEditor so both dialogs read the same.
+   -------------------------------------------------------------------------- */
+export function OverrideGroupHead({ id, customCount }: { id: string; customCount: number }) {
+  return (
+    <div className="portal-page__rule-group-head">
+      <div className="portal-page__rule-group-lead">
+        <strong id={id} className="portal-page__rule-group-title">进阶与覆写规则</strong>
+        <small className="portal-page__rule-group-hint">未单独设置的项目会随本活动默认规则自动更新。</small>
+      </div>
+      <span className="portal-page__rule-group-count ui-num" data-tone={customCount > 0 ? 'custom' : 'inherit'}>
+        <i className="portal-page__status-dot" aria-hidden="true" />
+        {customCount > 0 ? `已自定义 ${customCount} 项` : '全部沿用活动默认'}
+      </span>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------------------
    Shared Form Controls: Expiry, DefaultExpiryDays, Access, FieldPolicy, Notice
    -------------------------------------------------------------------------- */
 export function ExpiryControl({

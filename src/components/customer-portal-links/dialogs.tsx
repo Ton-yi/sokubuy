@@ -104,8 +104,8 @@ export function RenameCustomerDialog({ scope, customer, candidates, onClose, onS
           }}>重新预览</Button>}
         </DialogBody>
         <DialogFooter className="portal-page__dialog-footer">
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-          <Button type="submit" variant={preview?.mode === 'merge' ? 'danger' : 'primary'} loading={busy}
+          <Button type="button" variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>取消</Button>
+          <Button type="submit" variant={preview?.mode === 'merge' ? 'danger' : 'primary'} size="md" scene="crisp" loading={busy}
             disabled={!preview || preview.mode === 'noop' || busy}>{preview?.mode === 'merge' ? '确认合并' : '确认改名'}</Button>
         </DialogFooter>
       </form>
@@ -343,8 +343,8 @@ export function SettingsDialog({ context, link, latest, onClose, onReload, onSav
           <DialogDescription>{displayCustomerName(link.customerName)} · 链接末 4 位 {link.tokenHint}</DialogDescription>
         </DialogHeader>
         <DialogBody className="portal-page__dialog-body">
-          {stale && <div className="portal-page__error" role="alert">链接状态已变化，请核对最新设置。
-            {latest && latest.status !== 'revoked' && <Button type="button" variant="ghost" disabled={busy}
+          {stale && <div className="portal-page__error portal-page__error-row" role="alert"><span>链接状态已变化，请核对最新设置。</span>
+            {latest && latest.status !== 'revoked' && <Button type="button" variant="ghost" size="sm" scene="crisp" disabled={busy}
               onClick={() => latest.revision !== link.revision ? onReload(latest) : context.onRefresh()}>载入最新设置</Button>}
           </div>}
           <LinkRuleEditor context={context} rules={rules} setRules={setRules} link={link} scopeKind="existing_customer"
@@ -352,8 +352,8 @@ export function SettingsDialog({ context, link, latest, onClose, onReload, onSav
           {error && <p className="portal-page__error" role="alert">{error}</p>}
         </DialogBody>
         <DialogFooter className="portal-page__dialog-footer">
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-          <Button type="submit" variant="primary" loading={saving} disabled={busy || stale}>保存设置</Button>
+          <Button type="button" variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>取消</Button>
+          <Button type="submit" variant="primary" size="md" scene="crisp" loading={saving} disabled={busy || stale}>保存设置</Button>
         </DialogFooter>
       </form>
     </DialogContent>
@@ -433,12 +433,14 @@ export function EditIntakeDialog({
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body">
             {stale && (
-              <div className="portal-page__error" role="alert">
-                公开招单母链接状态已变化，请核对最新设置。
+              <div className="portal-page__error portal-page__error-row" role="alert">
+                <span>公开招单母链接状态已变化，请核对最新设置。</span>
                 {latest && latest.status !== 'revoked' && (
                   <Button
                     type="button"
                     variant="ghost"
+                    size="sm"
+                    scene="crisp"
                     disabled={busy}
                     onClick={() => (latest.revision !== link.revision ? onReload(latest) : context.onRefresh())}
                   >
@@ -459,8 +461,8 @@ export function EditIntakeDialog({
             {error && <p className="portal-page__error" role="alert">{error}</p>}
           </DialogBody>
           <DialogFooter className="portal-page__dialog-footer">
-            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-            <Button type="submit" variant="primary" loading={saving} disabled={busy || stale}>保存修改</Button>
+            <Button type="button" variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>取消</Button>
+            <Button type="submit" variant="primary" size="md" scene="crisp" loading={saving} disabled={busy || stale}>保存修改</Button>
           </DialogFooter>
         </form>
       </DialogContent>
