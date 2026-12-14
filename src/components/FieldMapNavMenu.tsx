@@ -36,7 +36,7 @@ export type FieldMapNavMenuProps = {
   onHold?: () => void;
   /** Called once each time the picker opens so the page can fold other map chrome. */
   onOpen?: () => void;
-  children: (openMenu: () => void) => ReactNode;
+  children: (openMenu: () => void, open: boolean) => ReactNode;
 };
 
 const TITLE = '选取地图与路线';
@@ -53,6 +53,7 @@ export default function FieldMapNavMenu({
   const [open, setOpen] = useState(false);
   const gesture = useRef<{ id: number; x: number; y: number }>(undefined);
   const releaseClick = useRef(0);
+  const dismissedAt = useRef(0);
   const opened = useRef(onOpen);
   opened.current = onOpen;
 
@@ -83,7 +84,13 @@ export default function FieldMapNavMenu({
     setOpen(false);
   }
 
+  function dismissFromDialog() {
+    dismissedAt.current = Date.now();
+    setOpen(false);
+  }
+
   function openMenu() {
+    if (Date.now() - dismissedAt.current < 360) return;
     setOpen(previous => !previous);
   }
 
@@ -147,7 +154,7 @@ export default function FieldMapNavMenu({
       }
     }}
   >
-    {children(openMenu)}
+    {children(openMenu, open)}
     <span className="live-field-task-nav__filter" data-active={routeShown || undefined}>
       <button type="button" className="live-field-task-nav__trigger" aria-label={TITLE} aria-haspopup="dialog" aria-expanded={open}
         {...triggerGestures}>
@@ -156,7 +163,7 @@ export default function FieldMapNavMenu({
       </button>
     </span>
 
-    {open && <FieldNavDialog className="live-field-task-nav__picker live-field-map-nav__picker" title={TITLE} onDismiss={closeMenu}>
+    {open && <FieldNavDialog className="live-field-task-nav__picker live-field-map-nav__picker" title={TITLE} onDismiss={dismissFromDialog}>
       <div className="field-filter-dialog field-filter-dialog--main live-field-map-nav">
         <div className="field-filter-dialog__head">
           <div className="field-filter-dialog__title-group">

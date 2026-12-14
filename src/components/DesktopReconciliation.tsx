@@ -407,6 +407,10 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     if (!active) setMobileDetailOpen(false);
   }, [active]);
 
+  useEffect(() => {
+    if (mobileDetailOpen && !current) setMobileDetailOpen(false);
+  }, [mobileDetailOpen, current]);
+
   function openDay(value: string | null | undefined) {
     setVersionSelection(undefined);
     resetIndex();

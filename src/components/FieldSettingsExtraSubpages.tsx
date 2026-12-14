@@ -132,7 +132,24 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
   const defaults = useMemo(() => defaultFieldPreferences().deferral, []);
   const { deferral } = preferences;
   const visibleTabs = preferences.nav.filter(row => row.visible).map(row => row.tab);
-  const isDefault = JSON.stringify(deferral) === JSON.stringify(defaults);
+  const effectiveTriggerTab = visibleTabs.includes(deferral.trigger.tab)
+    ? deferral.trigger.tab
+    : resolveVisibleFieldTab(preferences.nav, deferral.trigger.tab);
+  const effectiveTriggerGesture: 'double' | 'hold' =
+    effectiveTriggerTab === 'map' ? 'hold' : deferral.trigger.gesture;
+  const effectiveDefaultTab = resolveVisibleFieldTab(preferences.nav, defaults.trigger.tab);
+  const effectiveDefaults = useMemo(() => ({
+    ...defaults,
+    trigger: {
+      tab: effectiveDefaultTab,
+      gesture: effectiveDefaultTab === 'map' ? 'hold' as const : defaults.trigger.gesture,
+    },
+    reminderTemplate: DEFAULT_FIELD_REMINDER,
+  }), [defaults, effectiveDefaultTab]);
+  const isDefault = JSON.stringify({
+    ...deferral,
+    trigger: { tab: effectiveTriggerTab, gesture: effectiveTriggerGesture },
+  }) === JSON.stringify(effectiveDefaults);
 
   function update(partial: Partial<typeof deferral>) {
     onChange(v => ({ ...v, deferral: { ...v.deferral, ...partial } }));
@@ -148,21 +165,20 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
         <p className="field-settings-hint">也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。</p>
         <SegmentedRow<FieldTab>
           label="打开与退出滞后列表的按钮"
-          value={visibleTabs.includes(deferral.trigger.tab) ? deferral.trigger.tab
-            : resolveVisibleFieldTab(preferences.nav, deferral.trigger.tab)}
+          value={effectiveTriggerTab}
           options={visibleTabs}
           labels={FIELD_TAB_LABELS}
           onChange={tab => update({ trigger: { tab, gesture: tab === 'map' ? 'hold' : deferral.trigger.gesture } })}
         />
         <SegmentedRow<'double' | 'hold'>
           label="打开与退出方式"
-          value={deferral.trigger.gesture}
-          options={deferral.trigger.tab === 'map' ? ['hold'] : ['hold', 'double']}
+          value={effectiveTriggerGesture}
+          options={effectiveTriggerTab === 'map' ? ['hold'] : ['hold', 'double']}
           labels={{ hold: '长按', double: '双击' }}
-          disabled={deferral.trigger.tab === 'map'}
-          onChange={gesture => update({ trigger: { ...deferral.trigger, gesture } })}
+          disabled={effectiveTriggerTab === 'map'}
+          onChange={gesture => update({ trigger: { tab: effectiveTriggerTab, gesture } })}
         />
-        {deferral.trigger.tab === 'map' && <p className="field-settings-hint">地图标签页仅支持长按触发。</p>}
+        {effectiveTriggerTab === 'map' && <p className="field-settings-hint">地图标签页仅支持长按触发。</p>}
         <SegmentedRow<string>
           label="时间刻度"
           value={String(deferral.timeStep)}
@@ -216,8 +232,7 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
         </div>
       </>}
     </SectionCard>
-    <ResetFooter disabled={isDefault} onClick={() => onChange(v => ({ ...v,
-      deferral: { ...defaults, reminderTemplate: DEFAULT_FIELD_REMINDER } }))} />
+    <ResetFooter disabled={isDefault} onClick={() => onChange(v => ({ ...v, deferral: effectiveDefaults }))} />
   </div>;
 }
 

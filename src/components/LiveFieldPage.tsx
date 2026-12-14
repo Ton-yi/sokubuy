@@ -3919,9 +3919,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
           const selectTab = () => selectFromNavigation(item);
           const toggleDeferred = () => showDeferred(true);
-          const button = (onSelect = selectTab) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
+          const button = (onSelect = selectTab, suppressNextMap = false) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
             trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred}
-            onNextMap={!sheet && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
+            onNextMap={!sheet && !suppressNextMap && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
           if (sheet || item !== tab) return button();
           if (item === 'map') return <FieldMapNavMenu key={item}
             maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
@@ -3939,7 +3939,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               setEventMenuOpen(false);
               if (mapSearch) closeMapSearch();
               setChromeHidden(false);
-            }}>{openMenu => button(openMenu)}</FieldMapNavMenu>;
+            }}>{(openMenu, menuOpen) => button(openMenu, menuOpen)}</FieldMapNavMenu>;
           if (!listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
             statusFilter={purchaseFilter}

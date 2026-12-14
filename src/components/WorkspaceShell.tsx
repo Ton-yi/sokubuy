@@ -351,6 +351,14 @@ export default function WorkspaceShell({
       startScrollY: number;
       dragged: boolean;
     } | null = null;
+    let vScroll: {
+      element: HTMLElement;
+      startX: number;
+      startY: number;
+      startScrollTop: number;
+      maxScrollTop: number;
+      locked: boolean;
+    } | null = null;
     let lastForwardedTapAt = 0;
 
     // Non-field pages scroll inside `.ws-body-scroll` rather than the window, so
@@ -394,6 +402,7 @@ export default function WorkspaceShell({
     function cancel() {
       session = null;
       hScroll = null;
+      vScroll = null;
       edgeTapCandidate = null;
       clearDragPreview();
     }
@@ -415,6 +424,44 @@ export default function WorkspaceShell({
         }
       }
       return null;
+    }
+
+    function findVerticalScroller(target: Element): HTMLElement | null {
+      for (let el: Element | null = target; el && el !== shell; el = el.parentElement) {
+        if (
+          el instanceof HTMLElement &&
+          el.scrollHeight > el.clientHeight + 1 &&
+          /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)
+        ) {
+          return el;
+        }
+      }
+      const bodyScroll = bodyScrollRef.current;
+      if (bodyScroll && bodyScroll.scrollHeight > bodyScroll.clientHeight + 1) {
+        return bodyScroll;
+      }
+      return null;
+    }
+
+    function tryForwardEdgeVerticalScroll(event: TouchEvent, touch: Touch): boolean {
+      if (!vScroll) return false;
+      const dx = touch.clientX - vScroll.startX;
+      const dy = touch.clientY - vScroll.startY;
+      if (!vScroll.locked) {
+        if (Math.abs(dy) < 8) return false;
+        if (Math.abs(dy) <= Math.abs(dx) * 1.15) {
+          vScroll = null;
+          return false;
+        }
+        vScroll = { ...vScroll, locked: true };
+      }
+      session = null;
+      hScroll = null;
+      clearDragPreview();
+      if (edgeTapCandidate) edgeTapCandidate.dragged = true;
+      if (event.cancelable) event.preventDefault();
+      vScroll.element.scrollTop = Math.max(0, Math.min(vScroll.maxScrollTop, vScroll.startScrollTop - dy));
+      return true;
     }
 
     function handleTouchStart(event: TouchEvent, fromEdgeStrip: boolean) {
@@ -447,6 +494,19 @@ export default function WorkspaceShell({
           dragged: false,
         };
         effectiveTarget = peekElementUnderEdgeStrip(edgeStrip, startPoint.clientX, startPoint.clientY) ?? target;
+        if (!mobileNavOpen) {
+          const verticalScroller = findVerticalScroller(effectiveTarget);
+          if (verticalScroller) {
+            vScroll = {
+              element: verticalScroller,
+              startX: startPoint.clientX,
+              startY: startPoint.clientY,
+              startScrollTop: verticalScroller.scrollTop,
+              maxScrollTop: Math.max(0, verticalScroller.scrollHeight - verticalScroller.clientHeight),
+              locked: false,
+            };
+          }
+        }
       }
 
       if (effectiveTarget.closest(EXCLUDED_SWIPE_TARGETS)) return;
@@ -498,6 +558,14 @@ export default function WorkspaceShell({
         }
       }
 
+      if (vScroll && (!session || vScroll.locked)) {
+        if (event.touches.length !== 1 || !touch || event.defaultPrevented || hasSelection()) {
+          vScroll = null;
+        } else if (tryForwardEdgeVerticalScroll(event, touch)) {
+          return;
+        }
+      }
+
       if (hScroll && (!session || hScroll.state.locked)) {
         if (event.touches.length !== 1 || !touch || event.defaultPrevented || hasSelection()) {
           hScroll = null;
@@ -508,6 +576,7 @@ export default function WorkspaceShell({
           });
           if (step.decision === 'scroll' && step.session) {
             hScroll = { element: hScroll.element, state: step.session };
+            vScroll = null;
             session = null;
             clearDragPreview();
             if (edgeTapCandidate) edgeTapCandidate.dragged = true;
@@ -539,20 +608,27 @@ export default function WorkspaceShell({
         if (event.touches.length !== 1) {
           edgeTapCandidate = null;
           hScroll = null;
-        } else if (hScroll && touch && !event.defaultPrevented && !hasSelection()) {
-          // Drawer open ignored (e.g. leftward drag on a left-aligned horizontal scroller):
-          // hand off immediately to the underlying horizontal scroller.
-          const step = stepEdgeHorizontalScroll(hScroll.state, {
-            clientX: touch.clientX,
-            clientY: touch.clientY,
-          });
-          if (step.decision === 'scroll' && step.session) {
-            hScroll = { element: hScroll.element, state: step.session };
-            if (edgeTapCandidate) edgeTapCandidate.dragged = true;
-            if (event.cancelable) event.preventDefault();
-            hScroll.element.scrollLeft = step.nextScrollLeft;
-          } else if (step.decision === 'ignore') {
-            hScroll = null;
+          vScroll = null;
+        } else if (touch && !event.defaultPrevented && !hasSelection()) {
+          if (vScroll && tryForwardEdgeVerticalScroll(event, touch)) {
+            return;
+          }
+          if (hScroll) {
+            // Drawer open ignored (e.g. leftward drag on a left-aligned horizontal scroller):
+            // hand off immediately to the underlying horizontal scroller.
+            const step = stepEdgeHorizontalScroll(hScroll.state, {
+              clientX: touch.clientX,
+              clientY: touch.clientY,
+            });
+            if (step.decision === 'scroll' && step.session) {
+              hScroll = { element: hScroll.element, state: step.session };
+              vScroll = null;
+              if (edgeTapCandidate) edgeTapCandidate.dragged = true;
+              if (event.cancelable) event.preventDefault();
+              hScroll.element.scrollLeft = step.nextScrollLeft;
+            } else if (step.decision === 'ignore') {
+              hScroll = null;
+            }
           }
         }
         return;
@@ -564,6 +640,7 @@ export default function WorkspaceShell({
       }
 
       hScroll = null;
+      vScroll = null;
       if (edgeTapCandidate) {
         edgeTapCandidate.dragged = true;
       }
