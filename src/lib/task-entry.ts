@@ -6,7 +6,11 @@ import { withFieldRequestDeadline } from './field-operations.ts';
 import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
-import type { TaskManagementScope } from './task-management.ts';
+import { DictionaryMismatch, discardBoothDictionary, loadBoothDictionaries, type DictionaryRequest } from './map-booth-dictionary-cache.ts';
+import { catalogLookupIndex, hallBoothIndex, indexPatchedHalls } from './task-entry-booth.ts';
+import { mergeBoothExistingProducts } from './booth-product-catalog.ts';
+import { customerNameKey, normalizeCustomerName } from './customer-selection-memory.ts';
+import type { ManagedTask, TaskManagementScope } from './task-management.ts';
 
 export type TaskEntryJoinedBooth = {
   id: string;
@@ -44,6 +48,9 @@ export type TaskEntryHall = {
   day: string | null;
   name: string;
   venueName: string;
+  venueId?: string;
+  templateVersionId?: string | null;
+  boothCount?: number;
   mapId?: string | null;
   numbering?: NumberingRule;
   canAdd?: boolean;
@@ -94,16 +101,237 @@ type EntryAttempt = {
 
 export class TaskEntryConflictError extends Error {}
 
-export async function loadTaskEntryCatalog(scope: TaskManagementScope, signal: AbortSignal): Promise<TaskEntryCatalog> {
+type SparseHall = Omit<TaskEntryHall, 'booths' | 'numbering'> & {
+  venueId: string;
+  mapId: string | null;
+  templateVersionId: string | null;
+  boothCount: number;
+  numbering: NumberingRule | null;
+  activeBooths: Omit<TaskEntryBooth, 'code' | 'prefix' | 'number' | 'suffix' | 'cellId'>[];
+};
+export type SparseTaskEntryCatalog = Omit<TaskEntryCatalog, 'halls'> & { halls: SparseHall[] };
+export type TaskEntryBoothMeta = { revision: string; mapId: string; day: string | null; booth: TaskEntryBooth };
+
+class MissingCatalogRpc extends Error {}
+
+function unavailable(cause: unknown, name: string) {
+  const error = cause as { code?: string; message?: string };
+  if (error?.code) return ['PGRST202', '42883'].includes(error.code);
+  const message = error?.message ?? String(cause);
+  if (/^(?:PGRST202|42883|not implemented|unimplemented|unsupported rpc)\b/i.test(message)) return true;
+  return /function .*does not exist|could not find the function|(?:unexpected|unknown|unimplemented|unsupported) (?:mock )?rpc|rpc.*not implemented/i.test(message)
+    || message === name || (message.includes(name) && /unexpected|unknown|not implemented|mock/i.test(message));
+}
+
+async function readEntryRpc(scope: TaskManagementScope, name: string, signal: AbortSignal, args = {}) {
   const { client, teamId, eventId, userId } = scope;
   const bearer = await mapRequestBearer(client, userId, signal);
-  const { data, error } = await client.rpc('task_entry_catalog', { p_team_id: teamId, p_event_id: eventId })
-    .setHeader('Authorization', bearer).abortSignal(signal);
-  await mapRequestBearer(client, userId, signal);
-  if (error?.code === '42501') throw new Error('当前账号无法读取录入所需的活动地图和客户。');
-  if (error || !Array.isArray(data?.days) || !Array.isArray(data.halls) || !Array.isArray(data.customers)
+  try {
+    const request = client.rpc(name, { p_team_id: teamId, p_event_id: eventId, ...args });
+    if (!request) throw new MissingCatalogRpc();
+    const response = typeof request.setHeader === 'function'
+      ? await request.setHeader('Authorization', bearer).abortSignal(signal)
+      : await request; // older in-memory clients
+    if (response?.error) throw response.error;
+    if (response?.data == null) throw new MissingCatalogRpc();
+    return response.data;
+  } catch (cause) {
+    signal.throwIfAborted();
+    if (cause instanceof MissingCatalogRpc || unavailable(cause, name)) throw new MissingCatalogRpc();
+    if ((cause as { code?: string })?.code === '42501') throw new Error('当前账号无法读取录入所需的活动地图和客户。');
+    throw new Error('暂时无法读取活动摊位和客户。', { cause });
+  } finally {
+    await mapRequestBearer(client, userId, signal);
+  }
+}
+
+export async function loadTaskEntryBoothMeta(scope: TaskManagementScope, boothId: string, signal: AbortSignal): Promise<TaskEntryBoothMeta | null> {
+  try {
+    const point = await readEntryRpc(scope, 'task_entry_booth_meta', signal, { p_booth_id: boothId });
+    if (typeof point.revision !== 'string' || !/^\d+$/.test(point.revision) || typeof point.mapId !== 'string'
+      || (point.day !== null && typeof point.day !== 'string')
+      || (point.booth?.id !== boothId && point.booth?.joinedBooth?.id !== boothId)) {
+      throw new Error('暂时无法核对摊位资料。');
+    }
+    return point;
+  } catch (cause) {
+    if (cause instanceof MissingCatalogRpc) return null;
+    throw cause;
+  }
+}
+
+function checkCatalog(data: TaskEntryCatalog | SparseTaskEntryCatalog) {
+  if (!Array.isArray(data?.days) || !Array.isArray(data.halls) || !Array.isArray(data.customers)
     || typeof data.canAdd !== 'boolean') throw new Error('暂时无法读取活动摊位和客户。');
-  return data as TaskEntryCatalog;
+}
+
+async function loadSparse(scope: TaskManagementScope, signal: AbortSignal): Promise<TaskEntryCatalog> {
+  const sparse: SparseTaskEntryCatalog = await readEntryRpc(scope, 'task_entry_catalog_sparse', signal);
+  checkCatalog(sparse);
+  const requests = new Map<string, DictionaryRequest>();
+  for (const hall of sparse.halls) {
+    if (!Array.isArray(hall.activeBooths)) throw new MissingCatalogRpc();
+    const { mapId, templateVersionId, boothCount } = hall;
+    if (mapId && templateVersionId) requests.set(mapId, { mapId, templateVersionId, boothCount });
+    else if (boothCount || hall.activeBooths.length) throw new MissingCatalogRpc();
+  }
+  const dictionaries = await loadBoothDictionaries([...requests.values()],
+    JSON.stringify([scope.userId, scope.teamId, scope.eventId]), signal, async ids => {
+      const data = await readEntryRpc(scope, 'get_event_map_booth_dictionary', signal, { p_map_ids: ids });
+      if (!Array.isArray(data)) throw new MissingCatalogRpc();
+      return data;
+    });
+  await mapRequestBearer(scope.client, scope.userId, signal);
+  const halls: TaskEntryHall[] = [];
+  for (const { activeBooths, numbering, ...hall } of sparse.halls) {
+    const active = new Map(activeBooths.map(booth => [booth.id, booth]));
+    const dictionary = hall.mapId ? dictionaries.get(hall.mapId) : undefined;
+    if (dictionary && (dictionary.templateVersionId !== hall.templateVersionId || dictionary.booths.length !== hall.boothCount)) {
+      throw new DictionaryMismatch();
+    }
+    const booths = (dictionary?.booths ?? []).map(([id, code, prefix, number, suffix, cellId]) => {
+      const metadata = active.get(id);
+      if (metadata) active.delete(id);
+      return { id, code, prefix, number, suffix, cellId, hasIndependentTasks: false,
+        boothName: null, boothInfoUrl: null, boothURL: null, catalogImages: [], existingProducts: [], ...metadata };
+    });
+    if (active.size) {
+      if (hall.mapId) await discardBoothDictionary(hall.mapId);
+      throw new DictionaryMismatch();
+    }
+    halls.push({ ...hall, numbering: numbering ?? undefined, booths });
+  }
+  return { ...sparse, halls };
+}
+
+export async function loadTaskEntryCatalog(scope: TaskManagementScope, signal: AbortSignal): Promise<TaskEntryCatalog> {
+  let catalog: TaskEntryCatalog;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      catalog = await loadSparse(scope, signal);
+    } catch (cause) {
+      if (cause instanceof DictionaryMismatch) {
+        if (attempt === 0) continue;
+      } else if (!(cause instanceof MissingCatalogRpc)) throw cause;
+      // A persistent mismatch needs one complete snapshot, with no sparse overlays.
+      catalog = await readEntryRpc(scope, 'task_entry_catalog', signal);
+      checkCatalog(catalog);
+    }
+    break;
+  }
+  // Warm once outside React, including the legacy path.
+  catalogLookupIndex(catalog);
+  return catalog;
+}
+
+type Row = ManagedTask['row'];
+
+function groupTasks(tasks: readonly ManagedTask[]) {
+  const groups = new Map<string, Row[]>();
+  for (const { row } of tasks) {
+    if (row.boothIsMapped === false || !row.eventBoothId) continue;
+    const rows = groups.get(row.eventBoothId);
+    if (rows) rows.push(row);
+    else groups.set(row.eventBoothId, [row]);
+  }
+  return groups;
+}
+
+function sameImages(a?: FieldDemandImage[], b?: FieldDemandImage[]) {
+  return a === b || (!!a && !!b && a.length === b.length
+    && a.every((image, i) => image.path === b[i].path && image.url === b[i].url && image.alt === b[i].alt));
+}
+
+function sameCatalogRows(before: Row[], after: Row[]) {
+  if (before.length !== after.length) return false;
+  return before.every((a, i) => {
+    const b = after[i];
+    return a === b || (a.taskId === b.taskId && a.itemName === b.itemName
+      && a.referenceUnitPriceMinor === b.referenceUnitPriceMinor && a.maxUnitPriceMinor === b.maxUnitPriceMinor
+      && a.customerDemandId === b.customerDemandId && a.boothName === b.boothName
+      && a.boothInfoUrl === b.boothInfoUrl && a.boothURL === b.boothURL
+      && a.joinedBoothIds?.[0] === b.joinedBoothIds?.[0] && a.joinedBoothIds?.[1] === b.joinedBoothIds?.[1]
+      && a.boothTaskNote?.text === b.boothTaskNote?.text && a.boothTaskNote?.version === b.boothTaskNote?.version
+      && sameImages(a.boothTaskNote?.images, b.boothTaskNote?.images) && sameImages(a.catalogImages, b.catalogImages));
+  });
+}
+
+export function taskBoothMetadata(rows: Row[]) {
+  const row = rows[0];
+  const url = row?.boothInfoUrl !== undefined ? row.boothInfoUrl : row?.boothURL ?? null;
+  const existingProducts = mergeBoothExistingProducts({ rows }).map(({ name, referenceUnitPriceMinor, priceConflict }) =>
+    ({ name, referenceUnitPriceMinor, ...(priceConflict ? { priceConflict } : {}) }));
+  return {
+    boothName: row?.boothName ?? null, boothInfoUrl: url, boothURL: url,
+    catalogImages: row?.catalogImages ?? [], existingProducts,
+    ...(row?.boothTaskNote && { note: row.boothTaskNote }),
+  };
+}
+
+// The consistent task snapshot contains server IDs (including a newly created pair),
+// image paths and note versions. Never invent receipts or put pending Files in the catalog.
+export function patchTaskEntryCatalog(catalog: TaskEntryCatalog, previous: readonly ManagedTask[], next: readonly ManagedTask[]) {
+  if (previous === next) return catalog;
+  const before = groupTasks(previous), after = groupTasks(next);
+  const index = catalogLookupIndex(catalog);
+  const copies = new Map<TaskEntryHall, TaskEntryHall>();
+  const changed = new Map<TaskEntryHall, Set<number>>();
+  function update(id: string, patch: Partial<TaskEntryBooth>) {
+    const location = index.byId.get(id);
+    if (!location) return;
+    const { hall } = location;
+    const slot = hallBoothIndex(hall.booths).layout.positions.get(id);
+    if (slot === undefined) return;
+    let copy = copies.get(hall);
+    if (!copy) {
+      copy = { ...hall, booths: hall.booths.slice() };
+      copies.set(hall, copy);
+      changed.set(hall, new Set());
+    }
+    const booth = { ...copy.booths[slot], ...patch };
+    if (booth.note === undefined) delete booth.note;
+    copy.booths[slot] = booth;
+    changed.get(hall)!.add(slot);
+  }
+
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    const old = before.get(id) ?? [], rows = after.get(id) ?? [];
+    if (sameCatalogRows(old, rows)) continue;
+    const source = rows[0] ?? old[0];
+    const ids = source.joinedBoothIds;
+    const a = index.byId.get(ids?.[0] ?? id)?.booth;
+    if (!a) continue;
+    // An empty booth retains its circle, note and images when the last task moves away.
+    const metadata = rows.length ? { ...taskBoothMetadata(rows), note: source.boothTaskNote ?? undefined }
+      : { existingProducts: [] };
+    if (ids) {
+      const b = index.byId.get(ids[1])?.booth;
+      if (!b) continue;
+      const joinedBooth: TaskEntryJoinedBooth = {
+        ...(a.joinedBooth?.id === id && a.joinedBooth), id, boothIds: ids,
+        code: source.boothCode, boothCodes: source.joinedBoothCodes ?? [a.code, b.code],
+        hasTasks: rows.length > 0, ...metadata,
+      };
+      if (joinedBooth.note === undefined) delete joinedBooth.note;
+      update(ids[0], { joinedBooth });
+      update(ids[1], { joinedBooth });
+    } else update(id, { hasIndependentTasks: rows.length > 0, ...metadata });
+  }
+
+  // Team customers can outlive every task in this event. Only a server catalog can remove them.
+  const known = new Set(catalog.customers.map(customerNameKey));
+  const additions: string[] = [];
+  for (const { row } of next) {
+    const key = customerNameKey(row.customerName);
+    if (!key || known.has(key)) continue;
+    known.add(key);
+    additions.push(normalizeCustomerName(row.customerName));
+  }
+  const customers = additions.length ? catalog.customers.concat(additions) : catalog.customers;
+  if (!copies.size) return customers === catalog.customers ? catalog : { ...catalog, customers };
+  const halls = catalog.halls.map(hall => copies.get(hall) ?? hall);
+  indexPatchedHalls(catalog.halls, halls, changed);
+  return { ...catalog, halls, customers };
 }
 
 export function createTaskEntryWriter(scope: TaskManagementScope) {

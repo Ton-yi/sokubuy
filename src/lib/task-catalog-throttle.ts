@@ -7,6 +7,7 @@
  * `import type` for type-only imports, and only erasable TypeScript syntax.
  */
 import { productPresetChanged, type BoothManagementDraft } from './booth-management.ts';
+import { catalogLookupIndex } from './task-entry-booth.ts';
 import type { TaskEntryCatalog, TaskEntryDraft } from './task-entry.ts';
 import type { ManagedTask } from './task-management.ts';
 import type { FieldBoothExistingMeta } from './tweet-ai-entry-adapters.ts';
@@ -114,17 +115,7 @@ export function classifyTaskEntryCatalogImpact(
     return { catalogAffected: true, markCatalogStale: false };
   }
 
-  let matchedBooth = null;
-  for (const hall of catalog.halls) {
-    for (const booth of hall.booths) {
-      if (booth.id === draft.boothId) {
-        matchedBooth = booth;
-        break;
-      }
-    }
-    if (matchedBooth) break;
-  }
-
+  const matchedBooth = catalogLookupIndex(catalog).byId.get(draft.boothId)?.booth;
   if (!matchedBooth) {
     return { catalogAffected: true, markCatalogStale: false };
   }
@@ -298,31 +289,12 @@ export function extractBoothMetaFromCatalog(
   fallbackMeta: FieldBoothExistingMeta,
   resolveUrl: (target: { boothInfoUrl?: string | null; boothURL?: string | null }) => string | null,
 ): FieldBoothExistingMeta {
-  let liveName: string | null = fallbackMeta.boothName;
-  let liveUrl: string | null = fallbackMeta.boothInfoUrl;
-  let liveHasCatalog = fallbackMeta.hasCatalogImages;
-
-  for (const hall of catalog.halls) {
-    for (const booth of hall.booths) {
-      if (booth.joinedBooth && booth.joinedBooth.id === targetBoothId) {
-        liveName = liveName || booth.joinedBooth.boothName?.trim() || null;
-        liveUrl = liveUrl || resolveUrl(booth.joinedBooth) || null;
-        liveHasCatalog = liveHasCatalog
-          || (booth.joinedBooth.catalogImages?.length ?? 0) > 0
-          || (booth.joinedBooth.note?.images?.length ?? 0) > 0;
-      } else if (booth.id === targetBoothId || booth.id === physicalBoothId) {
-        liveName = liveName || booth.boothName?.trim() || null;
-        liveUrl = liveUrl || resolveUrl(booth) || null;
-        liveHasCatalog = liveHasCatalog
-          || (booth.catalogImages?.length ?? 0) > 0
-          || (booth.note?.images?.length ?? 0) > 0;
-      }
-    }
-  }
-
+  const { byId } = catalogLookupIndex(catalog);
+  const booth = (byId.get(targetBoothId) ?? byId.get(physicalBoothId))?.booth;
+  const selected = booth?.joinedBooth?.id === targetBoothId ? booth.joinedBooth : booth;
   return {
-    boothName: liveName,
-    boothInfoUrl: liveUrl,
-    hasCatalogImages: liveHasCatalog,
+    boothName: fallbackMeta.boothName || selected?.boothName?.trim() || null,
+    boothInfoUrl: fallbackMeta.boothInfoUrl || (selected && resolveUrl(selected)) || null,
+    hasCatalogImages: fallbackMeta.hasCatalogImages || !!selected?.catalogImages?.length || !!selected?.note?.images?.length,
   };
 }

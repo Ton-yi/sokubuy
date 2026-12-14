@@ -652,7 +652,7 @@ test('anonymous portal RPCs never attach staff auth or send teamId/eventId/custo
   assert.equal(snapshot.catalog?.halls.length, 1);
   assert.equal(snapshotFixture.state.authCalls, 0);
   assert.deepEqual(snapshotFixture.calls[0].headers, {});
-  assert.deepEqual(snapshotFixture.calls[0].args, { p_token: VALID_TOKEN });
+  assert.deepEqual(snapshotFixture.calls[0].args, { p_token: VALID_TOKEN, p_catalog_mode: 'sparse' });
   assert.equal('p_team_id' in snapshotFixture.calls[0].args, false);
   assert.equal('p_event_id' in snapshotFixture.calls[0].args, false);
   assert.equal('p_customer_id' in snapshotFixture.calls[0].args, false);

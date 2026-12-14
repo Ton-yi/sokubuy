@@ -18,7 +18,7 @@ import {
 import { normalizeFieldChatBoothCode } from './field-chat-booths.ts';
 import type { FieldJoinedBooth } from './field-joined-booths.ts';
 import { taskCatalogImages } from './field-task-images.ts';
-import { taskEntryBoothCandidates } from './task-entry-booth.ts';
+import { catalogLookupIndex, hallBoothIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
 import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
 import {
   classifyAutofillSourceUrl,
@@ -238,11 +238,8 @@ function findPortalCatalogBooth(
   boothId: string,
 ): CustomerPortalCatalogBooth | null {
   if (!portalCatalog) return null;
-  for (const hall of portalCatalog.halls) {
-    const found = hall.booths.find(booth => booth.id === boothId);
-    if (found) return found;
-  }
-  return null;
+  const found = catalogLookupIndex(portalCatalog).byId.get(boothId)?.booth;
+  return found?.id === boothId ? found : null;
 }
 
 export function findPortalCatalogSelectedBooth(
@@ -304,16 +301,12 @@ function matchBoothInHall(hall: TaskEntryHall, boothCode: string): MatchedHallBo
   }
   const normalizedTarget = normalizeBoothCodeInput(trimmed);
   if (!normalizedTarget) return null;
-  for (const booth of hall.booths) {
-    if (booth.joinedBooth && normalizeBoothCodeInput(booth.joinedBooth.code) === normalizedTarget) {
-      const left = hall.booths.find(item => item.id === booth.joinedBooth!.boothIds[0]);
-      const right = hall.booths.find(item => item.id === booth.joinedBooth!.boothIds[1]);
-      if (left && right) {
-        return { hall, booth: left, partnerBooth: right, code: booth.joinedBooth.code };
-      }
-    }
-  }
-  return null;
+  const index = hallBoothIndex(hall.booths);
+  const joined = index.byJoinedCode.get(normalizedTarget)?.joinedBooth;
+  if (!joined) return null;
+  const left = index.byId.get(joined.boothIds[0]);
+  const right = index.byId.get(joined.boothIds[1]);
+  return left && right ? { hall, booth: left, partnerBooth: right, code: joined.code } : null;
 }
 
 function matchBoothByIds(
@@ -321,31 +314,23 @@ function matchBoothByIds(
   boothId: string,
   joinedBoothId?: string | null,
 ): MatchedHallBooth | null {
-  for (const hall of halls) {
-    if (joinedBoothId) {
-      const joinedOwner = hall.booths.find(
-        booth => booth.joinedBooth?.id === joinedBoothId || (booth.id === boothId && booth.joinedBooth),
-      );
-      if (joinedOwner?.joinedBooth) {
-        const left = hall.booths.find(item => item.id === joinedOwner.joinedBooth!.boothIds[0]);
-        const right = hall.booths.find(item => item.id === joinedOwner.joinedBooth!.boothIds[1]);
-        if (left && right) {
-          return { hall, booth: left, partnerBooth: right, code: joinedOwner.joinedBooth.code };
-        }
-      }
-      const leftById = hall.booths.find(item => item.id === boothId);
-      const rightById = hall.booths.find(item => item.id === joinedBoothId);
-      if (leftById && rightById && leftById.id !== rightById.id) {
-        const code = leftById.joinedBooth?.code ?? `${leftById.code}·${rightById.code.replace(/^\D+/u, '')}`;
-        return { hall, booth: leftById, partnerBooth: rightById, code };
-      }
+  const { byId } = catalogLookupIndex({ halls });
+  const direct = byId.get(boothId);
+  if (joinedBoothId) {
+    const partner = byId.get(joinedBoothId);
+    const owner = partner?.booth.joinedBooth?.id === joinedBoothId ? partner : direct;
+    const joined = owner?.booth.joinedBooth;
+    if (joined && owner) {
+      const left = byId.get(joined.boothIds[0])?.booth;
+      const right = byId.get(joined.boothIds[1])?.booth;
+      if (left && right) return { hall: owner.hall, booth: left, partnerBooth: right, code: joined.code };
     }
-    const direct = hall.booths.find(item => item.id === boothId);
-    if (direct) {
-      return { hall, booth: direct, code: direct.code };
+    if (direct && partner && direct.hall === partner.hall && direct.booth.id !== partner.booth.id) {
+      const code = direct.booth.code + '·' + partner.booth.code.replace(/^\D+/u, '');
+      return { ...direct, partnerBooth: partner.booth, code };
     }
   }
-  return null;
+  return direct ? { ...direct, code: direct.booth.code } : null;
 }
 
 function extractBoothMetaFromMatch(
@@ -514,7 +499,8 @@ export function resolveEntryTargetLocationFromAi(
       || normalizeBoothCodeInput(code) === normalizeBoothCodeInput(payload.boothMatch.boothCode);
     const sameHall = !payload.hallId || !payload.boothMatch.hallId || payload.hallId === payload.boothMatch.hallId;
     if (sameBoothCode && sameHall) {
-      found = matchBoothByIds(eligibleHalls, payload.boothMatch.boothId, payload.boothMatch.joinedBoothId);
+      const target = matchBoothByIds(halls, payload.boothMatch.boothId, payload.boothMatch.joinedBoothId);
+      if (target && eligibleHalls.includes(target.hall)) found = target;
     }
   }
 
@@ -1150,6 +1136,29 @@ export function buildFieldBoothExistingMetaIndex(
   return index;
 }
 
+type FieldUnit = { id: string; code: string };
+const fieldUnits = new WeakMap<readonly FieldUnit[], { byCode: Map<string, FieldUnit>; byId: Map<string, FieldUnit> }>();
+
+function fieldUnitIndex(units: readonly FieldUnit[]) {
+  let index = fieldUnits.get(units);
+  if (!index) {
+    const byId = new Map<string, FieldUnit>(), byCode = new Map<string, FieldUnit>();
+    for (const unit of units) {
+      byId.set(unit.id, unit);
+      const key = normalizeBoothCodeInput(unit.code).replace(/-/gu, '');
+      if (!byCode.has(key)) byCode.set(key, unit);
+    }
+    index = { byCode, byId };
+    fieldUnits.set(units, index);
+  }
+  return index;
+}
+
+function fieldUnitByCode(units: readonly FieldUnit[], code: string) {
+  const key = normalizeBoothCodeInput(code).replace(/-/gu, '');
+  return fieldUnitIndex(units).byCode.get(key);
+}
+
 function sameLooseBoothCode(a: string, b: string): boolean {
   const normA = normalizeBoothCodeInput(a);
   const normB = normalizeBoothCodeInput(b);
@@ -1232,7 +1241,7 @@ export function resolveFieldTempBoothStateForAi(options: {
     }
   }
 
-  const matchedBooth = options.booths.find(booth => sameLooseBoothCode(booth.code, rawCode));
+  const matchedBooth = fieldUnitByCode(options.booths, rawCode);
   if (!matchedBooth) return null;
   const meta = options.boothMetaIndex?.get(matchedBooth.id);
   return {
@@ -1283,7 +1292,7 @@ export function matchFieldTempTargetBooth(options: {
       }
     }
 
-    const matchedUnit = options.units.find(unit => sameLooseBoothCode(unit.code, rawCode));
+    const matchedUnit = fieldUnitByCode(options.units, rawCode);
     if (matchedUnit) {
       const joined = joinedByHalf.get(matchedUnit.id);
       if (joined) return { status: 'matched', boothId: joined.id, code: joined.code, isJoined: true };
@@ -1302,7 +1311,7 @@ export function matchFieldTempTargetBooth(options: {
           }
         }
       }
-      const unit = options.units.find(item => item.id === match.boothId);
+      const unit = fieldUnitIndex(options.units).byId.get(match.boothId);
       if (unit) {
         const joined = joinedByHalf.get(unit.id);
         if (joined) return { status: 'matched', boothId: joined.id, code: joined.code, isJoined: true };

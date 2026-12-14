@@ -1,6 +1,7 @@
 import { BOOTH_PREFIX_CHAR_CLASS, normalizeBoothCodeInput } from '../domain/booths.ts';
 import type { NumberingRule } from '../domain/types.ts';
-import type { TaskEntryBooth } from './task-entry.ts';
+import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
+import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
 
 const noBooths: readonly TaskEntryBooth[] = [];
 const prefixAndNumber = `^([${BOOTH_PREFIX_CHAR_CLASS}]+)-?([0-9]+)`;
@@ -49,34 +50,193 @@ export function formatJoinedBoothCode(left: CodeHalf, right: CodeHalf): string {
   return left.code + '·' + right.code.replace(/^\D+/u, '');
 }
 
+type Layout = {
+  positions: Map<string, number>;
+  codes: Map<string, number[]>;
+  numbers: Map<string, number[]>;
+  search: string[];
+  postings: Map<string, number[]>;
+  width: number;
+  prefixes: string;
+};
+
+type DynamicKeys = {
+  names: Map<number, string>;
+  joinedIds: Map<string, number>;
+  joinedCodes: Map<string, number>;
+};
+
+export type HallBoothIndex = ReturnType<typeof createHallIndex>;
+export type CatalogLookupIndex = ReturnType<typeof createCatalogIndex>;
+const hallIndexes = new WeakMap<readonly TaskEntryBooth[], HallBoothIndex>();
+const catalogIndexes = new WeakMap<readonly TaskEntryHall[], CatalogLookupIndex>();
+
+function addPosition(map: Map<string, number[]>, key: string, pos: number) {
+  const bucket = map.get(key);
+  if (bucket) bucket.push(pos);
+  else map.set(key, [pos]);
+}
+
+function prefixRanges(set: Set<string>) {
+  const ranges: string[] = [];
+  let first = '', last = '';
+  for (const prefix of [...set].sort(compareMapPrefixes)) {
+    if (last && stepMapPrefix(last, 1) !== prefix) {
+      ranges.push(first === last ? first : first + '–' + last);
+      first = '';
+    }
+    first ||= prefix;
+    last = prefix;
+  }
+  if (last) ranges.push(first === last ? first : first + '–' + last);
+  return ranges.join('、');
+}
+
+function indexDynamic(keys: DynamicKeys, booth: TaskEntryBooth, pos: number) {
+  const joined = booth.joinedBooth;
+  if (joined && joined.boothIds[0] === booth.id) {
+    keys.joinedIds.set(joined.id, pos);
+    keys.joinedCodes.set(normalizeBoothCodeInput(joined.code), pos);
+  }
+  const name = [booth.boothName, joined?.boothName].filter(Boolean).join('\n');
+  if (name) keys.names.set(pos, normalizeBoothCodeInput(name).toLowerCase());
+  else keys.names.delete(pos);
+}
+
+// Store slots instead of object references. A metadata edit can share all physical
+// ID, number, code and substring indexes, while old React snapshots remain valid.
+function createHallIndex(booths: readonly TaskEntryBooth[], layout: Layout, dynamic: DynamicKeys) {
+  const at = (pos?: number) => pos === undefined ? undefined : booths[pos];
+  const rows = (positions?: number[]) => positions?.map(pos => booths[pos]) ?? [];
+  return {
+    layout, dynamic,
+    byId: { get: (id: string) => at(layout.positions.get(id) ?? dynamic.joinedIds.get(id)) },
+    byExactCode: {
+      get: (code: string) => at(layout.codes.get(normalizeBoothCodeInput(code))?.[0]),
+      all: (normalized: string) => rows(layout.codes.get(normalized)),
+    },
+    byJoinedCode: { get: (code: string) => at(dynamic.joinedCodes.get(code)) },
+    byPrefixNumber: { get: (prefix: string, number: number) => rows(layout.numbers.get(prefix + ':' + number)) },
+    prefixRanges: layout.prefixes,
+    suggestions(code: string) {
+      const compact = code.replace('-', '');
+      let candidates: number[] | undefined;
+      for (const ch of compact) {
+        const bucket = layout.postings.get(ch);
+        if (!bucket) { candidates = []; break; }
+        if (!candidates || bucket.length < candidates.length) candidates = bucket;
+      }
+      if (!candidates || (compact.length === 1 && candidates.length === booths.length)) return booths;
+      const hits = compact.length === 1 ? candidates : candidates.filter(pos => layout.search[pos].includes(compact));
+      const needle = code.toLowerCase();
+      const extra: number[] = [];
+      for (const [pos, name] of dynamic.names) {
+        if (name.includes(needle) && !layout.search[pos].includes(compact)) extra.push(pos);
+      }
+      return rows(extra.length ? hits.concat(extra).sort((a, b) => a - b) : hits);
+    },
+  };
+}
+
+export function hallBoothIndex(booths: readonly TaskEntryBooth[]): HallBoothIndex {
+  const cached = hallIndexes.get(booths);
+  if (cached) return cached;
+  const layout: Layout = { positions: new Map(), codes: new Map(), numbers: new Map(),
+    search: [], postings: new Map(), width: Infinity, prefixes: '' };
+  const dynamic: DynamicKeys = { names: new Map(), joinedIds: new Map(), joinedCodes: new Map() };
+  const prefixes = new Set<string>();
+  booths.forEach((booth, pos) => {
+    layout.positions.set(booth.id, pos);
+    const code = normalizeBoothCodeInput(booth.code);
+    addPosition(layout.codes, code, pos);
+    addPosition(layout.numbers, booth.prefix + ':' + booth.number, pos);
+    const compact = code.replace('-', '');
+    layout.search.push(compact);
+    for (const ch of new Set(compact)) addPosition(layout.postings, ch, pos);
+    const digits = singleCode.exec(code)?.[2];
+    if (digits) layout.width = Math.min(layout.width, digits.length);
+    if (booth.prefix) prefixes.add(booth.prefix);
+    if (booth.boothName || booth.joinedBooth) indexDynamic(dynamic, booth, pos);
+  });
+  if (!Number.isFinite(layout.width)) layout.width = 2;
+  layout.prefixes = prefixRanges(prefixes);
+  const index = createHallIndex(booths, layout, dynamic);
+  hallIndexes.set(booths, index);
+  return index;
+}
+
+function createCatalogIndex(halls: readonly TaskEntryHall[], physical?: Map<string, number>) {
+  const byMap = new Map<string, TaskEntryHall>();
+  const positions = physical ?? new Map<string, number>();
+  const joined = new Map<string, number>();
+  halls.forEach((hall, i) => {
+    if (hall.mapId) byMap.set(hall.mapId, hall);
+    const index = hallBoothIndex(hall.booths);
+    if (!physical) for (const id of index.layout.positions.keys()) positions.set(id, i);
+    for (const id of index.dynamic.joinedIds.keys()) joined.set(id, i);
+  });
+  return {
+    positions, byMap,
+    byId: {
+      get(id: string) {
+        const pos = positions.get(id) ?? joined.get(id);
+        if (pos === undefined) return;
+        const hall = halls[pos];
+        const booth = hallBoothIndex(hall.booths).byId.get(id);
+        if (booth) return { hall, booth };
+      },
+    },
+  };
+}
+
+export function catalogLookupIndex({ halls }: { halls: readonly TaskEntryHall[] }) {
+  let index = catalogIndexes.get(halls);
+  if (!index) {
+    index = createCatalogIndex(halls);
+    catalogIndexes.set(halls, index);
+  }
+  return index;
+}
+
+export function indexPatchedHalls(before: TaskEntryHall[], after: TaskEntryHall[], changed: Map<TaskEntryHall, Set<number>>) {
+  after.forEach((hall, i) => {
+    const slots = changed.get(before[i]);
+    if (!slots) return;
+    const { layout, dynamic } = hallBoothIndex(before[i].booths);
+    const keys = { names: new Map(dynamic.names), joinedIds: new Map(dynamic.joinedIds), joinedCodes: new Map(dynamic.joinedCodes) };
+    for (const pos of slots) {
+      const old = before[i].booths[pos].joinedBooth;
+      if (old && old.boothIds[0] === before[i].booths[pos].id) {
+        keys.joinedIds.delete(old.id);
+        keys.joinedCodes.delete(normalizeBoothCodeInput(old.code));
+      }
+      indexDynamic(keys, hall.booths[pos], pos);
+    }
+    hallIndexes.set(hall.booths, createHallIndex(hall.booths, layout, keys));
+  });
+  catalogIndexes.set(after, createCatalogIndex(after, catalogLookupIndex({ halls: before }).positions));
+}
+
 function findPair(booths: readonly TaskEntryBooth[], prefix: string, n1: number, n2: number, suffixes: boolean): JoinedMatch | undefined {
   if (!Number.isSafeInteger(n1) || !Number.isSafeInteger(n2) || (!suffixes && Math.abs(n1 - n2) !== 1)) return;
   const low = Math.min(n1, n2);
   const high = Math.max(n1, n2);
-  const left = booths.filter(booth => booth.prefix === prefix && booth.number === low && booth.suffix === (suffixes ? 'a' : ''));
-  const right = booths.filter(booth => booth.prefix === prefix && booth.number === high && booth.suffix === (suffixes ? 'b' : ''));
+  const { byPrefixNumber } = hallBoothIndex(booths);
+  const left = byPrefixNumber.get(prefix, low).filter(booth => booth.suffix === (suffixes ? 'a' : ''));
+  const right = byPrefixNumber.get(prefix, high).filter(booth => booth.suffix === (suffixes ? 'b' : ''));
   if (left.length !== 1 || right.length !== 1 || left[0].id === right[0].id
     || !left[0].cellId || left[0].cellId !== right[0].cellId) return;
   return { left: left[0], right: right[0], code: formatJoinedBoothCode(left[0], right[0]) };
-}
-
-function inferredWidth(booths: readonly TaskEntryBooth[]) {
-  // Without catalog rules, the shortest published digit field bounds padding.
-  let shortest = Infinity;
-  for (const booth of booths) {
-    const digits = singleCode.exec(booth.code)?.[2];
-    if (digits) shortest = Math.min(shortest, digits.length);
-  }
-  return Number.isFinite(shortest) ? shortest : 2;
 }
 
 export function taskEntryBoothCandidates(booths: readonly TaskEntryBooth[], query: string, numbering?: NumberingRule): BoothCandidates {
   const code = normalizeBoothCodeInput(query);
   if (!code) return { suggestions: booths };
 
+  const index = hallBoothIndex(booths);
   const parsed = singleCode.exec(code);
   const digits = parsed?.[2] ?? '';
-  const width = numbering?.numberWidth ?? (parsed && !parsed[3] ? inferredWidth(booths) : 0);
+  const width = numbering?.numberWidth ?? (parsed && !parsed[3] ? index.layout.width : 0);
   const splits: [number, number][] = [];
   if (parsed && !parsed[3] && digits.length >= 2 * width && digits.length <= 32) {
     for (let k = Math.floor(digits.length / 2); k <= Math.ceil(digits.length / 2); k++) {
@@ -87,10 +247,10 @@ export function taskEntryBoothCandidates(booths: readonly TaskEntryBooth[], quer
     }
   }
   const number = Number(digits);
-  const sameNumber = parsed ? booths.filter(booth => booth.prefix === parsed[1] && booth.number === number
-    && (parsed[3] || digits === String(number) || digits === String(number).padStart(width, '0') || splits.length > 0
-      || singleCode.exec(booth.code)?.[2] === digits)) : noBooths;
-  const exact = booths.filter(booth => normalizeBoothCodeInput(booth.code) === code);
+  const sameNumber = parsed ? index.byPrefixNumber.get(parsed[1], number).filter(booth =>
+    parsed[3] || digits === String(number) || digits === String(number).padStart(width, '0')
+      || splits.length > 0 || singleCode.exec(booth.code)?.[2] === digits) : noBooths;
+  const exact = index.byExactCode.all(code);
   const matchingSuffix = sameNumber.filter(booth => booth.suffix === parsed?.[3]);
   const singles = exact.length ? exact : matchingSuffix;
   if (singles.length) return { match: singles.length === 1 ? singles[0] : undefined, suggestions: singles };
@@ -110,9 +270,5 @@ export function taskEntryBoothCandidates(booths: readonly TaskEntryBooth[], quer
   if (parsed && !parsed[3] && sameNumber.length) {
     return { match: sameNumber.length === 1 ? sameNumber[0] : undefined, suggestions: sameNumber };
   }
-  const suggestions = booths.filter(booth => {
-    const canonical = normalizeBoothCodeInput(booth.code);
-    return canonical.includes(code) || canonical.replace('-', '').includes(code.replace('-', ''));
-  });
-  return { match: undefined, suggestions };
+  return { match: undefined, suggestions: index.suggestions(code) };
 }

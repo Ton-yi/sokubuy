@@ -419,6 +419,30 @@ export type CustomerPortalCatalog = {
   halls: CustomerPortalCatalogHall[];
 };
 
+export type PortalBoothDictionaryEntry = {
+  mapId: string;
+  templateVersionId: string;
+  booths: [id: string, code: string, prefix: string, number: number, suffix: string, cellId: string][];
+};
+
+export type CustomerPortalActiveBooth = Required<Pick<CustomerPortalCatalogBooth,
+  'id' | 'hasIndependentTasks' | 'boothName' | 'boothInfoUrl' | 'hasCatalogImages' | 'existingProducts'
+>> & Pick<CustomerPortalCatalogBooth, 'joinedBooth'>;
+
+export type CustomerPortalSparseHall = Omit<CustomerPortalCatalogHall, 'booths'> & {
+  templateVersionId: string | null;
+  boothCount: number;
+  activeBooths: CustomerPortalActiveBooth[];
+};
+
+export type DecodedPortalCatalog = Omit<CustomerPortalCatalog, 'halls'> & {
+  halls: (CustomerPortalCatalogHall | CustomerPortalSparseHall)[];
+};
+
+export type DecodedPortalSnapshot = Omit<CustomerPortalSnapshot, 'catalog'> & {
+  catalog: DecodedPortalCatalog | null;
+};
+
 export type CustomerPortalSnapshot = {
   portal: CustomerPortalInfo;
   tasks: CustomerPortalTask[];

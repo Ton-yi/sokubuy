@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { NumberingRule } from '../domain/types.ts';
-import { splitTaskEntryBoothInput, taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
+import { hallBoothIndex, splitTaskEntryBoothInput, taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
 import type { TaskEntryBooth } from '../lib/task-entry.ts';
 import './task-entry.css';
 
@@ -124,7 +124,7 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   const { joined: pair, joinedRequested, match } = candidates;
   const joined = pair && (!chosen || (pair.left.id === chosen.id && (!chosen.partnerId || pair.right.id === chosen.partnerId)))
     ? pair : undefined;
-  const booth = joinedRequested ? joined?.left : chosen ? booths.find(row => row.id === chosen.id) : match;
+  const booth = joinedRequested ? joined?.left : chosen ? hallBoothIndex(booths).byId.get(chosen.id) : match;
   const selected = joined ? joined.left.joinedBooth : booth;
   const code = joined?.code ?? booth?.code ?? input.code.trim();
   const boothKey = joined ? `${joined.left.id}/${joined.right.id}` : booth?.id ?? '';
@@ -192,7 +192,7 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   return { value, code, booth, joined, selected, boothName, existingBoothName, circleNameValue, nameChangeUnconfirmed,
     locationError, nameError, error,
     hideOptions: joinedRequested || (!!booth && !!input.suffix),
-    suggestions: candidates.suggestions.map(option => ({ key: option.id, label: option.code })),
+    suggestions: candidates.suggestions.slice(0, 80).map(option => ({ key: option.id, label: option.code })),
     change, reset, confirm, setCircleName, clearCircleName,
     choose(option: Suggestion) {
       setChosen({ id: option.key, partnerId: undefined });

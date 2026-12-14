@@ -7,7 +7,8 @@ import { CUSTOMER_PORTAL_MAX_CATALOG_IMAGES } from './constants.ts';
 import { mapAnonPortalError } from './errors.ts';
 import { asRecord, isUuid, POSITIVE_VERSION_RE, isNonNegativeSafeInt, isTimestamp, normalizeTokenForRpc, REVISION_RE, NOTE_CONTROLS_RE, TEXT_CONTROLS_RE, validateCatalogImageList, validateNote, deriveDeterministicTaskId, validateDemandImageList, validateItemName, isQuantity, isNullableMinor, isCalendarDay } from './codec.ts';
 import { chatMessageImages } from './media.ts';
-import { decodePortalSnapshot } from './decode-snapshot.ts';
+import { decodePortalSnapshot, mergePortalCatalog } from './decode-snapshot.ts';
+import { loadPortalBoothDictionaries, PortalDictionaryMismatch } from './portal-booth-dictionary-cache.ts';
 
 export const PORTAL_CHAT_MESSAGE_KEYS = new Set([
   'id',
@@ -138,6 +139,14 @@ export async function sendCustomerPortalChatMessage(
   return signal ? withFieldRequestDeadline(signal, run) : run();
 }
 
+function unsupportedCatalogMode(error: unknown) {
+  if (!error || typeof error !== 'object') return false;
+  const { code, message } = error as { code?: string; message?: string };
+  if (code) return code === 'PGRST202' || code === '42883';
+  return typeof message === 'string' && /p_catalog_mode|customer_portal_snapshot/i.test(message)
+    && /unknown|unexpected|unrecognized|not found|does not exist|could not find|signature|unsupported|no function matches/i.test(message);
+}
+
 export async function loadCustomerPortalSnapshot(
   client: SupabaseClient,
   token: string,
@@ -146,12 +155,56 @@ export async function loadCustomerPortalSnapshot(
   signal.throwIfAborted();
   const normalizedToken = normalizeTokenForRpc(token);
   return withFieldRequestDeadline(signal, async deadline => {
-    const { data, error } = await client.rpc('customer_portal_snapshot', {
-      p_token: normalizedToken,
-    }).abortSignal(deadline);
-    deadline.throwIfAborted();
-    if (error) mapAnonPortalError(error, { operation: 'snapshot' });
-    return decodePortalSnapshot(data);
+    const args = { p_token: normalizedToken };
+    async function requestSnapshot(mode: 'sparse' | 'full') {
+      deadline.throwIfAborted();
+      try {
+        const result = await client.rpc('customer_portal_snapshot', {
+          ...args, p_catalog_mode: mode,
+        }).abortSignal(deadline);
+        if (!unsupportedCatalogMode(result.error)) return result;
+      } catch (cause) {
+        if (!unsupportedCatalogMode(cause)) throw cause;
+      }
+      deadline.throwIfAborted();
+      return client.rpc('customer_portal_snapshot', args).abortSignal(deadline);
+    }
+    async function snapshot(mode: 'sparse' | 'full') {
+      const { data, error } = await requestSnapshot(mode);
+      deadline.throwIfAborted();
+      if (error) mapAnonPortalError(error, { operation: 'snapshot' });
+      return decodePortalSnapshot(data);
+    }
+    // A refresh cancels its own snapshot, but another poll may already be
+    // waiting for the same public map rows. Bound their shared request separately.
+    function fetchMaps(ids: string[]) {
+      return withFieldRequestDeadline(new AbortController().signal, async signal => {
+        const { data, error } = await client.rpc('customer_portal_map_booth_dictionary', {
+          ...args, p_map_ids: ids,
+        }).abortSignal(signal);
+        signal.throwIfAborted();
+        if (error) mapAnonPortalError(error, { operation: 'snapshot' });
+        return data;
+      });
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { portal, tasks, catalog } = await snapshot('sparse');
+      if (!catalog) return { portal, tasks, catalog: null };
+      try {
+        const dictionaries = catalog.canAdd
+          ? await loadPortalBoothDictionaries(catalog.halls, fetchMaps)
+          : new Map();
+        deadline.throwIfAborted();
+        return { portal, tasks, catalog: mergePortalCatalog(catalog, dictionaries) };
+      } catch (cause) {
+        // A map can be republished between the snapshot and the dictionary RPC.
+        if (!(cause instanceof PortalDictionaryMismatch)) throw cause;
+      }
+    }
+    // Published counts can stay out of sync. Use only the fresh full response,
+    // including its current permissions and tasks, without reading or seeding the dictionary.
+    const { portal, tasks, catalog } = await snapshot('full');
+    return { portal, tasks, catalog: catalog && mergePortalCatalog(catalog, new Map()) };
   });
 }
 

@@ -84,6 +84,8 @@ export function productPresetChanged(product: Pick<BoothManagementItem, 'itemNam
 }
 
 export type TaskRefreshCoordinatorOptions = {
+  /** loadTasks also applies server-confirmed rows to the current entry catalog. */
+  catalogFromTasks?: boolean;
   loadTasks: () => Promise<string | undefined>;
   loadCatalog: () => Promise<void>;
   isCatalogUiActive: () => boolean;
@@ -91,6 +93,21 @@ export type TaskRefreshCoordinatorOptions = {
 
 function parseRevision(revision?: string): bigint | null {
   return revision && /^\d+$/.test(revision) ? BigInt(revision) : null;
+}
+
+/** Task rows cannot reconstruct a map publication or a change to the event calendar. */
+export function subscribeTaskManagementChanges(
+  client: TaskManagementScope['client'], eventId: string, refresh: (revision?: string, structural?: boolean) => void,
+) {
+  const channel = client.channel(`task-management-changes:${eventId}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` }, payload => {
+      const { revision, command_type: command, changes } = payload.new;
+      const structural = /(?:^|_)(?:map|calendar|schedule|settlement|finalize|membership)(?:_|$)/.test(command ?? '')
+        || (Array.isArray(changes) && changes.some(change => change?.entity === 'event_map'));
+      refresh(typeof revision === 'string' || Number.isSafeInteger(revision) ? String(revision) : undefined, structural);
+    })
+    .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
+  return () => { void client.removeChannel(channel); };
 }
 
 /** Coordinate task snapshots and the independently loaded entry catalog for one event. */
@@ -193,7 +210,7 @@ export function createTaskRefreshCoordinator(options: TaskRefreshCoordinatorOpti
     if (stopped) return;
     const revision = parseRevision(meta.revision);
     observe(revision);
-    const affectsCatalog = meta.catalogAffected || meta.markCatalogStale;
+    const affectsCatalog = !options.catalogFromTasks && (meta.catalogAffected || meta.markCatalogStale);
     lastCatalogNeutralSave = affectsCatalog ? null : revision;
     await Promise.all([
       refreshTasksThrough(revision),
@@ -201,11 +218,13 @@ export function createTaskRefreshCoordinator(options: TaskRefreshCoordinatorOpti
     ]);
   }
 
-  async function onRealtimeEvent(revision?: string): Promise<void> {
+  async function onRealtimeEvent(revision?: string, structural = false): Promise<void> {
     if (stopped) return;
     const parsed = parseRevision(revision);
     observe(parsed);
-    const affectsCatalog = parsed === null || parsed !== lastCatalogNeutralSave;
+    // A numbered event can arrive before its save receipt. The same task
+    // snapshot patches both paths. Unversioned subscription resumes still resync.
+    const affectsCatalog = structural || parsed === null || (!options.catalogFromTasks && parsed !== lastCatalogNeutralSave);
     // Realtime does not await its callbacks. The loaders report failures to the UI.
     await Promise.all([
       refreshTasksThrough(parsed),

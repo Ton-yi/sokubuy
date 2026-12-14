@@ -15,9 +15,9 @@ import {
   CustomerPortalOverlapError, CustomerPortalPolicyError, CustomerPortalQuotaError, CustomerPortalReadOnlyError,
   createCustomerPortalDemandImageDraft, discardCustomerPortalDemandImages, isCustomerPortalDemandImagePath,
   resolveEffectivePortalAiPolicy, sameCustomerPortalDemandImages, signCustomerPortalDemandImages, updateCustomerPortalBoothPriority, uploadCustomerPortalDemandImage,
-  type CustomerPortalBoothPriorityInput, type CustomerPortalCatalog, type CustomerPortalDemandImageUploadResult, type CustomerPortalDemandImageUploadScope,
+  type CustomerPortalBoothPriorityInput, type CustomerPortalCatalogHall, type CustomerPortalDemandImageUploadResult, type CustomerPortalDemandImageUploadScope,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, editCustomerPortalTask, getCustomerPortalAnonClient,
-  loadCustomerPortalSnapshot, parseCustomerPortalHash, portalCatalogToTaskEntryCatalog, portalLockReasonLabel,
+  loadCustomerPortalSnapshot, parseCustomerPortalHash, portalLockReasonLabel,
   portalTaskToManagedTask, removeCustomerPortalTask, shouldShowPortalNotice, summarizePortalTasks, writePortalNoticeAck,
   type CustomerPortalActiveNotice, type CustomerPortalAddDraft, type CustomerPortalAddResult,
   type CustomerPortalEditPatch, type CustomerPortalEditResult, type CustomerPortalExternalImage, type CustomerPortalFieldMode,
@@ -27,7 +27,9 @@ import {
 import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
-import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
+import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
+import { splitTaskEntryBoothInput } from '../lib/task-entry-booth.ts';
+import { portalBoothIndex, portalCatalogIndex } from '../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import { managedTaskStatus, sortManagedTasks, taskBoothGroup, type ManagedTask } from '../lib/task-management.ts';
 import { isInteractiveRowTarget, shouldGuardEditorSwitch } from '../lib/task-management-ux.ts';
 import type { TweetAiAuthScope } from '../lib/tweet-ai-autofill.ts';
@@ -36,7 +38,6 @@ import {
   computePortalFillIfEmptyState,
   detectPublicAutofillUrlFromInput,
   finalizePortalSubmissionDraft,
-  findPortalCatalogSelectedBooth,
   mergeBoothNoticeIntoNote,
   mergePurchaseLimitsIntoOrderNote,
   preparePortalSubmissionWithUploads,
@@ -62,7 +63,7 @@ import {
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import CustomerPortalChatPanel, { PortalChatRoomTabs } from './CustomerPortalChatPanel.tsx';
 import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
-import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
+import { TaskEntryCombobox } from './TaskBoothInput.tsx';
 import type { ProductQuickPreset } from '../lib/team-product-quick-presets.ts';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
 import TweetAiAutofillPanel, {
@@ -1154,7 +1155,49 @@ function BoothDetail({ scene: portalScene, compact, task, boothTasks, portal, ca
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey, sessions, draft, transitioning, catalog, portalCatalog, existingTasks, productQuickPresets, fieldPolicy, effectiveAi, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined, initial: {
+  code?: string; boothId?: string; partnerId?: string;
+}) {
+  const [value, setValue] = useState(initial.code ?? '');
+  const [chosen, setChosen] = useState(() => initial.boothId
+    ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
+  const input = splitTaskEntryBoothInput(value);
+  const index = hall && portalBoothIndex(hall.booths);
+  const candidates = useMemo(() => index?.candidates(input.code, hall?.numbering), [index, input.code, hall?.numbering]);
+  const pair = candidates?.joined;
+  const joined = pair && (!chosen || (pair.left.id === chosen.id && (!chosen.partnerId || chosen.partnerId === pair.right.id)))
+    ? pair : undefined;
+  const booth = candidates?.joinedRequested ? joined?.left : chosen ? index?.byId(chosen.id) : candidates?.match;
+  const code = joined?.code ?? booth?.code ?? input.code.trim();
+  const occupied = joined ? [joined.left, joined.right].filter(half => half.hasIndependentTasks) : [];
+  let locationError: string | undefined;
+  if (candidates?.joinedRequested && !joined) locationError = '同一个双格内需要有两个相邻半摊，请核对摊位号。';
+  else if (occupied.length) locationError = `${occupied.map(half => half.code).join('、')} 已有独立任务，无法合摊。`;
+  else if (!joined && booth?.joinedBooth?.hasTasks) {
+    locationError = `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。`;
+  }
+  return {
+    value, code, booth, joined, locationError,
+    hideOptions: candidates?.joinedRequested || Boolean(booth && input.suffix),
+    suggestions: candidates?.suggestions.map(row => ({ key: row.id, label: row.code })) ?? [],
+    change(next: string) {
+      setValue(next);
+      if (splitTaskEntryBoothInput(next).code !== input.code) setChosen(undefined);
+    },
+    choose(option: { key: string; label: string }) {
+      setChosen({ id: option.key, partnerId: undefined });
+      setValue(option.label + input.suffix);
+    },
+    confirm() {
+      if (!booth) return;
+      setChosen({ id: booth.id, partnerId: joined?.right.id });
+      setValue(code);
+    },
+    reset(next = '') { setValue(next); setChosen(undefined); },
+  };
+}
+
+function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey, sessions, draft, transitioning, catalog, existingTasks, productQuickPresets, fieldPolicy, effectiveAi, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
   scene: AppearanceScene;
   compact: boolean;
   client: ReturnType<typeof getCustomerPortalAnonClient>;
@@ -1163,8 +1206,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   draft: DemandImageDraft;
   sessions: MutableRefObject<Map<number, AddSession>>;
   transitioning: boolean;
-  catalog: TaskEntryCatalog;
-  portalCatalog: CustomerPortalCatalog | null;
+  catalog: ReturnType<typeof portalCatalogIndex>;
   existingTasks?: readonly CustomerPortalTask[];
   productQuickPresets: readonly ProductQuickPreset[];
   fieldPolicy: CustomerPortalFieldPolicy;
@@ -1186,22 +1228,22 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   const boothInput = useRef<HTMLDivElement>(null);
   const catalogFileInput = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState(savedSession?.feedback ?? '');
-  const usableHalls = useMemo(() => catalog.halls.filter(hall => hall.canAdd !== false && hall.booths.length > 0
-    && !frozenDays.includes(hall.day)), [catalog, frozenDays]);
-  const dayOptions = useMemo(() => [...new Set(usableHalls.map(hall => hall.day))]
-    .sort((a, b) => (a ?? '\uffff').localeCompare(b ?? '\uffff')), [usableHalls]);
-  const initialHall = usableHalls.find(hall => hall.id === target.hallId && (target.day === undefined || hall.day === target.day))
-    ?? (target.boothId ? usableHalls.find(hall => hall.booths.some(booth => booth.id === target.boothId)) : undefined);
+  const usableHalls = catalog.usable;
+  const dayOptions = useMemo(() => [...catalog.byDay.keys()]
+    .sort((a, b) => (a ?? '\uffff').localeCompare(b ?? '\uffff')), [catalog]);
+  const targetLocation = target.boothId ? catalog.locate(target.boothId) : undefined;
+  const initialHall = catalog.usableHall(target.hallId, target.day)
+    ?? (targetLocation && catalog.usableHall(targetLocation.hall.id, targetLocation.hall.day));
   const [day, setDay] = useState<string | null>(() => savedSession ? savedSession.day
     : initialHall ? initialHall.day
       : target.day !== undefined && dayOptions.includes(target.day) ? target.day : dayOptions[0] ?? null);
-  const halls = usableHalls.filter(hall => hall.day === day)
-    .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name));
+  const halls = useMemo(() => [...(catalog.byDay.get(day) ?? [])]
+    .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)), [catalog, day]);
   const [hallId, setHallId] = useState(() => savedSession ? savedSession.hallId
     : initialHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
-  const hall: TaskEntryHall | undefined = halls.find(item => item.id === hallId);
-  const firstBooth: TaskEntryBooth | undefined = initialHall?.booths.find(booth => booth.id === target.boothId);
-  const field = useTaskBoothInput(hall?.booths, savedSession ? {
+  const hall = catalog.usableHall(hallId, day);
+  const firstBooth = initialHall === targetLocation?.hall ? targetLocation?.booth : undefined;
+  const field = usePortalBoothInput(hall, savedSession ? {
     code: savedSession.boothValue,
     boothId: savedSession.boothId,
     partnerId: savedSession.partnerId,
@@ -1209,7 +1251,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
     code: target.joinedBoothCode ?? firstBooth?.code,
     boothId: firstBooth?.id,
     partnerId: target.joinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
-  }, undefined, hall?.numbering);
+  });
   const priorityInitial = initialPortalPriority(fieldPolicy.priority, allowedPriorities);
   const [priority, setPriority] = useState<DemandPriority | ''>(() => savedSession?.priority ?? priorityInitial);
   const [note, setNote] = useState(() => savedSession?.note ?? '');
@@ -1235,22 +1277,23 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   const attempt = useRef<PortalAddAttempt>(savedSession?.attempt);
   const dirtyReporter = useRef(onDirtyChange);
   dirtyReporter.current = onDirtyChange;
-  const selected = field.selected;
+  const current = field.booth && catalog.locate(field.booth.id)?.booth;
+  const selected = field.joined
+    ? current?.joinedBooth?.boothIds.includes(field.joined.right.id) && current.joinedBooth.boothIds.includes(field.joined.left.id)
+      ? current.joinedBooth : undefined
+    : current;
   const showRef = fieldPolicy.referenceUnitPriceMinor !== 'hidden';
   const showMax = fieldPolicy.maxUnitPriceMinor !== 'hidden';
   const priorityOff = priorityMode === 'off';
   const showPriority = !priorityOff && fieldPolicy.priority !== 'hidden' && allowedPriorities.length > 0;
   const showNote = fieldPolicy.note !== 'hidden';
-  const selectedPortalBooth = useMemo(
-    () => (field.booth && !field.locationError
-      ? findPortalCatalogSelectedBooth(portalCatalog, field.booth.id, field.joined?.right.id)
-      : null),
-    [portalCatalog, field.booth, field.locationError, field.joined?.right.id],
-  );
   const fillState = useMemo(() => computePortalFillIfEmptyState({
-    selectedBooth: selectedPortalBooth,
+    selectedBooth: selected && !field.locationError ? {
+      boothName: selected.boothName ?? null, boothInfoUrl: selected.boothInfoUrl ?? null,
+      hasCatalogImages: Boolean(selected.hasCatalogImages),
+    } : null,
     allowCatalogImageUpload: effectiveAi.allowCatalogImageUpload,
-  }), [selectedPortalBooth, effectiveAi.allowCatalogImageUpload]);
+  }), [selected, field.locationError, effectiveAi.allowCatalogImageUpload]);
   const aiScope = useMemo<TweetAiAuthScope | null>(() => (
     effectiveAi.aiAutofillEnabled && client && token ? { kind: 'customer_portal', token } : null
   ), [effectiveAi.aiAutofillEnabled, client, token]);
@@ -1263,9 +1306,11 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
       venueName: item.venueName,
       canAdd: item.canAdd,
     })),
-    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) =>
-      resolveCatalogBoothStateForAi(usableHalls, query, { portalCatalog }),
-  }), [dayOptions, usableHalls, portalCatalog]);
+    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) => {
+      const portalCatalog = catalog.forAi(query.boothCode);
+      return resolveCatalogBoothStateForAi(portalCatalog.halls, query, { portalCatalog });
+    },
+  }), [dayOptions, usableHalls, catalog]);
   const detectedQuickSourceUrl = useMemo(() => (
     detectPublicAutofillUrlFromInput(draftBoothInfoUrl)?.canonicalUrl
     ?? detectPublicAutofillUrlFromInput(draftBoothName)?.canonicalUrl
@@ -1350,7 +1395,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   function selectDay(value: string) {
     const next = value === noDay ? null : value;
     if (next === day) return;
-    const nextHalls = usableHalls.filter(item => item.day === next);
+    const nextHalls = catalog.byDay.get(next) ?? [];
     setDay(next);
     setHallId(nextHalls.length === 1 ? nextHalls[0].id : '');
     field.reset();
@@ -1427,9 +1472,9 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
     setError('');
     setCatalogFileError('');
     const notices: string[] = [];
-    const resolved = resolveEntryTargetLocationFromAi(usableHalls, payload, {
+    const portalCatalog = catalog.forAi(payload.boothCode, payload.boothMatch?.boothId, payload.boothMatch?.joinedBoothId);
+    const resolved = resolveEntryTargetLocationFromAi(portalCatalog.halls, payload, {
       lockedDays: frozenDays,
-      requireCanAdd: true,
       portalCatalog,
     });
 
@@ -1463,7 +1508,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
         field.reset();
         if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动核对摊位编号。`);
       } else if (resolved.day !== null && dayOptions.includes(resolved.day)) {
-        const nextHalls = usableHalls.filter(item => item.day === resolved.day);
+        const nextHalls = catalog.byDay.get(resolved.day) ?? [];
         const nextHallId = nextHalls.length === 1 ? nextHalls[0].id : '';
         targetChanged = resolved.day !== day || nextHallId !== hallId || Boolean(field.booth);
         setDay(resolved.day);
@@ -1831,7 +1876,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
               clearPendingBoothMetadata();
               setError('');
             }}
-            onConfirm={() => field.confirm('')} />
+            onConfirm={field.confirm} />
         </div>
         {field.booth && !field.locationError && <div className="customer-portal-detail__booth-info" aria-live="polite">
           <span className="ui-mono">{field.code}</span>
@@ -2532,7 +2577,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const managed = useMemo(() => (portalTasks ?? []).map(task => portalTaskToManagedTask(task, portal?.customerName ?? ''))
     .sort(sortManagedTasks), [portalTasks, portal?.customerName]);
   const managedMap = useMemo(() => new Map(managed.map(task => [task.row.taskId, task] as const)), [managed]);
-  const catalog = useMemo(() => portalCatalogToTaskEntryCatalog(snapshot?.catalog ?? null), [snapshot?.catalog]);
+  const catalog = useMemo(() => snapshot?.catalog && portalCatalogIndex(snapshot.catalog, snapshot.portal.frozenDays),
+    [snapshot?.catalog, snapshot?.portal.frozenDays]);
+  const groupCatalog = useMemo(() => catalog?.forTasks((portalTasks ?? []).map(task =>
+    task.joinedBoothIds?.[0] ?? task.eventBoothId)), [catalog, portalTasks]);
   const summary = useMemo(() => summarizePortalTasks(portalTasks ?? []), [portalTasks]);
   const days = portal?.days ?? [];
   const canEdit = Boolean(portal?.effectiveCanEdit);
@@ -2542,9 +2590,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const allowedPriorities: readonly DemandPriority[] = portal?.allowedPriorities ?? [];
   const priorityOff = priorityMode === 'off';
   const priorityFieldVisible = !priorityOff && fieldPolicy.priority !== 'hidden' && allowedPriorities.length > 0;
-  const canAdd = canEdit && fieldPolicy.allowAdd && Boolean(catalog?.canAdd)
-    && Boolean(catalog?.halls.some(item => item.canAdd !== false && item.booths.length > 0
-      && !portal?.frozenDays.includes(item.day)));
+  const canAdd = canEdit && fieldPolicy.allowAdd && Boolean(snapshot?.catalog?.canAdd && catalog?.usable.length);
   const canUseAi = canAdd && effectiveAi.aiAutofillEnabled && Boolean(client && token);
   const canRemove = canEdit && fieldPolicy.allowRemove;
   const panelHasEditor = canEdit && (
@@ -3012,7 +3058,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       const boothKey = taskBoothGroup(managedTask.row);
       const ownBoothTasks = managed.filter(item => taskBoothGroup(item.row) === boothKey)
         .flatMap(item => taskMap.get(item.row.taskId) ?? []);
-      const catalogItems = resolveBoothCatalogProducts(catalog, {
+      const owner = catalog?.locate(task.joinedBoothIds?.[0] ?? task.eventBoothId)?.booth
+        ?? catalog?.joined.get(task.eventBoothId);
+      const catalogItems = resolveBoothCatalogProducts(owner && { halls: [{ booths: [owner] }] }, {
         eventBoothId: task.eventBoothId,
         boothId: task.joinedBoothIds?.[0],
         joinedBoothId: task.joinedBoothIds?.[1],
@@ -3041,10 +3089,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       const boothKey = taskBoothGroup(managedMap.get(task.taskId)!.row);
       const boothTasks = managed.filter(item => taskBoothGroup(item.row) === boothKey)
         .flatMap(item => taskMap.get(item.row.taskId) ?? []);
-      const location = catalog?.halls.find(item => item.canAdd !== false && !portal.frozenDays.includes(item.day)
-        && (item.mapId === task.eventMapId || item.day === task.eventDay)
-        && item.booths.some(booth => booth.id === (task.joinedBoothIds?.[0] ?? task.eventBoothId)));
-      const booth = location?.booths.find(item => item.id === (task.joinedBoothIds?.[0] ?? task.eventBoothId));
+      const found = catalog?.locate(task.joinedBoothIds?.[0] ?? task.eventBoothId);
+      const location = found && (found.hall.mapId === task.eventMapId || found.hall.day === task.eventDay)
+        ? catalog?.usableHall(found.hall.id, found.hall.day) : undefined;
+      const booth = found?.booth;
       detailTitle = `摊位 ${task.boothCode || '未匹配摊位'}`;
       detail = <BoothDetail scene={portalScene} compact={compact} key={boothKey} task={task} boothTasks={boothTasks} portal={portal}
         canEdit={canEdit} canAdd={canAdd && Boolean(location && booth)} actions={actions}
@@ -3054,7 +3102,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
     detail = <AddDemandForm scene={portalScene} compact={compact} client={client} token={token} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
-      transitioning={addingSessionKey === panel.key} catalog={catalog} portalCatalog={snapshot.catalog} existingTasks={snapshot.tasks}
+      transitioning={addingSessionKey === panel.key} catalog={catalog} existingTasks={snapshot.tasks}
       productQuickPresets={portal.showProductQuickPresets ? portal.productQuickPresets : EMPTY_QUICK_PRESETS}
       fieldPolicy={fieldPolicy}
       effectiveAi={effectiveAi}
@@ -3370,7 +3418,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             {hasFilters && <span>共 {managed.length} 项</span>}
           </div>
           <div className="customer-portal__table-wrap">
-            {filtered.length && isMobileTouch ? <MobilePortalStream tasks={filtered} halls={catalog?.halls} frozenDays={portal.frozenDays}
+            {filtered.length && isMobileTouch ? <MobilePortalStream tasks={filtered} halls={groupCatalog?.halls} frozenDays={portal.frozenDays}
               dayLabel={value => dayLabel(value, days)} priorityMode={priorityMode} activeTaskId={activeTaskId} onOpenBooth={requestOpenBooth}
               onQuickAdd={canAdd ? requestQuickAdd : undefined} renderProduct={task => renderRow(task)} /> : filtered.length ? <table className="task-management-table customer-portal__table" aria-label="我的需求清单">
               <thead><tr>
@@ -3379,7 +3427,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
                 <th scope="col">预算/实买</th>
                 <th scope="col"><span className="customer-portal__sr">操作</span></th>
               </tr></thead>
-              <TaskManagementGroups tasks={filtered} catalog={catalog} colSpan={4} dayLabel={value => dayLabel(value, days)}
+              <TaskManagementGroups tasks={filtered} catalog={groupCatalog} colSpan={4} dayLabel={value => dayLabel(value, days)}
                 selectedDay={day} hideCustomerRows showEmptyHalls={false} lockedDays={portal.frozenDays}
                 priorityMode={priorityMode}
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}

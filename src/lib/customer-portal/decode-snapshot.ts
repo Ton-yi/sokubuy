@@ -5,7 +5,9 @@ import type { BoothExistingProductSource } from '../booth-product-catalog.ts';
 import type { DemandPriority } from '../cloud-demand.ts';
 import { decodeProductQuickPresetsList } from '../team-product-quick-presets.ts';
 import { decodeCustomerIdentity, decodeRecoveryPinStatus } from '../customer-portal-intake-model.ts';
-import type { CustomerPortalAuthorizedChatRoom, CustomerPortalChatRoomKind, CustomerPortalCatalog, CustomerPortalCatalogHall, CustomerPortalCatalogBooth, CustomerPortalCatalogJoinedBooth, CustomerPortalSnapshot, CustomerPortalEventStatus, CustomerPortalAccessMode, CustomerPortalLockReason, CustomerPortalInfo, CustomerPortalTask, CustomerPortalSourceType, CustomerPortalExternalImage, CustomerPortalPurchase } from './types.ts';
+import type { CustomerPortalAuthorizedChatRoom, CustomerPortalChatRoomKind, CustomerPortalCatalog, CustomerPortalCatalogBooth, CustomerPortalCatalogJoinedBooth, CustomerPortalEventStatus, CustomerPortalAccessMode, CustomerPortalLockReason, CustomerPortalInfo, CustomerPortalTask, CustomerPortalSourceType, CustomerPortalExternalImage, CustomerPortalPurchase } from './types.ts';
+import type { CustomerPortalActiveBooth, DecodedPortalCatalog, DecodedPortalSnapshot, PortalBoothDictionaryEntry } from './types.ts';
+import { restorePortalBooths } from './portal-booth-dictionary-cache.ts';
 import { DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY } from './field-policy.ts';
 import { asRecord, isUuid, CHAT_ROOM_KINDS, isCalendarDay, isNonNegativeSafeInt, EVENT_STATUSES, ACCESS_MODES, LOCK_REASONS, isTimestamp, TOKEN_HINT_RE, REVISION_RE, TEXT_CONTROLS_RE, decodeFieldPolicy, decodePriorityList, decodeActiveNotice, POSITIVE_VERSION_RE, isSnapshotQuantity, isNullableMinor, EXECUTION_STATUSES, RESULT_STATUSES, PROVISIONAL_RESULTS, SOURCE_TYPES, validateDemandImageList, isSafeHttpsImageUrl, isPurchaseQuantity, PURCHASE_RESULTS } from './codec.ts';
 
@@ -116,102 +118,119 @@ export function decodeOptionalExistingProducts(value: unknown, message: string):
   });
 }
 
-export function decodePortalCatalog(value: unknown, message: string): CustomerPortalCatalog {
-  const row = asRecord(value, message);
-  if (!Array.isArray(row.days) || !row.days.every(day => day === null || isCalendarDay(day))
-    || typeof row.canAdd !== 'boolean'
-    || !Array.isArray(row.halls)) {
+// Both RPC formats cross the same whitelist, including nested products and joined booths.
+function decodeBoothMetadata(booth: Record<string, unknown>, message: string) {
+  if (typeof booth.id !== 'string' || !booth.id
+    || (booth.hasIndependentTasks !== undefined && typeof booth.hasIndependentTasks !== 'boolean')
+    || (booth.boothName !== undefined && booth.boothName !== null && typeof booth.boothName !== 'string')
+    || (booth.hasCatalogImages !== undefined && typeof booth.hasCatalogImages !== 'boolean')) {
     throw new Error(message);
   }
-  const halls: CustomerPortalCatalogHall[] = row.halls.map(entry => {
-    const hall = asRecord(entry, message);
-    if (typeof hall.id !== 'string' || !hall.id
-      || (hall.day !== null && !isCalendarDay(hall.day))
-      || typeof hall.name !== 'string'
-      || typeof hall.venueName !== 'string'
-      || (hall.mapId !== null && typeof hall.mapId !== 'string')
-      || typeof hall.canAdd !== 'boolean'
-      || !Array.isArray(hall.booths)) {
+  const boothInfoUrl = decodeOptionalBoothInfoUrl(booth.boothInfoUrl, message);
+  const existingProducts = decodeOptionalExistingProducts(booth.existingProducts, message);
+  let joinedBooth: CustomerPortalCatalogJoinedBooth | undefined;
+  if (booth.joinedBooth !== undefined && booth.joinedBooth !== null) {
+    const joined = asRecord(booth.joinedBooth, message);
+    const boothIds = decodePairTuple(joined.boothIds, message);
+    const boothCodes = decodePairTuple(joined.boothCodes, message);
+    if (typeof joined.id !== 'string' || !joined.id
+      || typeof joined.code !== 'string' || !joined.code
+      || !boothIds || !boothCodes
+      || typeof joined.hasTasks !== 'boolean'
+      || (joined.boothName !== undefined && joined.boothName !== null && typeof joined.boothName !== 'string')
+      || (joined.hasCatalogImages !== undefined && typeof joined.hasCatalogImages !== 'boolean')) {
       throw new Error(message);
     }
-    const numbering = decodeNumberingRule(hall.numbering, message);
-    const booths: CustomerPortalCatalogBooth[] = hall.booths.map(boothEntry => {
-      const booth = asRecord(boothEntry, message);
-      if (typeof booth.id !== 'string' || !booth.id
-        || typeof booth.code !== 'string' || !booth.code
-        || typeof booth.prefix !== 'string'
-        || !isNonNegativeSafeInt(booth.number)
-        || typeof booth.suffix !== 'string'
-        || (booth.cellId !== undefined && booth.cellId !== null && typeof booth.cellId !== 'string')
-        || (booth.hasIndependentTasks !== undefined && typeof booth.hasIndependentTasks !== 'boolean')
-        || (booth.boothName !== undefined && booth.boothName !== null && typeof booth.boothName !== 'string')
-        || (booth.hasCatalogImages !== undefined && typeof booth.hasCatalogImages !== 'boolean')) {
-        throw new Error(message);
-      }
-      const boothInfoUrl = decodeOptionalBoothInfoUrl(booth.boothInfoUrl, message);
-      const existingProducts = decodeOptionalExistingProducts(booth.existingProducts, message);
-      let joinedBooth: CustomerPortalCatalogJoinedBooth | undefined;
-      if (booth.joinedBooth !== undefined && booth.joinedBooth !== null) {
-        const joined = asRecord(booth.joinedBooth, message);
-        const boothIds = decodePairTuple(joined.boothIds, message);
-        const boothCodes = decodePairTuple(joined.boothCodes, message);
-        if (typeof joined.id !== 'string' || !joined.id
-          || typeof joined.code !== 'string' || !joined.code
-          || !boothIds || !boothCodes
-          || typeof joined.hasTasks !== 'boolean'
-          || (joined.boothName !== undefined && joined.boothName !== null && typeof joined.boothName !== 'string')
-          || (joined.hasCatalogImages !== undefined && typeof joined.hasCatalogImages !== 'boolean')) {
-          throw new Error(message);
-        }
-        const joinedInfoUrl = decodeOptionalBoothInfoUrl(joined.boothInfoUrl, message);
-        const joinedProducts = decodeOptionalExistingProducts(joined.existingProducts, message);
-        joinedBooth = {
-          id: joined.id,
-          code: joined.code,
-          boothIds,
-          boothCodes,
-          hasTasks: joined.hasTasks,
-          ...(joined.boothName !== undefined ? { boothName: joined.boothName as string | null } : {}),
-          ...(joinedInfoUrl !== undefined ? { boothInfoUrl: joinedInfoUrl } : {}),
-          ...(joined.hasCatalogImages !== undefined ? { hasCatalogImages: joined.hasCatalogImages } : {}),
-          ...(joinedProducts !== undefined ? { existingProducts: joinedProducts } : {}),
-        };
-      }
-      return {
-        id: booth.id,
-        code: booth.code,
-        prefix: booth.prefix,
-        number: booth.number,
-        suffix: booth.suffix,
-        ...(typeof booth.cellId === 'string' ? { cellId: booth.cellId } : {}),
-        ...(booth.hasIndependentTasks !== undefined ? { hasIndependentTasks: booth.hasIndependentTasks } : {}),
-        ...(booth.boothName !== undefined ? { boothName: booth.boothName as string | null } : {}),
-        ...(boothInfoUrl !== undefined ? { boothInfoUrl } : {}),
-        ...(booth.hasCatalogImages !== undefined ? { hasCatalogImages: booth.hasCatalogImages } : {}),
-        ...(existingProducts !== undefined ? { existingProducts } : {}),
-        ...(joinedBooth ? { joinedBooth } : {}),
-      };
-    });
-    return {
-      id: hall.id,
-      day: hall.day as string | null,
-      name: hall.name,
-      venueName: hall.venueName,
-      mapId: hall.mapId as string | null,
-      ...(numbering ? { numbering } : {}),
-      canAdd: hall.canAdd,
-      booths,
+    const joinedInfoUrl = decodeOptionalBoothInfoUrl(joined.boothInfoUrl, message);
+    const joinedProducts = decodeOptionalExistingProducts(joined.existingProducts, message);
+    joinedBooth = {
+      id: joined.id,
+      code: joined.code,
+      boothIds,
+      boothCodes,
+      hasTasks: joined.hasTasks,
+      ...(joined.boothName !== undefined ? { boothName: joined.boothName as string | null } : {}),
+      ...(joinedInfoUrl !== undefined ? { boothInfoUrl: joinedInfoUrl } : {}),
+      ...(joined.hasCatalogImages !== undefined ? { hasCatalogImages: joined.hasCatalogImages } : {}),
+      ...(joinedProducts !== undefined ? { existingProducts: joinedProducts } : {}),
     };
-  });
-
+  }
   return {
-    days: [...(row.days as (string | null)[])],
-    canAdd: row.canAdd,
-    halls,
+    id: booth.id,
+    ...(booth.hasIndependentTasks !== undefined ? { hasIndependentTasks: booth.hasIndependentTasks } : {}),
+    ...(booth.boothName !== undefined ? { boothName: booth.boothName as string | null } : {}),
+    ...(boothInfoUrl !== undefined ? { boothInfoUrl } : {}),
+    ...(booth.hasCatalogImages !== undefined ? { hasCatalogImages: booth.hasCatalogImages } : {}),
+    ...(existingProducts !== undefined ? { existingProducts } : {}),
+    ...(joinedBooth ? { joinedBooth } : {}),
   };
 }
 
-export function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
+export function decodePortalCatalog(value: unknown, message: string): DecodedPortalCatalog {
+  const row = asRecord(value, message);
+  if (!Array.isArray(row.days) || !row.days.every(day => day === null || isCalendarDay(day))
+    || typeof row.canAdd !== 'boolean' || !Array.isArray(row.halls)) throw new Error(message);
+  const halls = row.halls.map(entry => {
+    const hall = asRecord(entry, message);
+    if (typeof hall.id !== 'string' || !hall.id
+      || (hall.day !== null && !isCalendarDay(hall.day))
+      || typeof hall.name !== 'string' || typeof hall.venueName !== 'string'
+      || (hall.mapId !== null && typeof hall.mapId !== 'string')
+      || typeof hall.canAdd !== 'boolean') throw new Error(message);
+    const numbering = decodeNumberingRule(hall.numbering, message);
+    const base = {
+      id: hall.id, day: hall.day, name: hall.name, venueName: hall.venueName, mapId: hall.mapId,
+      ...(numbering ? { numbering } : {}), canAdd: hall.canAdd,
+    };
+    if (hall.activeBooths !== undefined) {
+      if (hall.booths !== undefined || !Array.isArray(hall.activeBooths)
+        || (hall.mapId !== null && !hall.mapId)
+        || (hall.templateVersionId !== null && (typeof hall.templateVersionId !== 'string' || !hall.templateVersionId))
+        || !isNonNegativeSafeInt(hall.boothCount) || hall.activeBooths.length > hall.boothCount) throw new Error(message);
+      const seen = new Set<string>();
+      const activeBooths = hall.activeBooths.map((item): CustomerPortalActiveBooth => {
+        const meta = decodeBoothMetadata(asRecord(item, message), message);
+        const { id, hasIndependentTasks, boothName, boothInfoUrl, hasCatalogImages, existingProducts } = meta;
+        if (seen.has(id) || hasIndependentTasks === undefined || boothName === undefined || boothInfoUrl === undefined
+          || hasCatalogImages === undefined || !existingProducts) throw new Error(message);
+        seen.add(id);
+        return { ...meta, hasIndependentTasks, boothName, boothInfoUrl, hasCatalogImages, existingProducts };
+      });
+      return { ...base, templateVersionId: hall.templateVersionId, boothCount: hall.boothCount, activeBooths };
+    }
+    if (!Array.isArray(hall.booths)) throw new Error(message);
+    const booths = hall.booths.map((item): CustomerPortalCatalogBooth => {
+      const booth = asRecord(item, message);
+      if (typeof booth.code !== 'string' || !booth.code || typeof booth.prefix !== 'string'
+        || !isNonNegativeSafeInt(booth.number) || typeof booth.suffix !== 'string'
+        || (booth.cellId !== undefined && booth.cellId !== null && typeof booth.cellId !== 'string')) throw new Error(message);
+      return {
+        ...decodeBoothMetadata(booth, message),
+        code: booth.code, prefix: booth.prefix, number: booth.number, suffix: booth.suffix,
+        ...(typeof booth.cellId === 'string' ? { cellId: booth.cellId } : {}),
+      };
+    });
+    return { ...base, booths };
+  });
+  return { days: [...row.days], canAdd: row.canAdd, halls };
+}
+
+export function mergePortalCatalog(
+  catalog: DecodedPortalCatalog,
+  dictionaries: ReadonlyMap<string, PortalBoothDictionaryEntry>,
+): CustomerPortalCatalog {
+  const halls = catalog.halls.map(hall => {
+    if ('booths' in hall) return hall;
+    const { activeBooths, templateVersionId, boothCount, ...base } = hall;
+    if (!catalog.canAdd || !hall.mapId || !templateVersionId) {
+      return { ...base, canAdd: false, booths: [] };
+    }
+    return { ...base, booths: restorePortalBooths(hall, dictionaries.get(hall.mapId)) };
+  });
+  return { days: catalog.days, canAdd: catalog.canAdd, halls };
+}
+
+export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
   const message = '客户清单资料无法识别，请刷新页面重试。';
   const root = asRecord(value, message);
   const portalRaw = asRecord(root.portal, message);

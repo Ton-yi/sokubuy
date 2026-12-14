@@ -1,4 +1,8 @@
-import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
+import { hallBoothIndex } from './task-entry-booth.ts';
+import { customerGroupKey } from './task-management-stage-8l.ts';
+import { normalizeCustomerName } from './customer-selection-memory.ts';
+import { sortManagedTasks } from './task-management.ts';
+import { compareMapPrefixes } from '../domain/map-order.ts';
 import { resolveBoothInfoUrl } from './booth-info-url.ts';
 import { ledgerMoney } from './field-reconciliation.ts';
 import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
@@ -89,26 +93,9 @@ type DayGroup = { day: string | null; halls: Map<string, HallGroup> };
 
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
 
-function prefixRanges(booths: readonly TaskEntryBooth[]): string {
-  const prefixes = [...new Set(booths.map(booth => booth.prefix).filter(Boolean))].sort(compareMapPrefixes);
-  const ranges: string[] = [];
-  let first = '';
-  let last = '';
-  for (const prefix of prefixes) {
-    if (last && stepMapPrefix(last, 1) !== prefix) {
-      ranges.push(first === last ? first : `${first}–${last}`);
-      first = '';
-    }
-    first ||= prefix;
-    last = prefix;
-  }
-  if (last) ranges.push(first === last ? first : `${first}–${last}`);
-  return ranges.join('、');
-}
-
-export function buildAdaptiveTaskGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean) {
+function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean, desktop: boolean) {
   const byDay = new Map<string | null, DayGroup>();
-  const catalogByBooth = new Map<string, { hall: TaskEntryHall; booth: TaskEntryBooth }>();
+  const taskGroups = new Map<string, readonly [string, string]>();
   const catalogByMap = new Map<string, TaskEntryHall>();
   const catalogByHall = new Map<string, TaskEntryHall | null>();
 
@@ -132,21 +119,23 @@ export function buildAdaptiveTaskGroups(tasks: readonly ManagedTask[], halls: re
     if (hall.mapId) catalogByMap.set(hall.mapId, hall);
     const key = JSON.stringify([hall.day, hall.venueName, hall.name]);
     catalogByHall.set(key, catalogByHall.has(key) ? null : hall);
-    for (const booth of hall.booths) catalogByBooth.set(booth.id, { hall, booth });
   }
 
-  for (const task of tasks) {
+  for (const task of desktop ? [...tasks].sort(sortManagedTasks) : tasks) {
     const { row } = task;
     const day = row.eventDay ?? null;
-    const location = catalogByBooth.get(row.joinedBoothIds?.[0] ?? row.eventBoothId);
-    const applied = location?.hall ?? catalogByMap.get(row.eventMapId)
-      ?? catalogByHall.get(JSON.stringify([day, row.venueName, row.hallName])) ?? undefined;
+    const physicalId = row.joinedBoothIds?.[0] ?? row.eventBoothId;
+    const mapped = catalogByMap.get(row.eventMapId);
+    const owner = mapped && hallBoothIndex(mapped.booths).byId.get(physicalId) ? mapped
+      : halls.find(h => hallBoothIndex(h.booths).byId.get(physicalId));
+    const location = owner && hallBoothIndex(owner.booths).byId.get(physicalId);
+    const applied = owner ?? mapped ?? catalogByHall.get(JSON.stringify([day, row.venueName, row.hallName])) ?? undefined;
     const hall = getHall(day, applied?.name ?? row.hallName, applied?.venueName ?? row.venueName, applied);
     hall.count += 1;
     const boothId = JSON.stringify([hall.id, row.eventBoothId || row.taskId]);
     let booth = hall.booths.get(boothId);
     if (!booth) {
-      booth = { id: boothId, code: row.boothCode, boothName: row.boothName, booth: location?.booth,
+      booth = { id: boothId, code: row.boothCode, boothName: row.boothName, booth: location,
         joined: !!row.joinedBoothIds, unmatched: row.boothIsMapped === false,
         customers: new Map(), count: 0, recorded: 0 };
       hall.booths.set(boothId, booth);
@@ -156,28 +145,38 @@ export function buildAdaptiveTaskGroups(tasks: readonly ManagedTask[], halls: re
       // 任务行带有 boothInfoUrl 栏位时以任务行为准（含显式清空的 null），不回退目录；
       // 仅旧资料缺少该栏位时才回退目录，合摊使用合摊记录而不是第一半摊。
       const resolved = Object.hasOwn(row, 'boothInfoUrl') ? resolveBoothInfoUrl(row)
-        : resolveBoothInfoUrl(row) ?? resolveBoothInfoUrl(row.joinedBoothIds ? location?.booth.joinedBooth : location?.booth);
+        : resolveBoothInfoUrl(row) ?? resolveBoothInfoUrl(row.joinedBoothIds ? location?.joinedBooth : location);
       if (resolved) booth.boothInfoUrl = resolved;
     }
     booth.count += 1;
     if (task.state.resultStatus !== 'not_recorded') booth.recorded += 1;
-    const customerId = JSON.stringify([booth.id, row.customerDemandId || row.taskId]);
+    const customerId = JSON.stringify([booth.id, desktop ? customerGroupKey(row) : row.customerDemandId || row.taskId]);
     let customer = booth.customers.get(customerId);
     if (!customer) {
-      customer = { id: customerId, name: row.customerName, tasks: [] };
+      customer = { id: customerId, name: desktop ? normalizeCustomerName(row.customerName) : row.customerName, tasks: [] };
       booth.customers.set(customerId, customer);
     }
     customer.tasks.push(task);
+    if (desktop) taskGroups.set(row.taskId, [boothId, customerId]);
   }
 
   const days = [...byDay.values()].sort((a, b) => (a.day ?? '\uffff').localeCompare(b.day ?? '\uffff'));
+  return { days, taskGroups };
+}
+
+export function buildDesktopTaskGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean) {
+  return buildGroups(tasks, halls, showEmptyHalls, true);
+}
+
+export function buildAdaptiveTaskGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean) {
+  const { days } = buildGroups(tasks, halls, showEmptyHalls, false);
   return days.map(group => ({
     day: group.day,
     halls: [...group.halls.values()]
       .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name))
       .map(hall => ({
         ...hall,
-        prefixes: hall.hall && prefixRanges(hall.hall.booths),
+        prefixes: hall.hall && hallBoothIndex(hall.hall.booths).prefixRanges,
         emptyStatus: hall.hall && !hall.hall.booths.length
           ? (hall.hall.mapId ? '地图无摊位' : '未套用地图') : '暂无任务',
         booths: [...hall.booths.values()].sort(compareBooths)
