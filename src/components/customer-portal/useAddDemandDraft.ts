@@ -1,0 +1,330 @@
+import { useMemo, useState, useEffect, useId, useRef } from 'react';
+import {
+  type CustomerPortalCatalogHall, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES,
+} from '../../lib/customer-portal.ts';
+import { splitTaskEntryBoothInput } from '../../lib/task-entry-booth.ts';
+import { portalBoothIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
+import { defaultPriorityForAllowed, type DemandPriority } from '../../domain/priority.ts';
+import { checkDemandImageInput } from '../../lib/field-task-location.ts';
+import type { TweetAiAuthScope } from '../../lib/tweet-ai-autofill.ts';
+import {
+  computePortalFillIfEmptyState, resolveCatalogBoothStateForAi,
+} from '../../lib/tweet-ai-entry-adapters.ts';
+import type { TweetAiBoothContext } from '../TweetAiAutofillPanel.tsx';
+import { blankProduct, initialPortalPriority } from '../../lib/customer-portal-mobile.ts';
+import { useMobileSheetHost } from '../MobileBottomSheet.tsx';
+import {
+  type ProductDraft, type LocalCatalogDraft, type PortalAddAttempt, type AddDemandFormProps, noDay,
+  nameOrder, normalizeDigits, revokeLocalImages,
+} from './portal-model.ts';
+
+export function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined, initial: {
+  code?: string; boothId?: string; partnerId?: string;
+}) {
+  const [value, setValue] = useState(initial.code ?? '');
+  const [chosen, setChosen] = useState(() => initial.boothId
+    ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
+  const input = splitTaskEntryBoothInput(value);
+  const index = hall && portalBoothIndex(hall.booths);
+  const candidates = useMemo(() => index?.candidates(input.code, hall?.numbering), [index, input.code, hall?.numbering]);
+  const pair = candidates?.joined;
+  const joined = pair && (!chosen || (pair.left.id === chosen.id && (!chosen.partnerId || chosen.partnerId === pair.right.id)))
+    ? pair : undefined;
+  const booth = candidates?.joinedRequested ? joined?.left : chosen ? index?.byId(chosen.id) : candidates?.match;
+  const code = joined?.code ?? booth?.code ?? input.code.trim();
+  const occupied = joined ? [joined.left, joined.right].filter(half => half.hasIndependentTasks) : [];
+  let locationError: string | undefined;
+  if (candidates?.joinedRequested && !joined) locationError = '同一个双格内需要有两个相邻半摊，请核对摊位号。';
+  else if (occupied.length) locationError = `${occupied.map(half => half.code).join('、')} 已有独立任务，无法合摊。`;
+  else if (!joined && booth?.joinedBooth?.hasTasks) {
+    locationError = `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。`;
+  }
+  return {
+    value, code, booth, joined, locationError,
+    hideOptions: candidates?.joinedRequested || Boolean(booth && input.suffix),
+    suggestions: candidates?.suggestions.map(row => ({ key: row.id, label: row.code })) ?? [],
+    change(next: string) {
+      setValue(next);
+      if (splitTaskEntryBoothInput(next).code !== input.code) setChosen(undefined);
+    },
+    choose(option: { key: string; label: string }) {
+      setChosen({ id: option.key, partnerId: undefined });
+      setValue(option.label + input.suffix);
+    },
+    confirm() {
+      if (!booth) return;
+      setChosen({ id: booth.id, partnerId: joined?.right.id });
+      setValue(code);
+    },
+    reset(next = '') { setValue(next); setChosen(undefined); },
+  };
+}
+
+export function useAddDemandDraft(props: AddDemandFormProps) {
+  const {
+    client, token, sessionKey, sessions, transitioning, catalog, fieldPolicy, effectiveAi, priorityMode,
+    allowedPriorities, target, onDirtyChange, detectSourceUrl,
+  } = props;
+  const formId = useId();
+  const savedSession = sessions.current.get(sessionKey);
+  const shell = useRef<HTMLDivElement>(null);
+  const mobileSheet = useMobileSheetHost(shell);
+  const boothInput = useRef<HTMLDivElement>(null);
+  const catalogFileInput = useRef<HTMLInputElement>(null);
+  const [feedback, setFeedback] = useState(savedSession?.feedback ?? '');
+  const usableHalls = catalog.usable;
+  const dayOptions = useMemo(() => [...catalog.byDay.keys()]
+    .sort((a, b) => (a ?? '\uffff').localeCompare(b ?? '\uffff')), [catalog]);
+  const targetLocation = target.boothId ? catalog.locate(target.boothId) : undefined;
+  const initialHall = catalog.usableHall(target.hallId, target.day)
+    ?? (targetLocation && catalog.usableHall(targetLocation.hall.id, targetLocation.hall.day));
+  const [day, setDay] = useState<string | null>(() => savedSession ? savedSession.day
+    : initialHall ? initialHall.day
+      : target.day !== undefined && dayOptions.includes(target.day) ? target.day : dayOptions[0] ?? null);
+  const halls = useMemo(() => [...(catalog.byDay.get(day) ?? [])]
+    .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)), [catalog, day]);
+  const [hallId, setHallId] = useState(() => savedSession ? savedSession.hallId
+    : initialHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
+  const hall = catalog.usableHall(hallId, day);
+  const firstBooth = initialHall === targetLocation?.hall ? targetLocation?.booth : undefined;
+  const field = usePortalBoothInput(hall, savedSession ? {
+    code: savedSession.boothValue,
+    boothId: savedSession.boothId,
+    partnerId: savedSession.partnerId,
+  } : {
+    code: target.joinedBoothCode ?? firstBooth?.code,
+    boothId: firstBooth?.id,
+    partnerId: target.joinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
+  });
+  const priorityInitial = initialPortalPriority(fieldPolicy.priority, allowedPriorities);
+  const [priority, setPriority] = useState<DemandPriority | ''>(() => savedSession?.priority ?? priorityInitial);
+  const [note, setNote] = useState(() => savedSession?.note ?? '');
+  const [demandImages, setDemandImages] = useState<string[]>(() => savedSession?.demandImages ?? []);
+  const [draftBoothName, setDraftBoothName] = useState(() => savedSession?.draftBoothName ?? '');
+  const [draftBoothInfoUrl, setDraftBoothInfoUrl] = useState(() => savedSession?.draftBoothInfoUrl ?? '');
+  const [pendingCatalogFiles, setPendingCatalogFiles] = useState<LocalCatalogDraft[]>(() => savedSession?.pendingCatalogFiles ?? []);
+  const [catalogFileError, setCatalogFileError] = useState('');
+  const [aiInitialUrl, setAiInitialUrl] = useState<string | null>(null);
+  const [aiAutoOpenKey, setAiAutoOpenKey] = useState(0);
+  const [aiExpanded, setAiExpanded] = useState(() => Boolean(target.aiExpanded));
+  const [aiHasDraft, setAiHasDraft] = useState(false);
+  const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
+  const [busy, setBusy] = useState(() => Boolean(savedSession?.submitting) || transitioning);
+  const [error, setError] = useState(() => savedSession?.error ?? '');
+  const nextId = useRef(savedSession?.nextId ?? 1);
+  const submitting = useRef(Boolean(savedSession?.submitting) || transitioning);
+  const locked = busy || transitioning;
+  const formLocked = locked || uploading;
+  const request = useRef<AbortController>(undefined);
+  const attempt = useRef<PortalAddAttempt>(savedSession?.attempt);
+  const dirtyReporter = useRef(onDirtyChange);
+  dirtyReporter.current = onDirtyChange;
+  const current = field.booth && catalog.locate(field.booth.id)?.booth;
+  const selected = field.joined
+    ? current?.joinedBooth?.boothIds.includes(field.joined.right.id) && current.joinedBooth.boothIds.includes(field.joined.left.id)
+      ? current.joinedBooth : undefined
+    : current;
+  const showRef = fieldPolicy.referenceUnitPriceMinor !== 'hidden';
+  const showMax = fieldPolicy.maxUnitPriceMinor !== 'hidden';
+  const priorityOff = priorityMode === 'off';
+  const showPriority = !priorityOff && fieldPolicy.priority !== 'hidden' && allowedPriorities.length > 0;
+  const showNote = fieldPolicy.note !== 'hidden';
+  const fillState = useMemo(() => computePortalFillIfEmptyState({
+    selectedBooth: selected && !field.locationError ? {
+      boothName: selected.boothName ?? null, boothInfoUrl: selected.boothInfoUrl ?? null,
+      hasCatalogImages: Boolean(selected.hasCatalogImages),
+    } : null,
+    allowCatalogImageUpload: effectiveAi.allowCatalogImageUpload,
+  }), [selected, field.locationError, effectiveAi.allowCatalogImageUpload]);
+  const aiScope = useMemo<TweetAiAuthScope | null>(() => (
+    effectiveAi.aiAutofillEnabled && client && token ? { kind: 'customer_portal', token } : null
+  ), [effectiveAi.aiAutofillEnabled, client, token]);
+  const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
+    days: dayOptions,
+    halls: usableHalls.map(item => ({
+      id: item.id,
+      day: item.day,
+      name: item.name,
+      venueName: item.venueName,
+      canAdd: item.canAdd,
+    })),
+    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) => {
+      const portalCatalog = catalog.forAi(query.boothCode);
+      return resolveCatalogBoothStateForAi(portalCatalog.halls, query, { portalCatalog });
+    },
+  }), [dayOptions, usableHalls, catalog]);
+  const detectedQuickSourceUrl = useMemo(() => (
+    detectSourceUrl(draftBoothInfoUrl)?.canonicalUrl
+    ?? detectSourceUrl(draftBoothName)?.canonicalUrl
+    ?? null
+  ), [draftBoothInfoUrl, draftBoothName]);
+  const quickTriggerUrl = aiScope && detectedQuickSourceUrl && detectedQuickSourceUrl !== dismissedTriggerUrl
+    ? detectedQuickSourceUrl
+    : null;
+  useEffect(() => {
+    if (!showPriority) return;
+    if (fieldPolicy.priority === 'optional' && (priority === '' || !allowedPriorities.includes(priority))) {
+      setPriority(defaultPriorityForAllowed(allowedPriorities));
+    }
+  }, [showPriority, fieldPolicy.priority, priority, allowedPriorities]);
+  const priorityDirty = showPriority && priority !== priorityInitial;
+  const noteDirty = showNote && Boolean(note.trim());
+  const boothMetaDirty = Boolean(
+    (fillState.canFillBoothName && draftBoothName.trim())
+    || (fillState.canFillBoothInfoUrl && draftBoothInfoUrl.trim())
+    || (fillState.canFillCatalogImages && pendingCatalogFiles.length > 0),
+  );
+  const dirty = products.length > 1 || priorityDirty || noteDirty || demandImages.length > 0 || boothMetaDirty
+    || products.some(product => {
+      if (product.name.trim()) return true;
+      if (normalizeDigits(product.quantity) !== '1') return true;
+      if (showRef && normalizeDigits(product.price)) return true;
+      if (showMax && normalizeDigits(product.cap)) return true;
+      if ((product.croppedImages?.length ?? 0) > 0) return true;
+      return false;
+    });
+
+  function setAttempt(next: PortalAddAttempt | undefined) {
+    attempt.current = next;
+    const current = sessions.current.get(sessionKey);
+    if (current) current.attempt = next;
+  }
+
+  function setSessionSubmitting(next: boolean) {
+    submitting.current = next;
+    const current = sessions.current.get(sessionKey);
+    if (current) current.submitting = next;
+  }
+
+  const boothValue = field.value;
+  const selectedBoothId = field.booth?.id;
+  const selectedPartnerId = field.joined?.right.id;
+  useEffect(() => {
+    sessions.current.set(sessionKey, {
+      day,
+      hallId,
+      boothValue,
+      feedback,
+      boothId: selectedBoothId,
+      partnerId: selectedPartnerId,
+      draftBoothName,
+      draftBoothInfoUrl,
+      pendingCatalogFiles,
+      priority,
+      note,
+      demandImages,
+      products,
+      nextId: nextId.current,
+      error,
+      submitting: submitting.current || transitioning,
+      attempt: attempt.current,
+    });
+  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, draftBoothName, draftBoothInfoUrl, pendingCatalogFiles, priority, note, products, demandImages, error, feedback, transitioning]);
+
+  useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
+  useEffect(() => () => {
+    request.current?.abort();
+  }, []);
+
+  function clearPendingBoothMetadata() {
+    revokeLocalImages(pendingCatalogFiles);
+    setDraftBoothName('');
+    setDraftBoothInfoUrl('');
+    setPendingCatalogFiles([]);
+    setCatalogFileError('');
+  }
+
+  function selectDay(value: string) {
+    const next = value === noDay ? null : value;
+    if (next === day) return;
+    const nextHalls = catalog.byDay.get(next) ?? [];
+    setDay(next);
+    setHallId(nextHalls.length === 1 ? nextHalls[0].id : '');
+    field.reset();
+    clearPendingBoothMetadata();
+    setError('');
+  }
+
+  function selectHall(id: string) {
+    setHallId(id);
+    field.reset();
+    clearPendingBoothMetadata();
+    setError('');
+  }
+
+  function updateProduct(id: number, changes: Partial<ProductDraft>) {
+    setProducts(previous => previous.map(product => product.id === id ? { ...product, ...changes } : product));
+    setError('');
+  }
+
+  function removeProduct(productId: number) {
+    const targetProduct = products.find(item => item.id === productId);
+    revokeLocalImages(targetProduct?.croppedImages);
+    setProducts(previous => previous.filter(item => item.id !== productId));
+    setError('');
+  }
+
+  function removeProductCroppedImage(productId: number, imageId: number) {
+    const targetProduct = products.find(item => item.id === productId);
+    const targetImg = targetProduct?.croppedImages?.find(img => img.id === imageId);
+    if (targetImg) revokeLocalImages([targetImg]);
+    setProducts(previous => previous.map(item => (
+      item.id === productId
+        ? { ...item, croppedImages: (item.croppedImages ?? []).filter(img => img.id !== imageId) }
+        : item
+    )));
+    setError('');
+  }
+
+  function addPendingCatalogFiles(files: File[]) {
+    if (!files.length || formLocked || !fillState.canFillCatalogImages) return;
+    const remaining = CUSTOMER_PORTAL_MAX_CATALOG_IMAGES - pendingCatalogFiles.length;
+    if (remaining <= 0) {
+      setCatalogFileError(`品书图最多补录 ${CUSTOMER_PORTAL_MAX_CATALOG_IMAGES} 张。`);
+      return;
+    }
+    if (files.length > remaining) {
+      setCatalogFileError(`品书图最多补录 ${CUSTOMER_PORTAL_MAX_CATALOG_IMAGES} 张，本次还可选择 ${remaining} 张。`);
+      return;
+    }
+    try {
+      files.forEach(checkDemandImageInput);
+    } catch (cause) {
+      setCatalogFileError(cause instanceof Error ? cause.message : '请选择有效的图片文件。');
+      return;
+    }
+    setCatalogFileError('');
+    setError('');
+    const staged: LocalCatalogDraft[] = files.map(file => ({
+      id: nextId.current++,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    }));
+    setPendingCatalogFiles(previous => [...previous, ...staged]);
+  }
+
+  function removePendingCatalogFile(imageId: number) {
+    const targetImg = pendingCatalogFiles.find(img => img.id === imageId);
+    if (targetImg) revokeLocalImages([targetImg]);
+    setPendingCatalogFiles(previous => previous.filter(img => img.id !== imageId));
+    setCatalogFileError('');
+  }
+
+  return {
+    formId, shell, mobileSheet, boothInput, catalogFileInput, feedback, setFeedback, usableHalls,
+    dayOptions, day, setDay, halls, hallId, setHallId, hall, field, priority, setPriority, note, setNote,
+    demandImages, setDemandImages, draftBoothName, setDraftBoothName, draftBoothInfoUrl,
+    setDraftBoothInfoUrl, pendingCatalogFiles, setPendingCatalogFiles, catalogFileError,
+    setCatalogFileError, aiInitialUrl, setAiInitialUrl, aiAutoOpenKey, setAiAutoOpenKey, aiExpanded,
+    setAiExpanded, aiHasDraft, setAiHasDraft, dismissedTriggerUrl, setDismissedTriggerUrl, setUploading,
+    products, setProducts, setBusy, error, setError, nextId, submitting, locked, formLocked, request,
+    attempt, dirtyReporter, selected, showRef, showMax, showPriority, showNote, fillState, aiScope,
+    aiBoothContext, quickTriggerUrl, setAttempt, setSessionSubmitting, clearPendingBoothMetadata,
+    selectDay, selectHall, updateProduct, removeProduct, removeProductCroppedImage, addPendingCatalogFiles,
+    removePendingCatalogFile,
+  };
+}
+
+export type AddDemandDraft = ReturnType<typeof useAddDemandDraft>;

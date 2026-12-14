@@ -1,6 +1,6 @@
 # 开发接续
 
-更新于 2026-12-03（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
+更新于 2026-12-14（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
 
 ## 源码与线上基线
 
@@ -8,13 +8,27 @@
 | --- | --- |
 | 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 由独立 Cloudflare 正式 Worker `sokubuy` 承载，共享预览 `sokubuy-preview` 与正式站均随 `main` 自动发布。v0.4.0 的功能合入基线为 `39dbdf29d6f74720effd1cb7552a8fbf32b55d9a`（PR #42–#60），版本号在 `chore/release-v0.4.0` 收尾，合入后核对两站的部署提交。2026-11-20 切域基线为 `9e840f8e2b998c16addffa7c3bbcc1bb10fda395`，回退配置见[托管迁移记录](hosting-migration.md)。 |
-| 数据库与函数 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。v0.4.0 在 v0.3.0 之后新增 8 份向后兼容增量迁移（Stage 9A `20261130040000_field_completion_deferral_sync.sql`、五档优先级 `20261130150000_five_tier_priority_and_portal_controls.sql`、摊位商品预设与归并 `20261201020000_booth_product_presets_and_merge.sql`、公开招单母链接 `20261201120000_customer_portal_public_intake.sql`、S3 对象存储底座 `20261201180000_media_objects_s3_foundation.sql`、至活动结束有效期 `20261201200000_customer_portal_intake_until_event_end.sql`、推文 AI 填单底座 `20261202020000_tweet_ai_autofill.sql`、地图模板库解耦 `20261202140000_map_library_decouple.sql`），均已应用至托管库并与远端迁移历史一致，最新已套用迁移为 `20261202140000_map_library_decouple.sql`（托管版本 `20261202140000`）。新增 Edge Functions `media-storage-gateway`（v8）与 `tweet-ai-autofill`（v10），并更新 `customer-portal-demand-images`（v10）与 `customer-portal-chat-images`（v9），均以 `--no-verify-jwt`／`verify_jwt = false` 部署启用，原 `stallrun-field-push`（v8）保持运行。 |
+| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 继续由 `sokubuy` 承载。v0.5.0 封版基于 `beb993e`（PR #113），该提交的正式及预览 Worker 构建检查均已通过。合入封版 PR 后核对两站实际部署提交。 |
+| 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。按发版交接，v0.4.0 后已同步 20 份增量迁移，最新为 `20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
 新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
+
+v0.5.0 功能范围从 PR #62 起算。三万摊位的字典缓存和稀疏目录覆盖现场、门户及任务录入；图库优先显示本机缓存，现场按四维水位线刷新。地图新增共线贝兹路线与自由停靠抽屉；旧页面遇到跨部署资源失效时可自动恢复。平台超管管理 AI 配额并支持通用网页识图，三合一合言葉、活动目录、团队预设、手机核对与桌面工作区同步升级。
+
+本次封版拆分现场、客户门户、AI 填单、地图工作台和任务管理入口。Node 24 本地通过全部 25 项综合检查、1,726 项领域测试和前端构建；入口行数及子模块清单见封版 PR。后续发布由 `main` 触发，正式域名与共享数据库沿用现有配置。
+
+### v0.4.0 后已应用的增量迁移
+
+- 账号、活动和团队预设：`20261203060000_account_profiles.sql`、`20261204050000_activity_lifecycle_and_batch_ops.sql`、`20261206030000_activity_banner.sql`、`20261206123000_team_product_quick_presets.sql`、`20261206184055_team_product_quick_presets_hardening.sql`。
+- 门户与目录读取：`20261207050000_portal_presets_expiry_and_markdown_v050.sql`、`20261207150000_optimize_map_units_and_save_validation.sql`、`20261208060000_optimize_large_event_booth_reads.sql`、`20261208124125_optimize_task_entry_catalog_images.sql`、`20261208160000_replace_conflict_40001_with_pt409.sql`。
+- 平台治理、展厅与路线：`20261209020000_platform_super_admin_ai_governance.sql`、`20261209030000_activity_hall_delete_and_bg_rename.sql`、`20261210105207_field_route_collinear_style.sql`、`20261210230000_v050_closing_media_and_location_guard.sql`。
+- 大图加载、批量媒体与任务删除：`20261211160000_large_map_metadata_and_fast_field_load.sql`、`20261212020000_v050_pr92_98_audit_fixes.sql`、`20261212040000_large_map_sql_perf_and_media_batch.sql`、`20261212100000_v050_sql_perf_and_transacted_task_delete.sql`。
+- 现场同步与三万摊位目录：`20261213020000_v050_nano_sql_perf_and_watermarks.sql`、`20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`。
+
+## 历史版本
 
 v0.4.0（PR #42–#60）已合入以下功能。
 

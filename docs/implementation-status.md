@@ -1,6 +1,26 @@
 # 基础版本交付状态
 
-2026-12-03（日本时间） · 应用版本 0.4.0
+2026-12-14（日本时间） · 应用版本 0.5.0
+
+## v0.5.0 · 三万摊位、现场图库与跨端工作区
+
+封版以 PR #113 合入后的 `beb993e` 为功能基线，覆盖 PR #62 起至本次封版的改动。正式站和共享预览在该提交的构建检查均已通过；版本号随封版 PR 合入发布。
+
+- **大型活动与现场同步**：三天、五厅、三万摊位采用一次缓存的摊位字典与稀疏任务目录。增删菜单按摊位局部更新，地图替换沿用摊位匹配。购买数据、标记、路线和滞后分别比较水位线，跨部署时可恢复失效的前端资源。
+- **现场地图与图片**：图库先读 IndexedDB，活动图片按级预载。地图支持共线贝兹路线、自由停靠抽屉、堆叠返回和手势定位，独立演练复用现场页面。
+- **团队、客户与 AI**：合言葉按活动、团队和访问空间统一接入，工作区补充活动横幅、分步创建、成员名片与快速商品预设。平台超管管理 AI 配额，识图入口接收推文、网页品书和图片直链；客户门户支持分享预设有效期、安全 Markdown 和全屏聊天。
+- **任务与对照**：任务与对照共用展厅、楼层等多维筛选。手机按单查看品书与差异、确认核对，桌面对照支持双栏并排；新增、编辑和现场追加复用图文输入。
+- **封版验收**：五个入口按职责拆出子模块，验收测试检查行数、依赖图、版本与归档。Node 24 本地通过 25 项综合检查（含 TypeScript、大图性能和 PGlite 集成）、1,726 项领域测试及 staging 构建。既有源码断言、SSR 渲染测试与数据库验证脚本均保持原样。双账号跨端交互和真机手势继续按交接清单验收。
+
+### 托管数据库基线
+
+按本次发版交接，v0.4.0 后以下 20 份增量已应用至 `stallrun-staging`，最新为 `20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`。本次封版沿用该结构。
+
+- 账号、活动和团队预设：`20261203060000_account_profiles.sql`、`20261204050000_activity_lifecycle_and_batch_ops.sql`、`20261206030000_activity_banner.sql`、`20261206123000_team_product_quick_presets.sql`、`20261206184055_team_product_quick_presets_hardening.sql`。
+- 门户与目录读取：`20261207050000_portal_presets_expiry_and_markdown_v050.sql`、`20261207150000_optimize_map_units_and_save_validation.sql`、`20261208060000_optimize_large_event_booth_reads.sql`、`20261208124125_optimize_task_entry_catalog_images.sql`、`20261208160000_replace_conflict_40001_with_pt409.sql`。
+- 平台治理、展厅与路线：`20261209020000_platform_super_admin_ai_governance.sql`、`20261209030000_activity_hall_delete_and_bg_rename.sql`、`20261210105207_field_route_collinear_style.sql`、`20261210230000_v050_closing_media_and_location_guard.sql`。
+- 大图加载、批量媒体与任务删除：`20261211160000_large_map_metadata_and_fast_field_load.sql`、`20261212020000_v050_pr92_98_audit_fixes.sql`、`20261212040000_large_map_sql_perf_and_media_batch.sql`、`20261212100000_v050_sql_perf_and_transacted_task_delete.sql`。
+- 现场同步与三万摊位目录：`20261213020000_v050_nano_sql_perf_and_watermarks.sql`、`20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`。
 
 ## v0.4.0 · 现场对账同步、五档优先级、公开招单母链接、S3 媒体底座与推文 AI 填单闭环
 

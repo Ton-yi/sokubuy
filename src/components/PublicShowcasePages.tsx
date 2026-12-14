@@ -104,6 +104,11 @@ const milestones: { v: string; title: string; text: string; items: string[] }[] 
     text: '客户可经专属链接自主改单、追踪进度；截单锁定，授权后进入现场聊天室发图。',
     items: ['客户分享权限分组与活动预设', '截单锁定与[客户]身份标签', '路线实跑自动跳过已完成摊位'],
   },
+  {
+    v: 'v0.4', title: 'AI 录单、公开招单与媒体网关',
+    text: '推文与品书 AI 自动填单、公开招单母链接与找回码、S3 / CloudFront 对象存储网关已上线，地图模板库与活动快照解耦。',
+    items: ['多模型识图与 Canvas 单品裁切', '公开招单母链接与 6 位找回码', '团队模板库与活动快照解耦', '按摊位 / 按客户双分组对照'],
+  },
 ];
 
 const nextSteps: { title: string; items: string[] }[] = [
@@ -317,9 +322,9 @@ function RoadmapSection({ appVersion, onNavigate }: { appVersion: string; onNavi
       <li className="showcase-stage is-current">
         <span className="showcase-node"><CircleDot size={14} /></span>
         <div className="showcase-card showcase-stage-body">
-          <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v{appVersion}</span><h2>AI 录单、公开招单与媒体网关</h2><span className="showcase-pill is-current">当前版本</span></div>
-          <p>推文与品书 AI 自动填单、公开招单母链接与找回码、S3 / CloudFront 对象存储网关已上线，地图模板库与活动快照解耦。</p>
-          <ul>{['多模型识图与 Canvas 单品裁切', '公开招单母链接与 6 位找回码', '团队模板库与活动快照解耦', '按摊位 / 按客户双分组对照'].map(i => <li key={i}><Check size={14} />{i}</li>)}</ul>
+          <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v{appVersion}</span><h2>三万摊位动静分离、本机优先图库与现场精修</h2><span className="showcase-pill is-current">当前版本</span></div>
+          <p>三万摊位按静态字典与动态任务分开载入；IndexedDB 优先显示本机图片，按需分级预载。现场按四维水位线同步，跨版本部署时可恢复页面。</p>
+          <ul>{['平台超管 AI 配额与通用网页识图', '三合一合言葉与团队活动工作区', '共线贝兹路线与可自由停靠的地图抽屉', '跨端对照、手机核对与多维筛选'].map(i => <li key={i}><Check size={14} />{i}</li>)}</ul>
         </div>
       </li>
       {nextSteps.map(s => <li key={s.title} className="showcase-stage is-next">

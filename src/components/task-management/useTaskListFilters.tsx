@@ -1,0 +1,401 @@
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { FilterX, Search, X } from 'lucide-react';
+import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../../domain/priority.ts';
+import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../../lib/booth-product-catalog.ts';
+import { loadEventDayRoster } from '../../lib/event-day-access.ts';
+import { withFieldRequestDeadline } from '../../lib/field-operations.ts';
+import { matchesFieldTask, taskSearchTerms, type PurchaseStatusKey } from '../../lib/field-task-search.ts';
+import { countCustomerTaskFrequencies } from '../../lib/task-management-stage-8l.ts';
+import type { EventMember } from '../../lib/member-operations.ts';
+import type { TaskEntryCatalog } from '../../lib/task-entry.ts';
+import {
+  sortManagedTasks, summarizeManagedTasks, taskBoothGroup, taskHallFilter, type ManagedTasks,
+  type TaskManagementScope,
+} from '../../lib/task-management.ts';
+import {
+  buildVenueHallFilterGroups, hasActiveTaskManagementFilters, matchesTaskManagementFilters,
+  resolvePriorityFilterOrder, shouldShowDayFilter, shouldShowEmptyTaskHalls, shouldShowHallFilter,
+} from '../../lib/task-management-filters.ts';
+import type { TaskManagementReview } from '../../lib/task-management-review.ts';
+import FilterPopoverSelect, { type FilterPopoverOption } from '../FilterPopoverSelect.tsx';
+import { taskEntryHallFilter, visibleTaskEntryHalls } from '../TaskManagementGroups.tsx';
+import { useFieldTaskCommentSearch } from '../useFieldTaskCommentSearch.ts';
+import { countSecondaryFilters, resolveTaskManagementViewport, type ReviewFilter } from '../../lib/task-management-adaptive.ts';
+import { TaskManagementMobileFilters } from '../TaskManagementMobileShell.tsx';
+import { noDay, noAssignee, emptyTasks, purchaseStatusOptions, nameSort, dayLabel, type TaskManagementSubPage } from './TaskManagementViews.tsx';
+
+type Rosters = Map<string | null, EventMember[] | null>;
+
+function useTaskManagementRosters({ client, userId, teamId, eventId }: TaskManagementScope, daysKey: string, refresh: number) {
+  const [rosters, setRosters] = useState<Rosters>(new Map());
+  useEffect(() => {
+    const lifetime = new AbortController();
+    const days = JSON.parse(daysKey) as (string | null)[];
+    void Promise.all(days.map(async day => {
+      try {
+        const members = await withFieldRequestDeadline(lifetime.signal,
+          signal => loadEventDayRoster(client, userId, teamId, eventId, day, signal));
+        return [day, members] as const;
+      } catch {
+        return [day, null] as const;
+      }
+    })).then(entries => {
+      if (!lifetime.signal.aborted) setRosters(new Map(entries));
+    });
+    return () => lifetime.abort();
+  }, [client, userId, teamId, eventId, daysKey, refresh]);
+  return rosters;
+}
+
+type Options = {
+  externalDay: string | undefined;
+  callbacks: React.RefObject<{ onDaysLoaded?: (days: readonly string[]) => void; onDayChange?: (day: string) => void }>;
+  data: ManagedTasks | undefined;
+  editingBooth: string | undefined;
+  calendar: string[] | undefined;
+  catalog: TaskEntryCatalog | undefined;
+  scope: TaskManagementScope;
+  metadataAttempt: number;
+  authorized: boolean;
+  page: TaskManagementSubPage;
+  review: TaskManagementReview | null;
+  viewport: ReturnType<typeof resolveTaskManagementViewport>;
+  isMobile: boolean;
+};
+
+export function useTaskListFilters({
+  externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile
+}: Options) {
+  const { client, teamId, eventId, userId } = scope;
+  const [query, setQuery] = useState('');
+  const [day, setDayState] = useState(externalDay ?? '');
+  const [halls, setHalls] = useState<string[]>([]);
+  const [statuses, setStatuses] = useState<PurchaseStatusKey[]>([]);
+  const [members, setMembers] = useState<string[]>([]);
+  const [customers, setCustomers] = useState<string[]>([]);
+  const [priorities, setPriorities] = useState<DemandPriority[]>([]);
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
+
+  const hallFilterId = useId();
+  const statusFilterId = useId();
+  const priorityFilterId = useId();
+  const memberFilterId = useId();
+  const customerFilterId = useId();
+
+  function setDay(next: string) {
+    setDayState(next);
+    callbacks.current.onDayChange?.(next);
+  }
+
+  useEffect(() => {
+    if (externalDay !== undefined) setDayState(externalDay);
+  }, [externalDay]);
+
+  const tasks = useMemo(() => data?.tasks.slice().sort(sortManagedTasks) ?? emptyTasks, [data]);
+  const customerTaskCounts = useMemo(() => countCustomerTaskFrequencies(tasks), [tasks]);
+  const getExtraBoothProducts = useCallback((target: { boothId: string; joinedBoothId?: string; partnerBoothId?: string }): readonly BoothExistingProductSource[] => {
+    const matched = tasks.filter(({ row }) => {
+      if (target.joinedBoothId || target.partnerBoothId) {
+        if (target.joinedBoothId && row.eventBoothId === target.joinedBoothId) return true;
+        if (target.partnerBoothId && row.joinedBoothIds) {
+          return row.joinedBoothIds.includes(target.boothId) && row.joinedBoothIds.includes(target.partnerBoothId);
+        }
+        return false;
+      }
+      return !row.joinedBoothIds && row.eventBoothId === target.boothId;
+    }).map(({ row }) => row);
+    return mergeBoothExistingProducts({ rows: matched }).map(({ name, referenceUnitPriceMinor }) => ({
+      name,
+      referenceUnitPriceMinor,
+    }));
+  }, [tasks]);
+  const customerOptions = useMemo(() => [...new Set(tasks.map(({ row }) => row.customerName).filter(Boolean))].sort(nameSort.compare), [tasks]);
+  const editingBoothTasks = useMemo(() => editingBooth ? tasks.filter(({ row }) => taskBoothGroup(row) === editingBooth) : emptyTasks,
+    [editingBooth, tasks]);
+  const taskDays = useMemo(() => [...new Set(tasks.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []))].sort(), [tasks]);
+  const days = calendar ?? catalog?.days.filter((value): value is string => value !== null) ?? taskDays;
+  const daysSignature = days.join(',');
+  useEffect(() => {
+    callbacks.current.onDaysLoaded?.(days);
+  }, [daysSignature]);
+  const rosterKey = JSON.stringify([...taskDays, ...(tasks.some(({ row }) => !row.eventDay) ? [null] : [])]);
+  const rosters = useTaskManagementRosters(scope, rosterKey, metadataAttempt);
+  const memberNames = useMemo(() => new Map([...rosters.values()].flatMap(members =>
+    members?.map(item => [item.userId, item.displayName] as const) ?? [])), [rosters]);
+  const memberOptions = useMemo(() => [...memberNames.entries()].sort((a, b) => nameSort.compare(a[1], b[1])), [memberNames]);
+  const priorityMode = data?.snapshot.priorityMode ?? 'three_tier';
+  const memberFilterOptions = useMemo<FilterPopoverOption[]>(() => {
+    let unassignedCount = 0;
+    const assignedCounts = new Map<string, number>();
+    for (const { state } of tasks) {
+      const ids = state.assigneeIds ?? [];
+      if (ids.length === 0) {
+        unassignedCount += 1;
+      } else {
+        for (const id of ids) assignedCounts.set(id, (assignedCounts.get(id) ?? 0) + 1);
+      }
+    }
+    const items: FilterPopoverOption[] = [
+      { value: noAssignee, label: '未指派', count: unassignedCount, muted: true },
+      ...memberOptions.map(([id, label]) => ({ value: id, label, count: assignedCounts.get(id) ?? 0 })),
+    ];
+    for (const selectedId of members) {
+      if (selectedId !== noAssignee && !items.some(item => item.value === selectedId)) {
+        items.push({ value: selectedId, label: memberNames.get(selectedId) ?? '所选成员', count: assignedCounts.get(selectedId) ?? 0 });
+      }
+    }
+    return items;
+  }, [tasks, memberOptions, members, memberNames]);
+  const customerFilterOptions = useMemo<FilterPopoverOption[]>(() => {
+    const exactCounts = new Map<string, number>();
+    for (const { row } of tasks) {
+      if (row.customerName) exactCounts.set(row.customerName, (exactCounts.get(row.customerName) ?? 0) + 1);
+    }
+    const items: FilterPopoverOption[] = customerOptions.map(name => ({
+      value: name,
+      label: name,
+      count: exactCounts.get(name) ?? 0,
+    }));
+    for (const selectedName of customers) {
+      if (!items.some(item => item.value === selectedName)) {
+        items.push({ value: selectedName, label: selectedName, count: exactCounts.get(selectedName) ?? 0 });
+      }
+    }
+    return items;
+  }, [tasks, customerOptions, customers]);
+  const hasUndatedDay = Boolean(catalog?.days.includes(null) || tasks.some(({ row }) => !row.eventDay));
+  const showDayFilter = shouldShowDayFilter({ days, hasUndated: hasUndatedDay, selectedDay: day });
+  const hallFilterGroups = useMemo(() => buildVenueHallFilterGroups(
+    [
+      ...tasks.map(({ row }) => ({
+        key: taskHallFilter(row),
+        venueName: row.venueName,
+        hallName: row.hallName,
+        count: 1,
+      })),
+      ...(catalog?.halls ?? []).map(item => ({
+        key: taskEntryHallFilter(item),
+        venueName: item.venueName,
+        hallName: item.name,
+        count: 0,
+      })),
+    ],
+    { selectedHalls: halls, unlocatedLabel: '未指定展厅' },
+  ), [tasks, catalog, halls]);
+  const showHallFilter = useMemo(() => shouldShowHallFilter({
+    hallKeys: hallFilterGroups.flatMap(group => group.options.map(option => option.value)),
+    selectedHalls: halls,
+  }), [hallFilterGroups, halls]);
+  const statusFilterOptions = useMemo<FilterPopoverOption[]>(() => {
+    const counts = new Map<PurchaseStatusKey, number>();
+    for (const [key] of purchaseStatusOptions) counts.set(key, 0);
+    for (const { row, state } of tasks) {
+      for (const [key] of purchaseStatusOptions) {
+        if (matchesFieldTask(row, state, [], key)) counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+    return purchaseStatusOptions.map(([value, label]) => ({
+      value,
+      label,
+      count: counts.get(value) ?? 0,
+      tone: value,
+    }));
+  }, [tasks]);
+  const priorityFilterOptions = useMemo<FilterPopoverOption[]>(() => {
+    const order = resolvePriorityFilterOrder(priorityMode, tasks, priorities);
+    if (order.length === 0) return [];
+    const counts = new Map<DemandPriority, number>();
+    for (const { row } of tasks) {
+      const priority: DemandPriority = isDemandPriority(row.priority) ? row.priority : 'normal';
+      counts.set(priority, (counts.get(priority) ?? 0) + 1);
+    }
+    return order.map(priority => ({
+      value: priority,
+      label: PRIORITY_LABELS[priority],
+      count: counts.get(priority) ?? 0,
+      tone: priority,
+    }));
+  }, [priorityMode, tasks, priorities]);
+  const terms = useMemo(() => taskSearchTerms(query), [query]);
+  const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: day && day !== noDay ? day : null },
+    terms.join(' '), authorized && page === 'tasks');
+  const displayed = useMemo(() => tasks.filter(task => matchesTaskManagementFilters(
+    task,
+    { day, halls, statuses, members, customers, priorities, reviewFilter },
+    { priorityMode, review, terms, commentMatches: commentSearch.matches.get(task.row.taskId) },
+  )), [tasks, day, halls, statuses, members, customers, priorities, reviewFilter, priorityMode, review, terms, commentSearch.matches]);
+  const summary = useMemo(() => summarizeManagedTasks(displayed), [displayed]);
+
+  const visibleHalls = useMemo(() => visibleTaskEntryHalls(catalog, day, halls), [catalog, day, halls]);
+  const showEmptyHalls = shouldShowEmptyTaskHalls(
+    { statuses, members, customers, priorities, reviewFilter },
+    { priorityMode, reviewActive: Boolean(review), terms },
+  );
+
+  const hasActiveFilters = hasActiveTaskManagementFilters(
+    { query, day, halls, statuses, members, customers, priorities, reviewFilter },
+    { priorityMode, reviewActive: Boolean(review) },
+  );
+
+  function clearFilters() {
+    setQuery('');
+    setDay('');
+    setHalls([]);
+    setStatuses([]);
+    setMembers([]);
+    setCustomers([]);
+    setPriorities([]);
+    setReviewFilter('all');
+  }
+
+  const searchControl = <label className="task-management-filter-search">搜索
+    <span className="task-management-search">
+      <Search size={15} aria-hidden="true" />
+      <input type="search" value={query} placeholder="摊位号、社团名、商品名或评论" onChange={event => setQuery(event.target.value)} />
+      {query && <button type="button" className="task-management-search-clear" aria-label="清除搜索关键词" onClick={() => setQuery('')}>
+        <X size={13} aria-hidden="true" />
+      </button>}
+    </span>
+  </label>;
+  const locationFilters = <>
+    {showDayFilter && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
+      <option value="">全部日期</option>
+      {days.map(item => <option key={item} value={item}>{dayLabel(item, days)}</option>)}
+      {day && day !== noDay && !days.includes(day) && <option value={day}>{dayLabel(day, days)}</option>}
+      {(hasUndatedDay || day === noDay) && <option value={noDay}>未指定日期</option>}
+    </select></label>}
+    {showHallFilter && <div className="task-management-filter-field">
+      <label htmlFor={hallFilterId}>会场 / 展厅</label>
+      <FilterPopoverSelect
+        id={hallFilterId}
+        multiple
+        variant="field"
+        scene={viewport.scene}
+        icon="building"
+        values={halls}
+        allLabel="全部展厅"
+        totalCount={tasks.length}
+        groups={hallFilterGroups}
+        ariaLabelPrefix="按会场或展厅筛选"
+        searchPlaceholder="搜索会场或展厅…"
+        searchAriaLabel="搜索会场或展厅"
+        listboxLabel="会场与展厅列表"
+        emptySearchText="没有匹配的会场或展厅"
+        onChange={setHalls}
+      />
+    </div>}
+  </>;
+  const statusControl = <div className="task-management-filter-field">
+    <label htmlFor={statusFilterId}>购买状态</label>
+    <FilterPopoverSelect
+      id={statusFilterId}
+      multiple
+      searchable={false}
+      variant="field"
+      scene={viewport.scene}
+      icon="status"
+      values={statuses}
+      allLabel="全部状态"
+      totalCount={tasks.length}
+      options={statusFilterOptions}
+      ariaLabelPrefix="按购买状态筛选"
+      listboxLabel="购买状态列表"
+      onChange={next => setStatuses(next as PurchaseStatusKey[])}
+    />
+  </div>;
+  const priorityControl = priorityMode !== 'off' ? <div className="task-management-filter-field">
+    <label htmlFor={priorityFilterId}>优先级</label>
+    <FilterPopoverSelect
+      id={priorityFilterId}
+      multiple
+      searchable={false}
+      variant="field"
+      scene={viewport.scene}
+      icon="priority"
+      values={priorities}
+      allLabel="全部优先级"
+      totalCount={tasks.length}
+      options={priorityFilterOptions}
+      ariaLabelPrefix="按优先级筛选"
+      listboxLabel="优先级列表"
+      onChange={next => setPriorities(next as DemandPriority[])}
+    />
+  </div> : null;
+  const peopleFilters = <>
+    <div className="task-management-filter-field">
+      <label htmlFor={memberFilterId}>指派成员</label>
+      <FilterPopoverSelect
+        id={memberFilterId}
+        multiple
+        variant="field"
+        scene={viewport.scene}
+        icon="users"
+        values={members}
+        allLabel="全部成员"
+        totalCount={tasks.length}
+        options={memberFilterOptions}
+        ariaLabelPrefix="按指派成员筛选"
+        searchPlaceholder="搜索成员…"
+        searchAriaLabel="搜索指派成员"
+        listboxLabel="指派成员列表"
+        emptySearchText="没有匹配的成员"
+        onChange={setMembers}
+      />
+    </div>
+    <div className="task-management-filter-field">
+      <label htmlFor={customerFilterId}>客户</label>
+      <FilterPopoverSelect
+        id={customerFilterId}
+        multiple
+        variant="field"
+        scene={viewport.scene}
+        icon="user"
+        values={customers}
+        allLabel="全部客户"
+        totalCount={tasks.length}
+        options={customerFilterOptions}
+        ariaLabelPrefix="按客户筛选"
+        searchPlaceholder="搜索客户…"
+        searchAriaLabel="搜索客户"
+        listboxLabel="客户列表"
+        emptySearchText="没有匹配的客户"
+        onChange={setCustomers}
+      />
+    </div>
+  </>;
+  const visibleDesktopFilterCount = Number(showDayFilter) + Number(showHallFilter) + 1 + Number(priorityMode !== 'off') + 2;
+  const filterControls = isMobile ? <TaskManagementMobileFilters search={searchControl} statuses={statuses} onStatuses={setStatuses}
+    count={countSecondaryFilters({ day, hall: halls, member: members, customer: customers, priority: priorities, reviewFilter }, !!review, priorityMode !== 'off')}
+    hasActiveFilters={hasActiveFilters} clearFilters={clearFilters}>
+    {locationFilters}{priorityControl}{peopleFilters}
+    {review && <label>核对确认状态<select value={reviewFilter} onChange={event => setReviewFilter(event.target.value as ReviewFilter)}>
+      <option value="all">全部</option><option value="pending">未确认</option><option value="confirmed">已确认</option>
+    </select></label>}
+  </TaskManagementMobileFilters> : <div className="task-management-filters-panel">
+    <div
+      className="task-management-filters"
+      data-has-priority={priorityMode !== 'off' || undefined}
+      data-filter-count={visibleDesktopFilterCount}
+    >
+      {searchControl}{locationFilters}{statusControl}{priorityControl}{peopleFilters}
+    </div>
+    <button
+      type="button"
+      className="task-management-filters-reset"
+      aria-label="重置所有筛选"
+      title={hasActiveFilters ? '重置所有筛选' : '当前无激活筛选'}
+      disabled={!hasActiveFilters}
+      data-active={hasActiveFilters || undefined}
+      onClick={clearFilters}
+    >
+      <FilterX size={15} aria-hidden="true" />
+    </button>
+  </div>;
+  return {
+    tasks, displayed, visibleHalls, showEmptyHalls, days, summary, setReviewFilter, editingBoothTasks, halls,
+    day, customers, clearFilters, setDay, setHalls, priorityMode, customerTaskCounts, getExtraBoothProducts,
+    rosters, commentSearch, hasActiveFilters, reviewFilter, filterControls, memberNames
+  };
+}
+
+export type TaskManagementList = ReturnType<typeof useTaskListFilters>;

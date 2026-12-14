@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { loadCloudDemandTasks } from '../../lib/cloud-demand.ts';
+import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, withFieldRequestDeadline,
+  type FieldOperation, type FieldTaskState } from '../../lib/field-operations.ts';
+import { createFieldRefresh } from '../../lib/field-refresh.ts';
+import { isAccessLostError } from '../../lib/field-sync-watermarks.ts';
+import { fieldBoothDeferralIndex } from '../../lib/field-deferrals.ts';
+import { loadEventDayRoster } from '../../lib/event-day-access.ts';
+import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
+import { cloudConfig } from '../../lib/supabase.ts';
+import { useBoothProductEdits } from '../useBoothProductEdits.ts';
+import { useFieldPurchaseQueue } from '../useFieldPurchaseQueue.ts';
+import { type Sheet } from './fieldPageShared.tsx';
+import type { FieldPagePorts } from './fieldPageShared.tsx';
+import type { useFieldSessionState, useFieldMapChatState, useFieldViewportState } from './fieldPageState.tsx';
+import type { useDayRosterState } from './boothDirectory.tsx';
+
+type FieldPageModels = Pick<FieldPagePorts, 'deferralUpdates' | 'props' | 'updates'> & {
+  session: ReturnType<typeof useFieldSessionState>;
+  mapChat: ReturnType<typeof useFieldMapChatState>;
+  viewportState: ReturnType<typeof useFieldViewportState>;
+  roster: ReturnType<typeof useDayRosterState>;
+};
+
+export function useFieldDataRefresh(
+  model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'deferralUpdates'>,
+  popSheet: (expected?: Sheet) => void,
+) {
+  const { userId, location, client } = model.props;
+  const {
+    deferred, preferences, tab, data, teamId, eventId, setData, setReadError, setAccessLost, setBatchBusy,
+    visibleSheet, setWriteError, accessLost, setOnline,
+  } = model.session;
+  const { reminderTask, setNotice } = model.mapChat;
+  const { batchWriting, mounted, write } = model.viewportState;
+  const { rows, pollerRef, handleAccessLost, readsStopRef, refreshDeferralsRef } = model.updates;
+  const { deferrals } = model.deferralUpdates;
+
+  const personalDeferrals = useMemo(() => (deferrals.snapshot?.rows ?? []).filter(row => row.recipientId === userId || row.notifyMe), [deferrals.snapshot, userId]);
+  const deferralRows = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows), [personalDeferrals, rows]);
+  const allDeferrals = useMemo(() => fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows), [deferrals.snapshot, rows]);
+  const deferralOutcomes = useMemo(() => fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows), [deferrals.snapshot, rows]);
+  const inDeferred = deferred && preferences.deferral.enabled && tab === 'tasks';
+  const reminderOnly = useMemo(() => {
+    if (!data || !inDeferred) return [];
+    const taskIds = new Set(rows.map(row => row.taskId));
+    const visibleReminders = new Set(rows.map(item => deferralRows.get(item.taskId)?.taskId));
+    return personalDeferrals.filter(row => !taskIds.has(row.taskId) && !visibleReminders.has(row.taskId));
+  }, [data, inDeferred, rows, personalDeferrals, deferralRows]);
+  const deferredSummary = useMemo(() => {
+    if (!preferences.deferral.enabled) return { count: 0, dueCount: 0 };
+    const boothDue = new Map<string, boolean>();
+    for (const row of rows) {
+      const late = deferralRows.get(row.taskId);
+      if (!late) continue;
+      const key = fieldBoothTodoKey(row);
+      const due = Date.parse(late.dueAt) <= deferrals.now;
+      boothDue.set(key, Boolean(boothDue.get(key)) || due);
+    }
+    const taskIds = new Set(rows.map(row => row.taskId));
+    const visibleReminders = new Set(rows.map(item => deferralRows.get(item.taskId)?.taskId));
+    for (const item of personalDeferrals) {
+      if (taskIds.has(item.taskId) || visibleReminders.has(item.taskId)) continue;
+      const due = Date.parse(item.dueAt) <= deferrals.now;
+      boothDue.set(`reminder:${item.taskId}`, due);
+    }
+    let dueCount = 0;
+    for (const due of boothDue.values()) if (due) dueCount++;
+    return { count: boothDue.size, dueCount };
+  }, [preferences.deferral.enabled, rows, deferralRows, personalDeferrals, deferrals.now]);
+  const focusedReminder = reminderTask?.id ?? (location.view === 'deferred' ? location.taskId : undefined);
+  const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
+
+  const reads = useMemo(() => createFieldRefresh(async signal => {
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const [demandResult, fieldResult] = await withFieldRequestDeadline(signal, deadline => Promise.allSettled([
+          loadCloudDemandTasks(client, teamId, eventId, deadline),
+          loadFieldOperations(client, teamId, eventId, deadline, userId),
+        ]));
+        if (signal.aborted) return;
+        if (fieldResult.status === 'rejected') throw fieldResult.reason;
+        if (demandResult.status === 'rejected') throw demandResult.reason;
+        const currentRows = demandResult.value;
+        const snapshot = fieldResult.value;
+        const currentStates = new Map(snapshot.tasks.map(state => [state.taskId, state]));
+        // Import and purchase can commit between these reads. Only present a pair
+        // after the demand rows and the snapshot agree on the visible task state.
+        if (currentRows.length !== currentStates.size || !currentRows.every(row => {
+          const state = currentStates.get(row.taskId);
+          return state && (!row.taskVersion || row.taskVersion === state.version)
+            && row.executionStatus === state.executionStatus && row.resultStatus === state.resultStatus;
+        })) continue;
+        setData(previous => previous && BigInt(previous.snapshot.revision) > BigInt(snapshot.revision) ? previous : { rows: currentRows, snapshot });
+        setReadError('');
+        setAccessLost(false);
+        return;
+      }
+      pollerRef.current?.invalidate();
+      setReadError('共享待办正在更新，请稍候或重试。');
+    } catch (cause) {
+      if (signal.aborted) return;
+      if (cause instanceof FieldReadAccessError || isAccessLostError(cause)) {
+        handleAccessLost();
+      } else {
+        pollerRef.current?.invalidate();
+      }
+      setReadError(cause instanceof Error ? cause.message : '共享任务暂时无法读取。');
+    }
+  }), [client, teamId, eventId, userId, handleAccessLost]);
+  const { refresh } = reads;
+  readsStopRef.current = reads.stop;
+  const refreshAfterMutation = useCallback(() => {
+    pollerRef.current?.recordLocalMutation();
+    return refresh();
+  }, [refresh]);
+  const handleTemporaryBusyChange = useCallback((active: boolean) => {
+    batchWriting.current = active;
+    setBatchBusy(active);
+  }, []);
+
+  const saveTemporaryOrderItem = useCallback(async (
+    command: Extract<FieldOperation, { type: 'add' }>,
+    opId: string,
+    signal: AbortSignal,
+  ): Promise<{ revision: string }> => {
+    if (!navigator.onLine) throw new Error('当前处于离线状态，无法添加到共享待办。');
+    const receipt = await withFieldRequestDeadline(signal, deadline =>
+      executeFieldOperation(client, teamId, eventId, opId, command, { expectedUserId: userId, signal: deadline }));
+    return { revision: receipt.revision };
+  }, [client, teamId, eventId, userId]);
+
+  const finishTemporaryOrderBatch = useCallback(({ count, metadataWarning }: { count: number; metadataWarning?: string }) => {
+    if (visibleSheet.current?.kind === 'add') popSheet(visibleSheet.current);
+    setWriteError('');
+    setNotice({
+      body: metadataWarning ?? (count > 1 ? `已批量加入 ${count} 项到共享待办` : '已加入共享待办'),
+    });
+    void refreshAfterMutation();
+  }, [refreshAfterMutation]);
+
+  const productEdits = useBoothProductEdits(client, {
+    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
+  }, !accessLost, refreshAfterMutation);
+  const [syncedPurchases, setSyncedPurchases] = useState(() => new Map<string, { receiptId: string; version: string }>());
+  const purchaseQueue = useFieldPurchaseQueue(client, {
+    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
+  }, !accessLost, preferences.purchaseSyncSeconds, {
+    onConfirmed(attempt, receipt) {
+      pollerRef.current?.recordLocalMutation();
+      refreshDeferralsRef.current();
+      const { taskId, quantity } = attempt.command;
+      const version = receipt.taskVersion;
+      if (version) setSyncedPurchases(previous => new Map(previous).set(taskId, { receiptId: attempt.id, version }));
+      setNotice({ body: '购买记录已同步', signingTask: quantity > 0 && preferences.deferral.enabled ? taskId : undefined });
+      void refresh();
+    },
+    onRejected() { void refreshAfterMutation(); },
+  });
+  const canSavePurchase = (state?: FieldTaskState) => Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && state && !state.settlementFrozen);
+
+  useEffect(() => {
+    mounted.current = true;
+    setAccessLost(false);
+    return () => {
+      mounted.current = false;
+      write.current?.abort();
+    };
+  }, [client, teamId, eventId, userId]);
+
+  useEffect(() => {
+    const updateOnline = () => setOnline(navigator.onLine);
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+    };
+  }, []);
+  return {
+    refresh, reads, inDeferred, focusedReminder, deferralRows, reminderOnly, purchaseQueue, syncedPurchases,
+    canSavePurchase, setSyncedPurchases, refreshAfterMutation, allDeferrals, deferralOutcomes, productEdits,
+    taskPreferences, saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange,
+    deferredSummary,
+  };
+}
+
+export function useFieldRosterRefresh(
+  model: Pick<FieldPageModels, 'props' | 'session' | 'updates' | 'roster'>,
+) {
+  const { client, userId } = model.props;
+  const { accessLost, teamId, eventId } = model.session;
+  const { chatDay, taskDetailOpen } = model.updates;
+  const { setMembers, setAssignmentMembers, assignmentDay } = model.roster;
+
+  useEffect(() => {
+    setMembers([]);
+    if (accessLost || chatDay === undefined) return;
+    const request = new AbortController();
+    void loadEventDayRoster(client, userId, teamId, eventId, chatDay, request.signal).then(roster => {
+      if (!request.signal.aborted) setMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
+    }).catch(() => { if (!request.signal.aborted) setMembers([]); });
+    return () => request.abort();
+  }, [accessLost, client, userId, teamId, eventId, chatDay, taskDetailOpen]);
+
+  useEffect(() => {
+    setAssignmentMembers([]);
+    if (accessLost || assignmentDay === undefined) return;
+    const request = new AbortController();
+    void loadEventDayRoster(client, userId, teamId, eventId, assignmentDay, request.signal).then(roster => {
+      if (!request.signal.aborted) setAssignmentMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
+    }).catch(() => { if (!request.signal.aborted) setAssignmentMembers([]); });
+    return () => request.abort();
+  }, [accessLost, client, userId, teamId, eventId, assignmentDay]);
+}

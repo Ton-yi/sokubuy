@@ -1,88 +1,70 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
+import {
+  lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode,
+  type Ref,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck,
-  ExternalLink, FilterX, Link2, Lock, Plus, ReceiptText, RotateCw, Search, Sparkles, TriangleAlert, UserRound, X,
+  ArrowLeft, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck, Link2, Lock,
+  Plus, ReceiptText, RotateCw, Sparkles, TriangleAlert, UserRound, X,
 } from 'lucide-react';
-import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../domain/priority.ts';
-import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
-import {
-  BoothManagementConflictError, createBoothManagementWriter, createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges,
-  type BoothManagementDraft, type ManagedTaskSaveMeta,
-} from '../lib/booth-management.ts';
-import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
-import { loadEventDayRoster } from '../lib/event-day-access.ts';
-import { ledgerMoney } from '../lib/field-reconciliation.ts';
+import { createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges } from '../lib/booth-management.ts';
 import { taskBoothPhoto } from '../lib/field-task-images.ts';
-import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, withFieldRequestDeadline } from '../lib/field-operations.ts';
-import { useAssigneeSelection } from './useAssigneeSelection.ts';
-import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
-import { saveTaskLocation, type PurchaseDeletionHandling } from '../lib/field-task-location.ts';
-import {
-  buildTaskRemoveCommand, chunkLocationItems, classifyTasksForDeletion, countCustomerTaskFrequencies, summarizeTransactedDeleteTask,
-} from '../lib/task-management-stage-8l.ts';
+import { FieldReadAccessError, withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { summarizeTransactedDeleteTask } from '../lib/task-management-stage-8l.ts';
 import { shouldEagerlyLoadTaskCatalog } from '../lib/task-catalog-throttle.ts';
 import { catalogLookupIndex } from '../lib/task-entry-booth.ts';
-import RouteErrorBoundary from './RouteErrorBoundary.tsx';
-import { operationId } from '../lib/id.ts';
 import { loadEventDays } from '../lib/map-management.ts';
-import type { EventMember } from '../lib/member-operations.ts';
-import { createTaskEntryWriter, loadTaskEntryCatalog, patchTaskEntryCatalog, TaskEntryConflictError,
-  type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall } from '../lib/task-entry.ts';
 import {
-  loadManagedTasks, managedTaskStatus, sortManagedTasks, summarizeManagedTasks, taskBoothGroup, taskHallFilter,
-  type ManagedTask, type ManagedTasks, type TaskManagementScope,
+  loadTaskEntryCatalog, patchTaskEntryCatalog, type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryHall,
+} from '../lib/task-entry.ts';
+import {
+  loadManagedTasks, managedTaskStatus, taskBoothGroup, type ManagedTask, type ManagedTasks,
+  type TaskManagementScope,
 } from '../lib/task-management.ts';
 import {
-  TASK_FILTER_NO_ASSIGNEE, TASK_FILTER_NO_DAY, buildVenueHallFilterGroups, hasActiveTaskManagementFilters,
-  matchesTaskManagementFilters, resolvePriorityFilterOrder, shouldShowDayFilter, shouldShowEmptyTaskHalls,
-  shouldShowHallFilter,
-} from '../lib/task-management-filters.ts';
-import {
-  isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation, startTaskManagementReview,
-  taskManagementReviewKey, toggleTaskManagementReview, writeTaskManagementReview, type TaskManagementReview,
+  isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation,
+  startTaskManagementReview, taskManagementReviewKey, toggleTaskManagementReview, writeTaskManagementReview,
+  type TaskManagementReview,
 } from '../lib/task-management-review.ts';
+import { isInteractiveRowTarget, resolveListFocus, taskTableColSpan } from '../lib/task-management-ux.ts';
+import { shouldTriggerAddTaskHotkey } from '../lib/task-entry-ux.ts';
 import {
-  isInteractiveRowTarget, resolveListFocus, taskTableColSpan, type TaskManagementEditorMode,
-} from '../lib/task-management-ux.ts';
-import { resolveFilteredCustomerIdentity, shouldTriggerAddTaskHotkey, type TaskEntrySource } from '../lib/task-entry-ux.ts';
-import {
-  Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger,
+  Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle, SegmentedControl,
+  SegmentedControlItem, Tabs, TabsList, TabsTrigger,
 } from '../ui/index.ts';
+import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
+import {
+  buildAdaptiveTaskGroups, buildDesktopTaskGroups, cleanEditors, editorDirty, mobileSheetTitle,
+  resolveTaskManagementViewport, TASK_MANAGEMENT_MOBILE_QUERY, TASK_MANAGEMENT_TABLET_QUERY,
+} from '../lib/task-management-adaptive.ts';
+import { applyGlobalCollapseToggle, collectCollapsibleGroupIds, computeGlobalCollapseState } from '../lib/task-management-collapse.ts';
+import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
-import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
-import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
 import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
-import FilterPopoverSelect, { type FilterPopoverOption } from './FilterPopoverSelect.tsx';
 import ManagedTaskEditor from './ManagedTaskEditor.tsx';
 import TaskAiQuickBar from './TaskAiQuickBar.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
-import TweetAiAutofillPanel, { type TweetAiApplyPayload, type TweetAiBoothContext } from './TweetAiAutofillPanel.tsx';
+import TweetAiAutofillPanel, { type TweetAiApplyPayload } from './TweetAiAutofillPanel.tsx';
 import TweetAiConfirmModal from './TweetAiConfirmModal.tsx';
+import TaskManagementGroups, { collectDesktopCollapsibleGroups } from './TaskManagementGroups.tsx';
+import { TaskManagementMobileList, TaskManagementMobileSheet } from './TaskManagementMobileShell.tsx';
 import {
-  resolveQuickConfirmCommitPlan,
-  type QuickBarScrapeHandoffSeed,
-  type TweetAiConfirmSeed,
-} from '../lib/task-ai-quick-bar.ts';
-import type { TweetAiAuthScope, TweetAiCapabilities, TweetAiParseResult } from '../lib/tweet-ai-autofill.ts';
-import { resolveCatalogBoothStateForAi } from '../lib/tweet-ai-entry-adapters.ts';
-import TaskManagementGroups, { collectDesktopCollapsibleGroups, taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
-import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
-import { buildAdaptiveTaskGroups, buildDesktopTaskGroups, cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
-  TASK_MANAGEMENT_MOBILE_QUERY, TASK_MANAGEMENT_TABLET_QUERY, type ReviewFilter } from '../lib/task-management-adaptive.ts';
-import { applyGlobalCollapseToggle, collectCollapsibleGroupIds, computeGlobalCollapseState } from '../lib/task-management-collapse.ts';
-import { TaskManagementMobileFilters, TaskManagementMobileList, TaskManagementMobileSheet,
-  TaskManagementMobileSummary } from './TaskManagementMobileShell.tsx';
+  detailTabLabels, subPageLabels, getLocalStorage, statusLabels, yen, dayLabel, AssignmentEditor,
+  TaskSelectionCheck, DetailHeader, TaskReviewSummary, type TaskManagementSubPage, type DetailTab, type Editor,
+  type EntryTarget, type EntryContext,
+} from './task-management/TaskManagementViews.tsx';
+import { describeDeleteTask, describeDeleteSelection, deleteConfirmLabel, useTaskDeletion, useTaskEditorActions } from './task-management/taskEdits.ts';
+import { useTaskListFilters } from './task-management/useTaskListFilters.tsx';
+import { useTaskAiEntry, useTaskEditorGuard } from './task-management/taskEditorTransitions.ts';
 import './field-page.css';
 import './task-management.css';
 import './task-management-mobile.css';
 
 const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 
-type TaskManagementSubPage = 'tasks' | 'reconciliation' | 'log';
 export type TaskManagementLeaveGuard = (label: string, proceed: () => void) => void;
 type Props = TaskManagementScope & {
   eventName: string;
@@ -96,196 +78,6 @@ type Props = TaskManagementScope & {
   onOpenPortalLinks?: () => void;
   embedded?: boolean;
 };
-type DetailTab = 'edit' | 'comments' | 'history';
-type Editor = TaskManagementEditorMode;
-type EntryTarget = {
-  day?: string | null;
-  hallId?: string;
-  boothId?: string;
-  joinedBoothCode?: string;
-  initialCustomer?: string;
-  initialCustomerId?: string;
-  entrySource?: TaskEntrySource;
-  aiPrefill?: TweetAiApplyPayload;
-};
-type EntryContext = EntryTarget & { key: number };
-type PendingSwitch = { label: string; run: () => void };
-const detailTabLabels: Record<DetailTab, string> = { edit: '编辑', comments: '评论', history: '变更记录' };
-const subPageLabels: Record<TaskManagementSubPage, string> = { tasks: '任务管理', reconciliation: '对照', log: '操作日志' };
-type Rosters = Map<string | null, EventMember[] | null>;
-const noDay = TASK_FILTER_NO_DAY;
-const noAssignee = TASK_FILTER_NO_ASSIGNEE;
-const emptyTasks: ManagedTask[] = [];
-const purchaseStatusOptions = purchaseFilters.filter(([value]) => value !== 'all') as readonly (readonly [PurchaseStatusKey, string])[];
-const statusLabels = Object.fromEntries(purchaseFilters) as Record<PurchaseFilter, string>;
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Tokyo' });
-const nameSort = new Intl.Collator('zh-Hans', { numeric: true });
-const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
-
-function dayLabel(day: string | null | undefined, days: readonly string[]) {
-  if (!day) return '未指定日期';
-  const index = days.indexOf(day);
-  return index < 0 ? day : '第 ' + (index + 1) + ' 天 · ' + dateFormat.format(new Date(day + 'T12:00:00+09:00'));
-}
-
-function useTaskManagementRosters({ client, userId, teamId, eventId }: TaskManagementScope, daysKey: string, refresh: number) {
-  const [rosters, setRosters] = useState<Rosters>(new Map());
-  useEffect(() => {
-    const lifetime = new AbortController();
-    const days = JSON.parse(daysKey) as (string | null)[];
-    void Promise.all(days.map(async day => {
-      try {
-        const members = await withFieldRequestDeadline(lifetime.signal,
-          signal => loadEventDayRoster(client, userId, teamId, eventId, day, signal));
-        return [day, members] as const;
-      } catch {
-        return [day, null] as const;
-      }
-    })).then(entries => {
-      if (!lifetime.signal.aborted) setRosters(new Map(entries));
-    });
-    return () => lifetime.abort();
-  }, [client, userId, teamId, eventId, daysKey, refresh]);
-  return rosters;
-}
-
-function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh, onDirtyChange }: {
-  scope: TaskManagementScope;
-  task: ManagedTask;
-  members: EventMember[] | null | undefined;
-  writable: boolean;
-  onSaved: () => Promise<void>;
-  onRefresh: () => void;
-  onDirtyChange?: (dirty: boolean) => void;
-}) {
-  const current = task.state.assigneeIds ?? [];
-  const { selected: chosen, changed, toggle, reset } = useAssigneeSelection(current);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const lifetime = useRef<AbortController>(undefined);
-  const attempt = useRef<{ payload: string; id: string }>(undefined);
-  const dirtyReporter = useRef(onDirtyChange);
-  dirtyReporter.current = onDirtyChange;
-  useEffect(() => () => lifetime.current?.abort(), []);
-  useEffect(() => { dirtyReporter.current?.(changed); }, [changed]);
-  useEffect(() => () => dirtyReporter.current?.(false), []);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!changed || !writable || !members || lifetime.current) return;
-    const command = { type: 'assign' as const, taskId: task.row.taskId, version: task.state.version, assigneeIds: [...chosen].sort() };
-    const payload = JSON.stringify(command);
-    const id = attempt.current?.payload === payload ? attempt.current.id : operationId();
-    attempt.current = { payload, id };
-    const request = new AbortController();
-    lifetime.current = request;
-    setBusy(true);
-    setError('');
-    try {
-      await withFieldRequestDeadline(request.signal, signal =>
-        executeFieldOperation(scope.client, scope.teamId, scope.eventId, id, command, { expectedUserId: scope.userId, signal }));
-      if (request.signal.aborted) return;
-      await onSaved();
-      if (request.signal.aborted) return;
-      reset();
-      attempt.current = undefined;
-    } catch (cause) {
-      if (!request.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : '暂时无法保存指派。');
-        if (cause instanceof FieldWriteRejectedError) onRefresh();
-      }
-    } finally {
-      lifetime.current = undefined;
-      if (!request.signal.aborted) setBusy(false);
-    }
-  }
-
-  return <form className="task-management-assignment" onSubmit={submit}>
-    <fieldset disabled={busy || !writable}>
-      <legend>指派成员</legend>
-      {members === undefined && <p className="task-management-muted" role="status">正在读取成员…</p>}
-      {members === null && <div className="task-management-inline-error" role="alert">
-        <span>成员名单暂时无法读取。</span>
-        <Button variant="ghost" size="sm" scene="crisp" onClick={onRefresh}>重试</Button>
-      </div>}
-      {members?.length === 0 && <p className="task-management-muted">当天没有可指派成员。</p>}
-      {members && members.length > 0 && <div className="task-management-members">
-        {members.map(member => <label key={member.userId}>
-          <input type="checkbox" checked={chosen.has(member.userId)}
-            onChange={event => toggle(member.userId, event.currentTarget.checked)} />
-          <span>{member.displayName}</span>
-        </label>)}
-      </div>}
-    </fieldset>
-    {error && <p className="task-management-inline-error" role="alert">{error}</p>}
-    <Button type="submit" variant="secondary" size="sm" scene="crisp" loading={busy}
-      disabled={!changed || !writable || busy || !members}>
-      {busy ? '正在保存…' : '保存指派'}
-    </Button>
-  </form>;
-}
-
-function TaskSelectionCheck({ checked, indeterminate, disabled, onChange }: {
-  checked: boolean; indeterminate: boolean; disabled?: boolean; onChange: (checked: boolean) => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (input.current) input.current.indeterminate = indeterminate;
-  }, [indeterminate]);
-  return <input type="checkbox" ref={input} aria-label="选择当前筛选结果" checked={checked} disabled={disabled}
-    onChange={event => onChange(event.currentTarget.checked)} />;
-}
-
-function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpenBooth }: {
-  task: ManagedTask;
-  days: readonly string[];
-  review: TaskManagementReview | null;
-  boothTasks: ManagedTask[];
-  onConfirm: (tasks: ManagedTask[], checked: boolean) => void;
-  onOpenBooth: (task: ManagedTask) => void;
-}) {
-  const { row } = task;
-  const taskStatus = managedTaskStatus(task);
-  const allConfirmed = boothTasks.every(item => isTaskManagementConfirmed(review, item.state));
-  const boothInfoUrl = resolveBoothInfoUrl(row);
-  return <header className="task-management-detail-heading">
-    <div className="task-management-detail-lead">
-      <div className="task-management-detail-badges">
-        <button type="button" className="task-management-booth-pill" onClick={() => onOpenBooth(task)}
-          aria-label={`查看并编辑整摊 ${row.boothCode || '未匹配摊位'}`}>
-          <span className="ui-mono">{row.boothCode || '未匹配摊位'}</span>
-          <span className="task-management-booth-pill-hint">查看整摊</span>
-          <ChevronRight size={13} aria-hidden="true" />
-        </button>
-        <span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span>
-      </div>
-      <h2>{row.itemName}</h2>
-      {boothInfoUrl ? <div className="task-management-detail-circle-row">
-        <a
-          href={boothInfoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="task-management-circle-link"
-          onClick={event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            openBoothInfoUrl(boothInfoUrl);
-          }}
-        >
-          <span>{row.boothName || '摊位资讯链接'}</span>
-          <ExternalLink size={12} aria-hidden="true" />
-        </a>
-        <BoothInfoUrlPopover readOnly value={boothInfoUrl} align="start" />
-      </div> : row.boothName && <p className="task-management-circle-name">{row.boothName}</p>}
-      <p className="task-management-detail-location ui-num">{dayLabel(row.eventDay, days)} · {row.venueName} · {row.hallName}</p>
-    </div>
-    {review && boothTasks.length > 1 && <Button variant={allConfirmed ? 'tonal' : 'secondary'} size="sm" scene="crisp"
-      onClick={() => onConfirm(boothTasks, !allConfirmed)}>
-      {allConfirmed ? <CheckCheck size={14} aria-hidden="true" /> : <ClipboardCheck size={14} aria-hidden="true" />}
-      <span>{allConfirmed ? '取消整摊确认' : '确认该摊位'} · <span className="ui-num">{boothTasks.length}</span> 项</span>
-    </Button>}
-  </header>;
-}
 
 function ManagementWorkspace({
   client, teamId, eventId, userId, eventName, onBack, leaveGuard,
@@ -335,21 +127,6 @@ function ManagementWorkspace({
   const page = internalPage;
   const [reconciliationOpened, setReconciliationOpened] = useState(() => (controlledPage ?? 'tasks') === 'reconciliation');
   const [reconciliationFocusKey, setReconciliationFocusKey] = useState(0);
-  const [query, setQuery] = useState('');
-  const [day, setDayState] = useState(externalDay ?? '');
-  const [halls, setHalls] = useState<string[]>([]);
-  const [statuses, setStatuses] = useState<PurchaseStatusKey[]>([]);
-  const [members, setMembers] = useState<string[]>([]);
-  const [customers, setCustomers] = useState<string[]>([]);
-  const [priorities, setPriorities] = useState<DemandPriority[]>([]);
-  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
-  const [deleteIds, setDeleteIds] = useState<ReadonlySet<string>>();
-  const [deleteError, setDeleteError] = useState('');
-  const [deleting, setDeleting] = useState(false);
-  const [deletePurchaseHandling, setDeletePurchaseHandling] = useState<PurchaseDeletionHandling>('void');
-  const deleteHandlingName = useId();
-  const deletion = useRef<AbortController>(undefined);
-  useEffect(() => () => deletion.current?.abort(), []);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [activeId, setActiveId] = useState<string | null>();
@@ -362,59 +139,6 @@ function ManagementWorkspace({
   const [itemEditorKey, setItemEditorKey] = useState(0);
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
-  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch>();
-  const dirtyRef = useRef<DirtyFlags>(cleanEditors);
-  const [dirty, setDirty] = useState<DirtyFlags>(cleanEditors);
-  const guardRef = useRef<HTMLDivElement>(null);
-  const guardTitleId = useId();
-  const guardDescriptionId = useId();
-  const hallFilterId = useId();
-  const statusFilterId = useId();
-  const priorityFilterId = useId();
-  const memberFilterId = useId();
-  const customerFilterId = useId();
-  const reportDirty = useCallback((key: keyof DirtyFlags, value: boolean) => {
-    if (dirtyRef.current[key] === value) return;
-    if (value) setMobileSheetOpen(true);
-    dirtyRef.current = { ...dirtyRef.current, [key]: value };
-    setDirty(dirtyRef.current);
-  }, []);
-  const handleBoothDirtyChange = useCallback((value: boolean) => reportDirty('booth', value), [reportDirty]);
-  const handleItemDirtyChange = useCallback((value: boolean) => reportDirty('item', value), [reportDirty]);
-  const handleAssignmentDirtyChange = useCallback((value: boolean) => reportDirty('assignment', value), [reportDirty]);
-  const handleEntryDirtyChange = useCallback((value: boolean) => reportDirty('entry', value), [reportDirty]);
-  const handleCommentDirtyChange = useCallback((value: boolean) => reportDirty('comment', value), [reportDirty]);
-  const handleBatchDirtyChange = useCallback((value: boolean) => reportDirty('batch', value), [reportDirty]);
-  const handleAiDirtyChange = useCallback((value: boolean) => reportDirty('ai', value), [reportDirty]);
-  const [quickBarClearSignal, setQuickBarClearSignal] = useState(0);
-  const [quickConfirmSeed, setQuickConfirmSeed] = useState<TweetAiConfirmSeed | null>(null);
-  const [quickConfirmOpen, setQuickConfirmOpen] = useState(false);
-  const [quickCapabilities, setQuickCapabilities] = useState<TweetAiCapabilities | null>(null);
-  const [aiHandoffSeed, setAiHandoffSeed] = useState<QuickBarScrapeHandoffSeed | null>(null);
-  const [aiPanelKey, setAiPanelKey] = useState(0);
-  const nextQuickSeedIdRef = useRef(1);
-  const nextHandoffSeedIdRef = useRef(1);
-  const clearQuickBarAndDraft = useCallback(() => {
-    setQuickConfirmOpen(false);
-    setQuickConfirmSeed(null);
-    setQuickBarClearSignal(value => value + 1);
-  }, []);
-  const desktopAiScope = useMemo<TweetAiAuthScope>(() => ({ kind: 'member', teamId, eventId }), [teamId, eventId]);
-  const desktopAiBoothContext = useMemo<TweetAiBoothContext | undefined>(() => (
-    catalog
-      ? {
-          days: catalog.days,
-          halls: catalog.halls.map(item => ({
-            id: item.id,
-            day: item.day,
-            name: item.name,
-            venueName: item.venueName,
-            canAdd: item.canAdd,
-          })),
-          resolveBoothState: query => resolveCatalogBoothStateForAi(catalog.halls, query),
-        }
-      : undefined
-  ), [catalog]);
   const callbacks = useRef({ onPageChange, onDayChange, onDaysLoaded });
   callbacks.current = { onPageChange, onDayChange, onDaysLoaded };
 
@@ -425,20 +149,10 @@ function ManagementWorkspace({
     callbacks.current.onPageChange?.(next);
   }
 
-  function setDay(next: string) {
-    setDayState(next);
-    callbacks.current.onDayChange?.(next);
-  }
-
-  useEffect(() => {
-    if (externalDay !== undefined) setDayState(externalDay);
-  }, [externalDay]);
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
   const [savedReview, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
   const review = savedReview?.paused ? null : savedReview;
   const catalogUiActiveRef = useRef(false);
-  const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
-  const boothWriter = useMemo(() => createBoothManagementWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
 
   const tasksLifetimeRef = useRef<AbortController>(undefined);
   const catalogLifetimeRef = useRef<AbortController>(undefined);
@@ -560,140 +274,14 @@ function ManagementWorkspace({
     return () => window.removeEventListener('storage', syncReview);
   }, [reviewKey]);
 
-  const tasks = useMemo(() => data?.tasks.slice().sort(sortManagedTasks) ?? emptyTasks, [data]);
-  const customerTaskCounts = useMemo(() => countCustomerTaskFrequencies(tasks), [tasks]);
-  const getExtraBoothProducts = useCallback((target: { boothId: string; joinedBoothId?: string; partnerBoothId?: string }): readonly BoothExistingProductSource[] => {
-    const matched = tasks.filter(({ row }) => {
-      if (target.joinedBoothId || target.partnerBoothId) {
-        if (target.joinedBoothId && row.eventBoothId === target.joinedBoothId) return true;
-        if (target.partnerBoothId && row.joinedBoothIds) {
-          return row.joinedBoothIds.includes(target.boothId) && row.joinedBoothIds.includes(target.partnerBoothId);
-        }
-        return false;
-      }
-      return !row.joinedBoothIds && row.eventBoothId === target.boothId;
-    }).map(({ row }) => row);
-    return mergeBoothExistingProducts({ rows: matched }).map(({ name, referenceUnitPriceMinor }) => ({
-      name,
-      referenceUnitPriceMinor,
-    }));
-  }, [tasks]);
-  const customerOptions = useMemo(() => [...new Set(tasks.map(({ row }) => row.customerName).filter(Boolean))].sort(nameSort.compare), [tasks]);
-  const editingBoothTasks = useMemo(() => editingBooth ? tasks.filter(({ row }) => taskBoothGroup(row) === editingBooth) : emptyTasks,
-    [editingBooth, tasks]);
-  const taskDays = useMemo(() => [...new Set(tasks.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []))].sort(), [tasks]);
-  const days = calendar ?? catalog?.days.filter((value): value is string => value !== null) ?? taskDays;
-  const daysSignature = days.join(',');
-  useEffect(() => {
-    callbacks.current.onDaysLoaded?.(days);
-  }, [daysSignature]);
-  const rosterKey = JSON.stringify([...taskDays, ...(tasks.some(({ row }) => !row.eventDay) ? [null] : [])]);
-  const rosters = useTaskManagementRosters(scope, rosterKey, metadataAttempt);
-  const memberNames = useMemo(() => new Map([...rosters.values()].flatMap(members =>
-    members?.map(item => [item.userId, item.displayName] as const) ?? [])), [rosters]);
-  const memberOptions = useMemo(() => [...memberNames.entries()].sort((a, b) => nameSort.compare(a[1], b[1])), [memberNames]);
-  const priorityMode = data?.snapshot.priorityMode ?? 'three_tier';
-  const memberFilterOptions = useMemo<FilterPopoverOption[]>(() => {
-    let unassignedCount = 0;
-    const assignedCounts = new Map<string, number>();
-    for (const { state } of tasks) {
-      const ids = state.assigneeIds ?? [];
-      if (ids.length === 0) {
-        unassignedCount += 1;
-      } else {
-        for (const id of ids) assignedCounts.set(id, (assignedCounts.get(id) ?? 0) + 1);
-      }
-    }
-    const items: FilterPopoverOption[] = [
-      { value: noAssignee, label: '未指派', count: unassignedCount, muted: true },
-      ...memberOptions.map(([id, label]) => ({ value: id, label, count: assignedCounts.get(id) ?? 0 })),
-    ];
-    for (const selectedId of members) {
-      if (selectedId !== noAssignee && !items.some(item => item.value === selectedId)) {
-        items.push({ value: selectedId, label: memberNames.get(selectedId) ?? '所选成员', count: assignedCounts.get(selectedId) ?? 0 });
-      }
-    }
-    return items;
-  }, [tasks, memberOptions, members, memberNames]);
-  const customerFilterOptions = useMemo<FilterPopoverOption[]>(() => {
-    const exactCounts = new Map<string, number>();
-    for (const { row } of tasks) {
-      if (row.customerName) exactCounts.set(row.customerName, (exactCounts.get(row.customerName) ?? 0) + 1);
-    }
-    const items: FilterPopoverOption[] = customerOptions.map(name => ({
-      value: name,
-      label: name,
-      count: exactCounts.get(name) ?? 0,
-    }));
-    for (const selectedName of customers) {
-      if (!items.some(item => item.value === selectedName)) {
-        items.push({ value: selectedName, label: selectedName, count: exactCounts.get(selectedName) ?? 0 });
-      }
-    }
-    return items;
-  }, [tasks, customerOptions, customers]);
-  const hasUndatedDay = Boolean(catalog?.days.includes(null) || tasks.some(({ row }) => !row.eventDay));
-  const showDayFilter = shouldShowDayFilter({ days, hasUndated: hasUndatedDay, selectedDay: day });
-  const hallFilterGroups = useMemo(() => buildVenueHallFilterGroups(
-    [
-      ...tasks.map(({ row }) => ({
-        key: taskHallFilter(row),
-        venueName: row.venueName,
-        hallName: row.hallName,
-        count: 1,
-      })),
-      ...(catalog?.halls ?? []).map(item => ({
-        key: taskEntryHallFilter(item),
-        venueName: item.venueName,
-        hallName: item.name,
-        count: 0,
-      })),
-    ],
-    { selectedHalls: halls, unlocatedLabel: '未指定展厅' },
-  ), [tasks, catalog, halls]);
-  const showHallFilter = useMemo(() => shouldShowHallFilter({
-    hallKeys: hallFilterGroups.flatMap(group => group.options.map(option => option.value)),
-    selectedHalls: halls,
-  }), [hallFilterGroups, halls]);
-  const statusFilterOptions = useMemo<FilterPopoverOption[]>(() => {
-    const counts = new Map<PurchaseStatusKey, number>();
-    for (const [key] of purchaseStatusOptions) counts.set(key, 0);
-    for (const { row, state } of tasks) {
-      for (const [key] of purchaseStatusOptions) {
-        if (matchesFieldTask(row, state, [], key)) counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
-    }
-    return purchaseStatusOptions.map(([value, label]) => ({
-      value,
-      label,
-      count: counts.get(value) ?? 0,
-      tone: value,
-    }));
-  }, [tasks]);
-  const priorityFilterOptions = useMemo<FilterPopoverOption[]>(() => {
-    const order = resolvePriorityFilterOrder(priorityMode, tasks, priorities);
-    if (order.length === 0) return [];
-    const counts = new Map<DemandPriority, number>();
-    for (const { row } of tasks) {
-      const priority: DemandPriority = isDemandPriority(row.priority) ? row.priority : 'normal';
-      counts.set(priority, (counts.get(priority) ?? 0) + 1);
-    }
-    return order.map(priority => ({
-      value: priority,
-      label: PRIORITY_LABELS[priority],
-      count: counts.get(priority) ?? 0,
-      tone: priority,
-    }));
-  }, [priorityMode, tasks, priorities]);
-  const terms = useMemo(() => taskSearchTerms(query), [query]);
-  const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: day && day !== noDay ? day : null },
-    terms.join(' '), authorized && page === 'tasks');
-  const displayed = useMemo(() => tasks.filter(task => matchesTaskManagementFilters(
-    task,
-    { day, halls, statuses, members, customers, priorities, reviewFilter },
-    { priorityMode, review, terms, commentMatches: commentSearch.matches.get(task.row.taskId) },
-  )), [tasks, day, halls, statuses, members, customers, priorities, reviewFilter, priorityMode, review, terms, commentSearch.matches]);
-  const summary = useMemo(() => summarizeManagedTasks(displayed), [displayed]);
+  const list = useTaskListFilters({
+    externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile
+  });
+  const {
+    tasks, displayed, visibleHalls, showEmptyHalls, days, summary, setReviewFilter, editingBoothTasks, halls,
+    day, clearFilters, setDay, setHalls, priorityMode, customerTaskCounts, getExtraBoothProducts, rosters,
+    commentSearch, filterControls, memberNames
+  } = list;
   const current = activeId === null ? undefined : tasks.find(task => task.row.taskId === activeId) ?? displayed[0];
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
@@ -701,16 +289,7 @@ function ManagementWorkspace({
   const canWrite = !!data?.snapshot.canWrite && !data.snapshot.finalized;
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
-  const deleteTargets = tasks.filter(task => deleteIds?.has(task.row.taskId));
-  const {
-    deletable, transactedDeletableTasks, allDeletable, settlementLockedTasks, requiresTransactedConfirmation, canDeletePartial,
-  } = classifyTasksForDeletion(deleteTargets, lockedDates);
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
-  const visibleHalls = useMemo(() => visibleTaskEntryHalls(catalog, day, halls), [catalog, day, halls]);
-  const showEmptyHalls = shouldShowEmptyTaskHalls(
-    { statuses, members, customers, priorities, reviewFilter },
-    { priorityMode, reviewActive: Boolean(review), terms },
-  );
   // 手机列表只折叠摊位；桌面分组表同时折叠摊位与客户。两者共用同一组折叠状态。
   // 「全部收起／展开」以摊位为单位判断与收起，手动收起全部摊位后按钮即切换为「全部展开」。
   const desktopGroups = useMemo(() => isMobile ? undefined : buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls),
@@ -737,10 +316,6 @@ function ManagementWorkspace({
       return next;
     });
   }
-  const hasActiveFilters = hasActiveTaskManagementFilters(
-    { query, day, halls, statuses, members, customers, priorities, reviewFilter },
-    { priorityMode, reviewActive: Boolean(review) },
-  );
   const anySelectedLocked = selectedTasks.some(({ state }) => state.settlementFrozen || state.settlementLocationLocked);
   const canMoveSelection = canWrite && selectedTasks.length <= 100 && !anySelectedLocked
     && days.some(date => !lockedDates?.includes(date) && selectedTasks.some(({ row }) => row.eventDay !== date));
@@ -796,358 +371,30 @@ function ManagementWorkspace({
     });
   }
 
-  function showDetail() {
-    setMobileSheetOpen(true);
-    window.requestAnimationFrame(() => editorHost?.closest('.mobile-sheet-scroll, aside')?.scrollTo({ top: 0 }));
-  }
-
-  function openBoothEditor({ row }: ManagedTask) {
-    setEditingBooth(taskBoothGroup(row));
-    setEditor('booth');
-    setNotice('');
-  }
-
-  async function saveBooth(draft: BoothManagementDraft, signal: AbortSignal) {
-    const row = editingBoothTasks[0]?.row;
-    if (!row || row.eventBoothId !== draft.boothId || row.boothIsMapped === false) throw new Error('此摊位的位置已变更。');
-    let savedRevision: string | undefined;
-    try {
-      savedRevision = await boothWriter(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
-    } catch (cause) {
-      if (cause instanceof BoothManagementConflictError) {
-        await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
-      }
-      throw cause;
-    }
-    if (signal.aborted) return;
-    await coordinator.afterSave({ catalogAffected: false, revision: savedRevision }).catch(() => {});
-    if (!signal.aborted) setNotice('摊位资料已保存。');
-  }
-
-  function entryTarget(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string): EntryTarget {
-    const chosenHall = location ?? (halls.length === 1 && visibleHalls.length === 1 ? visibleHalls[0] : undefined);
-    const chosenDay = chosenHall ? chosenHall.day : day ? day === noDay ? null : day : undefined;
-    const filteredCustomer = resolveFilteredCustomerIdentity(tasks.map(task => task.row), customers);
-    return {
-      day: chosenDay,
-      hallId: chosenHall?.id,
-      boothId: booth?.id,
-      joinedBoothCode,
-      initialCustomer: filteredCustomer.customerName,
-      initialCustomerId: filteredCustomer.customerId,
-      entrySource: booth ? 'booth' : 'general',
-    };
-  }
-
-  function openEntry(target: EntryTarget) {
-    liveEntryTargetRef.current = target;
-    setEntryContext(previous => ({ key: previous.key + 1, ...target }));
-    setEditor('add');
-    setNotice('');
-    void coordinator.ensureCatalogFresh().catch(() => {});
-  }
-
-  async function saveEntry(draft: TaskEntryDraft, signal: AbortSignal) {
-    let taskIds: string[];
-    try {
-      taskIds = await entryWriter(draft, signal);
-    } catch (cause) {
-      if (cause instanceof TaskEntryConflictError) await coordinator.refreshCatalog().catch(() => {});
-      throw cause;
-    }
-    if (signal.aborted) return;
-    setActiveId(taskIds[0]);
-    setDetailTab('edit');
-    setNotice(`已添加 ${taskIds.length} 项商品。`);
-    await coordinator.afterSave({ catalogAffected: false }).catch(() => {});
-  }
-
-  function openTask(id: string, fromLog = false) {
-    setActiveId(id);
-    setDetailTab('edit');
-    setEditor('task');
-    setNotice('');
-    if (fromLog) {
-      setPage('tasks');
-      clearFilters();
-    }
-    showDetail();
-  }
-
-  function openReconciliation(taskId?: string) {
-    const target = taskId ? tasks.find(task => task.row.taskId === taskId) : undefined;
-    if (target) {
-      const { row } = target;
-      setActiveId(row.taskId);
-      if (day && day !== (row.eventDay ?? noDay)) setDay(row.eventDay ?? noDay);
-      const targetHall = taskHallFilter(row);
-      if (halls.length > 0 && !halls.includes(targetHall)) setHalls([targetHall]);
-      setReconciliationFocusKey(key => key + 1);
-    }
-    setReconciliationOpened(true);
-    setPage('reconciliation');
-  }
-
-  function openTaskFromReconciliation(taskId: string) {
-    setPage('tasks');
-    openTask(taskId);
-  }
-
-  async function saved(message: string) {
-    setNotice(message);
-    await coordinator.afterSave({ catalogAffected: false }).catch(() => {});
-  }
-
-  async function refreshTaskEditor() {
-    await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
-  }
-
-  async function savedItem(taskId: string, signal: AbortSignal, meta?: ManagedTaskSaveMeta) {
-    setActiveId(taskId);
-    await coordinator.afterSave(meta ?? { catalogAffected: false }).catch(() => {});
-    if (signal.aborted) return;
-    setItemEditorKey(key => key + 1);
-    setNotice('商品资料已保存。');
-  }
-
-  function requestDelete(targets: readonly ManagedTask[]) {
-    setDeleteError('');
-    setDeletePurchaseHandling('void');
-    setDeleteIds(new Set(targets.map(task => task.row.taskId)));
-  }
-
-  function closeDeleteDialog() {
-    if (deletion.current) return;
-    setDeleteIds(undefined);
-    setDeletePurchaseHandling('void');
-  }
-
-  async function confirmDelete() {
-    if (deletion.current || !writable || !allDeletable.length || boothDraftBlocksDelete) return;
-    const request = new AbortController();
-    deletion.current = request;
-    setDeleting(true);
-    setDeleteError('');
-    // Snapshot everything used after the awaits so concurrent snapshot refreshes cannot skew the result.
-    const targets = allDeletable;
-    const transactedIds = new Set(transactedDeletableTasks.map(task => task.row.taskId));
-    const handling = deletePurchaseHandling;
-    const hadTransacted = requiresTransactedConfirmation;
-    let removed = 0;
-    let savedRevision: string | undefined;
-    try {
-      for (const chunk of chunkLocationItems(targets, 100)) {
-        const id = operationId();
-        const command = buildTaskRemoveCommand(chunk, { transactedTaskIds: transactedIds, purchaseHandling: handling });
-        const revision = await withFieldRequestDeadline(request.signal, signal =>
-          saveTaskLocation(scope, command, id, signal));
-        if (revision) savedRevision = revision;
-        removed += chunk.length;
-      }
-      if (request.signal.aborted) return;
-      setSelected(new Set());
-      setDeleteIds(undefined);
-      setDeletePurchaseHandling('void');
-      if (editor === 'batch' || (editor === 'booth' && editingBoothTasks.every(task => targets.includes(task)))) setEditor('task');
-      if (current && targets.includes(current) && editor === 'task') {
-        setActiveId(null);
-        setMobileSheetOpen(false);
-      }
-      setNotice(hadTransacted && handling === 'to_unallocated'
-        ? `已删除 ${removed} 项任务，对应实购商品已转为摊位未分配商品。`
-        : hadTransacted
-          ? `已删除 ${removed} 项任务（相关购买记录已作废并保留操作日志）。`
-          : `已删除 ${removed} 项任务。`);
-    } catch (cause) {
-      if (request.signal.aborted) return;
-      const message = cause instanceof Error ? cause.message : '暂时无法确认删除结果。';
-      if (removed) {
-        const done = new Set(targets.slice(0, removed).map(task => task.row.taskId));
-        setDeleteIds(previous => previous && new Set([...previous].filter(id => !done.has(id))));
-        setSelected(previous => new Set([...previous].filter(id => !done.has(id))));
-      }
-      setDeleteError(`${removed ? `已删除 ${removed} 项。 ` : ''}${message}`);
-    } finally {
-      if (!request.signal.aborted) {
-        if (removed > 0) {
-          await coordinator.afterSave({ catalogAffected: false, revision: savedRevision }).catch(() => {});
-        } else {
-          await coordinator.refreshTasks().catch(() => {});
-        }
-      }
-      deletion.current = undefined;
-      if (!request.signal.aborted) setDeleting(false);
-    }
-  }
-
-  function changedBatch() {
-    setMobileSheetOpen(false);
-    setSelected(new Set());
-    setEditor('task');
-    void saved('批量改日已保存。');
-  }
-
-  function clearFilters() {
-    setQuery('');
-    setDay('');
-    setHalls([]);
-    setStatuses([]);
-    setMembers([]);
-    setCustomers([]);
-    setPriorities([]);
-    setReviewFilter('all');
-  }
-
-  const searchControl = <label className="task-management-filter-search">搜索
-    <span className="task-management-search">
-      <Search size={15} aria-hidden="true" />
-      <input type="search" value={query} placeholder="摊位号、社团名、商品名或评论" onChange={event => setQuery(event.target.value)} />
-      {query && <button type="button" className="task-management-search-clear" aria-label="清除搜索关键词" onClick={() => setQuery('')}>
-        <X size={13} aria-hidden="true" />
-      </button>}
-    </span>
-  </label>;
-  const locationFilters = <>
-    {showDayFilter && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
-      <option value="">全部日期</option>
-      {days.map(item => <option key={item} value={item}>{dayLabel(item, days)}</option>)}
-      {day && day !== noDay && !days.includes(day) && <option value={day}>{dayLabel(day, days)}</option>}
-      {(hasUndatedDay || day === noDay) && <option value={noDay}>未指定日期</option>}
-    </select></label>}
-    {showHallFilter && <div className="task-management-filter-field">
-      <label htmlFor={hallFilterId}>会场 / 展厅</label>
-      <FilterPopoverSelect
-        id={hallFilterId}
-        multiple
-        variant="field"
-        scene={viewport.scene}
-        icon="building"
-        values={halls}
-        allLabel="全部展厅"
-        totalCount={tasks.length}
-        groups={hallFilterGroups}
-        ariaLabelPrefix="按会场或展厅筛选"
-        searchPlaceholder="搜索会场或展厅…"
-        searchAriaLabel="搜索会场或展厅"
-        listboxLabel="会场与展厅列表"
-        emptySearchText="没有匹配的会场或展厅"
-        onChange={setHalls}
-      />
-    </div>}
-  </>;
-  const statusControl = <div className="task-management-filter-field">
-    <label htmlFor={statusFilterId}>购买状态</label>
-    <FilterPopoverSelect
-      id={statusFilterId}
-      multiple
-      searchable={false}
-      variant="field"
-      scene={viewport.scene}
-      icon="status"
-      values={statuses}
-      allLabel="全部状态"
-      totalCount={tasks.length}
-      options={statusFilterOptions}
-      ariaLabelPrefix="按购买状态筛选"
-      listboxLabel="购买状态列表"
-      onChange={next => setStatuses(next as PurchaseStatusKey[])}
-    />
-  </div>;
-  const priorityControl = priorityMode !== 'off' ? <div className="task-management-filter-field">
-    <label htmlFor={priorityFilterId}>优先级</label>
-    <FilterPopoverSelect
-      id={priorityFilterId}
-      multiple
-      searchable={false}
-      variant="field"
-      scene={viewport.scene}
-      icon="priority"
-      values={priorities}
-      allLabel="全部优先级"
-      totalCount={tasks.length}
-      options={priorityFilterOptions}
-      ariaLabelPrefix="按优先级筛选"
-      listboxLabel="优先级列表"
-      onChange={next => setPriorities(next as DemandPriority[])}
-    />
-  </div> : null;
-  const peopleFilters = <>
-    <div className="task-management-filter-field">
-      <label htmlFor={memberFilterId}>指派成员</label>
-      <FilterPopoverSelect
-        id={memberFilterId}
-        multiple
-        variant="field"
-        scene={viewport.scene}
-        icon="users"
-        values={members}
-        allLabel="全部成员"
-        totalCount={tasks.length}
-        options={memberFilterOptions}
-        ariaLabelPrefix="按指派成员筛选"
-        searchPlaceholder="搜索成员…"
-        searchAriaLabel="搜索指派成员"
-        listboxLabel="指派成员列表"
-        emptySearchText="没有匹配的成员"
-        onChange={setMembers}
-      />
-    </div>
-    <div className="task-management-filter-field">
-      <label htmlFor={customerFilterId}>客户</label>
-      <FilterPopoverSelect
-        id={customerFilterId}
-        multiple
-        variant="field"
-        scene={viewport.scene}
-        icon="user"
-        values={customers}
-        allLabel="全部客户"
-        totalCount={tasks.length}
-        options={customerFilterOptions}
-        ariaLabelPrefix="按客户筛选"
-        searchPlaceholder="搜索客户…"
-        searchAriaLabel="搜索客户"
-        listboxLabel="客户列表"
-        emptySearchText="没有匹配的客户"
-        onChange={setCustomers}
-      />
-    </div>
-  </>;
-  const visibleDesktopFilterCount = Number(showDayFilter) + Number(showHallFilter) + 1 + Number(priorityMode !== 'off') + 2;
-  const filterControls = isMobile ? <TaskManagementMobileFilters search={searchControl} statuses={statuses} onStatuses={setStatuses}
-    count={countSecondaryFilters({ day, hall: halls, member: members, customer: customers, priority: priorities, reviewFilter }, !!review, priorityMode !== 'off')}
-    hasActiveFilters={hasActiveFilters} clearFilters={clearFilters}>
-    {locationFilters}{priorityControl}{peopleFilters}
-    {review && <label>核对确认状态<select value={reviewFilter} onChange={event => setReviewFilter(event.target.value as ReviewFilter)}>
-      <option value="all">全部</option><option value="pending">未确认</option><option value="confirmed">已确认</option>
-    </select></label>}
-  </TaskManagementMobileFilters> : <div className="task-management-filters-panel">
-    <div
-      className="task-management-filters"
-      data-has-priority={priorityMode !== 'off' || undefined}
-      data-filter-count={visibleDesktopFilterCount}
-    >
-      {searchControl}{locationFilters}{statusControl}{priorityControl}{peopleFilters}
-    </div>
-    <button
-      type="button"
-      className="task-management-filters-reset"
-      aria-label="重置所有筛选"
-      title={hasActiveFilters ? '重置所有筛选' : '当前无激活筛选'}
-      disabled={!hasActiveFilters}
-      data-active={hasActiveFilters || undefined}
-      onClick={clearFilters}
-    >
-      <FilterX size={15} aria-hidden="true" />
-    </button>
-  </div>;
+  const editActions = useTaskEditorActions({
+    list, client, teamId, eventId, userId, setMobileSheetOpen, editorHost, setEditingBooth, setEditor,
+    setNotice, coordinator, liveEntryTargetRef, setEntryContext, setActiveId, setDetailTab, setPage,
+    setReconciliationFocusKey, setReconciliationOpened, setItemEditorKey, setSelected
+  });
+  const {
+    showDetail, openTask, openBoothEditor, entryTarget, openEntry, openReconciliation, saveEntry, saveBooth,
+    changedBatch, savedItem, refreshTaskEditor, saved, openTaskFromReconciliation
+  } = editActions;
 
   const renderedEditor: Editor = editor === 'add' && catalog ? 'add'
     : editor === 'ai' && catalog ? 'ai'
       : editor === 'booth' && data ? 'booth'
         : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
-  const renderedEditorRef = useRef<Editor>(renderedEditor);
-  renderedEditorRef.current = renderedEditor;
+  const guard = useTaskEditorGuard({
+    setMobileSheetOpen, renderedEditor, current, activeId, setActiveId, setDiscardedDrafts, setEditor,
+    showDetail
+  });
+  const {
+    guardSwitch, dirty, dirtyRef, setDirty, setPendingSwitch, renderedEditorRef, commitSwitch,
+    handleEntryDirtyChange, handleAiDirtyChange, handleBoothDirtyChange, handleBatchDirtyChange,
+    handleItemDirtyChange, handleAssignmentDirtyChange, handleCommentDirtyChange, pendingSwitch,
+    activeEditorDirty, guardRef, guardTitleId, guardDescriptionId
+  } = guard;
   const catalogVisible = authorized && page === 'tasks' && isTaskCatalogVisible({
     editor: renderedEditor, detailVisible: !isMobile || mobileSheetOpen, taskEditing: !!current && detailTab === 'edit',
     hasAddableBooths: !!catalog?.canAdd,
@@ -1158,27 +405,17 @@ function ManagementWorkspace({
   }, [catalogVisible, coordinator]);
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
-  const activeEditorDirty = editorDirty(renderedEditor, dirty);
   useImperativeHandle(leaveGuard, () => (label, proceed) => guardSwitch(label, false, proceed));
   const boothDraftBlocksDelete = renderedEditor === 'booth' && dirty.booth;
 
-  useEffect(() => {
-    if (!denied && (authorized || loading)) return;
-    setQuickConfirmOpen(false);
-    setQuickConfirmSeed(null);
-    setQuickCapabilities(null);
-    setAiHandoffSeed(null);
-  }, [denied, authorized, loading]);
-
-  // 直接编辑预选的首项任务（尚未点选左侧行）时立即钉住 activeId，避免改筛选让 displayed[0] 换人而卸载编辑器丢稿。
-  const currentTaskId = current?.row.taskId;
-  useEffect(() => {
-    if ((dirty.item || dirty.assignment || dirty.comment) && !activeId && currentTaskId) setActiveId(currentTaskId);
-  }, [dirty.item, dirty.assignment, dirty.comment, activeId, currentTaskId]);
-
-  useEffect(() => {
-    if (!activeEditorDirty) setPendingSwitch(undefined);
-  }, [activeEditorDirty]);
+  const {
+    deleteIds, requestDelete, deleting, closeDeleteDialog, requiresTransactedConfirmation, deleteTargets,
+    settlementLockedTasks, transactedDeletableTasks, deleteHandlingName, deletePurchaseHandling,
+    setDeletePurchaseHandling, deleteError, allDeletable, confirmDelete, deletable, canDeletePartial
+  } = useTaskDeletion({
+    tasks, lockedDates, writable, boothDraftBlocksDelete, scope, setSelected, editor, editingBoothTasks,
+    setEditor, current, setActiveId, setMobileSheetOpen, setNotice, coordinator
+  });
 
   useEffect(() => {
     if (page === 'tasks') return;
@@ -1186,43 +423,6 @@ function ManagementWorkspace({
     setDirty(cleanEditors);
     setQuickConfirmOpen(false);
   }, [page]);
-
-  useEffect(() => {
-    if (!pendingSwitch) return;
-    guardRef.current?.scrollIntoView({ block: 'nearest' });
-    guardRef.current?.focus({ preventScroll: true });
-  }, [pendingSwitch]);
-
-  function commitSwitch(run: () => void) {
-    dirtyRef.current = cleanEditors;
-    setDirty(cleanEditors);
-    setPendingSwitch(undefined);
-    run();
-  }
-
-  /** 所有右侧编辑切换的统一入口：同一目标直接忽略；当前编辑有未保存修改时先在右侧顶部确认。 */
-  function guardSwitch(label: string, isSameTarget: boolean, target: (() => void) | 'close') {
-    const intent = target === 'close' ? 'close' : isSameTarget ? 'same' : 'switch';
-    const transition = planEditorTransition(editorDirty(renderedEditorRef.current, dirtyRef.current), intent);
-    if (transition.intent === 'same') {
-      setPendingSwitch(undefined);
-      return;
-    }
-    const run = () => {
-      if (transition.intent === 'close') {
-        // The user can rotate to the desktop inspector before confirming a mobile discard.
-        if (transition.requiresConfirmation) setDiscardedDrafts(count => count + 1);
-        setMobileSheetOpen(transition.open);
-        setEditor(transition.editor);
-      } else if (typeof target === 'function') target();
-    };
-    if (transition.requiresConfirmation) {
-      setPendingSwitch({ label, run });
-      showDetail();
-      return;
-    }
-    commitSwitch(run);
-  }
 
   function requestOpenTask(id: string) {
     const target = tasks.find(task => task.row.taskId === id);
@@ -1265,92 +465,15 @@ function ManagementWorkspace({
     });
   }
 
-  function requestToggleAiPanel() {
-    if (renderedEditorRef.current === 'ai') {
-      guardSwitch('任务详情', false, () => {
-        setEditor('task');
-        setAiHandoffSeed(null);
-      });
-      return;
-    }
-    showDetail();
-    guardSwitch('AI 追加功能', false, () => {
-      setAiHandoffSeed(null);
-      setAiPanelKey(value => value + 1);
-      setEditor('ai');
-      setNotice('');
-      void coordinator.ensureCatalogFresh().catch(() => {});
-    });
-  }
-
-  function handleQuickParseSuccess(payload: {
-    result: Extract<TweetAiParseResult, { status: 'ok' }>;
-    manualFiles: File[];
-    fallbackBoothInfoUrl: string | null;
-    hasPersonalPurchaseNote: boolean;
-    capabilities: TweetAiCapabilities;
-  }) {
-    setQuickCapabilities(payload.capabilities);
-    setQuickConfirmSeed({
-      id: nextQuickSeedIdRef.current++,
-      result: payload.result,
-      manualFiles: payload.manualFiles,
-      fallbackBoothInfoUrl: payload.fallbackBoothInfoUrl,
-      hasPersonalPurchaseNote: payload.hasPersonalPurchaseNote,
-    });
-    setQuickConfirmOpen(true);
-  }
-
-  function handleQuickScrapeFallback(payload: {
-    tweetUrl: string;
-    userPurchaseNote: string;
-    manualImageFile: File | null;
-    scrapeMessage: string;
-  }) {
-    const seed: QuickBarScrapeHandoffSeed = {
-      id: nextHandoffSeedIdRef.current++,
-      ...payload,
-    };
-    showDetail();
-    guardSwitch('AI 追加功能', false, () => {
-      setAiHandoffSeed(seed);
-      setAiPanelKey(value => value + 1);
-      setEditor('ai');
-      setNotice('');
-      void coordinator.ensureCatalogFresh().catch(() => {});
-    });
-  }
-
-  function handleQuickConfirmApply(payload: TweetAiApplyPayload): boolean {
-    const isDirty = editorDirty(renderedEditorRef.current, dirtyRef.current);
-    const plan = resolveQuickConfirmCommitPlan({ activeEditorDirty: isDirty });
-    const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
-    if (plan.shouldGuard) {
-      setQuickConfirmOpen(false);
-      guardSwitch('添加任务（AI 识别填入）', false, () => {
-        openEntry(target);
-        setAiHandoffSeed(null);
-        clearQuickBarAndDraft();
-      });
-      return false;
-    }
-    commitSwitch(() => {
-      openEntry(target);
-      setAiHandoffSeed(null);
-      clearQuickBarAndDraft();
-    });
-    return true;
-  }
-
-  function handleDedicatedAiApply(payload: TweetAiApplyPayload): boolean {
-    const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
-    commitSwitch(() => {
-      openEntry(target);
-      setAiHandoffSeed(null);
-      clearQuickBarAndDraft();
-    });
-    return true;
-  }
+  const {
+    setQuickConfirmOpen, quickConfirmOpen, clearQuickBarAndDraft, aiPanelKey, desktopAiScope,
+    desktopAiBoothContext, aiHandoffSeed, handleDedicatedAiApply, quickConfirmSeed, quickBarClearSignal,
+    requestToggleAiPanel, handleQuickParseSuccess, handleQuickScrapeFallback, quickCapabilities,
+    setQuickConfirmSeed, handleQuickConfirmApply
+  } = useTaskAiEntry({
+    editActions, guard, teamId, eventId, catalog, denied, authorized, loading, setEditor, setNotice,
+    coordinator
+  });
 
   function requestCloseMobileSheet() {
     guardSwitch('任务列表', false, 'close');
@@ -1698,70 +821,11 @@ function ManagementWorkspace({
       <FieldTaskActivityLog {...scope} refreshKey={metadataAttempt} onTask={id => openTask(id, true)} />
     </div>}
     {authorized && page === 'tasks' && <>
-      {isMobile ? <TaskManagementMobileSummary summary={summary} progressPercent={progressPercent}
-        confirmed={review ? confirmed : undefined} total={tasks.length} /> : <dl className="task-management-kpi-grid" aria-label="任务范围概览">
-        <div className="task-management-kpi-card">
-          <dt><span>购买进度</span><span className="ui-num">{progressPercent}%</span></dt>
-          <dd className="ui-num"><strong>{summary.recorded}</strong><span>/ {summary.total} 项</span></dd>
-          <div className="task-management-kpi-bar" aria-hidden="true">
-            <span style={{ width: `${progressPercent}%` }} />
-          </div>
-          <small className="ui-num">已买到 {summary.purchased} · 少货 {summary.partial} · 待执行 {summary.pending}</small>
-        </div>
-        <div className="task-management-kpi-card">
-          <dt><span>涵盖摊位</span><span>{hasActiveFilters ? '当前筛选' : '全部范围'}</span></dt>
-          <dd className="ui-num"><strong>{summary.boothCount}</strong><span>摊</span></dd>
-          <small className="ui-num">{summary.hallCount} 展厅 · {summary.customerCount} 位客户</small>
-        </div>
-        <div className="task-management-kpi-card">
-          <dt><span>计划预算</span><span>参考单价</span></dt>
-          <dd className="ui-mono"><strong>{ledgerMoney(summary.plannedMinor)}</strong></dd>
-          <small className="ui-num">{summary.plannedUnknown > 0 ? `${summary.plannedUnknown} 项参考价待定` : '当前范围已填参考价'}</small>
-        </div>
-        <div className="task-management-kpi-card">
-          <dt><span>{review ? '个人核对' : '指派状态'}</span><span>{review ? '本机进度' : '分工概览'}</span></dt>
-          {review ? <>
-            <dd className="ui-num"><strong>{confirmed}</strong><span>/ {tasks.length} 项</span></dd>
-            <div className="task-management-kpi-bar" aria-hidden="true">
-              <span style={{ width: `${reviewPercent}%` }} />
-            </div>
-            <small>{confirmed === tasks.length && tasks.length ? '本活动已全部核对' : `剩余 ${Math.max(0, tasks.length - confirmed)} 项未确认`}</small>
-          </> : <>
-            <dd className="ui-num" data-warn={summary.unassigned > 0 || undefined}>
-              <strong>{summary.unassigned}</strong><span>项未指派</span>
-            </dd>
-            <small>{summary.unassigned > 0 ? '可在右侧详情为任务分配跑手' : '当前筛选任务均已分配'}</small>
-          </>}
-        </div>
-      </dl>}
-
-      {review && <div className="task-management-review">
-        <div className="task-management-review-lead">
-          <strong className="ui-num">个人核对 · {confirmed} / {tasks.length}</strong>
-          <small>{confirmed === tasks.length && tasks.length ? '已核对本活动全部任务' : '当前浏览器 · 仅在管理页显示'}</small>
-        </div>
-        <progress value={confirmed} max={tasks.length || 1} aria-label="本活动核对进度" />
-        <div className="task-management-review-filter">
-          <span className="task-management-review-filter-label">确认状态</span>
-          <SegmentedControl<ReviewFilter>
-            fullWidth={isMobile}
-            aria-label="确认状态"
-            value={reviewFilter}
-            onValueChange={setReviewFilter}
-            size="sm"
-            scene={viewport.scene}
-          >
-            <SegmentedControlItem value="all">全部</SegmentedControlItem>
-            <SegmentedControlItem value="pending">未确认</SegmentedControlItem>
-            <SegmentedControlItem value="confirmed">已确认</SegmentedControlItem>
-          </SegmentedControl>
-        </div>
-        <Button variant="ghost" size="sm" scene={viewport.scene}
-          disabled={!Object.keys(review.confirmations).length} onClick={resetReview}>
-          <RotateCw size={14} aria-hidden="true" />重置核对进度
-        </Button>
-      </div>}
-      {persistenceError && <p className="task-management-inline-error" role="status">当前浏览器无法保存核对进度。此页仍可继续核对。</p>}
+      <TaskReviewSummary
+        summary={summary} taskCount={tasks.length} hasActiveFilters={list.hasActiveFilters}
+        reviewFilter={list.reviewFilter} setReviewFilter={setReviewFilter} isMobile={isMobile} progressPercent={progressPercent}
+        review={review} confirmed={confirmed} reviewPercent={reviewPercent} viewport={viewport}
+        resetReview={resetReview} persistenceError={persistenceError} />
       {filterControls}
       {calendarError && <div className="task-management-inline-error" role="status">
         <span>活动日暂时无法完整读取。</span>
@@ -1984,38 +1048,6 @@ function ManagementWorkspace({
       />
     )}
   </section>;
-}
-
-function describeDeleteTask({ row }: ManagedTask) {
-  return `${row.customerName || '未指定客户'} · ${row.boothCode || '未匹配'} · ${row.itemName} × ${row.quantityRequested}`;
-}
-
-function describeDeleteSelection(total: number, locked: number, transacted: number) {
-  if (!total) return '所选任务已不在当前清单中。';
-  if (!locked && !transacted) return `确认删除选中的 ${total} 项任务？此操作不可撤销。`;
-  const parts = [`已选择 ${total} 项任务`];
-  if (locked) parts.push(`其中 ${locked} 项受结算保护，不会删除`);
-  if (transacted) parts.push(`${transacted} 项已有购买记录或执行结果，需选择原购买记录的处理方式`);
-  return `${parts.join('，')}。删除后不可撤销。`;
-}
-
-function deleteConfirmLabel({ count, plainCount, partial, transacted, handling }: {
-  count: number;
-  plainCount: number;
-  partial: boolean;
-  transacted: boolean;
-  handling: PurchaseDeletionHandling;
-}) {
-  if (!count) return '没有可删除的任务';
-  if (!transacted) return partial ? `仅删除未受结算保护的 ${count} 项任务` : `删除选中的 ${count} 项任务`;
-  const action = handling === 'to_unallocated' ? '实购转为未分配' : '作废购买记录';
-  if (partial) return `仅删除未受结算保护的 ${count} 项（${action}）`;
-  if (!plainCount) return `删除 ${count} 项已购任务并${action}`;
-  return `删除 ${count} 项任务并${action}`;
-}
-
-function getLocalStorage(): Storage | null {
-  try { return window.localStorage; } catch { return null; }
 }
 
 export default function TaskManagementPage(props: Props) {

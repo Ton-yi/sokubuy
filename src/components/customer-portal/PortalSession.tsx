@@ -1,0 +1,311 @@
+import {
+  useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode,
+} from 'react';
+import {
+  CustomerPortalAccessError, createCustomerPortalDemandImageDraft, isCustomerPortalDemandImagePath,
+  signCustomerPortalDemandImages, getCustomerPortalAnonClient, loadCustomerPortalSnapshot,
+  parseCustomerPortalHash, type CustomerPortalSnapshot,
+} from '../../lib/customer-portal.ts';
+import type {
+  DemandImageDraft, PortalImagePreviewItem, SignedDemandImageEntry,
+} from '../PortalDemandImages.tsx';
+import {
+  type Phase, type Panel, type EditSession, type AddSession, SIGN_BATCH_SIZE,
+  clearAddSessionsWithRevoke, discardPathsFor, imageExpiryMs,
+} from './portal-model.ts';
+import { AlertTriangle, ShieldAlert } from 'lucide-react';
+import { AppearanceSwitcher } from '../../ui/index.ts';
+import type { AppearanceScene } from '../../lib/appearance.ts';
+
+export function usePortalSessionData(
+  token: ReturnType<typeof parseCustomerPortalHash>,
+  setPanel: (next: Panel) => void,
+  dirtyRef: MutableRefObject<boolean>,
+  setDirty: (next: boolean) => void,
+) {
+  const client = useMemo(() => getCustomerPortalAnonClient(), []);
+  const [phase, setPhase] = useState<Phase>(token ? 'loading' : 'invalid');
+  const [snapshot, setSnapshot] = useState<CustomerPortalSnapshot>();
+  const [refreshError, setRefreshError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const editSessions = useRef<Map<string, EditSession>>(new Map());
+  const addSessions = useRef<Map<number, AddSession>>(new Map());
+  const editDrafts = useRef<Map<string, DemandImageDraft>>(new Map());
+  const addDrafts = useRef<Map<number, DemandImageDraft>>(new Map());
+  const [signedUrls, setSignedUrls] = useState<ReadonlyMap<string, SignedDemandImageEntry>>(() => new Map());
+  const signedUrlsRef = useRef(signedUrls);
+  const [failedImagePaths, setFailedImagePaths] = useState<ReadonlySet<string>>(() => new Set());
+  const signingInFlightRef = useRef<Set<string>>(new Set());
+  const retriedFailedUrlRef = useRef<Map<string, string>>(new Map());
+  const signControllersRef = useRef<Set<AbortController>>(new Set());
+  const [lightbox, setLightbox] = useState<{ title: string; items: readonly PortalImagePreviewItem[]; index: number } | null>(null);
+  const loadSeq = useRef(0);
+  const loadRequest = useRef<AbortController>(undefined);
+  function getEditDraft(taskId: string) {
+    let draft = editDrafts.current.get(taskId);
+    if (!draft) {
+      draft = createCustomerPortalDemandImageDraft(paths => discardPathsFor(client, token, paths));
+      editDrafts.current.set(taskId, draft);
+    }
+    return draft;
+  }
+
+  function getAddDraft(sessionKey: number) {
+    let draft = addDrafts.current.get(sessionKey);
+    if (!draft) {
+      draft = createCustomerPortalDemandImageDraft(paths => discardPathsFor(client, token, paths));
+      addDrafts.current.set(sessionKey, draft);
+    }
+    return draft;
+  }
+
+  const discardAllDrafts = useCallback(() => {
+    for (const draft of editDrafts.current.values()) draft.retain();
+    for (const draft of addDrafts.current.values()) draft.retain();
+    editDrafts.current.clear();
+    addDrafts.current.clear();
+  }, []);
+
+  useEffect(() => {
+    const controllers = signControllersRef.current;
+    const sessions = addSessions.current;
+    return () => {
+      for (const controller of controllers) controller.abort();
+      clearAddSessionsWithRevoke(sessions);
+      discardAllDrafts();
+    };
+  }, [token, discardAllDrafts]);
+
+  function seedSignedUrl(path: string, url: string, expiresAt: string) {
+    const next = new Map(signedUrlsRef.current).set(path, { url, expiresAtMs: imageExpiryMs(expiresAt) });
+    signedUrlsRef.current = next;
+    setSignedUrls(next);
+    retriedFailedUrlRef.current.delete(path);
+    setFailedImagePaths(prev => {
+      if (!prev.has(path)) return prev;
+      const remaining = new Set(prev);
+      remaining.delete(path);
+      return remaining;
+    });
+  }
+
+  const load = useCallback(async (): Promise<CustomerPortalSnapshot | null> => {
+    if (!token) { setPhase('invalid'); return null; }
+    if (!client) { setPhase(previous => previous === 'ready' ? previous : 'unavailable'); return null; }
+    const seq = ++loadSeq.current;
+    loadRequest.current?.abort();
+    const request = new AbortController();
+    loadRequest.current = request;
+    setRefreshing(true);
+    try {
+      const next = await loadCustomerPortalSnapshot(client, token, request.signal);
+      if (request.signal.aborted || seq !== loadSeq.current) return null;
+      setSnapshot(next);
+      setPhase('ready');
+      setRefreshError('');
+      return next;
+    } catch (cause) {
+      if (request.signal.aborted || seq !== loadSeq.current) return null;
+      if (cause instanceof CustomerPortalAccessError) {
+        setSnapshot(undefined);
+        setPanel({ kind: 'none' });
+        editSessions.current.clear();
+        clearAddSessionsWithRevoke(addSessions.current);
+        editDrafts.current.clear();
+        addDrafts.current.clear();
+        for (const controller of signControllersRef.current) controller.abort();
+        setLightbox(null);
+        dirtyRef.current = false;
+        setDirty(false);
+        setPhase('invalid');
+        return null;
+      }
+      setRefreshError(cause instanceof Error ? cause.message : '暂时无法读取客户清单，请稍后刷新重试。');
+      setPhase(previous => previous === 'ready' ? previous : 'unavailable');
+      return null;
+    } finally {
+      if (seq === loadSeq.current) setRefreshing(false);
+    }
+  }, [client, token]);
+
+  const ensureSignedUrls = useCallback(async (paths: readonly string[], force = false) => {
+    if (!client || !token) return;
+    const now = Date.now();
+    const needed = [...new Set(paths)].filter(path => {
+      if (!isCustomerPortalDemandImagePath(path) || signingInFlightRef.current.has(path)) return false;
+      const entry = signedUrlsRef.current.get(path);
+      return force || !entry || entry.expiresAtMs - now <= 60_000;
+    });
+    if (!needed.length) return;
+    const controller = new AbortController();
+    signControllersRef.current.add(controller);
+    for (const path of needed) signingInFlightRef.current.add(path);
+    let processed = 0;
+    try {
+      for (let i = 0; i < needed.length; i += SIGN_BATCH_SIZE) {
+        if (controller.signal.aborted) break;
+        const chunk = needed.slice(i, i + SIGN_BATCH_SIZE);
+        try {
+          const result = await signCustomerPortalDemandImages(client, token, chunk, controller.signal);
+          if (controller.signal.aborted) break;
+          const next = new Map(signedUrlsRef.current);
+          const expiresAtMs = imageExpiryMs(result.expiresAt);
+          for (const path of chunk) {
+            const url = result.urls[path];
+            if (!url) continue;
+            next.set(path, { url, expiresAtMs });
+            // A replacement URL gets one display attempt, even if the signer rotates it on every call.
+            if (retriedFailedUrlRef.current.has(path)) retriedFailedUrlRef.current.set(path, url);
+          }
+          signedUrlsRef.current = next;
+          setSignedUrls(next);
+          setFailedImagePaths(prev => {
+            const failed = new Set(prev);
+            for (const path of chunk) {
+              if (result.urls[path]) failed.delete(path);
+              else failed.add(path);
+            }
+            return failed;
+          });
+        } catch (cause) {
+          if (controller.signal.aborted) break;
+          if (cause instanceof CustomerPortalAccessError) {
+            void load();
+            break;
+          }
+          setFailedImagePaths(prev => new Set([...prev, ...chunk]));
+        } finally {
+          for (const path of chunk) signingInFlightRef.current.delete(path);
+          processed += chunk.length;
+        }
+      }
+    } finally {
+      // Release queued chunks if the link expired or the page closed before their turn.
+      for (const path of needed.slice(processed)) signingInFlightRef.current.delete(path);
+      signControllersRef.current.delete(controller);
+    }
+  }, [client, token, load]);
+
+  useEffect(() => {
+    const allPaths = (snapshot?.tasks ?? []).flatMap(task => task.demandImages);
+    for (const session of editSessions.current.values()) allPaths.push(...session.fields.demandImages);
+    for (const session of addSessions.current.values()) allPaths.push(...session.demandImages);
+    void ensureSignedUrls(allPaths);
+  }, [snapshot?.tasks, token, client, ensureSignedUrls]);
+
+  function handleSignedImageError(path: string) {
+    const url = signedUrlsRef.current.get(path)?.url ?? '';
+    if (!url && signingInFlightRef.current.has(path)) return;
+    if (retriedFailedUrlRef.current.get(path) !== url) {
+      retriedFailedUrlRef.current.set(path, url);
+      const next = new Map(signedUrlsRef.current);
+      next.delete(path);
+      signedUrlsRef.current = next;
+      setSignedUrls(next);
+      void ensureSignedUrls([path], true);
+    } else if (!signingInFlightRef.current.has(path)) {
+      setFailedImagePaths(prev => new Set(prev).add(path));
+    }
+  }
+
+  function handleRetrySignedImage(path: string) {
+    retriedFailedUrlRef.current.delete(path);
+    const cache = new Map(signedUrlsRef.current);
+    cache.delete(path);
+    signedUrlsRef.current = cache;
+    setSignedUrls(cache);
+    setFailedImagePaths(prev => {
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+    void ensureSignedUrls([path], true);
+  }
+
+  function openPreview(title: string, items: readonly PortalImagePreviewItem[], index: number) {
+    if (!items.length) return;
+    void ensureSignedUrls(items.flatMap(item => item.kind === 'demand' ? [item.path] : []));
+    setLightbox({ title, items, index });
+  }
+
+  const portal = snapshot?.portal;
+  const isLiveDirectThrough = Boolean(
+    portal?.effectiveCanEdit && portal.allowRealtimeImport && portal.eventStatus === 'active',
+  );
+  const pollIntervalMs = isLiveDirectThrough ? 15_000 : 60_000;
+
+  useEffect(() => {
+    void load();
+    const refresh = () => { if (document.visibilityState === 'visible') void load(); };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      loadSeq.current += 1;
+      loadRequest.current?.abort();
+    };
+  }, [load]);
+
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void load(); };
+    const timer = window.setInterval(refresh, pollIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [load, pollIntervalMs]);
+
+  return {
+    client, phase, snapshot, refreshError, refreshing, editSessions, addSessions, editDrafts, addDrafts,
+    signedUrls, failedImagePaths, lightbox, setLightbox, getEditDraft, getAddDraft, discardAllDrafts,
+    seedSignedUrl, load, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
+    isLiveDirectThrough,
+  };
+}
+
+export function PortalTopbar({ scene: portalScene, children }: { scene: AppearanceScene; children?: ReactNode }) {
+  return <header className="customer-portal__topbar">
+    <div className="customer-portal__brand">
+      <img src="/icon.svg" alt="" width="28" height="28" className="customer-portal__brand-mark" />
+      <span>ソクバイ</span>
+    </div>
+    <div className="customer-portal__topbar-main">{children}</div>
+    <div className="customer-portal__topbar-actions" data-ui-root="" data-ui-scene={portalScene}>
+      <AppearanceSwitcher compact={portalScene === 'expressive'} variant="popover" scene={portalScene} side="bottom" align="end" />
+    </div>
+  </header>;
+}
+
+export function PortalSkeleton() {
+  return <div className="customer-portal__main" aria-busy="true">
+    <p className="customer-portal__sr" role="status">正在打开客户需求清单…</p>
+    <div className="customer-portal__kpi" aria-hidden="true">
+      {[0, 1, 2].map(index => <div key={index} className="customer-portal__kpi-card customer-portal__skeleton-card">
+        <span className="customer-portal__skeleton-line" data-size="sm" />
+        <span className="customer-portal__skeleton-line" data-size="lg" />
+        <span className="customer-portal__skeleton-line" data-size="md" />
+      </div>)}
+    </div>
+    <div className="customer-portal__table-wrap customer-portal__skeleton-list" aria-hidden="true">
+      {[0, 1, 2, 3, 4, 5].map(index => <div key={index} className="customer-portal__skeleton-row">
+        <span className="customer-portal__skeleton-line" data-size="lg" />
+        <span className="customer-portal__skeleton-line" data-size="sm" />
+        <span className="customer-portal__skeleton-line" data-size="md" />
+      </div>)}
+    </div>
+  </div>;
+}
+
+export function PortalStateCard({ tone, title, message, action }: { tone: 'danger' | 'warn'; title: string; message: string; action?: ReactNode }) {
+  return <div className="customer-portal__main customer-portal__state">
+    <section className="customer-portal__state-card" data-tone={tone} role={tone === 'danger' ? 'alert' : 'status'}>
+      <span className="customer-portal__state-icon" aria-hidden="true">
+        {tone === 'danger' ? <ShieldAlert size={22} /> : <AlertTriangle size={22} />}
+      </span>
+      <h1>{title}</h1>
+      <p>{message}</p>
+      <div className="customer-portal__state-actions">
+        {action}
+        <a href="#environment" className="customer-portal__home-link">前往ソクバイ首页</a>
+      </div>
+    </section>
+  </div>;
+}
