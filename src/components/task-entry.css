@@ -617,8 +617,8 @@ button.task-info-strip:focus-visible,
 /* 「摊位共享资料」（定位头 + 社团名链接 + 方案 A 抽屉条）与「本客需求」之间的克制分隔：
    仅一道 hairline 与少量留白，不加嵌套框。 */
 .task-entry-demand-start {
-  margin-top: 3px;
-  padding-top: 14px;
+  margin-top: 4px;
+  padding-top: 16px;
   border-top: 1px solid var(--ui-border-hairline);
 }
 
@@ -678,11 +678,24 @@ button.task-info-strip:focus-visible,
 
 /* ---------- Products ---------- */
 .task-entry-product {
-  gap: 8px;
+  gap: 9px;
   border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-low);
-  padding: 10px;
+  padding: 12px;
+  box-shadow: var(--ui-specular-top);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-entry-product:focus-within {
+  border-color: var(--ui-accent-soft-border);
+  box-shadow: var(--ui-specular-top), 0 6px 16px -12px var(--ui-shadow-color-deep);
+}
+
+.task-entry-product-title > label {
+  color: var(--ui-ink);
+  font-weight: 700;
 }
 
 .task-entry-product-title {
@@ -1211,20 +1224,31 @@ button.task-info-strip:focus-visible,
   }
 }
 
-/* Mobile sheet: one compact, quiet row — continue pills left, primary right. */
+/* Mobile sheet: one compact, quiet row — continue pills left, primary right.
+   Frosted surface + safe-area bottom inset; the primary CTA is the only filled control. */
 .task-entry-actions[data-layout='sheet'] {
-  padding: 6px 12px calc(7px + env(safe-area-inset-bottom));
-  background-color: color-mix(in oklch, var(--ui-surface-lowest) 94%, transparent);
+  padding: 8px 14px calc(10px + env(safe-area-inset-bottom));
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 -12px 24px -20px var(--ui-shadow-color-deep);
 }
 
 .task-entry-actions[data-layout='sheet'] .task-entry-continue-btn {
-  height: 34px;
+  height: 38px;
+  padding-inline: 12px;
+  background-color: var(--ui-surface-lowest);
+}
+
+.task-entry-actions[data-layout='sheet'] .task-entry-continue-btn:active:not(:disabled) {
+  background-color: var(--ui-surface-high);
 }
 
 .task-entry-actions[data-layout='sheet'] .task-entry-actions-primary > button {
-  min-height: 36px;
-  padding-inline: 12px;
-  font-size: 0.78rem;
+  min-height: 42px;
+  padding-inline: 18px;
+  font-size: 0.84rem;
+  font-weight: 700;
   border-radius: var(--ui-r-pill);
 }
 
@@ -1316,4 +1340,144 @@ button.task-info-strip:focus-visible,
   .task-entry-location-row {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ==========================================================================
+   三张表单共用层次：添加任务（.task-entry）／编辑任务（.task-management-item-editor）／
+   编辑摊位（.booth-edit）。booth-management-editor.css 保持原样，统一覆写集中于此。
+   只叠加视觉层；抽屉内操作栏的外边距与安全区几何仍由 mobile-bottom-sheet.css 负责。
+   ========================================================================== */
+
+/* ---------- 输入控件一致性：悬停／禁用／占位色 ---------- */
+:where(.task-entry, .booth-edit) :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color']), select, textarea)::placeholder {
+  color: var(--ui-ink-subtle);
+}
+
+/* (0,2,0)：高于基础边框，低于 focus／拖拽高亮／aria-invalid，不覆盖它们。 */
+:where(.task-entry, .booth-edit) :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color']), select, textarea):hover:not(:focus, :disabled) {
+  border-color: var(--ui-border-strong);
+}
+
+/* 同为 (0,2,0)：嵌入式无框输入（如链接抽屉）的透明底色规则优先级更高，不受影响。 */
+:where(.task-entry, .booth-edit) :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color']), select, textarea):disabled:not(:focus) {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  cursor: not-allowed;
+}
+
+.booth-edit :is(input, select, textarea):focus {
+  background-color: var(--ui-surface-lowest);
+}
+
+@media (max-width: 640px) {
+  .booth-edit :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
+
+/* ---------- 分组卡片与节奏 ---------- */
+.booth-edit-info,
+.booth-edit-customer {
+  box-shadow: var(--ui-specular-top);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-edit-customer:focus-within {
+  border-color: var(--ui-accent-soft-border);
+  box-shadow: var(--ui-specular-top), 0 6px 16px -12px var(--ui-shadow-color-deep);
+}
+
+.booth-edit-demand-header h3 {
+  letter-spacing: 0.01em;
+}
+
+.booth-edit-item-summary[aria-expanded='true'] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-surface-lowest);
+}
+
+/* 订单备注：与商品区之间留一道发丝分隔。 */
+.task-entry-fields > .task-entry-note {
+  margin-top: 2px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+/* ---------- 底部操作列：主次层级 ---------- */
+.booth-edit-actions {
+  gap: 10px;
+}
+
+/* ---------- 手机抽屉 ---------- */
+.mobile-sheet form:is(.task-entry, .booth-edit) {
+  row-gap: 14px;
+}
+
+.mobile-sheet :is(.task-entry-product, .booth-edit-info, .booth-edit-customer) {
+  padding: 14px;
+}
+
+.mobile-sheet .booth-edit-item-bar {
+  min-height: 44px;
+}
+
+.mobile-sheet .booth-edit-item-summary,
+.mobile-sheet .booth-edit-item-body {
+  border-radius: var(--ui-r-md);
+}
+
+/* 触控高度 ≥ 44px；:where 保持低优先级，嵌入式无框输入（min-height: 0）不受影响。 */
+.mobile-sheet :where(.task-entry, .booth-edit) :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color'], [type='hidden']), select) {
+  min-height: 44px;
+}
+
+.mobile-sheet :is(.task-entry, .booth-edit) .booth-product-combo__input {
+  min-height: 44px;
+}
+
+/* 社团名紧凑框与摊位输入并排，同步高度保持对齐。 */
+.mobile-sheet :is(.task-entry, .booth-edit) .booth-circle-compact-box {
+  height: 44px;
+}
+
+/* 摊位下拉箭头随输入高度垂直居中。 */
+.mobile-sheet .task-entry-combo-arrow {
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  translate: 0 -50%;
+}
+
+.mobile-sheet .task-entry-combo-input:not([data-options-hidden]) input {
+  padding-right: 42px;
+}
+
+.field-sheet.mobile-sheet .task-entry > .task-entry-actions[data-layout='sheet'] {
+  padding: 8px 14px calc(10px + env(safe-area-inset-bottom));
+}
+
+.field-sheet.mobile-sheet :is(.task-entry, .booth-edit) > :is(.task-entry-actions, .booth-edit-actions) {
+  border-top: 1px solid var(--ui-border-hairline);
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 -12px 24px -20px var(--ui-shadow-color-deep);
+}
+
+.field-sheet.mobile-sheet .booth-edit > .booth-edit-actions {
+  gap: 10px;
+}
+
+.field-sheet.mobile-sheet .booth-edit > .booth-edit-actions > button {
+  min-height: 44px;
+  padding-inline: 16px;
+  border-radius: var(--ui-r-pill);
+  font-size: 0.8rem;
+}
+
+/* 主按钮占满剩余宽度；删除等次要操作保持紧凑。 */
+.field-sheet.mobile-sheet .booth-edit > .booth-edit-actions > button[type='submit'] {
+  flex: 1 1 auto;
+  font-weight: 700;
 }

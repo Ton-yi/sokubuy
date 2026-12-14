@@ -334,6 +334,7 @@ function ManagementWorkspace({
   // 实际渲染页一律以内部状态为准；宿主切换 controlledPage 时经未保存保护后才同步，避免直接卸载编辑器丢稿。
   const page = internalPage;
   const [reconciliationOpened, setReconciliationOpened] = useState(() => (controlledPage ?? 'tasks') === 'reconciliation');
+  const [reconciliationFocusKey, setReconciliationFocusKey] = useState(0);
   const [query, setQuery] = useState('');
   const [day, setDayState] = useState(externalDay ?? '');
   const [halls, setHalls] = useState<string[]>([]);
@@ -881,6 +882,7 @@ function ManagementWorkspace({
       if (day && day !== (row.eventDay ?? noDay)) setDay(row.eventDay ?? noDay);
       const targetHall = taskHallFilter(row);
       if (halls.length > 0 && !halls.includes(targetHall)) setHalls([targetHall]);
+      setReconciliationFocusKey(key => key + 1);
     }
     setReconciliationOpened(true);
     setPage('reconciliation');
@@ -1666,7 +1668,7 @@ function ManagementWorkspace({
             <Plus size={15} aria-hidden="true" />添加任务
           </Button>}
         </div>}
-        {(page === 'reconciliation' || (isMobile && page === 'log')) && authorized && onOpenPortalLinks && <div className="task-management-heading-actions">
+        {((page === 'reconciliation' && !isMobile) || (isMobile && page === 'log')) && authorized && onOpenPortalLinks && <div className="task-management-heading-actions">
           <Button variant="secondary" size="sm" scene={viewport.scene} aria-label="客户分享" title="客户分享" onClick={requestOpenPortalLinks}>
             <Link2 size={15} aria-hidden="true" /><span>客户分享</span>
           </Button>
@@ -1686,7 +1688,9 @@ function ManagementWorkspace({
             onDayChange={value => setDay(value === 'all' ? '' : value)}
             onHallsChange={setHalls}
             selectedTaskId={activeId ?? null} onSelectTask={id => setActiveId(id ?? undefined)}
-            onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={coordinator.refreshTasks} />
+            onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={coordinator.refreshTasks}
+            isMobile={isMobile} focusRequestKey={reconciliationFocusKey}
+            onOpenPortalLinks={onOpenPortalLinks ? requestOpenPortalLinks : undefined} />
         </Suspense>
       </RouteErrorBoundary>
     </div>}

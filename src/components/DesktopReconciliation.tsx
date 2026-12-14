@@ -30,7 +30,9 @@ import {
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import { DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
 import { DesktopAllocationModal, DesktopSettlementModal } from './DesktopReconciliationModals.tsx';
+import DesktopReconciliationMobileView from './DesktopReconciliationMobileView.tsx';
 import { BoothInfoLink } from './FieldSettlementReview.tsx';
+import { MobileBottomSheet } from './MobileBottomSheet.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
 import FilterPopoverSelect from './FilterPopoverSelect.tsx';
 import ReconciliationCustomerSelect from './ReconciliationCustomerSelect.tsx';
@@ -53,7 +55,27 @@ type Props = {
   onRevision?: () => void | Promise<void>;
   active?: boolean;
   refreshKey?: number;
+  /** Phone layout (< 860px). Omitted: follows the viewport after mount; server rendering keeps the desktop layout. */
+  isMobile?: boolean;
+  /** Bumped by the host when it asks to show one task (「在对照中查看」); the phone layout then opens its detail sheet. */
+  focusRequestKey?: number;
+  onOpenPortalLinks?: () => void;
 };
+
+const MOBILE_QUERY = '(max-width: 859px)';
+
+function useMobileLayout(forced: boolean | undefined) {
+  const [matches, setMatches] = useState(false);
+  useEffect(() => {
+    if (forced !== undefined || typeof window === 'undefined' || !window.matchMedia) return;
+    const query = window.matchMedia(MOBILE_QUERY);
+    const sync = () => setMatches(query.matches);
+    sync();
+    query.addEventListener('change', sync);
+    return () => query.removeEventListener('change', sync);
+  }, [forced]);
+  return forced ?? matches;
+}
 
 type ShareTarget = { kind: 'visible' } | { kind: 'customer'; key: string };
 
@@ -195,8 +217,13 @@ function MoneyCell({ line }: { line: ReconciliationLine }) {
 }
 
 export default function DesktopReconciliation({ scope, days, tasks, day, halls, selectedTaskId, onDayChange, onHallsChange,
-  onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey }: Props) {
+  onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey, isMobile, focusRequestKey, onOpenPortalLinks }: Props) {
   const { client, teamId, eventId, userId } = scope;
+  const mobile = useMobileLayout(isMobile);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [confirmFailed, setConfirmFailed] = useState<{ requestId: string; taskId: string } | null>(null);
+  const handledFocusKey = useRef(0);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<DesktopQueueKind>('price');
   const [purchaseStatus, setPurchaseStatus] = useState<DesktopPurchaseStatusFilter>('all');
@@ -366,11 +393,19 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     const explicit = baseScoped.find(line => line.taskId === pendingJump.current);
     pendingJump.current = null;
     if (!explicit) return;
+    if (mobile && focusRequestKey && focusRequestKey !== handledFocusKey.current) {
+      handledFocusKey.current = focusRequestKey;
+      setMobileDetailOpen(true);
+    }
     if (!lineMatchesFilters(explicit)) setFilters(DEFAULT_COMPARISON_FILTERS);
     if (!desktopLedgerMatchesQueue(explicit, kind, formalForDay(explicit.eventDay))) setKind('all');
     if (!desktopLedgerMatchesPurchaseStatus(explicit, purchaseStatus, linePurchaseContext(explicit))) setPurchaseStatus('all');
     if (!searched.some(line => line.taskId === explicit.taskId)) setQuery('');
-  }, [active, selectedTaskId, loading, baseScoped, kind, purchaseStatus, formalForDay, searched, filters]);
+  }, [active, selectedTaskId, loading, baseScoped, kind, purchaseStatus, formalForDay, searched, filters, mobile, focusRequestKey]);
+
+  useEffect(() => {
+    if (!active) setMobileDetailOpen(false);
+  }, [active]);
 
   function openDay(value: string | null | undefined) {
     setVersionSelection(undefined);
@@ -380,6 +415,10 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
 
   function selectRow(line: ReconciliationLine) {
     chooseLine(line, rowIndex.get(line.requestId));
+    if (mobile) {
+      setMobileDetailOpen(true);
+      return;
+    }
     if (window.matchMedia('(max-width: 960px)').matches) {
       window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }));
     }
@@ -415,6 +454,119 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const countLabel = groups.length > 0 && groupBy === 'booth'
     ? `${groups.length} 摊 · ${orderedRows.length} 项`
     : groups.length > 0 ? `${groups.length} 位客户 · ${orderedRows.length} 项` : `${orderedRows.length} 项`;
+  const emptyText = loading && !report ? '正在读取账目…' : commentSearch.loading ? '正在搜索评论…' : error && !report ? '账目暂不可用。'
+    : terms.length > 0 ? '没有符合搜索条件的账目。'
+    : purchaseStatus !== 'all'
+      ? `${kind === 'all' ? '当前范围' : '当前队列'}没有「${desktopPurchaseStatusLabel(purchaseStatus)}」的项目。`
+    : kind === 'all' ? '当前范围暂无账目。'
+    : '当前队列没有待处理项目。';
+  const showAllQueueAction = kind !== 'all' && purchaseStatus !== 'all' && allQueueForPurchaseStatusCount > 0;
+  const dayOptions = calendar.map(value => ({ value: value ?? undated, label: dayLabelFor(value), muted: value === null }));
+  const lineDetail = (line: ReconciliationLine, onLeave?: () => void) => <DesktopLedgerLineDetail
+    key={`${line.requestId}:${currentFormal?.version?.id ?? 'draft'}`}
+    line={line} day={line.eventDay} formal={currentFormal} frozen={frozen} task={currentTask} scope={scope}
+    statusLabel={desktopLedgerStatus(line, currentFormal)}
+    draftWritable={Boolean(currentFormal) && !frozen && !loading && !error} busy={busy || loading}
+    transferDays={calendar.flatMap(value => value && value !== line.eventDay ? [value] : [])}
+    feedback={rowFeedback} onSave={saveDraft} onRecord={savePurchase} onSubmit={submitFormal} quickPrice={kind === 'price'}
+    onOpenTask={currentTask ? () => { onLeave?.(); onOpenTask(currentTask.row.taskId); } : undefined}
+    onPrevious={previous ? () => stepPrevious() : undefined}
+    onNext={next ? () => stepNext() : undefined}
+    position={position} />;
+
+  const dialogs = <>
+    <DesktopSettlementModal open={settlementOpen} onOpenChange={setSettlementOpen} report={report} settleScope={settleScope}
+      selectedDay={selectedDay} dayLabel={selectedDay === undefined ? '全部活动日' : dayLabelFor(selectedDay)}
+      dayReport={dayReport} eventId={eventId} versionId={versionId} busy={busy} loading={loading} unavailable={Boolean(error)}
+      feedback={settlementFeedback} settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen}
+      onOpenDay={openDay} onSelectVersion={id => setVersionSelection({ day: selectedDay ?? null, id })} onSubmit={submitFormal} />
+
+    {allocationAvailable && <DesktopAllocationModal open={allocationOpen} onOpenChange={setAllocationOpen}
+      count={pendingAllocationCount} client={client} teamId={teamId} eventId={eventId} userId={userId} day={selectedDay}
+      revision={JSON.stringify([revision, refreshKey])} taskIds={allocationTaskIds} onSaved={() => {
+        reload();
+        return onRevision?.();
+      }} />}
+
+    {shareTarget && <ReconciliationShareSheet open variant={mobile ? 'mobile' : 'desktop'} onClose={() => setShareTarget(null)}
+      title={shareGroup ? `${shareGroup.title} 的总结长图` : undefined}
+      input={{
+        eventName: report?.eventName ?? '购买对照',
+        dayLabel: selectedDay === undefined ? '全部活动日' : selectedDay ?? '未定活动日', theme,
+        scopeChips: [...comparisonScopeLabels({ ...filters, customer: shareGroup ? all : filters.customer, hall: selectedHalls }, {
+          search: terms.join(' '),
+          purchase: purchaseStatus === 'all' ? undefined : '购买状态：' + desktopPurchaseStatusLabel(purchaseStatus),
+        }), ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }]),
+        ...(shareGroup ? [{ key: 'customer', label: '客户：' + shareGroup.title, tone: 'accent' as const }] : [])],
+        rows: summaryRowsFromLedgerLines(shareRows, lineKind), fileKey: eventId,
+      }} />}
+  </>;
+
+  if (mobile) {
+    const confirmError = confirmFailed && feedback?.error && feedback.taskId === confirmFailed.taskId
+      ? { requestId: confirmFailed.requestId, text: feedback.text } : undefined;
+    const sheetOpen = mobileDetailOpen && Boolean(current);
+    const pageFeedback = feedback && !confirmError && !(sheetOpen && rowFeedback) && !settlementFeedback ? feedback : undefined;
+    const lineConfirmable = (line: ReconciliationLine) => {
+      const formal = formalForDay(line.eventDay);
+      return Boolean(allocationAvailable && formal && !desktopLedgerIsFrozen(line, formal) && !error
+        && line.taskId && line.purchaseId && (!line.recorderId || line.proposal)
+        && (line.proposal ? line.proposal.amountMinor : line.actualMinor) !== null);
+    };
+    const confirmInline = async (line: ReconciliationLine) => {
+      if (confirming || !line.taskId || !line.purchaseId) return;
+      const taskId = line.taskId;
+      setConfirming(line.requestId);
+      setConfirmFailed(null);
+      const saved = await saveDraft({ type: 'confirm', taskId, purchaseId: line.purchaseId, reviewRevision: line.reviewRevision });
+      setConfirming(null);
+      if (!saved) setConfirmFailed({ requestId: line.requestId, taskId });
+    };
+
+    return <section className="mobile-recon-page" aria-label="对照与结算">
+      <DesktopReconciliationMobileView
+        loaded={Boolean(report)} loading={loading} error={error} onRetry={() => void reload()} feedback={pageFeedback}
+        actualMinor={overviewStats.actual}
+        scopeLabel={selectedDay === undefined ? '全部活动日' : dayLabelFor(selectedDay)} countLabel={countLabel}
+        metrics={{ unrecorded: overviewStats.unrecordedCount, pendingPrice: overviewStats.pendingPriceCount, diff: overviewStats.diffCount }}
+        settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen} onOpenSettlement={() => setSettlementOpen(true)}
+        canShare={Boolean(report) && orderedRows.length > 0} onShareVisible={() => setShareTarget({ kind: 'visible' })}
+        onOpenPortalLinks={onOpenPortalLinks}
+        pendingAllocationCount={pendingAllocationCount}
+        onOpenAllocation={allocationAvailable ? () => setAllocationOpen(true) : undefined}
+        query={query} onQueryChange={value => { resetIndex(); setQuery(value); }}
+        commentSearchLoading={commentSearch.loading} commentSearchError={Boolean(commentSearch.error)}
+        onRetryCommentSearch={commentSearch.retry}
+        kind={kind} queueCounts={new Map(desktopQueueKinds.map(([key]) => [key, queueRows.get(key)?.length ?? 0]))}
+        onQueue={chooseQueue}
+        groupBy={groupBy} onGroupBy={chooseGroupBy}
+        dayFilter={showDayFilter ? { value: selectedDay === undefined ? all : selectedDay ?? undated, allValue: all, options: dayOptions,
+          onChange: value => openDay(value === all ? undefined : value === undated ? null : value) } : undefined}
+        hallFilter={showHallFilter ? { values: selectedHalls, groups: hallFilterGroups, totalCount: dayScopedLines.length,
+          onChange: nextHalls => { resetIndex(); onHallsChange(nextHalls); } } : undefined}
+        customerFilter={{ values: selectedCustomers, options: filterOptions.customers, totalCount: baseScoped.length,
+          onChange: customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); } }}
+        diff={filters.diff} onDiff={diff => { resetIndex(); setFilters(prev => ({ ...prev, diff })); }}
+        purchaseStatus={purchaseStatus} onPurchaseStatus={choosePurchaseStatus}
+        filtersDirty={filtersDirty || purchaseStatus !== 'all'}
+        onResetFilters={() => { resetFilters(); setPurchaseStatus('all'); }}
+        groups={groups}
+        lineStatus={line => desktopLedgerStatus(line, formalForDay(line.eventDay))}
+        lineConfirmable={lineConfirmable}
+        confirmingId={confirming} confirmBlocked={busy || loading || Boolean(confirming)} confirmError={confirmError}
+        onConfirm={line => void confirmInline(line)} onDismissConfirmError={() => setConfirmFailed(null)}
+        onOpenLine={selectRow} openRequestId={sheetOpen ? current?.requestId : undefined}
+        onShareGroup={key => setShareTarget({ kind: 'customer', key })}
+        emptyText={emptyText}
+        emptyAction={showAllQueueAction
+          ? { label: `在全部账目中查看（${allQueueForPurchaseStatusCount} 项）`, onClick: () => chooseQueue('all') } : undefined} />
+      {dialogs}
+      <MobileBottomSheet open={sheetOpen} title={current ? `${current.boothCode || '未定位摊位'} · 账目核对` : '账目核对'}
+        scene="expressive" className="mobile-recon-sheet" onClose={() => setMobileDetailOpen(false)}>
+        {current && lineDetail(current, () => setMobileDetailOpen(false))}
+      </MobileBottomSheet>
+    </section>;
+  }
 
   return <section className="desktop-ledger" aria-label="桌面对照">
     <header className="desktop-ledger-topbar desktop-ledger-surface">
@@ -432,7 +584,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
             value={selectedDay === undefined ? all : selectedDay ?? undated}
             allValue={all}
             allLabel="全部活动日"
-            options={calendar.map(value => ({ value: value ?? undated, label: dayLabelFor(value), muted: value === null }))}
+            options={dayOptions}
             searchable={calendar.length >= 6}
             ariaLabelPrefix="按活动日筛选"
             searchPlaceholder="搜索活动日…"
@@ -510,31 +662,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     {feedback && !rowFeedback && !settlementFeedback && <p className={feedback.error ? 'task-management-inline-error' : 'task-management-success'}
       role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
 
-    <DesktopSettlementModal open={settlementOpen} onOpenChange={setSettlementOpen} report={report} settleScope={settleScope}
-      selectedDay={selectedDay} dayLabel={selectedDay === undefined ? '全部活动日' : dayLabelFor(selectedDay)}
-      dayReport={dayReport} eventId={eventId} versionId={versionId} busy={busy} loading={loading} unavailable={Boolean(error)}
-      feedback={settlementFeedback} settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen}
-      onOpenDay={openDay} onSelectVersion={id => setVersionSelection({ day: selectedDay ?? null, id })} onSubmit={submitFormal} />
-
-    {allocationAvailable && <DesktopAllocationModal open={allocationOpen} onOpenChange={setAllocationOpen}
-      count={pendingAllocationCount} client={client} teamId={teamId} eventId={eventId} userId={userId} day={selectedDay}
-      revision={JSON.stringify([revision, refreshKey])} taskIds={allocationTaskIds} onSaved={() => {
-        reload();
-        return onRevision?.();
-      }} />}
-
-    {shareTarget && <ReconciliationShareSheet open variant="desktop" onClose={() => setShareTarget(null)}
-      title={shareGroup ? `${shareGroup.title} 的总结长图` : undefined}
-      input={{
-        eventName: report?.eventName ?? '购买对照',
-        dayLabel: selectedDay === undefined ? '全部活动日' : selectedDay ?? '未定活动日', theme,
-        scopeChips: [...comparisonScopeLabels({ ...filters, customer: shareGroup ? all : filters.customer, hall: selectedHalls }, {
-          search: terms.join(' '),
-          purchase: purchaseStatus === 'all' ? undefined : '购买状态：' + desktopPurchaseStatusLabel(purchaseStatus),
-        }), ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }]),
-        ...(shareGroup ? [{ key: 'customer', label: '客户：' + shareGroup.title, tone: 'accent' as const }] : [])],
-        rows: summaryRowsFromLedgerLines(shareRows, lineKind), fileKey: eventId,
-      }} />}
+    {dialogs}
 
     <div className="desktop-ledger-grid">
       <aside className="desktop-ledger-surface desktop-ledger-queue" aria-label="待办队列">
@@ -658,13 +786,8 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
             </section>)}
           </div></div>}
           {orderedRows.length === 0 && <div className="desktop-ledger-empty" role="status">
-            <p>{loading && !report ? '正在读取账目…' : commentSearch.loading ? '正在搜索评论…' : error && !report ? '账目暂不可用。'
-              : terms.length > 0 ? '没有符合搜索条件的账目。'
-              : purchaseStatus !== 'all'
-                ? `${kind === 'all' ? '当前范围' : '当前队列'}没有「${desktopPurchaseStatusLabel(purchaseStatus)}」的项目。`
-              : kind === 'all' ? '当前范围暂无账目。'
-              : '当前队列没有待处理项目。'}</p>
-            {kind !== 'all' && purchaseStatus !== 'all' && allQueueForPurchaseStatusCount > 0 && (
+            <p>{emptyText}</p>
+            {showAllQueueAction && (
               <Button variant="secondary" size="sm" scene="crisp" onClick={() => chooseQueue('all')}>
                 在全部账目中查看（{allQueueForPurchaseStatusCount} 项）
               </Button>
@@ -674,16 +797,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
       </div>
 
       <aside ref={detailRef} className="desktop-ledger-surface desktop-ledger-detail" aria-label="当前账目明细">
-        {current ? <DesktopLedgerLineDetail key={`${current.requestId}:${currentFormal?.version?.id ?? 'draft'}`}
-          line={current} day={current.eventDay} formal={currentFormal} frozen={frozen} task={currentTask} scope={scope}
-          statusLabel={desktopLedgerStatus(current, currentFormal)}
-          draftWritable={Boolean(currentFormal) && !frozen && !loading && !error} busy={busy || loading}
-          transferDays={calendar.flatMap(value => value && value !== current.eventDay ? [value] : [])}
-          feedback={rowFeedback} onSave={saveDraft} onRecord={savePurchase} onSubmit={submitFormal} quickPrice={kind === 'price'}
-          onOpenTask={currentTask ? () => onOpenTask(currentTask.row.taskId) : undefined}
-          onPrevious={previous ? () => stepPrevious() : undefined}
-          onNext={next ? () => stepNext() : undefined}
-          position={position} />
+        {current ? lineDetail(current)
           : <div className="desktop-ledger-detail-empty"><h2>账目明细</h2><p className="desktop-ledger-empty">选择一项账目查看明细。</p></div>}
       </aside>
     </div>
