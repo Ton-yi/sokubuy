@@ -238,6 +238,7 @@ export default function WorkspaceShell({
   const sidebarRef = useRef<HTMLElement>(null);
   const topbarRef = useRef<HTMLElement>(null);
   const edgeStripRef = useRef<HTMLDivElement>(null);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
   const userAvatarUrl = typeof user?.avatarUrl === 'string' && user.avatarUrl.trim() ? user.avatarUrl.trim() : null;
   const showUserAvatar = Boolean(userAvatarUrl && failedAvatarUrl !== userAvatarUrl);
   const hasDayOptions = Boolean(days && days.options.length > 0);
@@ -352,6 +353,12 @@ export default function WorkspaceShell({
     } | null = null;
     let lastForwardedTapAt = 0;
 
+    // Non-field pages scroll inside `.ws-body-scroll` rather than the window, so
+    // combine both offsets to detect any vertical scroll during an edge-strip tap.
+    function readVerticalScrollOffset() {
+      return window.scrollY + (bodyScrollRef.current?.scrollTop ?? 0);
+    }
+
     function hasSelection() {
       return typeof window.getSelection === 'function' && window.getSelection()?.isCollapsed === false;
     }
@@ -436,7 +443,7 @@ export default function WorkspaceShell({
       if (fromEdgeStrip && edgeStrip) {
         edgeTapCandidate = {
           startPoint,
-          startScrollY: window.scrollY,
+          startScrollY: readVerticalScrollOffset(),
           dragged: false,
         };
         effectiveTarget = peekElementUnderEdgeStrip(edgeStrip, startPoint.clientX, startPoint.clientY) ?? target;
@@ -594,7 +601,7 @@ export default function WorkspaceShell({
         clientY: touch.clientY,
       };
       if (
-        Math.abs(window.scrollY - candidate.startScrollY) < 4 &&
+        Math.abs(readVerticalScrollOffset() - candidate.startScrollY) < 4 &&
         isWorkspaceEdgeTap(candidate.startPoint, endPoint) &&
         forwardEdgeStripTap(edgeStrip, endPoint.clientX, endPoint.clientY)
       ) {
@@ -1278,15 +1285,17 @@ export default function WorkspaceShell({
           </div>
         </header>
 
-        {/* Scrollable Workspace Content Body */}
-        <main className="ws-body" data-wide={wide ? 'true' : undefined}>
-          {alertMessage && (
-            <div data-ui-root="" data-ui-scene="crisp" className="ws-shell-alert" role="alert">
-              {alertMessage}
-            </div>
-          )}
-          <div className="ws-body-content">{children}</div>
-        </main>
+        {/* Scrollable Workspace Content Body (topbar stays pinned above this scrollport) */}
+        <div ref={bodyScrollRef} className="ws-body-scroll">
+          <main className="ws-body" data-wide={wide ? 'true' : undefined}>
+            {alertMessage && (
+              <div data-ui-root="" data-ui-scene="crisp" className="ws-shell-alert" role="alert">
+                {alertMessage}
+              </div>
+            )}
+            <div className="ws-body-content">{children}</div>
+          </main>
+        </div>
       </div>
     </div>
   );

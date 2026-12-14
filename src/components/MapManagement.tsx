@@ -861,16 +861,19 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         {showUnassigned ? <p className="map-management-empty-copy">这些模板还没有关联到现有展厅。打开编辑器可补充所属会场与展厅。</p> : <>
           <p className="map-management-column-subtitle">{selectedVenue?.name ?? '请选择会场'}</p>
           <div className="map-management-navigation-list">{venueHalls.map(hall => {
-            const status = activityView ? hallStatus(hallConfigurations.get(hall.id)) : `${templates.filter(template => template.hallId === hall.id).length} 份模板`;
+            const configuration = activityView ? hallConfigurations.get(hall.id) : undefined;
+            const status = activityView ? hallStatus(configuration) : `${templates.filter(template => template.hallId === hall.id).length} 份模板`;
+            const statusTone = configuration?.published ? 'published' : configuration?.draft ? 'draft' : undefined;
             return <button className="map-management-row" type="button" key={hall.id} aria-pressed={selectedHall?.id === hall.id}
               disabled={blocked} onClick={() => chooseHall(hall.id)}>
-              <span><strong>{hall.name}</strong>{status && <small className={activityView ? undefined : 'map-management-count'}>{status}</small>}</span><ChevronRight size={14} />
+              <span><strong>{hall.name}</strong>{status && <small className={activityView ? 'map-management-hall-status' : 'map-management-count'}
+                data-hall-status={statusTone}>{status}</small>}</span><ChevronRight size={14} />
             </button>;
           })}</div>
           {selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">这个会场尚未添加展厅。</p>}
           {hallRemovalBlockedReason && <p id={hallRemovalHintId} className="map-management-empty-copy map-management-removal-hint">{hallRemovalBlockedReason}</p>}
           {activityView && selectedConfiguration && <div className="map-management-hall-actions">
-            {selectedConfiguration.published && onViewActivityMap && <button className="map-management-link" type="button" disabled={blocked}
+            {selectedConfiguration.published && onViewActivityMap && <button className="map-management-link is-lead" type="button" disabled={blocked}
               onClick={() => void act(() => onViewActivityMap(selectedConfiguration.published!))}><Eye size={14} />查看活动地图</button>}
             {selectedConfiguration.published && canEditActivity && onEditActivityMap && selectedHall &&
               <button className="map-management-link" type="button" disabled={activityMutationDisabled}
@@ -892,7 +895,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             {selectedConfiguration.draft && !selectedConfiguration.published && <>
               <button className="map-management-link" type="button" disabled={blocked}
                 onClick={() => openModal({ kind: 'preview', template: selectedConfiguration.draft!, activityDraft: true })}><Eye size={14} />预览活动草稿</button>
-              {canEditActivity && onOpenActivityDraft && <button className="map-management-link" type="button" disabled={activityMutationDisabled}
+              {canEditActivity && onOpenActivityDraft && <button className="map-management-link is-lead" type="button" disabled={activityMutationDisabled}
                 onClick={() => void act(() => onOpenActivityDraft(selectedConfiguration.draft!))}><Pencil size={14} />编辑活动草稿</button>}
               {canEditActivity && onUnapplyTemplate && selectedConfiguration.draft.source &&
                 <button className="map-management-link map-management-danger" type="button" disabled={activityMutationDisabled} onClick={unapplyCurrentDraft}>放弃活动草稿</button>}
