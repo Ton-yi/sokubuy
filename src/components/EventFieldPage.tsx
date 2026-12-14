@@ -14,7 +14,7 @@ import {
 } from '../lib/event-maps.ts';
 import { isAccessLostError } from '../lib/field-sync-watermarks.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
-import type { FieldActivity } from './FieldPage.tsx';
+import type { FieldActivity } from './live-field/FieldSheet.tsx';
 import LiveFieldPage from './LiveFieldPage.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';

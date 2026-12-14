@@ -32,7 +32,7 @@ import {
 import { fieldRouteArrowColorLabel } from '../lib/field-route-arrow-style.ts';
 import FieldPushSettings, { useFieldPushSettings, type FieldPushController } from './FieldPushSettings.tsx';
 import { FieldImagePreload } from './FieldImagePreload.tsx';
-import { FieldSheet } from './FieldPage.tsx';
+import { FieldSheet } from './live-field/FieldSheet.tsx';
 import {
   DrillRow,
   PercentageSlider,

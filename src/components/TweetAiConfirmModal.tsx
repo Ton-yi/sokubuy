@@ -46,7 +46,7 @@ import type {
   TweetAiApplyPayload,
   TweetAiBoothContext,
   TweetAiConfirmedProduct,
-} from './TweetAiAutofillPanel.tsx';
+} from './tweet-ai/autofill-model.ts';
 import { TweetAiCropModal, type TweetAiSourceImage } from './TweetAiCropModal.tsx';
 import './tweet-ai-autofill.css';
 

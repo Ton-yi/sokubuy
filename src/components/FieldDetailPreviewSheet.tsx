@@ -3,7 +3,7 @@ import {
   ArrowLeft, CircleCheck, Clock, EyeOff, ImageIcon, Info, MessageCircle, Minus, Package, Plus, ShoppingBag, StickyNote,
 } from 'lucide-react';
 import { FIELD_DETAIL_SECTION_LABELS, type FieldDetailSection } from '../lib/field-preferences.ts';
-import { FieldSheet } from './FieldPage.tsx';
+import { FieldSheet } from './live-field/FieldSheet.tsx';
 
 export type FieldDetailPreviewSheetProps = {
   open: boolean;

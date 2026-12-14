@@ -41,7 +41,7 @@ import {
 } from '../lib/tweet-ai-entry-adapters.ts';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
-import type { FieldActivity } from './FieldPage.tsx';
+import type { FieldActivity } from './live-field/FieldSheet.tsx';
 import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
 import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
 import TweetAiAutofillPanel, {
