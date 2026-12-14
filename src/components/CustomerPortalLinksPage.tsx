@@ -1,6 +1,6 @@
 import type { EventPriorityMode } from '../domain/priority.ts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, Eye, EyeOff, ListTodo, MoreHorizontal, Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, Eye, EyeOff, Link2, ListTodo, MoreHorizontal, Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
 import { createCustomerPortalLink, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError, loadCustomerPortalLinks, portalEventKindLabel, revokeCustomerPortalLink, summarizePortalFieldPolicy, type CustomerPortalCustomerRow, type CustomerPortalLinkSummary, type CustomerPortalLinksResponse, summarizePortalChatPermissions, type CustomerPortalProfile, type CustomerPortalTypedIntakeLinkSummary } from '../lib/customer-portal.ts';
 import { buildCustomerPortalIntakeUrl } from '../lib/customer-portal-intake.ts';
 import type { ProfileChange } from './PortalPolicyPresetBar.tsx';
@@ -30,6 +30,18 @@ export type CustomerPortalLinksPageProps = {
   onOpenTasks?: () => void;
   onOpenReconciliation?: () => void;
 };
+
+/** Primary identity status shown next to the customer name (layer 1 of the link card). */
+type PortalRowStatus = 'editable' | 'read_only' | 'expired' | 'expiring' | 'none' | 'legacy' | 'orphan' | 'muted';
+
+function PortalStatusBadge({ status, children }: { status: PortalRowStatus; children: ReactNode }) {
+  return (
+    <span className="portal-page__status-badge" data-status={status}>
+      <i className="portal-page__status-dot" aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
 
 export default function CustomerPortalLinksPage({
   scope,
@@ -864,18 +876,14 @@ export default function CustomerPortalLinksPage({
                     if (row.variant === 'orphan') {
                       const { link } = row;
                       return (
-                        <li key={row.key} className="portal-page__item" data-variant="orphan">
+                        <li key={row.key} className="portal-page__item" data-variant="orphan" data-state={link.status}>
                           <div className="portal-page__item-head">
                             <div className="portal-page__item-main">
                               <div className="portal-page__item-title">
                                 <strong>{displayCustomerName(link.customerName)}</strong>
-                                <span className="portal-page__badge" data-tone="warn">
-                                  历史链接（现场临时追加）
-                                </span>
+                                <PortalStatusBadge status="orphan">历史链接（现场临时追加）</PortalStatusBadge>
                                 {link.status === 'expired' && (
-                                  <span className="portal-page__badge" data-tone="neutral">
-                                    已过期
-                                  </span>
+                                  <PortalStatusBadge status="muted">已过期</PortalStatusBadge>
                                 )}
                               </div>
                               <div className="portal-page__item-meta ui-num">
@@ -914,9 +922,7 @@ export default function CustomerPortalLinksPage({
                             <div className="portal-page__item-main">
                               <div className="portal-page__item-title">
                                 <strong>{displayCustomerName(customer.customerName)}</strong>
-                                <span className="portal-page__badge" data-tone="neutral">
-                                  未生成
-                                </span>
+                                <PortalStatusBadge status="none">未生成</PortalStatusBadge>
                               </div>
                               <div className="portal-page__item-meta ui-num">
                                 <span>
@@ -937,7 +943,7 @@ export default function CustomerPortalLinksPage({
                                 生成链接
                               </Button>
                               {eventCustomerIds.has(customer.customerId) && <Menu>
-                                <MenuTrigger className="portal-page__menu-trigger" aria-label="更多客户操作"><MoreHorizontal size={16} /></MenuTrigger>
+                                <MenuTrigger className="portal-page__menu-trigger" aria-label="更多客户操作"><MoreHorizontal size={16} aria-hidden="true" /></MenuTrigger>
                                 <MenuContent scene="crisp" align="end"><MenuItem onClick={() => setRenaming(customer)}>改名 / 合并客户</MenuItem></MenuContent>
                               </Menu>}
                             </div>
@@ -953,18 +959,25 @@ export default function CustomerPortalLinksPage({
 
                     const rowCopyKey = `row:${link.linkId}`;
                     const isCopied = copiedKey === rowCopyKey;
+                    // Action hierarchy: one primary (copy, or regenerate for legacy links), settings as the
+                    // secondary helper, and low-frequency / destructive actions tucked into the overflow menu.
                     const rowActions = <div className="portal-page__item-actions">
-                      <Button variant="secondary" size="sm" onClick={() => openSettings(link)}>
-                        <SlidersHorizontal size={14} />调整设置
-                      </Button>
                       {row.variant === 'legacy'
-                        ? <Button variant="tonal" size="sm" onClick={() => setConfirm({ kind: 'rotate', link })}><RotateCw size={14} />重新生成</Button>
-                        : <Button variant="tonal" size="sm" disabled={!row.fullUrl}
+                        ? <Button variant="tonal" size="sm" scene="crisp" className="portal-page__primary-action"
+                            onClick={() => setConfirm({ kind: 'rotate', link })}>
+                            <RotateCw size={14} aria-hidden="true" />重新生成
+                          </Button>
+                        : <Button variant="tonal" size="sm" scene="crisp" disabled={!row.fullUrl}
+                            className={isCopied ? 'portal-page__primary-action portal-page__copy-btn--ok' : 'portal-page__primary-action'}
                             onClick={() => void handleCopyUrl(rowCopyKey, link.linkId, row.fullUrl)}>
-                            {isCopied ? <Check size={14} /> : <Copy size={14} />}{isCopied ? '已复制' : '复制链接'}
+                            {isCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                            {isCopied ? '已复制' : '复制链接'}
                           </Button>}
+                      <Button variant="secondary" size="sm" scene="crisp" onClick={() => openSettings(link)}>
+                        <SlidersHorizontal size={14} aria-hidden="true" />调整设置
+                      </Button>
                       <Menu>
-                        <MenuTrigger className="portal-page__menu-trigger" aria-label={'更多操作：' + customer.customerName}><MoreHorizontal size={16} /></MenuTrigger>
+                        <MenuTrigger className="portal-page__menu-trigger" aria-label={'更多操作：' + customer.customerName}><MoreHorizontal size={16} aria-hidden="true" /></MenuTrigger>
                         <MenuContent scene="crisp" align="end">
                           {row.variant === 'hasToken' && row.fullUrl && <MenuItem onClick={() => window.open(row.fullUrl!, '_blank', 'noopener,noreferrer')}>
                             <ExternalLink size={14} />打开客户视角预览</MenuItem>}
@@ -976,6 +989,38 @@ export default function CustomerPortalLinksPage({
                       </Menu>
                     </div>;
 
+                    // Layer 1: name + primary status. Layer 2: structured meta. Layer 3: override tags.
+                    const rowMain = <div className="portal-page__item-main">
+                      <div className="portal-page__item-title">
+                        <strong>{displayCustomerName(customer.customerName)}</strong>
+                        {isExpired ? (
+                          <>
+                            <PortalStatusBadge status="expired">已过期</PortalStatusBadge>
+                            <PortalStatusBadge status="muted">{accessLabels[link.accessMode]}</PortalStatusBadge>
+                          </>
+                        ) : (
+                          <PortalStatusBadge status={link.accessMode === 'editable' ? 'editable' : 'read_only'}>
+                            {accessLabels[link.accessMode]}
+                          </PortalStatusBadge>
+                        )}
+                        {expiringSoon && <PortalStatusBadge status="expiring">即将到期</PortalStatusBadge>}
+                        {row.variant === 'legacy' && <PortalStatusBadge status="legacy">旧版待更新</PortalStatusBadge>}
+                      </div>
+                      <div className="portal-page__item-meta ui-num">
+                        <span>
+                          {customer.taskCount === 0
+                            ? '本活动暂无需求'
+                            : `${customer.taskCount} 项需求 · 已记录 ${customer.recordedCount}`}
+                        </span>
+                        <span data-warn={expiringSoon || isExpired || undefined}>
+                          {link.expiresAt ? `有效至 ${formatTime(link.expiresAt)}` : '不设期限'}
+                        </span>
+                        <span>{link.lastAccessedAt ? `最近访问 ${formatTime(link.lastAccessedAt)}` : '尚未访问'}</span>
+                        {link.lastEditedAt && <span>最近修改 {formatTime(link.lastEditedAt)}</span>}
+                      </div>
+                      <div className="portal-page__item-tags"><LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} /></div>
+                    </div>;
+
                     if (row.variant === 'legacy') {
                       return (
                         <li
@@ -983,41 +1028,12 @@ export default function CustomerPortalLinksPage({
                           className="portal-page__item"
                           data-variant="legacy"
                           data-state={link.status}
+                          data-access={link.accessMode}
+                          data-expiring={expiringSoon || undefined}
                           data-highlighted={isHighlighted || undefined}
                         >
                           <div className="portal-page__item-head">
-                            <div className="portal-page__item-main">
-                              <div className="portal-page__item-title">
-                                <strong>{displayCustomerName(customer.customerName)}</strong>
-                                <span
-                                  className="portal-page__badge"
-                                  data-tone={
-                                    isExpired ? 'warn' : link.accessMode === 'editable' ? 'accent' : 'info'
-                                  }
-                                >
-                                  {isExpired ? '已过期' : accessLabels[link.accessMode]}
-                                </span>
-                                {isExpired && (
-                                  <span className="portal-page__badge" data-tone="neutral">
-                                    {accessLabels[link.accessMode]}
-                                  </span>
-                                )}
-                                <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} />
-                              </div>
-                              <div className="portal-page__item-meta ui-num">
-                                <span>
-                                  {customer.taskCount === 0
-                                    ? '本活动暂无需求'
-                                    : `${customer.taskCount} 项需求 · 已记录 ${customer.recordedCount}`}
-                                </span>
-                                <span data-warn={expiringSoon || isExpired || undefined}>
-                                  {link.expiresAt ? `有效至 ${formatTime(link.expiresAt)}` : '不设期限'}
-                                </span>
-                                <span>{link.lastAccessedAt ? `最近访问 ${formatTime(link.lastAccessedAt)}` : '尚未访问'}</span>
-                                {link.lastEditedAt && <span>最近修改 {formatTime(link.lastEditedAt)}</span>}
-                              </div>
-                            </div>
-
+                            {rowMain}
                             {rowActions}
                           </div>
 
@@ -1026,7 +1042,6 @@ export default function CustomerPortalLinksPage({
                               <code className="portal-page__tail-pill ui-mono">#portal=····{link.tokenHint}</code>
                               <span>旧版链接未保存密文，重新生成一次后即可随时查看与复制完整网址。</span>
                             </div>
-
                           </div>
                         </li>
                       );
@@ -1042,46 +1057,17 @@ export default function CustomerPortalLinksPage({
                         className="portal-page__item"
                         data-variant="hasToken"
                         data-state={link.status}
+                        data-access={link.accessMode}
+                        data-expiring={expiringSoon || undefined}
                         data-highlighted={isHighlighted || undefined}
                       >
                         <div className="portal-page__item-head">
-                          <div className="portal-page__item-main">
-                            <div className="portal-page__item-title">
-                              <strong>{displayCustomerName(customer.customerName)}</strong>
-                              <span
-                                className="portal-page__badge"
-                                data-tone={
-                                  isExpired ? 'warn' : link.accessMode === 'editable' ? 'accent' : 'info'
-                                }
-                              >
-                                {isExpired ? '已过期' : accessLabels[link.accessMode]}
-                              </span>
-                              {isExpired && (
-                                <span className="portal-page__badge" data-tone="neutral">
-                                  {accessLabels[link.accessMode]}
-                                </span>
-                              )}
-                              <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} />
-                            </div>
-
-                            <div className="portal-page__item-meta ui-num">
-                              <span>
-                                {customer.taskCount === 0
-                                  ? '本活动暂无需求'
-                                  : `${customer.taskCount} 项需求 · 已记录 ${customer.recordedCount}`}
-                              </span>
-                              <span data-warn={expiringSoon || isExpired || undefined}>
-                                {link.expiresAt ? `有效至 ${formatTime(link.expiresAt)}` : '不设期限'}
-                              </span>
-                              <span>{link.lastAccessedAt ? `最近访问 ${formatTime(link.lastAccessedAt)}` : '尚未访问'}</span>
-                              {link.lastEditedAt && <span>最近修改 {formatTime(link.lastEditedAt)}</span>}
-                            </div>
-                          </div>
-
+                          {rowMain}
                           {rowActions}
                         </div>
 
                         <div className="portal-page__url-bar" data-expanded={isExpanded || undefined}>
+                          <Link2 size={13} className="portal-page__url-icon" aria-hidden="true" />
                           <code
                             ref={el => {
                               if (el) codeRefs.current.set(link.linkId, el);
@@ -1111,8 +1097,6 @@ export default function CustomerPortalLinksPage({
                               )}
                               {isExpanded ? '收起完整链接' : '查看完整链接'}
                             </Button>
-
-
                           </div>
                         </div>
 

@@ -26,9 +26,19 @@ export function TaskManagementMobileSummary({ summary, progressPercent, confirme
 }) {
   const [expanded, setExpanded] = useState(false);
   const budget = mobileTaskBudget(summary);
-  return <section className="tm-summary" aria-label="任务范围概览">
-    <div className="tm-summary-line">
-      <strong className="ui-num">进度 {summary.recorded}/{summary.total} ({progressPercent}%)</strong>
+  const details: [string, string, number][] = [
+    ['pending', '待处理', summary.pending], ['purchased', '买全', summary.purchased], ['partial', '少货', summary.partial],
+    ['unavailable', '无货', summary.unavailable], ['cancelled', '已取消', summary.cancelled],
+  ];
+  return <section className="tm-summary" aria-label="任务范围概览" data-complete={summary.total > 0 && progressPercent >= 100 || undefined}>
+    <div className="tm-summary-head">
+      <div className="tm-summary-progress">
+        <small className="tm-summary-eyebrow">进度</small>
+        <strong className="ui-num">
+          <span className="tm-summary-percent">{progressPercent}<span className="tm-summary-unit">%</span></span>
+          <span className="tm-summary-count">{summary.recorded}/{summary.total}</span>
+        </strong>
+      </div>
       <span className="tm-badge" data-warn={confirmed === undefined && summary.unassigned > 0 || undefined}>
         {confirmed === undefined ? `未指派 ${summary.unassigned}` : `已核对 ${confirmed}/${total}`}
       </span>
@@ -40,8 +50,12 @@ export function TaskManagementMobileSummary({ summary, progressPercent, confirme
         明细 <ChevronDown size={14} />
       </button>
     </div>
-    {expanded && <small className="ui-num">待处理 {summary.pending} · 买全 {summary.purchased} · 少货 {summary.partial} · 无货 {summary.unavailable} · 已取消 {summary.cancelled}
-      {budget.pending && ` · ${budget.pending}`}</small>}
+    {expanded && <ul className="tm-summary-detail ui-num" aria-label="状态明细">
+      {details.map(([key, label, value]) => <li key={key} data-status={key} data-zero={value === 0 || undefined}>
+        {label} <b>{value}</b>
+      </li>)}
+      {budget.pending && <li data-status="budget">{budget.pending}</li>}
+    </ul>}
   </section>;
 }
 
@@ -98,7 +112,7 @@ function TaskTouchRow({ task, selected, memberNames, review, activeTaskId, onTas
   const status = managedTaskStatus(task);
   const ids = state.assigneeIds ?? [];
   const confirmed = isTaskManagementConfirmed(review, state);
-  return <div className="tm-task" data-current={activeTaskId === row.taskId || undefined}>
+  return <div className="tm-task" data-current={activeTaskId === row.taskId || undefined} data-selected={selected.has(row.taskId) || undefined}>
     <label className="tm-check" data-stop-row>
       <input type="checkbox" aria-label={`选中 ${row.boothCode} · ${row.itemName}`} checked={selected.has(row.taskId)}
         onChange={event => onSelect([task], event.currentTarget.checked)} />
@@ -108,14 +122,14 @@ function TaskTouchRow({ task, selected, memberNames, review, activeTaskId, onTas
         <span className="task-management-status" data-status={status}>{statusLabels[status]}</span>
       </span>
       <span className="tm-item-meta">
-        <span className="ui-mono">{ledgerMoney(row.referenceUnitPriceMinor ?? null)} × {row.quantityRequested}</span>
+        <span className="tm-item-price ui-mono">{ledgerMoney(row.referenceUnitPriceMinor ?? null)} × {row.quantityRequested}</span>
         {ids.length ? <span className="task-management-assignees">
           {ids.slice(0, 2).map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
           {ids.length > 2 && <span>+{ids.length - 2}</span>}
-        </span> : '未指派'}
+        </span> : <span className="tm-item-unassigned">未指派</span>}
       </span>
     </button>
-    {review && <label className="tm-confirm" data-stop-row>
+    {review && <label className="tm-confirm" data-stop-row data-confirmed={confirmed || undefined}>
       <input type="checkbox" aria-label={`确认 ${row.itemName}`} checked={confirmed} onChange={event => onConfirm([task], event.currentTarget.checked)} />
       <span>{confirmed ? '已确认' : '未确认'}</span>
     </label>}
@@ -162,8 +176,8 @@ export function TaskManagementMobileList(props: ListProps) {
       const name = [hall.venueName, hall.name].filter(Boolean).join(' · ') || '未指定展厅';
       return <section key={hall.id} className="tm-hall">
         <header className="tm-hall-header">
-          <div><small>{dayLabel(day)} · {hall.count ? `${hall.count} 项商品` : hall.emptyStatus}</small>
-            <strong>{name}</strong>{hall.prefixes && <small className="ui-mono">摊位前缀 {hall.prefixes}</small>}
+          <div><small className="tm-hall-eyebrow">{dayLabel(day)} · {hall.count ? `${hall.count} 项商品` : hall.emptyStatus}</small>
+            <strong>{name}</strong>{hall.prefixes && <small className="tm-hall-prefixes ui-mono">摊位前缀 {hall.prefixes}</small>}
           </div>
           {canAddAtHall && location.booths.length > 0 && <Button scene="expressive" size="sm" variant="secondary"
             aria-label={`在${name}添加任务`} onClick={() => onAdd(location)}><Plus size={14} />任务</Button>}
@@ -180,10 +194,12 @@ export function TaskManagementMobileList(props: ListProps) {
             <header className="tm-booth-head">
               <button type="button" className="tm-booth-title" aria-pressed={active} onClick={() => onBooth(representative)}>
                 <span className="tm-booth-label"><strong className="task-management-group-code ui-mono">{code}</strong>
-                  {booth.boothName} {booth.joined && <span className="task-management-joined-tag">合摊</span>}
+                  {booth.boothName && <span className="tm-booth-name">{booth.boothName}</span>}
+                  {booth.joined && <span className="task-management-joined-tag">合摊</span>}
                   {booth.unmatched && <span className="task-management-group-warn">未匹配地图</span>}
                 </span>
-                <small>{booth.customers.length} 笔 · {booth.count} 项 · 已记录 {booth.recorded}/{booth.count}</small>
+                <small className="tm-booth-stats" data-done={booth.count > 0 && booth.recorded >= booth.count || undefined}>
+                  {booth.customers.length} 笔 · {booth.count} 项 · 已记录 {booth.recorded}/{booth.count}</small>
               </button>
               {url && <a href={url} target="_blank" rel="noopener noreferrer" className="tm-icon" aria-label={`打开 ${code} 摊位资讯链接`}
                 onClick={event => {

@@ -771,13 +771,13 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
 
     {(stale || (!busy && !!attempt.current?.completed.length)) && <div className="task-management-inline-error" role="status">
       <p>任务资料有更新。当前输入已保留。</p>
-      <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={rebase}>载入最新资料</Button>
+      <Button variant="ghost" size="sm" scene={mobileSheet.scene} disabled={busy} onClick={rebase}>载入最新资料</Button>
     </div>}
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     {/* ④ 底部操作栏 */}
-    <footer className="booth-edit-actions">
-      <Button variant="danger" size="sm" disabled={busy || stale} onClick={onDelete}>删除此任务…</Button>
-      <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy}
+    <footer className="booth-edit-actions" data-layout={mobileSheet.inSheet ? 'sheet' : 'desktop'}>
+      <Button variant="danger" size="sm" scene={mobileSheet.scene} disabled={busy || stale} onClick={onDelete}>删除此任务…</Button>
+      <Button type="submit" variant="primary" size="sm" scene={mobileSheet.scene} loading={busy}
         disabled={disabled || locked || busy || (!attempt.current && (stale || !changed || !!locationError || !!booth.nameChangeUnconfirmed || targetLocked))}>
         {busy ? '正在保存…' : inlineAddSubmitButtonLabel(hasEdits, appended.length)}
       </Button>

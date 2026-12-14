@@ -1177,90 +1177,8 @@
   }
 }
 
-@media (max-width: 760px) {
-  .map-management-header {
-    padding: 17px;
-  }
-
-  .map-management-columns {
-    display: block;
-    min-height: 0;
-  }
-
-  .map-management-column {
-    border-right: 0;
-    border-bottom: 1px solid var(--mm-line);
-    padding: 13px;
-  }
-
-  .map-management-column-heading {
-    padding: 0 4px 7px;
-  }
-
-  .map-management-navigation-list {
-    display: flex;
-    gap: 7px;
-    overflow-x: auto;
-    scroll-snap-type: x proximity;
-    padding: 3px 1px 5px;
-  }
-
-  .map-management-row {
-    width: auto;
-    flex: 0 0 min(210px, 80%);
-    border: 1px solid var(--mm-line);
-    min-height: 58px;
-    scroll-snap-align: start;
-  }
-
-  .map-management-halls .map-management-row {
-    flex-basis: 145px;
-  }
-
-  .map-management-unassigned {
-    width: auto;
-    display: inline-flex;
-    margin-top: 7px;
-    border: 1px solid var(--mm-line);
-    border-radius: var(--ui-r-sm);
-    padding: 9px 11px;
-    gap: 10px;
-  }
-
-  .map-management-main {
-    padding: 20px 17px;
-  }
-
-  .map-management-main-heading {
-    margin-bottom: 16px;
-  }
-
-  .map-management-column-subtitle {
-    padding: 0 4px 8px;
-  }
-
-  .map-management-geometry {
-    height: 130px;
-  }
-
-  .map-management-dialog {
-    padding: 19px;
-    width: calc(100vw - 24px);
-    max-height: calc(100dvh - 24px);
-  }
-
-  .map-management-permission {
-    padding: 12px 17px;
-  }
-
-  .map-management-tabs {
-    width: 100%;
-  }
-
-  .map-management-tabs button {
-    flex: 1;
-  }
-}
+/* Portrait / narrow layout (< 860px) lives at the end of this file so it
+   wins the cascade over the base rules declared below this point. */
 
 @media (max-width: 440px) {
   .map-management-template-grid .map-management-geometry {
@@ -1434,4 +1352,751 @@
   color: var(--mm-ink);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   Portrait / narrow (< 860px)
+   Desktop (>= 860px) keeps the 3-column grid; 860–1050px is handled by the
+   tablet block above. Everything here is scoped to < 860px.
+   ========================================================================== */
+@media (max-width: 859px) {
+  /* ---- Zero horizontal overflow ---------------------------------------- */
+  .map-management,
+  .map-management-columns,
+  .map-management-column,
+  .map-management-main,
+  .map-management-template,
+  .map-management-legacy-live-card {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .map-management-button,
+  .map-management-link {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  /* ---- Header: brand, day selector, mode tabs -------------------------- */
+  .map-management-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px 14px 12px;
+  }
+
+  .map-management-brand,
+  .map-management-brand > div {
+    min-width: 0;
+  }
+
+  .map-management-brand h2 {
+    font-size: 16px;
+  }
+
+  .map-management-brand p {
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .map-management-day-select {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 4px 4px 4px 12px;
+    border: 1px solid var(--mm-line);
+    border-radius: var(--ui-r-sm);
+    background-color: var(--mm-surface);
+    color: var(--ui-ink-secondary);
+    font-size: 12px;
+  }
+
+  .map-management-day-select select {
+    width: 100%;
+    min-width: 0;
+    height: 40px;
+    font-size: 13px;
+  }
+
+  .map-management-header > .map-management-muted {
+    padding: 0 2px;
+  }
+
+  .map-management-tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+
+  .map-management-tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+
+  .map-management-feedback,
+  .map-management-permission {
+    padding-inline: 14px;
+  }
+
+  /* ---- Venue / hall switcher strips ------------------------------------ */
+  .map-management-columns {
+    display: block;
+    min-height: 0;
+  }
+
+  .map-management-column {
+    border-right: 0;
+    border-bottom: 1px solid var(--mm-line);
+    padding: 12px 14px 10px;
+  }
+
+  .map-management-column-heading {
+    flex-wrap: nowrap;
+    min-height: 0;
+    padding: 0 0 8px;
+  }
+
+  .map-management-column-heading h3 {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    font-size: 13px;
+  }
+
+  .map-management-column-heading h3 span {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    margin-left: 6px;
+    border: 1px solid var(--mm-line);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--mm-surface);
+    color: var(--ui-ink-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  .map-management-heading-icons {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  .map-management-column-heading .map-management-heading-icons .map-management-icon {
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--ui-btn-secondary-border);
+    border-radius: var(--ui-r-sm);
+    background-color: var(--ui-btn-secondary-bg);
+  }
+
+  .map-management-column-heading .map-management-heading-icons .map-management-icon:disabled {
+    opacity: 0.45;
+  }
+
+  .map-management-navigation-list {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 2px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 3px 2px 4px;
+  }
+
+  .map-management-navigation-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .map-management-navigation-list .map-management-row {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: min(240px, 78vw);
+    min-width: 0;
+    min-height: 44px;
+    gap: 8px;
+    padding: 7px 12px;
+    border: 1px solid var(--mm-line);
+    border-radius: var(--ui-r-md);
+    background-color: var(--mm-panel);
+    scroll-snap-align: start;
+  }
+
+  .map-management-navigation-list .map-management-row > span {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+
+  .map-management-navigation-list .map-management-row strong {
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
+  }
+
+  .map-management-navigation-list .map-management-row > svg:first-child:not(:last-child) {
+    flex-shrink: 0;
+    color: var(--mm-muted);
+  }
+
+  /* Desktop trailing chevron is redundant on horizontal chips. */
+  .map-management-navigation-list .map-management-row > svg:last-child {
+    display: none;
+  }
+
+  .map-management-navigation-list .map-management-row:hover:not(:disabled) {
+    border-color: var(--mm-cell-line);
+  }
+
+  .map-management-navigation-list .map-management-row[aria-pressed='true'] {
+    border-color: var(--mm-accent);
+    background-color: var(--mm-soft);
+    color: var(--ui-accent-soft-fg);
+    box-shadow: inset 0 0 0 1px var(--mm-accent);
+  }
+
+  .map-management-navigation-list .map-management-row[aria-pressed='true'] > svg:first-child:not(:last-child) {
+    color: var(--mm-accent);
+  }
+
+  .map-management-navigation-list .map-management-row:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: -2px;
+  }
+
+  /* Hall status pill (activity view). */
+  .map-management-row .map-management-hall-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    justify-self: start;
+    width: fit-content;
+    max-width: 100%;
+    padding: 0 8px;
+    border: 1px solid var(--mm-line);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--mm-surface);
+    color: var(--ui-ink-secondary);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.7;
+    white-space: nowrap;
+  }
+
+  .map-management-row .map-management-hall-status::before {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: currentColor;
+  }
+
+  .map-management-row .map-management-hall-status[data-hall-status='published'] {
+    border-color: var(--ui-ok-border);
+    background-color: var(--ui-ok-bg);
+    color: var(--ui-ok-fg);
+  }
+
+  .map-management-row .map-management-hall-status[data-hall-status='draft'] {
+    border-color: var(--ui-warn-border);
+    background-color: var(--ui-warn-bg);
+    color: var(--ui-warn-fg);
+  }
+
+  /* Selected venue chip sits directly above; the venue subtitle is redundant. */
+  .map-management-halls .map-management-column-subtitle {
+    display: none;
+  }
+
+  .map-management-empty-copy {
+    padding: 6px 2px;
+  }
+
+  .map-management-empty-copy.map-management-removal-hint {
+    margin: 8px 0 2px;
+    padding: 7px 10px;
+    border: 1px solid var(--ui-warn-border);
+    border-radius: var(--ui-r-sm);
+    background-color: var(--ui-warn-bg);
+    color: var(--ui-warn-fg);
+    font-size: 11px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  .map-management-unassigned {
+    display: inline-flex;
+    width: auto;
+    max-width: 100%;
+    min-height: 44px;
+    margin-top: 8px;
+    padding: 8px 12px;
+    gap: 10px;
+    border: 1px solid var(--mm-line);
+    border-radius: var(--ui-r-md);
+  }
+
+  .map-management .map-management-chat-link {
+    margin: 10px 0 2px;
+    min-height: 38px;
+    padding: 0 14px;
+    border: 1px solid var(--ui-accent-soft-border);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--mm-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+
+  .map-management .map-management-chat-link:hover:not(:disabled) {
+    text-decoration: none;
+    border-color: var(--mm-accent);
+    color: var(--ui-accent-soft-fg);
+  }
+
+  /* ---- Current hall quick-action bar ----------------------------------- */
+  .map-management-hall-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px -14px -10px;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--ui-border-hairline);
+    background-color: var(--mm-surface);
+  }
+
+  .map-management-hall-actions:empty {
+    display: none;
+  }
+
+  .map-management .map-management-hall-actions .map-management-link {
+    flex: 1 1 auto;
+    min-height: 38px;
+    padding: 0 12px;
+    gap: 6px;
+    border: 1px solid var(--ui-btn-secondary-border);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--ui-btn-secondary-bg);
+    box-shadow: var(--ui-btn-secondary-shadow);
+    color: var(--mm-ink);
+    white-space: nowrap;
+  }
+
+  .map-management .map-management-hall-actions .map-management-link:hover:not(:disabled) {
+    text-decoration: none;
+    background-color: var(--ui-btn-secondary-hover-bg);
+    border-color: var(--ui-border-strong);
+    color: var(--mm-ink);
+  }
+
+  .map-management .map-management-hall-actions .map-management-link.is-lead {
+    border-color: var(--mm-accent);
+    background-color: var(--mm-accent);
+    color: var(--ui-accent-fg);
+  }
+
+  .map-management .map-management-hall-actions .map-management-link.is-lead:hover:not(:disabled) {
+    border-color: var(--ui-accent-hover);
+    background-color: var(--ui-accent-hover);
+    color: var(--ui-accent-fg);
+  }
+
+  .map-management .map-management-hall-actions .map-management-link.map-management-danger {
+    border-color: var(--ui-danger-border);
+    background-color: transparent;
+    box-shadow: none;
+    color: var(--ui-danger-fg);
+  }
+
+  .map-management .map-management-hall-actions .map-management-link.map-management-danger:hover:not(:disabled) {
+    background-color: var(--ui-danger-bg);
+    border-color: var(--ui-danger-border);
+    color: var(--ui-danger-fg);
+  }
+
+  /* ---- Main column: heading + action row ------------------------------- */
+  .map-management-main {
+    padding: 16px 14px 20px;
+  }
+
+  .map-management-main-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .map-management-main-heading > div:first-child {
+    min-width: 0;
+  }
+
+  .map-management-main-heading h3 {
+    font-size: 17px;
+  }
+
+  .map-management-main-heading > .map-management-actions {
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .map-management-main-heading > .map-management-actions:empty {
+    display: none;
+  }
+
+  .map-management-main-heading > .map-management-actions > .map-management-button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+
+  .map-management-main-heading > .map-management-actions > .map-management-icon {
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--ui-btn-secondary-border);
+    border-radius: var(--ui-r-sm);
+    background-color: var(--ui-btn-secondary-bg);
+    box-shadow: var(--ui-btn-secondary-shadow);
+  }
+
+  .map-management-geometry {
+    height: 130px;
+  }
+
+  /* ---- Template cards: copy hierarchy ---------------------------------- */
+  .map-management-template-grid {
+    gap: 12px;
+  }
+
+  .map-management-template-copy {
+    gap: 7px;
+    padding: 12px 13px 10px;
+  }
+
+  .map-management-template-copy strong {
+    font-size: 14px;
+    line-height: 1.35;
+  }
+
+  .map-management-template-meta {
+    gap: 6px;
+  }
+
+  .map-management-template-meta .map-management-meta-chip {
+    padding: 1px 8px;
+    font-size: 11px;
+  }
+
+  .map-management-template-copy small.map-management-template-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    justify-self: start;
+    max-width: 100%;
+    padding: 3px 9px;
+    border: 1px solid var(--ui-ok-border);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--ui-ok-bg);
+    color: var(--ui-ok-fg);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.5;
+  }
+
+  .map-management-template-copy small.map-management-template-live::before {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: currentColor;
+  }
+
+  .map-management-template-copy small.map-management-template-live.is-stale {
+    border-color: var(--ui-warn-border);
+    background-color: var(--ui-warn-bg);
+    color: var(--ui-warn-fg);
+  }
+
+  /* ---- Unsynced edit / revision banner: copy above a full-width button --- */
+  .map-management-template-update,
+  .map-management-template-update.is-activity-sync {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 6px 9px;
+    padding: 11px 13px 12px;
+  }
+
+  .map-management-template-update strong {
+    font-size: 13px;
+  }
+
+  .map-management-template-update small {
+    font-size: 11px;
+  }
+
+  .map-management-template-update > .map-management-button,
+  .map-management-template-update.is-activity-sync > .map-management-button {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    min-height: 40px;
+    margin-top: 4px;
+    padding: 8px 14px;
+    font-size: 12px !important;
+  }
+
+  /* ---- Template action bar: applied / activity cards ------------------- */
+  .map-management-template-actions:not(.is-single-row) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+    padding: 10px 12px 12px;
+  }
+
+  .map-management .map-management-template-actions:not(.is-single-row) .map-management-link {
+    min-height: 38px;
+    padding: 0 12px;
+    gap: 5px;
+    border: 1px solid var(--ui-btn-secondary-border);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--ui-btn-secondary-bg);
+    color: var(--mm-ink);
+    white-space: nowrap;
+  }
+
+  .map-management .map-management-template-actions:not(.is-single-row) .map-management-link:first-child {
+    border-color: var(--ui-accent-soft-border);
+    background-color: var(--mm-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+
+  .map-management .map-management-template-actions:not(.is-single-row) .map-management-link:hover:not(:disabled) {
+    text-decoration: none;
+    border-color: var(--ui-border-strong);
+  }
+
+  .map-management .map-management-template-actions:not(.is-single-row) .map-management-link.is-delete {
+    padding: 0 12px;
+    border-color: var(--ui-danger-border);
+    background-color: transparent;
+    color: var(--ui-danger-fg);
+  }
+
+  .map-management .map-management-template-actions:not(.is-single-row) .map-management-link.is-delete:hover:not(:disabled) {
+    background-color: var(--ui-danger-bg);
+    border-color: var(--ui-danger-border);
+  }
+
+  /* Apply button is always the trailing action: full-width primary row. */
+  .map-management-template-actions:not(.is-single-row) > .map-management-button:last-child {
+    flex: 1 1 100%;
+    margin-left: 0;
+    min-height: 40px;
+    border-color: var(--mm-accent);
+    background-color: var(--mm-accent);
+    color: var(--ui-accent-fg);
+  }
+
+  .map-management-template-actions:not(.is-single-row) > .map-management-button:last-child:hover:not(:disabled) {
+    border-color: var(--ui-accent-hover);
+    background-color: var(--ui-accent-hover);
+    color: var(--ui-accent-fg);
+  }
+
+  /* ---- Template action bar: team library cards (single row) ------------ */
+  .map-management-template-actions.is-single-row {
+    gap: 8px;
+    padding: 2px 12px 12px;
+  }
+
+  .map-management-template-actions.is-single-row .map-management-template-preview-icon {
+    width: 38px;
+    height: 38px;
+    border-color: var(--ui-btn-secondary-border);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--ui-btn-secondary-bg);
+  }
+
+  .map-management .map-management-template-actions.is-single-row .map-management-link {
+    min-height: 38px;
+    padding: 0 10px;
+    border-radius: var(--ui-r-pill);
+  }
+
+  .map-management .map-management-template-actions.is-single-row .map-management-link:hover:not(:disabled) {
+    text-decoration: none;
+    background-color: var(--mm-soft);
+  }
+
+  .map-management .map-management-template-actions.is-single-row .map-management-link.is-delete:hover:not(:disabled) {
+    background-color: var(--ui-danger-bg);
+  }
+
+  .map-management-template-actions.is-single-row .map-management-button {
+    min-height: 38px;
+    padding: 0 14px;
+    border-color: var(--mm-accent);
+    background-color: var(--mm-accent);
+    color: var(--ui-accent-fg);
+  }
+
+  .map-management-template-actions.is-single-row .map-management-button:hover:not(:disabled) {
+    border-color: var(--ui-accent-hover);
+    background-color: var(--ui-accent-hover);
+    color: var(--ui-accent-fg);
+  }
+
+  /* ---- Legacy (pre-decouple) live map card ----------------------------- */
+  .map-management-legacy-live-card {
+    gap: 10px;
+    padding: 13px;
+  }
+
+  .map-management-legacy-live-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .map-management-legacy-live-head strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .map-management-legacy-live-badges .map-management-revision-label {
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  .map-management-legacy-live-actions {
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--ui-border-hairline);
+  }
+
+  .map-management .map-management-legacy-live-actions .map-management-link {
+    flex: 1 1 auto;
+    min-height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--ui-btn-secondary-border);
+    border-radius: var(--ui-r-pill);
+    background-color: var(--ui-btn-secondary-bg);
+    color: var(--mm-ink);
+    white-space: nowrap;
+  }
+
+  .map-management .map-management-legacy-live-actions .map-management-link:first-child {
+    border-color: var(--mm-accent);
+    background-color: var(--mm-accent);
+    color: var(--ui-accent-fg);
+  }
+
+  .map-management .map-management-legacy-live-actions .map-management-link:hover:not(:disabled) {
+    text-decoration: none;
+    border-color: var(--ui-border-strong);
+  }
+
+  .map-management .map-management-legacy-live-actions .map-management-link:first-child:hover:not(:disabled) {
+    border-color: var(--ui-accent-hover);
+    background-color: var(--ui-accent-hover);
+    color: var(--ui-accent-fg);
+  }
+
+  /* ---- Dialogs --------------------------------------------------------- */
+  .map-management-dialog {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 19px;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}
+
+/* Coarse pointers keep the existing 44px touch contract on pill controls. */
+@media (max-width: 859px) and (pointer: coarse) {
+  /* Selectors mirror (or exceed) the specificity of the narrow rules above. */
+  .map-management .map-management-hall-actions .map-management-link,
+  .map-management .map-management-template-actions:not(.is-single-row) .map-management-link,
+  .map-management .map-management-template-actions.is-single-row .map-management-link,
+  .map-management .map-management-legacy-live-actions .map-management-link,
+  .map-management .map-management-chat-link,
+  .map-management .map-management-template-actions:not(.is-single-row) > .map-management-button:last-child,
+  .map-management .map-management-template-actions.is-single-row .map-management-button,
+  .map-management .map-management-template-update > .map-management-button,
+  .map-management-main-heading > .map-management-actions > .map-management-button {
+    min-height: 44px;
+  }
+
+  .map-management-template-actions.is-single-row .map-management-template-preview-icon,
+  .map-management-main-heading > .map-management-actions > .map-management-icon {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Very narrow phones: let the single-row library actions wrap gracefully. */
+@media (max-width: 399px) {
+  .map-management-template-actions.is-single-row {
+    flex-wrap: wrap;
+  }
+
+  .map-management-template-actions.is-single-row .map-management-button {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .map-management-main-heading > .map-management-actions > .map-management-button {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 519px) {
+  .map-management-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    padding: 16px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    border-radius: var(--ui-r-lg);
+  }
+
+  .map-management-dialog-heading {
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .map-management-dialog-actions {
+    gap: 8px;
+    margin-top: 16px;
+    padding-top: 14px;
+  }
+
+  .map-management-dialog-actions > * {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .map-management-dialog-actions .map-management-dialog-delete {
+    flex-basis: 100%;
+    margin-right: 0;
+  }
+
+  .map-management-picker-options {
+    max-height: 55dvh;
+  }
 }

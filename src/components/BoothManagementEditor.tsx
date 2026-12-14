@@ -750,7 +750,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
 
     <div className="booth-edit-demand-header">
       <h3>客户需求</h3>
-      {onAddDemand && <Button variant="tonal" size="sm" scene="crisp" disabled={navigationDisabled} onClick={onAddDemand}>
+      {onAddDemand && <Button variant="tonal" size="sm" scene={mobileSheet.scene} disabled={navigationDisabled} onClick={onAddDemand}>
         <Plus size={14} aria-hidden="true" />为此摊位添加客户需求
       </Button>}
     </div>
@@ -809,9 +809,9 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     </div>}
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     {saved && <p className="task-management-success" role="status">已保存摊位修改。</p>}
-    <footer className="booth-edit-actions">
-      <Button variant="danger" size="sm" disabled={busy || stale} onClick={() => onDelete(tasks)}>删除此摊位全部任务…</Button>
-      <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy}
+    <footer className="booth-edit-actions" data-layout={mobileSheet.inSheet ? 'sheet' : 'desktop'}>
+      <Button variant="danger" size="sm" scene={mobileSheet.scene} disabled={busy || stale} onClick={() => onDelete(tasks)}>删除此摊位全部任务…</Button>
+      <Button type="submit" variant="primary" size="sm" scene={mobileSheet.scene} loading={busy}
         disabled={!canEdit || busy || conflict || (!dirty && !attempted.current) || (stale && !attempted.current)}>
         {busy ? '正在保存…' : '保存摊位修改'}
       </Button>

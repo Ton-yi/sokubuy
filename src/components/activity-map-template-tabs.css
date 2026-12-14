@@ -84,3 +84,51 @@
 .activity-map-template-hint > span {
   min-width: 0;
 }
+
+/* Portrait / narrow (< 860px): two evenly balanced, thumb-sized tabs. */
+@media (max-width: 859px) {
+  .activity-map-template-tabs {
+    gap: 0;
+    min-width: 0;
+    margin-bottom: 12px;
+  }
+
+  .activity-map-template-tabs > button {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    min-height: 44px;
+    padding: 8px 6px;
+    margin-bottom: -1px;
+    border-bottom-width: 2px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .activity-map-template-tabs > button > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .activity-map-template-tabs > button[aria-selected='true'] {
+    border-bottom-color: var(--ui-accent);
+    color: var(--ui-accent-soft-fg);
+  }
+
+  .activity-map-template-tab-count {
+    flex: none;
+  }
+
+  .activity-map-template-hint {
+    align-items: flex-start;
+    gap: 6px;
+    margin-bottom: 10px;
+    padding: 7px 10px;
+    font-size: 11px;
+  }
+
+  .activity-map-template-hint > svg {
+    margin-top: 2px;
+  }
+}

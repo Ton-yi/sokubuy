@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown, ArrowUp, BookmarkCheck, Clock, GripVertical, ListOrdered, LoaderCircle, Lock, PanelBottom, Plus,
+  ArrowDown, ArrowUp, BookmarkCheck, Clock, Eye, GripVertical, ListOrdered, LoaderCircle, Lock, PanelBottom, Plus,
   RotateCw, Smartphone, TriangleAlert, Vibrate,
 } from 'lucide-react';
 import {
   alignFieldClock,
+  canHideFieldTab,
   defaultFieldPreferences,
   DEFAULT_FIELD_REMINDER,
   FIELD_REMINDER_MINUTES,
   FIELD_TAB_LABELS,
-  requiredFieldTab,
+  resolveVisibleFieldTab,
+  setFieldTabVisibility,
   type FieldPreferencesValue,
   type FieldTab,
   type FieldTimeStep,
@@ -17,6 +19,7 @@ import {
 import FieldMarkCommandSettings, { clearRetainedMarkCommandDrafts } from './FieldMarkCommandSettings.tsx';
 import { FieldTimeWheel, Wheel } from './FieldPreferences.tsx';
 import { DetailOrderSetting } from './FieldDetailSections.tsx';
+import { FieldDetailPreviewSheet } from './FieldDetailPreviewSheet.tsx';
 import { FieldReorderList } from './FieldReorderList.tsx';
 import {
   PillToggle,
@@ -39,44 +42,54 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
   function resetToDefault() {
     onChange(v => ({ ...v, nav: defaults.nav.map(entry => ({ ...entry })), rotate: defaults.rotate, shake: defaults.shake }));
   }
+  const visibleCount = preferences.nav.filter(row => row.visible).length;
   function setNav(next: FieldPreferencesValue['nav']) {
-    onChange(v => ({ ...v, nav: next,
-      deferral: next.some(row => row.tab === v.deferral.trigger.tab && row.visible) ? v.deferral
-        : { ...v.deferral, trigger: { ...v.deferral.trigger, tab: 'tasks' } } }));
+    onChange(v => {
+      if (next.some(row => row.tab === v.deferral.trigger.tab && row.visible)) return { ...v, nav: next };
+      const tab = resolveVisibleFieldTab(next, 'tasks');
+      const gesture: 'double' | 'hold' = tab === 'map' ? 'hold' : v.deferral.trigger.gesture;
+      return { ...v, nav: next, deferral: { ...v.deferral, trigger: { tab, gesture } } };
+    });
   }
   return <div className="field-settings-subpage">
     <SectionCard title="底部菜单" icon={<PanelBottom {...sectionIcon} />}>
-      <p className="field-settings-hint">拖动左侧手柄调整顺序，右侧开关控制该选项卡是否显示。</p>
+      <p className="field-settings-hint">拖动左侧手柄调整顺序，右侧开关控制该选项卡是否显示（至少保留 1 个可见主分页）。</p>
       <FieldReorderList<{ tab: FieldTab; visible: boolean }>
         items={preferences.nav}
         ariaLabel="底部菜单"
         getKey={item => item.tab}
         getLabel={item => FIELD_TAB_LABELS[item.tab]}
         onReorder={setNav}
-        renderRow={(item, _index, { gripProps, moveUp, moveDown, isFirst, isLast }) => <>
-          <button {...gripProps} className="field-reorder-grip">
-            <GripVertical size={16} aria-hidden="true" />
-          </button>
-          <span className="field-reorder-label">
-            {FIELD_TAB_LABELS[item.tab]}
-            {requiredFieldTab(item.tab) && <span className="field-settings-required-badge" title="此选项卡必须显示">
-              <Lock size={10} strokeWidth={2.5} aria-hidden="true" />必显
-            </span>}
-          </span>
-          <label className="field-reorder-visibility">
-            <input type="checkbox" role="switch" aria-label={'显示' + FIELD_TAB_LABELS[item.tab]}
-              checked={item.visible} disabled={requiredFieldTab(item.tab)}
-              onChange={event => {
-                const visible = event.currentTarget.checked;
-                setNav(preferences.nav.map(row => row.tab === item.tab ? { ...row, visible } : row));
-              }} />
-          </label>
-          <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[item.tab]}上移`}
-            disabled={isFirst} onClick={moveUp}><ArrowUp size={16} /></button>
-          <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[item.tab]}下移`}
-            disabled={isLast} onClick={moveDown}><ArrowDown size={16} /></button>
-        </>}
+        renderRow={(item, _index, { gripProps, moveUp, moveDown, isFirst, isLast }) => {
+          const isLastVisible = item.visible && !canHideFieldTab(preferences.nav, item.tab);
+          return <>
+            <button {...gripProps} className="field-reorder-grip">
+              <GripVertical size={16} aria-hidden="true" />
+            </button>
+            <span className="field-reorder-label">
+              {FIELD_TAB_LABELS[item.tab]}
+              {isLastVisible && <span className="field-settings-required-badge" title="至少需保留 1 个可见主分页">
+                <Lock size={10} strokeWidth={2.5} aria-hidden="true" />至少保留1项
+              </span>}
+            </span>
+            <label className="field-reorder-visibility">
+              <input type="checkbox" role="switch" aria-label={'显示' + FIELD_TAB_LABELS[item.tab]}
+                checked={item.visible} disabled={isLastVisible}
+                onChange={event => {
+                  const visible = event.currentTarget.checked;
+                  setNav(setFieldTabVisibility(preferences.nav, item.tab, visible));
+                }} />
+            </label>
+            <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[item.tab]}上移`}
+              disabled={isFirst} onClick={moveUp}><ArrowUp size={16} /></button>
+            <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[item.tab]}下移`}
+              disabled={isLast} onClick={moveDown}><ArrowDown size={16} /></button>
+          </>;
+        }}
       />
+      {visibleCount === 1 && <p className="field-settings-hint" role="status">
+        当前仅剩 1 个可见主分页，需先开启其他选项卡后才可隐藏此项。
+      </p>}
     </SectionCard>
     <SectionCard title="设备操作" icon={<Smartphone {...sectionIcon} />}>
       <PillToggle label="旋转设备时切换地图和待办" icon={<RotateCw {...rowIcon} />} checked={preferences.rotate}
@@ -89,12 +102,18 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
   </div>;
 }
 
-export function DetailOrderSubpage({ preferences, onChange }: FieldSettingsProps) {
+export function DetailOrderSubpage({ preferences, onChange, navigation }: FieldSettingsProps) {
   const defaults = useMemo(() => defaultFieldPreferences(), []);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const previewOpenerRef = useRef<HTMLButtonElement | null>(null);
   const isDefault = JSON.stringify([preferences.detailOrder, preferences.hiddenDetailSections])
     === JSON.stringify([defaults.detailOrder, defaults.hiddenDetailSections]);
   return <div className="field-settings-subpage">
-    <SectionCard title="任务详情区块顺序" icon={<ListOrdered {...sectionIcon} />}>
+    <SectionCard title="任务详情区块顺序" icon={<ListOrdered {...sectionIcon} />}
+      badge={<button ref={previewOpenerRef} type="button" className="field-settings-preview-trigger"
+        aria-haspopup="dialog" aria-expanded={previewOpen} onClick={() => setPreviewOpen(true)}>
+        <Eye size={14} strokeWidth={2.25} aria-hidden="true" />简易预览
+      </button>}>
       <p className="field-settings-hint">拖动左侧手柄调整顺序，右侧开关控制该区块是否显示。</p>
       <DetailOrderSetting value={preferences.detailOrder} hidden={preferences.hiddenDetailSections}
         onChange={detailOrder => onChange(v => ({ ...v, detailOrder }))}
@@ -103,6 +122,9 @@ export function DetailOrderSubpage({ preferences, onChange }: FieldSettingsProps
     </SectionCard>
     <ResetFooter disabled={isDefault}
       onClick={() => onChange(v => ({ ...v, detailOrder: [...defaults.detailOrder], hiddenDetailSections: [...defaults.hiddenDetailSections] }))} />
+    <FieldDetailPreviewSheet open={previewOpen} onClose={() => setPreviewOpen(false)}
+      detailOrder={preferences.detailOrder} hiddenDetailSections={preferences.hiddenDetailSections}
+      navigation={navigation} restoreTo={previewOpenerRef.current} />
   </div>;
 }
 
@@ -110,7 +132,24 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
   const defaults = useMemo(() => defaultFieldPreferences().deferral, []);
   const { deferral } = preferences;
   const visibleTabs = preferences.nav.filter(row => row.visible).map(row => row.tab);
-  const isDefault = JSON.stringify(deferral) === JSON.stringify(defaults);
+  const effectiveTriggerTab = visibleTabs.includes(deferral.trigger.tab)
+    ? deferral.trigger.tab
+    : resolveVisibleFieldTab(preferences.nav, deferral.trigger.tab);
+  const effectiveTriggerGesture: 'double' | 'hold' =
+    effectiveTriggerTab === 'map' ? 'hold' : deferral.trigger.gesture;
+  const effectiveDefaultTab = resolveVisibleFieldTab(preferences.nav, defaults.trigger.tab);
+  const effectiveDefaults = useMemo(() => ({
+    ...defaults,
+    trigger: {
+      tab: effectiveDefaultTab,
+      gesture: effectiveDefaultTab === 'map' ? 'hold' as const : defaults.trigger.gesture,
+    },
+    reminderTemplate: DEFAULT_FIELD_REMINDER,
+  }), [defaults, effectiveDefaultTab]);
+  const isDefault = JSON.stringify({
+    ...deferral,
+    trigger: { tab: effectiveTriggerTab, gesture: effectiveTriggerGesture },
+  }) === JSON.stringify(effectiveDefaults);
 
   function update(partial: Partial<typeof deferral>) {
     onChange(v => ({ ...v, deferral: { ...v.deferral, ...partial } }));
@@ -126,20 +165,20 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
         <p className="field-settings-hint">也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。</p>
         <SegmentedRow<FieldTab>
           label="打开与退出滞后列表的按钮"
-          value={deferral.trigger.tab}
+          value={effectiveTriggerTab}
           options={visibleTabs}
           labels={FIELD_TAB_LABELS}
           onChange={tab => update({ trigger: { tab, gesture: tab === 'map' ? 'hold' : deferral.trigger.gesture } })}
         />
         <SegmentedRow<'double' | 'hold'>
           label="打开与退出方式"
-          value={deferral.trigger.gesture}
-          options={deferral.trigger.tab === 'map' ? ['hold'] : ['hold', 'double']}
+          value={effectiveTriggerGesture}
+          options={effectiveTriggerTab === 'map' ? ['hold'] : ['hold', 'double']}
           labels={{ hold: '长按', double: '双击' }}
-          disabled={deferral.trigger.tab === 'map'}
-          onChange={gesture => update({ trigger: { ...deferral.trigger, gesture } })}
+          disabled={effectiveTriggerTab === 'map'}
+          onChange={gesture => update({ trigger: { tab: effectiveTriggerTab, gesture } })}
         />
-        {deferral.trigger.tab === 'map' && <p className="field-settings-hint">地图标签页仅支持长按触发。</p>}
+        {effectiveTriggerTab === 'map' && <p className="field-settings-hint">地图标签页仅支持长按触发。</p>}
         <SegmentedRow<string>
           label="时间刻度"
           value={String(deferral.timeStep)}
@@ -193,8 +232,7 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
         </div>
       </>}
     </SectionCard>
-    <ResetFooter disabled={isDefault} onClick={() => onChange(v => ({ ...v,
-      deferral: { ...defaults, reminderTemplate: DEFAULT_FIELD_REMINDER } }))} />
+    <ResetFooter disabled={isDefault} onClick={() => onChange(v => ({ ...v, deferral: effectiveDefaults }))} />
   </div>;
 }
 

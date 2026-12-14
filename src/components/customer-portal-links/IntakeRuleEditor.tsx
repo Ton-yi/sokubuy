@@ -6,7 +6,7 @@ import { toChildExpiryDbFields } from '../../lib/frosted-datetime-model.ts';
 import { IntakeQuotaField, IntakeVerificationField } from '../CustomerPortalIntakeManager.tsx';
 import { SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
 import { normalizeNoticeInput, toNoticeInput, summarizeNoticeShort } from './model.ts';
-import { AccessControl } from './controls.tsx';
+import { AccessControl, OverrideGroupHead } from './controls.tsx';
 import { policyForSubmit, FieldPolicyEditor } from './FieldPolicyEditor.tsx';
 import { useDraftNoticeImages, NoticeEditor } from './NoticeEditor.tsx';
 import { type LinkEditorProps, activeGrants, groupTitles, ModeControl, ChatRoomEditor } from './rule-model.tsx';
@@ -40,6 +40,13 @@ export function IntakeRuleEditor({
   const grants = rules.chatMode === 'custom' ? rules.grants : activeGrants(defaults.defaultChatPermissions, chatRooms);
   const childDb = toChildExpiryDbFields(rules.childExpiry);
   const isPureInherit = isIntakeFormPureInherit(rules, defaults);
+  // Override markers drive the "inherit" (quiet) vs. "custom" (accent rail) section treatment.
+  const accessCustom = rules.accessMode !== defaults.defaultAccessMode;
+  const realtimeCustom = supportsStage8fControls && (rules.realtime !== null || rules.cutoff);
+  const displayCustom = rules.showTeamName || !rules.showEventName;
+  const customCount = [realtimeCustom, rules.policyMode === 'custom', rules.noticeMode === 'custom', displayCustom,
+    rules.chatMode === 'custom'].filter(Boolean).length;
+  const overrideTone = (custom: boolean) => (custom ? 'custom' : 'inherit');
 
   const applyProfile = (profile: CustomerPortalProfile) => {
     let adapted = false;
@@ -82,6 +89,7 @@ export function IntakeRuleEditor({
 
   return (
     <div className="portal-intake-fields portal-intake-fields--compact">
+      <div className="portal-page__rule-group" data-group="basic">
       <div className="portal-intake-top-row">
         <div className="portal-intake-field">
           <label className="portal-intake-label" htmlFor={`${id}-intake-label`}>母链接备注名称（选填）</label>
@@ -152,8 +160,7 @@ export function IntakeRuleEditor({
         idPrefix={`${id}-intake-verify`}
       />
 
-      <div className="portal-page__flat-sections">
-          <section className="portal-page__flat-section">
+          <section className="portal-page__flat-section" data-override={overrideTone(accessCustom)}>
             <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
             <AccessControl
               value={rules.accessMode}
@@ -200,9 +207,13 @@ export function IntakeRuleEditor({
             </div>
             </div>
           </section>
+      </div>
 
+      <div className="portal-page__rule-group" data-group="advanced" role="group" aria-labelledby={`${id}-advanced-title`}>
+        <OverrideGroupHead id={`${id}-advanced-title`} customCount={customCount} />
+        <div className="portal-page__flat-sections">
           {supportsStage8fControls && (
-            <section className="portal-page__flat-section">
+            <section className="portal-page__flat-section" data-override={overrideTone(realtimeCustom)}>
               <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
               <div className="portal-page__realtime-row">
                 <SegmentedControl<'inherit' | 'allow' | 'block'>
@@ -241,7 +252,7 @@ export function IntakeRuleEditor({
             </section>
           )}
 
-          <section className="portal-page__flat-section">
+          <section className="portal-page__flat-section" data-override={overrideTone(rules.policyMode === 'custom')}>
             <div className="portal-page__flat-section-head">
               <h3>{groupTitles.fields}</h3>
               <ModeControl
@@ -275,7 +286,7 @@ export function IntakeRuleEditor({
             )}
           </section>
 
-          <section className="portal-page__flat-section">
+          <section className="portal-page__flat-section" data-override={overrideTone(rules.noticeMode === 'custom')}>
             <div className="portal-page__flat-section-head">
               <h3>{groupTitles.notice}</h3>
               <ModeControl
@@ -333,7 +344,7 @@ export function IntakeRuleEditor({
             )}
           </section>
 
-          <section className="portal-page__flat-section portal-intake-display-section">
+          <section className="portal-page__flat-section portal-intake-display-section" data-override={overrideTone(displayCustom)}>
             <div className="portal-page__flat-section-head"><h3>公开招单页显示信息</h3></div>
             <div className="portal-intake-display-toggles">
               <label
@@ -379,7 +390,7 @@ export function IntakeRuleEditor({
             </div>
           </section>
 
-          <section className="portal-page__flat-section">
+          <section className="portal-page__flat-section" data-override={overrideTone(rules.chatMode === 'custom')}>
             <div className="portal-page__flat-section-head">
               <h3>{groupTitles.chat}</h3>
               <ModeControl
@@ -404,6 +415,7 @@ export function IntakeRuleEditor({
             )}
           </section>
         </div>
+      </div>
     </div>
   );
 }

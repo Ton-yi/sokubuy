@@ -11,9 +11,12 @@ html[data-ui-scene='crisp'] body {
   color: var(--ui-ink);
 }
 
-/* Uniformly block horizontal browser back/forward overscroll when the workspace shell is active */
+/* Uniformly block horizontal browser back/forward overscroll when the workspace shell is active.
+   The outer viewport is locked so only `.ws-body-scroll` scrolls and `.ws-topbar` stays pinned. */
 html:has(.ws-shell),
 body:has(.ws-shell) {
+  height: 100%;
+  overflow: hidden;
   overscroll-behavior-x: none;
 }
 
@@ -33,7 +36,9 @@ body:has(.ws-shell) {
   position: relative;
   display: grid;
   grid-template-columns: var(--ui-sidebar-width) minmax(0, 1fr);
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   background-color: var(--ui-canvas);
   color: var(--ui-ink);
   overscroll-behavior-x: none;
@@ -71,9 +76,15 @@ body:has(.ws-shell) {
   overflow-y: auto;
   overscroll-behavior: contain;
   overscroll-behavior-x: none;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   min-width: 0;
   transition: padding var(--ui-dur-base) var(--ui-ease-spring),
     background-color var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.ws-sidebar::-webkit-scrollbar {
+  display: none;
 }
 
 .ws-shell[data-sidebar-collapsed='true'] .ws-sidebar {
@@ -534,15 +545,20 @@ body:has(.ws-shell) {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
   background-color: var(--ui-canvas);
   overscroll-behavior-x: none;
 }
 
+/* Topbar is a non-shrinking flex row above `.ws-body-scroll`, so it never scrolls away. */
 .ws-topbar {
   position: sticky;
   top: 0;
   z-index: 20;
+  flex-shrink: 0;
   min-height: var(--ui-topbar-height);
   padding: 10px 20px;
   display: flex;
@@ -813,6 +829,40 @@ body:has(.ws-shell) {
 
 .ws-topbar-field-cta {
   display: none;
+}
+
+/* Dedicated full-width vertical scrollport below the pinned topbar (scrollbar hidden). */
+.ws-body-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ws-body-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Child sticky offsets: the scrollport already starts below the topbar,
+   so subpages no longer need to offset by the topbar height. */
+.ws-main .ws-body-scroll .field-activity-log {
+  --fal-sticky-top: 0px;
+}
+
+.ws-body-scroll .tm-hall-header {
+  top: 0;
+}
+
+.ws-body-scroll .desktop-ledger-queue,
+.ws-body-scroll .desktop-ledger-detail {
+  top: 14px;
 }
 
 /* Workspace Body */

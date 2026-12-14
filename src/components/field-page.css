@@ -96,3 +96,7 @@ html[data-ui-scene='expressive'] body { background-color:var(--ui-canvas);color:
 .field-rehearsal > .field-bottom-nav { z-index: 52; }
 .field-sheet[data-sheet-motion='dragging'] .field-sheet-handle { width:40px;background:var(--ui-border-strong); }
 .field-sheet-head-actions { display:inline-flex;align-items:center;gap:8px;flex-shrink:0; }
+/* ── C2-5 touch consistency: nav and sheet header buttons share one tap treatment ── */
+.field-bottom-nav button { -webkit-tap-highlight-color:transparent;transition:background-color 140ms ease,color 140ms ease; }
+.field-sheet-grip>header .field-icon-button { flex:none;-webkit-tap-highlight-color:transparent; }
+@media(prefers-reduced-motion:reduce) { .field-bottom-nav button { transition:none; } }

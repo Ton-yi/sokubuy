@@ -437,8 +437,11 @@ export function EventSettingsPanel({
             setSourceProfileName(profile?.name ?? null);
           }} />
         <div className="portal-page__settings-groups">
-          <section className="portal-page__flat-section">
-            <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
+          <section className="portal-page__flat-section" data-group="basic">
+            <div className="portal-page__flat-section-head">
+              <h3>{groupTitles.access}</h3>
+              <span className="portal-page__flat-section-kicker">新链接默认值</span>
+            </div>
             <div className="portal-page__access-fields">
               <AccessControl
                 value={accessMode}
@@ -562,7 +565,7 @@ export function EventSettingsPanel({
                   </span>
                 </label>
               </div>
-            ) : <small>当前服务版本尚未开放即时直通与截单设置。</small>}
+            ) : <small className="portal-page__hint">当前服务版本尚未开放即时直通与截单设置。</small>}
           </section>
           <section className="portal-page__flat-section">
             <div className="portal-page__flat-section-head"><h3>{groupTitles.fields}</h3></div>
@@ -592,7 +595,7 @@ export function EventSettingsPanel({
             </section>
             <section className="portal-page__flat-section">
               <div className="portal-page__flat-section-head"><h3>{groupTitles.chat}</h3></div>
-              {!supportsStage8mControls && <small>当前版本仅支持在单条链接中调整聊天室授权。</small>}
+              {!supportsStage8mControls && <small className="portal-page__hint">当前版本仅支持在单条链接中调整聊天室授权。</small>}
               <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
                 disabled={busy || !supportsStage8mControls} />
             </section>
@@ -617,7 +620,7 @@ export function EventSettingsPanel({
         </p>
       )}
 
-      <div className="portal-page__settings-footer">
+      <div className="portal-page__settings-footer" data-dirty={isDirty || undefined}>
         <div className="portal-page__settings-status" role="status">
           {isDirty ? (
             <span className="portal-page__dirty-dot">有尚未保存的更改</span>

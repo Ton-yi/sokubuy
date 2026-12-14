@@ -114,8 +114,33 @@ const sides = ['left', 'right'] as const;
 const timeSteps = [5, 10, 15] as const;
 export const DEFAULT_FIELD_REMINDER = '{booth} · {time} 的滞后任务到了';
 
-export function requiredFieldTab(tab: FieldTab) {
-  return tab === 'map' || tab === 'tasks';
+/**
+ * Kept for compatibility with older callers. No tab is permanently locked any more;
+ * instead at least one main tab must stay visible (see {@link canHideFieldTab}).
+ */
+export function requiredFieldTab(_tab: FieldTab): boolean {
+  return false;
+}
+
+type FieldNavEntry = { tab: FieldTab; visible: boolean };
+
+/** A visible tab may be hidden only while another main tab remains visible. */
+export function canHideFieldTab(nav: readonly FieldNavEntry[], tab: FieldTab): boolean {
+  const entry = nav.find(row => row.tab === tab);
+  if (!entry?.visible) return true;
+  return nav.filter(row => row.visible).length > 1;
+}
+
+/** Updates one tab's visibility; hiding the last visible main tab is ignored. */
+export function setFieldTabVisibility(nav: readonly FieldNavEntry[], tab: FieldTab, visible: boolean): FieldNavEntry[] {
+  if (!visible && !canHideFieldTab(nav, tab)) return nav.map(row => ({ ...row }));
+  return nav.map(row => row.tab === tab ? { ...row, visible } : { ...row });
+}
+
+/** Returns the preferred tab when visible, otherwise the first visible tab, finally `'tasks'`. */
+export function resolveVisibleFieldTab(nav: readonly FieldNavEntry[], preferred: FieldTab): FieldTab {
+  if (nav.some(row => row.tab === preferred && row.visible)) return preferred;
+  return nav.find(row => row.visible)?.tab ?? 'tasks';
 }
 
 function defaultTaskPreferences(): FieldTaskPreferences {
@@ -228,9 +253,12 @@ function readNav(value: unknown, defaults: FieldPreferencesValue['nav']) {
   for (const item of value) {
     const entry = object(item);
     if (!allowed(entry.tab, tabs) || nav.some(row => row.tab === entry.tab)) continue;
-    nav.push({ tab: entry.tab, visible: requiredFieldTab(entry.tab) || boolean(entry.visible, true) });
+    nav.push({ tab: entry.tab, visible: boolean(entry.visible, true) });
   }
-  return [...nav, ...defaults.filter(entry => !nav.some(row => row.tab === entry.tab))];
+  const result = [...nav, ...defaults.filter(entry => !nav.some(row => row.tab === entry.tab)).map(entry => ({ ...entry }))];
+  // Never leave the bottom navigation without a visible main tab.
+  if (result.length && result.every(row => !row.visible)) result[0] = { ...result[0], visible: true };
+  return result;
 }
 
 export function alignFieldClock(value: string, step: FieldTimeStep): string {
@@ -247,7 +275,10 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
   const deferral = object(entry.deferral);
   const trigger = object(deferral.trigger);
   const defaultDeferral = defaults.deferral;
-  const triggerTab = choice(trigger.tab, nav.filter(row => row.visible).map(row => row.tab), defaultDeferral.trigger.tab);
+  const visibleTabs = nav.filter(row => row.visible).map(row => row.tab);
+  const triggerFallback = visibleTabs.includes(defaultDeferral.trigger.tab)
+    ? defaultDeferral.trigger.tab : (visibleTabs[0] ?? defaultDeferral.trigger.tab);
+  const triggerTab = choice(trigger.tab, visibleTabs, triggerFallback);
   const timeStep = choice(deferral.timeStep, timeSteps, defaultDeferral.timeStep);
   const detailOrder = Array.isArray(entry.detailOrder)
     ? entry.detailOrder.filter((section): section is FieldDetailSection => allowed(section, defaultDetailOrder)) : [];

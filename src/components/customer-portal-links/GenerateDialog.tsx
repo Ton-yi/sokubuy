@@ -234,6 +234,7 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body">
+            <div className="portal-page__target-block" data-source={source}>
             <div className="portal-page__field">
               <span id={`${id}-source`}>选择方式</span>
               <SegmentedControl<'existing' | 'new' | 'intake'>
@@ -257,22 +258,7 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
               </SegmentedControl>
             </div>
 
-            {source === 'intake' ? (
-              <>
-                <IntakeRuleEditor
-                  context={context}
-                  rules={intakeRules}
-                  setRules={setIntakeRules}
-                  busy={busy}
-                  uploads={intakeUploads}
-                  onUploadingChange={setUploading}
-                  onPresetBusyChange={setPresetBusy}
-                />
-                {context.eventClosed && (
-                  <p className="portal-page__hint">活动已结束或归档，暂无法新建公开招单母链接。</p>
-                )}
-              </>
-            ) : source === 'existing' ? (
+            {source === 'existing' ? (
               <div className="portal-page__field">
                 {entries.length > 6 && (
                   <div className="portal-page__search">
@@ -332,15 +318,16 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
                           <strong>{displayCustomerName(customer.customerName)}</strong>
                           <small className="ui-num">
                             {summaryLabel}
-                            {disabled ? ' · 已有链接，请在列表中复制或重新生成' : ''}
+                            {disabled ? ' · 请在列表中复制或重新生成' : ''}
                           </small>
                         </span>
+                        {disabled && <span className="portal-page__radio-tag">已有链接</span>}
                       </label>
                     );
                   })}
                 </fieldset>
               </div>
-            ) : (
+            ) : source === 'new' ? (
               <label className="portal-page__field">
                 <span>客户名称</span>
                 <input
@@ -357,9 +344,25 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
                   新客户会加入本活动的客户名单，之后可在任务管理中继续使用。
                 </small>
               </label>
-            )}
+            ) : null}
+            </div>
 
-            {source !== 'intake' && (
+            {source === 'intake' ? (
+              <>
+                <IntakeRuleEditor
+                  context={context}
+                  rules={intakeRules}
+                  setRules={setIntakeRules}
+                  busy={busy}
+                  uploads={intakeUploads}
+                  onUploadingChange={setUploading}
+                  onPresetBusyChange={setPresetBusy}
+                />
+                {context.eventClosed && (
+                  <p className="portal-page__hint">活动已结束或归档，暂无法新建公开招单母链接。</p>
+                )}
+              </>
+            ) : (
               <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={linkUploads} busy={busy}
                 scopeKind={source === 'existing' ? 'existing_customer' : 'new_customer'}
                 onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
@@ -403,13 +406,19 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body">
             <div className="portal-page__confirm-body">
-              {matches.length > 1 && <fieldset disabled={busy}>
-                <legend>请选择客户记录</legend>
-                {matches.map(({ customer, link }) => <label className="portal-page__field" key={customer.customerId}>
-                  <span><input type="radio" name={id + '-match'} checked={selectedMatchId === customer.customerId}
-                    onChange={() => setSelectedMatchId(customer.customerId)} /> {customer.customerName}
-                    {' · '}{customer.taskCount} 项需求 · {link ? (link.status === 'expired' ? '链接已过期' : '链接有效') : '无链接'}</span>
-                  <small>{customer.customerId}</small>
+              {matches.length > 1 && <fieldset className="portal-page__radio-list" disabled={busy}>
+                <legend className="portal-page__radio-legend">请选择客户记录</legend>
+                {matches.map(({ customer, link }) => <label className="portal-page__radio" key={customer.customerId}
+                  data-checked={selectedMatchId === customer.customerId || undefined}>
+                  <input type="radio" name={id + '-match'} checked={selectedMatchId === customer.customerId}
+                    onChange={() => setSelectedMatchId(customer.customerId)} />
+                  <span className="portal-page__radio-main">
+                    <strong>{customer.customerName}</strong>
+                    <small className="ui-num">
+                      {customer.taskCount} 项需求 · {link ? (link.status === 'expired' ? '链接已过期' : '链接有效') : '无链接'}
+                    </small>
+                    <small className="ui-mono">{customer.customerId}</small>
+                  </span>
                 </label>)}
               </fieldset>}
               {matched && <><div className="portal-page__confirm-hero">

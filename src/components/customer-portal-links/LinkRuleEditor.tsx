@@ -5,7 +5,7 @@ import { PortalPolicyPresetBar } from '../PortalPolicyPresetBar.tsx';
 import { isValidIsoDateTime } from '../../lib/frosted-datetime-model.ts';
 import { SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
 import { cloneFieldPolicy, toNoticeInput, DAY_MS, isFuture, formatTime, summarizeNoticeShort } from './model.ts';
-import { AccessControl, ExpiryControl } from './controls.tsx';
+import { AccessControl, ExpiryControl, OverrideGroupHead } from './controls.tsx';
 import { policyForSubmit, FieldPolicyEditor } from './FieldPolicyEditor.tsx';
 import { useDraftNoticeImages, NoticeEditor } from './NoticeEditor.tsx';
 import { type LinkEditorProps, type Rules, rulePayload, activeGrants, initialRules, groupTitles, ModeControl, ChatRoomEditor } from './rule-model.tsx';
@@ -89,7 +89,15 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
     && rules.realtime === null && !rules.cutoff
     && rules.accessMode === defaults.defaultAccessMode
     && (days === defaults.defaultExpiryDays || (link && rules.expiry === 'keep'));
+  // Override markers drive the "inherit" (quiet) vs. "custom" (accent rail) section treatment.
+  const accessCustom = rules.accessMode !== defaults.defaultAccessMode
+    || !(days === defaults.defaultExpiryDays || (link && rules.expiry === 'keep'));
+  const realtimeCustom = supportsStage8fControls && (rules.realtime !== null || rules.cutoff);
+  const customCount = [realtimeCustom, rules.policyMode === 'custom', rules.noticeMode === 'custom',
+    rules.chatMode === 'custom'].filter(Boolean).length;
+  const overrideTone = (custom: boolean) => (custom ? 'custom' : 'inherit');
   return <div className="portal-page__override-section">
+    <div className="portal-page__rule-group" data-group="basic">
     <PortalPolicyPresetBar key={scopeKind} scope={scope} profiles={context.teamProfiles} scopeKind={scopeKind}
       selectedId={preset?.profileId ?? null} loadedPreset={preset}
       mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode}
@@ -108,8 +116,7 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
       }}
       onChange={context.onProfileChange} onRefresh={context.onRefresh} onBusyChange={onPresetBusyChange} disabled={busy} />
     {adaptedExpiryNote && <small className="portal-page__preset-note" role="status">{adaptedExpiryNote}</small>}
-    <div className="portal-page__flat-sections">
-      <section className="portal-page__flat-section">
+      <section className="portal-page__flat-section" data-override={overrideTone(accessCustom)}>
         <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
         <AccessControl value={rules.accessMode} onChange={accessMode => patch({ accessMode })} idPrefix={id} disabled={busy} />
         <ExpiryControl disabled={busy} value={rules.expiry}
@@ -128,7 +135,11 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
           </small>
         )}
       </section>
-      {supportsStage8fControls && <section className="portal-page__flat-section">
+    </div>
+    <div className="portal-page__rule-group" data-group="advanced" role="group" aria-labelledby={`${id}-advanced-title`}>
+    <OverrideGroupHead id={`${id}-advanced-title`} customCount={customCount} />
+    <div className="portal-page__flat-sections">
+      {supportsStage8fControls && <section className="portal-page__flat-section" data-override={overrideTone(realtimeCustom)}>
         <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
         <div className="portal-page__realtime-row">
           <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label="即时直通策略" size="sm" scene="crisp" disabled={busy}
@@ -138,13 +149,13 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
             <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
             <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
           </SegmentedControl>
-          <label className="portal-page__switch-inline">单条链接截单锁定<span className="portal-page__toggle">
+          <label className="portal-page__switch-inline" data-checked={rules.cutoff || undefined}>单条链接截单锁定<span className="portal-page__toggle">
             <input type="checkbox" checked={rules.cutoff} disabled={busy} onChange={e => patch({ cutoff: e.target.checked })} />
             <span className="portal-page__toggle-track" aria-hidden="true" /></span></label>
         </div>
-        {defaults.cutoffLocked && <small>活动已开启整场截单锁定，适用于全部链接。</small>}
+        {defaults.cutoffLocked && <small className="portal-page__hint">活动已开启整场截单锁定，适用于全部链接。</small>}
       </section>}
-      <section className="portal-page__flat-section">
+      <section className="portal-page__flat-section" data-override={overrideTone(rules.policyMode === 'custom')}>
         <div className="portal-page__flat-section-head">
           <h3>{groupTitles.fields}</h3>
           <ModeControl label="字段规则来源" value={rules.policyMode} onChange={policyMode => patch({ policyMode })}
@@ -162,7 +173,7 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
               eventPriorityMode={context.eventPriorityMode}
               supportsPriorityControls={context.supportsPriorityControls} />}
       </section>
-      <section className="portal-page__flat-section">
+      <section className="portal-page__flat-section" data-override={overrideTone(rules.noticeMode === 'custom')}>
         <div className="portal-page__flat-section-head">
           <h3>{groupTitles.notice}</h3>
           <ModeControl label="首次告知来源" value={rules.noticeMode} onChange={noticeMode => patch({ noticeMode })}
@@ -190,7 +201,7 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
               onChange={next => setRules(prev => ({ ...prev, notice: typeof next === 'function' ? next(prev.notice) : next }))}
               onUploadingChange={onUploadingChange} idPrefix={id} disabled={busy} compact />}
       </section>
-      <section className="portal-page__flat-section">
+      <section className="portal-page__flat-section" data-override={overrideTone(rules.chatMode === 'custom')}>
         <div className="portal-page__flat-section-head">
           <h3>{groupTitles.chat}</h3>
           <ModeControl label="聊天室授权来源" value={rules.chatMode} onChange={chatMode => patch({ chatMode })}
@@ -201,6 +212,7 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
           : <ChatRoomEditor chatRooms={chatRooms} grants={rules.grants}
               onChange={grants => patch({ grants })} disabled={busy || !supportsStage8fControls} />}
       </section>
+    </div>
     </div>
   </div>;
 }
