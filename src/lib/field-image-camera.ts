@@ -29,11 +29,31 @@ export function fitFieldImage(layout: FieldImageLayout, turns = 0): FieldImageCa
   return { ...center(viewport), scale: Math.min(viewport.width / size.width, viewport.height / size.height), turns };
 }
 
-function scaleWithinLimits(layout: FieldImageLayout, turns: number, scale: number) {
+/**
+ * Optional zoom bounds. Without limits the legacy bounds apply: 80% of fit up
+ * to the larger of fit and two physical pixels per source pixel.
+ */
+export type FieldImageZoomLimits = { minFitMultiplier?: number; maxFitMultiplier?: number; maxCssScale?: number };
+
+/** Desktop wheel and viewer gestures may reach 200% of fit and 200% CSS pixels, even on HiDPI screens. */
+export const FIELD_IMAGE_WHEEL_ZOOM_LIMITS: FieldImageZoomLimits = { maxFitMultiplier: 2, maxCssScale: 2 };
+
+function scaleWithinLimits(layout: FieldImageLayout, turns: number, scale: number, limits?: FieldImageZoomLimits) {
   const fit = fitFieldImage(layout, turns).scale;
   // Scale is in CSS pixels per source pixel. The fit is the floor for the
   // maximum so a small image can still fill the available viewer at launch.
-  return clamp(scale, fit * .8, Math.max(fit, 2 / layout.pixelRatio));
+  const physical = 2 / layout.pixelRatio;
+  const minScale = fit * (limits?.minFitMultiplier ?? .8);
+  const maxScale = Math.max(fit * (limits?.maxFitMultiplier ?? 1), limits?.maxCssScale ?? physical, physical);
+  return clamp(scale, minScale, maxScale);
+}
+
+export function isPointInsideFieldImage(layout: FieldImageLayout, camera: FieldImageCamera, point: FieldImagePoint): boolean {
+  if (!(layout.image.width > 0 && layout.image.height > 0 && camera.scale > 0)) return false;
+  const size = rotatedSize(layout.image, camera.turns);
+  const halfW = (size.width * camera.scale) / 2;
+  const halfH = (size.height * camera.scale) / 2;
+  return Math.abs(point.x - camera.x) <= halfW && Math.abs(point.y - camera.y) <= halfH;
 }
 
 export function clampFieldImagePan(layout: FieldImageLayout, camera: FieldImageCamera): FieldImageCamera {
@@ -47,26 +67,36 @@ export function clampFieldImagePan(layout: FieldImageLayout, camera: FieldImageC
 }
 
 export function zoomFieldImage(layout: FieldImageLayout, camera: FieldImageCamera, source: FieldImagePoint,
-  destination: FieldImagePoint, multiplier: number) {
-  const scale = scaleWithinLimits(layout, camera.turns, camera.scale * multiplier);
+  destination: FieldImagePoint, multiplier: number, limits?: FieldImageZoomLimits) {
+  const scale = scaleWithinLimits(layout, camera.turns, camera.scale * multiplier, limits);
   const ratio = scale / camera.scale;
   return clampFieldImagePan(layout, { scale, turns: camera.turns,
     x: destination.x - (source.x - camera.x) * ratio, y: destination.y - (source.y - camera.y) * ratio });
 }
 
-export function toggleFieldImageZoom(layout: FieldImageLayout, camera: FieldImageCamera, anchor: FieldImagePoint) {
+/** Zoom around the wheel point; one notch (~100px) changes scale by roughly 22%. */
+export function wheelZoomFieldImage(layout: FieldImageLayout, camera: FieldImageCamera, point: FieldImagePoint,
+  deltaY: number, deltaMode = 0, limits: FieldImageZoomLimits = FIELD_IMAGE_WHEEL_ZOOM_LIMITS): FieldImageCamera {
+  if (!Number.isFinite(deltaY) || !deltaY) return camera;
+  const pixels = deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? layout.viewport.height : 1);
+  return zoomFieldImage(layout, camera, point, point, Math.exp(clamp(-pixels, -260, 260) * .002), limits);
+}
+
+export function toggleFieldImageZoom(layout: FieldImageLayout, camera: FieldImageCamera, anchor: FieldImagePoint,
+  limits?: FieldImageZoomLimits) {
   const fit = fitFieldImage(layout, camera.turns);
   // Treat floating point drift from a resize or rotation as the same fit.
   if (camera.scale > fit.scale * (1 + 1e-6)) return fit;
-  return zoomFieldImage(layout, camera, anchor, anchor, 2);
+  return zoomFieldImage(layout, camera, anchor, anchor, 2, limits);
 }
 
-export function reframeFieldImage(previous: FieldImageLayout, next: FieldImageLayout, camera: FieldImageCamera, rotate = false) {
+export function reframeFieldImage(previous: FieldImageLayout, next: FieldImageLayout, camera: FieldImageCamera, rotate = false,
+  limits?: FieldImageZoomLimits) {
   const turns = rotate ? (camera.turns + 1) % 4 : camera.turns;
   const a = center(previous.viewport);
   const b = center(next.viewport);
   const fitRatio = camera.scale / fitFieldImage(previous, camera.turns).scale;
-  const scale = scaleWithinLimits(next, turns, fitFieldImage(next, turns).scale * fitRatio);
+  const scale = scaleWithinLimits(next, turns, fitFieldImage(next, turns).scale * fitRatio, limits);
   const focus = { x: (a.x - camera.x) / camera.scale, y: (a.y - camera.y) / camera.scale };
   const offset = rotate ? { x: -focus.y, y: focus.x } : focus;
   return clampFieldImagePan(next, { x: b.x - offset.x * scale, y: b.y - offset.y * scale, scale, turns });

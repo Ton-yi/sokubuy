@@ -18,6 +18,9 @@ export type FieldRouteCollinearCurveDirection = typeof FIELD_ROUTE_COLLINEAR_CUR
 export const DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_DIRECTION: FieldRouteCollinearCurveDirection = 'auto';
 export const DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT = 35;
 
+export const DEFAULT_FIELD_ROUTE_HIGHLIGHT_CURRENT_SEGMENT = true;
+export const DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY = 100;
+
 export const FIELD_ROUTE_ARROW_COLOR_PRESETS = [
   { hex: '#e52521', label: '朱红' },
   { hex: '#ea580c', label: '亮橙' },
@@ -53,6 +56,14 @@ export type FieldRouteArrowStyle = {
   collinearCurveDirection?: FieldRouteCollinearCurveDirection;
   /** Bend strength 0–100 (0 = straight); a missing key means the default 35. */
   collinearCurveAmount?: number;
+  /**
+   * Whether the leg toward the current stop is emphasized while the other legs are dimmed.
+   * Stored sparsely: a missing key means the default `true`. Read it through `fieldRouteCurrentSegmentSetting`.
+   * Client-side only for now; the hosted style whitelist does not accept it (see `serializeFieldRouteArrowStyle`).
+   */
+  highlightCurrentSegment?: boolean;
+  /** Opacity 10–100 of the highlighted current leg; a missing key means the default 100. */
+  currentSegmentOpacity?: number;
 };
 
 export type FieldRouteArrowStyleOverride = Omit<Partial<FieldRouteArrowStyle>, 'startCapColor' | 'arrowHeadColor'> & {
@@ -65,7 +76,11 @@ export const FIELD_ROUTE_ARROW_STYLE_KEYS = [
   'startCapSize', 'startCapColor', 'arrowHeadColor',
   'startOffset', 'endOffset',
   'collinearCurveDirection', 'collinearCurveAmount',
+  'highlightCurrentSegment', 'currentSegmentOpacity',
 ] as const satisfies readonly (keyof FieldRouteArrowStyle)[];
+
+/** Client-side keys that the hosted `private.valid_field_route_style` whitelist does not accept yet. */
+const FIELD_ROUTE_CLIENT_ONLY_STYLE_KEYS = ['highlightCurrentSegment', 'currentSegmentOpacity'] as const;
 
 export const fieldRouteArrowBounds = {
   opacity: { min: 0, max: 100, step: 1 },
@@ -74,6 +89,7 @@ export const fieldRouteArrowBounds = {
   startOffset: { min: 0, max: 30, step: 1 },
   endOffset: { min: 0, max: 30, step: 1 },
   collinearCurveAmount: { min: 0, max: 100, step: 1 },
+  currentSegmentOpacity: { min: 10, max: 100, step: 1 },
 } as const;
 
 export const defaultFieldRouteArrowStyle: Readonly<FieldRouteArrowStyle> = {
@@ -115,6 +131,10 @@ function readBoundedNumber(value: unknown, key: keyof typeof fieldRouteArrowBoun
   return step === 1 ? Math.round(clamped) : Math.round(clamped / step) * step;
 }
 
+function readBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 function readChoice<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
   return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? value as T : undefined;
 }
@@ -144,6 +164,9 @@ export function parseFieldRouteArrowStyle(source: unknown): FieldRouteArrowStyle
   // Missing or invalid collinear fields fall back to 'auto' / 35, which stay implicit (omitted) in the parsed object.
   const collinearCurveDirection = readChoice(source.collinearCurveDirection, FIELD_ROUTE_COLLINEAR_CURVE_DIRECTIONS);
   const collinearCurveAmount = readBoundedNumber(source.collinearCurveAmount, 'collinearCurveAmount');
+  // Missing or invalid current-segment fields fall back to true / 100, which also stay implicit.
+  const highlightCurrentSegment = readBoolean(source.highlightCurrentSegment);
+  const currentSegmentOpacity = readBoundedNumber(source.currentSegmentOpacity, 'currentSegmentOpacity');
   return {
     color: normalizeFieldRouteArrowColor(source.color) ?? defaultFieldRouteArrowStyle.color,
     opacity: readBoundedNumber(source.opacity, 'opacity') ?? defaultFieldRouteArrowStyle.opacity,
@@ -160,6 +183,10 @@ export function parseFieldRouteArrowStyle(source: unknown): FieldRouteArrowStyle
       ? { collinearCurveDirection } : {}),
     ...(collinearCurveAmount !== undefined && collinearCurveAmount !== DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT
       ? { collinearCurveAmount } : {}),
+    ...(highlightCurrentSegment !== undefined && highlightCurrentSegment !== DEFAULT_FIELD_ROUTE_HIGHLIGHT_CURRENT_SEGMENT
+      ? { highlightCurrentSegment } : {}),
+    ...(currentSegmentOpacity !== undefined && currentSegmentOpacity !== DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY
+      ? { currentSegmentOpacity } : {}),
   };
 }
 
@@ -175,9 +202,40 @@ export function fieldRouteCollinearCurveSetting(style: Pick<FieldRouteArrowStyle
   };
 }
 
+/** Effective current-segment highlight settings; objects saved before these fields existed resolve to the defaults. */
+export function fieldRouteCurrentSegmentSetting(
+  style: Pick<FieldRouteArrowStyle, 'highlightCurrentSegment' | 'currentSegmentOpacity'>,
+): { highlight: boolean; opacity: number } {
+  return {
+    highlight: readBoolean(style.highlightCurrentSegment) ?? DEFAULT_FIELD_ROUTE_HIGHLIGHT_CURRENT_SEGMENT,
+    opacity: readBoundedNumber(style.currentSegmentOpacity, 'currentSegmentOpacity') ?? DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY,
+  };
+}
+
+/**
+ * Opacities (0..1) for the leg toward the current stop and for the remaining legs. Without an active
+ * highlight every leg uses the base route opacity; with it the current leg uses `currentSegmentOpacity`
+ * and the other legs are dimmed below both the base and the current opacity.
+ */
+export function resolveFieldRouteSegmentOpacities(
+  style: Pick<FieldRouteArrowStyle, 'opacity' | 'highlightCurrentSegment' | 'currentSegmentOpacity'>,
+  hasCurrentSegment: boolean,
+): { activeHighlight: boolean; currentOpacity: number; otherOpacity: number } {
+  const baseOpacity = Number((Math.min(100, Math.max(0, style.opacity)) / 100).toFixed(3));
+  const { highlight, opacity } = fieldRouteCurrentSegmentSetting(style);
+  if (!highlight || !hasCurrentSegment) {
+    return { activeHighlight: false, currentOpacity: baseOpacity, otherOpacity: baseOpacity };
+  }
+  const currentOpacity = Number((opacity / 100).toFixed(3));
+  const otherOpacity = baseOpacity <= 0 ? 0 : Number(Math.min(baseOpacity * 0.55, currentOpacity * 0.45).toFixed(3));
+  return { activeHighlight: true, currentOpacity, otherOpacity };
+}
+
 function comparableStyleValue(style: FieldRouteArrowStyle, key: typeof FIELD_ROUTE_ARROW_STYLE_KEYS[number]) {
   if (key === 'collinearCurveDirection') return fieldRouteCollinearCurveSetting(style).direction;
   if (key === 'collinearCurveAmount') return fieldRouteCollinearCurveSetting(style).amount;
+  if (key === 'highlightCurrentSegment') return fieldRouteCurrentSegmentSetting(style).highlight;
+  if (key === 'currentSegmentOpacity') return fieldRouteCurrentSegmentSetting(style).opacity;
   return style[key];
 }
 
@@ -210,6 +268,10 @@ export function parseFieldRouteArrowStyleOverride(source: unknown): FieldRouteAr
   if (collinearCurveDirection !== undefined) result.collinearCurveDirection = collinearCurveDirection;
   const collinearCurveAmount = readBoundedNumber(source.collinearCurveAmount, 'collinearCurveAmount');
   if (collinearCurveAmount !== undefined) result.collinearCurveAmount = collinearCurveAmount;
+  const highlightCurrentSegment = readBoolean(source.highlightCurrentSegment);
+  if (highlightCurrentSegment !== undefined) result.highlightCurrentSegment = highlightCurrentSegment;
+  const currentSegmentOpacity = readBoundedNumber(source.currentSegmentOpacity, 'currentSegmentOpacity');
+  if (currentSegmentOpacity !== undefined) result.currentSegmentOpacity = currentSegmentOpacity;
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
@@ -238,6 +300,10 @@ export function resolveFieldRouteArrowStyle(
   else if (parsed.collinearCurveDirection !== undefined) resolved.collinearCurveDirection = parsed.collinearCurveDirection;
   if (parsed.collinearCurveAmount === DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT) delete resolved.collinearCurveAmount;
   else if (parsed.collinearCurveAmount !== undefined) resolved.collinearCurveAmount = parsed.collinearCurveAmount;
+  if (parsed.highlightCurrentSegment === DEFAULT_FIELD_ROUTE_HIGHLIGHT_CURRENT_SEGMENT) delete resolved.highlightCurrentSegment;
+  else if (parsed.highlightCurrentSegment !== undefined) resolved.highlightCurrentSegment = parsed.highlightCurrentSegment;
+  if (parsed.currentSegmentOpacity === DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY) delete resolved.currentSegmentOpacity;
+  else if (parsed.currentSegmentOpacity !== undefined) resolved.currentSegmentOpacity = parsed.currentSegmentOpacity;
   return resolved;
 }
 
@@ -302,9 +368,31 @@ function readArrowStyle(key: string): FieldRouteArrowStyle {
  * `collinearCurveDirection` ('auto' | 'up-left' | 'down-right') and `collinearCurveAmount` (0..100 integer).
  * Non-default collinear values are sent as-is; the defaults ('auto' / 35) stay implicit (omitted), so
  * default styles keep the legacy 9/11-key shape that older readers and stored rows already use.
+ * The client-side current-segment highlight keys are not in that whitelist and are always omitted here.
  */
 export function serializeFieldRouteArrowStyle(style: FieldRouteArrowStyle): FieldRouteArrowStyle {
-  return parseFieldRouteArrowStyle(style);
+  const payload = parseFieldRouteArrowStyle(style);
+  for (const key of FIELD_ROUTE_CLIENT_ONLY_STYLE_KEYS) delete payload[key];
+  return payload;
+}
+
+/**
+ * Parses a remote style and keeps this device's client-only fields (current-segment highlight) when the
+ * remote object does not carry them explicitly. Explicit remote values still win.
+ */
+export function mergeFieldRouteClientOnlyStyle(
+  remote: unknown,
+  local: Pick<FieldRouteArrowStyle, 'highlightCurrentSegment' | 'currentSegmentOpacity'> | undefined,
+): FieldRouteArrowStyle {
+  const parsed = parseFieldRouteArrowStyle(remote);
+  if (!local || !isObject(remote)) return parsed;
+  let merged: FieldRouteArrowStyle | undefined;
+  for (const key of FIELD_ROUTE_CLIENT_ONLY_STYLE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(remote, key) || local[key] === undefined) continue;
+    merged ??= { ...parsed };
+    (merged as Record<string, unknown>)[key] = local[key];
+  }
+  return merged ? parseFieldRouteArrowStyle(merged) : parsed;
 }
 
 export function resolveEffectiveFieldRouteStyle(routeStyle: FieldRouteArrowStyle, personalDefaultStyle: FieldRouteArrowStyle,
@@ -342,6 +430,13 @@ export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient)
   const key = `stallrun.field-route-arrow-style:${userId}`;
   const [stored, setStored] = useState(() => ({ key, value: readArrowStyle(key) }));
   if (stored.key !== key) setStored({ key, value: readArrowStyle(key) });
+  // Latest local copy, used to keep client-only fields when a remote snapshot omits them.
+  const latest = useRef(stored);
+  latest.current = stored;
+  const localStyle = useCallback(
+    () => latest.current.key === key ? latest.current.value : readArrowStyle(key),
+    [key],
+  );
   const cloud = useRef<{ key: string; queue(style: FieldRouteArrowStyle): void; hasPending(): boolean } | null>(null);
 
   useEffect(() => {
@@ -406,7 +501,8 @@ export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient)
           if (window.localStorage.getItem(key) !== null) { queue(readArrowStyle(key)); await flush(); }
         } else if (data?.style && typeof data.style === 'object') {
           // The remote style is authoritative, including collinear settings reset to their defaults.
-          const value = parseFieldRouteArrowStyle(data.style);
+          // Client-only highlight fields the server does not store yet keep this device's values.
+          const value = mergeFieldRouteClientOnlyStyle(data.style, localStyle());
           setStored({ key, value });
           window.localStorage.setItem(key, JSON.stringify(value));
         }
@@ -426,7 +522,7 @@ export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient)
       document.removeEventListener('visibilitychange', visibility);
       void flush();
     };
-  }, [key, userId, client]);
+  }, [key, userId, client, localStyle]);
 
   const change = useCallback((value: FieldRouteArrowStyle) => {
     const normalized = parseFieldRouteArrowStyle(value);
@@ -439,11 +535,12 @@ export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient)
   const applyRemote = useCallback((value: FieldRouteArrowStyle) => {
     if (cloud.current?.key === key && cloud.current.hasPending()) return;
     // Remote snapshots carry collinear settings, so they replace this device's cached copy (defaults included).
-    const normalized = parseFieldRouteArrowStyle(value);
+    // Client-only highlight fields absent from the remote snapshot keep this device's values.
+    const normalized = mergeFieldRouteClientOnlyStyle(value, localStyle());
     setStored(prev => prev.key === key && isFieldRouteArrowStyleEqual(prev.value, normalized) ? prev : { key, value: normalized });
     try { window.localStorage.setItem(key, JSON.stringify(normalized)); }
     catch { /* The remote style is still available in this session. */ }
-  }, [key]);
+  }, [key, localStyle]);
 
   return [stored.value, change, applyRemote] as const;
 }

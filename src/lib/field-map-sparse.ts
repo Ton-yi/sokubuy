@@ -6,6 +6,25 @@ import type { LabelViewportBounds } from './map-label-culling.ts';
 export const SPARSE_BOOTH_THRESHOLD = 200;
 export const MAX_VISIBLE_EMPTY_BOOTHS = 1200;
 const minimumCellPixels = 4;
+/**
+ * Minimum on-screen side (CSS px) for an empty booth cell drawn over a raster floorplan.
+ * Below this, the cell's own label is unreadable and its mask/border only hides the
+ * floorplan's native booth numbers, so the background is left unobstructed instead.
+ */
+export const MIN_BACKGROUND_EMPTY_CELL_PX = 18;
+
+function cellScreenPixels(area: { width: number; height: number }, canvas: { width: number; height: number }, scale: number) {
+  return Math.min(area.width * canvas.width, area.height * canvas.height) * scale;
+}
+
+/** Active booths too small to read over a floorplan switch to a hollow outline. */
+export function isFieldMapLowZoomOutline(
+  area: { width: number; height: number },
+  canvas: { width: number; height: number },
+  scale: number,
+): boolean {
+  return scale > 0 && cellScreenPixels(area, canvas, scale) < MIN_BACKGROUND_EMPTY_CELL_PX;
+}
 
 export function fieldBoothTaskCount(code: string, requestCount: (code: string) => number, joined?: FieldJoinedBooth) {
   const count = requestCount(code);
@@ -21,9 +40,11 @@ export function visibleFieldMapBooths(
   canvas: { width: number; height: number },
   viewport: LabelViewportBounds | undefined,
   scale: number,
+  options?: { hasBackground?: boolean },
 ): readonly BoothUnit[] {
   const { activeUnits, activeCodes, sparse } = partition;
-  if (sparse && !(scale > 0)) return activeUnits;
+  const hasBackground = options?.hasBackground === true;
+  if ((sparse || hasBackground) && !(scale > 0)) return activeUnits;
   const bounds = viewport ? {
     x: viewport.minX / canvas.width, y: viewport.minY / canvas.height,
     width: (viewport.maxX - viewport.minX) / canvas.width, height: (viewport.maxY - viewport.minY) / canvas.height,
@@ -33,8 +54,14 @@ export function visibleFieldMapBooths(
     if (activeCodes.has(unit.code)) continue;
     const joined = joinedByHalf.get(unit.id);
     const area = joined?.area ?? unit.hitArea;
-    if (sparse && Math.min(area.width * canvas.width, area.height * canvas.height) * scale < minimumCellPixels) continue;
+    if (hasBackground) {
+      if (cellScreenPixels(area, canvas, scale) < MIN_BACKGROUND_EMPTY_CELL_PX) continue;
+    } else if (sparse && cellScreenPixels(area, canvas, scale) < minimumCellPixels) continue;
     empty.add(joined?.halves[0] ?? unit);
+  }
+  if (hasBackground) {
+    // Never tile-sample grey masks over a floorplan: its own numbers already show every region.
+    return empty.size > MAX_VISIBLE_EMPTY_BOOTHS ? activeUnits : [...empty, ...activeUnits];
   }
   if (!sparse || empty.size <= MAX_VISIBLE_EMPTY_BOOTHS) return [...empty, ...activeUnits];
 

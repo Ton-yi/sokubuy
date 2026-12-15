@@ -130,10 +130,21 @@ export function useFieldMapChatState(
   const [editingOriginalVisibility, setEditingOriginalVisibility] = useState<'shared' | 'private'>('shared');
   const [routeError, setRouteError] = useState('');
   const editingRoute = Boolean(routeDraftState);
-  const [mapFocus, setMapFocus] = useState<{ revision: number; readableRevision: number; readableMapId: string }>({
+  // fromRevision matches revision only for a route transition, whose previous stop the map frames together with the new one.
+  const [mapFocus, setMapFocus] = useState<{
+    revision: number;
+    readableRevision: number;
+    readableMapId: string;
+    fromRevision: number;
+    fromMapId: string;
+    fromCode?: string;
+    fromAliases?: readonly string[];
+  }>({
     revision: 0,
     readableRevision: 0,
     readableMapId: '',
+    fromRevision: 0,
+    fromMapId: '',
   });
   const [mapResetRevision, setMapResetRevision] = useState(0);
   const [mapChromeHidden, setMapChromeHidden] = useState(false);

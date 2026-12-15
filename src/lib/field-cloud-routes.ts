@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  isFieldRouteArrowStyleEqual, parseFieldRouteArrowStyle, requestFieldRouteRpc,
+  isFieldRouteArrowStyleEqual, mergeFieldRouteClientOnlyStyle, parseFieldRouteArrowStyle, requestFieldRouteRpc,
   serializeFieldRouteArrowStyle, type FieldRouteArrowStyle,
 } from './field-route-arrow-style.ts';
 import {
@@ -76,7 +76,51 @@ function record(raw: unknown): Record<string, unknown> {
   return raw as Record<string, unknown>;
 }
 
-function cloudRoute(raw: unknown): FieldSavedRoute {
+// The hosted style whitelist does not store the current-segment highlight fields yet, so this device
+// keeps non-default values per route until the server returns them itself.
+type SegmentHighlightFields = Pick<FieldRouteArrowStyle, 'highlightCurrentSegment' | 'currentSegmentOpacity'>;
+type SegmentHighlightStore = Record<string, SegmentHighlightFields>;
+
+function segmentHighlightStorageKey(userId: string) {
+  return `sokubuy.field-route-segment-highlight.v1:${userId}`;
+}
+
+function readSegmentHighlights(userId: string): SegmentHighlightStore {
+  try {
+    const raw = window.localStorage.getItem(segmentHighlightStorageKey(userId));
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: SegmentHighlightStore = {};
+    for (const [routeId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const fields = segmentHighlightFields(parseFieldRouteArrowStyle(value));
+      if (fields) result[routeId] = fields;
+    }
+    return result;
+  } catch { return {}; } // Storage may be unavailable; the server style still applies.
+}
+
+function segmentHighlightFields(style: FieldRouteArrowStyle): SegmentHighlightFields | undefined {
+  // Parsed styles keep only non-default values, so any present key differs from the default.
+  const fields: SegmentHighlightFields = {};
+  if (style.highlightCurrentSegment !== undefined) fields.highlightCurrentSegment = style.highlightCurrentSegment;
+  if (style.currentSegmentOpacity !== undefined) fields.currentSegmentOpacity = style.currentSegmentOpacity;
+  return Object.keys(fields).length > 0 ? fields : undefined;
+}
+
+function writeSegmentHighlight(userId: string, routeId: string, style: FieldRouteArrowStyle | undefined) {
+  try {
+    const store = readSegmentHighlights(userId);
+    const fields = style && segmentHighlightFields(parseFieldRouteArrowStyle(style));
+    if (fields) store[routeId] = fields;
+    else if (routeId in store) delete store[routeId];
+    else return;
+    const key = segmentHighlightStorageKey(userId);
+    if (Object.keys(store).length > 0) window.localStorage.setItem(key, JSON.stringify(store));
+    else window.localStorage.removeItem(key);
+  } catch { /* Storage is optional; the highlight then follows the server style. */ }
+}
+
+function cloudRoute(raw: unknown, segmentHighlights?: SegmentHighlightStore): FieldSavedRoute {
   const r = record(raw);
   const stops = readFieldRouteStops(r.stops);
   if (!isAccountId(r.id) || !isAccountId(r.mapId) || !isAccountId(r.ownerUserId) ||
@@ -85,18 +129,18 @@ function cloudRoute(raw: unknown): FieldSavedRoute {
     typeof r.usePersonalStyle !== 'boolean' || !Array.isArray(r.stops) || !stops.length || stops.length !== r.stops.length ||
     stops.some(stop => stop.mapId !== r.mapId) || !isAccountId(r.createdBy) || !isAccountId(r.updatedBy) ||
     typeof r.createdAt !== 'string' || typeof r.updatedAt !== 'string') throw new Error('云端路线内容无法核对。');
-  const style = parseFieldRouteArrowStyle(record(r.style));
+  const style = mergeFieldRouteClientOnlyStyle(record(r.style), segmentHighlights?.[r.id]);
   return { id: r.id, mapId: r.mapId, name: r.name, stops: stops.map(stop => ({ ...stop, visited: false })),
     style, visibility: r.visibility, ownerUserId: r.ownerUserId, ownerName: r.ownerName,
     version: r.version, usePersonalStyle: r.usePersonalStyle, createdBy: r.createdBy, updatedBy: r.updatedBy,
     createdAt: r.createdAt, updatedAt: r.updatedAt };
 }
 
-export function parseFieldCloudRoutesSnapshot(raw: unknown): FieldCloudRoutesSnapshot {
+export function parseFieldCloudRoutesSnapshot(raw: unknown, segmentHighlights?: SegmentHighlightStore): FieldCloudRoutesSnapshot {
   const s = record(raw);
   if (!Array.isArray(s.routes) || typeof s.canManageRouteVisibility !== 'boolean' || typeof s.canDeleteRoutes !== 'boolean' ||
     typeof s.isTeamAdmin !== 'boolean') throw new Error('云端路线权限无法核对。');
-  const routes = s.routes.map(item => cloudRoute(item));
+  const routes = s.routes.map(item => cloudRoute(item, segmentHighlights));
   if (new Set(routes.map(r => r.id)).size !== routes.length) throw new Error('云端路线编号重复。');
   return { routes, canManageRouteVisibility: s.canManageRouteVisibility, canDeleteRoutes: s.canDeleteRoutes, isTeamAdmin: s.isTeamAdmin,
     personalDefaultStyle: s.personalDefaultStyle === null ? null : parseFieldRouteArrowStyle(record(s.personalDefaultStyle)) };
@@ -160,7 +204,8 @@ function call(live: Session, name: string, args: Record<string, unknown>) {
 }
 
 async function readSnapshot(live: Session) {
-  return parseFieldCloudRoutesSnapshot(await call(live, 'list_field_routes', { p_event_day: live.scope.eventDay ?? null }));
+  const data = await call(live, 'list_field_routes', { p_event_day: live.scope.eventDay ?? null });
+  return parseFieldCloudRoutesSnapshot(data, readSegmentHighlights(live.scope.userId));
 }
 
 async function migrate(live: Session, projectRef: string, mapIds: ReadonlySet<string>, base: FieldRouteArrowStyle) {
@@ -250,7 +295,10 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
       setState(old => ({ scope, snapshot: next, loading: false, saving: false, accessLost: false,
         vanishedRouteId: vanished ? activeRouteId : old?.scope === scope ? old.vanishedRouteId : undefined }));
       if (vanished && activeRouteId) onRouteVanished?.(activeRouteId);
-      if (next.personalDefaultStyle && !isFieldRouteArrowStyleEqual(next.personalDefaultStyle, currentOptions.current.personalDefaultStyle)) {
+      const localDefault = currentOptions.current.personalDefaultStyle;
+      // The hosted default omits client-only highlight fields, so compare against this device's values for them.
+      if (next.personalDefaultStyle && !isFieldRouteArrowStyleEqual(
+        mergeFieldRouteClientOnlyStyle(next.personalDefaultStyle, localDefault), localDefault)) {
         onPersonalDefaultStyle?.(next.personalDefaultStyle);
       }
     } catch (cause) {
@@ -354,13 +402,18 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
 
   async function saveRoute(draft: FieldRouteDraft): Promise<{ ok: true; route: FieldSavedRoute } | Failure> {
     const result = await mutate(async live => {
+      const intrinsicStyle = resolveFieldRouteIntrinsicStyle(draft, options.personalDefaultStyle);
       const args = { p_route_id: draft.id, p_event_map_id: draft.mapId, p_name: draft.name,
-        p_stops: sharedStops(draft.stops), p_style: serializeFieldRouteArrowStyle(resolveFieldRouteIntrinsicStyle(draft, options.personalDefaultStyle)),
+        p_stops: sharedStops(draft.stops), p_style: serializeFieldRouteArrowStyle(intrinsicStyle),
         p_visibility: draft.visibility ?? 'shared', p_expected_version: draft.isNew || !draft.version ? null : versionArg(draft.version),
         p_use_personal_style: draft.usePersonalStyle ?? null };
       const key = 'save:' + draft.id;
       const data = await call(live, 'save_field_route', { ...args, p_operation_id: operationFor(live, key, args) });
-      const route = cloudRoute(record(data).route);
+      const saved = record(data).route;
+      const savedId = saved && typeof saved === 'object' ? (saved as { id?: unknown }).id : undefined;
+      // Keep the client-only highlight fields the hosted payload omits; defaults clear this route's entry.
+      if (savedId === draft.id) writeSegmentHighlight(live.scope.userId, draft.id, intrinsicStyle);
+      const route = cloudRoute(saved, readSegmentHighlights(live.scope.userId));
       if (route.id !== draft.id || route.mapId !== draft.mapId) throw new Error('保存路线的结果无法核对。');
       live.attempts.delete(key);
       const routes = live.snapshot.routes;
@@ -385,6 +438,7 @@ export function useFieldCloudRoutes(client: SupabaseClient | undefined, options:
         throw cause;
       }
       live.attempts.delete(key);
+      writeSegmentHighlight(live.scope.userId, routeId, undefined);
       live.snapshot = { ...live.snapshot, routes: live.snapshot.routes.filter(r => r.id !== routeId) };
     });
     return result.ok ? { ok: true } : result;

@@ -4,7 +4,7 @@ import {
   type MapBoothLabel, type MapBoothLabelLayout, type MapCellLabelStyle, type MapLabelStyle,
 } from '../domain/map-label-style.ts';
 import type { BoothUnit, NumberingRule } from '../domain/types.ts';
-import { selectVisibleBoothLabels, type LabelViewportBounds } from '../lib/map-label-culling.ts';
+import { computeBoothLabelStrokeWidth, selectVisibleBoothLabels, type LabelViewportBounds } from '../lib/map-label-culling.ts';
 
 interface Props {
   units: readonly BoothUnit[];
@@ -20,10 +20,13 @@ interface Props {
   renderedCodes?: ReadonlySet<string>;
   className?: string;
   tone?: (code: string) => string;
+  /** Hides priority labels smaller than this many screen pixels (0 keeps them forced visible). */
+  minPriorityReadablePx?: number;
 }
 
 export default memo(function MapBoothLabels({
   units, numbering, canvas, labelStyle = defaultMapLabelStyle, cellLabelStyles, showPrefixOverride, zoom, pixelsPerUnit, viewportBounds, priorityCodes, renderedCodes, className, tone,
+  minPriorityReadablePx,
 }: Props) {
   const { width, height } = canvas;
   const layout = useMemo(() => layoutMapBoothLabels(units, numbering, { width, height }, labelStyle, cellLabelStyles, showPrefixOverride),
@@ -48,7 +51,7 @@ export default memo(function MapBoothLabels({
     return result;
   }, [indexed, labels]);
   const visibleLabels = useMemo(() => {
-    if (!byCode || !renderedCodes) return selectVisibleBoothLabels(labels, { viewportBounds, pixelsPerUnit, priorityCodes });
+    if (!byCode || !renderedCodes) return selectVisibleBoothLabels(labels, { viewportBounds, pixelsPerUnit, priorityCodes, minPriorityReadablePx });
     const candidates = new Set<MapBoothLabel>();
     for (const code of renderedCodes) {
       const label = byCode.get(code);
@@ -56,16 +59,19 @@ export default memo(function MapBoothLabels({
     }
     // Geometry has already paid the overview density budget. Do not truncate the readable tail again.
     return selectVisibleBoothLabels([...candidates], {
-      viewportBounds, pixelsPerUnit, priorityCodes,
+      viewportBounds, pixelsPerUnit, priorityCodes, minPriorityReadablePx,
       largeMapThreshold: priorityCodes ? 0 : Infinity, maxNonPriority: Infinity,
     });
-  }, [labels, byCode, renderedCodes, viewportBounds, pixelsPerUnit, priorityCodes]);
+  }, [labels, byCode, renderedCodes, viewportBounds, pixelsPerUnit, priorityCodes, minPriorityReadablePx]);
 
   return useMemo(() => <g className={className ? `map-booth-labels ${className}` : 'map-booth-labels'} aria-hidden="true" pointerEvents="none">
     {visibleLabels.map(label => {
       const labelTone = tone?.(label.code);
+      // Presentation attributes on <text> win over the stroke inherited from the group's stylesheet rule.
+      const haloWidth = computeBoothLabelStrokeWidth(label.fontSize, pixelsPerUnit);
       return <text key={label.key} className={labelTone ? `map-booth-label ${labelTone}` : 'map-booth-label'}
-        x={label.x} y={label.y} fontSize={label.fontSize} fontWeight={600} textAnchor="middle" dominantBaseline="central">{label.text}</text>;
+        x={label.x} y={label.y} fontSize={label.fontSize} fontWeight={600} textAnchor="middle" dominantBaseline="central"
+        stroke={haloWidth <= 0 ? 'none' : undefined} strokeWidth={haloWidth > 0 ? haloWidth : undefined}>{label.text}</text>;
     })}
-  </g>, [visibleLabels, className, tone]);
+  </g>, [visibleLabels, className, tone, pixelsPerUnit]);
 });

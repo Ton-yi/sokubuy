@@ -18,8 +18,10 @@ import {
 import {
   DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT,
   DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_DIRECTION,
+  DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY,
   defaultFieldRouteArrowStyle,
   fieldRouteCollinearCurveSetting,
+  fieldRouteCurrentSegmentSetting,
   type FieldRouteArrowStyle,
 } from './field-route-arrow-style.ts';
 
@@ -412,6 +414,13 @@ export function summarizeRouteArrowStyle(style: FieldRouteArrowStyle): string {
   } else if (collinear.direction !== DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_DIRECTION
     || collinear.amount !== DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT) {
     parts.push(`共线绕行 ${routeCollinearSummaryLabels[collinear.direction]} ${collinear.amount}%`);
+  }
+  // Default current-segment highlight (on, 100%) keeps the summary unchanged.
+  const currentSegment = fieldRouteCurrentSegmentSetting(style);
+  if (!currentSegment.highlight) {
+    parts.push('不单独高亮当前段');
+  } else if (currentSegment.opacity !== DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY) {
+    parts.push(`当前段 ${currentSegment.opacity}%`);
   }
   return parts.join(' · ');
 }

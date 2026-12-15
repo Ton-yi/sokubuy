@@ -91,7 +91,7 @@ export function useRouteNavigation(
     return firstLiveRouteIndex(visit.route.stops, first, routeLiveOptions(visit.mode, recordedTask));
   }
 
-  function showRouteStop(visit: RouteVisit, target?: HTMLElement | SVGElement) {
+  function showRouteStop(visit: RouteVisit, target?: HTMLElement | SVGElement, previousStop?: FieldRouteStop) {
     if (write.current || batchWriting.current) return;
     const stop = visit.route.stops[visit.index];
     setRouteVisit(visit);
@@ -101,7 +101,16 @@ export function useRouteNavigation(
     }
     const booth = { ...routeBoothSheet(stop), routeVisit: visit.route.id };
     const code = routeBoothCode(stop);
-    if (code) focusMapBooth(stop.mapId, code, booth.chatBooth?.aliases);
+    if (code) {
+      // Moving from another stop on the same map lets the camera frame both stops instead of jumping blindly.
+      let routeFrom: { code: string; aliases?: readonly string[] } | undefined;
+      if (previousStop && previousStop.mapId === stop.mapId) {
+        const prevCode = routeBoothCode(previousStop);
+        const prevAliases = routeBoothSheet(previousStop).chatBooth?.aliases;
+        if (prevCode && prevCode !== code) routeFrom = { code: prevCode, aliases: prevAliases };
+      }
+      focusMapBooth(stop.mapId, code, booth.chatBooth?.aliases, false, false, routeFrom);
+    }
     openSheet(booth, target);
   }
 
@@ -138,7 +147,8 @@ export function useRouteNavigation(
       routeLiveOptions(routeVisit.mode),
     );
     if (index === null) return;
-    showRouteStop({ ...routeVisit, index });
+    const previousStop = routeVisit.route.stops[routeVisit.index];
+    showRouteStop({ ...routeVisit, index }, undefined, previousStop);
   }
 
   function advanceRecordedVisit(visit: RouteVisit, recordedTask?: string) {
@@ -150,7 +160,8 @@ export function useRouteNavigation(
     const next = { ...base, index: nextRouteStop(base, base.index + 1, recordedTask) };
     // A late receipt advances the active route without reopening a drawer the user left.
     if (mapScope.current === 'map' && visibleSheet.current === sheet && navigationRevision.current === originNavigationRevision) {
-      showRouteStop(next);
+      const previousStop = base.route.stops[base.index];
+      showRouteStop(next, undefined, previousStop);
     } else setRouteVisit(next);
   }
 
