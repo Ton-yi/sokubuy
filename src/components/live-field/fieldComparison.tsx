@@ -42,8 +42,9 @@ export function useFieldTaskSearch(
 ) {
   const { userId, client } = model.props;
   const {
-    mapId, eventId, query, teamId, accessLost, tab, purchaseFilter, dayWithoutMap, assignedToMe,
+    mapId, eventId, query, teamId, accessLost, tab, purchaseFilter, dayWithoutMap,
   } = model.session;
+  const assignedToMe = model.session.data?.snapshot.assignmentEnabled !== false && model.session.assignedToMe;
   const { mapSearch, lastTaskMark, focusedTodoBooth } = model.mapChat;
   const { todoFocusTarget, chromeScroll, mainViewport } = model.viewportState;
   const { rows, states, selectedDay, boothsById, displayedStates } = model.updates;
@@ -396,7 +397,7 @@ export function useFieldListSummary(
   const mentions = reminders.filter(item => item.tab === 'chat');
   const mention = mentions[0];
   const taskNotification = taskNotifications.queue[0];
-  const deferredReminder = reminders.find(item => item.tab === 'deferred');
+  const deferredReminder = reminders.find(item => item.tab === 'deferred' && (item.deferralKind !== 'signing' || progress?.dualDeferralEnabled));
   function dismissReminder(id: string) { setReminders(queue => queue.filter(item => item.id !== id)); }
   useNoticeTimeout(sheet ? undefined : deferredReminder?.id ?? notice, () => {
     if (deferredReminder) dismissReminder(deferredReminder.id);

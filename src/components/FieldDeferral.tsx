@@ -1,9 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Bell, Check, Clock3, X } from 'lucide-react';
+import { Bell, Clock3, PenTool, X } from 'lucide-react';
 import { FieldTimeWheel } from './FieldPreferences.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import {
   defaultDeferralTime, deferralDueTime, deferralTimeWindow, fieldTokyoDateTime, fieldTokyoTimestamp, useFieldDeferralDraftTime,
+  deferralKinds, deferralKindLabels, type FieldDeferralKind, type FieldDeferralIcon,
   type DeferralTimeStep, type FieldDeferral as Deferral, type FieldDeferralAudience, type FieldDeferralInput,
   type FieldDeferralOutcome, type FieldDeferralResolution,
 } from '../lib/field-deferrals.ts';
@@ -21,6 +22,11 @@ type FieldDeferralProps = {
   step: DeferralTimeStep;
   leadMinutes: number;
   messageTemplate: string;
+  dualDeferralEnabled?: boolean;
+  initialKind?: FieldDeferralKind;
+  icons?: Record<FieldDeferralKind, FieldDeferralIcon>;
+  signingExisting?: Deferral;
+  signingOutcome?: FieldDeferralOutcome;
   existing?: Deferral;
   outcome?: FieldDeferralOutcome;
   members?: readonly RecipientOption[];
@@ -30,7 +36,7 @@ type FieldDeferralProps = {
   showNote?: boolean;
   disabled?: boolean;
   onSave: (input: FieldDeferralInput) => Promise<Deferral | void> | Deferral | void;
-  onResolve?: (resolution: FieldDeferralResolution, expectedRevision?: string) => Promise<void> | void;
+  onResolve?: (resolution: FieldDeferralResolution, expectedRevision?: string, kind?: FieldDeferralKind) => Promise<void> | void;
   onCancel?: () => void;
 };
 
@@ -39,49 +45,80 @@ function displayRangeTime(value: number) {
   return `${day.slice(5).replace('-', '/')} ${time}`;
 }
 
+function ConfirmDeferral({ kind, icon, dual, disabled, busy, expanded, controls, onSave, onChoose }: {
+  kind: FieldDeferralKind; icon: FieldDeferralIcon; dual: boolean; disabled: boolean; busy: boolean;
+  expanded: boolean; controls: string; onSave: (audience: FieldDeferralAudience) => void; onChoose: (button: HTMLElement) => void;
+}) {
+  const gesture = useFieldGesture({ onSingle: () => onSave({ kind: 'self' }), onDouble: () => onSave({ kind: 'all' }),
+    onHold: onChoose, disabled });
+  const Icon = icon === 'pen' ? PenTool : Clock3;
+  return <button type="button" className="field-deferral-confirm" {...gesture} disabled={disabled}
+    aria-label={'确认' + deferralKindLabels[kind] + '，单击提醒自己，双击提醒全体，长按或按方向下键选择对象'}
+    aria-expanded={expanded} aria-controls={expanded ? controls : undefined}
+    onContextMenu={event => {
+      gesture.onContextMenu?.(event);
+      if (!event.defaultPrevented) { event.preventDefault(); onChoose(event.currentTarget); }
+    }}
+    onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); onChoose(event.currentTarget); } }}>
+    <Icon size={18} /><span>{busy ? '保存中' : dual ? (kind === 'general' ? '一般' : '签名') : '确认'}</span>
+  </button>;
+}
+
 export default function FieldDeferral({ draftScope, eventDay, useActivityDayWindow, startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
-  existing, outcome, members = [], venues = [], compact = false, alreadyCompleted = false, showNote, disabled,
+  existing: general, outcome: generalOutcome, signingExisting: signing, signingOutcome, dualDeferralEnabled = false,
+  initialKind = 'general', icons = { general: 'clock', signing: 'pen' }, members = [], venues = [], compact = false, alreadyCompleted = false, showNote, disabled,
   onSave, onResolve, onCancel }: FieldDeferralProps) {
+  const [selected, setSelected] = useState<FieldDeferralKind>(initialKind);
+  const selectedKind = dualDeferralEnabled ? selected : 'general';
+  const existing = selectedKind === 'signing' ? signing : general;
+  const outcome = selectedKind === 'signing' ? signingOutcome : generalOutcome;
   const range = deferralTimeWindow(startsAt, endsAt, eventDay);
   const day = eventDay ?? fieldTokyoDateTime(startsAt ?? existing?.dueAt ?? Date.now()).day;
   const draft = useFieldDeferralDraftTime(draftScope, day);
   const time = draft.time === null
     ? defaultDeferralTime(day, range, existing ? fieldTokyoDateTime(existing.dueAt).time : defaultTime, step, useActivityDayWindow)
     : alignFieldClock(draft.time, step);
-  const serverNote = existing?.signingNote ?? outcome?.signingNote ?? '';
-  const [note, setNote] = useState(serverNote);
-  const syncedNote = useRef(serverNote);
+  const [draftNotes, setDraftNotes] = useState<Partial<Record<FieldDeferralKind, string>>>({});
+  const noteFor = (kind: FieldDeferralKind) => draftNotes[kind] ?? (kind === 'general'
+    ? general?.signingNote ?? generalOutcome?.signingNote : signing?.signingNote ?? signingOutcome?.signingNote) ?? '';
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
-  const expectedRevision = useRef(existing?.revision ?? null);
+  const expected = useRef({ general: general?.revision ?? null, signing: signing?.revision ?? null });
   useLayoutEffect(() => {
-    if (pending.current || draft.time !== null || note !== syncedNote.current) return;
-    expectedRevision.current = existing?.revision ?? null;
-    syncedNote.current = serverNote;
-    setNote(serverNote);
-  }, [existing?.revision, serverNote, draft.time, note, busy]);
+    if (pending.current || draft.time !== null) return;
+    if (draftNotes.general === undefined) expected.current.general = general?.revision ?? null;
+    if (draftNotes.signing === undefined) expected.current.signing = signing?.revision ?? null;
+  }, [general?.revision, signing?.revision, draft.time, draftNotes, busy]);
+
+  function clearDraftNote(kind: FieldDeferralKind) {
+    setDraftNotes(current => {
+      if (current[kind] === undefined) return current;
+      const next = { ...current };
+      delete next[kind];
+      return next;
+    });
+  }
   const recipientsId = useId();
-  const confirmRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLElement>(null);
+  const [recipientKind, setRecipientKind] = useState<FieldDeferralKind>('general');
   const due = deferralDueTime(day, time, range, useActivityDayWindow);
   const dueDay = fieldTokyoDateTime(due).day;
   const valid = Number.isFinite(due) && (!range || (due >= range.min && due <= range.max)) && Number(time.slice(3)) % step === 0;
 
-  async function save(audience: FieldDeferralAudience) {
+  async function save(audience: FieldDeferralAudience, kind: FieldDeferralKind = recipientKind) {
     if (!valid || disabled || pending.current) return;
     pending.current = true;
     setBusy(true);
     setError('');
     try {
-      const result = await onSave({ dueAt: new Date(due).toISOString(), leadMinutes, messageTemplate, signingNote: note,
-        expectedRevision: expectedRevision.current, audience });
-      if (result) {
-        expectedRevision.current = result.revision;
-        syncedNote.current = result.signingNote;
-        setNote(result.signingNote);
-      }
+      const result = await onSave({ deferralKind: kind, dueAt: new Date(due).toISOString(), leadMinutes, messageTemplate,
+        signingNote: noteFor(kind),
+        expectedRevision: expected.current[kind], audience });
+      if (result) expected.current[kind] = result.revision;
+      clearDraftNote(kind);
       draft.clearTime(draft.time);
       setRecipientsOpen(false);
     } catch (cause) {
@@ -97,16 +134,19 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     setBusy(true);
     setError('');
     try {
-      await onResolve(resolution, expectedRevision.current ?? undefined);
-      expectedRevision.current = null;
+      await onResolve(resolution, expected.current[selectedKind] ?? undefined, selectedKind);
+      expected.current[selectedKind] = null;
+      clearDraftNote(selectedKind);
       draft.clearTime(draft.time);
       setRecipientsOpen(false);
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法更新签名状态，请重试。'); }
     finally { pending.current = false; setBusy(false); }
   }
-  function openRecipients() {
+  function openRecipients(kind: FieldDeferralKind, button: HTMLElement) {
     if (!valid || disabled || pending.current) return;
+    confirmRef.current = button;
+    setRecipientKind(kind);
     setSearch('');
     setRecipientsOpen(true);
   }
@@ -114,8 +154,6 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     setRecipientsOpen(false);
     requestAnimationFrame(() => confirmRef.current?.focus({ preventScroll: true }));
   }
-  const gesture = useFieldGesture({ onSingle: () => void save({ kind: 'self' }), onDouble: () => void save({ kind: 'all' }),
-    onHold: openRecipients, disabled: busy || disabled || !valid });
   const query = search.trim().normalize('NFKC').replace(/^@/, '').toLowerCase();
   const matches = ({ name }: RecipientOption) => name.normalize('NFKC').toLowerCase().includes(query);
   const showSelf = '自己'.includes(query);
@@ -138,23 +176,24 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         <legend className="field-deferral-visually-hidden">日本时间</legend>
         <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled} onChange={draft.saveTime} />
       </fieldset>
-      <button type="button" ref={confirmRef} className="field-deferral-confirm" {...gesture}
-        aria-label="确认滞后，单击提醒自己，双击提醒全体，长按或按方向下键选择对象"
-        aria-expanded={recipientsOpen} aria-controls={recipientsOpen ? recipientsId : undefined} disabled={busy || disabled || !valid}
-        onContextMenu={event => {
-          gesture.onContextMenu?.(event);
-          if (event.defaultPrevented) return;
-          event.preventDefault();
-          openRecipients();
-        }}
-        onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); openRecipients(); } }}>
-        <Check size={20} /><span>{busy ? '保存中' : '确认'}</span>
-      </button>
+      <div className="field-deferral-confirm-stack">
+        {deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind => {
+          const slot = kind === 'signing' ? signing : general;
+          return <ConfirmDeferral key={kind} kind={kind} dual={dualDeferralEnabled} icon={icons[kind]} busy={busy}
+            disabled={Boolean(busy || disabled || !valid || slot && !slot.canEdit)}
+            expanded={recipientsOpen && recipientKind === kind} controls={recipientsId}
+            onChoose={button => openRecipients(kind, button)} onSave={audience => void save(audience, kind)} />;
+        })}
+      </div>
     </div>
     {compact ? !recipientsOpen && <p className={`field-deferral-help${!valid || error ? ' field-deferral-invalid' : ''}`}
       role={error ? 'alert' : 'status'} title={compactStatus}>
       {compactStatus}
     </p> : <>
+      {dualDeferralEnabled && <div className="field-deferral-resolution" role="group" aria-label="查看滞后安排">
+        {deferralKinds.map(kind => <button type="button" key={kind} aria-pressed={selectedKind === kind} disabled={busy}
+          onClick={() => setSelected(kind)}>{deferralKindLabels[kind]}</button>)}
+      </div>}
       <p className="field-deferral-help">{timing}</p>
       {draft.time !== null && <p className="field-deferral-help">时间已暂存，待确认。</p>}
       <p className="field-deferral-help">点确认提醒自己，双击提醒全体，长按选对象。</p>
@@ -164,7 +203,10 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         {outcome.resolution === 'signed' ? '已完成并结案' : '已取消返摊安排'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
       </p>}
       {showNote && <label className="field-deferral-note">滞后备注
-        <textarea maxLength={500} rows={2} value={note} disabled={busy || disabled} onChange={event => setNote(event.target.value)}
+        <textarea maxLength={500} rows={2} value={noteFor(selectedKind)} disabled={busy || disabled || Boolean(existing && !existing.canEdit)} onChange={event => {
+            const value = event.currentTarget.value;
+            setDraftNotes(current => ({ ...current, [selectedKind]: value }));
+          }}
           placeholder="记录返摊原因或到摊后要做的事" />
       </label>}
     </>}
@@ -188,8 +230,8 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         {!showSelf && !showAll && !members.some(matches) && !venues.some(matches) && <p role="status">未找到匹配的成员或场馆。</p>}
       </div>
     </div>}
-    {onResolve && !compact && !alreadyCompleted && <p className="field-deferral-help">完成任务并结案会同时标记此摊位完成并记为买全；仅取消返摊会把任务留在普通待办。</p>}
-    {onResolve && <div className="field-deferral-resolution" aria-label="处理滞后安排" role="group">
+    {onResolve && existing?.canEdit && !compact && !alreadyCompleted && <p className="field-deferral-help">完成任务并结案会同时标记此摊位完成并记为买全；仅取消返摊会把任务留在普通待办。</p>}
+    {onResolve && existing?.canEdit && <div className="field-deferral-resolution" aria-label="处理滞后安排" role="group">
       <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>{alreadyCompleted ? '完成返摊并结案' : '完成任务并结案'}</button>
       <button type="button" className="secondary" aria-label="仅取消返摊提醒" disabled={busy || disabled} onClick={() => void resolve('cancelled')}>仅取消返摊</button>
     </div>}

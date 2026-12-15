@@ -1,3 +1,4 @@
+import type { FieldDeferralKind } from '../../lib/field-deferrals.ts';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DEFAULT_COMPARISON_FILTERS, type ComparisonFilters } from '../../lib/comparison-filters.ts';
 import { useAppearance } from '../../lib/use-appearance.ts';
@@ -51,7 +52,7 @@ export function useFieldSessionState(
   const fieldNavPreference = useRef(preferences.nav);
   fieldNavPreference.current = preferences.nav;
   const [dayWithoutMap, setDayWithoutMap] = useState<string>();
-  const [deferred, setDeferred] = useState(location.view === 'deferred');
+  const [deferred, setDeferred] = useState<FieldDeferralKind | false>(location.view === 'deferred' ? location.deferralKind ?? 'general' : false);
   const [sheetStack, setSheetStack] = useState<SheetEntry[]>([]);
   const topEntry = sheetStack.at(-1);
   const sheet = topEntry?.sheet;

@@ -644,7 +644,7 @@ begin
     'rows',coalesce(records.rows,'[]'::jsonb),'outcomes',coalesce(records.outcomes,'[]'::jsonb))
     from public.events e cross join lateral (
       select jsonb_agg(jsonb_build_object(
-        'taskId',d.task_id,'deferralId',d.delivery_id,'boothId',d.booth_id,'eventDay',d.event_day,'legacy',d.legacy,
+        'deferralKind','general','taskId',d.task_id,'deferralId',d.delivery_id,'boothId',d.booth_id,'eventDay',d.event_day,'legacy',d.legacy,
         'dueAt',d.due_at,'leadMinutes',d.lead_minutes,'messageTemplate',d.message_template,'signingNote',d.signing_note,
         'recipientId',d.recipient_id,'recipientName',tm.display_name,'revision',d.revision::text,'boothCode',d.booth_code,'itemName','返摊',
         'audience',jsonb_strip_nulls(jsonb_build_object('kind',d.audience_kind,'userId',d.audience_user_id,'venueId',d.audience_venue_id)),
@@ -654,7 +654,7 @@ begin
           else d.recipient_id=v_actor end,
         'canEdit',private.can_operate_event_day(d.team_id,d.event_id,v_actor,d.event_day) and (d.recipient_id=v_actor or v_manage)
       ) order by d.due_at,d.delivery_id) filter(where d.resolution is null) as rows,
-      jsonb_agg(jsonb_build_object('taskId',d.task_id,'deferralId',d.delivery_id,'boothId',d.booth_id,'eventDay',d.event_day,'legacy',d.legacy,
+      jsonb_agg(jsonb_build_object('deferralKind','general','taskId',d.task_id,'deferralId',d.delivery_id,'boothId',d.booth_id,'eventDay',d.event_day,'legacy',d.legacy,
         'resolution',d.resolution,'resolvedAt',d.resolved_at,'signingNote',d.signing_note) order by d.resolved_at desc)
         filter(where d.resolution is not null and private.can_operate_event_day(d.team_id,d.event_id,v_actor,d.event_day)) as outcomes
       from private.field_booth_deferral_entries d

@@ -1,3 +1,4 @@
+import { deferralKinds } from '../../lib/field-deferrals.ts';
 import { type CSSProperties } from 'react';
 import { ImageOff, MapPin, Plus, RotateCw, Settings } from 'lucide-react';
 import { comparisonScopeLabels } from '../../lib/comparison-filters.ts';
@@ -93,7 +94,7 @@ export function renderFieldWorkspace(
   const { chatBooths, searchRemoteChatBooths, markHalls, markNotice } = model.directory;
   const { enqueueReminder } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { inDeferred, refreshAfterMutation, deferredSummary, refresh } = model.sync;
+  const { inDeferred, refreshAfterMutation, deferredSummary, dualDeferralEnabled, selectedKind, refresh } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
   const { openSheet, clearSheets, chooseTab, showDeferred, selectNextFieldMap } = model.sheetNavigation;
   const { endSelection, choosePhoto } = model.purchases;
@@ -135,6 +136,7 @@ export function renderFieldWorkspace(
     queueHasAttention, purchaseSyncButton, eventMenu, queueTitle, selectFromNavigation, mapMenuDisabled,
     routeMenuProps, changeMapFromMenu, showDayWithoutMap, clearListFocus, openFailedComment, openFailedChat,
   } = model.menus;
+  const assignmentEnabled = progress?.assignmentEnabled !== false;
   const { renderSheetAt } = model.sheets;
   const { renderMapViewport } = model.viewport;
 
@@ -269,7 +271,7 @@ export function renderFieldWorkspace(
               <span>{tokyoDeferralTime.format(new Date(row.dueAt))} · {row.audienceLabel}</span>
               {row.signingNote && <p>{row.signingNote}</p>}
               {row.canEdit && row.boothId && <button className="text-button" disabled={!online} onClick={() => {
-                void deferrals.resolveBooth({ taskId: row.taskId, eventBoothId: row.boothId!, eventDay: row.eventDay }, 'cancelled', row.revision)
+                void deferrals.resolveBooth({ taskId: row.taskId, eventBoothId: row.boothId!, eventDay: row.eventDay }, 'cancelled', row.revision, undefined, row.deferralKind)
                   .then(() => pollerRef.current?.recordLocalMutation())
                   .catch(cause => setWriteError(cause instanceof Error ? cause.message : '暂时无法取消返摊。'));
               }}>取消返摊</button>}
@@ -345,7 +347,7 @@ export function renderFieldWorkspace(
       {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
           setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined);
-          showDeferred();
+          showDeferred(false, dualDeferralEnabled ? deferredReminder.deferralKind : 'general');
           dismissReminder(deferredReminder.id);
         }}>{deferredReminder.body}</button>
         <button type="button" className="text-button" onClick={() => dismissReminder(deferredReminder.id)}>关闭</button>
@@ -370,9 +372,10 @@ export function renderFieldWorkspace(
         {activeNav.map(({ tab: item }) => {
           const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
           const selectTab = () => selectFromNavigation(item);
-          const toggleDeferred = () => showDeferred(true);
+          const toggleDeferred = () => showDeferred(true, dualDeferralEnabled && item === 'tasks' ? preferences.deferral.longPressKind : 'general');
+          const holdTasks = dualDeferralEnabled && preferences.deferral.enabled && item === 'tasks' ? toggleDeferred : undefined;
           const button = (onSelect = selectTab, suppressNextMap = false) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
-            trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred}
+            trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred} onHoldDeferred={sheet ? undefined : holdTasks}
             onNextMap={!sheet && !suppressNextMap && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
           if (sheet || item !== tab) return button();
           if (item === 'map') return <FieldMapNavMenu key={item}
@@ -395,16 +398,15 @@ export function renderFieldWorkspace(
           if (!listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
             statusFilter={purchaseFilter}
-            nativeTap={trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
+            nativeTap={trigger !== 'double'} onHold={holdTasks ?? (trigger === 'hold' ? toggleDeferred : undefined)}
             onToggleStatus={key => { clearListFocus(); setPurchaseFilter(current => cyclePurchaseStatusFilter(current, key)); }}
             onClearStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
-            deferred={item === 'tasks' && preferences.deferral.enabled && !routeDraftState ? {
-              active: inDeferred,
-              count: deferredSummary.count,
-              dueCount: deferredSummary.dueCount,
-              onToggle: toggleDeferred,
-            } : undefined}
-            mine={item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
+            deferred={item === 'tasks' && preferences.deferral.enabled && !routeDraftState
+              ? deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind => ({
+                kind, icon: preferences.deferral.icons[kind], active: inDeferred && selectedKind === kind,
+                ...deferredSummary[kind], onToggle: () => showDeferred(true, kind),
+              })) : undefined}
+            mine={assignmentEnabled && item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);
             } } : undefined}

@@ -20,7 +20,7 @@ export function useFieldTaskNotifications(
   eventId: string,
   userId: string,
   enabled: boolean,
-  options?: { onAccessLost?: () => void; polling?: boolean },
+  options?: { onAccessLost?: () => void; polling?: boolean; assignmentEnabled?: boolean },
 ) {
   const polling = options?.polling !== false;
   const key = `stallrun:task-notice:${teamId}:${eventId}:${userId}`;
@@ -126,5 +126,7 @@ export function useFieldTaskNotifications(
 
   const refresh = useCallback(() => refreshRef.current?.(), []);
 
-  return { queue, dismiss, accessLost: Boolean(enabled && accessLostKey === key), refresh };
+  // Progress notices go exclusively to task assignees; direct mentions remain available to all events.
+  const visibleQueue = options?.assignmentEnabled === false ? queue.filter(item => item.kind === 'mention') : queue;
+  return { queue: visibleQueue, dismiss, accessLost: Boolean(enabled && accessLostKey === key), refresh };
 }

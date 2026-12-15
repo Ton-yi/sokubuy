@@ -3,14 +3,15 @@ import type { displayBoothCompletions } from '../../lib/field-booth-actions.ts';
 import type { FieldSyncWatermarkPoller } from '../../lib/field-sync-watermarks.ts';
 import type { useFieldMarks } from '../../lib/field-marks.ts';
 import type { useFieldBoothMarks } from '../../lib/field-booth-marks.ts';
-import type { useFieldDeferrals } from '../../lib/field-deferrals.ts';
+import type { FieldDeferralKind, useFieldDeferrals } from '../../lib/field-deferrals.ts';
 import type { useFieldCloudRoutes } from '../../lib/field-cloud-routes.ts';
 import type { useFieldTaskNotifications } from '../useFieldTaskNotifications.ts';
 import type { useBoothPurchaseQueue } from '../useBoothPurchaseQueue.ts';
 import { useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ClipboardList, ListChecks, Map as MapIcon, MapPin, MessageCircle } from 'lucide-react';
-import { type EventMapLocation, type EventMapRow } from '../../lib/event-maps.ts';
+import type { FieldReminderLocation } from '../../lib/field-reminder-location.ts';
+import { type EventMapRow } from '../../lib/event-maps.ts';
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { type FieldOperationsSnapshot, type FieldTaskState } from '../../lib/field-operations.ts';
 import { type FieldTab } from '../../lib/field-preferences.ts';
@@ -31,7 +32,7 @@ import { useFieldGesture } from '../useFieldGesture.ts';
 export type LiveFieldPageProps = {
   client: SupabaseClient;
   userId: string;
-  location: EventMapLocation;
+  location: FieldReminderLocation;
   activity?: FieldActivity;
   mapError?: string;
   backgroundError?: string;
@@ -83,7 +84,7 @@ export function MountedFieldSheet({ children }: { children: (targets: ReturnType
 
 export type Data = { rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot };
 export type Notice = { body: string; signingTask?: string };
-export type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string; sender?: string };
+export type Reminder = { deferralKind?: FieldDeferralKind; id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string; sender?: string };
 export type PendingPhoto = { taskId: string; id: string; file: File };
 export const nav = {
   map: { icon: MapIcon, label: '地图' },
@@ -130,15 +131,15 @@ export function landscape() {
   return typeof legacyAngle === 'number' ? Math.abs(legacyAngle) === 90 : window.matchMedia('(orientation: landscape)').matches;
 }
 
-export function NavigationButton({ tab, current, trigger, deferred, onSelect, onDeferred, onNextMap }: {
+export function NavigationButton({ tab, current, trigger, deferred, onSelect, onDeferred, onHoldDeferred, onNextMap }: {
   tab: FieldTab; current: boolean; trigger?: 'double' | 'hold'; deferred: boolean;
-  onSelect: () => void; onDeferred: () => void; onNextMap?: () => void;
+  onSelect: () => void; onDeferred: () => void; onHoldDeferred?: () => void; onNextMap?: () => void;
 }) {
   const { icon: Icon, label } = nav[tab];
   const gestures = useFieldGesture({
     onSingle: onSelect,
     onDouble: onNextMap ?? (trigger === 'double' ? onDeferred : undefined),
-    onHold: trigger === 'hold' ? onDeferred : undefined,
+    onHold: onHoldDeferred ?? (trigger === 'hold' ? onDeferred : undefined),
   });
   return <button type="button" aria-current={current ? 'page' : undefined} title={onNextMap ? '双击切换地图模板' : undefined} {...gestures}>
     <Icon size={21} /><span>{deferred && tab === 'tasks' ? '滞后' : label}</span>

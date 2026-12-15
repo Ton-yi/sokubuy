@@ -147,6 +147,7 @@ function useFieldTaskUpdates(
   const taskNotifications = useFieldTaskNotifications(client, teamId, eventId, userId, Boolean(data) && !accessLost, {
     polling: false,
     onAccessLost: handleAccessLost,
+    assignmentEnabled: data?.snapshot.assignmentEnabled,
   });
   const taskDetailOpen = sheetStack.some(entry => isDetailSheet(entry.sheet) || entry.sheet.kind === 'booth-tools');
   const mapsById = useMemo(() => new Map(maps.map(map => [map.id, map])), [maps]);
@@ -193,6 +194,7 @@ function useFieldDeferralUpdates(
   const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, {
     enabled: !accessLost,
     remindersEnabled: !accessLost && preferences.deferral.enabled,
+    dualDeferralEnabled: model.session.data?.snapshot.dualDeferralEnabled,
     polling: false,
     onReminder: reminder,
     onAccessLost: handleAccessLost,
@@ -468,6 +470,7 @@ function createFieldSheetRenderer(
   const { routeOwnsDetail, routeVisit, routeDraft, addRouteStop, routeBoothCode } = model.routeLibrary;
   const { routeNavigation, advanceRecordedVisit, savePurchaseForRoute } = model.routes;
   const { progress } = model.comparison;
+  const assignmentEnabled = progress?.assignmentEnabled !== false;
   const {
     canManageEvent, selectedDayFrozen, priorityMode, syncLabel, errors, capture, failedCount,
     completionEntries, boothEntries, recoveryRows, allBoothEntries, pendingCount,
@@ -615,7 +618,7 @@ function createFieldSheetRenderer(
       if (canEdit) {
         actions.push({ label: '编辑摊位与商品图', icon: Pencil, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'edit' }) },
           { label: '拍照', icon: Camera, onSelect: () => beginPhoto(detailIds[0]) });
-        if (canManageEvent) actions.push({ label: '指派', icon: Users, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'assign' }) });
+        if (assignmentEnabled && canManageEvent) actions.push({ label: '指派', icon: Users, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'assign' }) });
         if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
           actions.push({ label: '添加临时订单', icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' });} });
         }
@@ -729,6 +732,7 @@ function createFieldSheetRenderer(
       </section>}
       {sheet.kind === 'settings' && <FieldSettingsPanel
         key={JSON.stringify([userId, teamId, eventId])}
+        dualDeferralEnabled={progress?.dualDeferralEnabled}
         markDraftScopeKey={JSON.stringify([userId, teamId, eventId])}
         preferences={preferences} onChange={setPreferences}
         routeArrowStyle={routeArrowStyle} onRouteArrowStyleChange={setRouteArrowStyle}
@@ -753,7 +757,7 @@ function createFieldSheetRenderer(
           }}>取消我对 {focusedMarkBooth.code} 的标记</button>}
         <FieldTeamTools key={selectedDay ?? 'undated'} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={selectedDay} />
       </div>}
-      {sheet.kind === 'log' && <FieldTaskActivityLog client={client} userId={userId} teamId={teamId} eventId={eventId}
+      {sheet.kind === 'log' && <FieldTaskActivityLog assignmentEnabled={assignmentEnabled} client={client} userId={userId} teamId={teamId} eventId={eventId}
         onTask={id => openTask(id)} />}
       {sheet.kind === 'location' && (locationItems.length === sheet.ids.length && locationRows[0]
         ? <FieldTaskLocationEditor client={client} userId={userId} teamId={teamId} eventId={eventId} items={locationItems}
@@ -821,7 +825,7 @@ function createFieldSheetRenderer(
           </>,
           notes: <FieldBoothNotes scope={purchaseScope} rows={detailGroup.rows} />,
           images: <FieldBoothImages scope={purchaseScope} rows={detailGroup.rows} />,
-          comments: <FieldTaskComments client={client} userId={userId} teamId={teamId} eventId={eventId}
+          comments: <FieldTaskComments assignmentEnabled={assignmentEnabled} client={client} userId={userId} teamId={teamId} eventId={eventId}
             taskId={detailIds[0]} taskIds={detailIds} imageJobs={commentImages} canWrite={!previewDetail && online && Boolean(data?.snapshot.canWrite) && !readError}
             booths={chatBooths.entries} onSearchBooths={searchRemoteChatBooths} eventDay={selectedDay} preferredBoothMapId={dayWithoutMap ? undefined : mapId}
             focusImageFailure={detailSheet.kind === 'task' && detailSheet.showCommentFailure}
@@ -858,7 +862,7 @@ function createFieldSheetRenderer(
             boothVersions={Object.fromEntries(toolGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? '']))}
             disabled={!canWrite} onCancel={closeEntry}
             onSaved={() => { void refreshAfterMutation(); finishBoothEdit(sheet); setNotice({ body: '商品图已保存' }); }} />)}
-        {sheet.view === 'assign' && states.has(toolGroup.task.taskId) && <FieldTaskAssignment
+        {assignmentEnabled && sheet.view === 'assign' && states.has(toolGroup.task.taskId) && <FieldTaskAssignment
           key={toolGroup.id} state={{ ...states.get(toolGroup.task.taskId)!, assigneeIds: [...new Set(toolGroup.rows.flatMap(row => states.get(row.taskId)?.assigneeIds ?? []))] }}
           members={assignmentMembers} busy={busy} onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
         {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>确认取消 {toolGroup.task.boothCode} 尚未完成的任务</button>}
@@ -869,6 +873,7 @@ function createFieldSheetRenderer(
       {sheet.kind === 'image' && task && sheet.image === 'product' &&
         <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label="商品图" />}
       {sheet.kind === 'add' && activity && <FieldTemporaryOrder
+        aiBoothNoteEnabled={progress?.aiBoothNoteEnabled}
         key={userId}
         client={client}
         userId={userId}

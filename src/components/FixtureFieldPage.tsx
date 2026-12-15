@@ -16,6 +16,7 @@ import {
   type RehearsalFieldSandbox,
 } from '../lib/rehearsal-field-client.ts';
 import LiveFieldPage from './LiveFieldPage.tsx';
+import { RehearsalEventPreferences } from './RehearsalEventPreferences.tsx';
 
 function hasResetParam(): boolean {
   if (typeof window === 'undefined') return false;
@@ -86,6 +87,7 @@ const REHEARSAL_DOCK_CSS = `
 .rehearsal-dock__panel {
   position: absolute; top: 0; right: calc(100% + 8px); box-sizing: border-box; width: min(288px, calc(100vw - 54px - env(safe-area-inset-left, 0px)));
   display: grid; gap: 12px; padding: 14px; border-radius: 18px;
+  max-height: calc(100dvh - var(--rd-top) - 12px); overflow-y: auto;
   background: var(--ui-surface-glass-strong); border: 1px solid var(--ui-border-subtle);
   box-shadow: var(--ui-popup-shadow, 0 8px 28px -6px rgba(0,0,0,.2));
   -webkit-backdrop-filter: saturate(150%) blur(22px); backdrop-filter: saturate(150%) blur(22px);
@@ -153,6 +155,7 @@ const REHEARSAL_DOCK_CSS = `
 `;
 
 type RehearsalDockProps = {
+  sandbox: RehearsalFieldSandbox;
   notice: string | null;
   collapseSignal: number;
   privateInfo: { title: string; requestCount: number } | null;
@@ -165,6 +168,7 @@ type RehearsalDockProps = {
 };
 
 function RehearsalDock({
+  sandbox,
   notice,
   collapseSignal,
   privateInfo,
@@ -271,6 +275,7 @@ function RehearsalDock({
         </div>
       </div>
       {importError && <p className="rehearsal-dock__error" role="alert">{importError}</p>}
+      {expanded && <RehearsalEventPreferences sandbox={sandbox} />}
       <div className="rehearsal-dock__actions">
         <button type="button" className="rehearsal-dock__action" data-variant="reset" data-confirming={confirming || undefined} onClick={onResetClick}>
           <RotateCcw size={15} aria-hidden="true" />
@@ -482,7 +487,7 @@ export default function FixtureFieldPage({ onBack }: { onBack: () => void }) {
       onRetryMap={() => {}}
       onBack={onBack}
     />}
-    <RehearsalDock
+    <RehearsalDock sandbox={sandbox}
       notice={notice}
       collapseSignal={generation}
       privateInfo={privateInfo}

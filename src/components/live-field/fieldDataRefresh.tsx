@@ -4,9 +4,8 @@ import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, withF
   type FieldOperation, type FieldTaskState } from '../../lib/field-operations.ts';
 import { createFieldRefresh } from '../../lib/field-refresh.ts';
 import { isAccessLostError } from '../../lib/field-sync-watermarks.ts';
-import { fieldBoothDeferralIndex } from '../../lib/field-deferrals.ts';
+import { fieldBoothDeferralIndex, fieldDeferralSummaries, type FieldDeferralKind } from '../../lib/field-deferrals.ts';
 import { loadEventDayRoster } from '../../lib/event-day-access.ts';
-import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
 import { useBoothProductEdits } from '../useBoothProductEdits.ts';
 import { useFieldPurchaseQueue } from '../useFieldPurchaseQueue.ts';
@@ -36,38 +35,30 @@ export function useFieldDataRefresh(
   const { rows, pollerRef, handleAccessLost, readsStopRef, refreshDeferralsRef } = model.updates;
   const { deferrals } = model.deferralUpdates;
 
-  const personalDeferrals = useMemo(() => (deferrals.snapshot?.rows ?? []).filter(row => row.recipientId === userId || row.notifyMe), [deferrals.snapshot, userId]);
-  const deferralRows = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows), [personalDeferrals, rows]);
-  const allDeferrals = useMemo(() => fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows), [deferrals.snapshot, rows]);
-  const deferralOutcomes = useMemo(() => fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows), [deferrals.snapshot, rows]);
-  const inDeferred = deferred && preferences.deferral.enabled && tab === 'tasks';
+  const dualDeferralEnabled = data?.snapshot.dualDeferralEnabled === true;
+  const selectedKind: FieldDeferralKind = dualDeferralEnabled && deferred === 'signing' ? 'signing' : 'general';
+  const inDeferred = Boolean(deferred && preferences.deferral.enabled && tab === 'tasks');
+  const personalDeferrals = useMemo(() => (deferrals.snapshot?.rows ?? []).filter(row =>
+    (dualDeferralEnabled || row.deferralKind !== 'signing') && (row.recipientId === userId || row.notifyMe)), [deferrals.snapshot, userId, dualDeferralEnabled]);
+  const deferralRows = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows, inDeferred ? selectedKind : undefined),
+    [personalDeferrals, rows, inDeferred, selectedKind]);
+  const slots = useMemo(() => ({
+    general: fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows, 'general'),
+    signing: fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows, 'signing'),
+  }), [deferrals.snapshot, rows]);
+  const allDeferrals = useMemo(() => dualDeferralEnabled ? new Map([...slots.signing, ...slots.general]) : slots.general,
+    [slots, dualDeferralEnabled]);
+  const deferralOutcomes = useMemo(() => ({
+    general: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'general'),
+    signing: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'signing'),
+  }), [deferrals.snapshot, rows]);
   const reminderOnly = useMemo(() => {
     if (!data || !inDeferred) return [];
     const taskIds = new Set(rows.map(row => row.taskId));
-    const visibleReminders = new Set(rows.map(item => deferralRows.get(item.taskId)?.taskId));
-    return personalDeferrals.filter(row => !taskIds.has(row.taskId) && !visibleReminders.has(row.taskId));
-  }, [data, inDeferred, rows, personalDeferrals, deferralRows]);
-  const deferredSummary = useMemo(() => {
-    if (!preferences.deferral.enabled) return { count: 0, dueCount: 0 };
-    const boothDue = new Map<string, boolean>();
-    for (const row of rows) {
-      const late = deferralRows.get(row.taskId);
-      if (!late) continue;
-      const key = fieldBoothTodoKey(row);
-      const due = Date.parse(late.dueAt) <= deferrals.now;
-      boothDue.set(key, Boolean(boothDue.get(key)) || due);
-    }
-    const taskIds = new Set(rows.map(row => row.taskId));
-    const visibleReminders = new Set(rows.map(item => deferralRows.get(item.taskId)?.taskId));
-    for (const item of personalDeferrals) {
-      if (taskIds.has(item.taskId) || visibleReminders.has(item.taskId)) continue;
-      const due = Date.parse(item.dueAt) <= deferrals.now;
-      boothDue.set(`reminder:${item.taskId}`, due);
-    }
-    let dueCount = 0;
-    for (const due of boothDue.values()) if (due) dueCount++;
-    return { count: boothDue.size, dueCount };
-  }, [preferences.deferral.enabled, rows, deferralRows, personalDeferrals, deferrals.now]);
+    const visibleReminders = new Set(rows.map(row => deferralRows.get(row.taskId)?.taskId));
+    return personalDeferrals.filter(row => row.deferralKind === selectedKind && !taskIds.has(row.taskId) && !visibleReminders.has(row.taskId));
+  }, [data, inDeferred, selectedKind, rows, personalDeferrals, deferralRows]);
+  const deferredSummary = useMemo(() => fieldDeferralSummaries(personalDeferrals, rows, deferrals.now), [personalDeferrals, rows, deferrals.now]);
   const focusedReminder = reminderTask?.id ?? (location.view === 'deferred' ? location.taskId : undefined);
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
@@ -181,7 +172,7 @@ export function useFieldDataRefresh(
     refresh, reads, inDeferred, focusedReminder, deferralRows, reminderOnly, purchaseQueue, syncedPurchases,
     canSavePurchase, setSyncedPurchases, refreshAfterMutation, allDeferrals, deferralOutcomes, productEdits,
     taskPreferences, saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange,
-    deferredSummary,
+    deferredSummary, slots, dualDeferralEnabled, selectedKind,
   };
 }
 

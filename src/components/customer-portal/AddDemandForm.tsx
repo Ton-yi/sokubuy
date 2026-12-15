@@ -85,6 +85,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">目前没有可新增需求的展厅或活动日。</p> : <>
       {aiScope && (
         <TweetAiAutofillPanel
+          aiBoothNoteEnabled={props.aiBoothNoteEnabled}
           client={client}
           scope={aiScope}
           initialTweetUrl={aiInitialUrl}

@@ -1,3 +1,5 @@
+import { TweetAiCatalogImages } from './tweet-ai/TweetAiCatalogImages.tsx';
+import { TweetAiBoothNoteField } from './tweet-ai/TweetAiBoothNoteField.tsx';
 import {
   useCallback,
   useEffect,
@@ -42,6 +44,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/index.ts';
+import { resolveInitialAiLocation, resolveConfirmedBoothNotice } from './tweet-ai/autofill-model.ts';
 import type {
   TweetAiApplyPayload,
   TweetAiBoothContext,
@@ -63,6 +66,7 @@ export type TweetAiConfirmModalProps = {
   fillIfEmptyHint?: boolean;
   hideReferencePrice?: boolean;
   hideBoothNotice?: boolean;
+  aiBoothNoteEnabled?: boolean;
   confirmLabel?: string;
   scene?: AppearanceScene;
   disabled?: boolean;
@@ -160,6 +164,7 @@ export function TweetAiConfirmModal({
   fillIfEmptyHint = false,
   hideReferencePrice = false,
   hideBoothNotice = false,
+  aiBoothNoteEnabled = false,
   confirmLabel,
   scene,
   disabled = false,
@@ -184,6 +189,7 @@ export function TweetAiConfirmModal({
   const [draftCircleName, setDraftCircleName] = useState('');
   const [draftBoothInfoUrl, setDraftBoothInfoUrl] = useState('');
   const [draftBoothNotice, setDraftBoothNotice] = useState('');
+  const [includeBoothNotice, setIncludeBoothNotice] = useState(false);
   const [draftProducts, setDraftProducts] = useState<EditableProductRow[]>([]);
   const [catalogUploadPref, setCatalogUploadPref] = useState<boolean | null>(null);
   const [cropModalProductId, setCropModalProductId] = useState<number | null>(null);
@@ -266,50 +272,6 @@ export function TweetAiConfirmModal({
     }
   }, [trackObjectUrl, revokeTrackedUrl]);
 
-  const resolveInitialDayAndHall = useCallback((
-    aiDay: string | null,
-    aiHallId: string | null,
-    aiHallName: string | null,
-    match: TweetAiBoothMatch | null,
-  ): { eventDay: string | null; hallId: string; hallName: string | null } => {
-    const ctx = boothContextRef.current;
-    const days = ctx?.days ?? [];
-    const halls = ctx?.halls ?? [];
-
-    let eventDay = aiDay ?? match?.eventDay ?? null;
-    if (!eventDay && days.length === 1) {
-      eventDay = days[0];
-    }
-
-    const scopedHalls = eventDay !== null ? halls.filter(h => h.day === eventDay) : halls;
-
-    let hallId = aiHallId ?? match?.hallId ?? '';
-    if (hallId && halls.length > 0 && !scopedHalls.some(h => h.id === hallId)) {
-      hallId = '';
-    }
-    if (!hallId && aiHallName && scopedHalls.length > 0) {
-      const targetName = aiHallName.trim().toLowerCase();
-      const matchedHall = scopedHalls.find(h => h.name.trim().toLowerCase() === targetName);
-      if (matchedHall) {
-        hallId = matchedHall.id;
-        if (!eventDay && matchedHall.day) eventDay = matchedHall.day;
-      }
-    }
-    if (!hallId && scopedHalls.length === 1) {
-      hallId = scopedHalls[0].id;
-    }
-    const matchedHallObj = scopedHalls.find(h => h.id === hallId);
-    if (matchedHallObj && !eventDay && matchedHallObj.day) {
-      eventDay = matchedHallObj.day;
-    }
-
-    return {
-      eventDay,
-      hallId,
-      hallName: matchedHallObj?.name ?? (scopedHalls.length > 0 ? (aiHallName ?? match?.hallName ?? null) : null),
-    };
-  }, []);
-
   // Seed lifecycle: initialize only when seed.id changes, reset when seed is null
   useEffect(() => {
     if (!seed) {
@@ -380,7 +342,8 @@ export function TweetAiConfirmModal({
       mergedSourceImages.map(img => [img.index, img]),
     );
 
-    const { eventDay, hallId, hallName } = resolveInitialDayAndHall(
+    const { eventDay, hallId, hallName } = resolveInitialAiLocation(
+      boothContextRef.current,
       result.draft.eventDay,
       result.draft.hallId,
       result.draft.hallName,
@@ -424,6 +387,7 @@ export function TweetAiConfirmModal({
     setDraftCircleName(result.draft.circleName ?? '');
     setDraftBoothInfoUrl(nextBoothInfoUrl);
     setDraftBoothNotice(result.draft.boothNotice ?? '');
+    setIncludeBoothNotice(aiBoothNoteEnabled);
     setDraftProducts(initialProducts);
     setCatalogUploadPref(null);
     setApplyError(null);
@@ -457,9 +421,9 @@ export function TweetAiConfirmModal({
     }
   }, [
     seed,
+    aiBoothNoteEnabled,
     trackObjectUrl,
     revokeAllTrackedUrls,
-    resolveInitialDayAndHall,
     runCropForProduct,
   ]);
 
@@ -793,7 +757,7 @@ export function TweetAiConfirmModal({
       boothCode: draftBoothCode.trim() || null,
       circleName: draftCircleName.trim() || null,
       boothInfoUrl: normalizedBoothUrl,
-      boothNotice: hideBoothNotice ? null : (draftBoothNotice.trim() || null),
+      boothNotice: resolveConfirmedBoothNotice(draftBoothNotice, !hideBoothNotice && includeBoothNotice),
       products: confirmedProducts,
       catalogImageFiles: uploadCatalog ? activeCatalogImages.map(img => img.file) : [],
       uploadCatalogImages: uploadCatalog,
@@ -896,7 +860,7 @@ export function TweetAiConfirmModal({
               </div>
             ) : (
               <div className="tweet-ai-location-grid">
-                {availableDays.length > 0 && (
+                {availableDays.length > 1 && (
                   <label className="tweet-ai-confirm-field">
                     <span>举办日</span>
                     <select
@@ -916,7 +880,7 @@ export function TweetAiConfirmModal({
                   </label>
                 )}
 
-                {(boothContext?.halls?.length ?? 0) > 0 && (
+                {availableHalls.length > 1 && (
                   <label className="tweet-ai-confirm-field">
                     <span>展厅</span>
                     <select
@@ -988,17 +952,8 @@ export function TweetAiConfirmModal({
             </div>
 
             {!hideBoothNotice && (
-              <label className="tweet-ai-confirm-field">
-                <span>全摊限购 / 注意事项</span>
-                <input
-                  type="text"
-                  value={draftBoothNotice}
-                  maxLength={300}
-                  disabled={disabled || applying}
-                  placeholder="全摊限购规则或购买注意事项（将并入备注）"
-                  onChange={event => setDraftBoothNotice(event.currentTarget.value)}
-                />
-              </label>
+              <TweetAiBoothNoteField value={draftBoothNotice} onChange={setDraftBoothNotice}
+                included={includeBoothNotice} onInclude={setIncludeBoothNotice} disabled={disabled || applying} />
             )}
           </div>
 
@@ -1038,26 +993,8 @@ export function TweetAiConfirmModal({
                 </div>
               </div>
 
-              {activeCatalogImages.length > 0 && (
-                <ul className="tweet-ai-image-strip">
-                  {activeCatalogImages.map(img => (
-                    <li key={img.index} className="tweet-ai-image-tile" title={img.label || `品书图 ${img.index + 1}`}>
-                      <img src={img.previewUrl} alt={img.label || `品书图 ${img.index + 1}`} />
-                      <span className="tweet-ai-image-badge">{img.label || `图 ${img.index + 1}`}</span>
-                      <button
-                        type="button"
-                        className="tweet-ai-image-remove"
-                        aria-label={`剔除品书原图 ${img.label || img.index + 1}`}
-                        title="剔除此图（不上传至品书图栏位）"
-                        disabled={disabled || applying}
-                        onClick={() => removeCatalogSourceImage(img.index)}
-                      >
-                        <X size={12} aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <TweetAiCatalogImages images={activeCatalogImages} disabled={disabled || applying}
+                onRemove={removeCatalogSourceImage} />
 
               {catalogDisabledHint ? (
                 <p className="tweet-ai-catalog-reason" role="status">

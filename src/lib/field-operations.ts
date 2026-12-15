@@ -1,3 +1,4 @@
+import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
 import { isConflictCode } from './conflict-code.ts';
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -29,7 +30,7 @@ export type FieldTaskState = TaskVersion & {
   };
 };
 
-export type FieldOperationsSnapshot = {
+export type FieldOperationsSnapshot = Partial<EventPreferences> & {
   priorityMode?: EventPriorityMode;
   tasks: FieldTaskState[];
   boothExpenses?: { receiptId: string; eventDay: string | null; amountMinor: number | null }[];
@@ -127,7 +128,7 @@ export async function loadFieldOperations(
     || !isMinor(data.totalMinor) || !isMinor(data.knownTotalMinor) || !validUnallocatedItems(data.unallocatedItems)) {
     throw new Error('现场购买记录暂时无法读取，请刷新重试。');
   }
-  return { ...data, priorityMode: decodeEventPriorityMode(data.priorityMode) } as FieldOperationsSnapshot;
+  return { ...data, ...readEventPreferences(data), priorityMode: decodeEventPriorityMode(data.priorityMode) } as FieldOperationsSnapshot;
 }
 
 export async function executeFieldOperation(

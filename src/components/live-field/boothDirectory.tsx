@@ -250,7 +250,7 @@ export function useDayRosterState(
   const assignmentGroup = assignment?.kind === 'booth-tools' ? boothsById.get(assignment.groupId) : undefined;
   const assignmentDay = assignmentGroup ? assignmentGroup.task.eventDay ?? null : undefined;
   const enqueueReminder = useCallback((value: Reminder) => setReminders(queue => queue.some(item => item.id === value.id) ? queue : [...queue, value]), []);
-  const reminder = useCallback((message: FieldDeferralReminder) => enqueueReminder({ id: message.taskId + ':' + message.dueAt,
+  const reminder = useCallback((message: FieldDeferralReminder) => enqueueReminder({ id: message.taskId + ':' + message.dueAt + ':' + message.deferralKind, deferralKind: message.deferralKind,
     body: message.body, tab: 'deferred', taskId: message.taskId }), [enqueueReminder]);
   return {
     reminder, setMembers, setAssignmentMembers, assignmentDay, mapScope, mentionedBooths, members, venues,

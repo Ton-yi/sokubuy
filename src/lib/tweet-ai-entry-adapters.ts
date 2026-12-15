@@ -230,7 +230,9 @@ export function mergeBoothNoticeIntoNote(
   maxLength = MAX_NOTE_LENGTH,
 ): string {
   if (typeof boothNotice !== 'string' || !boothNotice.trim()) return existingNote;
-  return mergeUniqueNoteSegments(existingNote, [boothNotice], maxLength);
+  if (normalizeTextKey(existingNote).includes(normalizeTextKey(boothNotice))) return existingNote;
+  const combined = existingNote ? `${existingNote}\n${boothNotice}` : boothNotice;
+  return clampByCodePoints(combined, maxLength);
 }
 
 function findPortalCatalogBooth(

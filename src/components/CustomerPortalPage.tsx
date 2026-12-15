@@ -767,7 +767,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
-    detail = <AddDemandForm detectSourceUrl={detectPublicAutofillUrlFromInput} scene={portalScene} compact={compact} client={client} token={token} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
+    detail = <AddDemandForm aiBoothNoteEnabled={portal?.aiBoothNoteEnabled} detectSourceUrl={detectPublicAutofillUrlFromInput} scene={portalScene} compact={compact} client={client} token={token} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
       transitioning={addingSessionKey === panel.key} catalog={catalog} existingTasks={snapshot.tasks}
       productQuickPresets={portal.showProductQuickPresets ? portal.productQuickPresets : EMPTY_QUICK_PRESETS}
       fieldPolicy={fieldPolicy}

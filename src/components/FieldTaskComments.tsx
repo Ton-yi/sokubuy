@@ -35,6 +35,7 @@ import './field-task-comments.css';
 type Props = FieldTaskCommentScope & {
   client: SupabaseClient;
   canWrite?: boolean;
+  assignmentEnabled?: boolean;
   focusCommentId?: string;
   focusTaskId?: string;
   taskIds?: readonly string[];
@@ -117,8 +118,9 @@ function isExistingMention(mention: Mention, comment: FieldTaskComment) {
   return (mention.kind === 'member' ? comment.mentionUserIds : comment.mentionHallIds).includes(mention.id);
 }
 
-function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, suspended = false, dismissSignal = 0,
+function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing, restored, lifetime, autoFocus, suspended = false, dismissSignal = 0,
   booths = emptyBooths, onSearchBooths, eventDay, preferredBoothMapId, onCancel, onSaved, onDenied, onDirtyChange, onSubmitNew }: BoothContext & {
+  assignmentEnabled: boolean;
   client: SupabaseClient;
   scope: FieldTaskCommentScope;
   boothScope: boolean;
@@ -550,7 +552,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       anchorRef={formRef} boothsEnabled={boothsEnabled}
       mentionItems={matching.map(item => ({
         key: `${item.kind}:${item.id}`, label: item.label,
-        hint: item.kind === 'member' ? '同时指派' : item.hint ? `展厅 · ${item.hint}` : undefined,
+        hint: assignmentEnabled && item.kind === 'member' ? '同时指派' : item.hint ? `展厅 · ${item.hint}` : undefined,
         onSelect: () => insertMention(item),
       }))}
       mentionLoading={targetsLoading} mentionError={targetError} onRetryMentions={refreshTargets}
@@ -572,7 +574,7 @@ function TaskComments(props: Props & { imageJobs: readonly CommentImageJob[] }) 
   return <CommentThread key={JSON.stringify([props.teamId, props.eventId, props.userId, props.taskId, tasksKey])} {...props} tasksKey={tasksKey} />;
 }
 
-function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
+function CommentThread({ assignmentEnabled = true, client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
   focusTaskId, autoFocusComposer, imageJobs, focusImageFailure, onDirtyChange, booths, onSearchBooths, eventDay, preferredBoothMapId,
 }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
@@ -1027,7 +1029,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
           {canWrite && own && !editing && !matchingJobs.some(job => job.draft.comment?.id === comment.id) && <button className="field-icon-button field-task-comment-edit" type="button"
             aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
         </>}>
-        {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
+        {isEditing ? <CommentComposer assignmentEnabled={assignmentEnabled} key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
           dismissSignal={dismissSignal} booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
           onDirtyChange={onDirtyChange && setEditDirty}
           restored={restored?.draft.comment?.id === comment.id ? restored.draft : undefined}
@@ -1107,7 +1109,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     </div>}
     {sendError && <p className="field-error field-task-comment-send-error" role="alert">{sendError}</p>}
     {canWrite && status !== 'denied' && <div hidden={Boolean(editing)}>
-      <CommentComposer key={restoredNew?.id ?? 'new'} client={client} suspended={Boolean(editing)} dismissSignal={dismissSignal}
+      <CommentComposer assignmentEnabled={assignmentEnabled} key={restoredNew?.id ?? 'new'} client={client} suspended={Boolean(editing)} dismissSignal={dismissSignal}
         booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
         onDirtyChange={trackNewDirty} onSubmitNew={startOptimisticComment}
         scope={restoredNew ? scopes.get(restoredNew.taskId)! : scope} boothScope={group} restored={restoredNew?.draft} lifetime={controller?.signal}

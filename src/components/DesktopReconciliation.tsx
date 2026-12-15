@@ -44,6 +44,8 @@ type Props = {
   scope: TaskManagementScope;
   days: readonly string[];
   tasks: readonly ManagedTask[];
+  assignmentEnabled?: boolean;
+  memberNames?: ReadonlyMap<string, string>;
   day: string;
   halls: readonly string[];
   selectedTaskId: string | null;
@@ -81,6 +83,8 @@ type ShareTarget = { kind: 'visible' } | { kind: 'customer'; key: string };
 
 const all = 'all';
 const undated = 'undated';
+const unassigned = 'unassigned';
+const noMembers: ReadonlyMap<string, string> = new Map();
 const collator = new Intl.Collator('zh-Hans', { numeric: true, sensitivity: 'base' });
 const hallKey = (venue: string | null, hall: string | null) => JSON.stringify([venue ?? '', hall ?? '']);
 const diffFilters: readonly ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
@@ -216,7 +220,7 @@ function MoneyCell({ line }: { line: ReconciliationLine }) {
   </>;
 }
 
-export default function DesktopReconciliation({ scope, days, tasks, day, halls, selectedTaskId, onDayChange, onHallsChange,
+export default function DesktopReconciliation({ scope, days, tasks, assignmentEnabled = true, memberNames = noMembers, day, halls, selectedTaskId, onDayChange, onHallsChange,
   onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey, isMobile, focusRequestKey, onOpenPortalLinks }: Props) {
   const { client, teamId, eventId, userId } = scope;
   const mobile = useMobileLayout(isMobile);
@@ -231,6 +235,8 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const [settlementOpen, setSettlementOpen] = useState(false);
   const [allocationOpen, setAllocationOpen] = useState(false);
   const [filters, setFilters] = useState<ComparisonFilters>(() => ({ customer: [], hall: [], diff: 'all' }));
+  const [assignees, setAssignees] = useState<string[]>([]);
+  useEffect(() => { setAssignees([]); }, [eventId, assignmentEnabled]);
   const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const { theme } = useAppearance();
@@ -304,6 +310,29 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: selectedDay ?? null },
     terms.join(' '), active && Boolean(report));
   const taskMap = useMemo(() => new Map(tasks.map(task => [task.row.taskId, task])), [tasks]);
+  const memberOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const line of baseScoped) {
+      const task = line.taskId ? taskMap.get(line.taskId) : undefined;
+      if (!task) continue;
+      const ids = task.state.assigneeIds;
+      for (const id of ids?.length ? ids : [unassigned]) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return [
+      { value: unassigned, label: '未指派', count: counts.get(unassigned) ?? 0 },
+      ...[...new Set([...memberNames.keys(), ...counts.keys(), ...assignees])]
+        .filter(id => id !== unassigned)
+        .map(id => ({ value: id, label: memberNames.get(id) ?? '成员', count: counts.get(id) ?? 0 }))
+        .sort((a, b) => collator.compare(a.label, b.label)),
+    ];
+  }, [baseScoped, taskMap, memberNames, assignees]);
+  const matchesAssignees = (line: ReconciliationLine) => {
+    if (!assignmentEnabled || !assignees.length) return true;
+    const task = line.taskId ? taskMap.get(line.taskId) : undefined;
+    if (!task) return false;
+    const ids = task.state.assigneeIds;
+    return ids?.length ? ids.some(id => assignees.includes(id)) : assignees.includes(unassigned);
+  };
   const maxPriceFor = (line: ReconciliationLine) => line.taskId ? taskMap.get(line.taskId)?.row.maxUnitPriceMinor ?? null : null;
   // The hall dimension stays with the workspace's own hall selector above; customer and difference apply here.
   const lineKind = (line: ReconciliationLine) => classifyComparison(comparisonFromLedgerLine(line, maxPriceFor(line))).kind;
@@ -315,7 +344,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   const lineMatchesFilters = (line: ReconciliationLine) => matchesComparisonFilters(
     { customerName: line.customerName, venueName: line.venueName, hallName: line.hallName, kind: lineKind(line) }, { ...filters, hall: all });
   const filterOptions = useMemo(() => comparisonFilterOptions(baseScoped, filters), [baseScoped, filters]);
-  const scoped = baseScoped.filter(lineMatchesFilters);
+  const scoped = baseScoped.filter(line => lineMatchesFilters(line) && matchesAssignees(line));
   const searched = scoped.filter(line => {
     const id = line.taskId;
     const task = id ? taskMap.get(id) : undefined;
@@ -384,7 +413,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     selectedDayInfo?.latestVersion || report?.legacyFinalized || (report && report.days.length > 0 && settledDayCount === report.days.length),
   );
   const allocationAvailable = active && !versionId;
-  const filtersDirty = !isComparisonFiltersClean(filters) || selectedHalls.length > 0;
+  const filtersDirty = !isComparisonFiltersClean(filters) || selectedHalls.length > 0 || (assignmentEnabled && assignees.length > 0);
 
   useEffect(() => {
     if (active && !priorActive.current) pendingJump.current = selectedTaskId;
@@ -397,6 +426,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
       handledFocusKey.current = focusRequestKey;
       setMobileDetailOpen(true);
     }
+    if (!matchesAssignees(explicit)) setAssignees([]);
     if (!lineMatchesFilters(explicit)) setFilters(DEFAULT_COMPARISON_FILTERS);
     if (!desktopLedgerMatchesQueue(explicit, kind, formalForDay(explicit.eventDay))) setKind('all');
     if (!desktopLedgerMatchesPurchaseStatus(explicit, purchaseStatus, linePurchaseContext(explicit))) setPurchaseStatus('all');
@@ -446,6 +476,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
   function resetFilters() {
     resetIndex();
     setFilters(DEFAULT_COMPARISON_FILTERS);
+    setAssignees([]);
     if (selectedHalls.length > 0) onHallsChange([]);
   }
 
@@ -466,9 +497,13 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
     : '当前队列没有待处理项目。';
   const showAllQueueAction = kind !== 'all' && purchaseStatus !== 'all' && allQueueForPurchaseStatusCount > 0;
   const dayOptions = calendar.map(value => ({ value: value ?? undated, label: dayLabelFor(value), muted: value === null }));
+  const memberFilter = assignmentEnabled && <FilterPopoverSelect multiple variant="chip" icon="users"
+    scene={mobile ? 'expressive' : 'crisp'} ariaLabelPrefix="按指派成员筛选" listboxLabel="指派成员列表"
+    allLabel="全部指派成员" values={assignees} options={memberOptions}
+    onChange={ids => { resetIndex(); setAssignees(ids); }} />;
   const lineDetail = (line: ReconciliationLine, onLeave?: () => void) => <DesktopLedgerLineDetail
     key={`${line.requestId}:${currentFormal?.version?.id ?? 'draft'}`}
-    line={line} day={line.eventDay} formal={currentFormal} frozen={frozen} task={currentTask} scope={scope}
+    line={line} day={line.eventDay} formal={currentFormal} frozen={frozen} task={currentTask} scope={scope} memberNames={assignmentEnabled ? memberNames : undefined}
     statusLabel={desktopLedgerStatus(line, currentFormal)}
     draftWritable={Boolean(currentFormal) && !frozen && !loading && !error} busy={busy || loading}
     transferDays={calendar.flatMap(value => value && value !== line.eventDay ? [value] : [])}
@@ -501,6 +536,8 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
           search: terms.join(' '),
           purchase: purchaseStatus === 'all' ? undefined : '购买状态：' + desktopPurchaseStatusLabel(purchaseStatus),
         }), ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }]),
+        ...(assignmentEnabled && assignees.length ? [{ key: 'assignee', label: '指派成员：' + memberOptions
+          .filter(member => assignees.includes(member.value)).map(member => member.label).join('、') }] : []),
         ...(shareGroup ? [{ key: 'customer', label: '客户：' + shareGroup.title, tone: 'accent' as const }] : [])],
         rows: summaryRowsFromLedgerLines(shareRows, lineKind), fileKey: eventId,
       }} />}
@@ -548,6 +585,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
           onChange: value => openDay(value === all ? undefined : value === undated ? null : value) } : undefined}
         hallFilter={showHallFilter ? { values: selectedHalls, groups: hallFilterGroups, totalCount: dayScopedLines.length,
           onChange: nextHalls => { resetIndex(); onHallsChange(nextHalls); } } : undefined}
+        memberFilter={memberFilter}
         customerFilter={{ values: selectedCustomers, options: filterOptions.customers, totalCount: baseScoped.length,
           onChange: customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); } }}
         diff={filters.diff} onDiff={diff => { resetIndex(); setFilters(prev => ({ ...prev, diff })); }}
@@ -617,6 +655,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, halls, 
               onHallsChange(nextHalls);
             }}
           />}
+          {memberFilter}
           <ReconciliationCustomerSelect values={selectedCustomers} options={filterOptions.customers}
             totalCount={baseScoped.length}
             onChange={customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); }} />

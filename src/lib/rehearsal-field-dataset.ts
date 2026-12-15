@@ -1,3 +1,4 @@
+import type { EventPreferences } from './event-preferences.ts';
 import { createEventMapSnapshot, publishTemplate } from '../domain/booths.ts';
 import type { BoothCell, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
 import type { CloudDemandTask, FieldDemandImage } from './cloud-demand.ts';
@@ -80,6 +81,7 @@ export type RehearsalStoredFile = {
 };
 
 export type RehearsalPersistedState = {
+  eventPreferences?: EventPreferences;
   schemaVersion: 1;
   revision: number;
   scheduleRevision: number;
@@ -1788,6 +1790,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
 
   const deferrals: FieldDeferral[] = [
     {
+      deferralKind: 'general',
       deferralId: makeUuid(9401, 1),
       taskId: taskIds.t08,
       boothId: eastB04a.id,

@@ -122,6 +122,7 @@ type LineDetailProps = {
   onNext?: () => void;
   position?: { current: number; total: number };
   task?: ManagedTask;
+  memberNames?: ReadonlyMap<string, string>;
   onRecord?: RecordPurchase;
   quickPrice?: boolean;
   statusLabel?: string;
@@ -134,7 +135,7 @@ export function DesktopLedgerLineDetail(props: LineDetailProps) {
 
 function LedgerLine({
   line, day, formal, draftWritable, frozen, busy, transferDays, onSave, onSubmit, feedback, onOpenTask, onPrevious, onNext,
-  position, task, onRecord, quickPrice, statusLabel, scope,
+  position, task, memberNames, onRecord, quickPrice, statusLabel, scope,
 }: LineDetailProps) {
   const [recording, setRecording] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -240,6 +241,8 @@ function LedgerLine({
       </section>
 
       <dl className="desktop-ledger-meta-strip">
+        {memberNames && task && <div><dt>指派成员</dt><dd>{task.state.assigneeIds?.length
+          ? task.state.assigneeIds.map(id => memberNames.get(id) ?? '成员').join('、') : '未指派'}</dd></div>}
         <div><dt>买手</dt><dd>{line.buyerName || '—'}</dd></div>
         <div><dt>录入人</dt><dd>{line.recorderName || '—'}</dd></div>
       </dl>

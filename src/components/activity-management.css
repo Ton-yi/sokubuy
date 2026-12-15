@@ -346,11 +346,13 @@
     background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
+.activity-preference-switch[aria-checked="true"] .activity-switch-track,
 .activity-switch input:checked + .activity-switch-track {
   border-color: var(--ui-accent);
   background-color: var(--ui-accent);
 }
 
+.activity-preference-switch[aria-checked="true"] .activity-switch-track::after,
 .activity-switch input:checked + .activity-switch-track::after {
   transform: translateX(16px);
   background-color: var(--ui-accent-fg);
@@ -2796,3 +2798,34 @@ img.activity-create-head-thumb {
   .activity-create-status-card,
   .activity-review-card { transition: none; }
 }
+
+.activity-preferences {
+  display: grid;
+  gap: 6px;
+  border: 0;
+  margin: 1rem 0;
+  padding: 0;
+}
+.activity-preferences legend {
+  font-weight: 600;
+  margin-bottom: .5rem;
+}
+.activity-preference-switch {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--ui-surface);
+}
+.activity-preference-switch .activity-switch-track { flex-shrink: 0; }
+.activity-preference-switch:disabled { opacity: .65; }
+
+.rehearsal-dock__preferences summary { cursor: pointer; font-weight: 600; }
+.rehearsal-dock__preferences .activity-preferences { margin: .5rem 0 0; }
+.rehearsal-dock__preferences legend { position: absolute; clip-path: inset(50%); }
+.rehearsal-dock__preferences .activity-preference-switch { padding: 6px 8px; }

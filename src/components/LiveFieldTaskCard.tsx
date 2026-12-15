@@ -40,6 +40,7 @@ type Props = {
   deferPanel?: ReactNode;
   deferredLabel?: string;
   provisionalLabel?: string;
+  assigneeLabel?: string;
   purchaseSyncLabel?: string;
   busy?: boolean;
 };
@@ -112,7 +113,7 @@ export default function LiveFieldTaskCard({
   task, tasks, summary, status, states, priority, gestureVersion, preferences, scope,
   selected = false, selecting = false, onSelect, onStartSelect, swipeDirection, onSwipeDirectionChange, onSwipeStart,
   onAction, onImage, mapPreview, deferPanel,
-  deferredLabel, provisionalLabel, purchaseSyncLabel, busy = false,
+  deferredLabel, provisionalLabel, purchaseSyncLabel, assigneeLabel, busy = false,
 }: Props) {
   const panelId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -556,7 +557,8 @@ export default function LiveFieldTaskCard({
                 </span>}</strong>
               <span className="live-field-task__products">{products}</span>
               <span className="live-field-task__total"><span>合计</span> {total}</span>
-              {(provisionalLabel || deferredLabel || purchaseSyncLabel) && <span className="live-field-task__flags">
+              {(provisionalLabel || deferredLabel || purchaseSyncLabel || assigneeLabel) && <span className="live-field-task__flags">
+                {assigneeLabel && <span>指派：{assigneeLabel}</span>}
                 {provisionalLabel && <span>{provisionalLabel}</span>}
                 {deferredLabel && <span><Clock size={13} aria-hidden="true" />{deferredLabel}</span>}
                 {purchaseSyncLabel && <span>{purchaseSyncLabel}</span>}

@@ -1,3 +1,4 @@
+import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
 import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
@@ -18,7 +19,7 @@ export const teamDirectoryTabOrder: readonly TeamDirectoryTab[] = ['participatin
 export const profileTeamTabs = ['all', ...teamDirectoryTabOrder] as const;
 export type ProfileTeamTab = typeof profileTeamTabs[number];
 type ActivityLocation = { venueName: string; hallNames: string[] };
-export interface TeamActivityEntry {
+export interface TeamActivityEntry extends Partial<EventPreferences> {
   id: string;
   name: string;
   status: string;
@@ -206,7 +207,7 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
       startsAt: entry.startsAt,
       ...(entry.effectiveStartsAt !== undefined ? { effectiveStartsAt: entry.effectiveStartsAt } : {}),
       ...(entry.effectiveEndsAt !== undefined ? { effectiveEndsAt: entry.effectiveEndsAt } : {}),
-      ...(entry.priorityMode !== undefined ? { priorityMode: decodeEventPriorityMode(entry.priorityMode) } : {}),
+      ...readEventPreferences(entry), ...(entry.priorityMode !== undefined ? { priorityMode: decodeEventPriorityMode(entry.priorityMode) } : {}),
       days: [...entry.days].sort(),
       ...(entry.daySchedules !== undefined ? { daySchedules: entry.daySchedules.map((item: EventDayHours) => ({ ...item })) } : {}),
       locations: (entry.locations ?? []).map(({ venueName, hallNames }: ActivityLocation) => ({ venueName, hallNames: [...hallNames] })),

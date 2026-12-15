@@ -96,6 +96,7 @@ export type PortalActions = {
 };
 
 export type AddDemandFormProps = {
+  aiBoothNoteEnabled?: boolean;
   scene: AppearanceScene;
   compact: boolean;
   client: ReturnType<typeof getCustomerPortalAnonClient>;

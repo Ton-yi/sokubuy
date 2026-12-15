@@ -1,3 +1,4 @@
+import { defaultEventPreferences, readEventPreferences } from './event-preferences.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask, DemandPriority } from './cloud-demand.ts';
 import type { EventDayHours } from './event-calendar.ts';
@@ -16,7 +17,7 @@ import type {
 import type { FieldBoothAction } from './field-booth-actions.ts';
 import type { FieldChatMessage, FieldChatRoom } from './field-chat.ts';
 import type { FieldChatBoothCatalogEntry } from './field-chat-booth-catalog.ts';
-import type { FieldDeferral, FieldDeferralAudience, FieldDeferralResolution, FieldDeferralSnapshot } from './field-deferrals.ts';
+import type { FieldDeferral, FieldDeferralAudience, FieldDeferralKind, FieldDeferralResolution, FieldDeferralSnapshot } from './field-deferrals.ts';
 import type { FormalCommand, FormalDay, FormalProposal, FormalReport, FormalVersionSummary } from './field-formal-settlement.ts';
 import { fieldJoinedBooths } from './field-joined-booths.ts';
 import type { FieldLocationMark, FieldMarkTarget } from './field-marks.ts';
@@ -678,6 +679,7 @@ export function createRehearsalSupabaseClient(options?: {
 
     return {
       priorityMode: 'five_tier',
+      ...readEventPreferences(state.eventPreferences ?? {}),
       tasks: clone(state.taskStates),
       boothExpenses: [],
       unallocatedItems: clone(state.unallocatedItems),
@@ -1056,8 +1058,8 @@ export function createRehearsalSupabaseClient(options?: {
       canManage: true,
       canWrite: true,
       serverNow: new Date().toISOString(),
-      rows: clone(state.deferrals),
-      outcomes: clone(state.deferralOutcomes),
+      rows: clone(state.deferrals.map(row => ({ ...row, deferralKind: row.deferralKind ?? 'general' }))),
+      outcomes: clone(state.deferralOutcomes.map(row => ({ ...row, deferralKind: row.deferralKind ?? 'general' }))),
     };
   }
 
@@ -1110,6 +1112,21 @@ export function createRehearsalSupabaseClient(options?: {
           .slice(0, 100)
           .map(t => syncTaskSummaryFields(t, states.get(t.taskId)));
         return { data: sorted, error: null };
+      }
+
+      case 'update_event_preferences': {
+        const patch = args.p_preferences;
+        if (args.p_team_id !== meta.teamId || args.p_event_id !== meta.eventId) {
+          return { data: null, error: { code: '42501', message: 'Unknown rehearsal event.' } };
+        }
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length ||
+            Object.entries(patch).some(([key, value]) => !Object.hasOwn(defaultEventPreferences, key) || typeof value !== 'boolean')) {
+          return { data: null, error: { code: '22023', message: 'Invalid preference.' } };
+        }
+        state.eventPreferences = readEventPreferences({ ...state.eventPreferences, ...patch });
+        bumpFieldData('update_event_preferences');
+        persist();
+        return { data: clone(state.eventPreferences), error: null };
       }
 
       case 'field_snapshot': {
@@ -1336,6 +1353,15 @@ export function createRehearsalSupabaseClient(options?: {
         if (action.type === 'remove') {
           const removeSet = new Set(taskIds);
           retainBoothMetadata(removeSet);
+          const removed = state.deferrals.filter(row => row.boothId === boothId);
+          if (removed.length) {
+            state.deferrals = state.deferrals.filter(row => row.boothId !== boothId);
+            for (const row of removed) {
+              state.deferralOutcomes.push({ taskId: row.taskId, boothId, eventDay: row.eventDay, deferralId: row.deferralId,
+                deferralKind: row.deferralKind ?? 'general', resolution: 'cancelled', resolvedAt: now, signingNote: row.signingNote });
+            }
+            bumpDeferrals();
+          }
           state.tasks = state.tasks.filter(t => !removeSet.has(t.taskId));
           state.taskStates = state.taskStates.filter(s => !removeSet.has(s.taskId));
           changedCount = removeSet.size;
@@ -2311,6 +2337,7 @@ export function createRehearsalSupabaseClient(options?: {
           | { kind: 'schedule'; startsAt: string; endsAt: string; revision: string }
           | {
               kind: 'save';
+              deferralKind?: FieldDeferralKind;
               taskId: string;
               boothId: string;
               eventDay: string | null;
@@ -2323,6 +2350,8 @@ export function createRehearsalSupabaseClient(options?: {
             }
           | {
               kind: 'resolve' | 'resolve_complete';
+              deferralKind?: FieldDeferralKind;
+              revision: string;
               taskId: string;
               boothId: string;
               eventDay: string | null;
@@ -2331,21 +2360,42 @@ export function createRehearsalSupabaseClient(options?: {
             };
         if (!command) return { data: null, error: { code: '22023', message: 'Missing deferral command.' } };
 
-        if (command.kind === 'schedule') {
-          state.startsAt = command.startsAt;
-          state.endsAt = command.endsAt;
-          state.scheduleRevision += 1;
+        const opId = String(args.p_operation_id ?? '');
+        const receiptKey = 'write_field_booth_deferral:' + opId;
+        const intent = JSON.stringify(command);
+        if (opId && Object.hasOwn(state.appliedOps, receiptKey)) {
+          return state.appliedOps[receiptKey] === intent ? { data: buildDeferralSnapshot(), error: null }
+            : { data: null, error: { code: '22023', message: 'Operation already used.' } };
+        }
+        function commitDeferral() {
+          if (opId) state.appliedOps[receiptKey] = intent;
           bumpDeferrals();
           persist();
           return { data: buildDeferralSnapshot(), error: null };
         }
 
+        if (command.kind === 'schedule') {
+          state.startsAt = command.startsAt;
+          state.endsAt = command.endsAt;
+          state.scheduleRevision += 1;
+          return commitDeferral();
+        }
+
+        const deferralKind = command.deferralKind ?? 'general';
+        if (deferralKind !== 'general' && deferralKind !== 'signing') {
+          return { data: null, error: { code: '22023', message: 'Invalid deferral kind.' } };
+        }
+        const sameSlot = (row: { boothId?: string; eventDay?: string | null; deferralKind?: FieldDeferralKind }) =>
+          row.boothId === command.boothId && (row.eventDay ?? null) === (command.eventDay ?? null) && (row.deferralKind ?? 'general') === deferralKind;
+        const existing = state.deferrals.find(sameSlot);
+        if ((existing?.revision ?? null) !== command.revision) {
+          return { data: null, error: { code: 'PT409', message: 'Deferral revision changed.' } };
+        }
+
         if (command.kind === 'save') {
           const task = state.tasks.find(t => t.taskId === command.taskId);
-          const existingIdx = state.deferrals.findIndex(
-            d => d.boothId === command.boothId && (d.eventDay ?? null) === (command.eventDay ?? null),
-          );
-          const prevRev = existingIdx >= 0 ? state.deferrals[existingIdx].revision : '0';
+          const existingIdx = state.deferrals.findIndex(sameSlot);
+          const prevRev = existing?.revision ?? '0';
           const audience = command.audience ?? { kind: 'self' as const };
           const audienceLabel = audience.kind === 'all'
             ? '提醒全员'
@@ -2356,6 +2406,7 @@ export function createRehearsalSupabaseClient(options?: {
                 : '仅提醒自己';
           const recipientId = audience.kind === 'person' ? audience.userId : meta.userId;
           const row: FieldDeferral = {
+            deferralKind,
             deferralId: existingIdx >= 0 ? state.deferrals[existingIdx].deferralId : generateUuid(),
             taskId: command.taskId,
             boothId: command.boothId,
@@ -2376,9 +2427,8 @@ export function createRehearsalSupabaseClient(options?: {
           };
           if (existingIdx >= 0) state.deferrals[existingIdx] = row;
           else state.deferrals.push(row);
-          bumpDeferrals();
-          persist();
-          return { data: buildDeferralSnapshot(), error: null };
+          state.deferralOutcomes = state.deferralOutcomes.filter(outcome => !sameSlot(outcome));
+          return commitDeferral();
         }
 
         if (command.kind === 'resolve' || command.kind === 'resolve_complete') {
@@ -2395,16 +2445,10 @@ export function createRehearsalSupabaseClient(options?: {
               }
             }
           }
-          const existing = state.deferrals.find(
-            d => d.boothId === command.boothId && (d.eventDay ?? null) === (command.eventDay ?? null),
-          );
-          state.deferrals = state.deferrals.filter(
-            d => !(d.boothId === command.boothId && (d.eventDay ?? null) === (command.eventDay ?? null)),
-          );
-          state.deferralOutcomes = state.deferralOutcomes.filter(
-            o => !(o.boothId === command.boothId && (o.eventDay ?? null) === (command.eventDay ?? null)),
-          );
+          state.deferrals = state.deferrals.filter(row => !sameSlot(row));
+          state.deferralOutcomes = state.deferralOutcomes.filter(row => !sameSlot(row));
           state.deferralOutcomes.push({
+            deferralKind,
             deferralId: existing?.deferralId,
             taskId: command.taskId,
             boothId: command.boothId,
@@ -2462,9 +2506,7 @@ export function createRehearsalSupabaseClient(options?: {
             }
             bumpFieldData('deferral_resolve_complete');
           }
-          bumpDeferrals();
-          persist();
-          return { data: buildDeferralSnapshot(), error: null };
+          return commitDeferral();
         }
 
         return { data: buildDeferralSnapshot(), error: null };

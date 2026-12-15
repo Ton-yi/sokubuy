@@ -5,7 +5,7 @@ import { resolveCatalogUploadCheckboxState } from '../../lib/tweet-ai-cropper.ts
 import type { TweetAiSourceImage } from '../TweetAiCropModal.tsx';
 import {
   type TweetAiConfirmedProduct, type TweetAiApplyPayload, type EditableProductRow,
-  parsePriceMinorInputStrict, parseQuantityInputStrict, formatErrorMessage, type PanelOptions,
+  resolveConfirmedBoothNotice, parsePriceMinorInputStrict, parseQuantityInputStrict, formatErrorMessage, type PanelOptions,
 } from './autofill-model.ts';
 import type { TweetAiSession } from './useTweetAiSession.ts';
 import type { TweetAiRecognition } from './useTweetAiRecognition.ts';
@@ -22,7 +22,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
   const { effectiveCapabilities } = session.capabilities;
   const {
     parseMeta, sourceImages, setSourceImages, draftEventDay, setDraftEventDay, draftHallId, setDraftHallId,
-    draftHallName, setDraftHallName, draftBoothCode, draftCircleName, draftBoothInfoUrl, draftBoothNotice,
+    draftHallName, setDraftHallName, draftBoothCode, draftCircleName, draftBoothInfoUrl, draftBoothNotice, includeBoothNotice,
     draftProducts, setDraftProducts, catalogUploadPref, cropModalProductId, setCropModalProductId,
     setApplyError, applying, setApplying,
   } = session.draft;
@@ -361,7 +361,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
       boothCode: draftBoothCode.trim() || null,
       circleName: draftCircleName.trim() || null,
       boothInfoUrl: normalizedBoothUrl,
-      boothNotice: hideBoothNotice ? null : (draftBoothNotice.trim() || null),
+      boothNotice: resolveConfirmedBoothNotice(draftBoothNotice, !hideBoothNotice && includeBoothNotice),
       products: confirmedProducts,
       catalogImageFiles: uploadCatalog ? activeCatalogImages.map(img => img.file) : [],
       uploadCatalogImages: uploadCatalog,

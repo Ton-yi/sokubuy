@@ -13,6 +13,7 @@ type Delivery = {
   mapId: string;
   taskId: string | null;
   kind: 'deferral' | 'chat';
+  deferralKind?: 'general' | 'signing';
   title: string;
   body: string;
 };
@@ -81,7 +82,7 @@ Deno.serve(async (request: Request) => {
               }, JSON.stringify({
                 tag: `stallrun-field-${job.id}`, userId: target.userId, subscriptionId: target.subscriptionId,
                 teamId: target.teamId, eventId: target.eventId, mapId: target.mapId,
-                taskId: target.taskId, kind: target.kind, title: target.title, body: target.body,
+                taskId: target.taskId, kind: target.kind, deferralKind: target.deferralKind, title: target.title, body: target.body,
               }), {
                 vapidDetails: {
                   subject: 'https://s.bbeday.cc/',

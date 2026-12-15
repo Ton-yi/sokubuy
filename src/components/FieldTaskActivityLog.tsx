@@ -147,14 +147,14 @@ function TaskActivitySkeleton() {
   </div>;
 }
 
-type Props = TaskActivityScope & { taskId?: string; refreshKey?: number; onTask?: (taskId: string) => void };
+type Props = TaskActivityScope & { assignmentEnabled?: boolean; taskId?: string; refreshKey?: number; onTask?: (taskId: string) => void };
 
-export default function FieldTaskActivityLog(props: TaskActivityScope & { taskId?: string; refreshKey?: number; onTask?: (taskId: string) => void }) {
+export default function FieldTaskActivityLog(props: Props) {
   const { userId, teamId, eventId, eventDay, taskId } = props;
-  return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}`} {...props} />;
+  return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}:${props.assignmentEnabled !== false}`} {...props} />;
 }
 
-function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, taskId, refreshKey, onTask }: Props) {
+function TaskActivityLogContent({ assignmentEnabled = true, client, userId, teamId, eventId, eventDay, taskId, refreshKey, onTask }: Props) {
   const [kind, setKind] = useState<TaskActivityKind | null>(null);
   const [before, setBefore] = useState<string | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -183,10 +183,15 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, tas
     void loadTaskActivity({ client, userId, teamId, eventId, eventDay }, kind, before, controller.signal)
       .then(page => {
         if (controller.signal.aborted) return;
-        const visible = taskId ? page.entries.flatMap(entry => {
+        const activity = assignmentEnabled ? page.entries : page.entries
+          .filter(entry => entry.kind !== 'assignment' && entry.command !== 'field_task_assign')
+          .map(entry => ({
+            ...entry, tasks: entry.tasks.map(task => ({ ...task, assigneeCount: undefined })),
+          }));
+        const visible = taskId ? activity.flatMap(entry => {
           const tasks = entry.tasks.filter(task => task.taskId === taskId);
           return tasks.length ? [{ ...entry, tasks, taskCount: tasks.length }] : [];
-        }) : page.entries;
+        }) : activity;
         setEntries(current => before ? [...current, ...visible] : visible);
         setNextBefore(page.nextBefore);
       })
@@ -197,7 +202,7 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, tas
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [client, userId, teamId, eventId, eventDay, taskId, kind, before, refresh]);
+  }, [client, userId, teamId, eventId, eventDay, taskId, kind, before, refresh, assignmentEnabled]);
 
   function reset(nextKind: TaskActivityKind | null) {
     setEntries([]);
@@ -211,7 +216,7 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, tas
   return <section className="field-activity-log" aria-label="任务操作记录" aria-busy={loading}>
     <div className="fal-toolbar">
       <div className="fal-filters" role="group" aria-label="事件类型筛选">
-        {activityFilterOptions.map(option => {
+        {activityFilterOptions.filter(option => assignmentEnabled || option.value !== 'assignment').map(option => {
           const active = option.value === kind;
           return <button key={option.value ?? 'all'} type="button" className="fal-pill" aria-pressed={active}
             onClick={() => { if (!active) reset(option.value); }}>{option.label}</button>;

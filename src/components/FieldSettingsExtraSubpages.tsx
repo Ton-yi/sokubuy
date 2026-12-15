@@ -1,3 +1,4 @@
+import { deferralKindLabels, deferralKinds, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowUp, BookmarkCheck, Clock, Eye, GripVertical, ListOrdered, LoaderCircle, Lock, PanelBottom, Plus,
@@ -35,12 +36,12 @@ const sectionIcon = { size: 15, strokeWidth: 2.25 } as const;
 const rowIcon = { size: 17, strokeWidth: 2 } as const;
 const REMINDER_MAX = 240;
 
-export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) {
+export function NavDeviceSubpage({ preferences, onChange, dualDeferralEnabled }: FieldSettingsProps) {
   const defaults = useMemo(() => defaultFieldPreferences(), []);
-  const isDefault = JSON.stringify([preferences.nav, preferences.rotate, preferences.shake])
+  const isDefault = preferences.deferral.longPressKind === defaults.deferral.longPressKind && JSON.stringify([preferences.nav, preferences.rotate, preferences.shake])
     === JSON.stringify([defaults.nav, defaults.rotate, defaults.shake]);
   function resetToDefault() {
-    onChange(v => ({ ...v, nav: defaults.nav.map(entry => ({ ...entry })), rotate: defaults.rotate, shake: defaults.shake }));
+    onChange(v => ({ ...v, deferral: { ...v.deferral, longPressKind: defaults.deferral.longPressKind }, nav: defaults.nav.map(entry => ({ ...entry })), rotate: defaults.rotate, shake: defaults.shake }));
   }
   const visibleCount = preferences.nav.filter(row => row.visible).length;
   function setNav(next: FieldPreferencesValue['nav']) {
@@ -87,6 +88,9 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
           </>;
         }}
       />
+      {dualDeferralEnabled && <SegmentedRow label="长按「待办」进入" value={preferences.deferral.longPressKind}
+        options={deferralKinds} labels={deferralKindLabels}
+        onChange={longPressKind => onChange(v => ({ ...v, deferral: { ...v.deferral, longPressKind } }))} />}
       {visibleCount === 1 && <p className="field-settings-hint" role="status">
         当前仅剩 1 个可见主分页，需先开启其他选项卡后才可隐藏此项。
       </p>}
@@ -128,7 +132,7 @@ export function DetailOrderSubpage({ preferences, onChange, navigation }: FieldS
   </div>;
 }
 
-export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
+export function DeferralSubpage({ preferences, onChange, dualDeferralEnabled }: FieldSettingsProps) {
   const defaults = useMemo(() => defaultFieldPreferences().deferral, []);
   const { deferral } = preferences;
   const visibleTabs = preferences.nav.filter(row => row.visible).map(row => row.tab);
@@ -140,12 +144,13 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
   const effectiveDefaultTab = resolveVisibleFieldTab(preferences.nav, defaults.trigger.tab);
   const effectiveDefaults = useMemo(() => ({
     ...defaults,
+    longPressKind: deferral.longPressKind,
     trigger: {
       tab: effectiveDefaultTab,
       gesture: effectiveDefaultTab === 'map' ? 'hold' as const : defaults.trigger.gesture,
     },
     reminderTemplate: DEFAULT_FIELD_REMINDER,
-  }), [defaults, effectiveDefaultTab]);
+  }), [defaults, effectiveDefaultTab, deferral.longPressKind]);
   const isDefault = JSON.stringify({
     ...deferral,
     trigger: { tab: effectiveTriggerTab, gesture: effectiveTriggerGesture },
@@ -163,6 +168,10 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
       <PillToggle label="启用滞后" checked={deferral.enabled} onChange={enabled => update({ enabled })} />
       {deferral.enabled && <>
         <p className="field-settings-hint">也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。</p>
+        {deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind =>
+          <SegmentedRow<FieldDeferralIcon> key={kind} label={deferralKindLabels[kind] + '图标'} value={deferral.icons[kind]}
+            options={['clock', 'pen']} labels={{ clock: '时钟', pen: '签名笔' }}
+            onChange={icon => onChange(v => ({ ...v, deferral: { ...v.deferral, icons: { ...v.deferral.icons, [kind]: icon } } }))} />)}
         <SegmentedRow<FieldTab>
           label="打开与退出滞后列表的按钮"
           value={effectiveTriggerTab}

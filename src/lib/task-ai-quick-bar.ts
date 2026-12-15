@@ -3,6 +3,7 @@ import {
   TweetAiAutofillError,
   classifyAutofillSourceUrl,
   parseTweetAutofillUrl,
+  resolveTweetAiModel,
   type TweetAiCapabilities,
   type TweetAiManualImageInput,
   type TweetAiParseInput,
@@ -145,6 +146,7 @@ export function buildQuickBarParseRequest(options: {
   encodedImage?: TweetAiManualImageInput | null;
   hasRawImage: boolean;
   capabilities: TweetAiCapabilities;
+  preferredModelId?: string | null;
 }):
   | {
       ok: true;
@@ -158,7 +160,7 @@ export function buildQuickBarParseRequest(options: {
   if (!capabilities.enabled) {
     return { ok: false, error: mapQuickBarDenyReason(capabilities.denyReason) };
   }
-  const activeModel = capabilities.models[0];
+  const activeModel = resolveTweetAiModel(capabilities.models, options.preferredModelId);
   if (!activeModel) {
     return { ok: false, error: '当前没有可用的 AI 解析模型。' };
   }
@@ -208,6 +210,9 @@ export function buildQuickBarParseRequest(options: {
     };
   }
 
+  const standaloneRequest = /(?:[买買購购]|只要|想要|お願い|欲しい|ください|\b(?:want|buy|need|please)\b|[0-9０-９]+\s*(?:個|个|張|张|份|冊|册|枚|本|pcs?\b))/iu.test(trimmedPrompt);
+  const purchaseNote = options.hasRawImage || standaloneRequest ? trimmedPrompt : '';
+
   if (options.hasRawImage) {
     if (!effectiveVision) {
       if (!trimmedPrompt && !trimmedLink) {
@@ -225,9 +230,10 @@ export function buildQuickBarParseRequest(options: {
           modelId: activeModel.id,
           includeVision: false,
           manualText,
+          ...(purchaseNote ? { userPurchaseNote: purchaseNote } : {}),
         },
         fallbackBoothInfoUrl: normalizedLink,
-        hasPersonalPurchaseNote: false,
+        hasPersonalPurchaseNote: Boolean(purchaseNote),
         sentImage: false,
       };
     }
@@ -261,9 +267,10 @@ export function buildQuickBarParseRequest(options: {
       modelId: activeModel.id,
       includeVision: effectiveVision,
       manualText,
+      ...(purchaseNote ? { userPurchaseNote: purchaseNote } : {}),
     },
     fallbackBoothInfoUrl: normalizedLink,
-    hasPersonalPurchaseNote: false,
+    hasPersonalPurchaseNote: Boolean(purchaseNote),
     sentImage: false,
   };
 }

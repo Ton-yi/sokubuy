@@ -292,6 +292,7 @@ export type CustomerPortalLinksResponse = {
 };
 
 export type CustomerPortalInfo = {
+  aiBoothNoteEnabled?: boolean;
   priorityMode: EventPriorityMode;
   supportsBoothPriority: boolean;
   allowedPriorities: DemandPriority[];

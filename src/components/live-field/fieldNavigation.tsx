@@ -1,3 +1,4 @@
+import type { FieldDeferralKind } from '../../lib/field-deferrals.ts';
 import { useEffect, useRef } from 'react';
 import { resolveVisibleFieldTab, type FieldTab } from '../../lib/field-preferences.ts';
 import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
@@ -65,8 +66,8 @@ export function useFieldNavigationEffects(
     setReminderTask(undefined);
     setChromeHidden(false);
     if (location.view === 'chat') { setTab('chat'); setDeferred(false); }
-    if (location.view === 'deferred') { setTab('tasks'); setDeferred(true); }
-  }, [mapId, location.view, location.taskId, location.chatRoomId]);
+    if (location.view === 'deferred') { setTab('tasks'); setDeferred(location.deferralKind ?? 'general'); }
+  }, [mapId, location.view, location.taskId, location.chatRoomId, location.deferralKind]);
 
   // When the member hides the tab now on screen, move to the first tab still shown.
   // Links and reminders may still open a hidden tab; only a settings change triggers this.
@@ -187,12 +188,12 @@ export function createSheetNavigation(
     selectFieldMap(next.id);
   }
 
-  function showDeferred(toggle = false) {
+  function showDeferred(toggle = false, kind: FieldDeferralKind = 'general') {
     if (!preferences.deferral.enabled || routeDraftState) return;
     scrolledReminder.current = undefined;
     setChromeHidden(false);
     setTab('tasks');
-    setDeferred(value => toggle && tab === 'tasks' ? !value : true);
+    setDeferred(value => toggle && tab === 'tasks' && value === kind ? false : kind);
     setSelected(null);
     setFocusedTodoBooth(undefined);
     closeMapSearch();
