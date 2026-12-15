@@ -912,6 +912,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   function openEventSection(section: EnvironmentEventSection) {
     if (!canSwitchSection || !selectedTeam || !selectedEvent) return;
+    if (section === 'schedule' && eventSection !== 'schedule') refreshWorkspace();
     setSuperAdminOpen(false);
     setEventSection(section);
     if (taskManagement) {

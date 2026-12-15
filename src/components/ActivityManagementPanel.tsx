@@ -374,7 +374,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
   const [preferences, setPreferences] = useState(() => readEventPreferences(event));
   useEffect(() => {
     setPreferences(readEventPreferences(event));
-  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled, event.requireTaskProducts]);
+  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled, event.requireTaskProducts, event.mapBoothHyphenated]);
 
   async function togglePreference(key: keyof EventPreferences) {
     if (disabled || saving || !event.canManage) return;

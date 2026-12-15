@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowLeft, Check, FlaskConical, RotateCcw } from 'lucide-react';
+import { useRehearsalActivity } from './useRehearsalActivity.ts';
 import { createRehearsalSupabaseClient, stripRehearsalResetParam, type RehearsalFieldSandbox } from '../lib/rehearsal-field-client.ts';
 import { FieldSheet as SharedFieldSheet, type FieldActivity as SharedFieldActivity } from './live-field/FieldSheet.tsx';
 import LiveFieldPage from './LiveFieldPage.tsx';
@@ -293,7 +294,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
     ...sandbox.location,
     mapId: activeMapId,
   }), [sandbox.location, activeMapId]);
-  const activity = useMemo(() => sandbox.getActivity(activeMapId), [sandbox, activeMapId]);
+  const activity = useRehearsalActivity(sandbox, activeMapId);
 
   return <>
     {!resetting && <LiveFieldPage

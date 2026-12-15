@@ -32,11 +32,13 @@ import type { TaskActivityEntry, TaskActivityKind } from './field-task-activity-
 import type { FieldTaskComment } from './field-task-comments.ts';
 import { taskBoothMetadata, type SparseTaskEntryCatalog, type TaskEntryCatalog, type TaskEntryJoinedBooth } from './task-entry.ts';
 import { formatJoinedBoothCode } from './task-entry-booth.ts';
+import { rehearsalHallWithFormat, updateRehearsalBoothLabels } from './rehearsal-map-separator.ts';
 import type { PrivateRehearsal } from './private-rehearsal.ts';
 import {
   createInitialRehearsalState,
   createPrivateRehearsalDataset,
   createRehearsalDatasetMeta,
+  deterministicUuid,
   REHEARSAL_DAY_1,
   REHEARSAL_IDS,
   type RehearsalDatasetMeta,
@@ -494,12 +496,13 @@ export function createRehearsalSupabaseClient(options?: {
 }): RehearsalFieldSandbox {
   const storage = options?.storage ?? defaultStorage();
   const privateDataset = options?.privateRehearsal ? createPrivateRehearsalDataset(options.privateRehearsal) : null;
-  const meta: RehearsalDatasetMeta = privateDataset ? privateDataset.meta : createRehearsalDatasetMeta();
+  const seed = privateDataset ? privateDataset.meta : createRehearsalDatasetMeta();
+  const meta: RehearsalDatasetMeta = { ...seed, halls: seed.halls.map(hall => ({ ...hall })) };
   const storageKey = privateDataset ? privateDataset.storageKey : REHEARSAL_STATE_STORAGE_KEY;
   const resetMarkers = privateDataset
     ? [meta.eventId]
     : [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf];
-  const createInitial = () => (privateDataset ? privateDataset.createInitialState() : createInitialRehearsalState(meta));
+  const createInitial = () => (privateDataset ? privateDataset.createInitialState() : createInitialRehearsalState(seed));
 
   if (options?.reset) {
     resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
@@ -552,6 +555,7 @@ export function createRehearsalSupabaseClient(options?: {
     const hydrated = hydratePersistedState(currentRaw, createInitial, refreshCatalogImages);
     state = hydrated.state;
     loadedStorageRaw = hydrated.raw;
+    refreshMapViews();
   }
 
   function persist(): boolean {
@@ -950,6 +954,28 @@ export function createRehearsalSupabaseClient(options?: {
   for (const hall of meta.halls) {
     for (const unit of hall.map.units) units.set(unit.id, { hall, unit });
   }
+  const seedHyphenated = seed.halls.length > 0 && seed.halls.every(h => h.numbering.format === 'hyphenated');
+  function refreshMapViews() {
+    const enabled = state.eventPreferences?.mapBoothHyphenated ?? seedHyphenated;
+    state.eventPreferences = readEventPreferences({ ...state.eventPreferences, mapBoothHyphenated: enabled });
+    let changed = false;
+    for (const [index, hall] of meta.halls.entries()) {
+      const original = seed.halls[index];
+      const version = state.mapSeparatorVersionIds?.[hall.mapId] ??
+        ((original.numbering.format === 'hyphenated') === enabled ? original.templateVersionId
+          : deterministicUuid(original.templateVersionId + (enabled ? '-hyphenated' : '-compact')));
+      if (version === hall.templateVersionId && (hall.numbering.format === 'hyphenated') === enabled) continue;
+      Object.assign(hall, rehearsalHallWithFormat(original, enabled, version));
+      for (const unit of hall.map.units) units.set(unit.id, { hall, unit });
+      ordered.delete(hall.mapId);
+      changed = true;
+    }
+    if (changed) {
+      meta.maps = meta.halls.map(h => h.row);
+      updateRehearsalBoothLabels(state, units);
+    }
+  }
+  refreshMapViews();
 
   function publishedUnits(hall: Hall) {
     let sorted = ordered.get(hall.mapId);
@@ -1124,6 +1150,19 @@ export function createRehearsalSupabaseClient(options?: {
           return { data: null, error: { code: '22023', message: 'Invalid preference.' } };
         }
         state.eventPreferences = readEventPreferences({ ...state.eventPreferences, ...patch });
+        if ('mapBoothHyphenated' in patch) {
+          const enabled = state.eventPreferences.mapBoothHyphenated;
+          const affected = meta.halls.filter(h => (h.numbering.format === 'hyphenated') !== enabled);
+          if (affected.length) {
+            const versions = state.mapSeparatorVersionIds ??= {};
+            for (const hall of affected) versions[hall.mapId] = generateUuid();
+            refreshMapViews();
+            bumpRoutes();
+            bumpMarks();
+            bumpDeferrals();
+            for (const hall of affected) emitRealtime('event_maps', 'UPDATE', { id: hall.mapId, event_id: meta.eventId });
+          }
+        }
         bumpFieldData('update_event_preferences');
         persist();
         return { data: clone(state.eventPreferences), error: null };
@@ -3526,10 +3565,11 @@ export function createRehearsalSupabaseClient(options?: {
     teamId: meta.teamId,
     eventId: meta.eventId,
     location: { ...meta.initialLocation },
-    maps: clone(meta.maps),
+    get maps() { syncFromStorage(); return meta.maps; },
     eventDays: [...meta.eventDays],
     eventDayHours: clone(meta.eventDayHours),
     getActivity(mapId: string): RehearsalFieldActivity | undefined {
+      syncFromStorage();
       const hall = hallByMapId.get(mapId);
       return hall ? clone(hall.activity) : undefined;
     },
@@ -3540,6 +3580,7 @@ export function createRehearsalSupabaseClient(options?: {
       fixtureUrls.clear();
       state = createInitial();
       loadedStorageRaw = null;
+      refreshMapViews();
     },
     clearIndexedDb() {
       return clearRehearsalIndexedDbStores(resetMarkers);

@@ -619,7 +619,7 @@ test('Gate 3: on-demand removal click guard preserves keep-one red line, multi-d
   });
   assert.equal(partial.status, 'partial');
   assert.deepEqual(partial.missingDayNumbers, [2]);
-  assert.match(partial.label, /待配齐.*2/);
+  assert.equal(partial.label, '已配 第1、3天');
 
   // 3. Multi-day team template apply: ANY target day conflict blocks ALL writes and reports exact day & booth codes!
   const teamTemplate: CloudMapDraft = {

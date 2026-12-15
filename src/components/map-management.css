@@ -1426,12 +1426,6 @@
   color: var(--ui-info-fg);
 }
 
-.map-management-coverage-badge[data-coverage='partial'] {
-  border-color: var(--ui-warn-border);
-  background-color: var(--ui-warn-bg);
-  color: var(--ui-warn-fg);
-}
-
 /* --------------------------------------------------------------------------
    On-demand removal notice (only after a blocked click)
    -------------------------------------------------------------------------- */

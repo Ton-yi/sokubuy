@@ -51,11 +51,18 @@ function dayMapFingerprint(
   return `map:${mapId}`;
 }
 
+/** An attachment, independent draft, or published map makes this hall available on that date. */
+export function hallAssociatedOnDay(hallId: string, day: string,
+  configurations: readonly EventMapHallConfiguration[], maps: readonly EventMapRow[]) {
+  return configurations.some(row => row.hall.id === hallId && row.eventDay === day)
+    || maps.some(row => row.hall?.id === hallId && row.event_day === day);
+}
+
 /**
  * Summarizes cross-day map coverage for a hall in a multi-day activity:
  * - `universal`: every event day has a published map with identical content (`全日程通用 (N/N天)`)
  * - `per_day`: every event day has a published map, with per-day differences (`按日区分`)
- * - `partial`: some days are covered and some are missing (`待配齐 (缺第2天)` etc.)
+ * - `partial`: published on a subset of dates
  * - `empty`: no event day has a published map yet (`未配图` / `待套用草稿`)
  */
 export function summarizeHallMultiDayCoverage({
@@ -85,13 +92,16 @@ export function summarizeHallMultiDayCoverage({
     };
   }
 
+  const associatedDays = configurations.some(row => row.hall.id === hallId)
+    ? days.filter(day => hallAssociatedOnDay(hallId, day.date, configurations, publishedMaps))
+    : days;
   const coveredDays: string[] = [];
   const missingDayNumbers: number[] = [];
   const fingerprints: string[] = [];
   const publishedVersions = new Set<string | undefined>();
   let hasDraftOnly = false;
 
-  for (const { date, number } of days) {
+  for (const { date, number } of associatedDays) {
     const config = configurations.find(row => row.hall.id === hallId && row.eventDay === date);
     const map = publishedMaps.find(row => row.hall?.id === hallId && (row.event_day ?? null) === date);
     if (map || config?.publishedMapId) {
@@ -110,20 +120,18 @@ export function summarizeHallMultiDayCoverage({
       label: hasDraftOnly ? '待套用草稿' : '未配图',
       coveredDays,
       missingDayNumbers,
-      totalDays: days.length,
+      totalDays: associatedDays.length,
     };
   }
 
-  if (missingDayNumbers.length > 0) {
-    const missingText = missingDayNumbers.length <= 3
-      ? `第${missingDayNumbers.join('、')}天`
-      : `${missingDayNumbers.length}天`;
+  if (missingDayNumbers.length > 0 || coveredDays.length === 1) {
+    const numbers = associatedDays.filter(day => coveredDays.includes(day.date)).map(day => day.number);
     return {
       status: 'partial',
-      label: `待配齐 (缺${missingText})`,
+      label: `已配 第${numbers.join('、')}天`,
       coveredDays,
       missingDayNumbers,
-      totalDays: days.length,
+      totalDays: associatedDays.length,
     };
   }
 
@@ -131,10 +139,10 @@ export function summarizeHallMultiDayCoverage({
   if (distinct.size <= 1 || (publishedVersions.size === 1 && !publishedVersions.has(undefined))) {
     return {
       status: 'universal',
-      label: `全日程通用 (${days.length}/${days.length}天)`,
+      label: `全日程通用 (${associatedDays.length}/${associatedDays.length}天)`,
       coveredDays,
       missingDayNumbers: [],
-      totalDays: days.length,
+      totalDays: associatedDays.length,
     };
   }
 
@@ -143,7 +151,7 @@ export function summarizeHallMultiDayCoverage({
     label: fingerprints.every(value => value.startsWith('hash:')) ? '按日区分' : '已配齐（内容待核对）',
     coveredDays,
     missingDayNumbers: [],
-    totalDays: days.length,
+    totalDays: associatedDays.length,
   };
 }
 
@@ -380,7 +388,7 @@ export type MultiDayActivitySyncResult =
   | { ok: false; conflicts: MultiDayConflict[] };
 
 /**
- * Syncs an edited independent activity draft across all selected days that already have a live map.
+ * Syncs selected live maps and publishes selected empty dates when the caller supplies an apply handler.
  * Runs any read-only `preflightDay` across EVERY target day BEFORE staging any target draft, then
  * pre-flights via server `previewReplacement` across EVERY target day BEFORE executing ANY
  * `replaceExistingDay` call.
@@ -394,11 +402,13 @@ export async function syncActivityDraftAcrossDays({
   prepareTargetDraft,
   previewReplacement,
   replaceExistingDay,
+  applyEmptyDay,
 }: {
   sourceDay: string | null;
   targetDays: readonly NumberedEventDay[];
   sourceDraft: CloudMapDraft;
   publishedMaps: readonly EventMapRow[];
+  applyEmptyDay?: (day: string) => Promise<string>;
   preflightDay?: (day: string, map: EventMapRow) => Promise<string[]>;
   prepareTargetDraft: (day: string, map: EventMapRow) => Promise<CloudMapDraft>;
   previewReplacement: (day: string, map: EventMapRow, draft: CloudMapDraft) => Promise<MapReplacementPreview>;
@@ -429,7 +439,7 @@ export async function syncActivityDraftAcrossDays({
     }
   }
 
-  const plans: { day: NumberedEventDay; map: EventMapRow; draft: CloudMapDraft; preview: MapReplacementPreview; operationKey: string }[] = [];
+  const plans: { day: NumberedEventDay; apply: () => Promise<string> }[] = [];
   const conflicts: MultiDayConflict[] = [];
 
   for (const { day: dayItem, map: liveMap } of targets) {
@@ -443,13 +453,11 @@ export async function syncActivityDraftAcrossDays({
         blocked: [...preview.blocked],
       });
     } else {
-      plans.push({
-        day: dayItem,
-        map: liveMap,
-        draft,
-        preview,
-        operationKey: `multiday-sync:${liveMap.id}:${preview.template_version_id}:${draft.id}:${draft.revision}`,
-      });
+      const operationKey = `multiday-sync:${liveMap.id}:${preview.template_version_id}:${draft.id}:${draft.revision}`;
+      plans.push({ day: dayItem, apply: async () => {
+        await replaceExistingDay(dayItem.date, liveMap, draft, preview, operationKey);
+        return operationKey;
+      } });
     }
   }
 
@@ -457,13 +465,19 @@ export async function syncActivityDraftAcrossDays({
     return { ok: false, conflicts };
   }
 
+  if (applyEmptyDay) {
+    const liveDates = new Set(targets.map(target => target.day.date));
+    for (const day of uniqueDays) {
+      if (!liveDates.has(day.date)) plans.push({ day, apply: () => applyEmptyDay(day.date) });
+    }
+    plans.sort((a, b) => a.day.date.localeCompare(b.day.date));
+  }
   const updatedDays: string[] = [];
   const completedLabels: string[] = [];
   const operationKeys: string[] = [];
   for (const plan of plans) {
-    operationKeys.push(plan.operationKey);
     try {
-      await replaceExistingDay(plan.day.date, plan.map, plan.draft, plan.preview, plan.operationKey);
+      operationKeys.push(await plan.apply());
       updatedDays.push(plan.day.date);
       completedLabels.push(`第${plan.day.number}天`);
     } catch (cause) {

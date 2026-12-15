@@ -180,6 +180,7 @@ type MapFileActionsOptions = {
   activeDirectory: MapCatalog | undefined;
   capabilities: Pick<MapAssetCapabilities, 'canEditTemplates' | 'canEditActivity'> | undefined;
   eventId: string | undefined;
+  mapBoothHyphenated?: boolean;
   resetImportedActivityEditor: () => void;
   setMode: Dispatch<SetStateAction<Target>>;
   setLocation: Dispatch<SetStateAction<TemplateLocation | null>>;
@@ -212,7 +213,7 @@ export function createMapFileActions({
   canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
   workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
   setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-  createLocation, createName, createSplitNumbering, onImportInspected, eventId, resetImportedActivityEditor
+  createLocation, createName, createSplitNumbering, onImportInspected, eventId, mapBoothHyphenated, resetImportedActivityEditor
 }: MapFileActionsOptions) {
   const {
     setError, setBusy, busy, syncing, editingCell
@@ -231,7 +232,8 @@ export function createMapFileActions({
     const name = title?.trim() || (resolvedLocation ? `${resolvedLocation.hallName}摊位模板` : '未命名地图模板');
     const imageMetadata = libraryBackground?.background ?? image;
     const background = imageMetadata ? { name: imageMetadata.name, width: imageMetadata.width, height: imageMetadata.height, opacity: 1 } : blankBackground;
-    const draft = newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name, numbering: { format: 'hyphenated', numberWidth: 2,
+    const format = target === 'activity' && !mapBoothHyphenated ? 'compact' : 'hyphenated';
+    const draft = newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name, numbering: { format, numberWidth: 2,
       ...(splitNumbering === 'increment' ? { splitNumbering } : {}) }, cells: [], background }, resolvedLocation ?? undefined, image);
     setMode(target);
     setLocation(resolvedLocation);

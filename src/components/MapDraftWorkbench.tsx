@@ -65,6 +65,7 @@ type Props = {
   eventName?: string;
   activityDayContext?: ActivityDayContext;
   activityView?: boolean;
+  mapBoothHyphenated?: boolean;
   client: SupabaseClient;
   teamId: string;
   userId: string;
@@ -88,7 +89,7 @@ const tools = [
   { id: 'settings', label: '地图与编号设置', Icon: Settings2 },
 ] satisfies { id: MapEditorTool; label: string; Icon: typeof Hand }[];
 
-export default function MapDraftWorkbench({ scope, eventId, eventName, activityDayContext, activityView, client, teamId, userId, teamName = '团队', onManagementBusyChange, onManagementDialogChange,
+export default function MapDraftWorkbench({ scope, eventId, eventName, activityDayContext, activityView, mapBoothHyphenated, client, teamId, userId, teamName = '团队', onManagementBusyChange, onManagementDialogChange,
   workspaceOpen, onWorkspaceChange, entryDisabled, onOpenChange, onEditLockChange, onMapApplied, appliedMapId }: Props) {
   const [mode, setMode] = useState<Target>('template');
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -291,7 +292,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
     workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
     setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-    createLocation, createName, createSplitNumbering, eventId,
+    createLocation, createName, createSplitNumbering, eventId, mapBoothHyphenated,
     resetImportedActivityEditor: () => { resetHistory(); setEditorResetKey(key => key + 1); },
     onImportInspected: inspected => setPendingImport({ inspected, defaultLocation: pendingImportLocationRef.current }),
   });
@@ -412,7 +413,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     startActivityApply, applyDay, closeApplyDialog, activityDayLabel, replacementTarget, currentLiveMap,
     applyChecking, applyPreview, applyGate, returnToActivity, setReturnToActivity, applyCheckCurrent,
     pinLegacyAndRetryApplyCheck, retryApplyCheck, canApplyCurrent, updateCurrentMap, applyCurrentMap,
-    otherPublishedDays, syncOtherDays, setSyncOtherDays, multiDaySyncConflicts, setMultiDaySyncConflicts
+    otherDays, selectedSyncDates, setSelectedSyncDates, syncOtherDays, setSyncOtherDays, multiDaySyncConflicts, setMultiDaySyncConflicts
   } = useActivityMapApplication({
     directory, operations, edit, activeMapForHall, mode, saved, eventId, canApplyActivity, fileValidationError,
     locked, entryDisabled, dirty, activityDayContext, dialog, previewActivityMapReplacement, setDialog,
@@ -761,7 +762,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             : <p className="map-workspace-apply-status is-clear" role="status">
               核对通过：已匹配 {applyPreview.matched_count} 个有清单资料的摊位，新地图共 {applyPreview.booth_count} 个摊位。
             </p>)}
-          {mode === 'activity' && replacingLiveMap && otherPublishedDays.length > 0 && <fieldset className="map-workspace-multiday-sync" disabled={busy}>
+          {mode === 'activity' && replacingLiveMap && otherDays.length > 0 && <fieldset className="map-workspace-multiday-sync" disabled={busy}>
             <legend>其他举办日</legend>
             <label className="map-workspace-return-option">
               <input type="checkbox" checked={syncOtherDays} onChange={event => {
@@ -773,7 +774,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             </label>
             <small>不勾选则仅更新当前日程，自然保留按日独立地图。</small>
             {syncOtherDays && <ul className="map-workspace-sync-days" aria-label="将同步更新的举办日">
-              {otherPublishedDays.map(day => <li key={day.date}>第{day.number}天 · {formatShortEventDay(day.date)}</li>)}
+              {otherDays.map(day => <li key={day.date}><label><input type="checkbox" checked={selectedSyncDates.includes(day.date)}
+                onChange={event => {
+                  const checked = event.currentTarget.checked;
+                  setSelectedSyncDates(current => checked ? [...new Set([...current, day.date])] : current.filter(date => date !== day.date));
+                  setMultiDaySyncConflicts([]);
+                }} />第{day.number}天 · {formatShortEventDay(day.date)}{day.associated ? '' : '（将一并关联此展厅）'}</label></li>)}
             </ul>}
           </fieldset>}
           {syncOtherDays && multiDaySyncConflicts.length > 0 && <div className="map-workspace-apply-status is-blocked" role="alert">
@@ -924,7 +930,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onEditTemplate={openManagedTemplate}
         onDeleteTemplate={capabilities?.canEditTemplates && capabilities?.canManageCatalogue ? deleteManagedTemplate : undefined}
         onRemoveActivityVenue={capabilities?.canEditActivity ? (venue, count) => removeManagedActivityLocation('venue', venue, count) : undefined}
-        onRemoveActivityHall={capabilities?.canEditActivity ? (hall, count) => removeManagedActivityLocation('hall', hall, count) : undefined}
+        onRemoveActivityHall={capabilities?.canEditActivity ? (hall, count, day) => removeManagedActivityLocation('hall', hall, count, day) : undefined}
         onRemoveActivityTemplate={capabilities?.canEditActivity ? removeManagedActivityTemplate : undefined}
         onOpenActivityDraft={capabilities?.canEditActivity ? openManagedActivityDraft : undefined}
         onApplyTemplate={canApplyActivity ? applyTemplate : undefined}
