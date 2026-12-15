@@ -2,6 +2,7 @@ import { Dexie, type Table } from 'dexie';
 import { BOOTH_PREFIX_CHAR_CLASS, normalizeBoothCodeInput } from '../../domain/booths.ts';
 import type { NumberingRule } from '../../domain/types.ts';
 import { taskEntryBoothCandidates } from '../task-entry-booth.ts';
+import { CustomerPortalAccessError } from './errors.ts';
 import { asRecord, isNonNegativeSafeInt } from './codec.ts';
 import type {
   CustomerPortalCatalog, CustomerPortalCatalogBooth, CustomerPortalCatalogHall,
@@ -149,6 +150,11 @@ export async function loadPortalBoothDictionaries(
         const entry = entries.get(mapId);
         if (!matches(entry, hall)) throw new PortalDictionaryMismatch();
         result.set(mapId, entry);
+      }, cause => {
+        // A shared RPC authenticates the caller that started it. A waiting
+        // link must confirm its own access before invalidating its session.
+        if (cause instanceof CustomerPortalAccessError) throw new PortalDictionaryMismatch();
+        throw cause;
       }));
     }
   }
@@ -363,7 +369,8 @@ export function portalCatalogIndex(catalog: CustomerPortalCatalog, frozenDays: r
     for (const row of overlays.get(hall.booths) ?? hall.booths) {
       if (row.joinedBooth) joined.set(row.joinedBooth.id, row);
     }
-    if (!hall.canAdd || !hall.booths.length || frozen.has(hall.day)) continue;
+    const hasBoothsOrDeferred = hall.booths.length > 0 || (hall.boothsLoaded === false && (hall.boothCount ?? 0) > 0);
+    if (!hall.canAdd || !hasBoothsOrDeferred || frozen.has(hall.day)) continue;
     usable.push(hall);
     if (!byDay.has(hall.day)) byDay.set(hall.day, []);
     byDay.get(hall.day)!.push(hall);

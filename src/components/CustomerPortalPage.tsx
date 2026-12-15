@@ -191,7 +191,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const {
     client, phase, snapshot, refreshError, refreshing, editSessions, addSessions, editDrafts, addDrafts,
     signedUrls, failedImagePaths, lightbox, setLightbox, getEditDraft, getAddDraft, discardAllDrafts,
-    seedSignedUrl, load, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
+    seedSignedUrl, load, ensureDayLoaded, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
     isLiveDirectThrough,
   } = usePortalSessionData(token, setPanel, dirtyRef, setDirty);
   useEffect(() => {
@@ -290,6 +290,13 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const activeFilterCount = secondaryFilterCount + Number(status !== 'all');
   const hasFilters = Boolean(activeFilterCount || terms.length);
   const progressPercent = summary.total ? Math.round((summary.recorded / summary.total) * 100) : 0;
+
+  const detailRow = panel.kind === 'task' || panel.kind === 'booth' ? managedMap.get(panel.taskId)?.row : undefined;
+  const filterDay = day === noDay ? null : day || undefined;
+  const dictionaryDay = detailRow ? detailRow.eventDay ?? null : filterDay;
+  useEffect(() => {
+    if (panel.kind !== 'add' && dictionaryDay !== undefined) ensureDayLoaded(dictionaryDay);
+  }, [catalog, dictionaryDay, ensureDayLoaded, panel.kind]);
 
   const activeTaskId = panel.kind === 'task' ? panel.taskId : undefined;
   const boothAnchor = panel.kind === 'booth' ? managedMap.get(panel.taskId) : undefined;
@@ -496,6 +503,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     onOpenPreview: openPreview,
     reportError,
     reload: () => { void load(); },
+    ensureDayLoaded,
   };
 
   async function withdraw(task: CustomerPortalTask): Promise<string | null> {

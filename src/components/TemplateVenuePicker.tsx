@@ -155,7 +155,9 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
       }
       setAdding(null);
       setName('');
-      if (latest.current.disabled || latest.current.value !== original) return;
+      // Cloud creation runs through the parent's mutation, which disables the picker until React flushes
+      // the reset; only a changed value (or a disabled local picker) should block auto-selecting the new entry.
+      if ((!callback && latest.current.disabled) || latest.current.value !== original) return;
       if (parentId === null) {
         setVenueId(chosen.id);
         onChange(null);

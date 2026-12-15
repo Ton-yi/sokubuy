@@ -85,6 +85,18 @@
   min-width: 0;
 }
 
+.activity-map-template-extras {
+  margin-top: 14px;
+}
+
+.activity-map-template-empty-note {
+  max-width: 34em;
+  color: var(--mm-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+}
+
 /* Portrait / narrow (< 860px): two evenly balanced, thumb-sized tabs. */
 @media (max-width: 859px) {
   .activity-map-template-tabs {
@@ -130,5 +142,9 @@
 
   .activity-map-template-hint > svg {
     margin-top: 2px;
+  }
+
+  .activity-map-template-extras {
+    margin-top: 12px;
   }
 }

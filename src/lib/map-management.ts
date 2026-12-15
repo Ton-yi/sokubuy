@@ -148,6 +148,7 @@ export function activityMapTemplateChoices(templates: readonly CloudMapDraft[], 
   return {
     matching: shared.filter(template => template.hallId === targetHallId),
     unassigned: shared.filter(template => !template.hallId || !knownHalls.has(template.hallId)),
+    otherHalls: shared.filter(template => Boolean(template.hallId && knownHalls.has(template.hallId) && template.hallId !== targetHallId)),
   };
 }
 
@@ -156,6 +157,9 @@ export async function assignMapTemplateHall(client: SupabaseClient, scope: Cloud
   hall: HallRow, venue: Pick<Venue, 'id' | 'name'>, operationId: string, signal?: AbortSignal): Promise<CloudMapDraft> {
   validateCloudMapScope(scope);
   requireIds(template.id, hall.id, hall.venue_id, venue.id, operationId);
+  if (template.fileSummaryOnly) {
+    throw new Error('请先读取完整模板内容后再分配展厅。');
+  }
   if (scope.eventId || template.eventId || template.teamId !== scope.teamId || hall.venue_id !== venue.id ||
     (template.hallId && template.hallId !== hall.id) || ('localOnly' in template && template.localOnly)) {
     throw new Error('只能将未分配的团队模板归档到当前团队展厅。');
@@ -167,6 +171,28 @@ export async function assignMapTemplateHall(client: SupabaseClient, scope: Cloud
     image: template.image, imageHash: template.imageHash, imagePath: template.imagePath, operationId,
   }, signal);
   if (saved.hallId !== hall.id || saved.venueId !== venue.id) throw new Error('模板归档结果无法核对，请重新读取。');
+  return saved;
+}
+
+/** Explicitly reassigns a team library template (unassigned or currently bound to another hall) to a target cloud hall. */
+export async function reassignMapTemplateHall(client: SupabaseClient, scope: CloudMapScope, template: CloudMapDraft,
+  hall: HallRow, venue: Pick<Venue, 'id' | 'name'>, operationId: string, signal?: AbortSignal): Promise<CloudMapDraft> {
+  validateCloudMapScope(scope);
+  requireIds(template.id, hall.id, hall.venue_id, venue.id, operationId);
+  if (template.fileSummaryOnly) {
+    throw new Error('请先读取完整模板内容后再更改展厅。');
+  }
+  if (scope.eventId || template.eventId || template.teamId !== scope.teamId || hall.venue_id !== venue.id ||
+    ('localOnly' in template && template.localOnly)) {
+    throw new Error('只能更改当前团队模板库中已保存模板的归属展厅。');
+  }
+  validateRevision(template.revision);
+  const saved = await saveCloudMapDraft(client, { ...scope, eventId: null }, {
+    id: template.id, revision: template.revision, file: template.file,
+    location: { venueId: venue.id, venueName: venue.name, hallId: hall.id, hallName: hall.name },
+    image: template.image, imageHash: template.imageHash, imagePath: template.imagePath, operationId,
+  }, signal);
+  if (saved.hallId !== hall.id || saved.venueId !== venue.id) throw new Error('更改展厅结果无法核对，请重新读取。');
   return saved;
 }
 

@@ -36,6 +36,8 @@ type Props = {
   saveToLibraryAction?: { label: string; enabled: boolean; hint?: string; onClick: () => void };
   /** Live event-day map status, kept visually separate from the team template revision in `subtitle`. */
   liveStatus?: { label: string; tone: 'current' | 'stale' | 'none'; hint?: string };
+  /** Venue/hall ownership capsule shown next to the file title; unassigned drafts are highlighted. */
+  locationBadge?: { label: string; assigned: boolean; editable: boolean; disabled?: boolean; title?: string; onClick?: () => void };
   onDiscard?: () => void;
   onShowVersions?: () => void;
   onOpenPreferences?: () => void;
@@ -140,7 +142,7 @@ function ZoomRuleChoices({ value, onChange }: { value: MapEditorZoomRule; onChan
 
 export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
-  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, saveToLibraryAction, liveStatus, onDiscard, onShowVersions,
+  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, saveToLibraryAction, liveStatus, locationBadge, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, navigationLocked = false, busy = false,
   closeLabel = '返回地图管理', discardLabel = '放弃未保存修改',
   hasBackgroundImage = false, savedLabel, notice, noticeId, error, members = [],
@@ -348,10 +350,21 @@ export default function MapWorkspaceShell({
       <ZoomRuleChoices key={currentTemplateId} value={zoom.rule} onChange={zoom.onRuleChange} />
     </div>;
   const saveTitle = onToggleAutoSave ? `保存草稿 · 双击${autoSave ? '关闭' : '开启'}自动保存` : '保存草稿';
+  const locationContent = locationBadge && <>
+    <MapPin size={13} aria-hidden="true" className={locationBadge.assigned ? undefined : 'map-ws-location-compact-icon'} />
+    <span className="map-ws-location-label">{locationBadge.label}</span>
+  </>;
+  const locationPill = locationBadge && (locationBadge.editable && locationBadge.onClick
+    ? <button type="button" className="map-ws-surface map-ws-location-pill" data-assigned={String(locationBadge.assigned)}
+      disabled={Boolean(locationBadge.disabled)} title={locationBadge.title ?? locationBadge.label}
+      onClick={() => { if (locationBadge.disabled) return; setPopup(null); setRename(null); locationBadge.onClick?.(); }}>{locationContent}</button>
+    : <span className="map-ws-surface map-ws-location-pill" data-assigned={String(locationBadge.assigned)} data-readonly="true"
+      title={locationBadge.title ?? locationBadge.label}>{locationContent}</span>);
   return <section ref={shell} className="map-ws" aria-label="地图编辑工作台" data-map-workspace-shortcuts-paused={popup ? '' : undefined}>
     <div ref={content} className="map-ws-content">{children}</div>
 
     <header className="map-ws-top">
+      <div className="map-ws-top-lead">
       <div className="map-ws-surface map-ws-file" data-map-ws-popup>
         <button type="button" className="map-ws-icon map-ws-exit" disabled={closeDisabled}
           aria-label={closeLabel} title={closeLabel} onClick={handleClose}>
@@ -370,14 +383,11 @@ export default function MapWorkspaceShell({
           <div className="map-ws-pop-title">地图工作台</div>
           <div className="map-ws-menu-group">
             <button type="button" disabled={closeDisabled} onClick={() => runPopupAction(handleClose)}><ArrowLeft size={16} /> {closeLabel}</button>
-            {onImport && <>
-              <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> 导入模板和底图</button>
-              <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(false))}><FolderOpen size={16} /> 导入模板（不含底图）</button>
-            </>}
+            {onImport && <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> 导入模板（.zip / .json）</button>}
             {onReplaceBackground && <button type="button" disabled={busy} onClick={() => runPopupAction(onReplaceBackground)}><ImagePlus size={16} /> 更换底图</button>}
             {onExport && <>
-              <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(false))}><Download size={16} /> 导出模板</button>
-              {hasBackgroundImage && <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(true))}><Download size={16} /> 导出模板和底图</button>}
+              <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(false))}><Download size={16} /> 导出模板 JSON</button>
+              {hasBackgroundImage && <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(true))}><Download size={16} /> 导出含底图模板包（.zip）</button>}
             </>}
             {zoom && <button type="button" disabled={!zoom.onRuleChange} {...popupAttrs('mainZoom')}
               onClick={event => togglePopup('mainZoom', event, mainMenuButton.current ?? event.currentTarget)}><ZoomIn size={16} /> {zoomRuleLabel}</button>}
@@ -420,6 +430,8 @@ export default function MapWorkspaceShell({
           </div>
         </div>}
       </div>
+      {locationPill}
+      </div>
 
       <div className="map-ws-top-actions">
         <div className="map-ws-surface map-ws-members" data-map-ws-popup>
@@ -449,7 +461,7 @@ export default function MapWorkspaceShell({
             <Save size={15} /><span>保存</span>{onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
           </button>
           {saveToLibraryAction && <button type="button" className="map-ws-library-save" disabled={busy || !saveToLibraryAction.enabled}
-            onClick={saveToLibraryAction.onClick} title={saveToLibraryAction.hint ?? saveToLibraryAction.label}>
+            onClick={saveToLibraryAction.onClick} title={saveToLibraryAction.hint ?? saveToLibraryAction.label} aria-label={saveToLibraryAction.label}>
             <Upload size={15} aria-hidden="true" /><span>{saveToLibraryAction.label}</span>
           </button>}
           {applyAction && <button type="button" className="map-ws-apply" disabled={busy || !applyAction.enabled}
