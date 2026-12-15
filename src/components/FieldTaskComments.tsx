@@ -1,7 +1,7 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AtSign, ImagePlus, MessageCircle, Pencil, RefreshCw, Send, TriangleAlert, X } from 'lucide-react';
+import { MessageCircle, Pencil, RefreshCw, TriangleAlert } from 'lucide-react';
 import { checkFieldChatImageInput, fieldChatImageInputTypes } from '../lib/field-chat.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
@@ -19,7 +19,8 @@ import { formatFieldMessageTime } from '../lib/field-message-time.ts';
 import FieldChatAvatar from './FieldChatAvatar.tsx';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
-import { useFieldComposerLayout, useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
+import { useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
+import { extractClipboardImageFiles, UnifiedChatComposer, type UnifiedComposerPendingImage } from './chat-composer/index.ts';
 import { computeAtButtonInsertion, findComposerQuery, type ComposerQuery } from '../lib/field-composer-motion.ts';
 import {
   createFieldChatBoothIndex, filterFieldChatBooths, resolveFieldChatBooth, type FieldChatBooth,
@@ -152,7 +153,6 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const [targetError, setTargetError] = useState('');
   const [targetsLoading, setTargetsLoading] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const sendLock = useRef(false);
   const targetsLock = useRef(false);
   const targetsCheckedAt = useRef(0);
@@ -161,9 +161,33 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const suppressCandidateSubmitUntil = useRef(0);
   const allowNewline = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const actionsRef = useRef<HTMLDivElement>(null);
   const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
+  // Keyboard sends (Enter, virtual-keyboard line breaks) reach the latest submit through this ref.
+  const submitRef = useRef<(fromSendButton: boolean) => void>(() => {});
+  // Local previews for staged uploads; every URL is revoked once its file leaves the draft or the composer unmounts.
+  const filePreviewStore = useRef(new Map<File, string>());
+  const [filePreviews, setFilePreviews] = useState<ReadonlyMap<File, string>>(() => new Map());
+  const fileKeys = useRef(new WeakMap<File, string>());
+  useEffect(() => {
+    const store = filePreviewStore.current;
+    const staged = new Set(files);
+    for (const [file, url] of store) {
+      if (staged.has(file)) continue;
+      URL.revokeObjectURL(url);
+      store.delete(file);
+    }
+    if (typeof URL.createObjectURL === 'function') {
+      for (const file of files) if (!store.has(file)) store.set(file, URL.createObjectURL(file));
+    }
+    setFilePreviews(new Map(store));
+  }, [files]);
+  useEffect(() => {
+    const store = filePreviewStore.current;
+    return () => {
+      for (const url of store.values()) URL.revokeObjectURL(url);
+      store.clear();
+    };
+  }, []);
   const options = useMemo(() => mentionOptions(targets, scope.userId), [targets, scope.userId]);
   const imageCount = keptImages.length + files.length;
   const disabled = Boolean(pending);
@@ -193,9 +217,6 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
   const boothChoices = filteredBooths.slice(0, boothLimit);
   const hasMoreBooths = filteredBooths.length > boothLimit;
-  const composerMotion = useFieldComposerLayout({
-    stageRef, textareaRef: input, actionsRef, text: body, enabled: !suspended, maxTextareaHeight: 124,
-  });
   const dirty = isCommentDraftDirty({ body, keptImages, files }, editing);
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -209,6 +230,8 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   useEffect(() => {
     const composer = input.current;
     if (!composer) return;
+    // Mobile keyboards label their return key "send"; UnifiedChatComposer has no prop for it.
+    composer.enterKeyHint = 'send';
     function onLineBreak(event: InputEvent) {
       if (event.defaultPrevented || !event.cancelable || event.isComposing || composing.current ||
         (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
@@ -220,7 +243,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
         suppressCandidateSubmitUntil.current = performance.now() + 120;
         return;
       }
-      composer?.form?.requestSubmit();
+      submitRef.current(false);
     }
     composer.addEventListener('beforeinput', onLineBreak);
     return () => composer.removeEventListener('beforeinput', onLineBreak);
@@ -351,11 +374,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       return;
     }
     suppressImeEnter.current = performance.now() + 120;
-    event.currentTarget.form?.requestSubmit();
-  }
-
-  function keepComposerFocus(event: PointerEvent<HTMLButtonElement>) {
-    if (document.activeElement === input.current) event.preventDefault();
+    submitRef.current(false);
   }
 
   function buildAttempt(): { draft: FieldTaskCommentWrite; mentionLabels: string[] } {
@@ -377,10 +396,9 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     } };
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const submitter = (event.nativeEvent as SubmitEvent | undefined)?.submitter;
-    if (!submitter && performance.now() < suppressCandidateSubmitUntil.current) return;
+  /** `fromSendButton` marks an explicit tap on the send button (UnifiedChatComposer `onSend`). */
+  async function submit(fromSendButton: boolean) {
+    if (!fromSendButton && performance.now() < suppressCandidateSubmitUntil.current) return;
     if (!lifetime || lifetime.aborted || sendLock.current || (!pending && !body.trim() && !imageCount)) return;
     const attempt = pending ? { draft: pending, mentionLabels: [] } : buildAttempt();
     const draft = attempt.draft;
@@ -464,20 +482,69 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     ? `${boothListId}-${boothIndex}` : undefined;
   const sendLabel = sending ? '保存中…' : pending ? '重试保存' : editing ? '保存修改' : '发表评论';
   const canSend = !sending && Boolean(pending || body.trim() || imageCount);
-  return <form ref={formRef} className="field-chat-compose field-task-comment-compose" data-field-sheet-keyboard-first=""
-    data-composer-state={composerMotion.layoutState} data-can-send={canSend || undefined} onSubmit={submit}>
-    {(keptImages.length > 0 || files.length > 0) && <div className="field-task-comment-attachments">
-      {keptImages.map((path, index) => <div className="field-chat-compose-chip" key={path}><ImagePlus size={16} /><span>评论图 {index + 1}</span>
-        <button type="button" className="field-icon-button" aria-label={`移除评论图 ${index + 1}`} disabled={disabled}
-          onClick={() => setKeptImages(current => current.filter(item => item !== path))}><X size={16} /></button>
-      </div>)}
-      {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
-        <button type="button" className="field-icon-button" aria-label={`移除待上传图片 ${index + 1}`} disabled={disabled}
-          onClick={() => setFiles(current => current.filter((_, position) => position !== index))}><X size={16} /></button>
-      </div>)}
-      {files.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={disabled} />}
-    </div>}
-    <FieldComposerMentionPopup open={Boolean(query && !disabled && !suspended)} mode={query?.kind ?? 'mention'}
+  submitRef.current = fromSendButton => { void submit(fromSendButton); };
+  // Kept cloud images (editing) have no local preview, so they show the placeholder tile; staged files preview locally.
+  const fileOccurrences = new Map<string, number>();
+  const pendingImages: UnifiedComposerPendingImage[] = [
+    ...keptImages.map((path, index) => ({
+      id: `kept:${path}`, label: `评论图 ${index + 1}`,
+      onRemove: () => setKeptImages(current => current.filter(item => item !== path)),
+    })),
+    ...files.map((file, index) => {
+      let key = fileKeys.current.get(file);
+      if (!key) { key = operationId(); fileKeys.current.set(file, key); }
+      const seen = fileOccurrences.get(key) ?? 0;
+      fileOccurrences.set(key, seen + 1);
+      return {
+        id: seen ? `file:${key}:${seen}` : `file:${key}`, previewUrl: filePreviews.get(file),
+        label: file.name || `待上传图片 ${index + 1}`, hd: hdImages,
+        onRemove: () => setFiles(current => current.filter((_, position) => position !== index)),
+      };
+    }),
+  ];
+  return <UnifiedChatComposer
+    className="field-task-comment-ucc" scene="expressive"
+    formRef={formRef} textareaRef={input}
+    formDataAttrs={{ 'data-field-sheet-keyboard-first': '', 'data-can-send': canSend || undefined }}
+    inputDataAttrs={{ 'data-field-comment': true }}
+    value={body}
+    onChange={(value, event) => { setBody(value); trackMention(value, event.currentTarget.selectionStart); }}
+    onSend={() => submitRef.current(true)}
+    placeholder="添加评论，可粘贴图片" ariaLabel={editing ? '编辑评论' : '评论内容'}
+    maxLength={FIELD_TASK_COMMENT_MAX_LENGTH} maxTextareaHeight={124}
+    // A pending save keeps its draft frozen until the retry settles: no typing, attaching or removing images.
+    disabled={disabled} readOnly={disabled} sending={sending} canSendOverride={canSend}
+    sendLabel={sendLabel}
+    pendingImages={pendingImages} maxImages={FIELD_TASK_COMMENT_MAX_IMAGES}
+    onAttachFiles={chooseFiles} attachAccept={fieldChatImageInputTypes} attachLabel="添加评论图" attachDisabled={disabled}
+    onMentionTrigger={addAt} mentionDisabled={disabled} mentionLabel="提及成员或展厅"
+    onCancel={editing && !pending ? () => { setHdImages(false); onCancel(); } : undefined} cancelLabel="取消"
+    keepFocusOnActions
+    onKeyDown={composeKey}
+    onCompositionStart={() => { composing.current = true; }}
+    onCompositionEnd={() => { composing.current = false; suppressImeEnter.current = performance.now() + 50; }}
+    onBlur={event => {
+      // Any real blur (sheet drag keyboard-first, reverse-swipe, or system dismiss) closes the popup cleanly.
+      const next = event.relatedTarget;
+      if (!(next instanceof Element && next.closest('[data-composer-popup]'))) {
+        setQuery(undefined);
+        setBoothIndex(-1);
+      }
+    }}
+    onPasteCustom={event => {
+      // The shared composer ignores image pastes once every slot is taken; say why instead of dropping them silently.
+      if (disabled || imageCount < FIELD_TASK_COMMENT_MAX_IMAGES) return;
+      if (!extractClipboardImageFiles(event.clipboardData).length) return;
+      event.preventDefault();
+      setError(`每条评论最多添加 ${FIELD_TASK_COMMENT_MAX_IMAGES} 张图片。`);
+    }}
+    inputAriaProps={{
+      'aria-autocomplete': 'list', 'aria-controls': query ? boothListId : undefined, 'aria-activedescendant': activeOptionId,
+    }}
+    trayExtra={files.length > 0
+      ? <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={disabled || sending} />
+      : undefined}
+    popupSlot={<FieldComposerMentionPopup open={Boolean(query && !disabled && !suspended)} mode={query?.kind ?? 'mention'}
       anchorRef={formRef} boothsEnabled={boothsEnabled}
       mentionItems={matching.map(item => ({
         key: `${item.kind}:${item.id}`, label: item.label,
@@ -487,57 +554,9 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       mentionLoading={targetsLoading} mentionError={targetError} onRetryMentions={refreshTargets}
       booths={boothChoices} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
       hasMoreBooths={hasMoreBooths} onLoadMore={() => setBoothLimit(boothLimit + boothChoiceStep)}
-      onRequestClose={() => setQuery(undefined)} />
-    <div ref={stageRef} className="field-composer-stage">
-      <div className="field-composer-surface" aria-hidden="true" />
-      <div className="field-chat-draft">
-        <textarea ref={input} value={body} rows={1} maxLength={FIELD_TASK_COMMENT_MAX_LENGTH} disabled={disabled}
-          data-field-comment aria-label={editing ? '编辑评论' : '评论内容'} placeholder="添加评论，可粘贴图片" enterKeyHint="send"
-          aria-autocomplete="list" aria-controls={query ? boothListId : undefined}
-          aria-activedescendant={activeOptionId}
-          onFocus={composerMotion.onFocus}
-          onBlur={event => {
-            composerMotion.onBlur();
-            // Any real blur (sheet drag keyboard-first, reverse-swipe, or system dismiss) closes the popup cleanly.
-            const next = event.relatedTarget;
-            if (!(next instanceof Element && next.closest('[data-composer-popup]'))) {
-              setQuery(undefined);
-              setBoothIndex(-1);
-            }
-          }}
-          onChange={event => { setBody(event.currentTarget.value); trackMention(event.currentTarget.value, event.currentTarget.selectionStart); }}
-          onPaste={event => {
-            const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
-            if (images.length) { event.preventDefault(); chooseFiles(images); }
-          }}
-          onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
-          onDrop={event => {
-            if (!event.dataTransfer.files.length) return;
-            event.preventDefault();
-            chooseFiles([...event.dataTransfer.files]);
-          }}
-          onKeyDown={composeKey} onCompositionStart={() => { composing.current = true; }}
-          onCompositionEnd={() => { composing.current = false; suppressImeEnter.current = performance.now() + 50; }} />
-      </div>
-      <div className="field-composer-dock-spacer" aria-hidden="true"><div /></div>
-      <div ref={actionsRef} className="field-chat-compose-actions">
-        <button type="button" className="field-icon-button" aria-label="提及成员或展厅" disabled={disabled}
-          onPointerDown={keepComposerFocus} onClick={addAt}><AtSign size={19} /></button>
-        <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={event => {
-          chooseFiles([...(event.currentTarget.files ?? [])]);
-          event.currentTarget.value = '';
-        }} />
-        <button type="button" className="field-icon-button" aria-label="添加评论图" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
-          onPointerDown={keepComposerFocus} onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-        {editing && <button type="button" className="text-button" disabled={disabled}
-          onPointerDown={keepComposerFocus} onClick={() => { setHdImages(false); onCancel(); }}>取消</button>}
-        <button type="submit" className="field-chat-send" aria-label={sendLabel} title={sendLabel} aria-busy={sending || undefined}
-          onPointerDown={keepComposerFocus} disabled={sending || (!pending && !body.trim() && !imageCount)}>
-          <Send size={18} aria-hidden="true" /></button>
-      </div>
-    </div>
-    {error && <p className="field-error" role="alert">{error}</p>}
-  </form>;
+      onRequestClose={() => setQuery(undefined)} />}
+    footerSlot={error ? <p className="field-error" role="alert">{error}</p> : undefined}
+  />;
 }
 
 export default function FieldTaskComments(props: Props) {

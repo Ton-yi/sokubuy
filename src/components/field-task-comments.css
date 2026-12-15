@@ -20,14 +20,17 @@
 .field-task-comment[data-comment-editing] .field-chat-message-content { width: 100%; max-width: 100%; }
 .field-task-comment[data-comment-editing] :is(.field-chat-avatar, .field-chat-avatar-space) { display: none; }
 .field-task-comment[data-comment-editing] .field-chat-bubble { width: 100%; border: 0; padding: 0; background: transparent; }
-/* Shares the chat composer stage (field-chat.css); only comment-specific spacing lives here. */
-.field-task-comment-compose { min-width: 0; }
-.field-task-comment-compose > .field-error { margin: 0; padding-inline: 14px; font-size: 13px; overflow-wrap: anywhere; }
-.field-task-comment-attachments {
-  display: flex; min-width: 0; gap: 4px; overflow-x: auto; scrollbar-width: thin;
+/* Comment send bar = UnifiedChatComposer (chat-composer/chat-composer.css): [image] [capsule + @] [取消] [send].
+   The task / booth sheet already sits above the keyboard (LiveFieldPage shrinks its viewport) and owns
+   the bottom safe area, so the bar neither lifts itself (no double offset) nor pads for the home indicator. */
+.ucc.field-task-comment-ucc {
+  --chat-composer-keyboard-offset: 0px;
+  --chat-composer-safe-area: 0px;
+  padding: 2px 0 4px;
+  transform: none;
 }
-.field-task-comment-attachments .field-chat-compose-chip { max-width: min(100%, 260px); }
-.field-task-comment[data-comment-editing] .field-task-comment-compose { width: 100%; }
+.field-task-comment-ucc .ucc-footer > .field-error { margin: 0; padding-inline: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.field-task-comment[data-comment-editing] .field-task-comment-ucc { width: 100%; }
 .field-task-comments-older { justify-self: start; }
 .field-task-comments-empty, .field-task-comments-notice {
   margin: 0; color: var(--field-muted, var(--ui-ink-muted)); font-size: 13px;

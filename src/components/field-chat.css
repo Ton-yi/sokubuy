@@ -229,6 +229,28 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
 .field-chat-compose-error span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-chat-compose-error svg { flex: none; }
 .field-chat:has(.field-chat-attachments) .field-chat-message-list::after { content: ""; flex: none; height: 40px; }
+/* FieldChat send bar = UnifiedChatComposer (chat-composer/chat-composer.css) with field tuning.
+   LiveFieldPage already shrinks --live-field-viewport above the keyboard and its nav owns the bottom
+   safe area, so the composer neither lifts itself (no double offset) nor pads for the home indicator.
+   The legacy .field-chat-compose / .field-composer-* rules above stay for FieldTaskComments. */
+.ucc.field-chat-ucc {
+  --chat-composer-keyboard-offset: 0px;
+  --chat-composer-safe-area: 0px;
+  padding: 2px 0 4px;
+  transform: none;
+}
+/* The chip row floats above the bar (absolute .field-chat-attachments), so its slot takes no row or gap. */
+.field-chat-ucc > .ucc-top { display: contents; }
+/* Draft underline mirror: the exact box of .ucc-input (padding, font, line box, wrapping) so every <u>
+   sits under its text; FieldChat syncs the width to the textarea clientWidth and mirrors its scroll. */
+.field-chat-ucc .field-chat-draft-underline {
+  position: absolute; inset: 0 auto 0 0; z-index: 0;
+  box-sizing: border-box; margin: 0; border: 0;
+  padding: var(--ucc-input-pad-y) var(--ucc-input-pad-x);
+  font: inherit; font-size: 16px; line-height: var(--ucc-input-line);
+  letter-spacing: normal; word-spacing: normal; text-align: start; tab-size: 8;
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+}
 /* `@` / `@@` candidate popup, portaled to <body> (FieldComposerMentionPopup). Coordinates and
    max-height (~2/3 of the visual viewport) are set inline; everything else lives here. */
 .field-chat-mentions-portal {

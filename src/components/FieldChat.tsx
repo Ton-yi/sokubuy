@@ -1,8 +1,8 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AtSign, ChevronDown, ImagePlus, Link2, MapPin, RefreshCw, Send, TriangleAlert, X } from 'lucide-react';
+import { ChevronDown, ImagePlus, Link2, MapPin, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import {
   Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger,
 } from '../ui/Menu.tsx';
@@ -36,8 +36,9 @@ import FieldChatAvatar, { useFieldChatAvatarUrls } from './FieldChatAvatar.tsx';
 import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
-import { useFieldComposerLayout, useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
+import { useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
 import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
+import { UnifiedChatComposer, type UnifiedComposerPendingImage } from './chat-composer/index.ts';
 import { computeAtButtonInsertion, findComposerQuery } from '../lib/field-composer-motion.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
@@ -616,6 +617,42 @@ function ChatRoom({
     && hallDraftRanges.some(range => range.label === item.label));
   const attachmentMark = inlineDraftMark ? undefined : mark;
   const hasAttachments = kind === 'rescue' || Boolean(task || attachmentMark) || files.length > 0 || Boolean(error) || Boolean(restoredId);
+  // Staged images live in the composer's thumbnail tray; the floating chip row carries everything else.
+  const hasComposerChips = kind === 'rescue' || Boolean(task || attachmentMark) || Boolean(error) || Boolean(restoredId)
+    || pending?.source === 'drop';
+  // Local blob previews for the staged images. URLs survive while their File stays staged and are
+  // revoked once the file leaves the tray (removal, send, room switch) or the chat unmounts.
+  const filePreviewStore = useRef(new Map<File, string>());
+  const stagedFileKeys = useRef(new WeakMap<File, string>());
+  const stagedFileKey = (file: File) => {
+    let key = stagedFileKeys.current.get(file);
+    if (!key) {
+      key = operationId();
+      stagedFileKeys.current.set(file, key);
+    }
+    return key;
+  };
+  const [filePreviews, setFilePreviews] = useState<ReadonlyMap<File, string>>(() => new Map());
+  useEffect(() => {
+    const store = filePreviewStore.current;
+    const staged = new Set(files);
+    for (const [file, url] of store) {
+      if (staged.has(file)) continue;
+      URL.revokeObjectURL(url);
+      store.delete(file);
+    }
+    if (typeof URL.createObjectURL === 'function') {
+      for (const file of files) if (!store.has(file)) store.set(file, URL.createObjectURL(file));
+    }
+    setFilePreviews(new Map(store));
+  }, [files]);
+  useEffect(() => {
+    const store = filePreviewStore.current;
+    return () => {
+      for (const url of store.values()) URL.revokeObjectURL(url);
+      store.clear();
+    };
+  }, []);
   const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
   const session = useRef<AbortController>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -623,7 +660,6 @@ function ChatRoom({
   const composing = useRef(false);
   const ignoreImeBreakUntil = useRef(0);
   const ignoreCandidateSubmitUntil = useRef(0);
-  const fileInput = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const lastTranscriptHeight = useRef(0);
   const restoreScroll = useRef<number | null>(null);
@@ -641,15 +677,12 @@ function ChatRoom({
   const canCompose = status !== 'denied';
   const editorDisabled = pending !== undefined || stagingImages || !canCompose;
   const composeRef = useRef<HTMLFormElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const actionsRef = useRef<HTMLDivElement>(null);
   const attachmentsRef = useRef<HTMLDivElement>(null);
+  // Keyboard sends (Enter, virtual-keyboard line breaks) call the latest draft sender directly.
+  const submitDraftRef = useRef<(fromSendButton: boolean) => void>(() => {});
   const dismissSwipeActive = useRef(false);
   const dismissReleaseTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(dismissReleaseTimer.current), []);
-  const composerMotion = useFieldComposerLayout({
-    stageRef, textareaRef: input, actionsRef, text: body, enabled: active && canCompose, maxTextareaHeight: 112,
-  });
   useReverseSwipeDismissKeyboard({
     containerRef: chatPanel, composerRef: composeRef, inputRef: input, enabled: active && canCompose,
     onDismiss: () => {
@@ -663,9 +696,6 @@ function ChatRoom({
       dismissReleaseTimer.current = window.setTimeout(() => { dismissSwipeActive.current = false; }, 0);
     },
   });
-  const keepComposerFocus = (event: PointerEvent<HTMLButtonElement>) => {
-    if (document.activeElement === input.current) event.preventDefault();
-  };
   useFieldListPull(transcript, active ? 'chat' : undefined, () => {
     if (dismissSwipeActive.current) return;
     const editor = input.current;
@@ -771,13 +801,13 @@ function ChatRoom({
   // The noninteractive mirror draws only the underline of selected locations.
   const draftRanges = [...hallDraftRanges, ...composer.picks].sort((a, b) => a.start - b.start);
   const hasDraftRanges = draftRanges.length > 0;
-  const composerLayoutState = composerMotion.layoutState;
   useLayoutEffect(() => {
     const editor = input.current, overlay = draftUnderline.current;
     if (!editor || !overlay || !hasDraftRanges || !active) return;
     function align() {
       if (!editor || !overlay) return;
-      // The mirror shares the textarea's padding via --composer-text-pad-end in every layout state.
+      // The mirror shares the textarea's --ucc-input-pad-x / --ucc-input-pad-y box (field-chat.css);
+      // clientWidth excludes a scrollbar so wrapping matches once the draft grows past the max height.
       overlay.style.width = editor.clientWidth + 'px';
       overlay.scrollTop = editor.scrollTop;
       overlay.scrollLeft = editor.scrollLeft;
@@ -787,7 +817,7 @@ function ChatRoom({
     observer?.observe(editor);
     editor.addEventListener('scroll', align, { passive: true });
     return () => { observer?.disconnect(); editor.removeEventListener('scroll', align); };
-  }, [active, hasDraftRanges, composerLayoutState, body]);
+  }, [active, hasDraftRanges, body]);
 
   function holdEntering(ids: readonly string[]) {
     if (!ids.length) return;
@@ -986,6 +1016,8 @@ function ChatRoom({
   useEffect(() => {
     const composer = input.current;
     if (!canCompose || !composer) return;
+    // Mobile keyboards label their return key "send"; UnifiedChatComposer has no prop for it.
+    composer.enterKeyHint = 'send';
     // Some virtual keyboards insert a line break without dispatching keydown.
     function sendOnLineBreak(event: InputEvent) {
       if (event.defaultPrevented || !event.cancelable || event.isComposing || composing.current ||
@@ -997,7 +1029,7 @@ function ChatRoom({
         ignoreCandidateSubmitUntil.current = performance.now() + 120;
         return;
       }
-      composer?.form?.requestSubmit();
+      submitDraftRef.current(false);
     }
     composer.addEventListener('beforeinput', sendOnLineBreak);
     return () => composer.removeEventListener('beforeinput', sendOnLineBreak);
@@ -1282,7 +1314,7 @@ function ChatRoom({
       return;
     }
     ignoreImeBreakUntil.current = performance.now() + 120;
-    event.currentTarget.form?.requestSubmit();
+    submitDraft(false);
   }
   function addAt() {
     const editor = input.current;
@@ -1321,9 +1353,10 @@ function ChatRoom({
     return writeMention({ kind: 'user', id: message.authorId, label },
       queryRange?.start ?? editor.selectionStart, queryRange?.end ?? editor.selectionEnd, focus);
   }
-  function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
-    const next = [...files, ...Array.from(event.target.files ?? [])];
-    event.target.value = '';
+  // Picked, pasted or composer-dropped images join the draft's staged files.
+  function attachFiles(picked: readonly File[]) {
+    if (!picked.length || editorDisabled) return;
+    const next = [...files, ...picked];
     if (next.length > 3) { setError('每条消息最多发送 3 张图片。'); return; }
     try { next.forEach(checkFieldChatImageInput); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法读取所选图片。'); return; }
@@ -1336,8 +1369,21 @@ function ChatRoom({
       !(event.target instanceof Element && event.target.closest('dialog'));
   }
 
+  function overComposer(event: DragEvent<HTMLElement>) {
+    return event.target instanceof Node && Boolean(composeRef.current?.contains(event.target));
+  }
+
   function dragImage(event: DragEvent<HTMLElement>) {
     if (!isFieldChatFileDrag(event.dataTransfer)) return;
+    if (overComposer(event)) {
+      // The composer stages the images it accepts; the send-on-drop overlay stays off above it.
+      if (!event.isDefaultPrevented()) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'none';
+      }
+      if (imageDragActive.current) resetImageDrag();
+      return;
+    }
     event.preventDefault();
     const canDrop = canDropImage(event);
     event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
@@ -1369,6 +1415,13 @@ function ChatRoom({
   function dropImage(event: DragEvent<HTMLElement>) {
     resetImageDrag();
     if (!isFieldChatFileDrag(event.dataTransfer)) return;
+    if (overComposer(event)) {
+      // Staged by the composer; otherwise its tray was full or editing is blocked.
+      if (event.isDefaultPrevented()) return;
+      event.preventDefault();
+      if (canDropImage(event) && files.length >= 3) setError('每条消息最多发送 3 张图片。');
+      return;
+    }
     event.preventDefault();
     if (!canDropImage(event)) return;
     if (composing.current) { setError('完成正在输入的内容后，再拖入图片。'); return; }
@@ -1399,10 +1452,10 @@ function ChatRoom({
     }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const submitter = (event.nativeEvent as SubmitEvent | undefined)?.submitter;
-    if (!submitter && performance.now() < ignoreCandidateSubmitUntil.current) return;
+  // `fromSendButton` marks an explicit tap on the send button (UnifiedChatComposer `onSend`).
+  // Keyboard sends right after Enter picked an @ / @@ candidate stay ignored for a short window.
+  function submitDraft(fromSendButton: boolean) {
+    if (!fromSendButton && performance.now() < ignoreCandidateSubmitUntil.current) return;
     if (!active || requestSending.current || status === 'denied') return;
     if (pending) { void executeSend(pending); return; }
     const targets = selected.filter(item => activeMentionRanges.some(range => range.label === item.label));
@@ -1441,6 +1494,7 @@ function ChatRoom({
       draft: { composer, selected, kind, task, mark },
     });
   }
+  submitDraftRef.current = submitDraft;
 
   function startOptimisticSend(attempt: PendingChatSend, display: OptimisticChatDisplay) {
     const id = attempt.input.operationId;
@@ -1626,6 +1680,18 @@ function ChatRoom({
   const activeOptionId = query && ((query.kind === 'booth' && boothChoices[boothIndex]) || (query.kind === 'mention' && matching[boothIndex]))
     ? `${boothListId}-${boothIndex}` : undefined;
   const canSend = Boolean(pending || body.trim() || task || mark || files.length) && status !== 'denied';
+  const pendingImages = files.map((file, index): UnifiedComposerPendingImage => ({
+    // Stable per-File ids keep thumbnails from re-popping when an earlier image is removed.
+    id: files.indexOf(file) === index ? stagedFileKey(file) : `${stagedFileKey(file)}:${index}`,
+    previewUrl: filePreviews.get(file),
+    label: file.name || `图片 ${index + 1}`,
+    state: stagingImages ? 'uploading' : 'ready',
+    hd: hdImages,
+    onRemove: () => {
+      if (editorDisabled) return;
+      setFiles(current => current.filter((_, i) => i !== index));
+    },
+  }));
   const mentionAuthorRef = useRef(mentionAuthor);
   mentionAuthorRef.current = mentionAuthor;
   const resolveBoothRef = useRef(resolveBoothReference);
@@ -1869,9 +1935,50 @@ function ChatRoom({
       })}
       </div>
     </div>
-    {canCompose && <form ref={composeRef} className="field-chat-compose" data-composer-state={composerMotion.layoutState}
-      data-can-send={canSend || undefined} onSubmit={submit}>
-      {hasAttachments && <div ref={attachmentsRef} className="field-chat-attachments" aria-label="消息附件与提示">
+    {canCompose && <UnifiedChatComposer
+      className="field-chat-ucc" scene="expressive"
+      formRef={composeRef} textareaRef={input}
+      formDataAttrs={{ 'data-can-send': canSend || undefined }}
+      value={body} onChange={(_, event) => editBody(event)}
+      onSend={() => submitDraft(true)}
+      placeholder="输入消息" ariaLabel="消息内容" maxLength={3000} maxTextareaHeight={112}
+      disabled={pending !== undefined} readOnly={stagingImages}
+      sending={stagingImages} canSendOverride={canSend && !stagingImages}
+      sendLabel={pending ? '重试发送' : '发送'}
+      pendingImages={pendingImages} maxImages={3}
+      onAttachFiles={attachFiles} attachAccept={fieldChatImageInputTypes} attachLabel="添加图片" attachDisabled={editorDisabled}
+      onMentionTrigger={addAt} mentionDisabled={editorDisabled} mentionLabel="提及成员或展厅"
+      keepFocusOnActions
+      onKeyDown={composeKey}
+      onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => {
+        composing.current = false;
+        ignoreImeBreakUntil.current = performance.now() + 50;
+      }}
+      inputAriaProps={{
+        'aria-autocomplete': 'list', 'aria-controls': query ? boothListId : undefined, 'aria-activedescendant': activeOptionId,
+      }}
+      trayExtra={files.length > 0
+        ? <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={editorDisabled} />
+        : undefined}
+      textareaOverlay={hasDraftRanges
+        ? <div className="field-chat-draft-underline" ref={draftUnderline} aria-hidden="true">
+          {draftRanges.map(({ start, end }, i) => <span key={start}>{body.slice(i ? draftRanges[i - 1].end : 0, start)}
+            <u>{body.slice(start, end)}</u></span>)}{body.slice(draftRanges[draftRanges.length - 1].end)}{'\u{200b}'}
+        </div>
+        : undefined}
+      popupSlot={<FieldComposerMentionPopup open={Boolean(active && query && !editorDisabled)} mode={query?.kind ?? 'mention'}
+        anchorRef={composeRef} attachmentsRef={attachmentsRef} boothsEnabled
+        mentionItems={matching.map(item => ({
+          key: `${item.kind}:${item.id}`, label: item.label,
+          hint: item.kind === 'hall' ? (item.venueName ? `展厅 · ${item.venueName}` : '展厅') : undefined,
+          onSelect: () => insertMention(item),
+        }))}
+        mentionError={mentionError} onRetryMentions={refreshMentionOptions}
+        booths={boothChoices} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
+        hasMoreBooths={hasMoreBooths} onLoadMore={() => setBoothLimit(boothLimit + boothChoiceStep)}
+        ignoreOutsideSelector=".field-chat-avatar" onRequestClose={() => setQuery(undefined)} />}
+      topSlot={hasComposerChips ? <div ref={attachmentsRef} className="field-chat-attachments" aria-label="消息附件与提示">
       {restoredId && <button type="button" className="field-chat-compose-chip"
         onClick={() => { finishSend('composer'); setRestoredId(undefined); }}>返回原草稿<X size={14} /></button>}
       {pending?.source === 'drop' && <button type="button" className="field-chat-compose-chip" onClick={() => { setPending(undefined); setError(''); }}>
@@ -1887,54 +1994,8 @@ function ChatRoom({
       </div>}
       {task && <div className="field-chat-compose-chip"><Link2 size={16} /><span>{task.label}</span><button type="button" className="field-icon-button"
         aria-label={task.referenceKind === 'booth' ? '移除摊位引用' : '移除任务链接'} disabled={editorDisabled} onClick={() => setTask(null)}><X size={16} /></button></div>}
-      {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
-        <button type="button" className="field-icon-button" aria-label={`移除图片 ${index + 1}`} disabled={editorDisabled} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={16} /></button>
-      </div>)}
-      {files.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={editorDisabled} />}
-      </div>}
-      <FieldComposerMentionPopup open={Boolean(active && query && !editorDisabled)} mode={query?.kind ?? 'mention'}
-        anchorRef={composeRef} attachmentsRef={attachmentsRef} boothsEnabled
-        mentionItems={matching.map(item => ({
-          key: `${item.kind}:${item.id}`, label: item.label,
-          hint: item.kind === 'hall' ? (item.venueName ? `展厅 · ${item.venueName}` : '展厅') : undefined,
-          onSelect: () => insertMention(item),
-        }))}
-        mentionError={mentionError} onRetryMentions={refreshMentionOptions}
-        booths={boothChoices} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
-        hasMoreBooths={hasMoreBooths} onLoadMore={() => setBoothLimit(boothLimit + boothChoiceStep)}
-        ignoreOutsideSelector=".field-chat-avatar" onRequestClose={() => setQuery(undefined)} />
-      <div ref={stageRef} className="field-composer-stage">
-      <div className="field-composer-surface" aria-hidden="true" />
-      <div className="field-chat-draft">
-        <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
-          disabled={pending !== undefined || !canCompose} readOnly={stagingImages} enterKeyHint="send" onKeyDown={composeKey}
-          onFocus={composerMotion.onFocus} onBlur={composerMotion.onBlur}
-          aria-autocomplete="list" aria-controls={query ? boothListId : undefined}
-          aria-activedescendant={activeOptionId}
-          onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
-            composing.current = false;
-            ignoreImeBreakUntil.current = performance.now() + 50;
-          }} />
-        {hasDraftRanges && <div className="field-chat-draft-underline" ref={draftUnderline} aria-hidden="true">
-          {draftRanges.map(({ start, end }, i) => <span key={start}>{body.slice(i ? draftRanges[i - 1].end : 0, start)}
-            <u>{body.slice(start, end)}</u></span>)}{body.slice(draftRanges[draftRanges.length - 1].end)}{'\u200b'}
-        </div>}
-      </div>
-      <div className="field-composer-dock-spacer" aria-hidden="true"><div /></div>
-      <div ref={actionsRef} className="field-chat-compose-actions">
-        <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅"
-          onPointerDown={keepComposerFocus} onClick={addAt}><AtSign size={19} /></button>
-        <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={chooseFiles} />
-        <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片"
-          onPointerDown={keepComposerFocus} onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-        <button type="submit" className="field-chat-send" onPointerDown={keepComposerFocus} disabled={!canSend || stagingImages}
-          aria-label={pending ? '重试发送' : '发送'}
-          title={pending ? '重试发送' : '发送'}>
-          <Send size={19} aria-hidden="true" />
-        </button>
-      </div>
-      </div>
-    </form>}
+      </div> : undefined}
+    />}
     <ChatDialog open={active && Boolean(error) && errorOpen} title="发送提示" onClose={() => setErrorOpen(false)}><p>{error}</p></ChatDialog>
     <MemberProfileCardDialog
       client={client}

@@ -8,7 +8,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -17,11 +16,10 @@ import {
   AlertTriangle,
   Eye,
   Image as ImageIcon,
-  ImagePlus, ImageOff, X,
+  ImageOff, X,
   Lock,
   MessageSquare,
   RotateCw,
-  Send,
   TriangleAlert,
 } from 'lucide-react';
 import {
@@ -38,12 +36,20 @@ import {
   type CustomerPortalChatMessage,
   type CustomerPortalInfo,
 } from '../lib/customer-portal.ts';
-import { imageInputEvents } from '../lib/image-input-events.ts';
 import { PortalImageLightbox, type PortalImagePreviewItem, type SignedDemandImageEntry } from './PortalDemandImages.tsx';
 import { fieldChatBoothPlainText } from '../lib/field-chat-booths.ts';
 import { fieldChatAtEnd } from '../lib/field-chat-scroll.ts';
+import { formatFieldMessageTime, getJstDateTimeParts, jstCalendarDayKey } from '../lib/field-message-time.ts';
 import { operationId } from '../lib/id.ts';
 import { Button } from '../ui/index.ts';
+import { useFieldMessageJstNow } from './FieldMessageBubble.tsx';
+import { useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
+import {
+  extractClipboardImageFiles,
+  UnifiedChatComposer,
+  useChatComposerViewport,
+  type UnifiedComposerPendingImage,
+} from './chat-composer/index.ts';
 import './customer-portal-chat.css';
 
 export type CustomerPortalChatPanelProps = {
@@ -83,18 +89,6 @@ const MAX_CHAT_BODY = 2000;
 const CHAT_PAGE_SIZE = 50;
 const CHAT_POLL_MS = 5_000;
 
-const clockFormat = new Intl.DateTimeFormat('ja-JP', {
-  timeZone: 'Asia/Tokyo',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-
-const dateHeaderFormat = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Tokyo',
-  month: '2-digit',
-  day: '2-digit',
-});
-
 function codePointCount(value: string): number {
   return [...value].length;
 }
@@ -120,10 +114,16 @@ function mergePortalChatMessages(
   });
 }
 
-function messageDayKey(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return '';
-  return dateHeaderFormat.format(date);
+/**
+ * Day divider label in Japan Standard Time: `MM/DD` within the current JST year and
+ * `YYYY/MM/DD` otherwise, so the same month/day of different years never read alike.
+ */
+function dayDividerLabel(value: string, now: Date): string {
+  const target = getJstDateTimeParts(value);
+  if (!target) return '';
+  const monthDay = `${String(target.month).padStart(2, '0')}/${String(target.day).padStart(2, '0')}`;
+  const reference = getJstDateTimeParts(now);
+  return reference && reference.year === target.year ? monthDay : `${String(target.year).padStart(4, '0')}/${monthDay}`;
 }
 
 function roomKindLabel(room: CustomerPortalAuthorizedChatRoom): string {
@@ -348,6 +348,7 @@ export default function CustomerPortalChatPanel({
         />
 
         <PortalChatRoomView scene={scene}
+          mobileShell={mobileShell}
           key={portal.linkId + '/' + currentRoom.roomId}
           client={client}
           token={token}
@@ -470,6 +471,7 @@ function useRoomImageUrls(client: SupabaseClient, token: string, roomId: string,
 
 function PortalChatRoomView({
   scene,
+  mobileShell = false,
   client,
   token,
   portal,
@@ -484,6 +486,8 @@ function PortalChatRoomView({
   onReloadPortal,
 }: {
   scene: NonNullable<CustomerPortalChatPanelProps['scene']>;
+  /** Mobile shell: the composer follows the virtual keyboard and a downward swipe dismisses it. */
+  mobileShell?: boolean;
   client: SupabaseClient;
   token: string;
   portal: CustomerPortalInfo;
@@ -510,8 +514,11 @@ function PortalChatRoomView({
   const [sendError, setSendError] = useState('');
   const [retryAvailable, setRetryAvailable] = useState(false);
 
+  const roomRootRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const messageNow = useFieldMessageJstNow();
   // Mount-scoped controller for user actions (send / loadOlder), independent of tab visibility.
   const actionControllerRef = useRef<AbortController | null>(null);
   const afterCursorRef = useRef<string | undefined>(undefined);
@@ -545,9 +552,6 @@ function PortalChatRoomView({
   const [lightbox, setLightbox] = useState<{ items: PortalImagePreviewItem[]; index: number } | null>(null);
   const { signedUrls, failedPaths, cacheUrl, markFailedPath, retrySignedImage } =
     useRoomImageUrls(client, token, room.roomId, active && status !== 'denied', messages);
-  const picker = useRef<HTMLInputElement>(null);
-  const dragDepth = useRef(0);
-  const [dragOver, setDragOver] = useState(false);
   const [imageNotice, setImageNotice] = useState('');
   const pendingRef = useRef<PendingImage[]>([]);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
@@ -572,8 +576,6 @@ function PortalChatRoomView({
     releasePending();
     setPendingImages([]);
     setImageNotice('');
-    setDragOver(false);
-    dragDepth.current = 0;
   }, [canSendImages, sending, releasePending]);
 
   function handleRemoveDraftImage(id: string) {
@@ -622,7 +624,6 @@ function PortalChatRoomView({
     setImageNotice([...warnings].join(' '));
   }
 
-  const imageEvents = imageInputEvents(handleAddImageFiles, !canSendImages || sending);
   const readyImagePaths = pendingImages.flatMap(image => image.state === 'ready' && image.path ? [image.path] : []);
   const hasUploadingImages = pendingImages.some(image => image.state === 'uploading');
   const hasErrorImages = pendingImages.some(image => image.state === 'error');
@@ -664,25 +665,53 @@ function PortalChatRoomView({
     };
   }, [refreshHandleRef]);
 
-  // Single-row composer that grows with content up to the CSS max-height.
+  // UnifiedChatComposer auto-grows its textarea (child layout effects run first). A growing composer or
+  // pending-image tray shrinks the transcript in the same layout pass; keep the newest message in view.
   useLayoutEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    textarea.style.height = 'auto';
-    if (!textarea.scrollHeight) {
-      // Hidden tab (display: none): fall back to CSS sizing until the pane is visible again.
-      textarea.style.height = '';
-      return;
-    }
-    const borderY = textarea.offsetHeight - textarea.clientHeight;
-    textarea.style.height = `${textarea.scrollHeight + borderY}px`;
-    // A growing composer shrinks the transcript in the same layout pass; keep the newest message in view.
     const log = transcriptRef.current;
     if (active && log && followEndRef.current && restoreScrollRef.current === null) {
       log.scrollTop = log.scrollHeight;
       if (log.clientHeight > 0) lastTranscriptHeightRef.current = log.clientHeight;
     }
-  }, [draft, active]);
+  }, [draft, pendingImages.length, active]);
+
+  // Mobile virtual keyboard: useChatComposerViewport writes the (strictly >= 0) keyboard overlap onto the
+  // room root as --chat-composer-keyboard-offset. The composer does not sit at the very bottom of the
+  // layout viewport (the portal thumb bar and safe area lie below it), so the at-rest distance is measured
+  // into --portal-chat-dock-gap and CSS lifts the room only by the overlap beyond it.
+  const keyboardFollow = active && mobileShell;
+  const { keyboardVisible } = useChatComposerViewport({
+    enabled: keyboardFollow, containerRef: roomRootRef, targetRef: roomRootRef,
+  });
+  useLayoutEffect(() => {
+    const root = roomRootRef.current;
+    if (!root) return;
+    if (!keyboardFollow) {
+      root.style.removeProperty('--portal-chat-dock-gap');
+      return;
+    }
+    // Measured only while the keyboard is down, so the lift itself never feeds back into the gap.
+    if (keyboardVisible) return;
+    const measure = () => {
+      const layoutBottom = Math.max(document.documentElement.clientHeight, window.innerHeight);
+      const gap = Math.max(0, Math.round(layoutBottom - root.getBoundingClientRect().bottom));
+      root.style.setProperty('--portal-chat-dock-gap', `${gap}px`);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [keyboardFollow, keyboardVisible]);
+  // A deliberate downward swipe over the transcript (or the composer) blurs the input and drops the keyboard.
+  useReverseSwipeDismissKeyboard({
+    containerRef: roomRootRef, composerRef: formRef, inputRef: textareaRef,
+    enabled: keyboardFollow && canSendNow,
+  });
+  useEffect(() => {
+    // Mobile keyboards label their return key "send"; UnifiedChatComposer has no prop for it.
+    // Runs every commit because the writable composer mounts and unmounts with the room's permission state.
+    const textarea = textareaRef.current;
+    if (textarea && textarea.enterKeyHint !== 'send') textarea.enterKeyHint = 'send';
+  });
 
   useLayoutEffect(() => {
     const log = transcriptRef.current;
@@ -923,11 +952,6 @@ function PortalChatRoomView({
     [canSendNow, canSendImages, chatImagesSupported, room.roomId, client, token, onDraftChange, applyReadDenial, releasePending, draftTracker],
   );
 
-  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void submitMessage(draft);
-  }
-
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -940,9 +964,54 @@ function PortalChatRoomView({
   const draftOverLimit = draftLength > MAX_CHAT_BODY;
   const sendDisabled = !canSendNow || sending || draftOverLimit || hasUploadingImages || hasErrorImages
     || (pendingImages.length > 0 && !canSendImages) || (!draft.trim() && !readyImagePaths.length);
+  const composerImages: UnifiedComposerPendingImage[] = pendingImages.map((item, index) => ({
+    id: item.id,
+    previewUrl: item.previewUrl,
+    label: item.name || `待发送图片 ${index + 1}`,
+    state: item.state,
+    // Only a successfully uploaded HD attachment carries the corner badge.
+    hd: item.state === 'ready' && Boolean(item.hd),
+    onRemove: () => handleRemoveDraftImage(item.id),
+  }));
+  const composerNotices = sendError || draftOverLimit || imageNotice ? (
+    <>
+      {sendError && (
+        <div className="portal-chat__send-error" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>{sendError}</span>
+          {retryAvailable && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              scene={scene}
+              disabled={sendDisabled}
+              onClick={() => void submitMessage(draft)}
+            >
+              重试发送
+            </Button>
+          )}
+        </div>
+      )}
+      {draftOverLimit && (
+        <div id={draftLimitId} className="portal-chat__send-error" data-kind="limit" role="status">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>{`消息最多 ${MAX_CHAT_BODY} 个字符（已超出 ${draftLength - MAX_CHAT_BODY} 字）`}</span>
+        </div>
+      )}
+      {imageNotice && <small className="portal-chat__send-error" role="status">{imageNotice}</small>}
+    </>
+  ) : undefined;
+  // With staged images the HD toggle rides in the tray; otherwise a slim row keeps it reachable before
+  // picking (HD applies at upload time) or states why images are locked. Nothing renders without image support.
+  const composerFooter = chatImagesSupported && canSendNow && pendingImages.length === 0 ? (
+    canSendImages
+      ? <ImageHdToggle scene={scene} mode="next" pressed={hdImages} onPressedChange={setHdImages} disabled={sending} />
+      : <small className="portal-chat__composer-hint">{imageDisabledReason}</small>
+  ) : undefined;
 
   return (
-    <>
+    <div ref={roomRootRef} className="portal-chat__room" data-keyboard-open={keyboardVisible || undefined}>
       {syncError && (
         <div className="portal-chat__alert" data-tone={status === 'denied' ? 'danger' : 'warn'} role="alert">
           <AlertTriangle size={14} aria-hidden="true" />
@@ -1009,24 +1078,25 @@ function PortalChatRoomView({
           <div className="portal-chat__messages">
             {messages.map((message, index) => {
               const previous = messages[index - 1];
-              const currentDay = messageDayKey(message.createdAt);
-              const previousDay = previous ? messageDayKey(previous.createdAt) : '';
+              // JST calendar-day keys include the year, so the same month/day of different years never merge.
+              const currentDay = jstCalendarDayKey(message.createdAt);
+              const previousDay = previous ? jstCalendarDayKey(previous.createdAt) : '';
               const showDayDivider = Boolean(currentDay && currentDay !== previousDay);
+              const dayLabel = showDayDivider ? dayDividerLabel(message.createdAt, messageNow) : '';
               const isCustomer = message.authorKind === 'customer_portal';
               const isOwn = Boolean(message.isOwn && isCustomer);
               const isRescue = message.kind === 'rescue';
               const displayBody = fieldChatBoothPlainText(message.body).trim();
               const customerImages = messageImages(message);
               const isInternalRefOnly = !displayBody && message.imageCount === 0 && customerImages.length === 0;
-              const timeLabel = Number.isFinite(Date.parse(message.createdAt))
-                ? clockFormat.format(new Date(message.createdAt))
-                : '';
+              // Same JST day: HH:mm; same JST year: MM/DD HH:mm; other years: YYYY/MM/DD HH:mm.
+              const timeLabel = formatFieldMessageTime(message.createdAt, messageNow);
 
               return (
                 <div key={message.id} className="portal-chat__entry">
-                  {showDayDivider && (
-                    <div className="portal-chat__day-divider" aria-label={currentDay}>
-                      <span>{currentDay}</span>
+                  {showDayDivider && dayLabel && (
+                    <div className="portal-chat__day-divider" aria-label={dayLabel}>
+                      <span>{dayLabel}</span>
                     </div>
                   )}
                   <article
@@ -1105,122 +1175,82 @@ function PortalChatRoomView({
               <AlertTriangle size={15} aria-hidden="true" />
               <span>尚未设置有效客户名称，暂无法在现场聊天室发言，请联系主办团队完善名称。</span>
             </div>
-            <div className="portal-chat__composer portal-chat__composer--disabled" aria-disabled="true">
-              <textarea
-                rows={1}
-                disabled
-                value=""
-                aria-label="聊天输入框（已禁用）"
-                placeholder="请联系主办团队完善客户名称后再发言…"
-              />
-              <Button type="button" variant="primary" size="md" scene={scene} disabled>
-                <Send size={14} aria-hidden="true" />
-                发送
-              </Button>
-            </div>
+            <UnifiedChatComposer
+              className="portal-chat__ucc"
+              scene={scene}
+              value=""
+              onChange={() => {}}
+              onSend={() => {}}
+              disabled
+              showAttach={false}
+              ariaLabel="聊天输入框（已禁用）"
+              placeholder="请联系主办团队完善客户名称后再发言…"
+            />
           </div>
         ) : (
-          <form className="portal-chat__form" onSubmit={handleFormSubmit} noValidate>
-            {sendError && (
-              <div className="portal-chat__send-error" role="alert">
-                <AlertTriangle size={14} aria-hidden="true" />
-                <span>{sendError}</span>
-                {retryAvailable && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    scene={scene}
-                    disabled={sendDisabled}
-                    onClick={() => void submitMessage(draft)}
-                  >
-                    重试发送
-                  </Button>
-                )}
-              </div>
-            )}
-            {draftOverLimit && (
-              <div id={draftLimitId} className="portal-chat__send-error" data-kind="limit" role="status">
-                <AlertTriangle size={14} aria-hidden="true" />
-                <span>{`消息最多 ${MAX_CHAT_BODY} 个字符（已超出 ${draftLength - MAX_CHAT_BODY} 字）`}</span>
-              </div>
-            )}
-            {chatImagesSupported && <input type="file" hidden multiple ref={picker} accept={CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT}
-              onChange={event => { handleAddImageFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />}
-            <div className="portal-chat__composer" data-drag-over={dragOver || undefined} {...(chatImagesSupported ? imageEvents : {})}
-              onPaste={!chatImagesSupported ? undefined : event => {
-                if (event.clipboardData.files.length) { imageEvents.onPaste(event); return; }
-                if (!canSendImages || sending) return;
-                const files = Array.from(event.clipboardData.items)
-                  .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
-                  .flatMap(item => item.getAsFile() ?? []);
-                if (files.length) { event.preventDefault(); handleAddImageFiles(files); }
-              }}
-              onDragEnter={event => {
-                if (canSendImages && !sending && event.dataTransfer.types.includes('Files')) {
-                  event.preventDefault(); dragDepth.current++; setDragOver(true);
-                }
-              }}
-              onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragOver(false); }}
-              onDrop={!chatImagesSupported ? undefined : event => { dragDepth.current = 0; setDragOver(false); imageEvents.onDrop(event); }}>
-              <div className="portal-chat__composer-input" data-attach={chatImagesSupported || undefined}>
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  value={draft}
-                  disabled={!canSendNow || sending}
-                  aria-label="发送现场消息"
-                  aria-invalid={draftOverLimit || undefined}
-                  aria-describedby={draftOverLimit ? draftLimitId : undefined}
-                  placeholder="输入消息，按 Enter 发送，Shift + Enter 换行…"
-                  onChange={event => {
-                    setDraft(event.currentTarget.value);
-                    if (sendError) setSendError('');
-                    if (retryAvailable) setRetryAvailable(false);
-                  }}
-                  onKeyDown={handleKeyDown}
-                  onCompositionStart={() => {
-                    composingRef.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    composingRef.current = false;
-                  }}
-                />
-                {chatImagesSupported && <button type="button" className="portal-chat__composer-attach"
-                  aria-label={canSendImages ? '添加图片（最多 3 张）' : imageDisabledReason}
-                  title={canSendImages ? '添加图片（支持粘贴或拖曳，最多 3 张）' : imageDisabledReason}
-                  disabled={!canSendImages || sending || pendingImages.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES}
-                  onClick={() => picker.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
-              </div>
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                scene={scene}
-                loading={sending}
-                disabled={sendDisabled}
-              >
-                <Send size={14} aria-hidden="true" />
-                发送
-              </Button>
-            </div>
-            {imageNotice && <small className="portal-chat__send-error" role="status">{imageNotice}</small>}
-            {pendingImages.length > 0 && <ul className="portal-chat__composer-thumbs" aria-label="待发送图片">
-              {pendingImages.map(item => <PortalChatPendingThumbnail key={item.id} item={item} sending={sending} onRemove={handleRemoveDraftImage} />)}
-            </ul>}
-            {chatImagesSupported && canSendNow && (
-              <div className="portal-chat__composer-meta">
-                <ImageHdToggle scene={scene} mode="next" pressed={hdImages} onPressedChange={setHdImages} disabled={!canSendImages || sending} />
-                {!canSendImages && <small>{imageDisabledReason}</small>}
-              </div>
-            )}
-          </form>
+          <UnifiedChatComposer
+            className="portal-chat__ucc"
+            scene={scene}
+            formRef={formRef}
+            textareaRef={textareaRef}
+            value={draft}
+            onChange={nextValue => {
+              // The sent draft stays put until the server confirms; the field keeps focus (and the keyboard) meanwhile.
+              if (sendingRef.current) return;
+              setDraft(nextValue);
+              if (sendError) setSendError('');
+              if (retryAvailable) setRetryAvailable(false);
+            }}
+            onSend={() => void submitMessage(draft)}
+            ariaLabel="发送现场消息"
+            placeholder={mobileShell ? '输入消息…' : '输入消息，按 Enter 发送，Shift + Enter 换行…'}
+            maxTextareaHeight={112}
+            disabled={!canSendNow}
+            sending={sending}
+            uploading={hasUploadingImages}
+            canSendOverride={!sendDisabled}
+            sendLabel={retryAvailable ? '重试发送' : '发送'}
+            pendingImages={composerImages}
+            maxImages={CUSTOMER_PORTAL_MAX_CHAT_IMAGES}
+            showAttach={chatImagesSupported}
+            onAttachFiles={chatImagesSupported ? handleAddImageFiles : undefined}
+            attachAccept={CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT}
+            attachDisabled={!canSendImages || sending}
+            attachLabel={canSendImages ? '添加图片（最多 3 张）' : imageDisabledReason}
+            attachTitle={canSendImages
+              ? (pendingImages.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES ? '每次最多发送 3 张图片' : '添加图片（支持粘贴或拖曳，最多 3 张）')
+              : imageDisabledReason}
+            keepFocusOnActions
+            onKeyDown={handleKeyDown}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+            onPasteCustom={event => {
+              // Every slot taken: say so instead of silently ignoring the pasted image.
+              if (!canSendImages || sendingRef.current || pendingRef.current.length < CUSTOMER_PORTAL_MAX_CHAT_IMAGES) return;
+              if (!extractClipboardImageFiles(event.clipboardData).length) return;
+              event.preventDefault();
+              setImageNotice('每次最多发送 3 张图片。');
+            }}
+            inputAriaProps={{
+              'aria-invalid': draftOverLimit || undefined,
+              'aria-describedby': draftOverLimit ? draftLimitId : undefined,
+            }}
+            topSlot={composerNotices}
+            trayExtra={chatImagesSupported && canSendImages
+              ? <ImageHdToggle scene={scene} mode="next" pressed={hdImages} onPressedChange={setHdImages} disabled={sending} />
+              : undefined}
+            footerSlot={composerFooter}
+          />
         )}
       </div>
       {lightbox && active && status !== 'denied' && <PortalImageLightbox open title="聊天附图"
         items={lightbox.items} index={lightbox.index} signedUrls={signedUrls} failedPaths={failedPaths}
         onImageError={markFailedPath} onRetry={retrySignedImage} onIndexChange={index => setLightbox({ ...lightbox, index })}
         onOpenChange={open => { if (!open) setLightbox(null); }} />}
-    </>
+    </div>
   );
 }
