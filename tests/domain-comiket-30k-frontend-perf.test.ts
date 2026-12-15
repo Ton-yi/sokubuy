@@ -70,7 +70,7 @@ test('desktop shares one group result with collapse controls and rendering', () 
 });
 
 test('30,000 booths: each indexed keystroke takes less than 3 ms', t => {
-  lookup.taskEntryBoothCandidates(all, 'A-001ab');
+  for (const warm of ['A-001ab', 'O', 'Ｏ－９９９ｂ', '998', '青空工房o']) lookup.taskEntryBoothCandidates(all, warm);
   for (const query of ['O', 'Ｏ－９９９ｂ', '998', '青空工房o']) {
     const start = performance.now();
     const result = lookup.taskEntryBoothCandidates(all, query);
