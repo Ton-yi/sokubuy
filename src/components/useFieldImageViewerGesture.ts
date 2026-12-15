@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import {
   classifyEmptyImageViewerSwipe, classifyFieldImageSwipe, dampEmptyImageViewerPull, emptyImageViewerSwipeVelocity,
-  fitFieldImage, panFieldImage, reframeFieldImage, toggleFieldImageZoom, zoomFieldImage,
+  FIELD_IMAGE_WHEEL_ZOOM_LIMITS, fitFieldImage, isPointInsideFieldImage, panFieldImage, reframeFieldImage, toggleFieldImageZoom,
+  wheelZoomFieldImage, zoomFieldImage,
   type FieldImageCamera, type FieldImageLayout, type FieldImagePoint, type FieldImageSize, type FieldImageSwipeSample,
 } from '../lib/field-image-camera.ts';
 import { fieldImageLocalPoint, type FieldImageOrientationTurn } from '../lib/field-image-orientation.ts';
@@ -16,6 +17,10 @@ type Options = {
   onPrevious: () => void;
   onNext: () => void;
   onDismiss: () => void;
+  /** A still tap on the blank backdrop, or anywhere while no image is shown. */
+  onBackdropTap?: () => void;
+  onContextMenu?: (event: MouseEvent<HTMLDivElement>, localPoint: FieldImagePoint) => void;
+  disableBackdropTap?: boolean;
 };
 type Press = {
   id: number;
@@ -25,6 +30,7 @@ type Press = {
   double: boolean;
   phase: 'tap' | 'pan' | 'zoom';
   allowSwipe: boolean;
+  startedOutsideImage: boolean;
   samples?: FieldImageSwipeSample[];
 };
 type Tap = { at: number; point: FieldImagePoint; pointerType: string; timer: ReturnType<typeof setTimeout> };
@@ -34,18 +40,21 @@ type ViewerFrame = {
   pull: FieldImagePoint;
   emptyBackdropOpacity: number;
   emptyDragging: boolean;
+  /** Eased discrete zoom steps; direct manipulation and rotation always follow instantly. */
+  smooth: boolean;
 };
 
 const doubleDelay = 290;
 const doubleTolerance = 26;
 const movementTolerance = 8;
 const emptySwipeVelocityWindowMs = 100;
-const interactiveSelector = 'button, a, input, select, textarea, [role="button"]';
+const interactiveSelector = 'button, a, input, select, textarea, [role="button"], [role="menu"], [role="menuitem"], '
+  + '.field-image-viewer__toolbar, .field-image-viewer__context-menu, .field-image-viewer__failure';
 const emptySize = { width: 0, height: 0 };
 const loadingSize = { width: 1, height: 1 };
 const origin = { x: 0, y: 0 };
 const initialCamera: FieldImageCamera = { ...origin, scale: 1, turns: 0 };
-const initialFrame: ViewerFrame = { camera: initialCamera, pull: origin, emptyBackdropOpacity: 1, emptyDragging: false };
+const initialFrame: ViewerFrame = { camera: initialCamera, pull: origin, emptyBackdropOpacity: 1, emptyDragging: false, smooth: false };
 const distance = (a: FieldImagePoint, b: FieldImagePoint) => Math.hypot(a.x - b.x, a.y - b.y);
 const resist = (distance: number) => Math.sign(distance) * Math.min(64, Math.abs(distance) * .3);
 const isInteractiveTarget = (target: EventTarget | null) =>
@@ -56,7 +65,10 @@ function addSwipeSample(samples: FieldImageSwipeSample[], point: FieldImagePoint
   while (samples.length > 2 && samples[1].at < at - emptySwipeVelocityWindowMs) samples.shift();
 }
 
-export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, orientationTurn = 0, onTap, onPrevious, onNext, onDismiss }: Options) {
+export function useFieldImageViewerGesture({
+  open = true, imageKey, imageSize, orientationTurn = 0, onTap, onPrevious, onNext, onDismiss,
+  onBackdropTap, onContextMenu, disableBackdropTap = false,
+}: Options) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [display, setDisplay] = useState({ viewport: emptySize, pixelRatio: 1 });
   const [frame, setFrame] = useState<ViewerFrame>(initialFrame);
@@ -66,8 +78,8 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
   const press = useRef<Press>(undefined);
   const pinch = useRef<Pinch>(undefined);
   const tap = useRef<Tap>(undefined);
-  const latestActions = useRef({ onTap, onPrevious, onNext, onDismiss });
-  latestActions.current = { onTap, onPrevious, onNext, onDismiss };
+  const latestActions = useRef({ onTap, onPrevious, onNext, onDismiss, onBackdropTap, onContextMenu });
+  latestActions.current = { onTap, onPrevious, onNext, onDismiss, onBackdropTap, onContextMenu };
   const imageWidth = imageSize?.width || 0;
   const imageHeight = imageSize?.height || 0;
   const viewing = Boolean(imageKey);
@@ -75,8 +87,9 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
   const { viewport, pixelRatio } = display;
   const layout: FieldImageLayout = { viewport, pixelRatio, image: hasImage ? { width: imageWidth, height: imageHeight } : loadingSize };
   const hasViewport = viewport.width > 0 && viewport.height > 0;
+  const measured = hasViewport && hasImage;
 
-  const place = useCallback((next: FieldImageCamera, pull = origin, emptyBackdropOpacity = 1, emptyDragging = false) => {
+  const place = useCallback((next: FieldImageCamera, pull = origin, emptyBackdropOpacity = 1, emptyDragging = false, smooth = false) => {
     camera.current = next;
     setFrame(previous => (
       previous.camera.x === next.x && previous.camera.y === next.y
@@ -84,8 +97,10 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
       && previous.pull.x === pull.x && previous.pull.y === pull.y
       && previous.emptyBackdropOpacity === emptyBackdropOpacity
       && previous.emptyDragging === emptyDragging
-    ) ? previous : { camera: next, pull, emptyBackdropOpacity, emptyDragging });
+      && previous.smooth === smooth
+    ) ? previous : { camera: next, pull, emptyBackdropOpacity, emptyDragging, smooth });
   }, []);
+  const placeSmoothly = (next: FieldImageCamera) => place(next, origin, 1, false, true);
 
   const clearTap = useCallback(() => {
     clearTimeout(tap.current?.timer);
@@ -125,7 +140,7 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
     const previous = previousLayout.current;
     previousLayout.current = { key: imageKey, layout: next };
     if (previous?.key === imageKey && previous.layout.image.width === next.image.width && previous.layout.image.height === next.image.height) {
-      place(reframeFieldImage(previous.layout, next, camera.current));
+      place(reframeFieldImage(previous.layout, next, camera.current, false, FIELD_IMAGE_WHEEL_ZOOM_LIMITS));
     } else place(fitFieldImage(next));
     return () => {
       clearTap();
@@ -146,8 +161,7 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
     event.preventDefault();
     clearTap();
     const point = pointAt(event.clientX, event.clientY);
-    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1);
-    place(zoomFieldImage(layout, camera.current, point, point, Math.exp(Math.max(-260, Math.min(260, -pixels)) * .002)));
+    placeSmoothly(wheelZoomFieldImage(layout, camera.current, point, event.deltaY, event.deltaMode, FIELD_IMAGE_WHEEL_ZOOM_LIMITS));
   };
 
   useEffect(() => {
@@ -196,11 +210,12 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
       place(camera.current);
       return;
     }
+    const startedOutsideImage = !measured || !isPointInsideFieldImage(layout, camera.current, point);
     if (!viewing) {
       clearTap();
       press.current = {
         id: event.pointerId, point, camera: camera.current, at: event.timeStamp,
-        double: false, phase: 'tap', allowSwipe: true,
+        double: false, phase: 'tap', allowSwipe: true, startedOutsideImage,
         samples: [{ x: 0, y: 0, at: event.timeStamp }],
       };
       return;
@@ -209,7 +224,9 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
     const double = Boolean(previousTap && previousTap.pointerType === event.pointerType
       && event.timeStamp - previousTap.at <= doubleDelay && distance(previousTap.point, point) <= doubleTolerance);
     clearTap();
-    press.current = { id: event.pointerId, point, camera: camera.current, at: event.timeStamp, double, phase: 'tap', allowSwipe: true };
+    press.current = {
+      id: event.pointerId, point, camera: camera.current, at: event.timeStamp, double, phase: 'tap', allowSwipe: true, startedOutsideImage,
+    };
   }
 
   function movePress(active: Press, point: FieldImagePoint, at: number) {
@@ -230,7 +247,7 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
     }
     if (active.phase === 'zoom') {
       if (hasImage) place(zoomFieldImage(layout, active.camera, active.point, active.point,
-        Math.exp(Math.max(-650, Math.min(650, delta.y)) / 175)));
+        Math.exp(Math.max(-650, Math.min(650, delta.y)) / 175), FIELD_IMAGE_WHEEL_ZOOM_LIMITS));
       return;
     }
     const panned = panFieldImage(layout, active.camera, delta);
@@ -246,7 +263,7 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
     const multiTouch = pair();
     if (pinch.current && multiTouch) {
       if (hasImage) place(zoomFieldImage(layout, pinch.current.camera, pinch.current.center, multiTouch.center,
-        multiTouch.distance / pinch.current.distance));
+        multiTouch.distance / pinch.current.distance, FIELD_IMAGE_WHEEL_ZOOM_LIMITS));
       return;
     }
     if (press.current?.id === event.pointerId) movePress(press.current, point, event.timeStamp);
@@ -258,7 +275,7 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
       pinch.current = undefined;
       const remaining = pointers.current.entries().next().value;
       if (remaining) press.current = { id: remaining[0], point: remaining[1], camera: camera.current,
-        at: event.timeStamp, double: false, phase: 'pan', allowSwipe: false };
+        at: event.timeStamp, double: false, phase: 'pan', allowSwipe: false, startedOutsideImage: false };
       return;
     }
     const active = press.current;
@@ -289,10 +306,18 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
       }
       return;
     }
-    if (!viewing) return;
+    // Any travel past the movement tolerance turned this press into a pan or
+    // zoom, so drags (including out-and-back drags) never count as taps.
     if (active.phase !== 'tap' || event.timeStamp - active.at > 520) return;
+    if (!active.double && !disableBackdropTap && (!viewing
+      || (active.startedOutsideImage && (!measured || !isPointInsideFieldImage(layout, camera.current, point))))) {
+      suppressReleaseClick(event.currentTarget, event.pointerId, event.pointerType, 'released');
+      latestActions.current.onBackdropTap?.();
+      return;
+    }
+    if (!viewing) return;
     if (active.double) {
-      if (hasImage) place(toggleFieldImageZoom(layout, camera.current, point));
+      if (hasImage) placeSmoothly(toggleFieldImageZoom(layout, camera.current, point, FIELD_IMAGE_WHEEL_ZOOM_LIMITS));
       return;
     }
     const target = event.currentTarget;
@@ -302,7 +327,6 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
     }, doubleDelay) };
   }
 
-  const measured = hasViewport && hasImage;
   const imageStyle: CSSProperties = {
     position: 'absolute', left: frame.camera.x + frame.pull.x, top: frame.camera.y + frame.pull.y,
     width: imageWidth * frame.camera.scale, height: imageHeight * frame.camera.scale, maxWidth: 'none', maxHeight: 'none',
@@ -315,15 +339,21 @@ export function useFieldImageViewerGesture({ open = true, imageKey, imageSize, o
     ? ({ '--image-viewer-backdrop-alpha': String(frame.emptyBackdropOpacity) } as CSSProperties)
     : undefined;
   const preventContext = (event: MouseEvent<HTMLDivElement>) => event.preventDefault();
+  const contextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    latestActions.current.onContextMenu?.(event, pointAt(event.clientX, event.clientY));
+  };
   return {
     surfaceRef, measured, imageStyle, emptyStatusStyle, viewerStyle, emptyDragging: !viewing && frame.emptyDragging,
+    smoothTransition: measured && frame.smooth,
     surfaceHandlers: {
       onPointerDown: start, onPointerMove: move, onPointerUp: finish,
       onPointerCancel: (event: PointerEvent<HTMLDivElement>) => finish(event, true),
       onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => { if (event.target === event.currentTarget) finish(event, true); },
-      onDoubleClick: preventContext, onContextMenu: preventContext,
+      onDoubleClick: preventContext, onContextMenu: contextMenu,
     },
-    rotateClockwise() { if (measured) place(reframeFieldImage(layout, layout, camera.current, true)); },
-    resetZoom() { if (measured) place(fitFieldImage(layout, camera.current.turns)); },
+    // Rotation swaps the box instantly so 270° -> 0° never animates backwards.
+    rotateClockwise() { if (measured) place(reframeFieldImage(layout, layout, camera.current, true, FIELD_IMAGE_WHEEL_ZOOM_LIMITS)); },
+    resetZoom() { if (measured) placeSmoothly(fitFieldImage(layout, camera.current.turns)); },
   };
 }

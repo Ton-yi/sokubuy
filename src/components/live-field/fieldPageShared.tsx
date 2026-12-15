@@ -201,7 +201,8 @@ export interface FieldPagePorts {
   deferralUpdates: { deferrals: ReturnType<typeof useFieldDeferrals> };
   routeUpdates: { cloudRoutes: ReturnType<typeof useFieldCloudRoutes> };
   focus: {
-    focusMapBooth: (id: string, code: string, aliases?: readonly string[], restoreZoom?: boolean, readable?: boolean) => void;
+    focusMapBooth: (id: string, code: string, aliases?: readonly string[], restoreZoom?: boolean, readable?: boolean,
+      routeFrom?: { code: string; aliases?: readonly string[] }) => void;
   };
   detailLocation: {
     locateTask: (row: CloudDemandTask, target: HTMLElement, booth?: BoothSheet) => void;

@@ -9,6 +9,8 @@ import {
   fieldRouteArrowBounds,
   fieldRouteArrowColorLabel,
   fieldRouteCollinearCurveSetting,
+  fieldRouteCurrentSegmentSetting,
+  resolveFieldRouteSegmentOpacities,
   type FieldRouteArrowHead,
   type FieldRouteArrowPattern,
   type FieldRouteArrowStyle,
@@ -86,17 +88,58 @@ const previewSegment = {
   toBoundary: 1 - previewBoothSize.width / 2 / (216 - 44),
 };
 const previewCollinear = fieldRouteCollinearInfo(previewBooths[0], previewBooths[2], previewBooths, previewSegment);
+// The following leg A-03a → A-02a only appears when the current-segment highlight dims the other legs.
+const previewNextSegment = {
+  index: 1,
+  from: previewBooths[2].point,
+  to: previewBooths[1].point,
+  fromBoundary: previewBoothSize.width / 2 / (216 - 130),
+  toBoundary: 1 - previewBoothSize.width / 2 / (216 - 130),
+};
+const previewNextCollinear = fieldRouteCollinearInfo(previewBooths[2], previewBooths[1], previewBooths, previewNextSegment);
 const previewBoothFills = ['#d6362c96', '#eef0ec', '#d66b4152'] as const;
+const previewIncludedFill = '#d66b4152';
+
+type PreviewLegShapes = NonNullable<ReturnType<typeof fieldRouteSegmentShapes>>;
+
+function PreviewLeg({ shapes, style, opacity, state }: {
+  shapes: PreviewLegShapes;
+  style: FieldRouteArrowStyle;
+  opacity?: number;
+  state?: 'current' | 'dimmed';
+}) {
+  const dash = style.pattern === 'dashed' ? `${shapes.strokeWidth * 3} ${shapes.strokeWidth * 2.4}` : undefined;
+  const startCapFill = style.startCapColor ?? style.color;
+  const arrowHeadFill = style.arrowHeadColor ?? style.color;
+  return <g opacity={opacity} data-field-route-preview-segment={state}>
+    {shapes.curvePath
+      ? <path d={shapes.curvePath} fill="none" stroke={style.color} strokeWidth={shapes.strokeWidth}
+        strokeDasharray={dash} data-field-route-curve="true" />
+      : <line x1={shapes.x1} y1={shapes.y1} x2={shapes.x2} y2={shapes.y2}
+        stroke={style.color} strokeWidth={shapes.strokeWidth} strokeDasharray={dash} />}
+    {shapes.startCap?.kind === 'circle' && <circle data-field-route-start-cap="circle"
+      cx={shapes.startCap.cx} cy={shapes.startCap.cy} r={shapes.startCap.r} fill={startCapFill} />}
+    {shapes.startCap?.kind === 'square' && <polygon data-field-route-start-cap="square"
+      points={shapes.startCap.points} fill={startCapFill} />}
+    {shapes.arrowHeadPath && <path data-field-route-head-shape={style.arrowHead}
+      d={shapes.arrowHeadPath} fill={arrowHeadFill} />}
+  </g>;
+}
 
 export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle }) {
   const metrics = fieldRouteArrowMetrics(style);
-  const shapes = useMemo(() => {
+  const { shapes, nextShapes } = useMemo(() => {
     const curve = fieldRouteCollinearCurveSetting(style);
     const shapeStyle = { ...style, collinearCurveDirection: curve.direction, collinearCurveAmount: curve.amount };
     const endpoints = fieldRouteArrowEndpoints(previewSegment, previewCanvas, 1, style, metrics.minArrowPixels);
-    return fieldRouteSegmentShapes(endpoints, previewCanvas, 1, shapeStyle, previewCollinear);
+    const nextEndpoints = fieldRouteArrowEndpoints(previewNextSegment, previewCanvas, 1, style, metrics.minArrowPixels);
+    return {
+      shapes: fieldRouteSegmentShapes(endpoints, previewCanvas, 1, shapeStyle, previewCollinear),
+      nextShapes: fieldRouteSegmentShapes(nextEndpoints, previewCanvas, 1, shapeStyle, previewNextCollinear),
+    };
   }, [style, metrics.minArrowPixels]);
-  const dash = shapes && style.pattern === 'dashed' ? `${shapes.strokeWidth * 3} ${shapes.strokeWidth * 2.4}` : undefined;
+  const segmentOpacities = resolveFieldRouteSegmentOpacities(style, Boolean(shapes));
+  const showNextLeg = segmentOpacities.activeHighlight && Boolean(nextShapes);
   const startCapFill = style.startCapColor ?? style.color;
   const arrowHeadFill = style.arrowHeadColor ?? style.color;
 
@@ -107,12 +150,12 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
         const x = booth.area.x * previewCanvas.width, y = booth.area.y * previewCanvas.height;
         return <g key={booth.code}>
           <rect x={x} y={y} width={previewBoothSize.width} height={previewBoothSize.height} rx="4"
-            fill={previewBoothFills[index]} stroke="#c8cfc6" strokeWidth="1.2" />
+            fill={showNextLeg && index === 1 ? previewIncludedFill : previewBoothFills[index]} stroke="#c8cfc6" strokeWidth="1.2" />
           <text x={x + previewBoothSize.width / 2} y={previewRowY + 4} textAnchor="middle"
             className="field-route-style-preview__label">{booth.code}</text>
         </g>;
       })}
-      {shapes && <g opacity={style.opacity / 100} data-field-route-preview-layer=""
+      {shapes && <g opacity={segmentOpacities.activeHighlight ? undefined : style.opacity / 100} data-field-route-preview-layer=""
         data-field-route-color={style.color}
         data-field-route-head={style.arrowHead}
         data-field-route-head-color={arrowHeadFill}
@@ -120,17 +163,11 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
         data-field-route-start-cap-size={style.startCapSize}
         data-field-route-start-cap-color={startCapFill}
         data-field-route-pattern={style.pattern}>
-        {shapes.curvePath
-          ? <path d={shapes.curvePath} fill="none" stroke={style.color} strokeWidth={shapes.strokeWidth}
-            strokeDasharray={dash} data-field-route-curve="true" />
-          : <line x1={shapes.x1} y1={shapes.y1} x2={shapes.x2} y2={shapes.y2}
-            stroke={style.color} strokeWidth={shapes.strokeWidth} strokeDasharray={dash} />}
-        {shapes.startCap?.kind === 'circle' && <circle data-field-route-start-cap="circle"
-          cx={shapes.startCap.cx} cy={shapes.startCap.cy} r={shapes.startCap.r} fill={startCapFill} />}
-        {shapes.startCap?.kind === 'square' && <polygon data-field-route-start-cap="square"
-          points={shapes.startCap.points} fill={startCapFill} />}
-        {shapes.arrowHeadPath && <path data-field-route-head-shape={style.arrowHead}
-          d={shapes.arrowHeadPath} fill={arrowHeadFill} />}
+        {showNextLeg && nextShapes && <PreviewLeg shapes={nextShapes} style={style}
+          opacity={segmentOpacities.otherOpacity} state="dimmed" />}
+        <PreviewLeg shapes={shapes} style={style}
+          opacity={segmentOpacities.activeHighlight ? segmentOpacities.currentOpacity : undefined}
+          state={segmentOpacities.activeHighlight ? 'current' : undefined} />
       </g>}
     </svg>
   </div>;
@@ -241,6 +278,10 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
   const startCapTitleId = useId();
   const collinearTitleId = useId();
   const collinearHintId = useId();
+  const currentSegmentTitleId = useId();
+  const currentSegmentHintId = useId();
+  const currentSegment = fieldRouteCurrentSegmentSetting(value);
+  const currentSegmentCollapsed = !currentSegment.highlight;
   const collinear = fieldRouteCollinearCurveSetting(value);
   const collinearStraight = collinear.amount === 0;
   const collinearAmountText = collinearStraight ? '0%（直线）' : `${collinear.amount}%`;
@@ -387,6 +428,44 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
           </label>
           <p id={collinearHintId} className="field-route-style-hint">
             仅在起终点同行／同列且中间隔着其他摊位时弯曲绕开；0% 保持直线。
+          </p>
+        </div>
+      </div>
+
+      <div className="field-route-style-group" data-group="current-segment" role="group"
+        aria-labelledby={currentSegmentTitleId} aria-describedby={currentSegmentHintId}>
+        <div className="field-route-style-group__head">
+          <span id={currentSegmentTitleId} className="field-route-style-label">当前前往路段高亮</span>
+          <span className="field-route-style-group__status">
+            {currentSegment.highlight ? `开启 · ${currentSegment.opacity}%` : '关闭'}
+          </span>
+        </div>
+        <div className="field-route-style-group__body">
+          <SegmentedControl<'on' | 'off'> aria-label="当前前往路段高亮" value={currentSegment.highlight ? 'on' : 'off'}
+            onValueChange={next => onChange({ highlightCurrentSegment: next === 'on' }, false)}
+            fullWidth size="sm" scene="expressive">
+            <SegmentedControlItem value="on">开启</SegmentedControlItem>
+            <SegmentedControlItem value="off">关闭</SegmentedControlItem>
+          </SegmentedControl>
+          <div className="field-route-style-conditional"
+            data-collapsed={currentSegmentCollapsed || undefined}
+            aria-hidden={currentSegmentCollapsed || undefined}
+            inert={currentSegmentCollapsed}>
+            <div className="field-route-style-conditional__inner">
+              <div className="field-route-style-conditional__body">
+                <label className="field-route-style-slider-row">
+                  <span>当前路段不透明度</span>
+                  <output aria-hidden="true">{currentSegment.opacity}%</output>
+                  <input type="range" {...fieldRouteArrowBounds.currentSegmentOpacity} value={currentSegment.opacity}
+                    aria-label="当前路段不透明度" aria-valuetext={`${currentSegment.opacity}%`}
+                    onChange={event => onChange({ currentSegmentOpacity: event.currentTarget.valueAsNumber }, true)}
+                    onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+                </label>
+              </div>
+            </div>
+          </div>
+          <p id={currentSegmentHintId} className="field-route-style-hint">
+            切换路线时高亮「当前摊 → 下一摊」路段，其余路段相对降调。
           </p>
         </div>
       </div>

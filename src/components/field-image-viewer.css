@@ -43,6 +43,11 @@
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .field-image-viewer__surface img { display: block; max-width: none; max-height: none; pointer-events: none; }
+/* Only discrete wheel, double-tap and reset steps ease; drag, pinch and rotation follow instantly. */
+.field-image-viewer__surface[data-smooth-zoom] img {
+  transition: left 90ms cubic-bezier(0.22, 1, 0.36, 1), top 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 90ms cubic-bezier(0.22, 1, 0.36, 1), height 90ms cubic-bezier(0.22, 1, 0.36, 1);
+}
 .field-image-viewer__chrome {
   position: absolute; inset: 0; pointer-events: none; opacity: 1; visibility: visible;
   transition: opacity 150ms ease, visibility 0s;
@@ -57,6 +62,9 @@
 .field-image-viewer button:focus-visible { outline: 2px solid oklch(0.9 0.012 150); outline-offset: 3px; }
 .field-image-viewer__chrome button { pointer-events: auto; touch-action: manipulation; }
 .field-image-viewer__chrome[data-hidden] button { pointer-events: none; }
+/* The visible toolbar owns its strip, so presses there never reach the backdrop. */
+.field-image-viewer__chrome:not([data-hidden]) .field-image-viewer__toolbar { pointer-events: auto; }
+.field-image-viewer__chrome[data-hidden] .field-image-viewer__toolbar { pointer-events: none; }
 .field-image-viewer__toolbar {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 12px;
   padding-block: calc(8px + var(--image-viewer-safe-top)) 8px;
@@ -90,7 +98,49 @@
 .field-image-viewer[data-empty-dragging] .field-image-viewer__stage-status--empty { transition: none; }
 .field-image-viewer__failure { display: grid; place-items: center; gap: 10px; }
 .field-image-viewer__failure button { width: auto; height: auto; min-height: 40px; padding-inline: 12px; }
+.field-image-viewer__context-menu {
+  position: fixed; left: 0; top: 0; z-index: 2;
+  display: grid; min-width: 184px; max-width: min(280px, calc(100vw - 20px)); padding: 5px;
+  border: 1px solid var(--image-viewer-edge); border-radius: 12px;
+  background: oklch(0.15 0.008 150 / 0.86); color: var(--image-viewer-ink);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 1px 0 oklch(1 0 0 / 0.06) inset, 0 12px 32px oklch(0 0 0 / 0.45), 0 2px 6px oklch(0 0 0 / 0.3);
+  font-size: .86rem; line-height: 1.2; outline: none;
+  user-select: none; -webkit-user-select: none;
+}
+.field-image-viewer__menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 7px 12px 7px 10px;
+  border: 0; border-radius: 8px; background: transparent; color: inherit;
+  font: inherit; text-align: start; white-space: nowrap; cursor: default;
+}
+.field-image-viewer__menu-item svg { flex: none; color: var(--image-viewer-muted); }
+.field-image-viewer__menu-item:not(:disabled):hover,
+.field-image-viewer__menu-item:not(:disabled):focus-visible { background: oklch(1 0 0 / 0.11); }
+.field-image-viewer__menu-item:not(:disabled):hover svg,
+.field-image-viewer__menu-item:not(:disabled):focus-visible svg { color: var(--image-viewer-ink); }
+.field-image-viewer .field-image-viewer__menu-item:focus-visible { outline: 1px solid oklch(0.9 0.012 150 / 0.55); outline-offset: -1px; }
+.field-image-viewer__menu-item:not(:disabled):active { background: oklch(1 0 0 / 0.16); }
+.field-image-viewer__menu-item:disabled { color: oklch(0.96 0.006 150 / 0.36); }
+.field-image-viewer__menu-item:disabled svg { color: currentColor; }
+.field-image-viewer__menu-separator { height: 1px; margin: 4px 6px; background: var(--image-viewer-edge); }
+.field-image-viewer__toast {
+  position: absolute; left: 50%; bottom: calc(24px + var(--image-viewer-safe-bottom)); z-index: 1;
+  max-width: calc(100% - 120px); overflow: hidden; padding: 8px 16px; border-radius: 999px;
+  border: 1px solid var(--image-viewer-edge);
+  background: oklch(0.15 0.008 150 / 0.86); color: var(--image-viewer-ink);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px oklch(0 0 0 / 0.38);
+  font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+  opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 220ms;
+}
+.field-image-viewer__toast[data-visible] {
+  opacity: 1; visibility: visible; transform: translate(-50%, 0);
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+}
 @media (prefers-reduced-motion: reduce) {
   .field-image-viewer, .field-image-viewer__stage-status--empty,
-  .field-image-viewer__chrome, .field-image-viewer__chrome[data-hidden] { transition: none; }
+  .field-image-viewer__chrome, .field-image-viewer__chrome[data-hidden],
+  .field-image-viewer__surface[data-smooth-zoom] img,
+  .field-image-viewer__toast, .field-image-viewer__toast[data-visible] { transition: none; }
 }

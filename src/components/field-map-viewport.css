@@ -69,14 +69,33 @@
 .field-map-camera-art .field-map-managed .field-booth:is(:hover,:focus-visible) [data-field-shape][data-field-highlighted='true'] {
   stroke-width:2px;
 }
+/* Low-zoom outline LOD over a floorplan: a near-transparent fill plus a crisp
+   hollow frame, so the floorplan's own booth numbers remain readable. The
+   group attribute raises specificity above the dimmed/highlighted rules. */
+.field-map-published .field-booth[data-field-lod='outline'] [data-field-shape][data-field-lod='outline'] {
+  fill-opacity:1;
+  stroke:var(--field-highlight-stroke,#2563eb);
+  stroke-opacity:var(--field-highlight-stroke-opacity,.95);
+  stroke-width:2.2px;
+  stroke-linejoin:round;
+}
+.field-map-published .field-booth[data-field-route-stop='current'][data-field-lod='outline'] [data-field-shape][data-field-lod='outline'] {
+  stroke-width:2.6px;
+}
+.field-map-published .field-booth[data-field-lod='outline']:is(:hover,:focus-visible) [data-field-shape][data-field-lod='outline'] {
+  stroke-opacity:1;
+  stroke-width:2.8px;
+}
 /* Soft white halo under booth numbers keeps them crisp on both pale and
-   dense highlight fills without darkening the glyphs. */
+   dense highlight fills without darkening the glyphs. Each <text> carries a
+   zoom-adaptive stroke-width attribute (MapBoothLabels), which takes
+   precedence over this inherited group-level fallback. */
 .field-map-camera-art .field-map-managed .field-map-labels,
 .field-map-published .field-map-labels {
   fill:#1a2421;
   stroke:#ffffff;
   stroke-opacity:.92;
-  stroke-width:2.2px;
+  stroke-width:var(--field-label-stroke-width,1.8px);
   stroke-linejoin:round;
   stroke-linecap:round;
   paint-order:stroke fill;

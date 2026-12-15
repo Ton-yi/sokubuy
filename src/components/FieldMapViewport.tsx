@@ -8,7 +8,7 @@ import { mapSheetCameraCover, type MapSheetDragMode, type MapSheetLevel } from '
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
   boundFieldMapCamera, coastFieldMapCamera, defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, locateFieldMap,
-  focusFieldMapFrame, moveFieldMapCamera, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout,
+  focusFieldMapFrame, frameRouteTransitionCamera, moveFieldMapCamera, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout,
   type FieldMapCamera, type FieldMapLayout, type FieldMapPanSample, type FieldMapPoint,
 } from '../lib/field-map-camera.ts';
 import {
@@ -64,6 +64,10 @@ interface Props {
   activeCodes?: ReadonlySet<string>;
   focusRevision?: number;
   focusReadableRevision?: number;
+  /** Previous route stop for a route transition; frames both stops when it matches `focusRevision`. */
+  focusFromCode?: string;
+  focusFromAliases?: readonly string[];
+  focusFromRevision?: number;
   resetRevision?: number;
   detailLevel?: MapSheetLevel;
   /** Detail drawer drag mode; 'snap' (default) anchors on the stop height of detailLevel. */
@@ -118,7 +122,7 @@ const interactionAvailable = (element: Element) =>
 export default function FieldMapViewport({
   map, published = true, managed = false, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
-  focusRevision, focusReadableRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
+  focusRevision, focusReadableRevision, focusFromCode, focusFromAliases, focusFromRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
   showZoomButtons = true, controlsCorner = 'bottom-right', locateDragMode = 'joystick', routeStopAlreadyOpen = false, routeStopKey, routeNav,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
@@ -189,6 +193,12 @@ export default function FieldMapViewport({
       if (point) return point;
     }
   }, [focusCode, focusAliases, boothCenter]);
+  const focusFromPoint = useMemo(() => {
+    for (const code of [focusFromCode, ...(focusFromAliases ?? [])]) {
+      const point = code && boothCenter(code);
+      if (point) return point;
+    }
+  }, [focusFromCode, focusFromAliases, boothCenter]);
   const focusBoothSize = useMemo(() => {
     for (const code of [focusCode, ...(focusAliases ?? [])]) {
       const size = code && boothSize(code);
@@ -363,6 +373,17 @@ export default function FieldMapViewport({
       }
       return;
     }
+    // Stepping between route stops on one map: keep both stops in view when the jump leaves the screen.
+    if (refocus && focusFromRevision && focusFromRevision === layout.focusRevision && focusFromPoint && focusPoint) {
+      const { minScale, maxScale } = scaleBounds();
+      const framed = frameRouteTransitionCamera({
+        camera: liveCamera.current, from: focusFromPoint, to: focusPoint, canvas: layout.canvas, viewport: layout.viewport,
+        anchor, minScale, maxScale, defaultScale,
+      });
+      clearLocateOverview();
+      flyTo(framed.camera);
+      return;
+    }
     const next = updateFieldMapLayout(liveCamera.current, previous, layout, zoomRule, anchor);
     if (next === liveCamera.current) return;
     if (refocus || !previous || previous.mapId !== layout.mapId || previous.resetRevision !== layout.resetRevision) {
@@ -373,7 +394,8 @@ export default function FieldMapViewport({
     } else {
       cancelFocus(); cancelInertia(); place(next);
     }
-  }, [active, layout, zoomRule, detailOpen, detailLevel, focusedProductRows, searchOpen, focusReadableRevision, focusBoothSize, defaultScale, scaleBounds, clearTap, cancelFocus, cancelInertia, clearLocateOverview, flyTo]);
+  }, [active, layout, zoomRule, detailOpen, detailLevel, focusedProductRows, searchOpen, focusReadableRevision, focusBoothSize,
+    focusFromRevision, focusFromPoint, focusPoint, defaultScale, scaleBounds, clearTap, cancelFocus, cancelInertia, clearLocateOverview, flyTo]);
 
   function scrollToCamera(next: FieldMapCamera) {
     const bounded = boundFieldMapCamera(next, gestureAnchor.current, canvas, liveCamera.current);

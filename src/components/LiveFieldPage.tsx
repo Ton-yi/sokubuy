@@ -287,7 +287,8 @@ function createMapFocusAction(
 ) {
   const { setActiveBooth, setMapFocus, setMapResetRevision } = model.mapChat;
 
-  function focusMapBooth(id: string, code: string, aliases?: readonly string[], restoreZoom = false, readable = false) {
+  function focusMapBooth(id: string, code: string, aliases?: readonly string[], restoreZoom = false, readable = false,
+    routeFrom?: { code: string; aliases?: readonly string[] }) {
     setActiveBooth({ mapId: id, code, aliases });
     setMapFocus(previous => {
       const nextRevision = previous.revision + 1;
@@ -295,6 +296,10 @@ function createMapFocusAction(
         revision: nextRevision,
         readableRevision: readable ? nextRevision : 0,
         readableMapId: readable ? id : '',
+        // A route transition remembers its previous stop so the map can frame both stops.
+        ...(routeFrom
+          ? { fromRevision: nextRevision, fromMapId: id, fromCode: routeFrom.code, fromAliases: routeFrom.aliases }
+          : { fromRevision: 0, fromMapId: '' }),
       };
     });
     if (restoreZoom) setMapResetRevision(previous => previous + 1);
@@ -936,6 +941,11 @@ function createFieldMapViewport(
   const { mapHighlight, performMapBooth } = model.mapActions;
 
   function renderMapViewport() {
+    // Only the latest focus counts as a route transition, and only on the map that shows both stops.
+    const routeTransition = mapFocus.fromRevision > 0
+      && mapFocus.fromRevision === mapFocus.revision
+      && mapFocus.fromMapId === mapId
+      && activeBooth?.mapId === mapId;
     return activity && !dayWithoutMap ? <FieldMapViewport key={activity.map.id} map={activity.map} background={activity.background}
             active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch && (!baseMapDetailOpen || mapAvailable)}
             showZoomButtons={preferences.map.showZoomButtons}
@@ -971,6 +981,9 @@ function createFieldMapViewport(
                 ? mapFocus.readableRevision
                 : 0
             }
+            focusFromCode={routeTransition ? mapFocus.fromCode : undefined}
+            focusFromAliases={routeTransition ? mapFocus.fromAliases : undefined}
+            focusFromRevision={routeTransition ? mapFocus.fromRevision : 0}
             resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} searchOpen={mapSearch}
             sheetDragMode={preferences.map.sheetDragMode} freeSheetHeightRef={mapSheetCoverHeight}
             boothProductRows={code => {

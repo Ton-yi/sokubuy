@@ -11,6 +11,30 @@ export interface LabelViewportBounds {
 export const LARGE_MAP_LABEL_THRESHOLD = 200;
 export const MIN_READABLE_EMPTY_LABEL_PX = 5.5;
 export const MAX_NON_PRIORITY_LABELS = 1200;
+/** Below ~7 CSS px, a priority label and its white halo collapse into an unreadable blob. */
+export const MIN_READABLE_PRIORITY_LABEL_PX = 7;
+/** Screen size from which labels receive the full-strength halo. */
+export const FULL_HALO_LABEL_PX = 11;
+
+/**
+ * Zoom-adaptive white halo width in SVG user units. Targets a fixed on-screen
+ * thickness and is capped relative to the glyph so dense tiny-unit maps never
+ * draw a halo thicker than the letterforms it is meant to outline.
+ */
+export function computeBoothLabelStrokeWidth(fontSize: number, pixelsPerUnit: number): number {
+  if (!(fontSize > 0) || !(pixelsPerUnit > 0)) return 0;
+  const screenFontPx = fontSize * pixelsPerUnit;
+  const maxUserStroke = fontSize * 0.28;
+  if (screenFontPx < MIN_READABLE_PRIORITY_LABEL_PX) return 0;
+  let targetScreenPx: number;
+  if (screenFontPx < FULL_HALO_LABEL_PX) {
+    const t = (screenFontPx - MIN_READABLE_PRIORITY_LABEL_PX) / (FULL_HALO_LABEL_PX - MIN_READABLE_PRIORITY_LABEL_PX);
+    targetScreenPx = 0.9 + t * 0.9;
+  } else {
+    targetScreenPx = Math.min(2.4, Math.max(1.8, screenFontPx * 0.16));
+  }
+  return Number(Math.min(maxUserStroke, targetScreenPx / pixelsPerUnit).toFixed(3));
+}
 
 /**
  * Computes a padded SVG-coordinate viewport window for label culling.
@@ -73,6 +97,8 @@ export function selectVisibleBoothLabels(
     largeMapThreshold?: number;
     minReadablePx?: number;
     maxNonPriority?: number;
+    /** When positive, priority labels below this screen size are hidden instead of forced. */
+    minPriorityReadablePx?: number;
   },
 ): readonly MapBoothLabel[] {
   const {
@@ -82,6 +108,7 @@ export function selectVisibleBoothLabels(
     largeMapThreshold = LARGE_MAP_LABEL_THRESHOLD,
     minReadablePx = MIN_READABLE_EMPTY_LABEL_PX,
     maxNonPriority = MAX_NON_PRIORITY_LABELS,
+    minPriorityReadablePx = 0,
   } = options;
 
   if (!viewportBounds) return labels;
@@ -106,6 +133,9 @@ export function selectVisibleBoothLabels(
       || (label.codes?.some(code => priorityCodes.has(code)) ?? false)
     ));
     if (isPriority) {
+      if (minPriorityReadablePx > 0 && (!(pixelsPerUnit > 0) || label.fontSize * pixelsPerUnit < minPriorityReadablePx)) {
+        continue;
+      }
       priority.push(label);
       continue;
     }
