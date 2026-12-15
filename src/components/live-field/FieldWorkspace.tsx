@@ -138,6 +138,10 @@ export function renderFieldWorkspace(
   const { renderSheetAt } = model.sheets;
   const { renderMapViewport } = model.viewport;
 
+  const navKeyboardParked = chatKeyboardVisible || coveredNavigation;
+  const navHardHidden = mapKeyboardVisible || routeEditingTasks
+    || (sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog'));
+
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}
     data-map-sheet-level={baseMapDetailOpen ? effectiveMapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
@@ -355,7 +359,11 @@ export function renderFieldWorkspace(
         <button type="button" className="text-button" onClick={() => setNotice(undefined)}>关闭</button>
       </div>}
       </div>
-      <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={hideNavigation} inert={baseMapDetailOpen || mapControlsHidden}
+      <nav ref={navigation} className="field-bottom-nav live-field-nav"
+        hidden={navHardHidden}
+        inert={baseMapDetailOpen || mapControlsHidden || navKeyboardParked}
+        aria-hidden={navKeyboardParked || undefined}
+        data-keyboard-parked={navKeyboardParked || undefined}
         aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         onContextMenu={event => event.preventDefault()}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>

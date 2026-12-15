@@ -43,7 +43,7 @@ import {
   type PreviewSwipeFeedback,
   type PreviewSwipeState,
 } from '../lib/field-card-preview-studio.ts';
-import { taskCardSwipeSettleMs, taskCardSwipeVelocity, type TaskCardSwipeSample } from '../lib/swipe.ts';
+import { taskCardSwipeIntent, taskCardSwipeSettleMs, taskCardSwipeVelocity, type TaskCardSwipeSample } from '../lib/swipe.ts';
 import {
   cloneFieldTaskPreferences,
   detectFieldTaskPreset,
@@ -372,6 +372,8 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
   const samplesRef = useRef<TaskCardSwipeSample[]>([]);
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | undefined>(undefined);
+  /** Document listeners that follow the active press beyond the stage (see `observePress`). */
+  const touchObserverRef = useRef<AbortController | null>(null);
   const [settleMs, setSettleMs] = useState(240);
   const [deferSteps, setDeferSteps] = useState(0);
   const [notice, setNotice] = useState<PreviewNotice | null>(null);
@@ -382,6 +384,12 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
     swipeRef.current = next;
     setSwipe(next);
     if (!next.openSide) setDeferSteps(0);
+    // The press observer lives exactly as long as the state machine holds a pointer, whichever path
+    // lets go of it (release, cancel, vertical intent, settings change, rail action).
+    if (next.pointerId === null) {
+      touchObserverRef.current?.abort();
+      touchObserverRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
@@ -396,7 +404,10 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
     return () => window.clearTimeout(timer);
   }, [nudge]);
 
-  useEffect(() => () => window.clearTimeout(suppressTimerRef.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(suppressTimerRef.current);
+    touchObserverRef.current?.abort();
+  }, []);
 
   // Switching list or editing swipe settings: collapse a rail that is no longer valid, or re-pin it
   // to the new rail width when it still is.
@@ -450,7 +461,7 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     let current = swipeRef.current;
     if (current.phase === 'dragging') return;
-    // A press released outside the stage before it became a drag never reported pointerup.
+    // A press whose end the stage never heard about settles before the new one starts.
     if (current.pointerId !== null) current = settled(current);
     window.clearTimeout(suppressTimerRef.current);
     suppressClickRef.current = false;
@@ -462,49 +473,115 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
       cardWidth: stageRef.current?.clientWidth ?? 320,
       now: event.timeStamp,
     }));
+    observePress(event.currentTarget, event.pointerId, event.pointerType);
   }
 
-  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+  /**
+   * Follows the active press beyond the stage. React's pointermove `preventDefault()` cannot stop
+   * native panning, so on touch a non-passive document `touchmove` claims the contact as soon as the
+   * swipe locks horizontal; otherwise a slightly curved thumb hands the gesture to vertical scrolling
+   * (pointercancel, card snaps back). The other listeners end presses the stage never hears about.
+   */
+  function observePress(stage: HTMLDivElement, pointerId: number, pointerType: string) {
+    touchObserverRef.current?.abort();
+    const observer = new AbortController();
+    touchObserverRef.current = observer;
+    const doc = stage.ownerDocument;
+    const options = { capture: true, signal: observer.signal };
+    const abandon = () => finishPointer(pointerId, null);
+    if (pointerType === 'touch') {
+      doc.addEventListener('touchmove', event => {
+        const current = swipeRef.current;
+        if (current.pointerId !== pointerId) return;
+        // A second finger makes this a pinch, which must never turn into a swipe.
+        if (event.touches.length > 1) {
+          abandon();
+          return;
+        }
+        const touch = event.touches[0] ?? event.changedTouches[0];
+        if (!touch) return;
+        if (current.phase === 'pending'
+          && taskCardSwipeIntent(touch.clientX - current.startX, touch.clientY - current.startY) === 'horizontal') {
+          // Lock right here: the pointermove that would decide it can trail this touchmove, too late
+          // to keep the browser from starting a native pan.
+          advancePress(pointerId, touch.clientX, touch.clientY, event.timeStamp);
+        }
+        // From the lock until release the browser must never claim this contact for scrolling.
+        if (swipeRef.current.phase === 'dragging' && event.cancelable) event.preventDefault();
+      }, { ...options, passive: false });
+    }
+    if (pointerType !== 'mouse') {
+      // A touch or pen long press must not pop the native menu over the card; mouse keeps inspection.
+      doc.addEventListener('contextmenu', event => {
+        if (event.pointerType !== 'mouse' && stage.contains(event.target as Node | null)) event.preventDefault();
+      }, options);
+    }
+    // Releases inside the stage, which include every captured drag, reach its own handlers.
+    const releasedOutside = (event: PointerEvent) => {
+      if (event.pointerId === pointerId && !event.composedPath().includes(stage)) abandon();
+    };
+    doc.addEventListener('pointerup', releasedOutside, options);
+    doc.addEventListener('pointercancel', releasedOutside, options);
+    doc.addEventListener('pointerdown', event => {
+      // A new primary contact of this type means the release was lost (WebKit system input); any
+      // other contact turns the press into a pinch. Neither may leave the card stuck mid-swipe.
+      if (!event.isPrimary || event.pointerType === pointerType) abandon();
+    }, options);
+    doc.defaultView?.addEventListener('blur', abandon, { signal: observer.signal });
+    doc.addEventListener('visibilitychange', () => { if (doc.hidden) abandon(); }, options);
+  }
+
+  /** Feeds one position of the active press to the swipe state machine and returns the result. */
+  function advancePress(pointerId: number, clientX: number, clientY: number, at: number): PreviewSwipeState {
     const current = swipeRef.current;
-    if (current.pointerId !== event.pointerId) return;
+    if (current.pointerId !== pointerId) return current;
     const samples = samplesRef.current;
-    samples.push({ x: event.clientX, at: event.timeStamp });
-    if (samples.length > 16) samples.splice(0, samples.length - 16);
-    const next = movePreviewSwipe(current, {
-      pointerId: event.pointerId,
-      clientX: event.clientX,
-      clientY: event.clientY,
-      config,
-      deferralEnabled,
-    });
-    if (next === current) return;
+    const last = samples.at(-1);
+    // The touchmove that locks a swipe and its pointermove report the same position: sample it once.
+    if (!last || last.x !== clientX || at - last.at >= 1) {
+      samples.push({ x: clientX, at });
+      if (samples.length > 16) samples.splice(0, samples.length - 16);
+    }
+    const next = movePreviewSwipe(current, { pointerId, clientX, clientY, config, deferralEnabled });
+    if (next === current) return current;
     if (current.phase !== 'dragging' && next.phase === 'dragging') {
       // Capture only once the drag is horizontal, so plain taps still click their own button.
       armClickSuppression();
-      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer already released */ }
+      try { stageRef.current?.setPointerCapture(pointerId); } catch { /* pointer already released */ }
     }
-    if (next.phase === 'dragging') event.preventDefault();
     commit(next);
+    return next;
   }
 
-  function finishPointer(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) {
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (swipeRef.current.pointerId !== event.pointerId) return;
+    if (advancePress(event.pointerId, event.clientX, event.clientY, event.timeStamp).phase === 'dragging') {
+      event.preventDefault();
+    }
+  }
+
+  /**
+   * Ends the active press. A release resolves the swipe; without one (pointercancel, lost capture,
+   * a pinch, a release outside the stage, the page losing focus) the card settles untouched.
+   */
+  function finishPointer(pointerId: number, release: { clientX: number; at: number } | null) {
     const current = swipeRef.current;
-    if (current.pointerId !== event.pointerId) return;
+    if (current.pointerId !== pointerId) return;
     const wasDragging = current.phase === 'dragging';
-    if (cancelled) {
-      // The browser took over (e.g. vertical scroll): settle back without triggering anything.
+    if (!release) {
+      // The browser or the page took over (e.g. vertical scroll): settle back without triggering anything.
       setSettleMs(240);
       commit(settled(current));
     } else {
-      samplesRef.current.push({ x: event.clientX, at: event.timeStamp });
+      samplesRef.current.push({ x: release.clientX, at: release.at });
       const velocityX = taskCardSwipeVelocity(samplesRef.current);
       const { session, feedback } = endPreviewSwipe(current, {
-        pointerId: event.pointerId,
-        clientX: event.clientX,
+        pointerId,
+        clientX: release.clientX,
         velocityX,
         config,
         deferralEnabled,
-        now: event.timeStamp,
+        now: release.at,
       });
       setSettleMs(taskCardSwipeSettleMs(Math.abs(session.offset - current.offset), velocityX));
       commit(session);
@@ -513,8 +590,14 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
     samplesRef.current = [];
     if (wasDragging) armClickSuppression();
     // Released after committing, so a synchronous lostpointercapture finds no active pointer.
-    const stage = event.currentTarget;
-    if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+    const stage = stageRef.current;
+    if (stage?.hasPointerCapture(pointerId)) stage.releasePointerCapture(pointerId);
+  }
+
+  function handleLostPointerCapture(event: ReactPointerEvent<HTMLDivElement>) {
+    // A touch press starts with implicit capture on the pressed button; handing it to the stage at the
+    // horizontal lock fires a lostpointercapture there that bubbles up here. Only the stage's own loss counts.
+    if (event.target === event.currentTarget) finishPointer(event.pointerId, null);
   }
 
   function handleStageClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
@@ -642,9 +725,9 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
       } as CSSProperties}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={event => finishPointer(event, false)}
-      onPointerCancel={event => finishPointer(event, true)}
-      onLostPointerCapture={event => finishPointer(event, true)}
+      onPointerUp={event => finishPointer(event.pointerId, { clientX: event.clientX, at: event.timeStamp })}
+      onPointerCancel={event => finishPointer(event.pointerId, null)}
+      onLostPointerCapture={handleLostPointerCapture}
       onClickCapture={handleStageClickCapture}
       onKeyDown={handleStageKeyDown}>
       {renderRail('right')}

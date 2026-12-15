@@ -427,6 +427,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
         setFiles([]); setHdImages(false);
         setSelected([]);
         setQuery(undefined);
+        if (editing) input.current?.blur();
         onCancel();
       } catch {
         if (!lifetime.aborted) setError('无法保存待发送图片，文字和图片仍在输入框中。');
@@ -448,6 +449,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       setFiles([]); setHdImages(false);
       setSelected([]);
       setPending(undefined);
+      if (editing) input.current?.blur();
       onSaved(saved);
     } catch (cause) {
       if (lifetime.aborted) return;
@@ -505,7 +507,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   return <UnifiedChatComposer
     className="field-task-comment-ucc" scene="expressive"
     formRef={formRef} textareaRef={input}
-    formDataAttrs={{ 'data-field-sheet-keyboard-first': '', 'data-can-send': canSend || undefined }}
+    formDataAttrs={{ 'data-field-sheet-keyboard-first': '', 'data-field-editor-group': '', 'data-field-editor-dock': '', 'data-can-send': canSend || undefined }}
     inputDataAttrs={{ 'data-field-comment': true }}
     value={body}
     onChange={(value, event) => { setBody(value); trackMention(value, event.currentTarget.selectionStart); }}
@@ -518,7 +520,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
     pendingImages={pendingImages} maxImages={FIELD_TASK_COMMENT_MAX_IMAGES}
     onAttachFiles={chooseFiles} attachAccept={fieldChatImageInputTypes} attachLabel="添加评论图" attachDisabled={disabled}
     onMentionTrigger={addAt} mentionDisabled={disabled} mentionLabel="提及成员或展厅"
-    onCancel={editing && !pending ? () => { setHdImages(false); onCancel(); } : undefined} cancelLabel="取消"
+    onCancel={editing && !pending ? () => { input.current?.blur(); setHdImages(false); onCancel(); } : undefined} cancelLabel="取消"
     keepFocusOnActions
     onKeyDown={composeKey}
     onCompositionStart={() => { composing.current = true; }}
@@ -1082,7 +1084,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     </article>;
   });
 
-  return <section ref={sectionRef} className="field-task-comments" aria-labelledby={headingId}>
+  return <section ref={sectionRef} className="field-task-comments" data-field-park-nav="" aria-labelledby={headingId}>
     <h3 id={headingId}><MessageCircle size={17} />评论</h3>
     {hasOlder && <button className="text-button field-task-comments-older" type="button" disabled={readingOlder}
       onClick={() => void readOlder()}>{readingOlder ? '读取中…' : '读取较早的评论'}</button>}

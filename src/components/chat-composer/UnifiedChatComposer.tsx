@@ -246,6 +246,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
       data-scene={scene}
       data-drag-over={dragOver ? 'true' : undefined}
       data-disabled={disabled || readOnly ? 'true' : undefined}
+      autoComplete="off"
       onSubmit={handleSubmit}
       onDragEnter={handleDragOver}
       onDragOver={handleDragOver}
@@ -308,6 +309,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
               placeholder={placeholder}
               aria-label={ariaLabel ?? placeholder}
               maxLength={maxLength}
+              autoComplete="off"
               disabled={disabled}
               readOnly={readOnly}
               onChange={event => onChange(event.currentTarget.value, event)}

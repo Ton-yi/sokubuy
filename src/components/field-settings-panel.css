@@ -1213,6 +1213,16 @@
 .field-settings-preview-stage > .field-settings-preview-row[data-active] {
   box-shadow: 0 1px 2px var(--ui-shadow-color);
 }
+/* `touch-action` does not inherit and the global `:where(*)` grants every node `pan-x pan-y`, so each
+   contact surface inside the card (buttons, their text and icons, rail controls) restates `pan-y`:
+   deliberate vertical drags still scroll the sheet while horizontal movement always reaches the swipe. */
+.field-settings-preview-stage .field-settings-preview-row *,
+.field-settings-preview-stage .field-settings-preview-rail,
+.field-settings-preview-stage .field-settings-preview-rail * { touch-action: pan-y; }
+/* Once a swipe locks horizontal, nothing on the stage may start a native pan until release.
+   Must follow the rest-state rules above: the selectors tie on specificity. */
+.field-settings-preview-stage[data-swiping],
+.field-settings-preview-stage[data-swiping] * { touch-action: none; }
 .field-settings-preview-stage[data-swiping] > .field-settings-preview-row { transition: none; }
 .field-settings-preview-stage[data-swiping] :is(.field-settings-preview-body, .field-settings-preview-check, .field-settings-preview-thumb):active {
   transform: none;

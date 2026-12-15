@@ -38,11 +38,15 @@ type DragOptions = {
 };
 
 // Only these interactive surfaces must reclaim their own vertical gestures.
-// Everything else (buttons, inputs) now cooperates with sheet drag.
+// Everything else (buttons, inputs) now cooperates with sheet drag. The task
+// card preview stage owns its whole press, so neither touch pull-to-dismiss nor
+// a desktop mouse drag can capture its swipe; deliberate vertical touch drags
+// there still scroll the settings sheet natively through `touch-action: pan-y`.
 const hardExcluded = 'select, dialog, [contenteditable], [role=listbox], input[type=range], [draggable=true], '
   + '.field-deferral-picker, .field-wheel, [data-field-reorder-grip], .field-detail-order-grip, '
   + '.field-route-editor, .field-mark-panel, .field-chat, '
-  + '.field-event-schedule, .field-route-arrow-settings, .field-team-tools, .field-chat-mentions';
+  + '.field-event-schedule, .field-route-arrow-settings, .field-team-tools, .field-chat-mentions, '
+  + '.field-settings-preview-stage';
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 const pullAreas = '[data-field-sheet-pull]';
 const allowedInteractive = 'button, input, textarea';
