@@ -46,6 +46,7 @@ import { useFieldTaskNotifications } from './useFieldTaskNotifications.ts';
 import FieldTeamTools from './FieldTeamTools.tsx';
 import FieldMarkPanel from './FieldMarkPanel.tsx';
 import FieldRouteNoteBar from './FieldRouteNoteBar.tsx';
+import { useMemberAvatarUrls } from './useMemberAvatars.ts';
 import { type LiveFieldPageProps, type MapDetailSection, type BoothSheet, type Sheet, type SheetEntry,
   isDetailSheet, useSheetEditorTargets, MountedFieldSheet, emptyTasks, emptyStates } from './live-field/fieldPageShared.tsx';
 import type { FieldPagePorts, FieldSyncTargets } from './live-field/fieldPageShared.tsx';
@@ -459,6 +460,12 @@ function createFieldSheetRenderer(
   } = model.directory;
   const { mapMarks } = model.markUpdates;
   const { assignmentMembers } = model.roster;
+  const assignSheetOpen = sheetStack.some(entry => entry.sheet.kind === 'booth-tools' && entry.sheet.view === 'assign');
+  const assignmentAvatarTargetIds = useMemo(
+    () => assignSheetOpen ? assignmentMembers.map(member => member.id) : [],
+    [assignSheetOpen, assignmentMembers],
+  );
+  const assignmentAvatarUrls = useMemberAvatarUrls(client, userId, assignmentAvatarTargetIds);
   const { deferrals } = model.deferralUpdates;
   const {
     canSavePurchase, purchaseQueue, productEdits, syncedPurchases, refreshAfterMutation,
@@ -625,13 +632,18 @@ function createFieldSheetRenderer(
         if (!compactMapDetail) {
           const quickRemove = inspectFieldBoothQuickRemove(members.map(row => states.get(row.taskId)));
           const viaTaskManagement = !quickRemove.allowed && (quickRemove.reason === 'transacted' || quickRemove.reason === 'pending_allocation');
-          actions.push({ label: viaTaskManagement ? '删除该摊位（请到任务管理）' : '删除该摊位', icon: Trash2,
+          actions.push({
+            label: viaTaskManagement ? '删除该摊位（请到任务管理）' : '删除该摊位',
+            confirmLabel: '确认删除',
+            tone: 'danger',
+            icon: Trash2,
             disabled: busy || !quickRemove.allowed,
             title: quickRemove.message ?? undefined,
             onSelect: () => {
               if (!quickRemove.allowed) return;
               void groupAction(detailGroup, { type: 'remove' });
-            } });
+            },
+          });
         }
       }
       const canLocateOnMap = anchor.boothIsMapped !== false
@@ -864,7 +876,8 @@ function createFieldSheetRenderer(
             onSaved={() => { void refreshAfterMutation(); finishBoothEdit(sheet); setNotice({ body: '商品图已保存' }); }} />)}
         {assignmentEnabled && sheet.view === 'assign' && states.has(toolGroup.task.taskId) && <FieldTaskAssignment
           key={toolGroup.id} state={{ ...states.get(toolGroup.task.taskId)!, assigneeIds: [...new Set(toolGroup.rows.flatMap(row => states.get(row.taskId)?.assigneeIds ?? []))] }}
-          members={assignmentMembers} busy={busy} onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
+          members={assignmentMembers} currentUserId={userId} avatarUrls={assignmentAvatarUrls} busy={busy}
+          onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
         {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>确认取消 {toolGroup.task.boothCode} 尚未完成的任务</button>}
         <button type="button" className="text-button" onClick={closeEntry}>返回摊位详情</button>
       </div>}

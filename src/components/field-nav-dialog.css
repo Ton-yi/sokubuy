@@ -1,5 +1,81 @@
 .field-nav-dialog-layer {
-  position: absolute; inset: 0 0 var(--live-field-nav-height, 0px); z-index: 50;
-  background: var(--ui-scrim);
+  position: absolute;
+  inset: 0 0 var(--live-field-nav-height, 0px);
+  z-index: 50;
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
-body > .field-nav-dialog-layer { position: fixed; }
+body > .field-nav-dialog-layer {
+  position: fixed;
+}
+.field-nav-dialog-layer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--ui-scrim);
+  opacity: var(--field-nav-dialog-backdrop-opacity, 1);
+  pointer-events: none;
+  transition: opacity var(--field-nav-dialog-release-ms, 180ms) ease-out;
+}
+.field-nav-dialog-layer[data-nav-dialog-motion='dragging']::before {
+  transition: none;
+}
+
+.field-nav-dialog-layer > dialog[data-field-navigation-dialog][data-nav-dialog-motion] {
+  animation: none;
+}
+.field-nav-dialog-layer > dialog[data-field-navigation-dialog][data-nav-dialog-motion]:not([data-nav-dialog-motion='rest']) {
+  translate: 0 var(--field-nav-dialog-offset, 0px);
+}
+.field-nav-dialog-layer > dialog[data-field-navigation-dialog][data-nav-dialog-motion='dragging'] {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: none;
+  will-change: translate;
+}
+.field-nav-dialog-layer > dialog[data-field-navigation-dialog][data-nav-dialog-motion='settling'] {
+  transition: translate var(--field-nav-dialog-release-ms, 200ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+.field-nav-dialog-layer > dialog[data-field-navigation-dialog][data-nav-dialog-motion='closing'] {
+  transition: translate var(--field-nav-dialog-release-ms, 185ms) cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Subtle top grab handle for bottom-anchored nav pickers */
+.field-nav-dialog-grabber {
+  display: none;
+}
+.live-field-task-nav__picker > .field-nav-dialog-grabber {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 0 2px;
+  cursor: grab;
+  touch-action: none;
+}
+.live-field-task-nav__picker > .field-nav-dialog-grabber > span {
+  display: block;
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ui-border-subtle);
+  transition: width var(--ui-dur-fast, 140ms) var(--ui-ease-spring, ease),
+    background-color var(--ui-dur-fast, 140ms) ease;
+}
+.live-field-task-nav__picker[data-nav-dialog-motion='dragging'] > .field-nav-dialog-grabber {
+  cursor: grabbing;
+}
+.live-field-task-nav__picker[data-nav-dialog-motion='dragging'] > .field-nav-dialog-grabber > span {
+  width: 44px;
+  background: var(--ui-border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-nav-dialog-layer::before,
+  .field-nav-dialog-layer > dialog[data-field-navigation-dialog][data-nav-dialog-motion],
+  .live-field-task-nav__picker > .field-nav-dialog-grabber > span {
+    transition: none;
+  }
+}

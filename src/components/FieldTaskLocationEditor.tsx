@@ -7,8 +7,10 @@ import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, precompressDemandImage, saveTaskLocation, signDemandImages, uploadPreparedDemandImages,
   type FieldTaskLocationCommand, type FieldTaskLocationScope, type LocationTask } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
+import { INLINE_DELETE_CONFIRM_TIMEOUT_MS } from '../lib/inline-confirm.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
 import { FieldGalleryThumbnail } from './FieldPhotoGallery.tsx';
+import { useInlineConfirm } from './useInlineConfirm.ts';
 import './field-task-location.css';
 
 type Props = FieldTaskLocationScope & {
@@ -91,9 +93,9 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   const [picturesChanged, setPicturesChanged] = useState(false);
   const [hdImages, setHdImages] = useState(false);
   const [getPrepared] = useState(createDemandImagePreparer);
-  const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ payload: string; id: string }>(undefined);
   const stale = initialItems.length !== items.length || initialItems.some((item, index) =>
@@ -101,6 +103,13 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   const changed = (!lockLocation && (day !== (sourceDay ?? '') || code.trim() !== (boothCode ?? ''))) || picturesChanged;
   const targetLocked = !lockLocation && day !== (sourceDay ?? '') && Boolean(lockedDates?.includes(day || null));
   const withinLimit = initialItems.length > 0 && initialItems.length <= 100;
+  const deleteDisabled = saveDisabled || busy || !withinLimit || (stale && !attempt.current) || Boolean(removeBlockedReason);
+  const deleteConfirm = useInlineConfirm({
+    disabled: deleteDisabled || !allowRemove || Boolean(lockLocation),
+    timeoutMs: INLINE_DELETE_CONFIRM_TIMEOUT_MS,
+    targetRef: deleteButtonRef,
+    onConfirm: () => { void submit('remove'); },
+  });
 
   useEffect(() => { onDirtyChange?.(changed); }, [onDirtyChange, changed]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -170,9 +179,9 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     {!withinLimit && <p role="alert" className="field-error">每次最多调整 100 项任务。</p>}
     {lockLocation && <p className="field-notice">此任务的摊位与日期受结算保护。需要调整时请到「对照」。</p>}
     {!lockLocation && boothCode !== undefined && <LocationBoothInput initialCode={boothCode} code={code}
-      onChange={setCode} disabled={busy || removing || stale} />}
+      onChange={setCode} disabled={busy || stale} />}
     {!lockLocation && dates.some(date => date !== sourceDay) && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}
-      disabled={busy || removing || stale}>
+      disabled={busy || stale}>
       {sourceDay === null && <option value="">未指定日期</option>}
       {dates.map((date, index) => <option key={date} value={date} disabled={date !== sourceDay && lockedDates?.includes(date)}>
         第 {index + 1} 天 · {date}{date !== sourceDay && lockedDates?.includes(date) ? ' · 已结算' : ''}</option>)}
@@ -182,36 +191,46 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
       <FieldDemandGallery {...scope} images={images} label="商品图" />
       {pictures.length > 0 && <ul>{pictures.map((picture, index) => <li key={picture.value + index}>
         <span>{picture.label}</span><button type="button" className="field-icon-button" aria-label={`移除 ${picture.label}`}
-          disabled={busy || removing || stale} onClick={() => {
+          disabled={busy || stale} onClick={() => {
             setPictures(previous => previous.filter((_, current) => current !== index));
             setPicturesChanged(true);
           }}><Trash2 size={16} /></button>
       </li>)}</ul>}
-      {pictures.some(image => image.file) && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={busy || removing || stale}
+      {pictures.some(image => image.file) && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={busy || stale}
         onPressedChange={hd => {
           for (const image of pictures) if (image.file) void precompressDemandImage(image.file, { profile: 'default', hd });
           setHdImages(hd);
           setPictures(current => current.map(image => image.file ? { ...image, value: operationId() } : image));
         }} />}
       <label className="secondary field-task-location-file"><ImagePlus size={16} />上传商品图
-        <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={busy || removing || stale}
+        <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={busy || stale}
           onChange={event => { choose(event.target.files); event.target.value = ''; }} />
       </label>
     </section>}
     {stale && <p className="field-notice" role="status">任务有更新。若上次保存结果未知，可重试原提交。</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     {allowRemove && !lockLocation && removeBlockedReason && <p className="field-notice" role="status">{removeBlockedReason}</p>}
-    {removing ? <div className="field-task-location-remove">
-      <p>删除这个摊位的 {items.length} 项任务？购买与操作历史仍可追溯。</p>
-      <button type="button" className="secondary" disabled={saveDisabled || busy || (stale && !attempt.current) || Boolean(removeBlockedReason)}
-        onClick={() => void submit('remove')}>确认删除</button>
-      <button type="button" className="text-button" disabled={busy} onClick={() => setRemoving(false)}>取消删除</button>
-    </div> : <div className="live-field-detail-actions">
+    <div className="live-field-detail-actions">
       <button type="submit" className="field-primary" disabled={saveDisabled || busy || !changed || targetLocked || !withinLimit || (stale && !attempt.current)}>
         {busy ? '正在保存…' : '保存调整'}</button>
       <button type="button" className="secondary" disabled={busy} onClick={onCancel}>返回</button>
-      {allowRemove && !lockLocation && <button type="button" className="text-button field-task-location-delete" disabled={saveDisabled || busy || !withinLimit || stale || Boolean(removeBlockedReason)}
-        title={removeBlockedReason || undefined} onClick={() => setRemoving(true)}>删除摊位</button>}
-    </div>}
+      {allowRemove && !lockLocation && <button
+        ref={deleteButtonRef}
+        type="button"
+        className="text-button field-task-location-delete"
+        data-confirm-delete={deleteConfirm.armed ? 'true' : undefined}
+        disabled={deleteDisabled}
+        title={removeBlockedReason || (deleteConfirm.armed ? `再次点击确认删除这个摊位的 ${items.length} 项任务` : undefined)}
+        onBlur={deleteConfirm.disarm}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && deleteConfirm.armed) {
+            event.preventDefault();
+            event.stopPropagation();
+            deleteConfirm.disarm();
+          }
+        }}
+        onClick={deleteConfirm.press}
+      >{deleteConfirm.armed ? '确认删除' : '删除摊位'}</button>}
+    </div>
   </form>;
 }

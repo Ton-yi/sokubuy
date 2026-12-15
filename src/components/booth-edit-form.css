@@ -30,19 +30,47 @@
 .booth-edit-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .booth-edit-actions .text-button { min-height: 34px; padding: 4px 7px; }
 .booth-edit-delete {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
   height: 34px;
-  padding: 0;
+  padding: 0 7px;
   border-radius: 7px;
   color: var(--ui-danger-fg);
   background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast, 140ms) var(--ui-ease-snappy, ease),
+    color var(--ui-dur-fast, 140ms) var(--ui-ease-snappy, ease),
+    padding var(--ui-dur-fast, 140ms) var(--ui-ease-snappy, ease);
 }
-.booth-edit-delete:hover:not(:disabled),
-.booth-edit-delete-confirm-button {
+.booth-edit-delete:hover:not(:disabled) {
   color: var(--ui-danger-fg);
   background-color: var(--ui-danger-bg);
+}
+.booth-edit-delete[data-confirm-delete='true'],
+.booth-edit-delete-confirm-button {
+  padding-inline: 10px;
+  color: #fff;
+  background-color: var(--ui-danger-fg);
+}
+.booth-edit-delete[data-confirm-delete='true']:hover:not(:disabled),
+.booth-edit-delete-confirm-button:hover:not(:disabled) {
+  color: #fff;
+  background-color: color-mix(in oklch, var(--ui-danger-fg) 88%, black);
+}
+[data-ui-resolved-mode='dark'] .booth-edit-delete[data-confirm-delete='true'],
+[data-ui-resolved-mode='dark'] .booth-edit-delete-confirm-button {
+  background-color: oklch(0.56 0.19 24);
+  color: oklch(0.98 0.01 24);
+}
+[data-ui-resolved-mode='dark'] .booth-edit-delete[data-confirm-delete='true']:hover:not(:disabled),
+[data-ui-resolved-mode='dark'] .booth-edit-delete-confirm-button:hover:not(:disabled) {
+  background-color: oklch(0.61 0.19 24);
+  color: oklch(0.99 0.01 24);
 }
 .booth-edit-rotate {
   display: inline-grid;
@@ -58,8 +86,6 @@
   color: var(--ui-accent);
   background-color: var(--ui-accent-soft);
 }
-.booth-edit-delete-confirm { display: grid; gap: 6px; }
-.booth-edit-delete-confirm .map-editor-note { margin: 0; }
 @media (pointer: coarse) {
   .map-template-editor .booth-edit-geometry-row input:not([type="range"]),
   .map-template-editor .booth-edit-geometry-row input[type="range"] { min-height: 34px; }

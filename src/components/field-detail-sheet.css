@@ -232,8 +232,32 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-detail-menu-items button {
   display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 12px;
   border: 0; border-radius: var(--ui-r-sm); background: transparent; color: var(--ui-ink); font-size: 13px; text-align: start;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 .field-detail-menu-items button:not(:disabled):is(:hover,:focus-visible) { background: var(--ui-surface-base); }
+.field-detail-menu-items button[data-tone='danger']:not(:disabled) {
+  color: var(--ui-danger-fg);
+}
+.field-detail-menu-items button[data-tone='danger']:not(:disabled):is(:hover,:focus-visible) {
+  background: var(--ui-danger-bg);
+}
+.field-detail-menu-items button[data-confirm-armed='true'] {
+  background: var(--ui-danger-fg);
+  color: #fff;
+  font-weight: 650;
+}
+.field-detail-menu-items button[data-confirm-armed='true']:not(:disabled):is(:hover,:focus-visible) {
+  background: color-mix(in oklch, var(--ui-danger-fg) 88%, black);
+  color: #fff;
+}
+[data-ui-resolved-mode='dark'] .field-detail-menu-items button[data-confirm-armed='true'] {
+  background: oklch(0.56 0.19 24);
+  color: oklch(0.98 0.01 24);
+}
+[data-ui-resolved-mode='dark'] .field-detail-menu-items button[data-confirm-armed='true']:not(:disabled):is(:hover,:focus-visible) {
+  background: oklch(0.61 0.19 24);
+  color: oklch(0.99 0.01 24);
+}
 .field-detail-expand {
   display: grid; place-items: center; width: 70px; height: 17px; min-height: 17px; margin-inline: auto; padding: 0; border: 0; background: none; cursor: grab;
 }

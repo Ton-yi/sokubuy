@@ -53,6 +53,7 @@ function ConfirmDeferral({ kind, icon, dual, disabled, busy, expanded, controls,
     onHold: onChoose, disabled });
   const Icon = icon === 'pen' ? PenTool : Clock3;
   return <button type="button" className="field-deferral-confirm" {...gesture} disabled={disabled}
+    data-deferral-kind={kind} data-dual={dual || undefined}
     aria-label={'确认' + deferralKindLabels[kind] + '，单击提醒自己，双击提醒全体，长按或按方向下键选择对象'}
     aria-expanded={expanded} aria-controls={expanded ? controls : undefined}
     onContextMenu={event => {
