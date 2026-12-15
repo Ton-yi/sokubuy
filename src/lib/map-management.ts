@@ -459,12 +459,27 @@ export async function attachEventMapHall(client: SupabaseClient, scope: CloudMap
   return row;
 }
 
+export async function attachEventMapHallAllDays(client: SupabaseClient, scope: CloudMapScope,
+  hallId: string, operationId: string, signal?: AbortSignal): Promise<EventMapHallConfiguration[]> {
+  const selected = eventScope({ ...scope });
+  requireIds(hallId, operationId);
+  const data = await rpc(client, selected, 'attach_event_map_hall_all_days', {
+    p_team_id: selected.teamId, p_event_id: selected.eventId, p_hall_id: hallId, p_operation_id: operationId,
+  }, signal);
+  if (!Array.isArray(data) || !data.length) throw new Error('无法核对各日展厅配置。');
+  const rows = data.map(raw => decodeEventMapConfigurationRow(raw, selected));
+  if (rows.some(row => row.hall.id !== hallId) || new Set(rows.map(row => row.eventDay)).size !== rows.length) {
+    throw new Error('无法核对各日展厅配置。');
+  }
+  return rows;
+}
+
 class MissingApplyCopyRpcError extends Error {}
 
 async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
   snapshot: { hallId: string; eventDay?: string | null; sourceId: string; sourceRevision: number; expectedConfigurationRevision: number; operationId: string },
   signal?: AbortSignal,
-  rpcName: 'apply_activity_map_for_day' | 'apply_activity_map_copy_for_day' = 'apply_activity_map_for_day'): Promise<EventMapHallConfiguration> {
+  rpcName: 'apply_activity_map_for_day' | 'apply_activity_map_copy_for_day' | 'copy_activity_draft_to_day' = 'apply_activity_map_for_day'): Promise<EventMapHallConfiguration> {
   const selected = eventScope({ ...scope });
   requireIds(snapshot.hallId, snapshot.sourceId, snapshot.operationId);
   validateRevision(snapshot.sourceRevision);
@@ -489,6 +504,10 @@ async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
   if (row.hall.id !== snapshot.hallId || snapshot.eventDay && row.eventDay !== snapshot.eventDay ||
     !row.publishedMapId || row.configurationRevision !== expectedResultRevision) throw new Error('套用的活动地图或配置版本无法核对，请重新读取。');
   return row;
+}
+
+export async function copyActivityDraftToDay(client: SupabaseClient, scope: CloudMapScope, input: ApplySavedActivityMapInput, signal?: AbortSignal) {
+  return applyActivityMap(client, scope, { ...input, sourceId: input.draftId, sourceRevision: input.draftRevision }, signal, 'copy_activity_draft_to_day');
 }
 
 export async function applyMapTemplateRevision(client: SupabaseClient, scope: CloudMapScope, input: ApplyMapTemplateInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {

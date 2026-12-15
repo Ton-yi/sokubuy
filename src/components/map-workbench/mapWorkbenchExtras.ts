@@ -9,7 +9,7 @@ import {
   type EventMapRow, type HallRow, type MapReplacementPreview,
 } from '../../lib/event-maps.ts';
 import {
-  applyMapTemplateRevision, assignMapTemplateHall, reassignMapTemplateHall,
+  applyMapTemplateRevision, assignMapTemplateHall, copyActivityDraftToDay, reassignMapTemplateHall,
   type EventMapHallConfiguration,
 } from '../../lib/map-management.ts';
 import { ensureActivityMapTemplate } from '../../lib/map-library-decouple.ts';
@@ -305,6 +305,25 @@ export function createMapWorkbenchExtraActions({
           targetDays,
           sourceDraft: fullSource,
           publishedMaps: hallPublishedMaps,
+          applyEmptyDay: async day => {
+            const expectedConfigurationRevision = configurations.find(row => row.hall.id === hall.id && row.eventDay === day)?.configurationRevision ?? 0;
+            const key = `sync-copy:${eventId}:${day}:${hall.id}:${fullSource.id}:${fullSource.revision}:${expectedConfigurationRevision}`;
+            mutated = true;
+            const target = { hallId: hall.id, eventDay: day, expectedConfigurationRevision, operationId: stableManagementOperation(key) };
+            const applied = fullSource.eventId
+              ? await copyActivityDraftToDay(client, activityCloudScope, { ...target, draftId: fullSource.id, draftRevision: fullSource.revision }, signal)
+              : await applyMapTemplateRevision(client, activityCloudScope, { ...target, templateId: fullSource.id, templateRevision: fullSource.revision }, signal);
+            managementAttempts.current.delete(key);
+            updateConfiguration(applied);
+            if (applied.draft) {
+              const saved = applied.draft;
+              setAppliedActivityTemplates(current => updateAppliedActivityMapTemplates(current, hall.id, day, {
+                eventDay: day, template: saved, published: true,
+              }));
+            }
+            lastPublishedMapId = applied.publishedMapId ?? lastPublishedMapId;
+            return key;
+          },
           prepareTargetDraft: async (day, liveMap) => {
             mutated = true;
             const existingConfig = configurations.find(row => row.hall.id === hall.id && row.eventDay === day);

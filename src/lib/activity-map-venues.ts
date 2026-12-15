@@ -11,7 +11,7 @@ type ActivityLocationKind = 'venue' | 'hall';
 type ActivityLocationCommand = 'list_activity_map_venues' | 'attach_activity_map_venue' | 'detach_activity_map_location';
 
 async function requestActivityLocation(client: SupabaseClient, scope: CloudMapScope, command: ActivityLocationCommand,
-  parameters: Record<string, string | boolean | number>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  parameters: Record<string, string | boolean | number | null>, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const { userId, teamId, eventId } = scope;
   validateCloudMapScope(scope);
   if (!eventId) throw new Error('请先选择活动再配置会场。');
@@ -114,8 +114,15 @@ export function evaluateActivityLocationRemovalClick(
   return { action: 'confirm' };
 }
 
-export function activityRemovalPrompt(kind: ActivityLocationKind, name: string, taskCount?: number) {
+export function activityRemovalPrompt(kind: ActivityLocationKind, name: string, taskCount?: number, dayNumber?: number) {
   const label = kind === 'hall' ? '展厅' : '会场';
+  if (dayNumber) return taskCount === undefined ? {
+    title: `从第${dayNumber}天移出展厅`, label: '确认移除',
+    summary: `移除「${name}」第${dayNumber}天的活动地图与草稿，保留其他举办日。`,
+  } : {
+    title: '确认一并删除当天关联任务', label: `删除 ${taskCount} 项任务并移除展厅`,
+    summary: `移除「${name}」第${dayNumber}天的地图、草稿及 ${taskCount} 项关联任务。`,
+  };
   return taskCount === undefined ? {
     title: '从本活动移除' + label, label: '确认从活动移除',
     summary: `移除${label}「${name}」在本活动各举办日的地图和草稿。团队目录、共享模板和底图库将保留。`,
@@ -126,7 +133,7 @@ export function activityRemovalPrompt(kind: ActivityLocationKind, name: string, 
 }
 
 export async function detachActivityMapLocation(client: SupabaseClient, scope: CloudMapScope,
-  input: { kind: ActivityLocationKind; id: string; operationId: string; confirmedTaskCount?: number }, signal?: AbortSignal): Promise<ActivityLocationRemoval> {
+  input: { kind: ActivityLocationKind; id: string; operationId: string; confirmedTaskCount?: number; eventDay?: string | null }, signal?: AbortSignal): Promise<ActivityLocationRemoval> {
   const { kind, id, operationId, confirmedTaskCount } = input;
   if (confirmedTaskCount !== undefined && (!Number.isSafeInteger(confirmedTaskCount) || confirmedTaskCount <= 0)) {
     throw new Error('无法核对待删除的任务数量，请重新确认。');
@@ -136,9 +143,10 @@ export async function detachActivityMapLocation(client: SupabaseClient, scope: C
   }
   const result = await requestActivityLocation(client, scope, 'detach_activity_map_location', {
     p_kind: kind, p_location_id: id, p_operation_id: operationId, p_confirm_cascade: confirmedTaskCount !== undefined,
-    ...(confirmedTaskCount === undefined ? {} : { p_expected_task_count: confirmedTaskCount }),
+    ...(input.eventDay != null ? { p_event_day: input.eventDay, p_expected_task_count: confirmedTaskCount ?? null }
+      : confirmedTaskCount === undefined ? {} : { p_expected_task_count: confirmedTaskCount }),
   }, signal);
-  if (result.kind !== kind || result.locationId !== id.toLowerCase()) {
+  if (result.kind !== kind || result.locationId !== id.toLowerCase() || (input.eventDay != null && result.eventDay !== input.eventDay)) {
     throw new Error('无法核对从活动移除的场地，请重新读取。');
   }
   if (result.removed === true) return { removed: true };

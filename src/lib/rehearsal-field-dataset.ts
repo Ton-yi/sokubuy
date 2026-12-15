@@ -82,6 +82,7 @@ export type RehearsalStoredFile = {
 
 export type RehearsalPersistedState = {
   eventPreferences?: EventPreferences;
+  mapSeparatorVersionIds?: Record<string, string>;
   schemaVersion: 1;
   revision: number;
   scheduleRevision: number;
@@ -1976,7 +1977,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
   };
 }
 
-function deterministicUuid(seed: string): string {
+export function deterministicUuid(seed: string): string {
   let hash = 0x6c62272e07bb014262b821756295c58dn;
   for (const byte of new TextEncoder().encode(seed)) {
     hash = BigInt.asUintN(128, (hash ^ BigInt(byte)) * 0x1000000000000000000013bn);

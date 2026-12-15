@@ -403,7 +403,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
         ({ new: change }) => {
           if (stopped) return;
           if (change.command_type === 'detach_activity_map_location') setDirectoryRetry(value => value + 1);
-          if (change.command_type === 'replace_event_map' || change.command_type === 'detach_activity_map_location') probe();
+          if (change.command_type === 'replace_event_map' || change.command_type === 'reformat_event_map' || change.command_type === 'detach_activity_map_location') probe();
         })
       .subscribe(status => { if (status === 'SUBSCRIBED') probe(); });
     poll = window.setInterval(probe, 8000);

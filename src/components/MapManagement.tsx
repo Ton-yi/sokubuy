@@ -3,7 +3,7 @@ import { ArrowRight, Building2, CalendarDays, ChevronRight, Copy, Eye, FilePlus2
 import { activityRemovalPrompt, evaluateActivityLocationRemovalClick, getActivityLocationRemovalGuard, type activityRemovalDirectory, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices, type EventMapHallConfiguration } from '../lib/map-management.ts';
-import { formatShortEventDay, summarizeHallMultiDayCoverage, type MultiDayActivitySyncResult, type MultiDayConflict,
+import { formatShortEventDay, hallAssociatedOnDay, summarizeHallMultiDayCoverage, type MultiDayActivitySyncResult, type MultiDayConflict,
   type MultiDayTeamApplyResult, type NumberedEventDay } from '../lib/map-multiday.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import { activityCopyApplyLabel, activityDraftLabel, activityIndependentTemplateLabel, activityUnsyncedEditLabel,
@@ -80,7 +80,7 @@ export type MapManagementProps = {
   onAttachVenue?: (venue: VenueLabel) => Promise<void>;
   onEditVenue?: (venue: Venue, input: VenueInput) => Promise<Venue>;
   onCreateHall?: (venue: VenueLabel, name: string) => Promise<HallRow>;
-  onAttachHall?: (hall: HallRow) => Promise<void>;
+  onAttachHall?: (hall: HallRow, scope?: 'current' | 'all') => Promise<void>;
   onEditHall?: (hall: HallRow, name: string) => Promise<HallRow>;
   onCreateTemplate?: (hall: HallRow | undefined, kind: 'blank' | 'image') => void | Promise<void>;
   onEditTemplate: (template: CloudMapDraft) => void | Promise<void>;
@@ -88,7 +88,7 @@ export type MapManagementProps = {
   onDeleteHall?: (hall: HallRow) => Promise<void>;
   onDeleteTemplate?: (template: CloudMapDraft) => Promise<void>;
   onRemoveActivityVenue?: (venue: VenueLabel, confirmedTaskCount?: number) => Promise<ActivityLocationRemoval>;
-  onRemoveActivityHall?: (hall: HallRow, confirmedTaskCount?: number) => Promise<ActivityLocationRemoval>;
+  onRemoveActivityHall?: (hall: HallRow, confirmedTaskCount?: number, eventDay?: string | null) => Promise<ActivityLocationRemoval>;
   onRemoveActivityTemplate?: (template: CloudMapDraft) => Promise<void>;
   onOpenActivityDraft?: (draft: CloudMapDraft) => void | Promise<void>;
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow, replacement?: { map: EventMapRow; preview: MapReplacementPreview }) => Promise<void>;
@@ -148,7 +148,7 @@ type ModalState = PickerModal
   | { kind: 'delete-hall'; hall: HallRow; picker?: PickerModal }
   | { kind: 'remove-activity-template'; template: CloudMapDraft }
   | { kind: 'remove-activity-venue'; venue: VenueLabel; taskCount?: number }
-  | { kind: 'remove-activity-hall'; hall: HallRow; taskCount?: number };
+  | { kind: 'remove-activity-hall'; hall: HallRow; taskCount?: number; eventDay: string | null };
 
 type Confirmation = { title: string; summary: string; label: string; execute?: () => Promise<void | ActivityLocationRemoval> };
 type DeleteAction = { label: string; shortLabel?: string; onClick: () => void };
@@ -300,13 +300,17 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     dayNumber?: number;
   }>();
   const [venueInput, setVenueInput] = useState(blankVenue);
+  const [attachScope, setAttachScope] = useState<'current' | 'all'>('current');
   const [hallName, setHallName] = useState('');
   const [replacementResult, setReplacementResult] = useState<{ key: string; preview: MapReplacementPreview }>();
   const [replacementChecking, setReplacementChecking] = useState<string>();
   const [replacementNeedsPinKey, setReplacementNeedsPinKey] = useState<string>();
   const [removalFeedback, setRemovalFeedback] = useState<{ kind: 'venue' | 'hall'; id: string; reason: string } | null>(null);
-  // Removal hints describe one activity day; drop them when the activity or day changes.
-  useEffect(() => { setRemovalFeedback(null); }, [activity?.id, activity?.day]);
+  useEffect(() => {
+    setRemovalFeedback(null);
+    setModal(current => current?.kind === 'pick-hall' || current?.kind === 'remove-activity-hall' ||
+      current?.kind === 'sync-days' || (current?.kind === 'hall' && current.attachToActivity) ? undefined : current);
+  }, [activity?.id, activity?.day]);
   const [assignLocation, setAssignLocation] = useState<TemplateLocation | null>(null);
   const [applyDaySelection, setApplyDaySelection] = useState<readonly string[]>([]);
   const [assignUnassignedToHall, setAssignUnassignedToHall] = useState(true);
@@ -332,7 +336,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const configuredHalls = activity?.halls ?? [];
   const hallConfigurations = new Map(configuredHalls.map(row => [row.hall.id, row]));
   const shownVenues = activityView ? activity?.venues ?? [] : venues;
-  const shownHalls = activityView ? activity?.attachedHalls ?? [] : halls;
+  const shownHalls = activityView ? configuredHalls.map(row => row.hall) : halls;
   const selectedVenue = shownVenues.find(venue => venue.id === venueId) ?? shownVenues[0];
   const venueHalls = shownHalls.filter(hall => hall.venue_id === selectedVenue?.id);
   const selectedHall = venueHalls.find(hall => hall.id === hallId) ?? venueHalls[0];
@@ -420,10 +424,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const syncViaTeamApply = Boolean(syncTeamOriginal && onApplyTemplateMultiDay);
   const syncTargets = syncModal ? activityDays.filter(day => day.date !== syncModal.sourceDay).map(day => {
     const live = liveMapFor(syncModal.hall.id, day.date);
-    return { day, live, selectable: live ? syncViaTeamApply || Boolean(onSyncActivityMapDays) : syncViaTeamApply };
+    return { day, live, selectable: syncViaTeamApply || Boolean(onSyncActivityMapDays) };
   }) : [];
   const selectedSyncDays = syncTargets.filter(target => target.selectable && syncDaySelection.includes(target.day.date)).map(target => target.day);
-  const syncHasBlockedEmptyDay = syncTargets.some(target => !target.live && !target.selectable);
   const setAuxiliaryBusy = useCallback((saving: boolean) => {
     setAuxiliaryPending(saving);
     onBusyChange?.(saving);
@@ -493,11 +496,14 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     return hall && venue ? { venueId: venue.id, venueName: venue.name, hallId: hall.id, hallName: hall.name } : null;
   }
 
-  /** No map for this hall on any day yet → default to every day (one universal map); otherwise just the current day. */
+  function associatedOn(hallId: string, day: string) {
+    return (day === activity?.day && hallConfigurations.has(hallId)) ||
+      hallAssociatedOnDay(hallId, day, activity?.allConfigurations ?? [], activity?.publishedMaps ?? []);
+  }
+
   function defaultApplyDays(hall: HallRow, day: string | null): string[] {
     if (activityDays.length <= 1) return day ? [day] : [];
-    const current = day ?? activityDays[0].date;
-    return activityDays.some(entry => liveMapFor(hall.id, entry.date)) ? [current] : activityDays.map(entry => entry.date);
+    return activityDays.filter(entry => associatedOn(hall.id, entry.date)).map(entry => entry.date);
   }
 
   function openModal(next: ModalState) {
@@ -506,6 +512,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     resetReplacementCheck();
     setMultiDayConflicts(undefined);
     if (next.kind === 'venue') setVenueInput(next.venue ? { name: next.venue.name, address: next.venue.address ?? '', description: next.venue.description ?? '' } : blankVenue);
+    if (next.kind === 'pick-hall') setAttachScope('current');
     if (next.kind === 'hall') setHallName(next.hall?.name ?? '');
     if (next.kind === 'assign-hall') setAssignLocation(templateLocationOf(next.template));
     if (next.kind === 'apply') {
@@ -513,7 +520,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       setAssignUnassignedToHall(true);
     }
     if (next.kind === 'sync-days') {
-      setSyncDaySelection(activityDays.filter(day => day.date !== next.sourceDay && liveMapFor(next.hall.id, day.date)).map(day => day.date));
+      setSyncDaySelection(activityDays.filter(day => day.date !== next.sourceDay && associatedOn(next.hall.id, day.date)).map(day => day.date));
     }
     setModal(next);
   }
@@ -611,15 +618,17 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   }
   function requestActivityHallRemoval(hall: HallRow) {
     if (!activity || blocked) return;
+    const eventDay = activity.day ?? null;
+    const anotherDayRetainsHall = eventDay !== null && activityDays.some(day => day.date !== eventDay && associatedOn(hall.id, day.date));
     const guard = getActivityLocationRemovalGuard('hall', activity.removalDirectory, hall.id);
     const verdict = evaluateActivityLocationRemovalClick('hall', activity.removalDirectory, hall.id);
-    if (!guard.allowed || verdict.action === 'block') {
+    if (!anotherDayRetainsHall && (!guard.allowed || verdict.action === 'block')) {
       const reason = verdict.action === 'block' ? verdict.reason : (guard.reason ?? '活动至少需保留 1 个关联展厅。');
       setRemovalFeedback({ kind: 'hall', id: hall.id, reason });
       return;
     }
     setRemovalFeedback(null);
-    openModal({ kind: 'remove-activity-hall', hall });
+    openModal({ kind: 'remove-activity-hall', hall, eventDay });
   }
 
   function submitVenue(event: FormEvent<HTMLFormElement>) {
@@ -646,7 +655,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const editing = modal.hall;
     void act(async () => {
       const hall = editing ? await onEditHall!(editing, hallName.trim()) : await onCreateHall!(venue, hallName.trim());
-      if (modal.attachToActivity) await onAttachHall?.(hall);
+      if (modal.attachToActivity) await onAttachHall?.(hall, attachScope);
       if (mounted.current) { setVenueId(venue.id); chooseHall(hall.id); setHallName(''); }
     }, () => setModal(undefined));
   }
@@ -925,8 +934,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           },
         });
       }
+      const savedDayDraft = isActivityDraft && template.eventId === activity?.id && template.hallId === selectedHall?.id &&
+        selectedConfiguration?.draft?.id === template.id && selectedConfiguration.draft.revision === template.revision &&
+        template.revision > 0 && draftCellCount(template) > 0 && !('localOnly' in template && template.localOnly);
       const canSyncDays = Boolean(
-        canEditActivity && multiDayActivity && selectedHall && onCurrentDay && cardPublishedMap &&
+        canEditActivity && multiDayActivity && selectedHall && onCurrentDay && (cardPublishedMap || savedDayDraft) &&
         (onSyncActivityMapDays || (!isActivityDraft && onApplyTemplateMultiDay && availableTeamTemplateIds.has(template.id))),
       );
       if (canSyncDays && selectedHall) {
@@ -1021,8 +1033,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         };
       case 'remove-activity-hall':
         return {
-          ...activityRemovalPrompt('hall', modal.hall.name, modal.taskCount),
-          execute: onRemoveActivityHall ? () => onRemoveActivityHall(modal.hall, modal.taskCount) : undefined,
+          ...activityRemovalPrompt('hall', modal.hall.name, modal.taskCount, modal.eventDay ? activityDays.find(day => day.date === modal.eventDay)?.number ?? activity?.dayNumber : undefined),
+          execute: onRemoveActivityHall && (modal.eventDay || (activity && getActivityLocationRemovalGuard('hall', activity.removalDirectory, modal.hall.id).allowed))
+            ? () => onRemoveActivityHall(modal.hall, modal.taskCount, modal.eventDay) : undefined,
         };
       case 'remove-activity-template':
         return {
@@ -1373,7 +1386,17 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           : modal.kind === 'preview' ? modal.template.location ? `${modal.template.location.venueName} / ${modal.template.location.hallName}` : '未分配模板' : undefined}
       blocked={blocked} onClose={closeModal}>
       {confirmation && <div className="map-management-confirmation">
+        {modal.kind === 'remove-activity-hall' && activity?.day && activityDays.some(day =>
+          day.date !== activity.day && associatedOn(modal.hall.id, day.date)) &&
+          <fieldset disabled={blocked}><legend>移出范围</legend>
+            <label><input type="radio" name="remove-hall-scope" checked={modal.eventDay !== null}
+              onChange={() => setModal({ ...modal, eventDay: activity.day ?? null, taskCount: undefined })} />仅从第{activity.dayNumber}天移出</label>
+            <label><input type="radio" name="remove-hall-scope" checked={modal.eventDay === null}
+              onChange={() => setModal({ ...modal, eventDay: null, taskCount: undefined })} />从全部举办日移出</label>
+          </fieldset>}
         <p>{confirmation.summary}</p>
+        {modal.kind === 'remove-activity-hall' && activity && modal.eventDay === null && !confirmation.execute &&
+          <p role="alert">{getActivityLocationRemovalGuard('hall', activity.removalDirectory, modal.hall.id).reason}</p>}
         {localError}
         <div className="map-management-dialog-actions">
           <button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>取消</button>
@@ -1398,11 +1421,17 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           onClick={() => openModal({ kind: 'venue', attachToActivity: true })}><Plus size={15} />新建会场</button></div>}
       </div>}
       {modal.kind === 'pick-hall' && <div className="map-management-picker">
+        {multiDayActivity && <fieldset disabled={activityMutationDisabled}><legend>添加范围</legend>
+          <label><input type="radio" name="attach-hall-scope" checked={attachScope === 'current'}
+            onChange={() => setAttachScope('current')} />仅添加到当前举办日</label>
+          <label><input type="radio" name="attach-hall-scope" checked={attachScope === 'all'}
+            onChange={() => setAttachScope('all')} />添加到全部举办日</label>
+        </fieldset>}
         {hallChoices.length ? <div className="map-management-picker-options">{hallChoices.map(hall => {
-          const attached = attachedHallIds.has(hall.id);
-          return <CatalogueOption key={hall.id} name={hall.name} detail={attached ? '已加入本活动' : undefined}
+          const attached = attachScope === 'all' ? activityDays.every(day => associatedOn(hall.id, day.date)) : attachedHallIds.has(hall.id);
+          return <CatalogueOption key={hall.id} name={hall.name} detail={attached ? (attachScope === 'all' ? '已加入全部举办日' : '已加入当前举办日') : undefined}
             action={attached ? undefined : <Plus size={15} />} disabled={activityMutationDisabled || attached}
-            onSelect={() => void act(() => onAttachHall!(hall), () => { chooseHall(hall.id); setModal(undefined); })}
+            onSelect={() => void act(() => onAttachHall!(hall, attachScope), () => { chooseHall(hall.id); setModal(undefined); })}
             deleteDisabled={blocked} deleteAction={onDeleteHall ? { label: `从团队删除展厅 ${hall.name}`,
               onClick: () => openModal({ kind: 'delete-hall', hall, picker: modal }) } : undefined} />;
         })}</div> : <p className="map-management-muted">这个会场暂无展厅。</p>}
@@ -1450,7 +1479,6 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       })()}
       {modal.kind === 'sync-days' && (() => {
         const sourceLabel = eventDayLabel(modal.sourceDayNumber, modal.sourceDay);
-        const canSaveFirst = canEdit && canEditActivity && Boolean(onSaveActivityMapToLibrary) && selectedHall?.id === modal.hall.id;
         return <div className="map-management-sync">
           <p className="map-management-picker-note">
             源地图「{modal.template.file.name}」（{sourceLabel}{modal.sourceDay ? ` · ${formatShortEventDay(modal.sourceDay)}` : ''}）。
@@ -1471,19 +1499,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <span className="map-management-day-state" data-state={live ? 'live' : 'empty'}>{live ? '已有地图' : '待配图'}</span>
               <small className="map-management-day-option-note">{live
                 ? '将自动核对既有任务摊位后同步替换'
-                : selectable ? '将从团队模板库复制套用到这一天' : '该日暂无现场地图'}</small>
+                : !associatedOn(modal.hall.id, day.date) ? '将一并关联此展厅并套用地图' : '将复制地图并套用到这一天'}</small>
             </label>)}
           </fieldset> : <p className="map-management-muted">本活动没有其他举办日。</p>}
-          {syncHasBlockedEmptyDay && <div className="map-management-extra-note map-management-sync-hint">
-            <span>空日程请从「团队模板库」一键多日套用，或先将本图「回存至模板库」后再套用到全部日程。</span>
-            {canSaveFirst && <button type="button" className="map-management-link" disabled={blocked}
-              onClick={() => {
-                const { template, publishedMap, sourceDay } = modal;
-                setModal(undefined);
-                if (template.eventId) openSaveToLibraryForActivityDraft(template, sourceDay, sourceLabel);
-                else if (publishedMap) openSaveToLibraryForPublishedMap(publishedMap, template, sourceLabel);
-              }}><Upload size={14} aria-hidden="true" />先回存至模板库</button>}
-          </div>}
           {multiDayConflicts?.length ? <MultiDayConflictList conflicts={multiDayConflicts} /> : null}
           {localError}
           <div className="map-management-dialog-actions">
@@ -1555,6 +1573,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                   }} />
                 <span className="map-management-day-option-label">第{day.number}天 · {formatShortEventDay(day.date)}{day.date === applyCurrentDate ? '（当前）' : ''}</span>
                 <span className="map-management-day-state" data-state={live ? 'live' : 'empty'}>{live ? '已有地图（将先核对摊位）' : '待配图'}</span>
+                {!associatedOn(modal.hall.id, day.date) && <small>将一并关联此展厅</small>}
               </label>;
             })}
             {!selectedApplyDays.length && <small className="map-management-day-checklist-hint">请至少勾选 1 个举办日。</small>}

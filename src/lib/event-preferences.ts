@@ -3,6 +3,7 @@ export interface EventPreferences {
   aiBoothNoteEnabled: boolean;
   dualDeferralEnabled: boolean;
   requireTaskProducts: boolean;
+  mapBoothHyphenated: boolean;
 }
 
 export const defaultEventPreferences: EventPreferences = {
@@ -10,6 +11,7 @@ export const defaultEventPreferences: EventPreferences = {
   aiBoothNoteEnabled: false,
   dualDeferralEnabled: false,
   requireTaskProducts: true,
+  mapBoothHyphenated: false,
 };
 
 export function readEventPreferences(value: object): EventPreferences {
@@ -22,5 +24,6 @@ export function readEventPreferences(value: object): EventPreferences {
     aiBoothNoteEnabled: flag('aiBoothNoteEnabled'),
     dualDeferralEnabled: flag('dualDeferralEnabled'),
     requireTaskProducts: flag('requireTaskProducts'),
+    mapBoothHyphenated: flag('mapBoothHyphenated'),
   };
 }

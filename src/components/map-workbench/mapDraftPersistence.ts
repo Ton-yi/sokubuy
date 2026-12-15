@@ -20,7 +20,7 @@ import {
 type MapDraftPersistenceOptions = {
   directory: Pick<MapDraftDirectory,
     'capabilities' | 'drafts' | 'setConfigurations' | 'setAppliedActivityTemplates' | 'setDrafts' |
-    'templateReadAllowed' | 'setCatalog'>;
+    'templateReadAllowed' | 'setCatalog' | 'setLoadAttempt'>;
   operations: Pick<MapOperations,
     'busy' | 'syncing' | 'editingCell' | 'saveInFlight' | 'cloudScopes' | 'setError' | 'operationScope' |
     'mutationRequest' | 'latestOperationScope' | 'setSyncing' | 'setBusy' | 'activityCloudScope' |
@@ -52,7 +52,7 @@ export function useMapDraftPersistence({
   } = operations;
   const {
     capabilities, drafts, setConfigurations, setAppliedActivityTemplates, setDrafts, templateReadAllowed,
-    setCatalog
+    setCatalog, setLoadAttempt
   } = directory;
   const [autoSave, setAutoSave] = useState(() => {
     try { return window.localStorage.getItem(autosaveKey) !== 'off'; }
@@ -134,13 +134,24 @@ export function useMapDraftPersistence({
       }, request.controller.signal);
       if (!currentRequest()) return;
       failedLiveFile.current = undefined;
+      const updatedDrafts = new Map<string, Draft>([[saved.id, saved]]);
+      const latestDraft = (draft: Draft) => {
+        const latest = updatedDrafts.get(draft.id);
+        return latest && latest.revision > draft.revision ? latest : draft;
+      };
       if (target === 'activity' && activityCloudScope) {
         const latestConfigurations = await loadEventMapConfigurationSummaries(client, activityCloudScope, request.controller.signal);
         if (!currentRequest()) return;
+        for (const row of latestConfigurations) {
+          if (row.draft && row.draft.id !== saved.id) updatedDrafts.set(row.draft.id, row.draft);
+        }
         setConfigurations(latestConfigurations);
-        setAppliedActivityTemplates(current => current.map(use => use.template.id === saved.id ? { ...use, template: saved } : use));
+        setAppliedActivityTemplates(current => current.map(use => ({ ...use, template: latestDraft(use.template) })));
+        const previous = drafts.activity.find(draft => draft.id === saved.id);
+        if (previous?.file.numbering.format !== saved.file.numbering.format) setLoadAttempt(value => value + 1);
       }
-      setDrafts(current => currentRequest() && current ? { ...current, [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id)] } : current);
+      setDrafts(current => currentRequest() && current ? { ...current,
+        [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id).map(latestDraft)] } : current);
       setEdit(current => {
         if (!currentRequest() || current?.id !== edit.id || current.revision !== edit.revision) return current;
         const locationChanged = current.location !== edit.location && current.location !== locationToSave;

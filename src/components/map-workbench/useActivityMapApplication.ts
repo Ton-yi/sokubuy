@@ -9,13 +9,13 @@ import {
 } from '../../lib/activity-map-template-ux.ts';
 import type { SaveActivityMapToLibrarySource } from '../../lib/map-library-decouple.ts';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
-import type { MultiDayActivitySyncResult, MultiDayConflict, NumberedEventDay } from '../../lib/map-multiday.ts';
+import { hallAssociatedOnDay, type MultiDayActivitySyncResult, type MultiDayConflict, type NumberedEventDay } from '../../lib/map-multiday.ts';
 import type { ActivityDayContext } from '../ActivityCalendar.tsx';
 import type { MapWorkbenchDialog, Target, Draft, Edit, SaveReason, MapDraftDirectory, MapOperations } from './useMapDraftDirectory.ts';
 
 type Options = {
   directory: Pick<MapDraftDirectory,
-    'halls' | 'activeConfigurations' | 'activityMaps' | 'appliedActivityTemplates' | 'activityDay' |
+    'halls' | 'configurations' | 'activeConfigurations' | 'activityMaps' | 'appliedActivityTemplates' | 'activityDay' |
     'activityLoading' | 'capabilities' | 'drafts' | 'venues' | 'setAppliedActivityTemplates'>;
   operations: Pick<MapOperations,
     'busy' | 'syncing' | 'editingCell' | 'setError' | 'activityCloudScope' | 'managementMutation' |
@@ -60,7 +60,7 @@ export function useActivityMapApplication({
     busy, syncing, editingCell, setError, activityCloudScope, managementMutation, stableManagementOperation
   } = operations;
   const {
-    halls, activeConfigurations, activityMaps, appliedActivityTemplates, activityDay, activityLoading,
+    halls, configurations, activeConfigurations, activityMaps, appliedActivityTemplates, activityDay, activityLoading,
     capabilities, drafts, venues, setAppliedActivityTemplates
   } = directory;
   const [applyDay, setApplyDay] = useState<{ date: string | null; number: number }>();
@@ -68,6 +68,7 @@ export function useActivityMapApplication({
   const activeApplyCheck = useRef<string | undefined>(undefined);
   const [returnToActivity, setReturnToActivity] = useState(true);
   const [syncOtherDays, setSyncOtherDays] = useState(false);
+  const [selectedSyncDates, setSelectedSyncDates] = useState<string[]>([]);
   const [multiDaySyncConflicts, setMultiDaySyncConflicts] = useState<MultiDayConflict[]>([]);
 
   // Prefer the edited location so a not-yet-saved hall choice is honoured by "save and apply"; after saving both agree.
@@ -76,10 +77,11 @@ export function useActivityMapApplication({
   const currentConfiguration = currentHall ? activeConfigurations.find(row => row.hall.id === currentHall.id) : undefined;
   const currentLiveMap = currentHall
     ? activityMaps.find(map => map.id === currentConfiguration?.publishedMapId) ?? activeMapForHall(currentHall.id) : undefined;
-  const otherPublishedDays: NumberedEventDay[] = currentHall && mode === 'activity'
-    ? (activityDayContext?.numberedDays ?? []).filter(entry =>
-      entry.date !== activityDay && activityMaps.some(map => map.hall?.id === currentHall.id && (map.event_day ?? null) === entry.date))
-    : [];
+  const otherDays = currentHall && mode === 'activity'
+    ? (activityDayContext?.numberedDays ?? []).filter(day => day.date !== activityDay).map(day => ({
+      ...day, associated: hallAssociatedOnDay(currentHall.id, day.date, configurations, activityMaps),
+    })) : [];
+  const selectedOtherDays = otherDays.filter(day => selectedSyncDates.includes(day.date));
   const hallHasAppliedMap = Boolean(currentConfiguration?.publishedMapId || currentLiveMap);
   const draftMatchesDay = mode === 'template' || Boolean(currentConfiguration?.draft && currentConfiguration.draft.id === edit?.id &&
     currentConfiguration.draft.revision === saved?.revision);
@@ -198,6 +200,7 @@ export function useActivityMapApplication({
     setApplyCheck(undefined);
     setSyncOtherDays(false);
     setMultiDaySyncConflicts([]);
+    setSelectedSyncDates(otherDays.filter(entry => entry.associated).map(entry => entry.date));
     setApplyDay(day);
     setDialog('apply');
   }
@@ -255,12 +258,12 @@ export function useActivityMapApplication({
     if (!applyGate.allowed || !preview || preview.blocked.length) return;
     setMultiDaySyncConflicts([]);
     try {
-      if (mode === 'activity' && syncOtherDays && otherPublishedDays.length > 0 && currentHall && syncActivityMapAcrossDays && applyDay.date) {
+      if (mode === 'activity' && syncOtherDays && selectedOtherDays.length > 0 && currentHall && syncActivityMapAcrossDays && applyDay.date) {
         const currentDayEntry: NumberedEventDay = { date: applyDay.date, number: applyDay.number };
         const result = await syncActivityMapAcrossDays(
           replacementTarget.template,
           currentHall,
-          [currentDayEntry, ...otherPublishedDays],
+          [currentDayEntry, ...selectedOtherDays],
           activityDay,
         );
         if (!result.ok) {
@@ -308,6 +311,6 @@ export function useActivityMapApplication({
     startActivityApply, applyDay, closeApplyDialog, activityDayLabel, replacementTarget, currentLiveMap,
     applyChecking, applyPreview, applyGate, returnToActivity, setReturnToActivity, applyCheckCurrent,
     pinLegacyAndRetryApplyCheck, retryApplyCheck, canApplyCurrent, updateCurrentMap, applyCurrentMap,
-    otherPublishedDays, syncOtherDays, setSyncOtherDays, multiDaySyncConflicts, setMultiDaySyncConflicts
+    otherDays, selectedSyncDates, setSelectedSyncDates, syncOtherDays, setSyncOtherDays, multiDaySyncConflicts, setMultiDaySyncConflicts
   };
 }

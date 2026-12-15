@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadEventMapBackgroundReference, loadEventMapVersionId, type HallRow, type EventMapRow } from '../../lib/event-maps.ts';
 import type { Venue, VenueInput } from '../../lib/venues.ts';
 import {
-  attachEventMapHall, cancelMapTemplateApplication, deleteTeamMapAsset, saveMapHall, saveMapVenue,
+  attachEventMapHall, attachEventMapHallAllDays, cancelMapTemplateApplication, deleteTeamMapAsset, saveMapHall, saveMapVenue,
   type EventMapHallConfiguration,
 } from '../../lib/map-management.ts';
 import { attachActivityVenue, detachActivityMapLocation } from '../../lib/activity-map-venues.ts';
@@ -151,32 +151,33 @@ export function createMapCatalogueActions({
       notify(`已将「${venue.name}」加入活动。`);
     });
   }
-  async function attachManagedHall(hall: HallRow) {
+  async function attachManagedHall(hall: HallRow, scope: 'current' | 'all' = 'current') {
     if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法为活动添加展厅。');
     await managementMutation(async signal => {
-      const key = `attach:hall:${eventId}:${activityDay ?? ''}:${hall.id}`;
-      const result = await attachEventMapHall(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay,
-        operationId: stableManagementOperation(key) }, signal);
+      const key = `attach:hall:${eventId}:${scope === 'all' ? 'all' : activityDay ?? ''}:${hall.id}`;
+      const results = scope === 'all' ? await attachEventMapHallAllDays(client, activityCloudScope, hall.id, stableManagementOperation(key), signal)
+        : [await attachEventMapHall(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay,
+          operationId: stableManagementOperation(key) }, signal)];
       managementAttempts.current.delete(key);
-      updateConfiguration(result);
+      results.forEach(updateConfiguration);
       notify(`已将「${hall.name}」加入活动。`);
     });
   }
-  async function removeManagedActivityLocation(kind: 'venue' | 'hall', location: Pick<Venue, 'id' | 'name'>, confirmedTaskCount?: number) {
+  async function removeManagedActivityLocation(kind: 'venue' | 'hall', location: Pick<Venue, 'id' | 'name'>, confirmedTaskCount?: number, eventDay?: string | null) {
     if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法从活动移除场地。');
     const parentVenue = kind === 'hall' ? configurations.find(row => row.hall.id === location.id)?.venue : undefined;
     return managementMutation(async signal => {
-      const key = `detach:${eventId}:${kind}:${location.id}:${confirmedTaskCount ?? 'probe'}`;
+      const key = `detach:${eventId}:${kind}:${location.id}:${eventDay ?? 'all'}:${confirmedTaskCount ?? 'probe'}`;
       const result = await detachActivityMapLocation(client, activityCloudScope, {
-        kind, id: location.id, operationId: stableManagementOperation(key), confirmedTaskCount,
+        kind, id: location.id, operationId: stableManagementOperation(key), confirmedTaskCount, eventDay,
       }, signal);
       managementAttempts.current.delete(key);
       if (!result.removed) return result;
-      setConfigurations(current => current.filter(row => (kind === 'venue' ? row.venue.id : row.hall.id) !== location.id));
+      setConfigurations(current => current.filter(row => (kind === 'venue' ? row.venue.id : row.hall.id) !== location.id || (eventDay != null && row.eventDay !== eventDay)));
       if (kind === 'venue') setExplicitActivityVenues(current => current.filter(venue => venue.id !== location.id));
       else if (parentVenue) setExplicitActivityVenues(current => current.some(venue => venue.id === parentVenue.id) ? current : [...current, parentVenue]);
       setLoadAttempt(value => value + 1);
-      notify(`已从本活动移除「${location.name}」。`);
+      notify(eventDay ? `已从 ${eventDay} 移除「${location.name}」。` : `已从本活动移除「${location.name}」。`);
       return result;
     });
   }
