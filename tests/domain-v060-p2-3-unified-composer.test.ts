@@ -118,6 +118,19 @@ test('evaluateUnifiedComposerState handles empty, text-ready, image-ready, uploa
   assert.equal(readOnly.canSend, false);
   assert.equal(readOnly.canAttachMore, false);
   assert.equal(readOnly.sendVisualState, 'idle');
+
+  // Sending while input is frozen (readOnly/disabled during send) must still display the sending spinner state.
+  const sendingWhileFrozen = evaluateUnifiedComposerState({
+    text: '正在提交',
+    pendingImageCount: 1,
+    maxImages: 3,
+    sending: true,
+    uploading: false,
+    disabled: true,
+    readOnly: true,
+  });
+  assert.equal(sendingWhileFrozen.canSend, false);
+  assert.equal(sendingWhileFrozen.sendVisualState, 'sending');
 });
 
 test('clipboard paste and drag-drop helpers extract image files and ignore non-file drags or disabled composers', () => {

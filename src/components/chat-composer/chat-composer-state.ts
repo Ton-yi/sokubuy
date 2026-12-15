@@ -38,10 +38,10 @@ export function evaluateUnifiedComposerState(input: UnifiedComposerStateInput): 
   const busy = sending || uploading;
   const hasContent = text.trim().length > 0 || safePending > 0;
   const canSend = !blocked && !busy && hasContent;
-  const sendVisualState: ComposerSendVisualState = blocked
-    ? 'idle'
-    : busy
-      ? 'sending'
+  const sendVisualState: ComposerSendVisualState = busy
+    ? 'sending'
+    : blocked
+      ? 'idle'
       : hasContent
         ? 'ready'
         : 'idle';

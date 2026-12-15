@@ -38,7 +38,7 @@ import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
 import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
-import { UnifiedChatComposer, type UnifiedComposerPendingImage } from './chat-composer/index.ts';
+import { extractClipboardImageFiles, UnifiedChatComposer, type UnifiedComposerPendingImage } from './chat-composer/index.ts';
 import { computeAtButtonInsertion, findComposerQuery } from '../lib/field-composer-motion.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
@@ -1947,6 +1947,13 @@ function ChatRoom({
       sendLabel={pending ? '重试发送' : '发送'}
       pendingImages={pendingImages} maxImages={3}
       onAttachFiles={attachFiles} attachAccept={fieldChatImageInputTypes} attachLabel="添加图片" attachDisabled={editorDisabled}
+      onPasteCustom={event => {
+        if (editorDisabled || files.length < 3) return;
+        const pasted = extractClipboardImageFiles(event.clipboardData);
+        if (!pasted.length) return;
+        event.preventDefault();
+        attachFiles(pasted);
+      }}
       onMentionTrigger={addAt} mentionDisabled={editorDisabled} mentionLabel="提及成员或展厅"
       keepFocusOnActions
       onKeyDown={composeKey}
