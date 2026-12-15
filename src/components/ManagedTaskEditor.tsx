@@ -46,6 +46,7 @@ type Props = {
   onSaved: (taskId: string, signal: AbortSignal, meta?: ManagedTaskSaveMeta) => Promise<void>;
   onRefresh: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
+  onEnsureDayLoaded?: (day: string | null) => void;
 };
 
 type AppendedProduct = ManagedProductValues & { id: number };
@@ -62,7 +63,7 @@ const hallLabel = (hall: TaskEntryHall) => [hall.venueName, hall.name].filter(Bo
 const catalogImageKey = (image: FieldDemandImage) => image.path || image.url;
 const formatYen = (minor: number) => `¥${minor.toLocaleString('ja-JP')}`;
 
-export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange }: Props) {
+export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange, onEnsureDayLoaded }: Props) {
   const [base, setBase] = useState(task);
   const { row, state } = base;
   const formRef = useRef<HTMLFormElement>(null);
@@ -76,6 +77,9 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
   const [selectedHall, setSelectedHall] = useState<string>();
   const [boothEdited, setBoothEdited] = useState(false);
   const day = selectedDay === undefined ? sourceDay : selectedDay;
+  useEffect(() => {
+    onEnsureDayLoaded?.(day);
+  }, [day, onEnsureDayLoaded]);
   const halls = catalog?.halls.filter(hall => hall.day === day) ?? [];
   const hall = halls.find(item => item.id === (selectedHall ?? sourceHall?.id))
     ?? halls.find(item => item.name === row.hallName && item.venueName === row.venueName)
@@ -121,8 +125,11 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
   const locationChanged = day !== sourceDay || hallChanged || codeChanged || (boothEdited && !rowIsMapped && !!booth.booth);
   const nameChanged = booth.boothName !== undefined && booth.boothName !== booth.existingBoothName;
   const unmatchedDateOnly = day !== sourceDay && !hallChanged && !codeChanged && !row.joinedBoothIds && !booth.joined && !nameChanged;
+  const targetDayLoading = Boolean(locationChanged && hall?.boothsLoaded === false);
   const needsMatch = (locationChanged || nameChanged) && !booth.booth && !unmatchedDateOnly;
-  const locationError = locationChanged || nameChanged ? booth.error || (needsMatch ? '请选择目标展厅地图上的摊位。' : '') : '';
+  const locationError = targetDayLoading
+    ? '正在加载目标日期摊位列表，请稍候…'
+    : locationChanged || nameChanged ? booth.error || (needsMatch ? '请选择目标展厅地图上的摊位。' : '') : '';
   const targetLocked = locationChanged && !!lockedDays?.includes(day);
   const boothValid = Boolean(booth.booth && !booth.locationError);
   const targetBoothMapped = Boolean(booth.booth && !booth.locationError);

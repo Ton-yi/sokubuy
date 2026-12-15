@@ -23,10 +23,19 @@ type Props = {
   disabled?: boolean;
   legacyLiveFallback?: ReactNode;
   legacyFallbackCount?: number;
+  /**
+   * Collapsible "unassigned / other hall" choices rendered at the bottom of the 团队模板库 tab.
+   * Purely additive: it never changes `counts.all`, which stays the current hall's matching templates.
+   */
+  extraTemplatesSection?: ReactNode;
+  /** Number of templates inside `extraTemplatesSection`, used only for the empty-state shortcut. */
+  extraTemplatesCount?: number;
+  onTabChange?: (tab: Tab) => void;
   renderTemplate: (template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[], context: ActivityTemplateRenderContext) => ReactNode;
 };
 
-export default function ActivityMapTemplateTabs({ hallId, currentDay, templates, appliedTemplates, loading, disabled, legacyLiveFallback, legacyFallbackCount, renderTemplate }: Props) {
+export default function ActivityMapTemplateTabs({ hallId, currentDay, templates, appliedTemplates, loading, disabled, legacyLiveFallback, legacyFallbackCount,
+  extraTemplatesSection, extraTemplatesCount = 0, onTabChange, renderTemplate }: Props) {
   const [manual, setManual] = useState<ManualActivityTemplateTab>();
   const id = useId();
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement>>>({});
@@ -45,7 +54,12 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
     : allTemplates.map(template => ({ template, uses: [] as readonly AppliedActivityMapTemplate[] }));
   const showLegacyFallback = activeTab === 'applied' && applied.length === 0 && legacyLiveFallback !== undefined;
 
-  function choose(next: Tab) { setManual({ tab: next, hallId }); }
+  const showExtras = activeTab === 'all' && !loading && Boolean(extraTemplatesSection);
+
+  function choose(next: Tab) {
+    if (next !== activeTab) onTabChange?.(next);
+    setManual({ tab: next, hallId });
+  }
 
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, selected: Tab) {
     let next: Tab;
@@ -88,7 +102,13 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
           <strong>{activeTab === 'applied' ? '本活动还没有此展厅的独立地图模板' : '团队模板库中此展厅还没有地图模板'}</strong>
           {activeTab === 'applied' && counts.all > 0 && <button type="button" className="map-management-link" disabled={disabled}
             onClick={() => choose('all')}>从团队模板库复制套用（{counts.all}）</button>}
+          {activeTab === 'applied' && counts.all === 0 && extraTemplatesCount > 0 && extraTemplatesSection &&
+            <button type="button" className="map-management-link" disabled={disabled}
+              onClick={() => choose('all')}>查看未分配或其他展厅模板（{extraTemplatesCount}）</button>}
+          {activeTab === 'all' && extraTemplatesCount > 0 && extraTemplatesSection &&
+            <small className="activity-map-template-empty-note">可在下方「未分配或其他展厅模板」中挑选并套用到此展厅。</small>}
         </div>}
+      {showExtras && <div className="activity-map-template-extras">{extraTemplatesSection}</div>}
     </div>
   </>;
 }

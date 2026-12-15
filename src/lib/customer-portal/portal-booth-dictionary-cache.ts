@@ -363,7 +363,8 @@ export function portalCatalogIndex(catalog: CustomerPortalCatalog, frozenDays: r
     for (const row of overlays.get(hall.booths) ?? hall.booths) {
       if (row.joinedBooth) joined.set(row.joinedBooth.id, row);
     }
-    if (!hall.canAdd || !hall.booths.length || frozen.has(hall.day)) continue;
+    const hasBoothsOrDeferred = hall.booths.length > 0 || (hall.boothsLoaded === false && (hall.boothCount ?? 0) > 0);
+    if (!hall.canAdd || !hasBoothsOrDeferred || frozen.has(hall.day)) continue;
     usable.push(hall);
     if (!byDay.has(hall.day)) byDay.set(hall.day, []);
     byDay.get(hall.day)!.push(hall);

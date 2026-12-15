@@ -371,6 +371,8 @@
 }
 
 .map-management-template {
+  /* Card-width container so compact actions wrap before the card's overflow clips the apply button. */
+  container: map-management-template-card / inline-size;
   min-width: 0;
   border: 1px solid var(--mm-line);
   border-radius: var(--ui-r-md);
@@ -462,7 +464,7 @@
   flex-shrink: 0;
 }
 
-@container map-management-templates (max-width: 300px) {
+@container map-management-template-card (max-width: 380px) {
   .map-management-template-actions.is-single-row {
     flex-wrap: wrap;
   }
@@ -817,7 +819,10 @@
 .map-management-dialog {
   width: min(860px, calc(100vw - 36px));
   max-height: calc(100dvh - 50px);
+  box-sizing: border-box;
   padding: 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid var(--ui-popup-border-color);
   border-radius: var(--ui-r-xl);
   background-color: var(--mm-panel);
@@ -1289,35 +1294,469 @@
   gap: 6px;
 }
 
-@container map-management-templates (max-width: 380px) {
+@container map-management-templates (max-width: 580px) {
   .map-management-template-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.map-management-day-select {
+/* --------------------------------------------------------------------------
+   Multi-day schedule pills (replaces the old <select>)
+   -------------------------------------------------------------------------- */
+.map-management-day-switch {
   display: flex;
   align-items: center;
-  flex-flow: row wrap;
-  gap: 8px 12px;
+  gap: 10px;
   min-width: 0;
+  max-width: 100%;
 }
 
-.map-management-day-select span {
+.map-management-day-switch-label,
+.map-management-day-static {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex: none;
+  color: var(--mm-muted);
+  font-size: 12px;
   white-space: nowrap;
 }
 
-.map-management-day-select select {
-  width: auto;
-  max-width: 100%;
-  height: 38px;
-  color: var(--mm-ink);
-  background-color: var(--mm-panel);
-  border-color: var(--mm-line);
+.map-management-day-pills {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  background-color: var(--ui-seg-bg);
+  border: var(--ui-seg-border);
+  border-radius: var(--ui-r-pill);
+}
+
+.map-management-day-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.map-management-day-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: var(--ui-seg-item-radius);
+  background: transparent;
+  color: var(--mm-muted);
   font-size: 12px;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-management-day-pill:hover:not(:disabled) {
+  color: var(--mm-ink);
+}
+
+.map-management-day-pill[aria-selected='true'] {
+  background-color: var(--ui-seg-active-bg);
+  color: var(--ui-seg-active-fg);
+  box-shadow: var(--ui-seg-active-shadow);
+  font-weight: 600;
+}
+
+.map-management-day-pill:disabled:not([aria-selected='true']) {
+  opacity: 0.55;
+}
+
+.map-management-day-pill:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.map-management-day-pill-sep {
+  opacity: 0.5;
+}
+
+.map-management-day-pill-date {
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   Hall row badges: current-day status + cross-day coverage
+   -------------------------------------------------------------------------- */
+.map-management-hall-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.map-management-coverage-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 7px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--mm-surface);
+  color: var(--mm-muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-management-coverage-badge[data-coverage='universal'] {
+  border-color: var(--ui-ok-border);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.map-management-coverage-badge[data-coverage='per_day'] {
+  border-color: var(--ui-info-border);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+}
+
+.map-management-coverage-badge[data-coverage='partial'] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+/* --------------------------------------------------------------------------
+   On-demand removal notice (only after a blocked click)
+   -------------------------------------------------------------------------- */
+.map-management-removal-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 10px 4px 2px;
+  padding: 7px 4px 7px 10px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.map-management-removal-feedback > span {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.map-management .map-management-removal-feedback > .map-management-icon {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  color: inherit;
+}
+
+.map-management .map-management-removal-feedback > .map-management-icon:hover:not(:disabled) {
+  background-color: var(--ui-surface-low);
+}
+
+/* --------------------------------------------------------------------------
+   Team template cards & heading: import / assign
+   -------------------------------------------------------------------------- */
+.map-management-template-actions .map-management-button.map-management-card-primary {
+  margin-left: auto;
+}
+
+/* --------------------------------------------------------------------------
+   Unassigned / other-hall template choices (picker dialog + 团队模板库 tab)
+   -------------------------------------------------------------------------- */
+.map-management-extra-templates {
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--mm-surface);
+}
+
+.map-management-extra-templates > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 12px;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--ui-r-sm);
+}
+
+.map-management-extra-templates > summary::-webkit-details-marker {
+  display: none;
+}
+
+.map-management-extra-templates > summary > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.map-management-extra-templates > summary:hover {
+  color: var(--mm-ink);
+}
+
+.map-management-extra-templates > summary:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.map-management-extra-chevron {
+  flex: none;
+  color: var(--mm-muted);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-management-extra-templates[open] .map-management-extra-chevron {
+  transform: rotate(90deg);
+}
+
+.map-management-extra-body {
+  display: grid;
+  gap: 14px;
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--mm-line);
+}
+
+.map-management-extra-group {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.map-management-extra-group h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.map-management-extra-group h4 small {
+  color: var(--mm-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.map-management-extra-group .map-management-picker-options {
+  max-height: none;
+}
+
+.map-management-extra-group .map-management-picker-options .map-management-row {
+  background-color: var(--mm-panel);
+}
+
+.map-management-extra-note {
+  margin: 0;
+  color: var(--mm-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.map-management-extra-note.is-permission,
+.map-management-source-note .is-permission {
+  padding: 6px 10px;
+  border: 1px solid var(--ui-info-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+}
+
+/* --------------------------------------------------------------------------
+   Assign-hall / apply / sync dialogs
+   -------------------------------------------------------------------------- */
+.map-management-assign,
+.map-management-sync {
+  display: grid;
+  gap: 12px;
+}
+
+.map-management-source-note {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--mm-surface);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.map-management-source-note p {
+  margin: 0;
+}
+
+.map-management-source-note small {
+  color: var(--mm-muted);
+  font-size: 11px;
+}
+
+.map-management-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.map-management-check input,
+.map-management-day-option input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+
+.map-management-day-checklist {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 6px 8px 8px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+}
+
+.map-management-day-checklist legend {
+  padding: 0 6px;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.map-management-day-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 38px;
+  padding: 4px 6px;
+  border-radius: var(--ui-r-xs);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.map-management-day-option:hover {
+  background-color: var(--mm-surface);
+}
+
+.map-management-day-option.is-all {
+  margin-bottom: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-xs) var(--ui-r-xs) 0 0;
+  font-weight: 600;
+}
+
+.map-management-day-option[data-current] .map-management-day-option-label {
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-management-day-option[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.map-management-day-option[data-disabled]:hover {
+  background-color: transparent;
+}
+
+.map-management-day-option-label {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.map-management-day-option-note {
+  grid-column: 2 / -1;
+  color: var(--mm-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.map-management-day-option.is-all .map-management-day-option-note {
+  grid-column: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-management-day-state {
+  padding: 0 7px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--mm-surface);
+  color: var(--mm-muted);
+  font-size: 10px;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.map-management-day-state[data-state='live'] {
+  border-color: var(--ui-ok-border);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.map-management-day-checklist-hint {
+  padding: 4px 6px 0;
+  color: var(--ui-warn-fg);
+  font-size: 11px;
+}
+
+.map-management-day-conflicts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.map-management-day-conflicts > li {
+  display: grid;
+  gap: 5px;
+}
+
+.map-management-day-conflicts > li > strong {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-management-sync-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--mm-line);
+  border-radius: var(--ui-r-sm);
+}
+
+.map-management-sync-hint > span {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-management-day-pill,
+  .map-management-extra-chevron {
+    transition: none;
+  }
 }
 
 .map-management .map-management-danger,
@@ -1401,24 +1840,38 @@
     overflow-wrap: anywhere;
   }
 
-  .map-management-day-select {
+  /* Day pills: one row, horizontal scroll instead of wrapping. */
+  .map-management-day-switch {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 10px;
-    padding: 4px 4px 4px 12px;
-    border: 1px solid var(--mm-line);
-    border-radius: var(--ui-r-sm);
-    background-color: var(--mm-surface);
-    color: var(--ui-ink-secondary);
-    font-size: 12px;
+    gap: 8px;
   }
 
-  .map-management-day-select select {
-    width: 100%;
-    min-width: 0;
-    height: 40px;
-    font-size: 13px;
+  .map-management-day-pills {
+    scroll-snap-type: x proximity;
+  }
+
+  .map-management-day-pill {
+    min-height: 36px;
+    padding: 6px 12px;
+    scroll-snap-align: start;
+  }
+
+  .map-management-day-static {
+    padding: 0 2px;
+  }
+
+  .map-management-day-option {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .map-management-day-option > .map-management-day-state {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .map-management-day-option.is-all .map-management-day-option-note {
+    grid-column: 2;
   }
 
   .map-management-header > .map-management-muted {
@@ -1625,16 +2078,12 @@
     padding: 6px 2px;
   }
 
-  .map-management-empty-copy.map-management-removal-hint {
+  .map-management-removal-feedback {
     margin: 8px 0 2px;
-    padding: 7px 10px;
-    border: 1px solid var(--ui-warn-border);
-    border-radius: var(--ui-r-sm);
-    background-color: var(--ui-warn-bg);
-    color: var(--ui-warn-fg);
-    font-size: 11px;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
+  }
+
+  .map-management-row .map-management-coverage-badge {
+    font-size: 10px;
   }
 
   .map-management-unassigned {
@@ -2047,6 +2496,22 @@
   .map-management-main-heading > .map-management-actions > .map-management-icon {
     width: 44px;
     height: 44px;
+  }
+
+  .map-management-day-pill,
+  .map-management-extra-templates > summary,
+  .map-management-day-option {
+    min-height: 44px;
+  }
+}
+
+/* Touch screens of any width: keep the notice's close button comfortably tappable. */
+@media (pointer: coarse) {
+  .map-management .map-management-removal-feedback > .map-management-icon {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
   }
 }
 

@@ -1,13 +1,39 @@
 import { checkHeicExtents, hasHeicHeader, readRasterHeader } from './raster-header.ts';
 import { prepareUploadImage } from './upload-image.ts';
+import { createZipArchive, isZipMagic, readZipArchive } from './zip-container.ts';
 import { MAP_IMAGE_MAX_EDGE, MAP_IMAGE_MAX_LONG_EDGE, MAP_IMAGE_MAX_PIXELS, serializeMapTemplateFile, validMapImageSize, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 
 export type TemplateImage = { blob: Blob; name: string; width: number; height: number };
+export type TemplateImportSourceFormat = 'zip' | 'v1-json' | 'plain-json';
+export type InspectedTemplateImport = {
+  template: MapTemplateFile;
+  image?: TemplateImage;
+  sourceFormat: TemplateImportSourceFormat;
+  fileName: string;
+  cellCount: number;
+  boothCount: number;
+};
+
 const packageFormat = 'stallrun.map-template-package.v1';
+const zipPackageFormat = 'stallrun.map-template-package.v2';
 const maxTemplateBytes = 2 * 1024 * 1024;
 export const MAP_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 const maxBase64Length = Math.ceil(MAP_IMAGE_MAX_BYTES / 3) * 4;
 const maxPackageBytes = maxTemplateBytes + maxBase64Length + 1024;
+const maxZipBytes = maxTemplateBytes + MAP_IMAGE_MAX_BYTES + 256 * 1024;
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+const utf8Encoder = new TextEncoder();
+
+function extensionForMime(type: string): string {
+  if (type === 'image/png') return '.png';
+  if (type === 'image/jpeg') return '.jpg';
+  if (type === 'image/webp') return '.webp';
+  return '.bin';
+}
+
+function isRasterEntryName(name: string): boolean {
+  return /\.(?:png|jpe?g|webp)$/iu.test(name);
+}
 
 /**
  * Validates size and raster header dimensions without allocating a full uncompressed RGBA ImageBitmap.
@@ -71,24 +97,109 @@ function assertImageMatches(template: MapTemplateFile, image: TemplateImage) {
   }
 }
 
-export async function readTemplateImport(file: File, includeImage: boolean): Promise<{ template: MapTemplateFile; image?: TemplateImage }> {
+type ZipPackageManifest = {
+  format?: unknown;
+  template?: unknown;
+  image?: { path?: unknown; type?: unknown; name?: unknown } | null;
+};
+
+async function readZipTemplateImport(
+  bytes: Uint8Array,
+  includeImage: boolean | 'auto',
+): Promise<{ template: MapTemplateFile; image?: TemplateImage; sourceFormat: 'zip' }> {
+  if (bytes.byteLength > maxZipBytes) throw new Error('模板文件超过大小限制。');
+  const entries = await readZipArchive(bytes, {
+    maxEntries: 16,
+    maxEntryBytes: MAP_IMAGE_MAX_BYTES,
+    maxTotalBytes: maxTemplateBytes + MAP_IMAGE_MAX_BYTES + 64 * 1024,
+  });
+
+  let manifest: ZipPackageManifest | undefined;
+  const manifestEntry = entries.get('manifest.json');
+  if (manifestEntry) {
+    if (manifestEntry.data.byteLength > 64 * 1024) throw new Error('模板包清单文件过大。');
+    try {
+      manifest = JSON.parse(utf8Decoder.decode(manifestEntry.data).replace(/^\uFEFF/u, '')) as ZipPackageManifest;
+    } catch {
+      throw new Error('无法读取模板包清单文件，请检查 ZIP 内容。');
+    }
+    if (manifest?.format !== undefined && manifest.format !== zipPackageFormat) {
+      throw new Error('不支持的模板包版本格式。');
+    }
+  }
+
+  const templatePath = typeof manifest?.template === 'string' && manifest.template.trim()
+    ? manifest.template.trim()
+    : 'template.json';
+  const templateEntry = entries.get(templatePath)
+    ?? [...entries.values()].find(entry => entry.name.endsWith('/template.json') || entry.name === 'template.json');
+  if (!templateEntry) throw new Error('ZIP 模板包缺少 template.json 文件。');
+  if (templateEntry.data.byteLength > maxTemplateBytes) throw new Error('地图模板不能超过 2 MiB。');
+
+  let template: unknown;
+  try {
+    template = JSON.parse(utf8Decoder.decode(templateEntry.data).replace(/^\uFEFF/u, ''));
+  } catch {
+    throw new Error('无法读取模板包中的地图模板 JSON，请检查文件格式。');
+  }
+  validateMapTemplateFile(template);
+
+  if (includeImage === false) return { template, sourceFormat: 'zip' };
+
+  const manifestImagePath = typeof manifest?.image?.path === 'string' ? manifest.image.path : undefined;
+  const manifestImageType = typeof manifest?.image?.type === 'string' ? manifest.image.type : undefined;
+  const manifestImageName = typeof manifest?.image?.name === 'string' && manifest.image.name.trim()
+    ? manifest.image.name.trim()
+    : undefined;
+  const rasterEntries = [...entries.values()].filter(entry => entry.name !== templateEntry.name && isRasterEntryName(entry.name));
+  const imageEntry = manifestImagePath
+    ? entries.get(manifestImagePath)
+    : rasterEntries.length === 1
+      ? rasterEntries[0]
+      : rasterEntries.find(entry => /(?:^|\/)background\./iu.test(entry.name));
+
+  if (!imageEntry) {
+    if (includeImage === true) throw new Error('模板包缺少有效的底图信息。');
+    return { template, sourceFormat: 'zip' };
+  }
+  if (!template.background || imageEntry.data.byteLength < 1 || imageEntry.data.byteLength > MAP_IMAGE_MAX_BYTES) {
+    throw new Error('模板包缺少有效的底图信息。');
+  }
+  const imageCopy = new Uint8Array(imageEntry.data.byteLength);
+  imageCopy.set(imageEntry.data);
+  const imageName = template.background.name || manifestImageName || imageEntry.name.split('/').pop() || '地图底图';
+  const image = await decodeRaster(new Blob([imageCopy]), imageName, manifestImageType);
+  assertImageMatches(template, image);
+  return { template, image, sourceFormat: 'zip' };
+}
+
+async function readTemplateImportInternal(
+  file: File,
+  includeImage: boolean | 'auto',
+): Promise<{ template: MapTemplateFile; image?: TemplateImage; sourceFormat: TemplateImportSourceFormat }> {
   if (file.size > maxPackageBytes) throw new Error('模板文件超过大小限制。');
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (isZipMagic(head)) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return readZipTemplateImport(bytes, includeImage);
+  }
+
   let document: unknown;
   try { document = JSON.parse((await file.text()).replace(/^\uFEFF/u, '')); }
   catch { throw new Error('无法读取地图模板 JSON，请检查文件格式。'); }
 
   const envelope = document as { format?: unknown; template?: unknown; image?: { type?: unknown; base64?: unknown } } | null;
   if (envelope?.format !== packageFormat) {
-    if (includeImage) throw new Error('请选择含底图的ソクバイ模板包。');
+    if (includeImage === true) throw new Error('请选择含底图的ソクバイ模板包。');
     if (file.size > maxTemplateBytes) throw new Error('地图模板不能超过 2 MiB。');
     validateMapTemplateFile(document);
-    return { template: document };
+    return { template: document, sourceFormat: 'plain-json' };
   }
 
   const template = envelope.template;
   if (new Blob([JSON.stringify(template) ?? '']).size > maxTemplateBytes) throw new Error('地图模板不能超过 2 MiB。');
   validateMapTemplateFile(template);
-  if (!includeImage) return { template };
+  if (includeImage === false) return { template, sourceFormat: 'v1-json' };
 
   const { type, base64 } = envelope.image ?? {};
   if (!template.background || typeof type !== 'string' || typeof base64 !== 'string' || !base64 ||
@@ -106,7 +217,29 @@ export async function readTemplateImport(file: File, includeImage: boolean): Pro
   }
   const image = await decodeRaster(new Blob([bytes]), template.background.name, type);
   assertImageMatches(template, image);
-  return { template, image };
+  return { template, image, sourceFormat: 'v1-json' };
+}
+
+export async function readTemplateImport(
+  file: File,
+  includeImage: boolean | 'auto' = 'auto',
+): Promise<{ template: MapTemplateFile; image?: TemplateImage }> {
+  const result = await readTemplateImportInternal(file, includeImage);
+  return result.image ? { template: result.template, image: result.image } : { template: result.template };
+}
+
+export async function inspectTemplateImportFile(file: File): Promise<InspectedTemplateImport> {
+  const result = await readTemplateImportInternal(file, 'auto');
+  const cellCount = result.template.cells.length;
+  const boothCount = result.template.cells.reduce((sum, cell) => sum + (cell.split === 'double' ? 2 : 1), 0);
+  return {
+    template: result.template,
+    ...(result.image ? { image: result.image } : {}),
+    sourceFormat: result.sourceFormat,
+    fileName: file.name,
+    cellCount,
+    boothCount,
+  };
 }
 
 export async function createTemplateDownload(template: MapTemplateFile, image?: TemplateImage): Promise<Blob> {
@@ -118,12 +251,20 @@ export async function createTemplateDownload(template: MapTemplateFile, image?: 
   assertImageMatches(template, image);
   const verified = await decodeRaster(image.blob, image.name);
   assertImageMatches(template, verified);
-  const bytes = new Uint8Array(await verified.blob.arrayBuffer());
-  let base64 = '';
-  // Three-byte-aligned chunks can be encoded independently without padding between them.
-  for (let offset = 0; offset < bytes.length; offset += 24576) {
-    base64 += btoa(String.fromCharCode(...bytes.subarray(offset, offset + 24576)));
-  }
-  return new Blob([JSON.stringify({ format: packageFormat, template: JSON.parse(text), image: { type: verified.blob.type, base64 } })],
-    { type: 'application/json' });
+  const imageBytes = new Uint8Array(await verified.blob.arrayBuffer());
+  const imageEntryPath = `background${extensionForMime(verified.blob.type)}`;
+  const manifestBytes = utf8Encoder.encode(JSON.stringify({
+    format: zipPackageFormat,
+    template: 'template.json',
+    image: { path: imageEntryPath, type: verified.blob.type, name: verified.name },
+  }, null, 2));
+  const templateBytes = utf8Encoder.encode(text);
+  const archive = await createZipArchive([
+    { name: 'manifest.json', data: manifestBytes, compress: false },
+    { name: 'template.json', data: templateBytes, compress: true },
+    { name: imageEntryPath, data: imageBytes, compress: false },
+  ]);
+  const copy = new Uint8Array(archive.byteLength);
+  copy.set(archive);
+  return new Blob([copy], { type: 'application/zip' });
 }

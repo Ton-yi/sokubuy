@@ -63,7 +63,7 @@ export function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined,
 export function useAddDemandDraft(props: AddDemandFormProps) {
   const {
     client, token, sessionKey, sessions, transitioning, catalog, fieldPolicy, effectiveAi, priorityMode,
-    allowedPriorities, target, onDirtyChange, detectSourceUrl,
+    allowedPriorities, target, actions, onDirtyChange, detectSourceUrl,
   } = props;
   const formId = useId();
   const savedSession = sessions.current.get(sessionKey);
@@ -81,6 +81,10 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const [day, setDay] = useState<string | null>(() => savedSession ? savedSession.day
     : initialHall ? initialHall.day
       : target.day !== undefined && dayOptions.includes(target.day) ? target.day : dayOptions[0] ?? null);
+  const ensureDayLoaded = actions.ensureDayLoaded;
+  useEffect(() => {
+    ensureDayLoaded?.(day);
+  }, [day, ensureDayLoaded]);
   const halls = useMemo(() => [...(catalog.byDay.get(day) ?? [])]
     .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)), [catalog, day]);
   const [hallId, setHallId] = useState(() => savedSession ? savedSession.hallId

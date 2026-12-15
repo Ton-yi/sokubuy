@@ -5,9 +5,9 @@ import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import { MAP_BACKGROUND_DOWNLOAD_TIMEOUT_MS } from './field-image-bytes.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { validMapCellLabelStyle, validMapLabelStyle } from '../domain/map-label-style.ts';
+import { validMapCellLabelStyle, validMapLabelStyle, type MapLabelStyle } from '../domain/map-label-style.ts';
 import { validMapImageSize, type MapTemplateBackground } from '../domain/map-template-file.ts';
-import { validMapZoomRule } from '../domain/map-zoom-rule.ts';
+import { validMapZoomRule, type MapZoomRule } from '../domain/map-zoom-rule.ts';
 import type { BoothHitArea, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import { orderFieldEventMaps } from './field-event-menu.ts';
@@ -466,6 +466,50 @@ export type EventMapGeometryCacheEntry = EventMapGeometryCacheKey & {
   payload: CachedEventMapGeometryPayload;
 };
 
+export type EventMapGeometrySkeletonUnit = {
+  code: string;
+  cellId: string;
+  prefix: string;
+  number: number;
+  suffix: string;
+  hitArea: BoothHitArea;
+};
+
+export type EventMapGeometrySkeleton = {
+  templateId: string;
+  templateVersionId: string;
+  rules: NumberingRule;
+  zoomRule?: MapZoomRule;
+  labelStyle?: MapLabelStyle;
+  cellLabelStyles?: EventMapSnapshot['cellLabelStyles'];
+  background?: MapTemplateBackground;
+  backgroundRef?: EventMapBackgroundDownloadRef;
+  units: EventMapGeometrySkeletonUnit[];
+};
+
+export type EventMapGeometrySkeletonCacheKey = {
+  userId: string;
+  teamId: string;
+  templateVersionId: string;
+};
+
+export type EventMapGeometrySkeletonCacheEntry = EventMapGeometrySkeletonCacheKey & {
+  cachedAt: number;
+  skeleton: EventMapGeometrySkeleton;
+};
+
+export type EventMapSkeletonAssembly = {
+  hallId: string;
+  name: string;
+  createdAt?: string;
+  eventDay: string | null;
+  eventName: string;
+  venueName?: string;
+  hallName: string;
+  backgroundRef?: EventMapBackgroundDownloadRef;
+  boothIdsByCode: ReadonlyMap<string, string> | readonly { id: string; code: string }[];
+};
+
 export interface EventMapGeometryCacheStore {
   get(id: string): Promise<EventMapGeometryCacheEntry | undefined>;
   findByMapScope(mapScope: string): Promise<EventMapGeometryCacheEntry | undefined>;
@@ -474,6 +518,8 @@ export interface EventMapGeometryCacheStore {
   deleteByMapScopeExcept(mapScope: string, keepId: string): Promise<void>;
   deleteOtherUsers(keepUserId: string): Promise<void>;
   clearAll(): Promise<void>;
+  getSkeleton?(id: string): Promise<EventMapGeometrySkeletonCacheEntry | undefined>;
+  putSkeleton?(id: string, entry: EventMapGeometrySkeletonCacheEntry): Promise<void>;
 }
 
 type StoredEventMapGeometryRecord = EventMapGeometryCacheEntry & {
@@ -481,23 +527,37 @@ type StoredEventMapGeometryRecord = EventMapGeometryCacheEntry & {
   mapScope: string;
 };
 
+type StoredEventMapGeometrySkeletonRecord = EventMapGeometrySkeletonCacheEntry & {
+  id: string;
+};
+
 let geometryCacheDb: Dexie | undefined;
 let geometryCacheTable: Table<StoredEventMapGeometryRecord, string> | undefined;
+let geometrySkeletonTable: Table<StoredEventMapGeometrySkeletonRecord, string> | undefined;
 
-function getGeometryCacheTable(): { db: Dexie; table: Table<StoredEventMapGeometryRecord, string> } | undefined {
+function getGeometryCacheTables(): {
+  db: Dexie;
+  table: Table<StoredEventMapGeometryRecord, string>;
+  skeletons: Table<StoredEventMapGeometrySkeletonRecord, string>;
+} | undefined {
   if (typeof indexedDB === 'undefined') return undefined;
-  if (!geometryCacheDb || !geometryCacheTable) {
+  if (!geometryCacheDb || !geometryCacheTable || !geometrySkeletonTable) {
     const db = new Dexie('sokubuy-event-map-geometry-cache');
     db.version(1).stores({ snapshots: 'id, userId, mapScope, cachedAt' });
+    db.version(2).stores({
+      snapshots: 'id, userId, mapScope, cachedAt',
+      skeletons: 'id, userId, teamId, templateVersionId, cachedAt',
+    });
     geometryCacheDb = db;
     geometryCacheTable = db.table<StoredEventMapGeometryRecord, string>('snapshots');
+    geometrySkeletonTable = db.table<StoredEventMapGeometrySkeletonRecord, string>('skeletons');
   }
-  return { db: geometryCacheDb, table: geometryCacheTable };
+  return { db: geometryCacheDb, table: geometryCacheTable, skeletons: geometrySkeletonTable };
 }
 
 const defaultEventMapGeometryCacheStore: EventMapGeometryCacheStore = {
   async get(id) {
-    const target = getGeometryCacheTable();
+    const target = getGeometryCacheTables();
     if (!target) return undefined;
     try {
       return await target.table.get(id);
@@ -506,7 +566,7 @@ const defaultEventMapGeometryCacheStore: EventMapGeometryCacheStore = {
     }
   },
   async findByMapScope(mapScope) {
-    const target = getGeometryCacheTable();
+    const target = getGeometryCacheTables();
     if (!target) return undefined;
     try {
       const rows = await target.table.where('mapScope').equals(mapScope).toArray();
@@ -518,21 +578,21 @@ const defaultEventMapGeometryCacheStore: EventMapGeometryCacheStore = {
     }
   },
   async put(id, mapScope, entry) {
-    const target = getGeometryCacheTable();
+    const target = getGeometryCacheTables();
     if (!target) return;
     try {
       await target.table.put({ ...entry, id, mapScope });
     } catch { /* Private browsing and quota failures leave network map loading available. */ }
   },
   async deleteByMapScope(mapScope) {
-    const target = getGeometryCacheTable();
+    const target = getGeometryCacheTables();
     if (!target) return;
     try {
       await target.table.where('mapScope').equals(mapScope).delete();
     } catch { /* Storage may be unavailable. */ }
   },
   async deleteByMapScopeExcept(mapScope, keepId) {
-    const target = getGeometryCacheTable();
+    const target = getGeometryCacheTables();
     if (!target) return;
     try {
       const keys = await target.table.where('mapScope').equals(mapScope).primaryKeys();
@@ -541,26 +601,47 @@ const defaultEventMapGeometryCacheStore: EventMapGeometryCacheStore = {
     } catch { /* Storage may be unavailable. */ }
   },
   async deleteOtherUsers(keepUserId) {
-    const target = getGeometryCacheTable();
+    const target = getGeometryCacheTables();
     if (!target) return;
     try {
       const stale = await target.table.where('userId').notEqual(keepUserId).primaryKeys();
       if (stale.length) await target.table.bulkDelete(stale);
+      const staleSkeletons = await target.skeletons.where('userId').notEqual(keepUserId).primaryKeys();
+      if (staleSkeletons.length) await target.skeletons.bulkDelete(staleSkeletons);
     } catch { /* Storage may be unavailable. */ }
   },
   async clearAll() {
-    const target = getGeometryCacheTable();
+    const target = getGeometryCacheTables();
     if (!target) return;
     try {
       await target.table.clear();
+      await target.skeletons.clear();
+    } catch { /* Storage may be unavailable. */ }
+  },
+  async getSkeleton(id) {
+    const target = getGeometryCacheTables();
+    if (!target) return undefined;
+    try {
+      return await target.skeletons.get(id);
+    } catch {
+      return undefined;
+    }
+  },
+  async putSkeleton(id, entry) {
+    const target = getGeometryCacheTables();
+    if (!target) return;
+    try {
+      await target.skeletons.put({ ...entry, id });
     } catch { /* Storage may be unavailable. */ }
   },
 };
 
-export function createMemoryEventMapGeometryCacheStore(): EventMapGeometryCacheStore & { size(): number } {
+export function createMemoryEventMapGeometryCacheStore(): EventMapGeometryCacheStore & { size(): number; skeletonSize(): number } {
   const rows = new Map<string, StoredEventMapGeometryRecord>();
+  const skeletonRows = new Map<string, StoredEventMapGeometrySkeletonRecord>();
   return {
     size: () => rows.size,
+    skeletonSize: () => skeletonRows.size,
     async get(id) {
       return rows.get(id);
     },
@@ -589,9 +670,19 @@ export function createMemoryEventMapGeometryCacheStore(): EventMapGeometryCacheS
       for (const [key, row] of rows) {
         if (row.userId !== keepUserId) rows.delete(key);
       }
+      for (const [key, row] of skeletonRows) {
+        if (row.userId !== keepUserId) skeletonRows.delete(key);
+      }
     },
     async clearAll() {
       rows.clear();
+      skeletonRows.clear();
+    },
+    async getSkeleton(id) {
+      return skeletonRows.get(id);
+    },
+    async putSkeleton(id, entry) {
+      skeletonRows.set(id, { ...entry, id });
     },
   };
 }
@@ -691,6 +782,132 @@ export async function readEventMapGeometryCache(
   return structuredClone(entry.payload);
 }
 
+function geometrySkeletonCacheId(key: EventMapGeometrySkeletonCacheKey): string {
+  return JSON.stringify([key.userId, key.teamId, key.templateVersionId]);
+}
+
+function validGeometrySkeletonKey(key: EventMapGeometrySkeletonCacheKey): boolean {
+  return nonEmptyKeyPart(key.userId) && nonEmptyKeyPart(key.teamId) && nonEmptyKeyPart(key.templateVersionId);
+}
+
+function isValidGeometrySkeleton(key: EventMapGeometrySkeletonCacheKey, skeleton: unknown): skeleton is EventMapGeometrySkeleton {
+  if (!skeleton || typeof skeleton !== 'object') return false;
+  const candidate = skeleton as Partial<EventMapGeometrySkeleton>;
+  if (
+    typeof candidate.templateId !== 'string'
+    || !candidate.templateId
+    || candidate.templateVersionId !== key.templateVersionId
+    || !candidate.rules
+    || !Array.isArray(candidate.units)
+    || candidate.units.length === 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Extracts pure template-level geometry (independent of per-day mapId/eventBoothId) for cross-day sharing. */
+export function extractEventMapGeometrySkeleton(payload: CachedEventMapGeometryPayload): EventMapGeometrySkeleton {
+  const { map, background, backgroundRef } = payload;
+  return {
+    templateId: map.templateId,
+    templateVersionId: map.templateVersionId,
+    rules: map.numbering,
+    ...(map.zoomRule ? { zoomRule: map.zoomRule } : {}),
+    ...(map.labelStyle ? { labelStyle: map.labelStyle } : {}),
+    ...(map.cellLabelStyles ? { cellLabelStyles: map.cellLabelStyles } : {}),
+    ...(background ? { background } : {}),
+    ...(backgroundRef ? { backgroundRef } : {}),
+    units: map.units.map(unit => ({
+      code: unit.code,
+      cellId: unit.cellId,
+      prefix: unit.prefix,
+      number: unit.number,
+      suffix: unit.suffix,
+      hitArea: unit.hitArea,
+    })),
+  };
+}
+
+/** Reassembles a full EventMapSnapshot for another day sharing the same `templateVersionId` without reparsing. */
+export function assembleEventMapSnapshotFromSkeleton(
+  skeleton: EventMapGeometrySkeleton,
+  target: {
+    mapId: string;
+    eventId: string;
+    hallId: string;
+    name: string;
+    createdAt?: string;
+    boothIdsByCode: ReadonlyMap<string, string> | readonly { id: string; code: string }[];
+  },
+): EventMapSnapshot | undefined {
+  const lookup = target.boothIdsByCode instanceof Map
+    ? target.boothIdsByCode
+    : new Map((target.boothIdsByCode as readonly { id: string; code: string }[]).map(item => [item.code, item.id]));
+  if (lookup.size !== skeleton.units.length) return undefined;
+  const units: BoothUnit[] = [];
+  for (const unit of skeleton.units) {
+    const id = lookup.get(unit.code);
+    if (!id) return undefined;
+    units.push({
+      id,
+      code: unit.code,
+      cellId: unit.cellId,
+      prefix: unit.prefix,
+      number: unit.number,
+      suffix: unit.suffix,
+      hitArea: structuredClone(unit.hitArea),
+    });
+  }
+  return {
+    id: target.mapId,
+    eventId: target.eventId,
+    hallId: target.hallId,
+    name: target.name,
+    createdAt: target.createdAt ?? new Date().toISOString(),
+    templateId: skeleton.templateId,
+    templateVersionId: skeleton.templateVersionId,
+    numbering: structuredClone(skeleton.rules),
+    ...(skeleton.zoomRule ? { zoomRule: structuredClone(skeleton.zoomRule) } : {}),
+    ...(skeleton.labelStyle ? { labelStyle: structuredClone(skeleton.labelStyle) } : {}),
+    ...(skeleton.cellLabelStyles ? { cellLabelStyles: structuredClone(skeleton.cellLabelStyles) } : {}),
+    units,
+  };
+}
+
+export async function readEventMapGeometrySkeletonCache(
+  key: EventMapGeometrySkeletonCacheKey,
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<EventMapGeometrySkeleton | undefined> {
+  if (!validGeometrySkeletonKey(key) || !store.getSkeleton) return undefined;
+  await store.deleteOtherUsers(key.userId);
+  const entry = await store.getSkeleton(geometrySkeletonCacheId(key));
+  if (
+    !entry
+    || entry.userId !== key.userId
+    || entry.teamId !== key.teamId
+    || entry.templateVersionId !== key.templateVersionId
+    || !isValidGeometrySkeleton(key, entry.skeleton)
+  ) {
+    return undefined;
+  }
+  return structuredClone(entry.skeleton);
+}
+
+export async function writeEventMapGeometrySkeletonCache(
+  key: EventMapGeometrySkeletonCacheKey,
+  skeleton: EventMapGeometrySkeleton,
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<void> {
+  if (!validGeometrySkeletonKey(key) || !store.putSkeleton || !isValidGeometrySkeleton(key, skeleton)) return;
+  await store.deleteOtherUsers(key.userId);
+  await store.putSkeleton(geometrySkeletonCacheId(key), {
+    ...key,
+    cachedAt: Date.now(),
+    skeleton: structuredClone(skeleton),
+  });
+}
+
 export async function writeEventMapGeometryCache(
   key: EventMapGeometryCacheKey,
   payload: CachedEventMapGeometryPayload,
@@ -706,6 +923,11 @@ export async function writeEventMapGeometryCache(
     cachedAt: Date.now(),
     payload: structuredClone(payload),
   });
+  await writeEventMapGeometrySkeletonCache(
+    { userId: key.userId, teamId: key.teamId, templateVersionId: key.templateVersionId },
+    extractEventMapGeometrySkeleton(payload),
+    store,
+  );
 }
 
 async function peekEventMapGeometryCacheForMap(
@@ -736,6 +958,8 @@ export type LoadEventFieldMapOptions = {
   expectedTemplateVersionId?: string;
   cacheStore?: EventMapGeometryCacheStore;
   bypassCache?: boolean;
+  /** Optional per-day target metadata + booth IDs enabling zero-RPC local assembly from a shared templateVersionId skeleton. */
+  skeletonAssembly?: EventMapSkeletonAssembly;
 };
 
 async function hydrateCachedFieldMap(
@@ -791,6 +1015,45 @@ export async function loadEventFieldMap(
       if (cached) {
         const hydrated = await hydrateCachedFieldMap(client, location, cached, signal, downloadBackground, userId);
         if (hydrated) return hydrated;
+      }
+      if (options?.skeletonAssembly) {
+        const skeleton = await readEventMapGeometrySkeletonCache(
+          { userId, teamId: location.teamId, templateVersionId: options.expectedTemplateVersionId },
+          cacheStore,
+        );
+        if (skeleton) {
+          const assembly = options.skeletonAssembly;
+          const assembledMap = assembleEventMapSnapshotFromSkeleton(skeleton, {
+            mapId: location.mapId,
+            eventId: location.eventId,
+            hallId: assembly.hallId,
+            name: assembly.name,
+            createdAt: assembly.createdAt,
+            boothIdsByCode: assembly.boothIdsByCode,
+          });
+          const candidateBgRef = assembly.backgroundRef ?? skeleton.backgroundRef;
+          const validBgRef = candidateBgRef && validFieldMapImagePath(location.teamId, location.eventId, candidateBgRef.bucket, candidateBgRef.path)
+            ? candidateBgRef
+            : undefined;
+          if (assembledMap && (!candidateBgRef || validBgRef)) {
+            const assembledPayload: CachedEventMapGeometryPayload = {
+              map: assembledMap,
+              eventDay: assembly.eventDay,
+              eventName: assembly.eventName,
+              venueName: assembly.venueName,
+              hallName: assembly.hallName,
+              background: skeleton.background,
+              backgroundRef: validBgRef,
+            };
+            await writeEventMapGeometryCache(
+              { ...scopeKey, templateVersionId: options.expectedTemplateVersionId },
+              assembledPayload,
+              cacheStore,
+            );
+            const hydrated = await hydrateCachedFieldMap(client, location, assembledPayload, signal, downloadBackground, userId);
+            if (hydrated) return hydrated;
+          }
+        }
       }
     } else {
       const existing = await peekEventMapGeometryCacheForMap(scopeKey, cacheStore);

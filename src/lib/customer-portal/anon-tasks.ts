@@ -2,13 +2,13 @@ import { isDemandPriority } from '../../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeBoothInfoUrl } from '../booth-info-url.ts';
 import { withFieldRequestDeadline } from '../field-operations.ts';
-import type { CustomerPortalChatMessage, CustomerPortalSnapshot, CustomerPortalBoothFillResult, CustomerPortalAddDraft, CustomerPortalAddResult, CustomerPortalBoothFillInput, CustomerPortalEditPatch, CustomerPortalEditResult, CustomerPortalBoothPriorityInput, CustomerPortalRemoveResult } from './types.ts';
+import type { CustomerPortalCatalog, CustomerPortalChatMessage, CustomerPortalSnapshot, CustomerPortalSparseHall, CustomerPortalBoothFillResult, CustomerPortalAddDraft, CustomerPortalAddResult, CustomerPortalBoothFillInput, CustomerPortalEditPatch, CustomerPortalEditResult, CustomerPortalBoothPriorityInput, CustomerPortalRemoveResult } from './types.ts';
 import { CUSTOMER_PORTAL_MAX_CATALOG_IMAGES } from './constants.ts';
 import { mapAnonPortalError } from './errors.ts';
 import { asRecord, isUuid, POSITIVE_VERSION_RE, isNonNegativeSafeInt, isTimestamp, normalizeTokenForRpc, REVISION_RE, NOTE_CONTROLS_RE, TEXT_CONTROLS_RE, validateCatalogImageList, validateNote, deriveDeterministicTaskId, validateDemandImageList, validateItemName, isQuantity, isNullableMinor, isCalendarDay } from './codec.ts';
 import { chatMessageImages } from './media.ts';
 import { decodePortalSnapshot, mergePortalCatalog } from './decode-snapshot.ts';
-import { loadPortalBoothDictionaries, PortalDictionaryMismatch } from './portal-booth-dictionary-cache.ts';
+import { loadPortalBoothDictionaries, PortalDictionaryMismatch, restorePortalBooths } from './portal-booth-dictionary-cache.ts';
 
 export const PORTAL_CHAT_MESSAGE_KEYS = new Set([
   'id',
@@ -147,10 +147,38 @@ function unsupportedCatalogMode(error: unknown) {
     && /unknown|unexpected|unrecognized|not found|does not exist|could not find|signature|unsupported|no function matches/i.test(message);
 }
 
+export type LoadCustomerPortalSnapshotOptions = {
+  /** When true on multi-day events, eagerly loads only the active day's booth dictionaries and defers other days. */
+  lazyByDay?: boolean;
+  /** Preferred active day to load eagerly when `lazyByDay` is enabled. */
+  activeDay?: string | null;
+};
+
+const deferredPortalSparseHalls = new WeakMap<CustomerPortalCatalog, Map<string, CustomerPortalSparseHall>>();
+
+function portalSparseHallKey(hall: { day: string | null; id: string; mapId: string | null }): string {
+  return JSON.stringify([hall.day ?? null, hall.id, hall.mapId ?? null]);
+}
+
+function resolvePortalInitialDay(
+  days: readonly (string | null)[],
+  frozenDays: readonly (string | null)[],
+  halls: readonly (CustomerPortalSparseHall | { day: string | null; canAdd: boolean })[],
+  requestedDay?: string | null,
+): string | null {
+  if (requestedDay !== undefined && halls.some(hall => hall.day === requestedDay)) return requestedDay;
+  const frozen = new Set(frozenDays);
+  const firstOpenDay = days.find(day => !frozen.has(day) && halls.some(hall => hall.day === day && hall.canAdd));
+  if (firstOpenDay !== undefined) return firstOpenDay;
+  const firstHallDay = days.find(day => halls.some(hall => hall.day === day));
+  return firstHallDay !== undefined ? firstHallDay : (halls[0]?.day ?? days[0] ?? null);
+}
+
 export async function loadCustomerPortalSnapshot(
   client: SupabaseClient,
   token: string,
   signal: AbortSignal,
+  options?: LoadCustomerPortalSnapshotOptions,
 ): Promise<CustomerPortalSnapshot> {
   signal.throwIfAborted();
   const normalizedToken = normalizeTokenForRpc(token);
@@ -191,11 +219,32 @@ export async function loadCustomerPortalSnapshot(
       const { portal, tasks, catalog } = await snapshot('sparse');
       if (!catalog) return { portal, tasks, catalog: null };
       try {
+        const distinctDays = new Set(catalog.halls.map(hall => hall.day));
+        const useLazyByDay = Boolean(options?.lazyByDay) && catalog.canAdd && distinctDays.size > 1;
+        const activeDay = useLazyByDay
+          ? resolvePortalInitialDay(catalog.days, portal.frozenDays, catalog.halls, options?.activeDay)
+          : null;
+        const eagerHalls = useLazyByDay
+          ? catalog.halls.filter(hall => hall.day === activeDay)
+          : catalog.halls;
+        const deferDays = useLazyByDay
+          ? new Set([...distinctDays].filter(day => day !== activeDay))
+          : undefined;
         const dictionaries = catalog.canAdd
-          ? await loadPortalBoothDictionaries(catalog.halls, fetchMaps)
+          ? await loadPortalBoothDictionaries(eagerHalls, fetchMaps)
           : new Map();
         deadline.throwIfAborted();
-        return { portal, tasks, catalog: mergePortalCatalog(catalog, dictionaries) };
+        const merged = mergePortalCatalog(catalog, dictionaries, deferDays ? { deferMissingDays: deferDays } : undefined);
+        if (deferDays?.size) {
+          const deferredMap = new Map<string, CustomerPortalSparseHall>();
+          for (const hall of catalog.halls) {
+            if ('activeBooths' in hall && deferDays.has(hall.day) && hall.mapId && hall.templateVersionId && hall.boothCount > 0) {
+              deferredMap.set(portalSparseHallKey(hall), hall);
+            }
+          }
+          if (deferredMap.size) deferredPortalSparseHalls.set(merged, deferredMap);
+        }
+        return { portal, tasks, catalog: merged };
       } catch (cause) {
         // A map can be republished between the snapshot and the dictionary RPC.
         if (!(cause instanceof PortalDictionaryMismatch)) throw cause;
@@ -206,6 +255,67 @@ export async function loadCustomerPortalSnapshot(
     const { portal, tasks, catalog } = await snapshot('full');
     return { portal, tasks, catalog: catalog && mergePortalCatalog(catalog, new Map()) };
   });
+}
+
+/**
+ * Lazily hydrates booth dictionaries for a single deferred day in a customer portal catalog.
+ * Returns the exact same catalog reference with zero RPCs when the day is already loaded.
+ */
+export async function ensurePortalDayBoothDictionariesLoaded(
+  catalog: CustomerPortalCatalog,
+  client: SupabaseClient,
+  token: string,
+  day: string | null,
+  signal: AbortSignal,
+): Promise<CustomerPortalCatalog> {
+  signal.throwIfAborted();
+  const pendingHalls = catalog.halls.filter(hall => hall.day === day && hall.boothsLoaded === false);
+  if (!pendingHalls.length) return catalog;
+  const deferredMap = deferredPortalSparseHalls.get(catalog);
+  if (!deferredMap) return catalog;
+
+  const targetSparse: CustomerPortalSparseHall[] = [];
+  const matchedKeys = new Set<string>();
+  for (const hall of pendingHalls) {
+    const key = portalSparseHallKey(hall);
+    const sparse = deferredMap.get(key);
+    if (!sparse) continue;
+    matchedKeys.add(key);
+    targetSparse.push(sparse);
+  }
+  if (!targetSparse.length) return catalog;
+
+  const normalizedToken = normalizeTokenForRpc(token);
+  const fetchMaps = (ids: string[]) => withFieldRequestDeadline(new AbortController().signal, async reqSignal => {
+    const { data, error } = await client.rpc('customer_portal_map_booth_dictionary', {
+      p_token: normalizedToken,
+      p_map_ids: ids,
+    }).abortSignal(reqSignal);
+    reqSignal.throwIfAborted();
+    if (error) mapAnonPortalError(error, { operation: 'snapshot' });
+    return data;
+  });
+
+  const dictionaries = await loadPortalBoothDictionaries(targetSparse, fetchMaps);
+  signal.throwIfAborted();
+
+  const nextHalls = catalog.halls.map(hall => {
+    const key = portalSparseHallKey(hall);
+    if (!matchedKeys.has(key)) return hall;
+    const sparse = deferredMap.get(key)!;
+    const { activeBooths: _active, templateVersionId: _ver, boothCount: _count, ...base } = sparse;
+    return {
+      ...base,
+      boothsLoaded: true,
+      booths: restorePortalBooths(sparse, sparse.mapId ? dictionaries.get(sparse.mapId) : undefined),
+    };
+  });
+
+  const remaining = new Map(deferredMap);
+  for (const key of matchedKeys) remaining.delete(key);
+  const nextCatalog: CustomerPortalCatalog = { ...catalog, halls: nextHalls };
+  if (remaining.size) deferredPortalSparseHalls.set(nextCatalog, remaining);
+  return nextCatalog;
 }
 
 export function validateOptionalBoothMetadata(input: {

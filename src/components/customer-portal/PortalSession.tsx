@@ -2,9 +2,9 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode,
 } from 'react';
 import {
-  CustomerPortalAccessError, createCustomerPortalDemandImageDraft, isCustomerPortalDemandImagePath,
-  signCustomerPortalDemandImages, getCustomerPortalAnonClient, loadCustomerPortalSnapshot,
-  parseCustomerPortalHash, type CustomerPortalSnapshot,
+  CustomerPortalAccessError, createCustomerPortalDemandImageDraft, ensurePortalDayBoothDictionariesLoaded,
+  isCustomerPortalDemandImagePath, signCustomerPortalDemandImages, getCustomerPortalAnonClient,
+  loadCustomerPortalSnapshot, parseCustomerPortalHash, type CustomerPortalSnapshot,
 } from '../../lib/customer-portal.ts';
 import type {
   DemandImageDraft, PortalImagePreviewItem, SignedDemandImageEntry,
@@ -41,6 +41,10 @@ export function usePortalSessionData(
   const [lightbox, setLightbox] = useState<{ title: string; items: readonly PortalImagePreviewItem[]; index: number } | null>(null);
   const loadSeq = useRef(0);
   const loadRequest = useRef<AbortController>(undefined);
+  const activeDayRef = useRef<string | null | undefined>(undefined);
+  const dayLoadRequest = useRef<AbortController>(undefined);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   function getEditDraft(taskId: string) {
     let draft = editDrafts.current.get(taskId);
     if (!draft) {
@@ -98,7 +102,10 @@ export function usePortalSessionData(
     loadRequest.current = request;
     setRefreshing(true);
     try {
-      const next = await loadCustomerPortalSnapshot(client, token, request.signal);
+      const next = await loadCustomerPortalSnapshot(client, token, request.signal, {
+        lazyByDay: true,
+        activeDay: activeDayRef.current,
+      });
       if (request.signal.aborted || seq !== loadSeq.current) return null;
       setSnapshot(next);
       setPhase('ready');
@@ -253,10 +260,31 @@ export function usePortalSessionData(
     return () => window.clearInterval(timer);
   }, [load, pollIntervalMs]);
 
+  const ensureDayLoaded = useCallback((targetDay: string | null) => {
+    activeDayRef.current = targetDay;
+    const currentSnapshot = snapshotRef.current;
+    if (!client || !token || !currentSnapshot?.catalog) return;
+    if (!currentSnapshot.catalog.halls.some(item => item.day === targetDay && item.boothsLoaded === false)) return;
+    dayLoadRequest.current?.abort();
+    const request = new AbortController();
+    dayLoadRequest.current = request;
+    const baseCatalog = currentSnapshot.catalog;
+    void ensurePortalDayBoothDictionariesLoaded(baseCatalog, client, token, targetDay, request.signal)
+      .then(updated => {
+        if (request.signal.aborted || updated === baseCatalog) return;
+        setSnapshot(prev => (prev && prev.catalog === baseCatalog ? { ...prev, catalog: updated } : prev));
+      })
+      .catch(() => {
+        // Keep current snapshot usable; retry triggers naturally on day switch or reload.
+      });
+  }, [client, token]);
+
+  useEffect(() => () => { dayLoadRequest.current?.abort(); }, [client, token]);
+
   return {
     client, phase, snapshot, refreshError, refreshing, editSessions, addSessions, editDrafts, addDrafts,
     signedUrls, failedImagePaths, lightbox, setLightbox, getEditDraft, getAddDraft, discardAllDrafts,
-    seedSignedUrl, load, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
+    seedSignedUrl, load, ensureDayLoaded, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
     isLiveDirectThrough,
   };
 }

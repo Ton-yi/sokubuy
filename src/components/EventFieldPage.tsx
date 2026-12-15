@@ -11,7 +11,9 @@ import {
   type EventMapBackgroundDownloadRef,
   type EventMapLocation,
   type EventMapRow,
+  type EventMapSkeletonAssembly,
 } from '../lib/event-maps.ts';
+import { peekHotBoothDictionary } from '../lib/map-booth-dictionary-cache.ts';
 import { isAccessLostError } from '../lib/field-sync-watermarks.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import type { FieldActivity } from './live-field/FieldSheet.tsx';
@@ -56,6 +58,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const mapRequest = useRef<AbortController | undefined>(undefined);
   const backgroundRequest = useRef<AbortController | undefined>(undefined);
   const expectedVersionRef = useRef<{ mapId: string; versionId?: string }>({ mapId });
+  const lastEventNameRef = useRef<string | undefined>(undefined);
   const mapIdRef = useRef(mapId);
   mapIdRef.current = mapId;
   const previousUserIdRef = useRef<string | undefined>(undefined);
@@ -235,12 +238,27 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     const expectedTemplateVersionId = expectedVersionRef.current.mapId === mapId
       ? expectedVersionRef.current.versionId
       : undefined;
+    const targetMapRow = maps?.find(item => item.id === mapId);
+    const hotDict = expectedTemplateVersionId ? peekHotBoothDictionary(mapId, expectedTemplateVersionId) : undefined;
+    const skeletonAssembly: EventMapSkeletonAssembly | undefined = targetMapRow?.hall && hotDict && lastEventNameRef.current
+      ? {
+        hallId: targetMapRow.hall.id,
+        name: targetMapRow.name,
+        eventDay: targetMapRow.event_day ?? null,
+        eventName: lastEventNameRef.current,
+        venueName: targetMapRow.hall.venue?.name,
+        hallName: targetMapRow.hall.name,
+        boothIdsByCode: new Map(hotDict.booths.map(([id, code]) => [code, id] as const)),
+      }
+      : undefined;
     // Load map geometry and metadata immediately (0ms from IDB cache on version match) without blocking on background image bytes.
     void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, false, userId, {
       expectedTemplateVersionId,
+      skeletonAssembly,
     }).then(({ background, backgroundRef, ...details }) => {
       if (request.signal.aborted) return;
       expectedVersionRef.current = { mapId, versionId: details.map.templateVersionId };
+      lastEventNameRef.current = details.eventName;
       setMapLoad({
         userId,
         mapId,

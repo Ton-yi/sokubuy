@@ -191,7 +191,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const {
     client, phase, snapshot, refreshError, refreshing, editSessions, addSessions, editDrafts, addDrafts,
     signedUrls, failedImagePaths, lightbox, setLightbox, getEditDraft, getAddDraft, discardAllDrafts,
-    seedSignedUrl, load, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
+    seedSignedUrl, load, ensureDayLoaded, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
     isLiveDirectThrough,
   } = usePortalSessionData(token, setPanel, dirtyRef, setDirty);
   useEffect(() => {
@@ -496,6 +496,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     onOpenPreview: openPreview,
     reportError,
     reload: () => { void load(); },
+    ensureDayLoaded,
   };
 
   async function withdraw(task: CustomerPortalTask): Promise<string | null> {

@@ -9,6 +9,7 @@ import {
 import type { TemplateImage } from '../../lib/map-template-package.ts';
 import { readLegacyTemplateDirectory, type TemplateLocation } from '../TemplateVenuePicker.tsx';
 import { loadEventMaps, type EventMapRow } from '../../lib/event-maps.ts';
+import { loadEventMapContentHashes } from '../../lib/map-multiday.ts';
 import type { Venue } from '../../lib/venues.ts';
 import {
   loadActivityMapAssetSummaries, loadEventMapConfigurationSummaries, loadMapAssetCapabilities, loadMapCatalog,
@@ -161,6 +162,7 @@ export function useMapDraftDirectory({
   const [capabilitiesLoading, setCapabilitiesLoading] = useState(true);
   const [configurations, setConfigurations] = useState<EventMapHallConfiguration[]>([]);
   const [activityMaps, setActivityMaps] = useState<EventMapRow[]>([]);
+  const [mapContentHashes, setMapContentHashes] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [explicitActivityVenues, setExplicitActivityVenues] = useState<Pick<Venue, 'id' | 'name'>[]>([]);
   const [appliedActivityTemplates, setAppliedActivityTemplates] = useState<AppliedActivityMapTemplate[]>([]);
   const activityDay = activityDayContext?.date ?? null;
@@ -315,13 +317,14 @@ export function useMapDraftDirectory({
 
   useEffect(() => {
     const request = new AbortController(), signal = request.signal;
-    setConfigurations([]); setActivityMaps([]); setExplicitActivityVenues([]);
+    setConfigurations([]); setActivityMaps([]); setMapContentHashes(new Map()); setExplicitActivityVenues([]);
     setAppliedActivityTemplates([]);
     setDrafts(current => current ? { ...current, activity: [] } : current);
     if (!activityCloudScope || !capabilities?.canReadActivity) { setActivityLoading(false); return () => request.abort(); }
     setActivityLoading(true);
     void Promise.all([loadTarget(activityCloudScope, signal), loadEventMapConfigurationSummaries(client, activityCloudScope, signal),
       loadEventMaps(client, teamId, eventId!, signal),
+      loadEventMapContentHashes(client, teamId, eventId!, signal),
       loadActivityVenues(client, activityCloudScope, signal).catch(cause => {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动会场暂时无法读取。');
         return [];
@@ -330,11 +333,11 @@ export function useMapDraftDirectory({
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : '已套用的地图模板暂时无法读取。');
         return [];
       })])
-      .then(async ([result, configured, maps, attachedVenues, appliedTemplates]) => {
+      .then(async ([result, configured, maps, contentHashes, attachedVenues, appliedTemplates]) => {
         await mapRequestBearer(client, userId, signal);
         if (signal.aborted) return;
         setDrafts(current => ({ template: current?.template ?? [], activity: result.rows }));
-        setConfigurations(configured); setActivityMaps(maps); setExplicitActivityVenues(attachedVenues); setAppliedActivityTemplates(appliedTemplates);
+        setConfigurations(configured); setActivityMaps(maps); setMapContentHashes(contentHashes); setExplicitActivityVenues(attachedVenues); setAppliedActivityTemplates(appliedTemplates);
         if (result.warning) setLoadWarning('部分旧活动草稿尚未同步；原浏览器资料仍保留。');
       }).catch(cause => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动地图配置暂时无法读取。'); })
       .finally(() => { if (!signal.aborted) setActivityLoading(false); });
@@ -348,7 +351,7 @@ export function useMapDraftDirectory({
     catalogLoading, catalog, drafts, capabilities, activeDrafts, ensureFullCloudDraft, setConfigurations,
     setAppliedActivityTemplates, setDrafts, templateReadAllowed, setCatalog, halls, venues,
     setExplicitActivityVenues, activityDay, configurations, setLoadAttempt, activeConfigurations, activityMaps,
-    appliedActivityTemplates, activityLoading, setLoadWarning, draftFileCache, draftFileCacheKey, loadWarning,
+    mapContentHashes, appliedActivityTemplates, activityLoading, setLoadWarning, draftFileCache, draftFileCacheKey, loadWarning,
     locationError, explicitActivityVenues, capabilitiesLoading
   };
 }

@@ -92,6 +92,7 @@ export type PortalActions = {
   onOpenPreview: (title: string, items: readonly PortalImagePreviewItem[], index: number) => void;
   reportError: (cause: unknown) => string;
   reload: () => void;
+  ensureDayLoaded?: (day: string | null) => void;
 };
 
 export type AddDemandFormProps = {

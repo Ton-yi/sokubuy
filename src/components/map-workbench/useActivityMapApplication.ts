@@ -9,6 +9,7 @@ import {
 } from '../../lib/activity-map-template-ux.ts';
 import type { SaveActivityMapToLibrarySource } from '../../lib/map-library-decouple.ts';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
+import type { MultiDayActivitySyncResult, MultiDayConflict, NumberedEventDay } from '../../lib/map-multiday.ts';
 import type { ActivityDayContext } from '../ActivityCalendar.tsx';
 import type { MapWorkbenchDialog, Target, Draft, Edit, SaveReason, MapDraftDirectory, MapOperations } from './useMapDraftDirectory.ts';
 
@@ -41,13 +42,19 @@ type Options = {
   finishApplication: (result: EventMapHallConfiguration, mapName: string) => void;
   onWorkspaceChange: (open: boolean) => void;
   replaceAppliedMap: (template: CloudMapDraft, map: EventMapRow, preview: MapReplacementPreview) => Promise<void>;
+  syncActivityMapAcrossDays?: (
+    sourceDraft: CloudMapDraft,
+    hall: HallRow,
+    targetDays: readonly NumberedEventDay[],
+    sourceDayOverride?: string | null,
+  ) => Promise<MultiDayActivitySyncResult>;
 };
 
 export function useActivityMapApplication({
   directory, operations, edit, activeMapForHall, mode, saved, eventId, canApplyActivity, fileValidationError,
   locked, entryDisabled, dirty, activityDayContext, dialog, previewActivityMapReplacement, setDialog,
   pinTemplateForLegacyReplacement, persist, setEditorSaveToLibrarySource, applyTemplate, client,
-  finishApplication, onWorkspaceChange, replaceAppliedMap
+  finishApplication, onWorkspaceChange, replaceAppliedMap, syncActivityMapAcrossDays
 }: Options) {
   const {
     busy, syncing, editingCell, setError, activityCloudScope, managementMutation, stableManagementOperation
@@ -60,6 +67,8 @@ export function useActivityMapApplication({
   const [applyCheck, setApplyCheck] = useState<{ key: string; status: 'checking' | 'error' | 'needs-legacy-pin' } | { key: string; status: 'ready'; preview: MapReplacementPreview }>();
   const activeApplyCheck = useRef<string | undefined>(undefined);
   const [returnToActivity, setReturnToActivity] = useState(true);
+  const [syncOtherDays, setSyncOtherDays] = useState(false);
+  const [multiDaySyncConflicts, setMultiDaySyncConflicts] = useState<MultiDayConflict[]>([]);
 
   // Prefer the edited location so a not-yet-saved hall choice is honoured by "save and apply"; after saving both agree.
   const currentHallId = edit?.location?.hallId ?? edit?.hallId;
@@ -67,6 +76,10 @@ export function useActivityMapApplication({
   const currentConfiguration = currentHall ? activeConfigurations.find(row => row.hall.id === currentHall.id) : undefined;
   const currentLiveMap = currentHall
     ? activityMaps.find(map => map.id === currentConfiguration?.publishedMapId) ?? activeMapForHall(currentHall.id) : undefined;
+  const otherPublishedDays: NumberedEventDay[] = currentHall && mode === 'activity'
+    ? (activityDayContext?.numberedDays ?? []).filter(entry =>
+      entry.date !== activityDay && activityMaps.some(map => map.hall?.id === currentHall.id && (map.event_day ?? null) === entry.date))
+    : [];
   const hallHasAppliedMap = Boolean(currentConfiguration?.publishedMapId || currentLiveMap);
   const draftMatchesDay = mode === 'template' || Boolean(currentConfiguration?.draft && currentConfiguration.draft.id === edit?.id &&
     currentConfiguration.draft.revision === saved?.revision);
@@ -150,6 +163,8 @@ export function useActivityMapApplication({
   function closeApplyDialog() {
     activeApplyCheck.current = undefined;
     setApplyCheck(undefined);
+    setSyncOtherDays(false);
+    setMultiDaySyncConflicts([]);
     setDialog(null);
   }
 
@@ -181,6 +196,8 @@ export function useActivityMapApplication({
     if (applyNeedsSave && !(await persist('manual'))) return;
     activeApplyCheck.current = undefined;
     setApplyCheck(undefined);
+    setSyncOtherDays(false);
+    setMultiDaySyncConflicts([]);
     setApplyDay(day);
     setDialog('apply');
   }
@@ -231,13 +248,28 @@ export function useActivityMapApplication({
     }
   }
 
-  /** Hot-updates the live day map. Only reachable after a preview of this exact revision reported zero blocked booths. */
+  /** Hot-updates the live day map (and optionally syncs other published days atomically after full pre-flight). */
   async function updateCurrentMap() {
     if (!canApplyCurrent || !replacementTarget || !applyDay || applyDay.date !== activityDay) return;
     const preview = applyPreview;
     if (!applyGate.allowed || !preview || preview.blocked.length) return;
+    setMultiDaySyncConflicts([]);
     try {
-      await replaceAppliedMap(replacementTarget.template, replacementTarget.map, preview);
+      if (mode === 'activity' && syncOtherDays && otherPublishedDays.length > 0 && currentHall && syncActivityMapAcrossDays && applyDay.date) {
+        const currentDayEntry: NumberedEventDay = { date: applyDay.date, number: applyDay.number };
+        const result = await syncActivityMapAcrossDays(
+          replacementTarget.template,
+          currentHall,
+          [currentDayEntry, ...otherPublishedDays],
+          activityDay,
+        );
+        if (!result.ok) {
+          setMultiDaySyncConflicts(result.conflicts);
+          return;
+        }
+      } else {
+        await replaceAppliedMap(replacementTarget.template, replacementTarget.map, preview);
+      }
       closeApplyDialog();
       if (returnToActivity) onWorkspaceChange(false);
     } catch (cause) {
@@ -275,6 +307,7 @@ export function useActivityMapApplication({
     startEditorSaveToLibrary, replacingLiveMap, applyNeedsSave, canStartApply, applyActionHint, applyHint,
     startActivityApply, applyDay, closeApplyDialog, activityDayLabel, replacementTarget, currentLiveMap,
     applyChecking, applyPreview, applyGate, returnToActivity, setReturnToActivity, applyCheckCurrent,
-    pinLegacyAndRetryApplyCheck, retryApplyCheck, canApplyCurrent, updateCurrentMap, applyCurrentMap
+    pinLegacyAndRetryApplyCheck, retryApplyCheck, canApplyCurrent, updateCurrentMap, applyCurrentMap,
+    otherPublishedDays, syncOtherDays, setSyncOtherDays, multiDaySyncConflicts, setMultiDaySyncConflicts
   };
 }
