@@ -286,18 +286,19 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
 
   const {
-    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor
+    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor, canImport
   } = createMapFileActions({
-    canvas, operations, activeDirectory, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
+    canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
     workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
     setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-    createLocation, createName, createSplitNumbering,
+    createLocation, createName, createSplitNumbering, eventId,
+    resetImportedActivityEditor: () => { resetHistory(); setEditorResetKey(key => key + 1); },
     onImportInspected: inspected => setPendingImport({ inspected, defaultLocation: pendingImportLocationRef.current }),
   });
 
   /** Single import entry: remembers the hall to pre-assign, then opens the unified import & assignment dialog. */
   function startSmartImport(selectedHall?: HallRow) {
-    if (locked || (!workspaceOpen && entryDisabled)) return;
+    if (!canImport || locked || (!workspaceOpen && entryDisabled)) return;
     // Guard against callers wiring this straight to onClick (a MouseEvent is not a hall).
     const hall = selectedHall && typeof selectedHall === 'object' && 'venue_id' in selectedHall ? selectedHall : undefined;
     pendingImportLocationRef.current = hall
@@ -620,6 +621,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   // A modal <dialog> inside the hidden management shell would not render while the editor is open, so mount it where it is visible.
   const importDialog = pendingImport && <ImportTemplateDialog inspected={pendingImport.inspected}
     defaultLocation={pendingImport.defaultLocation} pickerProps={selectors} busy={busy || syncing}
+    activityEditorLabel={workspaceOpen && mode === 'activity' && edit
+      ? [activityDayLabel, draftLocation(edit), edit.file.name].filter(Boolean).join(' · ') : undefined}
     canSaveDirect={Boolean(capabilities?.canEditTemplates)} error={error}
     onSaveDirect={saveImportDirect}
     onOpenEditor={(imported, target) => { setPendingImport(null); setError(''); openImportedInEditor(imported, target); }}
@@ -684,7 +687,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onClick: () => void startActivityApply(),
       } : undefined}
       onDuplicate={mode === 'template' && edit && !imageUnavailable ? duplicate : undefined} onReplaceBackground={edit && canEditActiveDraft && !editingCell ? () => imageInput.current?.click() : undefined}
-      onImport={() => startSmartImport()} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
+      onImport={canImport ? () => startSmartImport() : undefined} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
       onShowVersions={saved ? () => void showVersions() : undefined}
       onDiscard={edit && (dirty || editingCell || edit.revision <= 0 || Boolean(fileValidationError)) ? handleDiscardFromMenu : undefined}
       discardLabel={edit && edit.revision <= 0 ? '清除未保存草稿' : '放弃未保存修改'}
@@ -774,7 +777,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             </ul>}
           </fieldset>}
           {syncOtherDays && multiDaySyncConflicts.length > 0 && <div className="map-workspace-apply-status is-blocked" role="alert">
-            <p>以下举办日有既有任务摊位无法按新地图编号唯一匹配，已拦截本次批量更新，未改动任何日程。</p>
+            <p>以下举办日的既有任务摊位无法按新地图编号唯一匹配。所有举办日的现场地图均保留原版本。</p>
             {multiDaySyncConflicts.map(conflict => <div key={conflict.day} className="map-workspace-sync-conflict">
               <strong>第{conflict.dayNumber}天（{formatShortEventDay(conflict.day)}）</strong>
               <ul className="map-workspace-conflicts">{conflict.blocked.map(code => <li key={code}>{code}</li>)}</ul>

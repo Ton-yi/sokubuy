@@ -1,9 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { generateBoothUnits } from '../domain/booths.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
-import { draftBoothCount, draftCellCount, type CloudMapDraft } from './cloud-map-drafts.ts';
+import type { CloudMapDraft } from './cloud-map-drafts.ts';
 import type { EventMapRow, MapReplacementPreview } from './event-maps.ts';
 import type { EventMapHallConfiguration } from './map-management.ts';
+import { loadTaskEntryCatalog, type TaskEntryBooth } from './task-entry.ts';
+import type { TaskManagementScope } from './task-management.ts';
+import { readCloudRows } from './cloud-rows.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
 
 export type NumberedEventDay = { date: string; number: number };
 
@@ -40,31 +44,11 @@ function dayMapFingerprint(
   config: EventMapHallConfiguration | undefined,
   contentHashes?: ReadonlyMap<string, string>,
 ): string {
-  if (map) {
-    const hash = contentHashes?.get(map.id);
-    if (hash) return `hash:${hash}`;
-    if (map.template_version_id) {
-      // Note: distinct days applied from the same template via separate RPCs may carry
-      // different `template_version_id` UUIDs unless sharing a published version; prefer
-      // `content_hash` when available, otherwise compare structural draft metadata if present.
-      if (!config?.draft) {
-        return `ver:${map.template_version_id}`;
-      }
-    }
-  }
-  if (config?.draft) {
-    const draft = config.draft;
-    return JSON.stringify([
-      draft.file.name,
-      draftCellCount(draft),
-      draftBoothCount(draft),
-      draft.imageHash ?? '',
-      draft.file.numbering,
-      draft.file.background ?? null,
-      config.publishedDraftRevision ?? draft.revision,
-    ]);
-  }
-  return map ? `name:${map.name}:${map.template?.version ?? ''}` : '';
+  const mapId = map?.id ?? config?.publishedMapId;
+  const hash = mapId && contentHashes?.get(mapId);
+  if (hash) return `hash:${hash}`;
+  if (map?.template_version_id) return `ver:${map.template_version_id}`;
+  return `map:${mapId}`;
 }
 
 /**
@@ -104,6 +88,7 @@ export function summarizeHallMultiDayCoverage({
   const coveredDays: string[] = [];
   const missingDayNumbers: number[] = [];
   const fingerprints: string[] = [];
+  const publishedVersions = new Set<string | undefined>();
   let hasDraftOnly = false;
 
   for (const { date, number } of days) {
@@ -112,6 +97,7 @@ export function summarizeHallMultiDayCoverage({
     if (map || config?.publishedMapId) {
       coveredDays.push(date);
       fingerprints.push(dayMapFingerprint(map, config, contentHashes));
+      publishedVersions.add(map?.template_version_id);
     } else {
       missingDayNumbers.push(number);
       if (config?.draft) hasDraftOnly = true;
@@ -142,7 +128,7 @@ export function summarizeHallMultiDayCoverage({
   }
 
   const distinct = new Set(fingerprints);
-  if (distinct.size <= 1) {
+  if (distinct.size <= 1 || (publishedVersions.size === 1 && !publishedVersions.has(undefined))) {
     return {
       status: 'universal',
       label: `全日程通用 (${days.length}/${days.length}天)`,
@@ -154,7 +140,7 @@ export function summarizeHallMultiDayCoverage({
 
   return {
     status: 'per_day',
-    label: '按日区分',
+    label: fingerprints.every(value => value.startsWith('hash:')) ? '按日区分' : '已配齐（内容待核对）',
     coveredDays,
     missingDayNumbers: [],
     totalDays: days.length,
@@ -188,7 +174,7 @@ export async function loadEventMapContentHashes(
       }
     }
   } catch {
-    /* Non-fatal enrichment: falls back to draft metadata fingerprint. */
+    /* The immutable published version still identifies a shared snapshot. */
   }
   return hashes;
 }
@@ -210,6 +196,82 @@ export function findTemplateBoothCodeConflicts(
   const missing = [...new Set(activeBoothCodes.filter(code => !nextCodes.has(code)))];
   missing.sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
   return missing;
+}
+
+/** Verify every selected live map before assigning a team template or overwriting a day's draft. */
+export async function loadMultiDayBoothConflicts(
+  scope: TaskManagementScope,
+  file: MapTemplateFile,
+  hallId: string,
+  days: readonly NumberedEventDay[],
+  maps: readonly EventMapRow[],
+  signal: AbortSignal,
+): Promise<MultiDayConflict[]> {
+  const targets = [...new Map(days.map(day => [day.date, day])).values()].flatMap(day => {
+    const map = maps.find(row => row.hall?.id === hallId && row.event_day === day.date);
+    return map ? [{ day, map }] : [];
+  });
+  if (!targets.length) return [];
+  // Replacement preserves physical identities across changes to padding and separators.
+  const physicalKey = (booth: Pick<TaskEntryBooth, 'prefix' | 'number' | 'suffix'>) =>
+    JSON.stringify([booth.prefix, booth.number, booth.suffix]);
+  const candidateCells = new Map(generateBoothUnits(file.cells, file.numbering)
+    .map(unit => [physicalKey(unit), unit.cellId]));
+  const mapIds = new Set(targets.map(({ map }) => map.id));
+  const catalog = await loadTaskEntryCatalog(scope, signal, { loadAllDays: true, mapIds });
+  const plans = targets.map(({ day, map }) => {
+    const hall = catalog.halls.find(row => row.id === hallId && row.day === day.date && row.mapId === map.id);
+    if (!hall || hall.boothsLoaded === false ||
+      (hall.templateVersionId && map.template_version_id && hall.templateVersionId !== map.template_version_id)) {
+      throw new Error('活动地图已变化，请重新读取后再试。');
+    }
+    return { day, map, hall };
+  });
+  // Relocated and archived tasks keep their original source_request. An explicitly cleared
+  // URL also binds its booth, even though the sparse catalog reports no URL or active task.
+  const removingFrom = plans.filter(({ hall }) => hall.booths.some(booth => !candidateCells.has(physicalKey(booth))))
+    .map(({ map }) => map.id);
+  const bound = removingFrom.length ? await loadBoundBoothIds(scope, removingFrom, signal) : new Set<string>();
+  const conflicts: MultiDayConflict[] = [];
+  for (const { day, map, hall } of plans) {
+    const blocked = new Set<string>();
+    const joinedCells = new Map<string, string>();
+    for (const booth of hall.booths) {
+      if (!booth.hasIndependentTasks && !booth.joinedBooth && !booth.boothInfoUrl && !bound.has(booth.id)) continue;
+      const cell = candidateCells.get(physicalKey(booth));
+      const pair = booth.joinedBooth;
+      if (pair) {
+        const otherCell = joinedCells.get(pair.id);
+        if (!cell || (otherCell !== undefined && otherCell !== cell)) {
+          for (const code of pair.boothCodes) blocked.add(code);
+        }
+        if (cell) joinedCells.set(pair.id, cell);
+      } else if (!cell) {
+        blocked.add(booth.code);
+      }
+    }
+    if (blocked.size) conflicts.push({
+      day: day.date, dayNumber: day.number, mapId: map.id,
+      blocked: [...blocked].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true })),
+    });
+  }
+  return conflicts;
+}
+
+async function loadBoundBoothIds(scope: TaskManagementScope, mapIds: string[], signal: AbortSignal) {
+  const { client, teamId, eventId, userId } = scope;
+  const bearer = await mapRequestBearer(client, userId, signal);
+  const rows = await Promise.all([true, false].map(originalRequests => readCloudRows<{ id: string }>((from, to) => {
+    const columns = originalRequests ? 'id,requests:source_requests!inner(event_booth_id)' : 'id';
+    const query = client.from('event_booths').select(columns, { count: 'exact' })
+      .eq('team_id', teamId).eq('event_id', eventId).in('event_map_id', mapIds).eq('is_current_unit', true);
+    if (originalRequests) query.limit(1, { referencedTable: 'requests' });
+    else query.eq('info_url_cleared', true);
+    return query.order('id').range(from, to).setHeader('Authorization', bearer).abortSignal(signal)
+      .overrideTypes<{ id: string }[], { merge: false }>();
+  }, '无法读取原始摊位关联，请刷新后再试。')));
+  await mapRequestBearer(client, userId, signal);
+  return new Set(rows.flat().map(row => row.id));
 }
 
 /**

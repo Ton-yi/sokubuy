@@ -2,6 +2,7 @@ const LOCAL_FILE_HEADER_SIG = 0x04034b50;
 const CENTRAL_DIR_HEADER_SIG = 0x02014b50;
 const EOCD_SIG = 0x06054b50;
 const UTF8_FLAG = 0x0800;
+const DATA_DESCRIPTOR_FLAG = 0x0008;
 const METHOD_STORE = 0;
 const METHOD_DEFLATE = 8;
 
@@ -327,6 +328,20 @@ export async function readZipArchive(bytes: Uint8Array, limits: ZipReadLimits = 
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > cdOffset) throw new Error('ZIP 模板包数据区损坏。');
+
+    const localNameStart = localHeaderOffset + 30;
+    if (view.getUint16(localHeaderOffset + 6, true) !== flags ||
+        view.getUint16(localHeaderOffset + 8, true) !== method ||
+        textDecoder.decode(bytes.subarray(localNameStart, localNameStart + localNameLen)) !== rawName ||
+        (method === METHOD_STORE && compressedSize !== uncompressedSize)) {
+      throw new Error('ZIP 模板包的文件头与目录不一致。');
+    }
+    // Streaming ZIP writers put these fields after the payload when bit 3 is set.
+    if (!(flags & DATA_DESCRIPTOR_FLAG) && (
+      view.getUint32(localHeaderOffset + 14, true) !== expectedCrc ||
+      view.getUint32(localHeaderOffset + 18, true) !== compressedSize ||
+      view.getUint32(localHeaderOffset + 22, true) !== uncompressedSize
+    )) throw new Error('ZIP 模板包的文件校验信息与目录不一致。');
 
     const slice = bytes.subarray(dataStart, dataEnd);
     const data = method === METHOD_STORE

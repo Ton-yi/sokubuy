@@ -383,15 +383,13 @@ function candidateHallsForQuery(
   halls: readonly TaskEntryHall[],
   query: { eventDay?: string | null; hallId?: string | null; hallName?: string | null },
 ): TaskEntryHall[] {
-  if (query.hallId) {
-    const byId = halls.filter(hall => hall.id === query.hallId && (query.eventDay === undefined || query.eventDay === null || hall.day === query.eventDay));
-    if (byId.length) return byId;
-    const byIdAnyDay = halls.filter(hall => hall.id === query.hallId);
-    if (byIdAnyDay.length) return byIdAnyDay;
-  }
   const dayFiltered = query.eventDay !== undefined && query.eventDay !== null
     ? halls.filter(hall => hall.day === query.eventDay)
     : [...halls];
+  if (query.hallId) {
+    const byId = dayFiltered.filter(hall => hall.id === query.hallId);
+    if (byId.length) return byId;
+  }
   if (query.hallName?.trim()) {
     const targetName = normalizeHallNameKey(query.hallName);
     const byName = dayFiltered.filter(hall => {
@@ -466,7 +464,7 @@ export function resolveEntryTargetLocationFromAi(
   };
 
   const eligibleHalls = options?.requireCanAdd
-    ? halls.filter(hall => hall.canAdd !== false && hall.booths.length > 0)
+    ? halls.filter(hall => hall.canAdd !== false && (hall.boothsLoaded === false || hall.booths.length > 0))
     : [...halls];
 
   let found: MatchedHallBooth | null = null;
@@ -500,7 +498,7 @@ export function resolveEntryTargetLocationFromAi(
     const sameHall = !payload.hallId || !payload.boothMatch.hallId || payload.hallId === payload.boothMatch.hallId;
     if (sameBoothCode && sameHall) {
       const target = matchBoothByIds(halls, payload.boothMatch.boothId, payload.boothMatch.joinedBoothId);
-      if (target && eligibleHalls.includes(target.hall)) found = target;
+      if (target && eligibleHalls.includes(target.hall) && (payload.eventDay === null || target.hall.day === payload.eventDay)) found = target;
     }
   }
 
@@ -531,16 +529,11 @@ export function resolveEntryTargetLocationFromAi(
     return { ...emptyResult, lockedDayBlocked: true, day: payload.eventDay };
   }
   const openHalls = candidateHalls.filter(hall => !lockedDays.includes(hall.day));
-  if (payload.hallId && openHalls.length === 1) {
-    return { ...emptyResult, day: openHalls[0]!.day, hallId: openHalls[0]!.id };
+  if (openHalls.length === 1 && (payload.hallId || payload.eventDay)) {
+    const hall = openHalls[0]!;
+    return { ...emptyResult, day: hall.day, hallId: hall.id, boothCode: hall.boothsLoaded === false ? code || null : null };
   }
-  if (payload.eventDay && openHalls.length > 0) {
-    return {
-      ...emptyResult,
-      day: payload.eventDay,
-      hallId: openHalls.length === 1 ? openHalls[0]!.id : null,
-    };
-  }
+  if (payload.eventDay && openHalls.length) return { ...emptyResult, day: payload.eventDay };
   return emptyResult;
 }
 

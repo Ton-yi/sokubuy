@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { isAuthRetryableFetchError, type AuthError, type SupabaseClient } from '@supabase/supabase-js';
 import {
   clearEventMapGeometryCache,
@@ -11,9 +11,7 @@ import {
   type EventMapBackgroundDownloadRef,
   type EventMapLocation,
   type EventMapRow,
-  type EventMapSkeletonAssembly,
 } from '../lib/event-maps.ts';
-import { peekHotBoothDictionary } from '../lib/map-booth-dictionary-cache.ts';
 import { isAccessLostError } from '../lib/field-sync-watermarks.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import type { FieldActivity } from './live-field/FieldSheet.tsx';
@@ -57,12 +55,11 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const directoryRequest = useRef<AbortController | undefined>(undefined);
   const mapRequest = useRef<AbortController | undefined>(undefined);
   const backgroundRequest = useRef<AbortController | undefined>(undefined);
-  const expectedVersionRef = useRef<{ mapId: string; versionId?: string }>({ mapId });
-  const lastEventNameRef = useRef<string | undefined>(undefined);
   const mapIdRef = useRef(mapId);
   mapIdRef.current = mapId;
   const previousUserIdRef = useRef<string | undefined>(undefined);
   const userId = account && 'userId' in account ? account.userId : undefined;
+  const mapVersions = useMemo(() => new Map<string, string | undefined>(), [client, userId, teamId, eventId]);
   const currentAccessLost = userId && accessLost && accessLost.userId === userId
     && accessLost.teamId === teamId && accessLost.eventId === eventId
     && (!accessLost.mapId || accessLost.mapId === mapId)
@@ -195,7 +192,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       }
     };
     const refreshCalendar = () => { if (!stopped && !document.hidden && navigator.onLine) void readCalendar(); };
-    void loadEventMaps(client, teamId, eventId, request.signal).then(maps => {
+    void loadEventMaps(client, teamId, eventId, request.signal, true).then(maps => {
       if (!stopped && !request.signal.aborted) setDirectory({ userId, maps });
     }).catch(cause => {
       if (stopped || request.signal.aborted) return;
@@ -224,41 +221,21 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const mapList = userId && directory?.userId === userId ? directory : undefined;
   const maps = mapList && 'maps' in mapList ? mapList.maps : undefined;
   const knownTemplateVersionId = maps?.find(item => item.id === mapId)?.template_version_id;
-  if (expectedVersionRef.current.mapId !== mapId) {
-    expectedVersionRef.current = { mapId, versionId: knownTemplateVersionId };
-  } else if (knownTemplateVersionId && !expectedVersionRef.current.versionId) {
-    expectedVersionRef.current = { mapId, versionId: knownTemplateVersionId };
-  }
 
   useEffect(() => {
     if (!client || !userId || isAccessLost || cloudConfig.status !== 'configured') return;
     const { projectRef } = cloudConfig;
     const request = new AbortController();
     mapRequest.current = request;
-    const expectedTemplateVersionId = expectedVersionRef.current.mapId === mapId
-      ? expectedVersionRef.current.versionId
-      : undefined;
-    const targetMapRow = maps?.find(item => item.id === mapId);
-    const hotDict = expectedTemplateVersionId ? peekHotBoothDictionary(mapId, expectedTemplateVersionId) : undefined;
-    const skeletonAssembly: EventMapSkeletonAssembly | undefined = targetMapRow?.hall && hotDict && lastEventNameRef.current
-      ? {
-        hallId: targetMapRow.hall.id,
-        name: targetMapRow.name,
-        eventDay: targetMapRow.event_day ?? null,
-        eventName: lastEventNameRef.current,
-        venueName: targetMapRow.hall.venue?.name,
-        hallName: targetMapRow.hall.name,
-        boothIdsByCode: new Map(hotDict.booths.map(([id, code]) => [code, id] as const)),
-      }
-      : undefined;
+    // The directory is an initial hint. An explicit undefined forces a version check after a background mismatch.
+    const expectedTemplateVersionId = mapVersions.has(mapId) ? mapVersions.get(mapId) : knownTemplateVersionId;
     // Load map geometry and metadata immediately (0ms from IDB cache on version match) without blocking on background image bytes.
     void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, false, userId, {
       expectedTemplateVersionId,
-      skeletonAssembly,
+      fieldDirectory: maps,
     }).then(({ background, backgroundRef, ...details }) => {
       if (request.signal.aborted) return;
-      expectedVersionRef.current = { mapId, versionId: details.map.templateVersionId };
-      lastEventNameRef.current = details.eventName;
+      mapVersions.set(mapId, details.map.templateVersionId);
       setMapLoad({
         userId,
         mapId,
@@ -293,13 +270,6 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const currentLoaded = userId && mapLoad?.userId === userId && mapLoad.mapId === mapId && 'activity' in mapLoad ? mapLoad : undefined;
   const activeBackgroundRef = currentLoaded?.backgroundRef;
   const activeTemplateVersionId = currentLoaded?.activity.map.templateVersionId;
-  useEffect(() => {
-    if (!knownTemplateVersionId || !activeTemplateVersionId || isAccessLost) return;
-    if (knownTemplateVersionId !== activeTemplateVersionId && !mapRequest.current) {
-      expectedVersionRef.current = { mapId, versionId: knownTemplateVersionId };
-      setMapRetry(value => value + 1);
-    }
-  }, [knownTemplateVersionId, activeTemplateVersionId, mapId, isAccessLost]);
   const backgroundKey = userId && !isAccessLost && activeBackgroundRef && activeTemplateVersionId
     ? `${userId}:${teamId}:${eventId}:${mapId}:${activeTemplateVersionId}:${activeBackgroundRef.bucket}:${activeBackgroundRef.path}`
     : undefined;
@@ -334,7 +304,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
         return;
       }
       if (cause instanceof FieldMapVersionChangedError) {
-        expectedVersionRef.current = { mapId };
+        mapVersions.set(mapId, undefined);
         setMapRetry(value => value + 1);
         return;
       }
@@ -363,7 +333,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       setDirectoryRetry(value => value + 1);
       void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
     } else if (versionId !== currentVersion) {
-      expectedVersionRef.current = { mapId, versionId };
+      mapVersions.set(mapId, versionId);
       setMapRetry(value => value + 1);
     }
   });

@@ -115,10 +115,11 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
 }
 
 export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}, numbering?: NumberingRule) {
-  const [value, setValue] = useState(initial.code ?? '');
+  const [enteredValue, setValue] = useState(initial.code);
   const [chosen, setChosen] = useState(() => initial.boothId ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
   const [customCircleName, setCustomCircleName] = useState<{ key: string; value: string }>();
   const [confirmedName, setConfirmedName] = useState<string>();
+  const value = enteredValue ?? (chosen && hallBoothIndex(booths).byId.get(chosen.id)?.code) ?? '';
   const input = splitTaskEntryBoothInput(value);
   const candidates = useMemo(() => taskEntryBoothCandidates(booths, input.code, numbering), [booths, input.code, numbering]);
   const { joined: pair, joinedRequested, match } = candidates;

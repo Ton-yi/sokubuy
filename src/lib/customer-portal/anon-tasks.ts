@@ -174,6 +174,22 @@ function resolvePortalInitialDay(
   return firstHallDay !== undefined ? firstHallDay : (halls[0]?.day ?? days[0] ?? null);
 }
 
+// Concurrent reads share dictionary requests. Bound their lifetime independently of the calling poll.
+function fetchPortalBoothMaps(client: SupabaseClient, token: string, ids: string[]) {
+  return withFieldRequestDeadline(new AbortController().signal, async signal => {
+    const { data, error } = await client.rpc('customer_portal_map_booth_dictionary', {
+      p_token: token, p_map_ids: ids,
+    }).abortSignal(signal);
+    signal.throwIfAborted();
+    if (error?.code === '42501' && (error.message === 'Catalog is unavailable.' || error.message === 'Map is unavailable.')) {
+      // The link may still read tasks after a cutoff, policy change or map replacement.
+      throw new PortalDictionaryMismatch();
+    }
+    if (error) mapAnonPortalError(error, { operation: 'snapshot' });
+    return data;
+  });
+}
+
 export async function loadCustomerPortalSnapshot(
   client: SupabaseClient,
   token: string,
@@ -203,18 +219,6 @@ export async function loadCustomerPortalSnapshot(
       if (error) mapAnonPortalError(error, { operation: 'snapshot' });
       return decodePortalSnapshot(data);
     }
-    // A refresh cancels its own snapshot, but another poll may already be
-    // waiting for the same public map rows. Bound their shared request separately.
-    function fetchMaps(ids: string[]) {
-      return withFieldRequestDeadline(new AbortController().signal, async signal => {
-        const { data, error } = await client.rpc('customer_portal_map_booth_dictionary', {
-          ...args, p_map_ids: ids,
-        }).abortSignal(signal);
-        signal.throwIfAborted();
-        if (error) mapAnonPortalError(error, { operation: 'snapshot' });
-        return data;
-      });
-    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const { portal, tasks, catalog } = await snapshot('sparse');
       if (!catalog) return { portal, tasks, catalog: null };
@@ -231,7 +235,7 @@ export async function loadCustomerPortalSnapshot(
           ? new Set([...distinctDays].filter(day => day !== activeDay))
           : undefined;
         const dictionaries = catalog.canAdd
-          ? await loadPortalBoothDictionaries(eagerHalls, fetchMaps)
+          ? await loadPortalBoothDictionaries(eagerHalls, ids => fetchPortalBoothMaps(client, normalizedToken, ids))
           : new Map();
         deadline.throwIfAborted();
         const merged = mergePortalCatalog(catalog, dictionaries, deferDays ? { deferMissingDays: deferDays } : undefined);
@@ -286,17 +290,7 @@ export async function ensurePortalDayBoothDictionariesLoaded(
   if (!targetSparse.length) return catalog;
 
   const normalizedToken = normalizeTokenForRpc(token);
-  const fetchMaps = (ids: string[]) => withFieldRequestDeadline(new AbortController().signal, async reqSignal => {
-    const { data, error } = await client.rpc('customer_portal_map_booth_dictionary', {
-      p_token: normalizedToken,
-      p_map_ids: ids,
-    }).abortSignal(reqSignal);
-    reqSignal.throwIfAborted();
-    if (error) mapAnonPortalError(error, { operation: 'snapshot' });
-    return data;
-  });
-
-  const dictionaries = await loadPortalBoothDictionaries(targetSparse, fetchMaps);
+  const dictionaries = await loadPortalBoothDictionaries(targetSparse, ids => fetchPortalBoothMaps(client, normalizedToken, ids));
   signal.throwIfAborted();
 
   const nextHalls = catalog.halls.map(hall => {

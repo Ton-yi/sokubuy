@@ -40,11 +40,6 @@ export function boothDictionaryVersions() {
   return new Map([...hot].map(([id, value]) => [id, value.templateVersionId]));
 }
 
-export function peekHotBoothDictionary(mapId: string, templateVersionId: string): BoothDictionaryEntry | undefined {
-  const entry = hot.get(mapId);
-  return entry && entry.templateVersionId === templateVersionId ? entry : undefined;
-}
-
 function matches(value: BoothDictionaryEntry | undefined, request: DictionaryRequest): value is BoothDictionaryEntry {
   return value?.mapId === request.mapId && value.templateVersionId === request.templateVersionId
     && Array.isArray(value.booths) && value.booths.length === request.boothCount;

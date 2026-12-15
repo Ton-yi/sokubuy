@@ -9,7 +9,7 @@ import {
 } from '../../lib/map-editor-zoom.ts';
 import type { MapEditorChange, MapEditorTool } from '../MapTemplateEditor.tsx';
 import { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from '../MapDrawPreset.tsx';
-import type { MapCatalog } from '../../lib/map-management.ts';
+import type { MapAssetCapabilities, MapCatalog } from '../../lib/map-management.ts';
 import type { HallMapBackground } from '../../lib/cloud-map-drafts.ts';
 import { resolveImportedTemplateLocation } from '../../lib/map-draft-location.ts';
 import {
@@ -178,6 +178,9 @@ type MapFileActionsOptions = {
   operations: Pick<MapOperations,
     'setError' | 'setBusy' | 'busy' | 'syncing' | 'editingCell'>;
   activeDirectory: MapCatalog | undefined;
+  capabilities: Pick<MapAssetCapabilities, 'canEditTemplates' | 'canEditActivity'> | undefined;
+  eventId: string | undefined;
+  resetImportedActivityEditor: () => void;
   setMode: Dispatch<SetStateAction<Target>>;
   setLocation: Dispatch<SetStateAction<TemplateLocation | null>>;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
@@ -206,10 +209,10 @@ type MapFileActionsOptions = {
 };
 
 export function createMapFileActions({
-  canvas, operations, activeDirectory, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
+  canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
   workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
   setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-  createLocation, createName, createSplitNumbering, onImportInspected
+  createLocation, createName, createSplitNumbering, onImportInspected, eventId, resetImportedActivityEditor
 }: MapFileActionsOptions) {
   const {
     setError, setBusy, busy, syncing, editingCell
@@ -217,6 +220,10 @@ export function createMapFileActions({
   const {
     setTool, setMainMenuOpen, fitCanvas
   } = canvas;
+  const importTarget = workspaceOpen ? mode : 'template';
+  const canImport = importTarget === 'activity'
+    ? Boolean(capabilities?.canEditActivity && eventId && edit?.eventId === eventId && edit.revision > 0 && !edit.localOnly)
+    : Boolean(capabilities?.canEditTemplates);
   function newMap(target: Target, nextLocation: TemplateLocation | null, {
     title, image, libraryBackground, splitNumbering,
   }: { title?: string; image?: TemplateImage; libraryBackground?: HallMapBackground; splitNumbering?: SplitNumbering } = {}) {
@@ -259,10 +266,23 @@ export function createMapFileActions({
   }
 
   function openImportedInEditor(imported: { template: MapTemplateFile; image?: TemplateImage }, targetLocation: TemplateLocation | null) {
+    if (!canImport || locked || (!workspaceOpen && entryDisabled)) return;
+    if (importTarget === 'activity' && edit) {
+      // The saved draft ID binds its day and hall. A revision-zero activity save uses the event's default day.
+      autosaveBlockedFor.current = draftAutosaveKey(edit);
+      resetImportedActivityEditor();
+      setEdit({ ...edit, file: imported.template, image: imported.image, imageHash: undefined, imagePath: undefined,
+        liveDirty: false, dirty: true });
+      setLocation(edit.location ?? null);
+      setTool('select');
+      fitCanvas();
+      notify('已将文件载入当前活动草稿，核对内容并保存后将建立新版本。');
+      return;
+    }
     const synced = resolveImportedTemplateLocation(targetLocation, activeDirectory);
     const created = newEdit(imported.template, synced.location ?? undefined, imported.image);
     autosaveBlockedFor.current = synced.status === 'cleared' ? draftAutosaveKey(created) : null;
-    setMode('template');
+    setMode(importTarget);
     setLocation(synced.location);
     setEdit(created);
     if (synced.status === 'cleared') {
@@ -280,7 +300,7 @@ export function createMapFileActions({
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
-    if (!file || locked || (!workspaceOpen && entryDisabled)) return;
+    if (!file || !canImport || locked || (!workspaceOpen && entryDisabled)) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -338,6 +358,6 @@ export function createMapFileActions({
     finally { setBusy(false); }
   }
   return {
-    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor
+    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor, canImport
   };
 }

@@ -2,6 +2,7 @@ import { Dexie, type Table } from 'dexie';
 import { BOOTH_PREFIX_CHAR_CLASS, normalizeBoothCodeInput } from '../../domain/booths.ts';
 import type { NumberingRule } from '../../domain/types.ts';
 import { taskEntryBoothCandidates } from '../task-entry-booth.ts';
+import { CustomerPortalAccessError } from './errors.ts';
 import { asRecord, isNonNegativeSafeInt } from './codec.ts';
 import type {
   CustomerPortalCatalog, CustomerPortalCatalogBooth, CustomerPortalCatalogHall,
@@ -149,6 +150,11 @@ export async function loadPortalBoothDictionaries(
         const entry = entries.get(mapId);
         if (!matches(entry, hall)) throw new PortalDictionaryMismatch();
         result.set(mapId, entry);
+      }, cause => {
+        // A shared RPC authenticates the caller that started it. A waiting
+        // link must confirm its own access before invalidating its session.
+        if (cause instanceof CustomerPortalAccessError) throw new PortalDictionaryMismatch();
+        throw cause;
       }));
     }
   }

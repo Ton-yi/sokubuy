@@ -1,6 +1,6 @@
 import { checkHeicExtents, hasHeicHeader, readRasterHeader } from './raster-header.ts';
 import { prepareUploadImage } from './upload-image.ts';
-import { createZipArchive, isZipMagic, readZipArchive } from './zip-container.ts';
+import { createZipArchive, isZipMagic, readZipArchive, type ZipArchiveReadEntry } from './zip-container.ts';
 import { MAP_IMAGE_MAX_EDGE, MAP_IMAGE_MAX_LONG_EDGE, MAP_IMAGE_MAX_PIXELS, serializeMapTemplateFile, validMapImageSize, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 
 export type TemplateImage = { blob: Blob; name: string; width: number; height: number };
@@ -103,6 +103,14 @@ type ZipPackageManifest = {
   image?: { path?: unknown; type?: unknown; name?: unknown } | null;
 };
 
+function findPackageFile(entries: Map<string, ZipArchiveReadEntry>, name: string) {
+  const root = entries.get(name);
+  if (root) return root;
+  const matches = [...entries.values()].filter(entry => entry.name.endsWith('/' + name));
+  if (matches.length > 1) throw new Error(`ZIP 模板包含多份 ${name}，请每次导入一个模板。`);
+  return matches[0];
+}
+
 async function readZipTemplateImport(
   bytes: Uint8Array,
   includeImage: boolean | 'auto',
@@ -115,7 +123,8 @@ async function readZipTemplateImport(
   });
 
   let manifest: ZipPackageManifest | undefined;
-  const manifestEntry = entries.get('manifest.json');
+  const manifestEntry = entries.has('template.json') ? entries.get('manifest.json') : findPackageFile(entries, 'manifest.json');
+  const packageDir = manifestEntry?.name.slice(0, -'manifest.json'.length) ?? '';
   if (manifestEntry) {
     if (manifestEntry.data.byteLength > 64 * 1024) throw new Error('模板包清单文件过大。');
     try {
@@ -123,17 +132,17 @@ async function readZipTemplateImport(
     } catch {
       throw new Error('无法读取模板包清单文件，请检查 ZIP 内容。');
     }
-    if (manifest?.format !== undefined && manifest.format !== zipPackageFormat) {
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('模板包清单无效。');
+    if (manifest.format !== undefined && manifest.format !== zipPackageFormat) {
       throw new Error('不支持的模板包版本格式。');
     }
   }
 
-  const templatePath = typeof manifest?.template === 'string' && manifest.template.trim()
-    ? manifest.template.trim()
-    : 'template.json';
-  const templateEntry = entries.get(templatePath)
-    ?? [...entries.values()].find(entry => entry.name.endsWith('/template.json') || entry.name === 'template.json');
-  if (!templateEntry) throw new Error('ZIP 模板包缺少 template.json 文件。');
+  const templatePath = manifest?.template ?? 'template.json';
+  const templateEntry = manifest
+    ? typeof templatePath === 'string' && entries.get(packageDir + templatePath.trim())
+    : findPackageFile(entries, 'template.json');
+  if (!templateEntry) throw new Error('ZIP 模板包缺少指定的模板 JSON 文件。');
   if (templateEntry.data.byteLength > maxTemplateBytes) throw new Error('地图模板不能超过 2 MiB。');
 
   let template: unknown;
@@ -146,20 +155,25 @@ async function readZipTemplateImport(
 
   if (includeImage === false) return { template, sourceFormat: 'zip' };
 
-  const manifestImagePath = typeof manifest?.image?.path === 'string' ? manifest.image.path : undefined;
+  const manifestImagePath = typeof manifest?.image?.path === 'string' ? manifest.image.path.trim() : undefined;
+  if (manifest?.image != null && !manifestImagePath) throw new Error('模板包缺少有效的底图路径。');
   const manifestImageType = typeof manifest?.image?.type === 'string' ? manifest.image.type : undefined;
   const manifestImageName = typeof manifest?.image?.name === 'string' && manifest.image.name.trim()
     ? manifest.image.name.trim()
     : undefined;
-  const rasterEntries = [...entries.values()].filter(entry => entry.name !== templateEntry.name && isRasterEntryName(entry.name));
-  const imageEntry = manifestImagePath
-    ? entries.get(manifestImagePath)
-    : rasterEntries.length === 1
-      ? rasterEntries[0]
-      : rasterEntries.find(entry => /(?:^|\/)background\./iu.test(entry.name));
+  let imageEntry: ZipArchiveReadEntry | undefined;
+  if (manifestImagePath) {
+    imageEntry = entries.get(packageDir + manifestImagePath);
+  } else if (manifest?.image !== null) {
+    const directory = manifestEntry ? packageDir : templateEntry.name.slice(0, templateEntry.name.lastIndexOf('/') + 1);
+    const rasters = [...entries.values()].filter(entry => entry.name.startsWith(directory) && isRasterEntryName(entry.name));
+    const candidates = rasters.length <= 1 ? rasters : rasters.filter(entry => /(?:^|\/)background\./iu.test(entry.name));
+    if (rasters.length > 1 && candidates.length !== 1) throw new Error('ZIP 模板包包含多张图片，请在清单中指定底图。');
+    imageEntry = candidates[0];
+  }
 
   if (!imageEntry) {
-    if (includeImage === true) throw new Error('模板包缺少有效的底图信息。');
+    if (manifestImagePath || includeImage === true) throw new Error('模板包缺少有效的底图信息。');
     return { template, sourceFormat: 'zip' };
   }
   if (!template.background || imageEntry.data.byteLength < 1 || imageEntry.data.byteLength > MAP_IMAGE_MAX_BYTES) {

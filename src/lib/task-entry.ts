@@ -64,6 +64,8 @@ export type LoadTaskEntryCatalogOptions = {
   activeDay?: string | null;
   /** When true, eagerly hydrates every day in one batch (legacy behavior). Defaults to false. */
   loadAllDays?: boolean;
+  /** Restrict dictionary hydration to these published maps for a scoped workbench operation. */
+  mapIds?: ReadonlySet<string>;
 };
 
 export type TaskEntryCatalog = {
@@ -223,8 +225,12 @@ async function loadSparse(
   signal: AbortSignal,
   options?: LoadTaskEntryCatalogOptions,
 ): Promise<TaskEntryCatalog> {
-  const sparse: SparseTaskEntryCatalog = await readEntryRpc(scope, 'task_entry_catalog_sparse', signal);
-  checkCatalog(sparse);
+  const response: SparseTaskEntryCatalog = await readEntryRpc(scope, 'task_entry_catalog_sparse', signal);
+  checkCatalog(response);
+  const selected = options?.mapIds;
+  const sparse = selected
+    ? { ...response, halls: response.halls.filter(hall => hall.mapId && selected.has(hall.mapId)) }
+    : response;
   const distinctHallDays = new Set(sparse.halls.map(hall => hall.day));
   const eagerAll = Boolean(options?.loadAllDays) || distinctHallDays.size <= 1;
   const activeDay = eagerAll ? null : resolveInitialActiveDay(sparse, options?.activeDay);
@@ -369,8 +375,12 @@ export function mergeHydratedDayIntoCatalog(
   current: TaskEntryCatalog,
   hydrated: TaskEntryCatalog,
   day: string | null,
+  base?: TaskEntryCatalog,
 ): TaskEntryCatalog {
-  if (current === hydrated) return hydrated;
+  // Local task patches and day hydrations retain the immutable days array. Each
+  // full RPC snapshot decodes its own array, even when its dates are identical.
+  if (base && current.days !== base.days) return current;
+  if (current === hydrated || current === base || (base && hydrated.days !== base.days)) return hydrated;
   const hydratedByKey = new Map(
     hydrated.halls
       .filter(hall => hall.day === day && hall.boothsLoaded !== false)

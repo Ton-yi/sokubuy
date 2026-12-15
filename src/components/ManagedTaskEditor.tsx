@@ -79,7 +79,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
   const day = selectedDay === undefined ? sourceDay : selectedDay;
   useEffect(() => {
     onEnsureDayLoaded?.(day);
-  }, [day, onEnsureDayLoaded]);
+  }, [catalog, day, onEnsureDayLoaded]);
   const halls = catalog?.halls.filter(hall => hall.day === day) ?? [];
   const hall = halls.find(item => item.id === (selectedHall ?? sourceHall?.id))
     ?? halls.find(item => item.name === row.hallName && item.venueName === row.venueName)

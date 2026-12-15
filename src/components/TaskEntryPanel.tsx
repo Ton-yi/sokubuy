@@ -227,7 +227,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     : firstHall ? firstHall.day : catalog.days[Math.max(0, firstOpenDay)] ?? null);
   useEffect(() => {
     onEnsureDayLoaded?.(day);
-  }, [day, onEnsureDayLoaded]);
+  }, [catalog, day, onEnsureDayLoaded]);
   const halls = catalog.halls.filter(hall => hall.day === day);
   const [hallId, setHallId] = useState(firstHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
   const hall = halls.find(current => current.id === hallId);
@@ -236,7 +236,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const firstBooth = initialLocation?.booth;
   const boothField = useTaskBoothInput(hall?.booths, {
     code: initialJoinedBoothCode ?? firstBooth?.code,
-    boothId: firstBooth?.id,
+    boothId: initialBoothId,
     partnerId: initialJoinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   }, undefined, hall?.numbering);
   const { booth, joined: joinedMatch, selected: selectedBooth, boothName, existingBoothName,
@@ -479,7 +479,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       } else if (resolved.hallId) {
         setDay(resolved.day);
         setHallId(resolved.hallId);
-        boothField.reset();
+        boothField.reset(resolved.boothCode ?? '');
         if (payload.boothCode) {
           notices.push(`AI 识别到摊位「${payload.boothCode}」，未在当前地图中匹配，请手动核对摊位号。`);
         }

@@ -84,7 +84,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const ensureDayLoaded = actions.ensureDayLoaded;
   useEffect(() => {
     ensureDayLoaded?.(day);
-  }, [day, ensureDayLoaded]);
+  }, [catalog, day, ensureDayLoaded]);
   const halls = useMemo(() => [...(catalog.byDay.get(day) ?? [])]
     .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)), [catalog, day]);
   const [hallId, setHallId] = useState(() => savedSession ? savedSession.hallId

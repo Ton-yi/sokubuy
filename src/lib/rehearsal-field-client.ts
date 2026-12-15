@@ -3225,10 +3225,12 @@ export function createRehearsalSupabaseClient(options?: {
           event_id: meta.eventId,
           name: h.mapName,
           event_day: h.eventDay,
+          created_at: h.map.createdAt,
+          event: { name: meta.eventName },
           template_version_id: h.templateVersionId,
           background: null,
           hall: h.row.hall,
-          template: h.row.template ? { ...h.row.template, background: null } : { version: 1, background: null },
+          template: { version: 1, ...h.row.template, template_id: h.templateId, background: null },
         })),
         error: null,
       };

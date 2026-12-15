@@ -14,6 +14,7 @@ type Props = {
   busy: boolean;
   /** Team-library write permission; without it only "open in editor" stays available. */
   canSaveDirect: boolean;
+  activityEditorLabel?: string;
   error?: string;
   onSaveDirect: (imported: ImportedTemplatePayload, location: TemplateLocation | null, name: string, attemptKey: string) => void | Promise<unknown>;
   onOpenEditor: (imported: ImportedTemplatePayload, location: TemplateLocation | null, name: string) => void;
@@ -31,7 +32,7 @@ const formatBadges: Record<InspectedTemplateImport['sourceFormat'], string> = {
  * pick the owning venue/hall (or keep it unassigned), then save directly or continue in the editor.
  */
 export default function ImportTemplateDialog({
-  inspected, defaultLocation, pickerProps, busy, canSaveDirect, error, onSaveDirect, onOpenEditor, onClose,
+  inspected, defaultLocation, pickerProps, busy, canSaveDirect, activityEditorLabel, error, onSaveDirect, onOpenEditor, onClose,
 }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -123,8 +124,8 @@ export default function ImportTemplateDialog({
       </div>
     </section>
 
-    <fieldset className="map-import-location" disabled={busy}>
-      <legend>归属会场与展厅</legend>
+    {(!activityEditorLabel || canSaveDirect) && <fieldset className="map-import-location" disabled={busy}>
+      <legend>{activityEditorLabel ? '直接保存至团队模板库的位置' : '归属会场与展厅'}</legend>
       <div className="map-import-segment" role="radiogroup" aria-label="归属方式">
         <button type="button" role="radio" aria-checked={target === 'assign'} onClick={() => setTarget('assign')}>分配到展厅</button>
         <button type="button" role="radio" aria-checked={target === 'unassigned'} onClick={() => setTarget('unassigned')}>暂不分配（存至未分配模板）</button>
@@ -133,15 +134,15 @@ export default function ImportTemplateDialog({
         ? <TemplateVenuePicker {...pickerProps} value={location} onChange={setLocation} disabled={busy} />
         : <p className="map-import-hint">模板将保存到「未分配模板」，之后可在模板卡片上分配到展厅。</p>}
       {needsLocation && <p className="map-import-hint" role="status">请选择会场与展厅，或改选「暂不分配」。</p>}
-    </fieldset>
+    </fieldset>}
 
-    {!canSaveDirect && <p className="map-import-hint">当前账号无权直接保存团队模板，可先打开编辑器核对内容。</p>}
+    {activityEditorLabel && <p className="map-import-hint">文件将载入「{activityEditorLabel}」的活动草稿。打开编辑器后，请核对内容并保存。</p>}
     {error && <p className="environment-error" role="alert">{error}</p>}
 
     <div className="map-workspace-apply-actions map-import-actions">
       <button type="button" className="secondary" disabled={busy || !trimmedName}
         onClick={openEditor}>
-        <PencilRuler size={16} aria-hidden="true" />导入并打开编辑器
+        <PencilRuler size={16} aria-hidden="true" />{activityEditorLabel ? '载入当前活动草稿' : '导入并打开编辑器'}
       </button>
       <button type="button" className="primary" disabled={busy || !canSaveDirect || !trimmedName || needsLocation}
         onClick={() => void saveDirect().catch(() => {})}>

@@ -2,7 +2,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { MapTemplateFile } from '../../domain/map-template-file.ts';
 import {
-  draftCellCount, loadCloudMapDraftFile, loadCloudMapDraftImage, saveCloudMapDraft, type CloudMapDraft,
+  CloudMapDraftConflict, draftCellCount, loadCloudMapDraftFile, loadCloudMapDraftImage, saveCloudMapDraft, type CloudMapDraft,
 } from '../../lib/cloud-map-drafts.ts';
 import {
   loadEventMapBackgroundReference, MapReplacementSourceMissingError, previewEventMapReplacement, replaceEventMap,
@@ -14,11 +14,10 @@ import {
 } from '../../lib/map-management.ts';
 import { ensureActivityMapTemplate } from '../../lib/map-library-decouple.ts';
 import {
-  executeMultiDayTeamTemplateApply, findTemplateBoothCodeConflicts, formatMultiDayConflicts,
+  executeMultiDayTeamTemplateApply, formatMultiDayConflicts, loadMultiDayBoothConflicts,
   syncActivityDraftAcrossDays, type MultiDayActivitySyncResult, type MultiDayConflict,
   type MultiDayTeamApplyResult, type NumberedEventDay,
 } from '../../lib/map-multiday.ts';
-import { mapRequestBearer } from '../../lib/map-request-auth.ts';
 import type { TemplateImage } from '../../lib/map-template-package.ts';
 import {
   prepareActivityTemplateForHall, saveImportedTemplateDirectly,
@@ -127,32 +126,6 @@ export function createMapWorkbenchExtraActions({
     });
   }
 
-  async function loadActiveBoothCodesByMapId(signal: AbortSignal): Promise<Map<string, string[]> | null> {
-    if (!eventId) return null;
-    try {
-      const bearer = await mapRequestBearer(client, userId, signal);
-      const { data, error } = await client.rpc('task_entry_catalog_sparse', {
-        p_team_id: teamId, p_event_id: eventId,
-      }).setHeader('Authorization', bearer).abortSignal(signal);
-      if (error || !data || typeof data !== 'object' || !Array.isArray((data as { halls?: unknown }).halls)) return null;
-      const byMap = new Map<string, string[]>();
-      for (const hall of (data as { halls: { mapId?: unknown; activeBooths?: unknown }[] }).halls) {
-        if (typeof hall.mapId !== 'string' || !Array.isArray(hall.activeBooths)) continue;
-        const codes: string[] = [];
-        for (const booth of hall.activeBooths as { code?: unknown; hasIndependentTasks?: unknown; joinedBooth?: { hasTasks?: unknown; boothCodes?: unknown } }[]) {
-          if (booth.hasIndependentTasks && typeof booth.code === 'string') codes.push(booth.code);
-          if (booth.joinedBooth?.hasTasks && Array.isArray(booth.joinedBooth.boothCodes)) {
-            for (const c of booth.joinedBooth.boothCodes) if (typeof c === 'string') codes.push(c);
-          }
-        }
-        if (codes.length) byMap.set(hall.mapId, codes);
-      }
-      return byMap;
-    } catch {
-      return null;
-    }
-  }
-
   async function prepareManagedActivityTemplate(
     template: CloudMapDraft,
     hall: HallRow,
@@ -236,18 +209,8 @@ export function createMapWorkbenchExtraActions({
     if (template.hallId !== hall.id) {
       const preflightConflicts = await managementMutation(async signal => {
         const full = await ensureFullCloudDraft(template, signal);
-        const byMap = await loadActiveBoothCodesByMapId(signal);
-        if (!byMap) return [] as MultiDayConflict[];
-        const found: MultiDayConflict[] = [];
-        for (const dayItem of targetDays) {
-          const liveMap = activityMaps.find(row => row.hall?.id === hall.id && (row.event_day ?? null) === dayItem.date);
-          if (!liveMap) continue;
-          const activeCodes = byMap.get(liveMap.id);
-          if (!activeCodes?.length) continue;
-          const blocked = findTemplateBoothCodeConflicts(full.file, activeCodes);
-          if (blocked.length > 0) found.push({ day: dayItem.date, dayNumber: dayItem.number, mapId: liveMap.id, blocked });
-        }
-        return found;
+        return loadMultiDayBoothConflicts({ client, teamId, eventId, userId }, full.file,
+          hall.id, targetDays, activityMaps, signal);
       });
       if (preflightConflicts.length > 0) {
         return { ok: false, conflicts: preflightConflicts };
@@ -327,7 +290,13 @@ export function createMapWorkbenchExtraActions({
 
     return managementMutation(async signal => {
       const fullSource = await ensureFullCloudDraft(sourceDraft, signal);
-      const activeBoothCodesByMap = await loadActiveBoothCodesByMapId(signal);
+      const conflicts = await loadMultiDayBoothConflicts({ client, teamId, eventId, userId }, fullSource.file,
+        hall.id, targetDays, hallPublishedMaps, signal);
+      if (conflicts.length) return { ok: false as const, conflicts };
+      const staged: { day: string; original: CloudMapDraft; revision: number }[] = [];
+      const showDraft = (saved: CloudMapDraft) => setDrafts(current => current
+        ? { ...current, activity: [saved, ...current.activity.filter(row => row.id !== saved.id)] }
+        : current);
       let lastPublishedMapId: string | undefined;
       let mutated = false;
       try {
@@ -336,9 +305,6 @@ export function createMapWorkbenchExtraActions({
           targetDays,
           sourceDraft: fullSource,
           publishedMaps: hallPublishedMaps,
-          preflightDay: activeBoothCodesByMap
-            ? async (_day, map) => findTemplateBoothCodeConflicts(fullSource.file, activeBoothCodesByMap.get(map.id) ?? [])
-            : undefined,
           prepareTargetDraft: async (day, liveMap) => {
             mutated = true;
             const existingConfig = configurations.find(row => row.hall.id === hall.id && row.eventDay === day);
@@ -362,7 +328,8 @@ export function createMapWorkbenchExtraActions({
               if (!ensured.draft) throw new Error(`无法读取 ${day} 的活动独立副本，请刷新重试。`);
               updateConfiguration(ensured);
               targetDraft = ensured.draft;
-            } else if (targetDraft.fileSummaryOnly) {
+            }
+            if (targetDraft.fileSummaryOnly) {
               targetDraft = await loadCloudMapDraftFile(client, activityCloudScope, targetDraft.id, targetDraft.revision, signal);
             }
             const saveKey = `sync-save:${eventId}:${day}:${targetDraft.id}:${targetDraft.revision}:${fullSource.id}:${fullSource.revision}`;
@@ -376,10 +343,9 @@ export function createMapWorkbenchExtraActions({
               imagePath: fullSource.imagePath,
               operationId: stableManagementOperation(saveKey),
             }, signal);
+            staged.push({ day, original: targetDraft, revision: saved.revision });
             managementAttempts.current.delete(saveKey);
-            setDrafts(current => current
-              ? { ...current, activity: [saved, ...current.activity.filter(row => row.id !== saved.id)] }
-              : current);
+            showDraft(saved);
             return saved;
           },
           previewReplacement: (_day, map, draft) => previewEventMapReplacement(client, {
@@ -393,7 +359,30 @@ export function createMapWorkbenchExtraActions({
             lastPublishedMapId = replaced.id;
           },
         });
-        if (!result.ok) return result;
+        if (!result.ok) {
+          // A blocked preview guarantees no live replacement was attempted. Restore only
+          // acknowledged draft saves, using their revisions so another edit always wins.
+          const warnings: string[] = [];
+          for (const { day, original, revision } of staged) {
+            const restoreKey = `sync-restore:${eventId}:${day}:${original.id}:${revision}`;
+            try {
+              const restored = await saveCloudMapDraft(client, activityCloudScope, {
+                id: original.id, revision, file: original.file, location: original.location,
+                imageHash: original.imageHash, imagePath: original.imagePath,
+                image: original.imageHash ? undefined : original.image,
+                operationId: stableManagementOperation(restoreKey),
+              }, signal);
+              managementAttempts.current.delete(restoreKey);
+              showDraft(restored);
+            } catch (cause) {
+              warnings.push(cause instanceof CloudMapDraftConflict
+                ? `${day} 的草稿已有新版本，已保留最新修改。`
+                : `${day} 的草稿还原结果尚未确认，请重新读取版本记录。`);
+            }
+          }
+          if (warnings.length) throw new Error([formatSyncConflictNotice(result), ...warnings].join('\n'));
+          return result;
+        }
         if (lastPublishedMapId) onMapApplied(eventId, lastPublishedMapId);
         const count = result.updatedDays.length;
         notify(`已将「${fullSource.file.name}」同步更新至「${hall.name}」的 ${count} 个举办日。`);

@@ -68,7 +68,7 @@ export function applyPortalDemandAi(
       targetChanged = resolved.hallId !== hallId || resolved.day !== day || Boolean(field.booth);
       setDay(resolved.day);
       setHallId(resolved.hallId);
-      field.reset();
+      field.reset(resolved.boothCode ?? '');
       if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动核对摊位编号。`);
     } else if (resolved.day !== null && dayOptions.includes(resolved.day)) {
       const nextHalls = catalog.byDay.get(resolved.day) ?? [];

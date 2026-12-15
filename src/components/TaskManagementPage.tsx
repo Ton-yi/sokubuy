@@ -53,7 +53,7 @@ import TweetAiConfirmModal from './TweetAiConfirmModal.tsx';
 import TaskManagementGroups, { collectDesktopCollapsibleGroups } from './TaskManagementGroups.tsx';
 import { TaskManagementMobileList, TaskManagementMobileSheet } from './TaskManagementMobileShell.tsx';
 import {
-  detailTabLabels, subPageLabels, getLocalStorage, statusLabels, yen, dayLabel, AssignmentEditor,
+  detailTabLabels, subPageLabels, noDay, getLocalStorage, statusLabels, yen, dayLabel, AssignmentEditor,
   TaskSelectionCheck, DetailHeader, TaskReviewSummary, type TaskManagementSubPage, type DetailTab, type Editor,
   type EntryTarget, type EntryContext,
 } from './task-management/TaskManagementViews.tsx';
@@ -157,12 +157,11 @@ function ManagementWorkspace({
 
   const tasksLifetimeRef = useRef<AbortController>(undefined);
   const catalogLifetimeRef = useRef<AbortController>(undefined);
-  const dayLoadInFlightRef = useRef<{ day: string | null; controller: AbortController }>(undefined);
+  const dayRequests = useRef(new Map<string | null, { days: TaskEntryCatalog['days']; controller: AbortController }>());
   const catalogRef = useRef<TaskEntryCatalog | undefined>(catalog);
   catalogRef.current = catalog;
   const catalogBaselineTasksRef = useRef<ManagedTask[] | undefined>(undefined);
-  const activeDayRef = useRef<string | undefined>(externalDay);
-  activeDayRef.current = externalDay;
+  const activeDayRef = useRef<string | null | undefined>(externalDay);
   const latestTasks = useRef<ManagedTask[]>(undefined);
   const coordinator = useMemo(() => createTaskRefreshCoordinator({
     catalogFromTasks: true,
@@ -204,7 +203,7 @@ function ManagementWorkspace({
       const { signal } = controller;
       try {
         const result = await withFieldRequestDeadline(signal, deadline =>
-          loadTaskEntryCatalog({ client, teamId, eventId, userId }, deadline, { activeDay: activeDayRef.current || undefined }));
+          loadTaskEntryCatalog({ client, teamId, eventId, userId }, deadline, { activeDay: activeDayRef.current }));
         if (signal.aborted) return;
         const latest = latestTasks.current;
         catalogBaselineTasksRef.current = baseline;
@@ -224,17 +223,18 @@ function ManagementWorkspace({
   const ensureCatalogDayLoaded = useCallback((targetDay: string | null) => {
     const baseCatalog = catalogRef.current;
     if (!baseCatalog || isTaskEntryCatalogDayLoaded(baseCatalog, targetDay)) return;
-    if (dayLoadInFlightRef.current?.day === targetDay) return;
-    dayLoadInFlightRef.current?.controller.abort();
+    const previous = dayRequests.current.get(targetDay);
+    if (previous?.days === baseCatalog.days) return;
+    previous?.controller.abort();
     const controller = new AbortController();
-    dayLoadInFlightRef.current = { day: targetDay, controller };
+    dayRequests.current.set(targetDay, { days: baseCatalog.days, controller });
     void withFieldRequestDeadline(controller.signal, deadline =>
       ensureDayBoothDictionariesLoaded(baseCatalog, { client, teamId, eventId, userId }, targetDay, deadline))
       .then(hydrated => {
         if (controller.signal.aborted || hydrated === baseCatalog) return;
         setCatalog(current => {
           if (!current) return current;
-          const merged = mergeHydratedDayIntoCatalog(current, hydrated, targetDay);
+          const merged = mergeHydratedDayIntoCatalog(current, hydrated, targetDay, baseCatalog);
           if (merged === current) return current;
           const baseline = catalogBaselineTasksRef.current;
           const latest = latestTasks.current;
@@ -242,18 +242,18 @@ function ManagementWorkspace({
         });
       })
       .catch(cause => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && catalogRef.current?.days === baseCatalog.days) {
           setCatalogError(cause instanceof Error ? cause.message : '暂时无法读取当天摊位字典。');
         }
       })
       .finally(() => {
-        if (dayLoadInFlightRef.current?.controller === controller) dayLoadInFlightRef.current = undefined;
+        if (dayRequests.current.get(targetDay)?.controller === controller) dayRequests.current.delete(targetDay);
       });
   }, [client, teamId, eventId, userId]);
 
   useEffect(() => () => {
-    dayLoadInFlightRef.current?.controller.abort();
-    dayLoadInFlightRef.current = undefined;
+    for (const request of dayRequests.current.values()) request.controller.abort();
+    dayRequests.current.clear();
   }, [client, teamId, eventId, userId]);
 
   useEffect(() => {
@@ -326,10 +326,16 @@ function ManagementWorkspace({
     day, clearFilters, setDay, setHalls, priorityMode, customerTaskCounts, getExtraBoothProducts, rosters,
     commentSearch, filterControls, memberNames
   } = list;
-  activeDayRef.current = day || externalDay;
+  const filterDay = day || externalDay;
+  activeDayRef.current = filterDay === noDay ? null : filterDay;
   useEffect(() => {
-    if (catalog && day) ensureCatalogDayLoaded(day);
+    if (catalog && day) ensureCatalogDayLoaded(day === noDay ? null : day);
   }, [catalog, day, ensureCatalogDayLoaded]);
+  const boothEditorRow = editor === 'booth' ? editingBoothTasks[0]?.row : undefined;
+  const boothEditorDay = boothEditorRow ? boothEditorRow.eventDay ?? null : undefined;
+  useEffect(() => {
+    if (catalog && boothEditorDay !== undefined) ensureCatalogDayLoaded(boothEditorDay);
+  }, [catalog, boothEditorDay, ensureCatalogDayLoaded]);
   const current = activeId === null ? undefined : tasks.find(task => task.row.taskId === activeId) ?? displayed[0];
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));

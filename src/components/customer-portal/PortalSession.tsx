@@ -6,6 +6,7 @@ import {
   isCustomerPortalDemandImagePath, signCustomerPortalDemandImages, getCustomerPortalAnonClient,
   loadCustomerPortalSnapshot, parseCustomerPortalHash, type CustomerPortalSnapshot,
 } from '../../lib/customer-portal.ts';
+import { PortalDictionaryMismatch } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import type {
   DemandImageDraft, PortalImagePreviewItem, SignedDemandImageEntry,
 } from '../PortalDemandImages.tsx';
@@ -93,6 +94,22 @@ export function usePortalSessionData(
     });
   }
 
+  const invalidateSession = useCallback(() => {
+    loadRequest.current?.abort();
+    dayLoadRequest.current?.abort();
+    setSnapshot(undefined);
+    setPanel({ kind: 'none' });
+    editSessions.current.clear();
+    clearAddSessionsWithRevoke(addSessions.current);
+    editDrafts.current.clear();
+    addDrafts.current.clear();
+    for (const controller of signControllersRef.current) controller.abort();
+    setLightbox(null);
+    dirtyRef.current = false;
+    setDirty(false);
+    setPhase('invalid');
+  }, [setPanel, dirtyRef, setDirty]);
+
   const load = useCallback(async (): Promise<CustomerPortalSnapshot | null> => {
     if (!token) { setPhase('invalid'); return null; }
     if (!client) { setPhase(previous => previous === 'ready' ? previous : 'unavailable'); return null; }
@@ -114,17 +131,7 @@ export function usePortalSessionData(
     } catch (cause) {
       if (request.signal.aborted || seq !== loadSeq.current) return null;
       if (cause instanceof CustomerPortalAccessError) {
-        setSnapshot(undefined);
-        setPanel({ kind: 'none' });
-        editSessions.current.clear();
-        clearAddSessionsWithRevoke(addSessions.current);
-        editDrafts.current.clear();
-        addDrafts.current.clear();
-        for (const controller of signControllersRef.current) controller.abort();
-        setLightbox(null);
-        dirtyRef.current = false;
-        setDirty(false);
-        setPhase('invalid');
+        invalidateSession();
         return null;
       }
       setRefreshError(cause instanceof Error ? cause.message : '暂时无法读取客户清单，请稍后刷新重试。');
@@ -133,7 +140,7 @@ export function usePortalSessionData(
     } finally {
       if (seq === loadSeq.current) setRefreshing(false);
     }
-  }, [client, token]);
+  }, [client, token, invalidateSession]);
 
   const ensureSignedUrls = useCallback(async (paths: readonly string[], force = false) => {
     if (!client || !token) return;
@@ -274,10 +281,13 @@ export function usePortalSessionData(
         if (request.signal.aborted || updated === baseCatalog) return;
         setSnapshot(prev => (prev && prev.catalog === baseCatalog ? { ...prev, catalog: updated } : prev));
       })
-      .catch(() => {
-        // Keep current snapshot usable; retry triggers naturally on day switch or reload.
+      .catch(cause => {
+        if (request.signal.aborted || snapshotRef.current?.catalog !== baseCatalog) return;
+        if (cause instanceof CustomerPortalAccessError) invalidateSession();
+        else if (cause instanceof PortalDictionaryMismatch) void load();
+        else setRefreshError(cause instanceof Error ? cause.message : '暂时无法读取当天摊位字典，请刷新重试。');
       });
-  }, [client, token]);
+  }, [client, token, invalidateSession, load]);
 
   useEffect(() => () => { dayLoadRequest.current?.abort(); }, [client, token]);
 

@@ -13,14 +13,18 @@ import { readCloudRows } from './cloud-rows.ts';
 import { orderFieldEventMaps } from './field-event-menu.ts';
 import type { TemplateImage } from './map-template-package.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import { DictionaryMismatch, loadBoothDictionaries } from './map-booth-dictionary-cache.ts';
 
 export type EventMapRow = {
   id: string;
   name: string;
   event_day?: string | null;
   template_version_id?: string;
+  template_content_hash?: string;
+  created_at?: string;
+  event?: { name: string } | null;
   hall: { id: string; name: string; venue: { id: string; name: string } | null } | null;
-  template: { version: number } | null;
+  template: { version: number; template_id?: string } | null;
 };
 
 export type EventBoothRow = { id: string; code: string; geometry: BoothHitArea & { rotation?: number } };
@@ -111,10 +115,13 @@ export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.f
   return ordered.find(map => map.event_day === day) ?? ordered[0];
 }
 
-export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal): Promise<EventMapRow[]> {
+export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal, includeFieldMetadata = false): Promise<EventMapRow[]> {
+  const columns = includeFieldMetadata
+    ? 'id,name,event_day,template_version_id,template_content_hash,created_at,event:events(name),hall:halls(id,name,venue:venues(id,name)),template:template_versions(version,template_id)'
+    : 'id,name,event_day,template_version_id,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)';
   return readCloudRows(async (from, to) => {
     const result = await client.from('event_maps')
-      .select('id,name,event_day,template_version_id,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
+      .select(columns, { count: 'exact' })
       .eq('team_id', teamId).eq('event_id', eventId)
       .order('name').order('id').range(from, to).abortSignal(signal)
       .overrideTypes<EventMapRow[], { merge: false }>();
@@ -960,7 +967,60 @@ export type LoadEventFieldMapOptions = {
   bypassCache?: boolean;
   /** Optional per-day target metadata + booth IDs enabling zero-RPC local assembly from a shared templateVersionId skeleton. */
   skeletonAssembly?: EventMapSkeletonAssembly;
+  fieldDirectory?: readonly EventMapRow[];
 };
+
+async function resolveFieldMapSkeleton(
+  client: SupabaseClient, key: EventMapGeometryCacheKey, signal: AbortSignal,
+  options: LoadEventFieldMapOptions, store: EventMapGeometryCacheStore,
+) {
+  const { userId, teamId, eventId, mapId, templateVersionId } = key;
+  const read = (version: string) => readEventMapGeometrySkeletonCache({ userId, teamId, templateVersionId: version }, store);
+  if (options.skeletonAssembly) {
+    const skeleton = await read(templateVersionId);
+    return skeleton && { skeleton, assembly: options.skeletonAssembly };
+  }
+  const rows = options.fieldDirectory;
+  const target = rows?.find(row => row.id === mapId && row.template_version_id === templateVersionId);
+  if (!rows || !target?.hall || !target.event?.name || !target.created_at) return;
+  const versions = new Set([templateVersionId]);
+  // Each daily publication creates a fresh version, even for byte-identical snapshots.
+  if (target.template?.template_id && /^[a-f0-9]{64}$/.test(target.template_content_hash ?? '')) {
+    for (const row of rows) {
+      if (row.template_content_hash === target.template_content_hash && row.template_version_id) versions.add(row.template_version_id);
+    }
+  }
+  for (const version of versions) {
+    const skeleton = await read(version);
+    signal.throwIfAborted();
+    if (!skeleton) continue;
+    try {
+      const entries = await loadBoothDictionaries([{ mapId, templateVersionId, boothCount: skeleton.units.length }],
+        JSON.stringify([userId, teamId, eventId]), signal, async ids => {
+          const { data, error } = await client.rpc('get_event_map_booth_dictionary', {
+            p_team_id: teamId, p_event_id: eventId, p_map_ids: ids,
+          }).abortSignal(signal);
+          if (error?.code === '42501') throw new FieldMapUnavailableError();
+          if (error && !isMissingRpcError(error)) throw error;
+          if (!Array.isArray(data)) throw new DictionaryMismatch();
+          return data;
+        });
+      const dictionary = entries.get(mapId);
+      if (!dictionary) return;
+      const assembly: EventMapSkeletonAssembly = {
+        hallId: target.hall.id, name: target.name, createdAt: target.created_at,
+        eventDay: target.event_day ?? null, eventName: target.event.name,
+        hallName: target.hall.name, venueName: target.hall.venue?.name,
+        boothIdsByCode: new Map(dictionary.booths.map(([id, code]) => [code, id])),
+      };
+      return { skeleton: { ...skeleton, templateId: target.template?.template_id ?? skeleton.templateId, templateVersionId }, assembly };
+    } catch (cause) {
+      signal.throwIfAborted();
+      if (cause instanceof DictionaryMismatch) return;
+      throw cause;
+    }
+  }
+}
 
 async function hydrateCachedFieldMap(
   client: SupabaseClient,
@@ -1016,43 +1076,39 @@ export async function loadEventFieldMap(
         const hydrated = await hydrateCachedFieldMap(client, location, cached, signal, downloadBackground, userId);
         if (hydrated) return hydrated;
       }
-      if (options?.skeletonAssembly) {
-        const skeleton = await readEventMapGeometrySkeletonCache(
-          { userId, teamId: location.teamId, templateVersionId: options.expectedTemplateVersionId },
-          cacheStore,
-        );
-        if (skeleton) {
-          const assembly = options.skeletonAssembly;
-          const assembledMap = assembleEventMapSnapshotFromSkeleton(skeleton, {
-            mapId: location.mapId,
-            eventId: location.eventId,
-            hallId: assembly.hallId,
-            name: assembly.name,
-            createdAt: assembly.createdAt,
-            boothIdsByCode: assembly.boothIdsByCode,
-          });
-          const candidateBgRef = assembly.backgroundRef ?? skeleton.backgroundRef;
-          const validBgRef = candidateBgRef && validFieldMapImagePath(location.teamId, location.eventId, candidateBgRef.bucket, candidateBgRef.path)
-            ? candidateBgRef
-            : undefined;
-          if (assembledMap && (!candidateBgRef || validBgRef)) {
-            const assembledPayload: CachedEventMapGeometryPayload = {
-              map: assembledMap,
-              eventDay: assembly.eventDay,
-              eventName: assembly.eventName,
-              venueName: assembly.venueName,
-              hallName: assembly.hallName,
-              background: skeleton.background,
-              backgroundRef: validBgRef,
-            };
-            await writeEventMapGeometryCache(
-              { ...scopeKey, templateVersionId: options.expectedTemplateVersionId },
-              assembledPayload,
-              cacheStore,
-            );
-            const hydrated = await hydrateCachedFieldMap(client, location, assembledPayload, signal, downloadBackground, userId);
-            if (hydrated) return hydrated;
-          }
+      const reusable = await resolveFieldMapSkeleton(client, { ...scopeKey, templateVersionId: options.expectedTemplateVersionId },
+        signal, options, cacheStore);
+      if (reusable) {
+        const { skeleton, assembly } = reusable;
+        const assembledMap = assembleEventMapSnapshotFromSkeleton(skeleton, {
+          mapId: location.mapId,
+          eventId: location.eventId,
+          hallId: assembly.hallId,
+          name: assembly.name,
+          createdAt: assembly.createdAt,
+          boothIdsByCode: assembly.boothIdsByCode,
+        });
+        const candidateBgRef = assembly.backgroundRef ?? skeleton.backgroundRef;
+        const validBgRef = candidateBgRef && validFieldMapImagePath(location.teamId, location.eventId, candidateBgRef.bucket, candidateBgRef.path)
+          ? candidateBgRef
+          : undefined;
+        if (assembledMap && (!candidateBgRef || validBgRef)) {
+          const assembledPayload: CachedEventMapGeometryPayload = {
+            map: assembledMap,
+            eventDay: assembly.eventDay,
+            eventName: assembly.eventName,
+            venueName: assembly.venueName,
+            hallName: assembly.hallName,
+            background: skeleton.background,
+            backgroundRef: validBgRef,
+          };
+          await writeEventMapGeometryCache(
+            { ...scopeKey, templateVersionId: options.expectedTemplateVersionId },
+            assembledPayload,
+            cacheStore,
+          );
+          const hydrated = await hydrateCachedFieldMap(client, location, assembledPayload, signal, downloadBackground, userId);
+          if (hydrated) return hydrated;
         }
       }
     } else {

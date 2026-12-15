@@ -291,6 +291,13 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const hasFilters = Boolean(activeFilterCount || terms.length);
   const progressPercent = summary.total ? Math.round((summary.recorded / summary.total) * 100) : 0;
 
+  const detailRow = panel.kind === 'task' || panel.kind === 'booth' ? managedMap.get(panel.taskId)?.row : undefined;
+  const filterDay = day === noDay ? null : day || undefined;
+  const dictionaryDay = detailRow ? detailRow.eventDay ?? null : filterDay;
+  useEffect(() => {
+    if (panel.kind !== 'add' && dictionaryDay !== undefined) ensureDayLoaded(dictionaryDay);
+  }, [catalog, dictionaryDay, ensureDayLoaded, panel.kind]);
+
   const activeTaskId = panel.kind === 'task' ? panel.taskId : undefined;
   const boothAnchor = panel.kind === 'booth' ? managedMap.get(panel.taskId) : undefined;
   const activeBoothId = boothAnchor ? taskBoothGroup(boothAnchor.row) : undefined;
