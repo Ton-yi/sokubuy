@@ -133,9 +133,10 @@ for (const [label, width, height, extraBytes] of [
     assert.equal(image.name, '地图.webp');
     assert.equal(image.blob.type, 'image/webp');
     assert.ok(image.blob.size <= MAP_IMAGE_MAX_BYTES);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].quality, 0.92);
-    assert.deepEqual([image.width, image.height], [calls[0].width, calls[0].height]);
+    const encodeCalls = calls.filter(call => call.quality !== undefined);
+    assert.equal(encodeCalls.length, 1);
+    assert.equal(encodeCalls[0].quality, 0.92);
+    assert.deepEqual([image.width, image.height], [encodeCalls[0].width, encodeCalls[0].height]);
     assert.ok(Math.max(image.width, image.height) <= 12288);
     assert.ok(validMapImageSize(image.width, image.height));
     if (label === 'long edge') assert.equal(image.width, 12288);

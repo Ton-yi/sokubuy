@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { allowedPrioritiesForEventMode, type EventPriorityMode } from '../domain/priority.ts';
-import { checkDemandImageInput, precompressDemandImage, type DemandImageProfile } from '../lib/field-task-location.ts';
+import { catalogDemandImageOptions, checkDemandImageInput, precompressDemandImage, type DemandImageProfile } from '../lib/field-task-location.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -529,12 +529,14 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       }
 
       const validCatalogFiles: File[] = [];
+      const targetCatalogImagesHd = boothDrafts[targetKey]?.catalogImagesHd ?? true;
+      const catalogPrecompress = catalogDemandImageOptions(targetCatalogImagesHd);
       if (payload.uploadCatalogImages && payload.catalogImageFiles.length > 0 && !targetHasCatalogImages) {
         for (const file of payload.catalogImageFiles) {
           if (targetCatalogUploadCount + validCatalogFiles.length >= maxImages) break;
           try {
             checkDemandImageInput(file);
-            void precompressDemandImage(file, { profile: 'catalog' });
+            void precompressDemandImage(file, catalogPrecompress);
             validCatalogFiles.push(file);
           } catch {
             // Skip invalid image files safely without blocking form autofill.
@@ -578,12 +580,20 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     }
 
     if (payload.products.length > 0) {
+      const existingProductFiles = new Set(products.flatMap(item => item.productImages.map(image => image.file)));
       const { products: nextProducts, truncatedCount } = buildTaskEntryProductsFromAi(
         products,
         payload.products,
         () => nextId.current++,
         maxProducts,
       );
+      for (const item of nextProducts) {
+        for (const image of item.productImages) {
+          if (!existingProductFiles.has(image.file)) {
+            void precompressDemandImage(image.file, { profile: 'default', hd: Boolean(item.productImagesHd) });
+          }
+        }
+      }
       if (truncatedCount > 0) {
         notices.push(`单次最多录入 ${maxProducts} 项商品，已带入前 ${nextProducts.length} 项。`);
       }
@@ -891,10 +901,10 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
 
   const fieldsDisabled = busy || !catalog.canAdd;
   const orderNoteImagesDisabled = fieldsDisabled;
-  const addOrderPictures = (files: File[]) => addImages(files, orderPictures, setOrderPictures, 0, { hd: orderNoteImagesHd });
+  const addOrderPictures = (files: File[]) => addImages(files, orderPictures, setOrderPictures, 0, { profile: 'default', hd: orderNoteImagesHd });
   const addCatalogImages = (files: File[]) => addImages(files, boothDraft?.catalogImages ?? [],
     images => updateBoothDraft({ catalogImages: images }), boothUploadCount,
-    { profile: (boothDraft?.catalogImagesHd ?? true) ? 'catalog' : 'default' });
+    catalogDemandImageOptions(boothDraft?.catalogImagesHd ?? true));
   const circleDisabled = busy || !catalog.canAdd || !booth || Boolean(boothLocationError) || locked;
   const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameChangeUnconfirmed || Boolean(currentBoothUrlError) || !hall?.booths.length;
   const singleDay = catalog.days.length === 1 ? catalog.days[0] : undefined;
@@ -1070,8 +1080,9 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         onRemovePendingImage={id => updateBoothDraft({ catalogImages: boothDraft?.catalogImages.filter(image => image.id !== id) ?? [] })}
         catalogImagesHd={boothDraft?.catalogImagesHd ?? true}
         onCatalogImagesHdChange={catalogImagesHd => {
+          const precompress = catalogDemandImageOptions(catalogImagesHd);
           for (const image of pendingCatalogImages) {
-            void precompressDemandImage(image.file, { profile: catalogImagesHd ? 'catalog' : 'default' });
+            void precompressDemandImage(image.file, precompress);
           }
           updateBoothDraft({ catalogImagesHd });
         }}
@@ -1128,7 +1139,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           const capOpen = openCaps.has(product.id) || product.cap.trim() !== '';
           const productImagesDisabled = busy || !catalog.canAdd;
           const addProductImages = (files: File[]) => addImages(files, product.productImages,
-            productImages => updateProduct(product.id, { productImages }), 0, { hd: product.productImagesHd });
+            productImages => updateProduct(product.id, { productImages }), 0, { profile: 'default', hd: Boolean(product.productImagesHd) });
           const productImageEvents = imageInputEvents(addProductImages, productImagesDisabled, {
             onDragStateChange: active => setProductDragId(previous => active ? product.id : previous === product.id ? null : previous),
           });
@@ -1179,7 +1190,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
               onRemove={id => updateProduct(product.id, { productImages: product.productImages.filter(image => image.id !== id) })}>
               <ImageHdToggle scene={mobileSheet.scene} pressed={Boolean(product.productImagesHd)} disabled={fieldsDisabled}
                 onPressedChange={productImagesHd => {
-                  for (const image of product.productImages) void precompressDemandImage(image.file, { hd: productImagesHd });
+                  for (const image of product.productImages) void precompressDemandImage(image.file, { profile: 'default', hd: productImagesHd });
                   updateProduct(product.id, { productImagesHd });
                 }} />
             </DraftImages>
@@ -1243,7 +1254,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         </div>
         <DraftImages images={orderPictures} label="待上传订单备注图" disabled={fieldsDisabled} onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))}>
           <ImageHdToggle scene={mobileSheet.scene} pressed={orderNoteImagesHd} onPressedChange={nextHd => {
-            for (const image of orderPictures) void precompressDemandImage(image.file, { hd: nextHd });
+            for (const image of orderPictures) void precompressDemandImage(image.file, { profile: 'default', hd: nextHd });
             setOrderNoteImagesHd(nextHd);
           }} disabled={fieldsDisabled} />
         </DraftImages>

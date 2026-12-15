@@ -1,7 +1,7 @@
 import {
   CUSTOMER_PORTAL_MAX_CATALOG_IMAGES, CustomerPortalAccessError, CustomerPortalConflictError,
   CustomerPortalLockedError, CustomerPortalOverlapError, CustomerPortalPolicyError,
-  CustomerPortalReadOnlyError,
+  CustomerPortalReadOnlyError, precompressCustomerPortalDemandImage,
 } from '../../lib/customer-portal.ts';
 import { checkDemandImageInput } from '../../lib/field-task-location.ts';
 import {
@@ -113,6 +113,7 @@ export function applyPortalDemandAi(
       if (stagedCatalog.length >= CUSTOMER_PORTAL_MAX_CATALOG_IMAGES) break;
       try {
         checkDemandImageInput(file);
+        void precompressCustomerPortalDemandImage(file, 'catalog');
         stagedCatalog.push({ id: nextId.current++, file, previewUrl: URL.createObjectURL(file) });
       } catch {
         // Skip invalid files safely.
@@ -125,12 +126,20 @@ export function applyPortalDemandAi(
   }
 
   if (payload.products.length > 0) {
+    const existingCroppedFiles = new Set(products.flatMap(item => (item.croppedImages ?? []).map(img => img.file)));
     const { products: nextProducts, truncatedCount } = buildPortalProductsFromAi(products, payload.products, {
       showRef,
       allocateId: () => nextId.current++,
       createPreviewUrl: file => URL.createObjectURL(file),
       maxProducts: MAX_PRODUCTS,
     });
+    for (const item of nextProducts) {
+      for (const img of item.croppedImages ?? []) {
+        if (!existingCroppedFiles.has(img.file)) {
+          void precompressCustomerPortalDemandImage(img.file, 'add');
+        }
+      }
+    }
     if (truncatedCount > 0) {
       notices.push(`单次最多提交 ${MAX_PRODUCTS} 项商品，已带入前 ${nextProducts.length} 项。`);
     }

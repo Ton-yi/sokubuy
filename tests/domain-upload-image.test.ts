@@ -75,15 +75,17 @@ for (const failure of ['context', 'null blob', 'empty blob'] as const) {
     const file = await prepareUploadImage(jpeg);
     assert.equal(file.type, 'image/webp');
     assert.equal(await file.text(), 'ok');
-    if (failure !== 'context') assert.deepEqual(calls.slice(0, -1).map(call => call.type), ['image/webp', 'image/jpeg', 'image/png']);
-    assert.deepEqual(calls.at(-1), { width: 1080, height: 540, type: 'image/webp', quality: 0.82 });
+    const encodeCalls = calls.filter(call => call.quality !== undefined);
+    if (failure !== 'context') assert.deepEqual(encodeCalls.slice(0, -1).map(call => call.type), ['image/webp', 'image/jpeg', 'image/png']);
+    assert.deepEqual(encodeCalls.at(-1), { width: 1080, height: 540, type: 'image/webp', quality: 0.82 });
   });
 }
 
 test('an encoder that never yields bytes stops at 1 × 1', async t => {
   const { calls } = mockImageCodec(t, { width: 2, height: 8, encode: () => null });
   await assert.rejects(prepareUploadImage(jpeg, { maxBytes: 128 }), /无法转换/);
-  assert.deepEqual(calls.filter(call => call.type === 'image/webp').map(call => [call.width, call.height]),
+  // 1x1 WebP probe returns null, so opaque JPEG retries directly in image/jpeg down to 1x1.
+  assert.deepEqual(calls.filter(call => call.quality !== undefined).map(call => [call.width, call.height]),
     [[2, 8], [1, 6], [1, 4], [1, 3], [1, 2], [1, 1]]);
 });
 
@@ -102,7 +104,7 @@ test('animated account avatars encode a bounded still even when the encoded file
     assert.notEqual(file, source);
     assert.ok(file.size > source.size);
   }
-  assert.deepEqual(calls.map(call => [call.width, call.height, call.type]), animatedAvatars.map(() => [320, 160, 'image/webp']));
+  assert.deepEqual(calls.filter(call => call.quality !== undefined).map(call => [call.width, call.height, call.type]), animatedAvatars.map(() => [320, 160, 'image/webp']));
 });
 
 test('without a decoder, animated and known oversized still avatars cannot fall back to their original bytes', async () => {
@@ -116,13 +118,13 @@ test('an animated avatar already under the cap still needs a static output', asy
   await assert.rejects(prepareAccountAvatar(smallGif), /静态头像/);
   const { calls } = mockImageCodec(t, { width: 32, height: 16, encode: ({ type }) => new Blob([new Uint8Array(128)], { type }) });
   assert.equal((await prepareAccountAvatar(smallGif)).type, 'image/webp');
-  assert.deepEqual(calls.map(call => [call.width, call.height]), [[32, 16]]);
+  assert.deepEqual(calls.filter(call => call.quality !== undefined).map(call => [call.width, call.height]), [[32, 16]]);
 });
 
 test('all baseline profiles cap regular images and never enlarge a source', () => {
   for (const [index, profile] of profiles.entries()) {
     const d = computeUploadImageDimensions(24000, 12000, profile);
-    assert.equal(d.width, [320, 1280, 1440, 3600, 12288][index]);
+    assert.equal(d.width, [320, 1280, 1440, 2400, 12288][index]);
     assert.equal(d.width / d.height, 2);
     assert.equal(d.scaled, true);
     assert.equal(d.longStripProtected, false);
@@ -194,7 +196,7 @@ for (const pattern of ['light', 'dark', 'gradient', 'noise', 'watermark'] as con
       assert.equal(result.requestedProfile, profile);
       assert.equal(result.effectiveProfile, dense ? 'catalog-hd' : profile);
       assert.equal(result.upgradedByTextDensity, dense);
-      assert.equal(result.width, dense ? 3600 : IMAGE_COMPRESSION_PROFILES[profile].maxLongEdge);
+      assert.equal(result.width, dense ? 2400 : IMAGE_COMPRESSION_PROFILES[profile].maxLongEdge);
       assert.deepEqual([result.originalWidth, result.originalHeight, result.originalBytes], [4800, 3200, jpeg.size]);
       assert.equal(result.file.type, 'image/webp');
     }
@@ -220,7 +222,7 @@ test('manual HD skips content analysis and demand preparation caches by File, pr
   assert.equal(await prepare(jpeg, signal, 'default', { hd: false }), normal);
   assert.equal(await prepare(jpeg, signal, 'default', { hd: true }), hd);
   assert.notEqual(await prepare(jpeg, signal, 'catalog'), hd);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.filter(call => call.quality !== undefined).length, 5);
 });
 
 test('static camera formats convert to WebP, and an oversized avatar gets its extension after preparation', async t => {
@@ -246,7 +248,8 @@ test('WebP fallback uses JPEG for photos and keeps PNG transparency', async t =>
   head[25] = 6;
   const transparent = new File([head, new Uint8Array(33 - head.length), png.slice(8), large], 'logo.png', { type: 'image/png' });
   assert.equal((await prepareUploadImage(transparent)).type, 'image/png');
-  assert.deepEqual(calls.map(call => call.type), ['image/webp', 'image/jpeg', 'image/webp']);
+  // One 1x1 WebP capability probe runs once; opaque JPEG encodes directly as JPEG and transparent PNG directly as PNG.
+  assert.deepEqual(calls.map(call => call.type), ['image/webp', 'image/jpeg', 'image/png']);
 });
 
 test('encoder reaches minimum quality at fixed dimensions before shrinking to budget', async t => {
@@ -255,12 +258,13 @@ test('encoder reaches minimum quality at fixed dimensions before shrinking to bu
   const result = await prepareUploadImageDetailed(jpeg, { profile: 'product', maxBytes: 1200 });
   assert.equal(result.file.size, result.width);
   assert.ok(result.file.size <= 1200);
-  const firstShrink = calls.findIndex(call => call.width < 1440);
+  const encodeCalls = calls.filter(call => call.quality !== undefined);
+  const firstShrink = encodeCalls.findIndex(call => call.width < 1440);
   assert.ok(firstShrink > 1);
-  assert.equal(calls[0].quality, 0.82);
-  for (let i = 1; i < firstShrink; i++) assert.ok(calls[i].quality < calls[i - 1].quality);
-  assert.equal(calls[firstShrink - 1].quality, 0.60);
-  assert.ok(calls.slice(firstShrink).every(call => call.quality === 0.60));
+  assert.equal(encodeCalls[0].quality, 0.82);
+  for (let i = 1; i < firstShrink; i++) assert.ok(encodeCalls[i].quality < encodeCalls[i - 1].quality);
+  assert.equal(encodeCalls[firstShrink - 1].quality, 0.60);
+  assert.ok(encodeCalls.slice(firstShrink).every(call => call.quality === 0.60));
 });
 
 test('GIF, APNG and animated WebP retain their frames without DOM, and an aborted encode never returns a fallback', async t => {

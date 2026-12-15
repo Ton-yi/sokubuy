@@ -238,7 +238,7 @@ for (const writer of ['entry', 'booth'] as const) {
     let lostPath: string | undefined;
     const client = { auth,
       storage: { url: 'https://example.test/storage/v1', fetch: async (url: string, init: RequestInit) => {
-        assert.deepEqual(qualities, [0.86, 0.82]);
+        assert.deepEqual(qualities.filter(quality => quality !== undefined), [0.80, 0.82]);
         const path = new URL(url).pathname.split('/object/stallrun-demand-images/')[1];
         requests.push({ path, file: init.body as File });
         // Simulate a lost first response, followed by a duplicate on replay.
@@ -289,7 +289,7 @@ for (const writer of ['entry', 'booth'] as const) {
       assert.equal(command.anchorTaskId, 'anchor');
     }
     assert.deepEqual(commands[1], commands[0]);
-    assert.deepEqual(qualities, [0.86, 0.82]);
+    assert.deepEqual(qualities.filter(quality => quality !== undefined), [0.80, 0.82]);
     for (const { path, file } of requests) {
       assert.match(path, /\.webp$/);
       assert.equal(file.type, 'image/webp');

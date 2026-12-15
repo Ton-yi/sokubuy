@@ -4,7 +4,7 @@ import { ImagePlus, Trash2 } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
-import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, saveTaskLocation, signDemandImages, uploadPreparedDemandImages,
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, precompressDemandImage, saveTaskLocation, signDemandImages, uploadPreparedDemandImages,
   type FieldTaskLocationCommand, type FieldTaskLocationScope, type LocationTask } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
@@ -112,6 +112,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     try {
       if (pictures.length + files.length > 10) throw new Error('每项商品最多保留 10 张商品图。');
       Array.from(files).forEach(checkDemandImageInput);
+      Array.from(files).forEach(file => { void precompressDemandImage(file, { profile: 'default', hd: hdImages }); });
       const additions = [...files].map(file => ({ file, value: operationId(), label: file.name }));
       setPictures(previous => [...previous, ...additions]);
       setPicturesChanged(true);
@@ -188,6 +189,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
       </li>)}</ul>}
       {pictures.some(image => image.file) && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={busy || removing || stale}
         onPressedChange={hd => {
+          for (const image of pictures) if (image.file) void precompressDemandImage(image.file, { profile: 'default', hd });
           setHdImages(hd);
           setPictures(current => current.map(image => image.file ? { ...image, value: operationId() } : image));
         }} />}

@@ -24,6 +24,7 @@ type Drag = {
   grip: boolean;
   speed: number;
   cardSwipe: boolean;
+  horizontalSurface: boolean;
   caughtRebound: boolean;
   cssBlocksVertical: boolean;
 };
@@ -49,6 +50,7 @@ const hardExcluded = 'select, dialog, [contenteditable], [role=listbox], input[t
   + '.field-settings-preview-stage';
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 const pullAreas = '[data-field-sheet-pull]';
+const horizontalSurfaces = '.booth-detail-carousel, .booth-order-note-tabs, .live-field-gallery, .live-field-task, [role="tablist"]';
 const allowedInteractive = 'button, input, textarea';
 
 export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => boolean | void, dragBody: boolean, disabled: boolean,
@@ -197,15 +199,29 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       }
       // Prefer a larger tap-slop when starting on an interactive control so taps
       // always register cleanly and only an intentional vertical drag wins. In
-      // settings sheets, drop the tap-slop to 8px for crisp scroll engagement
-      // without blocking clean taps on toggles and rows.
+      // settings and map detail sheets (e.g. price/quantity controls), drop the
+      // tap-slop to 8px for crisp drag/scroll engagement without blocking taps.
       const inSettings = Boolean(control instanceof HTMLElement
         && control.closest('.field-settings-root, .field-settings-subpage'));
+      const inMapDetail = Boolean(map && control instanceof HTMLElement
+        && !target.closest('.live-field-task'));
       const rangeInput = control instanceof HTMLInputElement && control.type === 'range';
       const startDistance = grip ? 7
         : control instanceof HTMLElement
-          ? (inSettings && !rangeInput && !target.closest('.live-field-task') ? 8 : 12)
-          : pullArea ? 7 : 12;
+          ? ((inSettings || inMapDetail) && !rangeInput && !target.closest('.live-field-task') ? 8 : 12)
+          : pullArea ? 7 : (map ? 8 : 12);
+      let horizontalSurface = Boolean(target.closest(horizontalSurfaces));
+      if (!horizontalSurface && typeof window.getComputedStyle === 'function') {
+        for (let node: Element | null = target; node && node !== sheet; node = node.parentElement) {
+          if (node instanceof HTMLElement && node.scrollWidth > node.clientWidth + 1) {
+            const ox = window.getComputedStyle(node).overflowX;
+            if (ox === 'auto' || ox === 'scroll') {
+              horizontalSurface = true;
+              break;
+            }
+          }
+        }
+      }
       const scroller = activeScroller();
       // Fast-path: a drag-body sheet without any wheel/picker/focused textarea
       // already has `touch-action: pan-x pinch-zoom` applied by field-page.css,
@@ -245,6 +261,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         initialScrollTop: Math.max(0, scroller.scrollTop),
         offset: 0, bottomPullRaw: seededBottomPullRaw, mapHandoff: false, grip: Boolean(grip), speed: 0,
         cardSwipe: Boolean(target.closest('.live-field-task')),
+        horizontalSurface,
         caughtRebound: reboundActive,
         cssBlocksVertical,
         startLabel: target.closest<HTMLLabelElement>('label') };
@@ -279,13 +296,21 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
 
     function resolveAxis(event: Event, dx: number, dy: number): boolean {
       if (!drag) return false;
-      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.1) {
-        // Clearly horizontal; yield to carousels and tab strips.
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+      // Carousels, tab strips, and swipeable cards need tight horizontal yield;
+      // elsewhere (e.g. right-side price/quantity buttons under a thumb arc),
+      // only abandon once horizontal travel is unmistakable.
+      const horizontalAbort = drag.horizontalSurface
+        ? absDx > 10 && absDx > absDy * 1.1
+        : absDx > 28 && absDx > absDy * 1.8;
+      if (horizontalAbort) {
         clearDrag();
         resumeCaughtRebound();
         return false;
       }
-      if (Math.abs(dy) < drag.startDistance || Math.abs(dy) < Math.abs(dx) * 1.2) return false;
+      const minVerticalRatio = drag.horizontalSurface ? 1.2 : 0.9;
+      if (absDy < drag.startDistance || absDy < absDx * minVerticalRatio) return false;
       if (dy > 0 && drag.keyboardInput) {
         const input = drag.keyboardInput;
         clearDrag();
@@ -309,17 +334,30 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       // Low / middle previews own the whole drag from the first frame.
       if (map && freeMapSheet()) {
         // A free drawer scrolls its content at every parked height. The grip
-        // (and a caught motion) always drives the drawer; a body drag only
-        // does when there is nothing to scroll. Otherwise the content scrolls
-        // first and hands over once it is pulled down past scrollTop 0.
+        // (and a caught motion) always drives the drawer; a body drag also
+        // drives the drawer immediately when nothing can scroll OR when pulling
+        // down from scrollTop <= 0 so frame 1 never swallows drawer travel.
         const scroller = activeScroller();
-        if (drag.grip || catchMap || scroller.scrollHeight <= scroller.clientHeight + 1) {
+        const scrollable = scroller.scrollHeight > scroller.clientHeight + 1;
+        const pullingDownAtTop = dy > 0 && scroller.scrollTop <= 0;
+        if (drag.grip || catchMap || !scrollable || pullingDownAtTop) {
           drag.mapHandoff = true;
+          if (!drag.grip && !catchMap && scrollable && pullingDownAtTop) {
+            drag.handoffStartY = drag.start.y;
+          }
           map.begin(drag.start);
         }
-      } else if (map && (drag.grip || catchMap || sheet.dataset.mapLevel !== 'high')) {
-        drag.mapHandoff = true;
-        map.begin(drag.start);
+      } else if (map) {
+        const scroller = activeScroller();
+        const scrollable = scroller.scrollHeight > scroller.clientHeight + 1;
+        const pullingDownAtTop = dy > 0 && scroller.scrollTop <= 0;
+        if (drag.grip || catchMap || sheet.dataset.mapLevel !== 'high' || !scrollable || pullingDownAtTop) {
+          drag.mapHandoff = true;
+          if (!drag.grip && !catchMap && sheet.dataset.mapLevel === 'high' && scrollable && pullingDownAtTop) {
+            drag.handoffStartY = drag.start.y;
+          }
+          map.begin(drag.start);
+        }
       }
       return true;
     }
@@ -375,10 +413,14 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       if (!event.cancelable && !drag.cssBlocksVertical) { cancel(event.timeStamp); return; }
       if (event.cancelable) event.preventDefault();
 
-      // First frame after locking vertical for non-map/body scroll: anchor stepY
-      // to the current point so we don't fire the full startDistance (12px) in
-      // one shot. Map handoff owns its own travel math via map.begin(drag.start).
-      if (wasPending && !drag.mapHandoff) drag.last = point;
+      // First frame after locking vertical for non-map/body scroll: strip only
+      // the tap-slop already crossed so we neither pop by startDistance nor
+      // swallow real travel past the threshold. Map handoff owns its own travel
+      // math via map.begin(drag.start).
+      if (wasPending && !drag.mapHandoff) {
+        const slop = Math.min(Math.abs(dy), drag.startDistance);
+        drag.last = { x: point.x, y: drag.start.y + Math.sign(dy) * slop, at: drag.start.at };
+      }
 
       let stepY = point.y - drag.last.y;
       const dt = Math.max(0, point.at - drag.last.at);

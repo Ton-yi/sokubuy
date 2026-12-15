@@ -293,8 +293,9 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
       return Promise.all(images.map(image => typeof image === 'string' ? image : getPrepared(image, signal, profile, { hd })));
     }
     const { catalogImagesHd, ...preparedDraft } = draft;
+    const effectiveCatalogHd = catalogImagesHd ?? true;
     [preparedDraft.catalogImages, preparedDraft.items] = await Promise.all([
-      draft.catalogImages && prepareImages(draft.catalogImages, catalogImagesHd === false ? 'default' : 'catalog'),
+      draft.catalogImages && prepareImages(draft.catalogImages, effectiveCatalogHd ? 'catalog' : 'default', effectiveCatalogHd),
       draft.items && Promise.all(draft.items.map(async ({ productImagesHd, noteImagesHd, ...item }) => {
         const [productImages, noteImages] = await Promise.all([
           item.productImages && prepareImages(item.productImages, 'default', productImagesHd),

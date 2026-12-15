@@ -7,7 +7,7 @@ import type { FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import { useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
-import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, precompressDemandImage, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
@@ -87,6 +87,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
         target.available--;
         return { taskId: target.id, file, id: operationId() };
       });
+      selected.forEach(item => { void precompressDemandImage(item.file, { profile: 'default', hd: hdImages }); });
       const extra = selected.map(item => {
         const url = URL.createObjectURL(item.file);
         urls.current.add(url);
@@ -161,6 +162,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
       </li>)}</ul> : <p className="field-shared-empty">尚无商品图。</p>}
       {added.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={disabled || busy || stale}
         onPressedChange={hd => {
+          for (const image of added) void precompressDemandImage(image.file, { profile: 'default', hd });
           setHdImages(hd);
           setAdded(current => current.map(image => ({ ...image, id: operationId() })));
         }} />}

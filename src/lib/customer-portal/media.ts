@@ -1,6 +1,6 @@
 import { uploadManagedMedia, discardManagedDraftMedia } from '../media-storage.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { prepareUploadImage, prepareUploadImageDetailed } from '../upload-image.ts';
+import { precompressUploadImage, prepareUploadImage, prepareUploadImageDetailed, type UploadImageOptions } from '../upload-image.ts';
 import { operationId } from '../id.ts';
 import { withFieldRequestDeadline } from '../field-operations.ts';
 import { mapRequestBearer } from '../map-request-auth.ts';
@@ -100,6 +100,26 @@ export async function portalImageRequest(client: SupabaseClient, token: string, 
   }, timeout);
 }
 
+export function portalDemandImageUploadOptions(
+  mode: CustomerPortalDemandImageUploadScope['mode'],
+  options?: { hd?: boolean },
+): UploadImageOptions {
+  return {
+    profile: mode === 'catalog' ? 'catalog-hd' : 'product',
+    maxBytes: CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES,
+    hd: mode === 'catalog' ? true : Boolean(options?.hd),
+  };
+}
+
+export function precompressCustomerPortalDemandImage(
+  file: File,
+  mode: CustomerPortalDemandImageUploadScope['mode'],
+  options?: { hd?: boolean },
+): Promise<File | null> {
+  return precompressUploadImage(file, portalDemandImageUploadOptions(mode, options))
+    .then(prepared => prepared?.file ?? null);
+}
+
 export async function uploadCustomerPortalDemandImage(client: SupabaseClient, token: string, file: File,
   scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal, options?: { hd?: boolean }): Promise<CustomerPortalDemandImageUploadResult> {
   signal.throwIfAborted();
@@ -111,11 +131,7 @@ export async function uploadCustomerPortalDemandImage(client: SupabaseClient, to
   const validCatalog = scope?.mode === 'catalog' && !('taskId' in scope) && isUuid(scope.boothId)
     && (scope.joinedBoothId === undefined || (isUuid(scope.joinedBoothId) && scope.joinedBoothId.toLowerCase() !== scope.boothId.toLowerCase()));
   if (!scope || !(validAdd || validEdit || validCatalog)) throw new Error('请选择有效的摊位或任务。');
-  const prepared = await prepareUploadImage(file, {
-    profile: scope.mode === 'catalog' ? 'catalog-hd' : 'product',
-    maxBytes: CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES,
-    hd: options?.hd,
-  }, signal);
+  const prepared = await prepareUploadImage(file, portalDemandImageUploadOptions(scope.mode, options), signal);
   if (!validDemandMime(prepared.type) || prepared.size < 1 || prepared.size > CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES) {
     throw new Error('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
   }

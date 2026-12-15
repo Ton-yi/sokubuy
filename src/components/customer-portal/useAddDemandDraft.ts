@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect, useId, useRef } from 'react';
 import {
-  type CustomerPortalCatalogHall, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES,
+  type CustomerPortalCatalogHall, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES, precompressCustomerPortalDemandImage,
 } from '../../lib/customer-portal.ts';
 import { splitTaskEntryBoothInput } from '../../lib/task-entry-booth.ts';
 import { portalBoothIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
@@ -295,6 +295,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
       setCatalogFileError(cause instanceof Error ? cause.message : '请选择有效的图片文件。');
       return;
     }
+    files.forEach(file => { void precompressCustomerPortalDemandImage(file, 'catalog'); });
     setCatalogFileError('');
     setError('');
     const staged: LocalCatalogDraft[] = files.map(file => ({

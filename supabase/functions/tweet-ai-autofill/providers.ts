@@ -265,6 +265,12 @@ const ISO_DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MAX_PRODUCTS = 50;
 const MIN_CROP_SPAN = 10;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 45_000;
+const PRIMARY_ROUTE_MAX_TIMEOUT_MS = 28_000;
+const BACKUP_ROUTE_RESERVE_MS = 10_000;
+const DEFAULT_OPENAI_COMPAT_MAX_TOKENS = 8192;
+const DEFAULT_GEMINI_MAX_OUTPUT_TOKENS = 8192;
+const GEMINI_25_THINKING_BUDGET_TOKENS = 1024;
+const GEMINI_3_THINKING_LEVEL = 'LOW';
 const MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -882,8 +888,9 @@ export function buildTweetAiSystemPrompt(): string {
     '   - When userPurchaseNote is absent: set selected=true and quantity=1 for extracted products.',
     '4. Product cropBox (0..1000 normalized coordinates):',
     '   - Attached catalog images are indexed 0, 1, 2, ... in order.',
-    '   - For each product that has an illustration or photo in the attached catalog images, provide cropBox as { imageIndex, ymin, xmin, ymax, xmax } with integers in 0..1000 tightly framing that single product visual.',
-    '   - For text-only items or when no images are attached, set cropBox to null. NEVER return the entire catalog image as an individual product cropBox.',
+    '   - For each product that has an illustration or photo in the attached catalog images, provide cropBox as { imageIndex, ymin, xmin, ymax, xmax } with integers in 0..1000 tightly framing that product visual.',
+    '   - When multiple variants, characters, or items in the same series share a single group photo / product showcase block, DO return a tight cropBox framing that shared group-photo block for each of those items rather than falling back to null.',
+    '   - Only set cropBox to null for purely text-only items with no product photo/illustration or when no images are attached. NEVER return the entire catalog poster or whole catalog page as an individual product cropBox.',
   ].join('\n');
 }
 
@@ -1155,13 +1162,43 @@ function classifyRouteError(
   return { channel, stage: 'unknown' };
 }
 
+function isOpenAiReasoningModel(model: string): boolean {
+  const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
+  return /^(?:gpt-5(?:$|[.-])|o[134](?:$|[.-]))/.test(leafModel);
+}
+
 function shouldSendTemperature(specId: TweetAiModelId, model: string): boolean {
   if (specId === 'kimi') return false;
-  const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
-  if (/^(?:gpt-5(?:$|[.-])|o[134](?:$|[.-]))/.test(leafModel)) {
+  if (isOpenAiReasoningModel(model)) {
     return false;
   }
   return true;
+}
+
+function buildGeminiThinkingConfig(model: string): Record<string, unknown> | null {
+  const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
+  if (/^gemini-2\.5(?:$|[.-])/.test(leafModel)) {
+    return { thinkingBudget: GEMINI_25_THINKING_BUDGET_TOKENS };
+  }
+  if (/^gemini-[3-9](?:$|[.-])/.test(leafModel)) {
+    return { thinkingLevel: GEMINI_3_THINKING_LEVEL };
+  }
+  return null;
+}
+
+export function computeRouteAttemptTimeoutMs(remainingMs: number, remainingRoutes: number): number {
+  if (remainingRoutes <= 1) return remainingMs;
+  const reserveFloor = Math.min(
+    Math.floor(remainingMs / remainingRoutes),
+    MIN_ROUTE_ATTEMPT_TIMEOUT_MS + 200,
+  );
+  const reservePerBackup = Math.min(
+    BACKUP_ROUTE_RESERVE_MS,
+    Math.max(reserveFloor, Math.floor(remainingMs / (remainingRoutes + 1))),
+  );
+  const totalReserve = reservePerBackup * (remainingRoutes - 1);
+  const primaryBudget = Math.min(PRIMARY_ROUTE_MAX_TIMEOUT_MS, remainingMs - totalReserve);
+  return Math.max(MIN_ROUTE_ATTEMPT_TIMEOUT_MS, primaryBudget);
 }
 
 function buildAttemptSignal(timeoutMs: number, parentSignal?: AbortSignal): AbortSignal {
@@ -1207,6 +1244,16 @@ async function invokeTweetAiRoute(
       headers.Authorization = `Bearer ${route.apiKey}`;
     }
 
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      maxOutputTokens: DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
+    };
+    const thinkingConfig = buildGeminiThinkingConfig(route.model);
+    if (thinkingConfig) {
+      generationConfig.thinkingConfig = thinkingConfig;
+    }
+
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       redirect: 'error',
@@ -1214,10 +1261,7 @@ async function invokeTweetAiRoute(
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
+        generationConfig,
       }),
       signal: buildAttemptSignal(timeoutMs, signal),
     });
@@ -1246,7 +1290,10 @@ async function invokeTweetAiRoute(
       { type: 'text', text: userPrompt },
       ...activeImages.map((img) => ({
         type: 'image_url',
-        image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}` },
+        image_url: {
+          url: `data:${img.mimeType};base64,${img.dataBase64}`,
+          detail: 'high',
+        },
       })),
     ]
     : userPrompt;
@@ -1259,6 +1306,11 @@ async function invokeTweetAiRoute(
       { role: 'user', content: userContent },
     ],
   };
+  if (spec.id === 'openai' && isOpenAiReasoningModel(route.model)) {
+    requestBody.max_completion_tokens = DEFAULT_OPENAI_COMPAT_MAX_TOKENS;
+  } else {
+    requestBody.max_tokens = DEFAULT_OPENAI_COMPAT_MAX_TOKENS;
+  }
   if (shouldSendTemperature(spec.id, route.model)) {
     requestBody.temperature = 0.1;
   }
@@ -1338,9 +1390,7 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
     }
 
     const remainingRoutes = routes.length - i;
-    const attemptTimeoutMs = remainingRoutes > 1
-      ? Math.max(MIN_ROUTE_ATTEMPT_TIMEOUT_MS, Math.floor(remainingMs / remainingRoutes))
-      : remainingMs;
+    const attemptTimeoutMs = computeRouteAttemptTimeoutMs(remainingMs, remainingRoutes);
 
     try {
       const rawContentText = await invokeTweetAiRoute(spec, route, {
