@@ -1,6 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  ArrowLeft, ArrowRight, BookOpen, Check, Lightbulb, MapPin, MoreHorizontal, Pencil, Pointer, RotateCcw, Save, Store, X,
+  useCallback, useEffect, useId, useMemo, useRef, useState,
+  type CSSProperties, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  ArrowLeft, ArrowRight, BookOpen, Check, Clock, Lightbulb, MapPin, MoreHorizontal, Pencil, Pointer, Repeat2, RotateCcw,
+  Save, Sparkles, Store, X,
 } from 'lucide-react';
 import { Radio } from '@base-ui/react/radio';
 import { RadioGroup } from '@base-ui/react/radio-group';
@@ -11,7 +15,6 @@ import {
   FIELD_BODY_ACTIONS,
   FIELD_CHECKBOX_ACTIONS,
   FIELD_IMAGE_ACTIONS,
-  FIELD_PURCHASE_CHECKBOX_ACTIONS,
   FIELD_SHORTCUT_ACTIONS,
   FIELD_TASK_CONTROLS,
   FIELD_TASK_DENSITIES,
@@ -20,10 +23,27 @@ import {
   FIELD_THUMBNAILS,
   type FieldAction,
   type FieldImageAction,
+  type FieldPreferencesValue,
   type FieldSide,
   type FieldTaskDensity,
   type FieldTaskPreferences,
 } from '../lib/field-preferences.ts';
+import {
+  closePreviewSwipe,
+  createPreviewSwipeState,
+  endPreviewSwipe,
+  handlePreviewThumbnailClick,
+  isPreviewSwipeDirect,
+  isPreviewSwipeSideEnabled,
+  movePreviewSwipe,
+  previewSwipeActionsFor,
+  previewSwipeRailWidth,
+  startPreviewSwipe,
+  triggerPreviewSwipeRailAction,
+  type PreviewSwipeFeedback,
+  type PreviewSwipeState,
+} from '../lib/field-card-preview-studio.ts';
+import { taskCardSwipeSettleMs, taskCardSwipeVelocity, type TaskCardSwipeSample } from '../lib/swipe.ts';
 import {
   cloneFieldTaskPreferences,
   detectFieldTaskPreset,
@@ -41,17 +61,24 @@ import {
   type FieldTaskPresetSlot,
 } from '../lib/field-settings-presets.ts';
 import {
+  bodyActionGroups,
+  checkboxActionGroups,
   ChoiceSelect,
+  compactSwipeActionLabels,
   controlLabels,
   gestureNames,
+  imageActionGroups,
   imageActionLabels,
   PillToggle,
   ResetFooter,
   SegmentedRow,
   sideLabels,
+  swipeActionIcons,
   swipeModeLabels,
   thumbnailLabels,
+  ViewCurrentImageHint,
   type ChoiceGroup,
+  type FieldCheckboxAction,
   type FieldSettingsProps,
 } from './FieldSettingsPrimitives.tsx';
 
@@ -277,7 +304,8 @@ export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettings
       </div>
     </div>
 
-    <TaskCardPreview task={task} deferralEnabled={preferences.deferral.enabled} region={region} onRegion={setRegion} />
+    <TaskCardPreview task={task} list={list} deferral={preferences.deferral} region={region} onRegion={setRegion}
+      onThumbnailChange={thumbnail => applyTask({ ...task, thumbnail })} />
 
     <div ref={tablistRef} className="field-settings-chip-tabs" role="tablist" aria-label="卡片区域">
       {regions.map((id, index) => <button key={id} id={`${tabIdPrefix}-tab-${id}`} type="button" role="tab"
@@ -292,8 +320,8 @@ export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettings
       className="field-settings-card field-settings-region-panel">
       <div className="field-settings-card-body">
         {region === 'layout' && <TaskLayoutRegion task={task} onChange={applyTask} />}
-        {region === 'checkbox' && <TaskGestureRegion task={task} field="checkbox" options={FIELD_CHECKBOX_ACTIONS}
-          labels={FIELD_ACTION_LABELS} onChange={applyTask} />}
+        {region === 'checkbox' && <TaskGestureRegion<FieldCheckboxAction> task={task} field="checkbox"
+          options={FIELD_CHECKBOX_ACTIONS} labels={FIELD_ACTION_LABELS} groups={checkboxActionGroups} onChange={applyTask} />}
         {region === 'image' && <TaskImageRegion task={task} onChange={applyTask} />}
         {region === 'body' && <TaskBodyRegion task={task} onChange={applyTask} />}
         {region === 'swipe' && <TaskSwipeRegion task={task} onChange={applyTask} deferralEnabled={preferences.deferral.enabled} />}
@@ -304,40 +332,344 @@ export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettings
   </div>;
 }
 
-function TaskCardPreview({ task, deferralEnabled, region, onRegion }: {
-  task: FieldTaskPreferences; deferralEnabled: boolean; region: TaskRegion; onRegion: (r: TaskRegion) => void;
+type PreviewNotice = { text: string; key: number; tone: 'accent' | 'spark' };
+
+/** Adds minutes to an `HH:MM` clock, wrapping around midnight; invalid input is returned untouched. */
+function shiftPreviewClock(value: string, minutes: number): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value);
+  if (!match) return value;
+  const total = ((Number(match[1]) * 60 + Number(match[2]) + minutes) % 1440 + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function previewFeedbackText(feedback: PreviewSwipeFeedback, deferTime: string): string {
+  if (feedback.kind === 'defer') return `预览：已触发滞后时间（${deferTime}）`;
+  const action = feedback.action ? FIELD_ACTION_LABELS[feedback.action] : '无操作';
+  return `${swipeSideNames[feedback.side]}触发：${action}`;
+}
+
+/**
+ * Settings preview of one task card. Region buttons select the editor below; the card face can be
+ * dragged left / right exactly like the live card (rightward drag reveals the `right` rail on the
+ * card's left edge, leftward drag reveals the `left` rail on its right edge).
+ */
+function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailChange }: {
+  task: FieldTaskPreferences;
+  list: 'normal' | 'deferred';
+  deferral: FieldPreferencesValue['deferral'];
+  region: TaskRegion;
+  onRegion: (r: TaskRegion) => void;
+  onThumbnailChange: (thumbnail: FieldTaskPreferences['thumbnail']) => void;
 }) {
+  const deferralEnabled = deferral.enabled;
+  const config = task.swipe;
   const showCheckbox = task.controls === 'both' || task.controls === 'checkbox';
   const showThumb = task.controls === 'both' || task.controls === 'image';
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [swipe, setSwipe] = useState<PreviewSwipeState>(createPreviewSwipeState);
+  const swipeRef = useRef(swipe);
+  const samplesRef = useRef<TaskCardSwipeSample[]>([]);
+  const suppressClickRef = useRef(false);
+  const suppressTimerRef = useRef<number | undefined>(undefined);
+  const [settleMs, setSettleMs] = useState(240);
+  const [deferSteps, setDeferSteps] = useState(0);
+  const [notice, setNotice] = useState<PreviewNotice | null>(null);
+  const [thumbPulse, setThumbPulse] = useState(0);
+  const [nudge, setNudge] = useState<FieldSide | null>(null);
+
+  const commit = useCallback((next: PreviewSwipeState) => {
+    swipeRef.current = next;
+    setSwipe(next);
+    if (!next.openSide) setDeferSteps(0);
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!nudge) return;
+    const timer = window.setTimeout(() => setNudge(null), 720);
+    return () => window.clearTimeout(timer);
+  }, [nudge]);
+
+  useEffect(() => () => window.clearTimeout(suppressTimerRef.current), []);
+
+  // Switching list or editing swipe settings: collapse a rail that is no longer valid, or re-pin it
+  // to the new rail width when it still is.
+  const configKey = `${list}|${deferralEnabled}|${JSON.stringify(config)}`;
+  const lastConfigKeyRef = useRef(configKey);
+  const lastListRef = useRef(list);
+  useEffect(() => {
+    if (lastConfigKeyRef.current === configKey) return;
+    lastConfigKeyRef.current = configKey;
+    const listChanged = lastListRef.current !== list;
+    lastListRef.current = list;
+    const current = swipeRef.current;
+    if (current.phase === 'idle') return;
+    const side = current.openSide;
+    if (listChanged || current.phase !== 'open' || !side
+      || !isPreviewSwipeSideEnabled(config, side, deferralEnabled) || isPreviewSwipeDirect(config, side)) {
+      setSettleMs(240);
+      commit(closePreviewSwipe());
+      return;
+    }
+    const width = previewSwipeRailWidth(config, side, current.cardWidth, deferralEnabled);
+    const pinned = side === 'left' ? -width : width;
+    if (pinned !== current.offset) commit({ ...current, offset: pinned, restOffset: pinned });
+  }, [configKey, list, config, deferralEnabled, commit]);
+
+  const deferTime = shiftPreviewClock(deferral.defaultTime, deferSteps * deferral.timeStep);
+
+  function announce(text: string, tone: PreviewNotice['tone'] = 'accent') {
+    setNotice({ text, key: Date.now(), tone });
+  }
+
+  function armClickSuppression() {
+    suppressClickRef.current = true;
+    window.clearTimeout(suppressTimerRef.current);
+    suppressTimerRef.current = window.setTimeout(() => { suppressClickRef.current = false; }, 400);
+  }
+
+  function collapse() {
+    setSettleMs(240);
+    commit(closePreviewSwipe());
+  }
+
+  /** Resting state for an unfinished gesture: an open rail stays pinned, anything else closes. */
+  function settled(current: PreviewSwipeState): PreviewSwipeState {
+    return current.openSide
+      ? { ...current, phase: 'open', pointerId: null, offset: current.restOffset, activeSide: current.openSide, armed: false }
+      : closePreviewSwipe();
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    let current = swipeRef.current;
+    if (current.phase === 'dragging') return;
+    // A press released outside the stage before it became a drag never reported pointerup.
+    if (current.pointerId !== null) current = settled(current);
+    window.clearTimeout(suppressTimerRef.current);
+    suppressClickRef.current = false;
+    samplesRef.current = [{ x: event.clientX, at: event.timeStamp }];
+    commit(startPreviewSwipe(current, {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      cardWidth: stageRef.current?.clientWidth ?? 320,
+      now: event.timeStamp,
+    }));
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const current = swipeRef.current;
+    if (current.pointerId !== event.pointerId) return;
+    const samples = samplesRef.current;
+    samples.push({ x: event.clientX, at: event.timeStamp });
+    if (samples.length > 16) samples.splice(0, samples.length - 16);
+    const next = movePreviewSwipe(current, {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      config,
+      deferralEnabled,
+    });
+    if (next === current) return;
+    if (current.phase !== 'dragging' && next.phase === 'dragging') {
+      // Capture only once the drag is horizontal, so plain taps still click their own button.
+      armClickSuppression();
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer already released */ }
+    }
+    if (next.phase === 'dragging') event.preventDefault();
+    commit(next);
+  }
+
+  function finishPointer(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) {
+    const current = swipeRef.current;
+    if (current.pointerId !== event.pointerId) return;
+    const wasDragging = current.phase === 'dragging';
+    if (cancelled) {
+      // The browser took over (e.g. vertical scroll): settle back without triggering anything.
+      setSettleMs(240);
+      commit(settled(current));
+    } else {
+      samplesRef.current.push({ x: event.clientX, at: event.timeStamp });
+      const velocityX = taskCardSwipeVelocity(samplesRef.current);
+      const { session, feedback } = endPreviewSwipe(current, {
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        velocityX,
+        config,
+        deferralEnabled,
+        now: event.timeStamp,
+      });
+      setSettleMs(taskCardSwipeSettleMs(Math.abs(session.offset - current.offset), velocityX));
+      commit(session);
+      if (feedback) announce(previewFeedbackText(feedback, deferTime));
+    }
+    samplesRef.current = [];
+    if (wasDragging) armClickSuppression();
+    // Released after committing, so a synchronous lostpointercapture finds no active pointer.
+    const stage = event.currentTarget;
+    if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+  }
+
+  function handleStageClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!suppressClickRef.current) return;
+    // Swallow the click that trails a real horizontal drag (body, checkbox, thumbnail, rail).
+    suppressClickRef.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function handleRowClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!swipeRef.current.openSide) return;
+    // Tapping the face while a rail is open only closes the rail.
+    event.preventDefault();
+    event.stopPropagation();
+    collapse();
+  }
+
+  function handleStageKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Escape' || !swipeRef.current.openSide) return;
+    // Keep Escape from also closing the settings sheet.
+    event.preventDefault();
+    event.stopPropagation();
+    collapse();
+  }
+
+  function runRailAction(side: FieldSide, action: FieldAction) {
+    const { session, feedback } = triggerPreviewSwipeRailAction(swipeRef.current, side, action);
+    setSettleMs(240);
+    commit(session);
+    announce(previewFeedbackText(feedback, deferTime));
+  }
+
+  function runDefer(side: FieldSide) {
+    setSettleMs(240);
+    commit(closePreviewSwipe());
+    announce(previewFeedbackText({ kind: 'defer', side }, deferTime), 'spark');
+  }
+
+  function handleThumbClick() {
+    const result = handlePreviewThumbnailClick(region, task.thumbnail);
+    if (result.nextRegion !== region) onRegion(result.nextRegion);
+    if (!result.cycled) return;
+    onThumbnailChange(result.nextThumbnail);
+    setThumbPulse(count => count + 1);
+    announce(`已切换默认缩略图：${thumbnailLabels[result.nextThumbnail]}`);
+  }
+
+  function handleSwipeSummary(side: FieldSide) {
+    onRegion('swipe');
+    // Light guidance: nudge the card toward that side so its rail peeks out.
+    if (swipeRef.current.phase === 'idle' && isPreviewSwipeSideEnabled(config, side, deferralEnabled)) setNudge(side);
+  }
+
+  const dragging = swipe.phase === 'dragging';
   const checkbox = showCheckbox && <PreviewCheckbox active={region === 'checkbox'} side={task.checkSide}
     onClick={() => onRegion('checkbox')} />;
-  const thumb = showThumb && <PreviewThumb active={region === 'image'} thumbnail={task.thumbnail}
-    onClick={() => onRegion('image')} />;
+  const thumb = showThumb && <PreviewThumb active={region === 'image'} thumbnail={task.thumbnail} pulse={thumbPulse}
+    onClick={handleThumbClick} />;
+  const helper = region === 'image' && showThumb
+    ? <><Repeat2 size={13} aria-hidden="true" />再点缩略图可循环切换默认图片</>
+    : <><Pointer size={13} aria-hidden="true" />点选区域或左右滑动卡片试用</>;
+
+  function renderRail(side: FieldSide) {
+    if (!isPreviewSwipeSideEnabled(config, side, deferralEnabled)) return null;
+    const mode = config[side].mode;
+    const direct = isPreviewSwipeDirect(config, side);
+    const open = swipe.openSide === side;
+    const revealed = open || nudge === side || (side === 'right' ? swipe.offset > 0 : swipe.offset < 0);
+    const armed = swipe.armed && swipe.activeSide === side;
+    const width = previewSwipeRailWidth(config, side, swipe.cardWidth, deferralEnabled);
+    return <div key={side} className="field-settings-preview-rail" role="group"
+      aria-label={`${swipeSideNames[side]}动作预览`}
+      data-side={side} data-anchor={side === 'right' ? 'start' : 'end'} data-mode={mode}
+      data-direct={direct || undefined} data-armed={armed || undefined}
+      data-revealed={revealed || undefined} data-open={open || undefined}
+      inert={!open || undefined} style={{ width }}>
+      {mode === 'defer'
+        ? <div className="field-settings-preview-rail-defer">
+          <span className="field-settings-preview-rail-time" aria-label={`滞后到 ${deferTime}`}>
+            <Clock size={13} aria-hidden="true" /><strong>{deferTime}</strong>
+          </span>
+          <button type="button" className="field-settings-preview-rail-step"
+            aria-label={`再延后 ${deferral.timeStep} 分钟`} onClick={() => setDeferSteps(count => count + 1)}>
+            +{deferral.timeStep}分
+          </button>
+          <button type="button" className="field-settings-preview-rail-confirm"
+            aria-label={`预览：滞后到 ${deferTime}`} title="确认滞后" onClick={() => runDefer(side)}>
+            <Check size={15} strokeWidth={2.75} aria-hidden="true" />
+          </button>
+        </div>
+        : previewSwipeActionsFor(config, side).map(action => {
+          const Icon = swipeActionIcons[action] ?? Pencil;
+          return <button key={action} type="button" className="field-settings-preview-rail-action"
+            aria-label={`预览${swipeSideNames[side]}：${FIELD_ACTION_LABELS[action]}`} title={FIELD_ACTION_LABELS[action]}
+            onClick={() => runRailAction(side, action)}>
+            <Icon size={17} aria-hidden="true" />
+            <span>{compactSwipeActionLabels[action] ?? FIELD_ACTION_LABELS[action]}</span>
+            {direct && <small className="field-settings-preview-rail-release">松手触发</small>}
+          </button>;
+        })}
+    </div>;
+  }
 
   return <div className="field-settings-card-preview" role="group" aria-label="任务卡片预览">
     <div className="field-settings-preview-bar">
-      <span className="field-settings-preview-helper">
-        <Pointer size={13} aria-hidden="true" />点击下方卡片区域切换编辑
+      <span className="field-settings-preview-helper" aria-live="polite" data-notice={notice ? notice.tone : undefined}>
+        {notice
+          ? <span key={notice.key} className="field-settings-preview-notice">
+            <Sparkles size={12} aria-hidden="true" />{notice.text}
+          </span>
+          : helper}
       </span>
       <span className="field-settings-status-pill" data-tone="accent">正在编辑：{regionLabels[region]}</span>
     </div>
 
-    <div className="field-settings-preview-row" data-density={task.density} data-active={region === 'layout' ? '' : undefined}>
-      {task.checkSide === 'left' && checkbox}
-      {task.imageSide === 'left' && thumb}
-      <button type="button" className="field-settings-preview-body" aria-pressed={region === 'body'}
-        aria-label="卡片主体" onClick={() => onRegion('body')}>
-        <span className="field-settings-preview-title">
-          <span className="field-settings-preview-code">东A-12a</span>
-          <strong>样本社团</strong>
-          <span className="field-settings-preview-shortage">少货</span>
-        </span>
-        <span className="field-settings-preview-items">新刊套装 ×2 · 徽章 ×1</span>
-        <span className="field-settings-preview-total"><small>合计</small>¥2,500</span>
-      </button>
-      {task.imageSide === 'right' && thumb}
-      {task.showMoreActions && <span className="field-settings-preview-more" aria-hidden="true"><MoreHorizontal size={16} /></span>}
-      {task.checkSide === 'right' && checkbox}
+    <div ref={stageRef} className="field-settings-preview-stage" data-no-swipe=""
+      data-density={task.density}
+      data-active={region === 'layout' ? '' : undefined}
+      data-swiping={dragging || undefined}
+      data-open={swipe.openSide ?? undefined}
+      style={{
+        '--field-settings-preview-settle': `${settleMs}ms`,
+        '--field-settings-preview-progress': String(swipe.progress),
+      } as CSSProperties}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={event => finishPointer(event, false)}
+      onPointerCancel={event => finishPointer(event, true)}
+      onLostPointerCapture={event => finishPointer(event, true)}
+      onClickCapture={handleStageClickCapture}
+      onKeyDown={handleStageKeyDown}>
+      {renderRail('right')}
+      {renderRail('left')}
+      <div className="field-settings-preview-row" data-density={task.density}
+        data-active={region === 'layout' ? '' : undefined}
+        data-nudge={nudge ?? undefined}
+        style={{ transform: `translate3d(${swipe.offset}px, 0, 0)` }}
+        onClickCapture={handleRowClickCapture}>
+        {task.checkSide === 'left' && checkbox}
+        {task.imageSide === 'left' && thumb}
+        <button type="button" className="field-settings-preview-body" aria-pressed={region === 'body'}
+          aria-label="卡片主体" onClick={() => onRegion('body')}>
+          <span className="field-settings-preview-title">
+            <span className="field-settings-preview-code">东A-12a</span>
+            <strong>样本社团</strong>
+            <span className="field-settings-preview-shortage">少货</span>
+          </span>
+          <span className="field-settings-preview-items">新刊套装 ×2 · 徽章 ×1</span>
+          <span className="field-settings-preview-total"><small>合计</small>¥2,500</span>
+        </button>
+        {task.imageSide === 'right' && thumb}
+        {task.showMoreActions && <span className="field-settings-preview-more" aria-hidden="true"><MoreHorizontal size={16} /></span>}
+        {task.checkSide === 'right' && checkbox}
+      </div>
     </div>
 
     <div className="field-settings-preview-swipes">
@@ -346,7 +678,7 @@ function TaskCardPreview({ task, deferralEnabled, region, onRegion }: {
         return <button key={side} type="button" className={`field-settings-preview-swipe ${side}`}
           aria-pressed={region === 'swipe'} aria-label={`${swipeSideNames[side]}：${label}`}
           data-inactive={!isEffectiveSwipeActive(task.swipe[side], deferralEnabled) || undefined}
-          onClick={() => onRegion('swipe')}>
+          onClick={() => handleSwipeSummary(side)}>
           {side === 'left' && <ArrowLeft size={14} aria-hidden="true" />}
           <span>{label}</span>
           {side === 'right' && <ArrowRight size={14} aria-hidden="true" />}
@@ -363,12 +695,22 @@ function PreviewCheckbox({ active, onClick, side }: { active: boolean; onClick: 
   </button>;
 }
 
-function PreviewThumb({ active, onClick, thumbnail }: { active: boolean; onClick: () => void; thumbnail: FieldTaskPreferences['thumbnail'] }) {
+function PreviewThumb({ active, onClick, thumbnail, pulse }: {
+  active: boolean; onClick: () => void; thumbnail: FieldTaskPreferences['thumbnail']; pulse: number;
+}) {
   const Icon = thumbnailIcons[thumbnail];
+  const label = thumbnailLabels[thumbnail];
   return <button type="button" className="field-settings-preview-thumb" data-thumbnail={thumbnail} aria-pressed={active}
-    aria-label={`缩略图：${thumbnailLabels[thumbnail]}`} onClick={onClick}>
-    <Icon size={16} aria-hidden="true" />
-    <small>{thumbnailLabels[thumbnail]}</small>
+    data-cyclable={active || undefined}
+    aria-label={active ? `缩略图：${label}（再次点击切换默认缩略图）` : `缩略图：${label}`}
+    title={active ? '再次点击切换默认缩略图' : undefined}
+    onClick={onClick}>
+    {/* Re-keyed after each cycle so the pulse animation replays without remounting the button. */}
+    <span key={pulse} className="field-settings-preview-thumb-face" data-pulse={pulse > 0 ? '' : undefined}>
+      <Icon size={16} aria-hidden="true" />
+      <small>{label}</small>
+    </span>
+    {active && <span className="field-settings-preview-thumb-cycle" aria-hidden="true"><Repeat2 size={9} strokeWidth={2.75} /></span>}
   </button>;
 }
 
@@ -414,45 +756,65 @@ function TaskLayoutRegion({ task, onChange }: { task: FieldTaskPreferences; onCh
   </>;
 }
 
-function TaskGestureRegion<Action extends string>({ task, field, options, labels, group, onChange }: {
+const VIEW_CURRENT_IMAGE: FieldAction = 'view-current-image';
+const gestureKeys = ['single', 'double', 'hold'] as const;
+
+function TaskGestureRegion<Action extends string>({ task, field, options, labels, group, groups, onChange }: {
   task: FieldTaskPreferences;
   field: 'checkbox';
   options: readonly Action[];
   labels: Record<Action, string>;
   group?: ChoiceGroup<Action>;
+  groups?: readonly ChoiceGroup<Action>[];
   onChange: (next: FieldTaskPreferences) => void;
 }) {
-  return <div className="field-settings-choice-grid">
-    {(['single', 'double', 'hold'] as const).map(gesture => <ChoiceSelect<Action>
-      key={gesture} label={gestureNames[gesture]}
-      value={task[field][gesture] as Action}
-      options={options} labels={labels} group={group}
-      onChange={action => onChange({ ...task, [field]: { ...task[field], [gesture]: action } } as FieldTaskPreferences)} />)}
-  </div>;
+  const usesCurrentImage = gestureKeys.some(gesture => task[field][gesture] === VIEW_CURRENT_IMAGE);
+  return <>
+    <div className="field-settings-choice-grid">
+      {gestureKeys.map(gesture => <ChoiceSelect<Action>
+        key={gesture} label={gestureNames[gesture]}
+        value={task[field][gesture] as Action}
+        options={options} labels={labels} group={group} groups={groups}
+        onChange={action => onChange({ ...task, [field]: { ...task[field], [gesture]: action } } as FieldTaskPreferences)} />)}
+    </div>
+    <ViewCurrentImageHint active={usesCurrentImage} />
+  </>;
 }
 
 function TaskImageRegion({ task, onChange }: { task: FieldTaskPreferences; onChange: (next: FieldTaskPreferences) => void }) {
-  return <div className="field-settings-choice-grid">
-    {(['single', 'double', 'hold'] as const).map(gesture => <ChoiceSelect<FieldImageAction>
-      key={gesture} label={gestureNames[gesture]} value={task.image[gesture]}
-      options={FIELD_IMAGE_ACTIONS} labels={imageActionLabels}
-      group={{ label: '勾选操作', choices: FIELD_PURCHASE_CHECKBOX_ACTIONS }}
-      onChange={action => onChange({ ...task, image: { ...task.image, [gesture]: action } })} />)}
-  </div>;
+  const usesCurrentImage = gestureKeys.some(gesture => task.image[gesture] === VIEW_CURRENT_IMAGE);
+  return <>
+    <SegmentedRow<FieldTaskPreferences['thumbnail']> label="默认缩略图" value={task.thumbnail}
+      options={FIELD_THUMBNAILS} labels={thumbnailLabels}
+      onChange={thumbnail => onChange({ ...task, thumbnail })}
+      hint="与「布局」中的设置同步；也可再点上方预览的缩略图循环切换。" />
+    <div className="field-settings-choice-grid">
+      {gestureKeys.map(gesture => <ChoiceSelect<FieldImageAction>
+        key={gesture} label={gestureNames[gesture]} value={task.image[gesture]}
+        options={FIELD_IMAGE_ACTIONS} labels={imageActionLabels} groups={imageActionGroups}
+        onChange={action => onChange({ ...task, image: { ...task.image, [gesture]: action } })} />)}
+    </div>
+    <ViewCurrentImageHint active={usesCurrentImage}>
+      「查看当前图片」按卡片当前实际显示的缩略图自动打开品书图、摊位图或地图定位；「查看缩略图」保持原有行为。
+    </ViewCurrentImageHint>
+  </>;
 }
 
 function TaskBodyRegion({ task, onChange }: { task: FieldTaskPreferences; onChange: (next: FieldTaskPreferences) => void }) {
-  return <div className="field-settings-choice-grid">
-    <div className="field-settings-choice field-settings-choice-fixed">
-      <span className="field-settings-choice-label">{gestureNames.single}</span>
-      <span className="field-settings-choice-static">打开任务详情</span>
+  const usesCurrentImage = task.body.double === VIEW_CURRENT_IMAGE || task.body.hold === VIEW_CURRENT_IMAGE;
+  return <>
+    <div className="field-settings-choice-grid">
+      <div className="field-settings-choice field-settings-choice-fixed">
+        <span className="field-settings-choice-label">{gestureNames.single}</span>
+        <span className="field-settings-choice-static">打开任务详情</span>
+      </div>
+      {(['double', 'hold'] as const).map(gesture => <ChoiceSelect<FieldTaskPreferences['body']['double']>
+        key={gesture} label={gestureNames[gesture]} value={task.body[gesture]}
+        options={FIELD_BODY_ACTIONS} labels={FIELD_ACTION_LABELS} groups={bodyActionGroups}
+        onChange={action => onChange({ ...task, body: { ...task.body, [gesture]: action } })} />)}
     </div>
-    {(['double', 'hold'] as const).map(gesture => <ChoiceSelect<FieldTaskPreferences['body']['double']>
-      key={gesture} label={gestureNames[gesture]} value={task.body[gesture]}
-      options={FIELD_BODY_ACTIONS} labels={FIELD_ACTION_LABELS}
-      group={{ label: '勾选操作', choices: FIELD_PURCHASE_CHECKBOX_ACTIONS }}
-      onChange={action => onChange({ ...task, body: { ...task.body, [gesture]: action } })} />)}
-  </div>;
+    <ViewCurrentImageHint active={usesCurrentImage} />
+  </>;
 }
 
 function TaskSwipeRegion({ task, onChange, deferralEnabled }: {
@@ -514,6 +876,7 @@ function TaskSwipeRegion({ task, onChange, deferralEnabled }: {
             <Lightbulb size={15} aria-hidden="true" />
             <span>提示：若单侧仅保留 1 个快捷操作，滑动松手后将直接执行该操作，无需额外点击按钮。</span>
           </p>
+          <ViewCurrentImageHint active={swipe.actions.includes(VIEW_CURRENT_IMAGE)} />
         </>}
         {swipe.mode === 'defer' && <p className="field-settings-hint">
           {deferralEnabled ? '提醒和购买勾选框可在「滞后设置」中调整。' : '启用滞后后，此滑动方向将显示时间轮。'}

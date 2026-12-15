@@ -1080,6 +1080,7 @@
 }
 .field-settings-preview-check[aria-pressed="true"] > span { border-color: var(--ui-accent); }
 .field-settings-preview-thumb {
+  position: relative;
   flex: none;
   display: grid; place-items: center; align-content: center; gap: 3px;
   width: 56px; height: 56px; padding: 4px;
@@ -1095,7 +1096,7 @@
   background-size: 11px 11px;
   background-position: -1px -1px;
 }
-.field-settings-preview-thumb[data-thumbnail="map"] > svg { color: var(--ui-accent); }
+.field-settings-preview-thumb[data-thumbnail="map"] .field-settings-preview-thumb-face > svg { color: var(--ui-accent); }
 .field-settings-preview-thumb small {
   padding: 2px 4px;
   border-radius: 4px;
@@ -1180,6 +1181,276 @@
   color: var(--ui-ink-muted);
 }
 .field-settings-preview-swipe[data-inactive] > svg { color: var(--ui-ink-subtle); }
+
+/* ── Interactive swipe preview (mirrors `.live-field-task__slide`) ──────────
+   Rightward drag (offset > 0) reveals the `right` rail anchored at the start
+   edge; leftward drag reveals the `left` rail anchored at the end edge. */
+.field-settings-preview-stage {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-high);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: box-shadow var(--ui-dur-base) var(--ui-ease-snappy);
+}
+/* The focus ring moves to the stage, which is not clipped by its own overflow. */
+.field-settings-preview-stage[data-active] { box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.field-settings-preview-stage > .field-settings-preview-row {
+  position: relative; z-index: 1;
+  touch-action: pan-y;
+  will-change: transform;
+  transition:
+    border-color var(--ui-dur-fast),
+    box-shadow var(--ui-dur-base) var(--ui-ease-snappy),
+    min-height var(--ui-dur-base) var(--ui-ease-snappy),
+    transform var(--field-settings-preview-settle, 240ms) var(--ui-ease-spring);
+}
+.field-settings-preview-stage > .field-settings-preview-row[data-active] {
+  box-shadow: 0 1px 2px var(--ui-shadow-color);
+}
+.field-settings-preview-stage[data-swiping] > .field-settings-preview-row { transition: none; }
+.field-settings-preview-stage[data-swiping] :is(.field-settings-preview-body, .field-settings-preview-check, .field-settings-preview-thumb):active {
+  transform: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .field-settings-preview-stage > .field-settings-preview-row { cursor: grab; }
+  .field-settings-preview-stage[data-swiping],
+  .field-settings-preview-stage[data-swiping] * { cursor: grabbing; }
+}
+.field-settings-preview-row[data-nudge="right"] { animation: field-settings-preview-nudge-right 680ms var(--ui-ease-spring); }
+.field-settings-preview-row[data-nudge="left"] { animation: field-settings-preview-nudge-left 680ms var(--ui-ease-spring); }
+@keyframes field-settings-preview-nudge-right {
+  0%, 100% { translate: 0 0; }
+  36% { translate: 30px 0; }
+  58% { translate: 22px 0; }
+}
+@keyframes field-settings-preview-nudge-left {
+  0%, 100% { translate: 0 0; }
+  36% { translate: -30px 0; }
+  58% { translate: -22px 0; }
+}
+
+.field-settings-preview-rail {
+  position: absolute; inset-block: 0; z-index: 0;
+  display: flex; align-items: stretch; justify-content: center; gap: 4px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 5px;
+  background: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  opacity: 0;
+  visibility: hidden;
+  /* Stay visible until the face has sprung back over the rail. */
+  transition:
+    opacity 0s linear var(--field-settings-preview-settle, 240ms),
+    visibility 0s linear var(--field-settings-preview-settle, 240ms);
+}
+.field-settings-preview-rail[data-anchor="start"] { left: 0; }
+.field-settings-preview-rail[data-anchor="end"] { right: 0; }
+.field-settings-preview-rail[data-revealed] { opacity: 1; visibility: visible; transition: none; }
+.field-settings-preview-rail-action {
+  flex: 1 1 0; min-width: 0; max-width: 60px;
+  display: grid; place-items: center; align-content: center; gap: 2px;
+  padding: 4px 2px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 10px;
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1.15;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-preview-rail-action > svg { flex: none; color: var(--ui-accent); }
+.field-settings-preview-rail-action > span {
+  max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.field-settings-preview-rail-action:active { transform: scale(var(--ui-press-scale)); }
+.field-settings-preview-rail-action:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+@media (hover: hover) {
+  .field-settings-preview-rail[data-open] .field-settings-preview-rail-action:hover {
+    border-color: var(--ui-accent-soft-border);
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+}
+/* Live drag: actions grow in with progress, then pop once the release would commit. */
+.field-settings-preview-stage[data-swiping] .field-settings-preview-rail-action {
+  opacity: calc(0.45 + 0.55 * var(--field-settings-preview-progress, 1));
+  transform: scale(calc(0.86 + 0.14 * var(--field-settings-preview-progress, 1)));
+  transition:
+    background-color var(--ui-dur-fast) ease,
+    border-color var(--ui-dur-fast) ease,
+    color var(--ui-dur-fast) ease;
+}
+.field-settings-preview-stage[data-swiping] .field-settings-preview-rail[data-armed] .field-settings-preview-rail-action {
+  transform: scale(1.04);
+  border-color: var(--ui-accent-soft-border);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  transition:
+    transform 150ms var(--ui-ease-spring),
+    background-color var(--ui-dur-fast) ease,
+    color var(--ui-dur-fast) ease;
+}
+/* Direct (single-action) rail: tinted lane plus 「松手触发」 cue; solid accent once armed. */
+.field-settings-preview-rail[data-direct] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+.field-settings-preview-rail[data-direct] .field-settings-preview-rail-action {
+  max-width: none;
+  border-color: var(--ui-accent-soft-border);
+  background: color-mix(in oklab, var(--ui-accent-soft) 55%, var(--ui-surface-lowest));
+  color: var(--ui-accent-soft-fg);
+}
+.field-settings-preview-rail-release {
+  font-size: 9px; font-weight: 650; line-height: 1.1;
+  letter-spacing: 0.02em;
+  opacity: 0.78;
+  white-space: nowrap;
+}
+.field-settings-preview-stage[data-swiping] .field-settings-preview-rail[data-direct][data-armed] .field-settings-preview-rail-action {
+  transform: scale(1.06);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+.field-settings-preview-rail[data-direct][data-armed] .field-settings-preview-rail-action > svg { color: currentColor; }
+.field-settings-preview-rail[data-direct][data-armed] .field-settings-preview-rail-release { opacity: 1; }
+/* Deferral rail: compact time + step + confirm. */
+.field-settings-preview-rail[data-mode="defer"] {
+  align-items: center;
+  padding-inline: 8px;
+  background: var(--ui-spark-bg);
+  color: var(--ui-spark-fg);
+}
+.field-settings-preview-rail-defer {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 0; width: 100%;
+}
+.field-settings-preview-rail-time {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+  font-size: 14px; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.field-settings-preview-rail-time > strong { font-weight: 750; }
+.field-settings-preview-rail-step,
+.field-settings-preview-rail-confirm {
+  flex: none;
+  display: inline-grid; place-items: center;
+  min-height: 30px;
+  border-radius: 999px;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-preview-rail-step {
+  padding: 0 9px;
+  border: 1px solid color-mix(in oklab, var(--ui-spark-fg) 28%, transparent);
+  background: color-mix(in oklab, var(--ui-surface-lowest) 72%, transparent);
+  color: var(--ui-spark-fg);
+  font-size: 11.5px; font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.field-settings-preview-rail-confirm {
+  width: 30px; padding: 0;
+  border: 0;
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+:is(.field-settings-preview-rail-step, .field-settings-preview-rail-confirm):active { transform: scale(var(--ui-press-scale)); }
+:is(.field-settings-preview-rail-step, .field-settings-preview-rail-confirm):focus-visible {
+  outline: 2px solid var(--ui-accent); outline-offset: 2px;
+}
+/* Short cards: drop captions so the rail never overflows its lane. */
+.field-settings-preview-stage[data-density="compact"] .field-settings-preview-rail-release { display: none; }
+.field-settings-preview-stage[data-density="minimal"] .field-settings-preview-rail { padding: 3px; }
+.field-settings-preview-stage[data-density="minimal"] .field-settings-preview-rail-action > :is(span, small) { display: none; }
+.field-settings-preview-stage[data-density="minimal"] :is(.field-settings-preview-rail-step, .field-settings-preview-rail-confirm) { min-height: 26px; }
+.field-settings-preview-stage[data-density="minimal"] .field-settings-preview-rail-confirm { width: 26px; }
+
+/* Thumbnail cycling: re-keyed face pulses after each switch; badge marks the cyclable state. */
+.field-settings-preview-thumb-face {
+  display: grid; place-items: center; align-content: center; gap: 3px;
+  min-width: 0;
+}
+.field-settings-preview-thumb-face[data-pulse] { animation: field-settings-thumb-pulse 420ms var(--ui-ease-spring); }
+@keyframes field-settings-thumb-pulse {
+  0% { transform: scale(0.8); opacity: 0.35; }
+  60% { transform: scale(1.07); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.field-settings-preview-thumb-cycle {
+  position: absolute; top: 3px; right: 3px;
+  display: grid; place-items: center;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  box-shadow: 0 0 0 1.5px var(--ui-surface-lowest);
+}
+.field-settings-preview-row[data-density="minimal"] .field-settings-preview-thumb-cycle { top: 1px; right: 1px; width: 12px; height: 12px; }
+
+/* Preview feedback replaces the helper line briefly. */
+.field-settings-preview-notice {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 650;
+  animation: field-settings-notice-in var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-preview-helper[data-notice="spark"] .field-settings-preview-notice {
+  background: var(--ui-spark-bg);
+  color: var(--ui-spark-fg);
+}
+.field-settings-preview-notice > svg { flex: none; }
+@keyframes field-settings-notice-in {
+  from { opacity: 0; transform: translateY(3px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 「查看当前图片」 explanation under gesture pickers. */
+.field-settings-action-hint {
+  display: flex; align-items: flex-start; gap: 6px;
+  margin-top: -4px;
+}
+.field-settings-action-hint > svg { flex: none; margin-top: 3px; color: var(--ui-accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .field-settings-preview-stage > .field-settings-preview-row { transition: none; will-change: auto; }
+  .field-settings-preview-row[data-nudge] { animation: none; }
+  .field-settings-preview-thumb-face[data-pulse],
+  .field-settings-preview-notice { animation: none; }
+  .field-settings-preview-rail { transition: none; }
+  .field-settings-preview-rail-action,
+  .field-settings-preview-stage[data-swiping] .field-settings-preview-rail-action,
+  .field-settings-preview-stage[data-swiping] .field-settings-preview-rail[data-armed] .field-settings-preview-rail-action,
+  .field-settings-preview-stage[data-swiping] .field-settings-preview-rail[data-direct][data-armed] .field-settings-preview-rail-action,
+  :is(.field-settings-preview-rail-step, .field-settings-preview-rail-confirm) { transform: none; transition: none; }
+  :is(.field-settings-preview-rail-action, .field-settings-preview-rail-step, .field-settings-preview-rail-confirm):active { transform: none; }
+}
+@media (forced-colors: active) {
+  .field-settings-preview-rail-action,
+  .field-settings-preview-rail-step,
+  .field-settings-preview-rail-confirm { border: 1px solid ButtonText; }
+}
 
 /* ── Swipe card stack & nested option blocks ────────────────────────────── */
 .field-settings-swipe-card,

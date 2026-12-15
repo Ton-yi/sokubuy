@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import { withFieldRequestDeadline } from '../../lib/field-operations.ts';
 import { type FieldAction } from '../../lib/field-preferences.ts';
+import { resolveCurrentCardImageTarget } from '../../lib/field-card-preview-studio.ts';
 import { checkBoothPurchaseDraft } from '../../lib/field-booth-outbox.ts';
 import { fieldBoothProductGroups, type FieldBoothTodo } from '../../lib/field-booth-todos.ts';
 import { operationId } from '../../lib/id.ts';
@@ -182,6 +183,12 @@ export function createBoothPurchaseActions(
     if (action === 'locate') { locateTask(group.task, target, booth); return true; }
     if (action === 'share') { share(group.task, 'booth'); return true; }
     if (action === 'camera') return beginPhoto(group.task.taskId, options);
+    if (action === 'view-current-image') {
+      const targetImage = resolveCurrentCardImageTarget(taskPreferences.thumbnail);
+      if (targetImage.kind === 'map') { locateTask(group.task, target, booth); return true; }
+      openBoothImage(group, targetImage.kind, target);
+      return true;
+    }
     if (action === 'catalog-images' || action === 'booth-photo') { openBoothImage(group, action === 'catalog-images' ? 'catalog' : 'booth', target); return true; }
     if (action === 'open-booth-url') {
       const url = group.rows.map(row => resolveBoothInfoUrl(row)).find(Boolean) ?? null;
