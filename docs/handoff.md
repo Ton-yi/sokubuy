@@ -8,7 +8,7 @@
 | --- | --- |
 | 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 继续由 `sokubuy` 承载。v0.5.0 封版基于 `beb993e`（PR #113），该提交的正式及预览 Worker 构建检查均已通过。合入封版 PR 后核对两站实际部署提交。 |
+| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 继续由 `sokubuy` 承载。v0.5.0 封版已通过 PR #114 合入 `main`（合并提交 `ea83dafc1749d2d94d9f14153b30cc5d30007736`，功能基线 `beb993e`／PR #113），正式及预览 Worker 构建检查均已通过。 |
 | 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。按发版交接，v0.4.0 后已同步 20 份增量迁移，最新为 `20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 

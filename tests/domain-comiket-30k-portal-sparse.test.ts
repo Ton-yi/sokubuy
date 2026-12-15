@@ -350,6 +350,7 @@ test('30k booth index: exact, substring, ID, misses and paired cells preserve or
   reads = 0;
   assert.equal(portalBoothIndex(guarded), index);
   const times: number[] = [];
+  index.byId(id(39999));
   for (let i = 0; i < 100; i++) {
     const query = queries[i % queries.length];
     const start = performance.now();
