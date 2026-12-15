@@ -9,6 +9,7 @@ import type { FieldTaskState } from '../lib/field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
+import { resolveCurrentCardImageTarget } from '../lib/field-card-preview-studio.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { taskCardSwipeArmed, taskCardSwipePosition, taskCardSwipeSettleMs } from '../lib/swipe.ts';
 import './live-field-task-card.css';
@@ -49,6 +50,7 @@ const imageLabels: Record<ImageKind, string> = { map: '地图定位', catalog: '
 const directionLabels: Record<Direction, string> = { left: '左滑动作', right: '右滑动作' };
 const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   detail: ClipboardList,
+  'view-current-image': ImageIcon,
   'catalog-images': Images,
   'booth-photo': ImageIcon,
   'open-booth-url': ExternalLink,
@@ -67,6 +69,7 @@ const compactActionLabels: Partial<Record<FieldAction, string>> = {
   detail: '详情',
   'focus-price': '实际金额',
   'focus-note': '评论',
+  'view-current-image': '当前图片',
   'catalog-images': '品书图',
   'booth-photo': '摊位图',
   'open-booth-url': '摊位链接',
@@ -251,6 +254,10 @@ export default function LiveFieldTaskCard({
       onStartSelect();
       return true;
     }
+    if (action === 'view-current-image') {
+      onImage(resolveCurrentCardImageTarget(imageKind).kind, target);
+      return true;
+    }
     if (!busy || !writeActions.has(action)) return onAction(action, target, options) !== false;
     return true;
   }
@@ -397,8 +404,8 @@ export default function LiveFieldTaskCard({
   function imageAction(action: FieldTaskPreferences['image']['single'], target: HTMLElement) {
     if (action === 'switch') {
       setImageOverride({ preference: defaultImage, kind: nextImage });
-    } else if (action === 'view') {
-      onImage(imageKind, target);
+    } else if (action === 'view' || action === 'view-current-image') {
+      onImage(resolveCurrentCardImageTarget(imageKind).kind, target);
     } else {
       perform(action, target);
     }

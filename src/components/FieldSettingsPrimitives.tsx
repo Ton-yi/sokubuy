@@ -1,9 +1,17 @@
 import { useId, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
+import {
+  Camera, Check, ChevronDown, ChevronRight, CircleMinus, ClipboardList, ExternalLink, Image as ImageIcon, Images,
+  ListChecks, MapPin, MessageCircle, RotateCcw, X, type LucideIcon,
+} from 'lucide-react';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
 import {
   FIELD_ACTION_LABELS,
+  FIELD_CHECKBOX_ACTIONS,
+  FIELD_PURCHASE_CHECKBOX_ACTIONS,
+  type FieldAction,
+  type FieldBodyAction,
+  type FieldImageAction,
   type FieldPreferencesValue,
   type FieldSide,
   type FieldTimeStep,
@@ -38,7 +46,83 @@ export type FieldSettingsProps = {
 export const sideLabels: Record<FieldSide, string> = { left: '左侧', right: '右侧' };
 export const thumbnailLabels = { map: '地图定位', booth: '摊位图', catalog: '品书图' } as const;
 export const controlLabels = { both: '同时显示', checkbox: '只显示勾选框', image: '只显示缩略图', none: '均不显示' } as const;
+/**
+ * Image-region labels. `view` (legacy, opens the thumbnail as shown) and `view-current-image`
+ * (resolves the displayed thumbnail kind to its viewer) coexist; both stay selectable.
+ */
 export const imageActionLabels = { ...FIELD_ACTION_LABELS, view: '查看缩略图', switch: '切换品书图与摊位图' } as const;
+
+export type ChoiceGroup<V> = { label: string; choices: readonly V[] };
+
+const purchaseActionGroup = { label: '勾选操作', choices: FIELD_PURCHASE_CHECKBOX_ACTIONS } as const;
+
+export type FieldCheckboxAction = typeof FIELD_CHECKBOX_ACTIONS[number];
+
+/** Checkbox gestures: purchase outcomes first, then image / utility actions. */
+export const checkboxActionGroups: readonly ChoiceGroup<FieldCheckboxAction>[] = [
+  purchaseActionGroup,
+  { label: '图片与其他', choices: ['view-current-image', 'select', 'open-booth-url'] },
+];
+/** Thumbnail gestures: image viewing next to each other so 「查看当前图片」 sits beside 「查看缩略图」. */
+export const imageActionGroups: readonly ChoiceGroup<FieldImageAction>[] = [
+  { label: '查看图片', choices: ['view', 'view-current-image', 'switch'] },
+  { label: '其他操作', choices: ['open-booth-url', 'select'] },
+  purchaseActionGroup,
+];
+/** Card body double / long press; `none` stays ungrouped at the top. */
+export const bodyActionGroups: readonly ChoiceGroup<FieldBodyAction>[] = [
+  { label: '查看图片', choices: ['view-current-image', 'catalog-images', 'booth-photo'] },
+  { label: '其他操作', choices: ['open-booth-url', 'select', 'locate', 'share'] },
+  purchaseActionGroup,
+];
+
+/** Rail icons mirroring the live task card swipe rail. Unlisted actions fall back to a pencil. */
+export const swipeActionIcons: Partial<Record<FieldAction, LucideIcon>> = {
+  detail: ClipboardList,
+  'view-current-image': ImageIcon,
+  'catalog-images': Images,
+  'booth-photo': ImageIcon,
+  'open-booth-url': ExternalLink,
+  camera: Camera,
+  'mark-partial': CircleMinus,
+  'mark-unavailable': X,
+  'complete-full': Check,
+  'complete-partial': Check,
+  'complete-unavailable': Check,
+  'complete-cancelled': Check,
+  select: ListChecks,
+  locate: MapPin,
+  share: MessageCircle,
+};
+/** Short rail captions mirroring the live task card; falls back to the full label. */
+export const compactSwipeActionLabels: Partial<Record<FieldAction, string>> = {
+  detail: '详情',
+  'focus-price': '实际金额',
+  'focus-note': '评论',
+  'view-current-image': '当前图片',
+  'catalog-images': '品书图',
+  'booth-photo': '摊位图',
+  'open-booth-url': '摊位链接',
+  camera: '拍照',
+  'edit-partial': '记录少货',
+  'edit-unavailable': '记录无货',
+  'complete-partial': '少货完成',
+  'complete-unavailable': '无货完成',
+  'complete-cancelled': '取消完成',
+  locate: '地图定位',
+  share: '引用到聊天',
+};
+
+export const VIEW_CURRENT_IMAGE_HINT = '「查看当前图片」会按卡片当前实际显示的缩略图，自动打开品书图、摊位图或地图定位。';
+
+/** Restrained note shown only while some gesture in the region is set to 「查看当前图片」. */
+export function ViewCurrentImageHint({ active, children }: { active: boolean; children?: ReactNode }) {
+  if (!active) return null;
+  return <p className="field-settings-hint field-settings-action-hint">
+    <ImageIcon size={13} aria-hidden="true" />
+    <span>{children ?? VIEW_CURRENT_IMAGE_HINT}</span>
+  </p>;
+}
 export const mapBoothPrefixLabels = { template: '跟随地图模板', show: '显示前缀', hide: '隐藏前缀' } as const;
 export const swipeModeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
 export const timeStepLabels: Record<FieldTimeStep, string> = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' };
@@ -121,12 +205,17 @@ export function SegmentedRow<Value extends string>({ label, value, options, labe
   </div>;
 }
 
-export type ChoiceGroup<V> = { label: string; choices: readonly V[] };
-
-export function ChoiceSelect<V extends string>({ label, value, options, labels, group, onChange }: {
+/**
+ * Native select. `group` (single trailing optgroup) is kept for existing callers; `groups` renders
+ * several optgroups in order. Ungrouped options always come first, and only choices that are also
+ * present in `options` are rendered, so a group can never introduce an invalid value.
+ */
+export function ChoiceSelect<V extends string>({ label, value, options, labels, group, groups, onChange }: {
   label: string; value: V; options: readonly V[]; labels: Record<V, string>;
-  group?: ChoiceGroup<V>; onChange: (next: V) => void;
+  group?: ChoiceGroup<V>; groups?: readonly ChoiceGroup<V>[]; onChange: (next: V) => void;
 }) {
+  const allGroups = groups ?? (group ? [group] : []);
+  const grouped = new Set<V>(allGroups.flatMap(entry => entry.choices));
   return <label className="field-settings-choice">
     <span className="field-settings-choice-label">{label}</span>
     <span className="field-settings-select">
@@ -134,13 +223,14 @@ export function ChoiceSelect<V extends string>({ label, value, options, labels, 
         const next = options.find(opt => opt === event.currentTarget.value);
         if (next !== undefined) onChange(next);
       }}>
-        {group ? <>
-          {options.filter(opt => !group.choices.includes(opt)).map(opt =>
-            <option key={opt} value={opt}>{labels[opt]}</option>)}
-          <optgroup label={group.label}>
-            {group.choices.map(opt => <option key={opt} value={opt}>{labels[opt]}</option>)}
-          </optgroup>
-        </> : options.map(opt => <option key={opt} value={opt}>{labels[opt]}</option>)}
+        {options.filter(opt => !grouped.has(opt)).map(opt =>
+          <option key={opt} value={opt}>{labels[opt]}</option>)}
+        {allGroups.map(entry => {
+          const choices = entry.choices.filter(opt => options.includes(opt));
+          return choices.length > 0 && <optgroup key={entry.label} label={entry.label}>
+            {choices.map(opt => <option key={opt} value={opt}>{labels[opt]}</option>)}
+          </optgroup>;
+        })}
       </select>
       <ChevronDown className="field-settings-select-icon" size={16} aria-hidden="true" />
     </span>

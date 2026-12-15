@@ -460,10 +460,26 @@
 }
 
 /* --------------------------------------------------------------------------
+   Room view root: alert + transcript + footer. While the mobile virtual keyboard
+   overlaps the composer, the room pads its bottom by the overlap beyond the at-rest
+   dock gap (thumb bar + safe area below the shell), so the transcript shrinks and
+   the composer rests right on top of the keyboard. Both inputs are clamped >= 0.
+   -------------------------------------------------------------------------- */
+.portal-chat__room {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding-bottom: max(0px, var(--chat-composer-keyboard-offset, 0px) - var(--portal-chat-dock-gap, 0px));
+  transition: padding-bottom 220ms var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+/* --------------------------------------------------------------------------
    Footer / Composer
    -------------------------------------------------------------------------- */
 .portal-chat__footer {
-  padding: 8px 12px;
+  padding: 6px 8px;
   border-top: 1px solid var(--ui-border-hairline);
   background-color: var(--ui-surface-lowest);
 }
@@ -487,8 +503,7 @@
   color: var(--ui-warn-fg);
 }
 
-.portal-chat__muted-composer,
-.portal-chat__form {
+.portal-chat__muted-composer {
   display: grid;
   gap: 6px;
 }
@@ -511,66 +526,34 @@
   min-width: 0;
 }
 
-.portal-chat__composer {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
+/* Send bar = UnifiedChatComposer (chat-composer/chat-composer.css): [image] [capsule] [send].
+   The room root owns the keyboard lift and the page owns the bottom safe area, so the bar
+   itself neither translates nor pads for the home indicator. */
+.ucc.portal-chat__ucc {
+  --chat-composer-keyboard-offset: 0px;
+  --chat-composer-safe-area: 0px;
+  --chat-composer-bg: transparent;
+  padding: 0;
+  transform: none;
 }
 
-/* Single row by default (rows=1); the panel auto-grows the height up to max-height. */
-.portal-chat__composer textarea {
-  flex: 1 1 auto;
+/* Notices (send error + retry, over-limit, image warnings) each take a full row above the bar. */
+.portal-chat__ucc > .ucc-top > * {
+  flex: 1 1 100%;
   min-width: 0;
-  min-height: 40px;
-  max-height: 112px;
-  padding: 9px 11px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-ink);
-  font: inherit;
-  font-size: 0.86rem;
-  line-height: 1.5;
-  resize: none;
-  outline: none;
-  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.portal-chat__composer textarea:focus-visible {
-  border-color: var(--ui-accent);
-  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+.portal-chat__ucc > .ucc-top > small.portal-chat__send-error {
+  font-size: 0.74rem;
 }
 
-.portal-chat__composer textarea::placeholder {
-  color: var(--ui-ink-subtle);
-}
-
-.portal-chat__composer--disabled textarea,
-.portal-chat__composer textarea:disabled {
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink-muted);
-  cursor: not-allowed;
-  resize: none;
-}
-
-.portal-chat__composer > button {
-  flex: none;
-  min-height: 40px;
-}
-
-/* Utility row only exists when image tools apply (HD toggle + optional lock reason). */
-.portal-chat__composer-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+/* Slim row: HD toggle before picking (HD applies at upload time) or the image lock reason. */
+.portal-chat__ucc > .ucc-footer {
   min-height: 24px;
-  color: var(--ui-ink-muted);
   font-size: 0.72rem;
 }
 
-.portal-chat__composer-meta > small {
+.portal-chat__composer-hint {
   min-width: 0;
   font-size: inherit;
 }
@@ -583,12 +566,6 @@
 
   .portal-chat__message {
     max-width: 92%;
-  }
-
-  /* Stay a single horizontal row on narrow viewports; stacking would cost a full row. */
-  .portal-chat__composer {
-    flex-direction: row;
-    align-items: flex-end;
   }
 }
 
@@ -666,6 +643,11 @@ body:has(.customer-portal[data-active-tab='chat']) {
   flex: none;
 }
 
+.customer-portal[data-active-tab='chat'] .portal-chat__room {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
 .customer-portal[data-active-tab='chat'] .portal-chat__transcript {
   flex: 1 1 0;
   min-height: 0;
@@ -690,36 +672,13 @@ body:has(.customer-portal[data-active-tab='chat']) {
   .portal-chat[data-mobile-shell] .portal-chat__header[data-layout='tabs'] { gap: 6px; padding: 4px 6px 4px 8px; }
   .portal-chat[data-mobile-shell] .portal-chat__header .portal-chat__refresh { min-width: 36px; min-height: 36px; }
   .portal-chat[data-mobile-shell] .portal-chat__room-pill { min-height: 36px; padding-inline: 12px; }
-  .portal-chat[data-mobile-shell] .portal-chat__footer { flex: none; padding: 8px 10px; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer { flex-direction: row; align-items: flex-end; gap: 8px; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer textarea { font-size: 16px; min-height: 42px; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer > button { min-height: 42px; min-width: 44px; border-radius: var(--ui-r-cta); }
+  .portal-chat[data-mobile-shell] .portal-chat__footer { flex: none; padding: 6px 8px; }
+  /* Touch-sized controls; the textarea stays at 16px (set by the shared composer) to avoid iOS focus zoom. */
+  .portal-chat[data-mobile-shell] .ucc.portal-chat__ucc { --ucc-control: 42px; }
 }
 
-.portal-chat__composer-input { position: relative; flex: 1 1 auto; min-width: 0; }
-.portal-chat__composer-input textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-}
-/* Attach icon sits inside the textarea's bottom-right corner; the right inset keeps text clear of it. */
-.portal-chat__composer-input[data-attach] textarea { padding: 9px 40px 9px 11px; }
-.portal-chat__composer-attach {
-  position: absolute; right: 6px; bottom: 6px;
-  width: 28px; height: 28px; display: inline-grid; place-items: center;
-  border-radius: var(--ui-r-sm); color: var(--ui-ink-muted);
-  background: transparent; border: 1px solid transparent;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast);
-}
-.portal-chat__composer-attach:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
-.portal-chat__composer-attach:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-
-.portal-chat__composer[data-drag-over] .portal-chat__composer-input {
-  outline: 2px dashed var(--ui-accent);
-  outline-offset: 2px; border-radius: var(--ui-r-md);
-  background: var(--ui-accent-soft);
-}
-
+/* Legacy pending-thumbnail tile (PortalChatPendingThumbnail stays exported for its HD-badge contract;
+   the live composer renders its tray through UnifiedChatComposer). */
 .portal-chat__composer-thumbs {
   list-style: none; margin: 0; padding: 0;
   display: flex; gap: 8px; flex-wrap: wrap;
@@ -768,20 +727,9 @@ body:has(.customer-portal[data-active-tab='chat']) {
 .portal-chat__message.is-own .portal-chat__bubble-image { outline: 1px solid var(--ui-accent-soft-border); }
 
 @media (max-width: 859px) {
-  .portal-chat[data-mobile-shell] .portal-chat__composer { flex-direction: row; align-items: flex-end; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer-input textarea {
-    font-size: 16px;
-    min-height: 42px; max-height: 32dvh;
-    padding: 8px 11px;
-  }
-  .portal-chat[data-mobile-shell] .portal-chat__composer-input[data-attach] textarea { padding-right: 44px; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer-attach { width: 32px; height: 32px; bottom: 5px; right: 6px; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer-thumbs { gap: 6px; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer-thumb { width: 56px; height: 56px; }
   .portal-chat[data-mobile-shell] .portal-chat__bubble-images { max-width: 78vw; }
 }
 
-.portal-chat__composer-attach:disabled { opacity: 0.5; cursor: default; }
 .portal-chat__composer-thumb-remove {
   z-index: 1;
   display: grid;
@@ -810,7 +758,5 @@ body:has(.customer-portal[data-active-tab='chat']) {
 @keyframes portal-chat-skeleton { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .portal-chat__composer-thumb[data-state='uploading']::after, .portal-chat__bubble-image[data-loading='true'] { animation: none; }
-}
-@media (max-width: 859px) {
-  .portal-chat[data-mobile-shell] .portal-chat__composer-attach::before { content: ''; position: absolute; inset: -6px; }
+  .portal-chat__room { transition: none; }
 }

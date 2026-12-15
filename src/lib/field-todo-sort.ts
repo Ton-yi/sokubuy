@@ -1,9 +1,17 @@
 import { normalizeBoothText } from '../domain/booths.ts';
+import {
+  PRIORITY_WEIGHT,
+  highestPriority,
+  type DemandPriority,
+  type EventPriorityMode,
+} from '../domain/priority.ts';
 import type { FieldBoothTodo } from './field-booth-todos.ts';
 import type { FieldTaskState } from './field-operations.ts';
 import type { FieldRouteStop } from './field-route.ts';
 
 export type FieldTodoSortRouteOption = { id: string; name: string; stopCount: number };
+
+export type FieldTodoPrioritySort = 'off' | 'desc' | 'asc';
 
 export type FieldTodoRouteSortState =
   | { mode: 'auto' }        // Follow the currently applied live route (or none if no route is applied)
@@ -12,6 +20,7 @@ export type FieldTodoRouteSortState =
 
 export type FieldTodoSortPreferences = {
   incompleteFirst: boolean;
+  prioritySort?: FieldTodoPrioritySort;
   routeSort: FieldTodoRouteSortState;
 };
 
@@ -19,8 +28,23 @@ export type SortFieldTodoBoothsOptions = {
   inDeferred: boolean;
   deferralRows?: ReadonlyMap<string, { dueAt: string }>;
   incompleteFirst: boolean;
+  prioritySort?: FieldTodoPrioritySort;
   route?: { stops: readonly FieldRouteStop[] };
 };
+
+export function cycleFieldTodoPrioritySort(current: FieldTodoPrioritySort): FieldTodoPrioritySort {
+  if (current === 'off') return 'desc';
+  if (current === 'desc') return 'asc';
+  return 'off';
+}
+
+export function resolveRouteStopPriority(
+  priorities: Iterable<DemandPriority>,
+  priorityMode: EventPriorityMode = 'three_tier',
+): DemandPriority | undefined {
+  if (priorityMode === 'off') return undefined;
+  return highestPriority(priorities);
+}
 
 type TodoTaskState = Pick<FieldTaskState, 'executionStatus'>;
 type SortableTodoGroup = Pick<FieldBoothTodo, 'task' | 'rows'>;
@@ -132,17 +156,31 @@ export function sortFieldTodoBooths<T extends SortableTodoGroup>(
 
   const routeStops = options.route?.stops;
   const matchRoute = routeStops && routeStops.length > 0 ? buildRouteStopMatcher(routeStops) : null;
+  const prioritySort = options.prioritySort ?? 'off';
 
-  const decorated = groups.map(group => ({
-    group,
-    completeRank: options.incompleteFirst ? (isFieldTodoBoothComplete(group, states) ? 1 : 0) : 0,
-    routeRank: matchRoute ? matchRoute(group) : Number.POSITIVE_INFINITY,
-  }));
+  const decorated = groups.map((group, originalIndex) => {
+    const priorities = group.rows.length ? group.rows.map(row => row.priority) : [group.task.priority];
+    const topPriority = highestPriority(priorities) ?? 'normal';
+    return {
+      group,
+      originalIndex,
+      completeRank: options.incompleteFirst ? (isFieldTodoBoothComplete(group, states) ? 1 : 0) : 0,
+      priorityWeight: PRIORITY_WEIGHT[topPriority],
+      routeRank: matchRoute ? matchRoute(group) : Number.POSITIVE_INFINITY,
+    };
+  });
 
   decorated.sort((a, b) => {
     if (a.completeRank !== b.completeRank) return a.completeRank - b.completeRank;
+    if (prioritySort === 'desc' && a.priorityWeight !== b.priorityWeight) {
+      return b.priorityWeight - a.priorityWeight;
+    }
+    if (prioritySort === 'asc' && a.priorityWeight !== b.priorityWeight) {
+      return a.priorityWeight - b.priorityWeight;
+    }
     if (a.routeRank !== b.routeRank) return a.routeRank - b.routeRank;
-    return compareNaturalBooth(a.group, b.group);
+    const natural = compareNaturalBooth(a.group, b.group);
+    return natural !== 0 ? natural : a.originalIndex - b.originalIndex;
   });
 
   return decorated.map(item => item.group);

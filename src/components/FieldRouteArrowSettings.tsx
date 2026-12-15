@@ -1,15 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Link2, Pencil, Pipette, RotateCcw, Route, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Link2, Minus, Pencil, Pipette, Plus, RotateCcw, Route, SlidersHorizontal } from 'lucide-react';
 import {
+  DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS,
   FIELD_ROUTE_ARROW_COLOR_PRESETS,
   FIELD_ROUTE_ARROW_HEADS,
   FIELD_ROUTE_ARROW_PATTERNS,
   FIELD_ROUTE_COLLINEAR_CURVE_DIRECTIONS,
   FIELD_ROUTE_START_CAPS,
+  defaultFieldRouteArrowStyle,
   fieldRouteArrowBounds,
   fieldRouteArrowColorLabel,
   fieldRouteCollinearCurveSetting,
   fieldRouteCurrentSegmentSetting,
+  fieldRouteSkipCloseDistanceUnits,
   resolveFieldRouteSegmentOpacities,
   type FieldRouteArrowHead,
   type FieldRouteArrowPattern,
@@ -28,12 +31,77 @@ import { summarizeRouteArrowStyle } from '../lib/field-settings-presets.ts';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
 import './field-route-arrow-settings.css';
 
-const sliders = [
-  { key: 'width', label: '粗细', unit: ' px' },
-  { key: 'opacity', label: '透明度', unit: '%' },
-  { key: 'startOffset', label: '起点离摊位', unit: ' px' },
-  { key: 'endOffset', label: '终点离摊位', unit: ' px' },
-] as const;
+/*
+ * Discrete parameters use quick presets plus −/+ nudges; only opacity-like values keep a free slider.
+ * Each preset list includes the default value so one tap restores it.
+ */
+const stepPresets = {
+  width: [1, 1.5, 2, 3, 4, 6],
+  startOffset: [0, 4, 8, 14, 20],
+  endOffset: [0, 6, 9, 14, 20],
+  startCapSize: [6, 7, 8, 10, 12, 16],
+} as const satisfies Record<string, readonly number[]>;
+
+const skipCloseOptions = Array.from(
+  { length: fieldRouteArrowBounds.skipCloseDistanceUnits.max - fieldRouteArrowBounds.skipCloseDistanceUnits.min + 1 },
+  (_, index) => fieldRouteArrowBounds.skipCloseDistanceUnits.min + index,
+);
+
+function skipCloseStatus(units: number): string {
+  return units === 0 ? '全部绘制' : `≤ ${units} 格免绘`;
+}
+
+type StepBounds = { readonly min: number; readonly max: number; readonly step: number };
+
+function snapToStep(raw: number, { min, max, step }: StepBounds): number {
+  return Math.min(max, Math.max(min, Math.round(raw / step) * step));
+}
+
+/** Preset chips flanked by −/+ nudges; every change is discrete (`continuous = false`). */
+function RouteStepControl({ label, value, bounds, presets, defaultValue, unit, onSelect, children }: {
+  label: string;
+  value: number;
+  bounds: StepBounds;
+  presets: readonly number[];
+  defaultValue: number;
+  unit: string;
+  onSelect: (next: number) => void;
+  /** Optional native control kept for assistive technology and the existing slider contract. */
+  children?: ReactNode;
+}) {
+  const titleId = useId();
+  const select = (next: number) => {
+    const snapped = snapToStep(next, bounds);
+    if (snapped !== value) onSelect(snapped);
+  };
+  return <div className="field-route-style-step" role="group" aria-labelledby={titleId}>
+    <div className="field-route-style-step__head">
+      <span id={titleId}>{label}</span>
+      <output className="field-route-style-step__value">{value}{unit}</output>
+    </div>
+    <div className="field-route-style-step__controls">
+      <button type="button" className="field-route-style-step__nudge"
+        aria-label={`${label}减小 ${bounds.step}${unit}`}
+        disabled={value <= bounds.min} onClick={() => select(value - bounds.step)}>
+        <Minus size={15} strokeWidth={2.4} aria-hidden="true" />
+      </button>
+      <div className="field-route-style-step__presets" data-ui-scene="expressive">
+        {presets.map(preset => <button key={preset} type="button" className="field-route-style-step__preset"
+          aria-pressed={value === preset}
+          aria-label={`${label} ${preset}${unit}${preset === defaultValue ? '（默认）' : ''}`}
+          title={preset === defaultValue ? '默认值' : undefined}
+          data-default={preset === defaultValue || undefined}
+          onClick={() => select(preset)}>{preset}</button>)}
+      </div>
+      <button type="button" className="field-route-style-step__nudge"
+        aria-label={`${label}增大 ${bounds.step}${unit}`}
+        disabled={value >= bounds.max} onClick={() => select(value + bounds.step)}>
+        <Plus size={15} strokeWidth={2.4} aria-hidden="true" />
+      </button>
+    </div>
+    {children}
+  </div>;
+}
 
 const arrowHeadLabels: Record<FieldRouteArrowHead, string> = {
   standard: '标准',
@@ -142,8 +210,13 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
   const showNextLeg = segmentOpacities.activeHighlight && Boolean(nextShapes);
   const startCapFill = style.startCapColor ?? style.color;
   const arrowHeadFill = style.arrowHeadColor ?? style.color;
+  // The demo legs always render (they are not adjacent); the threshold is only annotated in the corner.
+  const skipCloseUnits = fieldRouteSkipCloseDistanceUnits(style);
 
   return <div className="field-route-style-preview" aria-hidden="true">
+    <span className="field-route-style-preview__badge" data-off={skipCloseUnits === 0 || undefined}>
+      {skipCloseUnits === 0 ? '全绘' : `免绘 ≤${skipCloseUnits} 格`}
+    </span>
     <svg viewBox={`0 ${previewView.y} ${previewCanvas.width} ${previewView.height}`} width={previewCanvas.width}
       height={previewView.height} overflow="visible">
       {previewBooths.map((booth, index) => {
@@ -170,6 +243,13 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
           state={segmentOpacities.activeHighlight ? 'current' : undefined} />
       </g>}
     </svg>
+  </div>;
+}
+
+/** Preview pinned to the top of the surrounding scroll container while the style controls scroll beneath it. */
+export function FieldRouteStylePreviewSticky({ style }: { style: FieldRouteArrowStyle }) {
+  return <div className="field-route-style-preview-sticky">
+    <FieldRouteArrowPreview style={style} />
   </div>;
 }
 
@@ -280,6 +360,11 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
   const collinearHintId = useId();
   const currentSegmentTitleId = useId();
   const currentSegmentHintId = useId();
+  const lineTitleId = useId();
+  const offsetTitleId = useId();
+  const skipCloseTitleId = useId();
+  const skipCloseHintId = useId();
+  const skipCloseUnits = fieldRouteSkipCloseDistanceUnits(value);
   const currentSegment = fieldRouteCurrentSegmentSetting(value);
   const currentSegmentCollapsed = !currentSegment.highlight;
   const collinear = fieldRouteCollinearCurveSetting(value);
@@ -319,6 +404,27 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
           {FIELD_ROUTE_ARROW_PATTERNS.map(option =>
             <SegmentedControlItem key={option} value={option}>{patternLabels[option]}</SegmentedControlItem>)}
         </SegmentedControl>
+      </div>
+
+      <div className="field-route-style-group" data-group="line" role="group" aria-labelledby={lineTitleId}>
+        <div className="field-route-style-group__head">
+          <span id={lineTitleId} className="field-route-style-label">线条</span>
+          <span className="field-route-style-group__status">{value.width} px · {value.opacity}%</span>
+        </div>
+        <div className="field-route-style-group__body field-route-style-group__body--stack">
+          <RouteStepControl label="粗细" unit=" px" value={value.width}
+            bounds={fieldRouteArrowBounds.width} presets={stepPresets.width}
+            defaultValue={defaultFieldRouteArrowStyle.width}
+            onSelect={width => onChange({ width }, false)} />
+          <label className="field-route-style-slider-row">
+            <span>透明度</span>
+            <output aria-hidden="true">{value.opacity}%</output>
+            <input type="range" {...fieldRouteArrowBounds.opacity} value={value.opacity}
+              aria-label="透明度" aria-valuetext={`${value.opacity}%`}
+              onChange={event => onChange({ opacity: event.currentTarget.valueAsNumber }, true)}
+              onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+          </label>
+        </div>
       </div>
 
       <div className="field-route-style-group" data-group="arrow-head" role="group" aria-labelledby={arrowHeadTitleId}>
@@ -378,14 +484,17 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
             inert={startCapCollapsed}>
             <div className="field-route-style-conditional__inner">
               <div className="field-route-style-conditional__body">
-                <label className="field-route-style-slider-row">
-                  <span>起点大小</span>
-                  <output aria-hidden="true">{value.startCapSize} px</output>
-                  <input type="range" {...fieldRouteArrowBounds.startCapSize} value={value.startCapSize}
+                <RouteStepControl label="起点大小" unit=" px" value={value.startCapSize}
+                  bounds={fieldRouteArrowBounds.startCapSize} presets={stepPresets.startCapSize}
+                  defaultValue={defaultFieldRouteArrowStyle.startCapSize}
+                  onSelect={startCapSize => onChange({ startCapSize }, false)}>
+                  {/* Visually hidden native slider: keeps arrow-key adjustment for assistive technology. */}
+                  <input type="range" className="field-route-style-step__native"
+                    {...fieldRouteArrowBounds.startCapSize} value={value.startCapSize}
                     aria-label="起点大小" aria-valuetext={`${value.startCapSize} px`}
                     onChange={event => onChange({ startCapSize: event.currentTarget.valueAsNumber }, true)}
                     onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
-                </label>
+                </RouteStepControl>
                 <EndpointColorRow
                   label="起点颜色"
                   value={value.startCapColor}
@@ -398,6 +507,23 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="field-route-style-group" data-group="offsets" role="group" aria-labelledby={offsetTitleId}>
+        <div className="field-route-style-group__head">
+          <span id={offsetTitleId} className="field-route-style-label">离摊位距离</span>
+          <span className="field-route-style-group__status">起 {value.startOffset} · 终 {value.endOffset} px</span>
+        </div>
+        <div className="field-route-style-group__body field-route-style-group__body--stack">
+          <RouteStepControl label="起点离摊位" unit=" px" value={value.startOffset}
+            bounds={fieldRouteArrowBounds.startOffset} presets={stepPresets.startOffset}
+            defaultValue={defaultFieldRouteArrowStyle.startOffset}
+            onSelect={startOffset => onChange({ startOffset }, false)} />
+          <RouteStepControl label="终点离摊位" unit=" px" value={value.endOffset}
+            bounds={fieldRouteArrowBounds.endOffset} presets={stepPresets.endOffset}
+            defaultValue={defaultFieldRouteArrowStyle.endOffset}
+            onSelect={endOffset => onChange({ endOffset }, false)} />
         </div>
       </div>
 
@@ -469,15 +595,34 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
           </p>
         </div>
       </div>
-    </div>
 
-    <div className="field-route-style-sliders">
-      {sliders.map(({ key, label, unit }) => <label key={key}>
-        <span>{label}</span><output aria-hidden="true">{value[key]}{unit}</output>
-        <input type="range" {...fieldRouteArrowBounds[key]} value={value[key]} aria-label={label} aria-valuetext={`${value[key]}${unit}`}
-          onChange={event => onChange({ [key]: event.currentTarget.valueAsNumber }, true)}
-          onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
-      </label>)}
+      <div className="field-route-style-group" data-group="skip-close" role="group"
+        aria-labelledby={skipCloseTitleId} aria-describedby={skipCloseHintId}>
+        <div className="field-route-style-group__head">
+          <span id={skipCloseTitleId} className="field-route-style-label">邻近免绘距离</span>
+          <span className="field-route-style-group__status">
+            {skipCloseStatus(skipCloseUnits)}
+          </span>
+        </div>
+        <div className="field-route-style-group__body field-route-style-group__body--stack">
+          <SegmentedControl<string> aria-label="邻近免绘距离" value={String(skipCloseUnits)}
+            onValueChange={next => onChange({
+              skipCloseDistanceUnits: snapToStep(Number(next), fieldRouteArrowBounds.skipCloseDistanceUnits),
+            }, false)}
+            fullWidth size="md" scene="expressive" className="field-route-style-skip-scale">
+            {skipCloseOptions.map(units => <SegmentedControlItem key={units} value={String(units)}
+              className="field-route-style-skip-scale__item"
+              aria-label={units === 0 ? '全部绘制' : `${units} 格内免绘`}
+              title={`${skipCloseStatus(units)}${units === DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS ? '（默认）' : ''}`}
+              data-default={units === DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS || undefined}>
+              {units === 0 ? '全绘' : units}
+            </SegmentedControlItem>)}
+          </SegmentedControl>
+          <p id={skipCloseHintId} className="field-route-style-hint">
+            相邻站距不超过所选摊位格数时不额外绘制短箭头，站点高亮与跳转不受影响。
+          </p>
+        </div>
+      </div>
     </div>
   </div>;
 }
@@ -649,6 +794,7 @@ export default function FieldRouteArrowSettings({
                 <RotateCcw size={13} aria-hidden="true" />载入个人预设
               </button>}
             </div>
+            <FieldRouteStylePreviewSticky style={draftIntrinsicStyle ?? value} />
             {onTogglePersonalStyle && <label className="field-route-arrow-settings__personal-toggle">
               <span>
                 <strong>使用个人路线设置</strong>
@@ -680,6 +826,7 @@ export default function FieldRouteArrowSettings({
                 <RotateCcw size={13} aria-hidden="true" />恢复默认
               </button>
             </div>
+            <FieldRouteStylePreviewSticky style={value} />
             {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
             {onPatch && <FieldRouteArrowStyleEditor value={value} onChange={onPatch} onCommit={onCommit} compact panelOpen={expanded} />}
           </div>

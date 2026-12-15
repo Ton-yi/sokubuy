@@ -44,9 +44,11 @@
 .field-route-editor__confirm-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .field-route-editor__confirm-actions > button { min-height: 34px; font-size: 12px; }
 
+/* `overflow: clip` (with a `hidden` fallback) clips without creating a scroll
+   container, so the sticky preview inside can pin to `.field-main`. */
 .field-route-editor__style-card {
   margin-block: 0 8px; border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-lowest); overflow: hidden;
+  background: var(--ui-surface-lowest); overflow: hidden; overflow: clip;
 }
 .field-route-editor__style-card[data-open] { border-color: var(--ui-border-subtle); }
 .field-route-editor__style-trigger {
@@ -83,18 +85,74 @@
   transition: grid-template-rows 200ms var(--ui-ease-snappy, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 160ms ease;
 }
 .field-route-editor__style-collapse[data-open] { grid-template-rows: 1fr; opacity: 1; }
-.field-route-editor__style-inner { min-height: 0; overflow: hidden; }
+.field-route-editor__style-inner { min-height: 0; overflow: hidden; overflow: clip; }
 .field-route-editor__style-body {
   display: grid; gap: 10px; padding: 8px 10px 12px; border-top: 1px solid var(--ui-border-hairline);
 }
+/* Pinned preview sits directly under the fixed .field-topbar and spans the body padding so scrolled controls never peek past its edges. */
+.field-route-editor__style-body > .field-route-style-preview-sticky {
+  top: var(--live-field-top-height, 0px);
+  margin-inline: -10px; padding: 2px 10px 6px;
+}
 .field-route-editor__personal-switch {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 8px 10px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-xs);
-  background: var(--ui-surface-base); cursor: pointer;
+  display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 44px; padding: 8px 10px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-base); cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .field-route-editor__personal-switch > span { display: grid; gap: 2px; min-width: 0; }
 .field-route-editor__personal-switch strong { font-size: 12.5px; font-weight: 600; color: var(--ui-ink); }
 .field-route-editor__personal-switch small { font-size: 11px; color: var(--ui-ink-muted); line-height: 1.35; }
+.field-route-editor__personal-switch input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none; position: relative; flex: none;
+  width: 40px; min-width: 40px; height: 24px; min-height: 0;
+  margin: 0; padding: 0; border: 0; border-radius: 999px;
+  background: var(--ui-surface-highest);
+  box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-base) var(--ui-ease-snappy), box-shadow var(--ui-dur-base) var(--ui-ease-snappy);
+}
+.field-route-editor__personal-switch input[type="checkbox"]::before {
+  content: ''; position: absolute; top: 3px; left: 3px;
+  width: 18px; height: 18px; border-radius: 999px;
+  background: var(--ui-surface-lowest);
+  box-shadow: 0 1px 2px var(--ui-shadow-color-deep);
+  transition: transform var(--ui-dur-base) var(--ui-ease-spring), width var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+[data-ui-resolved-mode='dark'] .field-route-editor__personal-switch input[type="checkbox"]::before {
+  background: var(--ui-ink-secondary);
+}
+.field-route-editor__personal-switch input[type="checkbox"]:hover { border-color: transparent; }
+.field-route-editor__personal-switch input[type="checkbox"]:focus:not(:focus-visible) {
+  outline: none; border-color: transparent; box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+}
+.field-route-editor__personal-switch input[type="checkbox"]:checked,
+.field-route-editor__personal-switch input[type="checkbox"]:checked:focus:not(:focus-visible) {
+  background: var(--ui-accent); box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+.field-route-editor__personal-switch input[type="checkbox"]:checked::before {
+  transform: translateX(16px); background: var(--ui-accent-fg);
+}
+.field-route-editor__personal-switch:active input[type="checkbox"]:not(:disabled)::before { width: 22px; }
+.field-route-editor__personal-switch:active input[type="checkbox"]:checked:not(:disabled)::before { transform: translateX(12px); }
+.field-route-editor__personal-switch input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ui-accent); outline-offset: 3px; box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+}
+.field-route-editor__personal-switch input[type="checkbox"]:checked:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+.field-route-editor__personal-switch input[type="checkbox"]:disabled { cursor: default; opacity: 0.5; }
+@media (prefers-reduced-motion: reduce) {
+  .field-route-editor__personal-switch input[type="checkbox"],
+  .field-route-editor__personal-switch input[type="checkbox"]::before { transition: none; }
+}
+@media (forced-colors: active) {
+  .field-route-editor__personal-switch input[type="checkbox"] {
+    appearance: auto; -webkit-appearance: auto;
+    width: 18px; min-width: 18px; height: 18px; background: none; box-shadow: none;
+  }
+  .field-route-editor__personal-switch input[type="checkbox"]::before { content: none; }
+}
 .field-route-editor__style-note {
   margin: 0; padding: 7px 9px; border-radius: var(--ui-r-xs);
   border: 1px solid var(--ui-warn-border); background: var(--ui-warn-bg); color: var(--ui-warn-fg);
@@ -150,13 +208,47 @@
 .field-route-editor__stop [data-route-remove] .live-field-task__check-mark { border-color: var(--ui-danger-border); color: var(--ui-danger-fg); }
 .field-route-editor__stop [data-route-remove] .live-field-task__check-mark svg { visibility: visible; }
 .field-route-editor__stop .live-field-task__body { min-height: 46px; align-content: center; }
-.field-route-editor__stop[data-picked] .live-field-task__face { opacity: .48; }
+.field-route-editor__stop .live-field-task__title > .field-priority-pill { align-self: center; }
+
+/* Live drag: the list leaves native panning and text selection entirely. */
+.field-route-editor__list[data-dragging] {
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: grabbing;
+}
+.field-route-editor__list[data-dragging] .field-route-editor__stop { touch-action: none; }
+
+/* Picked rows stay in place as a dashed placeholder. */
+.field-route-editor__stop .live-field-task__face {
+  transition: transform var(--task-swipe-settle-ms, 225ms) cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease, filter 160ms ease, scale 160ms var(--ui-ease-snappy, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+.field-route-editor__stop[data-picked] .live-field-task__face {
+  opacity: .34; filter: saturate(.55); scale: .985;
+}
+.field-route-editor__stop[data-picked]::after {
+  content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  border: 1.5px dashed color-mix(in oklab, var(--ui-accent) 55%, transparent);
+  border-radius: 13px;
+  background: color-mix(in oklab, var(--ui-accent) 6%, transparent);
+}
+
+/* Drop slot: accent bar with ring anchors at both ends and a soft glow. */
 .field-route-editor__list[data-drop-end]::after,
 .field-route-editor__stop[data-drop-before]::before {
-  content: ''; position: absolute; inset: -7px 2px auto; height: 3px; border-radius: 4px;
-  background: var(--ui-accent); pointer-events: none;
+  --route-drop-color: var(--ui-accent);
+  content: ''; position: absolute; z-index: 2; inset: -11px -2px auto; height: 12px; pointer-events: none;
+  background:
+    radial-gradient(circle at 6px 50%, var(--ui-surface-lowest) 0 2px, var(--route-drop-color) 2.5px 5px, transparent 5.5px),
+    radial-gradient(circle at calc(100% - 6px) 50%, var(--ui-surface-lowest) 0 2px, var(--route-drop-color) 2.5px 5px, transparent 5.5px),
+    linear-gradient(var(--route-drop-color), var(--route-drop-color)) center / calc(100% - 16px) 3px no-repeat;
+  filter: drop-shadow(0 0 5px color-mix(in oklab, var(--route-drop-color) 50%, transparent));
+  transform-origin: 50% 50%;
+  animation: field-route-drop-in 140ms var(--ui-ease-snappy, cubic-bezier(0.2, 0.8, 0.2, 1));
 }
-.field-route-editor__list[data-drop-end]::after { inset: auto 2px -7px; }
+.field-route-editor__list[data-drop-end]::after { inset: auto -2px -12px; }
+@keyframes field-route-drop-in {
+  from { opacity: 0; transform: scaleX(.7); }
+  to { opacity: 1; transform: scaleX(1); }
+}
 .field-route-editor__order {
   flex: 0 0 auto; min-width: 21px; padding: 2px 3px; border-radius: 6px;
   background: var(--ui-surface-base); color: var(--ui-ink-muted);
@@ -169,10 +261,53 @@
 }
 .field-route-editor__footer > button { min-height: 42px; }
 .field-route-editor__footer > .field-route-editor__preview { margin-inline-end: auto; gap: 6px; }
+/* Lifted capsule following the holding finger (positioned above it). */
 .field-route-editor__ghost {
-  position: fixed; z-index: 100; display: flex; align-items: center; gap: 6px;
-  transform: translate(-50%, calc(-100% - 12px)); padding: 8px 12px;
-  border: 1px solid var(--ui-border-subtle); border-radius: 10px;
+  position: fixed; z-index: 100; display: flex; align-items: center; gap: 8px;
+  transform: translate(-50%, calc(-100% - 16px)); padding: 7px 14px 7px 8px; max-width: min(78vw, 280px);
+  border: 1px solid var(--ui-accent-soft-border, var(--ui-border-subtle)); border-radius: var(--ui-r-pill, 999px);
   background: var(--ui-surface-lowest); color: var(--ui-ink);
-  box-shadow: 0 6px 22px var(--ui-shadow-color-deep); font-size: 14px; font-weight: 700; pointer-events: none;
+  box-shadow: 0 1px 2px var(--ui-shadow-color-deep), 0 10px 26px -6px var(--ui-shadow-color-deep);
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+  scale: 1.02; transform-origin: 50% 100%;
+  animation: field-route-ghost-lift 180ms var(--ui-ease-spring, cubic-bezier(0.34, 1.4, 0.64, 1));
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+/* Multi-stop block reads as a small stack. */
+.field-route-editor__ghost[data-multi] {
+  box-shadow: 0 1px 2px var(--ui-shadow-color-deep), 0 10px 26px -6px var(--ui-shadow-color-deep),
+    4px 4px 0 -1px var(--ui-surface-lowest), 4px 4px 0 0 var(--ui-border-subtle);
+}
+/* A second finger is scrolling the list: subtle accent tint. */
+.field-route-editor__ghost[data-scrolling] {
+  border-color: var(--ui-accent);
+  background: color-mix(in oklab, var(--ui-accent-soft, var(--ui-accent)) 55%, var(--ui-surface-lowest));
+  box-shadow: 0 1px 2px var(--ui-shadow-color-deep), 0 10px 26px -6px var(--ui-shadow-color-deep),
+    0 0 0 3px color-mix(in oklab, var(--ui-accent) 18%, transparent);
+}
+.field-route-editor__ghost-grip {
+  display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--ui-accent-soft, var(--ui-surface-base)); color: var(--ui-accent);
+}
+.field-route-editor__ghost-main { display: grid; gap: 1px; min-width: 0; }
+.field-route-editor__ghost-main > strong {
+  font-size: 14px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.field-route-editor__ghost-main > small {
+  font-size: 10.5px; line-height: 1.2; color: var(--ui-ink-muted); white-space: nowrap;
+}
+.field-route-editor__ghost[data-scrolling] .field-route-editor__ghost-main > small {
+  color: var(--ui-accent-soft-fg, var(--ui-accent)); font-weight: 600;
+}
+@keyframes field-route-ghost-lift {
+  from { opacity: 0; scale: .9; }
+  to { opacity: 1; scale: 1.02; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-route-editor__ghost,
+  .field-route-editor__list[data-drop-end]::after,
+  .field-route-editor__stop[data-drop-before]::before { animation: none; }
+  .field-route-editor__ghost,
+  .field-route-editor__stop .live-field-task__face { transition: none; }
 }

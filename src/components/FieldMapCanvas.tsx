@@ -3,13 +3,18 @@ import { boothHitPolygon, hitTestBooth, type BoothUnit, type EventMapSnapshot } 
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import {
-  defaultFieldRouteArrowStyle, fieldRouteCollinearCurveSetting, fieldRouteCurrentSegmentSetting, resolveFieldRouteSegmentOpacities,
+  defaultFieldRouteArrowStyle,
+  fieldRouteCollinearCurveSetting,
+  fieldRouteCurrentSegmentSetting,
+  fieldRouteSkipCloseDistanceUnits,
+  resolveFieldRouteSegmentOpacities,
 } from '../lib/field-route-arrow-style.ts';
 import {
   fieldRouteArrowEndpoints,
   fieldRouteArrowMetrics,
   fieldRouteMapGeometry,
   fieldRouteSegmentShapes,
+  shouldSkipCloseFieldRouteSegment,
   type FieldMapRoute,
 } from '../lib/field-route-map.ts';
 import {
@@ -191,8 +196,10 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
     if (!routeGeometry) return undefined;
     // Styles stored before the collinear fields existed (or cloud copies without them) curve with the defaults.
     const curve = fieldRouteCollinearCurveSetting(arrowStyle);
+    const skipCloseUnits = fieldRouteSkipCloseDistanceUnits(arrowStyle);
     const shapeStyle = { ...arrowStyle, collinearCurveDirection: curve.direction, collinearCurveAmount: curve.amount };
     return routeGeometry.segments.flatMap(segment => {
+      if (shouldSkipCloseFieldRouteSegment(segment.distanceUnits, skipCloseUnits)) return [];
       const endpoints = fieldRouteArrowEndpoints(segment, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels);
       const shapes = fieldRouteSegmentShapes(endpoints, canvas, routeScale, shapeStyle, segment.collinear);
       return shapes ? [{ index: segment.index, ...shapes }] : [];

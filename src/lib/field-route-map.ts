@@ -54,9 +54,30 @@ type RouteSegment = {
   to: Point;
   fromBoundary: number;
   toBoundary: number;
+  /** Center-to-center distance between stops measured in average booth-cell units. */
+  distanceUnits: number;
   /** Present only when both stops share a row/column and the straight line crosses at least one booth. */
   collinear?: FieldRouteCollinearInfo;
 };
+
+/** Center-to-center distance between two booths measured in average booth-cell grid units. */
+export function fieldRouteSegmentDistanceUnits(
+  from: Pick<FieldRouteBoothPosition, 'point' | 'area'>,
+  to: Pick<FieldRouteBoothPosition, 'point' | 'area'>,
+): number {
+  const avgWidth = (from.area.width + to.area.width) / 2;
+  const avgHeight = (from.area.height + to.area.height) / 2;
+  const dx = avgWidth > 0 ? Math.abs(to.point.x - from.point.x) / avgWidth : 0;
+  const dy = avgHeight > 0 ? Math.abs(to.point.y - from.point.y) / avgHeight : 0;
+  return Math.hypot(dx, dy);
+}
+
+/** Whether a route leg is close enough (in booth grid units) to omit its connecting arrow. */
+export function shouldSkipCloseFieldRouteSegment(distanceUnits: number, skipCloseDistanceUnits: number): boolean {
+  if (!Number.isFinite(skipCloseDistanceUnits) || skipCloseDistanceUnits <= 0) return false;
+  if (!Number.isFinite(distanceUnits)) return false;
+  return distanceUnits <= skipCloseDistanceUnits + 1e-6;
+}
 
 function cross(a: Point, b: Point) {
   return a.x * b.y - a.y * b.x;
@@ -169,8 +190,12 @@ export function fieldRouteCollinearInfo(from: FieldRouteBoothPosition, to: Field
     from: from.point, to: to.point, fromArea: from.area, toArea: to.area };
 }
 
-export function fieldRouteMapGeometry(units: readonly BoothUnit[], joinedBooths: ReadonlyMap<string, FieldJoinedBooth> | undefined,
-  stops: FieldMapRoute['stops']) {
+export function fieldRouteMapGeometry(
+  units: readonly BoothUnit[],
+  joinedBooths: ReadonlyMap<string, FieldJoinedBooth> | undefined,
+  stops: FieldMapRoute['stops'],
+  options?: { skipCloseDistanceUnits?: number },
+) {
   const booths = new Map<string, FieldRouteBoothPosition>(units.map(unit => [unit.code,
     { code: unit.code, point: boothLabelPoint(unit.hitArea), area: unit.hitArea }]));
   for (const joined of joinedBooths?.values() ?? []) {
@@ -180,15 +205,18 @@ export function fieldRouteMapGeometry(units: readonly BoothUnit[], joinedBooths:
   }
   const positions = stops.map(stop => booths.get(stop.boothCode));
   const codes = new Set(positions.flatMap(position => position ? [position.code] : []));
+  const skipThreshold = options?.skipCloseDistanceUnits ?? 0;
   let obstacles: Set<FieldRouteBoothPosition> | undefined;
   const segments = positions.flatMap((from, index): RouteSegment[] => {
     const to = positions[index + 1];
     if (!from || !to || from.code === to.code) return [];
     const vector = { x: to.point.x - from.point.x, y: to.point.y - from.point.y };
     if (!vector.x && !vector.y) return [];
+    const distanceUnits = fieldRouteSegmentDistanceUnits(from, to);
+    if (shouldSkipCloseFieldRouteSegment(distanceUnits, skipThreshold)) return [];
     const fromBoundary = boundaryRatio(from.area, from.point, vector);
     const toBoundary = 1 - boundaryRatio(to.area, to.point, { x: -vector.x, y: -vector.y });
-    const segment: RouteSegment = { index, from: from.point, to: to.point, fromBoundary, toBoundary };
+    const segment: RouteSegment = { index, from: from.point, to: to.point, fromBoundary, toBoundary, distanceUnits };
     if (fieldRouteCollinearAxis(from, to)) {
       // Joined halves share one position object, so each joined booth counts once.
       obstacles ??= new Set(booths.values());
@@ -236,7 +264,9 @@ export function fieldRouteArrowMetrics(style: RouteArrowMetricStyle) {
   return { baseArrowPixels, arrowWidthPixels, arrowHeightPixels, capPixels, minShaftPixels, minArrowPixels };
 }
 
-export function fieldRouteArrowEndpoints(segment: RouteSegment, canvas: { width: number; height: number },
+export function fieldRouteArrowEndpoints(
+  segment: Pick<RouteSegment, 'from' | 'to' | 'fromBoundary' | 'toBoundary'>,
+  canvas: { width: number; height: number },
   scale: number, style: Pick<FieldRouteArrowStyle, 'startOffset' | 'endOffset'>, arrowSize: number) {
   const { from, to, fromBoundary, toBoundary } = segment;
   const x = to.x - from.x, y = to.y - from.y;

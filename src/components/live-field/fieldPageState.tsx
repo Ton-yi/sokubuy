@@ -4,7 +4,7 @@ import { useAppearance } from '../../lib/use-appearance.ts';
 import { type FieldChromeScroll } from '../../lib/field-chrome.ts';
 import { resolveVisibleFieldTab, useFieldPreferences, type FieldSide, type FieldTab } from '../../lib/field-preferences.ts';
 import { type FieldChatBooth } from '../../lib/field-chat-booths.ts';
-import { type FieldTodoRouteSortState } from '../../lib/field-todo-sort.ts';
+import { type FieldTodoPrioritySort, type FieldTodoRouteSortState } from '../../lib/field-todo-sort.ts';
 import { useFieldRouteArrowStyle } from '../../lib/field-route-arrow-style.ts';
 import { type FieldRouteDraft, type FieldSavedRoute } from '../../lib/field-route-library.ts';
 import { type FieldChatBoothCatalogEntry } from '../../lib/field-chat-booth-catalog.ts';
@@ -84,6 +84,7 @@ export function useFieldSessionState(
   const { theme: appearanceTheme } = useAppearance();
   const [assignedToMe, setAssignedToMe] = useState(false);
   const [todoIncompleteFirst, setTodoIncompleteFirst] = useState(false);
+  const [todoPrioritySort, setTodoPrioritySort] = useState<FieldTodoPrioritySort>('off');
   const [todoRouteSort, setTodoRouteSort] = useState<FieldTodoRouteSortState>({ mode: 'auto' });
   const [selected, setSelected] = useState<Set<string> | null>(null);
   // Document-capture guard. When a toggle auto-exits multi-select (previous
@@ -103,7 +104,7 @@ export function useFieldSessionState(
     setDeferred, setTab, setDayWithoutMap, setOpenTaskSwipe, setBusy, setPreparingMark, setPhotoRevision,
     setShowCombinedDemand, armSelectionExit, markOpen, setTodoRouteSort, busy, batchBusy, navigationRevision,
     originNavigationRevision, setSettingsSubpage, query, purchaseFilter, assignedToMe, comparisonFilters,
-    setComparisonFilters, todoRouteSort, todoIncompleteFirst, selected, openTaskSwipe, writeError,
+    setComparisonFilters, todoRouteSort, todoIncompleteFirst, todoPrioritySort, setTodoPrioritySort, selected, openTaskSwipe, writeError,
     showCombinedDemand, navigation, settingsOpen, guardSettingsExit, setQuery, settingsExitGuardRef,
     settleBusy, setPreferences, markCommands, settingsSubpage, photoRevision, preparingMark, setNavDialogs,
     navDialogs, setComparisonShareTarget, setPurchaseFilter, setAssignedToMe, setTodoIncompleteFirst,

@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { ArrowLeftRight, Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, Route, UserCheck, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowLeftRight, ArrowUpDown, ArrowUpNarrowWide, Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, Route, UserCheck, X } from 'lucide-react';
 import { purchaseFilters, type PurchaseFilter, type PurchaseStatusFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
-import type { FieldTodoSortRouteOption } from '../lib/field-todo-sort.ts';
+import type { FieldTodoPrioritySort, FieldTodoSortRouteOption } from '../lib/field-todo-sort.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
@@ -13,7 +13,33 @@ export type FieldPurchaseFilterSortProps = {
   activeRouteId: string | null;
   appliedRouteId?: string | null;
   onSelectRoute: (routeId: string | null) => void;
+  /** Priority ordering: 'desc' = high → low, 'asc' = low → high. */
+  prioritySort?: FieldTodoPrioritySort;
+  /** Cycles off → desc → asc → off. The row is shown only when provided. */
+  onCyclePrioritySort?: () => void;
+  /** Resets priority ordering to 'off' (used by 重置); falls back to cycling. */
+  onClearPrioritySort?: () => void;
 };
+
+const prioritySortCopy: Record<FieldTodoPrioritySort, { value: string; sub?: string; aria: string }> = {
+  off: { value: '未启用', aria: '按优先级排序，未启用，点击切换为高到低' },
+  desc: {
+    value: '高 → 低',
+    sub: '必得／高优先排在前面，再点击切低 → 高',
+    aria: '按优先级排序，当前高到低，点击切换为低到高',
+  },
+  asc: {
+    value: '低 → 高',
+    sub: '低优先排在前面，再点击关闭',
+    aria: '按优先级排序，当前低到高，点击关闭',
+  },
+};
+
+function PrioritySortIcon({ mode }: { mode: FieldTodoPrioritySort }) {
+  if (mode === 'desc') return <ArrowDownWideNarrow className="field-filter-row__icon" size={15} aria-hidden="true" />;
+  if (mode === 'asc') return <ArrowUpNarrowWide className="field-filter-row__icon" size={15} aria-hidden="true" />;
+  return <ArrowUpDown className="field-filter-row__icon" size={15} aria-hidden="true" />;
+}
 
 export type FieldPurchaseFilterDeferredProps = {
   active: boolean;
@@ -70,9 +96,11 @@ export default function FieldPurchaseFilterMenu({
     activeRoute && sort?.appliedRouteId && activeRoute.id === sort.appliedRouteId,
   );
   const activeStatusCount = Object.values(statusFilter ?? {}).filter(mode => mode === 'include' || mode === 'exclude').length;
+  const prioritySort: FieldTodoPrioritySort = sort?.prioritySort ?? 'off';
   const activeFilterCount = activeStatusCount
     + (mine?.active ? 1 : 0)
     + (sort?.incompleteFirst ? 1 : 0)
+    + (sort?.prioritySort && sort.prioritySort !== 'off' ? 1 : 0)
     + (sort?.activeRouteId ? 1 : 0);
   const hasActiveFilter = activeFilterCount > 0;
 
@@ -109,6 +137,15 @@ export default function FieldPurchaseFilterMenu({
     if (activeStatusCount > 0) onClearStatus();
     if (mine?.active) mine.toggle();
     if (sort?.incompleteFirst) sort.onToggleIncompleteFirst();
+    if (sort && prioritySort !== 'off') {
+      if (sort.onClearPrioritySort) sort.onClearPrioritySort();
+      else if (sort.onCyclePrioritySort) {
+        // Fallback walks the cycle to 'off' (desc → asc → off); it needs the
+        // owner to cycle from the latest state, so prefer onClearPrioritySort.
+        const steps = prioritySort === 'desc' ? 2 : 1;
+        for (let step = 0; step < steps; step++) sort.onCyclePrioritySort();
+      }
+    }
     if (sort?.activeRouteId) sort.onSelectRoute(null);
     setRoutePickerOpen(false);
   }
@@ -410,6 +447,34 @@ export default function FieldPurchaseFilterMenu({
                         <span className="field-filter-switch__thumb" />
                       </span>
                     </button>
+
+                    {sort.onCyclePrioritySort && (
+                      <button
+                        type="button"
+                        className="field-filter-row field-filter-row--priority"
+                        aria-pressed={prioritySort !== 'off'}
+                        aria-label={prioritySortCopy[prioritySort].aria}
+                        data-priority-sort={prioritySort}
+                        onClick={() => sort.onCyclePrioritySort?.()}
+                      >
+                        <span className="field-filter-row__lead">
+                          <PrioritySortIcon mode={prioritySort} />
+                          <span className="field-filter-row__text">
+                            <span className="field-filter-row__title">按优先级排序</span>
+                            {prioritySortCopy[prioritySort].sub && (
+                              <span key={prioritySort} className="field-filter-row__sub">{prioritySortCopy[prioritySort].sub}</span>
+                            )}
+                          </span>
+                        </span>
+                        <span className="field-filter-row__value" data-active={prioritySort !== 'off' || undefined} aria-hidden="true">
+                          {prioritySort === 'off'
+                            ? <span className="field-filter-row__value-text">{prioritySortCopy.off.value}</span>
+                            : <span key={prioritySort} className="field-filter-priority-sort-pill" data-direction={prioritySort}>
+                              {prioritySortCopy[prioritySort].value}
+                            </span>}
+                        </span>
+                      </button>
+                    )}
 
                     {hasRoutes && (
                       <button

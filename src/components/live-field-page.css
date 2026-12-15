@@ -191,6 +191,38 @@ body.field-document-lock {
 }
 .live-field-page:is([data-map-keyboard],[data-nav-keyboard]) { --live-field-nav-height:0px; }
 .live-field-page[data-sheet-keyboard] { --live-field-safe-bottom:0px; }
+.live-field-page[data-sheet-keyboard] > .field-backdrop:not([data-map-preview]) > .field-sheet,
+.live-field-page[data-sheet-keyboard] .field-sheet-subpanel-host > .field-backdrop[data-stacked] > .field-sheet {
+  padding-bottom:8px;
+}
+.live-field-page .live-field-nav[data-keyboard-parked] {
+  opacity:0;
+  pointer-events:none;
+}
+/* Adaptive smooth follow for discrete-step mobile keyboards (iOS Chrome/Safari, Android Chrome).
+   Continuous 60fps browser keyboard resizes clear data-keyboard-transition automatically.
+   Only the bottom edge eases: `top` mirrors visualViewport.offsetTop, a pan the browser has
+   already painted, so it must track 1:1 or the whole shell would visibly slide after it. */
+.live-field-page[data-keyboard-transition] {
+  transition:height 240ms cubic-bezier(0.22,1,0.36,1),max-height 240ms cubic-bezier(0.22,1,0.36,1);
+}
+.live-field-page[data-keyboard-transition] .live-field-nav {
+  transition:transform 240ms cubic-bezier(0.22,1,0.36,1),opacity 180ms ease;
+}
+.live-field-page[data-keyboard-transition] > :is(.field-backdrop,.field-sheet-subpanel-host) {
+  transition:bottom 240ms cubic-bezier(0.22,1,0.36,1),opacity var(--field-sheet-release-ms,180ms) ease-out;
+}
+/* Only while the keyboard moves: a tab switch into chat must not slide its top padding. The
+   continuous (Android) path keeps padding-bottom untransitioned so it tracks the parked nav 1:1. */
+.live-field-page:is([data-viewport-resizing],[data-chat-keyboard]) .field-main[data-panel="chat"] {
+  transition:padding-top 220ms cubic-bezier(0.22,1,0.36,1);
+}
+.live-field-page[data-keyboard-transition] .field-main[data-panel="chat"] {
+  transition:padding-top 220ms cubic-bezier(0.22,1,0.36,1),padding-bottom 240ms cubic-bezier(0.22,1,0.36,1);
+}
+.live-field-page[data-keyboard-transition] .field-sheet:where(:not([data-sheet-motion="dragging"],[data-sheet-motion="settling"],[data-sheet-motion="closing"])) {
+  transition:padding-bottom 240ms cubic-bezier(0.22,1,0.36,1);
+}
 .live-field-map-overlay {
   position:absolute; z-index:9; top:var(--live-field-safe-top);
   inset-inline:var(--live-field-content-left) var(--live-field-content-right); pointer-events:none;
@@ -278,10 +310,15 @@ body.field-document-lock {
   padding-inline:max(8px,env(safe-area-inset-left,0px)) max(8px,env(safe-area-inset-right,0px));
   padding-bottom:calc(var(--live-field-nav-visible) + 10px);
 }
+/* The compact chat chrome below 460px toggles mid keyboard motion; ease it instead of jumping.
+   The chat-only topbar mounts per tab, so a tab switch never animates its height. */
+.live-field-page[data-panel="chat"] .field-topbar {
+  transition:opacity 150ms ease,height 220ms cubic-bezier(0.22,1,0.36,1),padding 220ms cubic-bezier(0.22,1,0.36,1);
+}
 .live-field-page .field-main[data-panel="chat"] .field-chat-transcript { padding-inline:8px; }
 .live-field-page .field-main[data-panel="chat"] .live-field-status-bar { width:auto; margin-inline:8px; }
 .live-field-page[data-chat-keyboard] { --live-field-nav-height:0px; }
-.live-field-page:is([data-viewport-resizing],[data-chat-keyboard]) .live-field-nav { will-change:transform; }
+.live-field-page:is([data-viewport-resizing],[data-chat-keyboard],[data-keyboard-transition]) .live-field-nav { will-change:transform,opacity; }
 .live-field-page[data-panel="chat"]:is([data-viewport-resizing],[data-chat-keyboard]) :is(.field-topbar,.live-field-nav) {
   background:var(--ui-surface-lowest);
   -webkit-backdrop-filter:none;
@@ -460,8 +497,15 @@ body > .field-backdrop[data-stacked] {
   .live-field-page .field-topbar { padding-top:calc(3px + env(safe-area-inset-top,0px)); padding-bottom:3px; }
 }
 @media (prefers-reduced-motion:reduce) {
+  .live-field-page[data-keyboard-transition],
+  .live-field-page[data-keyboard-transition] .live-field-nav,
+  .live-field-page[data-keyboard-transition] > :is(.field-backdrop,.field-sheet-subpanel-host),
+  .live-field-page[data-keyboard-transition] .field-main[data-panel="chat"],
+  .live-field-page[data-keyboard-transition] .field-sheet,
+  .live-field-page:is([data-viewport-resizing],[data-chat-keyboard]) .field-main[data-panel="chat"],
+  .live-field-page[data-panel="chat"] .field-topbar,
   .live-field-page :is(.field-topbar,.live-field-nav,.live-field-route-footer,.live-field-mention,.live-field-add,.live-field-notice,.field-backdrop[data-map-preview]) { transition:none; }
-  .live-field-page:is([data-viewport-resizing],[data-chat-keyboard]) .live-field-nav { will-change:auto; }
+  .live-field-page:is([data-viewport-resizing],[data-chat-keyboard],[data-keyboard-transition]) .live-field-nav { will-change:auto; }
 }
 .live-field-page[data-compact-viewport] { --live-field-nav-button-height:36px; --live-field-top-height:calc(44px + var(--live-field-safe-top)); }
 .live-field-page[data-compact-viewport] .field-topbar { padding-top:var(--live-field-safe-top); padding-bottom:0; }

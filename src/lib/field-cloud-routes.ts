@@ -78,7 +78,7 @@ function record(raw: unknown): Record<string, unknown> {
 
 // The hosted style whitelist does not store the current-segment highlight fields yet, so this device
 // keeps non-default values per route until the server returns them itself.
-type SegmentHighlightFields = Pick<FieldRouteArrowStyle, 'highlightCurrentSegment' | 'currentSegmentOpacity'>;
+type SegmentHighlightFields = Pick<FieldRouteArrowStyle, 'highlightCurrentSegment' | 'currentSegmentOpacity' | 'skipCloseDistanceUnits'>;
 type SegmentHighlightStore = Record<string, SegmentHighlightFields>;
 
 function segmentHighlightStorageKey(userId: string) {
@@ -104,6 +104,7 @@ function segmentHighlightFields(style: FieldRouteArrowStyle): SegmentHighlightFi
   const fields: SegmentHighlightFields = {};
   if (style.highlightCurrentSegment !== undefined) fields.highlightCurrentSegment = style.highlightCurrentSegment;
   if (style.currentSegmentOpacity !== undefined) fields.currentSegmentOpacity = style.currentSegmentOpacity;
+  if (style.skipCloseDistanceUnits !== undefined) fields.skipCloseDistanceUnits = style.skipCloseDistanceUnits;
   return Object.keys(fields).length > 0 ? fields : undefined;
 }
 

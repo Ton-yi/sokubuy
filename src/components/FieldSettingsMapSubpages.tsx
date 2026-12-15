@@ -32,7 +32,7 @@ import {
   defaultFieldRouteArrowStyle,
   isFieldRouteArrowStyleEqual,
 } from '../lib/field-route-arrow-style.ts';
-import { FieldRouteArrowPreview, FieldRouteArrowStyleEditor } from './FieldRouteArrowSettings.tsx';
+import { FieldRouteArrowStyleEditor, FieldRouteStylePreviewSticky } from './FieldRouteArrowSettings.tsx';
 import { FieldReorderList } from './FieldReorderList.tsx';
 import {
   ChoiceSelect,
@@ -365,9 +365,8 @@ export function RouteStyleSubpage({ routeArrowStyle, onRouteArrowStyleChange }: 
   const isDefault = isFieldRouteArrowStyleEqual(routeArrowStyle, defaultFieldRouteArrowStyle);
 
   return <div className="field-settings-subpage field-settings-route-style-subpage">
-    <div className="field-route-style-preview-sticky">
-      <FieldRouteArrowPreview style={routeArrowStyle} />
-    </div>
+    {/* Direct child of the subpage so it pins to the settings sheet scroller, above the editor card. */}
+    <FieldRouteStylePreviewSticky style={routeArrowStyle} />
     <SectionCard title="默认路线样式" icon={<Route {...sectionIcon} />}>
       <p className="field-settings-hint">跟随当前账号跨设备同步。新建路线时会自动复制为该路线的初始固有样式；在单条路线中开启「使用个人路线设置」时，地图将实时按此处样式显示。</p>
       <FieldRouteArrowStyleEditor

@@ -20,6 +20,7 @@ export const DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT = 35;
 
 export const DEFAULT_FIELD_ROUTE_HIGHLIGHT_CURRENT_SEGMENT = true;
 export const DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY = 100;
+export const DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS = 2;
 
 export const FIELD_ROUTE_ARROW_COLOR_PRESETS = [
   { hex: '#e52521', label: '朱红' },
@@ -64,6 +65,12 @@ export type FieldRouteArrowStyle = {
   highlightCurrentSegment?: boolean;
   /** Opacity 10–100 of the highlighted current leg; a missing key means the default 100. */
   currentSegmentOpacity?: number;
+  /**
+   * Booth-grid distance threshold (0–6) within which adjacent stops skip drawing an arrow;
+   * 0 draws every leg, a missing key means the default 2. Read via `fieldRouteSkipCloseDistanceUnits`.
+   * Client-side only for now; omitted from `serializeFieldRouteArrowStyle`.
+   */
+  skipCloseDistanceUnits?: number;
 };
 
 export type FieldRouteArrowStyleOverride = Omit<Partial<FieldRouteArrowStyle>, 'startCapColor' | 'arrowHeadColor'> & {
@@ -77,10 +84,11 @@ export const FIELD_ROUTE_ARROW_STYLE_KEYS = [
   'startOffset', 'endOffset',
   'collinearCurveDirection', 'collinearCurveAmount',
   'highlightCurrentSegment', 'currentSegmentOpacity',
+  'skipCloseDistanceUnits',
 ] as const satisfies readonly (keyof FieldRouteArrowStyle)[];
 
 /** Client-side keys that the hosted `private.valid_field_route_style` whitelist does not accept yet. */
-const FIELD_ROUTE_CLIENT_ONLY_STYLE_KEYS = ['highlightCurrentSegment', 'currentSegmentOpacity'] as const;
+const FIELD_ROUTE_CLIENT_ONLY_STYLE_KEYS = ['highlightCurrentSegment', 'currentSegmentOpacity', 'skipCloseDistanceUnits'] as const;
 
 export const fieldRouteArrowBounds = {
   opacity: { min: 0, max: 100, step: 1 },
@@ -90,6 +98,7 @@ export const fieldRouteArrowBounds = {
   endOffset: { min: 0, max: 30, step: 1 },
   collinearCurveAmount: { min: 0, max: 100, step: 1 },
   currentSegmentOpacity: { min: 10, max: 100, step: 1 },
+  skipCloseDistanceUnits: { min: 0, max: 6, step: 1 },
 } as const;
 
 export const defaultFieldRouteArrowStyle: Readonly<FieldRouteArrowStyle> = {
@@ -164,9 +173,10 @@ export function parseFieldRouteArrowStyle(source: unknown): FieldRouteArrowStyle
   // Missing or invalid collinear fields fall back to 'auto' / 35, which stay implicit (omitted) in the parsed object.
   const collinearCurveDirection = readChoice(source.collinearCurveDirection, FIELD_ROUTE_COLLINEAR_CURVE_DIRECTIONS);
   const collinearCurveAmount = readBoundedNumber(source.collinearCurveAmount, 'collinearCurveAmount');
-  // Missing or invalid current-segment fields fall back to true / 100, which also stay implicit.
+  // Missing or invalid current-segment / skip-close fields fall back to defaults and stay implicit.
   const highlightCurrentSegment = readBoolean(source.highlightCurrentSegment);
   const currentSegmentOpacity = readBoundedNumber(source.currentSegmentOpacity, 'currentSegmentOpacity');
+  const skipCloseDistanceUnits = readBoundedNumber(source.skipCloseDistanceUnits, 'skipCloseDistanceUnits');
   return {
     color: normalizeFieldRouteArrowColor(source.color) ?? defaultFieldRouteArrowStyle.color,
     opacity: readBoundedNumber(source.opacity, 'opacity') ?? defaultFieldRouteArrowStyle.opacity,
@@ -187,6 +197,8 @@ export function parseFieldRouteArrowStyle(source: unknown): FieldRouteArrowStyle
       ? { highlightCurrentSegment } : {}),
     ...(currentSegmentOpacity !== undefined && currentSegmentOpacity !== DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY
       ? { currentSegmentOpacity } : {}),
+    ...(skipCloseDistanceUnits !== undefined && skipCloseDistanceUnits !== DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS
+      ? { skipCloseDistanceUnits } : {}),
   };
 }
 
@@ -210,6 +222,14 @@ export function fieldRouteCurrentSegmentSetting(
     highlight: readBoolean(style.highlightCurrentSegment) ?? DEFAULT_FIELD_ROUTE_HIGHLIGHT_CURRENT_SEGMENT,
     opacity: readBoundedNumber(style.currentSegmentOpacity, 'currentSegmentOpacity') ?? DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY,
   };
+}
+
+/** Effective adjacent-booth omission threshold (0..6 booth grid units); missing fields resolve to default 2. */
+export function fieldRouteSkipCloseDistanceUnits(
+  style: Pick<FieldRouteArrowStyle, 'skipCloseDistanceUnits'>,
+): number {
+  return readBoundedNumber(style.skipCloseDistanceUnits, 'skipCloseDistanceUnits')
+    ?? DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS;
 }
 
 /**
@@ -236,6 +256,7 @@ function comparableStyleValue(style: FieldRouteArrowStyle, key: typeof FIELD_ROU
   if (key === 'collinearCurveAmount') return fieldRouteCollinearCurveSetting(style).amount;
   if (key === 'highlightCurrentSegment') return fieldRouteCurrentSegmentSetting(style).highlight;
   if (key === 'currentSegmentOpacity') return fieldRouteCurrentSegmentSetting(style).opacity;
+  if (key === 'skipCloseDistanceUnits') return fieldRouteSkipCloseDistanceUnits(style);
   return style[key];
 }
 
@@ -272,6 +293,8 @@ export function parseFieldRouteArrowStyleOverride(source: unknown): FieldRouteAr
   if (highlightCurrentSegment !== undefined) result.highlightCurrentSegment = highlightCurrentSegment;
   const currentSegmentOpacity = readBoundedNumber(source.currentSegmentOpacity, 'currentSegmentOpacity');
   if (currentSegmentOpacity !== undefined) result.currentSegmentOpacity = currentSegmentOpacity;
+  const skipCloseDistanceUnits = readBoundedNumber(source.skipCloseDistanceUnits, 'skipCloseDistanceUnits');
+  if (skipCloseDistanceUnits !== undefined) result.skipCloseDistanceUnits = skipCloseDistanceUnits;
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
@@ -304,6 +327,8 @@ export function resolveFieldRouteArrowStyle(
   else if (parsed.highlightCurrentSegment !== undefined) resolved.highlightCurrentSegment = parsed.highlightCurrentSegment;
   if (parsed.currentSegmentOpacity === DEFAULT_FIELD_ROUTE_CURRENT_SEGMENT_OPACITY) delete resolved.currentSegmentOpacity;
   else if (parsed.currentSegmentOpacity !== undefined) resolved.currentSegmentOpacity = parsed.currentSegmentOpacity;
+  if (parsed.skipCloseDistanceUnits === DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS) delete resolved.skipCloseDistanceUnits;
+  else if (parsed.skipCloseDistanceUnits !== undefined) resolved.skipCloseDistanceUnits = parsed.skipCloseDistanceUnits;
   return resolved;
 }
 
@@ -382,7 +407,7 @@ export function serializeFieldRouteArrowStyle(style: FieldRouteArrowStyle): Fiel
  */
 export function mergeFieldRouteClientOnlyStyle(
   remote: unknown,
-  local: Pick<FieldRouteArrowStyle, 'highlightCurrentSegment' | 'currentSegmentOpacity'> | undefined,
+  local: Pick<FieldRouteArrowStyle, 'highlightCurrentSegment' | 'currentSegmentOpacity' | 'skipCloseDistanceUnits'> | undefined,
 ): FieldRouteArrowStyle {
   const parsed = parseFieldRouteArrowStyle(remote);
   if (!local || !isObject(remote)) return parsed;

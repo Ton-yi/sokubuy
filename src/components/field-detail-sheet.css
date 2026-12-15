@@ -269,25 +269,29 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   /* Drawer and gesture measurements share this full-height containing block. */
   --map-sheet-high-height:calc(100% - var(--live-field-safe-top,env(safe-area-inset-top,0px)) - 8px);
   --map-sheet-stop-gap:8px;
+  /* The resting low stop is one fixed compact height for every booth: task or
+     empty, 0/1/2+ product rows, with or without a collapsed note bar. Nothing
+     below keys these variables off data-map-product-rows or :has(), so the
+     drawer and the camera probe agree and route stop changes never jump.
+     Portrait: 10 + 38 + (52 + 4 + 34) + 4 = 142px + safe-bottom. */
   --map-compact-product-row:1.25rem;
   --map-compact-handle:10px;
   --map-compact-header:38px;
-  --map-compact-action:36px;
+  --map-compact-action:34px;
   --map-compact-gap:4px;
-  --map-compact-note-bar:0px;
+  --map-compact-note-bar:24px;
   --map-compact-product-padding:2px;
   --map-compact-bottom:calc(4px + var(--live-field-safe-bottom,0px));
-  --map-sheet-product-space:calc(2.5 * var(--map-compact-product-row));
+  --map-sheet-product-space:calc(2 * var(--map-compact-product-row));
   --map-sheet-product-height:calc(var(--map-sheet-product-space) + 2 * var(--map-compact-product-padding));
-  --map-sheet-content-height:calc(var(--map-compact-note-bar) + var(--map-sheet-product-height) + var(--map-compact-gap) + var(--map-compact-action));
+  /* Same band with a note bar: the 24px summary strip plus one product row. */
+  --map-sheet-note-slot:calc(var(--map-compact-note-bar) + var(--map-compact-gap) + var(--map-compact-product-row) + 2 * var(--map-compact-product-padding));
+  --map-sheet-content-height:calc(max(var(--map-sheet-product-height),var(--map-sheet-note-slot)) + var(--map-compact-gap) + var(--map-compact-action));
   --map-sheet-low-height:min(calc(var(--map-sheet-high-height) - 2 * var(--map-sheet-stop-gap)),
     calc(var(--map-compact-handle) + var(--map-compact-header) + var(--map-sheet-content-height) + var(--map-compact-bottom)));
   --map-sheet-middle-height:clamp(calc(var(--map-sheet-low-height) + var(--map-sheet-stop-gap)),
     var(--live-field-map-middle-height,42%),calc(var(--map-sheet-high-height) - var(--map-sheet-stop-gap)));
   pointer-events:none; background:transparent; backdrop-filter:none; padding:0; box-sizing:border-box;
-}
-.field-page :is(.field-backdrop[data-map-preview], .field-map-camera-stop):is([data-map-product-rows="0"],[data-map-product-rows="1"]) {
-  --map-sheet-product-space:var(--map-compact-product-row);
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet {
   --map-sheet-rest-height:var(--map-sheet-middle-height);
@@ -319,18 +323,9 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
     --map-compact-product-row:1.15rem;
     --map-compact-handle:9px;
     --map-compact-header:36px;
-    --map-sheet-content-height:calc(var(--map-compact-note-bar) + max(var(--map-compact-action),var(--map-sheet-product-height)));
+    /* Note bar spans the row; products and the action strip sit side by side. */
+    --map-sheet-content-height:calc(var(--map-compact-note-bar) + var(--map-compact-gap) + max(var(--map-compact-action),var(--map-sheet-product-height)));
   }
-}
-/* Reserve compact note-bar space only when the booth actually renders a note bar. */
-.field-page .field-backdrop[data-map-preview]:has(.field-route-note-bar),
-.field-page:has(.field-backdrop[data-map-preview] .field-route-note-bar) .field-map-camera-stop {
-  --map-compact-note-bar:34px;
-}
-/* An empty booth has the plain two-row heading instead of a 38px detail grid.
-   Reserve the same space on the camera probe and drawer, including landscape. */
-.field-page :is(.field-backdrop[data-map-preview], .field-map-camera-stop)[data-map-product-rows="0"] {
-  --map-compact-header:56px;
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"] {
   --map-sheet-rest-height:var(--map-sheet-low-height);
@@ -342,6 +337,48 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   height:auto;
   min-height:var(--map-sheet-low-height);
   max-height:min(62%, var(--map-sheet-high-height));
+}
+/* Fixed compact body. The operation area always occupies exactly
+   --map-sheet-content-height, so its contents arrange inside a stable frame:
+   note bar (flex: none) on top, the action strip pinned to the bottom, and the
+   product card taking whatever is left. Free drawers keep their natural flow. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content {
+  display:flex; flex-direction:column;
+  box-sizing:border-box; height:var(--map-sheet-content-height); min-height:0;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content > :is(.field-route-note-bar, .live-field-route-sheet-actions, .field-notice) {
+  flex:none;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections {
+  display:flex; flex-direction:column; flex:1 1 0; min-height:0;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections > .booth-detail-products {
+  box-sizing:border-box; flex:1 1 0; min-height:0; overflow:hidden;
+  display:flex; flex-direction:column; justify-content:center;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections > .booth-purchase {
+  flex:none;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .booth-detail-products > .booth-product-list {
+  flex:0 1 auto; min-height:0;
+}
+/* An opened note bar grows the body in place; the sections below it keep the
+   exact band they had while collapsed, so closing it restores the same frame. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content:has(> .field-route-note-bar[data-expanded]) {
+  height:auto; min-height:var(--map-sheet-content-height);
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content:has(> .field-route-note-bar[data-expanded]) > .field-detail-sections {
+  flex:none; height:calc(var(--map-sheet-content-height) - var(--map-compact-note-bar) - var(--map-compact-gap));
+}
+/* An empty booth centres its single operation row in the same frame. The
+   route-pick grid variant below keeps display:grid and centres via align-content. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:not([data-booth-detail]):where(:not([data-map-drag-mode="free"])) > .field-sheet-content {
+  justify-content:center;
+  justify-content:safe center;
+  row-gap:var(--map-compact-gap);
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:not([data-booth-detail]):where(:not([data-map-drag-mode="free"])) > .field-sheet-content > .primary {
+  align-self:flex-start;
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="high"] { --map-sheet-rest-height:var(--map-sheet-high-height); }
 /* Free (stepless) drawer: fieldMapSheetDrag sets data-map-drag-mode="free" and
@@ -439,6 +476,27 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
      name does not add a whole line and jump mid-spring. */
   display:grid; grid-template-columns:minmax(0,1fr) 44px;
   padding-block:calc(5px * var(--map-header-t)) calc(12px * var(--map-header-t));
+  /* At t = 0 the plain heading folds into the same single 38px row as the
+     detail header (36px in landscape); both terms vanish at t = 1. */
+  min-height:calc(var(--map-compact-header) * (1 - var(--map-header-t)));
+  align-content:center;
+}
+/* The "label · 上滑展开" line slides up out of the row and fades with t, so the
+   title alone remains at low. align-self: center equals stretch at t = 1 (the
+   text column is the tallest item there). */
+.field-page .field-backdrop[data-map-preview] .field-sheet:not([data-booth-detail]) > .field-sheet-grip > header > div:not(.field-sheet-head-actions) {
+  align-self:center;
+  margin-top:calc(-1lh * (1 - var(--map-header-t)));
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet:not([data-booth-detail]) > .field-sheet-grip > header > div:not(.field-sheet-head-actions) > small {
+  opacity:var(--map-header-t);
+}
+/* The lifted, invisible label must not cover the expand handle above it. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:not([data-booth-detail]) > .field-sheet-grip > header > div:not(.field-sheet-head-actions) {
+  pointer-events:none;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:not([data-booth-detail]) > .field-sheet-grip > header > div:not(.field-sheet-head-actions) > h2 {
+  pointer-events:auto;
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet:not([data-booth-detail]) > .field-sheet-grip > header[data-has-back] {
   grid-template-columns:44px minmax(0,1fr) 44px;
@@ -451,8 +509,10 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet:not([data-booth-detail]) > .field-sheet-grip > header h2 {
   --booth-title-scale:calc(0.86 + 0.14 * var(--map-header-t));
-  /* Reveal wrapped lines continuously as room opens above the operation strip. */
-  overflow:hidden; line-height:1.25; max-block-size:calc(1lh + 100dvh * var(--map-header-t));
+  /* Reveal wrapped lines continuously as room opens above the operation strip.
+     The line tightens from 1.25em (t = 1, unchanged) to 1.05em at low so the
+     single title row fits the 38px compact header. */
+  overflow:hidden; line-height:calc((1.05 + 0.2 * var(--map-header-t)) * 1em); max-block-size:calc(1lh + 100dvh * var(--map-header-t));
   margin-top:calc(4px * var(--map-header-t));
   transform:scale(var(--booth-title-scale));
   transform-origin:left center;
@@ -478,7 +538,7 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 /* Empty route picks place the add button beside the empty-state message,
    including in landscape where the compact body has room for a single row. */
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) > .field-sheet-content:has(> .primary + .field-task-list) {
-  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; column-gap:8px;
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; align-content:center; column-gap:8px;
 }
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) > .field-sheet-content:has(> .primary + .field-task-list) > :not(.primary,.field-task-list) {
   grid-column:1 / -1;
@@ -491,11 +551,13 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-sheet[data-map-level="low"] .booth-detail-products { order:0; padding:var(--map-compact-product-padding) 9px; border-radius:var(--ui-r-sm); }
 .field-sheet[data-map-level="low"] .booth-purchase { order:1; }
 .field-sheet[data-map-level="low"] .booth-product-list { overflow:clip; }
-.field-sheet[data-map-level="low"] .booth-product-list:is([data-product-rows="2"],[data-product-rows="3"]) {
-  height:calc(var(--map-compact-product-row) * 2.5);
-}
+/* The list shrinks into the card's fixed band (two rows plus a peek, or one
+   row under a note bar); a soft fade marks rows that continue below. */
 .field-sheet[data-map-level="low"] .booth-product-list[data-product-rows="3"] {
   mask-image:linear-gradient(to bottom, black 80%, rgba(0,0,0,.5) 94%, transparent);
+}
+.field-sheet[data-map-level="low"]:has(> .field-sheet-content > .field-route-note-bar) .booth-product-list:is([data-product-rows="2"],[data-product-rows="3"]) {
+  mask-image:linear-gradient(to bottom, black 68%, rgba(0,0,0,.42));
 }
 .field-sheet[data-map-level="low"] .booth-detail-products :is(thead,.booth-product-original) { display:none; }
 .field-sheet[data-map-level="low"] .booth-detail-products tbody tr { height:var(--map-compact-product-row); }
@@ -539,6 +601,18 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   }
   .field-sheet[data-map-level="low"] .booth-purchase-summary {
     grid-template-columns:minmax(0,1.12fr) minmax(0,.9fr) minmax(54px,1fr); column-gap:3px;
+  }
+  /* Landscape keeps the side-by-side grid inside the fixed body: one row that
+     fills the band, the card stretched to it, the action strip centred. */
+  .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections {
+    display:grid; grid-template-rows:minmax(0,1fr);
+  }
+  .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections > .booth-detail-products {
+    align-self:stretch;
+  }
+  /* Two rows still fit beside the action strip under a note bar here. */
+  .field-sheet[data-map-level="low"]:has(> .field-sheet-content > .field-route-note-bar) .booth-product-list[data-product-rows="2"] {
+    mask-image:none;
   }
 }
 

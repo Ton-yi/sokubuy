@@ -294,7 +294,7 @@ export function useFieldListSummary(
     'taskSearch' | 'comparison'>,
 ) {
   const {
-    todoRouteSort, todoIncompleteFirst, teamId, eventId, mapId, tab, selected, openTaskSwipe,
+    todoRouteSort, todoIncompleteFirst, todoPrioritySort, teamId, eventId, mapId, tab, selected, openTaskSwipe,
     setOpenTaskSwipe, preferences, online, sheet, writeError, showCombinedDemand, setShowCombinedDemand,
   } = model.session;
   const {
@@ -311,6 +311,7 @@ export function useFieldListSummary(
   const { shown, mapGroups, commentSearch } = model.taskSearch;
   const { progress } = model.comparison;
 
+  const priorityMode = progress?.priorityMode ?? 'three_tier';
   const appliedLiveRoute = routeVisit?.mode === 'live' ? routeVisit.route : loadingRoute;
   const effectiveTodoSortRoute = useMemo(
     () => resolveEffectiveTodoSortRoute(availableRoutes, appliedLiveRoute, todoRouteSort),
@@ -328,10 +329,11 @@ export function useFieldListSummary(
         inDeferred,
         deferralRows,
         incompleteFirst: todoIncompleteFirst,
+        prioritySort: !inDeferred && priorityMode !== 'off' ? todoPrioritySort : 'off',
         route: !inDeferred ? effectiveTodoSortRoute : undefined,
       },
     ),
-    [shown, boothsById, displayedStates, inDeferred, deferralRows, todoIncompleteFirst, effectiveTodoSortRoute],
+    [shown, boothsById, displayedStates, inDeferred, deferralRows, todoIncompleteFirst, priorityMode, todoPrioritySort, effectiveTodoSortRoute],
   );
   const swipeList = JSON.stringify([teamId, eventId, mapId, selectedDay, tab, inDeferred, tab === 'map' ? mapQuery : null]);
   const swipeGroups = tab === 'tasks' ? visibleBooths : tab === 'map' && mapSearch ? mapGroups : [];
@@ -342,7 +344,6 @@ export function useFieldListSummary(
       setOpenTaskSwipe(current => current === openTaskSwipe ? undefined : current);
     }
   }, [openTaskSwipe, activeTaskSwipe]);
-  const priorityMode = progress?.priorityMode ?? 'three_tier';
   const selectedDayFrozen = progress?.frozenDays?.includes(selectedDay);
   const dayProgress = useMemo(() => {
     const total = { knownTotalMinor: 0, remainingCount: 0, pendingPriceCount: 0 };

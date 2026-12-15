@@ -67,13 +67,18 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
   const backdropHandlers = useFieldBackdropDismiss(() => requestCloseRef.current());
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader) || revealEditor);
   const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
+  const returnAfterComment = useRef<MapSheetLevel | null>(null);
+  const commentReturnFrame = useRef<number | undefined>(undefined);
   const beforeCloseRef = useRef(beforeClose);
   beforeCloseRef.current = beforeClose;
   const snap = useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, {
     beforeClose: () => beforeCloseRef.current?.() !== false,
     nativeScroll: settingsList,
     mapSheet: mapSheet && { level: mapSheet.level, onLevel(level) {
-      if (level !== 'high') returnAfterDeferral.current = null;
+      if (level !== 'high') {
+        returnAfterDeferral.current = null;
+        returnAfterComment.current = null;
+      }
       mapSheet.onLevel(level);
     }, free: freeMapSheet, parked: mapSheet.parkedHeightRef, onParkedChange: mapSheet.onParkedChange },
   });
@@ -96,7 +101,18 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
   const onSubpanelChange = mapSheet?.onSubpanelChange;
   const layers = useMemo(() => ({ host, backdrop, navigation, onSubpanelChange, deferralSpace: mapPreview ? deferralSpace : undefined }),
     [navigation, mapPreview, onSubpanelChange]);
-  useEffect(() => { if (!mapPreview) returnAfterDeferral.current = null; }, [mapPreview]);
+  useEffect(() => {
+    if (!mapPreview) {
+      returnAfterDeferral.current = null;
+      returnAfterComment.current = null;
+    }
+    return () => {
+      if (commentReturnFrame.current !== undefined) {
+        window.cancelAnimationFrame(commentReturnFrame.current);
+        commentReturnFrame.current = undefined;
+      }
+    };
+  }, [mapPreview]);
   useImperativeHandle(mapSheet?.control, () => snap, [snap]);
   const currentSheet = useRef(mapSheet);
   currentSheet.current = mapSheet;
@@ -108,6 +124,7 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
     const drawer = panel.current;
     if (!previous || !next || next.identity === previous || !drawer) return;
     returnAfterDeferral.current = null;
+    returnAfterComment.current = null;
     // A free drawer keeps its parked height across booths (stops().middle is the
     // parking memory); only the reading position resets to the top.
     drawer.scrollTop = 0;
@@ -130,16 +147,50 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
   const tabbing = useRef(false);
 
   function revealPreviewFocus(target: HTMLElement) {
+    if (commentReturnFrame.current !== undefined) {
+      window.cancelAnimationFrame(commentReturnFrame.current);
+      commentReturnFrame.current = undefined;
+    }
     const drawer = panel.current;
     const grip = drawer?.firstElementChild;
     if (mapSheet?.level !== 'middle' || !drawer || !grip || !drawer.contains(target) || grip.contains(target) || host.current?.firstElementChild) return;
     const bounds = target.getBoundingClientRect();
     const clipped = bounds.top < grip.getBoundingClientRect().bottom || bounds.bottom > drawer.getBoundingClientRect().bottom;
-    if (!target.matches('textarea[data-field-comment]') && !(tabbing.current && clipped)) return;
+    const isCommentInput = target.matches('textarea[data-field-comment]');
+    if (!isCommentInput && !(tabbing.current && clipped)) return;
+    if (isCommentInput) returnAfterComment.current = 'middle';
     snap('high', () => {
       if (document.activeElement !== target || !drawer.contains(target)) return;
-      const delta = fieldEditorScrollDelta(target.getBoundingClientRect(), grip.getBoundingClientRect().bottom, drawer.getBoundingClientRect().bottom);
+      const group = target.closest('[data-field-editor-group]');
+      const delta = fieldEditorScrollDelta(target.getBoundingClientRect(), grip.getBoundingClientRect().bottom, drawer.getBoundingClientRect().bottom, group?.getBoundingClientRect().bottom);
       if (delta) drawer.scrollBy({ top: delta, behavior: 'instant' });
+    });
+  }
+
+  function restoreAfterCommentBlur(target: EventTarget) {
+    // Any control may be the one losing focus (the textarea, a composer action on browsers that
+    // focus buttons, or another field reached from the comment); the drawer returns once focus
+    // leaves both the comment block and every other editable field of this drawer.
+    if (!returnAfterComment.current || !(target instanceof HTMLElement)) return;
+    if (commentReturnFrame.current !== undefined) window.cancelAnimationFrame(commentReturnFrame.current);
+    commentReturnFrame.current = window.requestAnimationFrame(() => {
+      commentReturnFrame.current = undefined;
+      // Do not collapse the background drawer behind an open subpanel or modal dialog.
+      if (host.current?.firstElementChild || document.querySelector('dialog[open]')) {
+        returnAfterComment.current = null;
+        return;
+      }
+      const active = document.activeElement;
+      if (active instanceof Element && active.closest('.field-task-comments, [data-composer-popup]')) return;
+      // Hopping to another field of the same drawer keeps the keyboard up: stay expanded and
+      // keep the pending return for when that field is left in turn.
+      if (active instanceof HTMLElement && panel.current?.contains(active) &&
+        (active.isContentEditable || active.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]), textarea, select'))) return;
+      const level = returnAfterComment.current;
+      returnAfterComment.current = null;
+      if (level && currentSheet.current && activeMapLevel(currentSheet.current.level) === 'high') {
+        snap(level);
+      }
     });
   }
 
@@ -238,7 +289,8 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
         data-map-drag-mode={freeMapSheet ? 'free' : undefined}
         data-settings-sheet={settingsList ? '' : undefined}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}
-        onFocusCapture={event => revealPreviewFocus(event.target)}>
+        onFocusCapture={event => revealPreviewFocus(event.target)}
+        onBlurCapture={event => restoreAfterCommentBlur(event.target)}>
         <div className="field-sheet-grip">
           {mapSheet ? <button type="button" className="field-detail-expand" aria-label={mapSheetExpandLabel(mapSheet.level, freeMapSheet)}
             onClick={() => {
