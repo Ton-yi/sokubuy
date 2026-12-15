@@ -128,7 +128,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
         </div>
         <div ref={boothInput} className="customer-portal-detail__booth-input">
           <TaskEntryCombobox label="摊位编号" value={field.value} maxLength={40} required disabled={!hall || locked}
-            placeholder={hall ? '例如 A-01、A-01a 或合摊 A-01ab' : '请先选择展厅'} emptyText="没有匹配的摊位"
+            placeholder={!hall ? '请先选择展厅' : hall.boothsLoaded === false ? '正在加载当天摊位列表…' : '例如 A-01、A-01a 或合摊 A-01ab'} emptyText="没有匹配的摊位"
             hideOptions={field.hideOptions} message={field.locationError}
             labelEnd={field.joined && !field.locationError ? <span className="task-entry-joined-tag"
               title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>合摊</span> : undefined}

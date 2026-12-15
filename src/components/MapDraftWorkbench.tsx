@@ -26,6 +26,9 @@ import {
   draftCellCount, loadCloudMapDraftSummaries, loadCloudMapDraftImage, draftConflictGuard, type CloudMapDraft,
 } from '../lib/cloud-map-drafts.ts';
 import { reconcileTemplateLocation, resolveImportedTemplateLocation, syncEditableDraftLocation } from '../lib/map-draft-location.ts';
+import { resolveDefaultImportLocation } from '../lib/map-workbench-ux.ts';
+import { formatShortEventDay } from '../lib/map-multiday.ts';
+import type { InspectedTemplateImport } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
 import {
   clearWorkspaceCursorIfMatches, evaluateMapEditorExit, pruneUnsavedDraftFromCollections,
@@ -52,6 +55,8 @@ import { useMapEditorCanvas, createMapFileActions } from './map-workbench/mapEdi
 import { useMapDraftPersistence, createMapVersionActions } from './map-workbench/mapDraftPersistence.ts';
 import { createMapCatalogueActions, createActivityDraftActions } from './map-workbench/mapManagementActions.ts';
 import { useActivityMapApplication } from './map-workbench/useActivityMapApplication.ts';
+import { createMapWorkbenchExtraActions } from './map-workbench/mapWorkbenchExtras.ts';
+import ImportTemplateDialog, { type ImportedTemplatePayload } from './map-workbench/ImportTemplateDialog.tsx';
 import './map-draft-workbench.css';
 
 type Props = {
@@ -109,6 +114,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const templateInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const includeImage = useRef(false);
+  const [pendingImport, setPendingImport] = useState<{ inspected: InspectedTemplateImport; defaultLocation: TemplateLocation | null } | null>(null);
+  const pendingImportLocationRef = useRef<TemplateLocation | null>(null);
   const operations = useMapOperations({
     scope, eventId, userId, teamId, client, entryDisabled
   });
@@ -125,9 +132,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     lastCloudSave: edit?.savedAt });
 
   useEffect(() => {
-    onOpenChange(workspaceOpen || dialog !== null);
+    onOpenChange(workspaceOpen || dialog !== null || pendingImport !== null);
     return () => onOpenChange(false);
-  }, [workspaceOpen, dialog, onOpenChange]);
+  }, [workspaceOpen, dialog, pendingImport, onOpenChange]);
 
   const directory = useMapDraftDirectory({
     operations, activityDayContext, client, userId, teamId, eventId, scope, workspaceOpen, setEdit,
@@ -137,11 +144,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     catalogLoading, catalog, drafts, capabilities, activeDrafts, ensureFullCloudDraft, setConfigurations,
     setAppliedActivityTemplates, setDrafts, halls, venues, activityDay, configurations, setLoadAttempt,
     activeConfigurations, activityMaps, appliedActivityTemplates, activityLoading, draftFileCache,
-    draftFileCacheKey, loadWarning, locationError, explicitActivityVenues, capabilitiesLoading
+    draftFileCacheKey, loadWarning, locationError, explicitActivityVenues, capabilitiesLoading, mapContentHashes
   } = directory;
   useEffect(() => {
     setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
-    setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory();
+    setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory(); setPendingImport(null);
   }, [templateScope, activityScope]);
 
   const activeDirectory = catalogLoading ? undefined : catalog;
@@ -202,7 +209,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }, [edit?.file]);
   const dirty = Boolean(edit?.dirty);
   const locked = busy || syncing || dirty || editingCell;
-  const canEditZoomRule = Boolean(edit && !busy && !syncing && (mode === 'activity' ? capabilities?.canEditActivity : capabilities?.canEditTemplates));
+  const canEditActiveDraft = Boolean(edit && (mode === 'activity' ? capabilities?.canEditActivity : capabilities?.canEditTemplates));
+  const canEditZoomRule = canEditActiveDraft && !busy && !syncing;
   const imageUnavailable = Boolean(imageHash && !edit?.image);
   const canApplyActivity = Boolean(capabilities?.canEditActivity && capabilities?.canPublishActivity);
   const {
@@ -278,13 +286,32 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
 
   const {
-    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile
+    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor, canImport
   } = createMapFileActions({
-    canvas, operations, activeDirectory, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
+    canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
     workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
     setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-    createLocation, createName, createSplitNumbering
+    createLocation, createName, createSplitNumbering, eventId,
+    resetImportedActivityEditor: () => { resetHistory(); setEditorResetKey(key => key + 1); },
+    onImportInspected: inspected => setPendingImport({ inspected, defaultLocation: pendingImportLocationRef.current }),
   });
+
+  /** Single import entry: remembers the hall to pre-assign, then opens the unified import & assignment dialog. */
+  function startSmartImport(selectedHall?: HallRow) {
+    if (!canImport || locked || (!workspaceOpen && entryDisabled)) return;
+    // Guard against callers wiring this straight to onClick (a MouseEvent is not a hall).
+    const hall = selectedHall && typeof selectedHall === 'object' && 'venue_id' in selectedHall ? selectedHall : undefined;
+    pendingImportLocationRef.current = hall
+      ? resolveDefaultImportLocation(hall, activeDirectory)
+      : workspaceOpen ? resolveImportedTemplateLocation(edit?.location ?? location, activeDirectory).location : null;
+    includeImage.current = true;
+    templateInput.current?.click();
+  }
+
+  function openLocationDialog() {
+    if (!edit) return;
+    setCreateLocation(edit.location ?? reconcileTemplateLocation(location, activeDirectory).location); setError(''); setDialog('location');
+  }
 
   const {
     updateConfiguration, createManagedVenue, createManagedHall, createManagedTemplateFromBackground,
@@ -295,6 +322,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     directory, operations, client, locked, entryDisabled, setMode, openDraft, onWorkspaceChange, setLocation,
     newMap, creationFromManager, setCreateLocation, setCreateName, setCreateSplitNumbering, setDialog, dirty,
     eventId, notify, setEdit, activityDayContext
+  });
+  const extras = createMapWorkbenchExtraActions({
+    directory, operations, client, teamId, userId, eventId, dirty, canApplyActivity, activityDayContext,
+    updateConfiguration, finishApplication, onMapApplied, setEdit, notify,
   });
   function activeMapForHall(hallId: string) {
     return activityMaps.find(map => map.hall?.id === hallId && (map.event_day ?? null) === activityDay);
@@ -380,12 +411,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     startEditorSaveToLibrary, replacingLiveMap, applyNeedsSave, canStartApply, applyActionHint, applyHint,
     startActivityApply, applyDay, closeApplyDialog, activityDayLabel, replacementTarget, currentLiveMap,
     applyChecking, applyPreview, applyGate, returnToActivity, setReturnToActivity, applyCheckCurrent,
-    pinLegacyAndRetryApplyCheck, retryApplyCheck, canApplyCurrent, updateCurrentMap, applyCurrentMap
+    pinLegacyAndRetryApplyCheck, retryApplyCheck, canApplyCurrent, updateCurrentMap, applyCurrentMap,
+    otherPublishedDays, syncOtherDays, setSyncOtherDays, multiDaySyncConflicts, setMultiDaySyncConflicts
   } = useActivityMapApplication({
     directory, operations, edit, activeMapForHall, mode, saved, eventId, canApplyActivity, fileValidationError,
     locked, entryDisabled, dirty, activityDayContext, dialog, previewActivityMapReplacement, setDialog,
     pinTemplateForLegacyReplacement, persist, setEditorSaveToLibrarySource, applyTemplate, client,
-    finishApplication, onWorkspaceChange, replaceAppliedMap
+    finishApplication, onWorkspaceChange, replaceAppliedMap, syncActivityMapAcrossDays: extras.syncActivityMapAcrossDays
   });
 
   function finishApplication(result: EventMapHallConfiguration, mapName: string) {
@@ -396,7 +428,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
 
   const {
-    retryCloudRead, duplicate, chooseImport, showVersions, restoreVersion, refreshTeamTemplates
+    retryCloudRead, duplicate, showVersions, restoreVersion, refreshTeamTemplates
   } = createMapVersionActions({
     directory, operations, mode, edit, locked, imageUnavailable, activeDirectory, autosaveBlockedFor,
     setLocation, setEdit, notify, saved, versionRequest, setVersions, setVersionError, setDialog, client,
@@ -566,6 +598,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
 
   const background = edit?.file.background;
+  const badgeHallId = edit?.location?.hallId ?? edit?.hallId;
+  const badgeSavedHallId = edit ? drafts?.[mode].find(draft => draft.id === edit.id)?.location?.hallId : undefined;
+  // A stale hall missing from the loaded directory is not shown as assigned unless the user just picked it.
+  const locationBadgeAssigned = Boolean(edit?.location && (!activeDirectory || !badgeHallId
+    || activeDirectory.halls.some(hall => hall.id === badgeHallId) || badgeHallId !== badgeSavedHallId));
   const previewUrl = imageBlob && imagePreview?.blob === imageBlob ? imagePreview.url : undefined;
   const selectors = { scope, venues, halls, allowLocalVenue: false, cloudCatalogue: true,
     onCreateVenue: capabilities?.canManageCatalogue ? async (name: string) => {
@@ -575,6 +612,21 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       return venue;
     } : undefined,
     onCreateHall: capabilities?.canManageCatalogue ? createManagedHall : undefined };
+  async function saveImportDirect(imported: ImportedTemplatePayload, target: TemplateLocation | null, name: string, attemptKey?: string) {
+    try {
+      await extras.saveImportedTemplate(imported, target, name, attemptKey);
+      setPendingImport(null);
+    } catch { /* managementMutation surfaces the error inside the import dialog. */ }
+  }
+  // A modal <dialog> inside the hidden management shell would not render while the editor is open, so mount it where it is visible.
+  const importDialog = pendingImport && <ImportTemplateDialog inspected={pendingImport.inspected}
+    defaultLocation={pendingImport.defaultLocation} pickerProps={selectors} busy={busy || syncing}
+    activityEditorLabel={workspaceOpen && mode === 'activity' && edit
+      ? [activityDayLabel, draftLocation(edit), edit.file.name].filter(Boolean).join(' · ') : undefined}
+    canSaveDirect={Boolean(capabilities?.canEditTemplates)} error={error}
+    onSaveDirect={saveImportDirect}
+    onOpenEditor={(imported, target) => { setPendingImport(null); setError(''); openImportedInEditor(imported, target); }}
+    onClose={() => { setPendingImport(null); setError(''); }} />;
   const switchableTemplates = drafts && (eventId && capabilities?.canEditActivity ? ['template', 'activity'] as const : ['template'] as const).flatMap(target => (target === 'activity' ? activeDrafts ?? [] : drafts.template).map(draft => ({
     id: draft.id, name: draft.file.name, target, draft,
     detail: [target === 'activity' ? `第${activityDayContext?.number ?? 1}天` : '模板', draftLocation(draft), draft.localOnly ? '待同步' : undefined].filter(Boolean).join(' · '),
@@ -587,8 +639,17 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     <span>{loadWarning}</span><button type="button" className="text-button" disabled={locked} onClick={retryCloudRead}>重试读取与同步</button>
   </div>;
   const workspace = workspaceOpen && createPortal(<div className="map-editor-page-root" onKeyDown={blankShortcut}>
-    <MapWorkspaceShell title={edit?.file.name ?? '地图模板'} subtitle={[editRevisionLabel,
-      draftLocation(edit) ?? (edit ? '未设置会场与展厅' : '地图工作区')].filter(Boolean).join(' · ')}
+    <MapWorkspaceShell title={edit?.file.name ?? '地图模板'} subtitle={editRevisionLabel ?? '地图工作区'}
+      locationBadge={edit ? {
+        label: draftLocation(edit) ?? '＋ 分配会场与展厅',
+        assigned: locationBadgeAssigned,
+        // Keep the editable badge a <button> while temporarily busy so focus and title do not flicker.
+        editable: canEditActiveDraft && !(mode === 'activity' && Boolean(edit.hallId)),
+        disabled: busy || syncing || editingCell,
+        title: mode === 'activity' && edit.hallId ? '活动独立地图固定归属当前展厅'
+          : !canEditActiveDraft ? '当前账号仅可查看，无权更改所属会场与展厅' : '点击设置或更改所属会场与展厅',
+        onClick: openLocationDialog,
+      } : undefined}
       liveStatus={liveStatus && { ...liveStatus, hint: liveStatusHint }}
       mainMenuOpen={mainMenuOpen} onMainMenuOpenChange={setMainMenuOpen}
       templates={switchableTemplates ?? []} currentTemplateId={edit?.id}
@@ -606,8 +667,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         }
         setMode(entry.target); openDraft(entry.draft);
       }}
-      canRename={Boolean(edit && !busy && !syncing && !editingCell)} onRenameTemplate={name => {
-        if (edit && !busy && !syncing && !editingCell && name.trim() && name.trim() !== edit.file.name) {
+      canRename={canEditActiveDraft && !busy && !syncing && !editingCell} onRenameTemplate={name => {
+        if (edit && canEditActiveDraft && !busy && !syncing && !editingCell && name.trim() && name.trim() !== edit.file.name) {
           setEdit({ ...edit, file: { ...edit.file, name: name.trim() }, dirty: true });
         }
       }}
@@ -625,8 +686,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         hint: canStartApply ? applyActionHint : applyHint,
         onClick: () => void startActivityApply(),
       } : undefined}
-      onDuplicate={mode === 'template' && edit && !imageUnavailable ? duplicate : undefined} onReplaceBackground={edit && !editingCell ? () => imageInput.current?.click() : undefined}
-      onImport={chooseImport} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
+      onDuplicate={mode === 'template' && edit && !imageUnavailable ? duplicate : undefined} onReplaceBackground={edit && canEditActiveDraft && !editingCell ? () => imageInput.current?.click() : undefined}
+      onImport={canImport ? () => startSmartImport() : undefined} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
       onShowVersions={saved ? () => void showVersions() : undefined}
       onDiscard={edit && (dirty || editingCell || edit.revision <= 0 || Boolean(fileValidationError)) ? handleDiscardFromMenu : undefined}
       discardLabel={edit && edit.revision <= 0 ? '清除未保存草稿' : '放弃未保存修改'}
@@ -700,6 +761,28 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             : <p className="map-workspace-apply-status is-clear" role="status">
               核对通过：已匹配 {applyPreview.matched_count} 个有清单资料的摊位，新地图共 {applyPreview.booth_count} 个摊位。
             </p>)}
+          {mode === 'activity' && replacingLiveMap && otherPublishedDays.length > 0 && <fieldset className="map-workspace-multiday-sync" disabled={busy}>
+            <legend>其他举办日</legend>
+            <label className="map-workspace-return-option">
+              <input type="checkbox" checked={syncOtherDays} onChange={event => {
+                const checked = event.currentTarget.checked;
+                setSyncOtherDays(checked);
+                if (!checked) setMultiDaySyncConflicts([]);
+              }} />
+              同步将此次修改更新至其他举办日
+            </label>
+            <small>不勾选则仅更新当前日程，自然保留按日独立地图。</small>
+            {syncOtherDays && <ul className="map-workspace-sync-days" aria-label="将同步更新的举办日">
+              {otherPublishedDays.map(day => <li key={day.date}>第{day.number}天 · {formatShortEventDay(day.date)}</li>)}
+            </ul>}
+          </fieldset>}
+          {syncOtherDays && multiDaySyncConflicts.length > 0 && <div className="map-workspace-apply-status is-blocked" role="alert">
+            <p>以下举办日的既有任务摊位无法按新地图编号唯一匹配。所有举办日的现场地图均保留原版本。</p>
+            {multiDaySyncConflicts.map(conflict => <div key={conflict.day} className="map-workspace-sync-conflict">
+              <strong>第{conflict.dayNumber}天（{formatShortEventDay(conflict.day)}）</strong>
+              <ul className="map-workspace-conflicts">{conflict.blocked.map(code => <li key={code}>{code}</li>)}</ul>
+            </div>)}
+          </div>}
           {error && <p className="environment-error" role="alert">{error}</p>}
           <label className="map-workspace-return-option">
             <input type="checkbox" checked={returnToActivity} disabled={busy} onChange={event => setReturnToActivity(event.currentTarget.checked)} />
@@ -734,16 +817,17 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           onCancel={closeExitDialog}
           onConfirm={confirmWorkspaceExit}
         />}
+        {importDialog}
       </>}>
       {edit ? <MapTemplateEditor key={`${edit.id}:${editorResetKey}`} value={edit.file} disabled={busy || (mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates)} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} maxZoom={maxZoom} onZoomChange={changeZoom} fitKey={fitKey} historyRevision={historyRevision} viewportSize={viewportSize}
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
-          <button type="button" className="secondary" disabled={busy || syncing || editingCell || (mode === 'activity' && Boolean(edit.hallId))}
-            title={mode === 'activity' && edit.hallId ? '活动独立地图固定归属当前展厅' : undefined}
-            onClick={() => { setCreateLocation(edit.location ?? reconcileTemplateLocation(location, activeDirectory).location); setError(''); setDialog('location'); }}>设置会场与展厅</button>
-          <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => imageInput.current?.click()}>{edit.image ? '更换底图' : '上传底图'}</button>
+          <button type="button" className="secondary" disabled={!canEditActiveDraft || busy || syncing || editingCell || (mode === 'activity' && Boolean(edit.hallId))}
+            title={mode === 'activity' && edit.hallId ? '活动独立地图固定归属当前展厅' : !canEditActiveDraft ? '当前账号仅可查看' : undefined}
+            onClick={openLocationDialog}>设置会场与展厅</button>
+          <button type="button" className="secondary" disabled={!canEditActiveDraft || busy || syncing || editingCell} onClick={() => imageInput.current?.click()}>{edit.image ? '更换底图' : '上传底图'}</button>
           {edit.image && background && <label>底图透明度 <output>{Math.round(background.opacity * 100)}%</output>
-            <input type="range" min={0} max={100} value={Math.round(background.opacity * 100)} disabled={busy || editingCell} onChange={event => {
+            <input type="range" min={0} max={100} value={Math.round(background.opacity * 100)} disabled={!canEditActiveDraft || busy || syncing || editingCell} onChange={event => {
               setEdit({ ...edit, file: { ...edit.file, background: { ...background, opacity: Number(event.currentTarget.value) / 100 } }, dirty: true });
             }} />
           </label>}
@@ -825,7 +909,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           removalDirectory: activityRemovalDirectory({ venues, halls }, explicitActivityVenues, [
             ...attachedActivityHalls.keys(), ...(drafts?.activity ?? []).flatMap(draft => draft.hallId ? [draft.hallId] : []),
           ]),
-          attachedHalls: [...attachedActivityHalls.values()], halls: [...activeActivityHalls.values()], publishedMaps: activityMaps } : undefined}
+          attachedHalls: [...attachedActivityHalls.values()], halls: [...activeActivityHalls.values()], publishedMaps: activityMaps,
+          allConfigurations: configurations, mapContentHashes } : undefined}
         onRetry={retryCloudRead}
         onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}
         onAttachVenue={capabilities?.canEditActivity ? attachManagedVenue : undefined}
@@ -850,15 +935,17 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onEditActivityMap={capabilities?.canEditActivity ? editActivityMap : undefined}
         onSaveActivityMapToLibrary={capabilities?.canEditTemplates && capabilities?.canEditActivity ? handleSaveActivityMapToLibrary : undefined}
         onLoadDraftFile={ensureFullCloudDraft}
+        onImportTemplate={capabilities?.canEditTemplates ? startSmartImport : undefined}
+        onAssignTemplateHall={capabilities?.canEditTemplates ? extras.assignManagedTemplateHall : undefined}
+        onCreatePickerVenue={selectors.onCreateVenue}
+        onApplyTemplateMultiDay={canApplyActivity ? extras.applyTemplateMultiDay : undefined}
+        onSyncActivityMapDays={canApplyActivity ? extras.syncActivityMapAcrossDays : undefined}
+        onPrepareActivityTemplate={canApplyActivity && capabilities?.canEditTemplates ? extras.prepareManagedActivityTemplate : undefined}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
-      {!activityView && capabilities?.canEditTemplates && <div className="map-draft-actions" aria-label="导入现有地图模板">
-        {[false, true].map(withImage => <button key={String(withImage)} type="button" className="secondary"
-          disabled={Boolean(entryDisabled || locked || !capabilities?.canEditTemplates)} onClick={() => { setMode('template'); setLocation(null); chooseImport(withImage); }}>
-          导入{withImage ? '含底图模板包' : '模板 JSON'}</button>)}
-      </div>}
       {notice && !workspaceOpen && <p className="environment-message" role="status">{notice}</p>}
     </div>
-    <input type="file" accept=".json,application/json" ref={templateInput} hidden onChange={event => void importFile(event)} />
+    {!workspaceOpen && importDialog}
+    <input type="file" accept=".zip,.json,application/zip,application/json" ref={templateInput} hidden onChange={event => void importFile(event)} />
     <input type="file" accept={backgroundImageTypes} ref={imageInput} hidden onChange={event => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = '';
@@ -871,7 +958,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 export function WorkspaceDialog({ title, children, busy, onClose }: { title: string; children: ReactNode; busy: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  useEffect(() => { ref.current?.showModal(); }, []);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, []);
   return <dialog ref={ref} className="map-workspace-dialog" aria-labelledby={titleId} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <header><h2 id={titleId}>{title}</h2><button type="button" className="text-button" disabled={busy} onClick={onClose}>关闭</button></header>
     {children}

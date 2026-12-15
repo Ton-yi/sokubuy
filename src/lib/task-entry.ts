@@ -54,7 +54,18 @@ export type TaskEntryHall = {
   mapId?: string | null;
   numbering?: NumberingRule;
   canAdd?: boolean;
+  /** False when this day's booth dictionary was deferred on initial multi-day load. */
+  boothsLoaded?: boolean;
   booths: TaskEntryBooth[];
+};
+
+export type LoadTaskEntryCatalogOptions = {
+  /** Preferred day to hydrate eagerly on initial load. Defaults to the first day with halls. */
+  activeDay?: string | null;
+  /** When true, eagerly hydrates every day in one batch (legacy behavior). Defaults to false. */
+  loadAllDays?: boolean;
+  /** Restrict dictionary hydration to these published maps for a scoped workbench operation. */
+  mapIds?: ReadonlySet<string>;
 };
 
 export type TaskEntryCatalog = {
@@ -165,50 +176,114 @@ function checkCatalog(data: TaskEntryCatalog | SparseTaskEntryCatalog) {
     || typeof data.canAdd !== 'boolean') throw new Error('暂时无法读取活动摊位和客户。');
 }
 
-async function loadSparse(scope: TaskManagementScope, signal: AbortSignal): Promise<TaskEntryCatalog> {
-  const sparse: SparseTaskEntryCatalog = await readEntryRpc(scope, 'task_entry_catalog_sparse', signal);
-  checkCatalog(sparse);
+const deferredSparseHalls = new WeakMap<TaskEntryCatalog, Map<string, SparseHall>>();
+
+function sparseHallKey(hall: Pick<TaskEntryHall, 'day' | 'id' | 'mapId'>): string {
+  return JSON.stringify([hall.day ?? null, hall.id, hall.mapId ?? null]);
+}
+
+function resolveInitialActiveDay(sparse: SparseTaskEntryCatalog, requestedDay?: string | null): string | null {
+  if (requestedDay !== undefined && sparse.halls.some(hall => hall.day === requestedDay)) {
+    return requestedDay;
+  }
+  const firstDayWithHalls = sparse.days.find(day => sparse.halls.some(hall => hall.day === day));
+  if (firstDayWithHalls !== undefined) return firstDayWithHalls;
+  return sparse.halls[0]?.day ?? sparse.days[0] ?? null;
+}
+
+async function hydrateSparseHall(
+  sparseHall: SparseHall,
+  dictionary: { templateVersionId: string; booths: [string, string, string, number, string, string][] } | undefined,
+): Promise<TaskEntryHall> {
+  const { activeBooths, numbering, ...hall } = sparseHall;
+  const active = new Map(activeBooths.map(booth => [booth.id, booth]));
+  if (dictionary && (dictionary.templateVersionId !== hall.templateVersionId || dictionary.booths.length !== hall.boothCount)) {
+    throw new DictionaryMismatch();
+  }
+  const booths = (dictionary?.booths ?? []).map(([id, code, prefix, number, suffix, cellId]) => {
+    const metadata = active.get(id);
+    if (metadata) active.delete(id);
+    return {
+      id, code, prefix, number, suffix, cellId, hasIndependentTasks: false,
+      boothName: null, boothInfoUrl: null, boothURL: null, catalogImages: [], existingProducts: [], ...metadata,
+    };
+  });
+  if (active.size) {
+    if (hall.mapId) await discardBoothDictionary(hall.mapId);
+    throw new DictionaryMismatch();
+  }
+  return { ...hall, numbering: numbering ?? undefined, boothsLoaded: true, booths };
+}
+
+export function isTaskEntryCatalogDayLoaded(catalog: TaskEntryCatalog | undefined, day: string | null): boolean {
+  if (!catalog) return false;
+  return !catalog.halls.some(hall => hall.day === day && hall.boothsLoaded === false);
+}
+
+async function loadSparse(
+  scope: TaskManagementScope,
+  signal: AbortSignal,
+  options?: LoadTaskEntryCatalogOptions,
+): Promise<TaskEntryCatalog> {
+  const response: SparseTaskEntryCatalog = await readEntryRpc(scope, 'task_entry_catalog_sparse', signal);
+  checkCatalog(response);
+  const selected = options?.mapIds;
+  const sparse = selected
+    ? { ...response, halls: response.halls.filter(hall => hall.mapId && selected.has(hall.mapId)) }
+    : response;
+  const distinctHallDays = new Set(sparse.halls.map(hall => hall.day));
+  const eagerAll = Boolean(options?.loadAllDays) || distinctHallDays.size <= 1;
+  const activeDay = eagerAll ? null : resolveInitialActiveDay(sparse, options?.activeDay);
+
   const requests = new Map<string, DictionaryRequest>();
+  const deferred = new Map<string, SparseHall>();
   for (const hall of sparse.halls) {
     if (!Array.isArray(hall.activeBooths)) throw new MissingCatalogRpc();
     const { mapId, templateVersionId, boothCount } = hall;
-    if (mapId && templateVersionId) requests.set(mapId, { mapId, templateVersionId, boothCount });
-    else if (boothCount || hall.activeBooths.length) throw new MissingCatalogRpc();
+    if (mapId && templateVersionId) {
+      if (eagerAll || hall.day === activeDay) {
+        requests.set(mapId, { mapId, templateVersionId, boothCount });
+      } else if (boothCount > 0) {
+        deferred.set(sparseHallKey(hall), hall);
+      }
+    } else if (boothCount || hall.activeBooths.length) {
+      throw new MissingCatalogRpc();
+    }
   }
-  const dictionaries = await loadBoothDictionaries([...requests.values()],
-    JSON.stringify([scope.userId, scope.teamId, scope.eventId]), signal, async ids => {
-      const data = await readEntryRpc(scope, 'get_event_map_booth_dictionary', signal, { p_map_ids: ids });
-      if (!Array.isArray(data)) throw new MissingCatalogRpc();
-      return data;
-    });
+  const dictionaries = requests.size
+    ? await loadBoothDictionaries([...requests.values()],
+      JSON.stringify([scope.userId, scope.teamId, scope.eventId]), signal, async ids => {
+        const data = await readEntryRpc(scope, 'get_event_map_booth_dictionary', signal, { p_map_ids: ids });
+        if (!Array.isArray(data)) throw new MissingCatalogRpc();
+        return data;
+      })
+    : new Map();
   await mapRequestBearer(scope.client, scope.userId, signal);
   const halls: TaskEntryHall[] = [];
-  for (const { activeBooths, numbering, ...hall } of sparse.halls) {
-    const active = new Map(activeBooths.map(booth => [booth.id, booth]));
-    const dictionary = hall.mapId ? dictionaries.get(hall.mapId) : undefined;
-    if (dictionary && (dictionary.templateVersionId !== hall.templateVersionId || dictionary.booths.length !== hall.boothCount)) {
-      throw new DictionaryMismatch();
+  for (const sparseHall of sparse.halls) {
+    const key = sparseHallKey(sparseHall);
+    if (deferred.has(key)) {
+      const { activeBooths: _active, numbering, ...rest } = sparseHall;
+      halls.push({ ...rest, numbering: numbering ?? undefined, boothsLoaded: false, booths: [] });
+      continue;
     }
-    const booths = (dictionary?.booths ?? []).map(([id, code, prefix, number, suffix, cellId]) => {
-      const metadata = active.get(id);
-      if (metadata) active.delete(id);
-      return { id, code, prefix, number, suffix, cellId, hasIndependentTasks: false,
-        boothName: null, boothInfoUrl: null, boothURL: null, catalogImages: [], existingProducts: [], ...metadata };
-    });
-    if (active.size) {
-      if (hall.mapId) await discardBoothDictionary(hall.mapId);
-      throw new DictionaryMismatch();
-    }
-    halls.push({ ...hall, numbering: numbering ?? undefined, booths });
+    const dictionary = sparseHall.mapId ? dictionaries.get(sparseHall.mapId) : undefined;
+    halls.push(await hydrateSparseHall(sparseHall, dictionary));
   }
-  return { ...sparse, halls };
+  const catalog: TaskEntryCatalog = { ...sparse, halls };
+  if (deferred.size) deferredSparseHalls.set(catalog, deferred);
+  return catalog;
 }
 
-export async function loadTaskEntryCatalog(scope: TaskManagementScope, signal: AbortSignal): Promise<TaskEntryCatalog> {
+export async function loadTaskEntryCatalog(
+  scope: TaskManagementScope,
+  signal: AbortSignal,
+  options?: LoadTaskEntryCatalogOptions,
+): Promise<TaskEntryCatalog> {
   let catalog: TaskEntryCatalog;
   for (let attempt = 0; ; attempt++) {
     try {
-      catalog = await loadSparse(scope, signal);
+      catalog = await loadSparse(scope, signal, options);
     } catch (cause) {
       if (cause instanceof DictionaryMismatch) {
         if (attempt === 0) continue;
@@ -222,6 +297,114 @@ export async function loadTaskEntryCatalog(scope: TaskManagementScope, signal: A
   // Warm once outside React, including the legacy path.
   catalogLookupIndex(catalog);
   return catalog;
+}
+
+/**
+ * Lazily loads and merges the booth dictionaries for a single event day on demand.
+ * Returns the exact same catalog reference with zero RPCs when the day is already hydrated.
+ */
+export async function ensureDayBoothDictionariesLoaded(
+  catalog: TaskEntryCatalog,
+  scope: TaskManagementScope,
+  day: string | null,
+  signal: AbortSignal,
+): Promise<TaskEntryCatalog> {
+  const pendingHalls = catalog.halls.filter(hall => hall.day === day && hall.boothsLoaded === false);
+  if (!pendingHalls.length) return catalog;
+  const deferred = deferredSparseHalls.get(catalog);
+  if (!deferred) return catalog;
+
+  const requests = new Map<string, DictionaryRequest>();
+  const matchedKeys = new Set<string>();
+  for (const hall of pendingHalls) {
+    const key = sparseHallKey(hall);
+    const sparseHall = deferred.get(key);
+    if (!sparseHall || !sparseHall.mapId || !sparseHall.templateVersionId) continue;
+    matchedKeys.add(key);
+    requests.set(sparseHall.mapId, {
+      mapId: sparseHall.mapId,
+      templateVersionId: sparseHall.templateVersionId,
+      boothCount: sparseHall.boothCount,
+    });
+  }
+  if (!requests.size) return catalog;
+
+  try {
+    const dictionaries = await loadBoothDictionaries(
+      [...requests.values()],
+      JSON.stringify([scope.userId, scope.teamId, scope.eventId]),
+      signal,
+      async ids => {
+        const data = await readEntryRpc(scope, 'get_event_map_booth_dictionary', signal, { p_map_ids: ids });
+        if (!Array.isArray(data)) throw new MissingCatalogRpc();
+        return data;
+      },
+    );
+    await mapRequestBearer(scope.client, scope.userId, signal);
+    const nextHalls: TaskEntryHall[] = [];
+    for (const hall of catalog.halls) {
+      const key = sparseHallKey(hall);
+      if (!matchedKeys.has(key)) {
+        nextHalls.push(hall);
+        continue;
+      }
+      const sparseHall = deferred.get(key)!;
+      const dictionary = sparseHall.mapId ? dictionaries.get(sparseHall.mapId) : undefined;
+      nextHalls.push(await hydrateSparseHall(sparseHall, dictionary));
+    }
+    const remaining = new Map(deferred);
+    for (const key of matchedKeys) remaining.delete(key);
+    const nextCatalog: TaskEntryCatalog = { ...catalog, halls: nextHalls };
+    if (remaining.size) deferredSparseHalls.set(nextCatalog, remaining);
+    catalogLookupIndex(nextCatalog);
+    return nextCatalog;
+  } catch (cause) {
+    if (cause instanceof DictionaryMismatch || cause instanceof MissingCatalogRpc) {
+      return loadTaskEntryCatalog(scope, signal, { activeDay: day });
+    }
+    throw cause;
+  }
+}
+
+/**
+ * Merges a freshly hydrated day's halls into the latest `current` catalog (which may have been
+ * patched by realtime task updates while the dictionary RPC was in flight), preserving any
+ * remaining deferred days in `deferredSparseHalls`.
+ */
+export function mergeHydratedDayIntoCatalog(
+  current: TaskEntryCatalog,
+  hydrated: TaskEntryCatalog,
+  day: string | null,
+  base?: TaskEntryCatalog,
+): TaskEntryCatalog {
+  // Local task patches and day hydrations retain the immutable days array. Each
+  // full RPC snapshot decodes its own array, even when its dates are identical.
+  if (base && current.days !== base.days) return current;
+  if (current === hydrated || current === base || (base && hydrated.days !== base.days)) return hydrated;
+  const hydratedByKey = new Map(
+    hydrated.halls
+      .filter(hall => hall.day === day && hall.boothsLoaded !== false)
+      .map(hall => [sparseHallKey(hall), hall] as const),
+  );
+  if (!hydratedByKey.size) return current;
+  let changed = false;
+  const nextHalls = current.halls.map(hall => {
+    const key = sparseHallKey(hall);
+    const replacement = hydratedByKey.get(key);
+    if (!replacement || hall.boothsLoaded !== false) return hall;
+    changed = true;
+    return replacement;
+  });
+  if (!changed) return current;
+  const merged: TaskEntryCatalog = { ...current, halls: nextHalls };
+  const currentDeferred = deferredSparseHalls.get(current);
+  if (currentDeferred) {
+    const remaining = new Map(currentDeferred);
+    for (const key of hydratedByKey.keys()) remaining.delete(key);
+    if (remaining.size) deferredSparseHalls.set(merged, remaining);
+  }
+  catalogLookupIndex(merged);
+  return merged;
 }
 
 type Row = ManagedTask['row'];
@@ -328,10 +511,19 @@ export function patchTaskEntryCatalog(catalog: TaskEntryCatalog, previous: reado
     additions.push(normalizeCustomerName(row.customerName));
   }
   const customers = additions.length ? catalog.customers.concat(additions) : catalog.customers;
-  if (!copies.size) return customers === catalog.customers ? catalog : { ...catalog, customers };
+  if (!copies.size) {
+    if (customers === catalog.customers) return catalog;
+    const nextCatalog = { ...catalog, customers };
+    const deferred = deferredSparseHalls.get(catalog);
+    if (deferred) deferredSparseHalls.set(nextCatalog, deferred);
+    return nextCatalog;
+  }
   const halls = catalog.halls.map(hall => copies.get(hall) ?? hall);
   indexPatchedHalls(catalog.halls, halls, changed);
-  return { ...catalog, halls, customers };
+  const nextCatalog = { ...catalog, halls, customers };
+  const deferred = deferredSparseHalls.get(catalog);
+  if (deferred) deferredSparseHalls.set(nextCatalog, deferred);
+  return nextCatalog;
 }
 
 export function createTaskEntryWriter(scope: TaskManagementScope) {

@@ -104,7 +104,7 @@ async function readConsistentFieldBoothMeta(
     const snapBefore = await withFieldRequestDeadline(signal, deadline =>
       loadFieldOperations(scope.client, scope.teamId, scope.eventId, deadline, scope.userId));
     const [catalog, snapAfter] = await withFieldRequestDeadline(signal, deadline => Promise.all([
-      loadTaskEntryCatalog(scope, deadline),
+      loadTaskEntryCatalog(scope, deadline, { loadAllDays: true }),
       loadFieldOperations(scope.client, scope.teamId, scope.eventId, deadline, scope.userId),
     ]));
     if (snapBefore.revision !== snapAfter.revision) continue;

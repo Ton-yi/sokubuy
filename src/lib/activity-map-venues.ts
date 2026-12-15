@@ -74,7 +74,7 @@ export function activityRemovalDirectory(
   return { venueIds, hallVenues };
 }
 
-/** Mirrors the `last_venue` / `last_hall` refusal of `detach_activity_map_location` so the UI can disable removal upfront. */
+/** Mirrors the `last_venue` / `last_hall` refusal of `detach_activity_map_location` so the UI can guard removal upfront. */
 export function getActivityLocationRemovalGuard(kind: ActivityLocationKind,
   locations: { venueCount: number; hallCount: number; venueHallCount?: number } | ReturnType<typeof activityRemovalDirectory>,
   id?: string): { allowed: boolean; reason?: string } {
@@ -93,6 +93,25 @@ export function getActivityLocationRemovalGuard(kind: ActivityLocationKind,
     return { allowed: true };
   }
   return counts.hallCount <= 1 ? { allowed: false, reason: LAST_ACTIVITY_HALL_MESSAGE } : { allowed: true };
+}
+
+/**
+ * Evaluates a user click on the activity venue/hall remove button on demand.
+ * Preserves the keep-one red line without rendering permanent warning noise on initial load.
+ */
+export function evaluateActivityLocationRemovalClick(
+  kind: ActivityLocationKind,
+  locations: { venueCount: number; hallCount: number; venueHallCount?: number } | ReturnType<typeof activityRemovalDirectory>,
+  id?: string,
+): { action: 'confirm' } | { action: 'block'; reason: string } {
+  const guard = getActivityLocationRemovalGuard(kind, locations, id);
+  if (!guard.allowed) {
+    return {
+      action: 'block',
+      reason: guard.reason ?? (kind === 'venue' ? LAST_ACTIVITY_VENUE_MESSAGE : LAST_ACTIVITY_HALL_MESSAGE),
+    };
+  }
+  return { action: 'confirm' };
 }
 
 export function activityRemovalPrompt(kind: ActivityLocationKind, name: string, taskCount?: number) {

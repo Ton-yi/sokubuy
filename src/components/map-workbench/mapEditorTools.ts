@@ -9,10 +9,13 @@ import {
 } from '../../lib/map-editor-zoom.ts';
 import type { MapEditorChange, MapEditorTool } from '../MapTemplateEditor.tsx';
 import { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from '../MapDrawPreset.tsx';
-import type { MapCatalog } from '../../lib/map-management.ts';
+import type { MapAssetCapabilities, MapCatalog } from '../../lib/map-management.ts';
 import type { HallMapBackground } from '../../lib/cloud-map-drafts.ts';
 import { resolveImportedTemplateLocation } from '../../lib/map-draft-location.ts';
-import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../../lib/map-template-package.ts';
+import {
+  createTemplateDownload, inspectTemplateImportFile, readTemplateImage, type InspectedTemplateImport,
+  type TemplateImage,
+} from '../../lib/map-template-package.ts';
 import type { SplitNumbering } from '../../domain/types.ts';
 import type { TemplateLocation } from '../TemplateVenuePicker.tsx';
 import {
@@ -175,6 +178,9 @@ type MapFileActionsOptions = {
   operations: Pick<MapOperations,
     'setError' | 'setBusy' | 'busy' | 'syncing' | 'editingCell'>;
   activeDirectory: MapCatalog | undefined;
+  capabilities: Pick<MapAssetCapabilities, 'canEditTemplates' | 'canEditActivity'> | undefined;
+  eventId: string | undefined;
+  resetImportedActivityEditor: () => void;
   setMode: Dispatch<SetStateAction<Target>>;
   setLocation: Dispatch<SetStateAction<TemplateLocation | null>>;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
@@ -199,13 +205,14 @@ type MapFileActionsOptions = {
   createLocation: TemplateLocation | null;
   createName: string;
   createSplitNumbering: SplitNumbering;
+  onImportInspected?: (inspected: InspectedTemplateImport) => void;
 };
 
 export function createMapFileActions({
-  canvas, operations, activeDirectory, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
+  canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
   workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
   setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-  createLocation, createName, createSplitNumbering
+  createLocation, createName, createSplitNumbering, onImportInspected, eventId, resetImportedActivityEditor
 }: MapFileActionsOptions) {
   const {
     setError, setBusy, busy, syncing, editingCell
@@ -213,6 +220,10 @@ export function createMapFileActions({
   const {
     setTool, setMainMenuOpen, fitCanvas
   } = canvas;
+  const importTarget = workspaceOpen ? mode : 'template';
+  const canImport = importTarget === 'activity'
+    ? Boolean(capabilities?.canEditActivity && eventId && edit?.eventId === eventId && edit.revision > 0 && !edit.localOnly)
+    : Boolean(capabilities?.canEditTemplates);
   function newMap(target: Target, nextLocation: TemplateLocation | null, {
     title, image, libraryBackground, splitNumbering,
   }: { title?: string; image?: TemplateImage; libraryBackground?: HallMapBackground; splitNumbering?: SplitNumbering } = {}) {
@@ -254,30 +265,55 @@ export function createMapFileActions({
     event.preventDefault();
   }
 
+  function openImportedInEditor(imported: { template: MapTemplateFile; image?: TemplateImage }, targetLocation: TemplateLocation | null) {
+    if (!canImport || locked || (!workspaceOpen && entryDisabled)) return;
+    if (importTarget === 'activity' && edit) {
+      // The saved draft ID binds its day and hall. A revision-zero activity save uses the event's default day.
+      autosaveBlockedFor.current = draftAutosaveKey(edit);
+      resetImportedActivityEditor();
+      setEdit({ ...edit, file: imported.template, image: imported.image, imageHash: undefined, imagePath: undefined,
+        liveDirty: false, dirty: true });
+      setLocation(edit.location ?? null);
+      setTool('select');
+      fitCanvas();
+      notify('已将文件载入当前活动草稿，核对内容并保存后将建立新版本。');
+      return;
+    }
+    const synced = resolveImportedTemplateLocation(targetLocation, activeDirectory);
+    const created = newEdit(imported.template, synced.location ?? undefined, imported.image);
+    autosaveBlockedFor.current = synced.status === 'cleared' ? draftAutosaveKey(created) : null;
+    setMode(importTarget);
+    setLocation(synced.location);
+    setEdit(created);
+    if (synced.status === 'cleared') {
+      notify(imported.image
+        ? '已导入模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
+        : '已导入模板，原会场或展厅已失效，请重新选择会场与展厅后保存。');
+    } else {
+      notify(imported.image ? '已导入模板和底图，可核对图上的摊位。' : '已导入模板，可继续编辑或选择底图。');
+    }
+    setTool('select');
+    fitCanvas();
+    if (!workspaceOpen) onWorkspaceChange(true);
+  }
+
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
-    if (!file || locked || (!workspaceOpen && entryDisabled)) return;
+    if (!file || !canImport || locked || (!workspaceOpen && entryDisabled)) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const imported = await readTemplateImport(file, includeImage.current);
-      const synced = resolveImportedTemplateLocation(location, activeDirectory);
-      const created = newEdit(imported.template, synced.location ?? undefined, imported.image);
-      autosaveBlockedFor.current = synced.status === 'cleared' ? draftAutosaveKey(created) : null;
-      setLocation(synced.location);
-      setEdit(created);
-      if (synced.status === 'cleared') {
-        notify(imported.image
-          ? '已导入模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
-          : '已导入模板，原会场或展厅已失效，请重新选择会场与展厅后保存。');
+      const inspected = await inspectTemplateImportFile(file);
+      const effective: InspectedTemplateImport = includeImage.current === false && inspected.image
+        ? { ...inspected, image: undefined }
+        : inspected;
+      if (onImportInspected) {
+        onImportInspected(effective);
       } else {
-        notify(imported.image ? '已导入模板和底图，可核对图上的摊位。' : '已导入模板，可继续编辑或选择底图。');
+        openImportedInEditor(effective, location);
       }
-      setTool('select');
-      fitCanvas();
-      if (!workspaceOpen) onWorkspaceChange(true);
     } catch (cause) { setError(cause instanceof Error ? cause.message : '模板暂时无法导入。'); }
     finally { setBusy(false); }
   }
@@ -315,13 +351,13 @@ export function createMapFileActions({
       const link = document.createElement('a');
       const name = edit.file.name.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 100);
       link.href = url;
-      link.download = `${name}${withImage ? '.stallrun-map-with-image.json' : '.stallrun-map.json'}`;
+      link.download = `${name}${withImage ? '.stallrun-map.zip' : '.stallrun-map.json'}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) { setError(cause instanceof Error ? cause.message : '模板暂时无法导出。'); }
     finally { setBusy(false); }
   }
   return {
-    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile
+    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor, canImport
   };
 }

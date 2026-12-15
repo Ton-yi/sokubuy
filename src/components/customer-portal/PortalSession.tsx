@@ -2,10 +2,11 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode,
 } from 'react';
 import {
-  CustomerPortalAccessError, createCustomerPortalDemandImageDraft, isCustomerPortalDemandImagePath,
-  signCustomerPortalDemandImages, getCustomerPortalAnonClient, loadCustomerPortalSnapshot,
-  parseCustomerPortalHash, type CustomerPortalSnapshot,
+  CustomerPortalAccessError, createCustomerPortalDemandImageDraft, ensurePortalDayBoothDictionariesLoaded,
+  isCustomerPortalDemandImagePath, signCustomerPortalDemandImages, getCustomerPortalAnonClient,
+  loadCustomerPortalSnapshot, parseCustomerPortalHash, type CustomerPortalSnapshot,
 } from '../../lib/customer-portal.ts';
+import { PortalDictionaryMismatch } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import type {
   DemandImageDraft, PortalImagePreviewItem, SignedDemandImageEntry,
 } from '../PortalDemandImages.tsx';
@@ -41,6 +42,10 @@ export function usePortalSessionData(
   const [lightbox, setLightbox] = useState<{ title: string; items: readonly PortalImagePreviewItem[]; index: number } | null>(null);
   const loadSeq = useRef(0);
   const loadRequest = useRef<AbortController>(undefined);
+  const activeDayRef = useRef<string | null | undefined>(undefined);
+  const dayLoadRequest = useRef<AbortController>(undefined);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   function getEditDraft(taskId: string) {
     let draft = editDrafts.current.get(taskId);
     if (!draft) {
@@ -89,6 +94,22 @@ export function usePortalSessionData(
     });
   }
 
+  const invalidateSession = useCallback(() => {
+    loadRequest.current?.abort();
+    dayLoadRequest.current?.abort();
+    setSnapshot(undefined);
+    setPanel({ kind: 'none' });
+    editSessions.current.clear();
+    clearAddSessionsWithRevoke(addSessions.current);
+    editDrafts.current.clear();
+    addDrafts.current.clear();
+    for (const controller of signControllersRef.current) controller.abort();
+    setLightbox(null);
+    dirtyRef.current = false;
+    setDirty(false);
+    setPhase('invalid');
+  }, [setPanel, dirtyRef, setDirty]);
+
   const load = useCallback(async (): Promise<CustomerPortalSnapshot | null> => {
     if (!token) { setPhase('invalid'); return null; }
     if (!client) { setPhase(previous => previous === 'ready' ? previous : 'unavailable'); return null; }
@@ -98,7 +119,10 @@ export function usePortalSessionData(
     loadRequest.current = request;
     setRefreshing(true);
     try {
-      const next = await loadCustomerPortalSnapshot(client, token, request.signal);
+      const next = await loadCustomerPortalSnapshot(client, token, request.signal, {
+        lazyByDay: true,
+        activeDay: activeDayRef.current,
+      });
       if (request.signal.aborted || seq !== loadSeq.current) return null;
       setSnapshot(next);
       setPhase('ready');
@@ -107,17 +131,7 @@ export function usePortalSessionData(
     } catch (cause) {
       if (request.signal.aborted || seq !== loadSeq.current) return null;
       if (cause instanceof CustomerPortalAccessError) {
-        setSnapshot(undefined);
-        setPanel({ kind: 'none' });
-        editSessions.current.clear();
-        clearAddSessionsWithRevoke(addSessions.current);
-        editDrafts.current.clear();
-        addDrafts.current.clear();
-        for (const controller of signControllersRef.current) controller.abort();
-        setLightbox(null);
-        dirtyRef.current = false;
-        setDirty(false);
-        setPhase('invalid');
+        invalidateSession();
         return null;
       }
       setRefreshError(cause instanceof Error ? cause.message : '暂时无法读取客户清单，请稍后刷新重试。');
@@ -126,7 +140,7 @@ export function usePortalSessionData(
     } finally {
       if (seq === loadSeq.current) setRefreshing(false);
     }
-  }, [client, token]);
+  }, [client, token, invalidateSession]);
 
   const ensureSignedUrls = useCallback(async (paths: readonly string[], force = false) => {
     if (!client || !token) return;
@@ -253,10 +267,34 @@ export function usePortalSessionData(
     return () => window.clearInterval(timer);
   }, [load, pollIntervalMs]);
 
+  const ensureDayLoaded = useCallback((targetDay: string | null) => {
+    activeDayRef.current = targetDay;
+    const currentSnapshot = snapshotRef.current;
+    if (!client || !token || !currentSnapshot?.catalog) return;
+    if (!currentSnapshot.catalog.halls.some(item => item.day === targetDay && item.boothsLoaded === false)) return;
+    dayLoadRequest.current?.abort();
+    const request = new AbortController();
+    dayLoadRequest.current = request;
+    const baseCatalog = currentSnapshot.catalog;
+    void ensurePortalDayBoothDictionariesLoaded(baseCatalog, client, token, targetDay, request.signal)
+      .then(updated => {
+        if (request.signal.aborted || updated === baseCatalog) return;
+        setSnapshot(prev => (prev && prev.catalog === baseCatalog ? { ...prev, catalog: updated } : prev));
+      })
+      .catch(cause => {
+        if (request.signal.aborted || snapshotRef.current?.catalog !== baseCatalog) return;
+        if (cause instanceof CustomerPortalAccessError) invalidateSession();
+        else if (cause instanceof PortalDictionaryMismatch) void load();
+        else setRefreshError(cause instanceof Error ? cause.message : '暂时无法读取当天摊位字典，请刷新重试。');
+      });
+  }, [client, token, invalidateSession, load]);
+
+  useEffect(() => () => { dayLoadRequest.current?.abort(); }, [client, token]);
+
   return {
     client, phase, snapshot, refreshError, refreshing, editSessions, addSessions, editDrafts, addDrafts,
     signedUrls, failedImagePaths, lightbox, setLightbox, getEditDraft, getAddDraft, discardAllDrafts,
-    seedSignedUrl, load, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
+    seedSignedUrl, load, ensureDayLoaded, handleSignedImageError, handleRetrySignedImage, openPreview, portal,
     isLiveDirectThrough,
   };
 }

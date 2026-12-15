@@ -411,6 +411,10 @@ export type CustomerPortalCatalogHall = {
   mapId: string | null;
   numbering?: NumberingRule;
   canAdd: boolean;
+  /** False when this day's booth dictionary was deferred on initial multi-day portal open. */
+  boothsLoaded?: boolean;
+  boothCount?: number;
+  templateVersionId?: string | null;
   booths: CustomerPortalCatalogBooth[];
 };
 

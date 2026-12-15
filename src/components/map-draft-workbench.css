@@ -33,8 +33,11 @@ body:has(> .map-editor-page-root) .ws-shell { visibility: hidden; pointer-events
 .map-workspace-dialog {
   width: min(520px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
   margin: auto;
   padding: 20px;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid var(--ui-popup-border-color);
   border-radius: var(--ui-r-xl);
   color: var(--ui-ink);
@@ -400,4 +403,183 @@ body:has(> .map-editor-page-root) .ws-shell { visibility: hidden; pointer-events
   .map-exit-dialog h2 { font-size: 16px; }
   .map-exit-dialog-actions { flex-direction: column-reverse; align-items: stretch; }
   .map-exit-dialog-actions > button { width: 100%; }
+}
+
+/* ---------- Multi-day sync inside the editor apply dialog ---------- */
+.map-workspace-multiday-sync {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 12px 0;
+  padding: 6px 12px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+}
+.map-workspace-multiday-sync > legend { padding: 0 4px; color: var(--ui-ink-muted); font-size: 12px; font-weight: 650; }
+.map-workspace-multiday-sync > small { padding-left: 24px; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.5; }
+.map-workspace-sync-days { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 0; padding: 0 0 0 24px; list-style: none; }
+.map-workspace-sync-days li {
+  padding: 1px 8px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: 999px;
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.map-workspace-sync-conflict { display: grid; gap: 5px; }
+.map-workspace-sync-conflict strong { font-size: 12px; font-weight: 650; }
+
+/* ---------- Unified template import & assignment dialog ---------- */
+.map-import-dialog {
+  --mm-panel: var(--ui-card-bg);
+  --mm-surface: var(--ui-surface-lowest);
+  --mm-accent-soft: var(--ui-accent-soft);
+  --mm-accent: var(--ui-accent);
+  --mm-line: var(--ui-border-subtle);
+  --mm-ink: var(--ui-ink);
+  --mm-muted: var(--ui-ink-muted);
+  box-sizing: border-box;
+  width: min(620px, calc(100vw - 32px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.map-import-dialog > header { align-items: flex-start; }
+.map-import-heading { display: grid; gap: 6px; min-width: 0; }
+.map-workspace-dialog .map-import-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+}
+.map-import-format {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: 999px;
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.map-import-file {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-import-close {
+  display: grid;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink-muted);
+  background: transparent;
+}
+.map-import-close:hover:not(:disabled) { color: var(--ui-ink); background-color: var(--ui-surface-base); }
+.map-import-card {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+.map-import-preview {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+}
+.map-import-preview .map-management-geometry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 150px;
+  overflow: hidden;
+  padding: 10px;
+  border-bottom: 0;
+}
+.map-import-preview .map-management-geometry svg { display: block; width: 100%; height: 100%; }
+.map-import-meta { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.map-import-facts { display: grid; gap: 6px; margin: 0; }
+.map-import-facts > div { display: flex; align-items: baseline; gap: 10px; font-size: 12px; }
+.map-import-facts dt { flex: none; min-width: 2.5em; color: var(--ui-ink-muted); }
+.map-import-facts dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.map-import-facts dd svg { flex: none; color: var(--ui-ink-muted); }
+.map-import-check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
+.map-import-check input, .map-workspace-multiday-sync input { width: 16px; height: 16px; accent-color: var(--ui-accent); }
+.map-import-location {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+}
+.map-import-location > legend { padding: 0 6px; font-size: 13px; font-weight: 650; }
+.map-import-segment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-base);
+}
+.map-import-segment > button {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: calc(var(--ui-r-sm) - 2px);
+  color: var(--ui-ink-muted);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.map-import-segment > button:hover:not(:disabled):not([aria-checked="true"]) { color: var(--ui-ink); }
+.map-import-segment > button[aria-checked="true"] {
+  color: var(--ui-ink);
+  background-color: var(--ui-card-bg);
+  box-shadow: 0 0 0 1px var(--ui-border-subtle);
+}
+.map-import-segment > button:focus-visible, .map-import-close:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.map-import-location .template-venue-picker { margin: 0; }
+.map-import-dialog .map-import-hint { margin: 0; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.6; }
+.map-import-dialog > .map-import-hint { margin-top: 10px; }
+.map-import-actions { margin-top: 14px; }
+.map-import-actions > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+@media (max-width: 520px) {
+  .map-import-dialog { width: calc(100vw - 24px); padding: 16px; }
+  .map-import-card { grid-template-columns: minmax(0, 1fr); }
+  .map-import-preview .map-management-geometry { height: 120px; }
+  .map-import-actions { flex-direction: column-reverse; align-items: stretch; }
+  .map-import-actions > button { width: 100%; }
 }

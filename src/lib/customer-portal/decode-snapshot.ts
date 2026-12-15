@@ -218,14 +218,20 @@ export function decodePortalCatalog(value: unknown, message: string): DecodedPor
 export function mergePortalCatalog(
   catalog: DecodedPortalCatalog,
   dictionaries: ReadonlyMap<string, PortalBoothDictionaryEntry>,
+  options?: { deferMissingDays?: ReadonlySet<string | null> },
 ): CustomerPortalCatalog {
+  const deferDays = options?.deferMissingDays;
   const halls = catalog.halls.map(hall => {
     if ('booths' in hall) return hall;
-    const { activeBooths, templateVersionId, boothCount, ...base } = hall;
+    const { activeBooths: _activeBooths, templateVersionId, boothCount, ...base } = hall;
     if (!catalog.canAdd || !hall.mapId || !templateVersionId) {
       return { ...base, canAdd: false, booths: [] };
     }
-    return { ...base, booths: restorePortalBooths(hall, dictionaries.get(hall.mapId)) };
+    const entry = dictionaries.get(hall.mapId);
+    if (!entry && deferDays?.has(hall.day)) {
+      return { ...base, templateVersionId, boothCount, boothsLoaded: false, booths: [] };
+    }
+    return { ...base, booths: restorePortalBooths(hall, entry) };
   });
   return { days: catalog.days, canAdd: catalog.canAdd, halls };
 }

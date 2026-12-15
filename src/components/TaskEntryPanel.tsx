@@ -84,6 +84,8 @@ type Props = {
   getExtraBoothProducts?: (target: { boothId: string; joinedBoothId?: string; partnerBoothId?: string }) => readonly BoothExistingProductSource[];
   /** 当桌面版通过内嵌 AI 确认弹窗填入表单后回调，供外层清空顶部快捷栏。 */
   onAiApplied?: () => void;
+  /** 多日活动切换举办日时，按需懒加载当天展厅摊位字典。 */
+  onEnsureDayLoaded?: (day: string | null) => void;
 };
 
 export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
@@ -217,13 +219,16 @@ function DraftImages({ images, label, disabled, onRemove, children }: { images: 
 
 export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode,
   initialCustomer, initialCustomerId, entrySource, initialAiPrefill, lockedDays,
-  onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied }: Props) {
+  onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied, onEnsureDayLoaded }: Props) {
   const initialLocation = initialBoothId ? catalogLookupIndex(catalog).byId.get(initialBoothId) : undefined;
   const firstHall = initialLocation?.hall ?? catalog.halls.find(hall => hall.id === initialHallId
     && (initialDay === undefined || hall.day === initialDay));
   const firstOpenDay = catalog.days.findIndex(date => !lockedDays?.includes(date));
   const [day, setDay] = useState(initialDay !== undefined && catalog.days.includes(initialDay) ? initialDay
     : firstHall ? firstHall.day : catalog.days[Math.max(0, firstOpenDay)] ?? null);
+  useEffect(() => {
+    onEnsureDayLoaded?.(day);
+  }, [catalog, day, onEnsureDayLoaded]);
   const halls = catalog.halls.filter(hall => hall.day === day);
   const [hallId, setHallId] = useState(firstHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
   const hall = halls.find(current => current.id === hallId);
@@ -232,7 +237,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
   const firstBooth = initialLocation?.booth;
   const boothField = useTaskBoothInput(hall?.booths, {
     code: initialJoinedBoothCode ?? firstBooth?.code,
-    boothId: firstBooth?.id,
+    boothId: initialBoothId,
     partnerId: initialJoinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   }, undefined, hall?.numbering);
   const { booth, joined: joinedMatch, selected: selectedBooth, boothName, existingBoothName,
@@ -475,7 +480,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
       } else if (resolved.hallId) {
         setDay(resolved.day);
         setHallId(resolved.hallId);
-        boothField.reset();
+        boothField.reset(resolved.boothCode ?? '');
         if (payload.boothCode) {
           notices.push(`AI 识别到摊位「${payload.boothCode}」，未在当前地图中匹配，请手动核对摊位号。`);
         }
@@ -1028,7 +1033,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
         </select></label>}
       <BoothCircleLinkField
         boothValid={boothValid}
-        boothSlot={<TaskBoothInput field={boothField} inputRef={boothInputRef} disabled={fieldsDisabled || !hall || locked} hideCircleNamePreview hideNameConfirm
+        boothSlot={<TaskBoothInput field={boothField} inputRef={boothInputRef} disabled={fieldsDisabled || !hall || locked}
+          placeholder={hall?.boothsLoaded === false ? '正在加载当天摊位列表…' : undefined} hideCircleNamePreview hideNameConfirm
           onChange={() => { setPendingAiCircleName(null); setError(''); }} />}
         circleId={circleId}
         circleNameValue={boothField.circleNameValue}
