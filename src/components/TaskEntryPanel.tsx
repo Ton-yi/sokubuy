@@ -57,6 +57,7 @@ import './task-entry.css';
 
 type Props = {
   priorityMode?: EventPriorityMode;
+  aiBoothNoteEnabled?: boolean;
   catalog: TaskEntryCatalog;
   scope?: CustomerSelectionScope & { client?: SupabaseClient };
   customerTaskCounts?: ReadonlyMap<string, number>;
@@ -214,7 +215,7 @@ function DraftImages({ images, label, disabled, onRemove, children }: { images: 
   </>;
 }
 
-export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode,
+export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode,
   initialCustomer, initialCustomerId, entrySource, initialAiPrefill, lockedDays,
   onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied }: Props) {
   const initialLocation = initialBoothId ? catalogLookupIndex(catalog).byId.get(initialBoothId) : undefined;
@@ -989,6 +990,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     </header>}
     {aiScope && catalog.canAdd && (
       <TweetAiAutofillPanel
+        aiBoothNoteEnabled={aiBoothNoteEnabled}
         client={scope?.client ?? null}
         scope={aiScope}
         initialTweetUrl={aiInitialUrl}

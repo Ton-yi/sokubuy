@@ -24,6 +24,8 @@ import {
 } from '../lib/task-ai-quick-bar.ts';
 import {
   fetchTweetAiCapabilities,
+  readPreferredTweetAiModel,
+  resolveTweetAiModel,
   parseTweetAiAutofill,
   type TweetAiAuthScope,
   type TweetAiCapabilities,
@@ -247,7 +249,8 @@ export function TaskAiQuickBar({
       if (isStale()) return;
 
       let encodedImage = null;
-      const activeModel = caps.models[0];
+      const preferredModelId = readPreferredTweetAiModel();
+      const activeModel = resolveTweetAiModel(caps.models, preferredModelId);
       if (
         snapshotImage
         && caps.enabled
@@ -275,6 +278,7 @@ export function TaskAiQuickBar({
         encodedImage,
         hasRawImage: Boolean(snapshotImage),
         capabilities: caps,
+        preferredModelId,
       });
 
       if (!built.ok) {
@@ -383,7 +387,6 @@ export function TaskAiQuickBar({
         event.preventDefault();
         replaceAttachedImage(imageFile);
         setError('');
-        return;
       }
 
       const pastedText = data.getData('text') ?? '';
@@ -405,6 +408,8 @@ export function TaskAiQuickBar({
         setPrompt(outcome.nextPrompt);
         setError('');
         bumpUrlAnnouncement();
+      } else if (imageFile) {
+        setPrompt(outcome.nextPrompt.slice(0, 2000));
       }
     },
     [disabled, parsing, prompt, replaceAttachedImage, bumpUrlAnnouncement],

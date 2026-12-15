@@ -916,6 +916,13 @@ export function buildTweetAiUserPrompt(options: CallTweetAiProviderOptions, acti
     },
     manualText: options.manualText?.trim() || null,
     userPurchaseNote: options.userPurchaseNote?.trim() || null,
+    ...(options.userPurchaseNote?.trim() ? {
+      purchaseSelection: {
+        requested: 'Use userPurchaseNote as the authority for selected and quantity. Match by product name, alias, translation, character, variant, price and image position. Match exact variants before choosing a generic item.',
+        quantity: 'Attach each requested integer to its matching item only. Recognize counters and separators across languages. For example 立牌 2 個和色紙 1 張 means 2 acrylic stands and 1 shikishi.',
+        unmatched: 'Keep every unrequested catalog item, with selected=false and quantity=1. Never substitute a similar product when the requested one is absent.',
+      },
+    } : {}),
     attachedImageCount: activeImageCount,
   };
 

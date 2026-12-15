@@ -1,6 +1,6 @@
 import { useCallback, type KeyboardEvent } from 'react';
 import {
-  TweetAiAutofillError, decodeFetchedTweetImageToFile, parseTweetAiAutofill, type TweetAiBoothMatch,
+  TweetAiAutofillError, decodeFetchedTweetImageToFile, parseTweetAiAutofill,
   type TweetAiCropBox, type TweetAiParseInput,
 } from '../../lib/tweet-ai-autofill.ts';
 import {
@@ -8,7 +8,7 @@ import {
 } from '../../lib/tweet-ai-cropper.ts';
 import { resolveQuickBarScrapeFallbackMessage } from '../../lib/task-ai-quick-bar.ts';
 import {
-  type SourceCatalogImage, type EditableProductRow, mapDenyReasonMessage, isAbortError,
+  resolveInitialAiLocation, type SourceCatalogImage, type EditableProductRow, mapDenyReasonMessage, isAbortError,
   formatErrorMessage, type PanelOptions,
 } from './autofill-model.ts';
 import type { TweetAiSession } from './useTweetAiSession.ts';
@@ -28,7 +28,7 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
   } = session.input;
   const {
     setParseMeta, setSourceImages, setDraftEventDay, setDraftHallId, setDraftHallName, setDraftBoothCode,
-    setDraftCircleName, setDraftBoothInfoUrl, setDraftBoothNotice, setDraftProducts, setCatalogUploadPref,
+    setDraftCircleName, setDraftBoothInfoUrl, setDraftBoothNotice, setIncludeBoothNotice, setDraftProducts, setCatalogUploadPref,
     setApplyError, setConfirmModalSeed, setConfirmModalOpen,
   } = session.draft;
   const runCropForProduct = useCallback(async (
@@ -73,56 +73,6 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
     }
   }, [trackObjectUrl, revokeTrackedUrl]);
 
-  const resolveInitialDayAndHall = useCallback((
-    aiDay: string | null,
-    aiHallId: string | null,
-    aiHallName: string | null,
-    match: TweetAiBoothMatch | null,
-  ): { eventDay: string | null; hallId: string; hallName: string | null } => {
-    const days = boothContext?.days ?? [];
-    const halls = boothContext?.halls ?? [];
-
-    let eventDay = aiDay ?? match?.eventDay ?? null;
-    if (!eventDay && days.length === 1) {
-      eventDay = days[0];
-    }
-
-    let hallId = aiHallId ?? match?.hallId ?? '';
-    if (hallId && halls.length > 0 && !halls.some(h => h.id === hallId)) {
-      hallId = '';
-    }
-    if (!hallId && aiHallName && halls.length > 0) {
-      const targetName = aiHallName.trim().toLowerCase();
-      const matchedHall = halls.find(h =>
-        (eventDay === null || h.day === eventDay)
-        && h.name.trim().toLowerCase() === targetName,
-      ) ?? halls.find(h => h.name.trim().toLowerCase() === targetName);
-      if (matchedHall) {
-        hallId = matchedHall.id;
-        if (!eventDay && matchedHall.day) eventDay = matchedHall.day;
-      }
-    }
-    if (!hallId && halls.length > 0) {
-      const dayHalls = eventDay !== null ? halls.filter(h => h.day === eventDay) : halls;
-      if (dayHalls.length === 1) {
-        hallId = dayHalls[0].id;
-      }
-    }
-    const matchedHallObj = (eventDay !== null
-      ? halls.find(h => h.id === hallId && h.day === eventDay)
-      : undefined)
-      ?? halls.find(h => h.id === hallId);
-    if (matchedHallObj && !eventDay && matchedHallObj.day) {
-      eventDay = matchedHallObj.day;
-    }
-
-    return {
-      eventDay,
-      hallId,
-      hallName: matchedHallObj?.name ?? aiHallName ?? match?.hallName ?? null,
-    };
-  }, [boothContext]);
-
   const handleParse = async () => {
     if (disabled || parsing) return;
     if (!effectiveCapabilities) {
@@ -161,11 +111,11 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
       setParseError('请先粘贴正文文字或上传／粘贴品书截图，再使用补充内容重新解析。');
       return;
     }
-    if (!requestTweetUrl && !trimmedManualText && manualImages.length === 0) {
+    if (!requestTweetUrl && !trimmedManualText && !trimmedPurchaseNote && manualImages.length === 0) {
       setParseError('请输入推文或网页链接、粘贴文字内容，或上传至少一张品书截图。');
       return;
     }
-    if (!requestTweetUrl && !trimmedManualText && manualImages.length > 0 && !effectiveVision) {
+    if (!requestTweetUrl && !trimmedManualText && !trimmedPurchaseNote && manualImages.length > 0 && !effectiveVision) {
       setParseError(
         !effectiveCapabilities.allowVision
           ? '当前权限仅支持文字识别，请输入推文链接或粘贴文字内容。'
@@ -189,11 +139,12 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
         ? await Promise.all(sentManualFiles.map(file => fileToManualTweetImageInput(file, parseController.signal)))
         : undefined;
 
+      const sourceText = trimmedManualText || (!requestTweetUrl && !encodedManualImages?.length ? trimmedPurchaseNote : '');
       const parseInput: TweetAiParseInput = {
         modelId: activeModel.id,
         includeVision: effectiveVision,
         ...(requestTweetUrl ? { tweetUrl: requestTweetUrl } : {}),
-        ...(trimmedManualText ? { manualText: trimmedManualText } : {}),
+        ...(sourceText ? { manualText: sourceText } : {}),
         ...(encodedManualImages && encodedManualImages.length > 0 ? { manualImages: encodedManualImages } : {}),
         ...(trimmedPurchaseNote ? { userPurchaseNote: trimmedPurchaseNote } : {}),
       };
@@ -282,7 +233,8 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
         mergedSourceImages.map(img => [img.index, img]),
       );
 
-      const { eventDay, hallId, hallName } = resolveInitialDayAndHall(
+      const { eventDay, hallId, hallName } = resolveInitialAiLocation(
+        boothContext,
         result.draft.eventDay,
         result.draft.hallId,
         result.draft.hallName,
@@ -328,6 +280,7 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
       setDraftCircleName(result.draft.circleName ?? '');
       setDraftBoothInfoUrl(nextBoothInfoUrl);
       setDraftBoothNotice(result.draft.boothNotice ?? '');
+      setIncludeBoothNotice(options.aiBoothNoteEnabled);
       setDraftProducts(initialProducts);
       setCatalogUploadPref(null);
       setParseMeta({

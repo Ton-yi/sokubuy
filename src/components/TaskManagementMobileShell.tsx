@@ -21,8 +21,8 @@ export function TaskManagementMobileSheet({ open, title, onClose, beforeClose, c
   </MobileBottomSheet>;
 }
 
-export function TaskManagementMobileSummary({ summary, progressPercent, confirmed, total }: {
-  summary: ManagedTaskSummary; progressPercent: number; confirmed?: number; total: number;
+export function TaskManagementMobileSummary({ assignmentEnabled = true, summary, progressPercent, confirmed, total }: {
+  assignmentEnabled?: boolean; summary: ManagedTaskSummary; progressPercent: number; confirmed?: number; total: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const budget = mobileTaskBudget(summary);
@@ -39,9 +39,9 @@ export function TaskManagementMobileSummary({ summary, progressPercent, confirme
           <span className="tm-summary-count">{summary.recorded}/{summary.total}</span>
         </strong>
       </div>
-      <span className="tm-badge" data-warn={confirmed === undefined && summary.unassigned > 0 || undefined}>
+      {(assignmentEnabled || confirmed !== undefined) && <span className="tm-badge" data-warn={confirmed === undefined && summary.unassigned > 0 || undefined}>
         {confirmed === undefined ? `未指派 ${summary.unassigned}` : `已核对 ${confirmed}/${total}`}
-      </span>
+      </span>}
     </div>
     <div className="task-management-kpi-bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
     <div className="tm-summary-line">
@@ -91,6 +91,7 @@ export function TaskManagementMobileFilters({ search, children, count, statuses,
 }
 
 type ListProps = {
+  assignmentEnabled?: boolean;
   priorityMode?: EventPriorityMode;
   tasks: readonly ManagedTask[]; halls: readonly TaskEntryHall[]; showEmptyHalls: boolean; dayLabel: (day: string | null) => string;
   lockedDays?: readonly (string | null)[]; selected: ReadonlySet<string>; memberNames: ReadonlyMap<string, string>;
@@ -105,9 +106,9 @@ type ListProps = {
 };
 const statusLabels = Object.fromEntries(purchaseFilters);
 
-function TaskTouchRow({ task, selected, memberNames, review, activeTaskId, onTask, onSelect, onConfirm }: {
+function TaskTouchRow({ assignmentEnabled = true, task, selected, memberNames, review, activeTaskId, onTask, onSelect, onConfirm }: {
   task: ManagedTask;
-} & Pick<ListProps, 'selected' | 'memberNames' | 'review' | 'activeTaskId' | 'onTask' | 'onSelect' | 'onConfirm'>) {
+} & Pick<ListProps, 'assignmentEnabled' | 'selected' | 'memberNames' | 'review' | 'activeTaskId' | 'onTask' | 'onSelect' | 'onConfirm'>) {
   const { row, state } = task;
   const status = managedTaskStatus(task);
   const ids = state.assigneeIds ?? [];
@@ -123,10 +124,10 @@ function TaskTouchRow({ task, selected, memberNames, review, activeTaskId, onTas
       </span>
       <span className="tm-item-meta">
         <span className="tm-item-price ui-mono">{ledgerMoney(row.referenceUnitPriceMinor ?? null)} × {row.quantityRequested}</span>
-        {ids.length ? <span className="task-management-assignees">
+        {assignmentEnabled && (ids.length ? <span className="task-management-assignees">
           {ids.slice(0, 2).map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
           {ids.length > 2 && <span>+{ids.length - 2}</span>}
-        </span> : <span className="tm-item-unassigned">未指派</span>}
+        </span> : <span className="tm-item-unassigned">未指派</span>)}
       </span>
     </button>
     {review && <label className="tm-confirm" data-stop-row data-confirmed={confirmed || undefined}>
@@ -220,7 +221,7 @@ export function TaskManagementMobileList(props: ListProps) {
                   {props.priorityMode !== 'off' && priority && priority !== 'normal' && <span className="task-management-group-priority" data-priority={priority}>{PRIORITY_VERBOSE_LABELS[priority]}</span>}
                   <small>{customer.tasks.length} 项</small>
                 </header>
-                {customer.tasks.map(task => <TaskTouchRow key={task.row.taskId} task={task} selected={props.selected}
+                {customer.tasks.map(task => <TaskTouchRow assignmentEnabled={props.assignmentEnabled} key={task.row.taskId} task={task} selected={props.selected}
                   memberNames={props.memberNames} review={props.review} activeTaskId={props.activeTaskId}
                   onTask={props.onTask} onSelect={props.onSelect} onConfirm={props.onConfirm} />)}
               </section>;

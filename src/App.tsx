@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { version as appVersion } from '../package.json';
 import { Boxes, FileInput, FlaskConical, LayoutDashboard, MapPin, Route, Settings2, Zap } from 'lucide-react';
-import { eventFieldHash, eventFieldLocation, type EventMapLocation } from './lib/event-maps.ts';
+import type { EventMapLocation } from './lib/event-maps.ts';
+import { formatFieldReminderLocation, parseFieldReminderLocation } from './lib/field-reminder-location.ts';
 import { blockFieldEdgeNavigation } from './lib/field-viewport.ts';
 import { workspaceHash, workspaceRoute, type WorkspaceSelection } from './lib/workspace-selection.ts';
 import {
@@ -83,7 +84,7 @@ function pageFromHash(): Page {
   if (workspaceRoute(hash)) return 'environment';
   if (teamMapsLocation(hash)) return 'team-maps';
   const baseHash = hash.split('?')[0];
-  if (baseHash === '#field' || eventFieldLocation(hash)) return 'field';
+  if (baseHash === '#field' || parseFieldReminderLocation(hash)) return 'field';
   if (taskManagementLocation(hash)) return 'task-management';
   if (baseHash === '#fixture') return 'fixture';
   if (baseHash === '#map-editor') return 'map-editor';
@@ -93,7 +94,7 @@ function pageFromHash(): Page {
 export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
   const [page, setPage] = useState<Page>(pageFromHash);
   const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
-  const [fieldLocation, setFieldLocation] = useState(() => eventFieldLocation(window.location.hash));
+  const [fieldLocation, setFieldLocation] = useState(() => parseFieldReminderLocation(window.location.hash));
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
   const [viewHash, setViewHash] = useState(() => workspaceViewHash(page) ?? '#environment');
   const workspaceLocation = workspaceRoute(viewHash);
@@ -114,7 +115,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       const opensCurrentEditor = (page === 'environment' || page === 'maps' || page === 'team-maps') &&
         next === 'map-editor' && !switchesWorkspace;
       if (mapDraftLocked && (next !== page || switchesWorkspace) && !opensCurrentEditor) {
-        const previousHash = page === 'field' && fieldLocation ? eventFieldHash(fieldLocation)
+        const previousHash = page === 'field' && fieldLocation ? formatFieldReminderLocation(fieldLocation)
           : page === 'task-management' && taskLocation ? taskManagementHash(taskLocation)
             : page === 'environment' || page === 'maps' || page === 'team-maps' ? viewHash : `#${page}`;
         window.history.replaceState(page === 'map-editor' ? { mapEditorOrigin: viewHash } : null, '', previousHash);
@@ -122,7 +123,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
         return;
       }
       setNavigationError('');
-      const location = eventFieldLocation(window.location.hash);
+      const location = parseFieldReminderLocation(window.location.hash);
       setFieldLocation(location);
       setTaskLocation(taskManagementLocation(window.location.hash));
       if (nextViewHash !== undefined) setViewHash(nextViewHash);
@@ -153,7 +154,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   function openEventField(location: EventMapLocation) {
     if (mapDraftLocked) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入现场。'); return; }
     setNavigationError('');
-    window.location.hash = eventFieldHash(location);
+    window.location.hash = formatFieldReminderLocation(location);
   }
   function openTaskManagement(location: TaskManagementLocation) {
     if (mapDraftLocked) {
@@ -178,7 +179,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     if (!fieldLocation || mapId === fieldLocation.mapId) return;
     const { teamId, eventId } = fieldLocation;
     const location = { teamId, eventId, mapId };
-    window.history.replaceState(window.history.state, '', eventFieldHash(location));
+    window.history.replaceState(window.history.state, '', formatFieldReminderLocation(location));
     setFieldLocation(location);
     setLastFieldMap(location);
     window.scrollTo({ top: 0 });

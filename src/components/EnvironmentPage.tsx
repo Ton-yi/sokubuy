@@ -1,3 +1,4 @@
+import { readEventPreferences } from '../lib/event-preferences.ts';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
@@ -1480,6 +1481,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               startsAt: selectedEvent.starts_at,
               effectiveStartsAt: selectedEvent.effectiveStartsAt,
               effectiveEndsAt: selectedEvent.effectiveEndsAt,
+              ...readEventPreferences(selectedEvent),
               priorityMode: selectedEvent.priorityMode ?? 'three_tier',
               canManage: canManageEvent,
               canManageLifecycle: canManageEvent,

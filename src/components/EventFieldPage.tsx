@@ -9,12 +9,12 @@ import {
   loadEventMaps,
   loadEventMapVersionId,
   type EventMapBackgroundDownloadRef,
-  type EventMapLocation,
   type EventMapRow,
 } from '../lib/event-maps.ts';
 import { isAccessLostError } from '../lib/field-sync-watermarks.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import type { FieldActivity } from './live-field/FieldSheet.tsx';
+import type { FieldReminderLocation } from '../lib/field-reminder-location.ts';
 import LiveFieldPage from './LiveFieldPage.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
@@ -36,7 +36,7 @@ function isTemporaryAuthError(error: AuthError) {
 
 export default function EventFieldPage({ client: providedClient, location, onMapChange, onBack }: {
   client?: SupabaseClient;
-  location: EventMapLocation;
+  location: FieldReminderLocation;
   onMapChange: (mapId: string) => void;
   onBack: () => void;
 }) {

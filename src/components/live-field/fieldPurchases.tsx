@@ -235,7 +235,7 @@ export function createDeferralPanel(
   const { boothsById, states, boothQueue, pollerRef } = model.updates;
   const { members, venues } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { purchaseQueue, allDeferrals, deferralOutcomes, productEdits, refresh } = model.sync;
+  const { purchaseQueue, slots, dualDeferralEnabled, selectedKind, deferralOutcomes, productEdits, refresh } = model.sync;
   const { readLocalBoothDraft } = model.draftReader;
 
   function deferralPanel(row: CloudDemandTask, detail = false) {
@@ -245,34 +245,39 @@ export function createDeferralPanel(
     const membersOfBooth = group?.rows ?? [row];
     const actions = boothDeferralActions(groupId, group?.rows ?? [], states, boothQueue, purchaseQueue.tasks);
     const settings = preferences.deferral;
-    const existing = allDeferrals.get(row.taskId);
+    const existing = slots.general.get(row.taskId);
+    const signing = dualDeferralEnabled ? slots.signing.get(row.taskId) : undefined;
     const eventDay = row.eventDay ?? maps.find(map => map.id === row.eventMapId)?.event_day;
     const dailyHours = eventDayHours?.find(hours => hours.date === eventDay);
     const times = eventDayTimes(dailyHours);
     const { startsAt, endsAt } = times ?? deferrals.snapshot;
     const draftScope = JSON.stringify([teamId, eventId, userId, fieldBoothTodoKey(row)]);
-    return <FieldDeferral key={`${draftScope}:${eventDay ?? ''}`} draftScope={draftScope} eventDay={eventDay} compact={!detail}
+    return <FieldDeferral key={JSON.stringify([draftScope, eventDay, selectedKind])} draftScope={draftScope} eventDay={eventDay} compact={!detail}
       startsAt={startsAt} endsAt={endsAt} useActivityDayWindow={Boolean(times)}
       defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
       messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} existing={existing}
-      outcome={detail ? deferralOutcomes.get(row.taskId) : undefined}
+      outcome={detail ? deferralOutcomes.general.get(row.taskId) : undefined}
+      initialKind={selectedKind} signingExisting={signing} signingOutcome={detail ? deferralOutcomes.signing.get(row.taskId) : undefined}
+      dualDeferralEnabled={dualDeferralEnabled} icons={settings.icons}
       alreadyCompleted={actions.alreadyCompleted}
       members={members} venues={venues} showNote={detail}
-      disabled={!deferrals.snapshot.canWrite || Boolean(existing && !existing.canEdit) || !online}
+      disabled={!deferrals.snapshot.canWrite || !online}
       onSave={async input => {
         actions.checkSave();
         const saved = await deferrals.saveBooth(row, input);
         pollerRef.current?.recordLocalMutation();
         return saved;
       }}
-      onResolve={detail && existing?.canEdit ? async (resolution, revision) => {
+      onResolve={detail && (existing?.canEdit || signing?.canEdit) ? async (resolution, revision, kind = 'general') => {
+        const slot = kind === 'general' ? existing : signing;
+        if (!slot?.canEdit) return;
         const taskVersions = resolution === 'signed' ? await actions.completionVersions(() => readLocalBoothDraft(group)) : undefined;
         if (resolution === 'signed' && group) await productEdits.flush(group);
-        await deferrals.resolveBooth(row, resolution, revision, taskVersions);
+        await deferrals.resolveBooth(row, resolution, revision, taskVersions, kind);
         pollerRef.current?.recordLocalMutation();
         if (resolution === 'signed') await refresh();
-        const taskIds = resolvedReminderTaskIds(resolution, membersOfBooth, existing.taskId ?? row.taskId);
-        setReminders(queue => queue.filter(item => item.tab !== 'deferred' || !item.taskId || !taskIds.has(item.taskId)));
+        const taskIds = resolvedReminderTaskIds(resolution, membersOfBooth, slot.taskId ?? row.taskId);
+        setReminders(queue => queue.filter(item => item.tab !== 'deferred' || (item.deferralKind ?? 'general') !== kind || !item.taskId || !taskIds.has(item.taskId)));
         setNotice({ body: resolution === 'signed' ? '已完成摊位并结案滞后' : '已取消返摊提醒，任务留在待办' });
       } : undefined} />;
   }

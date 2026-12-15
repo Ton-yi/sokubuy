@@ -195,6 +195,7 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
 }
 
 type TaskReviewSummaryOptions = {
+  assignmentEnabled?: boolean;
   summary: ReturnType<typeof summarizeManagedTasks>;
   taskCount: number;
   hasActiveFilters: boolean;
@@ -211,10 +212,10 @@ type TaskReviewSummaryOptions = {
 };
 
 export function TaskReviewSummary({
-  summary, taskCount, hasActiveFilters, reviewFilter, setReviewFilter, isMobile, progressPercent, review, confirmed, reviewPercent, viewport, resetReview, persistenceError
+  assignmentEnabled = true, summary, taskCount, hasActiveFilters, reviewFilter, setReviewFilter, isMobile, progressPercent, review, confirmed, reviewPercent, viewport, resetReview, persistenceError
 }: TaskReviewSummaryOptions) {
   return <>
-      {isMobile ? <TaskManagementMobileSummary summary={summary} progressPercent={progressPercent}
+      {isMobile ? <TaskManagementMobileSummary assignmentEnabled={assignmentEnabled} summary={summary} progressPercent={progressPercent}
         confirmed={review ? confirmed : undefined} total={taskCount} /> : <dl className="task-management-kpi-grid" aria-label="任务范围概览">
         <div className="task-management-kpi-card">
           <dt><span>购买进度</span><span className="ui-num">{progressPercent}%</span></dt>
@@ -234,7 +235,7 @@ export function TaskReviewSummary({
           <dd className="ui-mono"><strong>{ledgerMoney(summary.plannedMinor)}</strong></dd>
           <small className="ui-num">{summary.plannedUnknown > 0 ? `${summary.plannedUnknown} 项参考价待定` : '当前范围已填参考价'}</small>
         </div>
-        <div className="task-management-kpi-card">
+        {(review || assignmentEnabled) && <div className="task-management-kpi-card">
           <dt><span>{review ? '个人核对' : '指派状态'}</span><span>{review ? '本机进度' : '分工概览'}</span></dt>
           {review ? <>
             <dd className="ui-num"><strong>{confirmed}</strong><span>/ {taskCount} 项</span></dd>
@@ -248,7 +249,7 @@ export function TaskReviewSummary({
             </dd>
             <small>{summary.unassigned > 0 ? '可在右侧详情为任务分配跑手' : '当前筛选任务均已分配'}</small>
           </>}
-        </div>
+        </div>}
       </dl>}
 
       {review && <div className="task-management-review">

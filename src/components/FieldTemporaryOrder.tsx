@@ -153,6 +153,7 @@ export default function FieldTemporaryOrder({
   joinedBooths,
   busy,
   canManageEvent = false,
+  aiBoothNoteEnabled = false,
   revision,
   boothMetaIndex,
   authoritativeBoothIds,
@@ -172,6 +173,7 @@ export default function FieldTemporaryOrder({
   boothCode?: string;
   busy: boolean;
   canManageEvent?: boolean;
+  aiBoothNoteEnabled?: boolean;
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
   /** Latest event snapshot revision already loaded by the parent field view. */
   revision?: string;
@@ -739,6 +741,7 @@ export default function FieldTemporaryOrder({
 
   return <div className="field-temporary-order-shell">
     <TweetAiAutofillPanel
+      aiBoothNoteEnabled={aiBoothNoteEnabled}
       client={client}
       scope={{ kind: 'member', teamId, eventId }}
       boothContext={aiBoothContext}

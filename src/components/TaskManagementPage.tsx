@@ -286,6 +286,8 @@ function ManagementWorkspace({
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
   const numberSelectedInFilter = displayed.filter(({ row }) => selected.has(row.taskId)).length;
+  const aiBoothNoteEnabled = data?.snapshot.aiBoothNoteEnabled ?? false;
+  const { assignmentEnabled } = list;
   const canWrite = !!data?.snapshot.canWrite && !data.snapshot.finalized;
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
@@ -571,7 +573,7 @@ function ManagementWorkspace({
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (renderedEditor === 'add' && catalog) {
-    detail = <TaskEntryPanel priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
+    detail = <TaskEntryPanel aiBoothNoteEnabled={aiBoothNoteEnabled} priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
       getExtraBoothProducts={getExtraBoothProducts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
@@ -599,6 +601,7 @@ function ManagementWorkspace({
         </Button>
       </header>}
       <TweetAiAutofillPanel
+        aiBoothNoteEnabled={aiBoothNoteEnabled}
         key={aiPanelKey}
         client={client}
         scope={desktopAiScope}
@@ -624,7 +627,7 @@ function ManagementWorkspace({
     const location = target?.hall.canAdd !== false && target?.hall.mapId === row?.eventMapId ? target?.hall : undefined;
     const booth = target?.booth;
     const boothCatalogProducts = (row?.joinedBoothIds ? booth?.joinedBooth : booth)?.existingProducts;
-    detail = row ? <BoothManagementEditor priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
+    detail = row ? <BoothManagementEditor aiBoothNoteEnabled={aiBoothNoteEnabled} priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
       revision={data.snapshot.revision} writable={boothWritable} catalogProducts={boothCatalogProducts} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
       lockedDays={lockedDates}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
@@ -694,13 +697,13 @@ function ManagementWorkspace({
           <h3>摊位图</h3>
           <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />
         </section>}
-        <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay])} scope={scope} task={current}
+        {assignmentEnabled && <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay])} scope={scope} task={current}
           members={rosters.get(row.eventDay ?? null)} writable={writable}
-          onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} onDirtyChange={handleAssignmentDirtyChange} />
+          onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} onDirtyChange={handleAssignmentDirtyChange} />}
       </div>}
-      {detailTab === 'comments' && <FieldTaskComments {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages}
+      {detailTab === 'comments' && <FieldTaskComments assignmentEnabled={assignmentEnabled} {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages}
         onDirtyChange={handleCommentDirtyChange} />}
-      {detailTab === 'history' && <FieldTaskActivityLog {...scope} taskId={row.taskId} />}
+      {detailTab === 'history' && <FieldTaskActivityLog assignmentEnabled={assignmentEnabled} {...scope} taskId={row.taskId} />}
     </>;
   }
 
@@ -739,10 +742,10 @@ function ManagementWorkspace({
         <h1>{page === 'tasks' ? '任务管理' : page === 'reconciliation' ? '对照与结算' : '操作日志'}</h1>
         <p className="task-management-subtitle">
           {page === 'tasks'
-            ? '按活动日、展厅与摊位统一维护商品需求、指派分工与个人逐项核对。'
+            ? (assignmentEnabled ? '按活动日、展厅与摊位统一维护商品需求、指派分工与个人逐项核对。' : '按活动日、展厅与摊位统一维护商品需求与个人逐项核对。')
             : page === 'reconciliation'
               ? '原始需求、现场购买收据与正式结算版本三层分离，金额采用等宽数字对齐。'
-              : '查看本活动全部任务编辑、指派与现场购买变更轨迹。'}
+              : '查看本活动任务编辑与现场购买的变更轨迹。'}
         </p>
       </div>
       <div className="task-management-header-controls">
@@ -806,7 +809,7 @@ function ManagementWorkspace({
     {authorized && reconciliationOpened && <div hidden={page !== 'reconciliation'} inert={page !== 'reconciliation'}>
       <RouteErrorBoundary variant="panel" resetKey={`${teamId}:${eventId}:${day}`}>
         <Suspense fallback={<p className="task-management-empty" role="status">正在打开对照…</p>}>
-          <DesktopReconciliation scope={scope} tasks={tasks} days={days} day={day || 'all'} halls={halls}
+          <DesktopReconciliation assignmentEnabled={assignmentEnabled} memberNames={memberNames} scope={scope} tasks={tasks} days={days} day={day || 'all'} halls={halls}
             active={page === 'reconciliation'} refreshKey={metadataAttempt}
             onDayChange={value => setDay(value === 'all' ? '' : value)}
             onHallsChange={setHalls}
@@ -818,10 +821,10 @@ function ManagementWorkspace({
       </RouteErrorBoundary>
     </div>}
     {authorized && page === 'log' && <div className="task-management-surface task-management-log">
-      <FieldTaskActivityLog {...scope} refreshKey={metadataAttempt} onTask={id => openTask(id, true)} />
+      <FieldTaskActivityLog assignmentEnabled={assignmentEnabled} {...scope} refreshKey={metadataAttempt} onTask={id => openTask(id, true)} />
     </div>}
     {authorized && page === 'tasks' && <>
-      <TaskReviewSummary
+      <TaskReviewSummary assignmentEnabled={assignmentEnabled}
         summary={summary} taskCount={tasks.length} hasActiveFilters={list.hasActiveFilters}
         reviewFilter={list.reviewFilter} setReviewFilter={setReviewFilter} isMobile={isMobile} progressPercent={progressPercent}
         review={review} confirmed={confirmed} reviewPercent={reviewPercent} viewport={viewport}
@@ -873,7 +876,7 @@ function ManagementWorkspace({
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
       <div className="task-management-grid">
-        {isMobile ? <TaskManagementMobileList priorityMode={priorityMode} tasks={displayed} halls={visibleHalls} showEmptyHalls={showEmptyHalls}
+        {isMobile ? <TaskManagementMobileList assignmentEnabled={assignmentEnabled} priorityMode={priorityMode} tasks={displayed} halls={visibleHalls} showEmptyHalls={showEmptyHalls}
           dayLabel={value => dayLabel(value, days)} lockedDays={lockedDates} selected={selected} memberNames={memberNames}
           review={review} activeTaskId={activeTaskId} activeBoothId={activeBoothId} empty={emptyList}
           onTask={requestOpenTask} onBooth={requestOpenBooth} onAdd={canAdd ? requestOpenEntry : undefined}
@@ -885,10 +888,10 @@ function ManagementWorkspace({
                 <th scope="col"><TaskSelectionCheck checked={displayed.length > 0 && numberSelectedInFilter === displayed.length}
                   indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length}
                   disabled={!displayed.length} onChange={checked => selectTasks(displayed, checked)} /></th>
-                <th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
+                <th scope="col">商品</th><th scope="col">状态</th>{assignmentEnabled && <th scope="col">指派</th>}
                 {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
               </tr></thead>
-              <TaskManagementGroups groups={desktopGroups} priorityMode={priorityMode} tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review))}
+              <TaskManagementGroups groups={desktopGroups} priorityMode={priorityMode} tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review)) - Number(!assignmentEnabled)}
                 dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={halls}
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}
                 showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
@@ -914,9 +917,9 @@ function ManagementWorkspace({
                     <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small>
                   </button></td>
                   <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
-                  <td>{assignees.length ? <div className="task-management-assignees">
+                  {assignmentEnabled && <td>{assignees.length ? <div className="task-management-assignees">
                     {assignees.map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
-                  </div> : <span className="task-management-muted">未指派</span>}</td>
+                  </div> : <span className="task-management-muted">未指派</span>}</td>}
                   {review && <td data-stop-row><label className="task-management-confirm" data-stop-row>
                     <input type="checkbox" checked={isTaskManagementConfirmed(review, state)}
                       aria-label={'确认 ' + row.boothCode + ' · ' + row.itemName}
@@ -1032,6 +1035,7 @@ function ManagementWorkspace({
     </Dialog>
     {authorized && !isMobile && (
       <TweetAiConfirmModal
+        aiBoothNoteEnabled={aiBoothNoteEnabled}
         open={quickConfirmOpen && quickConfirmSeed !== null}
         onOpenChange={setQuickConfirmOpen}
         seed={quickConfirmSeed}

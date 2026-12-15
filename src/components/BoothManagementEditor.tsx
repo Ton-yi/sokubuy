@@ -30,6 +30,7 @@ import './booth-management-editor.css';
 
 type Props = {
   priorityMode?: EventPriorityMode;
+  aiBoothNoteEnabled?: boolean;
   scope: TaskManagementScope;
   tasks: readonly ManagedTask[];
   revision: string;
@@ -242,7 +243,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProd
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
   const circleInputId = useId();
   const notesId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
@@ -607,6 +608,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     </header>
     {canEdit && (
       <TweetAiAutofillPanel
+        aiBoothNoteEnabled={aiBoothNoteEnabled}
         client={scope.client}
         scope={{ kind: 'member', teamId: scope.teamId, eventId: scope.eventId }}
         initialTweetUrl={aiInitialUrl}

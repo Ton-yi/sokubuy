@@ -26,6 +26,7 @@ export type SettingsExitKind = 'back' | 'close' | 'navigate';
 export type SettingsExitGuard = (continueExit: () => void, kind: SettingsExitKind) => boolean;
 
 export type FieldSettingsProps = {
+  dualDeferralEnabled?: boolean;
   preferences: FieldPreferencesValue;
   onChange: (next: FieldPreferencesValue | ((prev: FieldPreferencesValue) => FieldPreferencesValue)) => void;
   routeArrowStyle: FieldRouteArrowStyle;

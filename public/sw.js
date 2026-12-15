@@ -51,6 +51,7 @@ function pushDestination(data) {
   if (data.kind !== 'deferral' && data.kind !== 'chat') return null;
   const params = new URLSearchParams({ view: data.kind === 'deferral' ? 'deferred' : 'chat' });
   if (data.kind === 'deferral' && pushId.test(data.taskId)) params.set('task', data.taskId);
+  if (data.kind === 'deferral' && data.deferralKind === 'signing') params.set('deferralKind', 'signing');
   if (data.kind === 'chat' && pushId.test(data.taskId)) params.set('room', data.taskId);
   return new URL(`/#field/${data.teamId}/${data.eventId}/${data.mapId}?${params}`, self.location.origin).href;
 }
@@ -67,7 +68,7 @@ self.addEventListener('push', event => {
       tag: value.tag,
       data: {
         stallrunField: true, userId: value.userId, subscriptionId: value.subscriptionId,
-        teamId: value.teamId, eventId: value.eventId, mapId: value.mapId, taskId: value.taskId, kind: value.kind,
+        teamId: value.teamId, eventId: value.eventId, mapId: value.mapId, taskId: value.taskId, kind: value.kind, deferralKind: value.deferralKind,
       },
     });
   })());

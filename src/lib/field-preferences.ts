@@ -1,3 +1,4 @@
+import type { FieldDeferralKind, FieldDeferralIcon } from './field-deferrals.ts';
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { defaultFieldMapPreferences, parseFieldMapPreferences, type FieldMapPreferences } from './field-map-preferences.ts';
 export {
@@ -102,6 +103,8 @@ export type FieldPreferencesValue = {
   map: FieldMapPreferences;
   deferral: {
     enabled: boolean;
+    icons: Record<FieldDeferralKind, FieldDeferralIcon>;
+    longPressKind: FieldDeferralKind;
     trigger: { tab: FieldTab; gesture: 'double' | 'hold' };
     defaultTime: string;
     timeStep: FieldTimeStep;
@@ -170,6 +173,8 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     map: defaultFieldMapPreferences(),
     deferral: {
       enabled: true,
+      icons: { general: 'clock', signing: 'pen' },
+      longPressKind: 'general',
       trigger: { tab: 'tasks', gesture: 'hold' },
       defaultTime: '12:00',
       timeStep: 10,
@@ -296,6 +301,11 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
     map: parseFieldMapPreferences(entry.map),
     deferral: {
       enabled: boolean(deferral.enabled, defaultDeferral.enabled),
+      icons: {
+        general: choice(object(deferral.icons).general, ['clock', 'pen'], defaultDeferral.icons.general),
+        signing: choice(object(deferral.icons).signing, ['clock', 'pen'], defaultDeferral.icons.signing),
+      },
+      longPressKind: choice(deferral.longPressKind, ['general', 'signing'], defaultDeferral.longPressKind),
       trigger: {
         tab: triggerTab,
         gesture: triggerTab === 'map' ? 'hold' : choice(trigger.gesture, ['double', 'hold'], defaultDeferral.trigger.gesture),

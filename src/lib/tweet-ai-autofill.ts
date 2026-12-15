@@ -53,6 +53,46 @@ export type TweetAiModelOption = {
   supportsVision: boolean;
 };
 
+const MODEL_PREFERENCE_KEY = 'stallrun.tweet-ai.preferred-model';
+const MODEL_PREFERENCE_EVENT = 'stallrun:tweet-ai-model';
+let sessionPreferredModel: TweetAiModelId | null = null;
+
+export function readPreferredTweetAiModel(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(MODEL_PREFERENCE_KEY) ?? sessionPreferredModel;
+  } catch {
+    return sessionPreferredModel;
+  }
+}
+
+export function rememberTweetAiModel(id: TweetAiModelId) {
+  if (typeof window === 'undefined') return;
+  sessionPreferredModel = id;
+  try {
+    window.localStorage.setItem(MODEL_PREFERENCE_KEY, id);
+  } catch {
+    // Keep the selection for this page when storage is unavailable.
+  }
+  window.dispatchEvent(new Event(MODEL_PREFERENCE_EVENT));
+}
+
+export function subscribeTweetAiModel(listener: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (!event.key || event.key === MODEL_PREFERENCE_KEY) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(MODEL_PREFERENCE_EVENT, listener);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(MODEL_PREFERENCE_EVENT, listener);
+  };
+}
+
+export function resolveTweetAiModel(models: readonly TweetAiModelOption[], preferredId: string | null | undefined) {
+  return models.find(model => model.id === preferredId) ?? models[0];
+}
+
 export type TweetAiQuotaSummary = {
   monthlyLimit: number;
   usedCalls: number;

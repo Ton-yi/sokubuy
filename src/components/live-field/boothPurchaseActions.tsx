@@ -21,9 +21,10 @@ import type { useFieldPurchaseActions, createBoothDraftReader, createDeferralPan
 import type { createSheetNavigation } from './fieldNavigation.tsx';
 import type { createChatShareAction, useFieldMapActions, createFieldChatActions } from './fieldMapActions.tsx';
 import type { useFieldListSummary } from './fieldComparison.tsx';
-import type { useBoothDirectory } from './boothDirectory.tsx';
+import type { useDayRosterState, useBoothDirectory } from './boothDirectory.tsx';
 
 type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'deferralUpdates' | 'detailLocation'> & {
+  roster: ReturnType<typeof useDayRosterState>;
   sync: ReturnType<typeof useFieldDataRefresh>;
   session: ReturnType<typeof useFieldSessionState>;
   purchases: ReturnType<typeof useFieldPurchaseActions>;
@@ -43,7 +44,7 @@ export function createBoothPurchaseActions(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'deferralUpdates' | 'sync' |
     'sheetNavigation' | 'purchases' | 'list' | 'detailLocation' | 'chatActions' | 'mapActions' | 'sharing' |
-    'draftReader' | 'deferralPanelView'>,
+    'draftReader' | 'deferralPanelView' | 'roster'>,
 ) {
   const { client, userId, activity } = model.props;
   const {
@@ -223,6 +224,8 @@ export function createBoothPurchaseActions(
     return true;
   }
 
+  const memberNames = new Map(model.roster.members.map(member => [member.id, member.name]));
+
   function card(group: FieldBoothTodo, fromMap = false) {
     const fullGroup = boothsById.get(group.id) ?? group;
     const { task: row, rows: visibleRows, summary } = fullGroup;
@@ -242,7 +245,11 @@ export function createBoothPurchaseActions(
       : visibleRows.some(item => states.get(item.taskId)?.provisional === 'unavailable') ? '暂记无货' : undefined;
     const priority = priorityMode === 'off' ? undefined : highestPriority(visibleRows.map(row => row.priority));
     const taskIds = visibleRows.map(item => item.taskId);
-    return <LiveFieldTaskCard key={group.id} task={fullGroup.task} tasks={fullGroup.rows} states={states} summary={summary} status={status}
+    const assignees = model.session.data?.snapshot.assignmentEnabled !== false
+      ? [...new Set(taskIds.flatMap(id => states.get(id)?.assigneeIds ?? []))]
+      : [];
+    const assigneeLabel = assignees.map(id => memberNames.get(id) ?? '成员').join('、');
+    return <LiveFieldTaskCard assigneeLabel={assigneeLabel} key={group.id} task={fullGroup.task} tasks={fullGroup.rows} states={states} summary={summary} status={status}
       priority={priority} provisionalLabel={provisionalLabel}
       gestureVersion={taskIds.map(id => id + ':' + (states.get(id)?.version ?? '')).join('/')}
       preferences={taskPreferences} scope={{ client, teamId, eventId, userId }}

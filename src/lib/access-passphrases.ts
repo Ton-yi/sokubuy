@@ -1,3 +1,4 @@
+import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
 import { isConflictCode } from './conflict-code.ts';
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -8,7 +9,7 @@ export type OutsiderPrivacy = 'low' | 'high';
 export type JoinRole = Exclude<TeamRole, 'owner'>;
 export type AccessSettings = { teamId: string; eventId: string | null; enabled: boolean; revision: number; joinRole: JoinRole; passphrase: string | null };
 export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
-export type AccessEventSpace = { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
+export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null };
@@ -413,7 +414,7 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
     }
     return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
       ...(row.bannerPath !== undefined ? { bannerPath: row.bannerPath as string | null } : {}),
-      priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status,
+      ...readEventPreferences(row), priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status,
       ...(row.storedStatus !== undefined ? { storedStatus: row.storedStatus as string } : {}),
       startsAt: row.startsAt as string | null,
       ...(row.effectiveStartsAt !== undefined ? { effectiveStartsAt: row.effectiveStartsAt as string | null } : {}),

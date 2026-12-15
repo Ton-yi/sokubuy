@@ -362,7 +362,7 @@ export function EventDayReminders(props: Viewer) {
     {error ? <p role="alert" className="day-access-error">{error}</p> : !dates || (allowed && !rows) ? <p role="status">正在读取提醒…</p>
       : !rows?.length ? <p>当前日期没有滞后提醒。</p>
       : <ul className="day-access-list">{rows.map(row => <li key={row.deferralId ?? row.taskId}>
-        <div><strong>{row.boothCode} · {row.itemName}</strong><span>{row.signingNote || row.audienceLabel}</span></div>
+        <div><strong>{row.boothCode} · {row.deferralKind === 'signing' ? '签名滞后' : row.itemName}</strong><span>{row.signingNote || row.audienceLabel}</span></div>
         <time dateTime={row.dueAt}>{fieldTokyoDateTime(row.dueAt).time}</time>
       </li>)}</ul>}
   </section>;

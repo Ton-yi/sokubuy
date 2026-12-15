@@ -1,5 +1,6 @@
+import { deferralKindLabels, type FieldDeferralKind, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { ArrowDownWideNarrow, ArrowLeftRight, ArrowUpDown, ArrowUpNarrowWide, Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, Route, UserCheck, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpDown, ArrowUpNarrowWide, Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, PenTool, Route, UserCheck, X } from 'lucide-react';
 import { purchaseFilters, type PurchaseFilter, type PurchaseStatusFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
 import type { FieldTodoPrioritySort, FieldTodoSortRouteOption } from '../lib/field-todo-sort.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
@@ -42,6 +43,8 @@ function PrioritySortIcon({ mode }: { mode: FieldTodoPrioritySort }) {
 }
 
 export type FieldPurchaseFilterDeferredProps = {
+  kind: FieldDeferralKind;
+  icon: FieldDeferralIcon;
   active: boolean;
   count: number;
   dueCount?: number;
@@ -55,7 +58,7 @@ export type FieldPurchaseFilterMenuProps = {
   onClearStatus: () => void;
   mine?: { active: boolean; toggle: () => void };
   sort?: FieldPurchaseFilterSortProps;
-  deferred?: FieldPurchaseFilterDeferredProps;
+  deferred?: FieldPurchaseFilterDeferredProps[];
   nativeTap?: boolean;
   onHold?: () => void;
   children: (openMenu: () => void) => ReactNode;
@@ -108,28 +111,12 @@ export default function FieldPurchaseFilterMenu({
   const dialogHint = isMultiDimension
     ? (hasActiveFilter ? `已启用 ${activeFilterCount} 项 · 各维度可自由组合` : '各维度可自由组合')
     : null;
-  const deferredActive = Boolean(deferred?.active);
-  const deferredCount = Math.max(0, deferred?.count ?? 0);
-  const deferredDue = Math.max(0, deferred?.dueCount ?? 0);
-  const deferredSub = deferredActive
-    ? '当前正在查看 · 点击切回一般待办'
-    : deferredDue > 0 ? `有 ${deferredDue} 个摊位已到返摊时间` : '查看已设置返摊时间的摊位';
-  const deferredAriaLabel = [
-    `滞后任务（返摊提醒），共 ${deferredCount} 项`,
-    !deferredActive && deferredDue > 0 ? `${deferredDue} 个摊位已到返摊时间` : '',
-    deferredActive ? '当前正在查看，点击切回一般待办' : '',
-  ].filter(Boolean).join('，');
+  const deferredActive = deferred?.some(slot => slot.active) ?? false;
   const triggerLabel = deferredActive ? `${dialogTitle}（正在查看滞后任务）` : dialogTitle;
 
   function closeMenu() {
     setOpen(false);
     setRoutePickerOpen(false);
-  }
-
-  function toggleDeferred() {
-    if (!deferred) return;
-    closeMenu();
-    deferred.onToggle();
   }
 
   // Resets filters and sort only; the deferred view is a separate list mode.
@@ -323,6 +310,15 @@ export default function FieldPurchaseFilterMenu({
                       重置
                     </button>
                   )}
+                  {deferred?.map(slot => {
+                    const Icon = slot.icon === 'pen' ? PenTool : Clock;
+                    return <button type="button" key={slot.kind} className="field-filter-deferred-entry"
+                      data-deferral-kind={slot.kind} data-due={Boolean(slot.dueCount) || undefined} aria-pressed={slot.active}
+                      aria-label={deferralKindLabels[slot.kind] + '，共 ' + slot.count + ' 项，已到点 ' + (slot.dueCount ?? 0) + ' 项'}
+                      onClick={() => { closeMenu(); slot.onToggle(); }}>
+                      <Icon size={15} aria-hidden="true" /><span>{slot.count > 999 ? '999+' : slot.count}</span>
+                    </button>;
+                  })}
                   <button
                     type="button"
                     className="field-filter-dialog__close"
@@ -333,37 +329,6 @@ export default function FieldPurchaseFilterMenu({
                   </button>
                 </div>
               </div>
-
-              {deferred && (
-                <button
-                  type="button"
-                  className="field-filter-deferred-entry"
-                  aria-pressed={deferredActive}
-                  aria-label={deferredAriaLabel}
-                  data-active={deferredActive || undefined}
-                  data-due={(!deferredActive && deferredDue > 0) || undefined}
-                  onClick={toggleDeferred}
-                >
-                  <span className="field-filter-deferred-entry__icon" aria-hidden="true">
-                    <Clock size={18} />
-                  </span>
-                  <span className="field-filter-deferred-entry__text">
-                    <span className="field-filter-deferred-entry__title">滞后任务（返摊提醒）</span>
-                    <span className="field-filter-deferred-entry__sub">{deferredSub}</span>
-                  </span>
-                  <span className="field-filter-deferred-entry__meta" aria-hidden="true">
-                    <span
-                      className="field-filter-deferred-entry__count"
-                      data-tone={deferredActive ? 'active' : deferredDue > 0 ? 'due' : undefined}
-                    >
-                      {deferredCount > 999 ? '999+' : deferredCount}
-                    </span>
-                    {deferredActive
-                      ? <ArrowLeftRight className="field-filter-deferred-entry__go" size={16} />
-                      : <ChevronRight className="field-filter-deferred-entry__go" size={16} />}
-                  </span>
-                </button>
-              )}
 
               <div className="field-filter-section">
                 <div className="field-filter-section__head">

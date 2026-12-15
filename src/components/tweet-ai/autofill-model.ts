@@ -34,6 +34,35 @@ export type TweetAiBoothContext = {
   lockedHasCatalogImages?: boolean;
 };
 
+export function resolveInitialAiLocation(
+  context: TweetAiBoothContext | undefined,
+  aiDay: string | null,
+  aiHallId: string | null,
+  aiHallName: string | null,
+  match: TweetAiBoothMatch | null,
+) {
+  const days = context?.days ?? [];
+  const halls = context?.halls ?? [];
+  const predictedDay = aiDay ?? match?.eventDay ?? null;
+  const permittedDay = days.length && !days.includes(predictedDay) ? null : predictedDay;
+  const day = days.length === 1 ? days[0] : halls.length === 1 ? halls[0].day : permittedDay;
+  const choices = day === null ? halls : halls.filter(hall => hall.day === day);
+  const hallId = aiHallId ?? match?.hallId ?? '';
+  const hallName = aiHallName ?? match?.hallName ?? null;
+  const hall = choices.length === 1 ? choices[0]
+    : choices.find(candidate => candidate.id === hallId)
+      ?? choices.find(candidate => candidate.name.trim().toLowerCase() === hallName?.trim().toLowerCase());
+  return {
+    eventDay: days.length === 1 ? day : day ?? hall?.day ?? null,
+    hallId: hall?.id ?? (halls.length ? '' : hallId),
+    hallName: hall?.name ?? (halls.length ? null : hallName),
+  };
+}
+
+export function resolveConfirmedBoothNotice(text: string, included: boolean): string | null {
+  return included && text.trim() ? text : null;
+}
+
 export type TweetAiConfirmedProduct = {
   name: string;
   referenceUnitPriceMinor: number | null;
@@ -72,6 +101,7 @@ export type TweetAiAutofillPanelProps = {
   fillIfEmptyHint?: boolean;
   hideReferencePrice?: boolean;
   hideBoothNotice?: boolean;
+  aiBoothNoteEnabled?: boolean;
   confirmLabel?: string;
   scene?: AppearanceScene;
   compact?: boolean;
@@ -159,6 +189,7 @@ export function resolvePanelOptions({
   fillIfEmptyHint = false,
   hideReferencePrice = false,
   hideBoothNotice = false,
+  aiBoothNoteEnabled = false,
   confirmLabel,
   scene,
   compact = false,
@@ -178,7 +209,7 @@ export function resolvePanelOptions({
   return {
     client, scope, capabilitiesOverride, parseOverride, initialTweetUrl, autoOpenKey, boothContext, mode,
     allowCatalogImageUpload, catalogUploadDisabledReason, fillIfEmptyHint, hideReferencePrice,
-    hideBoothNotice, confirmLabel, scene, compact, disabled, defaultExpanded, expandedProp,
+    hideBoothNotice, aiBoothNoteEnabled, confirmLabel, scene, compact, disabled, defaultExpanded, expandedProp,
     onExpandedChange, hideCollapsedBar, onDraftStateChange, confirmInModal, hideHeader, handoffSeed,
     onDirtyChange, onApply, onClose,
   };

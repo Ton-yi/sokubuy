@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { ChevronRight, ImageDown, Link2, LockKeyhole, ReceiptText, RotateCcw, Search, TriangleAlert, X } from 'lucide-react';
 import { ledgerMoney, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import {
@@ -58,6 +58,7 @@ export type DesktopReconciliationMobileViewProps = {
   onGroupBy: (value: ReconciliationGroupBy) => void;
   dayFilter?: { value: string; allValue: string; options: FilterPopoverOption[]; onChange: (value: string) => void };
   hallFilter?: { values: readonly string[]; groups: readonly FilterPopoverGroup[]; totalCount: number; onChange: (values: string[]) => void };
+  memberFilter?: ReactNode;
   customerFilter: { values: readonly string[]; options: readonly ReconciliationCustomerOption[]; totalCount: number;
     onChange: (values: string[]) => void };
   diff: ComparisonDiffFilter;
@@ -216,6 +217,7 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
           values={props.hallFilter.values} groups={props.hallFilter.groups} totalCount={props.hallFilter.totalCount}
           ariaLabelPrefix="按会场或展厅筛选" listboxLabel="会场与展厅列表" searchPlaceholder="搜索会场或展厅…"
           onChange={props.hallFilter.onChange} />}
+        {props.memberFilter}
         <ReconciliationCustomerSelect values={props.customerFilter.values} options={props.customerFilter.options}
           totalCount={props.customerFilter.totalCount} onChange={props.customerFilter.onChange} />
         <div className="field-rec-seg field-rec-seg--diff" role="group" aria-label="与原需求的差异">

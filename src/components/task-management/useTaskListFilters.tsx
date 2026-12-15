@@ -71,7 +71,9 @@ export function useTaskListFilters({
   const [day, setDayState] = useState(externalDay ?? '');
   const [halls, setHalls] = useState<string[]>([]);
   const [statuses, setStatuses] = useState<PurchaseStatusKey[]>([]);
-  const [members, setMembers] = useState<string[]>([]);
+  const assignmentEnabled = data?.snapshot.assignmentEnabled !== false;
+  const [selectedMembers, setMembers] = useState<string[]>([]);
+  const members = useMemo(() => assignmentEnabled ? selectedMembers : [], [assignmentEnabled, selectedMembers]);
   const [customers, setCustomers] = useState<string[]>([]);
   const [priorities, setPriorities] = useState<DemandPriority[]>([]);
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
@@ -322,7 +324,7 @@ export function useTaskListFilters({
     />
   </div> : null;
   const peopleFilters = <>
-    <div className="task-management-filter-field">
+    {assignmentEnabled && <div className="task-management-filter-field">
       <label htmlFor={memberFilterId}>指派成员</label>
       <FilterPopoverSelect
         id={memberFilterId}
@@ -341,7 +343,7 @@ export function useTaskListFilters({
         emptySearchText="没有匹配的成员"
         onChange={setMembers}
       />
-    </div>
+    </div>}
     <div className="task-management-filter-field">
       <label htmlFor={customerFilterId}>客户</label>
       <FilterPopoverSelect
@@ -363,7 +365,7 @@ export function useTaskListFilters({
       />
     </div>
   </>;
-  const visibleDesktopFilterCount = Number(showDayFilter) + Number(showHallFilter) + 1 + Number(priorityMode !== 'off') + 2;
+  const visibleDesktopFilterCount = Number(showDayFilter) + Number(showHallFilter) + 1 + Number(priorityMode !== 'off') + 1 + Number(assignmentEnabled);
   const filterControls = isMobile ? <TaskManagementMobileFilters search={searchControl} statuses={statuses} onStatuses={setStatuses}
     count={countSecondaryFilters({ day, hall: halls, member: members, customer: customers, priority: priorities, reviewFilter }, !!review, priorityMode !== 'off')}
     hasActiveFilters={hasActiveFilters} clearFilters={clearFilters}>
@@ -394,7 +396,7 @@ export function useTaskListFilters({
   return {
     tasks, displayed, visibleHalls, showEmptyHalls, days, summary, setReviewFilter, editingBoothTasks, halls,
     day, customers, clearFilters, setDay, setHalls, priorityMode, customerTaskCounts, getExtraBoothProducts,
-    rosters, commentSearch, hasActiveFilters, reviewFilter, filterControls, memberNames
+    assignmentEnabled, rosters, commentSearch, hasActiveFilters, reviewFilter, filterControls, memberNames
   };
 }
 

@@ -18,6 +18,7 @@ export type EventDayGrant = {
 export type EventDayAccessSettings = { invites: { day: string; code: string }[]; members: EventDayGrant[] };
 export type EventDayReminder = {
   deferralId?: string;
+  deferralKind?: 'general' | 'signing';
   taskId: string;
   eventDay: string | null;
   dueAt: string;

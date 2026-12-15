@@ -1,3 +1,6 @@
+import { readEventPreferences, type EventPreferences } from '../lib/event-preferences.ts';
+import { saveEventPreference } from '../lib/event-preference-write.ts';
+import { EventPreferenceSwitches } from './EventPreferenceSwitches.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, ImageIcon, Plus, Save, Settings2, Share2, Shield, Trash2 } from 'lucide-react';
@@ -97,7 +100,7 @@ export interface ActivitySettingsPanelProps {
   client: SupabaseClient;
   userId: string;
   teamId: string;
-  event: {
+  event: Partial<EventPreferences> & {
     id: string;
     name: string;
     status: string;
@@ -368,6 +371,26 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
     setError(''); setNotice('');
   }, [event.id, event.name, initialStatus, initialPriorityMode]);
 
+  const [preferences, setPreferences] = useState(() => readEventPreferences(event));
+  useEffect(() => {
+    setPreferences(readEventPreferences(event));
+  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled, event.requireTaskProducts]);
+
+  async function togglePreference(key: keyof EventPreferences) {
+    if (disabled || saving || !event.canManage) return;
+    const next = !preferences[key];
+    setSaving(true); setError(''); setNotice(''); onBusy(true);
+    try {
+      setPreferences(await saveEventPreference(client, userId, teamId, event.id, key, next));
+      setNotice('活动首选项已保存。');
+      onUpdated();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '活动首选项未能保存。');
+    } finally {
+      setSaving(false); onBusy(false);
+    }
+  }
+
   const canManageLifecycle = event.canManageLifecycle ?? event.canManage;
   const trimmedName = name.trim();
   const nameChanged = trimmedName !== event.name.trim();
@@ -425,6 +448,9 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
           <p className="activity-panel-help">{EVENT_PRIORITY_MODE_DESCRIPTIONS[priorityMode]}</p>
         </div>
       </div>
+
+      <EventPreferenceSwitches preferences={preferences} disabled={disabled || saving || !event.canManage}
+        onToggle={key => void togglePreference(key)} />
 
       <div className="activity-basics-status">
         <span className="activity-panel-label" id={`${event.id}-status-label`}>六态状态</span>
@@ -1209,6 +1235,7 @@ function toSectionEvent(event: TeamActivityEntry): ActivitySettingsPanelProps['e
     startsAt: event.startsAt,
     ...(event.effectiveStartsAt !== undefined ? { effectiveStartsAt: event.effectiveStartsAt } : {}),
     ...(event.effectiveEndsAt !== undefined ? { effectiveEndsAt: event.effectiveEndsAt } : {}),
+    ...readEventPreferences(event),
     ...(event.priorityMode !== undefined ? { priorityMode: event.priorityMode } : {}),
     canManage: event.canManage,
     ...(event.canManageLifecycle !== undefined ? { canManageLifecycle: event.canManageLifecycle } : {}),

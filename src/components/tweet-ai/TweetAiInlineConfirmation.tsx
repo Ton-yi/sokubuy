@@ -1,4 +1,6 @@
-import { AlertTriangle, Check, Info, Lock, X } from 'lucide-react';
+import { TweetAiCatalogImages } from './TweetAiCatalogImages.tsx';
+import { TweetAiBoothNoteField } from './TweetAiBoothNoteField.tsx';
+import { AlertTriangle, Check, Info, Lock } from 'lucide-react';
 import { TWEET_AI_MODEL_LABELS, formatTweetAiScrapeSourceLabel } from '../../lib/tweet-ai-autofill.ts';
 import { Button } from '../../ui/index.ts';
 import { type ParseSuccessMeta, formatShortDay, type PanelOptions } from './autofill-model.ts';
@@ -18,7 +20,7 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
   const { clearDraftResources } = session.resources;
   const {
     sourceImages, draftEventDay, draftHallId, draftBoothCode, setDraftBoothCode, draftCircleName,
-    setDraftCircleName, draftBoothInfoUrl, setDraftBoothInfoUrl, draftBoothNotice, setDraftBoothNotice,
+    setDraftCircleName, draftBoothInfoUrl, setDraftBoothInfoUrl, draftBoothNotice, setDraftBoothNotice, includeBoothNotice, setIncludeBoothNotice,
     draftProducts, setCatalogUploadPref, applyError, setApplyError, applying,
   } = session.draft;
   const {
@@ -84,7 +86,7 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
           </div>
         ) : (
           <div className="tweet-ai-location-grid">
-            {availableDays.length > 0 && (
+            {availableDays.length > 1 && (
               <label className="tweet-ai-confirm-field">
                 <span>举办日</span>
                 <select
@@ -104,7 +106,7 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
               </label>
             )}
 
-            {availableHalls.length > 0 && (
+            {availableHalls.length > 1 && (
               <label className="tweet-ai-confirm-field">
                 <span>展厅</span>
                 <select
@@ -176,17 +178,8 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
         </div>
 
         {!hideBoothNotice && (
-          <label className="tweet-ai-confirm-field">
-            <span>全摊限购 / 注意事项</span>
-            <input
-              type="text"
-              value={draftBoothNotice}
-              maxLength={300}
-              disabled={disabled || applying}
-              placeholder="全摊限购规则或购买注意事项（将并入备注）"
-              onChange={event => setDraftBoothNotice(event.currentTarget.value)}
-            />
-          </label>
+          <TweetAiBoothNoteField value={draftBoothNotice} onChange={setDraftBoothNotice}
+            included={includeBoothNotice} onInclude={setIncludeBoothNotice} disabled={disabled || applying} />
         )}
       </div>
 
@@ -226,26 +219,8 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
             </div>
           </div>
 
-          {activeCatalogImages.length > 0 && (
-            <ul className="tweet-ai-image-strip">
-              {activeCatalogImages.map(img => (
-                <li key={img.index} className="tweet-ai-image-tile" title={img.label || `品书图 ${img.index + 1}`}>
-                  <img src={img.previewUrl} alt={img.label || `品书图 ${img.index + 1}`} />
-                  <span className="tweet-ai-image-badge">{img.label || `图 ${img.index + 1}`}</span>
-                  <button
-                    type="button"
-                    className="tweet-ai-image-remove"
-                    aria-label={`剔除品书原图 ${img.label || img.index + 1}`}
-                    title="剔除此图（不上传至品书图栏位）"
-                    disabled={disabled || applying}
-                    onClick={() => removeCatalogSourceImage(img.index)}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <TweetAiCatalogImages images={activeCatalogImages} disabled={disabled || applying}
+            onRemove={removeCatalogSourceImage} />
 
           {catalogDisabledHint ? (
             <p className="tweet-ai-catalog-reason" role="status">

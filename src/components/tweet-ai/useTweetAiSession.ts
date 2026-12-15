@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  fetchTweetAiCapabilities, type TweetAiAuthScope, type TweetAiCapabilities, type TweetAiModelId,
+  fetchTweetAiCapabilities, readPreferredTweetAiModel, rememberTweetAiModel, resolveTweetAiModel, subscribeTweetAiModel,
+  type TweetAiAuthScope, type TweetAiCapabilities,
   type TweetAiQuotaSummary,
 } from '../../lib/tweet-ai-autofill.ts';
 import { detectPublicAutofillUrlInText } from '../../lib/tweet-ai-cropper.ts';
@@ -131,7 +132,7 @@ export function useTweetAiSession(options: PanelOptions) {
   const [capabilitiesRetryCount, setCapabilitiesRetryCount] = useState(0);
   const [latestQuota, setLatestQuota] = useState<TweetAiQuotaSummary | null>(null);
 
-  const [selectedModelId, setSelectedModelId] = useState<TweetAiModelId | null>(null);
+  const preferredModel = useSyncExternalStore(subscribeTweetAiModel, readPreferredTweetAiModel, () => null);
 
   const [tweetUrlInput, setTweetUrlInput] = useState(() => (initialTweetUrl ?? '').trim());
   const [userPurchaseNote, setUserPurchaseNote] = useState('');
@@ -159,6 +160,7 @@ export function useTweetAiSession(options: PanelOptions) {
   const [draftCircleName, setDraftCircleName] = useState('');
   const [draftBoothInfoUrl, setDraftBoothInfoUrl] = useState('');
   const [draftBoothNotice, setDraftBoothNotice] = useState('');
+  const [includeBoothNotice, setIncludeBoothNotice] = useState(false);
   const [draftProducts, setDraftProducts] = useState<EditableProductRow[]>([]);
   const [catalogUploadPref, setCatalogUploadPref] = useState<boolean | null>(null);
   const [cropModalProductId, setCropModalProductId] = useState<number | null>(null);
@@ -286,16 +288,7 @@ export function useTweetAiSession(options: PanelOptions) {
     return null;
   }, [capabilitiesOverride, fetchedCapabilities, scopeKey, hasParseOverride, canRunCloud]);
 
-  // Keep selectedModelId aligned with available models
-  useEffect(() => {
-    if (!effectiveCapabilities) return;
-    const models = effectiveCapabilities.models;
-    if (models.length === 0) {
-      setSelectedModelId(null);
-      return;
-    }
-    setSelectedModelId(prev => (prev && models.some(m => m.id === prev) ? prev : models[0].id));
-  }, [effectiveCapabilities]);
+  const selectedModelId = resolveTweetAiModel(effectiveCapabilities?.models ?? [], preferredModel)?.id ?? null;
 
   useEffect(() => {
     if (disabled || parsing || !manualSectionOpen) {
@@ -398,7 +391,7 @@ export function useTweetAiSession(options: PanelOptions) {
     },
     capabilities: {
       setFetchedCapabilities, loadingCapabilities, capabilitiesError, setCapabilitiesError,
-      setCapabilitiesRetryCount, setLatestQuota, selectedModelId, setSelectedModelId, activeQuota,
+      setCapabilitiesRetryCount, setLatestQuota, selectedModelId, setSelectedModelId: rememberTweetAiModel, activeQuota,
       effectiveCapabilities,
     },
     input: {
@@ -411,7 +404,7 @@ export function useTweetAiSession(options: PanelOptions) {
     draft: {
       parseMeta, setParseMeta, sourceImages, setSourceImages, draftEventDay, setDraftEventDay, draftHallId,
       setDraftHallId, draftHallName, setDraftHallName, draftBoothCode, setDraftBoothCode, draftCircleName,
-      setDraftCircleName, draftBoothInfoUrl, setDraftBoothInfoUrl, draftBoothNotice, setDraftBoothNotice,
+      setDraftCircleName, draftBoothInfoUrl, setDraftBoothInfoUrl, draftBoothNotice, setDraftBoothNotice, includeBoothNotice, setIncludeBoothNotice,
       draftProducts, setDraftProducts, catalogUploadPref, setCatalogUploadPref, cropModalProductId,
       setCropModalProductId, applyError, setApplyError, applying, setApplying, confirmModalSeed,
       setConfirmModalSeed, confirmModalOpen, setConfirmModalOpen,

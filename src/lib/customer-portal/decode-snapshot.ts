@@ -239,6 +239,7 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
   const writeLockReason = portalRaw.writeLockReason === undefined ? null : portalRaw.writeLockReason;
   const showEventName = portalRaw.showEventName === undefined ? true : portalRaw.showEventName;
   if (!isUuid(portalRaw.linkId)
+    || (portalRaw.aiBoothNoteEnabled !== undefined && typeof portalRaw.aiBoothNoteEnabled !== 'boolean')
     || typeof showEventName !== 'boolean'
     || typeof portalRaw.eventName !== 'string' || (showEventName && !portalRaw.eventName.trim())
     || !EVENT_STATUSES.has(portalRaw.eventStatus as CustomerPortalEventStatus)
@@ -291,6 +292,7 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
     : decodeProductQuickPresetsList(portalRaw.productQuickPresets, message);
   if (!showProductQuickPresets && productQuickPresets.length > 0) throw new Error(message);
   const portal: CustomerPortalInfo = {
+    ...(portalRaw.aiBoothNoteEnabled === undefined ? {} : { aiBoothNoteEnabled: portalRaw.aiBoothNoteEnabled }),
     priorityMode, allowedPriorities, fieldPolicy,
     supportsBoothPriority: portalRaw.allowedPriorities !== undefined,
     ...(portalRaw.chatImagesSupported === undefined ? {} : { chatImagesSupported: portalRaw.chatImagesSupported }),

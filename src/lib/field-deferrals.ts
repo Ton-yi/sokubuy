@@ -7,10 +7,15 @@ import { checkBoothPurchaseDraft, hasCompletedPurchase } from './field-booth-out
 import type { FieldTaskState } from './field-operations.ts';
 import { isAccessLostError } from './field-sync-watermarks.ts';
 
+export const deferralKinds = ['general', 'signing'] as const;
+export type FieldDeferralKind = typeof deferralKinds[number];
+export const deferralKindLabels = { general: '一般滞后', signing: '签名滞后' };
+export type FieldDeferralIcon = 'clock' | 'pen';
 export type FieldDeferralScope = { teamId: string; eventId: string; userId: string };
 export type FieldDeferralAudience = { kind: 'self' } | { kind: 'all' }
   | { kind: 'person'; userId: string } | { kind: 'venue'; venueId: string };
 export type FieldDeferralInput = {
+  deferralKind?: FieldDeferralKind;
   dueAt: string;
   leadMinutes: number;
   messageTemplate: string;
@@ -48,13 +53,14 @@ export function boothDeferralActions(groupId: string, rows: readonly Pick<BoothT
 export function resolvedReminderTaskIds(resolution: FieldDeferralResolution, rows: readonly { taskId: string }[], targetTaskId: string) {
   return new Set(resolution === 'signed' ? [...rows.map(row => row.taskId), targetTaskId] : [targetTaskId]);
 }
-type BoothDeferralIdentity = { taskId: string; boothId?: string; eventDay?: string | null; deferralId?: string; legacy?: boolean };
+type BoothDeferralIdentity = { deferralKind?: FieldDeferralKind; taskId: string; boothId?: string; eventDay?: string | null; deferralId?: string; legacy?: boolean };
 
-export function fieldBoothDeferralIndex<T extends BoothDeferralIdentity>(entries: readonly T[], tasks: readonly BoothTask[]): Map<string, T> {
+export function fieldBoothDeferralIndex<T extends BoothDeferralIdentity>(entries: readonly T[], tasks: readonly BoothTask[], kind?: FieldDeferralKind): Map<string, T> {
   const byTask = new Map(tasks.map(task => [task.taskId, task]));
   const byBooth = new Map<string, T>();
   const indexed = new Map<string, T>();
   for (const entry of entries) {
+    if (kind && (entry.deferralKind ?? 'general') !== kind) continue;
     const source = byTask.get(entry.taskId);
     const booth = entry.boothId ?? source?.eventBoothId;
     const day = entry.eventDay === undefined ? source?.eventDay : entry.eventDay;
@@ -68,6 +74,19 @@ export function fieldBoothDeferralIndex<T extends BoothDeferralIdentity>(entries
     if (entry) indexed.set(task.taskId, entry);
   }
   return indexed;
+}
+
+export function fieldDeferralSummaries(rows: readonly (BoothDeferralIdentity & { dueAt: string })[], tasks: readonly BoothTask[], now: number) {
+  const byTask = new Map(tasks.map(task => [task.taskId, task]));
+  const booths = { general: new Map<string, boolean>(), signing: new Map<string, boolean>() };
+  for (const row of rows) {
+    const source = byTask.get(row.taskId);
+    const key = JSON.stringify([row.eventDay === undefined ? source?.eventDay ?? null : row.eventDay, row.boothId ?? source?.eventBoothId ?? row.taskId]);
+    const bucket = booths[row.deferralKind ?? 'general'];
+    bucket.set(key, Boolean(bucket.get(key)) || Date.parse(row.dueAt) <= now);
+  }
+  const summary = (bucket: Map<string, boolean>) => ({ count: bucket.size, dueCount: [...bucket.values()].filter(Boolean).length });
+  return { general: summary(booths.general), signing: summary(booths.signing) };
 }
 
 export type FieldDeferral = BoothDeferralIdentity & Omit<Required<FieldDeferralInput>, 'expectedRevision'> & {
@@ -98,7 +117,7 @@ export type FieldDeferralSnapshot = FieldDeferralScope & {
   rows: FieldDeferral[];
   outcomes: FieldDeferralOutcome[];
 };
-export type FieldDeferralReminder = { taskId: string; dueAt: string; title: string; body: string };
+export type FieldDeferralReminder = { deferralKind: FieldDeferralKind; taskId: string; dueAt: string; title: string; body: string };
 export type DeferralTimeStep = 5 | 10 | 15;
 
 const minute = 60_000;
@@ -198,7 +217,7 @@ export function fieldDeferralReminder(row: FieldDeferral): FieldDeferralReminder
   const { time } = fieldTokyoDateTime(row.dueAt);
   const values = { booth: row.boothCode, time, lead: String(row.leadMinutes) };
   const body = row.messageTemplate.replace(/\{(booth|time|lead)\}/g, (_match, key: keyof typeof values) => values[key]);
-  return { taskId: row.taskId, dueAt: row.dueAt, title: `${row.boothCode} · 滞后提醒`, body };
+  return { deferralKind: row.deferralKind, taskId: row.taskId, dueAt: row.dueAt, title: `${row.boothCode} · 滞后提醒`, body };
 }
 
 function isDate(value: unknown): value is string {
@@ -208,7 +227,7 @@ function isDate(value: unknown): value is string {
 function isRow(value: unknown): value is FieldDeferral {
   if (!value || typeof value !== 'object') return false;
   const row = value as Partial<FieldDeferral>;
-  return typeof row.taskId === 'string' && uuid.test(row.taskId) && typeof row.recipientId === 'string' && uuid.test(row.recipientId)
+  return (row.deferralKind === undefined || deferralKinds.includes(row.deferralKind)) && typeof row.taskId === 'string' && uuid.test(row.taskId) && typeof row.recipientId === 'string' && uuid.test(row.recipientId)
     && isDate(row.dueAt) && typeof row.revision === 'string' && revisionPattern.test(row.revision) && row.revision !== '0'
     && typeof row.leadMinutes === 'number' && Number.isInteger(row.leadMinutes) && row.leadMinutes >= 0 && row.leadMinutes <= 45 && row.leadMinutes % 5 === 0
     && typeof row.signingNote === 'string' && typeof row.messageTemplate === 'string' && typeof row.canEdit === 'boolean'
@@ -226,7 +245,7 @@ function isAudience(value: unknown): value is FieldDeferralAudience {
 function isOutcome(value: unknown): value is FieldDeferralOutcome {
   if (!value || typeof value !== 'object') return false;
   const row = value as Partial<FieldDeferralOutcome>;
-  return typeof row.taskId === 'string' && uuid.test(row.taskId)
+  return (row.deferralKind === undefined || deferralKinds.includes(row.deferralKind)) && typeof row.taskId === 'string' && uuid.test(row.taskId)
     && (row.resolution === 'signed' || row.resolution === 'cancelled')
     && isDate(row.resolvedAt) && typeof row.signingNote === 'string';
 }
@@ -243,7 +262,8 @@ function decodeSnapshot(value: unknown, scope: FieldDeferralScope): FieldDeferra
     || !Array.isArray(outcomes) || !outcomes.every(isOutcome) || new Set(outcomes.map(row => row.deferralId ?? row.taskId)).size !== outcomes.length) {
     throw new Error('无法核对滞后列表，请刷新重试。');
   }
-  return { ...result, outcomes } as FieldDeferralSnapshot;
+  return { ...result, rows: result.rows.map(row => ({ ...row, deferralKind: row.deferralKind ?? 'general' })),
+    outcomes: outcomes.map(row => ({ ...row, deferralKind: row.deferralKind ?? 'general' })) } as FieldDeferralSnapshot;
 }
 
 class DeferralError extends Error {
@@ -271,14 +291,14 @@ async function bearer(client: SupabaseClient, userId: string, signal?: AbortSign
 
 type Command =
   | { kind: 'schedule'; startsAt: string; endsAt: string; revision: string }
-  | { kind: 'save'; taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; dueAt: string; leadMinutes: number; messageTemplate: string; signingNote: string; revision: string | null; audience: FieldDeferralAudience }
-  | ({ taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; revision: string } & (
+  | { kind: 'save'; deferralKind?: FieldDeferralKind; taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; dueAt: string; leadMinutes: number; messageTemplate: string; signingNote: string; revision: string | null; audience: FieldDeferralAudience }
+  | ({ deferralKind?: FieldDeferralKind; taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; revision: string } & (
     { kind: 'resolve'; resolution: FieldDeferralResolution } |
     { kind: 'resolve_complete'; resolution: 'signed'; taskVersions: Record<string, string> }));
 
 export function boothResolutionCommand(task: BoothTask, resolution: FieldDeferralResolution, revision: string,
-  legacyTaskId?: string, taskVersions?: Record<string, string>): Extract<Command, { kind: 'resolve' | 'resolve_complete' }> {
-  const target = { taskId: task.taskId, boothId: task.eventBoothId, eventDay: task.eventDay ?? null, legacyTaskId, revision };
+  legacyTaskId?: string, taskVersions?: Record<string, string>, deferralKind?: FieldDeferralKind): Extract<Command, { kind: 'resolve' | 'resolve_complete' }> {
+  const target = { ...(deferralKind ? { deferralKind } : {}), taskId: task.taskId, boothId: task.eventBoothId, eventDay: task.eventDay ?? null, legacyTaskId, revision };
   if (resolution === 'cancelled') return { ...target, kind: 'resolve', resolution };
   if (!taskVersions) throw new Error('请先刷新并核对摊位的任务。');
   return { ...target, kind: 'resolve_complete', resolution, taskVersions };
@@ -336,6 +356,7 @@ export function useFieldDeferrals(
   options: {
     enabled?: boolean;
     remindersEnabled?: boolean;
+    dualDeferralEnabled?: boolean;
     polling?: boolean;
     onReminder?: (notice: FieldDeferralReminder) => void;
     onAccessLost?: () => void;
@@ -344,6 +365,7 @@ export function useFieldDeferrals(
   const { teamId, eventId, userId } = scope ?? {};
   const enabled = options.enabled !== false;
   const remindersEnabled = options.remindersEnabled ?? enabled;
+  const dualDeferralEnabled = options.dualDeferralEnabled === true;
   const polling = options.polling !== false;
   const key = teamId && eventId && userId ? `${teamId}:${eventId}:${userId}` : '';
   const [state, setState] = useState<ScopedState>();
@@ -459,6 +481,7 @@ export function useFieldDeferrals(
       setClock(Date.now());
       let next = 60_000;
       for (const row of snapshot!.rows) {
+        if (row.deferralKind === 'signing' && !dualDeferralEnabled) continue;
         const due = Date.parse(row.dueAt);
         const alertAt = due - row.leadMinutes * minute;
         if (due > timestamp) next = Math.min(next, due - timestamp);
@@ -484,7 +507,7 @@ export function useFieldDeferrals(
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [snapshot, key, offset, userId, remindersEnabled, state?.error]);
+  }, [snapshot, key, offset, userId, remindersEnabled, dualDeferralEnabled, state?.error]);
 
   async function mutate(command: Command, target: string) {
     const selected = teamId && eventId && userId ? { teamId, eventId, userId } : undefined;
@@ -521,19 +544,20 @@ export function useFieldDeferrals(
     refresh,
     saveBooth: async (task: BoothTask, input: FieldDeferralInput) => {
       if (!snapshot) throw new Error('正在读取活动时间和滞后列表，请稍后重试。');
-      const existing = fieldBoothDeferralIndex(snapshot.rows, [task]).get(task.taskId);
+      const deferralKind = input.deferralKind ?? 'general';
+      const existing = fieldBoothDeferralIndex(snapshot.rows, [task], deferralKind).get(task.taskId);
       const revision = input.expectedRevision === undefined ? existing?.revision ?? null : input.expectedRevision;
-      const updated = await mutate({ kind: 'save', taskId: task.taskId, boothId: task.eventBoothId, eventDay: task.eventDay ?? null,
+      const updated = await mutate({ kind: 'save', deferralKind, taskId: task.taskId, boothId: task.eventBoothId, eventDay: task.eventDay ?? null,
         legacyTaskId: existing?.legacy ? existing.taskId : undefined, dueAt: input.dueAt, leadMinutes: input.leadMinutes,
         messageTemplate: input.messageTemplate.trim(), signingNote: input.signingNote?.trim() ?? '', revision,
-        audience: input.audience ?? { kind: 'self' } }, task.eventBoothId);
-      return fieldBoothDeferralIndex(updated.rows, [task]).get(task.taskId);
+        audience: input.audience ?? { kind: 'self' } }, JSON.stringify([task.eventBoothId, deferralKind]));
+      return fieldBoothDeferralIndex(updated.rows, [task], deferralKind).get(task.taskId);
     },
-    resolveBooth: async (task: BoothTask, resolution: FieldDeferralResolution, expectedRevision?: string, taskVersions?: Record<string, string>) => {
-      const existing = fieldBoothDeferralIndex(snapshot?.rows ?? [], [task]).get(task.taskId);
+    resolveBooth: async (task: BoothTask, resolution: FieldDeferralResolution, expectedRevision?: string, taskVersions?: Record<string, string>, deferralKind: FieldDeferralKind = 'general') => {
+      const existing = fieldBoothDeferralIndex(snapshot?.rows ?? [], [task], deferralKind).get(task.taskId);
       const revision = expectedRevision ?? existing?.revision;
       if (!revision) throw new Error('这项滞后安排已变更，请重新打开后核对。');
-      await mutate(boothResolutionCommand(task, resolution, revision, existing?.legacy ? existing.taskId : undefined, taskVersions), task.eventBoothId);
+      await mutate(boothResolutionCommand(task, resolution, revision, existing?.legacy ? existing.taskId : undefined, taskVersions, deferralKind), JSON.stringify([task.eventBoothId, deferralKind]));
     },
     saveSchedule: async (startsAt: string, endsAt: string, expectedRevision?: string) => {
       if (!snapshot) throw new Error('正在读取活动时间，请稍后重试。');
