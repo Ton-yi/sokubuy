@@ -384,14 +384,158 @@
 
 .showcase-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 20px; }
 
+/* Roadmap toolbar: expand / collapse every chronicle at once */
+
+.showcase-roadmap-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: -10px;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-glass);
+}
+.showcase-root .showcase-roadmap-bar p { flex: 1 1 280px; min-width: 0; font-size: 13px; line-height: 1.6; color: var(--ui-ink-muted); }
+.showcase-roadmap-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.showcase-roadmap-count { font-size: 12.5px; color: var(--ui-ink-muted); white-space: nowrap; }
+.showcase-roadmap-count b { color: var(--ui-accent-soft-fg); font-weight: 700; }
+.showcase-btn.is-compact { min-height: 40px; padding: 0 14px; font-size: 13.5px; }
+
+/* Per-card disclosure */
+
+.showcase-stage-body.is-open { border-color: var(--ui-accent-soft-border); }
+
+.showcase-chronicle-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  margin-top: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.showcase-chronicle-toggle:hover { background: var(--ui-surface-high); border-color: var(--ui-border-subtle); color: var(--ui-ink); }
+.showcase-chronicle-toggle[aria-expanded="true"] { background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); }
+.showcase-chronicle-toggle:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ui-accent-ring);
+}
+.showcase-chronicle-toggle > svg { flex: none; }
+.showcase-chronicle-toggle > svg:first-child { color: var(--ui-accent-soft-fg); }
+.showcase-chronicle-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.showcase-chronicle-count { flex: none; font-size: 12px; font-weight: 600; color: var(--ui-ink-muted); white-space: nowrap; }
+.showcase-chronicle-toggle[aria-expanded="true"] .showcase-chronicle-count { color: inherit; }
+.showcase-chronicle-chevron { transition: rotate var(--ui-dur-base) var(--ui-ease-snappy); }
+.showcase-chronicle-toggle[aria-expanded="true"] .showcase-chronicle-chevron { rotate: 180deg; }
+
+/* Expanded chronicle panel */
+
+.showcase-chronicle { min-width: 0; padding: 2px 2px 0; animation: showcase-reveal var(--ui-dur-base) var(--ui-ease-snappy); }
+.showcase-chronicle-list { display: grid; }
+.showcase-stage-body .showcase-chronicle-list > li {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--ui-border-hairline);
+  font-size: 13.5px;
+}
+.showcase-stage-body .showcase-chronicle-list > li:first-child { padding-top: 6px; border-top: 0; }
+.showcase-stage-body .showcase-chronicle-list > li:last-child { padding-bottom: 2px; }
+.showcase-chronicle-index { padding-top: 3px; font-size: 11px; font-weight: 700; color: var(--ui-ink-subtle); }
+.showcase-chronicle-list > li > div { display: grid; gap: 5px; justify-items: start; min-width: 0; }
+.showcase-chronicle-tag {
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.showcase-root .showcase-chronicle-list p { max-width: 78ch; font-size: 13.5px; line-height: 1.75; color: var(--ui-ink-secondary); overflow-wrap: anywhere; }
+
+/* Planned roadmap: near-term v0.6 and long-term v0.7+ */
+
+.showcase-plan { display: grid; gap: 16px; min-width: 0; }
+.showcase-plan .showcase-section-head { margin-top: 4px; }
+.showcase-root .showcase-plan-note { font-size: 13px; color: var(--ui-ink-muted); }
+.showcase-timeline.is-plan::before {
+  background: repeating-linear-gradient(to bottom, var(--ui-border-strong) 0 4px, transparent 4px 9px);
+}
+.showcase-stage.is-near .showcase-node { background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); }
+.showcase-stage.is-far .showcase-node { background: var(--ui-surface-lowest); }
+
+.showcase-plan-body { display: grid; gap: 12px; }
+.showcase-stage.is-near .showcase-plan-body { border-color: var(--ui-accent-soft-border); }
+.showcase-stage.is-far .showcase-plan-body { background: var(--ui-surface-glass); box-shadow: none; border-style: dashed; }
+.showcase-stage-title h3 { flex: 1; min-width: 12em; font-size: 17px; }
+
+.showcase-pill.is-plan { background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); }
+.showcase-pill.is-far { background: transparent; border-style: dashed; border-color: var(--ui-border-strong); color: var(--ui-ink-muted); }
+
+.showcase-track-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.showcase-track {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-hairline);
+  border-top: 2px solid var(--ui-accent-soft-border);
+}
+.showcase-stage.is-far .showcase-track { background: transparent; border: 1px dashed var(--ui-border-strong); }
+.showcase-track-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.showcase-track .showcase-icon { width: 32px; height: 32px; }
+.showcase-stage.is-far .showcase-track .showcase-icon { background: var(--ui-surface-low); border-color: var(--ui-border-subtle); color: var(--ui-ink-secondary); }
+.showcase-track-badge {
+  padding: 2px 8px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.showcase-stage.is-far .showcase-track-badge { background: transparent; border-style: dashed; border-color: var(--ui-border-strong); color: var(--ui-ink-secondary); }
+.showcase-track h4 { margin: 0; font-size: 14.5px; line-height: 1.45; font-weight: 650; color: var(--ui-ink); overflow-wrap: anywhere; }
+.showcase-root .showcase-track p { font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+
 /* ---------- Motion ---------- */
 
 @keyframes showcase-march { to { stroke-dashoffset: -20; } }
 @keyframes showcase-pulse { 50% { opacity: 0.35; } }
+@keyframes showcase-reveal { from { opacity: 0; translate: 0 -4px; } }
 
 @media (prefers-reduced-motion: reduce) {
   .showcase-route, .showcase-live i { animation: none; }
   .showcase-cap, .showcase-cap:hover { transition: none; transform: none; }
+  .showcase-chronicle { animation: none; }
+  .showcase-chronicle-toggle, .showcase-chronicle-chevron { transition: none; }
 }
 
 /* ---------- Responsive ---------- */
@@ -426,4 +570,14 @@
   .showcase-floor-head { flex-wrap: wrap; }
   .showcase-actions .showcase-btn { flex: 1 1 auto; }
   .showcase-stack dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+
+  .showcase-timeline { gap: 12px; }
+  .showcase-stage { gap: 10px; }
+  .showcase-stage-title { gap: 6px 10px; }
+  .showcase-stage-title .showcase-pill { order: 0; }
+  .showcase-stage-title h2, .showcase-stage-title h3 { order: 1; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+  .showcase-roadmap-bar { margin-top: -6px; padding: 10px 12px; }
+  .showcase-roadmap-bar-actions { width: 100%; justify-content: space-between; }
+  .showcase-stage-body .showcase-chronicle-list > li { grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 10px 0; }
+  .showcase-track { padding: 12px; }
 }
