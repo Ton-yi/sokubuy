@@ -97,11 +97,16 @@
     0 0 0 3px color-mix(in oklch, var(--ui-warn-fg) 26%, transparent);
 }
 
-/* Structured Filter & Sort Dialog */
+/* Structured Filter & Sort Dialog
+   Column shell: the grab handle (`.field-nav-dialog-grabber`, styled in field-nav-dialog.css) stays pinned
+   on top while only `.field-filter-dialog` scrolls. The backdrop comes from the layer's `::before`, which
+   fades while the panel is dragged. */
 .live-field-task-nav__picker {
   position: absolute;
   inset: auto 0 10px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
   inline-size: min(calc(100% - 24px), 360px);
   max-block-size: calc(100% - 20px);
   padding: 0;
@@ -126,16 +131,19 @@
   }
 }
 
-.field-nav-dialog-layer:has(.live-field-task-nav__picker) {
-  background: var(--ui-scrim);
+/* Author `display: flex` would otherwise beat the UA `dialog:not([open])` rule. */
+.live-field-task-nav__picker:not([open]) {
+  display: none;
 }
 
 .field-filter-dialog {
   display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
   max-block-size: calc(100dvh - var(--live-field-nav-height, 64px) - 36px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 13px 14px 16px;
+  padding: 8px 14px 16px;
   gap: 13px;
   scrollbar-width: none;
 }
@@ -222,9 +230,39 @@
   flex: none;
 }
 
+/* With 滞后 pills the action cluster can reach ~210px of a 308px row. Keep the title on one line beside
+   it and let the hint use the full width below, instead of wrapping into a narrow column. */
+.field-filter-dialog__head:has(.field-filter-deferred-entry) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+
+.field-filter-dialog__head:has(.field-filter-deferred-entry) > .field-filter-dialog__title-group {
+  display: contents;
+}
+
+.field-filter-dialog__head:has(.field-filter-deferred-entry) h2 {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-filter-dialog__head:has(.field-filter-deferred-entry) .field-filter-dialog__hint {
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.field-filter-dialog__head:has(.field-filter-deferred-entry) > .field-filter-dialog__actions {
+  grid-area: 1 / 2;
+}
+
 .live-field-page .live-field-task-nav__picker .field-filter-dialog__reset {
   width: auto;
-  min-height: 30px;
+  min-height: 32px;
   padding: 0 11px;
   border: 1px solid var(--ui-accent-soft-border);
   border-radius: var(--ui-r-pill, 999px);
@@ -250,9 +288,9 @@
 .live-field-page .live-field-task-nav__picker .field-filter-dialog__close {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  min-height: 30px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -348,27 +386,96 @@
   font-weight: 500;
 }
 
+/* 滞后 slot pills in the dialog header (one per kind, icon + count) */
 .live-field-task-nav__picker .field-filter-deferred-entry {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
+  min-width: 40px;
   min-height: 32px;
-  padding: 3px 7px;
-  border: 1px solid var(--ui-outline-soft);
-  border-radius: 99px;
-  background: var(--ui-surface-lowest);
-  color: inherit;
-  font-size: 11px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill, 999px);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--ui-dur-fast) var(--ui-ease-spring),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
+
+.live-field-task-nav__picker .field-filter-deferred-entry > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.live-field-task-nav__picker .field-filter-deferred-entry:is(:hover, :focus-visible) {
+  background: var(--ui-surface-base);
+  border-color: var(--ui-border-strong);
+  color: var(--ui-ink);
+}
+
+.live-field-task-nav__picker .field-filter-deferred-entry:active {
+  transform: scale(var(--ui-press-scale, 0.96));
+}
+
+/* Reminders that are already due. Pulling the border toward the warn ink keeps the edge crisp
+   on both light and dark warn fills. */
 .live-field-task-nav__picker .field-filter-deferred-entry[data-due] {
-  color: var(--ui-warn-fg);
+  border-color: color-mix(in oklch, var(--ui-warn-border) 78%, var(--ui-warn-fg));
   background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
 }
+
+.live-field-task-nav__picker .field-filter-deferred-entry[data-due]:is(:hover, :focus-visible) {
+  background: color-mix(in oklch, var(--ui-warn-bg) 84%, var(--ui-warn-fg));
+  color: var(--ui-warn-fg);
+}
+
+/* The list is currently filtered to this slot (takes precedence over the due state). */
 .live-field-task-nav__picker .field-filter-deferred-entry[aria-pressed='true'] {
   border-color: var(--ui-accent);
-  color: var(--ui-accent-fg);
   background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--ui-accent-fg) 22%, transparent),
+    0 2px 6px -2px var(--ui-accent-ring);
+}
+
+.live-field-task-nav__picker .field-filter-deferred-entry[aria-pressed='true']:is(:hover, :focus-visible) {
+  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-hover);
+  color: var(--ui-accent-fg);
+}
+
+/* 360–380px phones: the cluster can hold 重置 + two pills + close, so trim padding and gaps. */
+@media (max-width: 380px) {
+  .field-filter-dialog {
+    padding-inline: 12px;
+  }
+
+  .field-filter-dialog__actions {
+    gap: 3px;
+  }
+
+  .live-field-page .live-field-task-nav__picker .field-filter-dialog__reset {
+    padding: 0 9px;
+  }
+
+  .live-field-task-nav__picker .field-filter-deferred-entry {
+    gap: 2px;
+    min-width: 38px;
+    padding: 0 7px 0 6px;
+  }
 }
 
 /* Status 3-column pill grid */

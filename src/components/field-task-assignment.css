@@ -1,0 +1,426 @@
+/* 指派摊位面板（FieldTaskAssignment）
+   平铺成员列表 + 顶部摘要／快捷操作 + 底部主保存按钮。
+   颜色全部取自 OKLCH 语义令牌，四主题色（松绿／晴空蓝／暖陶／靛蓝）与深浅色自动适配。 */
+
+.field-assign-panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ---- 顶部摘要与快捷操作 ---------------------------------------------- */
+
+.field-assign-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.field-assign-summary {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 7.5em;
+  min-width: 0;
+}
+
+.field-assign-summary strong {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.field-assign-summary small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.field-assign-summary small[data-pending] {
+  color: var(--ui-accent-soft-fg);
+}
+
+.field-assign-summary small[data-pending]::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.field-assign-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.field-assign-quick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+.field-assign-quick[data-variant='self'] {
+  color: var(--ui-accent-soft-fg);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.field-assign-quick:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale, 0.97));
+}
+
+/* 已唯一指派给自己：柔和已选态，而不是灰掉的禁用态 */
+.field-assign-quick[data-active] {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  opacity: 1;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .field-assign-quick:hover:not(:disabled) {
+    background: var(--ui-surface-base);
+    color: var(--ui-ink);
+  }
+
+  .field-assign-quick[data-variant='self']:hover:not(:disabled) {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+}
+
+/* ---- 成员平铺列表 ------------------------------------------------------ */
+
+.field-assign-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.field-assign-list > li {
+  min-width: 0;
+}
+
+.field-assign-member {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 9px 14px 9px 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+/* 真实复选框铺满整行：键盘、读屏和触控命中都落在同一个控件上，视觉由行与勾选徽章表达 */
+.field-assign-member > input[type='checkbox'] {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  box-shadow: none;
+  opacity: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: inherit;
+}
+
+.field-assign-member[data-selected] {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.field-assign-member:active {
+  transform: scale(var(--ui-press-scale, 0.98));
+}
+
+.field-assign-member:has(> input:focus-visible) {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ui-accent-ring);
+}
+
+.field-assign-member:has(> input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.field-assign-member:has(> input:disabled):active {
+  transform: none;
+}
+
+@media (hover: hover) {
+  .field-assign-member:hover {
+    background: var(--ui-surface-base);
+    border-color: var(--ui-border-subtle);
+  }
+
+  .field-assign-member[data-selected]:hover {
+    background: var(--ui-accent-soft-hover);
+    border-color: var(--ui-accent-soft-border);
+  }
+}
+
+/* 头像：真图或柔和首字徽章，选中时以强调色细环呼应 */
+.field-assign-avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ui-surface-high);
+  box-shadow: 0 0 0 1px var(--ui-border-hairline);
+  outline: 1.5px solid transparent;
+  outline-offset: 2px;
+  transition:
+    outline-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.field-assign-avatar[data-initial] {
+  background: var(--ui-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
+}
+
+.field-assign-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+}
+
+.field-assign-initial {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ui-accent-soft-fg);
+}
+
+.field-assign-member[data-selected] .field-assign-avatar {
+  outline-color: var(--ui-accent);
+}
+
+.field-assign-member[data-selected] .field-assign-avatar[data-initial] {
+  background: var(--ui-surface-lowest);
+}
+
+.field-assign-member-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field-assign-member-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: normal;
+  color: var(--ui-ink);
+}
+
+.field-assign-member[data-selected] .field-assign-member-name {
+  color: var(--ui-accent-soft-fg);
+}
+
+.field-assign-self {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.field-assign-member[data-selected] .field-assign-self {
+  background: var(--ui-surface-lowest);
+}
+
+/* 圆角勾选徽章 */
+.field-assign-check {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ui-border-strong);
+  border-radius: max(6px, calc(var(--ui-r-sm) / 2));
+  background: var(--ui-surface-lowest);
+  color: var(--ui-accent-fg);
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.field-assign-check svg {
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+.field-assign-member[data-selected] .field-assign-check {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+}
+
+.field-assign-member[data-selected] .field-assign-check svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ---- 空状态 ------------------------------------------------------------ */
+
+.field-assign-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 18px 14px;
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.field-assign-empty svg {
+  color: var(--ui-ink-subtle);
+}
+
+/* ---- 主保存按钮 -------------------------------------------------------- */
+
+.field-assign-panel .field-assign-save {
+  margin-top: 2px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--ui-cta-shadow);
+  touch-action: manipulation;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+.field-assign-panel .field-assign-save:disabled {
+  box-shadow: none;
+}
+
+.field-assign-panel .field-assign-save:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale, 0.98));
+}
+
+/* ---- 窄屏（≤360px）收紧间距 --------------------------------------------- */
+
+@media (max-width: 360px) {
+  .field-assign-quick { padding: 0 10px; }
+  .field-assign-member { gap: 10px; padding-inline: 9px 12px; }
+}
+
+/* ---- 无障碍：减弱动效与强制色 ------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .field-assign-quick,
+  .field-assign-member,
+  .field-assign-avatar,
+  .field-assign-check,
+  .field-assign-check svg,
+  .field-assign-panel .field-assign-save {
+    transition: none;
+  }
+
+  .field-assign-quick:active:not(:disabled),
+  .field-assign-member:active,
+  .field-assign-panel .field-assign-save:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .field-assign-member[data-selected] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .field-assign-member[data-selected] .field-assign-check {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+}

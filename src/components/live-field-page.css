@@ -432,7 +432,6 @@ body.field-document-lock {
 .live-field-detail-actions button { display:inline-flex; align-items:center; gap:6px; }
 .live-field-detail-defer { padding:12px; border:1px solid var(--ui-border-subtle); border-radius:12px; }
 .live-field-detail-defer summary { min-height:34px; cursor:pointer; font-weight:600; }
-.live-field-assignment .live-field-form { padding-top:8px; }
 .live-field-reminders { margin-top:16px; }
 .live-field-reminders h3 { margin:0; font-size:14px; }
 .live-field-reminders article { cursor:default; }

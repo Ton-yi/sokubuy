@@ -3,7 +3,9 @@ import { Copy, RotateCw, Trash2 } from 'lucide-react';
 import type { CellShape } from '../domain/map-batch.ts';
 import type { Rect, SplitNumbering } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
+import { INLINE_DELETE_CONFIRM_TIMEOUT_MS } from '../lib/inline-confirm.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
+import { useInlineConfirm } from './useInlineConfirm.ts';
 import './booth-edit-form.css';
 
 export type BoothEditDraft = {
@@ -54,6 +56,16 @@ export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', di
   formRef, prefixRef, onChange, onCopy, onRotate, onAskDelete, onCancelDelete, onDelete, onKeyDown }: Props) {
   const id = useId();
   const historyGroups = useRef(new Map<string, string>());
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+  const deleteConfirm = useInlineConfirm({
+    disabled: Boolean(disabled),
+    timeoutMs: INLINE_DELETE_CONFIRM_TIMEOUT_MS,
+    controlledArmed: confirmDelete,
+    onArm: onAskDelete,
+    onDisarm: onCancelDelete,
+    onConfirm: onDelete,
+    targetRef: deleteButtonRef,
+  });
 
   function startGroup(field: string): string {
     const group = operationId();
@@ -122,17 +134,31 @@ export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', di
       })}
     </fieldset>
     {error && <p className="environment-error" role="alert">{error}</p>}
-    {confirmDelete ? <div className="booth-edit-delete-confirm">
-      <p className="map-editor-note">从当前地图移除 {boothLabel ?? '这个摊位'}？</p>
-      <div className="booth-edit-actions">
-        <button type="button" className="booth-edit-delete booth-edit-delete-confirm-button" aria-label="确认删除" title="确认删除" disabled={disabled} onClick={onDelete}><Trash2 size={16} /></button>
-        <button type="button" className="text-button" disabled={disabled} onClick={onCancelDelete}>取消</button>
-      </div>
-    </div> : <div className="booth-edit-actions">
+    <div className="booth-edit-actions">
       <button type="button" className="text-button booth-edit-copy" disabled={disabled || !canCopy} onClick={onCopy}><Copy size={15} />就近复制格子</button>
       {onRotate && <button type="button" className="booth-edit-rotate" aria-label="顺时针旋转 90°" title="顺时针旋转 90°"
         disabled={disabled || Boolean(error)} onClick={onRotate}><RotateCw size={16} aria-hidden="true" /></button>}
-      <button type="button" className="booth-edit-delete" aria-label="删除摊位" title="删除摊位" disabled={disabled} onClick={onAskDelete}><Trash2 size={16} /></button>
-    </div>}
+      <button
+        ref={deleteButtonRef}
+        type="button"
+        className={deleteConfirm.armed ? 'booth-edit-delete booth-edit-delete-confirm-button' : 'booth-edit-delete'}
+        data-confirm-delete={deleteConfirm.armed ? 'true' : undefined}
+        aria-label={deleteConfirm.armed ? '确认删除' : '删除摊位'}
+        title={deleteConfirm.armed ? `再次点击从当前地图移除 ${boothLabel ?? '这个摊位'}` : '删除摊位'}
+        disabled={disabled}
+        onBlur={deleteConfirm.disarm}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && deleteConfirm.armed) {
+            event.preventDefault();
+            event.stopPropagation();
+            deleteConfirm.disarm();
+          }
+        }}
+        onClick={deleteConfirm.press}
+      >
+        <Trash2 size={15} aria-hidden="true" />
+        {deleteConfirm.armed && <span>确认删除</span>}
+      </button>
+    </div>
   </form>;
 }

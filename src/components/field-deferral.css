@@ -13,19 +13,43 @@
 .field-deferral-heading .field-icon-button, .field-deferral-recipients .field-icon-button { min-width: 40px; min-height: 40px; }
 .field-deferral-clock-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .field-deferral-wheel { border: 0; padding: 0; margin: 0; min-width: 0; flex: 1; }
-.field-deferral-confirm-stack { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.field-deferral-confirm-stack { display: flex; flex-direction: column; justify-content: center; gap: 6px; flex: none; min-width: 0; }
+/* 一般 keeps the solid accent; in dual mode 签名 switches to the soft tonal container, so the pair reads
+   as two distinct targets in every theme. The 1px transparent border keeps both kinds the same size. */
 .field-deferral-confirm {
-  min-width: 48px; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2px; padding: 6px; background: var(--ui-accent); color: var(--ui-accent-fg);
-  border: none; border-radius: var(--ui-r-sm); font-size: 11px;
-  touch-action: pan-y; user-select: none; -webkit-touch-callout: none;
+  min-width: 52px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; padding: 6px 8px; background: var(--ui-accent); color: var(--ui-accent-fg);
+  border: 1px solid transparent; border-radius: var(--ui-r-sm);
+  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--ui-accent-fg) 18%, transparent), 0 2px 8px -4px var(--ui-accent-ring);
+  font-size: 11.5px; font-weight: 650; line-height: 1.15; letter-spacing: .02em; white-space: nowrap;
+  touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  transition: transform var(--ui-dur-fast, 140ms) var(--ui-ease-spring, ease), background-color var(--ui-dur-fast, 140ms) ease,
+    border-color var(--ui-dur-fast, 140ms) ease, box-shadow var(--ui-dur-fast, 140ms) ease;
 }
-.field-deferral-confirm:disabled { opacity: .48; }
+.field-deferral-confirm > svg { flex: none; }
+.field-deferral-confirm[data-dual][data-deferral-kind='signing'] {
+  background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); border-color: var(--ui-accent-soft-border); box-shadow: none;
+}
+@media (hover: hover) {
+  .field-deferral-confirm:not(:disabled):hover { background: var(--ui-accent-hover); }
+  .field-deferral-confirm[data-dual][data-deferral-kind='signing']:not(:disabled):hover { background: var(--ui-accent-soft-hover); }
+}
+.field-deferral-confirm:not(:disabled):active { transform: scale(.96); }
+/* Marks which slot the open recipient chooser will save. */
+.field-deferral-confirm[aria-expanded='true']:not(:disabled) { box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.field-deferral-confirm:disabled { opacity: .48; box-shadow: none; }
 .field-deferral-help { color: var(--field-muted, var(--ui-ink-muted)); font-size: 11px; line-height: 1.5; }
 .field-deferral-invalid { color: var(--ui-danger-fg); }
 .field-deferral-outcome { color: var(--field-muted, var(--ui-ink-muted)); font-size: 12px; line-height: 1.5; }
 .field-deferral-resolution { display: flex; flex-wrap: wrap; gap: 8px; }
 .field-deferral-resolution button { min-height: 44px; }
+.field-deferral-resolution button[aria-pressed] {
+  min-height: 36px; padding: 0 12px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill, 999px);
+  background: var(--ui-surface-lowest); color: var(--ui-ink-secondary); font-size: 12px; font-weight: 600;
+}
+.field-deferral-resolution button[aria-pressed='true'] {
+  border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+}
 .field-deferral-note, .field-event-schedule label { font-size: 12px; }
 .field-deferral-picker :is(input, textarea), .field-event-schedule input { font-size: 16px; min-width: 0; }
 .field-deferral-recipients {
@@ -52,7 +76,25 @@
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 .field-deferral-picker[data-compact] .field-wheel-options { --wheel-peek: 12px; }
-.field-deferral-picker[data-compact] .field-deferral-confirm { min-width: 44px; min-height: 44px; }
+.field-deferral-picker[data-compact] .field-deferral-confirm { min-width: 44px; min-height: 44px; padding: 4px 6px; }
+/* Dual slots on the swipe rail. The card is 76px tall and clips its rail, so two stacked 44px tiles cannot fit.
+   Instead the pair spans the wheel *and* the status line, splitting the full rail height into two wide
+   icon + label rows (≈32px each at the 76px minimum, taller on taller cards). */
+.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: 5px; row-gap: 2px;
+}
+.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) > * { grid-column: 1 / -1; }
+.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) > .field-deferral-clock-row { display: contents; }
+.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) .field-deferral-wheel { grid-area: 1 / 1; align-self: center; }
+.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) > .field-deferral-help { grid-area: 2 / 1; }
+.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) .field-deferral-confirm-stack {
+  grid-area: 1 / 2 / -1 / 3; align-self: stretch; gap: 3px;
+}
+.field-deferral-picker[data-compact] .field-deferral-confirm[data-dual] {
+  flex: 1 1 0; flex-direction: row; gap: 3px; min-width: 60px; min-height: 28px; padding: 0 7px;
+}
+.field-deferral-picker[data-compact] .field-deferral-confirm[data-dual] > svg { width: 15px; height: 15px; }
 .field-deferral-picker[data-compact] .field-deferral-help,
 .field-deferral-recipient-error {
   min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.2;
@@ -82,13 +124,19 @@
   width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr);
 }
 .field-deferral-picker:not([data-compact]) .field-deferral-clock-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; column-gap: 10px;
+}
+/* Skip the wheel label (same 11px line box + the wheel's 3px gap) so the confirm column covers exactly the
+   scrolling window: one button sits beside the selected row, and a pair splits the window evenly. */
+.field-deferral-picker:not([data-compact]) .field-deferral-confirm-stack {
+  font-size: 11px; padding-block-start: 18px; padding-block-start: calc(1lh + 3px);
 }
 .field-deferral-picker:not([data-compact]) .field-time-wheels {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%;
 }
 .field-deferral-picker:not([data-compact]) .field-wheel { min-width: 0; }
-.field-deferral-picker:not([data-compact]) .field-deferral-confirm { align-self: end; min-height: 48px; }
+.field-deferral-picker:not([data-compact]) .field-deferral-confirm { min-width: 56px; }
+.field-deferral-picker:not([data-compact]) .field-deferral-confirm[data-dual] { flex: 1 1 0; min-height: 46px; }
 .field-deferral-note, .field-deferral-note textarea, .field-deferral-recipients { min-width: 0; width: 100%; }
 .field-deferral-note textarea { resize: vertical; }
 .field-detail-sections .live-field-detail-defer .field-deferral-picker {
@@ -106,4 +154,6 @@
 .field-sheet:has(.field-deferral-disclosure[data-moving]) { overflow-anchor: none; }
 @media (prefers-reduced-motion: reduce) {
   .field-deferral-disclosure > button svg { transition: none; }
+  .field-deferral-confirm { transition: none; }
+  .field-deferral-confirm:not(:disabled):active { transform: none; opacity: .86; }
 }

@@ -3,6 +3,7 @@ import type { DemandPriority } from '../domain/priority.ts';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ExternalLink, MoreHorizontal, X, type LucideIcon } from 'lucide-react';
 import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { INLINE_DELETE_CONFIRM_TIMEOUT_MS, stepInlineConfirm } from '../lib/inline-confirm.ts';
 import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
@@ -16,17 +17,44 @@ export type FieldDetailHeaderOptions = {
   onOpenTitleLink?: (url: string) => void;
   /** Focuses the map on this booth when the title's booth identity is tapped. */
   onLocateBooth?: () => void;
-  actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean; title?: string }[];
+  actions: readonly {
+    label: string;
+    icon: LucideIcon;
+    onSelect: (trigger: HTMLButtonElement) => void;
+    disabled?: boolean;
+    title?: string;
+    confirmLabel?: string;
+    tone?: 'danger';
+  }[];
 };
 
 export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, onLocateBooth, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
   title: string; titleId: string; onClose: () => void; closeLabel: string; anchorMenu: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [armedAction, setArmedAction] = useState<string | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const items = useRef<HTMLDivElement>(null);
+
+  function closeMenu() {
+    setOpen(false);
+    setArmedAction(null);
+  }
+
+  const armedTarget = armedAction ? actions.find(action => action.label === armedAction) : undefined;
+  const armedValid = Boolean(armedTarget?.confirmLabel && !armedTarget.disabled);
+
+  useEffect(() => {
+    if (!open || !armedAction) return;
+    if (!armedValid) {
+      setArmedAction(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setArmedAction(null), INLINE_DELETE_CONFIRM_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, armedAction, armedValid]);
   useLayoutEffect(() => {
     const popup = items.current;
     const button = trigger.current;
@@ -71,7 +99,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
   useEffect(() => {
     if (!open) return;
     const closeOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpen(false);
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) closeMenu();
     };
     document.addEventListener('pointerdown', closeOutside);
     return () => document.removeEventListener('pointerdown', closeOutside);
@@ -133,28 +161,44 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
         }}>{title}</button> : title}
     </h2>
     {actions.length > 0 && <div className="field-detail-menu" ref={menu} data-no-swipe
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) closeMenu(); }}
       onKeyDown={event => {
         if (event.key === 'Escape' && open) {
           event.preventDefault();
           event.stopPropagation();
-          setOpen(false);
+          closeMenu();
           trigger.current?.focus();
         }
       }}>
       <button type="button" ref={trigger} className="field-detail-more" aria-label="更多操作"
-        aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen(previous => !previous)}>
+        aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => {
+          setArmedAction(null);
+          setOpen(previous => !previous);
+        }}>
         <MoreHorizontal size={18} />
       </button>
       {open && <div id={menuId} ref={items} popover={anchorMenu ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label="更多操作">
-        {actions.map(({ label, icon: Icon, onSelect, disabled, title }) => <button type="button" key={label} disabled={disabled} title={title}
-          onClick={() => {
-            setOpen(false);
-            if (trigger.current) {
-              trigger.current.focus({ preventScroll: true });
-              onSelect(trigger.current);
-            }
-          }}><Icon size={17} aria-hidden="true" />{label}</button>)}
+        {actions.map(({ label, icon: Icon, onSelect, disabled, title, confirmLabel, tone }) => {
+          const armed = Boolean(confirmLabel && armedAction === label);
+          return <button type="button" key={label} disabled={disabled} title={title}
+            data-tone={tone}
+            data-confirm-armed={armed ? 'true' : undefined}
+            onBlur={() => { if (armed) setArmedAction(null); }}
+            onClick={() => {
+              if (confirmLabel) {
+                const step = stepInlineConfirm(armed, Boolean(disabled));
+                if (!step.execute) {
+                  setArmedAction(step.nextArmed ? label : null);
+                  return;
+                }
+              }
+              closeMenu();
+              if (trigger.current) {
+                trigger.current.focus({ preventScroll: true });
+                onSelect(trigger.current);
+              }
+            }}><Icon size={17} aria-hidden="true" />{armed ? confirmLabel : label}</button>;
+        })}
       </div>}
     </div>}
   </header>;

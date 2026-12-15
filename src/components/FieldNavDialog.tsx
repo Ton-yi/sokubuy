@@ -1,5 +1,6 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
+import { attachFieldNavDialogSwipe } from '../lib/field-nav-dialog-swipe.ts';
 import { handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
 import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import './field-nav-dialog.css';
@@ -23,6 +24,7 @@ export default function FieldNavDialog({ title, className, children, onDismiss }
   const setDialogs = scope?.setDialogs;
   const foreground = !scope || scope.active === id;
   const page = scope?.page.current ?? document.body;
+  const layer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDialogElement>(null);
   const opener = useRef<Element | null>(null);
   const dismiss = useRef(onDismiss);
@@ -37,6 +39,9 @@ export default function FieldNavDialog({ title, className, children, onDismiss }
     if (!foreground) return;
     const surface = panel.current;
     if (!surface) return;
+    const detachSwipe = attachFieldNavDialogSwipe(surface, layer.current, {
+      onDismiss: () => dismiss.current(),
+    });
     const navigation = page.querySelector<HTMLElement>('.live-field-nav');
     const previous = opener.current;
     let pressedNav = false;
@@ -51,6 +56,7 @@ export default function FieldNavDialog({ title, className, children, onDismiss }
     document.addEventListener('keydown', key);
     (surface.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled)') ?? surface).focus({ preventScroll: true });
     return () => {
+      detachSwipe();
       navigation?.removeEventListener('pointerdown', press, true);
       navigation?.removeEventListener('click', select, true);
       document.removeEventListener('keydown', key);
@@ -62,8 +68,9 @@ export default function FieldNavDialog({ title, className, children, onDismiss }
     };
   }, [page, foreground]);
 
-  return createPortal(<div className="field-nav-dialog-layer" hidden={!foreground} inert={!foreground} {...backdrop}>
+  return createPortal(<div ref={layer} className="field-nav-dialog-layer" hidden={!foreground} inert={!foreground} {...backdrop}>
     <dialog open={foreground} data-field-navigation-dialog ref={panel} className={className} aria-label={title}>
+      <div className="field-nav-dialog-grabber" data-nav-dialog-grabber="" aria-hidden="true"><span /></div>
       {children}
     </dialog>
   </div>, page);

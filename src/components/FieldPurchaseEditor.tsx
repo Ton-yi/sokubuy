@@ -1,11 +1,13 @@
 import { fieldInteger, fieldMoney } from '../lib/field-money.ts';
 export { fieldInteger, fieldMoney };
 import { useRef, useState, type FormEvent } from 'react';
+import { Check, Eraser, UserRoundCheck, UsersRound } from 'lucide-react';
 import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import { suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import type { FieldOperation, FieldTaskState } from '../lib/field-operations.ts';
 import type { PurchaseDraft, PurchaseDraftInput } from '../lib/field-purchase-recovery.ts';
 import { useAssigneeSelection } from './useAssigneeSelection.ts';
+import './field-task-assignment.css';
 
 export { suggestedPurchasePrice };
 
@@ -180,24 +182,85 @@ export function FieldPartialCompletion({ task, state, busy, recovery, onSave }: 
   </form>;
 }
 
-export function FieldTaskAssignment({ state, members, busy, onSave }: {
+export type FieldTaskAssignmentMember = {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+};
+
+function FieldAssignAvatar({ name, url }: { name: string; url?: string }) {
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const showImage = Boolean(url) && failedUrl !== url;
+  return <span className="field-assign-avatar" aria-hidden="true" data-initial={showImage ? undefined : ''}>
+    {showImage
+      ? <img src={url} alt="" loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(url)} />
+      : <span className="field-assign-initial">{Array.from(name.trim())[0] ?? '？'}</span>}
+  </span>;
+}
+
+export function FieldTaskAssignment({ state, members, currentUserId, avatarUrls, busy, onSave }: {
   state: FieldTaskState;
-  members: readonly { id: string; name: string }[];
+  members: readonly FieldTaskAssignmentMember[];
+  currentUserId?: string;
+  avatarUrls?: ReadonlyMap<string, string>;
   busy: boolean;
   onSave: (command: Extract<FieldOperation, { type: 'assign' }>) => void;
 }) {
   const initial = state.assigneeIds ?? [];
-  const { selected, changed, toggle } = useAssigneeSelection(initial);
-  return <details className="live-field-detail-defer live-field-assignment">
-    <summary>指派任务{initial.length > 0 && ` · ${initial.length} 人`}</summary>
-    <div className="live-field-form">
-      {members.map(member => <label className="live-field-inline" key={member.id}>
-        <input type="checkbox" checked={selected.has(member.id)} disabled={busy}
-          onChange={event => toggle(member.id, event.currentTarget.checked)} />{member.name}
-      </label>)}
-      {members.length === 0 && <p className="field-notice">暂时没有可选的当天成员。</p>}
-      <button type="button" className="secondary" disabled={busy || !changed} onClick={() =>
-        onSave({ type: 'assign', taskId: state.taskId, version: state.version, assigneeIds: [...selected].sort() })}>保存指派</button>
-    </div>
-  </details>;
+  const { selected, changed, toggle, replace } = useAssigneeSelection(initial);
+  const selfId = currentUserId && members.some(member => member.id === currentUserId) ? currentUserId : undefined;
+  const onlySelf = selfId !== undefined && selected.size === 1 && selected.has(selfId);
+  const offRoster = [...selected].filter(id => !members.some(member => member.id === id)).length;
+  const hint = [
+    changed ? `${initial.length > 0 ? `原 ${initial.length} 人` : '原未指派'} · 待保存`
+      : members.length > 0 ? `当天成员 ${members.length} 人` : '',
+    offRoster > 0 ? `含 ${offRoster} 人不在当天名单` : '',
+  ].filter(Boolean).join(' · ');
+  const saveLabel = busy ? '正在保存…' : !changed ? '保存指派'
+    : selected.size > 0 ? `保存指派（${selected.size} 人）` : '保存指派（清空）';
+
+  return <section className="field-assign-panel" aria-label="指派摊位" aria-busy={busy || undefined}>
+    <header className="field-assign-head">
+      <div className="field-assign-summary" aria-live="polite">
+        <strong>{selected.size > 0 ? `已选 ${selected.size} 人` : '未指派'}</strong>
+        {hint && <small data-pending={changed || undefined}>{hint}</small>}
+      </div>
+      {(selfId || members.length > 0 || initial.length > 0 || selected.size > 0) && <div className="field-assign-quick-actions">
+        {selfId && <button type="button" className="field-assign-quick" data-variant="self" data-active={onlySelf || undefined}
+          disabled={busy || onlySelf} onClick={() => replace([selfId])}>
+          {onlySelf ? <Check size={15} strokeWidth={2.75} aria-hidden="true" /> : <UserRoundCheck size={15} aria-hidden="true" />}
+          指派给自己
+        </button>}
+        {(members.length > 0 || initial.length > 0 || selected.size > 0) && <button type="button" className="field-assign-quick" data-variant="clear"
+          disabled={busy || selected.size === 0} onClick={() => replace([])}>
+          <Eraser size={15} aria-hidden="true" />清空指派
+        </button>}
+      </div>}
+    </header>
+    {members.length > 0
+      ? <ul className="field-assign-list" aria-label="当天成员">
+        {members.map(member => {
+          const checked = selected.has(member.id);
+          const self = member.id === currentUserId;
+          return <li key={member.id}>
+            <label className="field-assign-member" data-selected={checked || undefined} data-self={self || undefined}>
+              <input type="checkbox" checked={checked} disabled={busy}
+                onChange={event => toggle(member.id, event.currentTarget.checked)} />
+              <FieldAssignAvatar name={member.name} url={member.avatarUrl ?? avatarUrls?.get(member.id)} />
+              <span className="field-assign-member-label">
+                <span className="field-assign-member-name">{member.name}</span>
+                {self && <span className="field-assign-self">我</span>}
+              </span>
+              <span className="field-assign-check" aria-hidden="true"><Check size={15} strokeWidth={3} /></span>
+            </label>
+          </li>;
+        })}
+      </ul>
+      : <p className="field-assign-empty"><UsersRound size={18} aria-hidden="true" />暂时没有可选的当天成员。</p>}
+    <button type="button" className="field-primary field-assign-save" disabled={busy || !changed} onClick={() =>
+      onSave({ type: 'assign', taskId: state.taskId, version: state.version, assigneeIds: [...selected].sort() })}>
+      {saveLabel}
+    </button>
+  </section>;
 }
