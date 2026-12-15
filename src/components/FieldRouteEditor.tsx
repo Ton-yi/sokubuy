@@ -1,9 +1,22 @@
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, GripVertical, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import type { EventPriorityMode } from '../domain/priority.ts';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
+import {
+  activateRouteDragHold,
+  cancelRouteDragSession,
+  createRouteDragSession,
+  endRouteDragPointer,
+  moveRouteDragPointer,
+  notifyRouteListNativeScroll,
+  startRouteDragPointer,
+  type RouteDragSession,
+  type RouteRowRect,
+} from '../lib/field-route-drag.ts';
+import { resolveRouteStopPriority } from '../lib/field-todo-sort.ts';
 import { buildFieldImageGallery, useFieldImageSource } from '../lib/field-image-gallery.ts';
 import { filterFieldMapBooths } from '../lib/field-map-search.ts';
 import { pruneRouteSelection, toggleRouteSelection, type SelectionExitOrigin } from '../lib/field-selection.ts';
@@ -20,6 +33,7 @@ import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { classifyTaskCardSwipe, taskCardSwipeIntent } from '../lib/swipe.ts';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
 import { FieldRouteArrowPreview, FieldRouteArrowStyleEditor } from './FieldRouteArrowSettings.tsx';
+import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { FieldSearchBox } from './FieldTaskSearch.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './live-field-task-card.css';
@@ -27,9 +41,13 @@ import './field-route-editor.css';
 
 type ImageKind = 'catalog' | 'booth';
 type Point = { x: number; y: number };
-type RouteDrag = { ids: ReadonlySet<string>; before?: string; targeted?: true; point: Point; name: string };
+// `touch` marks a finger drag (shows the two-finger hint); `scrolling` is set
+// while a second finger is scrolling the list under the held stop.
+type RouteDrag = { ids: ReadonlySet<string>; before?: string; targeted?: true; point: Point; name: string; touch?: true; scrolling?: true };
 type EditorProps = {
   draft: FieldRouteDraft;
+  // Event priority mode; 'off' hides the per-stop priority pill.
+  priorityMode?: EventPriorityMode;
   maps: readonly EventMapRow[];
   groups: readonly FieldBoothTodo[];
   scope: FieldTaskLocationScope;
@@ -224,6 +242,27 @@ type RoutePress = {
   moved: boolean;
 };
 
+const routeDragHoldMs = 520;
+const windowTouchCapture: AddEventListenerOptions = { capture: true, passive: false };
+
+function measureRouteRows(rows: readonly HTMLElement[]): RouteRowRect[] {
+  return rows.map(row => {
+    const rect = row.getBoundingClientRect();
+    return { top: rect.top, height: rect.height };
+  });
+}
+
+/**
+ * Long-press drag for route stops, driven by the pure `field-route-drag` state
+ * machine so native list scrolling and drag can never be live at once:
+ * - while the hold is pending, any native scroll of `.field-main` (or a move
+ *   past the scroll slop) moves the session to `scrolling` and kills the timer;
+ * - once dragging, the list opts out of native panning (`data-dragging`), the
+ *   holding finger owns the drop slot, and a second finger scrolls the list
+ *   manually so the slot is re-measured against the scrolled rows at once.
+ * Horizontal swipe (enter/leave multi-select), multi-select block drag,
+ * keyboard reordering and the selection-exit touch guard are unchanged.
+ */
 function useRouteDrag(options: DragHandling) {
   const latest = useRef(options);
   const beginBodyDrag = useRef<(target: HTMLElement) => void>(undefined);
@@ -234,12 +273,21 @@ function useRouteDrag(options: DragHandling) {
     const root = list.current;
     if (!root) return;
     const scroller = root.closest<HTMLElement>('.field-main');
+    const scrollHost = scroller ?? (document.scrollingElement as HTMLElement | null);
+    const nativeScrollTarget: EventTarget = scroller ?? window;
     const toolbar = root.closest('.field-route-editor')?.querySelector('.field-route-editor__toolbar');
     let press: RoutePress | undefined;
+    let session: RouteDragSession = createRouteDragSession();
     let frame = 0;
     let suppressClickUntil = 0;
+    let windowTouchAttached = false;
+    let lastSync: { y: number; scrollTop: number } | undefined;
 
     function cancel() {
+      session = cancelRouteDragSession(session);
+      lastSync = undefined;
+      detachWindowTouch();
+      delete root!.dataset.dragging;
       if (!press) return;
       if (press.phase !== 'waiting') suppressClickUntil = performance.now() + 500;
       clearTimeout(press.timer);
@@ -258,9 +306,18 @@ function useRouteDrag(options: DragHandling) {
       suppressClickUntil = 0;
       const next: RoutePress = { kind, pointerType, id, boothId, row, start: { x, y }, point: { x, y }, at, phase: 'waiting', moved: false };
       press = next;
-      // The body resolves taps and holds together while it is selecting.
+      const rows = Array.from(root.querySelectorAll<HTMLElement>('[data-route-stop]'));
+      const rect = row.getBoundingClientRect();
+      session = startRouteDragPointer(session, {
+        pointerId: id, index: Math.max(0, rows.indexOf(row)), x, y,
+        rowTop: rect.top, rowHeight: rect.height, itemCount: latest.current.stops.length,
+      });
+      // Nothing to reorder (single stop): the press only serves swipes.
+      if (session.phase !== 'pending') return;
+      // The body resolves taps and holds together while it is selecting; its
+      // hold still goes through beginDrag, so the session gates it too.
       if (latest.current.selecting && target.closest('.live-field-task__body')) return;
-      next.timer = setTimeout(() => beginDrag(next), 520);
+      next.timer = setTimeout(() => beginDrag(next), routeDragHoldMs);
     }
 
     function beginDrag(next: RoutePress) {
@@ -269,9 +326,20 @@ function useRouteDrag(options: DragHandling) {
       const stop = stops.find(item => item.boothId === next.boothId);
       if (!stop) { cancel(); return; }
       const ids = selected.has(next.boothId) ? new Set(selected) : new Set([next.boothId]);
+      const remaining = Array.from(root.querySelectorAll<HTMLElement>('[data-route-stop]')).filter(item => !ids.has(item.dataset.routeStop ?? ''));
+      // A native scroll (or slop-breaking move) that raced the hold timer has
+      // already moved the session to `scrolling`; the hold must not win.
+      const activated = activateRouteDragHold(session, { rowRects: measureRouteRows(remaining) });
+      if (activated.phase !== 'dragging') return;
+      session = activated;
+      clearTimeout(next.timer);
       next.phase = 'drag';
-      next.remaining = Array.from(root.querySelectorAll<HTMLElement>('[data-route-stop]')).filter(item => !ids.has(item.dataset.routeStop ?? ''));
-      next.visual = { ids, name: stop.boothCode, point: next.point };
+      next.remaining = remaining;
+      next.visual = { ids, name: stop.boothCode, point: next.point, touch: next.kind === 'touch' || undefined };
+      // Set synchronously so the list leaves native panning before the next
+      // touchmove, without waiting for React to commit the drag state.
+      root.dataset.dragging = 'true';
+      if (next.kind === 'touch') attachWindowTouch();
       onDrag(next.visual);
       frame = requestAnimationFrame(trackDrag);
     }
@@ -280,27 +348,39 @@ function useRouteDrag(options: DragHandling) {
       if (press?.row.contains(target)) beginDrag(press);
     };
 
-    function dropBefore(items: readonly HTMLElement[], y: number) {
-      let left = 0;
-      let right = items.length;
-      while (left < right) {
-        const middle = (left + right) >>> 1;
-        const rect = items[middle].getBoundingClientRect();
-        if (rect.top + rect.height / 2 <= y) left = middle + 1;
-        else right = middle;
-      }
-      return items[left]?.dataset.routeStop;
+    // Re-measures the remaining rows and lets the state machine place the
+    // drop slot under the holding pointer.
+    function syncDrop() {
+      if (!press?.remaining || session.phase !== 'dragging' || session.dragPointerId === null) return;
+      session = moveRouteDragPointer(session, {
+        pointerId: session.dragPointerId, x: press.point.x, y: press.point.y,
+        rowRects: measureRouteRows(press.remaining),
+      }).session;
+      lastSync = { y: press.point.y, scrollTop: scrollHost?.scrollTop ?? 0 };
+    }
+
+    function publish() {
+      if (!press?.visual || !press.remaining) return;
+      const visual = press.visual;
+      const targeted = press.moved ? true as const : visual.targeted;
+      const before = press.moved && session.dropBefore !== null ? press.remaining[session.dropBefore]?.dataset.routeStop : visual.before;
+      const scrolling = session.scrollPointerId !== null ? true as const : undefined;
+      if (targeted === visual.targeted && before === visual.before && scrolling === visual.scrolling) return;
+      press.visual = { ...visual, before, targeted, scrolling, point: { ...press.point } };
+      latest.current.onDrag(press.visual);
     }
 
     function trackDrag() {
-      if (!press?.visual || !press.remaining) return;
+      if (!press?.visual || !press.remaining || session.phase !== 'dragging') return;
       const { x, y } = press.point;
       if (latest.current.ghost.current) {
         latest.current.ghost.current.style.left = `${x}px`;
         latest.current.ghost.current.style.top = `${y}px`;
       }
       if (press.moved) {
-        if (scroller) {
+        // Edge auto-scroll only supplements single-finger drags; a second
+        // finger already drives the list directly.
+        if (scroller && session.scrollPointerId === null) {
           const bounds = scroller.getBoundingClientRect();
           const toolbarBottom = toolbar?.getBoundingClientRect().bottom ?? bounds.top;
           const top = Math.max(bounds.top, toolbarBottom) + 38;
@@ -308,11 +388,9 @@ function useRouteDrag(options: DragHandling) {
           if (top < bottom && y < top) scroller.scrollTop -= Math.min(18, (top - y) / 3);
           else if (top < bottom && y > bottom) scroller.scrollTop += Math.min(18, (y - bottom) / 3);
         }
-        const before = dropBefore(press.remaining, y);
-        if (!press.visual.targeted || before !== press.visual.before) {
-          press.visual = { ...press.visual, before, targeted: true, point: { x, y } };
-          latest.current.onDrag(press.visual);
-        }
+        const scrollTop = scrollHost?.scrollTop ?? 0;
+        if (!lastSync || lastSync.y !== y || lastSync.scrollTop !== scrollTop) syncDrop();
+        publish();
       }
       frame = requestAnimationFrame(trackDrag);
     }
@@ -326,9 +404,17 @@ function useRouteDrag(options: DragHandling) {
       if (press.phase === 'waiting') {
         const intent = taskCardSwipeIntent(dx, dy);
         if (intent === 'vertical' || !intent && Math.abs(dy) > 16) { cancel(); return; }
-        if (intent !== 'horizontal') return;
-        clearTimeout(press.timer);
-        press.phase = 'swipe';
+        if (intent === 'horizontal') {
+          clearTimeout(press.timer);
+          session = cancelRouteDragSession(session);
+          press.phase = 'swipe';
+        } else {
+          // Still undecided: past the scroll slop the hold is forfeited, but
+          // the press stays alive so a late horizontal intent can still swipe.
+          session = moveRouteDragPointer(session, { pointerId: id, x, y, rowRects: [] }).session;
+          if (session.phase !== 'pending') clearTimeout(press.timer);
+          return;
+        }
       }
       if (event.cancelable) event.preventDefault();
       if (press.phase === 'swipe') press.row.style.setProperty('--route-swipe-transform', `translateX(${Math.max(-36, Math.min(36, dx * .6))}px)`);
@@ -338,6 +424,15 @@ function useRouteDrag(options: DragHandling) {
     function end(event: Event, kind: RoutePress['kind'], id: number, x: number, y: number) {
       if (press?.kind !== kind || press.id !== id) return;
       const current = press;
+      let before: string | undefined;
+      let hasSlot = false;
+      if (current.phase === 'drag' && current.remaining && current.moved) {
+        current.point = { x, y };
+        syncDrop();
+        hasSlot = session.dropBefore !== null;
+        before = hasSlot ? current.remaining[session.dropBefore!]?.dataset.routeStop : undefined;
+      }
+      session = endRouteDragPointer(session, id).session;
       if (current.phase !== 'waiting' && event.cancelable) event.preventDefault();
       cancel();
       if (current.row.closest('[hidden],[inert]')) return;
@@ -345,12 +440,111 @@ function useRouteDrag(options: DragHandling) {
         const direction = classifyTaskCardSwipe({ x: x - current.start.x, y: y - current.start.y, durationMs: event.timeStamp - current.at }, true);
         if (direction) latest.current.onSwipe(current.boothId, { x, y, pointerType: current.pointerType, at: performance.now() });
       }
-      if (current.visual && current.remaining && current.moved) {
+      if (current.visual && hasSlot) {
         const bounds = root?.getBoundingClientRect();
         if (!bounds || x < bounds.left - 24 || x > bounds.right + 24) return;
-        const ordered = reorderStops(latest.current.stops, current.visual.ids, dropBefore(current.remaining, y));
+        const ordered = reorderStops(latest.current.stops, current.visual.ids, before);
         if (ordered) latest.current.onOrder(ordered);
       }
+    }
+
+    // ── Second finger while a stop is held: scrolls the list, never cancels ──
+    function attachScrollFinger(touch: Touch) {
+      const next = startRouteDragPointer(session, {
+        pointerId: touch.identifier, index: 0, x: touch.clientX, y: touch.clientY,
+        rowTop: 0, rowHeight: 0, itemCount: session.itemCount,
+      });
+      if (next === session) return;
+      session = next;
+      publish();
+    }
+
+    function moveScrollFinger(touch: Touch) {
+      if (!press?.remaining) return;
+      const result = moveRouteDragPointer(session, {
+        pointerId: touch.identifier, x: touch.clientX, y: touch.clientY,
+        rowRects: measureRouteRows(press.remaining),
+      });
+      session = result.session;
+      if (result.scrollDeltaY && scrollHost) scrollHost.scrollTop += result.scrollDeltaY;
+      // The list scrolled beneath the still finger: re-measure right away so
+      // the slot follows the content, not the next animation frame.
+      press.moved = true;
+      syncDrop();
+      publish();
+    }
+
+    function releaseScrollFinger(id: number) {
+      if (session.scrollPointerId !== id) return;
+      session = endRouteDragPointer(session, id).session;
+      publish();
+    }
+
+    function windowTouchStart(event: TouchEvent) {
+      if (press?.kind !== 'touch' || press.phase !== 'drag') return;
+      for (const touch of Array.from(event.changedTouches)) {
+        if (touch.identifier !== press.id) attachScrollFinger(touch);
+      }
+      // Keeps the extra finger from tapping controls or starting a pinch.
+      if (event.cancelable) event.preventDefault();
+    }
+
+    function windowTouchMove(event: TouchEvent) {
+      if (press?.kind !== 'touch' || press.phase !== 'drag') return;
+      if (press.row.closest('[hidden],[inert]')) { cancel(); return; }
+      for (const touch of Array.from(event.changedTouches)) {
+        if (touch.identifier === press.id) {
+          press.point = { x: touch.clientX, y: touch.clientY };
+          if (Math.abs(touch.clientY - press.start.y) > 6) press.moved = true;
+        } else if (touch.identifier === session.scrollPointerId) moveScrollFinger(touch);
+      }
+      if (event.cancelable) event.preventDefault();
+    }
+
+    function windowTouchEnd(event: TouchEvent) {
+      if (press?.kind !== 'touch' || press.phase !== 'drag') return;
+      const primary = Array.from(event.changedTouches).find(touch => touch.identifier === press?.id);
+      for (const touch of Array.from(event.changedTouches)) {
+        if (touch !== primary) releaseScrollFinger(touch.identifier);
+      }
+      if (primary) end(event, 'touch', primary.identifier, primary.clientX, primary.clientY);
+      else if (event.cancelable) event.preventDefault();
+    }
+
+    function windowTouchCancel(event: TouchEvent) {
+      if (press?.kind !== 'touch' || press.phase !== 'drag') return;
+      const touches = Array.from(event.changedTouches);
+      if (touches.some(touch => touch.identifier === press?.id)) { cancel(); return; }
+      for (const touch of touches) releaseScrollFinger(touch.identifier);
+    }
+
+    function attachWindowTouch() {
+      if (windowTouchAttached) return;
+      windowTouchAttached = true;
+      window.addEventListener('touchstart', windowTouchStart, windowTouchCapture);
+      window.addEventListener('touchmove', windowTouchMove, windowTouchCapture);
+      window.addEventListener('touchend', windowTouchEnd, windowTouchCapture);
+      window.addEventListener('touchcancel', windowTouchCancel, windowTouchCapture);
+    }
+
+    function detachWindowTouch() {
+      if (!windowTouchAttached) return;
+      windowTouchAttached = false;
+      window.removeEventListener('touchstart', windowTouchStart, windowTouchCapture);
+      window.removeEventListener('touchmove', windowTouchMove, windowTouchCapture);
+      window.removeEventListener('touchend', windowTouchEnd, windowTouchCapture);
+      window.removeEventListener('touchcancel', windowTouchCancel, windowTouchCapture);
+    }
+
+    function nativeScroll() {
+      if (session.phase !== 'pending') return;
+      session = notifyRouteListNativeScroll(session);
+      if (press) clearTimeout(press.timer);
+    }
+
+    // A touch drag belongs to the window-level tracker once it is live.
+    function touchDragLive() {
+      return press?.kind === 'touch' && press.phase === 'drag';
     }
 
     function pointerDown(event: PointerEvent) {
@@ -366,19 +560,25 @@ function useRouteDrag(options: DragHandling) {
       if (press?.kind === 'pointer' && press.id === event.pointerId) cancel();
     }
     function touchStart(event: TouchEvent) {
+      if (touchDragLive()) return;
       if (event.touches.length !== 1) { cancel(); return; }
       const touch = event.touches[0];
       if (touch && latest.current.shouldIgnoreTouch?.(touch.clientX, touch.clientY)) return;
       start(event.target, 'touch', 'touch', touch.identifier, touch.clientX, touch.clientY, event.timeStamp);
     }
     function touchMove(event: TouchEvent) {
+      if (touchDragLive()) return;
       if (event.touches.length !== 1) { cancel(); return; }
       const touch = event.touches[0];
       move(event, 'touch', touch.identifier, touch.clientX, touch.clientY);
     }
     function touchEnd(event: TouchEvent) {
+      if (touchDragLive()) return;
       const touch = Array.from(event.changedTouches).find(item => item.identifier === press?.id);
       if (touch) end(event, 'touch', touch.identifier, touch.clientX, touch.clientY);
+    }
+    function touchCancel() {
+      if (!touchDragLive()) cancel();
     }
     function click(event: MouseEvent) {
       if (event.detail && performance.now() < suppressClickUntil) {
@@ -396,10 +596,11 @@ function useRouteDrag(options: DragHandling) {
     window.addEventListener('pointerup', pointerEnd, true);
     window.addEventListener('pointercancel', pointerCancel, true);
     window.addEventListener('blur', cancel);
+    nativeScrollTarget.addEventListener('scroll', nativeScroll, { passive: true });
     root.addEventListener('touchstart', touchStart, { passive: true });
     root.addEventListener('touchmove', touchMove, { passive: false });
     root.addEventListener('touchend', touchEnd, { passive: false });
-    root.addEventListener('touchcancel', cancel, { passive: true });
+    root.addEventListener('touchcancel', touchCancel, { passive: true });
     root.addEventListener('click', click, true);
     root.addEventListener('contextmenu', contextMenu);
     return () => {
@@ -410,10 +611,11 @@ function useRouteDrag(options: DragHandling) {
       window.removeEventListener('pointerup', pointerEnd, true);
       window.removeEventListener('pointercancel', pointerCancel, true);
       window.removeEventListener('blur', cancel);
+      nativeScrollTarget.removeEventListener('scroll', nativeScroll);
       root.removeEventListener('touchstart', touchStart);
       root.removeEventListener('touchmove', touchMove);
       root.removeEventListener('touchend', touchEnd);
-      root.removeEventListener('touchcancel', cancel);
+      root.removeEventListener('touchcancel', touchCancel);
       root.removeEventListener('click', click, true);
       root.removeEventListener('contextmenu', contextMenu);
     };
@@ -425,7 +627,7 @@ export default function FieldRouteEditor(props: EditorProps) {
   return <RouteEditor key={props.draft.id} {...props} />;
 }
 
-function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapChange, onAdd, onRemove, onOrder, onOpenBooth,
+function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, resolveBooth, onName, onMapChange, onAdd, onRemove, onOrder, onOpenBooth,
   onSave, onCancel, onPreview, searchTarget, footerTarget, error,
   originalVisibility = 'shared', canManageVisibility = true, canDelete = true, saving = false,
   personalDefaultStyle = defaultFieldRouteArrowStyle, onVisibilityChange, onStyleChange,
@@ -748,7 +950,9 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
                 <RotateCcw size={13} aria-hidden="true" />载入我的个人预设
               </button>}
             </div>
-            <FieldRouteArrowPreview style={draftStyle} />
+            <div className="field-route-style-preview-sticky">
+              <FieldRouteArrowPreview style={draftStyle} />
+            </div>
             <FieldRouteArrowStyleEditor value={draftStyle} onChange={onStyleChange} compact panelOpen={styleOpen} />
           </div>
         </div>
@@ -797,6 +1001,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     {error && <p className="field-error" role="alert">{error}</p>}
     <ol ref={list} className="field-task-list field-route-editor__list field-list-motion" data-list-content="tasks" aria-label="路线摊位顺序"
       inert={saving || undefined}
+      data-dragging={drag ? 'true' : undefined}
       data-drop-end={drag?.targeted && !drag.before ? true : undefined}>
       {stops.map((stop, index) => {
         const group = byBooth.get(stop.boothId);
@@ -804,8 +1009,10 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
         const products = group?.summary.products.map(({ name, quantity, unitPriceMinor }) =>
           `${name} ${unitPriceMinor === null ? '—' : yen.format(unitPriceMinor)} ×${quantity}`).join(' · ');
         const total = group?.summary.totalMinor;
+        const stopPriority = resolveRouteStopPriority((group?.rows ?? []).map(row => row.priority), priorityMode);
         return <li key={stop.boothId} className="live-field-task field-route-editor__stop" data-route-stop={stop.boothId}
           data-check="true" data-check-side="left" data-selected={selected.has(stop.boothId)}
+          data-priority={stopPriority && stopPriority !== 'normal' ? stopPriority : undefined}
           data-picked={drag?.ids.has(stop.boothId) || undefined} data-drop-before={drag?.before === stop.boothId || undefined}
           onKeyDown={event => {
             if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
@@ -870,6 +1077,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
                 onTapSettled={resolveExit => clearBodyTapPending(stop.boothId, resolveExit)}>
                 <strong className="live-field-task__title"><span className="field-route-editor__order">{index + 1}</span>
                   <span className="live-field-task__heading">{stop.boothCode}</span>
+                  <FieldPriorityPill priority={stopPriority} />
                   {group?.task.boothName && <span className="live-field-task__circle">{group.task.boothName}</span>}</strong>
                 <span className="live-field-task__products">{products || '暂无任务'}</span>
                 {group && <span className="live-field-task__total"><span>合计</span> {total == null ? '待补价' : yen.format(total)}</span>}
@@ -882,8 +1090,13 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     </ol>
     {!stops.length && <p className="field-route-editor__empty">这条路线还没有摊位。可搜索摊位，或从地图上追加。</p>}
     {footerTarget && createPortal(footer, footerTarget)}
-    {drag && createPortal(<div ref={ghost} className="field-route-editor__ghost" style={{ left: drag.point.x, top: drag.point.y }} aria-hidden="true">
-      {drag.ids.size > 1 ? `${drag.ids.size} 个摊位` : drag.name}
+    {drag && createPortal(<div ref={ghost} className="field-route-editor__ghost" style={{ left: drag.point.x, top: drag.point.y }}
+      data-multi={drag.ids.size > 1 || undefined} data-scrolling={drag.scrolling || undefined} aria-hidden="true">
+      <span className="field-route-editor__ghost-grip"><GripVertical size={16} /></span>
+      <span className="field-route-editor__ghost-main">
+        <strong>{drag.ids.size > 1 ? `${drag.ids.size} 个摊位` : drag.name}</strong>
+        {drag.touch && <small>{drag.scrolling ? '正在滑动列表定位' : '另一指可滑列表'}</small>}
+      </span>
     </div>, document.body)}
   </section>;
 }

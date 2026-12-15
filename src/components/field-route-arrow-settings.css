@@ -467,7 +467,7 @@
 .field-route-style-editor.is-compact .field-route-style-group[data-group="current-segment"] .field-route-style-hint {
   padding-top: 5px;
 }
-/* ── Conditional slider row (start cap size) ────────────────────────────── */
+/* ── Continuous slider rows (opacity, collinear curve, current leg) ─────── */
 .field-route-style-slider-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -651,51 +651,244 @@
   outline-offset: 2px;
 }
 
-.field-route-style-sliders {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 14px;
-  padding-top: 2px;
+/* ── Stacked group bodies (line / offsets / skip-close) ─────────────────── */
+.field-route-style-group__body--stack {
+  gap: 10px;
 }
-.field-route-style-sliders > label {
+.field-route-style-editor.is-compact .field-route-style-group__body--stack {
+  gap: 8px;
+}
+.field-route-style-group[data-group="skip-close"] .field-route-style-group__body--stack {
+  gap: 7px;
+}
+
+/* ── Preset + −/+ step control (width, offsets, start cap size) ─────────── */
+.field-route-style-step {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 3px 5px;
+  gap: 5px;
+  min-width: 0;
+}
+.field-route-style-step__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
   font-size: 12px;
-  color: var(--ui-ink-secondary);
   font-weight: 600;
+  color: var(--ui-ink-secondary);
 }
-.field-route-style-sliders output {
+.field-route-style-step__value {
   color: var(--ui-ink);
   font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.field-route-style-sliders input[type=range] {
-  grid-column: 1 / -1;
+.field-route-style-step__controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
-  width: 100%;
-  height: 28px;
+}
+.field-route-style-step__nudge {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  min-height: 0;
   margin: 0;
-  accent-color: var(--ui-accent);
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 50%;
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  touch-action: manipulation;
+  transition:
+    background var(--ui-dur-fast),
+    color var(--ui-dur-fast),
+    border-color var(--ui-dur-fast),
+    transform var(--ui-dur-fast);
+}
+@media (hover: hover) {
+  .field-route-style-step__nudge:hover:not(:disabled) {
+    background: var(--ui-surface-high);
+    border-color: var(--ui-border-strong);
+    color: var(--ui-ink);
+  }
+}
+.field-route-style-step__nudge:active:not(:disabled) {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  transform: scale(0.94);
+}
+.field-route-style-step__nudge:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+.field-route-style-step__presets {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+  border: var(--ui-seg-border);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-seg-bg);
+}
+.field-route-style-step__preset {
+  appearance: none;
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  block-size: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--ui-seg-item-radius);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background var(--ui-dur-fast), color var(--ui-dur-fast), box-shadow var(--ui-dur-fast);
+}
+@media (hover: hover) {
+  .field-route-style-step__preset:hover:not([aria-pressed="true"]) {
+    color: var(--ui-ink);
+    background: color-mix(in oklab, var(--ui-surface-lowest) 55%, transparent);
+  }
+}
+.field-route-style-step__preset[aria-pressed="true"] {
+  background: var(--ui-seg-active-bg);
+  color: var(--ui-seg-active-fg);
+  font-weight: 700;
+  box-shadow:
+    var(--ui-seg-active-shadow),
+    inset 0 0 0 1px color-mix(in oklab, var(--ui-accent) 42%, transparent);
+}
+.field-route-style-step__preset:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+/* Quiet dot under the default preset. */
+.field-route-style-step__preset[data-default]::after,
+.field-route-style-skip-scale__item[data-default]::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 3px;
+  inset-inline-start: 50%;
+  inline-size: 3px;
+  block-size: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+/* Native slider kept for assistive technology; its keyboard focus lights the preset track. */
+.field-route-style-step__native {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.field-route-style-step:has(.field-route-style-step__native:focus-visible) .field-route-style-step__presets {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.field-route-style-editor.is-compact .field-route-style-step__nudge {
+  inline-size: 32px;
+  block-size: 32px;
+}
+.field-route-style-editor.is-compact .field-route-style-step__preset {
+  block-size: 26px;
 }
 
-/* ── Neutral white mini-map preview (Settings subpage) ──────────────────── */
+/* ── Adjacent-booth skip threshold scale (全绘 / 1–6) ───────────────────── */
+.field-route-style-skip-scale {
+  min-width: 0;
+}
+.field-route-style-skip-scale__item {
+  position: relative;
+  min-width: 0;
+  padding-inline: 4px;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+.field-route-style-skip-scale__item:first-child {
+  flex-grow: 1.5;
+}
+
+/* ── Neutral white mini-map preview, pinned while the controls scroll ───── */
 .field-route-style-preview-sticky {
+  --field-route-preview-sticky-bg: var(--ui-surface-lowest);
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
+  min-width: 0;
   padding: 2px 0 6px;
-  background: var(--ui-surface-lowest);
+  background: var(--field-route-preview-sticky-bg);
+}
+/* Soft fade under the pinned preview so scrolled controls never read through it. */
+.field-route-style-preview-sticky::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 100%;
+  block-size: 8px;
+  background: linear-gradient(var(--field-route-preview-sticky-bg), transparent);
+  pointer-events: none;
+}
+/* Inside the map capsule the band spans the panel padding so it covers the full scroll width. */
+.field-route-arrow-settings__fields > .field-route-style-preview-sticky {
+  margin-inline: -13px;
+  padding: 2px 13px 6px;
+}
+.field-route-arrow-settings__fields > .field-route-style-preview-sticky .field-route-style-preview {
+  padding: 4px 10px;
 }
 .field-route-style-preview {
+  position: relative;
   display: grid;
   place-items: center;
   padding: 6px 12px;
   background: #ffffff;
   border: 1px solid #d8dbd6;
   border-radius: var(--ui-r-sm);
+}
+/* The preview canvas is always white, so the corner badge uses fixed neutral ink in both themes. */
+.field-route-style-preview__badge {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 6px;
+  z-index: 1;
+  padding: 1px 6px;
+  border: 1px solid #e1e4df;
+  border-radius: 999px;
+  background: #f5f6f3;
+  color: #5d6762;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.field-route-style-preview__badge[data-off] {
+  color: #8a928d;
 }
 /* Three booths in a row; the band leaves room for the detour to bend up or down without clipping. */
 .field-route-style-preview svg {
@@ -724,11 +917,17 @@
 }
 
 @media (max-width: 340px) {
-  .field-route-style-sliders {
-    grid-template-columns: 1fr;
-  }
   .field-route-style-group__status {
     max-width: 50%;
+  }
+  .field-route-style-step__controls {
+    gap: 4px;
+  }
+  .field-route-style-step__preset {
+    font-size: 11.5px;
+  }
+  .field-route-style-skip-scale__item {
+    padding-inline: 2px;
   }
 }
 
@@ -739,7 +938,12 @@
   .field-route-arrow-settings > .live-field-route-map-title,
   .field-route-style-conditional,
   .field-route-style-color-row__strip,
-  .field-route-style-color-row__chevron {
+  .field-route-style-color-row__chevron,
+  .field-route-style-step__nudge,
+  .field-route-style-step__preset {
     transition: none;
+  }
+  .field-route-style-step__nudge:active:not(:disabled) {
+    transform: none;
   }
 }

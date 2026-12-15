@@ -306,6 +306,46 @@
   object-fit: cover;
 }
 
+/* Low map stop: a single 24px summary strip (border included) that matches
+   --map-compact-note-bar, so the fixed compact body never changes height.
+   Opening it (data-expanded) still reveals the panel in place. */
+.field-sheet[data-map-level="low"] .field-route-note-bar {
+  flex: none;
+  box-sizing: border-box;
+}
+
+.field-sheet[data-map-level="low"] .field-route-note-bar__toggle {
+  gap: 6px;
+  height: calc(var(--map-compact-note-bar, 24px) - 2px);
+  min-height: calc(var(--map-compact-note-bar, 24px) - 2px);
+  padding: 0 8px 0 9px;
+}
+
+.field-sheet[data-map-level="low"] .field-route-note-bar__icon {
+  width: 12px;
+  height: 12px;
+}
+
+.field-sheet[data-map-level="low"] .field-route-note-bar__chevron {
+  width: 13px;
+  height: 13px;
+}
+
+.field-sheet[data-map-level="low"] .field-route-note-bar__preview {
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+
+.field-sheet[data-map-level="low"] .field-route-note-bar__tag {
+  font-size: 0.7rem;
+}
+
+.field-sheet[data-map-level="low"] .field-route-note-bar__attach {
+  height: 16px;
+  padding: 0 5px 0 4px;
+  font-size: 0.64rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .field-route-note-bar,
   .field-route-note-bar__chevron,

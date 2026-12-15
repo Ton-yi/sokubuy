@@ -5,6 +5,7 @@ import { eventFieldHash } from '../../lib/event-maps.ts';
 import { moveFieldChromeScroll } from '../../lib/field-chrome.ts';
 import { fieldMarkLabel } from '../../lib/field-marks.ts';
 import { cyclePurchaseStatusFilter, purchaseStatusFilterSummary } from '../../lib/field-task-search.ts';
+import { cycleFieldTodoPrioritySort } from '../../lib/field-todo-sort.ts';
 import { FieldMapSearchBar, FieldMapSearchResults } from '../FieldMapSearch.tsx';
 import FieldTodoRows from '../FieldTodoRows.tsx';
 import { MobileReconciliationPanel } from '../FieldSettlementReview.tsx';
@@ -67,7 +68,7 @@ export function renderFieldWorkspace(
     setNavDialogs, sheet, navDialogs, tab, preferences, selected, teamId, eventId, busy, data, online,
     setWriteError, readError, dayWithoutMap, comparisonFilters, setComparisonShareTarget, mapId, navigation,
     batchBusy, purchaseFilter, setPurchaseFilter, assignedToMe, setAssignedToMe, todoIncompleteFirst,
-    setTodoIncompleteFirst, setTodoRouteSort, comparisonShareTarget, appearanceTheme, settingsOpen,
+    setTodoIncompleteFirst, todoPrioritySort, setTodoPrioritySort, setTodoRouteSort, comparisonShareTarget, appearanceTheme, settingsOpen,
     guardSettingsExit,
   } = model.session;
   const {
@@ -120,7 +121,7 @@ export function renderFieldWorkspace(
   } = model.comparison;
   const {
     errors, capture, recoveryRows, boothEntries, syncLabel, selectedBoothCount, combinedDemand,
-    commentSearchError, visibleBooths, selectedDayFrozen, displayedProgress, deferredReminder,
+    commentSearchError, visibleBooths, priorityMode, selectedDayFrozen, displayedProgress, deferredReminder,
     dismissReminder, activeNav, todoSortRouteOptions, effectiveTodoSortRoute, appliedLiveRoute, mentions,
     taskNotification, mention,
   } = model.list;
@@ -223,7 +224,7 @@ export function renderFieldWorkspace(
         </section>
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={routeDraft ? '编辑路线' : inDeferred ? '滞后任务' : '待办任务'}>
           {routeDraft ? <FieldRouteEditor draft={routeDraft} maps={dayMaps} groups={routeGroups.byMap.get(routeDraft.mapId) ?? []}
-            scope={{ client, teamId, eventId, userId }} resolveBooth={resolveRouteBooth} searchTarget={routeSearchTarget} footerTarget={routeFooterTarget}
+            scope={{ client, teamId, eventId, userId }} priorityMode={priorityMode} resolveBooth={resolveRouteBooth} searchTarget={routeSearchTarget} footerTarget={routeFooterTarget}
             onName={name => updateRouteDraft(current => ({ ...current, name }))} onMapChange={changeRouteHall}
             onAdd={addRouteStop} onRemove={ids => updateRouteDraft(current => ({ ...current, stops: current.stops.filter(stop => !ids.includes(stop.boothId)) }))}
             onOrder={stops => updateRouteDraft(current => ({ ...current, stops }))}
@@ -405,6 +406,17 @@ export function renderFieldWorkspace(
                 setFocusedTodoBooth(undefined);
                 setTodoIncompleteFirst(value => !value);
               },
+              ...(priorityMode !== 'off' ? {
+                prioritySort: todoPrioritySort,
+                onCyclePrioritySort: () => {
+                  setFocusedTodoBooth(undefined);
+                  setTodoPrioritySort(current => cycleFieldTodoPrioritySort(current));
+                },
+                onClearPrioritySort: () => {
+                  setFocusedTodoBooth(undefined);
+                  setTodoPrioritySort('off');
+                },
+              } : {}),
               routes: todoSortRouteOptions,
               activeRouteId: effectiveTodoSortRoute?.id ?? null,
               appliedRouteId: appliedLiveRoute?.id ?? null,
