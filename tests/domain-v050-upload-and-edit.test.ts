@@ -330,20 +330,20 @@ test('2(a) precompressUploadImage caches by File + options, reuses in prepareUpl
   });
   const file = makeJpeg('photo-a.jpg');
 
-  // Pre-compress in background then prepareUploadImageDetailed -> single encode total!
+  // Pre-compress in background then prepareUploadImageDetailed -> single encode total (excluding 1x1 WebP probe)!
   const warmed = await precompressUploadImage(file, { profile: 'product', maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false });
   assert.ok(warmed);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.filter(call => call.quality !== undefined).length, 1);
 
   const detailed = await prepareUploadImageDetailed(file, { profile: 'product', maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false });
   assert.equal(detailed.file, warmed.file);
-  assert.equal(calls.length, 1, 'prepareUploadImageDetailed must reuse pre-compressed cache without re-encoding');
+  assert.equal(calls.filter(call => call.quality !== undefined).length, 1, 'prepareUploadImageDetailed must reuse pre-compressed cache without re-encoding');
 
   // HD toggle uses a distinct cache key and encodes separately
   const warmedHd = await precompressDemandImage(file, { profile: 'default', hd: true });
   assert.ok(warmedHd);
   assert.notEqual(warmedHd, warmed.file);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.filter(call => call.quality !== undefined).length, 2);
 
   // Failed pre-compression resolves null (no unhandled rejection), evicts cache, and subsequent prepareUploadImage retries cleanly
   const retryFile = makeJpeg('photo-retry.jpg');

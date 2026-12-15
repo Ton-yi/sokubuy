@@ -90,7 +90,7 @@ const ALLOWED_PBS_PREFIXES = [
 
 const ALLOWED_PBS_FORMATS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 const PBS_LEGACY_SIZE_SUFFIX = /:(?:orig|large|4096x4096|medium|small|thumb)$/i;
-const PBS_VARIANT_NAMES = ['orig', '4096x4096', 'large'] as const;
+const PBS_VARIANT_NAMES = ['large', 'orig', 'medium'] as const;
 
 const STATUS_ID_RE = /^[0-9]{1,30}$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;

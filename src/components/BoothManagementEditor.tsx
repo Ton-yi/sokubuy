@@ -9,7 +9,7 @@ import { mergeBoothExistingProducts, type BoothExistingProduct, type BoothExisti
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { classifyTasksForDeletion, customerGroupKey, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
-import { checkDemandImageInput, precompressDemandImage } from '../lib/field-task-location.ts';
+import { catalogDemandImageOptions, checkDemandImageInput, precompressDemandImage } from '../lib/field-task-location.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { evaluateBoothUrlDraft } from '../lib/task-booth-shared.ts';
 import { managedTaskStatus, type ManagedTask, type TaskManagementScope } from '../lib/task-management.ts';
@@ -487,8 +487,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     }
     setCatalogError(problem);
     if (!accepted.length) return;
-    const profile = (values.catalogImagesHd ?? true) ? 'catalog' : 'default';
-    accepted.forEach(file => { void precompressDemandImage(file, { profile }); });
+    const precompress = catalogDemandImageOptions(values.catalogImagesHd ?? true);
+    accepted.forEach(file => { void precompressDemandImage(file, precompress); });
     setBoothNoteExpanded(true);
     update(previous => ({ ...previous, catalogImages: [...previous.catalogImages, ...accepted] }));
   }
@@ -544,10 +544,10 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
       validateFile: checkDemandImageInput,
     });
     if (result.changed) {
-      const profile = (values.catalogImagesHd ?? true) ? 'catalog' : 'default';
+      const precompress = catalogDemandImageOptions(values.catalogImagesHd ?? true);
       for (const image of result.next.catalogImages) {
         if (typeof image !== 'string' && !values.catalogImages.includes(image)) {
-          void precompressDemandImage(image, { profile });
+          void precompressDemandImage(image, precompress);
         }
       }
       update(previous => ({
@@ -732,8 +732,9 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         onRemovePendingImage={removePendingCatalogImage}
         catalogImagesHd={values.catalogImagesHd ?? true}
         onCatalogImagesHdChange={hd => {
+          const precompress = catalogDemandImageOptions(hd);
           for (const image of pendingCatalogImages) {
-            void precompressDemandImage(image.file, { profile: hd ? 'catalog' : 'default' });
+            void precompressDemandImage(image.file, precompress);
           }
           update(previous => ({ ...previous, catalogImagesHd: hd }));
         }}

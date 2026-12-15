@@ -70,8 +70,8 @@ export const IMAGE_COMPRESSION_PROFILES = {
     defaultMaxBytes: 10 * MiB, defaultQuality: 0.82, minQuality: 0.60, preferWebp: true, autoUpgradeTo: 'catalog-hd', smallImageBytes: 256 * 1024,
   },
   'catalog-hd': {
-    maxLongEdge: 3600, maxShortEdge: 1600, longStripMaxLongEdge: 8192, maxPixels: 16 * MiB,
-    defaultMaxBytes: 10 * MiB, defaultQuality: 0.86, minQuality: 0.66, preferWebp: true, autoUpgradeTo: null, smallImageBytes: 256 * 1024,
+    maxLongEdge: 2400, maxShortEdge: 1600, longStripMaxLongEdge: 8192, maxPixels: 12 * MiB,
+    defaultMaxBytes: 10 * MiB, defaultQuality: 0.80, minQuality: 0.62, preferWebp: true, autoUpgradeTo: null, smallImageBytes: 256 * 1024,
   },
   'map-master': {
     maxLongEdge: 12_288, maxShortEdge: null, longStripMaxLongEdge: 12_288, maxPixels: 128 * MiB,
@@ -149,6 +149,55 @@ function containsDenseText(source: HTMLImageElement) {
   } finally {
     canvas.width = canvas.height = 0;
   }
+}
+
+const canvasWebpSupportCache = new WeakMap<object, Promise<boolean>>();
+
+/**
+ * Probes once per document whether `<canvas>.toBlob('image/webp')` actually exports WebP.
+ * iOS Safari silently falls back to lossless PNG for unsupported MIME types, which turns every
+ * photo encode into a multi-second PNG + JPEG double encode unless skipped upfront.
+ */
+function detectCanvasWebpSupport(): Promise<boolean> {
+  if (typeof document === 'undefined') return Promise.resolve(false);
+  const doc = document;
+  const cached = canvasWebpSupportCache.get(doc);
+  if (cached) return cached;
+  const probe = (async () => {
+    let canvas: HTMLCanvasElement | undefined;
+    try {
+      canvas = doc.createElement('canvas');
+    } catch {
+      return { supported: false, cacheable: false };
+    }
+    if (!canvas || typeof canvas.toBlob !== 'function') {
+      return { supported: false, cacheable: true };
+    }
+    canvas.width = 1;
+    canvas.height = 1;
+    try {
+      const ctx = canvas.getContext?.('2d', { alpha: false });
+      ctx?.fillRect?.(0, 0, 1, 1);
+      const blob = await new Promise<Blob | null>(resolve => {
+        try { canvas!.toBlob(resolve, 'image/webp'); }
+        catch { resolve(null); }
+      });
+      if (!blob) return { supported: false, cacheable: false };
+      return { supported: blob.size > 0 && blob.type === 'image/webp', cacheable: true };
+    } catch {
+      return { supported: false, cacheable: false };
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+  })();
+  const result = probe.then(({ supported, cacheable }) => {
+    if (!cacheable && canvasWebpSupportCache.get(doc) === result) {
+      canvasWebpSupportCache.delete(doc);
+    }
+    return supported;
+  });
+  canvasWebpSupportCache.set(doc, result);
+  return result;
 }
 
 async function encodeImage(source: HTMLImageElement, width: number, height: number, targetType: string, opaque: boolean,
@@ -245,8 +294,9 @@ function normalizedUploadOptionsKey(options: UploadImageOptions = {}): string {
   const requestedProfile = options.profile ?? 'product';
   const requested = IMAGE_COMPRESSION_PROFILES[requestedProfile];
   const maxBytes = options.maxBytes ?? requested.defaultMaxBytes;
+  const effectiveHd = Boolean(options.hd && requested.autoUpgradeTo);
   const quality = options.quality !== undefined && Number.isFinite(options.quality) ? options.quality : null;
-  return JSON.stringify([requestedProfile, maxBytes, Boolean(options.hd), Boolean(options.allowHeic), Boolean(options.preserveType), quality]);
+  return JSON.stringify([requestedProfile, maxBytes, effectiveHd, Boolean(options.allowHeic), Boolean(options.preserveType), quality]);
 }
 
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -336,16 +386,29 @@ async function prepareUploadImageUncached(file: File, options: UploadImageOption
       // Some browsers subsample a large image during decode. Its original header still governs passthrough.
       const originalOverMapLimit = map && raster && computeUploadImageDimensions(raster.width, raster.height, 'map-master').scaled;
       if (!spec.preferWebp && !mustConvert && !originalOverMapLimit && !dims.scaled && fits) return result();
-      const targetType = options.preserveType && !flattenAvatar ? original.type : 'image/webp';
-      const quality = options.quality !== undefined && Number.isFinite(options.quality)
-        ? Math.max(spec.minQuality, Math.min(1, options.quality)) : spec.defaultQuality;
-      const { encoded, width, height } = await encodeImage(source, dims.width, dims.height, targetType, still?.opaque ?? false,
-        maxBytes, quality, spec.minQuality, signal);
-      signal?.throwIfAborted();
-      if ((!options.preserveType || encoded.type === original.type) && encoded.size <= maxBytes &&
-          (mustConvert || needsAvatarEncoding || originalOverMapLimit || encoded.size < original.size || !fits || (map && dims.scaled))) {
-        const name = options.preserveType ? original.name : (file.name.replace(/\.[^.]+$/, '') || 'image') + '.' + extensions[encoded.type];
-        return result(new File([encoded], name, { type: encoded.type, lastModified: file.lastModified }), width, height);
+      let targetType = options.preserveType && !flattenAvatar ? original.type : 'image/webp';
+      let skipUnsupportedWebpPreserve = false;
+      if (targetType === 'image/webp') {
+        const supportsWebp = await awaitWithSignal(detectCanvasWebpSupport(), signal);
+        if (!supportsWebp) {
+          if (options.preserveType && !flattenAvatar) {
+            skipUnsupportedWebpPreserve = true;
+          } else {
+            targetType = (still?.opaque ?? false) ? 'image/jpeg' : 'image/png';
+          }
+        }
+      }
+      if (!skipUnsupportedWebpPreserve) {
+        const quality = options.quality !== undefined && Number.isFinite(options.quality)
+          ? Math.max(spec.minQuality, Math.min(1, options.quality)) : spec.defaultQuality;
+        const { encoded, width, height } = await encodeImage(source, dims.width, dims.height, targetType, still?.opaque ?? false,
+          maxBytes, quality, spec.minQuality, signal);
+        signal?.throwIfAborted();
+        if ((!options.preserveType || encoded.type === original.type) && encoded.size <= maxBytes &&
+            (mustConvert || needsAvatarEncoding || originalOverMapLimit || encoded.size < original.size || !fits || (map && dims.scaled))) {
+          const name = options.preserveType ? original.name : (file.name.replace(/\.[^.]+$/, '') || 'image') + '.' + extensions[encoded.type];
+          return result(new File([encoded], name, { type: encoded.type, lastModified: file.lastModified }), width, height);
+        }
       }
       if (needsAvatarEncoding || (map && dims.scaled)) throw new Error('无法将图片压缩到指定尺寸。');
     } catch (error) {

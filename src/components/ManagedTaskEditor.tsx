@@ -13,7 +13,7 @@ import { inlineAddSubmitButtonLabel, taskEntryAmount } from '../lib/task-managem
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
-  checkDemandImageInput, createDemandImagePreparer, demandImagePath, ManagedTaskEditConflictError, MissingTaskImageError,
+  catalogDemandImageOptions, checkDemandImageInput, createDemandImagePreparer, demandImagePath, ManagedTaskEditConflictError, MissingTaskImageError,
   precompressDemandImage, saveTaskLocation, uploadPreparedDemandImages,
   type ManagedTaskEditCommand,
 } from '../lib/field-task-location.ts';
@@ -308,8 +308,8 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
     }
     setCatalogError(problem);
     if (!accepted.length) return;
-    const profile = catalogImagesHd ? 'catalog' : 'default';
-    accepted.forEach(item => { void precompressDemandImage(item.file, { profile }); });
+    const precompress = catalogDemandImageOptions(catalogImagesHd);
+    accepted.forEach(item => { void precompressDemandImage(item.file, precompress); });
     setBoothNoteExpanded(true);
     updateBoothNoteDraft({ pending: [...pendingCatalogImages, ...accepted] });
   }
@@ -691,8 +691,9 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
       }}
       catalogImagesHd={catalogImagesHd}
       onCatalogImagesHdChange={hd => {
+        const precompress = catalogDemandImageOptions(hd);
         for (const image of pendingCatalogImages) {
-          void precompressDemandImage(image.file, { profile: hd ? 'catalog' : 'default' });
+          void precompressDemandImage(image.file, precompress);
         }
         updateBoothNoteDraft({ hd });
       }}

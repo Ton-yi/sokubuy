@@ -356,9 +356,9 @@ async function verifyEdgeFunctions() {
 
   const variants = scraperMod.buildPbsVariantUrls('https://pbs.twimg.com/media/Abc123.png?format=png&name=small');
   assert.ok(variants.length >= 3);
-  assert.ok(variants[0].includes('name=orig'));
-  assert.ok(variants[1].includes('name=4096x4096'));
-  assert.ok(variants[2].includes('name=large'));
+  assert.ok(variants[0].includes('name=large'));
+  assert.ok(variants[1].includes('name=orig'));
+  assert.ok(variants[2].includes('name=medium'));
 
   assert.equal(scraperMod.sniffStrictCatalogImageMime(JPEG_BYTES), 'image/jpeg');
   assert.equal(scraperMod.sniffStrictCatalogImageMime(PNG_BYTES), 'image/png');
@@ -401,7 +401,7 @@ async function verifyEdgeFunctions() {
     assert.equal(seenUrls.length, 4);
   }
 
-  // fetchTweetImagesSafe: oversized orig falls back to 4096x4096, magic-byte checked
+  // fetchTweetImagesSafe: oversized large falls back to orig/medium, magic-byte checked
   {
     const fetched = await scraperMod.fetchTweetImagesSafe(
       ['https://pbs.twimg.com/media/Oversize.png', 'https://evil.test/media/nope.png'],
@@ -411,7 +411,7 @@ async function verifyEdgeFunctions() {
           assert.equal(init?.redirect, 'error');
           const target = String(url);
           assert.ok(target.startsWith('https://pbs.twimg.com/'));
-          if (target.includes('name=orig')) {
+          if (target.includes('name=large')) {
             return new Response(new Uint8Array(128), { status: 200, headers: { 'content-length': '128' } });
           }
           return new Response(PNG_BYTES, { status: 200 });

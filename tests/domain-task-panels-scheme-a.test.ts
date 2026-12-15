@@ -319,7 +319,7 @@ test('SSR renders BoothSharedNoteDrawer collapsed micro thumbnails (without nest
   assert.match(expandedHtml, /aria-label="上传品书图"/);
   assert.match(expandedHtml, /aria-label="移除品书1"/);
   assert.match(expandedHtml, /aria-label="移除待上传品书图 1"/);
-  assert.match(expandedHtml, /aria-label="高清上传（原图 ≤3600px）"/);
+  assert.match(expandedHtml, /aria-label="高清上传（原图 ≤2400px）"/);
 });
 
 test('SSR verifies TaskEntryPanel, ManagedTaskEditor, and BoothManagementEditor unified Scheme A paired layout rhythm', async () => {

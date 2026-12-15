@@ -14,9 +14,9 @@ after(() => server.close());
 test('immediate-upload HD hints refer to future additions and staged hints refer to the current upload', async () => {
   const { ImageHdToggle } = await server.ssrLoadModule('/src/components/ImageHdToggle.tsx') as typeof import('../src/components/ImageHdToggle.tsx');
   for (const [mode, pressed, title] of [
-    ['next', true, '已开启高清：之后新添加的图片将按 3600px 保存'],
+    ['next', true, '已开启高清：之后新添加的图片将按 2400px 保存'],
     ['next', false, '开启后，之后新添加的图片将以高清保存，流量更大'],
-    [undefined, true, '已开启高清：原图将按 3600px 保存'],
+    [undefined, true, '已开启高清：原图将按 2400px 保存'],
     [undefined, false, '开启后此次上传将以高清保存，流量更大'],
   ] as const) {
     const markup = renderToStaticMarkup(createElement(ImageHdToggle, { scene: 'crisp', mode, pressed, onPressedChange() {} }));

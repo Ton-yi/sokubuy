@@ -66,13 +66,18 @@ export function demandImagePath(scope: FieldTaskLocationScope, taskId: string, f
   return [scope.teamId, scope.eventId, taskId, `${scope.userId}-${uploadId}.${extension}`].join('/');
 }
 
+export function catalogDemandImageOptions(hd = true): { profile: DemandImageProfile; hd: boolean } {
+  return { profile: hd ? 'catalog' : 'default', hd };
+}
+
 export async function prepareDemandImage(
   file: File,
   signal?: AbortSignal,
   options?: { profile?: DemandImageProfile; hd?: boolean },
 ): Promise<File> {
   return prepareUploadImage(file, {
-    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false, hd: options?.hd,
+    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false,
+    hd: options?.profile === 'catalog' ? true : Boolean(options?.hd),
     profile: options?.profile === 'catalog' ? 'catalog-hd' : 'product',
   }, signal);
 }
@@ -82,7 +87,8 @@ export function precompressDemandImage(
   options?: { profile?: DemandImageProfile; hd?: boolean },
 ): Promise<File | null> {
   return precompressUploadImage(file, {
-    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false, hd: options?.hd,
+    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false,
+    hd: options?.profile === 'catalog' ? true : Boolean(options?.hd),
     profile: options?.profile === 'catalog' ? 'catalog-hd' : 'product',
   }).then(prepared => prepared?.file ?? null);
 }
@@ -91,7 +97,8 @@ export function createDemandImagePreparer() {
   const caches = new Map<string, WeakMap<File, Promise<File>>>();
   return function getPrepared(file: File, signal: AbortSignal, profile: DemandImageProfile = 'default', options?: { hd?: boolean }) {
     signal.throwIfAborted();
-    const key = profile + (options?.hd ? '-hd' : '');
+    const effectiveHd = profile !== 'catalog' && Boolean(options?.hd);
+    const key = profile + (effectiveHd ? '-hd' : '');
     let cache = caches.get(key);
     if (!cache) {
       cache = new WeakMap<File, Promise<File>>();

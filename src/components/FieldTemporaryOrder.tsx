@@ -18,7 +18,7 @@ import {
   type FieldOperation,
 } from '../lib/field-operations.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
-import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { catalogDemandImageOptions, checkDemandImageInput, createDemandImagePreparer, demandImagePath, precompressDemandImage, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldInteger } from '../lib/field-money.ts';
 import { loadTaskEntryBoothMeta, loadTaskEntryCatalog } from '../lib/task-entry.ts';
@@ -334,6 +334,7 @@ export default function FieldTemporaryOrder({
     try {
       if (files.length + target.images.length > 10) throw new Error('一个商品最多添加 10 张图片。');
       Array.from(files).forEach(checkDemandImageInput);
+      files.forEach(file => { void precompressDemandImage(file, { profile: 'default', hd: target.hdImages }); });
       const next: FieldTempSelectedImage[] = files.map(file => {
         const preview = URL.createObjectURL(file);
         urls.current.add(preview);
@@ -406,6 +407,7 @@ export default function FieldTemporaryOrder({
     }
 
     if (payload.products.length > 0) {
+      const existingItemFiles = new Set(items.flatMap(item => item.images.map(image => image.file)));
       const { products: nextItems, truncatedCount } = buildFieldTempProductsFromAi(items, payload.products, {
         allocateId: operationId,
         createPreviewUrl: file => {
@@ -415,6 +417,13 @@ export default function FieldTemporaryOrder({
         },
         maxProducts: MAX_ITEMS,
       });
+      for (const row of nextItems) {
+        for (const image of row.images) {
+          if (!existingItemFiles.has(image.file)) {
+            void precompressDemandImage(image.file, { profile: 'default', hd: row.hdImages });
+          }
+        }
+      }
       if (truncatedCount > 0) {
         notices.push(`单次最多追加 ${MAX_ITEMS} 项商品，已带入前 ${nextItems.length} 项。`);
       }
@@ -461,6 +470,7 @@ export default function FieldTemporaryOrder({
           if (stagedCatalog.length >= MAX_CATALOG_IMAGES) break;
           try {
             checkDemandImageInput(file);
+            void precompressDemandImage(file, catalogDemandImageOptions(true));
             const preview = URL.createObjectURL(file);
             urls.current.add(preview);
             stagedCatalog.push({ file, id: operationId(), preview });
@@ -928,10 +938,13 @@ export default function FieldTemporaryOrder({
                   scene="expressive"
                   pressed={item.hdImages}
                   disabled={busy || uploading}
-                  onPressedChange={hd => updateItem(item.id, {
-                    hdImages: hd,
-                    images: item.images.map(image => ({ ...image, id: operationId() })),
-                  })}
+                  onPressedChange={hd => {
+                    for (const image of item.images) void precompressDemandImage(image.file, { profile: 'default', hd });
+                    updateItem(item.id, {
+                      hdImages: hd,
+                      images: item.images.map(image => ({ ...image, id: operationId() })),
+                    });
+                  }}
                 />
               )}
               <div className="field-entry-grid">

@@ -379,8 +379,9 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
     function prepareImages(files: File[], profile: DemandImageProfile = 'default', hd?: boolean) {
       return Promise.all(files.map(file => getPrepared(file, signal, profile, { hd })));
     }
+    const catalogImagesHd = draft.catalogImagesHd ?? true;
     const [catalogImages, noteImages, items] = await Promise.all([
-      draft.catalogImages && prepareImages(draft.catalogImages, draft.catalogImagesHd === false ? 'default' : 'catalog'),
+      draft.catalogImages && prepareImages(draft.catalogImages, catalogImagesHd ? 'catalog' : 'default', catalogImagesHd),
       draft.orderNote && prepareImages(draft.orderNote.images, 'default', draft.orderNote.hd),
       Promise.all(draft.items.map(async ({ productImagesHd, ...item }) => ({
         ...item, productImages: await prepareImages(item.productImages, 'default', productImagesHd),
