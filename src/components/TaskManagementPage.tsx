@@ -531,6 +531,10 @@ function ManagementWorkspace({
     coordinator
   });
 
+  const memberAiContext = desktopAiBoothContext && catalog ? {
+    ...desktopAiBoothContext, crossDay: { scope, halls: catalog.halls, lockedDays: lockedDates, ensureDay: ensureCatalogDayLoaded },
+  } : desktopAiBoothContext;
+
   function requestCloseMobileSheet() {
     guardSwitch('任务列表', false, 'close');
   }
@@ -660,7 +664,7 @@ function ManagementWorkspace({
         key={aiPanelKey}
         client={client}
         scope={desktopAiScope}
-        boothContext={desktopAiBoothContext}
+        boothContext={memberAiContext}
         allowCatalogImageUpload={canAdd}
         confirmInModal
         hideHeader
@@ -684,7 +688,7 @@ function ManagementWorkspace({
     const boothCatalogProducts = (row?.joinedBoothIds ? booth?.joinedBooth : booth)?.existingProducts;
     detail = row ? <BoothManagementEditor aiBoothNoteEnabled={aiBoothNoteEnabled} priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
       revision={data.snapshot.revision} writable={boothWritable} catalogProducts={boothCatalogProducts} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
-      lockedDays={lockedDates}
+      lockedDays={lockedDates} halls={catalog?.halls}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
       onAddDemand={canAdd && boothWritable && location && booth
         ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined}
@@ -1095,7 +1099,7 @@ function ManagementWorkspace({
         open={quickConfirmOpen && quickConfirmSeed !== null}
         onOpenChange={setQuickConfirmOpen}
         seed={quickConfirmSeed}
-        boothContext={desktopAiBoothContext}
+        boothContext={memberAiContext}
         allowCatalogImageUpload={canAdd && (quickCapabilities?.allowCatalogImageUpload ?? true)}
         confirmLabel="确认并填入表单"
         scene="crisp"

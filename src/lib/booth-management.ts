@@ -30,6 +30,7 @@ export type BoothManagementDraft = {
   boothInfoUrl?: string | null;
   boothNote?: { text: string };
   catalogImages?: (string | File)[];
+  syncBoothToEventDays?: string[];
   catalogImagesHd?: boolean;
   items?: BoothManagementItem[];
 };
@@ -46,6 +47,8 @@ export class BoothManagementConflictError extends Error {}
 export type ManagedTaskSaveMeta = {
   catalogAffected: boolean;
   markCatalogStale?: boolean;
+  /** Cross-day changes also affect booths which have no task rows to patch. */
+  syncBoothMetadata?: boolean;
   revision?: string;
 };
 
@@ -103,7 +106,7 @@ export function subscribeTaskManagementChanges(
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` }, payload => {
       const { revision, command_type: command, changes } = payload.new;
       const structural = /(?:^|_)(?:map|calendar|schedule|settlement|finalize|membership)(?:_|$)/.test(command ?? '')
-        || (Array.isArray(changes) && changes.some(change => change?.entity === 'event_map'));
+        || (Array.isArray(changes) && changes.some(change => change?.entity === 'event_map' || change?.entity === 'event_booth'));
       refresh(typeof revision === 'string' || Number.isSafeInteger(revision) ? String(revision) : undefined, structural);
     })
     .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
@@ -210,7 +213,7 @@ export function createTaskRefreshCoordinator(options: TaskRefreshCoordinatorOpti
     if (stopped) return;
     const revision = parseRevision(meta.revision);
     observe(revision);
-    const affectsCatalog = !options.catalogFromTasks && (meta.catalogAffected || meta.markCatalogStale);
+    const affectsCatalog = meta.syncBoothMetadata || (!options.catalogFromTasks && (meta.catalogAffected || meta.markCatalogStale));
     lastCatalogNeutralSave = affectsCatalog ? null : revision;
     await Promise.all([
       refreshTasksThrough(revision),
@@ -288,7 +291,8 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
     return { id: operationId(), signature, uploads, command };
   }
 
-  return async function save(draft: BoothManagementDraft, physicalBoothId: string, signal: AbortSignal) {
+  return async function save(draft: BoothManagementDraft, physicalBoothId: string, signal: AbortSignal,
+    onSync?: (result: import('./task-entry.ts').BoothSyncResult) => void) {
     function prepareImages(images: (string | File)[], profile: DemandImageProfile = 'default', hd?: boolean) {
       return Promise.all(images.map(image => typeof image === 'string' ? image : getPrepared(image, signal, profile, { hd })));
     }
@@ -330,6 +334,7 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
       if (error || typeof data?.revision !== 'string' || !Array.isArray(data.taskIds)) {
         throw new Error('暂时无法确认保存结果。可保留当前输入重试。');
       }
+      if (Array.isArray(data.syncedDays) && Array.isArray(data.skippedSyncDays)) onSync?.(data);
       return data.revision as string;
     });
     if (attempt === current) {

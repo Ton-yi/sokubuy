@@ -134,6 +134,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                   <input
                     type="text"
                     className="tweet-ai-product-name-input"
+                    list={confirmation.crossDay?.products.length ? confirmation.crossDay.listId : undefined}
                     value={row.name}
                     maxLength={200}
                     disabled={disabled || applying}

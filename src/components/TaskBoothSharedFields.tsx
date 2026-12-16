@@ -523,8 +523,8 @@ export type BoothSharedNoteDrawerProps = {
   unselectedHint?: string;
   /** 是否允许编辑摊位备注与新增品书图。 */
   editable: boolean;
-  /** 是否允许在展开态移除已保存品书图（ManagedTaskEditor 为 true，TaskEntryPanel 为 false）。 */
-  canRemoveExisting?: boolean;
+  /** 可按图片键限定移除范围，录入时只允许取消本次引用。 */
+  canRemoveExisting?: boolean | ((imageKey: string) => boolean);
   /** 表单禁用态（提交中／锁定）。 */
   disabled?: boolean;
   noteId?: string;
@@ -989,7 +989,8 @@ export function BoothSharedNoteDrawer({
           <ul className="booth-shared-drawer__thumbs" aria-label="品书图">
             {entries.map(entry => {
               const pending = entry.origin === 'pending';
-              const removable = pending ? editable && !disabled : canRemoveSaved;
+              const removable = pending ? editable && !disabled : canRemoveSaved
+                && (typeof canRemoveExisting !== 'function' || canRemoveExisting(entry.imageKey));
               return (
                 <li key={entry.id} className="booth-shared-drawer__item" data-pending={pending || undefined}>
                   <button

@@ -1,0 +1,43 @@
+.cross-day-booth {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.cross-day-booth__source, .cross-day-booth__days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.cross-day-booth__source span:last-of-type { flex: 1 1 9rem; }
+.cross-day-booth .cross-day-booth__source select { width: auto; max-width: 100%; }
+.cross-day-booth button, .cross-day-booth .cross-day-booth__days label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 999px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.cross-day-booth .cross-day-booth__days input[type="checkbox"] {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+}
+.cross-day-booth__days label:has(:checked) { background: color-mix(in srgb, currentColor 10%, transparent); }
