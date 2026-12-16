@@ -617,15 +617,83 @@
   height: 15px;
 }
 
-/* The inline time wheel needs the standard height; grow the face while the
-   deferral rail is mounted instead of clipping the wheel. */
-.live-field-task:is([data-density='medium'], [data-density='compact'], [data-density='minimal'])
-  .live-field-task__slide:has(> .live-field-task__rail[data-mode='defer']) .live-field-task__face {
-  min-height: 76px;
+/* ── Deferral rail height lift ──────────────────────────────────────────────
+   The inline time wheel needs a 76px face. LiveFieldTaskCard measures the
+   face's real resting height before the rail mounts and only sets
+   `data-defer-lift` when that height is below 76px, so standard and wrapped
+   cards never move. States:
+     rest     – pinned at the measured height, no transition (session start);
+     true     – closed/collapsing: eases back to the resting height;
+     + open   – eases up to 76px;
+     + swiping – follows the finger via `--task-defer-live-height`.
+   `--task-defer-lift-ms` scales with the height delta and always ends before
+   the retained rail unmounts, so removing the attribute is invisible. */
+.live-field-task__slide[data-defer-lift] .live-field-task__face {
+  min-height: var(--task-defer-rest-height, var(--task-min-height));
+}
+
+.live-field-task__slide[data-defer-lift='true'] .live-field-task__face {
+  transition:
+    transform var(--task-swipe-settle-ms, 225ms) cubic-bezier(0.22, 1, 0.36, 1),
+    min-height var(--task-defer-lift-ms, 0ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.live-field-task__slide[data-defer-lift='true'][data-swipe-open='true'] .live-field-task__face {
+  min-height: var(--task-defer-target-height, 76px);
+}
+
+.live-field-task__slide[data-defer-lift='true'][data-swiping='true'] .live-field-task__face {
+  min-height: var(--task-defer-live-height, var(--task-defer-rest-height, var(--task-min-height)));
+  transition: none;
+}
+
+/* The picker answers the lift: it settles forward as the rail opens and
+   recedes softly while the face slides back over it. The open resting state
+   is exactly `transform: none; opacity: 1` so the wheel text stays crisp and
+   the confirm tiles are never clipped. */
+.live-field-task__rail[data-mode='defer'] > .field-deferral-picker {
+  transform: none;
+  transform-origin: 50% 50%;
+  opacity: 1;
+  transition:
+    opacity var(--task-swipe-settle-ms, 225ms) cubic-bezier(0.22, 1, 0.36, 1),
+    transform var(--task-swipe-settle-ms, 225ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.live-field-task__slide[data-swipe-open='false'] > .live-field-task__rail[data-mode='defer'] > .field-deferral-picker {
+  opacity: 0.4;
+  transform: scale(0.97);
+}
+
+.live-field-task__slide[data-swiping='true'] > .live-field-task__rail[data-mode='defer'] > .field-deferral-picker {
+  opacity: calc(0.4 + 0.6 * var(--task-defer-progress, 1));
+  transform: scale(calc(0.97 + 0.03 * var(--task-defer-progress, 1)));
+  transition: none;
+}
+
+.live-field-task__slide[data-swipe-open='true']:not([data-swiping='true']) > .live-field-task__rail[data-mode='defer'] > .field-deferral-picker {
+  opacity: 1;
+  transform: none;
+}
+
+/* Opened without a drag (more menu → swipe action): enter from the receded
+   state instead of popping in. Browsers without @starting-style just show it. */
+@starting-style {
+  .live-field-task__slide[data-swipe-open='true']:not([data-swiping='true']) > .live-field-task__rail[data-mode='defer'] > .field-deferral-picker {
+    opacity: 0.4;
+    transform: scale(0.97);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .live-field-task__face { transition: none; }
+  .live-field-task__slide[data-defer-lift] .live-field-task__face { transition: none; }
+  .live-field-task__slide > .live-field-task__rail[data-mode='defer'] > .field-deferral-picker,
+  .live-field-task__slide:is([data-swipe-open], [data-swiping]) > .live-field-task__rail[data-mode='defer'] > .field-deferral-picker {
+    transition: none;
+    transform: none;
+    opacity: 1;
+  }
   .live-field-task__slide[data-swiping='true'] .live-field-task__rail .live-field-task__action,
   .live-field-task__slide[data-swiping='true'][data-swipe-armed='true'] .live-field-task__rail .live-field-task__action,
   .live-field-task__slide[data-swipe-direct='true'][data-swipe-armed='true'] .live-field-task__rail .live-field-task__action {

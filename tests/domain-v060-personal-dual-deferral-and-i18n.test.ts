@@ -480,3 +480,71 @@ test('i18n files and portal entry files respect <= 450 lines guard and do not ad
     assert.doesNotMatch(src, /i18n\/(?:showcase|login|glossary)/, `${fieldFile} must not pull portal i18n corpus into #field`);
   }
 });
+
+test('low-density task cards animate deferral swipe height smoothly based on actual card height', async () => {
+  const swipeMod = await server.ssrLoadModule('/src/lib/swipe.ts');
+  assert.equal(swipeMod.taskCardDeferLiftTargetPx, 76);
+  assert.ok(swipeMod.taskCardDeferLiftMaxMs < swipeMod.taskCardRailRetainMs,
+    'lift duration ceiling must end before the retained rail unmounts');
+
+  // Delta: standard/taller/invalid resting heights never move; shorter cards report exact delta
+  assert.equal(swipeMod.taskCardDeferLiftDelta(76), 0);
+  assert.equal(swipeMod.taskCardDeferLiftDelta(88), 0);
+  assert.equal(swipeMod.taskCardDeferLiftDelta(0), 0);
+  assert.equal(swipeMod.taskCardDeferLiftDelta(Number.NaN), 0);
+  assert.equal(swipeMod.taskCardDeferLiftDelta(64), 12);
+  assert.equal(swipeMod.taskCardDeferLiftDelta(52), 24);
+  assert.equal(swipeMod.taskCardDeferLiftDelta(42), 34);
+  assert.equal(swipeMod.taskCardDeferLiftDelta(58), 18);
+
+  // Ease-out progress curve clamps cleanly and rises monotonically from 0 to 1
+  assert.equal(swipeMod.taskCardDeferLiftProgress(-0.2), 0);
+  assert.equal(swipeMod.taskCardDeferLiftProgress(0), 0);
+  assert.equal(swipeMod.taskCardDeferLiftProgress(0.5), 0.75);
+  assert.equal(swipeMod.taskCardDeferLiftProgress(1), 1);
+  assert.equal(swipeMod.taskCardDeferLiftProgress(1.5), 1);
+  assert.ok(swipeMod.taskCardDeferLiftProgress(0.25) < swipeMod.taskCardDeferLiftProgress(0.5));
+  assert.ok(swipeMod.taskCardDeferLiftProgress(0.5) < swipeMod.taskCardDeferLiftProgress(0.75));
+
+  // Height interpolation: never shrinks tall cards, starts at exact rest height, reaches 76px at full reveal
+  assert.equal(swipeMod.taskCardDeferLiftHeight(76, 0.5), 76);
+  assert.equal(swipeMod.taskCardDeferLiftHeight(80, 0.5), 80);
+  assert.equal(swipeMod.taskCardDeferLiftHeight(58, 0), 58);
+  assert.equal(swipeMod.taskCardDeferLiftHeight(58, 1), 76);
+  assert.equal(swipeMod.taskCardDeferLiftHeight(42, 0), 42);
+  assert.equal(swipeMod.taskCardDeferLiftHeight(42, 1), 76);
+  assert.equal(swipeMod.taskCardDeferLiftHeight(42, 0.5), 42 + 34 * 0.75);
+
+  // Closing overscroll past 0 must stay pinned at progress 0 (no height/opacity rebound)
+  assert.equal(swipeMod.taskCardSwipeProgress(-50, 100, 'left'), 0.5);
+  assert.equal(swipeMod.taskCardSwipeProgress(8, 100, 'left'), 0);
+  assert.equal(swipeMod.taskCardSwipeProgress(-120, 100, 'left'), 1);
+  assert.equal(swipeMod.taskCardSwipeProgress(50, 100, 'right'), 0.5);
+  assert.equal(swipeMod.taskCardSwipeProgress(-8, 100, 'right'), 0);
+  assert.equal(swipeMod.taskCardSwipeProgress(120, 100, 'right'), 1);
+
+  // Transition duration scales monotonically with height delta and stays under rail retain window
+  assert.equal(swipeMod.taskCardDeferLiftMs(0), 0);
+  assert.equal(swipeMod.taskCardDeferLiftMs(0.5), 0);
+  assert.equal(swipeMod.taskCardDeferLiftMs(Number.NaN), 0);
+  const mediumMs = swipeMod.taskCardDeferLiftMs(swipeMod.taskCardDeferLiftDelta(64));
+  const compactMs = swipeMod.taskCardDeferLiftMs(swipeMod.taskCardDeferLiftDelta(52));
+  const minimalMs = swipeMod.taskCardDeferLiftMs(swipeMod.taskCardDeferLiftDelta(42));
+  assert.ok(
+    mediumMs > 0 && mediumMs < compactMs && compactMs < minimalMs && minimalMs <= swipeMod.taskCardDeferLiftMaxMs
+      && swipeMod.taskCardDeferLiftMaxMs < swipeMod.taskCardRailRetainMs,
+    `expected 0 < medium(${mediumMs}) < compact(${compactMs}) < minimal(${minimalMs}) <= ${swipeMod.taskCardDeferLiftMaxMs} < ${swipeMod.taskCardRailRetainMs}`,
+  );
+
+  // CSS & TSX invariants: measured rest lift, drag-tracked live height, picker sync, reduced motion
+  const cardCss = readSource('src/components/live-field-task-card.css');
+  assert.match(cardCss, /\.live-field-task__slide\[data-defer-lift='true'\]\s+\.live-field-task__face\s*\{[\s\S]*?min-height\s+var\(--task-defer-lift-ms/);
+  assert.match(cardCss, /\.live-field-task__slide\[data-defer-lift='true'\]\[data-swiping='true'\]\s+\.live-field-task__face[\s\S]*?--task-defer-live-height/);
+  assert.match(cardCss, /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)[\s\S]*?\[data-defer-lift\][\s\S]*?\.field-deferral-picker[\s\S]*?transition:\s*none/);
+
+  const cardTsx = readSource('src/components/LiveFieldTaskCard.tsx');
+  assert.match(cardTsx, /taskCardDeferLiftHeight/);
+  assert.match(cardTsx, /taskCardDeferLiftMs/);
+  assert.match(cardTsx, /taskCardRailRetainMs/);
+  assert.match(cardTsx, /data-defer-lift/);
+});
