@@ -74,10 +74,10 @@ test('TeamDirectory places the activity count badge in the top 团队活动 titl
   const teamDirSource = source.slice(teamDirStart);
 
   const headingStart = teamDirSource.indexOf('<div className="workspace-directory-heading"');
-  const batchBarStart = teamDirSource.indexOf('{batchMode && <div className="workspace-directory-batch-toolbar"', headingStart);
-  assert.ok(headingStart > 0 && batchBarStart > headingStart, 'TeamDirectory activity heading block exists');
+  const schemeStart = teamDirSource.indexOf('<DirectorySchemeC', headingStart);
+  assert.ok(headingStart > 0 && schemeStart > headingStart, 'TeamDirectory activity heading block exists');
 
-  const headingBlock = teamDirSource.slice(headingStart, batchBarStart);
+  const headingBlock = teamDirSource.slice(headingStart, schemeStart);
   const actionsStart = headingBlock.indexOf('workspace-directory-heading-right');
   assert.ok(actionsStart > 0, '.workspace-directory-heading-right exists in TeamDirectory heading');
 
@@ -136,28 +136,22 @@ test('workspace-directory.css keeps narrow mobile actions and view-mode toggle o
 // C1-2: Mobile Portrait List View & Preserved Desktop Table Layout
 // ============================================================================
 
-test('mobile list view uses dedicated portrait card/row hierarchy with preserved banner thumbnail, touch targets, and desktop table', () => {
-  const source = readWorktreeFile('src/components/WorkspaceDirectory.tsx');
-  const css = readWorktreeFile('src/components/workspace-directory.css');
-  const desktopCss = stripMediaBlocks(css);
-  const mobileCss = extractBalancedMediaBlocks(css, isNarrowMobileMedia);
+test('portrait list view uses dedicated 9:16 card/row hierarchy with preserved banner thumbnail and touch targets', () => {
+  const cardSource = readWorktreeFile('src/components/directory/DirectoryEventCard.tsx');
+  const prodCss = readWorktreeFile('src/components/directory/directory-production.css');
+  const legacyCss = readWorktreeFile('src/components/workspace-directory.css');
+  const mobileCss = extractBalancedMediaBlocks(legacyCss, isNarrowMobileMedia);
 
-  // List mode preserves banner thumbnail, status, date, record counts, batch selection, and actions.
-  const renderListStart = source.indexOf('function renderList()');
-  const renderSplitStart = source.indexOf('function renderSplit()');
-  assert.ok(renderListStart > 0 && renderSplitStart > renderListStart, 'renderList exists in WorkspaceDirectory.tsx');
-  const renderListSource = source.slice(renderListStart, renderSplitStart);
-  assert.match(renderListSource, /<EventBannerArt\b[\s\S]*?url=\{bannerUrl\}/, 'list view must preserve banner thumbnail slot');
-  assert.match(renderListSource, /<StatusPill\b/, 'list view must preserve status pill');
-  assert.match(renderListSource, /activityDates\(/, 'list view must preserve date display');
-  assert.match(renderListSource, /recordCountsLabel\(/, 'list view must preserve record counts');
-  assert.match(renderListSource, /batchCheckbox\(/, 'list view must preserve batch selection');
-  assert.match(renderListSource, /rowActions\(/, 'list view must preserve row actions');
+  // List mode preserves 9:16 portrait banner thumbnail, status, date, batch selection, and actions.
+  assert.match(cardSource, /<EventBannerArt\b[\s\S]*?url=\{item\.bannerUrl\}[\s\S]*?ratio=\{(?:isList|viewMode === 'list') \? 'portrait' : 'wide'\}/, 'list view must preserve 9:16 portrait banner thumbnail');
+  assert.match(cardSource, /formatDirectoryDateRange\(/, 'list view must preserve date display');
+  assert.match(cardSource, /ShieldPill/, 'list view must preserve batch-delete protection pill');
+  assert.match(cardSource, /dir-select-hit/, 'list view must preserve batch selection');
+  assert.match(cardSource, /onManage|onDelete|onJoin/, 'list view must preserve row actions');
 
-  // Desktop table layout remains intact outside narrow mobile media queries.
-  assert.match(desktopCss, /\.workspace-directory-table\s*\{[^}]*border-collapse\s*:\s*collapse/, 'desktop table layout must be preserved');
-  assert.match(desktopCss, /\.workspace-directory-thumb\.event-banner-art\s*\{/, 'desktop thumbnail styling must be preserved');
-  assert.match(desktopCss, /\.workspace-directory-col-actions\s*\{/, 'desktop actions column styling must be preserved');
+  // Production 9:16 row layout defines dedicated 62px portrait thumbnail + comfortable touch controls.
+  assert.match(prodCss, /\.dir-row\s*\{[^}]*grid-template-columns\s*:\s*62px\s+minmax\(0,\s*1fr\)/, '9:16 portrait row layout must reserve 62px portrait thumbnail column');
+  assert.doesNotMatch(prodCss, /\.dir-row-thumb\s*\{[^}]*display\s*:\s*none/, 'portrait thumbnail must stay visible');
 
   // Mobile portrait list view must NOT keep the old cramped 'main main actions' single-row header collision.
   assert.equal(
@@ -165,23 +159,9 @@ test('mobile list view uses dedicated portrait card/row hierarchy with preserved
     false,
     'mobile list view must not cram main title+thumbnail beside row actions in a cramped grid row',
   );
-
-  // Mobile portrait list view must preserve the thumbnail (not hidden) and provide comfortable touch targets (>= 36px).
-  assert.doesNotMatch(
-    mobileCss,
-    /\.workspace-directory-thumb(?:\.event-banner-art)?\s*\{[^}]*display\s*:\s*none/,
-    'mobile list view must preserve banner thumbnail visibility',
-  );
   assert.match(
-    mobileCss,
-    /\.workspace-directory-(?:icon-btn|row-actions|row|mobile-list|list-card|table)[\s\S]*?(?:min-height|height|min-width|width)\s*:\s*(?:3[6-9]|4\d)px/,
-    'mobile list view actions/controls must provide comfortable >= 36px touch targets',
+    prodCss,
+    /\.dir-(?:c-mbar|c-picker|c-micon|c-mfilter|micon)[\s\S]*?min-height\s*:\s*44px/,
+    'mobile directory bar controls must provide >= 44px touch targets',
   );
-
-  // Mobile list view must define dedicated portrait card/row spacing & hierarchy (table rows or mobile list cards).
-  const hasPortraitCardRows =
-    /\.workspace-directory-table\s+tbody\s+tr\s*\{[\s\S]*?(?:border-radius|gap|padding)/.test(mobileCss)
-    || /\.workspace-directory-mobile-list/.test(mobileCss)
-    || /\.workspace-directory-list-card/.test(mobileCss);
-  assert.ok(hasPortraitCardRows, 'mobile list view must define dedicated portrait card/row styling');
 });

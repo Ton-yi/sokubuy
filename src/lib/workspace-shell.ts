@@ -5,7 +5,7 @@ export const WORKSPACE_SIDEBAR_STORAGE_KEY = 'sokubuy.workspace-sidebar.v1';
 export const TASK_UNDATED_FILTER = 'undated';
 
 export type WorkspaceScope = 'personal' | 'team' | 'event';
-export type PersonalWorkspaceSection = 'home' | 'appearance';
+export type PersonalWorkspaceSection = 'home' | 'events' | 'appearance';
 export type TeamWorkspaceSection = 'events' | 'maps' | 'members';
 export const EVENT_WORKSPACE_SECTIONS = [
   'maps',

@@ -1,35 +1,51 @@
-// Team activity directory view preference (cards / dense list / master-detail split),
-// remembered per browser and mirrored to `?view=` without touching the `#team/...` hash route.
+// Activity directory view preference (16:9 banner grid / 9:16 portrait list),
+// remembered per browser and mirrored to `?view=` without touching the hash route.
+// Legacy `cards` and `split` values map smoothly to `grid`.
 
-export const DIRECTORY_VIEWS = ['cards', 'list', 'split'] as const;
+export const DIRECTORY_VIEWS = ['grid', 'list'] as const;
 export type DirectoryView = typeof DIRECTORY_VIEWS[number];
 
 export const DIRECTORY_VIEW_STORAGE_KEY = 'sokubuy.directory-view.v1';
+export const DIRECTORY_TIMELINE_STORAGE_KEY = 'sokubuy.directory-timeline.v1';
 export const DIRECTORY_VIEW_QUERY_KEY = 'view';
-export const DEFAULT_DIRECTORY_VIEW: DirectoryView = 'cards';
-/** Below 640px the split view is not offered; a stored `split` preference degrades to the dense list. */
+export const DEFAULT_DIRECTORY_VIEW: DirectoryView = 'grid';
+/** Legacy media query export retained for narrow-screen layout consumers. */
 export const DIRECTORY_NARROW_MEDIA_QUERY = '(max-width: 639.98px)';
-/** From 1024px the split view shows its two columns side by side. */
-export const DIRECTORY_SPLIT_MEDIA_QUERY = '(min-width: 1024px)';
 
 export const DIRECTORY_VIEW_LABELS: Record<DirectoryView, string> = {
-  cards: '概览卡片',
-  list: '精简列表',
-  split: '详情分栏',
+  grid: '网格视图（16:9 横幅）',
+  list: '列表视图（9:16 竖图）',
+};
+
+export const DIRECTORY_VIEW_SHORT_LABELS: Record<DirectoryView, string> = {
+  grid: '16:9 网格',
+  list: '9:16 列表',
 };
 
 type ReadableStorage = Pick<Storage, 'getItem'>;
 type WritableStorage = Pick<Storage, 'setItem'>;
 
 export function isDirectoryView(value: unknown): value is DirectoryView {
-  return typeof value === 'string' && (DIRECTORY_VIEWS as readonly string[]).includes(value);
+  return value === 'grid' || value === 'list';
+}
+
+/**
+ * Normalizes current and legacy view tokens:
+ * - `'grid'`, legacy `'cards'`, legacy `'split'` -> `'grid'`
+ * - `'list'` -> `'list'`
+ * - anything else -> `null`
+ */
+export function normalizeDirectoryView(value: unknown): DirectoryView | null {
+  if (typeof value !== 'string') return null;
+  if (value === 'grid' || value === 'cards' || value === 'split') return 'grid';
+  if (value === 'list') return 'list';
+  return null;
 }
 
 export function readStoredDirectoryView(storage: ReadableStorage | null | undefined): DirectoryView | null {
   if (!storage) return null;
   try {
-    const raw = storage.getItem(DIRECTORY_VIEW_STORAGE_KEY);
-    return isDirectoryView(raw) ? raw : null;
+    return normalizeDirectoryView(storage.getItem(DIRECTORY_VIEW_STORAGE_KEY));
   } catch {
     return null;
   }
@@ -45,9 +61,28 @@ export function writeStoredDirectoryView(storage: WritableStorage | null | undef
   }
 }
 
+export function readStoredDirectoryTimeline(storage: ReadableStorage | null | undefined): boolean {
+  if (!storage) return false;
+  try {
+    return storage.getItem(DIRECTORY_TIMELINE_STORAGE_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+export function writeStoredDirectoryTimeline(storage: WritableStorage | null | undefined, enabled: boolean): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(DIRECTORY_TIMELINE_STORAGE_KEY, enabled ? 'on' : 'off');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function readDirectoryViewFromSearch(search: string): DirectoryView | null {
   const value = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search).get(DIRECTORY_VIEW_QUERY_KEY);
-  return isDirectoryView(value) ? value : null;
+  return normalizeDirectoryView(value);
 }
 
 /**
@@ -68,16 +103,16 @@ export function resolveInitialDirectoryView({ search, storage }: {
   return readDirectoryViewFromSearch(search) ?? readStoredDirectoryView(storage) ?? DEFAULT_DIRECTORY_VIEW;
 }
 
-export function availableDirectoryViews({ narrow }: { narrow: boolean }): readonly DirectoryView[] {
-  return narrow ? DIRECTORY_VIEWS.filter(view => view !== 'split') : DIRECTORY_VIEWS;
+export function availableDirectoryViews(_options?: { narrow?: boolean }): readonly DirectoryView[] {
+  return DIRECTORY_VIEWS;
 }
 
-/** The view actually rendered: narrow screens show the dense list instead of the split view. */
-export function effectiveDirectoryView(view: DirectoryView, { narrow }: { narrow: boolean }): DirectoryView {
-  return narrow && view === 'split' ? 'list' : view;
+/** Smoothly maps current or legacy view names to the active production view (`grid` or `list`). */
+export function effectiveDirectoryView(view: string | DirectoryView, _options?: { narrow?: boolean }): DirectoryView {
+  return normalizeDirectoryView(view) ?? DEFAULT_DIRECTORY_VIEW;
 }
 
-// ---------- Dense list sorting ----------
+// ---------- Directory sorting helpers ----------
 
 export const DIRECTORY_SORT_KEYS = ['status', 'date', 'name', 'records'] as const;
 export type DirectorySortKey = typeof DIRECTORY_SORT_KEYS[number];
@@ -96,7 +131,6 @@ export const DIRECTORY_SORT_LABELS: Record<DirectorySortKey, string> = {
   records: '记录数',
 };
 
-/** Direction used when a column is first selected (busiest activities first for record counts). */
 const INITIAL_DIRECTION: Record<DirectorySortKey, DirectorySortDirection> = {
   status: 'asc',
   date: 'asc',
@@ -152,7 +186,6 @@ export function directoryEntryRecordTotal(entry: Pick<DirectorySortableEntry, 'r
 const nameCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
 function compareNullableNumber(a: number | null, b: number | null, direction: DirectorySortDirection): number {
-  // Missing values always sink to the end regardless of direction.
   if (a === null && b === null) return 0;
   if (a === null) return 1;
   if (b === null) return -1;

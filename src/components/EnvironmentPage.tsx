@@ -34,11 +34,13 @@ import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
 import {
   formalTeams,
+  isArchivedSwitcherEvent,
   resolveEventFieldEntry,
   resolveSharedEventDayState,
   resolveTargetEventSelection,
   resolveTargetTeamId,
   resolveWorkspaceScope,
+  SIDEBAR_CONTEXT_LIMIT,
   type PersonalWorkspaceSection,
   type TaskManagementLocation,
   type TeamWorkspaceSection,
@@ -116,6 +118,7 @@ const TeamVenueWorkspace = lazy(() => import('./TeamVenueWorkspace.tsx'));
 const CloudDemandImport = lazy(() => import('./CloudDemandImport.tsx'));
 const ActivityCreatePanel = lazy(() => import('./ActivityCreatePanel.tsx'));
 const CloudFixtureSetup = lazy(() => import('./CloudFixtureSetup.tsx'));
+const PersonalEventsDirectory = lazy(() => import('./directory/PersonalEventsDirectory.tsx'));
 
 export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
   onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false,
@@ -951,7 +954,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       openTeamSection('events');
       return;
     }
-    setPersonalSection('home');
+    const openAllEvents = events.length > 0 && (
+      activeScope === 'event'
+      || events.length > SIDEBAR_CONTEXT_LIMIT
+      || events.some(isArchivedSwitcherEvent)
+    );
+    setPersonalSection(openAllEvents ? 'events' : 'home');
     onProfile();
   }
 
@@ -1241,7 +1249,26 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         : readError && !profilePage ? <section className="panel"><p className="environment-error" role="alert">{readError}</p>
           <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button></section>
         : profilePage && client ? (
-          personalSection === 'appearance' ? <AppearancePreferencesView appearance={appearance} /> : <>
+          personalSection === 'appearance' ? <AppearancePreferencesView appearance={appearance} />
+          : personalSection === 'events' ? (
+            readError ? <section className="panel"><p className="environment-error" role="alert">{readError}</p>
+              <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button></section>
+            : <RouteErrorBoundary variant="panel" resetKey={`personal-events:${user.id}`}>
+              <Suspense fallback={<p className="environment-loading" role="status">正在打开全部活动与文件夹…</p>}>
+                <PersonalEventsDirectory
+                  key={`personal-events:${user.id}`}
+                  client={client}
+                  userId={user.id}
+                  teams={teams}
+                  events={events}
+                  disabled={busy && !directoryBusy}
+                  onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })}
+                  onBackHome={() => setPersonalSection('home')}
+                  onBusyChange={onDirectoryBusy}
+                />
+              </Suspense>
+            </RouteErrorBoundary>
+          ) : <>
             <div className="ws-profile-grid">
               <div className="ws-profile-main">
                 <PersonalProfile
@@ -1280,6 +1307,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             {readError ? <p className="environment-error" role="alert">{readError}</p> : <ProfileDirectory key={user.id} teams={teams} events={events} disabled={busy}
               {...(client ? { client } : {})} userId={user.id}
               onCreateTeam={openStandaloneTeamCreate}
+              onViewAllEvents={() => setPersonalSection('events')}
               onTeam={teamId => onOpenWorkspace({ teamId, eventId: null })}
               onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} />}
             {pendingEvent && <p className="environment-message" role="status">「{pendingEvent.input.eventName}」的创建结果待核对。
@@ -1580,5 +1608,5 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         defaultDisplayName={profilePage && user ? accountDisplayName(user) : undefined}
         onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
     {profilePage && personalSection === 'home' && user && !loading && <LocalPracticeDetails />}
-  </div>, { wide: !managementOnly && Boolean(selectedEvent && canManageEvent && eventSection === 'portal') });
+  </div>, { wide: !managementOnly && (Boolean(selectedEvent && canManageEvent && eventSection === 'portal') || Boolean(profilePage && personalSection === 'events') || Boolean(teamPage && teamSection === 'events')) });
 }

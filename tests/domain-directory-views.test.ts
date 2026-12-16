@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   DEFAULT_DIRECTORY_SORT,
+  DEFAULT_DIRECTORY_VIEW,
+  DIRECTORY_TIMELINE_STORAGE_KEY,
+  DIRECTORY_VIEWS,
   DIRECTORY_VIEW_STORAGE_KEY,
   availableDirectoryViews,
   directoryEntryDate,
@@ -9,11 +12,14 @@ import {
   directoryViewHref,
   effectiveDirectoryView,
   isDirectoryView,
+  normalizeDirectoryView,
   readDirectoryViewFromSearch,
+  readStoredDirectoryTimeline,
   readStoredDirectoryView,
   resolveInitialDirectoryView,
   sortDirectoryEntries,
   toggleDirectorySort,
+  writeStoredDirectoryTimeline,
   writeStoredDirectoryView,
   type DirectorySortableEntry,
 } from '../src/lib/directory-view-prefs.ts';
@@ -27,21 +33,33 @@ function memoryStorage(initial: Record<string, string> = {}) {
   };
 }
 
-test('directory view guard only accepts the three supported views', () => {
-  assert.equal(isDirectoryView('cards'), true);
+test('directory view guard accepts grid and list and normalizes legacy cards/split to grid', () => {
+  assert.deepEqual(DIRECTORY_VIEWS, ['grid', 'list']);
+  assert.equal(DEFAULT_DIRECTORY_VIEW, 'grid');
+  assert.equal(isDirectoryView('grid'), true);
   assert.equal(isDirectoryView('list'), true);
-  assert.equal(isDirectoryView('split'), true);
-  assert.equal(isDirectoryView('grid'), false);
+  assert.equal(isDirectoryView('cards'), false);
+  assert.equal(isDirectoryView('split'), false);
   assert.equal(isDirectoryView(null), false);
   assert.equal(isDirectoryView(1), false);
+
+  assert.equal(normalizeDirectoryView('grid'), 'grid');
+  assert.equal(normalizeDirectoryView('cards'), 'grid');
+  assert.equal(normalizeDirectoryView('split'), 'grid');
+  assert.equal(normalizeDirectoryView('list'), 'list');
+  assert.equal(normalizeDirectoryView('table'), null);
 });
 
-test('stored preference uses the versioned key and ignores invalid or failing storage', () => {
+test('stored preference uses the versioned key, migrates legacy values, and ignores invalid or failing storage', () => {
   const storage = memoryStorage();
   assert.equal(readStoredDirectoryView(storage), null);
   assert.equal(writeStoredDirectoryView(storage, 'list'), true);
   assert.equal(storage.values.get(DIRECTORY_VIEW_STORAGE_KEY), 'list');
   assert.equal(readStoredDirectoryView(storage), 'list');
+  storage.values.set(DIRECTORY_VIEW_STORAGE_KEY, 'split');
+  assert.equal(readStoredDirectoryView(storage), 'grid');
+  storage.values.set(DIRECTORY_VIEW_STORAGE_KEY, 'cards');
+  assert.equal(readStoredDirectoryView(storage), 'grid');
   storage.values.set(DIRECTORY_VIEW_STORAGE_KEY, 'mosaic');
   assert.equal(readStoredDirectoryView(storage), null);
   assert.equal(readStoredDirectoryView(undefined), null);
@@ -50,11 +68,19 @@ test('stored preference uses the versioned key and ignores invalid or failing st
     setItem: () => { throw new Error('quota'); },
   };
   assert.equal(readStoredDirectoryView(throwing), null);
-  assert.equal(writeStoredDirectoryView(throwing, 'cards'), false);
+  assert.equal(writeStoredDirectoryView(throwing, 'grid'), false);
+
+  assert.equal(readStoredDirectoryTimeline(storage), false);
+  assert.equal(writeStoredDirectoryTimeline(storage, true), true);
+  assert.equal(storage.values.get(DIRECTORY_TIMELINE_STORAGE_KEY), 'on');
+  assert.equal(readStoredDirectoryTimeline(storage), true);
+  assert.equal(writeStoredDirectoryTimeline(throwing, true), false);
 });
 
-test('URL view parameter is read with or without the leading question mark', () => {
-  assert.equal(readDirectoryViewFromSearch('?view=split'), 'split');
+test('URL view parameter is read with or without the leading question mark and maps legacy split/cards', () => {
+  assert.equal(readDirectoryViewFromSearch('?view=split'), 'grid');
+  assert.equal(readDirectoryViewFromSearch('?view=cards'), 'grid');
+  assert.equal(readDirectoryViewFromSearch('?view=grid'), 'grid');
   assert.equal(readDirectoryViewFromSearch('a=1&view=list'), 'list');
   assert.equal(readDirectoryViewFromSearch('?view=table'), null);
   assert.equal(readDirectoryViewFromSearch(''), null);
@@ -66,26 +92,27 @@ test('URL sync sets ?view= and preserves other parameters and the #team hash rou
     '/?view=list#team/11111111-1111-4111-8111-111111111111',
   );
   assert.equal(
-    directoryViewHref('https://s.bbeday.cc/app/?lang=ja&view=cards#team/abc', 'split'),
-    '/app/?lang=ja&view=split#team/abc',
+    directoryViewHref('https://s.bbeday.cc/app/?lang=ja&view=cards#team/abc', 'grid'),
+    '/app/?lang=ja&view=grid#team/abc',
   );
-  assert.equal(directoryViewHref('/?view=split#environment', 'cards'), '/?view=cards#environment');
+  assert.equal(directoryViewHref('/?view=split#environment', 'grid'), '/?view=grid#environment');
 });
 
-test('initial view prefers the URL, then local storage, then cards', () => {
+test('initial view prefers the URL, then local storage, then grid', () => {
   const storage = memoryStorage({ [DIRECTORY_VIEW_STORAGE_KEY]: 'list' });
-  assert.equal(resolveInitialDirectoryView({ search: '?view=split', storage }), 'split');
+  assert.equal(resolveInitialDirectoryView({ search: '?view=split', storage }), 'grid');
+  assert.equal(resolveInitialDirectoryView({ search: '?view=cards', storage }), 'grid');
   assert.equal(resolveInitialDirectoryView({ search: '', storage }), 'list');
-  assert.equal(resolveInitialDirectoryView({ search: '?view=bad', storage: memoryStorage() }), 'cards');
-  assert.equal(resolveInitialDirectoryView({ search: '', storage: undefined }), 'cards');
+  assert.equal(resolveInitialDirectoryView({ search: '?view=bad', storage: memoryStorage() }), 'grid');
+  assert.equal(resolveInitialDirectoryView({ search: '', storage: undefined }), 'grid');
 });
 
-test('narrow screens hide the split option and render the dense list instead', () => {
-  assert.deepEqual(availableDirectoryViews({ narrow: false }), ['cards', 'list', 'split']);
-  assert.deepEqual(availableDirectoryViews({ narrow: true }), ['cards', 'list']);
-  assert.equal(effectiveDirectoryView('split', { narrow: true }), 'list');
-  assert.equal(effectiveDirectoryView('split', { narrow: false }), 'split');
-  assert.equal(effectiveDirectoryView('cards', { narrow: true }), 'cards');
+test('both wide and narrow viewports expose grid and list and map legacy split to grid', () => {
+  assert.deepEqual(availableDirectoryViews({ narrow: false }), ['grid', 'list']);
+  assert.deepEqual(availableDirectoryViews({ narrow: true }), ['grid', 'list']);
+  assert.equal(effectiveDirectoryView('split', { narrow: true }), 'grid');
+  assert.equal(effectiveDirectoryView('split', { narrow: false }), 'grid');
+  assert.equal(effectiveDirectoryView('cards', { narrow: true }), 'grid');
   assert.equal(effectiveDirectoryView('list', { narrow: true }), 'list');
 });
 
