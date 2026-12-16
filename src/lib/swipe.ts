@@ -81,8 +81,70 @@ export function taskCardSwipeArmed(drag: number, width: number, closing: boolean
   return Math.abs(drag) >= threshold;
 }
 
+export function taskCardSwipeProgress(pos: number, width: number, direction: TaskCardSwipeDirection): number {
+  if (!Number.isFinite(pos) || !Number.isFinite(width) || width <= 0) return 0;
+  const directionalPos = direction === 'left' ? -pos : pos;
+  return Math.min(1, Math.max(0, directionalPos / width));
+}
+
 export function taskCardSwipeSettleMs(remainingPx: number, velocityX: number): number {
   return Math.round(Math.max(165, Math.min(265, 225 - Math.min(60, Math.abs(velocityX) * 40) + Math.min(35, Math.sqrt(Math.max(0, remainingPx)) * 2.5))));
+}
+
+// ── Deferral rail height lift ────────────────────────────────────────────────
+// The inline time wheel needs a 76px face. Shorter cards grow from their
+// measured resting height while the deferral rail is revealed, and shrink
+// back before the retained rail unmounts.
+
+/** Face height the deferral wheel needs to render unclipped. */
+export const taskCardDeferLiftTargetPx = 76;
+/** How long a closed rail stays mounted behind the face while it settles. */
+export const taskCardRailRetainMs = 280;
+/** Longest lift transition; always ends before the retained rail unmounts. */
+export const taskCardDeferLiftMaxMs = 240;
+
+/**
+ * Pixels a card must grow to fit the deferral wheel. Never negative: cards at
+ * or above the target (standard tier, wrapped flags) do not move. Non-finite
+ * or non-positive heights are treated as "unknown" and yield 0.
+ */
+export function taskCardDeferLiftDelta(restHeight: number, target = taskCardDeferLiftTargetPx): number {
+  if (!Number.isFinite(restHeight) || !Number.isFinite(target) || restHeight <= 0) return 0;
+  return Math.max(0, target - restHeight);
+}
+
+/**
+ * Eased lift fraction for a 0..1 rail reveal progress (ease-out quadratic,
+ * clamped). Starts at exactly 0 so the first drag frame cannot jump, and
+ * front-loads growth so the wheel is mostly unclipped before it is visible.
+ */
+export function taskCardDeferLiftProgress(progress: number): number {
+  if (!Number.isFinite(progress) || progress <= 0) return 0;
+  if (progress >= 1) return 1;
+  const remaining = 1 - progress;
+  return 1 - remaining * remaining;
+}
+
+/**
+ * Face min-height for a given rail progress: interpolates from the measured
+ * resting height to the target. Returns `restHeight` unchanged when the card
+ * is already at least as tall as the target (no shrink, no motion).
+ */
+export function taskCardDeferLiftHeight(restHeight: number, progress: number, target = taskCardDeferLiftTargetPx): number {
+  const delta = taskCardDeferLiftDelta(restHeight, target);
+  if (delta === 0) return restHeight;
+  return restHeight + delta * taskCardDeferLiftProgress(progress);
+}
+
+/**
+ * Height transition duration for a lift of `deltaPx`. Sub-pixel deltas are
+ * 0ms; otherwise grows linearly with the delta (medium 12px ≈ 168ms,
+ * compact 24px ≈ 207ms, minimal 34px ≈ 239ms) inside [150, 240]ms, so it
+ * always finishes before the rail unmounts at `taskCardRailRetainMs`.
+ */
+export function taskCardDeferLiftMs(deltaPx: number): number {
+  if (!Number.isFinite(deltaPx) || deltaPx <= 0.5) return 0;
+  return Math.round(Math.max(150, Math.min(taskCardDeferLiftMaxMs, 130 + deltaPx * 3.2)));
 }
 
 export function shouldDismissFieldSheet(distance: number, velocity: number, height: number) {

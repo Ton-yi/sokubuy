@@ -397,7 +397,7 @@ export function useFieldListSummary(
   const mentions = reminders.filter(item => item.tab === 'chat');
   const mention = mentions[0];
   const taskNotification = taskNotifications.queue[0];
-  const deferredReminder = reminders.find(item => item.tab === 'deferred' && (item.deferralKind !== 'signing' || progress?.dualDeferralEnabled));
+  const deferredReminder = reminders.find(item => item.tab === 'deferred');
   function dismissReminder(id: string) { setReminders(queue => queue.filter(item => item.id !== id)); }
   useNoticeTimeout(sheet ? undefined : deferredReminder?.id ?? notice, () => {
     if (deferredReminder) dismissReminder(deferredReminder.id);

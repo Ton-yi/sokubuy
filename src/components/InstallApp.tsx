@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
+import { useLoginMessages } from '../i18n/login.ts';
 
 interface InstallPrompt extends Event {
   prompt(): Promise<void>;
@@ -7,9 +8,11 @@ interface InstallPrompt extends Event {
 }
 
 export default function InstallApp() {
+  const { t } = useLoginMessages();
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
-  const [installed, setInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true);
+  const [installed, setInstalled] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? (window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true)
+    : false);
   const [instructions, setInstructions] = useState(false);
 
   useEffect(() => {
@@ -38,12 +41,12 @@ export default function InstallApp() {
   if (installed) return null;
   return <div className="install-app">
     <button type="button" className="text-button" aria-expanded={instructions} onClick={() => void install()}>
-      <Download size={16} />安装到主屏幕
+      <Download size={16} />{t('installTrigger')}
     </button>
     {instructions && <div className="install-instructions">
-      <p><strong>iPhone</strong> 用 Safari 打开，点「分享」→「添加到主屏幕」。若看到「作为网页 App 打开」，将它打开。</p>
-      <p><strong>Android</strong> 用 Chrome 打开，从菜单选「安装应用」或「添加到主屏幕」。</p>
-      <p>安装后，从主屏幕的ソクバイ图标启动。</p>
+      <p><strong>iPhone</strong> {t('installIphone')}</p>
+      <p><strong>Android</strong> {t('installAndroid')}</p>
+      <p>{t('installAfter')}</p>
     </div>}
   </div>;
 }

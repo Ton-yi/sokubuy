@@ -1,0 +1,108 @@
+/* LanguageSwitcher · 中文 / 日本語 capsule — `--ui-*` OKLCH tokens only, no literal colors. */
+.language-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 3px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-font-sans);
+  line-height: 1;
+  vertical-align: middle;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .language-switcher {
+    background: var(--ui-surface-glass-strong);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    backdrop-filter: blur(14px) saturate(1.2);
+  }
+}
+
+.language-switcher__icon {
+  flex: none;
+  margin-inline: 6px 2px;
+  color: var(--ui-ink-muted);
+}
+
+.language-switcher__option {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ui-ink-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+/* Each label is rendered with fonts of its own script. */
+.language-switcher__option:lang(zh-CN) {
+  font-family: 'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', var(--ui-font-sans);
+}
+
+.language-switcher__option:lang(ja) {
+  font-family: 'Inter', 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', var(--ui-font-sans);
+}
+
+.language-switcher__option:hover:not([aria-pressed='true']) {
+  color: var(--ui-ink);
+  background: var(--ui-accent-soft);
+}
+
+.language-switcher__option[aria-pressed='true'] {
+  background: var(--ui-card-bg);
+  color: var(--ui-ink);
+  box-shadow: 0 0 0 1px var(--ui-border-subtle), 0 1px 2px var(--ui-shadow-color);
+  cursor: default;
+}
+
+.language-switcher__option:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px var(--ui-accent-ring);
+}
+
+/* Compact: narrow top bars and login corner. Labels stay full for clarity. */
+.language-switcher--compact {
+  gap: 1px;
+  padding: 2px;
+}
+
+.language-switcher--compact .language-switcher__icon { margin-inline: 5px 1px; }
+
+.language-switcher--compact .language-switcher__option {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+@media (pointer: coarse) {
+  .language-switcher__option { min-height: 32px; }
+  .language-switcher--compact .language-switcher__option { min-height: 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .language-switcher__option { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .language-switcher__option[aria-pressed='true'] { outline: 1px solid CanvasText; }
+}

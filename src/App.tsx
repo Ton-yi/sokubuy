@@ -13,12 +13,14 @@ import {
 } from './lib/workspace-shell.ts';
 import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.tsx';
+import { useLocale, type SupportedLocale } from './i18n/index.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
 const CustomerPortalPage = lazy(() => import('./components/CustomerPortalPage.tsx'));
 const CustomerPortalIntakePage = lazy(() => import('./components/CustomerPortalIntakePage.tsx'));
 const PublicShowcasePages = lazy(() => import('./components/PublicShowcasePages.tsx'));
+const LanguageSwitcher = lazy(() => import('./components/LanguageSwitcher.tsx'));
 // 员工工作区、规则演练与需求导入按需加载：#portal / #intake 等客户首屏不打包桌面工作区与演练模块。
 const EnvironmentPage = lazy(() => import('./components/EnvironmentPage.tsx'));
 const WorkspaceShell = lazy(() => import('./components/WorkspaceShell.tsx'));
@@ -65,14 +67,38 @@ function taskManagementHash(location: TaskManagementLocation) {
   return formatTaskManagementHash(location);
 }
 const navigation = [
-  { id: 'overview' as Page, label: '项目概览', icon: LayoutDashboard },
-  { id: 'model' as Page, label: '底层模型', icon: Boxes },
-  { id: 'maps' as Page, label: '地图与模板', icon: MapPin },
-  { id: 'import' as Page, label: '需求导入', icon: FileInput },
-  { id: 'lab' as Page, label: '规则演练', icon: FlaskConical },
-  { id: 'environment' as Page, label: '账号与环境', icon: Settings2 },
-  { id: 'roadmap' as Page, label: '开发路线', icon: Route },
+  { id: 'overview' as Page, label: { 'zh-CN': '项目概览', ja: '概要' }, icon: LayoutDashboard },
+  { id: 'model' as Page, label: { 'zh-CN': '底层模型', ja: 'データモデル' }, icon: Boxes },
+  { id: 'maps' as Page, label: { 'zh-CN': '地图与模板', ja: 'マップとテンプレート' }, icon: MapPin },
+  { id: 'import' as Page, label: { 'zh-CN': '需求导入', ja: '依頼の取り込み' }, icon: FileInput },
+  { id: 'lab' as Page, label: { 'zh-CN': '规则演练', ja: 'ルール検証' }, icon: FlaskConical },
+  { id: 'environment' as Page, label: { 'zh-CN': '账号与环境', ja: 'アカウントと環境' }, icon: Settings2 },
+  { id: 'roadmap' as Page, label: { 'zh-CN': '开发路线', ja: '開発ロードマップ' }, icon: Route },
 ];
+
+const shellCopy: Record<SupportedLocale, {
+  brandAria: string; ctaTitle: string; ctaSubtitle: string; navSection: string;
+  workspaceFallback: string; loadingShowcase: string; loadingWorkspace: string;
+}> = {
+  'zh-CN': {
+    brandAria: 'ソクバイ个人档案',
+    ctaTitle: '进入现场演练',
+    ctaSubtitle: '手机端待办、地图与采购记录',
+    navSection: '系统与演练',
+    workspaceFallback: '工作区',
+    loadingShowcase: '正在打开系统介绍…',
+    loadingWorkspace: '正在打开工作区…',
+  },
+  ja: {
+    brandAria: 'ソクバイ プロフィール',
+    ctaTitle: '現地モードを体験',
+    ctaSubtitle: 'スマホ向け ToDo・マップ・購入記録',
+    navSection: 'システムと体験',
+    workspaceFallback: 'ワークスペース',
+    loadingShowcase: 'システム紹介を開いています…',
+    loadingWorkspace: 'ワークスペースを開いています…',
+  },
+};
 
 function pageFromHash(): Page {
   const hash = window.location.hash;
@@ -92,6 +118,7 @@ function pageFromHash(): Page {
 }
 
 export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
+  const { locale } = useLocale();
   const [page, setPage] = useState<Page>(pageFromHash);
   const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
   const [fieldLocation, setFieldLocation] = useState(() => parseFieldReminderLocation(window.location.hash));
@@ -186,32 +213,34 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   }
   function showcase(section: 'overview' | 'model' | 'roadmap') {
     return <RouteErrorBoundary variant="panel" resetKey={section}>
-      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开系统介绍…</div>}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingShowcase}</div>}>
         <PublicShowcasePages section={section} appVersion={appVersion} onNavigate={navigate} />
       </Suspense>
     </RouteErrorBoundary>;
   }
   function frame(content: ReactNode) {
-    const currentLabel = navigation.find(item => item.id === page)?.label ?? '工作区';
+    const copy = shellCopy[locale];
+    const isPublicShowcase = page === 'overview' || page === 'model' || page === 'roadmap';
+    const currentLabel = navigation.find(item => item.id === page)?.label[locale] ?? copy.workspaceFallback;
     return (
       <RouteErrorBoundary resetKey={page}>
-      <Suspense fallback={<RouteFallback label="正在打开工作区…" />}>
+      <Suspense fallback={<RouteFallback label={copy.loadingWorkspace} />}>
       <WorkspaceShell
         brandHref="#environment"
-        brandAriaLabel="ソクバイ个人档案"
+        brandAriaLabel={copy.brandAria}
         onBrandClick={() => navigate('environment')}
         navigationLocked={mapDraftLocked}
         primaryCta={{
-          title: '进入现场演练',
-          subtitle: '手机端待办、地图与采购记录',
+          title: copy.ctaTitle,
+          subtitle: copy.ctaSubtitle,
           icon: Zap,
           live: true,
           onClick: () => navigate('field'),
         }}
-        navSectionLabel="系统与演练"
+        navSectionLabel={copy.navSection}
         navItems={navigation.map(({ id, label, icon }) => ({
           id,
-          label,
+          label: label[locale],
           icon,
           active: page === id,
           disabled: mapDraftLocked && id !== page,
@@ -222,6 +251,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
           { label: 'ソクバイ', onClick: () => navigate('environment') },
           { label: currentLabel },
         ]}
+        topbarExtra={isPublicShowcase ? <LanguageSwitcher compact /> : undefined}
         alertMessage={navigationError || undefined}
       >
         {content}

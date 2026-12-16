@@ -117,7 +117,10 @@ test('local slot icons and long-press target survive preference parsing; target 
   assert.equal(parsed.deferral.longPressKind, 'signing');
   const { NavDeviceSubpage } = await server.ssrLoadModule('/src/components/FieldSettingsExtraSubpages.tsx');
   for (const dual of [false, true]) {
-    const html = renderToStaticMarkup(createElement(NavDeviceSubpage, { preferences: parsed, dualDeferralEnabled: dual, onChange() {} }));
+    const html = renderToStaticMarkup(createElement(NavDeviceSubpage, {
+      preferences: { ...parsed, deferral: { ...parsed.deferral, dualEnabled: dual } },
+      onChange() {},
+    }));
     assert.equal(html.includes('签名滞后'), dual);
     assert.equal(html.includes('一般滞后'), dual);
   }

@@ -349,7 +349,7 @@ const leadLabel = (minutes: number) => minutes === 0 ? '准时' : `提前 ${minu
 export function summarizeDeferral(preferences: FieldPreferencesValue): string {
   const { deferral } = preferences;
   if (!deferral.enabled) return '已关闭';
-  return `${deferral.defaultTime} · ${deferral.timeStep}分钟 · ${leadLabel(deferral.leadMinutes)}`;
+  return `${deferral.dualEnabled ? '双滞后 · ' : ''}${deferral.defaultTime} · ${deferral.timeStep}分钟 · ${leadLabel(deferral.leadMinutes)}`;
 }
 
 const boothPrefixLabels = {

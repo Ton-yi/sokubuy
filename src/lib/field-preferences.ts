@@ -103,6 +103,7 @@ export type FieldPreferencesValue = {
   map: FieldMapPreferences;
   deferral: {
     enabled: boolean;
+    dualEnabled: boolean;
     icons: Record<FieldDeferralKind, FieldDeferralIcon>;
     longPressKind: FieldDeferralKind;
     trigger: { tab: FieldTab; gesture: 'double' | 'hold' };
@@ -173,6 +174,7 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     map: defaultFieldMapPreferences(),
     deferral: {
       enabled: true,
+      dualEnabled: false,
       icons: { general: 'clock', signing: 'pen' },
       longPressKind: 'general',
       trigger: { tab: 'tasks', gesture: 'hold' },
@@ -301,6 +303,7 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
     map: parseFieldMapPreferences(entry.map),
     deferral: {
       enabled: boolean(deferral.enabled, defaultDeferral.enabled),
+      dualEnabled: boolean(deferral.dualEnabled, defaultDeferral.dualEnabled),
       icons: {
         general: choice(object(deferral.icons).general, ['clock', 'pen'], defaultDeferral.icons.general),
         signing: choice(object(deferral.icons).signing, ['clock', 'pen'], defaultDeferral.icons.signing),

@@ -11,7 +11,10 @@ import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
 import { resolveCurrentCardImageTarget } from '../lib/field-card-preview-studio.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
-import { taskCardSwipeArmed, taskCardSwipePosition, taskCardSwipeSettleMs } from '../lib/swipe.ts';
+import {
+  taskCardDeferLiftDelta, taskCardDeferLiftHeight, taskCardDeferLiftMs, taskCardDeferLiftProgress, taskCardDeferLiftTargetPx,
+  taskCardRailRetainMs, taskCardSwipeArmed, taskCardSwipePosition, taskCardSwipeProgress, taskCardSwipeSettleMs,
+} from '../lib/swipe.ts';
 import './live-field-task-card.css';
 
 type ImageKind = 'map' | 'catalog' | 'booth';
@@ -109,6 +112,55 @@ function canDragRail(target: EventTarget): target is Element {
   return Boolean(target.closest('.field-wheel')) || !target.closest('[role="listbox"], .field-deferral-wheel');
 }
 
+type DeferLiftSession = { rest: number; lifting: boolean };
+
+/**
+ * Starts (or reuses) a deferral-rail height session. The resting height is
+ * measured once, before the face grows, and kept until the rail unmounts so a
+ * drag that interrupts a collapse never mistakes a mid-transition height for
+ * the resting one.
+ */
+function beginDeferLift(
+  frame: HTMLElement | null,
+  face: HTMLElement | null,
+  session: { current: DeferLiftSession | undefined },
+  options?: { skipRestPin?: boolean },
+): DeferLiftSession | undefined {
+  if (session.current) return session.current;
+  if (!frame || !face) return undefined;
+  const style = getComputedStyle(face);
+  // min-height is expressed in the face's box-sizing; keep the pinned resting
+  // height pixel-identical to what is on screen.
+  const chrome = style.boxSizing === 'content-box'
+    ? [style.borderTopWidth, style.borderBottomWidth, style.paddingTop, style.paddingBottom]
+      .reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0)
+    : 0;
+  const rest = face.getBoundingClientRect().height - chrome;
+  const delta = taskCardDeferLiftDelta(rest);
+  const lifting = taskCardDeferLiftMs(delta) > 0;
+  session.current = { rest, lifting };
+  if (!lifting) return session.current;
+  frame.style.setProperty('--task-defer-rest-height', `${rest}px`);
+  frame.style.setProperty('--task-defer-target-height', `${taskCardDeferLiftTargetPx}px`);
+  frame.style.setProperty('--task-defer-lift-ms', `${taskCardDeferLiftMs(delta)}ms`);
+  if (!options?.skipRestPin) {
+    // Pin the measured height without a transition first, so the lift starts
+    // exactly at the resting height instead of the (lower) density floor.
+    frame.setAttribute('data-defer-lift', 'rest');
+    face.getBoundingClientRect(); // forces a style flush at the resting height
+  }
+  frame.setAttribute('data-defer-lift', 'true');
+  return session.current;
+}
+
+function endDeferLift(frame: HTMLElement | null, session: { current: DeferLiftSession | undefined }) {
+  session.current = undefined;
+  if (!frame) return;
+  frame.removeAttribute('data-defer-lift');
+  for (const name of ['--task-defer-rest-height', '--task-defer-target-height', '--task-defer-lift-ms',
+    '--task-defer-live-height', '--task-defer-progress']) frame.style.removeProperty(name);
+}
+
 export default function LiveFieldTaskCard({
   task, tasks, summary, status, states, priority, gestureVersion, preferences, scope,
   selected = false, selecting = false, onSelect, onStartSelect, swipeDirection, onSwipeDirectionChange, onSwipeStart,
@@ -127,6 +179,9 @@ export default function LiveFieldTaskCard({
   const collapseButton = useRef<HTMLButtonElement>(null);
   const swipeFrame = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
+  const face = useRef<HTMLDivElement>(null);
+  const deferLiftRef = useRef<DeferLiftSession | undefined>(undefined);
+  const prevDensityRef = useRef(preferences.density);
   const dragDirectionRef = useRef<Direction>(undefined);
   const armedRef = useRef(false);
   const lastPosRef = useRef(0);
@@ -179,6 +234,8 @@ export default function LiveFieldTaskCard({
     if (dragDirection) return;
     swipeFrame.current?.style.removeProperty('--task-swipe-live-pos');
     swipeFrame.current?.style.removeProperty('--task-swipe-progress');
+    swipeFrame.current?.style.removeProperty('--task-defer-live-height');
+    swipeFrame.current?.style.removeProperty('--task-defer-progress');
   }, [dragDirection]);
 
   useEffect(() => () => {
@@ -202,7 +259,7 @@ export default function LiveFieldTaskCard({
 
   useEffect(() => {
     if (!lastRailDirection || activeDirection || dragDirection) return;
-    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280;
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : taskCardRailRetainMs;
     const timer = window.setTimeout(() => setLastRailDirection(undefined), delay);
     return () => window.clearTimeout(timer);
   }, [lastRailDirection, activeDirection, dragDirection]);
@@ -265,6 +322,8 @@ export default function LiveFieldTaskCard({
 
   function reveal(direction: Direction, focus = false) {
     focusRail.current = focus;
+    // Measure before the rail mounts so the lift starts at the real height.
+    if (preferences.swipe[direction].mode === 'defer' && canOpen(direction)) beginDeferLift(swipeFrame.current, face.current, deferLiftRef);
     setMenuOpen(false);
     setLastRailDirection(direction);
     onSwipeDirectionChange(direction);
@@ -348,6 +407,9 @@ export default function LiveFieldTaskCard({
     if (offset === 0) {
       armedRef.current = false;
       swipeFrame.current?.removeAttribute('data-swipe-armed');
+      // A drag can start and end inside one render batch; without a mounted
+      // deferral rail the session's resting height must not outlive it.
+      if (deferLiftRef.current && rail.current?.dataset.mode !== 'defer') endDeferLift(swipeFrame.current, deferLiftRef);
       if (dragDirectionRef.current) {
         dragDirectionRef.current = undefined;
         setDragDirection(undefined);
@@ -374,7 +436,7 @@ export default function LiveFieldTaskCard({
     const max = direction === 'right' ? width : 0;
     const rest = activeDirection === 'left' ? -width : activeDirection === 'right' ? width : 0;
     const pos = taskCardSwipePosition(rest, offset, min, max);
-    const progress = width > 0 ? Math.min(1, Math.max(0, Math.abs(pos) / width)) : 0;
+    const progress = taskCardSwipeProgress(pos, width, direction);
     const closing = Boolean(activeDirection && ((activeDirection === 'left' && offset > 0) || (activeDirection === 'right' && offset < 0)));
     const actionable = !activeDirection || closing;
     const armed = actionable && taskCardSwipeArmed(offset, width, closing);
@@ -383,6 +445,15 @@ export default function LiveFieldTaskCard({
       swipeFrame.current.style.setProperty('--task-swipe-progress', String(progress));
       if (armed) swipeFrame.current.setAttribute('data-swipe-armed', 'true');
       else swipeFrame.current.removeAttribute('data-swipe-armed');
+      if (preferences.swipe[direction].mode === 'defer') {
+        // Height follows the finger: same progress as the face, eased so the
+        // wheel has room before it comes into view.
+        const session = beginDeferLift(swipeFrame.current, face.current, deferLiftRef);
+        swipeFrame.current.style.setProperty('--task-defer-progress', String(taskCardDeferLiftProgress(progress)));
+        if (session?.lifting) {
+          swipeFrame.current.style.setProperty('--task-defer-live-height', `${taskCardDeferLiftHeight(session.rest, progress)}px`);
+        }
+      }
     }
     if (armed && !armedRef.current) {
       try {
@@ -466,6 +537,27 @@ export default function LiveFieldTaskCard({
   const railActions = railDirection ? railActionsFor(railDirection) : [];
   const railWidth = sidebar?.mode === 'defer' ? '100%' : `${actionRailWidth(railActions.length)}px`;
   const railId = `${panelId}-swipe`;
+  const deferRailMounted = sidebar?.mode === 'defer';
+
+  // The lift session lives exactly as long as the deferral rail. Opening paths
+  // measure before mounting; this also covers a rail restored from props and
+  // re-syncs cleanly if density changes while a deferral rail is still mounted.
+  // Unmount happens after `taskCardRailRetainMs`, when the face has already
+  // eased back to its resting height, so dropping the min-height is invisible.
+  useLayoutEffect(() => {
+    const densityChanged = prevDensityRef.current !== preferences.density;
+    prevDensityRef.current = preferences.density;
+    if (!deferRailMounted) {
+      endDeferLift(swipeFrame.current, deferLiftRef);
+      return;
+    }
+    if (densityChanged) {
+      endDeferLift(swipeFrame.current, deferLiftRef);
+      beginDeferLift(swipeFrame.current, face.current, deferLiftRef, { skipRestPin: Boolean(activeDirection) });
+      return;
+    }
+    beginDeferLift(swipeFrame.current, face.current, deferLiftRef);
+  }, [deferRailMounted, preferences.density, activeDirection]);
   const menuActions = [...new Set<FieldAction>([preferences.body.double, preferences.body.hold])]
     .filter(action => action !== 'select' && action !== 'none');
   const firstImageAction = preferences.image.single;
@@ -540,7 +632,7 @@ export default function LiveFieldTaskCard({
           role="group" aria-label={directionLabels[railDirection]} aria-hidden={!activeDirection} inert={!activeDirection}>
           {sidebar?.mode === 'defer' ? deferPanel : railActions.map(action => actionButton(action, true))}
         </div>}
-        <div className="live-field-task__face" {...faceGesture}>
+        <div ref={face} className="live-field-task__face" {...faceGesture}>
           {preferences.checkSide === 'left' && check}
           <div className="live-field-task__row">
             {preferences.imageSide === 'left' && thumbnailButton}
