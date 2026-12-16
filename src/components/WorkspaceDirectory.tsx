@@ -61,7 +61,9 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
     return () => controller.abort();
   }, [client, userId]);
 
-  const activeNote = notes.noteTarget ? notes.notesByEventId[notes.noteTarget.event.id] ?? null : null;
+  const activeNote = notes.noteTarget
+    ? notes.notesByEventId[notes.noteTarget.event.id.toLowerCase()] ?? notes.notesByEventId[notes.noteTarget.event.id] ?? null
+    : null;
 
   return <div className="workspace-directory dir-root">
     <section className="workspace-directory-section" aria-label="我的团队">
@@ -101,6 +103,12 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
     </section>
 
     <section className="workspace-directory-section" aria-label="已加入的活动">
+      {notes.notesError ? (
+        <div className="workspace-directory-error" role="alert">
+          <span>{notes.notesError}</span>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>重试</Button>
+        </div>
+      ) : null}
       <PersonalHomeRecentEvents
         teams={teams}
         events={events}
@@ -164,6 +172,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   const [notice, setNotice] = useState('');
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [visibleIds, setVisibleIds] = useState<ReadonlySet<string> | null>(null);
   const [manageTargetId, setManageTargetId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TeamActivityEntry | null>(null);
   const [batchDialog, setBatchDialog] = useState<'archive' | 'delete' | null>(null);
@@ -186,7 +195,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       joinController.current?.abort(); joinController.current = null;
       setDirectory(undefined); setEditing(false); setName(''); setSaveError(''); setJoinError(''); setNotice('');
       writing.current = null; setSaving(false); setJoiningEventId(null);
-      setBatchMode(false); setSelectedIds(new Set()); setManageTargetId(null); setDeleteTarget(null); setBatchDialog(null);
+      setBatchMode(false); setSelectedIds(new Set()); setVisibleIds(null); setManageTargetId(null); setDeleteTarget(null); setBatchDialog(null);
       setFolderRequest(null);
     }
     setLoading(true); setError('');
@@ -262,9 +271,15 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   }), [orderedRows, team.id, available, role, banners, onJoined, joiningEventId]);
 
   const tree = useMemo(() => buildActivityFolderTree(teamFolders.folders, rows.map(r => r.id)), [teamFolders.folders, rows]);
-  const selectableIds = useMemo(() => new Set(
+  const allTeamSelectableIds = useMemo(() => new Set(
     permissions.canBatchFolders ? rows.map(r => r.id) : manageableRows.map(r => r.id),
   ), [permissions.canBatchFolders, rows, manageableRows]);
+  const selectableIds = useMemo(() => {
+    if (!visibleIds) return allTeamSelectableIds;
+    const next = new Set<string>();
+    for (const id of allTeamSelectableIds) if (visibleIds.has(id)) next.add(id);
+    return next;
+  }, [allTeamSelectableIds, visibleIds]);
   const validSelectedIds = useMemo(() => {
     const next = new Set<string>();
     for (const id of selectedIds) if (selectableIds.has(id)) next.add(id);
@@ -276,13 +291,14 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   );
   const filedIds = useMemo(() => collectFiledActivityIds(teamFolders.folders), [teamFolders.folders]);
   const hasFiledSelection = useMemo(() => [...validSelectedIds].some(id => filedIds.has(id)), [validSelectedIds, filedIds]);
-  const allSelected = validSelectedIds.size > 0 && validSelectedIds.size === selectableIds.size;
+  const allSelected = selectableIds.size > 0 && validSelectedIds.size === selectableIds.size;
   const actionBusy = saving || Boolean(joiningEventId);
   const controlsLocked = disabled || actionBusy || mutationBusy || teamFolders.folderBusy;
   const manageTarget = manageTargetId ? rowById.get(manageTargetId) ?? null : null;
 
   const onMutationBusy = useCallback((busy: boolean) => { setMutationBusy(busy); callbacks.current.onBusyChange?.(busy); }, []);
   const notifyMutated = useCallback(() => { callbacks.current.onEventsMutated?.(); setReload(v => v + 1); }, []);
+  const handleVisibleIdsChange = useCallback((ids: readonly string[]) => { setVisibleIds(new Set(ids)); }, []);
   const toggleSelected = useCallback((id: string) => {
     setSelectedIds(cur => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }, []);
@@ -386,7 +402,9 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
     />
   ) : undefined;
 
-  const activeNote = notes.noteTarget ? notes.notesByEventId[notes.noteTarget.event.id] ?? null : null;
+  const activeNote = notes.noteTarget
+    ? notes.notesByEventId[notes.noteTarget.event.id.toLowerCase()] ?? notes.notesByEventId[notes.noteTarget.event.id] ?? null
+    : null;
 
   return <section className="workspace-directory workspace-directory-section dir-root" aria-label="团队主页">
     <header className="workspace-directory-team-heading">
@@ -427,6 +445,10 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       <span>{teamFolders.folderError}</span>
       <Button variant="ghost" size="sm" scene="crisp" disabled={controlsLocked} onClick={teamFolders.reloadFolders}>重试</Button>
     </div>}
+    {notes.notesError && <div className="workspace-directory-error" role="alert">
+      <span>{notes.notesError}</span>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>重试</Button>
+    </div>}
     {notice && <p className="workspace-directory-notice" role="status"><Check size={14} aria-hidden="true" />{notice}</p>}
 
     <div className="workspace-directory-heading" data-activity-heading="">
@@ -438,7 +460,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
         <span className="workspace-directory-count ui-num">{rows.length} 场活动</span>
       </div>
       <div className="workspace-directory-heading-right">
-        {permissions.canBatch && selectableIds.size > 0 && <Button variant={batchMode ? 'tonal' : 'secondary'} size="sm" scene="crisp"
+        {permissions.canBatch && (batchMode || allTeamSelectableIds.size > 0) && <Button variant={batchMode ? 'tonal' : 'secondary'} size="sm" scene="crisp"
           disabled={loading || controlsLocked} onClick={() => { setBatchMode(v => !v); setSelectedIds(new Set()); }}>
           <CheckSquare size={14} aria-hidden="true" />{batchMode ? '退出批量' : '批量管理'}
         </Button>}
@@ -473,6 +495,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       selectedIds={validSelectedIds}
       selectableIds={selectableIds}
       onToggleSelect={toggleSelected}
+      onVisibleIdsChange={handleVisibleIdsChange}
       batchToolbar={batchToolbar}
       notesByEventId={notes.notesByEventId}
       onOpenEvent={item => { const entry = rowById.get(item.id); if (entry) onEvent(team.id, entry.id, !entry.canEnter); }}

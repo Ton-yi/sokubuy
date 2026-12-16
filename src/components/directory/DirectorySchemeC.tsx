@@ -35,6 +35,7 @@ export interface DirectorySchemeCProps {
   selectedIds?: ReadonlySet<string>;
   selectableIds?: ReadonlySet<string>;
   onToggleSelect?: (eventId: string) => void;
+  onVisibleIdsChange?: (ids: readonly string[]) => void;
   batchToolbar?: ReactNode;
   notesByEventId?: Readonly<Record<string, PersonalEventNote>>;
   onOpenEvent: (item: DirectoryCardItem) => void;
@@ -60,7 +61,7 @@ const isImeKey = (event: { nativeEvent: KeyboardEvent; keyCode: number }) =>
  */
 export function DirectorySchemeC({
   scope, items, folders, viewMode, timelineMode, onTimelineChange, canReadFolders, canWriteFolders, disabled = false,
-  batchMode = false, selectedIds, selectableIds, onToggleSelect, batchToolbar, notesByEventId, onOpenEvent, onJoinEvent,
+  batchMode = false, selectedIds, selectableIds, onToggleSelect, onVisibleIdsChange, batchToolbar, notesByEventId, onOpenEvent, onJoinEvent,
   onManageEvent, onDeleteEvent, onOpenNote, onAssignFolder, onUnassignFolder, onRequestFolder, emptyMessage, emptyHint,
   loading = false,
 }: DirectorySchemeCProps) {
@@ -94,6 +95,16 @@ export function DirectorySchemeC({
     () => filterDirectoryEvents(items, folders, { ...filter, folderId: validSelection }),
     [items, folders, filter, validSelection],
   );
+  const filteredIds = useMemo(() => filtered.map(item => item.id), [filtered]);
+  const filteredIdsKey = filteredIds.join('\n');
+  const visibleIdsCbRef = useRef(onVisibleIdsChange);
+  visibleIdsCbRef.current = onVisibleIdsChange;
+  const lastReportedIdsKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastReportedIdsKeyRef.current === filteredIdsKey) return;
+    lastReportedIdsKeyRef.current = filteredIdsKey;
+    visibleIdsCbRef.current?.(filteredIds);
+  }, [filteredIds, filteredIdsKey]);
   const unfiled = useMemo(
     () => filterDirectoryEvents(items, folders, { ...EMPTY_DIRECTORY_FILTER, folderId: '__unfiled__' }),
     [items, folders],

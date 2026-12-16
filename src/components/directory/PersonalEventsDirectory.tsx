@@ -53,6 +53,7 @@ export function PersonalEventsDirectory({
   const [folderRequest, setFolderRequest] = useState<DirectoryFolderRequest | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [visibleIds, setVisibleIds] = useState<ReadonlySet<string> | null>(null);
   const { view, setView } = useDirectoryView(true);
   const { timeline, setTimeline } = useDirectoryTimeline();
   const busyCb = useRef(onBusyChange);
@@ -67,7 +68,7 @@ export function PersonalEventsDirectory({
   useEffect(() => {
     if (priorUser.current !== userId) {
       priorUser.current = userId;
-      setFolders([]); setError(''); setNotice(''); setFolderRequest(null); setBatchMode(false); setSelectedIds(new Set());
+      setFolders([]); setError(''); setNotice(''); setFolderRequest(null); setBatchMode(false); setSelectedIds(new Set()); setVisibleIds(null);
     }
     const controller = new AbortController();
     setLoading(true); setError('');
@@ -98,7 +99,11 @@ export function PersonalEventsDirectory({
   }), [events, teamsById, banners]);
 
   const tree = useMemo(() => buildActivityFolderTree(folders, eventIds), [folders, eventIds]);
-  const selectableIds = useMemo(() => new Set(eventIds), [eventIds]);
+  const visibleEventIds = useMemo(
+    () => (visibleIds ? eventIds.filter(id => visibleIds.has(id)) : eventIds),
+    [eventIds, visibleIds],
+  );
+  const selectableIds = useMemo(() => new Set(visibleEventIds), [visibleEventIds]);
   const validSelectedIds = useMemo(() => {
     const next = new Set<string>();
     for (const id of selectedIds) if (selectableIds.has(id)) next.add(id);
@@ -106,7 +111,7 @@ export function PersonalEventsDirectory({
   }, [selectedIds, selectableIds]);
   const filedIds = useMemo(() => collectFiledActivityIds(folders), [folders]);
   const hasFiledSelection = useMemo(() => [...validSelectedIds].some(id => filedIds.has(id)), [validSelectedIds, filedIds]);
-  const allSelected = validSelectedIds.size > 0 && validSelectedIds.size === items.length;
+  const allSelected = visibleEventIds.length > 0 && validSelectedIds.size === visibleEventIds.length;
   const locked = disabled || busy;
 
   const setMutationBusy = useCallback((next: boolean) => { setBusy(next); busyCb.current?.(next); }, []);
@@ -182,12 +187,13 @@ export function PersonalEventsDirectory({
     }
   }, [client, userId, folders, setMutationBusy, handleRpcError]);
 
+  const handleVisibleIdsChange = useCallback((ids: readonly string[]) => { setVisibleIds(new Set(ids)); }, []);
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }, []);
   const toggleSelectAll = useCallback(() => {
-    setSelectedIds(allSelected ? new Set() : new Set(eventIds));
-  }, [allSelected, eventIds]);
+    setSelectedIds(allSelected ? new Set() : new Set(visibleEventIds));
+  }, [allSelected, visibleEventIds]);
 
   const openNote = useCallback((item: DirectoryCardItem, mode: 'preview' | 'edit') => {
     notes.openNote({
@@ -199,7 +205,7 @@ export function PersonalEventsDirectory({
 
   const batchToolbar = batchMode ? (
     <DirectoryBatchToolbar
-      allSelected={allSelected} selectableCount={items.length} selectedCount={validSelectedIds.size}
+      allSelected={allSelected} selectableCount={visibleEventIds.length} selectedCount={validSelectedIds.size}
       canBatchFolders={permissions.canBatchFolders} canBatchLifecycle={false}
       hasFiledSelection={hasFiledSelection} manageableSelectedCount={0}
       folders={folders} tree={tree} busy={locked}
@@ -211,7 +217,9 @@ export function PersonalEventsDirectory({
     />
   ) : undefined;
 
-  const activeNote = notes.noteTarget ? notes.notesByEventId[notes.noteTarget.event.id] ?? null : null;
+  const activeNote = notes.noteTarget
+    ? notes.notesByEventId[notes.noteTarget.event.id.toLowerCase()] ?? notes.notesByEventId[notes.noteTarget.event.id] ?? null
+    : null;
 
   return (
     <section className="workspace-directory dir-root dir-personal-page" aria-label="全部活动与文件夹">
@@ -246,6 +254,12 @@ export function PersonalEventsDirectory({
           <Button variant="ghost" size="sm" scene="crisp" disabled={loading || locked} onClick={() => setReload(n => n + 1)}>重试</Button>
         </div>
       ) : null}
+      {notes.notesError ? (
+        <div className="workspace-directory-error" role="alert">
+          <span>{notes.notesError}</span>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>重试</Button>
+        </div>
+      ) : null}
       {notice ? <p className="workspace-directory-notice" role="status"><Check size={14} aria-hidden="true" />{notice}</p> : null}
 
       <DirectorySchemeC
@@ -253,7 +267,7 @@ export function PersonalEventsDirectory({
         timelineMode={timeline} onTimelineChange={setTimeline}
         canReadFolders={permissions.canReadFolders} canWriteFolders={permissions.canWriteFolders}
         disabled={locked} batchMode={batchMode} selectedIds={validSelectedIds} selectableIds={selectableIds}
-        onToggleSelect={toggleSelect} batchToolbar={batchToolbar} notesByEventId={notes.notesByEventId}
+        onToggleSelect={toggleSelect} onVisibleIdsChange={handleVisibleIdsChange} batchToolbar={batchToolbar} notesByEventId={notes.notesByEventId}
         onOpenEvent={item => onEvent(item.teamId, item.id)} onOpenNote={openNote}
         onAssignFolder={(folderId, ids) => assignEvents(folderId, ids)}
         onUnassignFolder={ids => assignEvents(null, ids)} onRequestFolder={setFolderRequest}
