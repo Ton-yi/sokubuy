@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -11,7 +13,11 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { ImagePlus, Loader2, RefreshCw, RotateCcw, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Crop, ImagePlus, Loader2, RefreshCw, RotateCcw, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  cropToCssImageTransform,
+  type DualAspectBannerCrop,
+} from '../lib/dual-aspect-crop.ts';
 import {
   EVENT_BANNER_ACCEPTED_TYPES,
   EVENT_BANNER_ASPECT_RATIO,
@@ -36,6 +42,8 @@ import {
 import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/index.ts';
 import './event-banner-crop.css';
 
+const DualAspectBannerCropDialog = lazy(() => import('./directory/DualAspectBannerCropDialog.tsx'));
+
 /** Source photos are re-encoded to a 1280×720 WebP after cropping, so the picker accepts larger originals. */
 const SOURCE_MAX_BYTES = 25 * 1024 * 1024;
 const ACCEPT_ATTRIBUTE = EVENT_BANNER_ACCEPTED_TYPES.join(',');
@@ -48,18 +56,27 @@ function acceptsBannerType(type: string): boolean {
 
 export type EventBannerArtSize = 'card' | 'thumb' | 'mini' | 'hero';
 
-export function EventBannerArt({ eventId, name, url, size = 'card', ratio = 'wide', className }: {
+export function EventBannerArt({ eventId, name, url, crop, size = 'card', ratio = 'wide', className }: {
   eventId: string;
   name: string;
   url?: string | null | undefined;
+  /** Optional normalized 16:9 + 9:16 crop rects for single-master dual-aspect banners. */
+  crop?: DualAspectBannerCrop | null | undefined;
   size?: EventBannerArtSize;
-  /** `wide` is the stored 16:9 frame; `strip` crops the same image to a 3:1 header band. */
-  ratio?: 'wide' | 'strip';
+  /** `wide`: 16:9 frame; `portrait`: 9:16 vertical thumb; `strip`: 3:1 header band. */
+  ratio?: 'wide' | 'strip' | 'portrait';
   className?: string;
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const showImage = Boolean(url) && failedUrl !== url;
+  const activeRect = crop && ratio !== 'strip' ? (ratio === 'portrait' ? crop.portrait : crop.landscape) : null;
+  const projectedStyle: CSSProperties | undefined = activeRect
+    ? (() => {
+        const t = cropToCssImageTransform(activeRect);
+        return { width: t.widthPct, height: t.heightPct, left: t.leftPct, top: t.topPct };
+      })()
+    : undefined;
   return (
     <span className={`event-banner-art${className ? ` ${className}` : ''}`}
       data-tone={eventBannerFallbackTone(eventId)} data-size={size} data-ratio={ratio}
@@ -69,6 +86,8 @@ export function EventBannerArt({ eventId, name, url, size = 'card', ratio = 'wid
       </span>
       {showImage && url && (
         <img className="event-banner-art-image" src={url} alt="" loading="lazy" decoding="async" draggable={false}
+          style={projectedStyle}
+          data-projected={projectedStyle ? '' : undefined}
           data-loaded={loadedUrl === url || undefined}
           onLoad={() => setLoadedUrl(url)} onError={() => setFailedUrl(url)} />
       )}
@@ -401,13 +420,16 @@ export interface EventBannerPicker {
   };
 }
 
-export function useEventBannerPicker({ disabled = false, onCropped }: {
+export function useEventBannerPicker({ disabled = false, onCropped, onDualCropped, previewTitle }: {
   disabled?: boolean;
-  onCropped: (file: File) => void;
+  onCropped?: (file: File) => void;
+  onDualCropped?: (result: { file: File; crop: DualAspectBannerCrop }) => void;
+  previewTitle?: string;
 }): EventBannerPicker {
   const inputRef = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<DecodedEventBannerSource | null>(null);
   const [cropState, setCropState] = useState<EventBannerCropState | undefined>();
+  const [dualCropState, setDualCropState] = useState<DualAspectBannerCrop | undefined>();
   const [cropOpen, setCropOpen] = useState(false);
   const [decoding, setDecoding] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -417,6 +439,9 @@ export function useEventBannerPicker({ disabled = false, onCropped }: {
   const decodeTicket = useRef(0);
   const croppedRef = useRef(onCropped);
   croppedRef.current = onCropped;
+  const dualCroppedRef = useRef(onDualCropped);
+  dualCroppedRef.current = onDualCropped;
+  const dualMode = Boolean(onDualCropped);
   const blocked = disabled || decoding;
 
   useEffect(() => () => {
@@ -441,6 +466,7 @@ export function useEventBannerPicker({ disabled = false, onCropped }: {
       if (ticket !== decodeTicket.current) { decoded.release(); return; }
       replaceSource(decoded);
       setCropState(undefined);
+      setDualCropState(undefined);
       setCropOpen(true);
     } catch (cause) {
       if (ticket === decodeTicket.current) setError(cause instanceof Error ? cause.message : '无法读取所选图片。');
@@ -466,12 +492,31 @@ export function useEventBannerPicker({ disabled = false, onCropped }: {
           event.currentTarget.value = '';
           if (file) void acceptFile(file);
         }} />
-      <EventBannerCropDialog open={cropOpen} source={source} initialState={cropState} onOpenChange={setCropOpen}
-        onConfirm={(file, state) => { setCropState(state); setError(''); croppedRef.current(file); }} />
+      {dualMode ? (
+        cropOpen && source ? (
+          <Suspense fallback={null}>
+            <DualAspectBannerCropDialog
+              open={cropOpen}
+              source={source}
+              initialCrop={dualCropState}
+              previewTitle={previewTitle}
+              onOpenChange={setCropOpen}
+              onConfirmNew={result => {
+                setDualCropState(result.crop);
+                setError('');
+                dualCroppedRef.current?.(result);
+              }}
+            />
+          </Suspense>
+        ) : null
+      ) : (
+        <EventBannerCropDialog open={cropOpen} source={source} initialState={cropState} onOpenChange={setCropOpen}
+          onConfirm={(file, state) => { setCropState(state); setError(''); croppedRef.current?.(file); }} />
+      )}
     </>,
     openPicker: () => { if (!blocked) inputRef.current?.click(); },
     reopenCrop: () => { if (!blocked && sourceRef.current) setCropOpen(true); },
-    reset: () => { decodeTicket.current += 1; setDecoding(false); replaceSource(null); setCropState(undefined); setCropOpen(false); },
+    reset: () => { decodeTicket.current += 1; setDecoding(false); replaceSource(null); setCropState(undefined); setDualCropState(undefined); setCropOpen(false); },
     hasSource: Boolean(source),
     decoding,
     dragging,
@@ -521,10 +566,15 @@ export interface EventBannerEditorProps {
   eventId: string;
   eventName: string;
   url: string | null | undefined;
+  /** Stable stored banner path (used to key recrop dialog across signed URL refreshes). */
+  bannerPath?: string | null | undefined;
+  crop?: DualAspectBannerCrop | null | undefined;
   hasBanner: boolean;
   disabled?: boolean;
-  working?: 'upload' | 'remove' | null;
-  onCropped: (file: File) => void;
+  working?: 'upload' | 'recrop' | 'remove' | null;
+  onCropped?: (file: File) => void;
+  onDualCropped?: (result: { file: File; crop: DualAspectBannerCrop }) => void;
+  onRecrop?: (crop: DualAspectBannerCrop) => void;
   onRemove: () => void;
 }
 
@@ -532,11 +582,28 @@ export interface EventBannerEditorProps {
  * The live 16:9 preview is itself the upload surface: click, drop or paste an image onto it.
  * No dashed drop zone — an empty banner shows the same soft artwork used on the activity card.
  */
-export function EventBannerEditor({ eventId, eventName, url, hasBanner, disabled = false, working = null, onCropped, onRemove }: EventBannerEditorProps) {
+export function EventBannerEditor({
+  eventId, eventName, url, bannerPath, crop, hasBanner, disabled = false, working = null,
+  onCropped, onDualCropped, onRecrop, onRemove,
+}: EventBannerEditorProps) {
   const busy = Boolean(working);
-  const picker = useEventBannerPicker({ disabled: disabled || busy, onCropped });
+  const [recropOpen, setRecropOpen] = useState(false);
+  const picker = useEventBannerPicker({
+    disabled: disabled || busy,
+    onCropped,
+    onDualCropped,
+    previewTitle: eventName || '活动',
+  });
   const blocked = disabled || busy || picker.decoding;
-  const statusText = working === 'upload' ? '正在上传横幅…' : working === 'remove' ? '正在移除横幅…' : picker.decoding ? '正在读取图片…' : '';
+  const statusText = working === 'upload'
+    ? '正在上传横幅…'
+    : working === 'recrop'
+      ? '正在保存双比例裁切…'
+      : working === 'remove'
+        ? '正在移除横幅…'
+        : picker.decoding
+          ? '正在读取图片…'
+          : '';
   return (
     <div className="event-banner-editor">
       <div className="event-banner-editor-card"
@@ -549,9 +616,9 @@ export function EventBannerEditor({ eventId, eventName, url, hasBanner, disabled
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); picker.openPicker(); }
         }}
         onPaste={picker.onPaste} {...picker.dropHandlers}>
-        <EventBannerArt eventId={eventId} name={eventName || '活动'} url={url} size="hero" />
+        <EventBannerArt eventId={eventId} name={eventName || '活动'} url={url} crop={crop} size="hero" />
         <span className="event-banner-editor-hint" aria-hidden="true">
-          <ImagePlus size={13} aria-hidden="true" />点击、拖入或粘贴图片 · 16:9
+          <ImagePlus size={13} aria-hidden="true" />点击、拖入或粘贴图片 · 16:9 / 9:16
         </span>
         {(picker.dragging || statusText) && (
           <span className="event-banner-editor-overlay" role={statusText ? 'status' : undefined}>
@@ -561,6 +628,11 @@ export function EventBannerEditor({ eventId, eventName, url, hasBanner, disabled
         <span className="event-banner-editor-actions" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
           {hasBanner ? (
             <>
+              {url && onRecrop && (
+                <button type="button" className="event-banner-chip" disabled={blocked} onClick={() => setRecropOpen(true)}>
+                  <Crop size={12} aria-hidden="true" />调整裁切
+                </button>
+              )}
               <button type="button" className="event-banner-chip" disabled={blocked} onClick={() => picker.openPicker()}>
                 <RefreshCw size={12} aria-hidden="true" />更换
               </button>
@@ -577,6 +649,20 @@ export function EventBannerEditor({ eventId, eventName, url, hasBanner, disabled
       </div>
       {picker.error && <p className="event-banner-error" role="alert">{picker.error}</p>}
       {picker.elements}
+      {recropOpen && url && onRecrop && (
+        <Suspense fallback={null}>
+          <DualAspectBannerCropDialog
+            open={recropOpen}
+            existingUrl={url}
+            bannerKey={bannerPath ?? eventId}
+            initialCrop={crop}
+            previewTitle={eventName || '活动'}
+            confirmLabel="保存双比例裁切"
+            onOpenChange={setRecropOpen}
+            onConfirmRecrop={nextCrop => onRecrop(nextCrop)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

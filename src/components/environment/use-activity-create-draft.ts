@@ -4,6 +4,7 @@ import { defaultActivityInitialPortalDefaults, type ActivityInitialPortalDefault
 import { emptyActivityLocations } from '../../lib/activity-locations.ts';
 import { hasActivityCreateDraft } from '../../lib/activity-create-wizard.ts';
 import type { DayHours } from '../../lib/event-calendar.ts';
+import type { DualAspectBannerCrop } from '../../lib/dual-aspect-crop.ts';
 import type { InitialEventStatus } from '../../lib/event-attempt.ts';
 
 /** Unsubmitted fields of the "新建活动" wizard owned by the team workspace. */
@@ -12,7 +13,9 @@ export function useActivityCreateDraft() {
   const [newEventPriorityMode, setNewEventPriorityMode] = useState<EventPriorityMode>('three_tier');
   const [newEventPortalDefaults, setNewEventPortalDefaults] = useState<ActivityInitialPortalDefaults>(defaultActivityInitialPortalDefaults);
   const [newEventBannerFile, setNewEventBannerFile] = useState<File | null>(null);
+  const [newEventBannerCrop, setNewEventBannerCrop] = useState<DualAspectBannerCrop | null>(null);
   const [eventName, setEventName] = useState('');
+  const [eventOfficialUrl, setEventOfficialUrl] = useState('');
   const [eventPassphrase, setEventPassphrase] = useState('');
   const [eventDates, setEventDates] = useState<string[]>(['']);
   const [eventHours, setEventHours] = useState<(DayHours | undefined)[]>([]);
@@ -21,6 +24,7 @@ export function useActivityCreateDraft() {
 
   const hasCreateDraft = useMemo(() => hasActivityCreateDraft({
     eventName,
+    officialUrl: eventOfficialUrl,
     bannerFile: newEventBannerFile,
     initialStatus: newEventInitialStatus,
     dates: eventDates,
@@ -31,18 +35,20 @@ export function useActivityCreateDraft() {
     passphrase: eventPassphrase,
     memberIds: eventMemberIds,
   }), [
-    eventName, newEventBannerFile, newEventInitialStatus, eventDates, eventHours,
+    eventName, eventOfficialUrl, newEventBannerFile, newEventInitialStatus, eventDates, eventHours,
     eventLocations, newEventPriorityMode, newEventPortalDefaults, eventPassphrase, eventMemberIds,
   ]);
 
   /** Restores every draft field except the selected members (callers clear those explicitly where needed). */
   const clearDraftFields = useCallback(() => {
     setEventName('');
+    setEventOfficialUrl('');
     setEventPassphrase('');
     setNewEventInitialStatus('draft');
     setNewEventPriorityMode('three_tier');
     setNewEventPortalDefaults(defaultActivityInitialPortalDefaults());
     setNewEventBannerFile(null);
+    setNewEventBannerCrop(null);
     setEventDates(['']);
     setEventHours([]);
     setEventLocations(emptyActivityLocations());
@@ -51,7 +57,9 @@ export function useActivityCreateDraft() {
   return {
     newEventInitialStatus, setNewEventInitialStatus, newEventPriorityMode, setNewEventPriorityMode,
     newEventPortalDefaults, setNewEventPortalDefaults, newEventBannerFile, setNewEventBannerFile,
-    eventName, setEventName, eventPassphrase, setEventPassphrase, eventDates, setEventDates,
+    newEventBannerCrop, setNewEventBannerCrop,
+    eventName, setEventName, eventOfficialUrl, setEventOfficialUrl,
+    eventPassphrase, setEventPassphrase, eventDates, setEventDates,
     eventHours, setEventHours, eventLocations, setEventLocations, eventMemberIds, setEventMemberIds,
     hasCreateDraft, clearDraftFields,
   };

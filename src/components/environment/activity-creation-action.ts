@@ -11,7 +11,9 @@ import {
 } from '../../lib/activity-lifecycle.ts';
 // Lightweight settings writer only — never the full `customer-portal.ts` barrel.
 import { updateCustomerPortalEventSettings } from '../../lib/customer-portal-event-settings.ts';
-import { uploadAndSaveEventBanner } from '../../lib/event-banner.ts';
+import type { DualAspectBannerCrop } from '../../lib/dual-aspect-crop.ts';
+import { uploadAndSaveDualAspectEventBanner, uploadAndSaveEventBanner } from '../../lib/event-banner.ts';
+import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../../lib/event-official-url.ts';
 import {
   canClearRejectedEventAttempt,
   clearEventAttempt,
@@ -44,6 +46,7 @@ export type ActivityCreationContext = {
   canCreateEvent: boolean;
   roster: { key: string; members?: TeamMember[]; error?: string } | undefined;
   eventName: string;
+  eventOfficialUrl?: string;
   eventPassphrase: string;
   eventDates: string[];
   eventHours: (DayHours | undefined)[];
@@ -53,6 +56,7 @@ export type ActivityCreationContext = {
   newEventPriorityMode: EventPriorityMode;
   newEventPortalDefaults: ActivityInitialPortalDefaults;
   newEventBannerFile: File | null;
+  newEventBannerCrop?: DualAspectBannerCrop | null;
   clearDraftFields: () => void;
   setEventName: (value: string) => void;
   setEventPassphrase: (value: string) => void;
@@ -88,8 +92,8 @@ async function requestTeamEventCreation(client: SupabaseClient, attempt: EventAt
 
 export function createActivityCreationAction({
   client, user, busy, mutation, authVersion, mounted, verifiedUserId, retainedSelection, selectedTeam, canCreateEvent, roster,
-  eventName, eventPassphrase, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus,
-  newEventPriorityMode, newEventPortalDefaults, newEventBannerFile, clearDraftFields, setEventName, setEventPassphrase,
+  eventName, eventOfficialUrl = '', eventPassphrase, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus,
+  newEventPriorityMode, newEventPortalDefaults, newEventBannerFile, newEventBannerCrop = null, clearDraftFields, setEventName, setEventPassphrase,
   setEventMemberIds, setPendingEvent, setPendingEventMinimized, setEventOpen, setEventCreating, setEventError,
   setEventMessage, setSelectionMessage, reloadRoster, reloadWorkspace, onOpenWorkspace,
 }: ActivityCreationContext) {
@@ -117,8 +121,19 @@ export function createActivityCreationAction({
       if (!retry && !validEventDates(eventDates)) { setEventError('请按先后顺序填写有效且不同的日期。'); return; }
       if (!retry && !roster?.members) { setEventError('请先读取团队成员名单。'); return; }
       if ((!retry || retry.input.configurePassphrase) && eventPassphrase.trim()) passphrase = normalizeAccessPassphrase(eventPassphrase);
+      const trimmedOfficialUrl = eventOfficialUrl.trim();
+      let normalizedOfficialUrl: string | undefined;
+      if (!retry && trimmedOfficialUrl) {
+        const checkedUrl = normalizeEventOfficialUrl(trimmedOfficialUrl);
+        if (!checkedUrl) {
+          setEventError('请填写有效的活动官方网址（以 http:// 或 https:// 开头，不含空格与账号密码）。');
+          return;
+        }
+        normalizedOfficialUrl = checkedUrl;
+      }
       const customPortalDefaults = hasCustomInitialPortalDefaults(newEventPortalDefaults) ? newEventPortalDefaults : undefined;
       attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim(),
+        ...(normalizedOfficialUrl ? { officialUrl: normalizedOfficialUrl } : {}),
         ...(newEventInitialStatus !== 'draft' ? { initialStatus: newEventInitialStatus } : {}),
         priorityMode: newEventPriorityMode,
         ...(customPortalDefaults ? { portalDefaults: customPortalDefaults, portalDefaultsOpId: operationId() } : {}),
@@ -212,17 +227,31 @@ export function createActivityCreationAction({
         }
         if (!current()) return;
       }
-      let bannerNotice = '';
-      if (newEventBannerFile) {
-        // The activity already exists: a banner failure must not roll back or repeat the creation.
+      let extraNotice = '';
+      if (attempt.input.officialUrl) {
         try {
-          await uploadAndSaveEventBanner(client, userId, value.teamId, value.eventId, newEventBannerFile, AbortSignal.timeout(60_000));
+          await setEventOfficialUrl(client, userId, value.teamId, value.eventId, attempt.input.officialUrl, AbortSignal.timeout(30_000));
         } catch {
-          bannerNotice = '横幅图片尚未上传成功，可稍后在「活动管理 → 基本信息」补传。';
+          extraNotice += '官方网址尚未保存成功，可稍后在「活动管理 → 基本信息」补填。';
         }
         if (!current()) return;
       }
-      // Resets name, passphrase, initial status, priority mode, portal defaults, banner, dates, hours and halls.
+      if (newEventBannerFile) {
+        // The activity already exists: a banner failure must not roll back or repeat the creation.
+        try {
+          if (newEventBannerCrop) {
+            await uploadAndSaveDualAspectEventBanner(
+              client, userId, value.teamId, value.eventId, newEventBannerFile, newEventBannerCrop, AbortSignal.timeout(60_000),
+            );
+          } else {
+            await uploadAndSaveEventBanner(client, userId, value.teamId, value.eventId, newEventBannerFile, AbortSignal.timeout(60_000));
+          }
+        } catch {
+          extraNotice += '横幅图片尚未上传成功，可稍后在「活动管理 → 基本信息」补传。';
+        }
+        if (!current()) return;
+      }
+      // Resets name, officialUrl, passphrase, initial status, priority mode, portal defaults, banner, dates, hours and halls.
       clearDraftFields();
       try { clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt); }
       catch { setEventMessage('活动已建立；浏览器暂时无法清除进度，下次进入可核对同一次操作。'); }
@@ -230,7 +259,7 @@ export function createActivityCreationAction({
       setPendingEventMinimized(false);
       setEventOpen(false);
       setEventMemberIds([]);
-      setEventMessage(`${value.duplicate ? '已找到上次建立的活动。' : '活动已建立。'}${bannerNotice}`);
+      setEventMessage(`${value.duplicate ? '已找到上次建立的活动。' : '活动已建立。'}${extraNotice}`);
       retainedSelection.current = { userId, value: { teamId: value.teamId, eventId: value.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, retainedSelection.current.value); }
       catch { setSelectionMessage('已选中新活动，但浏览器未能保存选择，下次打开页面时请重新选择。'); }

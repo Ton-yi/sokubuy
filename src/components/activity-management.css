@@ -1464,7 +1464,8 @@ label.activity-member-item:has(input:disabled) {
   animation: activity-banner-staged-in var(--ui-dur-base) var(--ui-ease-snappy);
 }
 
-.activity-banner-staged-thumb {
+.activity-banner-staged-thumb,
+.activity-banner-staged-thumb.event-banner-art {
   flex: none;
   width: 112px;
   aspect-ratio: 16 / 9;
@@ -1510,7 +1511,8 @@ label.activity-member-item:has(input:disabled) {
 
 @media (max-width: 560px) {
   .activity-banner-staged { flex-wrap: wrap; }
-  .activity-banner-staged-thumb { width: 96px; }
+  .activity-banner-staged-thumb,
+  .activity-banner-staged-thumb.event-banner-art { width: 96px; }
   .activity-banner-staged-actions { width: 100%; justify-content: flex-end; }
   .activity-pane-head { padding: 12px 14px; }
 }
@@ -2338,7 +2340,8 @@ img.activity-create-head-thumb {
   min-width: 0;
 }
 
-.activity-review-thumb {
+.activity-review-thumb,
+.activity-review-thumb.event-banner-art {
   flex: none;
   display: block;
   width: 96px;
@@ -2349,6 +2352,25 @@ img.activity-create-head-thumb {
   background-color: var(--ui-surface-base);
   outline: 1px solid var(--ui-border-hairline);
   outline-offset: -1px;
+}
+
+.activity-review-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.activity-review-url > svg {
+  flex: none;
+}
+
+.activity-review-url > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .activity-review-basics-text {

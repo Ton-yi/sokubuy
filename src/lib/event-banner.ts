@@ -1,4 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isConflictCode } from './conflict-code.ts';
+import {
+  cloneDualAspectBannerCrop,
+  dualAspectBannerCropsEqual,
+  isValidDualAspectBannerCrop,
+  type DualAspectBannerCrop,
+} from './dual-aspect-crop.ts';
 import { signManagedMediaPaths, uploadManagedMedia } from './media-storage.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
@@ -6,6 +13,8 @@ import { isAccountId } from './team-members.ts';
 export const EVENT_BANNER_BUCKET = 'stallrun-event-banners';
 export const EVENT_BANNER_MAX_BYTES = 5 * 1024 * 1024;
 export const EVENT_BANNER_OUTPUT_MAX_BYTES = 500 * 1024;
+export const EVENT_BANNER_MASTER_MAX_EDGE = 2400;
+export const EVENT_BANNER_MASTER_MAX_BYTES = 2 * 1024 * 1024;
 export const EVENT_BANNER_ASPECT_RATIO = 16 / 9;
 export const EVENT_BANNER_OUTPUT_WIDTH = 1280;
 export const EVENT_BANNER_OUTPUT_HEIGHT = 720;
@@ -224,6 +233,68 @@ export async function renderCroppedBannerFile(
   }
 }
 
+/**
+ * Encodes a single aspect-preserving master image (up to 2400px long edge, <= 2 MB) so one upload
+ * drives both 16:9 desktop cards and 9:16 mobile portrait thumbnails via normalized crop rects.
+ */
+export async function renderBannerMasterFile(
+  source: DecodedEventBannerSource,
+  signal?: AbortSignal,
+): Promise<File> {
+  signal?.throwIfAborted();
+  if (typeof document === 'undefined') throw new Error('当前环境不支持横幅处理。');
+  if (!Number.isFinite(source.width) || !Number.isFinite(source.height) || source.width <= 0 || source.height <= 0) {
+    throw new Error('横幅原图尺寸无效。');
+  }
+  const image = decodedImages.get(source) ?? await loadBannerImage(source.url, signal);
+  const canvas = document.createElement('canvas');
+  const longEdge = Math.max(source.width, source.height);
+  let scale = Math.min(1, EVENT_BANNER_MASTER_MAX_EDGE / longEdge);
+  let mime = 'image/webp';
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('当前浏览器无法处理横幅原图。');
+    while (true) {
+      signal?.throwIfAborted();
+      const outW = Math.max(1, Math.round(source.width * scale));
+      const outH = Math.max(1, Math.round(source.height * scale));
+      canvas.width = outW;
+      canvas.height = outH;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (mime === 'image/jpeg') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.drawImage(image, 0, 0, source.width, source.height, 0, 0, canvas.width, canvas.height);
+      let unsupported = false;
+      for (const quality of [0.86, 0.78, 0.70, 0.62, 0.54, 0.44]) {
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, mime, quality));
+        signal?.throwIfAborted();
+        if (!blob || !blob.size || blob.type !== mime) {
+          unsupported = true;
+          break;
+        }
+        if (blob.size <= EVENT_BANNER_MASTER_MAX_BYTES) {
+          const ext = mime === 'image/webp' ? 'webp' : 'jpg';
+          return new File([blob], `event-banner-master.${ext}`, { type: blob.type, lastModified: Date.now() });
+        }
+      }
+      if (unsupported && mime === 'image/webp') {
+        mime = 'image/jpeg';
+        continue;
+      }
+      if (unsupported || Math.max(outW, outH) <= 320) {
+        throw new Error('无法将横幅原图压缩至 2 MB 以内，请更换图片。');
+      }
+      scale *= 0.75;
+    }
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 function validateBannerScope(userId: string, teamId: string, eventId: string) {
   if (![userId, teamId, eventId].every(isAccountId)) throw new Error('横幅的账号、团队或活动标识无效。');
 }
@@ -298,6 +369,117 @@ export async function uploadAndSaveEventBanner(
   const saved = await setEventBanner(client, userId, teamId, eventId, path, signal);
   if (saved.bannerPath !== path) throw new Error('横幅保存结果与上传图片不符。');
   return { ...saved, bannerPath: path };
+}
+
+export async function setEventBannerWithCrop(
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  eventId: string,
+  bannerPath: string | null,
+  bannerCrop: DualAspectBannerCrop | null,
+  signal?: AbortSignal,
+  options?: { recropOnly?: boolean },
+): Promise<{
+  teamId: string;
+  eventId: string;
+  bannerPath: string | null;
+  bannerMediaId: string | null;
+  bannerCrop: DualAspectBannerCrop | null;
+}> {
+  validateBannerScope(userId, teamId, eventId);
+  if (bannerPath !== null && !isValidEventBannerPath(teamId, eventId, bannerPath)) throw new Error('活动横幅路径无效。');
+  if (bannerPath === null && bannerCrop !== null) throw new Error('缺少横幅图片，无法保存双比例裁切。');
+  if (options?.recropOnly && (bannerPath === null || bannerCrop === null)) {
+    throw new Error('调整裁切需要有效的现有横幅与双比例裁切参数。');
+  }
+  if (bannerCrop !== null && !isValidDualAspectBannerCrop(bannerCrop)) throw new Error('横幅双比例裁切参数无效。');
+  const payloadCrop = bannerCrop ? cloneDualAspectBannerCrop(bannerCrop) : null;
+  const { data, error, status } = await rpcAsMember(client, userId, 'set_event_banner_with_crop', {
+    p_team_id: teamId,
+    p_event_id: eventId,
+    p_banner_path: bannerPath,
+    p_banner_crop: payloadCrop,
+    ...(options?.recropOnly ? { p_recrop_only: true } : {}),
+  }, signal);
+  await bannerBearer(client, userId, signal);
+  if (error) {
+    let message = '横幅保存结果尚未确认，请重试。';
+    if (error.code === '42501') message = '当前账号没有修改活动横幅的权限。';
+    if (error.code === '22023') message = '横幅路径、裁切参数无效或图片尚未上传。';
+    if (isConflictCode(error.code)) message = '活动横幅已被其他人更换或移除，请刷新后再调整裁切。';
+    if (error.code === 'PGRST202' || error.code === '42883') message = '请先应用活动双比例横幅数据库迁移。';
+    throw new MemberRpcFailure(message, error.code, status);
+  }
+  const returnedCrop = data?.bannerCrop;
+  if (
+    !data
+    || data.teamId !== teamId
+    || data.eventId !== eventId
+    || data.bannerPath !== bannerPath
+    || !(data.bannerMediaId === null || isAccountId(data.bannerMediaId))
+    || (returnedCrop !== null && !isValidDualAspectBannerCrop(returnedCrop))
+    || !dualAspectBannerCropsEqual(returnedCrop, payloadCrop)
+  ) {
+    throw new Error('横幅保存结果无法核对，请刷新后重试。');
+  }
+  return {
+    teamId,
+    eventId,
+    bannerPath,
+    bannerMediaId: data.bannerMediaId,
+    bannerCrop: returnedCrop ? cloneDualAspectBannerCrop(returnedCrop) : null,
+  };
+}
+
+function isDefinitiveAttachRejection(cause: unknown): boolean {
+  if (!(cause instanceof MemberRpcFailure)) return false;
+  if (cause.code === '22023' || cause.code === '42501' || isConflictCode(cause.code)) return true;
+  return cause.status === 400 || cause.status === 403 || cause.status === 409;
+}
+
+async function cleanupUnattachedEventBanner(
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  eventId: string,
+  bannerPath: string,
+): Promise<void> {
+  // Server RPC locks the event row and only discards if banner_path is NOT attached.
+  await rpcAsMember(client, userId, 'discard_unattached_event_banner', {
+    p_team_id: teamId,
+    p_event_id: eventId,
+    p_banner_path: bannerPath,
+  }).catch(() => {});
+}
+
+export async function uploadAndSaveDualAspectEventBanner(
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  eventId: string,
+  file: File,
+  bannerCrop: DualAspectBannerCrop,
+  signal?: AbortSignal,
+): Promise<{
+  teamId: string;
+  eventId: string;
+  bannerPath: string;
+  bannerMediaId: string | null;
+  bannerCrop: DualAspectBannerCrop;
+}> {
+  if (!isValidDualAspectBannerCrop(bannerCrop)) throw new Error('横幅双比例裁切参数无效。');
+  const { path } = await uploadEventBanner(client, userId, teamId, eventId, file, signal);
+  try {
+    const saved = await setEventBannerWithCrop(client, userId, teamId, eventId, path, bannerCrop, signal);
+    if (saved.bannerPath !== path || !saved.bannerCrop) throw new Error('横幅保存结果与上传图片不符。');
+    return { ...saved, bannerPath: path, bannerCrop: saved.bannerCrop };
+  } catch (cause) {
+    if (isDefinitiveAttachRejection(cause)) {
+      await cleanupUnattachedEventBanner(client, userId, teamId, eventId, path);
+    }
+    throw cause;
+  }
 }
 
 export async function signEventBannerPaths(

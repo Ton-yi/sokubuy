@@ -2,7 +2,13 @@ import { readEventPreferences, type EventPreferences } from './event-preferences
 import { isConflictCode } from './conflict-code.ts';
 import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  cloneDualAspectBannerCrop,
+  isValidDualAspectBannerCrop,
+  type DualAspectBannerCrop,
+} from './dual-aspect-crop.ts';
 import { isValidEventBannerPath } from './event-banner.ts';
+import { normalizeEventOfficialUrl } from './event-official-url.ts';
 import { isEventManager, isEventRole, type EventRole, type TeamRole, type WorkspaceSelection } from './workspace-selection.ts';
 
 export type OutsiderPrivacy = 'low' | 'high';
@@ -12,7 +18,9 @@ export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine
 export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
-  privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null };
+  privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null;
+  bannerCrop?: DualAspectBannerCrop | null; officialUrl?: string | null; joinedAt?: string | null;
+  days?: string[]; venueNames?: string[]; hallCount?: number; taskCount?: number };
 export type MyAccessSpaces = { teams: AccessTeamSpace[]; events: AccessEventSpace[] };
 export type AccessSettingsInput = { teamId: string; eventId: string | null; expectedRevision: number; enabled: boolean;
   passphrase: string | null; joinRole: JoinRole; operationId: string };
@@ -209,6 +217,9 @@ const isJoinRole = (value: unknown): value is JoinRole => value === 'admin' || v
 const isTeamRole = (value: unknown): value is TeamRole => value === 'owner' || isJoinRole(value);
 const statuses = new Set(['draft', 'prepared', 'active', 'settling', 'closed', 'archived']);
 const isDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const isIsoDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value)
+  && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+const isNonNegInt = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const record = (value: unknown, operation?: string): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new AccessPassphraseError('invalid_response', '账户参与资料无法识别，请重新读取。', { operation });
@@ -402,6 +413,14 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
     const role = row.activityRole ?? row.role;
     if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(role) || !isTeamRole(row.teamRole) ||
       (row.bannerPath != null && !isValidEventBannerPath(row.teamId, row.id, row.bannerPath)) ||
+      (row.bannerCrop !== undefined && row.bannerCrop !== null && !isValidDualAspectBannerCrop(row.bannerCrop)) ||
+      (row.bannerCrop != null && row.bannerPath == null) ||
+      (row.officialUrl !== undefined && row.officialUrl !== null && typeof row.officialUrl !== 'string') ||
+      (row.joinedAt !== undefined && row.joinedAt !== null && !isDate(row.joinedAt)) ||
+      (row.days !== undefined && (!Array.isArray(row.days) || !row.days.every(isIsoDay) || new Set(row.days).size !== row.days.length)) ||
+      (row.venueNames !== undefined && (!Array.isArray(row.venueNames) || !row.venueNames.every(isName))) ||
+      (row.hallCount !== undefined && !isNonNegInt(row.hallCount)) ||
+      (row.taskCount !== undefined && !isNonNegInt(row.taskCount)) ||
       typeof row.status !== 'string' || !statuses.has(row.status) ||
       (row.storedStatus !== undefined && (typeof row.storedStatus !== 'string' || !statuses.has(row.storedStatus))) ||
       (row.startsAt !== null && !isDate(row.startsAt)) ||
@@ -414,6 +433,13 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
     }
     return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
       ...(row.bannerPath !== undefined ? { bannerPath: row.bannerPath as string | null } : {}),
+      ...(row.bannerCrop !== undefined ? { bannerCrop: row.bannerCrop ? cloneDualAspectBannerCrop(row.bannerCrop) : null } : {}),
+      ...(row.officialUrl !== undefined ? { officialUrl: row.officialUrl === null ? null : normalizeEventOfficialUrl(row.officialUrl as string) } : {}),
+      ...(row.joinedAt !== undefined ? { joinedAt: row.joinedAt as string | null } : {}),
+      ...(row.days !== undefined ? { days: [...(row.days as string[])].sort() } : {}),
+      ...(row.venueNames !== undefined ? { venueNames: [...(row.venueNames as string[])] } : {}),
+      ...(row.hallCount !== undefined ? { hallCount: row.hallCount as number } : {}),
+      ...(row.taskCount !== undefined ? { taskCount: row.taskCount as number } : {}),
       ...readEventPreferences(row), priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status,
       ...(row.storedStatus !== undefined ? { storedStatus: row.storedStatus as string } : {}),
       startsAt: row.startsAt as string | null,

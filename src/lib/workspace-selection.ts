@@ -2,6 +2,7 @@ import { readEventPreferences, type EventPreferences } from './event-preferences
 import { DEFAULT_EVENT_PRIORITY_MODE, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadMyAccessSpaces, type MyAccessSpaces } from './access-passphrases.ts';
+import { cloneDualAspectBannerCrop, type DualAspectBannerCrop } from './dual-aspect-crop.ts';
 export type TeamRole = 'owner' | 'admin' | 'member' | 'guest';
 export type EventRole = 'owner' | 'lead' | 'runner' | 'viewer';
 export const teamRoleLabels: Record<TeamRole, string> = { owner: '拥有者', admin: '管理者', member: '一般者', guest: '一般者' };
@@ -34,6 +35,13 @@ export interface EventRow extends Partial<EventPreferences> {
   privacy?: 'low' | 'high';
   canViewMemberProfiles?: boolean;
   bannerPath?: string | null;
+  bannerCrop?: DualAspectBannerCrop | null;
+  officialUrl?: string | null;
+  joinedAt?: string | null;
+  days?: string[];
+  venueNames?: string[];
+  hallCount?: number;
+  taskCount?: number;
 }
 export interface WorkspaceSelection { teamId: string; eventId: string | null }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
@@ -81,6 +89,13 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
   }
   return { teams, events: spaces.events.map(activity => ({ id: activity.id, team_id: activity.teamId, name: activity.name,
     ...(activity.bannerPath !== undefined ? { bannerPath: activity.bannerPath } : {}),
+    ...(activity.bannerCrop !== undefined ? { bannerCrop: activity.bannerCrop ? cloneDualAspectBannerCrop(activity.bannerCrop) : null } : {}),
+    ...(activity.officialUrl !== undefined ? { officialUrl: activity.officialUrl } : {}),
+    ...(activity.joinedAt !== undefined ? { joinedAt: activity.joinedAt } : {}),
+    ...(activity.days !== undefined ? { days: [...activity.days] } : {}),
+    ...(activity.venueNames !== undefined ? { venueNames: [...activity.venueNames] } : {}),
+    ...(activity.hallCount !== undefined ? { hallCount: activity.hallCount } : {}),
+    ...(activity.taskCount !== undefined ? { taskCount: activity.taskCount } : {}),
     ...readEventPreferences(activity), priorityMode: activity.priorityMode ?? DEFAULT_EVENT_PRIORITY_MODE, status: activity.status,
     ...(activity.storedStatus !== undefined ? { storedStatus: activity.storedStatus } : {}),
     starts_at: activity.startsAt,

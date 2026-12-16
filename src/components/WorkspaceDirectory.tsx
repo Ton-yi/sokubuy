@@ -1,7 +1,9 @@
 import { isConflictCode } from '../lib/conflict-code.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, CalendarDays, Check, CheckSquare, ChevronRight, Columns2, LayoutGrid, List, Map, MapPin, Pencil, Plus, RefreshCw, Settings2, Shield, Square, Trash2, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, CalendarDays, Check, CheckSquare, ChevronRight, Columns2, Globe, LayoutGrid, List, Map, MapPin, Pencil, Plus, RefreshCw, Settings2, Shield, Square, Trash2, Users, X } from 'lucide-react';
+import type { DualAspectBannerCrop } from '../lib/dual-aspect-crop.ts';
+import { normalizeEventOfficialUrl } from '../lib/event-official-url.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { MemberRpcFailure } from '../lib/member-operations.ts';
 import { activityStatusLabel, activityStatusTone } from '../lib/activity-lifecycle.ts';
@@ -110,22 +112,46 @@ function StatusPill({ status, overlay = false }: { status: string; overlay?: boo
 
 const ShieldPill = () => <span className="workspace-directory-shield-pill"><Shield size={11} aria-hidden="true" />批删保护</span>;
 
-function CardBanner({ eventId, name, url, status, batchSlot }: {
-  eventId: string; name: string; url?: string | undefined; status: string; batchSlot?: ReactNode;
+function OfficialLinkCorner({ url, name, compact = false }: {
+  url?: string | null | undefined;
+  name: string;
+  compact?: boolean;
+}) {
+  const safe = url ? normalizeEventOfficialUrl(url) : null;
+  if (!safe) return null;
+  return <a
+    className={`workspace-directory-official-link${compact ? ' is-compact' : ''}`}
+    href={safe}
+    target="_blank"
+    rel="noopener noreferrer"
+    aria-label={`打开「${name}」官方网址`}
+    title={`打开官方网址：${safe}`}
+    onClick={ev => ev.stopPropagation()}
+    onKeyDown={ev => ev.stopPropagation()}
+  >
+    <Globe size={compact ? 13 : 14} aria-hidden="true" />
+  </a>;
+}
+
+function CardBanner({ eventId, name, url, crop, status, officialUrl, batchSlot }: {
+  eventId: string; name: string; url?: string | undefined; crop?: DualAspectBannerCrop | null | undefined;
+  status: string; officialUrl?: string | null | undefined; batchSlot?: ReactNode;
 }) {
   return <span className="workspace-directory-card-banner">
-    <EventBannerArt eventId={eventId} name={name} url={url} size="card" />
+    <EventBannerArt eventId={eventId} name={name} url={url} crop={crop} size="card" />
     {batchSlot}
     <StatusPill status={status} overlay />
+    {!batchSlot && <OfficialLinkCorner url={officialUrl} name={name} />}
   </span>;
 }
 
 function ActivityCard({ eventId, name, status, startsAt, days, teamName, role, roleTone, hint, disabled, onOpen, action = '进入活动',
-  batchMode = false, protectedCard = false, bannerUrl }: {
+  batchMode = false, protectedCard = false, bannerUrl, bannerCrop, officialUrl }: {
   eventId: string; name: string; status: string; startsAt: string | null; days?: string[]; teamName?: string | undefined;
   role?: string; roleTone?: 'ok' | 'info' | 'warn' | 'neutral'; hint?: string | undefined;
   disabled?: boolean; onOpen: () => void; action?: string;
   batchMode?: boolean; protectedCard?: boolean; bannerUrl?: string | undefined;
+  bannerCrop?: DualAspectBannerCrop | null | undefined; officialUrl?: string | null | undefined;
 }) {
   const body = <span className="workspace-directory-card-body">
     <strong className="workspace-directory-card-title">{name}</strong>
@@ -143,16 +169,18 @@ function ActivityCard({ eventId, name, status, startsAt, days, teamName, role, r
   </span>;
   if (batchMode) {
     return <li><article className="workspace-directory-card is-batch is-disabled" aria-disabled="true">
-      <CardBanner eventId={eventId} name={name} url={bannerUrl} status={status} batchSlot={<span className="workspace-directory-batch-slot">
+      <CardBanner eventId={eventId} name={name} url={bannerUrl} crop={bannerCrop} status={status} batchSlot={<span className="workspace-directory-batch-slot">
         <input type="checkbox" checked={false} disabled aria-label={`${name} 不可批量选择`} />
       </span>} />
       {body}
     </article></li>;
   }
-  return <li><button type="button" className="workspace-directory-card" disabled={disabled} onClick={onOpen}>
-    <CardBanner eventId={eventId} name={name} url={bannerUrl} status={status} />
+  return <li><article className={`workspace-directory-card workspace-directory-card-link${disabled ? ' is-disabled' : ''}`}>
+    <button type="button" className="workspace-directory-card-hit" disabled={disabled} onClick={onOpen}
+      aria-label={`${name}：${action}`} />
+    <CardBanner eventId={eventId} name={name} url={bannerUrl} crop={bannerCrop} status={status} officialUrl={officialUrl} />
     {body}
-  </button></li>;
+  </article></li>;
 }
 
 export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam, disabled = false, client, userId }: {
@@ -218,8 +246,10 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
         <span className="workspace-directory-count ui-num">{ordered.length} 场活动</span>
       </div>
       {ordered.length ? <ul className="workspace-directory-grid">{ordered.map(event => <ActivityCard key={event.id} eventId={event.id}
-        name={event.name} status={event.status} startsAt={event.startsAt} teamName={teams.find(team => team.id === event.team_id)?.name}
+        name={event.name} status={event.status} startsAt={event.startsAt} days={event.days} teamName={teams.find(team => team.id === event.team_id)?.name}
         bannerUrl={event.bannerPath ? banners.get(event.bannerPath) : undefined}
+        bannerCrop={event.bannerCrop}
+        officialUrl={event.officialUrl}
         role={event.role ? eventRoleLabels[event.role] : '参与者'} disabled={disabled} onOpen={() => onEvent(event.team_id, event.id)} />)}</ul>
         : <p className="workspace-directory-empty">进入团队主页创建或加入活动后，会显示在这里。</p>}
     </section>
@@ -267,8 +297,9 @@ function ReadonlyActivityDetail({ model, disabled, joining, onJoin, onOpen }: {
   model: DirectoryRowModel; disabled: boolean; joining: boolean; onJoin: () => void; onOpen: () => void;
 }) {
   const { entry, summary } = model;
+  const safeOfficialUrl = entry.officialUrl ? normalizeEventOfficialUrl(entry.officialUrl) : null;
   return <section className="workspace-directory-detail-card" aria-label={`活动概览：${entry.name}`}>
-    <EventBannerArt eventId={entry.id} name={entry.name} url={model.bannerUrl} size="hero" ratio="strip" />
+    <EventBannerArt eventId={entry.id} name={entry.name} url={model.bannerUrl} crop={entry.bannerCrop} size="hero" ratio="strip" />
     <div className="workspace-directory-detail-body">
       <div className="activity-join-pills">
         <StatusPill status={entry.status} />
@@ -287,6 +318,10 @@ function ReadonlyActivityDetail({ model, disabled, joining, onJoin, onOpen }: {
           <dd><ul>{entry.locations.map((location, index) =>
             <li key={`${location.venueName}:${index}`}>{location.venueName}{location.hallNames.length ? ` · ${location.hallNames.join('、')}` : ''}</li>
           )}</ul></dd>
+        </div>}
+        {safeOfficialUrl && <div className="activity-join-row">
+          <dt><Globe size={14} aria-hidden="true" />官方网址</dt>
+          <dd><a className="workspace-directory-detail-url" href={safeOfficialUrl} target="_blank" rel="noopener noreferrer">{safeOfficialUrl}</a></dd>
         </div>}
       </dl>
       <div className="workspace-directory-detail-actions">
@@ -338,6 +373,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   const [sort, setSort] = useState<DirectorySort>(DEFAULT_DIRECTORY_SORT);
   const [splitSelectedId, setSplitSelectedId] = useState<string | null>(null);
   const directoryView = useDirectoryView();
+  const mobileList = useMediaQuery('(max-width: 720px)');
   const generation = useRef(0);
   const writing = useRef<object | null>(null);
   const joinController = useRef<AbortController | null>(null);
@@ -384,9 +420,11 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   const actionBusy = saving || Boolean(joiningEventId);
   const available = events.filter(event => event.team_id === team.id);
   const rows: TeamActivityEntry[] = currentDirectory?.events ?? available.map(event => ({
-    id: event.id, name: event.name, status: event.status, startsAt: event.starts_at, days: [], locations: [],
+    id: event.id, name: event.name, status: event.status, startsAt: event.starts_at, days: event.days ?? [], locations: [],
     canEnter: true, canJoin: false, canManage: isEventManager(event.role), membershipMode: 'legacy',
     ...(event.bannerPath !== undefined ? { bannerPath: event.bannerPath } : {}),
+    ...(event.bannerCrop !== undefined ? { bannerCrop: event.bannerCrop } : {}),
+    ...(event.officialUrl !== undefined ? { officialUrl: event.officialUrl } : {}),
   }));
   const manageableRows = useMemo(
     () => rows.filter(entry => (entry.canManageLifecycle ?? entry.canManage)),
@@ -533,7 +571,8 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       return <ActivityCard key={entry.id} eventId={entry.id} name={entry.name} status={entry.status} startsAt={entry.startsAt} days={entry.days}
         role={summary.statusLabel} roleTone={summary.tone} hint={summary.hint} disabled={disabled || actionBusy}
         onOpen={() => openEntry(entry)} action={summary.openActionLabel}
-        batchMode={batchMode} protectedCard={protectedCard} bannerUrl={bannerUrl} />;
+        batchMode={batchMode} protectedCard={protectedCard} bannerUrl={bannerUrl}
+        bannerCrop={entry.bannerCrop} officialUrl={entry.officialUrl} />;
     }
     const kindClass = joinable ? 'workspace-directory-card-joinable' : 'workspace-directory-card-manage';
     const batchClass = batchMode ? (manageable ? ` is-batch${selected ? ' is-selected' : ''}` : ' is-batch is-disabled') : '';
@@ -545,7 +584,8 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       aria-disabled={batchMode && !manageable ? true : undefined}
       onClick={selectable ? toggle : undefined}
       onKeyDown={selectable ? keyToggle : undefined}>
-      <CardBanner eventId={entry.id} name={entry.name} url={bannerUrl} status={entry.status}
+      <CardBanner eventId={entry.id} name={entry.name} url={bannerUrl} crop={entry.bannerCrop} status={entry.status}
+        officialUrl={batchMode ? null : entry.officialUrl}
         batchSlot={batchMode ? <span className="workspace-directory-batch-slot">{batchCheckbox(model)}</span> : undefined} />
       <span className="workspace-directory-card-body">
         <strong className="workspace-directory-card-title">{entry.name}</strong>
@@ -648,9 +688,13 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
               {batchMode && <td className="workspace-directory-col-check">{batchCheckbox(model)}</td>}
               <td className="workspace-directory-col-name">
                 <span className="workspace-directory-row-main">
-                  <EventBannerArt eventId={entry.id} name={entry.name} url={bannerUrl} size="thumb" className="workspace-directory-thumb" />
+                  <EventBannerArt eventId={entry.id} name={entry.name} url={bannerUrl} crop={entry.bannerCrop} size="thumb"
+                    ratio={mobileList ? 'portrait' : 'wide'} className="workspace-directory-thumb" />
                   <span className="workspace-directory-row-text">
-                    <strong>{entry.name}</strong>
+                    <span className="workspace-directory-row-title-line">
+                      <strong>{entry.name}</strong>
+                      {!batchMode && <OfficialLinkCorner url={entry.officialUrl} name={entry.name} compact />}
+                    </span>
                     <span className="workspace-directory-row-tags">
                       <span className="workspace-directory-role" data-tone={summary.tone}>{summary.statusLabel}</span>
                       {manageable && entry.priorityMode && <span className="workspace-directory-role" data-tone="neutral">{EVENT_PRIORITY_MODE_LABELS[entry.priorityMode]}</span>}
@@ -689,7 +733,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
               {batchMode && <span className="workspace-directory-master-check">{batchCheckbox(model)}</span>}
               <button type="button" className="workspace-directory-master-item" aria-current={current || undefined}
                 onClick={() => setSplitSelectedId(entry.id)}>
-                <EventBannerArt eventId={entry.id} name={entry.name} url={bannerUrl} size="mini" className="workspace-directory-master-thumb" />
+                <EventBannerArt eventId={entry.id} name={entry.name} url={bannerUrl} crop={entry.bannerCrop} size="mini" className="workspace-directory-master-thumb" />
                 <span className="workspace-directory-master-text">
                   <strong>{entry.name}</strong>
                   <span className="workspace-directory-master-meta">
@@ -954,6 +998,10 @@ export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled,
         <dd><ul>{activity.locations.map((location, index) =>
           <li key={`${location.venueName}:${index}`}>{location.venueName}{location.hallNames.length ? ` · ${location.hallNames.join('、')}` : ''}</li>
         )}</ul></dd>
+      </div>}
+      {activity.officialUrl && normalizeEventOfficialUrl(activity.officialUrl) && <div className="activity-join-row">
+        <dt><Globe size={14} aria-hidden="true" />官方网址</dt>
+        <dd><a className="workspace-directory-detail-url" href={normalizeEventOfficialUrl(activity.officialUrl)!} target="_blank" rel="noopener noreferrer">{normalizeEventOfficialUrl(activity.officialUrl)}</a></dd>
       </div>}
     </dl>
     {!activity.canJoin && !activity.canEnter && <p className="workspace-directory-context">当前无法直接加入该活动。</p>}
