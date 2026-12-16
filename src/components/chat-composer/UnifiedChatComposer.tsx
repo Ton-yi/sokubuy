@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
-  ChangeEvent, ClipboardEvent, DragEvent, FocusEvent, FormEvent, KeyboardEvent, PointerEvent, ReactNode, RefObject,
+  ChangeEvent, ClipboardEvent, CSSProperties, DragEvent, FocusEvent, FormEvent, KeyboardEvent, MouseEvent, PointerEvent,
+  ReactNode, RefObject,
 } from 'react';
-import { AtSign, Image as ImageIcon, ImagePlus, SendHorizontal, TriangleAlert, X } from 'lucide-react';
+import {
+  AtSign, Camera, Image as ImageIcon, ImagePlus, Images, SendHorizontal, Sparkles, TriangleAlert, X,
+} from 'lucide-react';
 import {
   canAcceptComposerDrop,
   evaluateUnifiedComposerState,
   extractClipboardImageFiles,
   type ComposerSendVisualState,
 } from './chat-composer-state.ts';
+import {
+  ATTACH_HOLD_DELAY_MS,
+  INITIAL_ATTACH_HOLD_STATE,
+  beginAttachHold,
+  finishAttachHold,
+  moveAttachHold,
+  openAttachHoldMenu,
+  type AttachHoldState,
+  type AttachMenuItemRect,
+} from './attach-hold-menu.ts';
+import { triggerCameraInput } from '../../lib/field-photos.ts';
 import './chat-composer.css';
 
 /**
@@ -20,6 +34,9 @@ import './chat-composer.css';
  * - The send button exposes `data-send-visual-state` (`idle` | `ready` | `sending`) for
  *   the spring pop / spinner cross-fade styling in `chat-composer.css`.
  * - Drag-and-drop and clipboard image paste are handled natively; plain-text paste is untouched.
+ * - With `attachMenuActions`, holding the attach button (~235ms) pops a command menu above it;
+ *   sliding onto an item highlights it and releasing runs it (outside = cancel). A quick tap
+ *   keeps the original single-click file picker. State machine: `attach-hold-menu.ts`.
  * - Hosts that float the composer over the keyboard can pair it with `useChatComposerViewport`,
  *   which writes `--chat-composer-keyboard-offset` onto the form element.
  */
@@ -31,6 +48,24 @@ export type UnifiedComposerPendingImage = {
   state?: 'ready' | 'uploading' | 'error';
   hd?: boolean;
   onRemove: () => void;
+};
+
+/** Where a delivered batch of files came from; `hd` marks an explicit 高清原图 pick. */
+export type UnifiedComposerAttachMeta = {
+  hd?: boolean;
+  source?: 'album' | 'camera' | 'hd' | 'paste' | 'drop';
+};
+
+/** One entry of the attach button's hold-and-slide command menu (rendered top to bottom). */
+export type UnifiedComposerAttachCommand = {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: 'album' | 'camera' | 'hd' | 'image';
+  disabled?: boolean;
+  /** Built-in picker opened synchronously on release (keeps the browser user activation). */
+  picker?: 'album' | 'camera' | 'hd';
+  onSelect?: () => void;
 };
 
 type DataAttrs = Record<string, string | boolean | undefined>;
@@ -45,7 +80,9 @@ export type UnifiedChatComposerProps = {
   /** Defaults to 3. */
   maxImages?: number;
   /** Receives every picked / dropped / pasted image; the host enforces limits and messaging. */
-  onAttachFiles?: (files: File[]) => void;
+  onAttachFiles?: (files: File[], meta?: UnifiedComposerAttachMeta) => void;
+  /** Enables hold → slide → release commands on the attach button; a quick tap still opens the picker. */
+  attachMenuActions?: readonly UnifiedComposerAttachCommand[];
   /** Defaults to `Boolean(onAttachFiles)`. */
   showAttach?: boolean;
   attachAccept?: string; attachLabel?: string; attachTitle?: string; attachDisabled?: boolean;
@@ -97,6 +134,24 @@ function filterAcceptedFiles(files: ArrayLike<File>, accept: string): File[] {
   return list.filter(file => file.type.toLowerCase().startsWith('image/'));
 }
 
+/** Swallow window for the synthetic click that trails a hold release / cancel. */
+const ATTACH_CLICK_SUPPRESS_MS = 420;
+
+const ATTACH_COMMAND_ICONS = {
+  album: Images,
+  camera: Camera,
+  hd: Sparkles,
+  image: ImageIcon,
+} as const;
+
+function attachCommandIcon(command: UnifiedComposerAttachCommand) {
+  return ATTACH_COMMAND_ICONS[command.icon ?? command.picker ?? 'image'];
+}
+
+function tryVibrate(durationMs: number) {
+  try { globalThis.navigator?.vibrate?.(durationMs); } catch { /* Haptics are best-effort. */ }
+}
+
 function PendingThumb({ image, removeDisabled, onActionPointerDown }: {
   image: UnifiedComposerPendingImage;
   removeDisabled: boolean;
@@ -142,7 +197,7 @@ function PendingThumb({ image, removeDisabled, onActionPointerDown }: {
 export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
   const {
     value, onChange, onSend, placeholder, ariaLabel, maxLength,
-    pendingImages = [], maxImages = 3, onAttachFiles,
+    pendingImages = [], maxImages = 3, onAttachFiles, attachMenuActions,
     attachAccept = 'image/*', attachLabel = '添加图片', attachTitle, attachDisabled = false,
     sending = false, uploading = false, disabled = false, readOnly = false, canSendOverride,
     sendLabel = '发送', sendTitle,
@@ -169,7 +224,63 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
 
   const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
+
+  // ---- Attach hold-and-slide command menu --------------------------------------
+  const holdMenuEnabled = Boolean(attachMenuActions && attachMenuActions.length > 0 && canAttach);
+  const hasCameraPicker = Boolean(attachMenuActions?.some(command => command.picker === 'camera'));
+  const pendingPickMetaRef = useRef<UnifiedComposerAttachMeta | undefined>(undefined);
+  const pendingDirectRetryRef = useRef<(() => void) | undefined>(undefined);
+  const holdStateRef = useRef<AttachHoldState>(INITIAL_ATTACH_HOLD_STATE);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdDetachRef = useRef<(() => void) | null>(null);
+  const suppressNextClickUntilRef = useRef(0);
+  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const menuActionsRef = useRef(attachMenuActions);
+  useIsomorphicLayoutEffect(() => { menuActionsRef.current = attachMenuActions; }, [attachMenuActions]);
+  const [holdMenuOpen, setHoldMenuOpen] = useState(false);
+  const [holdActiveId, setHoldActiveId] = useState<string | null>(null);
+
+  const clearPendingDirectRetry = useCallback(() => {
+    pendingDirectRetryRef.current?.();
+    pendingDirectRetryRef.current = undefined;
+  }, []);
+
+  const stopHoldTracking = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdDetachRef.current?.();
+    holdDetachRef.current = null;
+  }, []);
+
+  const resetHold = useCallback((suppressClick: boolean) => {
+    stopHoldTracking();
+    holdStateRef.current = INITIAL_ATTACH_HOLD_STATE;
+    if (suppressClick) suppressNextClickUntilRef.current = performance.now() + ATTACH_CLICK_SUPPRESS_MS;
+    setHoldMenuOpen(false);
+    setHoldActiveId(null);
+  }, [stopHoldTracking]);
+
+  // Unmount: drop the timer, every window listener, and any pending iOS touchend retry.
+  useEffect(() => () => {
+    stopHoldTracking();
+    clearPendingDirectRetry();
+  }, [stopHoldTracking, clearPendingDirectRetry]);
+  // Clear pending meta if the user dismisses the native file chooser without picking files.
+  useEffect(() => {
+    const input = fileInputRef.current;
+    if (!input) return;
+    const clearPendingMeta = () => { pendingPickMetaRef.current = undefined; };
+    input.addEventListener('cancel', clearPendingMeta);
+    return () => input.removeEventListener('cancel', clearPendingMeta);
+  }, [showAttach]);
+  // The button became unavailable mid-hold (slots filled, sending, disabled): cancel safely.
+  useEffect(() => {
+    if (!holdMenuEnabled && holdStateRef.current.phase !== 'idle') resetHold(true);
+  }, [holdMenuEnabled, resetHold]);
 
   const setTextareaNode = useCallback((node: HTMLTextAreaElement | null) => {
     innerTextareaRef.current = node;
@@ -193,8 +304,8 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
   const keepFocus = useCallback((event: PointerEvent<HTMLButtonElement>) => event.preventDefault(), []);
   const actionPointerDown = keepFocusOnActions ? keepFocus : undefined;
 
-  const deliverFiles = (files: File[]) => {
-    if (onAttachFiles && files.length > 0) onAttachFiles(files);
+  const deliverFiles = (files: File[], meta?: UnifiedComposerAttachMeta) => {
+    if (onAttachFiles && files.length > 0) onAttachFiles(files, meta);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -204,8 +315,208 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.currentTarget.files;
-    if (files && files.length > 0) deliverFiles(filterAcceptedFiles(files, attachAccept));
+    const meta = pendingPickMetaRef.current;
+    pendingPickMetaRef.current = undefined;
+    if (files && files.length > 0) deliverFiles(filterAcceptedFiles(files, attachAccept), meta);
     event.currentTarget.value = ''; // Allow re-picking the same file.
+  };
+
+  const handleCameraFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.currentTarget.files;
+    if (files && files.length > 0) deliverFiles(filterAcceptedFiles(files, 'image/*'), { source: 'camera' });
+    event.currentTarget.value = '';
+  };
+
+  const launchPickerInput = (command: UnifiedComposerAttachCommand, directSwipe: boolean): boolean => {
+    const userActivation = typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation ?? null
+      : null;
+    if (command.picker === 'camera') {
+      return triggerCameraInput(cameraInputRef.current, { directSwipe, userActivation });
+    }
+    if (command.picker === 'hd') {
+      pendingPickMetaRef.current = { hd: true, source: 'hd' };
+      const ok = triggerCameraInput(fileInputRef.current, { directSwipe, userActivation });
+      if (!ok) pendingPickMetaRef.current = undefined;
+      return ok;
+    }
+    if (command.picker === 'album') {
+      pendingPickMetaRef.current = { hd: false, source: 'album' };
+      const ok = triggerCameraInput(fileInputRef.current, { directSwipe, userActivation });
+      if (!ok) pendingPickMetaRef.current = undefined;
+      return ok;
+    }
+    return true;
+  };
+
+  // Runs inside the releasing pointerup so the picker keeps the browser's user activation.
+  // On iOS WebKit, touch drags often grant file-picker activation on the matching touchend
+  // rather than pointerup; retry once synchronously on that touchend and clear stale meta if blocked.
+  const runAttachCommand = (command: UnifiedComposerAttachCommand, pointerType?: string) => {
+    if (command.disabled) return;
+    clearPendingDirectRetry();
+    if (command.picker) {
+      const isTouch = pointerType === 'touch';
+      const triggered = launchPickerInput(command, isTouch);
+      if (!triggered && isTouch) {
+        const controller = new AbortController();
+        let settled = false;
+        const cleanup = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          controller.abort();
+          if (pendingDirectRetryRef.current === cleanup) pendingDirectRetryRef.current = undefined;
+        };
+        const timer = setTimeout(() => {
+          cleanup();
+          pendingPickMetaRef.current = undefined;
+        }, 80);
+        pendingDirectRetryRef.current = cleanup;
+        document.addEventListener('touchend', () => {
+          cleanup();
+          if (document.hidden) {
+            pendingPickMetaRef.current = undefined;
+            return;
+          }
+          const retried = launchPickerInput(command, true);
+          if (!retried) pendingPickMetaRef.current = undefined;
+        }, { capture: true, once: true, signal: controller.signal });
+        document.addEventListener('pointerdown', () => {
+          cleanup();
+          pendingPickMetaRef.current = undefined;
+        }, { capture: true, signal: controller.signal });
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            cleanup();
+            pendingPickMetaRef.current = undefined;
+          }
+        }, { capture: true, signal: controller.signal });
+      }
+    }
+    command.onSelect?.();
+  };
+
+  const collectMenuItemRects = (): AttachMenuItemRect[] => {
+    const rects: AttachMenuItemRect[] = [];
+    for (const command of menuActionsRef.current ?? []) {
+      const node = itemRefs.current.get(command.id);
+      if (!node) continue;
+      const box = node.getBoundingClientRect();
+      rects.push({
+        id: command.id, disabled: command.disabled, left: box.left, top: box.top, right: box.right, bottom: box.bottom,
+      });
+    }
+    return rects;
+  };
+
+  const handleAttachPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    actionPointerDown?.(event);
+    if (event.isPrimary && event.button === 0) {
+      suppressNextClickUntilRef.current = 0;
+      clearPendingDirectRetry();
+    }
+    if (!holdMenuEnabled) return;
+    if (!event.isPrimary || event.button !== 0) return;
+    stopHoldTracking();
+    const pointerId = event.pointerId;
+    holdStateRef.current = beginAttachHold(pointerId, { x: event.clientX, y: event.clientY });
+    // Route the whole gesture to the button so the trailing click (if any) lands where we can swallow it.
+    try { event.currentTarget.setPointerCapture(pointerId); } catch { /* Capture is an optimisation only. */ }
+
+    holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
+      const opened = openAttachHoldMenu(holdStateRef.current, pointerId);
+      if (opened === holdStateRef.current) return;
+      holdStateRef.current = opened;
+      setHoldActiveId(null);
+      setHoldMenuOpen(true);
+      tryVibrate(10);
+    }, ATTACH_HOLD_DELAY_MS);
+
+    const onMove = (moveEvent: globalThis.PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      const previous = holdStateRef.current;
+      const rects = previous.phase === 'open' ? collectMenuItemRects() : [];
+      const next = moveAttachHold(previous, pointerId, { x: moveEvent.clientX, y: moveEvent.clientY }, rects);
+      if (next === previous) return;
+      holdStateRef.current = next;
+      if (next.phase === 'cancelled') {
+        // Moved off before the menu opened: no menu. Keep listening so the release still swallows the click.
+        if (holdTimerRef.current !== null) {
+          clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+        return;
+      }
+      if (next.phase === 'open' && previous.phase === 'open' && next.activeId !== previous.activeId) {
+        setHoldActiveId(next.activeId);
+        if (next.activeId !== null) tryVibrate(6);
+      }
+    };
+    const onUp = (upEvent: globalThis.PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      stopHoldTracking();
+      const result = finishAttachHold(holdStateRef.current, pointerId);
+      holdStateRef.current = result.state;
+      setHoldMenuOpen(false);
+      setHoldActiveId(null);
+      if (result.outcome === 'execute' && result.executedId !== null) {
+        suppressNextClickUntilRef.current = performance.now() + ATTACH_CLICK_SUPPRESS_MS;
+        const command = menuActionsRef.current?.find(item => item.id === result.executedId);
+        if (command) runAttachCommand(command, upEvent.pointerType);
+      } else if (result.outcome === 'cancel') {
+        suppressNextClickUntilRef.current = performance.now() + ATTACH_CLICK_SUPPRESS_MS;
+      }
+      // 'tap' leaves the native click untouched: the original single-click picker path.
+    };
+    const onCancel = (cancelEvent: globalThis.PointerEvent) => {
+      if (cancelEvent.pointerId === pointerId) resetHold(true);
+    };
+    const onBlur = () => resetHold(true);
+    const onKeyDown = (keyEvent: globalThis.KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') resetHold(true);
+    };
+    // Sliding up into the menu must never scroll the transcript behind it.
+    const onTouchMove = (touchEvent: TouchEvent) => {
+      if (holdStateRef.current.phase === 'open' && touchEvent.cancelable) touchEvent.preventDefault();
+    };
+    const onContextMenu = (menuEvent: Event) => {
+      if (holdStateRef.current.phase !== 'idle') menuEvent.preventDefault();
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('contextmenu', onContextMenu);
+    holdDetachRef.current = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('contextmenu', onContextMenu);
+    };
+  };
+
+  const handleAttachClick = (event: MouseEvent<HTMLButtonElement>) => {
+    // Keyboard activation (detail 0) is never swallowed.
+    if (event.detail !== 0 && performance.now() <= suppressNextClickUntilRef.current) {
+      suppressNextClickUntilRef.current = 0;
+      return;
+    }
+    clearPendingDirectRetry();
+    pendingPickMetaRef.current = { source: 'album' };
+    fileInputRef.current?.click();
+  };
+
+  const setMenuItemNode = (id: string) => (node: HTMLDivElement | null) => {
+    if (node) itemRefs.current.set(id, node);
+    else itemRefs.current.delete(id);
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -214,7 +525,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
     const images = extractClipboardImageFiles(event.clipboardData);
     if (images.length === 0) return; // Plain-text paste proceeds untouched.
     event.preventDefault();
-    deliverFiles(images);
+    deliverFiles(images, { source: 'paste' });
   };
 
   const acceptsDrop = (event: DragEvent<HTMLElement>) => Boolean(onAttachFiles) && !attachDisabled && !sending
@@ -236,7 +547,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
     if (!dragOver && !accepted) return;
     event.preventDefault();
     setDragOver(false);
-    if (accepted) deliverFiles(filterAcceptedFiles(event.dataTransfer.files, attachAccept));
+    if (accepted) deliverFiles(filterAcceptedFiles(event.dataTransfer.files, attachAccept), { source: 'drop' });
   };
 
   return (
@@ -279,22 +590,74 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
       <div className="ucc-row">
         {showAttach && (
           <>
-            <button
-              type="button"
-              className="ucc-icon-btn ucc-attach"
-              data-composer-action="attach"
-              aria-label={attachLabel}
-              title={attachTitle ?? (remainingSlots > 0 ? attachLabel : `最多 ${maxImages} 张图片`)}
-              disabled={!canAttach}
-              onPointerDown={actionPointerDown}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <ImagePlus size={22} strokeWidth={1.9} aria-hidden="true" />
-            </button>
+            <div className="ucc-attach-wrap" data-hold-menu-open={holdMenuOpen ? 'true' : undefined}>
+              <button
+                type="button"
+                className="ucc-icon-btn ucc-attach"
+                data-composer-action="attach"
+                data-hold-menu={holdMenuEnabled ? 'available' : undefined}
+                data-hold-menu-open={holdMenuOpen ? 'true' : undefined}
+                aria-label={attachLabel}
+                aria-haspopup={holdMenuEnabled ? 'menu' : undefined}
+                aria-expanded={holdMenuEnabled ? holdMenuOpen : undefined}
+                title={attachTitle ?? (remainingSlots > 0 ? attachLabel : `最多 ${maxImages} 张图片`)}
+                disabled={!canAttach}
+                onPointerDown={holdMenuEnabled ? handleAttachPointerDown : actionPointerDown}
+                onContextMenu={holdMenuEnabled ? event => event.preventDefault() : undefined}
+                onClick={handleAttachClick}
+              >
+                <ImagePlus size={22} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+              {holdMenuOpen && attachMenuActions && (
+                <div
+                  className="ucc-attach-menu"
+                  role="menu"
+                  aria-label="图片快捷指令"
+                  data-open="true"
+                >
+                  {/* Cue sits on top: the thumb covers the bottom of the menu while sliding. */}
+                  <div className="ucc-attach-menu__cue" data-armed={holdActiveId !== null ? 'true' : undefined} aria-hidden="true">
+                    {holdActiveId !== null ? '松手执行' : '滑至指令后松手 · 移出取消'}
+                  </div>
+                  {attachMenuActions.map((command, index) => {
+                    const Icon = attachCommandIcon(command);
+                    const isHd = (command.icon ?? command.picker) === 'hd';
+                    return (
+                      <div
+                        key={command.id}
+                        ref={setMenuItemNode(command.id)}
+                        role="menuitem"
+                        className="ucc-attach-menu__item"
+                        data-attach-command={command.id}
+                        data-highlighted={holdActiveId === command.id ? 'true' : undefined}
+                        data-disabled={command.disabled ? 'true' : undefined}
+                        aria-disabled={command.disabled || undefined}
+                        style={{ '--ucc-attach-item-rise': attachMenuActions.length - 1 - index } as CSSProperties}
+                      >
+                        <span className="ucc-attach-menu__icon" aria-hidden="true">
+                          <Icon size={18} strokeWidth={2} />
+                        </span>
+                        <span className="ucc-attach-menu__text">
+                          <span className="ucc-attach-menu__label">{command.label}</span>
+                          {command.description && <span className="ucc-attach-menu__desc">{command.description}</span>}
+                        </span>
+                        {isHd && <span className="ucc-attach-menu__badge" aria-hidden="true">HD</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             <input
               ref={fileInputRef} className="ucc-file-input" type="file" accept={attachAccept}
               multiple={remainingSlots > 1} tabIndex={-1} aria-hidden="true" hidden onChange={handleFileChange}
             />
+            {hasCameraPicker && (
+              <input
+                ref={cameraInputRef} className="ucc-file-input" type="file" accept="image/*" capture="environment"
+                tabIndex={-1} aria-hidden="true" hidden onChange={handleCameraFileChange}
+              />
+            )}
           </>
         )}
 

@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ExternalLink, MoreHorizontal, X, type LucideIcon } from 'lucide-react';
 import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { INLINE_DELETE_CONFIRM_TIMEOUT_MS, stepInlineConfirm } from '../lib/inline-confirm.ts';
+import { computeDetailMenuPopoverLayout } from '../lib/field-detail-menu-layout.ts';
 import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
@@ -65,14 +66,23 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
       if (!popup || !button) return;
       const anchor = button.getBoundingClientRect();
       const viewport = window.visualViewport;
-      const top = (viewport?.offsetTop ?? 0) + 8;
-      const bottom = (viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - 8;
-      const above = anchor.top - top - 4;
-      const below = bottom - anchor.bottom - 4;
-      const upward = above >= below;
-      popup.style.maxHeight = Math.max(44, upward ? above : below) + 'px';
-      popup.style.left = Math.max((viewport?.offsetLeft ?? 0) + 8, anchor.right - popup.offsetWidth) + 'px';
-      popup.style.top = (upward ? Math.max(top, anchor.top - 4 - popup.offsetHeight) : anchor.bottom + 4) + 'px';
+      const layout = computeDetailMenuPopoverLayout({
+        anchor: { top: anchor.top, bottom: anchor.bottom, left: anchor.left, right: anchor.right },
+        viewport: {
+          offsetTop: viewport?.offsetTop ?? 0,
+          offsetLeft: viewport?.offsetLeft ?? 0,
+          width: viewport?.width ?? window.innerWidth,
+          height: viewport?.height ?? window.innerHeight,
+        },
+        popupWidth: popup.offsetWidth,
+        popupContentHeight: popup.scrollHeight || popup.offsetHeight,
+      });
+      popup.dataset.placement = layout.placement;
+      popup.style.maxHeight = `${layout.maxHeight}px`;
+      popup.style.left = `${layout.left}px`;
+      popup.style.top = `${layout.top}px`;
+      popup.style.right = 'auto';
+      popup.style.bottom = 'auto';
     }
     position();
     // A drawer in motion translates a fixed-height box. ResizeObserver
@@ -93,7 +103,8 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
       window.visualViewport?.removeEventListener('resize', position);
       if (popup.isConnected && popup.hasAttribute('popover')) popup.hidePopover?.();
       // The same element becomes an in-flow, trigger-relative menu at high.
-      for (const property of ['left', 'top', 'max-height']) popup.style.removeProperty(property);
+      delete popup.dataset.placement;
+      for (const property of ['left', 'top', 'right', 'bottom', 'max-height']) popup.style.removeProperty(property);
     };
   }, [open, anchorMenu]);
   useEffect(() => {

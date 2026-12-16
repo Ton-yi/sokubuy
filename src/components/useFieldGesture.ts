@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { HTMLAttributes, PointerEvent as ReactPointerEvent } from 'react';
 import { classifyTaskCardSwipe, taskCardSwipeIntent, taskCardSwipeVelocity, taskCardVelocityWindow, type TaskCardSwipeSample } from '../lib/swipe.ts';
 import type { FieldSide } from '../lib/field-preferences.ts';
+import { clearFieldPointerHeld, markFieldPointerHeld } from '../lib/field-nav-gesture-guard.ts';
 
 type Options = {
   onSingle?: (target: HTMLElement) => void;
@@ -114,6 +115,7 @@ export function useFieldGesture(options: Options): Handlers {
   const resetPress = useCallback((active: Press) => {
     press.current = null;
     clearHold(active);
+    if (active.phase === 'held') clearFieldPointerHeld(active.id);
     active.observer.abort();
   }, []);
 
@@ -137,7 +139,7 @@ export function useFieldGesture(options: Options): Handlers {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     if (active.phase === 'swipe') latest.current.onOffset?.(0);
-    if (active.phase !== 'held') suppressClickUntil.current = event.timeStamp + 350;
+    suppressClickUntil.current = event.timeStamp + 350;
     return active;
   }
 
@@ -148,6 +150,7 @@ export function useFieldGesture(options: Options): Handlers {
       if (!retainNativeClick) event.stopPropagation();
       if (disabled || !event.isPrimary) return;
       if (press.current) return;
+      clearFieldPointerHeld(event.pointerId);
       suppressClickUntil.current = 0;
       const previous = tap.current;
       const secondTap = Boolean(previous && onDouble
@@ -166,6 +169,7 @@ export function useFieldGesture(options: Options): Handlers {
         if (press.current !== active || active.phase !== 'tap' || disabled || active.scope !== scope || !onHold || unavailable(target)
           || target.ownerDocument.hidden) return;
         active.phase = 'held';
+        markFieldPointerHeld(active.id, typeof performance !== 'undefined' ? performance.now() : Date.now());
         clearTap();
         suppressReleaseClick(target, active.id, active.pointerType, 'hold');
         onHold(target);

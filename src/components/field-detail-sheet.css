@@ -224,10 +224,29 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   grid-area: 1 / 4 / 3 / 5;
   align-self: center;
 }
+/* The overflow menu always wraps tightly to its rows: grid tracks never stretch, the box never
+   grows past its content, and a viewport-clamped max-height scrolls when rows run long. */
 .field-detail-menu-items {
   position: absolute; z-index: 5; inset-block-start: 100%; inset-inline-end: 0;
-  display: grid; width: max-content; max-width: min(240px,80vw); padding: 4px;
+  display: grid; align-content: start; grid-auto-rows: max-content;
+  width: max-content; max-width: min(240px,80vw);
+  height: max-content; block-size: fit-content; min-height: 0;
+  max-height: min(calc(var(--live-field-viewport, 100dvh) - var(--live-field-top-height, 59px) - 24px), 70dvh);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 4px;
   border: var(--ui-popup-border-width) solid var(--ui-popup-border-color); border-radius: var(--ui-r-md); background: var(--ui-surface-lowest); box-shadow: var(--ui-popup-shadow);
+  --field-detail-menu-shift: -4px;
+  transform-origin: top right;
+  animation: field-detail-menu-in 150ms var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+/* Grow out of the trigger: downward menus from their top-right corner, upward ones from the bottom-right. */
+.field-detail-menu-items[data-placement='down'] { --field-detail-menu-shift: -4px; transform-origin: top right; }
+.field-detail-menu-items[data-placement='up'] { --field-detail-menu-shift: 4px; transform-origin: bottom right; }
+@keyframes field-detail-menu-in {
+  from { opacity: 0; transform: translate3d(0, var(--field-detail-menu-shift, -4px), 0) scale(0.94); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-detail-menu-items { animation: none; }
 }
 .field-detail-menu-items button {
   display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 12px;
@@ -281,8 +300,15 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 }
 .field-detail-sections > .field-task-comments { grid-template-columns: minmax(0, 1fr); }
 
-.field-detail-menu-items[popover] {
-  position:fixed; inset:auto; margin:0; overflow-y:auto; overscroll-behavior:contain;
+/* Popover (top layer) mode: override the UA inset:0 / margin:auto / fit-content defaults so the
+   menu never stretches to the full viewport; JS writes top/left/max-height inline. */
+.field-detail-menu-items[popover],
+.field-detail-menu-items[popover]:popover-open {
+  position: fixed; inset: auto; right: auto; bottom: auto; margin: 0;
+  width: max-content; max-width: min(240px, calc(100vw - 16px));
+  height: max-content; block-size: fit-content; min-height: 0;
+  align-content: start; grid-auto-rows: max-content;
+  overflow-y: auto; overscroll-behavior: contain;
 }
 .field-page .field-backdrop[data-map-preview] {
   overflow:hidden;

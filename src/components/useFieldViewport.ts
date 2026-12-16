@@ -1,8 +1,15 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
-import { fieldCompactViewport, fieldEditorScrollDelta, fieldKeyboardVisible, fieldNavigationOcclusion, fieldViewportBounds, lockFieldDocument,
+import { fieldEditorScrollDelta, fieldKeyboardVisible, fieldNavigationOcclusion, fieldViewportBounds, lockFieldDocument,
   type FieldNavigationViewport } from '../lib/field-viewport.ts';
+import { resolveStableCompactViewport } from '../lib/field-chat-keyboard-state.ts';
 
-export type FieldViewportState = { keyboardVisible: boolean; navigationCovered: boolean; compactViewport: boolean };
+export type FieldViewportState = {
+  keyboardVisible: boolean;
+  keyboardReduced: boolean;
+  navigationCovered: boolean;
+  navigationOffset: number;
+  compactViewport: boolean;
+};
 
 function editingField(active: Element | null = document.activeElement): active is HTMLElement {
   if (!(active instanceof HTMLElement)) return false;
@@ -218,8 +225,14 @@ export function useFieldViewport(active: boolean, target?: RefObject<HTMLElement
           }
           // No keyboard can still be open a full second after blur with nothing editable or
           // pickable focused: the shrunk height is stale, not a keyboard.
-          if (delay === 1000 && stillShrunk && viewport && !keyboardCapable(document.activeElement)) {
-            staleKeyboardHeight = viewport.height;
+          if (delay === 1000 && !keyboardCapable(document.activeElement)) {
+            if (stillShrunk && viewport) staleKeyboardHeight = viewport.height;
+            else if (parkNavigation) {
+              // Browser toolbar settled at a slightly different height than before focus
+              // (3..95px difference); re-baseline resting so navigationOffset never latches.
+              resting = undefined;
+              parkNavigation = false;
+            }
           }
           schedule();
         }, delay));
@@ -308,7 +321,7 @@ export function useFieldViewport(active: boolean, target?: RefObject<HTMLElement
       if (!occlusion || (!editing && !parkNavigation && !keyboardReduced)) resting = visible;
       // Some browsers finish closing the keyboard with a different toolbar height.
       // Keep the last few animation frames anchored, then accept the new resting edge.
-      if (parkNavigation && occlusion && !occlusion.covered && occlusion.offset && Math.abs(layoutHeight - rawHeight * scale) <= 2) {
+      if (!editing && !keyboardReduced && parkNavigation && occlusion && !occlusion.covered && occlusion.offset > 0) {
         chromeSettled = window.setTimeout(() => { resting = visible; schedule(); }, 200);
       }
       const navigationOffset = parkNavigation ? occlusion?.offset ?? 0 : 0;
@@ -349,14 +362,22 @@ export function useFieldViewport(active: boolean, target?: RefObject<HTMLElement
       lastWidth = width;
       lastScale = scale;
       hadKeyboardOpen = keyboardActiveNow;
-      compactViewport = fieldCompactViewport(size.height, compactViewport);
+      compactViewport = resolveStableCompactViewport({
+        currentHeight: size.height,
+        wasCompact: compactViewport,
+        keyboardActive: keyboardActiveNow || navigationOffset > 2,
+      });
       const next: FieldViewportState = {
         keyboardVisible,
+        keyboardReduced,
         navigationCovered: parkNavigation && (keyboardVisible || Boolean(occlusion?.covered)),
+        navigationOffset,
         compactViewport,
       };
       setBounds(previous => previous?.keyboardVisible === next.keyboardVisible &&
+        previous.keyboardReduced === next.keyboardReduced &&
         previous.navigationCovered === next.navigationCovered &&
+        previous.navigationOffset === next.navigationOffset &&
         previous.compactViewport === next.compactViewport ? previous : next);
     };
     const schedule = () => { frame ??= window.requestAnimationFrame(update); };

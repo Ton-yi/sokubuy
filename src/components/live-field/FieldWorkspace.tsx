@@ -170,7 +170,7 @@ export function renderFieldWorkspace(
         <section className="live-field-map-panel" aria-label="活动地图" hidden={tab !== 'map'}>
           {renderMapViewport()}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
-            <header className="live-field-map-header">
+            <header className="live-field-map-header" data-search-open={!routeDisplayed && mapSearch || undefined}>
               {tab === 'map' && eventMenu}
               {routeDisplayed ? <FieldRouteArrowSettings
                 routeName={routeDisplayed.name}
@@ -194,8 +194,8 @@ export function renderFieldWorkspace(
                 onPatch={patchDraftRouteStyle} />
                 : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { if (baseMapDetailOpen) clearSheets(); setEventMenuOpen(false); setMapSearch(true); }}
                   onQuery={setMapQuery} onClose={closeMapSearch} />}
-              <div className="live-field-map-header-actions">
-                {!mapSearch && !eventMenuOpen && !routeDraft && routeVisit?.mode !== 'practice' && !!markHallOptions.length &&
+              <div className="live-field-map-header-actions" inert={!routeDisplayed && mapSearch || undefined} aria-hidden={!routeDisplayed && mapSearch || undefined}>
+                {!eventMenuOpen && !routeDraft && routeVisit?.mode !== 'practice' && !!markHallOptions.length &&
                   <button type="button" className="field-icon-button" aria-label="标记" title="标记"
                     onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={20} aria-hidden="true" /></button>}
                 <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>

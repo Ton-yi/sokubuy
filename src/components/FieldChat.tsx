@@ -38,8 +38,15 @@ import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
 import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
-import { extractClipboardImageFiles, UnifiedChatComposer, type UnifiedComposerPendingImage } from './chat-composer/index.ts';
+import {
+  extractClipboardImageFiles,
+  UnifiedChatComposer,
+  type UnifiedComposerAttachCommand,
+  type UnifiedComposerAttachMeta,
+  type UnifiedComposerPendingImage,
+} from './chat-composer/index.ts';
 import { computeAtButtonInsertion, findComposerQuery } from '../lib/field-composer-motion.ts';
+import { appendChatMentionToEnd } from '../lib/field-chat-mention-append.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
   createOptimisticSendEntry, markOptimisticSendFailed, markOptimisticSendRetrying, reconcileOptimisticSendEntries,
@@ -104,6 +111,11 @@ export type FieldChatProps = FieldChatScope & {
 };
 
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
+const chatAttachMenuActions: readonly UnifiedComposerAttachCommand[] = [
+  { id: 'hd', label: '高清原图', icon: 'hd', picker: 'hd' },
+  { id: 'camera', label: '拍照', icon: 'camera', picker: 'camera' },
+  { id: 'album', label: '相册选图', icon: 'album', picker: 'album' },
+];
 const emptyBooths: readonly FieldChatBooth[] = [];
 const emptyComposer: ChatComposer = { text: '', picks: [] };
 const boothChoiceStep = 50;
@@ -1347,20 +1359,30 @@ function ChatRoom({
   }
   function mentionAuthor(message: FieldChatMessage, focus: boolean) {
     const editor = input.current;
-    if (!editor || message.authorKind === 'customer_portal' || !message.authorId) return false;
-    const queryRange = query?.kind === 'mention' && query.end === editor.selectionStart ? query : undefined;
+    if (!editor || editorDisabled || composing.current || message.authorKind === 'customer_portal' || !message.authorId) return false;
     const label = mentions.find(member => member.userId === message.authorId)?.displayName ?? message.authorName;
-    return writeMention({ kind: 'user', id: message.authorId, label },
-      queryRange?.start ?? editor.selectionStart, queryRange?.end ?? editor.selectionEnd, focus);
+    const maxLength = editor.maxLength > 0 ? editor.maxLength : 3000;
+    const appended = appendChatMentionToEnd({ body, label, maxLength });
+    if (!appended) return false;
+    const value: Mention = { kind: 'user', id: message.authorId, label };
+    flushSync(() => {
+      setComposer(previous => ({ text: previous.text + appended.inserted, picks: previous.picks }));
+      setSelected(current => [...current.filter(item => item.id !== value.id || item.kind !== value.kind), value]);
+      setQuery(undefined);
+    });
+    if (focus) editor.focus({ preventScroll: true });
+    editor.setSelectionRange(appended.caret, appended.caret);
+    return true;
   }
   // Picked, pasted or composer-dropped images join the draft's staged files.
-  function attachFiles(picked: readonly File[]) {
+  function attachFiles(picked: readonly File[], meta?: UnifiedComposerAttachMeta) {
     if (!picked.length || editorDisabled) return;
     const next = [...files, ...picked];
     if (next.length > 3) { setError('每条消息最多发送 3 张图片。'); return; }
     try { next.forEach(checkFieldChatImageInput); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法读取所选图片。'); return; }
     setError('');
+    if (meta?.hd) setHdImages(true);
     setFiles(next);
   }
 
@@ -1777,7 +1799,13 @@ function ChatRoom({
       {showAvatar ? <FieldChatAvatar url={authorAvatarUrl} authorName={message.authorName}
         onOpenProfile={openAuthorProfile}
         onMention={!editorDisabled && !isCustomer && !isOwn && message.authorId ? focus => mentionAuthorRef.current(message, focus) : undefined}
-        onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
+        onMentionRelease={() => {
+          const editor = input.current;
+          if (!editor) return;
+          editor.focus({ preventScroll: true });
+          const end = editor.value.length;
+          editor.setSelectionRange(end, end);
+        }} />
         : <span className="field-chat-avatar-space" aria-hidden="true" />}
       <FieldMessageBubble author={message.authorName}
         authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label="外部客户身份">[客户]</span> : undefined}
@@ -1946,7 +1974,7 @@ function ChatRoom({
       sending={stagingImages} canSendOverride={canSend && !stagingImages}
       sendLabel={pending ? '重试发送' : '发送'}
       pendingImages={pendingImages} maxImages={3}
-      onAttachFiles={attachFiles} attachAccept={fieldChatImageInputTypes} attachLabel="添加图片" attachDisabled={editorDisabled}
+      onAttachFiles={attachFiles} attachMenuActions={chatAttachMenuActions} attachAccept={fieldChatImageInputTypes} attachLabel="添加图片" attachDisabled={editorDisabled}
       onPasteCustom={event => {
         if (editorDisabled || files.length < 3) return;
         const pasted = extractClipboardImageFiles(event.clipboardData);

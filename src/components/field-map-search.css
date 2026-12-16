@@ -8,7 +8,15 @@
   background:var(--ui-surface-lowest);
   box-shadow:0 2px 12px var(--ui-shadow-color);
   color:var(--ui-ink);
+  transition:box-shadow 220ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),border-color 180ms var(--ui-ease-snappy,ease),
+    background-color 180ms var(--ui-ease-snappy,ease);
 }
+/* Open / focused: a slightly deeper lift plus a soft accent ring, drawn in box-shadow so the
+   48px bar never changes size while the header siblings compress around it. */
+.live-field-map-search-bar:is([data-open],:focus-within) {
+  box-shadow:0 4px 18px var(--ui-shadow-color),0 0 0 1.5px var(--ui-accent-ring);
+}
+.live-field-map-search-bar > .live-field-map-search-trigger:active { background:var(--ui-surface-base); }
 .live-field-map-search-bar > label {
   display:flex;
   flex:1;
@@ -425,5 +433,6 @@
   .live-field-map-results-peek::before,
   .live-field-map-filter,
   .live-field-map-empty-booth,
-  .live-field-map-search-clear > span { transition:none; }
+  .live-field-map-search-clear > span,
+  .live-field-map-search-bar { transition:none; }
 }

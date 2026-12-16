@@ -7,6 +7,16 @@
 .field-task-search-box[data-compact] .field-search input { height:42px; text-overflow:ellipsis; }
 .field-task-search-box[data-compact] .field-search input::-webkit-search-cancel-button { display:none; }
 .field-task-search-box[data-compact]:not([data-expanded]) .field-search input::placeholder { font-size:13px; }
+/* Field elevation follows the topbar expand curve so the box reads as lifting while it widens. */
+.field-task-search-box .field-search {
+  transition:border-color 180ms var(--ui-ease-snappy,ease),background-color 180ms var(--ui-ease-snappy,ease),
+    box-shadow 220ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+}
+.field-task-search-box[data-expanded] .field-search,
+.field-task-search-box .field-search:focus-within {
+  border-color:var(--ui-border-strong,var(--ui-border-subtle));
+  box-shadow:0 2px 10px var(--ui-shadow-color);
+}
 .field-task-search-form > button {
   display:inline-flex;
   align-items:center;
@@ -20,5 +30,29 @@
   padding:0 10px;
   font-size:13px;
   white-space:nowrap;
+  cursor:pointer;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+  transition:background-color var(--ui-dur-fast,140ms) var(--ui-ease-snappy,ease),border-color var(--ui-dur-fast,140ms) var(--ui-ease-snappy,ease),
+    opacity 140ms ease,transform 150ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
 }
-.field-task-search-form > button:disabled { opacity:.55; }
+/* Actions that appear with the expanded box slide in from the trailing edge; no fill mode, so
+   the :active press scale is never held back by a finished animation. */
+.field-task-search-box[data-expanded] .field-task-search-form > button {
+  animation:field-task-search-action-in 200ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+}
+@media (hover:hover) {
+  .field-task-search-form > button:hover:not(:disabled) { background:var(--ui-surface-base); }
+}
+.field-task-search-form > button:active:not(:disabled) { transform:scale(var(--ui-press-scale,.96)); background:var(--ui-surface-base); }
+.field-task-search-form > button:focus-visible { outline:2px solid var(--ui-accent-ring); outline-offset:2px; }
+.field-task-search-form > button:disabled { opacity:.55; cursor:default; }
+@keyframes field-task-search-action-in {
+  from { opacity:0; transform:translate3d(6px,0,0) scale(.94); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .field-task-search-box .field-search,
+  .field-task-search-form > button { transition:none; }
+  .field-task-search-box[data-expanded] .field-task-search-form > button { animation:none; }
+  .field-task-search-form > button:active:not(:disabled) { transform:none; }
+}
