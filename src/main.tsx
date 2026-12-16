@@ -47,7 +47,8 @@ function startStaffSessionSync() {
 }
 
 function isAnonymousPortalHash(hash: string): boolean {
-  return hash.startsWith('#portal=') || hash.startsWith('#intake=');
+  const base = hash.split('?')[0];
+  return hash.startsWith('#portal=') || hash.startsWith('#intake=') || base === '#ux-lab';
 }
 
 // 客户免登录 #portal= 与 #intake= 页面只使用无持久会话的匿名客户端；直接打开时不唤醒员工登录态、缓存或推送同步。

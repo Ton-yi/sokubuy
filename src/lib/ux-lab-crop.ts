@@ -1,0 +1,165 @@
+export const LANDSCAPE_ASPECT = 16 / 9;
+export const PORTRAIT_ASPECT = 9 / 16;
+
+export interface ImageAspectSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Normalized crop rectangle in `[0, 1]` relative to the single source image dimensions.
+ * Storing both `landscape` (16:9) and `portrait` (9:16) allows one master image to drive
+ * desktop wide cards and mobile vertical list thumbnails without losing composition.
+ */
+export interface NormCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DualAspectBannerCrop {
+  landscape: NormCropRect;
+  portrait: NormCropRect;
+}
+
+export interface CssImageCropTransform {
+  widthPct: string;
+  heightPct: string;
+  leftPct: string;
+  topPct: string;
+}
+
+const DEFAULT_MIN_SCALE = 0.2;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeZero(value: number): number {
+  return Object.is(value, -0) ? 0 : value;
+}
+
+function round6(value: number): number {
+  return normalizeZero(Math.round(value * 1_000_000) / 1_000_000);
+}
+
+function safeImageAspect(image: ImageAspectSize): number {
+  const w = Number.isFinite(image.width) && image.width > 0 ? image.width : 1600;
+  const h = Number.isFinite(image.height) && image.height > 0 ? image.height : 900;
+  return w / h;
+}
+
+function maxNormBoxForAspect(image: ImageAspectSize, targetAspect: number): { maxW: number; maxH: number } {
+  const safeTarget = Number.isFinite(targetAspect) && targetAspect > 0 ? targetAspect : LANDSCAPE_ASPECT;
+  const imgAspect = safeImageAspect(image);
+  // In normalized [0,1] coords: (w * W) / (h * H) = targetAspect => w / h = targetAspect / imgAspect
+  const normRatio = safeTarget / imgAspect;
+  if (normRatio >= 1) {
+    return { maxW: 1, maxH: 1 / normRatio };
+  }
+  return { maxW: normRatio, maxH: 1 };
+}
+
+export function createDefaultNormCrop(
+  image: ImageAspectSize,
+  targetAspect: number,
+  initialScale = 1,
+): NormCropRect {
+  const { maxW, maxH } = maxNormBoxForAspect(image, targetAspect);
+  const scale = clamp(Number.isFinite(initialScale) ? initialScale : 1, DEFAULT_MIN_SCALE, 1);
+  const width = maxW * scale;
+  const height = maxH * scale;
+  return {
+    x: round6((1 - width) / 2),
+    y: round6((1 - height) / 2),
+    width: round6(width),
+    height: round6(height),
+  };
+}
+
+export function createDefaultDualBannerCrop(image: ImageAspectSize): DualAspectBannerCrop {
+  return {
+    landscape: createDefaultNormCrop(image, LANDSCAPE_ASPECT, 0.92),
+    portrait: createDefaultNormCrop(image, PORTRAIT_ASPECT, 0.92),
+  };
+}
+
+export function clampNormCrop(
+  image: ImageAspectSize,
+  rect: NormCropRect,
+  targetAspect: number,
+  minScale = DEFAULT_MIN_SCALE,
+): NormCropRect {
+  const { maxW, maxH } = maxNormBoxForAspect(image, targetAspect);
+  const safeMin = clamp(Number.isFinite(minScale) ? minScale : DEFAULT_MIN_SCALE, 0.05, 1);
+  const rawScale = Number.isFinite(rect.width) && maxW > 0 ? rect.width / maxW : 1;
+  const scale = clamp(rawScale, safeMin, 1);
+  const width = maxW * scale;
+  const height = maxH * scale;
+  const rawX = Number.isFinite(rect.x) ? rect.x : (1 - width) / 2;
+  const rawY = Number.isFinite(rect.y) ? rect.y : (1 - height) / 2;
+  const x = clamp(rawX, 0, Math.max(0, 1 - width));
+  const y = clamp(rawY, 0, Math.max(0, 1 - height));
+  return {
+    x: round6(x),
+    y: round6(y),
+    width: round6(width),
+    height: round6(height),
+  };
+}
+
+export function moveNormCrop(
+  image: ImageAspectSize,
+  rect: NormCropRect,
+  dxNorm: number,
+  dyNorm: number,
+  targetAspect: number,
+): NormCropRect {
+  const dx = Number.isFinite(dxNorm) ? dxNorm : 0;
+  const dy = Number.isFinite(dyNorm) ? dyNorm : 0;
+  return clampNormCrop(
+    image,
+    { ...rect, x: rect.x + dx, y: rect.y + dy },
+    targetAspect,
+  );
+}
+
+export function scaleNormCropCentered(
+  image: ImageAspectSize,
+  rect: NormCropRect,
+  factor: number,
+  targetAspect: number,
+): NormCropRect {
+  const base = clampNormCrop(image, rect, targetAspect);
+  const safeFactor = Number.isFinite(factor) && factor > 0 ? factor : 1;
+  const { maxW, maxH } = maxNormBoxForAspect(image, targetAspect);
+  const cx = base.x + base.width / 2;
+  const cy = base.y + base.height / 2;
+  const nextScale = clamp((base.width / maxW) * safeFactor, DEFAULT_MIN_SCALE, 1);
+  const nextW = maxW * nextScale;
+  const nextH = maxH * nextScale;
+  return clampNormCrop(
+    image,
+    { x: cx - nextW / 2, y: cy - nextH / 2, width: nextW, height: nextH },
+    targetAspect,
+  );
+}
+
+/**
+ * Projects a normalized crop rect into absolute CSS percentages for an `<img>` or artwork
+ * element placed inside an `overflow: hidden` container matching the crop's aspect ratio.
+ */
+export function cropToCssImageTransform(rect: NormCropRect): CssImageCropTransform {
+  const w = clamp(Number.isFinite(rect.width) ? rect.width : 1, 0.05, 1);
+  const h = clamp(Number.isFinite(rect.height) ? rect.height : 1, 0.05, 1);
+  const x = clamp(Number.isFinite(rect.x) ? rect.x : 0, 0, 1 - w);
+  const y = clamp(Number.isFinite(rect.y) ? rect.y : 0, 0, 1 - h);
+  const fmt = (n: number) => `${normalizeZero(Math.round(n * 1000) / 1000)}%`;
+  return {
+    widthPct: fmt((1 / w) * 100),
+    heightPct: fmt((1 / h) * 100),
+    leftPct: fmt((-x / w) * 100),
+    topPct: fmt((-y / h) * 100),
+  };
+}
