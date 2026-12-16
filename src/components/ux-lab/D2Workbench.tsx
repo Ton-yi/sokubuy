@@ -9,7 +9,7 @@ import type { UxLabEvent, UxLabTeam, UxLabTeamRole } from '../../lib/ux-lab-type
 import { D2TeamCard } from './D2TeamParts.tsx';
 import { D2TeamDetail } from './D2TeamDetail.tsx';
 import { D2TeamEditorDrawer, type D2EditorMode } from './D2TeamEditorDrawer.tsx';
-import { canEditTeam, collectTeamMediaUrls, revokeMediaUrl, sweepMediaUrls } from './d2-media.ts';
+import { canEditTeam, collectTeamMediaUrls, revokeMediaUrl } from './d2-media.ts';
 import { roleMessageKey, useUxLabI18n } from './i18n.ts';
 
 export interface D2WorkbenchProps {
@@ -49,12 +49,6 @@ export function D2Workbench({ teams, events, onTeamsChange, onOpenTeamInD1, onTo
   const visible = grouped[filter];
   const detailTeam = detailId ? teams.find(team => team.id === detailId) ?? null : null;
   const editingTeam = editor?.teamId ? teams.find(team => team.id === editor.teamId) ?? null : null;
-
-  // A lab reset remounts this workbench with fresh fixtures: revoke blob URLs nobody references anymore.
-  // Mount-only on purpose; saves revoke their own replaced URLs in `handleSubmit`.
-  useEffect(() => {
-    sweepMediaUrls(teams.flatMap(team => collectTeamMediaUrls(team)));
-  }, []);
 
   useEffect(() => {
     if (!highlightId || detailId || typeof document === 'undefined') return;

@@ -1,33 +1,11 @@
+import { isValidFolderTone, validateFolderIcon } from './ux-lab-folder-meta.ts';
 import type {
-  D1DateFilter,
-  D1FilterState,
-  D1YearMonthGroup,
-  FolderMutationResult,
-  UxLabEvent,
-  UxLabEventStatus,
-  UxLabFolder,
-  UxLabFolderScope,
-  UxLabPalette,
-  UxLabTeam,
-  UxLabTeamGalleryItem,
-  UxLabTeamRole,
+  D1DateFilter, D1FilterState, D1TimelineProjection, D1YearMonthGroup, FolderMutationResult,
+  UxLabEvent, UxLabEventStatus, UxLabFolder, UxLabFolderIcon, UxLabFolderScope, UxLabFolderTone,
+  UxLabTeam, UxLabTeamGalleryItem, UxLabTeamRole,
 } from './ux-lab-types.ts';
 
-export type {
-  D1DateFilter,
-  D1FilterState,
-  D1YearMonthGroup,
-  FolderMutationResult,
-  UxLabArtworkMotif,
-  UxLabEvent,
-  UxLabEventStatus,
-  UxLabFolder,
-  UxLabFolderScope,
-  UxLabPalette,
-  UxLabTeam,
-  UxLabTeamGalleryItem,
-  UxLabTeamRole,
-} from './ux-lab-types.ts';
+export type * from './ux-lab-types.ts';
 
 export const PERSONAL_HOME_RECENT_LIMIT = 10;
 export const TEAM_GALLERY_MAX_ITEMS = 9;
@@ -44,17 +22,12 @@ export const UX_LAB_STATUS_ORDER: readonly UxLabEventStatus[] = [
 export function extractEventYearMonth(event: Pick<UxLabEvent, 'startDate'>): { year: number; month: number } {
   const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(event.startDate);
   if (!match) return { year: 2026, month: 1 };
-  return {
-    year: Number.parseInt(match[1], 10),
-    month: Number.parseInt(match[2], 10),
-  };
+  return { year: Number.parseInt(match[1], 10), month: Number.parseInt(match[2], 10) };
 }
 
 export function collectAvailableYears(events: readonly UxLabEvent[]): number[] {
   const set = new Set<number>();
-  for (const event of events) {
-    set.add(extractEventYearMonth(event).year);
-  }
+  for (const event of events) set.add(extractEventYearMonth(event).year);
   return [...set].sort((a, b) => b - a);
 }
 
@@ -157,13 +130,29 @@ export function groupEventsByYearMonth(events: readonly UxLabEvent[]): D1YearMon
   return [...map.values()].sort((a, b) => (b.year * 100 + b.month) - (a.year * 100 + a.month));
 }
 
+export function buildD1TimelineProjection(
+  events: readonly UxLabEvent[],
+  timelineEnabled: boolean,
+): D1TimelineProjection {
+  if (!timelineEnabled) return { mode: 'flat', events: [...events], groups: [] };
+  const groups = groupEventsByYearMonth(events);
+  return { mode: 'timeline', events: groups.flatMap(g => g.events), groups };
+}
+
 function sameFolderNamespace(a: Pick<UxLabFolder, 'scope' | 'teamId'>, b: Pick<UxLabFolder, 'scope' | 'teamId'>): boolean {
   return a.scope === b.scope && (a.teamId ?? null) === (b.teamId ?? null);
 }
 
 export function createFolder(
   folders: readonly UxLabFolder[],
-  input: { scope: UxLabFolderScope; teamId?: string; name: string; colorTone?: UxLabPalette; parentId?: string | null },
+  input: {
+    scope: UxLabFolderScope;
+    teamId?: string;
+    name: string;
+    colorTone?: UxLabFolderTone;
+    icon?: UxLabFolderIcon;
+    parentId?: string | null;
+  },
 ): FolderMutationResult {
   const trimmed = input.name.trim();
   if (!trimmed) return { ok: false, reason: 'empty_name', folders: [...folders] };
@@ -172,13 +161,17 @@ export function createFolder(
     f => sameFolderNamespace(f, input) && f.name.trim().toLowerCase() === trimmed.toLowerCase(),
   );
   if (duplicate) return { ok: false, reason: 'duplicate_name', folders: [...folders] };
+  const iconCheck = validateFolderIcon(input.icon);
+  if (!iconCheck.ok) return { ok: false, reason: iconCheck.reason, folders: [...folders] };
 
+  const tone: UxLabFolderTone = input.colorTone && isValidFolderTone(input.colorTone) ? input.colorTone : 'pine';
   const folder: UxLabFolder = {
     id: `fld-${input.scope}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     scope: input.scope,
     teamId: input.scope === 'team' ? input.teamId : undefined,
     name: trimmed,
-    colorTone: input.colorTone ?? 'pine',
+    colorTone: tone,
+    icon: iconCheck.icon,
     parentId: input.parentId ?? null,
     eventIds: [],
     createdAt: new Date().toISOString(),
@@ -186,22 +179,35 @@ export function createFolder(
   return { ok: true, folders: [...folders, folder], folder };
 }
 
+export function updateFolder(
+  folders: readonly UxLabFolder[],
+  folderId: string,
+  patch: { name?: string; colorTone?: UxLabFolderTone; icon?: UxLabFolderIcon },
+): FolderMutationResult {
+  const target = folders.find(f => f.id === folderId);
+  if (!target) return { ok: false, reason: 'not_found', folders: [...folders] };
+  const nextName = patch.name !== undefined ? patch.name.trim() : target.name;
+  if (!nextName) return { ok: false, reason: 'empty_name', folders: [...folders] };
+  if (nextName.length > 40) return { ok: false, reason: 'too_long', folders: [...folders] };
+  const duplicate = folders.some(
+    f => f.id !== folderId && sameFolderNamespace(f, target) && f.name.trim().toLowerCase() === nextName.toLowerCase(),
+  );
+  if (duplicate) return { ok: false, reason: 'duplicate_name', folders: [...folders] };
+  const iconCheck = validateFolderIcon(patch.icon !== undefined ? patch.icon : target.icon);
+  if (!iconCheck.ok) return { ok: false, reason: iconCheck.reason, folders: [...folders] };
+
+  const colorTone: UxLabFolderTone =
+    patch.colorTone && isValidFolderTone(patch.colorTone) ? patch.colorTone : target.colorTone;
+  const updated: UxLabFolder = { ...target, name: nextName, colorTone, icon: iconCheck.icon };
+  return { ok: true, folder: updated, folders: folders.map(f => (f.id === folderId ? updated : f)) };
+}
+
 export function renameFolder(
   folders: readonly UxLabFolder[],
   folderId: string,
   nextName: string,
 ): FolderMutationResult {
-  const target = folders.find(f => f.id === folderId);
-  if (!target) return { ok: false, reason: 'not_found', folders: [...folders] };
-  const trimmed = nextName.trim();
-  if (!trimmed) return { ok: false, reason: 'empty_name', folders: [...folders] };
-  if (trimmed.length > 40) return { ok: false, reason: 'too_long', folders: [...folders] };
-  const duplicate = folders.some(
-    f => f.id !== folderId && sameFolderNamespace(f, target) && f.name.trim().toLowerCase() === trimmed.toLowerCase(),
-  );
-  if (duplicate) return { ok: false, reason: 'duplicate_name', folders: [...folders] };
-  const updated: UxLabFolder = { ...target, name: trimmed };
-  return { ok: true, folder: updated, folders: folders.map(f => (f.id === folderId ? updated : f)) };
+  return updateFolder(folders, folderId, { name: nextName });
 }
 
 export function deleteFolder(folders: readonly UxLabFolder[], folderId: string): UxLabFolder[] {
@@ -223,7 +229,6 @@ export function assignEventsToFolder(
   if (!target || eventIds.length === 0) return [...folders];
   const moving = new Set(eventIds);
   const exclusive = options.exclusiveInScope !== false;
-
   return folders.map(folder => {
     if (folder.id === folderId) {
       return { ...folder, eventIds: [...new Set([...folder.eventIds, ...eventIds])] };
@@ -243,9 +248,7 @@ export function removeEventsFromFolder(
   if (eventIds.length === 0) return [...folders];
   const removing = new Set(eventIds);
   return folders.map(folder =>
-    folder.id === folderId
-      ? { ...folder, eventIds: folder.eventIds.filter(id => !removing.has(id)) }
-      : folder,
+    folder.id === folderId ? { ...folder, eventIds: folder.eventIds.filter(id => !removing.has(id)) } : folder,
   );
 }
 
@@ -285,9 +288,7 @@ export function validateTeamGallery(items: readonly UxLabTeamGalleryItem[]): {
   error?: 'max_exceeded';
 } {
   const count = items.length;
-  if (count > TEAM_GALLERY_MAX_ITEMS) {
-    return { valid: false, count, remaining: 0, error: 'max_exceeded' };
-  }
+  if (count > TEAM_GALLERY_MAX_ITEMS) return { valid: false, count, remaining: 0, error: 'max_exceeded' };
   return { valid: true, count, remaining: TEAM_GALLERY_MAX_ITEMS - count };
 }
 
@@ -295,16 +296,11 @@ export function addTeamGalleryItem(
   items: readonly UxLabTeamGalleryItem[],
   item: UxLabTeamGalleryItem,
 ): { ok: true; items: UxLabTeamGalleryItem[] } | { ok: false; reason: 'max_exceeded'; items: UxLabTeamGalleryItem[] } {
-  if (items.length >= TEAM_GALLERY_MAX_ITEMS) {
-    return { ok: false, reason: 'max_exceeded', items: [...items] };
-  }
+  if (items.length >= TEAM_GALLERY_MAX_ITEMS) return { ok: false, reason: 'max_exceeded', items: [...items] };
   return { ok: true, items: [...items, item] };
 }
 
-export function removeTeamGalleryItem(
-  items: readonly UxLabTeamGalleryItem[],
-  itemId: string,
-): UxLabTeamGalleryItem[] {
+export function removeTeamGalleryItem(items: readonly UxLabTeamGalleryItem[], itemId: string): UxLabTeamGalleryItem[] {
   return items.filter(item => item.id !== itemId);
 }
 

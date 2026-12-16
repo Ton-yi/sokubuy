@@ -1,9 +1,10 @@
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import { createDefaultDualBannerCrop, type ImageAspectSize } from '../../lib/ux-lab-crop.ts';
 import { TEAM_GALLERY_MAX_ITEMS, validateTeamGallery } from '../../lib/ux-lab-domain.ts';
 import { FIXTURE_SOURCE_IMAGE_SIZE } from '../../lib/ux-lab-fixtures.ts';
 import type { UxLabTeam } from '../../lib/ux-lab-types.ts';
+import { DialogTabsBar, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/index.ts';
 import { MarkdownModeToggle, SafeMarkdown, type MarkdownEditorMode } from '../SafeMarkdown.tsx';
 import { D2BasicStep } from './D2BasicStep.tsx';
 import { D2DualCropPreview } from './D2DualCropPreview.tsx';
@@ -21,6 +22,8 @@ const STEPS: readonly { id: StepId; label: UxLabMessageKey }[] = [
   { id: 'gallery', label: 'd2.editor.step.galleryCount' },
   { id: 'crop', label: 'd2.editor.step.crop' },
 ];
+
+const isStepId = (value: unknown): value is StepId => STEPS.some(item => item.id === value);
 
 const FIXTURE_SIZE: ImageAspectSize = { width: FIXTURE_SOURCE_IMAGE_SIZE.width, height: FIXTURE_SOURCE_IMAGE_SIZE.height };
 
@@ -70,6 +73,19 @@ export function D2TeamEditorDrawer({ mode, team, onClose, onSubmit }: D2TeamEdit
   const [submitted, setSubmitted] = useState(false);
   const [bioMode, setBioMode] = useState<MarkdownEditorMode>('edit');
   const [sourceSize, setSourceSize] = useState<ImageAspectSize>(FIXTURE_SIZE);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const shownStepRef = useRef(step);
+
+  // Keep the active underline tab in view and scroll the panel back to the top on step switches.
+  useEffect(() => {
+    if (shownStepRef.current === step) return;
+    shownStepRef.current = step;
+    if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+    const active = tabListRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    active?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' });
+  }, [step]);
 
   const patch = useCallback((partial: Partial<UxLabTeam>) => setDraft(prev => ({ ...prev, ...partial })), []);
 
@@ -103,6 +119,12 @@ export function D2TeamEditorDrawer({ mode, team, onClose, onSubmit }: D2TeamEdit
     setSubmitted(true);
     if (nameMissing) {
       setStep('basic');
+      if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          scrollBodyRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+        });
+      }
       return;
     }
     if (!validateTeamGallery(draft.gallery).valid) {
@@ -157,98 +179,95 @@ export function D2TeamEditorDrawer({ mode, team, onClose, onSubmit }: D2TeamEdit
       footer={footer}
       variant="dialog"
       size="wide"
+      customBody
     >
-      <div className="ux-d2-steps" role="tablist" aria-label={t('d2.editor.stepNav')}>
-        {STEPS.map((item, position) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            id={`${uid}-tab-${item.id}`}
-            className="ux-d2-step"
-            aria-selected={step === item.id}
-            aria-controls={`${uid}-panel`}
-            data-error={item.id === 'basic' && submitted && nameMissing ? 'true' : 'false'}
-            onClick={() => setStep(item.id)}
-          >
-            <b className="ux-num">{position + 1}</b>
-            <span>{t(item.label, { count: draft.gallery.length, max: TEAM_GALLERY_MAX_ITEMS })}</span>
-          </button>
-        ))}
-      </div>
+      {/* Fixed underline tab bar + the one scrolling body (the swipe-down gate reads its scrollTop). */}
+      <Tabs value={step} onValueChange={value => { if (isStepId(value)) setStep(value); }}
+        className="ux-d2-tabs-shell min-h-0 flex-1">
+        <DialogTabsBar hideScrollbar className="ux-d2-tabs-bar" data-sheet-no-swipe="">
+          <TabsList ref={tabListRef} variant="underline" className="border-b-0 ux-d2-tabs-list" aria-label={t('d2.editor.stepNav')}>
+            {STEPS.map((item, position) => (
+              <TabsTrigger
+                key={item.id}
+                value={item.id}
+                className="ux-d2-step-tab"
+                data-error={item.id === 'basic' && submitted && nameMissing ? 'true' : 'false'}
+              >
+                <span className="ux-d2-step-badge ux-num" aria-hidden="true">{position + 1}</span>
+                <span className="ux-d2-step-label">
+                  {t(item.label, { count: draft.gallery.length, max: TEAM_GALLERY_MAX_ITEMS })}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </DialogTabsBar>
 
-      <div
-        key={step}
-        className="ux-d2-panel"
-        role="tabpanel"
-        id={`${uid}-panel`}
-        aria-labelledby={`${uid}-tab-${step}`}
-      >
-        {step === 'basic' ? (
-          <D2BasicStep
-            draft={draft}
-            patch={patch}
-            nameError={submitted && nameMissing}
-            autoFocusName={mode === 'create'}
-            media={media}
-            onBannerFile={file => { void applyBannerFile(file); }}
-            onBannerReset={resetBanner}
-          />
-        ) : step === 'bio' ? (
-          <div className="ux-d2-bio">
-            <div className="ux-d2-bio-head">
-              <label className="ux-label" htmlFor={`${uid}-bio`}>{t('d2.editor.bioLabel')}</label>
-              <MarkdownModeToggle mode={bioMode} onModeChange={setBioMode} />
-            </div>
-            <p className="ux-d2-hint">{t('d2.editor.bioLocale')} · {t('d2.editor.bioHint')}</p>
-            {bioMode === 'edit' ? (
-              <textarea
-                id={`${uid}-bio`}
-                className="ux-input ux-d2-textarea"
-                value={bioValue}
-                rows={12}
-                spellCheck={false}
-                onChange={event => patch(locale === 'ja'
-                  ? { bioMarkdownJa: event.target.value }
-                  : { bioMarkdownZh: event.target.value })}
-              />
-            ) : (
-              <div className="ux-d2-bio-preview">
-                <SafeMarkdown
-                  content={bioValue}
-                  compact
-                  headingOffset={1}
-                  emptyFallback={<p className="ux-d2-muted">{t('d2.teamDetail.bioEmpty')}</p>}
-                />
+        <div ref={scrollBodyRef} className="ux-sheet-body ux-d2-tabs-body" data-ux-sheet-scroll="">
+          <TabsContent value="basic" className="mt-0 ux-d2-panel">
+            <D2BasicStep
+              draft={draft}
+              patch={patch}
+              nameError={submitted && nameMissing}
+              autoFocusName={mode === 'create'}
+              media={media}
+              onBannerFile={file => { void applyBannerFile(file); }}
+              onBannerReset={resetBanner}
+            />
+          </TabsContent>
+          <TabsContent value="bio" className="mt-0 ux-d2-panel">
+            <div className="ux-d2-bio">
+              <div className="ux-d2-bio-head">
+                <label className="ux-label" htmlFor={`${uid}-bio`}>{t('d2.editor.bioLabel')}</label>
+                <MarkdownModeToggle mode={bioMode} onModeChange={setBioMode} />
               </div>
-            )}
-          </div>
-        ) : step === 'gallery' ? (
-          <D2GalleryGrid
-            items={draft.gallery}
-            onChange={gallery => patch({ gallery })}
-            createUrl={media.create}
-            releaseUrl={media.release}
-            code={draft.shortCode}
-          />
-        ) : (
-          <D2DualCropPreview
-            value={draft.bannerCrop}
-            onChange={bannerCrop => patch({ bannerCrop })}
-            palette={draft.palette}
-            motif={draft.motif}
-            bannerCode={draft.shortCode}
-            customUrl={draft.bannerCustomUrl}
-            onCustomUrlChange={setBannerUrl}
-            sourceSize={sourceSize}
-            onSourceSizeChange={setSourceSize}
-            onMotifChange={motif => patch({ motif })}
-            createUrl={media.create}
-            previewTitle={draft.name}
-            previewMeta={roleMeta}
-          />
-        )}
-      </div>
+              <p className="ux-d2-hint">{t('d2.editor.bioLocale')} · {t('d2.editor.bioHint')}</p>
+              {bioMode === 'edit' ? (
+                <textarea
+                  id={`${uid}-bio`}
+                  className="ux-input ux-d2-textarea"
+                  value={bioValue}
+                  rows={12}
+                  spellCheck={false}
+                  onChange={event => patch(locale === 'ja'
+                    ? { bioMarkdownJa: event.target.value }
+                    : { bioMarkdownZh: event.target.value })}
+                />
+              ) : (
+                <div className="ux-d2-bio-preview">
+                  <SafeMarkdown content={bioValue} compact headingOffset={1}
+                    emptyFallback={<p className="ux-d2-muted">{t('d2.teamDetail.bioEmpty')}</p>} />
+                </div>
+              )}
+            </div>
+          </TabsContent>
+          <TabsContent value="gallery" className="mt-0 ux-d2-panel">
+            <D2GalleryGrid
+              items={draft.gallery}
+              onChange={gallery => patch({ gallery })}
+              createUrl={media.create}
+              releaseUrl={media.release}
+              code={draft.shortCode}
+            />
+          </TabsContent>
+          <TabsContent value="crop" className="mt-0 ux-d2-panel">
+            <D2DualCropPreview
+              value={draft.bannerCrop}
+              onChange={bannerCrop => patch({ bannerCrop })}
+              palette={draft.palette}
+              motif={draft.motif}
+              bannerCode={draft.shortCode}
+              customUrl={draft.bannerCustomUrl}
+              onCustomUrlChange={setBannerUrl}
+              sourceSize={sourceSize}
+              onSourceSizeChange={setSourceSize}
+              onMotifChange={motif => patch({ motif })}
+              createUrl={media.create}
+              previewTitle={draft.name}
+              previewMeta={roleMeta}
+            />
+          </TabsContent>
+        </div>
+      </Tabs>
     </UxSheet>
   );
 }

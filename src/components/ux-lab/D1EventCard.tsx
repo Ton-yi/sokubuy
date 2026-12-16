@@ -1,4 +1,5 @@
-import { Check, ChevronDown, Folder, FolderInput, FolderMinus, FolderPlus } from 'lucide-react';
+import { Check, ChevronDown, ExternalLink, FolderInput, FolderMinus, FolderPlus, NotebookText, PencilLine } from 'lucide-react';
+import { resolvePersonalNoteAction } from '../../lib/ux-lab-notes.ts';
 import type { UxLabEvent } from '../../lib/ux-lab-types.ts';
 import {
   Menu,
@@ -9,6 +10,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '../../ui/index.ts';
+import { D1FolderIcon } from './D1FolderIcon.tsx';
 import { EventArtwork } from './EventArtwork.tsx';
 import { findEventFolder, useD1, type D1ViewMode } from './d1-model.ts';
 import { formatLocalizedDateRange, statusMessageKey, useUxLabI18n } from './i18n.ts';
@@ -51,7 +53,7 @@ export function FolderMenuItems({
                 style={{ paddingInlineStart: 10 + node.depth * 16 }}
                 onClick={() => onPick(node.folder.id)}
               >
-                <Folder size={14} className="ux-tone-icon" data-tone={node.folder.colorTone} aria-hidden="true" />
+                <D1FolderIcon icon={node.folder.icon} tone={node.folder.colorTone} size={14} />
                 <span className="ux-menu-label">{node.folder.name}</span>
                 {isCurrent
                   ? <Check size={14} aria-hidden="true" />
@@ -83,7 +85,7 @@ function FolderQuickMenu({ event }: { event: UxLabEvent }) {
         title={current ? `${t('d1.folder.moveTo')} / ${t('d1.folder.removeFrom')}` : t('d1.folder.moveTo')}
       >
         {current
-          ? <Folder size={14} className="ux-tone-icon" data-tone={current.colorTone} aria-hidden="true" />
+          ? <D1FolderIcon icon={current.icon} tone={current.colorTone} size={14} />
           : <FolderInput size={14} aria-hidden="true" />}
         <span>{label}</span>
         <ChevronDown size={13} aria-hidden="true" />
@@ -102,6 +104,40 @@ function FolderQuickMenu({ event }: { event: UxLabEvent }) {
         ) : null}
       </MenuContent>
     </Menu>
+  );
+}
+
+/**
+ * Personal note entry. A note that is exactly one safe URL opens directly in a new tab, with a
+ * small pencil beside it for editing; anything else (or nothing yet) opens the note sheet.
+ */
+function NoteControl({ eventId }: { eventId: string }) {
+  const { notesByEventId, openNote } = useD1();
+  const { t } = useUxLabI18n();
+  if (!openNote) return null;
+  const note = notesByEventId?.[eventId] ?? null;
+  const noteAction = resolvePersonalNoteAction(note);
+  if (noteAction.kind === 'direct_link') {
+    return (
+      <span className="ux-note-direct">
+        <a className="ux-btn ux-note-link" href={noteAction.href} target="_blank" rel="noopener noreferrer" title={noteAction.href}>
+          <ExternalLink size={14} aria-hidden="true" />
+          <span>{t('d1.note.directLink')}</span>
+        </a>
+        <button type="button" className="ux-btn ux-btn--ghost ux-btn--icon ux-note-link-edit" aria-label={t('d1.note.editDirectLink')}
+          title={t('d1.note.editDirectLink')} onClick={() => openNote(eventId, 'edit')}>
+          <PencilLine size={13} aria-hidden="true" />
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button type="button" className="ux-btn ux-note-btn" data-has-note={noteAction.hasContent ? 'true' : 'false'}
+      onClick={() => openNote(eventId, noteAction.hasContent ? 'preview' : 'edit')}>
+      <NotebookText size={14} aria-hidden="true" />
+      <span>{t(noteAction.hasContent ? 'd1.note.button' : 'd1.note.add')}</span>
+      {note && note.images.length > 0 ? <span className="ux-note-badge ux-num">{note.images.length}</span> : null}
+    </button>
   );
 }
 
@@ -128,14 +164,20 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
     </span>
   );
 
-  const action = batchMode
+  // Batch mode shows a read-only folder tag; otherwise the note entry and folder menu share one wrapping group.
+  const actions = (groupClass: string) => (batchMode
     ? (folder ? (
       <span className="ux-folder-tag" data-tone={folder.colorTone}>
-        <Folder size={13} aria-hidden="true" />
+        <D1FolderIcon icon={folder.icon} tone={folder.colorTone} size={14} />
         <span>{folder.name}</span>
       </span>
     ) : null)
-    : <FolderQuickMenu event={event} />;
+    : (
+      <div className={groupClass}>
+        <NoteControl eventId={event.id} />
+        <FolderQuickMenu event={event} />
+      </div>
+    ));
 
   const selectLayer = batchMode ? (
     <>
@@ -174,7 +216,7 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
           <p className="ux-meta-venue">{event.venue}</p>
           <div className="ux-row-foot">
             {meta}
-            {action}
+            {actions('ux-row-actions')}
           </div>
         </div>
         {selectLayer}
@@ -195,7 +237,7 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
         {meta}
         <div className="ux-card-foot">
           {teamBadge}
-          {action}
+          {actions('ux-card-actions')}
         </div>
       </div>
       {selectLayer}

@@ -223,9 +223,15 @@
 .ux-meta-date { font-size: 12.5px; color: var(--ui-ink-secondary); font-variant-numeric: tabular-nums; }
 .ux-meta-venue { font-size: 12.5px; color: var(--ui-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ux-meta-line { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--ui-ink-muted); font-variant-numeric: tabular-nums; }
-.ux-card-foot, .ux-row-foot { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; }
+.ux-card-foot, .ux-row-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; }
 .ux-card-foot > .ux-team-badge, .ux-row-foot > .ux-team-badge { flex: 0 1 auto; }
-.ux-folder-trigger { flex: 0 1 auto; margin-left: auto; padding: 0 10px; font-weight: 600; font-size: 12.5px; }
+/* Note entry + folder menu share one wrapping, right-aligned group: nothing is pushed off-edge at 390px. */
+.ux-card-actions, .ux-row-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px;
+  margin-left: auto; min-width: 0; max-width: 100%;
+}
+.ux-folder-trigger { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; padding: 0 10px; font-weight: 600; font-size: 12.5px; }
+:is(.ux-card-actions, .ux-row-actions) .ux-folder-trigger { margin-left: 0; }
 .ux-folder-trigger[data-filed='true'] { background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); }
 .ux-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; padding: 10px; border-radius: var(--ui-r-md); }
 .ux-row-thumb .ux-art-frame { width: 56px; border-radius: 9px; }
@@ -244,31 +250,40 @@
 /* ---------- Sheet (centered dialog on desktop, bottom drawer on phones) ---------- */
 .ux-sheet-root { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; }
 .ux-sheet-scrim { position: absolute; inset: 0; background: var(--ui-scrim); animation: ux-fade var(--ui-dur-base) ease-out; }
+/* Only the body scrolls: head / handle / foot are flex:none, the panel itself never overflows the viewport. */
 .ux-sheet {
-  position: relative; display: flex; flex-direction: column; width: 100%; max-width: 560px; max-height: min(86dvh, 760px);
-  background: var(--ui-surface-lowest); color: var(--ui-ink);
+  position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; max-width: min(560px, 100vw);
+  max-height: min(88dvh, 760px); overflow: hidden; background: var(--ui-surface-lowest); color: var(--ui-ink);
   border: var(--ui-popup-border-width) solid var(--ui-popup-border-color); border-bottom: 0;
   border-radius: var(--ui-r-sheet) var(--ui-r-sheet) 0 0; box-shadow: var(--ui-popup-shadow);
-  padding-bottom: env(safe-area-inset-bottom, 0px); animation: ux-sheet-up var(--ui-dur-slow) var(--ui-ease-spring);
+  animation: ux-sheet-up var(--ui-dur-slow) var(--ui-ease-spring);
 }
-.ux-sheet::before { content: ''; align-self: center; flex: none; width: 36px; height: 4px; margin-top: 8px; border-radius: 999px; background: var(--ui-border-strong); }
-.ux-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px 6px 18px; }
-.ux-sheet-head h2 { font-size: 16px; font-weight: 680; }
-.ux-sheet-body { display: grid; gap: 14px; padding: 4px 18px 18px; overflow-y: auto; overscroll-behavior: contain; }
-.ux-sheet-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--ui-border-hairline); }
+.ux-sheet[data-dragging='true'] { user-select: none; -webkit-user-select: none; }
+.ux-sheet-handle { display: flex; flex: none; align-items: center; justify-content: center; padding: 10px 0 4px; cursor: grab; }
+.ux-sheet-handle-bar { width: 36px; height: 4px; border-radius: 999px; background: var(--ui-border-strong); }
+.ux-sheet[data-dragging='true'] .ux-sheet-handle { cursor: grabbing; }
+.ux-sheet-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 2px 10px 6px 18px; }
+.ux-sheet-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 680; }
+.ux-sheet-body {
+  display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; align-content: start; gap: 14px;
+  min-height: 0; min-width: 0; padding: 4px 18px 18px;
+  overflow-x: clip; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
+.ux-sheet > .ux-sheet-body:last-child { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
+.ux-sheet-foot {
+  display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0;
+  padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--ui-border-hairline);
+}
 @media (min-width: 640px) {
   .ux-sheet-root[data-variant='dialog'] { align-items: center; padding: 24px; }
   .ux-sheet-root[data-variant='dialog'] .ux-sheet { max-width: 440px; border-bottom: var(--ui-popup-border-width) solid var(--ui-popup-border-color); border-radius: var(--ui-r-xl); animation-name: ux-pop; }
-  .ux-sheet-root[data-variant='dialog'] .ux-sheet::before { display: none; }
+  .ux-sheet-root[data-variant='dialog'] .ux-sheet-handle { display: none; }
   .ux-sheet-root[data-variant='dialog'] .ux-sheet-head { padding-top: 14px; }
 }
 
-/* ---------- D2 stage-1 placeholder ---------- */
-.ux-d2-stub { display: grid; gap: 12px; }
-.ux-d2-stub .ux-list { margin: 0; padding: 0; list-style: none; }
-.ux-d2-stub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--ui-card-border-color); border-radius: var(--ui-r-lg); background: var(--ui-card-bg); box-shadow: var(--ui-card-shadow); }
-.ux-d2-stub-text { display: grid; flex: 1 1 200px; min-width: 0; }
-.ux-d2-stub-text span { font-size: 12px; color: var(--ui-ink-muted); }
+/* ---------- SafeMarkdown inside the lab: long URLs / code never widen the page ---------- */
+.ux-lab .safe-markdown { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.ux-lab .safe-markdown pre { max-width: 100%; overflow-x: auto; }
 
 /* ---------- Toast ---------- */
 .ux-toast-region { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom, 0px)); z-index: 120; width: max-content; max-width: calc(100vw - 32px); transform: translateX(-50%); pointer-events: none; }

@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { Folder, FolderPlus, Inbox, Layers, PencilLine, Trash2 } from 'lucide-react';
+import { FolderPlus, Inbox, Layers, PencilLine, Trash2 } from 'lucide-react';
 import type { UxLabFolder } from '../../lib/ux-lab-types.ts';
+import { D1FolderIcon } from './D1FolderIcon.tsx';
 import { useD1, type D1FolderSelection } from './d1-model.ts';
 import { useUxLabI18n } from './i18n.ts';
 
@@ -13,7 +14,7 @@ export interface D1FolderTreeProps {
   unfiledCount: number;
 }
 
-/** Hierarchical folder navigator shared by Scheme B's manager sheet and Scheme C's tree / drawer. */
+/** Hierarchical folder navigator shared by Scheme C's desktop rail and phone drawer. */
 export function D1FolderTree({ selected, onSelect, actions = 'hover', allCount, unfiledCount }: D1FolderTreeProps) {
   const { tree, requestFolder } = useD1();
   const { t } = useUxLabI18n();
@@ -51,9 +52,9 @@ export function D1FolderTree({ selected, onSelect, actions = 'hover', allCount, 
             <button
               type="button"
               className="ux-btn ux-btn--ghost ux-btn--icon"
-              aria-label={`${t('d1.folder.rename')} · ${folder.name}`}
-              title={t('d1.folder.rename')}
-              onClick={() => requestFolder({ mode: 'rename', folder })}
+              aria-label={`${t('d1.folder.edit')} · ${folder.name}`}
+              title={t('d1.folder.edit')}
+              onClick={() => requestFolder({ mode: 'edit', folder })}
             >
               <PencilLine size={15} aria-hidden="true" />
             </button>
@@ -79,7 +80,7 @@ export function D1FolderTree({ selected, onSelect, actions = 'hover', allCount, 
         {tree.map(node => row(
           node.folder.id,
           node.folder.id,
-          <Folder size={16} className="ux-tone-icon" data-tone={node.folder.colorTone} aria-hidden="true" />,
+          <D1FolderIcon icon={node.folder.icon} tone={node.folder.colorTone} size={16} />,
           node.folder.name,
           node.count,
           node.depth,

@@ -1,13 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, House, Layers, Lock, User, Users } from 'lucide-react';
 import { assignEventsToFolder, removeEventsFromFolder } from '../../lib/ux-lab-domain.ts';
-import type { D1Scheme } from '../../lib/ux-lab-route.ts';
-import type { UxLabEvent, UxLabFolder, UxLabFolderScope, UxLabTeam } from '../../lib/ux-lab-types.ts';
+import type { UxLabEvent, UxLabFolder, UxLabFolderScope, UxLabPersonalNote, UxLabTeam } from '../../lib/ux-lab-types.ts';
 import { ViewToggle } from './D1Controls.tsx';
 import { D1FolderDialog, type FolderCommitOutcome } from './D1FolderDialog.tsx';
 import { D1PersonalHome } from './D1PersonalHome.tsx';
-import { D1SchemeA } from './D1SchemeA.tsx';
-import { D1SchemeB } from './D1SchemeB.tsx';
+import { D1PersonalNoteSheet } from './D1PersonalNoteSheet.tsx';
 import { D1SchemeC } from './D1SchemeC.tsx';
 import {
   buildFolderTree,
@@ -15,6 +13,8 @@ import {
   folderName,
   type D1ContextValue,
   type D1FolderRequest,
+  type D1NoteDraft,
+  type D1NoteMode,
   type D1Perspective,
   type D1ViewMode,
 } from './d1-model.ts';
@@ -22,20 +22,18 @@ import { roleMessageKey, useUxLabI18n, type UxLabMessageKey } from './i18n.ts';
 // Base first so D1 overrides always win at equal specificity.
 import './ux-lab-base.css';
 import './ux-lab-d1.css';
-
-const SCHEMES: readonly { id: D1Scheme; name: UxLabMessageKey; title: UxLabMessageKey; desc: UxLabMessageKey }[] = [
-  { id: 'a', name: 'd1.scheme.a.name', title: 'd1.scheme.a.title', desc: 'd1.scheme.a.desc' },
-  { id: 'b', name: 'd1.scheme.b.name', title: 'd1.scheme.b.title', desc: 'd1.scheme.b.desc' },
-  { id: 'c', name: 'd1.scheme.c.name', title: 'd1.scheme.c.title', desc: 'd1.scheme.c.desc' },
-];
+import './ux-lab-extras.css';
 
 export interface D1WorkbenchProps {
   teams: UxLabTeam[];
   events: UxLabEvent[];
   folders: UxLabFolder[];
   onFoldersChange: (next: UxLabFolder[]) => void;
-  scheme: D1Scheme;
-  onSchemeChange: (scheme: D1Scheme) => void;
+  notesByEventId: Readonly<Record<string, UxLabPersonalNote>>;
+  /** Persists a note draft (empty drafts delete the note); returns `false` when the domain rejects it. */
+  onSaveNote: (eventId: string, draft: D1NoteDraft) => boolean;
+  /** Open the directory in the year / month timeline (legacy `scheme=b` deep links). */
+  initialTimeline?: boolean;
   teamId: string | null;
   onTeamChange: (teamId: string) => void;
   viewMode: D1ViewMode;
@@ -43,13 +41,19 @@ export interface D1WorkbenchProps {
   onToast: (message: string) => void;
 }
 
+interface NoteTarget {
+  eventId: string;
+  initialMode: D1NoteMode;
+}
+
 export function D1Workbench({
   teams,
   events,
   folders,
   onFoldersChange,
-  scheme,
-  onSchemeChange,
+  notesByEventId,
+  onSaveNote,
+  initialTimeline = false,
   teamId,
   onTeamChange,
   viewMode,
@@ -60,6 +64,9 @@ export function D1Workbench({
   const [perspective, setPerspective] = useState<D1Perspective>('team');
   const [personalView, setPersonalView] = useState<'home' | 'manage'>('home');
   const [request, setRequest] = useState<D1FolderRequest | null>(null);
+  const [noteTarget, setNoteTarget] = useState<NoteTarget | null>(null);
+  // Remembered across the Scheme C remount that happens on every team / scope switch.
+  const [timeline, setTimeline] = useState(initialTimeline);
 
   const activeTeam = teams.find(team => team.id === teamId) ?? teams[0] ?? null;
   const activeTeamId = activeTeam ? activeTeam.id : null;
@@ -76,7 +83,6 @@ export function D1Workbench({
   );
   const tree = useMemo(() => buildFolderTree(scopeFolders, scopeEvents), [scopeFolders, scopeEvents]);
   const teamsById = useMemo(() => new Map(teams.map(team => [team.id, team])), [teams]);
-  const activeScheme = SCHEMES.find(item => item.id === scheme) ?? SCHEMES[0];
 
   const context: D1ContextValue = {
     perspective,
@@ -99,6 +105,8 @@ export function D1Workbench({
       onToast(t('d1.toast.removed', { count: eventIds.length, folder: folderName(folders, folderId) }));
     },
     requestFolder: setRequest,
+    notesByEventId,
+    openNote: (eventId, initialMode = 'preview') => setNoteTarget({ eventId, initialMode }),
   };
 
   const commitFolders = (next: UxLabFolder[], outcome: FolderCommitOutcome) => {
@@ -110,10 +118,17 @@ export function D1Workbench({
       onFoldersChange(next);
       const key: UxLabMessageKey = outcome.kind === 'create'
         ? 'd1.toast.created'
-        : outcome.kind === 'rename' ? 'd1.toast.renamed' : 'd1.toast.deleted';
+        : outcome.kind === 'edit' ? 'd1.toast.updated' : 'd1.toast.deleted';
       onToast(t(key, { folder: outcome.folder.name }));
     }
     setRequest(null);
+  };
+
+  /** Edit-first opens (and cleared notes) close on save; preview opens fall back to the refreshed preview. */
+  const saveNote = (eventId: string, draft: D1NoteDraft) => {
+    if (!onSaveNote(eventId, draft)) return;
+    const cleared = !draft.markdown.trim() && draft.images.length === 0;
+    if (cleared || noteTarget?.initialMode === 'edit') setNoteTarget(null);
   };
 
   const homeVisible = perspective === 'personal' && personalView === 'home';
@@ -166,28 +181,9 @@ export function D1Workbench({
               </button>
             </div>
           )}
-
-          <div className="ux-d1-schemes" role="group" aria-label={t('d1.scheme.label')}>
-            {SCHEMES.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                className="ux-d1-scheme"
-                aria-pressed={scheme === item.id}
-                onClick={() => onSchemeChange(item.id)}
-              >
-                <span className="ux-d1-scheme-name">{t(item.name)}</span>
-                <span className="ux-d1-scheme-title">{t(item.title)}</span>
-              </button>
-            ))}
-          </div>
-          <p className="ux-d1-scheme-desc">
-            <strong>{t(activeScheme.name)}</strong>
-            <span>{t(activeScheme.desc)}</span>
-          </p>
         </section>
 
-        <div className="ux-d1-stage" data-scheme={homeVisible ? 'home' : scheme}>
+        <div className="ux-d1-stage" data-scheme={homeVisible ? 'home' : 'c'}>
           {homeVisible ? null : (
             <div className="ux-d1-scopebar">
               {perspective === 'team' ? (
@@ -212,12 +208,8 @@ export function D1Workbench({
           )}
           {homeVisible ? (
             <D1PersonalHome onViewAll={() => setPersonalView('manage')} />
-          ) : scheme === 'b' ? (
-            <D1SchemeB key={stageKey} />
-          ) : scheme === 'c' ? (
-            <D1SchemeC key={stageKey} />
           ) : (
-            <D1SchemeA key={stageKey} />
+            <D1SchemeC key={stageKey} initialTimeline={timeline} onTimelineChange={setTimeline} />
           )}
         </div>
       </div>
@@ -230,6 +222,13 @@ export function D1Workbench({
         scopeFolders={scopeFolders}
         onClose={() => setRequest(null)}
         onCommit={commitFolders}
+      />
+      <D1PersonalNoteSheet
+        event={noteTarget ? events.find(event => event.id === noteTarget.eventId) ?? null : null}
+        note={noteTarget ? notesByEventId[noteTarget.eventId] ?? null : null}
+        initialMode={noteTarget ? noteTarget.initialMode : 'preview'}
+        onClose={() => setNoteTarget(null)}
+        onSave={saveNote}
       />
     </D1Context.Provider>
   );

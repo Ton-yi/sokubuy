@@ -5,6 +5,8 @@ import type {
   UxLabEvent,
   UxLabFolder,
   UxLabFolderScope,
+  UxLabPersonalNote,
+  UxLabPersonalNoteImage,
   UxLabTeam,
 } from '../../lib/ux-lab-types.ts';
 
@@ -21,7 +23,14 @@ export interface D1FolderNode {
 
 export type D1FolderRequest =
   | { mode: 'create'; parentId?: string | null; assignEventIds?: string[] }
-  | { mode: 'rename' | 'delete'; folder: UxLabFolder };
+  | { mode: 'edit' | 'delete'; folder: UxLabFolder };
+
+export type D1NoteMode = 'preview' | 'edit';
+
+export interface D1NoteDraft {
+  markdown: string;
+  images: UxLabPersonalNoteImage[];
+}
 
 export interface D1ContextValue {
   perspective: D1Perspective;
@@ -38,6 +47,10 @@ export interface D1ContextValue {
   assign: (folderId: string, eventIds: readonly string[]) => void;
   unassign: (folderId: string, eventIds: readonly string[]) => void;
   requestFolder: (request: D1FolderRequest) => void;
+  /** Private per-event notes; omitted where notes are not offered (e.g. D2 team detail). */
+  notesByEventId?: Readonly<Record<string, UxLabPersonalNote>>;
+  /** Opens the personal note sheet; cards hide the note control when this is absent. */
+  openNote?: (eventId: string, initialMode?: D1NoteMode) => void;
 }
 
 export const D1Context = createContext<D1ContextValue | null>(null);

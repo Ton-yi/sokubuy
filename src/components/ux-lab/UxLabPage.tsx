@@ -2,25 +2,25 @@ import './ux-lab-base.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleCheck, RotateCcw } from 'lucide-react';
 import { createUxLabInitialState } from '../../lib/ux-lab-fixtures.ts';
+import { upsertPersonalNote } from '../../lib/ux-lab-notes.ts';
 import { formatUxLabHash, type D1Scheme, type UxLabTab } from '../../lib/ux-lab-route.ts';
-import type { UxLabFolder, UxLabTeam } from '../../lib/ux-lab-types.ts';
+import type { UxLabFolder, UxLabPersonalNote, UxLabTeam } from '../../lib/ux-lab-types.ts';
 import { AppearanceSwitcher } from '../../ui/index.ts';
 import { LanguageSwitcher } from '../LanguageSwitcher.tsx';
 import { D1Workbench } from './D1Workbench.tsx';
 import { D2Workbench } from './D2Workbench.tsx';
-import type { D1ViewMode } from './d1-model.ts';
+import { collectTeamMediaUrls, revokeMediaUrl, sweepMediaUrls } from './d2-media.ts';
+import type { D1NoteDraft, D1ViewMode } from './d1-model.ts';
 import { useUxLabI18n } from './i18n.ts';
 
 export interface UxLabPageProps {
   initialTab?: UxLabTab;
+  /** D1 is finalized on Scheme C; a legacy `b` link only opens the year / month timeline. */
   initialScheme?: D1Scheme;
   initialTeamId?: string | null;
 }
 
-interface ToastState {
-  id: number;
-  message: string;
-}
+interface ToastState { id: number; message: string }
 
 const TOAST_MS = 2600;
 
@@ -29,19 +29,27 @@ function resolveTeamId(teams: readonly UxLabTeam[], candidate: string | null | u
   return teams[0]?.id ?? null;
 }
 
+/** Blob URLs held by note images (seeded fixture images carry none). */
+function noteImageUrls(notes: Iterable<UxLabPersonalNote | null | undefined>): Set<string> {
+  const urls = new Set<string>();
+  for (const note of notes) for (const image of note?.images ?? []) if (image.customUrl) urls.add(image.customUrl);
+  return urls;
+}
+
+function revokeDroppedUrls(before: ReadonlySet<string>, keep: ReadonlySet<string>) {
+  for (const url of before) if (!keep.has(url)) revokeMediaUrl(url);
+}
+
 /** Mirrors lab state into `#ux-lab?...` without triggering navigation (client only). */
-function syncHash(tab: UxLabTab, scheme: D1Scheme, teamId: string | null, locale: string) {
+function syncHash(tab: UxLabTab, teamId: string | null, locale: string) {
   if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return;
   try {
     const hash = window.location.hash;
     const queryIndex = hash.indexOf('?');
     const keepLang = queryIndex >= 0 && new URLSearchParams(hash.slice(queryIndex + 1)).has('lang');
-    const next = formatUxLabHash({
-      tab,
-      scheme,
-      teamId,
-      lang: keepLang && (locale === 'ja' || locale === 'zh-CN') ? locale : undefined,
-    });
+    // `scheme` is no longer written: D1 has a single finalized layout.
+    const lang = keepLang && (locale === 'ja' || locale === 'zh-CN') ? locale : undefined;
+    const next = formatUxLabHash({ tab, teamId, lang });
     if (next !== hash) {
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${next}`);
     }
@@ -50,11 +58,10 @@ function syncHash(tab: UxLabTab, scheme: D1Scheme, teamId: string | null, locale
   }
 }
 
-export default function UxLabPage({ initialTab = 'd1', initialScheme = 'a', initialTeamId = null }: UxLabPageProps) {
+export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTeamId = null }: UxLabPageProps) {
   const { t, locale } = useUxLabI18n();
   const [data, setData] = useState(createUxLabInitialState);
   const [tab, setTab] = useState<UxLabTab>(initialTab === 'd2' ? 'd2' : 'd1');
-  const [scheme, setScheme] = useState<D1Scheme>(initialScheme);
   const [teamId, setTeamId] = useState<string | null>(() => resolveTeamId(data.teams, initialTeamId));
   const [viewMode, setViewMode] = useState<D1ViewMode>('grid');
   const [epoch, setEpoch] = useState(0);
@@ -75,8 +82,12 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme = 'a', init
   }, [toast]);
 
   useEffect(() => {
-    syncHash(tab, scheme, teamId, locale);
-  }, [tab, scheme, teamId, locale]);
+    syncHash(tab, teamId, locale);
+  }, [tab, teamId, locale]);
+
+  useEffect(() => () => {
+    sweepMediaUrls([]);
+  }, []);
 
   const setFolders = useCallback((folders: UxLabFolder[]) => {
     setData(prev => ({ ...prev, folders }));
@@ -86,8 +97,27 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme = 'a', init
     setData(prev => ({ ...prev, teams }));
   }, []);
 
+  /** Saves (or, for an empty draft, deletes) one note; revokes image URLs the new version dropped. */
+  const handleSaveNote = (eventId: string, draft: D1NoteDraft): boolean => {
+    const previous = data.notesByEventId[eventId] ?? null;
+    const res = upsertPersonalNote(data.notesByEventId, eventId, draft);
+    if (!res.ok) return false;
+    revokeDroppedUrls(noteImageUrls([previous]), noteImageUrls([res.note]));
+    setData(prev => ({ ...prev, notesByEventId: res.notes }));
+    // Saving an empty draft for an event that never had a note changes nothing, so stay quiet.
+    if (res.note || previous) {
+      const eventName = data.events.find(event => event.id === eventId)?.name ?? '';
+      showToast(t(res.note ? 'd1.note.savedToast' : 'd1.note.clearedToast', { event: eventName }));
+    }
+    return true;
+  };
+
   const resetLab = () => {
     const fresh = createUxLabInitialState();
+    sweepMediaUrls([
+      ...fresh.teams.flatMap(team => collectTeamMediaUrls(team)),
+      ...noteImageUrls(Object.values(fresh.notesByEventId)),
+    ]);
     setData(fresh);
     setTeamId(current => resolveTeamId(fresh.teams, current));
     setEpoch(value => value + 1);
@@ -140,8 +170,9 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme = 'a', init
             events={data.events}
             folders={data.folders}
             onFoldersChange={setFolders}
-            scheme={scheme}
-            onSchemeChange={setScheme}
+            notesByEventId={data.notesByEventId}
+            onSaveNote={handleSaveNote}
+            initialTimeline={initialScheme === 'b'}
             teamId={teamId}
             onTeamChange={setTeamId}
             viewMode={viewMode}

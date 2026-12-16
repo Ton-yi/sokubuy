@@ -442,12 +442,21 @@ test('all newly added ux-lab modules stay strictly <= 350 lines and use OKLCH --
     .map(file => join('src/components/ux-lab', file).replace(/\\/g, '/'));
   assert.ok(uxLabFiles.length >= 8, 'expected modular component slices under src/components/ux-lab/');
 
-  const libFiles = [
+  const libDir = new URL('src/lib/', root);
+  const libFiles = readdirSync(libDir)
+    .filter(file => /^ux-lab-.*\.ts$/.test(file))
+    .map(file => join('src/lib', file).replace(/\\/g, '/'));
+  for (const requiredLib of [
     'src/lib/ux-lab-route.ts',
     'src/lib/ux-lab-domain.ts',
     'src/lib/ux-lab-crop.ts',
     'src/lib/ux-lab-fixtures.ts',
-  ];
+    'src/lib/ux-lab-folder-meta.ts',
+    'src/lib/ux-lab-notes.ts',
+    'src/lib/ux-lab-sheet-gesture.ts',
+  ]) {
+    assert.ok(libFiles.includes(requiredLib), `expected pure domain module ${requiredLib} to exist`);
+  }
 
   for (const rel of [...libFiles, ...uxLabFiles]) {
     assert.ok(existsSync(new URL(rel, root)), `expected module ${rel} to exist`);
@@ -476,4 +485,272 @@ test('all newly added ux-lab modules stay strictly <= 350 lines and use OKLCH --
   assert.match(dualCropSrc, /onLostPointerCapture=\{endDrag\}/);
   assert.match(dualCropSrc, /if\s*\(\s*dragRef\.current\s*\)\s*return;/);
   assert.match(dualCropSrc, /event\.buttons\s*&\s*1/);
+});
+
+/* ============================================================================
+ * 5. Refinement invariants: Personal Notes, 9 tones x 9 icons, Scheme C timeline,
+ *    underline no-scrollbar tabs, full-width 3x3 gallery, and sheet swipe physics
+ * ============================================================================ */
+
+test('Personal notes enforce 1000-char limit, 9-image cap, and smart direct_link vs modal resolution', async () => {
+  const notes = await server.ssrLoadModule('/src/lib/ux-lab-notes.ts');
+
+  assert.equal(notes.PERSONAL_NOTE_MAX_CHARS, 1000);
+  assert.equal(notes.PERSONAL_NOTE_MAX_IMAGES, 9);
+
+  // Character limit: 1000 ok, 1001 rejected
+  assert.equal(notes.validatePersonalNote({ markdown: 'あ'.repeat(1000), images: [] }).ok, true);
+  const tooLong = notes.validatePersonalNote({ markdown: 'あ'.repeat(1001), images: [] });
+  assert.equal(tooLong.ok, false);
+  assert.equal(tooLong.error, 'text_too_long');
+
+  // Image cap: up to 9 ok, 10th rejected
+  const mkImg = (i: number) => ({ id: `img-${i}`, palette: 'pine' as const, motif: 'grid' as const });
+  const nineImages = Array.from({ length: 9 }, (_, i) => mkImg(i + 1));
+  assert.equal(notes.validatePersonalNote({ markdown: 'ok', images: nineImages }).ok, true);
+  const tenImages = notes.validatePersonalNote({ markdown: 'ok', images: [...nineImages, mkImg(10)] });
+  assert.equal(tenImages.ok, false);
+  assert.equal(tenImages.error, 'too_many_images');
+
+  const addedRes = notes.addPersonalNoteImages(nineImages.slice(0, 7), [mkImg(8), mkImg(9), mkImg(10)]);
+  assert.equal(addedRes.ok, false);
+  assert.equal(addedRes.reason, 'max_exceeded');
+  assert.equal(addedRes.items.length, 9);
+  assert.equal(addedRes.addedCount, 2);
+  assert.equal(addedRes.rejectedCount, 1);
+
+  // Smart direct_link vs modal resolution
+  const bareHttps = notes.resolvePersonalNoteAction({ markdown: '  https://webcatalog.circle.ms/Circle/123?tab=1  ', images: [] });
+  assert.deepEqual(bareHttps, {
+    kind: 'direct_link',
+    href: 'https://webcatalog.circle.ms/Circle/123?tab=1',
+    hasContent: true,
+  });
+
+  const bareHttp = notes.resolvePersonalNoteAction({ markdown: 'http://example.com/c109', images: [] });
+  assert.equal(bareHttp.kind, 'direct_link');
+  assert.equal(bareHttp.href, 'http://example.com/c109');
+
+  // Unsafe schemes MUST NOT resolve to direct_link
+  for (const unsafe of [
+    'javascript:alert(1)',
+    'JAVASCRIPT:void(0)',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://files.example.com/list.txt',
+    '//example.com/proto-relative',
+    '/relative/path',
+  ]) {
+    const res = notes.resolvePersonalNoteAction({ markdown: unsafe, images: [] });
+    assert.equal(res.kind, 'modal', `unsafe URL "${unsafe}" must never trigger direct_link`);
+  }
+
+  // Extra char, trailing punctuation, Markdown syntax, multiple links, or >= 1 image MUST resolve to modal
+  for (const modalCase of [
+    { markdown: 'https://example.com 备注', images: [] },
+    { markdown: 'https://example.com.', images: [] },
+    { markdown: 'a https://example.com', images: [] },
+    { markdown: 'https://a.example.com\nhttps://b.example.com', images: [] },
+    { markdown: '[官网](https://example.com)', images: [] },
+    { markdown: 'https://example.com/a[map](https://example.org/b)', images: [] },
+    { markdown: '<https://example.com>', images: [] },
+    { markdown: '**https://example.com**', images: [] },
+    { markdown: 'https://example.com', images: [mkImg(1)] },
+  ]) {
+    const res = notes.resolvePersonalNoteAction(modalCase);
+    assert.equal(res.kind, 'modal', `expected modal for ${JSON.stringify(modalCase.markdown)} (images=${modalCase.images.length})`);
+    assert.equal(res.hasContent, true);
+  }
+
+  // Empty note -> modal with hasContent: false
+  assert.deepEqual(notes.resolvePersonalNoteAction(undefined), { kind: 'modal', hasContent: false });
+  assert.deepEqual(notes.resolvePersonalNoteAction({ markdown: '   \n  ', images: [] }), { kind: 'modal', hasContent: false });
+
+  // upsertPersonalNote saves valid, rejects overflow, deletes empty
+  const saved = notes.upsertPersonalNote({}, 'evt-c109', { markdown: 'https://s.bbeday.cc/', images: [] });
+  assert.equal(saved.ok, true);
+  assert.equal(Boolean(saved.notes['evt-c109']), true);
+
+  const cleared = notes.upsertPersonalNote(saved.notes, 'evt-c109', { markdown: '   ', images: [] });
+  assert.equal(cleared.ok, true);
+  assert.equal('evt-c109' in cleared.notes, false);
+
+  const rejected = notes.upsertPersonalNote(saved.notes, 'evt-c109', { markdown: 'x'.repeat(1001), images: [] });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.error, 'text_too_long');
+});
+
+test('Folder metadata supports 9 OKLCH tones, 9 icon kinds, and strict latin(<=3) / kana(<=1) validation', async () => {
+  const folderMeta = await server.ssrLoadModule('/src/lib/ux-lab-folder-meta.ts');
+  const domain = await server.ssrLoadModule('/src/lib/ux-lab-domain.ts');
+
+  assert.equal(folderMeta.UX_LAB_FOLDER_TONES.length, 9);
+  assert.deepEqual(
+    [...folderMeta.UX_LAB_FOLDER_TONES],
+    ['pine', 'sky', 'terracotta', 'indigo', 'sakura', 'amber', 'jade', 'violet', 'slate'],
+  );
+
+  assert.equal(folderMeta.UX_LAB_FOLDER_ICON_KINDS.length, 9);
+  assert.deepEqual(
+    [...folderMeta.UX_LAB_FOLDER_ICON_KINDS],
+    ['music', 'artbook', 'circle', 'square', 'triangle', 'folder', 'torii', 'latin', 'kana'],
+  );
+
+  assert.equal(folderMeta.FOLDER_LATIN_BADGE_MAX_CHARS, 3);
+  assert.equal(folderMeta.FOLDER_KANA_BADGE_MAX_CHARS, 1);
+
+  // Latin sanitization & validation (ASCII letters/digits, max 3)
+  assert.equal(folderMeta.sanitizeFolderBadgeInput('latin', 'C109!あ'), 'C10');
+  assert.equal(folderMeta.sanitizeFolderBadgeInput('latin', 'm3-秋'), 'm3');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'latin', badgeText: 'C10' }).ok, true);
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'latin', badgeText: 'M3' }).ok, true);
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'latin', badgeText: '' }).reason, 'badge_empty');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'latin', badgeText: 'C109' }).reason, 'latin_too_long');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'latin', badgeText: 'C1あ' }).reason, 'latin_invalid_char');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'latin', badgeText: 'A-1' }).reason, 'latin_invalid_char');
+
+  // Kana sanitization & validation (Hiragana/Katakana, max 1, including NFD decomposed kana)
+  assert.equal(folderMeta.sanitizeFolderBadgeInput('kana', 'A漢ボマス'), 'ボ');
+  assert.equal(folderMeta.sanitizeFolderBadgeInput('kana', '123あい'), 'あ');
+  assert.equal(folderMeta.sanitizeFolderBadgeInput('kana', 'ホ\u3099'), 'ボ');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'kana', badgeText: 'ボ' }).ok, true);
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'kana', badgeText: 'ホ\u3099' }).ok, true);
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'kana', badgeText: 'あ' }).ok, true);
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'kana', badgeText: '' }).reason, 'badge_empty');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'kana', badgeText: 'ボマ' }).reason, 'kana_too_long');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'kana', badgeText: 'A' }).reason, 'kana_invalid_char');
+  assert.equal(folderMeta.validateFolderIcon({ kind: 'kana', badgeText: '音' }).reason, 'kana_invalid_char');
+
+  // Folder CRUD persists new tones and custom icon badges and rejects invalid badge
+  const created = domain.createFolder([], {
+    scope: 'personal',
+    name: '桜・音系',
+    colorTone: 'sakura',
+    icon: { kind: 'kana', badgeText: '音' },
+  });
+  assert.equal(created.ok, false);
+  assert.equal(created.reason, 'kana_invalid_char');
+
+  const createdOk = domain.createFolder([], {
+    scope: 'personal',
+    name: '桜・ボカロ',
+    colorTone: 'sakura',
+    icon: { kind: 'kana', badgeText: 'ボ' },
+  });
+  assert.equal(createdOk.ok, true);
+  assert.equal(createdOk.folder.colorTone, 'sakura');
+  assert.deepEqual(createdOk.folder.icon, { kind: 'kana', badgeText: 'ボ' });
+
+  const updated = domain.updateFolder(createdOk.folders, createdOk.folder.id, {
+    name: 'コミケ精選',
+    colorTone: 'violet',
+    icon: { kind: 'latin', badgeText: 'CMK' },
+  });
+  assert.equal(updated.ok, true);
+  assert.equal(updated.folder.colorTone, 'violet');
+  assert.deepEqual(updated.folder.icon, { kind: 'latin', badgeText: 'CMK' });
+
+  // All 9 tones must be styled in CSS
+  const allCss = readdirSync(new URL('src/components/ux-lab/', root))
+    .filter(f => f.endsWith('.css'))
+    .map(f => readSource(`src/components/ux-lab/${f}`))
+    .join('\n');
+  for (const tone of ['sky', 'terracotta', 'indigo', 'sakura', 'amber', 'jade', 'violet', 'slate']) {
+    assert.match(allCss, new RegExp(`data-tone=['"]${tone}['"]`), `CSS must define OKLCH tone ramp for ${tone}`);
+  }
+});
+
+test('Scheme C timeline toggle, D2 underline no-scrollbar tabs, full-width 3x3 gallery, and sheet swipe physics', async () => {
+  const domain = await server.ssrLoadModule('/src/lib/ux-lab-domain.ts');
+  const fixtures = await server.ssrLoadModule('/src/lib/ux-lab-fixtures.ts');
+  const gesture = await server.ssrLoadModule('/src/lib/ux-lab-sheet-gesture.ts');
+  const { events, notesByEventId } = fixtures.createUxLabInitialState();
+
+  // Fixtures include seeded personal notes covering both direct_link and modal preview cases
+  const notesMod = await server.ssrLoadModule('/src/lib/ux-lab-notes.ts');
+  const seededActions = Object.values(notesByEventId).map(n => notesMod.resolvePersonalNoteAction(n as never));
+  assert.ok(seededActions.some(a => a.kind === 'direct_link'), 'fixtures should seed at least one single-URL direct_link note');
+  assert.ok(seededActions.some(a => a.kind === 'modal' && a.hasContent), 'fixtures should seed at least one rich modal note');
+
+  // Scheme C timeline projection toggles cleanly between flat and year/month grouped
+  const flatProj = domain.buildD1TimelineProjection(events, false);
+  assert.equal(flatProj.mode, 'flat');
+  assert.equal(flatProj.events.length, events.length);
+  assert.equal(flatProj.groups.length, 0);
+
+  const timelineProj = domain.buildD1TimelineProjection(events, true);
+  assert.equal(timelineProj.mode, 'timeline');
+  assert.ok(timelineProj.groups.length >= 4);
+  const groupedCount = timelineProj.groups.reduce((sum: number, g: { events: unknown[] }) => sum + g.events.length, 0);
+  assert.equal(groupedCount, events.length);
+
+  // D1 finalized on Scheme C: legacy parallel A/B files removed
+  assert.equal(existsSync(new URL('src/components/ux-lab/D1SchemeA.tsx', root)), false, 'D1SchemeA.tsx should be removed after finalizing on Scheme C');
+  assert.equal(existsSync(new URL('src/components/ux-lab/D1SchemeB.tsx', root)), false, 'D1SchemeB.tsx should be removed after finalizing on Scheme C');
+
+  // D2 editor uses DialogTabsBar hideScrollbar + TabsList variant="underline"
+  const editorSrc = readSource('src/components/ux-lab/D2TeamEditorDrawer.tsx');
+  assert.match(editorSrc, /DialogTabsBar[^>]*hideScrollbar/);
+  assert.match(editorSrc, /TabsList[^>]*variant="underline"/);
+
+  // D2 3x3 gallery stretches full width (no 680px cap) and empty slots never overflow column track
+  const d2Css = readSource('src/components/ux-lab/ux-lab-d2.css');
+  assert.doesNotMatch(d2Css, /\.ux-gal\s*\{[^}]*max-width:\s*680px/);
+  assert.match(d2Css, /\.ux-gal-grid\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(d2Css, /\.ux-gal-cell\.ux-gal-slot\s*\{[^}]*width:\s*100%/);
+
+  // Blind-review regression guards: IME composing Escape & shared blob registry isolation
+  const uxSheetSource = readSource('src/components/ux-lab/UxSheet.tsx');
+  assert.match(uxSheetSource, /event\.isComposing\s*\|\|\s*event\.keyCode\s*===\s*229/);
+  const schemeCSrc = readSource('src/components/ux-lab/D1SchemeC.tsx');
+  assert.match(schemeCSrc, /isComposing/);
+  const d2WorkbenchSrc = readSource('src/components/ux-lab/D2Workbench.tsx');
+  assert.doesNotMatch(d2WorkbenchSrc, /sweepMediaUrls/);
+  const uxLabPageSrc = readSource('src/components/ux-lab/UxLabPage.tsx');
+  assert.match(uxLabPageSrc, /sweepMediaUrls\(\[\]\)/);
+
+  // Personal note composer uses SafeMarkdown + inline image upload (drop + paste, no standalone dropzone)
+  const noteSheetSrc = readSource('src/components/ux-lab/D1PersonalNoteSheet.tsx');
+  assert.match(noteSheetSrc, /SafeMarkdown/);
+  assert.match(noteSheetSrc, /onDrop/);
+  assert.match(noteSheetSrc, /onPaste/);
+
+  // Sheet swipe-down gesture physics aligned with src/lib/swipe.ts
+  assert.equal(gesture.classifySheetDragLock(4, 14), 'vertical');
+  assert.equal(gesture.classifySheetDragLock(16, 4), 'horizontal');
+  assert.equal(gesture.classifySheetDragLock(3, 4), null);
+
+  assert.equal(gesture.fieldSheetDragOffset(90), 90);
+  const rubber = gesture.fieldSheetDragOffset(-120);
+  assert.ok(rubber < 0 && rubber >= -14, 'upward drag must apply rubber-band cap');
+
+  const dismissSlowFar = gesture.evaluateSheetDragRelease({ offset: 140, velocity: 0.1, height: 400 });
+  assert.equal(dismissSlowFar.dismiss, true);
+  assert.ok(dismissSlowFar.durationMs >= 145 && dismissSlowFar.durationMs <= 245);
+
+  const dismissFastFlick = gesture.evaluateSheetDragRelease({ offset: 36, velocity: 0.9, height: 600 });
+  assert.equal(dismissFastFlick.dismiss, true);
+
+  const stayShort = gesture.evaluateSheetDragRelease({ offset: 28, velocity: 0.1, height: 600 });
+  assert.equal(stayShort.dismiss, false);
+  assert.ok(stayShort.durationMs >= 160 && stayShort.durationMs <= 260);
+
+  // Exclusions: crop stage, range slider, horizontal scroller, scrolled body
+  assert.equal(gesture.shouldIgnoreSheetGestureStart({
+    insideExcludedSelector: true, isRangeInput: false, insideHorizontalScroller: false, insideScrollableTextarea: false, fromHandle: false, bodyScrollTop: 0,
+  }), true);
+  assert.equal(gesture.shouldIgnoreSheetGestureStart({
+    insideExcludedSelector: false, isRangeInput: true, insideHorizontalScroller: false, insideScrollableTextarea: false, fromHandle: false, bodyScrollTop: 0,
+  }), true);
+  assert.equal(gesture.shouldIgnoreSheetGestureStart({
+    insideExcludedSelector: false, isRangeInput: false, insideHorizontalScroller: true, insideScrollableTextarea: false, fromHandle: false, bodyScrollTop: 0,
+  }), true);
+  assert.equal(gesture.shouldIgnoreSheetGestureStart({
+    insideExcludedSelector: false, isRangeInput: false, insideHorizontalScroller: false, insideScrollableTextarea: false, fromHandle: false, bodyScrollTop: 24,
+  }), true);
+  assert.equal(gesture.shouldIgnoreSheetGestureStart({
+    insideExcludedSelector: false, isRangeInput: false, insideHorizontalScroller: false, insideScrollableTextarea: false, fromHandle: true, bodyScrollTop: 120,
+  }), false, 'grab handle must allow dismiss even when body is scrolled');
+  assert.equal(gesture.shouldIgnoreSheetGestureStart({
+    insideExcludedSelector: false, isRangeInput: false, insideHorizontalScroller: false, insideScrollableTextarea: false, fromHandle: false, bodyScrollTop: 0,
+  }), false);
 });
