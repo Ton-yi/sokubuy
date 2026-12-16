@@ -223,15 +223,48 @@
     transform var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-button.workspace-directory-card:hover:not(:disabled) {
+button.workspace-directory-card:hover:not(:disabled),
+.workspace-directory-card-link:not(.is-disabled):hover {
   border-color: var(--ui-accent-soft-border);
   background-color: var(--ui-surface-low);
   box-shadow: var(--ui-card-shadow-hover);
   transform: translateY(-2px);
 }
 
-button.workspace-directory-card:active:not(:disabled) {
+button.workspace-directory-card:active:not(:disabled),
+.workspace-directory-card-link:not(.is-disabled):active {
   transform: scale(var(--ui-press-scale));
+}
+
+.workspace-directory-card-link.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.workspace-directory-card-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.workspace-directory-card-hit:disabled {
+  cursor: not-allowed;
+}
+
+.workspace-directory .workspace-directory-card-hit:focus-visible {
+  outline: none;
+}
+
+.workspace-directory-card-link:has(> .workspace-directory-card-hit:focus-visible) {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
 }
 
 .workspace-directory-card-top,
@@ -481,7 +514,8 @@ button.workspace-directory-card:active:not(:disabled) {
   font-weight: 600;
 }
 
-button.workspace-directory-card:hover:not(:disabled) .workspace-directory-card-action svg {
+button.workspace-directory-card:hover:not(:disabled) .workspace-directory-card-action svg,
+.workspace-directory-card-link:not(.is-disabled):hover .workspace-directory-card-action svg {
   transform: translateX(2px);
 }
 
@@ -795,9 +829,79 @@ button.workspace-directory-card:hover:not(:disabled) .workspace-directory-card-a
 }
 
 button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
+.workspace-directory-card-link:not(.is-disabled):hover .event-banner-art-image,
 .workspace-directory-card-manage:not(.is-batch):hover .event-banner-art-image,
 .workspace-directory-card-joinable:not(.is-batch):hover .event-banner-art-image {
   transform: scale(1.03);
+}
+
+/* Official URL corner icon (16:9 card bottom-right, 40% → 80%, matches #ux-lab D1) */
+.workspace-directory-official-link {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 3;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: oklch(0.18 0.015 260 / 0.86);
+  color: oklch(0.98 0 0);
+  box-shadow: 0 1px 3px oklch(0.15 0.02 260 / 0.35);
+  opacity: 0.4;
+  text-decoration: none;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+.workspace-directory-official-link:is(:hover, :focus-visible) {
+  opacity: 0.8;
+  color: oklch(0.98 0 0);
+  text-decoration: none;
+}
+
+.workspace-directory-official-link:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.workspace-directory-official-link:active {
+  transform: scale(var(--ui-press-scale));
+}
+
+.workspace-directory-official-link.is-compact {
+  position: static;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: 6px;
+  background: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  box-shadow: none;
+}
+
+.workspace-directory-official-link.is-compact:is(:hover, :focus-visible) {
+  opacity: 0.85;
+  color: var(--ui-ink);
+  border-color: var(--ui-border-strong);
+}
+
+.workspace-directory-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-directory-detail-url {
+  color: var(--ui-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .workspace-directory-card-body {
@@ -825,6 +929,7 @@ button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
   top: 10px;
   right: 10px;
   z-index: 2;
+  pointer-events: none;
   padding: 3px 9px;
   border-color: color-mix(in oklch, oklch(1 0 0) 45%, transparent);
   background-color: color-mix(in oklch, var(--ui-surface-lowest) 80%, transparent);
@@ -1517,6 +1622,10 @@ button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
     border-radius: var(--ui-r-sm);
   }
 
+  .workspace-directory-table .workspace-directory-thumb.event-banner-art[data-ratio='portrait'] {
+    width: 48px;
+  }
+
   .workspace-directory-table .workspace-directory-row-text {
     flex: 1 1 auto;
     gap: 5px;
@@ -1629,8 +1738,10 @@ button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
   }
 
   button.workspace-directory-card:hover:not(:disabled) .event-banner-art-image,
+  .workspace-directory-card-link:not(.is-disabled):hover .event-banner-art-image,
   .workspace-directory-card-manage:not(.is-batch):hover .event-banner-art-image,
-  .workspace-directory-card-joinable:not(.is-batch):hover .event-banner-art-image {
+  .workspace-directory-card-joinable:not(.is-batch):hover .event-banner-art-image,
+  .workspace-directory-official-link:active {
     transform: none;
   }
 }

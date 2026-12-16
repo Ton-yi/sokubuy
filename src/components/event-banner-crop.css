@@ -22,6 +22,10 @@
   aspect-ratio: 3 / 1;
 }
 
+.event-banner-art[data-ratio='portrait'] {
+  aspect-ratio: 9 / 16;
+}
+
 .event-banner-art[data-tone='info'] {
   --banner-base: var(--ui-info-bg);
   --banner-edge: var(--ui-info-border);
@@ -87,6 +91,12 @@
   object-fit: cover;
   opacity: 0;
   transition: opacity var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.event-banner-art-image[data-projected] {
+  inset: auto;
+  max-width: none;
+  object-fit: fill;
 }
 
 .event-banner-art-image[data-loaded] {

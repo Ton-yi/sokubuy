@@ -1,0 +1,333 @@
+/* ==========================================================================
+   Reusable dual-aspect (16:9 + 9:16) banner crop dialog & projected previews.
+   Shared by Event Banners (Stage 1) and Team Banners (Stage 6).
+   Uses --ui-* semantic tokens & oklch() only.
+   ========================================================================== */
+
+.dual-crop-dialog {
+  max-width: min(820px, calc(100vw - 24px));
+}
+
+.dual-crop-scroll {
+  padding: 16px 20px;
+}
+
+@media (max-width: 679.98px) {
+  .dual-crop-scroll {
+    padding: 12px 14px;
+  }
+}
+
+.dual-crop-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  color: var(--ui-ink);
+}
+
+.dual-crop-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dual-crop-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+}
+
+.dual-crop-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: calc(var(--ui-r-md) - 3px);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+
+.dual-crop-mode-btn[aria-pressed='true'] {
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.dual-crop-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+@media (min-width: 680px) {
+  .dual-crop-body {
+    grid-template-columns: minmax(0, 1.45fr) minmax(210px, 0.9fr);
+  }
+}
+
+.dual-crop-stage-wrap {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dual-crop-stage-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest);
+  min-width: 0;
+}
+
+.dual-crop-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  border-radius: var(--ui-r-sm);
+  overflow: hidden;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dual-crop-stage[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.dual-crop-stage:focus-visible {
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.dual-crop-source-img {
+  display: block;
+  max-width: 100%;
+  max-height: min(44dvh, 340px);
+  width: auto;
+  height: auto;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+@media (max-width: 679.98px) {
+  .dual-crop-source-img {
+    max-height: min(36dvh, 260px);
+  }
+}
+
+.dual-crop-stage[data-ready='false'] {
+  min-width: 200px;
+  min-height: 120px;
+  cursor: default;
+}
+
+.dual-crop-stage[data-ready='false'] .dual-crop-source-img {
+  opacity: 0;
+}
+
+.dual-crop-stage-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ui-ink-muted);
+}
+
+.dual-crop-stage-status {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 20px 14px;
+  text-align: center;
+  color: var(--ui-danger-fg);
+  font-size: 12.5px;
+}
+
+.dual-crop-stage-status p {
+  margin: 0;
+}
+
+.dual-crop-scrim {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dual-crop-cutout {
+  position: absolute;
+  box-shadow: 0 0 0 9999px var(--ui-scrim);
+  border-radius: 2px;
+}
+
+.dual-crop-ghost {
+  position: absolute;
+  border: 1.5px dashed oklch(0.98 0 0 / 0.62);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.dual-crop-active-rect {
+  position: absolute;
+  border: 2px solid var(--ui-accent);
+  box-shadow: 0 0 0 1px oklch(0.99 0 0 / 0.85) inset;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.dual-crop-active-tag {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: oklch(0.18 0.015 260 / 0.82);
+  color: oklch(0.98 0 0);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.dual-crop-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.dual-crop-zoom-label {
+  display: flex;
+  flex: 1 1 180px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ui-ink-secondary);
+}
+
+.dual-crop-zoom-label input[type='range'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--ui-accent);
+}
+
+.dual-crop-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-ink-muted);
+}
+
+.dual-crop-previews {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dual-crop-preview-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+  transition: border-color var(--ui-dur-fast);
+}
+
+.dual-crop-preview-card[data-active='true'] {
+  border-color: var(--ui-accent);
+}
+
+.dual-crop-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.dual-crop-preview-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-high);
+}
+
+.dual-crop-preview-frame[data-aspect='landscape'] {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.dual-crop-preview-frame[data-aspect='portrait'] {
+  width: 72px;
+  aspect-ratio: 9 / 16;
+  justify-self: start;
+}
+
+.dual-crop-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dual-crop-preview-meta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ui-ink-muted);
+}
+
+.dual-crop-preview-meta strong {
+  color: var(--ui-ink);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dual-crop-projected-img {
+  position: absolute;
+  max-width: none;
+  display: block;
+  pointer-events: none;
+}
+
+.dual-crop-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dual-crop-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ui-danger-fg);
+}

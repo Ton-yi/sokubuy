@@ -19,6 +19,7 @@ import {
 import type { CustomerPortalFieldMode } from './customer-portal.ts';
 import { summarizePortalPriority } from './customer-portal-settings.ts';
 import type { EventAttempt, InitialEventStatus } from './event-attempt.ts';
+import { normalizeEventOfficialUrl } from './event-official-url.ts';
 import {
   draftDayHours,
   isDayHours,
@@ -188,6 +189,7 @@ export interface ActivityCreateValidationIssue {
 
 export interface ActivityCreateWizardStateInput {
   eventName: string;
+  officialUrl?: string;
   initialStatus: InitialEventStatus;
   bannerFile: File | null;
   dates: readonly string[];
@@ -263,6 +265,11 @@ export function evaluateActivityCreateWizard(
     basicsStatus = 'incomplete';
   } else if (trimmedName.length > 200 || CONTROL_CHARS.test(trimmedName)) {
     stepIssues.basics.push('请填写 1–200 字的活动名称，不含控制字符。');
+    basicsStatus = 'error';
+  }
+  const trimmedOfficialUrl = input.officialUrl?.trim() ?? '';
+  if (trimmedOfficialUrl && !normalizeEventOfficialUrl(trimmedOfficialUrl)) {
+    stepIssues.basics.push('官方网址请填写以 http:// 或 https:// 开头的有效网址（不含空格与账号密码，最多 1000 字符）。');
     basicsStatus = 'error';
   }
 
@@ -363,6 +370,7 @@ export function evaluateActivityCreateWizard(
 
 export function hasActivityCreateDraft(input: {
   eventName: string;
+  officialUrl?: string;
   bannerFile: File | null;
   initialStatus: InitialEventStatus;
   dates: readonly string[];
@@ -374,6 +382,7 @@ export function hasActivityCreateDraft(input: {
   memberIds: readonly string[];
 }): boolean {
   if (input.eventName.trim().length > 0) return true;
+  if ((input.officialUrl?.trim().length ?? 0) > 0) return true;
   if (input.bannerFile !== null) return true;
   if (input.initialStatus !== 'draft') return true;
   if (input.dates.length !== 1 || input.dates[0] !== '') return true;

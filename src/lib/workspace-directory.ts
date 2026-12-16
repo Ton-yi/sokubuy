@@ -9,7 +9,13 @@ import {
   type ActivityStatus,
 } from './activity-lifecycle.ts';
 import type { EventDayHours } from './event-calendar.ts';
+import {
+  cloneDualAspectBannerCrop,
+  isValidDualAspectBannerCrop,
+  type DualAspectBannerCrop,
+} from './dual-aspect-crop.ts';
 import { isValidEventBannerPath } from './event-banner.ts';
+import { normalizeEventOfficialUrl } from './event-official-url.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
 import { eventRoleLabels, isEventManager, isEventRole, teamRoleLabels, type EventRole, type EventRow, type TeamRole, type TeamRow } from './workspace-selection.ts';
@@ -40,6 +46,9 @@ export interface TeamActivityEntry extends Partial<EventPreferences> {
   membershipMode: 'legacy' | 'selected';
   recordCounts?: ActivityRecordCounts;
   bannerPath?: string | null;
+  bannerCrop?: DualAspectBannerCrop | null;
+  officialUrl?: string | null;
+  taskCount?: number | null;
 }
 export interface TeamActivityDirectory {
   teamId: string;
@@ -183,6 +192,10 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
   for (const entry of row.events) {
     if (!entry || !isAccountId(entry.id) || seen.has(entry.id) || !nonempty(entry.name) || !statuses.has(entry.status) ||
       (entry.bannerPath != null && !isValidEventBannerPath(teamId, entry.id, entry.bannerPath)) ||
+      (entry.bannerCrop !== undefined && entry.bannerCrop !== null && !isValidDualAspectBannerCrop(entry.bannerCrop)) ||
+      (entry.bannerCrop != null && entry.bannerPath == null) ||
+      (entry.officialUrl !== undefined && entry.officialUrl !== null && typeof entry.officialUrl !== 'string') ||
+      (entry.taskCount !== undefined && entry.taskCount !== null && (!Number.isSafeInteger(entry.taskCount) || entry.taskCount < 0)) ||
       (entry.storedStatus !== undefined && !isActivityStatus(entry.storedStatus)) ||
       !dateOrNull(entry.startsAt) ||
       (entry.effectiveStartsAt !== undefined && !dateOrNull(entry.effectiveStartsAt)) ||
@@ -203,6 +216,9 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
     seen.add(entry.id);
     events.push({ id: entry.id, name: entry.name, status: entry.status,
       ...(entry.bannerPath !== undefined ? { bannerPath: entry.bannerPath } : {}),
+      ...(entry.bannerCrop !== undefined ? { bannerCrop: entry.bannerCrop ? cloneDualAspectBannerCrop(entry.bannerCrop) : null } : {}),
+      ...(entry.officialUrl !== undefined ? { officialUrl: entry.officialUrl === null ? null : normalizeEventOfficialUrl(entry.officialUrl) } : {}),
+      ...(entry.taskCount !== undefined ? { taskCount: entry.taskCount } : {}),
       ...(entry.storedStatus !== undefined ? { storedStatus: entry.storedStatus } : {}),
       startsAt: entry.startsAt,
       ...(entry.effectiveStartsAt !== undefined ? { effectiveStartsAt: entry.effectiveStartsAt } : {}),

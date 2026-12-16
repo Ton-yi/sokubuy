@@ -8,6 +8,7 @@ import {
   Check,
   ClipboardCheck,
   Crop,
+  Globe,
   ImagePlus,
   Info,
   KeyRound,
@@ -70,13 +71,15 @@ import {
   type DayHours,
 } from '../lib/event-calendar.ts';
 import type { EventAttempt, InitialEventStatus } from '../lib/event-attempt.ts';
+import type { DualAspectBannerCrop } from '../lib/dual-aspect-crop.ts';
+import { isValidEventOfficialUrl } from '../lib/event-official-url.ts';
 import type { MapCatalog } from '../lib/map-management.ts';
 import type { TeamMember } from '../lib/team-members.ts';
 import { eventRoleLabels, initialEventRole, type TeamRole } from '../lib/workspace-selection.ts';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
 import { ActivityCreationPassphraseField } from './AccessPassphrases.tsx';
 import { ActivitySwitch, ActivitySwitchRow } from './ActivityManagementPanel.tsx';
-import { useEventBannerPicker } from './EventBannerCropDialog.tsx';
+import { EventBannerArt, useEventBannerPicker } from './EventBannerCropDialog.tsx';
 import {
   Button,
   Dialog,
@@ -109,9 +112,13 @@ export interface ActivityCreatePanelProps {
   pendingEvent: EventAttempt | null;
   eventName: string;
   onEventNameChange: (value: string) => void;
-  /** Cropped 16:9 banner staged for upload right after the activity is created. */
+  officialUrl?: string;
+  onOfficialUrlChange?: (value: string) => void;
+  /** Banner master (or legacy 16:9) staged for upload right after the activity is created. */
   bannerFile?: File | null;
   onBannerFileChange?: (file: File | null) => void;
+  bannerCrop?: DualAspectBannerCrop | null;
+  onBannerCropChange?: (crop: DualAspectBannerCrop | null) => void;
   initialStatus: InitialEventStatus;
   onInitialStatusChange: (value: InitialEventStatus) => void;
   priorityMode: EventPriorityMode;
@@ -279,19 +286,28 @@ function HallTags({ halls }: { halls: readonly ResolvedSummaryHall[] }) {
  * image has been cropped; then a compact 16:9 preview strip appears below. The preview object
  * URL is owned by the wizard so header, this strip and the review card share a single URL.
  */
-function ActivityNameWithBanner({ value, onChange, disabled, invalid, bannerFile, previewUrl, onBannerFileChange }: {
+function ActivityNameWithBanner({
+  teamId, value, onChange, disabled, invalid, bannerFile, bannerCrop, previewUrl, onBannerFileChange, onBannerCropChange,
+}: {
+  teamId: string;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
   invalid: boolean;
   bannerFile: File | null;
+  bannerCrop: DualAspectBannerCrop | null;
   previewUrl: string | null;
   onBannerFileChange?: ((file: File | null) => void) | undefined;
+  onBannerCropChange?: ((crop: DualAspectBannerCrop | null) => void) | undefined;
 }) {
   const uploadEnabled = Boolean(onBannerFileChange);
   const picker = useEventBannerPicker({
     disabled: disabled || !uploadEnabled,
-    onCropped: file => onBannerFileChange?.(file),
+    onCropped: file => { onBannerFileChange?.(file); onBannerCropChange?.(null); },
+    onDualCropped: onBannerCropChange
+      ? ({ file, crop }) => { onBannerFileChange?.(file); onBannerCropChange(crop); }
+      : undefined,
+    previewTitle: value.trim() || '活动横幅',
   });
   const resetPicker = picker.reset;
   useEffect(() => { if (!bannerFile) resetPicker(); }, [bannerFile]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -309,7 +325,7 @@ function ActivityNameWithBanner({ value, onChange, disabled, invalid, bannerFile
         {uploadEnabled && (
           <button type="button" className="activity-name-upload-btn" data-active={bannerFile ? '' : undefined}
             disabled={disabled || picker.decoding}
-            aria-label={bannerFile ? '更换活动横幅图片' : '添加活动横幅图片（16:9，可拖入或粘贴）'}
+            aria-label={bannerFile ? '更换活动横幅图片' : '添加活动横幅图片（16:9 ＋ 9:16，可拖入或粘贴）'}
             title="添加活动横幅（可拖入或粘贴图片）"
             onClick={picker.openPicker}>
             <ImagePlus size={16} aria-hidden="true" />
@@ -319,10 +335,11 @@ function ActivityNameWithBanner({ value, onChange, disabled, invalid, bannerFile
       {picker.error && <p className="activity-panel-alert" role="alert">{picker.error}</p>}
       {bannerFile && previewUrl && (
         <div className="activity-banner-staged">
-          <img className="activity-banner-staged-thumb" src={previewUrl} alt="活动横幅预览" />
+          <EventBannerArt eventId={teamId || 'draft'} name={value || '活动'} url={previewUrl} crop={bannerCrop}
+            size="thumb" className="activity-banner-staged-thumb" />
           <span className="activity-banner-staged-text">
             <strong>活动横幅已就绪</strong>
-            <small className="ui-num">16:9 · {formatFileSize(bannerFile.size)} · 建立活动后自动上传</small>
+            <small className="ui-num">{bannerCrop ? '16:9 ＋ 9:16' : '16:9'} · {formatFileSize(bannerFile.size)} · 建立活动后自动上传</small>
           </span>
           <span className="activity-banner-staged-actions">
             {picker.hasSource && (
@@ -331,7 +348,7 @@ function ActivityNameWithBanner({ value, onChange, disabled, invalid, bannerFile
               </Button>
             )}
             <Button variant="ghost" size="sm" scene="crisp" disabled={disabled}
-              onClick={() => { onBannerFileChange?.(null); picker.reset(); }}>
+              onClick={() => { onBannerFileChange?.(null); onBannerCropChange?.(null); picker.reset(); }}>
               <Trash2 size={13} aria-hidden="true" />移除
             </Button>
           </span>
@@ -536,7 +553,9 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
     client, userId, teamId,
     busy, creating, pendingEvent,
     eventName, onEventNameChange,
+    officialUrl = '', onOfficialUrlChange,
     bannerFile = null, onBannerFileChange,
+    bannerCrop = null, onBannerCropChange,
     initialStatus, onInitialStatusChange,
     priorityMode, onPriorityModeChange,
     portalDefaults, onPortalDefaultsChange,
@@ -655,6 +674,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
 
   const evaluation = useMemo(() => evaluateActivityCreateWizard({
     eventName,
+    officialUrl,
     initialStatus,
     bannerFile,
     dates,
@@ -668,8 +688,9 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
     rosterLoaded: Boolean(roster?.members),
     rosterError: roster?.error,
     pendingEvent,
-  }), [eventName, initialStatus, bannerFile, dates, hours, locations, priorityMode, portalDefaults,
+  }), [eventName, officialUrl, initialStatus, bannerFile, dates, hours, locations, priorityMode, portalDefaults,
     portalExpiryInvalid, passphrase, memberIds, roster, pendingEvent]);
+  const officialUrlInvalid = Boolean(officialUrl.trim()) && !isValidEventOfficialUrl(officialUrl);
 
   const scheduleSummary = useMemo(
     () => summarizeActivitySchedule(dates, hours, initialStatus),
@@ -832,7 +853,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
           data-has-reset={canResetDraft ? '' : undefined}>
           <div className="activity-modal-header">
             {bannerPreviewUrl
-              ? <img className="activity-modal-banner-thumb activity-create-head-thumb" src={bannerPreviewUrl} alt="" />
+              ? <EventBannerArt eventId={teamId || 'draft'} name={eventName || '活动'} url={bannerPreviewUrl} crop={bannerCrop} size="mini" className="activity-modal-banner-thumb" />
               : <div className="activity-modal-icon" aria-hidden="true"><CalendarPlus size={18} /></div>}
             <div className="activity-modal-head-text">
               <div className="activity-modal-head-top">
@@ -906,10 +927,28 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                   <StepIntro step="basics" />
                   {showIssues('basics') && <StepIssues messages={evaluation.stepIssues.basics} />}
                   <ActivityNameWithBanner key={`banner-${resetSignal}`}
+                    teamId={teamId}
                     value={eventName} onChange={onEventNameChange} disabled={editLocked}
-                    invalid={showIssues('basics')}
-                    bannerFile={bannerFile} previewUrl={bannerPreviewUrl}
-                    onBannerFileChange={onBannerFileChange} />
+                    invalid={showIssues('basics') && !eventName.trim()}
+                    bannerFile={bannerFile} bannerCrop={bannerCrop} previewUrl={bannerPreviewUrl}
+                    onBannerFileChange={onBannerFileChange} onBannerCropChange={onBannerCropChange} />
+
+                  {onOfficialUrlChange && (
+                    <div className="activity-panel-field">
+                      <label htmlFor="activity-create-official-url">活动官方网址（选填）</label>
+                      <input
+                        id="activity-create-official-url"
+                        type="url"
+                        maxLength={1000}
+                        placeholder="https://example.com/"
+                        value={officialUrl}
+                        disabled={editLocked}
+                        aria-invalid={officialUrlInvalid || undefined}
+                        onChange={event => onOfficialUrlChange(event.currentTarget.value)}
+                      />
+                      <p className="activity-panel-help">仅支持 http:// 或 https:// 网址，建立后将在活动卡片与概览中提供一键直达入口。</p>
+                    </div>
+                  )}
 
                   <div className="activity-panel-field">
                     <span className="activity-panel-label" id={`${priorityLabelId}-status`}>初始状态</span>
@@ -1220,12 +1259,21 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                     <ReviewCard title="基本信息" icon={Sparkles} editable={!pendingEvent}
                       hasIssue={evaluation.stepIssues.basics.length > 0} onEdit={() => goToStep('basics')}>
                       <div className="activity-review-basics">
-                        {bannerPreviewUrl && <img className="activity-review-thumb" src={bannerPreviewUrl} alt="活动横幅预览" />}
+                        {bannerPreviewUrl && (
+                          <EventBannerArt eventId={teamId || 'draft'} name={eventName || '活动'} url={bannerPreviewUrl}
+                            crop={bannerCrop} size="thumb" className="activity-review-thumb" />
+                        )}
                         <div className="activity-review-basics-text">
                           <strong className="activity-review-name" data-empty={eventName.trim() ? undefined : ''}>
                             {eventName.trim() || '未填写'}
                           </strong>
-                          {bannerPreviewUrl && <small>已附带 16:9 横幅（建立后自动上传）</small>}
+                          {bannerPreviewUrl && <small>已附带 {bannerCrop ? '16:9 ＋ 9:16 双比例' : '16:9'} 横幅（建立后自动上传）</small>}
+                          {officialUrl.trim() && (
+                            <small className="activity-review-url">
+                              <Globe size={11} aria-hidden="true" />
+                              <span>{officialUrl.trim()}</span>
+                            </small>
+                          )}
                           <div className="activity-review-pills">
                             <span className="activity-pill">初始：{activityStatusLabel(initialStatus)}</span>
                             <span className="activity-pill" data-tone={statusMatchesPlan ? 'ok' : activityStatusTone(scheduleSummary.effectiveStatus)}>

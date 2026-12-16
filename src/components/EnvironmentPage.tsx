@@ -177,7 +177,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const {
     newEventInitialStatus, setNewEventInitialStatus, newEventPriorityMode, setNewEventPriorityMode,
     newEventPortalDefaults, setNewEventPortalDefaults, newEventBannerFile, setNewEventBannerFile,
-    eventName, setEventName, eventPassphrase, setEventPassphrase, eventDates, setEventDates,
+    newEventBannerCrop, setNewEventBannerCrop,
+    eventName, setEventName, eventOfficialUrl, setEventOfficialUrl,
+    eventPassphrase, setEventPassphrase, eventDates, setEventDates,
     eventHours, setEventHours, eventLocations, setEventLocations, eventMemberIds, setEventMemberIds,
     hasCreateDraft, clearDraftFields,
   } = useActivityCreateDraft();
@@ -753,8 +755,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   const createEvent = createActivityCreationAction({
     client, user, busy, mutation, authVersion, mounted, verifiedUserId, retainedSelection, selectedTeam, canCreateEvent, roster,
-    eventName, eventPassphrase, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus, newEventPriorityMode,
-    newEventPortalDefaults, newEventBannerFile, clearDraftFields, setEventName, setEventPassphrase, setEventMemberIds, setPendingEvent,
+    eventName, eventOfficialUrl, eventPassphrase, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus, newEventPriorityMode,
+    newEventPortalDefaults, newEventBannerFile, newEventBannerCrop, clearDraftFields, setEventName, setEventPassphrase, setEventMemberIds, setPendingEvent,
     setPendingEventMinimized, setEventOpen, setEventCreating, setEventError, setEventMessage, setSelectionMessage,
     reloadRoster: () => setRosterReload(value => value + 1), reloadWorkspace: refreshWorkspace, onOpenWorkspace,
   });
@@ -1386,8 +1388,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   pendingEvent={pendingEvent}
                   eventName={pendingEvent?.input.eventName ?? eventName}
                   onEventNameChange={value => { setEventName(value); setEventError(''); }}
+                  officialUrl={pendingEvent?.input.officialUrl ?? eventOfficialUrl}
+                  onOfficialUrlChange={value => { setEventOfficialUrl(value); setEventError(''); }}
                   bannerFile={newEventBannerFile}
                   onBannerFileChange={setNewEventBannerFile}
+                  bannerCrop={newEventBannerCrop}
+                  onBannerCropChange={setNewEventBannerCrop}
                   initialStatus={pendingEvent?.input.initialStatus ?? newEventInitialStatus}
                   onInitialStatusChange={setNewEventInitialStatus}
                   priorityMode={pendingEvent ? pendingEvent.input.priorityMode ?? 'three_tier' : newEventPriorityMode}
@@ -1484,6 +1490,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               effectiveEndsAt: selectedEvent.effectiveEndsAt,
               ...readEventPreferences(selectedEvent),
               priorityMode: selectedEvent.priorityMode ?? 'three_tier',
+              ...(selectedEvent.bannerPath !== undefined ? { bannerPath: selectedEvent.bannerPath } : {}),
+              ...(selectedEvent.bannerCrop !== undefined ? { bannerCrop: selectedEvent.bannerCrop } : {}),
+              ...(selectedEvent.officialUrl !== undefined ? { officialUrl: selectedEvent.officialUrl } : {}),
               canManage: canManageEvent,
               canManageLifecycle: canManageEvent,
             }}

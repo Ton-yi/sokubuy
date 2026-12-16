@@ -3,7 +3,7 @@ import { saveEventPreference } from '../lib/event-preference-write.ts';
 import { EventPreferenceSwitches } from './EventPreferenceSwitches.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, ImageIcon, Plus, Save, Settings2, Share2, Shield, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowRight, CalendarClock, CalendarDays, ExternalLink, Globe, ImageIcon, Plus, Save, Settings2, Share2, Shield, Trash2 } from 'lucide-react';
 import {
   Button,
   Dialog,
@@ -81,7 +81,14 @@ import {
 } from '../lib/event-calendar.ts';
 import { operationId } from '../lib/id.ts';
 import type { TeamActivityEntry } from '../lib/workspace-directory.ts';
-import { setEventBanner, uploadAndSaveEventBanner } from '../lib/event-banner.ts';
+import { dualAspectBannerCropsEqual, type DualAspectBannerCrop } from '../lib/dual-aspect-crop.ts';
+import {
+  setEventBanner,
+  setEventBannerWithCrop,
+  uploadAndSaveDualAspectEventBanner,
+  uploadAndSaveEventBanner,
+} from '../lib/event-banner.ts';
+import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../lib/event-official-url.ts';
 import { EventBannerArt, EventBannerEditor } from './EventBannerCropDialog.tsx';
 import './activity-management.css';
 
@@ -113,6 +120,8 @@ export interface ActivitySettingsPanelProps {
     canManageLifecycle?: boolean;
     recordCounts?: ActivityRecordCounts;
     bannerPath?: string | null;
+    bannerCrop?: DualAspectBannerCrop | null;
+    officialUrl?: string | null;
   };
   disabled?: boolean;
   showScheduleEditor?: boolean;
@@ -260,7 +269,8 @@ function nextIsoDate(value: string | undefined): string {
 // ---------- Banner (16:9 display image) ----------
 
 type BannerOverride =
-  | { kind: 'uploaded'; path: string; url: string }
+  | { kind: 'uploaded'; path: string; url: string; crop: DualAspectBannerCrop | null }
+  | { kind: 'recropped'; path: string; crop: DualAspectBannerCrop }
   | { kind: 'removed'; previousPath: string | null };
 
 function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onChanged, onBusy }: {
@@ -271,12 +281,13 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
   onChanged: () => void;
   onBusy: (busy: boolean) => void;
 }) {
-  const [working, setWorking] = useState<'upload' | 'remove' | null>(null);
+  const [working, setWorking] = useState<'upload' | 'recrop' | 'remove' | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [override, setOverride] = useState<BannerOverride | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const storedPath = event.bannerPath ?? null;
+  const storedCrop = event.bannerCrop ?? null;
 
   useEffect(() => () => { controllerRef.current?.abort(); }, []);
   useEffect(() => {
@@ -288,15 +299,26 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
   }, [override]);
   useEffect(() => {
     if (override?.kind === 'uploaded' && storedPath === override.path && bannerUrl) setOverride(null);
+    if (override?.kind === 'recropped' && storedPath === override.path && dualAspectBannerCropsEqual(storedCrop, override.crop)) {
+      setOverride(null);
+    }
     if (override?.kind === 'removed' && storedPath !== override.previousPath) setOverride(null);
-  }, [override, storedPath, bannerUrl]);
+  }, [override, storedPath, storedCrop, bannerUrl]);
 
   const removedLocally = override?.kind === 'removed';
   const uploaded = override?.kind === 'uploaded' ? override : null;
   const displayUrl = removedLocally ? null : uploaded ? uploaded.url : bannerUrl;
+  const currentPath = removedLocally ? null : uploaded ? uploaded.path : storedPath;
+  const displayCrop = removedLocally
+    ? null
+    : uploaded
+      ? uploaded.crop
+      : override?.kind === 'recropped'
+        ? override.crop
+        : storedCrop;
   const hasBanner = removedLocally ? false : Boolean(uploaded || storedPath);
 
-  async function run(kind: 'upload' | 'remove', action: (signal: AbortSignal) => Promise<void>) {
+  async function run(kind: 'upload' | 'recrop' | 'remove', action: (signal: AbortSignal) => Promise<void>) {
     if (working || disabled) return;
     controllerRef.current?.abort();
     const controller = new AbortController();
@@ -306,7 +328,15 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
       await action(controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : kind === 'upload' ? '横幅上传未完成，请重试。' : '横幅移除未完成，请重试。');
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : kind === 'upload'
+              ? '横幅上传未完成，请重试。'
+              : kind === 'recrop'
+                ? '横幅裁切保存未完成，请重试。'
+                : '横幅移除未完成，请重试。',
+        );
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -317,8 +347,31 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
   const upload = (file: File) => run('upload', async signal => {
     const result = await uploadAndSaveEventBanner(client, userId, teamId, event.id, file, signal);
     if (signal.aborted) return;
-    setOverride({ kind: 'uploaded', path: result.bannerPath, url: URL.createObjectURL(file) });
+    setOverride({ kind: 'uploaded', path: result.bannerPath, url: URL.createObjectURL(file), crop: null });
     setNotice('活动横幅已更新，团队活动目录会同步显示。');
+    onChanged();
+  });
+
+  const uploadDual = (file: File, crop: DualAspectBannerCrop) => run('upload', async signal => {
+    const result = await uploadAndSaveDualAspectEventBanner(client, userId, teamId, event.id, file, crop, signal);
+    if (signal.aborted) return;
+    setOverride({ kind: 'uploaded', path: result.bannerPath, url: URL.createObjectURL(file), crop: result.bannerCrop });
+    setNotice('活动双比例横幅已更新，桌面 16:9 与手机 9:16 均已同步。');
+    onChanged();
+  });
+
+  const recrop = (crop: DualAspectBannerCrop) => run('recrop', async signal => {
+    if (!currentPath) return;
+    const result = await setEventBannerWithCrop(client, userId, teamId, event.id, currentPath, crop, signal, { recropOnly: true });
+    if (signal.aborted) return;
+    if (result.bannerCrop) {
+      setOverride(prev => (
+        prev?.kind === 'uploaded' && prev.path === currentPath
+          ? { ...prev, crop: result.bannerCrop }
+          : { kind: 'recropped', path: currentPath, crop: result.bannerCrop! }
+      ));
+    }
+    setNotice('双比例裁切已保存（无需重新上传图片）。');
     onChanged();
   });
 
@@ -333,43 +386,71 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
   return (
     <section className="activity-panel-section activity-banner-section" aria-labelledby={`${event.id}-banner`}>
       <div className="activity-panel-section-heading">
-        <h3 id={`${event.id}-banner`}><ImageIcon size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />活动展示横幅（16:9）</h3>
-        <small>显示在团队活动卡片、列表缩略图与详情顶部</small>
+        <h3 id={`${event.id}-banner`}><ImageIcon size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />活动展示横幅（16:9 ＋ 9:16）</h3>
+        <small>同一原图驱动桌面 16:9 卡片与手机 9:16 列表缩略图</small>
       </div>
-      <EventBannerEditor eventId={event.id} eventName={event.name} url={displayUrl} hasBanner={hasBanner}
+      <EventBannerEditor eventId={event.id} eventName={event.name} url={displayUrl} bannerPath={currentPath} crop={displayCrop} hasBanner={hasBanner}
         disabled={disabled} working={working}
-        onCropped={file => void upload(file)} onRemove={() => void remove()} />
+        onCropped={file => void upload(file)}
+        onDualCropped={({ file, crop }) => void uploadDual(file, crop)}
+        onRecrop={currentPath ? nextCrop => void recrop(nextCrop) : undefined}
+        onRemove={() => void remove()} />
       {error && <p className="activity-panel-alert" role="alert">{error}</p>}
       {notice && !error && <p className="activity-panel-help" role="status">{notice}</p>}
-      <p className="activity-panel-help">支持 JPG、PNG、WebP；裁切后以 1280 × 720 保存。可直接把图片拖到预览上，或选中预览后粘贴。</p>
+      <p className="activity-panel-help">支持 JPG、PNG、WebP；上传后可随时点击「调整裁切」分别微调 16:9 与 9:16 构图。</p>
     </section>
   );
 }
 
 // ---------- ActivitySettingsPanel ----------
 
-function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpdated, onBusy }: {
+function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpdated, onPartialUpdated, onBusy }: {
   client: SupabaseClient; userId: string; teamId: string;
   event: ActivitySettingsPanelProps['event'];
   disabled: boolean;
   onUpdated: () => void;
+  /** Refreshes backing data without closing the modal when core settings saved but officialUrl failed. */
+  onPartialUpdated?: (() => void) | undefined;
   onBusy: (busy: boolean) => void;
 }) {
   const initialStatus: ActivityStatus = isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft');
   const initialPriorityMode: EventPriorityMode = event.priorityMode ?? 'three_tier';
+  const initialOfficialUrl = event.officialUrl ?? '';
+  const [baseline, setBaseline] = useState({
+    name: event.name,
+    status: initialStatus,
+    priorityMode: initialPriorityMode,
+    officialUrl: initialOfficialUrl,
+  });
   const [name, setName] = useState(event.name);
+  const [officialUrl, setOfficialUrl] = useState(initialOfficialUrl);
   const [status, setStatus] = useState<ActivityStatus>(initialStatus);
   const [priorityMode, setPriorityMode] = useState<EventPriorityMode>(initialPriorityMode);
+  const preserveUrlDraftRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const lastEventIdRef = useRef(event.id);
 
   useEffect(() => {
+    const eventChanged = lastEventIdRef.current !== event.id;
+    lastEventIdRef.current = event.id;
+    setBaseline({
+      name: event.name,
+      status: initialStatus,
+      priorityMode: initialPriorityMode,
+      officialUrl: initialOfficialUrl,
+    });
     setName(event.name);
     setStatus(initialStatus);
     setPriorityMode(initialPriorityMode);
-    setError(''); setNotice('');
-  }, [event.id, event.name, initialStatus, initialPriorityMode]);
+    if (eventChanged || !preserveUrlDraftRef.current) {
+      setOfficialUrl(initialOfficialUrl);
+      preserveUrlDraftRef.current = false;
+      setError('');
+      setNotice('');
+    }
+  }, [event.id, event.name, initialOfficialUrl, initialStatus, initialPriorityMode]);
 
   const [preferences, setPreferences] = useState(() => readEventPreferences(event));
   useEffect(() => {
@@ -393,11 +474,16 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
 
   const canManageLifecycle = event.canManageLifecycle ?? event.canManage;
   const trimmedName = name.trim();
-  const nameChanged = trimmedName !== event.name.trim();
-  const statusChanged = status !== initialStatus;
-  const priorityChanged = priorityMode !== initialPriorityMode;
-  const hasChanges = nameChanged || statusChanged || priorityChanged;
-  const canSave = canManageLifecycle && !disabled && !saving && hasChanges && Boolean(trimmedName);
+  const trimmedOfficialUrl = officialUrl.trim();
+  const normalizedOfficialUrl = trimmedOfficialUrl ? normalizeEventOfficialUrl(trimmedOfficialUrl) : null;
+  const officialUrlInvalid = Boolean(trimmedOfficialUrl) && !normalizedOfficialUrl;
+  const nameChanged = trimmedName !== baseline.name.trim();
+  const officialUrlChanged = (normalizedOfficialUrl ?? '') !== baseline.officialUrl.trim();
+  const statusChanged = status !== baseline.status;
+  const priorityChanged = priorityMode !== baseline.priorityMode;
+  const coreChanged = nameChanged || statusChanged || priorityChanged;
+  const hasChanges = coreChanged || officialUrlChanged;
+  const canSave = canManageLifecycle && !disabled && !saving && hasChanges && Boolean(trimmedName) && !officialUrlInvalid;
   const effectiveStatus = isActivityStatus(event.status) ? event.status : status;
   const storedStatus = event.storedStatus ?? effectiveStatus;
   const divergent = storedStatus !== effectiveStatus;
@@ -406,17 +492,34 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
   async function save() {
     if (!canSave) return;
     setSaving(true); setError(''); setNotice(''); onBusy(true);
+    let savedCore = false;
     try {
-      await updateEventManagement(client, userId, {
-        teamId, eventId: event.id,
-        ...(nameChanged ? { name: trimmedName } : {}),
-        ...(statusChanged ? { status } : {}),
-        ...(priorityChanged ? { priorityMode } : {}),
-      });
+      if (coreChanged) {
+        await updateEventManagement(client, userId, {
+          teamId, eventId: event.id,
+          ...(nameChanged ? { name: trimmedName } : {}),
+          ...(statusChanged ? { status } : {}),
+          ...(priorityChanged ? { priorityMode } : {}),
+        });
+        savedCore = true;
+        setBaseline(prev => ({ ...prev, name: trimmedName, status, priorityMode }));
+      }
+      if (officialUrlChanged) {
+        await setEventOfficialUrl(client, userId, teamId, event.id, normalizedOfficialUrl);
+        setBaseline(prev => ({ ...prev, officialUrl: normalizedOfficialUrl ?? '' }));
+      }
+      preserveUrlDraftRef.current = false;
       setNotice('活动基本与状态设置已保存。');
       onUpdated();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '暂时无法保存，请重试。');
+      const detail = cause instanceof Error ? cause.message : '暂时无法保存，请重试。';
+      if (savedCore) {
+        preserveUrlDraftRef.current = true;
+        setError(`基本与状态已保存，但官方网址保存失败：${detail}。可直接修改或再次点击保存重试。`);
+        onPartialUpdated?.();
+      } else {
+        setError(detail);
+      }
     } finally {
       setSaving(false); onBusy(false);
     }
@@ -435,6 +538,27 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
           <input id={`${event.id}-name`} type="text" maxLength={200} required
             value={name} disabled={controlsDisabled}
             onChange={ev => setName(ev.currentTarget.value)} />
+        </div>
+        <div className="activity-panel-field">
+          <label htmlFor={`${event.id}-official-url`}>
+            活动官方网址（选填）
+            {normalizedOfficialUrl && (
+              <a href={normalizedOfficialUrl} target="_blank" rel="noopener noreferrer"
+                style={{ marginLeft: 8, fontWeight: 500, fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                <ExternalLink size={12} aria-hidden="true" />打开确认
+              </a>
+            )}
+          </label>
+          <input id={`${event.id}-official-url`} type="url" maxLength={1000}
+            placeholder="https://example.com/"
+            value={officialUrl} disabled={controlsDisabled}
+            aria-invalid={officialUrlInvalid || undefined}
+            onChange={ev => setOfficialUrl(ev.currentTarget.value)} />
+          {officialUrlInvalid ? (
+            <p className="activity-panel-alert" role="alert">请填写以 http:// 或 https:// 开头的有效网址（不含空格与账号密码）。</p>
+          ) : (
+            <p className="activity-panel-help">配置后，活动卡片角标可一键直达展会官网或主页面。</p>
+          )}
         </div>
         <div className="activity-panel-field">
           <span className="activity-panel-label" id={`${event.id}-priority-label`}>优先级分档模式</span>
@@ -1198,6 +1322,17 @@ function OverviewTab({ event, onOpenEvent }: { event: TeamActivityEntry; onOpenE
         startCaption="→ 自动进入进行中" endCaption="→ 自动进入已结束"
         note="「结算中」「已归档」为手动保护状态，不受时间规则自动覆写。" />
 
+      {event.officialUrl && normalizeEventOfficialUrl(event.officialUrl) && (
+        <a className="activity-modal-overview-link" href={normalizeEventOfficialUrl(event.officialUrl)!}
+          target="_blank" rel="noopener noreferrer">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <Globe size={14} aria-hidden="true" style={{ flex: 'none' }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{event.officialUrl}</span>
+          </span>
+          <ExternalLink size={14} aria-hidden="true" style={{ flex: 'none' }} />
+        </a>
+      )}
+
       {onOpenEvent && (
         <button type="button" className="activity-modal-overview-link" onClick={() => onOpenEvent(event.id)}>
           <span>前往客户分享完整页</span>
@@ -1241,6 +1376,8 @@ function toSectionEvent(event: TeamActivityEntry): ActivitySettingsPanelProps['e
     ...(event.canManageLifecycle !== undefined ? { canManageLifecycle: event.canManageLifecycle } : {}),
     ...(event.recordCounts !== undefined ? { recordCounts: event.recordCounts } : {}),
     ...(event.bannerPath !== undefined ? { bannerPath: event.bannerPath } : {}),
+    ...(event.bannerCrop !== undefined ? { bannerCrop: event.bannerCrop } : {}),
+    ...(event.officialUrl !== undefined ? { officialUrl: event.officialUrl } : {}),
   };
 }
 
@@ -1291,7 +1428,7 @@ export function ActivityManagementTabs({
               disabled={disabled} onChanged={onBannerChanged ?? onUpdated} onBusy={notifyBusy} />
           )}
           <BasicAndStatusSection client={client} userId={userId} teamId={teamId}
-            event={sectionEvent} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
+            event={sectionEvent} disabled={disabled} onUpdated={onUpdated} onPartialUpdated={onBannerChanged} onBusy={notifyBusy} />
         </TabsContent>
         {canManage && (
           <TabsContent keepMounted value="schedule" className="mt-0">
@@ -1342,7 +1479,7 @@ export function ActivityManagementPane({ onEnterEvent, enterLabel = '进入活�
   return (
     <section className="activity-pane" aria-label={`管理 ${event.name}`}>
       <header className="activity-pane-header">
-        <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} size="hero" ratio="strip" className="activity-pane-banner" />
+        <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} crop={event.bannerCrop} size="hero" ratio="strip" className="activity-pane-banner" />
         <div className="activity-pane-head">
           <div className="activity-modal-head-text">
             <ActivityHeadSummary event={event} />
@@ -1383,7 +1520,7 @@ export function ActivityManagementModal({
             <DialogCompactHeader className="activity-modal-compact-header activity-manage-header">
               <div className="activity-modal-header">
                 {bannerUrl
-                  ? <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} size="mini" className="activity-modal-banner-thumb" />
+                  ? <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} crop={event.bannerCrop} size="mini" className="activity-modal-banner-thumb" />
                   : <div className="activity-modal-icon" aria-hidden="true"><CalendarDays size={18} /></div>}
                 <div className="activity-modal-head-text">
                   <ActivityHeadSummary event={event} />
