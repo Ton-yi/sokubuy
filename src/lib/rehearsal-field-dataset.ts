@@ -500,10 +500,24 @@ function unitByCode(map: EventMapSnapshot, code: string): BoothUnit {
   return found;
 }
 
+// Same published content on the second day, but distinct map and physical booth IDs.
+function secondDayHall(source: RehearsalHallDefinition): RehearsalHallDefinition {
+  const mapId = deterministicUuid(source.mapId + ':day2');
+  const map = { ...source.map, id: mapId, units: source.map.units.map(unit => ({
+    ...unit, id: deterministicUuid(unit.id + ':day2'),
+  })) };
+  const mapName = source.hallName + '（2日目）';
+  const background = { ...source.background, url: createFloorplanSvg(source.hallName, source.venueName + ' · 2日目', '#2d6a4f') };
+  return { ...source, eventDay: REHEARSAL_DAY_2, mapId, mapName, map, background,
+    row: { ...source.row, id: mapId, name: mapName, event_day: REHEARSAL_DAY_2 },
+    activity: { ...source.activity, scope: source.activity.scope.replace(source.mapId, mapId), map, background, eventDay: REHEARSAL_DAY_2 },
+  };
+}
+
 export function createRehearsalDatasetMeta(): RehearsalDatasetMeta {
   const east = buildEastHall();
   const west = buildWestHall();
-  const halls = [east, west];
+  const halls = [east, west, secondDayHall(east)];
   const roster: RehearsalRosterMember[] = [
     {
       userId: REHEARSAL_IDS.userSelf,
@@ -2062,6 +2076,7 @@ export function createPrivateRehearsalDataset(pkg: PrivateRehearsal): {
     };
   });
 
+  if (halls.length) halls.push(secondDayHall(halls[0]));
   const meta: RehearsalDatasetMeta = {
     userId: baseMeta.userId,
     teamId,
@@ -2069,8 +2084,8 @@ export function createPrivateRehearsalDataset(pkg: PrivateRehearsal): {
     eventName: pkg.title,
     venueId,
     venueName,
-    eventDays: [eventDay],
-    eventDayHours: [{ date: eventDay, openTime: '10:30', closeTime: '16:00', revision: '1' }],
+    eventDays: [eventDay, REHEARSAL_DAY_2],
+    eventDayHours: [eventDay, REHEARSAL_DAY_2].map(date => ({ date, openTime: '10:30', closeTime: '16:00', revision: '1' })),
     roster: baseMeta.roster,
     halls,
     maps: halls.map(h => h.row),

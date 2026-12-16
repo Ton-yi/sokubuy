@@ -4,7 +4,7 @@ import {
   type BoothManagementDraft, type ManagedTaskSaveMeta,
 } from '../../lib/booth-management.ts';
 import {
-  createTaskEntryWriter, TaskEntryConflictError, type TaskEntryBooth, type TaskEntryDraft, type TaskEntryHall,
+  createTaskEntryWriter, TaskEntryConflictError, syncResultMessage, type TaskEntryBooth, type TaskEntryDraft, type TaskEntryHall,
 } from '../../lib/task-entry.ts';
 import { taskBoothGroup, taskHallFilter, type ManagedTask, type TaskManagementScope } from '../../lib/task-management.ts';
 import type { TaskManagementEditorMode } from '../../lib/task-management-ux.ts';
@@ -67,8 +67,9 @@ export function useTaskEditorActions({
     const row = editingBoothTasks[0]?.row;
     if (!row || row.eventBoothId !== draft.boothId || row.boothIsMapped === false) throw new Error('此摊位的位置已变更。');
     let savedRevision: string | undefined;
+    let syncMessage = '';
     try {
-      savedRevision = await boothWriter(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
+      savedRevision = await boothWriter(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal, result => { syncMessage = syncResultMessage(result); });
     } catch (cause) {
       if (cause instanceof BoothManagementConflictError) {
         await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
@@ -76,8 +77,9 @@ export function useTaskEditorActions({
       throw cause;
     }
     if (signal.aborted) return;
-    await coordinator.afterSave({ catalogAffected: false, revision: savedRevision }).catch(() => {});
-    if (!signal.aborted) setNotice('摊位资料已保存。');
+    const syncBoothMetadata = !!draft.syncBoothToEventDays?.length;
+    await coordinator.afterSave({ catalogAffected: syncBoothMetadata, syncBoothMetadata, revision: savedRevision }).catch(() => {});
+    if (!signal.aborted) setNotice('摊位资料已保存。' + syncMessage);
   }
 
   function entryTarget(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string): EntryTarget {
@@ -105,8 +107,9 @@ export function useTaskEditorActions({
 
   async function saveEntry(draft: TaskEntryDraft, signal: AbortSignal) {
     let taskIds: string[];
+    let syncMessage = '';
     try {
-      taskIds = await entryWriter(draft, signal);
+      taskIds = await entryWriter(draft, signal, result => { syncMessage = syncResultMessage(result); });
     } catch (cause) {
       if (cause instanceof TaskEntryConflictError) await coordinator.refreshCatalog().catch(() => {});
       throw cause;
@@ -114,8 +117,9 @@ export function useTaskEditorActions({
     if (signal.aborted) return;
     setActiveId(taskIds[0]);
     setDetailTab('edit');
-    setNotice(`已添加 ${taskIds.length} 项商品。`);
-    await coordinator.afterSave({ catalogAffected: false }).catch(() => {});
+    setNotice(`已添加 ${taskIds.length} 项商品。` + syncMessage);
+    const syncBoothMetadata = !!draft.syncBoothToEventDays?.length;
+    await coordinator.afterSave({ catalogAffected: syncBoothMetadata, syncBoothMetadata }).catch(() => {});
   }
 
   function openTask(id: string, fromLog = false) {

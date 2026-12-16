@@ -297,7 +297,13 @@ function hydratePersistedState(
         const tasks = baselineCatalogByTask
           ? parsed.tasks.map(task => {
             const liveCatalog = baselineCatalogByTask.get(task.taskId);
-            return liveCatalog ? { ...task, catalogImages: liveCatalog } : task;
+            if (!liveCatalog) return task;
+            // Private package blob URLs are session-local. Preserve removals and
+            // cross-day Storage paths when refreshing the remaining originals.
+            const refresh = (images: CloudDemandTask['catalogImages']) => images?.map(image =>
+              image.path ? image : liveCatalog.find(current => current.alt === image.alt) ?? image);
+            return { ...task, catalogImages: refresh(task.catalogImages) ?? liveCatalog,
+              ...(task.boothTaskNote && { boothTaskNote: { ...task.boothTaskNote, images: refresh(task.boothTaskNote.images) ?? [] } }) };
           })
           : parsed.tasks;
         const presenceByDay = parsed.presenceByDay && typeof parsed.presenceByDay === 'object'
@@ -502,7 +508,30 @@ export function createRehearsalSupabaseClient(options?: {
   const resetMarkers = privateDataset
     ? [meta.eventId]
     : [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf];
-  const createInitial = () => (privateDataset ? privateDataset.createInitialState() : createInitialRehearsalState(seed));
+  // Give embedded demo artwork a stable virtual Storage key. Keep the original
+  // seed display URLs intact, and persist only the key on the receiving day.
+  const fixtureMedia = new Map<string, string>();
+  const fixturePaths = new Map<string, string>();
+  function sharedImages(images: CloudDemandTask['catalogImages']) {
+    return (images ?? []).map(image => {
+      const path = fixturePaths.get(image.url);
+      return !image.path && path ? { ...image, path, url: '' } : image;
+    });
+  }
+  function createInitial() {
+    const initial = privateDataset ? privateDataset.createInitialState() : createInitialRehearsalState(seed);
+    for (const row of initial.tasks) {
+      const id = row.joinedBoothIds?.[0] ?? row.eventBoothId;
+      for (const [index, image] of (row.catalogImages ?? []).entries()) {
+        if (!image.url?.startsWith('data:image/') && !image.url?.startsWith('blob:')) continue;
+        const file = meta.userId + '-' + deterministicUuid(id + ':catalog:' + index) + '.webp';
+        const path = [meta.teamId, meta.eventId, id, 'note', file].join('/');
+        fixtureMedia.set('stallrun-demand-images/' + path, image.url);
+        fixturePaths.set(image.url, path);
+      }
+    }
+    return initial;
+  }
 
   if (options?.reset) {
     resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
@@ -1044,6 +1073,68 @@ export function createRehearsalSupabaseClient(options?: {
     return { groups, joinedByHalf, retainedPairs, metadata };
   }
 
+  function siblingUnits(id: string) {
+    const source = units.get(id);
+    if (!source) return [];
+    return meta.halls.flatMap(hall => {
+      if (hall.hallId !== source.hall.hallId || hall.eventDay === source.hall.eventDay) return [];
+      const unit = hall.map.units.find(u => u.code === source.unit.code);
+      return unit ? [{ hall, unit }] : [];
+    });
+  }
+
+  function crossDayCandidates(id: string, joined: boolean) {
+    return siblingUnits(id).flatMap(({ hall, unit }) => {
+      const info = boothRows(unit.id).metadata(unit.id, false);
+      const pair = joined ? info.joinedBooth : undefined;
+      if (joined && pair?.boothIds[0] !== unit.id) return [];
+      const source = pair ?? info;
+      if (!(source.boothName || source.boothInfoUrl || source.note?.text || source.catalogImages?.length
+        || source.existingProducts?.length)) return [];
+      return [{ day: hall.eventDay, mapId: hall.mapId, boothId: source.id, code: pair?.code ?? unit.code,
+        boothCodes: pair?.boothCodes, boothName: source.boothName, boothInfoUrl: source.boothInfoUrl, boothURL: source.boothURL,
+        note: source.note, catalogImages: sharedImages(source.catalogImages), existingProducts: source.existingProducts }];
+    });
+  }
+
+  function syncBoothDays(source: CloudDemandTask, days?: string[]) {
+    if (!days) return {};
+    const syncedDays: string[] = [], skippedSyncDays: string[] = [];
+    const siblings = siblingUnits(source.joinedBoothIds?.[0] ?? source.eventBoothId);
+    for (const day of days) {
+      const match = siblings.find(s => s.hall.eventDay === day);
+      if (!match || state.finalized || state.frozenDays.includes(day)) { skippedSyncDays.push(day); continue; }
+      const { hall, unit } = match;
+      const info = boothRows(unit.id).metadata(unit.id, false);
+      const pair = source.joinedBoothIds;
+      let id = unit.id, code = unit.code;
+      let boothIds: [string, string] | undefined, boothCodes: [string, string] | undefined;
+      if (pair) {
+        const partner = hall.map.units.find(u => u.cellId === unit.cellId && u.code === units.get(pair[1])?.unit.code);
+        if (!partner || info.hasIndependentTasks || boothRows(partner.id).metadata(partner.id).hasIndependentTasks
+          || (info.joinedBooth && info.joinedBooth.boothIds[1] !== partner.id)) {
+          skippedSyncDays.push(day); continue;
+        }
+        id = info.joinedBooth?.id ?? generateUuid();
+        code = formatJoinedBoothCode(unit, partner);
+        boothIds = [unit.id, partner.id];
+        boothCodes = [unit.code, partner.code];
+      } else if (info.joinedBooth?.hasTasks) { skippedSyncDays.push(day); continue; }
+      const previous = pair ? info.joinedBooth : info;
+      const images = sharedImages(source.catalogImages);
+      const note = { text: source.boothTaskNote?.text ?? '', images: images.filter(image => image.path),
+        version: nextRevisionString(previous?.note?.version ?? '0') };
+      const shared = { boothName: source.boothName ?? null, boothInfoUrl: source.boothInfoUrl ?? null,
+        boothURL: source.boothInfoUrl ?? null, catalogImages: images };
+      (state.retainedBooths ??= {})[id] = { id, code, boothIds, boothCodes, ...shared, existingProducts: [], note };
+      for (const row of state.tasks) {
+        if (row.eventBoothId === id) Object.assign(row, shared, { boothTaskNote: note });
+      }
+      syncedDays.push(day);
+    }
+    return { syncedDays, skippedSyncDays };
+  }
+
   function buildSparseCatalog(): SparseTaskEntryCatalog {
     const { groups, joinedByHalf, retainedPairs, metadata } = boothRows();
     const halls: SparseTaskEntryCatalog['halls'] = meta.halls.map(hall => ({
@@ -1127,6 +1218,28 @@ export function createRehearsalSupabaseClient(options?: {
   function handleRpc(name: string, rawArgs?: Record<string, unknown>): QueryResult {
     syncFromStorage();
     const args = rawArgs ?? {};
+    const boothOp = args.p_operation_id ? 'booth:' + args.p_operation_id : '';
+    if (['task_entry_add', 'task_booth_edit', 'task_booth_edit_with_order_images'].includes(name)) {
+      const command = args.p_command as { boothId?: string; syncBoothToEventDays?: string[] } | undefined;
+      const days = command?.syncBoothToEventDays;
+      if (boothOp && Object.hasOwn(state.appliedOps, boothOp)) {
+        const receipt = state.appliedOps[boothOp] as { signature: string; data: unknown };
+        return receipt.signature === JSON.stringify([name, command]) ? { data: clone(receipt.data), error: null }
+          : { data: null, error: { code: '23505', message: 'Operation already used.' } };
+      }
+      if (days !== undefined) {
+        const id = command?.boothId;
+        const sourceDay = units.get(id ?? '')?.hall.eventDay ?? state.tasks.find(t => t.eventBoothId === id)?.eventDay;
+        if (!Array.isArray(days) || new Set(days).size !== days.length || days.some(d => !meta.eventDays.includes(d) || d === sourceDay)) {
+          return { data: null, error: { code: '22023', message: 'Invalid sync dates.' } };
+        }
+      }
+    }
+    function finishBoothWrite(data: unknown) {
+      if (boothOp) state.appliedOps[boothOp] = { signature: JSON.stringify([name, args.p_command]), data };
+      persist();
+      return { data: clone(data), error: null };
+    }
 
     switch (name) {
       case 'list_demand_tasks': {
@@ -1155,7 +1268,11 @@ export function createRehearsalSupabaseClient(options?: {
           const affected = meta.halls.filter(h => (h.numbering.format === 'hyphenated') !== enabled);
           if (affected.length) {
             const versions = state.mapSeparatorVersionIds ??= {};
-            for (const hall of affected) versions[hall.mapId] = generateUuid();
+            for (const hall of affected) {
+              const original = seed.halls[meta.halls.indexOf(hall)];
+              versions[hall.mapId] = (original.numbering.format === 'hyphenated') === enabled ? original.templateVersionId
+                : deterministicUuid(original.templateVersionId + (enabled ? '-hyphenated' : '-compact'));
+            }
             refreshMapViews();
             bumpRoutes();
             bumpMarks();
@@ -2962,7 +3079,8 @@ export function createRehearsalSupabaseClient(options?: {
         if (!target) return { data: null, error: { code: '42501', message: 'Booth is unavailable.' } };
         const booth = { ...physical(target.unit), ...boothRows(id).metadata(id) };
         return { data: { revision: String(state.revision), day: target.hall.eventDay,
-          mapId: target.hall.mapId, booth: clone(booth) }, error: null };
+          mapId: target.hall.mapId, booth: clone(booth), crossDayBooths: clone(crossDayCandidates(id, requested !== id)),
+          crossDayJoinedBooths: clone(crossDayCandidates(id, true)) }, error: null };
       }
 
       case 'task_entry_catalog': {
@@ -2971,6 +3089,7 @@ export function createRehearsalSupabaseClient(options?: {
 
       case 'task_entry_add': {
         const command = args.p_command as {
+          syncBoothToEventDays?: string[];
           boothId: string;
           joinedBoothId?: string;
           boothName?: string;
@@ -3011,7 +3130,8 @@ export function createRehearsalSupabaseClient(options?: {
           eventBoothId = physicalInfo.joinedBooth?.id ?? generateUuid();
         }
         const previous = joinedBoothIds ? physicalInfo.joinedBooth : physicalInfo;
-        const addedImages = (command.boothNote?.images ?? []).map((path, i) => ({ path, url: '', alt: `品书图 ${i + 1}` }));
+        const addedImages = [...new Set(command.boothNote?.images ?? [])].filter(path =>
+          !previous?.catalogImages?.some(image => image.path === path)).map((path, i) => ({ path, url: '', alt: `品书图 ${i + 1}` }));
         const boothInfoUrl = command.boothInfoUrl === undefined ? previous?.boothInfoUrl ?? null : command.boothInfoUrl;
         const shared = {
           boothName: command.boothName ?? previous?.boothName ?? null, boothInfoUrl, boothURL: boothInfoUrl,
@@ -3033,7 +3153,7 @@ export function createRehearsalSupabaseClient(options?: {
             eventMapId: targetHall.mapId,
             eventBoothId,
             ...(joinedBoothIds ? { joinedBoothIds, joinedBoothCodes } : {}),
-            day: 1,
+            day: meta.eventDays.indexOf(targetHall.eventDay) + 1,
             eventDay: targetHall.eventDay,
             venueName: targetHall.venueName,
             hallName: targetHall.hallName,
@@ -3070,13 +3190,14 @@ export function createRehearsalSupabaseClient(options?: {
         }
         bumpFieldData('task_entry_add');
         appendActivity('task_entry_add', 'created', createdIds.map(id => ({ taskId: id, boothCode, eventDay: targetHall.eventDay })));
-        persist();
-        return { data: { taskIds: createdIds }, error: null };
+        return finishBoothWrite({ taskIds: createdIds, revision: String(state.revision),
+          ...syncBoothDays(state.tasks.at(-1)!, command.syncBoothToEventDays) });
       }
 
       case 'task_booth_edit':
       case 'task_booth_edit_with_order_images': {
         const command = args.p_command as {
+          syncBoothToEventDays?: string[];
           boothId: string;
           boothName?: string | null;
           boothInfoUrl?: string | null;
@@ -3128,9 +3249,10 @@ export function createRehearsalSupabaseClient(options?: {
           task.taskVersion = ts.version;
           updatedTaskIds.push(task.taskId);
         }
+        const source = state.tasks.find(t => t.eventBoothId === command.boothId);
         bumpFieldData('task_booth_edit');
-        persist();
-        return { data: { revision: String(state.revision), taskIds: updatedTaskIds }, error: null };
+        return finishBoothWrite({ revision: String(state.revision), taskIds: updatedTaskIds,
+          ...(source && syncBoothDays(source, command.syncBoothToEventDays)) });
       }
 
       case 'field_task_location_command': {
@@ -3423,9 +3545,12 @@ export function createRehearsalSupabaseClient(options?: {
         const storageKey = `${bucket}/${path}`;
         const cached = blobCache.get(storageKey);
         if (cached) return { data: cached, error: null };
+        const fixture = fixtureMedia.get(storageKey);
         const persisted = state.storageFiles[storageKey];
-        if (persisted) {
-          const blob = decodeDataUrlToBlob(persisted.dataUrl, persisted.contentType);
+        if (fixture || persisted) {
+          const blob = fixture?.startsWith('blob:') ? await (await fetch(fixture)).blob()
+            : fixture ? decodeDataUrlToBlob(fixture.replace(';charset=utf-8,', ','), 'image/svg+xml')
+              : decodeDataUrlToBlob(persisted.dataUrl, persisted.contentType);
           blobCache.set(storageKey, blob);
           return { data: blob, error: null };
         }
@@ -3435,10 +3560,8 @@ export function createRehearsalSupabaseClient(options?: {
         syncFromStorage();
         const rows = paths.map(path => {
           const storageKey = `${bucket}/${path}`;
-          const persisted = state.storageFiles[storageKey];
-          if (persisted) {
-            return { path, signedUrl: persisted.dataUrl, error: null };
-          }
+          const signedUrl = state.storageFiles[storageKey]?.dataUrl ?? fixtureMedia.get(storageKey);
+          if (signedUrl) return { path, signedUrl, error: null };
           const cached = blobCache.get(storageKey);
           if (cached && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
             return { path, signedUrl: URL.createObjectURL(cached), error: null };

@@ -87,6 +87,8 @@ export type TaskEntryDraft = {
   priority: DemandPriority;
   boothNote?: { text: string; version: string | null };
   catalogImages?: File[];
+  existingCatalogImagePaths?: string[];
+  syncBoothToEventDays?: string[];
   catalogImagesHd?: boolean;
   orderNote?: { text: string; images: File[]; hd?: boolean };
   items: {
@@ -107,7 +109,7 @@ type EntryAttempt = {
   id: string;
   signature: string;
   uploads: Upload[];
-  command: Omit<TaskEntryDraft, 'items' | 'boothNote' | 'catalogImages' | 'orderNote'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
+  command: Omit<TaskEntryDraft, 'items' | 'boothNote' | 'catalogImages' | 'existingCatalogImagePaths' | 'orderNote'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
 };
 
 export class TaskEntryConflictError extends Error {}
@@ -121,7 +123,19 @@ type SparseHall = Omit<TaskEntryHall, 'booths' | 'numbering'> & {
   activeBooths: Omit<TaskEntryBooth, 'code' | 'prefix' | 'number' | 'suffix' | 'cellId'>[];
 };
 export type SparseTaskEntryCatalog = Omit<TaskEntryCatalog, 'halls'> & { halls: SparseHall[] };
-export type TaskEntryBoothMeta = { revision: string; mapId: string; day: string | null; booth: TaskEntryBooth };
+export type CrossDayBoothCandidate = Pick<TaskEntryBooth, 'code' | 'boothName' | 'boothInfoUrl' | 'boothURL' | 'catalogImages' | 'existingProducts'> & {
+  day: string; mapId: string; boothId: string; note?: BoothTaskNote | null; boothCodes?: string[] | null;
+};
+export type TaskEntryBoothMeta = {
+  revision: string; mapId: string; day: string | null; booth: TaskEntryBooth;
+  crossDayBooths?: CrossDayBoothCandidate[]; crossDayJoinedBooths?: CrossDayBoothCandidate[];
+};
+export type BoothSyncResult = { syncedDays: string[]; skippedSyncDays: string[] };
+export function syncResultMessage(result?: BoothSyncResult) {
+  if (!result) return '';
+  return [result.syncedDays.length ? '已同步 ' + result.syncedDays.join('、') : '',
+    result.skippedSyncDays.length ? '已跳过 ' + result.skippedSyncDays.join('、') : ''].filter(Boolean).join('，');
+}
 
 class MissingCatalogRpc extends Error {}
 
@@ -541,10 +555,10 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   function prepare(draft: TaskEntryDraft): EntryAttempt {
-    const { items: draftItems, boothNote, catalogImages, catalogImagesHd: _catalogImagesHd, orderNote, expectedBoothName, ...entry } = draft;
+    const { items: draftItems, boothNote, catalogImages, existingCatalogImagePaths, catalogImagesHd: _catalogImagesHd, orderNote, expectedBoothName, ...entry } = draft;
     // A refreshed catalog may show the new name before the save receipt arrives.
     // Replay that write with its original expected name and operation ID.
-    const signature = JSON.stringify({ ...entry, items: draftItems, boothNote, catalogImages, orderNote },
+    const signature = JSON.stringify({ ...entry, items: draftItems, boothNote, catalogImages, existingCatalogImagePaths, orderNote },
       (_key, value: unknown) => value instanceof File ? imageId(value) : value);
     if (attempt?.signature === signature) return attempt;
 
@@ -563,11 +577,14 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
         ...(index === 0 && orderNote ? { orderNote: { text: orderNote.text, images: imagePaths(orderNote.images, taskId) } } : {}) };
     });
     const command: EntryAttempt['command'] = { ...entry, expectedBoothName, items };
-    if (boothNote) command.boothNote = { ...boothNote, images: imagePaths(catalogImages ?? [], 'note') };
+    if (boothNote || existingCatalogImagePaths?.length || catalogImages?.length) {
+      command.boothNote = { ...(boothNote ?? { text: '', version: null }),
+        images: [...new Set([...(existingCatalogImagePaths ?? []), ...imagePaths(catalogImages ?? [], 'note')])] };
+    }
     return { id: operationId(), signature, uploads, command };
   }
 
-  return async function save(draft: TaskEntryDraft, signal: AbortSignal): Promise<string[]> {
+  return async function save(draft: TaskEntryDraft, signal: AbortSignal, onSync?: (result: BoothSyncResult) => void): Promise<string[]> {
     function prepareImages(files: File[], profile: DemandImageProfile = 'default', hd?: boolean) {
       return Promise.all(files.map(file => getPrepared(file, signal, profile, { hd })));
     }
@@ -614,6 +631,7 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
         || !data.taskIds.every((id: unknown) => typeof id === 'string')) {
         throw new Error('暂时无法确认保存结果。可保留当前输入重试。');
       }
+      if (Array.isArray(data.syncedDays) && Array.isArray(data.skippedSyncDays)) onSync?.(data);
       return data.taskIds as string[];
     });
     if (attempt === current) {

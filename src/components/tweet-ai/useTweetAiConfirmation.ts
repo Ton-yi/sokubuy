@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useAiCrossDayBooth } from './useAiCrossDayBooth.ts';
 import { normalizeBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import type { TweetAiBoothMatch, TweetAiCropBox } from '../../lib/tweet-ai-autofill.ts';
 import { resolveCatalogUploadCheckboxState } from '../../lib/tweet-ai-cropper.ts';
@@ -138,6 +139,9 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     };
   }, [boothContext, availableHalls, draftEventDay, draftHallId, draftHallName, draftBoothCode, parseMeta]);
 
+  const crossDay = useAiCrossDayBooth(boothContext?.crossDay, parseMeta, resolvedBoothState.boothMatch,
+    draftEventDay, draftHallId, session.draft);
+  const syncBoothToEventDays = crossDay.controls.selected;
   const activeCatalogImages = useMemo(
     () => sourceImages.filter(img => !img.removed),
     [sourceImages],
@@ -355,6 +359,8 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
 
     const uploadCatalog = catalogCheckboxState.checked && activeCatalogImages.length > 0;
     const payload: TweetAiApplyPayload = {
+      ...(syncBoothToEventDays.length ? { syncBoothToEventDays } : {}),
+      ...(crossDay.source ? { crossDaySource: crossDay.source } : {}),
       eventDay: draftEventDay,
       hallId: draftHallId || null,
       hallName: resolvedHall?.name ?? draftHallName ?? null,
@@ -382,7 +388,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
   };
 
   return {
-    availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
+    crossDay, availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
     activeCatalogImages, effectiveAllowCatalogUpload, catalogCheckboxState, catalogDisabledHint,
     removeCatalogSourceImage, restoreAllCatalogSourceImages, updateProductRow, removeProductCrop,
     handleAddManualProductRow, handleToggleAllProducts, cropModalProduct, cropModalSourceImages,

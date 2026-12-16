@@ -12,7 +12,8 @@ import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { catalogLookupIndex } from '../lib/task-entry-booth.ts';
-import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
+import type { CrossDayBoothCandidate, TaskEntryBooth, TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
+import { CrossDayBoothSyncControls, reusablePaths, useCrossDayBooths } from './CrossDayBoothSyncControls.tsx';
 import { customerNameKey, readLastSelectedCustomerName, sortCustomerCandidates, writeLastSelectedCustomerName, type CustomerSelectionScope } from '../lib/customer-selection-memory.ts';
 import { taskEntryAmount } from '../lib/task-management-stage-8l.ts';
 import { isTaskEntryDraftDirty } from '../lib/task-management-ux.ts';
@@ -92,7 +93,10 @@ export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: s
 
 type DraftImage = { id: number; file: File };
 type Product = { id: number; name: string; price: string; quantity: string; cap: string; productImages: DraftImage[]; productImagesHd?: boolean };
-type BoothDraft = { text: string; original: string; catalogImages: DraftImage[]; catalogImagesHd?: boolean; version: string | null };
+type BoothDraft = {
+  text: string; original: string; catalogImages: DraftImage[]; catalogImagesHd?: boolean; version: string | null;
+  existingCatalogImagePaths?: string[]; syncBoothToEventDays?: string[]; products?: BoothExistingProductSource[];
+};
 type BoothUrlDraft = { value: string | null; original: string | null; raw: string; invalid: boolean };
 type SavedBanner = { id: number; text: string; count: number };
 
@@ -235,18 +239,30 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
   const singleHall = halls.length === 1 && hall ? hall : undefined;
   const singleHallLabel = singleHall ? (singleHall.venueName ? `${singleHall.venueName} · ${singleHall.name}` : singleHall.name) : '';
   const firstBooth = initialLocation?.booth;
+  const [point, setPoint] = useState<{ catalog: TaskEntryCatalog; booth: TaskEntryBooth }>();
+  const [boothDrafts, setBoothDrafts] = useState<Record<string, BoothDraft>>({});
   const boothField = useTaskBoothInput(hall?.booths, {
     code: initialJoinedBoothCode ?? firstBooth?.code,
     boothId: initialBoothId,
     partnerId: initialJoinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
-  }, undefined, hall?.numbering);
+  }, undefined, hall?.numbering, point?.catalog === catalog ? point.booth : undefined);
   const { booth, joined: joinedMatch, selected: selectedBooth, boothName, existingBoothName,
     nameChangeUnconfirmed, locationError: boothLocationError, nameError: boothNameError, error: boothWarning } = boothField;
   const boothValid = Boolean(booth && !boothLocationError);
+  const crossDay = useCrossDayBooths({ scope, halls: catalog.halls, lockedDays }, {
+    day, hallId, boothId: boothValid ? booth?.id : undefined, joined: !!joinedMatch, partnerCode: joinedMatch?.right.code,
+  });
+  useEffect(() => {
+    if (crossDay.point) setPoint({ catalog, booth: crossDay.point.booth });
+  }, [crossDay.point]);
   const boothNote = selectedBooth?.note;
   const catalogImages = selectedBooth?.catalogImages ?? boothNote?.images ?? [];
-  const boothUploadCount = boothNote?.images?.length ?? 0;
+
   const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
+  const previousDraft = boothNoteKey ? boothDrafts[boothNoteKey] : undefined;
+  const existingCatalogImagePaths = previousDraft?.existingCatalogImagePaths?.filter(path => !catalogImages.some(i => i.path === path)) ?? [];
+  const syncBoothToEventDays = previousDraft?.syncBoothToEventDays?.filter(d => crossDay.days.includes(d)) ?? [];
+  const boothUploadCount = (boothNote?.images?.length ?? 0) + existingCatalogImagePaths.length;
   const existingBoothInfoUrl = resolveBoothInfoUrl(selectedBooth);
   const boothExistingProducts = useMemo(() => {
     if (!booth || boothLocationError) return [];
@@ -256,8 +272,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
       joinedBoothId: joinedMatch?.left.joinedBooth?.id,
       partnerBoothId: joinedMatch?.right.id,
     }) ?? [];
-    return mergeBoothExistingProducts({ catalogProducts: [...catalogItems, ...extraItems] });
-  }, [booth, boothLocationError, selectedBooth?.existingProducts, getExtraBoothProducts, joinedMatch?.left.joinedBooth?.id, joinedMatch?.right.id]);
+    return mergeBoothExistingProducts({ catalogProducts: [...catalogItems, ...extraItems, ...(previousDraft?.products ?? [])] });
+  }, [booth, boothLocationError, selectedBooth?.existingProducts, getExtraBoothProducts, joinedMatch?.left.joinedBooth?.id, joinedMatch?.right.id, previousDraft?.products]);
   const [orderNote, setOrderNote] = useState('');
   const [orderNoteImagesHd, setOrderNoteImagesHd] = useState(false);
   const [orderPictures, setOrderPictures] = useState<DraftImage[]>([]);
@@ -284,7 +300,6 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
   const [selectedPriority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
   const options = allowedPrioritiesForEventMode(priorityMode);
   const priority = options.includes(selectedPriority) ? selectedPriority : 'normal';
-  const [boothDrafts, setBoothDrafts] = useState<Record<string, BoothDraft>>({});
   const [boothUrlDrafts, setBoothUrlDrafts] = useState<Record<string, BoothUrlDraft>>({});
   const [urlPulseKey, setUrlPulseKey] = useState(0);
   const [urlAnnouncement, setUrlAnnouncement] = useState('');
@@ -333,6 +348,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     scope?.client ? { kind: 'member', teamId: scope.teamId, eventId: scope.eventId } : null
   ), [scope?.client, scope?.teamId, scope?.eventId]);
   const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
+    crossDay: { scope, halls: catalog.halls, lockedDays, ensureDay: onEnsureDayLoaded },
     days: catalog.days,
     halls: catalog.halls.map(item => ({
       id: item.id,
@@ -343,7 +359,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     })),
     resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) =>
       resolveCatalogBoothStateForAi(catalog.halls, query),
-  }), [catalog]);
+  }), [catalog, scope, lockedDays, onEnsureDayLoaded]);
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
   const rankedCustomers = useMemo(() => sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer),
     [catalog.customers, customerTaskCounts, lastSelectedCustomer]);
@@ -359,8 +375,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     && !activePinnedCustomerId
     && !quickCustomers.some(name => customerNameKey(name) === customerKey)
     && !rankedCustomers.some(name => customerNameKey(name) === customerKey);
-  const previousDraft = boothNoteKey ? boothDrafts[boothNoteKey] : undefined;
-  const changedBooth = !!previousDraft && (previousDraft.text.trim() !== previousDraft.original.trim() || previousDraft.catalogImages.length > 0);
+  const changedBooth = !!previousDraft && (previousDraft.text.trim() !== previousDraft.original.trim()
+    || previousDraft.catalogImages.length > 0 || existingCatalogImagePaths.length > 0);
   const sameNoteVersion = previousDraft?.version === (boothNote?.version ?? null);
   const boothDraft = changedBooth || sameNoteVersion ? previousDraft : undefined;
   const noteConflict = changedBooth && !sameNoteVersion;
@@ -380,7 +396,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
   const quickTriggerUrl = detectedQuickSourceUrl && detectedQuickSourceUrl !== dismissedTriggerUrl
     ? detectedQuickSourceUrl
     : null;
-  const hasDraft = Boolean(boothNameError) || Boolean(currentBoothUrlError) || isTaskEntryDraftDirty({
+  const hasDraft = Object.values(boothDrafts).some(d => d.existingCatalogImagePaths?.length || d.syncBoothToEventDays?.length)
+    || Boolean(boothNameError) || Boolean(currentBoothUrlError) || isTaskEntryDraftDirty({
     customer,
     baselineCustomer,
     products,
@@ -553,7 +570,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
       const draftKey = targetKey;
       const baseNoteText = targetExistingNoteText;
       const baseNoteVersion = targetExistingNoteVersion;
-      if (payload.boothNotice?.trim() || validCatalogFiles.length > 0) {
+      if (payload.boothNotice?.trim() || validCatalogFiles.length > 0 || payload.syncBoothToEventDays?.length || payload.crossDaySource) {
         // AI 带入摊位备注或品书图时展开摊位备注区供核对，但不抢焦点。
         setBoothNoteExpanded(true);
         setBoothDrafts(previous => {
@@ -565,6 +582,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
             version: baseNoteVersion,
           };
           const nextText = mergeBoothNoticeIntoNote(currentDraft.text, payload.boothNotice);
+          const paths = [...new Set([...(currentDraft.existingCatalogImagePaths ?? []), ...reusablePaths(payload.crossDaySource)])];
           const remaining = Math.max(0, maxImages - targetCatalogUploadCount - currentDraft.catalogImages.length);
           const addedCatalogImages: DraftImage[] = validCatalogFiles
             .slice(0, remaining)
@@ -574,6 +592,9 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
             [draftKey]: {
               ...currentDraft,
               text: nextText,
+              existingCatalogImagePaths: paths,
+              products: payload.crossDaySource?.existingProducts ?? currentDraft.products,
+              syncBoothToEventDays: payload.syncBoothToEventDays ?? currentDraft.syncBoothToEventDays,
               catalogImages: addedCatalogImages.length
                 ? [...currentDraft.catalogImages, ...addedCatalogImages]
                 : currentDraft.catalogImages,
@@ -703,7 +724,19 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     });
   }
 
-  function updateBoothDraft(changes: Partial<Pick<BoothDraft, 'text' | 'catalogImages' | 'catalogImagesHd'>>) {
+  function applyCandidate(candidate: CrossDayBoothCandidate) {
+    if (candidate.boothName) boothField.setCircleName(candidate.boothName);
+    const url = candidate.boothInfoUrl || candidate.boothURL;
+    if (url) handleBoothUrlRawChange(url);
+    const paths = [...new Set([...existingCatalogImagePaths, ...reusablePaths(candidate)])];
+    updateBoothDraft({
+      text: candidate.note?.text || boothDraft?.text || boothNote?.text || '',
+      existingCatalogImagePaths: paths, products: candidate.existingProducts,
+    });
+    setBoothNoteExpanded(true);
+  }
+
+  function updateBoothDraft(changes: Partial<BoothDraft>) {
     if (!boothNoteKey || boothLocationError) return;
     const base = boothNote?.text ?? '';
     setBoothDrafts(previous => ({ ...previous, [boothNoteKey]: {
@@ -771,7 +804,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     if (currentBoothUrlError) { setUrlExpanded(true); setError(currentBoothUrlError); return; }
     if (!customer.trim()) { setError('请填写客户名。'); return; }
     if (noteConflict) { setError('摊位资料有更新，请核对后继续。'); return; }
-    if (boothDraft?.catalogImages.length && boothUploadCount + boothDraft.catalogImages.length > maxImages) {
+    if (boothUploadCount + (boothDraft?.catalogImages.length ?? 0) > maxImages) {
       setError(`品书图最多可保存 ${maxImages} 张，请移除多余的待上传图片。`);
       return;
     }
@@ -799,6 +832,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
         ...(boothUrlChanged ? { boothInfoUrl: boothUrlDraft!.value } : {}),
         ...(activeCustomerId ? { customerId: activeCustomerId } : {}),
         customerName: savedCustomer, priority, boothNote: draftNote,
+        ...(existingCatalogImagePaths.length ? { existingCatalogImagePaths } : {}),
+        ...(syncBoothToEventDays.length ? { syncBoothToEventDays } : {}),
         ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), hd: orderNoteImagesHd, images: orderPictures.map(image => image.file) } } : {}),
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages, catalogImagesHd: boothDraft?.catalogImagesHd ?? true } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
@@ -1072,17 +1107,21 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
         afterUrlSlot={tweetQuickTrigger}
         scene={mobileSheet.scene}
       />
+      {boothValid && !unavailable && <CrossDayBoothSyncControls {...crossDay} disabled={busy}
+        selected={syncBoothToEventDays} onChange={days => updateBoothDraft({ syncBoothToEventDays: days })}
+        onUse={applyCandidate} />}
       <BoothSharedNoteDrawer
         scope={scope?.client ? { client: scope.client, teamId: scope.teamId, eventId: scope.eventId, userId: scope.userId } : null}
         boothValid={boothValid}
         unselectedHint="选摊位后可查看或补充同摊备注与品书图"
         editable={boothValid && !unavailable}
-        canRemoveExisting={false}
+        canRemoveExisting={key => existingCatalogImagePaths.includes(key)}
+        onRemoveExistingImage={key => updateBoothDraft({ existingCatalogImagePaths: existingCatalogImagePaths.filter(path => path !== key) })}
         disabled={busy || !catalog.canAdd || locked}
         noteId={notesId}
         noteText={boothNoteText}
         onNoteTextChange={text => updateBoothDraft({ text })}
-        existingImages={catalogImages}
+        existingImages={[...catalogImages, ...existingCatalogImagePaths.map(path => ({ path, url: '', alt: '已引用品书图' }))]}
         pendingImages={pendingCatalogImages}
         onAddImages={addCatalogImages}
         onRemovePendingImage={id => updateBoothDraft({ catalogImages: boothDraft?.catalogImages.filter(image => image.id !== id) ?? [] })}

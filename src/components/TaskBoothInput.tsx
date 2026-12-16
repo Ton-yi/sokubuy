@@ -114,7 +114,8 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
   </div>;
 }
 
-export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}, numbering?: NumberingRule) {
+export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}, numbering?: NumberingRule,
+  current?: TaskEntryBooth) {
   const [enteredValue, setValue] = useState(initial.code);
   const [chosen, setChosen] = useState(() => initial.boothId ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
   const [customCircleName, setCustomCircleName] = useState<{ key: string; value: string }>();
@@ -126,7 +127,8 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   const joined = pair && (!chosen || (pair.left.id === chosen.id && (!chosen.partnerId || pair.right.id === chosen.partnerId)))
     ? pair : undefined;
   const booth = joinedRequested ? joined?.left : chosen ? hallBoothIndex(booths).byId.get(chosen.id) : match;
-  const selected = joined ? joined.left.joinedBooth : booth;
+  const point = current && current.id === booth?.id ? current : booth;
+  const selected = joined ? point?.joinedBooth : point;
   const code = joined?.code ?? booth?.code ?? input.code.trim();
   const boothKey = joined ? `${joined.left.id}/${joined.right.id}` : booth?.id ?? '';
   const activeCustomCircle = boothKey && customCircleName?.key === boothKey ? customCircleName.value : undefined;

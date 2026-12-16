@@ -1,4 +1,6 @@
 import { TweetAiCatalogImages } from './tweet-ai/TweetAiCatalogImages.tsx';
+import { CrossDayBoothSyncControls } from './CrossDayBoothSyncControls.tsx';
+import { useAiCrossDayBooth } from './tweet-ai/useAiCrossDayBooth.ts';
 import { TweetAiBoothNoteField } from './tweet-ai/TweetAiBoothNoteField.tsx';
 import {
   useCallback,
@@ -535,6 +537,9 @@ export function TweetAiConfirmModal({
     };
   }, [boothContext, availableHalls, draftEventDay, draftHallId, draftHallName, draftBoothCode, parseMeta]);
 
+  const crossDay = useAiCrossDayBooth(boothContext?.crossDay, open ? parseMeta : null, resolvedBoothState.boothMatch,
+    draftEventDay, draftHallId, { setDraftCircleName, setDraftBoothInfoUrl, setDraftBoothNotice, setIncludeBoothNotice, setCatalogUploadPref });
+  const syncBoothToEventDays = crossDay.controls.selected;
   const activeCatalogImages = useMemo(
     () => sourceImages.filter(img => !img.removed),
     [sourceImages],
@@ -751,6 +756,8 @@ export function TweetAiConfirmModal({
 
     const uploadCatalog = catalogCheckboxState.checked && activeCatalogImages.length > 0;
     const payload: TweetAiApplyPayload = {
+      ...(syncBoothToEventDays.length ? { syncBoothToEventDays } : {}),
+      ...(crossDay.source ? { crossDaySource: crossDay.source } : {}),
       eventDay: draftEventDay,
       hallId: effectiveHallId,
       hallName: effectiveHallName,
@@ -957,6 +964,8 @@ export function TweetAiConfirmModal({
             )}
           </div>
 
+          <CrossDayBoothSyncControls {...crossDay.controls} disabled={disabled || applying} />
+          <datalist id={crossDay.listId}>{crossDay.products.map(p => <option key={p.name} value={p.name} />)}</datalist>
           {/* Catalog Source Images */}
           {(sourceImages.length > 0 || resolvedBoothState.targetHasCatalogImages) && (
             <div className="tweet-ai-confirm-section">
@@ -1129,6 +1138,7 @@ export function TweetAiConfirmModal({
                           <input
                             type="text"
                             className="tweet-ai-product-name-input"
+                            list={crossDay.products.length ? crossDay.listId : undefined}
                             value={row.name}
                             maxLength={200}
                             disabled={disabled || applying}

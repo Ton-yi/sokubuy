@@ -26,6 +26,8 @@ import TweetAiAutofillPanel, {
   type TweetAiApplyPayload,
   type TweetAiBoothContext,
 } from './TweetAiAutofillPanel.tsx';
+import { CrossDayBoothSyncControls, reusablePaths, useCrossDayBooths } from './CrossDayBoothSyncControls.tsx';
+import type { CrossDayBoothCandidate, TaskEntryHall } from '../lib/task-entry.ts';
 import './booth-management-editor.css';
 
 type Props = {
@@ -33,6 +35,7 @@ type Props = {
   aiBoothNoteEnabled?: boolean;
   scope: TaskManagementScope;
   tasks: readonly ManagedTask[];
+  halls?: readonly TaskEntryHall[];
   revision: string;
   writable: boolean;
   /** 本摊位目录侧已登记的现有商品（通常来自活动摊位目录），与当前编辑中的任务条目合并作为商品名下拉候选。 */
@@ -57,6 +60,8 @@ type Values = {
   boothInfoUrl: string;
   boothNote: string;
   catalogImages: ManagementPicture[];
+  syncBoothToEventDays?: string[];
+  crossDayProducts?: BoothExistingProductSource[];
   /** 新增品书图是否高清上传（默认 true）；仅在品书图有变动时随草稿发送。 */
   catalogImagesHd?: boolean;
   customers: Record<string, CustomerValues>;
@@ -71,6 +76,8 @@ const statusLabels = Object.fromEntries(purchaseFilters) as Record<PurchaseFilte
 const yenFormatter = new Intl.NumberFormat('ja-JP');
 const maxCatalogImages = 10;
 const catalogImageKey = (image: FieldDemandImage) => image.path || image.url;
+const countsTowardCatalogLimit = (image: ManagementPicture) => typeof image !== 'string'
+  || image.startsWith('portal/') || (!image.includes('://') && image.split('/')[3] === 'note');
 
 function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   const first = tasks[0]?.row;
@@ -127,6 +134,9 @@ function evaluateChanges({ base, values }: Editing, revision: string, priorityMo
     }
     if (values.boothNote !== before.boothNote) draft.boothNote = { text: values.boothNote };
     if (!sameManagementPictures(values.catalogImages, before.catalogImages)) {
+      if (values.catalogImages.filter(countsTowardCatalogLimit).length > maxCatalogImages) {
+        return { invalid: `品书图最多 ${maxCatalogImages} 张，请移除多余的图片。` };
+      }
       draft.catalogImages = values.catalogImages;
       // createBoothManagementWriter 会在发送 RPC 前剥离此字段并用于压缩配置。
       draft.catalogImagesHd = values.catalogImagesHd ?? true;
@@ -173,7 +183,8 @@ function evaluateChanges({ base, values }: Editing, revision: string, priorityMo
   }
   if (items.length > 200) return { invalid: '一次最多修改 200 项需求，请分次保存。' };
   if (items.length) draft.items = items;
-  const hasBoothChange = draft.boothName !== undefined || draft.boothInfoUrl !== undefined || draft.boothNote || draft.catalogImages || draft.items;
+  if (values.syncBoothToEventDays?.length) draft.syncBoothToEventDays = values.syncBoothToEventDays;
+  const hasBoothChange = draft.boothName !== undefined || draft.boothInfoUrl !== undefined || draft.boothNote || draft.catalogImages || draft.items || draft.syncBoothToEventDays;
   return { draft: hasBoothChange ? draft : undefined };
 }
 
@@ -243,7 +254,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProd
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, scope, tasks, halls, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
   const circleInputId = useId();
   const notesId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
@@ -300,13 +311,17 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   const first = base.tasks[0]?.row;
   const stale = !!editing && editing.base.signature !== latest.signature;
   const canEdit = writable && !base.tasks.some(({ state }) => state.settlementFrozen);
+  const lockedTarget = { day: first?.eventDay, hallId: halls?.find(h => h.mapId === first?.eventMapId)?.id,
+    boothId: first?.eventBoothId, joined: !!first?.joinedBoothIds, partnerCode: first?.joinedBoothCodes?.[1] };
+  const crossDay = useCrossDayBooths({ scope, halls, lockedDays }, lockedTarget);
+  const syncBoothToEventDays = values.syncBoothToEventDays?.filter(d => crossDay.days.includes(d)) ?? [];
   let draft: BoothManagementDraft | undefined;
   let invalid = '';
   let invalidTaskId: string | undefined;
   let invalidCustomerGroupId: string | undefined;
   let invalidBoothUrl = false;
   if (editing) {
-    const result = evaluateChanges(editing, revision, priorityMode);
+    const result = evaluateChanges({ ...editing, values: { ...values, syncBoothToEventDays } }, revision, priorityMode);
     draft = result.draft;
     invalid = result.invalid ?? '';
     invalidTaskId = result.invalidTaskId;
@@ -336,12 +351,12 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     const map = new Map<string, BoothExistingProduct[]>();
     for (const task of base.tasks) {
       map.set(task.row.taskId, mergeBoothExistingProducts({
-        catalogProducts,
+        catalogProducts: [...(catalogProducts ?? []), ...(values.crossDayProducts ?? [])],
         rows: taskProductRows.filter(row => row.taskId !== task.row.taskId),
       }));
     }
     return map;
-  }, [catalogProducts, base.tasks, taskProductRows]);
+  }, [catalogProducts, base.tasks, taskProductRows, values.crossDayProducts]);
 
   function update(change: (values: Values) => Values) {
     if (!canEdit || busy || stale || conflict) return;
@@ -432,6 +447,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   const lockedLocationLabel = [first.boothCode || '未匹配摊位', first.venueName, first.hallName].filter(Boolean).join(' · ');
   const aiBoothContext: TweetAiBoothContext = {
     lockLocation: true,
+    crossDay: { scope, halls, lockedDays, lockedTarget },
     lockedLocationLabel,
     lockedHasCatalogImages: values.catalogImages.length > 0,
   };
@@ -454,15 +470,14 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   }
 
   // ── 同摊备注／品书图 ──
-  const originalCatalogImages = taskCatalogImages(first);
+  const savedCatalogImages = taskCatalogImages(first);
+  const originalCatalogImages = [...savedCatalogImages, ...values.catalogImages.flatMap(value =>
+    typeof value === 'string' && !savedCatalogImages.some(i => managementImageValue(i) === value)
+      ? [{ path: value, url: '', alt: '已引用品书图' }] : [])];
   const existingCatalogImages = originalCatalogImages.filter(image => values.catalogImages.includes(managementImageValue(image)));
   const pendingCatalogImages: PendingCatalogImage[] = values.catalogImages
     .filter((image): image is File => typeof image !== 'string')
     .map(file => ({ id: pendingImageId(file), file }));
-  /** 仅计当前活动 `note` 路径的已存图与待上传文件，沿用原 10 张上限规则。 */
-  const countsTowardCatalogLimit = (image: ManagementPicture) => typeof image !== 'string'
-    || (image.startsWith(`${scope.teamId}/${scope.eventId}/`) && image.split('/')[3] === 'note');
-
   function pendingImageId(file: File) {
     let id = pendingImageIds.current.get(file);
     if (id === undefined) {
@@ -521,6 +536,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       ...(includeBoothMetadata
         ? {}
         : {
+            crossDaySource: undefined,
+            syncBoothToEventDays: undefined,
             circleName: null,
             boothInfoUrl: null,
             boothNotice: null,
@@ -528,6 +545,15 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
             uploadCatalogImages: false,
           }),
     });
+  }
+
+  function applyCandidate(candidate: CrossDayBoothCandidate) {
+    update(previous => ({ ...previous, boothName: candidate.boothName || previous.boothName,
+      boothInfoUrl: candidate.boothInfoUrl || candidate.boothURL || previous.boothInfoUrl,
+      boothNote: candidate.note?.text || previous.boothNote, crossDayProducts: candidate.existingProducts,
+      catalogImages: [...new Set([...previous.catalogImages, ...reusablePaths(candidate)])],
+    }));
+    setBoothNoteExpanded(true);
   }
 
   function handleAiApply(payload: TweetAiApplyPayload) {
@@ -544,7 +570,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       maxCatalogImages,
       validateFile: checkDemandImageInput,
     });
-    if (result.changed) {
+    const changed = result.changed || !!payload.crossDaySource || !!payload.syncBoothToEventDays?.length;
+    if (changed) {
       const precompress = catalogDemandImageOptions(values.catalogImagesHd ?? true);
       for (const image of result.next.catalogImages) {
         if (typeof image !== 'string' && !values.catalogImages.includes(image)) {
@@ -556,14 +583,16 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         boothName: result.next.boothName,
         boothInfoUrl: result.next.boothInfoUrl,
         boothNote: result.next.boothNote,
-        catalogImages: result.next.catalogImages,
+        catalogImages: [...new Set([...result.next.catalogImages, ...reusablePaths(payload.crossDaySource)])],
+        crossDayProducts: payload.crossDaySource?.existingProducts ?? previous.crossDayProducts,
+        syncBoothToEventDays: payload.syncBoothToEventDays ?? previous.syncBoothToEventDays,
       }));
-      if (result.next.boothNote !== values.boothNote || !sameManagementPictures(result.next.catalogImages, values.catalogImages)) {
+      if (payload.crossDaySource || result.next.boothNote !== values.boothNote || !sameManagementPictures(result.next.catalogImages, values.catalogImages)) {
         setBoothNoteExpanded(true);
       }
     }
     if (payload.products.length > 0 && onAiAddDemands) {
-      if (!dirty && !result.changed) {
+      if (!dirty && !changed) {
         onAiApplied?.();
         forwardAiDemands(payload, false);
         return;
@@ -572,7 +601,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       onAiApplied?.();
       return;
     }
-    if (result.changed) {
+    if (changed) {
       setAiNotice('已将 AI 识别的摊位资料填入草稿，请核对后点击「保存摊位修改」。');
     } else if (payload.products.length > 0 && !onAiAddDemands) {
       setAiNotice('已核对摊位资料；当前状态暂不支持从此摊位直接追加新需求。');
@@ -718,6 +747,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         scene={mobileSheet.scene}
       />
       {/* 方案 A：摊位备注与品书图共享抽屉条（默认收起） */}
+      {canEdit && <CrossDayBoothSyncControls {...crossDay} disabled={inputsDisabled} selected={syncBoothToEventDays}
+        onChange={days => update(previous => ({ ...previous, syncBoothToEventDays: days }))} onUse={applyCandidate} />}
       <BoothSharedNoteDrawer
         scope={scope}
         boothValid

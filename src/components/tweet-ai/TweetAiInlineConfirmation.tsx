@@ -1,4 +1,5 @@
 import { TweetAiCatalogImages } from './TweetAiCatalogImages.tsx';
+import { CrossDayBoothSyncControls } from '../CrossDayBoothSyncControls.tsx';
 import { TweetAiBoothNoteField } from './TweetAiBoothNoteField.tsx';
 import { AlertTriangle, Check, Info, Lock } from 'lucide-react';
 import { TWEET_AI_MODEL_LABELS, formatTweetAiScrapeSourceLabel } from '../../lib/tweet-ai-autofill.ts';
@@ -24,7 +25,7 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
     draftProducts, setCatalogUploadPref, applyError, setApplyError, applying,
   } = session.draft;
   const {
-    availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
+    crossDay, availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
     activeCatalogImages, catalogCheckboxState, catalogDisabledHint, removeCatalogSourceImage,
     restoreAllCatalogSourceImages, selectedProductRows, croppingCount, handleConfirmApply,
   } = confirmation;
@@ -183,6 +184,10 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
         )}
       </div>
 
+      {crossDay && <>
+        <CrossDayBoothSyncControls {...crossDay.controls} disabled={disabled || applying} />
+        <datalist id={crossDay.listId}>{crossDay.products.map(p => <option key={p.name} value={p.name} />)}</datalist>
+      </>}
       {/* Catalog Source Images Section */}
       {(sourceImages.length > 0 || resolvedBoothState.targetHasCatalogImages) && (
         <div className="tweet-ai-confirm-section">

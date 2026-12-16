@@ -9,6 +9,7 @@ import type { QuickBarScrapeHandoffSeed } from '../../lib/task-ai-quick-bar.ts';
 import type { TweetAiSourceImage } from '../TweetAiCropModal.tsx';
 
 export type TweetAiBoothContext = {
+  crossDay?: import('../CrossDayBoothSyncControls.tsx').CrossDayContext;
   days?: readonly (string | null)[];
   halls?: readonly {
     id: string;
@@ -73,6 +74,8 @@ export type TweetAiConfirmedProduct = {
 };
 
 export type TweetAiApplyPayload = {
+  crossDaySource?: import('../../lib/task-entry.ts').CrossDayBoothCandidate;
+  syncBoothToEventDays?: string[];
   eventDay: string | null;
   hallId: string | null;
   hallName: string | null;
