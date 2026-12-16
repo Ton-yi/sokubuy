@@ -319,9 +319,10 @@ export function useFieldViewport(active: boolean, target?: RefObject<HTMLElement
       parkNavigation = editing ? Boolean(focused.closest('[data-field-park-nav]')) : parkNavigation && Boolean(closing);
       // Never overwrite the pre-keyboard resting height with a keyboard-shrunk frame after blur.
       if (!occlusion || (!editing && !parkNavigation && !keyboardReduced)) resting = visible;
-      // Some browsers finish closing the keyboard with a different toolbar height.
-      // Keep the last few animation frames anchored, then accept the new resting edge.
-      if (!editing && !keyboardReduced && parkNavigation && occlusion && !occlusion.covered && occlusion.offset > 0) {
+      // Some browsers finish closing the keyboard with a different toolbar height (even when
+      // dismissal preserves editor focus, e.g. Android's hide-keyboard button). Keep the last
+      // few animation frames anchored, then accept the new resting edge.
+      if (!keyboardReduced && parkNavigation && occlusion && !occlusion.covered && occlusion.offset > 0) {
         chromeSettled = window.setTimeout(() => { resting = visible; schedule(); }, 200);
       }
       const navigationOffset = parkNavigation ? occlusion?.offset ?? 0 : 0;

@@ -246,9 +246,10 @@ test('C5-3: chat keyboard state latches through blur rebound and freezes compact
   const pageCss = read('src/components/live-field-page.css');
   assert.match(pageStateTsx, /resolveChatKeyboardState/);
   assert.match(viewportTs, /resolveStableCompactViewport/);
-  // Regression guards from blind review: browser chrome height drift (3..95px) after blur must settle
-  // without requiring layoutHeight === rawHeight * scale, and 1000ms reconcile clears latched parkNavigation.
-  assert.match(viewportTs, /!editing && !keyboardReduced && parkNavigation && occlusion && !occlusion\.covered && occlusion\.offset > 0/);
+  // Regression guards from blind review & PR review: browser chrome height drift (3..95px) after
+  // keyboard dismissal (including Android focus-preserved dismiss) must settle without requiring
+  // layoutHeight === rawHeight * scale, and 1000ms reconcile clears latched parkNavigation.
+  assert.match(viewportTs, /!keyboardReduced && parkNavigation && occlusion && !occlusion\.covered && occlusion\.offset > 0/);
   assert.match(viewportTs, /delay === 1000[\s\S]*?parkNavigation = false/);
   // Chat topbar must not animate height/padding on keyboard open/close (prevents vertical jump & flash)
   assert.doesNotMatch(
