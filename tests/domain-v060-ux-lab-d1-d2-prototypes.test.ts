@@ -386,6 +386,14 @@ test('D2 dual-aspect banner crop engine preserves exact 16:9 and 9:16 ratios ins
       assert.match(css.topPct, /^-?\d+(\.\d+)?%$/);
     }
   }
+
+  // Panoramic source (4000x1000) shrunk to 20% portrait crop has width 0.028125 (< 0.05);
+  // CSS projection must preserve exact width instead of clamping at 5%.
+  const pano = { width: 4000, height: 1000 };
+  const panoPortraitMin = crop.createDefaultNormCrop(pano, crop.PORTRAIT_ASPECT, 0.2);
+  assert.ok(panoPortraitMin.width < 0.05 && panoPortraitMin.width > 0.02);
+  const panoCss = crop.cropToCssImageTransform(panoPortraitMin);
+  assert.ok(Number.parseFloat(panoCss.widthPct) > 3500, `expected > 3500% widthPct for narrow panoramic crop, got ${panoCss.widthPct}`);
 });
 
 /* ============================================================================

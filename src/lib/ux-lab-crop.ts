@@ -150,9 +150,11 @@ export function scaleNormCropCentered(
  * Projects a normalized crop rect into absolute CSS percentages for an `<img>` or artwork
  * element placed inside an `overflow: hidden` container matching the crop's aspect ratio.
  */
+const MIN_CSS_CROP_EPS = 1e-4;
+
 export function cropToCssImageTransform(rect: NormCropRect): CssImageCropTransform {
-  const w = clamp(Number.isFinite(rect.width) ? rect.width : 1, 0.05, 1);
-  const h = clamp(Number.isFinite(rect.height) ? rect.height : 1, 0.05, 1);
+  const w = clamp(Number.isFinite(rect.width) && rect.width > 0 ? rect.width : 1, MIN_CSS_CROP_EPS, 1);
+  const h = clamp(Number.isFinite(rect.height) && rect.height > 0 ? rect.height : 1, MIN_CSS_CROP_EPS, 1);
   const x = clamp(Number.isFinite(rect.x) ? rect.x : 0, 0, 1 - w);
   const y = clamp(Number.isFinite(rect.y) ? rect.y : 0, 0, 1 - h);
   const fmt = (n: number) => `${normalizeZero(Math.round(n * 1000) / 1000)}%`;
