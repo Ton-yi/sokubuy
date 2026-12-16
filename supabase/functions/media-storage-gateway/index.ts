@@ -14,8 +14,12 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 function scopeFor(bucket: string, path: string) {
   const parts = path.split('/');
   if (bucket === 'stallrun-account-avatars') return { p_team_id: null, p_event_id: null };
-  const [team, event] = bucket === 'stallrun-map-drafts' ? parts.slice(1, 3) : parts;
-  return { p_team_id: uuid.test(team) ? team : null, p_event_id: uuid.test(event) ? event : null };
+  if (bucket === 'stallrun-team-assets') {
+    return { p_team_id: uuid.test(parts[0] ?? '') ? parts[0] : null, p_event_id: null };
+  }
+  const [team, event] = bucket === 'stallrun-map-drafts' || bucket === 'stallrun-personal-note-images'
+    ? parts.slice(1, 3) : parts;
+  return { p_team_id: uuid.test(team ?? '') ? team : null, p_event_id: uuid.test(event ?? '') ? event : null };
 }
 async function readBody(request: Request) {
   const maxBytes = 64 * 1024;

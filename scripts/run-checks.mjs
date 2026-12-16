@@ -39,6 +39,7 @@ const CHECKS = [
   { name: 'check-v050-closing-db', args: ['scripts/check-v050-closing-db.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-v060-event-url-and-dual-banner', args: ['scripts/check-v060-event-url-and-dual-banner.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-v060-activity-folders', args: ['scripts/check-v060-activity-folders.mjs'], needsSnapshot: true, weight: 1 },
+  { name: 'check-v060-personal-event-notes', args: ['scripts/check-v060-personal-event-notes.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-field-route-collinear-style', args: ['scripts/check-field-route-collinear-style.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'test:platform-super-admin', args: ['scripts/check-platform-super-admin.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'test:members', args: ['scripts/check-members.mjs'], needsSnapshot: false, weight: 1 },
