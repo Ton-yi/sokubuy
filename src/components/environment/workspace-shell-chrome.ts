@@ -1,4 +1,4 @@
-import { CalendarDays, LayoutDashboard, MapPin, Palette, Smartphone, UserRound, Users, Zap } from 'lucide-react';
+import { CalendarDays, FolderTree, LayoutDashboard, MapPin, Palette, Smartphone, UserRound, Users, Zap } from 'lucide-react';
 import { activityStatusLabel } from '../../lib/activity-lifecycle.ts';
 import { APPEARANCE_THEME_META, type AppearanceTheme } from '../../lib/appearance.ts';
 import { teamRoleLabels, type EventRow, type TeamRow, type WorkspaceSelection } from '../../lib/workspace-selection.ts';
@@ -351,12 +351,20 @@ export function buildScopeNavigation({
     items: [
       {
         id: 'personal-home',
-        label: '个人档案与目录',
+        label: '个人档案与主页',
         icon: UserRound,
-        badge: events.length > 0 ? `${events.length}场` : undefined,
         active: personalSection === 'home',
         disabled: !canSwitchSection,
         onSelect: () => setPersonalSection('home'),
+      },
+      {
+        id: 'personal-events',
+        label: '全部活动与文件夹',
+        icon: FolderTree,
+        badge: events.length > 0 ? `${events.length}场` : undefined,
+        active: personalSection === 'events',
+        disabled: !canSwitchSection,
+        onSelect: () => setPersonalSection('events'),
       },
       {
         id: 'personal-appearance',

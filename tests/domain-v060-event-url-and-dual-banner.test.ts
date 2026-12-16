@@ -407,11 +407,13 @@ test('UI wiring preserves lazy dual-crop code split, valid HTML card nesting, an
   assert.match(dualDialogSrc, /loadState === 'error'/);
 
   const directorySrc = read('src/components/WorkspaceDirectory.tsx');
-  assert.match(directorySrc, /normalizeEventOfficialUrl\(url\)/);
-  assert.match(directorySrc, /rel="noopener noreferrer"/);
-  assert.match(directorySrc, /workspace-directory-card-hit/);
-  assert.match(directorySrc, /ratio=\{mobileList \? 'portrait' : 'wide'\}/);
-  assert.doesNotMatch(directorySrc, /<button[^>]*className="workspace-directory-card"[^>]*>[\s\S]*?<CardBanner[^>]*officialUrl=/);
+  const cardSrc = read('src/components/directory/DirectoryEventCard.tsx');
+  assert.match(directorySrc, /normalizeEventOfficialUrl\(/);
+  assert.match(cardSrc, /normalizeEventOfficialUrl\(/);
+  assert.match(cardSrc, /rel="noopener noreferrer"/);
+  assert.match(cardSrc, /dir-card-hit/);
+  assert.match(cardSrc, /ratio=\{(?:isList|viewMode === 'list') \? 'portrait' : 'wide'\}/);
+  assert.doesNotMatch(cardSrc, /<button[^>]*className="dir-(?:card|row)"[^>]*>[\s\S]*?officialUrl/);
 
   const envSrc = read('src/components/EnvironmentPage.tsx');
   assert.match(envSrc, /officialUrl=\{pendingEvent\?\.input\.officialUrl \?\? eventOfficialUrl\}/);
