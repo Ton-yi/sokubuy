@@ -25,10 +25,26 @@
   box-shadow:none;
 }
 .field-event-menu__arrow { display:grid; place-items:center; }
-.live-field-page .live-field-search-topbar > .field-event-menu[data-with-heading] { flex:1 1 auto; min-width:0; width:auto; }
+/* The whole event heading is the trigger in both the list and chat topbars; it takes the free
+   row space and truncates beside the search or chat-room slot. */
+.live-field-page .live-field-search-topbar > .field-event-menu[data-with-heading],
+.live-field-page .live-field-chat-topbar > .field-event-menu[data-with-heading] { flex:1 1 auto; min-width:0; width:auto; }
+/* List topbar: a zero basis lets the search expand/collapse interpolate instead of snapping from auto. */
+.live-field-page .live-field-search-topbar > .field-event-menu[data-with-heading] { flex-basis:0%; }
 .field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger {
-  display:flex; align-items:center; gap:clamp(5px,2vw,10px); width:100%; padding:0;
+  display:flex; align-items:center; gap:clamp(5px,2vw,10px); width:100%; min-width:0; padding:0 6px 0 0;
   border:0; border-radius:12px; background:transparent; box-shadow:none; text-align:start;
+  cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+  transition:background-color var(--ui-dur-fast,140ms) var(--ui-ease-snappy,ease),transform 150ms var(--ui-ease-spring,ease);
+}
+@media (hover:hover) {
+  .field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger:hover:not(:disabled) { background:var(--ui-surface-base); }
+}
+.field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger:active:not(:disabled) {
+  background:var(--ui-surface-base); transform:scale(.985);
+}
+.field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger:focus-visible {
+  outline:2px solid var(--ui-accent-ring); outline-offset:2px;
 }
 .field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__arrow {
   flex:0 0 44px; height:44px; border:1px solid var(--ui-border-subtle); border-radius:50%;
@@ -169,7 +185,11 @@
   from { opacity:0; transform:scale(.96); }
   to { opacity:1; transform:scale(1); }
 }
-@media (prefers-reduced-motion:reduce) { .field-event-menu__panel { animation:none; } }
+@media (prefers-reduced-motion:reduce) {
+  .field-event-menu__panel { animation:none; }
+  .field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger { transition:none; }
+  .field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger:active:not(:disabled) { transform:none; }
+}
 
 .field-event-menu__choices-heading {
   display:flex;

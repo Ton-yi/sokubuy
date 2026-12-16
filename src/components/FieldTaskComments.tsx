@@ -20,7 +20,13 @@ import FieldChatAvatar from './FieldChatAvatar.tsx';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import FieldComposerMentionPopup from './FieldComposerMentionPopup.tsx';
 import { useReverseSwipeDismissKeyboard } from './useFieldComposerMotion.ts';
-import { extractClipboardImageFiles, UnifiedChatComposer, type UnifiedComposerPendingImage } from './chat-composer/index.ts';
+import {
+  extractClipboardImageFiles,
+  UnifiedChatComposer,
+  type UnifiedComposerAttachCommand,
+  type UnifiedComposerAttachMeta,
+  type UnifiedComposerPendingImage,
+} from './chat-composer/index.ts';
 import { computeAtButtonInsertion, findComposerQuery, type ComposerQuery } from '../lib/field-composer-motion.ts';
 import {
   createFieldChatBoothIndex, filterFieldChatBooths, resolveFieldChatBooth, type FieldChatBooth,
@@ -62,6 +68,11 @@ type NewCommentMeta = { mentionLabels: readonly string[]; scope: FieldTaskCommen
 type OptimisticCommentPayload = NewCommentMeta & { draft: FieldTaskCommentWrite; rejected?: boolean };
 type OptimisticCommentStore = { entries: OptimisticSendEntry[]; payloads: Map<string, OptimisticCommentPayload> };
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
+const commentAttachMenuActions: readonly UnifiedComposerAttachCommand[] = [
+  { id: 'hd', label: '高清原图', icon: 'hd', picker: 'hd' },
+  { id: 'camera', label: '拍照', icon: 'camera', picker: 'camera' },
+  { id: 'album', label: '相册选图', icon: 'album', picker: 'album' },
+];
 const emptyBooths: readonly FieldChatBooth[] = [];
 const boothChoiceStep = 50;
 const noIds: ReadonlySet<string> = new Set();
@@ -319,7 +330,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
     setBoothIndex(-1);
   }
 
-  function chooseFiles(chosen: readonly File[]) {
+  function chooseFiles(chosen: readonly File[], meta?: UnifiedComposerAttachMeta) {
     if (pending || !chosen.length) return;
     try {
       chosen.forEach(checkFieldChatImageInput);
@@ -327,6 +338,9 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
         setError(`每条评论最多添加 ${FIELD_TASK_COMMENT_MAX_IMAGES} 张图片。`);
         return;
       }
+      // An explicit 高清原图 pick turns HD on; a plain album pick into an empty draft clears a stale toggle.
+      if (meta?.hd === true) setHdImages(true);
+      else if (meta?.hd === false && files.length === 0) setHdImages(false);
       setFiles(current => [...current, ...chosen]);
       setError('');
     } catch (cause) { setError(errorText(cause, '请选择有效的评论图片。')); }
@@ -520,7 +534,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
     disabled={disabled} readOnly={disabled} sending={sending} canSendOverride={canSend}
     sendLabel={sendLabel}
     pendingImages={pendingImages} maxImages={FIELD_TASK_COMMENT_MAX_IMAGES}
-    onAttachFiles={chooseFiles} attachAccept={fieldChatImageInputTypes} attachLabel="添加评论图" attachDisabled={disabled}
+    onAttachFiles={chooseFiles} attachMenuActions={commentAttachMenuActions} attachAccept={fieldChatImageInputTypes} attachLabel="添加评论图" attachDisabled={disabled}
     onMentionTrigger={addAt} mentionDisabled={disabled} mentionLabel="提及成员或展厅"
     onCancel={editing && !pending ? () => { input.current?.blur(); setHdImages(false); onCancel(); } : undefined} cancelLabel="取消"
     keepFocusOnActions

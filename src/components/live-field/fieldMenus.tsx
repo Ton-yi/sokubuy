@@ -153,7 +153,8 @@ export function createFieldMenus(
     routeError: useCloudRoutes ? cloudRoutes.error : undefined,
     onRouteRetry: useCloudRoutes && cloudRoutes.error ? () => void cloudRoutes.refresh() : undefined,
   };
-  const eventMenu = <FieldEventMenu triggerHeading={listPanel ? eventHeading : undefined} open={eventMenuOpen} onOpenChange={open => {
+  const headingInTrigger = listPanel || tab === 'chat';
+  const eventMenu = <FieldEventMenu triggerHeading={headingInTrigger ? eventHeading : undefined} open={eventMenuOpen} onOpenChange={open => {
     if (open) {
       if (baseMapDetailOpen) clearSheets();
       if (mapSearch) closeMapSearch();
@@ -182,7 +183,7 @@ export function createFieldMenus(
   const topbar = <header className={`field-topbar${listPanel ? ' live-field-search-topbar' : ' live-field-chat-topbar'}`}
     onFocusCapture={() => setChromeHidden(false)}>
     {eventMenu}
-    {!listPanel && eventHeading}
+    {!headingInTrigger && eventHeading}
     {tab === 'chat' && <div className="live-field-chat-room-slot" ref={setChatRoomControlsTarget} />}
     {listPanel && <div className="live-field-task-search-slot" ref={tab === 'tasks' ? setRouteSearchTarget : undefined}>
       {!routeEditingTasks && <FieldSearchBox query={query} onQuery={value => { clearListFocus(); setQuery(value); }} compact />}

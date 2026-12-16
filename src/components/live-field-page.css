@@ -212,13 +212,11 @@ body.field-document-lock {
 .live-field-page[data-keyboard-transition] > :is(.field-backdrop,.field-sheet-subpanel-host) {
   transition:bottom 240ms cubic-bezier(0.22,1,0.36,1),opacity var(--field-sheet-release-ms,180ms) ease-out;
 }
-/* Only while the keyboard moves: a tab switch into chat must not slide its top padding. The
+/* Chat keeps its top edge rock-steady through keyboard motion: padding-top never animates.
+   Discrete-step keyboards ease only the bottom padding so the composer hugs the keyboard; the
    continuous (Android) path keeps padding-bottom untransitioned so it tracks the parked nav 1:1. */
-.live-field-page:is([data-viewport-resizing],[data-chat-keyboard]) .field-main[data-panel="chat"] {
-  transition:padding-top 220ms cubic-bezier(0.22,1,0.36,1);
-}
 .live-field-page[data-keyboard-transition] .field-main[data-panel="chat"] {
-  transition:padding-top 220ms cubic-bezier(0.22,1,0.36,1),padding-bottom 240ms cubic-bezier(0.22,1,0.36,1);
+  transition:padding-bottom 240ms cubic-bezier(0.22,1,0.36,1);
 }
 .live-field-page[data-keyboard-transition] .field-sheet:where(:not([data-sheet-motion="dragging"],[data-sheet-motion="settling"],[data-sheet-motion="closing"])) {
   transition:padding-bottom 240ms cubic-bezier(0.22,1,0.36,1);
@@ -230,6 +228,40 @@ body.field-document-lock {
 .live-field-map-header { position:relative; z-index:2; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; padding-block:10px 8px; }
 .live-field-map-header > * { pointer-events:auto; }
 .live-field-map-header-actions { display:flex; align-items:center; gap:inherit; }
+/* Map search: a flex row so the bar glides over the event menu and actions, then retracts along
+   the same path. Route mode (.field-route-arrow-settings) keeps the grid above untouched.
+   At rest the event menu stays overflow:visible with transform:none, so its panel is never
+   clipped and its fixed dismiss layer still spans the viewport. */
+.live-field-map-header:has(> .live-field-map-search-bar) {
+  display:flex; align-items:center; gap:8px;
+  transition:gap 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+}
+.live-field-map-header:has(> .live-field-map-search-bar) > .field-event-menu {
+  flex:0 0 44px; width:44px; min-width:0; overflow:visible; transform-origin:left center;
+  transition:flex-basis 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),flex-shrink 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),opacity 180ms ease 80ms,
+    transform 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),visibility 0s linear 0s;
+}
+.live-field-map-header:has(> .live-field-map-search-bar) > .live-field-map-search-bar { flex:1 1 0%; min-width:0; }
+.live-field-map-header:has(> .live-field-map-search-bar) > .live-field-map-header-actions {
+  flex:0 0 auto; max-width:104px; overflow:visible; transform-origin:right center;
+  transition:max-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),gap 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    opacity 180ms ease 80ms,transform 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),visibility 0s linear 0s;
+}
+.live-field-map-header[data-search-open]:has(> .live-field-map-search-bar) { gap:0px; }
+/* Width collapses through max-width (actions) and a zero basis (menu); an auto-to-0 width would snap. */
+.live-field-map-header[data-search-open]:has(> .live-field-map-search-bar) > :is(.field-event-menu,.live-field-map-header-actions) {
+  min-width:0; opacity:0; pointer-events:none; overflow:hidden; visibility:hidden;
+  transform:translate3d(-10px,0,0) scale(.92);
+  transition:flex-basis 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),flex-shrink 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),max-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    gap 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),opacity 120ms ease,
+    transform 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),visibility 0s linear 240ms;
+}
+.live-field-map-header[data-search-open]:has(> .live-field-map-search-bar) > .field-event-menu { flex:0 1 0px; width:0; }
+.live-field-map-header[data-search-open]:has(> .live-field-map-search-bar) > .live-field-map-header-actions {
+  max-width:0; gap:0; transform:translate3d(10px,0,0) scale(.92);
+}
 .live-field-map-header-actions > .field-icon-button {
   background:var(--ui-surface-lowest); border:1px solid var(--ui-border-subtle); border-radius:50%; box-shadow:0 2px 10px var(--ui-shadow-color);
 }
@@ -293,7 +325,8 @@ body.field-document-lock {
   touch-action: pan-y pinch-zoom;
 }
 @media(max-width:390px) {
-  .live-field-map-header { gap:5px; }
+  .live-field-map-header,
+  .live-field-map-header:has(> .live-field-map-search-bar) { gap:5px; }
 }
 /* Chat owns exactly one vertical scroller: its message transcript.
    Smoothly retract nav padding as the keyboard parks the bottom bar so the
@@ -310,16 +343,20 @@ body.field-document-lock {
   padding-inline:max(8px,env(safe-area-inset-left,0px)) max(8px,env(safe-area-inset-right,0px));
   padding-bottom:calc(var(--live-field-nav-visible) + 10px);
 }
-/* The compact chat chrome below 460px toggles mid keyboard motion; ease it instead of jumping.
-   The chat-only topbar mounts per tab, so a tab switch never animates its height. */
+/* The chat topbar is a steady solid surface at all times: toggling backdrop-filter or easing
+   height/padding while the keyboard moves made the top edge flash and jump. Only the chrome
+   hide/show opacity animates. */
 .live-field-page[data-panel="chat"] .field-topbar {
-  transition:opacity 150ms ease,height 220ms cubic-bezier(0.22,1,0.36,1),padding 220ms cubic-bezier(0.22,1,0.36,1);
+  background:var(--ui-surface-lowest);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  transition:opacity 150ms ease;
 }
 .live-field-page .field-main[data-panel="chat"] .field-chat-transcript { padding-inline:8px; }
 .live-field-page .field-main[data-panel="chat"] .live-field-status-bar { width:auto; margin-inline:8px; }
 .live-field-page[data-chat-keyboard] { --live-field-nav-height:0px; }
 .live-field-page:is([data-viewport-resizing],[data-chat-keyboard],[data-keyboard-transition]) .live-field-nav { will-change:transform,opacity; }
-.live-field-page[data-panel="chat"]:is([data-viewport-resizing],[data-chat-keyboard]) :is(.field-topbar,.live-field-nav) {
+.live-field-page[data-panel="chat"]:is([data-viewport-resizing],[data-chat-keyboard]) .live-field-nav {
   background:var(--ui-surface-lowest);
   -webkit-backdrop-filter:none;
   backdrop-filter:none;
@@ -361,8 +398,45 @@ body.field-document-lock {
 :is(.live-field-chat-topbar,.live-field-search-topbar) > :is(.live-field-chat-room-slot,.live-field-task-search-slot) { flex:0 1 clamp(98px,38%,172px); }
 .live-field-chat-room-slot:empty { display:none; }
 .live-field-task-search-slot { position:relative; }
-.live-field-search-topbar:has(.field-task-search-box[data-expanded]) > :not(.live-field-task-search-slot) { display:none; }
-.live-field-search-topbar:has(.field-task-search-box[data-expanded]) > .live-field-task-search-slot { flex:1 1 100%; }
+/* Search expand/collapse (tasks, differences): siblings compress and fade instead of
+   display:none, so the bar glides open and retracts along the same path. At rest every
+   sibling keeps overflow:visible and transform:none, so the event menu panel is never
+   clipped and its fixed dismiss layer still spans the viewport. Widths animate between
+   lengths only; an auto basis would snap mid-transition. */
+.live-field-page .live-field-search-topbar {
+  transition:opacity 150ms ease,gap 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+}
+.live-field-page .live-field-search-topbar > .live-field-task-search-slot {
+  max-width:100%;
+  transition:flex-basis 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),flex-grow 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    max-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+}
+.live-field-page .live-field-search-topbar > .live-field-event-heading { flex-basis:0%; }
+.live-field-page .live-field-search-topbar > :is(.field-event-menu,.live-field-event-heading) {
+  max-width:100%; overflow:visible; transform-origin:left center;
+  transition:flex-basis 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),flex-grow 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),max-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    opacity 180ms ease 80ms,transform 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),visibility 0s linear 0s;
+}
+.live-field-page .live-field-search-topbar > .field-icon-button {
+  flex:0 0 44px; width:44px; min-width:44px; transform-origin:right center;
+  transition:width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),min-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    flex-basis 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),padding 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    opacity 180ms ease 80ms,transform 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),visibility 0s linear 0s;
+}
+.live-field-page .live-field-search-topbar:has(.field-task-search-box[data-expanded]) { gap:0px; }
+.live-field-page .live-field-search-topbar:has(.field-task-search-box[data-expanded]) > :not(.live-field-task-search-slot) {
+  flex:0 1 0px; width:0; min-width:0; max-width:0; padding-inline:0; border-width:0;
+  overflow:hidden; opacity:0; pointer-events:none; visibility:hidden;
+  transition:flex-basis 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),flex-grow 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    flex-shrink 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    min-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),max-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    padding 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),border-width 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    opacity 120ms ease,transform 240ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),visibility 0s linear 240ms;
+}
+.live-field-page .live-field-search-topbar:has(.field-task-search-box[data-expanded]) > :is(.field-event-menu,.live-field-event-heading) { transform:translate3d(-10px,0,0) scale(.96); }
+.live-field-page .live-field-search-topbar:has(.field-task-search-box[data-expanded]) > .field-icon-button { transform:translate3d(10px,0,0) scale(.92); }
+.live-field-page .live-field-search-topbar:has(.field-task-search-box[data-expanded]) > .live-field-task-search-slot { flex:1 1 100%; max-width:100%; }
 .live-field-chat-topbar > .field-icon-button { flex:none; width:36px; min-width:36px; }
 .live-field-nav button { touch-action:pan-y; user-select:none; }
 .live-field-list-tools { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
@@ -501,8 +575,13 @@ body > .field-backdrop[data-stacked] {
   .live-field-page[data-keyboard-transition] > :is(.field-backdrop,.field-sheet-subpanel-host),
   .live-field-page[data-keyboard-transition] .field-main[data-panel="chat"],
   .live-field-page[data-keyboard-transition] .field-sheet,
-  .live-field-page:is([data-viewport-resizing],[data-chat-keyboard]) .field-main[data-panel="chat"],
   .live-field-page[data-panel="chat"] .field-topbar,
+  .live-field-page .live-field-search-topbar,
+  .live-field-page .live-field-search-topbar > :is(.field-event-menu,.live-field-event-heading,.field-icon-button,.live-field-task-search-slot),
+  .live-field-page .live-field-search-topbar:has(.field-task-search-box[data-expanded]) > :is(.field-event-menu,.live-field-event-heading,.field-icon-button,.live-field-task-search-slot),
+  .live-field-map-header:has(> .live-field-map-search-bar),
+  .live-field-map-header:has(> .live-field-map-search-bar) > :is(.field-event-menu,.live-field-map-header-actions),
+  .live-field-map-header[data-search-open]:has(> .live-field-map-search-bar) > :is(.field-event-menu,.live-field-map-header-actions),
   .live-field-page :is(.field-topbar,.live-field-nav,.live-field-route-footer,.live-field-mention,.live-field-add,.live-field-notice,.field-backdrop[data-map-preview]) { transition:none; }
   .live-field-page:is([data-viewport-resizing],[data-chat-keyboard],[data-keyboard-transition]) .live-field-nav { will-change:auto; }
 }

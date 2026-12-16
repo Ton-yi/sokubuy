@@ -21,6 +21,7 @@ import { type FieldChatImageFailure, type FieldChatSharedDraft } from '../FieldC
 import { useFieldCommentImages } from '../useFieldCommentImages.ts';
 import { useFieldListPull } from '../useFieldListPull.ts';
 import { useFieldViewport } from '../useFieldViewport.ts';
+import { INITIAL_CHAT_KEYBOARD_STATE, resolveChatKeyboardState } from '../../lib/field-chat-keyboard-state.ts';
 import { type RouteVisit, type SheetEntry, isDetailSheet, type Data, type Notice, type Reminder,
   type PendingPhoto, landscape } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
@@ -210,8 +211,21 @@ export function useFieldViewportState(
     viewportBounds, mapSearch, mapChromeHidden, editingRoute, setMapChromeHidden, setEventMenuOpen,
   } = model.mapChat;
 
-  const keyboardField = viewportBounds?.keyboardVisible ? document.activeElement : null;
-  const chatKeyboardVisible = tab === 'chat' && !sheet && Boolean(keyboardField?.closest('.live-field-chat-panel'));
+  const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
+  const keyboardField = viewportBounds?.keyboardVisible ? activeElement : null;
+  const chatInputFocused = Boolean(activeElement?.closest('.live-field-chat-panel'));
+  const chatKeyboardStateRef = useRef(INITIAL_CHAT_KEYBOARD_STATE);
+  const chatKeyboardState = resolveChatKeyboardState(chatKeyboardStateRef.current, {
+    tab,
+    hasSheet: Boolean(sheet),
+    chatInputFocused,
+    viewportKeyboardVisible: Boolean(viewportBounds?.keyboardVisible),
+    viewportKeyboardReduced: Boolean(viewportBounds?.keyboardReduced),
+    navigationCovered: Boolean(viewportBounds?.navigationCovered),
+    navigationOffset: viewportBounds?.navigationOffset ?? 0,
+  });
+  chatKeyboardStateRef.current = chatKeyboardState;
+  const chatKeyboardVisible = chatKeyboardState.visible;
   const mapKeyboardVisible = tab === 'map' && !sheet && mapSearch && Boolean(keyboardField?.hasAttribute('data-field-map-query'));
   const baseMapDetailOpen = tab === 'map' && isDetailSheet(baseEntry?.sheet);
   const [mapSheetLevel, setMapSheetLevel] = useState<MapSheetLevel>('middle');

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Plus, Search, X } from 'lucide-react';
+import { observeSoftKeyboardDismiss } from '../lib/field-search-keyboard.ts';
 import './field-task-search.css';
 
 type QueryProps = { query: string; onQuery: (value: string) => void };
@@ -31,9 +32,24 @@ export function FieldSearchBox({ query, onQuery, compact, inputRef, label = '搜
     function clickOutside(event: PointerEvent) {
       if (event.target instanceof Node && !container.current?.contains(event.target)) collapse();
     }
+    // A press that started inside but ended elsewhere (drag-out, keyboard dismiss) must not leave
+    // `localPointer` latched, or it would swallow the next real blur.
+    function releasePointer() { localPointer.current = false; }
     document.addEventListener('pointerdown', clickOutside, true);
-    return () => document.removeEventListener('pointerdown', clickOutside, true);
+    window.addEventListener('pointerup', releasePointer, true);
+    window.addEventListener('pointercancel', releasePointer, true);
+    return () => {
+      document.removeEventListener('pointerdown', clickOutside, true);
+      window.removeEventListener('pointerup', releasePointer, true);
+      window.removeEventListener('pointercancel', releasePointer, true);
+    };
   }, [expanded]);
+
+  // Android / WKWebView may hide the keyboard without blurring the input: retract on the viewport rebound.
+  useEffect(() => {
+    if (!compact || !expanded) return;
+    return observeSoftKeyboardDismiss(() => Boolean(container.current?.contains(document.activeElement)), collapse);
+  }, [compact, expanded]);
 
   return <div ref={container} className="field-task-search-box" data-compact={compact || undefined}
     data-expanded={compact && expanded || undefined} onFocusCapture={() => setExpanded(true)}

@@ -574,6 +574,7 @@ export default function LiveFieldTaskCard({
       ? <Minus size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}</span>
   </button>;
   const thumbnailButton = showThumbnail && <button type="button" className="live-field-task__thumbnail"
+    data-has-image={Boolean(image) || undefined}
     aria-label={thumbnailLabel} aria-pressed={selecting ? selected : undefined}
     tabIndex={activeDirection ? -1 : undefined}
     onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
@@ -581,7 +582,7 @@ export default function LiveFieldTaskCard({
     {image ? <FieldCachedImage resource={{ scope, bucket: 'stallrun-demand-images', path: image.path }} src={image.path ? undefined : image.url} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
       onError={() => setFailedImages(previous => new Set([...previous, image.path ?? image.url]))} />
       : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
-    <span>{imageLabels[imageKind]}</span>
+    {!image && <span>{imageLabels[imageKind]}</span>}
   </button>;
   const more = showMore && <button ref={moreButton} type="button" className="live-field-task__more" aria-label="更多操作"
     aria-controls={menuVisible ? panelId : undefined} aria-expanded={menuVisible} hidden={Boolean(activeDirection)} {...moreGesture}>

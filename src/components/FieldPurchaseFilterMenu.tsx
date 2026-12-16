@@ -1,8 +1,9 @@
 import { deferralKindLabels, type FieldDeferralKind, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDownWideNarrow, ArrowUpDown, ArrowUpNarrowWide, Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, PenTool, Route, UserCheck, X } from 'lucide-react';
 import { purchaseFilters, type PurchaseFilter, type PurchaseStatusFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
 import type { FieldTodoPrioritySort, FieldTodoSortRouteOption } from '../lib/field-todo-sort.ts';
+import { clearFieldPointerHeld, createFieldNavGestureGuard, subscribeFieldPointerHeld } from '../lib/field-nav-gesture-guard.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
@@ -87,8 +88,13 @@ export default function FieldPurchaseFilterMenu({
 }: FieldPurchaseFilterMenuProps) {
   const [open, setOpen] = useState(false);
   const [routePickerOpen, setRoutePickerOpen] = useState(false);
-  const gesture = useRef<{ id: number; x: number; y: number }>(undefined);
-  const releaseClick = useRef<number>(0);
+  const navGuard = useRef(createFieldNavGestureGuard());
+
+  useEffect(() => subscribeFieldPointerHeld((pointerId, at) => {
+    if (navGuard.current.hasActivePointer(pointerId)) {
+      navGuard.current.markHeld(pointerId, at);
+    }
+  }), []);
 
   const isMultiDimension = Boolean(mine || sort);
   const hasRoutes = Boolean(sort && sort.routes.length > 0);
@@ -138,6 +144,7 @@ export default function FieldPurchaseFilterMenu({
   }
 
   function openMenu() {
+    if (navGuard.current.isHoldBlockingMenu()) return;
     setOpen(previous => {
       if (previous) setRoutePickerOpen(false);
       return !previous;
@@ -146,23 +153,35 @@ export default function FieldPurchaseFilterMenu({
 
   const triggerGestures = useFieldGesture({
     onSingle: openMenu,
-    onHold: nativeTap ? onHold : undefined,
+    onHold: nativeTap && onHold ? () => {
+      if (open) closeMenu();
+      onHold();
+    } : undefined,
   });
 
   function begin(event: PointerEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (!event.isPrimary || event.button !== 0 || open) return;
-    releaseClick.current = 0;
-    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    clearFieldPointerHeld(event.pointerId);
+    navGuard.current.beginPress(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      at: event.timeStamp,
+    });
   }
 
   function finish(event: PointerEvent<HTMLDivElement>) {
-    const start = gesture.current;
-    gesture.current = undefined;
-    if (!start || start.id !== event.pointerId) return;
-    const lift = start.y - event.clientY;
-    if (lift < 30 || lift < Math.abs(event.clientX - start.x) * 1.35) return;
-    releaseClick.current = event.timeStamp + 420;
-    setOpen(true);
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    const result = navGuard.current.finishPress(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      at: event.timeStamp,
+    });
+    if (result.blockedByHold) {
+      event.preventDefault();
+      return;
+    }
+    if (result.shouldOpenSwipe) setOpen(true);
   }
 
   return (
@@ -170,9 +189,16 @@ export default function FieldPurchaseFilterMenu({
       className="live-field-task-nav"
       onPointerDownCapture={begin}
       onPointerUpCapture={finish}
-      onPointerCancel={() => { gesture.current = undefined; }}
+      onPointerCancelCapture={event => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        navGuard.current.cancelPress(event.pointerId, event.timeStamp);
+      }}
+      onKeyDownCapture={event => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        if (event.key === 'Enter' || event.key === ' ') navGuard.current.notifyKeyboardActivation();
+      }}
       onClickCapture={event => {
-        if (event.detail && event.timeStamp <= releaseClick.current && event.currentTarget.contains(event.target as Node)) {
+        if (navGuard.current.shouldSuppressClick(event.timeStamp, event.detail) && event.currentTarget.contains(event.target as Node)) {
           event.preventDefault();
           event.stopPropagation();
         }

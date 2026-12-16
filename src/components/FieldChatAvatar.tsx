@@ -152,6 +152,9 @@ export default function FieldChatAvatar({ url, authorName, onOpenProfile, onMent
   const focusOnRelease = useRef<number | undefined>(undefined);
   const gesture = useFieldGesture({
     onSingle: onOpenProfile,
+    onDouble: onMention && (() => {
+      onMention(true);
+    }),
     onHold: onMention && (() => {
       const isTouch = touchPointer.current !== undefined;
       if (onMention(!isTouch) && isTouch) focusOnRelease.current = touchPointer.current;
@@ -163,15 +166,15 @@ export default function FieldChatAvatar({ url, authorName, onOpenProfile, onMent
   if (!onOpenProfile && !onMention) return <span className="field-chat-avatar" aria-hidden="true">{image}</span>;
 
   const ariaLabel = onOpenProfile && onMention
-    ? `查看 ${authorName} 的名片（长按提及）`
+    ? `查看 ${authorName} 的名片（双击或长按提及）`
     : onOpenProfile
       ? `查看 ${authorName} 的名片`
       : `提及 ${authorName}`;
   const title = onOpenProfile && onMention
-    ? `点击查看名片，长按提及 ${authorName}`
+    ? `点击查看名片，双击或长按提及 ${authorName}`
     : onOpenProfile
       ? `点击查看 ${authorName} 的名片`
-      : `长按提及 ${authorName}`;
+      : `双击或长按提及 ${authorName}`;
 
   return <button type="button" className="field-chat-avatar" aria-label={ariaLabel} title={title} {...gesture}
     onMouseDown={event => { if (onMention) event.preventDefault(); }}
