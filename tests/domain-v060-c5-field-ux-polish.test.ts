@@ -112,6 +112,28 @@ test('C5-2: top search bars on tasks, differences, and map animate smoothly with
   assert.match(mapSearchCss, /\.live-field-map-search-bar[\s\S]*?transition:/);
   assert.match(taskSearchCss, /transition:/);
 
+  // Keyboard-dismiss retraction across tasks, differences, and map (including Android no-blur dismiss)
+  const kbMod = await import('../src/lib/field-search-keyboard.ts');
+  assert.equal(kbMod.isSoftKeyboardHeightLoss({ layoutHeight: 844, viewportHeight: 500, scale: 1 }), true);
+  assert.equal(kbMod.isSoftKeyboardHeightLoss({ layoutHeight: 844, viewportHeight: 790, scale: 1 }), false);
+  assert.equal(kbMod.isSoftKeyboardSettled({ layoutHeight: 844, viewportHeight: 820, scale: 1 }), true);
+  assert.equal(kbMod.isSoftKeyboardSettled({ layoutHeight: 844, viewportHeight: 700, scale: 1 }), false);
+  // Arm while focused & shrunk -> dismiss once viewport rebounds even when focus stays on input
+  const w1 = kbMod.nextSoftKeyboardWatch(false, true, { layoutHeight: 844, viewportHeight: 500, scale: 1 });
+  assert.deepEqual(w1, { armed: true, dismissed: false });
+  const w2 = kbMod.nextSoftKeyboardWatch(w1.armed, true, { layoutHeight: 844, viewportHeight: 830, scale: 1 });
+  assert.deepEqual(w2, { armed: false, dismissed: true });
+  // If blur already dropped focus, watch disarms without firing a duplicate dismiss
+  const wBlur = kbMod.nextSoftKeyboardWatch(w1.armed, false, { layoutHeight: 844, viewportHeight: 830, scale: 1 });
+  assert.deepEqual(wBlur, { armed: false, dismissed: false });
+
+  const taskSearchTsx = read('src/components/FieldTaskSearch.tsx');
+  const mapSearchTsx = read('src/components/FieldMapSearch.tsx');
+  assert.match(taskSearchTsx, /observeSoftKeyboardDismiss/);
+  assert.match(mapSearchTsx, /observeSoftKeyboardDismiss/);
+  assert.match(mapSearchTsx, /onExpandedChange/);
+  assert.match(workspaceTsx, /onExpandedChange=\{setMapSearchExpanded\}/);
+
   // SSR sanity for FieldSearchBox & FieldMapSearchBar
   const { FieldSearchBox } = await server.ssrLoadModule('/src/components/FieldTaskSearch.tsx') as
     typeof import('../src/components/FieldTaskSearch.tsx');
@@ -371,14 +393,19 @@ test('C5-5: attach hold-slide menu state machine preserves single tap, highlight
   const chatTsx = read('src/components/FieldChat.tsx');
   assert.match(composerTsx, /attachMenuActions/);
   assert.match(composerTsx, /attach-hold-menu/);
-  // Regression guards from blind review: iOS WebKit touch hold-release uses triggerCameraInput + touchend retry,
-  // clears stale pendingPickMetaRef on cancel, and resets click suppression on new primary pointerdown.
+  // Regression guards from blind review & real-device preview QA:
+  // 3-stage release (pointerup showPicker probe -> touchend retry -> trailing trusted click -> pinned tap button),
+  // final-point hit-test on release, cancel meta cleanup, and click suppression reset on new press.
   assert.match(composerTsx, /triggerCameraInput/);
   assert.match(composerTsx, /addEventListener\('touchend'/);
   assert.match(composerTsx, /addEventListener\('cancel'/);
   assert.match(composerTsx, /handleAttachPointerDown[\s\S]*?suppressNextClickUntilRef\.current = 0/);
+  assert.match(composerTsx, /pendingReleaseCommandRef/);
+  assert.match(composerTsx, /data-pinned=\{holdMenuPinned/);
+  assert.match(composerTsx, /role="menuitem"[\s\S]*?onClick=\{\(\) => clickAttachCommand\(command\)\}/);
   assert.match(composerCss, /ucc-attach-menu/);
   assert.match(composerCss, /data-highlighted="true"/);
+  assert.match(composerCss, /data-pinned="true"/);
   assert.match(chatTsx, /attachMenuActions/);
 });
 

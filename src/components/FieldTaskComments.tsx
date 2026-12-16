@@ -338,7 +338,9 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
         setError(`每条评论最多添加 ${FIELD_TASK_COMMENT_MAX_IMAGES} 张图片。`);
         return;
       }
-      if (meta?.hd) setHdImages(true);
+      // An explicit 高清原图 pick turns HD on; a plain album pick into an empty draft clears a stale toggle.
+      if (meta?.hd === true) setHdImages(true);
+      else if (meta?.hd === false && files.length === 0) setHdImages(false);
       setFiles(current => [...current, ...chosen]);
       setError('');
     } catch (cause) { setError(errorText(cause, '请选择有效的评论图片。')); }

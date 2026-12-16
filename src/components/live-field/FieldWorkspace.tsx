@@ -6,7 +6,7 @@ import { moveFieldChromeScroll } from '../../lib/field-chrome.ts';
 import { fieldMarkLabel } from '../../lib/field-marks.ts';
 import { cyclePurchaseStatusFilter, purchaseStatusFilterSummary } from '../../lib/field-task-search.ts';
 import { cycleFieldTodoPrioritySort } from '../../lib/field-todo-sort.ts';
-import { FieldMapSearchBar, FieldMapSearchResults } from '../FieldMapSearch.tsx';
+import { FieldMapHeaderSearch, FieldMapSearchBar, FieldMapSearchResults } from '../FieldMapSearch.tsx';
 import FieldTodoRows from '../FieldTodoRows.tsx';
 import { MobileReconciliationPanel } from '../FieldSettlementReview.tsx';
 import ReconciliationShareSheet from '../ReconciliationShareSheet.tsx';
@@ -170,7 +170,8 @@ export function renderFieldWorkspace(
         <section className="live-field-map-panel" aria-label="活动地图" hidden={tab !== 'map'}>
           {renderMapViewport()}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
-            <header className="live-field-map-header" data-search-open={!routeDisplayed && mapSearch || undefined}>
+            <FieldMapHeaderSearch mapSearch={mapSearch}>{(mapSearchExpanded, setMapSearchExpanded) =>
+            <header className="live-field-map-header" data-search-open={!routeDisplayed && mapSearch && mapSearchExpanded || undefined}>
               {tab === 'map' && eventMenu}
               {routeDisplayed ? <FieldRouteArrowSettings
                 routeName={routeDisplayed.name}
@@ -193,14 +194,15 @@ export function renderFieldWorkspace(
                 saveNotice={routeStyleNotice}
                 onPatch={patchDraftRouteStyle} />
                 : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { if (baseMapDetailOpen) clearSheets(); setEventMenuOpen(false); setMapSearch(true); }}
-                  onQuery={setMapQuery} onClose={closeMapSearch} />}
-              <div className="live-field-map-header-actions" inert={!routeDisplayed && mapSearch || undefined} aria-hidden={!routeDisplayed && mapSearch || undefined}>
+                  onQuery={setMapQuery} onClose={closeMapSearch} onExpandedChange={setMapSearchExpanded} />}
+              <div className="live-field-map-header-actions" inert={!routeDisplayed && mapSearch && mapSearchExpanded || undefined}
+                aria-hidden={!routeDisplayed && mapSearch && mapSearchExpanded || undefined}>
                 {!eventMenuOpen && !routeDraft && routeVisit?.mode !== 'practice' && !!markHallOptions.length &&
                   <button type="button" className="field-icon-button" aria-label="标记" title="标记"
                     onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={20} aria-hidden="true" /></button>}
                 <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
               </div>
-            </header>
+            </header>}</FieldMapHeaderSearch>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>

@@ -1382,7 +1382,9 @@ function ChatRoom({
     try { next.forEach(checkFieldChatImageInput); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法读取所选图片。'); return; }
     setError('');
-    if (meta?.hd) setHdImages(true);
+    // An explicit 高清原图 pick turns HD on; a plain album pick into an empty draft clears a stale toggle.
+    if (meta?.hd === true) setHdImages(true);
+    else if (meta?.hd === false && files.length === 0) setHdImages(false);
     setFiles(next);
   }
 

@@ -11,9 +11,11 @@
   transition:box-shadow 220ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),border-color 180ms var(--ui-ease-snappy,ease),
     background-color 180ms var(--ui-ease-snappy,ease);
 }
-/* Open / focused: a slightly deeper lift plus a soft accent ring, drawn in box-shadow so the
-   48px bar never changes size while the header siblings compress around it. */
-.live-field-map-search-bar:is([data-open],:focus-within) {
+/* Expanded / focused: a slightly deeper lift plus a soft accent ring, drawn in box-shadow so the
+   48px bar never changes size while the header siblings compress around it. Once the keyboard is
+   dismissed the bar retracts between the side buttons and returns to this resting look, even
+   though the results drawer (data-open) stays up. */
+.live-field-map-search-bar:is([data-expanded],:focus-within) {
   box-shadow:0 4px 18px var(--ui-shadow-color),0 0 0 1.5px var(--ui-accent-ring);
 }
 .live-field-map-search-bar > .live-field-map-search-trigger:active { background:var(--ui-surface-base); }

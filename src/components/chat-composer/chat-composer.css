@@ -232,20 +232,31 @@
   font-weight: 700;
 }
 
+/* Native <button> reset: same look whether sliding (pointer captured on the attach button) or pinned. */
 .ucc-attach-menu__item {
   position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   box-sizing: border-box;
+  width: 100%;
   min-height: 44px;
+  margin: 0;
   padding: 5px 12px 5px 6px;
   border: 1px solid transparent;
   border-radius: 13px;
+  background: transparent;
   color: var(--ui-ink);
+  font: inherit;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.2;
+  letter-spacing: inherit;
+  text-align: start;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transform-origin: left center;
   transition: transform 180ms var(--ucc-ease-pop), background-color 110ms ease, border-color 110ms ease,
     box-shadow 160ms ease, color 110ms ease;
@@ -307,7 +318,27 @@
   background: var(--ui-accent);
   color: var(--ui-accent-fg);
 }
-.ucc-attach-menu__item[data-disabled="true"] { opacity: 0.42; }
+.ucc-attach-menu__item[data-disabled="true"] { opacity: 0.42; cursor: default; }
+.ucc-attach-menu .ucc-attach-menu__item:focus-visible { outline: 2px solid var(--ui-accent-ring); outline-offset: -2px; }
+.ucc-attach-menu .ucc-attach-menu__item:focus-visible:not([data-highlighted="true"]) { box-shadow: none; }
+
+/* Pinned: the release could not open the picker, so the menu waits for one plain tap.
+   The target keeps its lock-on glow plus a soft pulse; every item answers a crisp press. */
+@media (hover: hover) {
+  .ucc-attach-menu[data-pinned="true"] .ucc-attach-menu__item:not([data-highlighted="true"], [data-disabled="true"]):hover {
+    background: var(--ui-surface-high);
+  }
+}
+.ucc-attach-menu[data-pinned="true"] .ucc-attach-menu__item:not([data-disabled="true"]):active {
+  transform: scale(0.97);
+  transition-duration: 70ms;
+}
+.ucc-attach-menu[data-pinned="true"] .ucc-attach-menu__item[data-highlighted="true"] {
+  animation: ucc-attach-pinned-pulse 1.6s ease-in-out 2;
+}
+.ucc-attach-menu[data-pinned="true"] .ucc-attach-menu__item[data-highlighted="true"]:active {
+  transform: scale(1.01) translateX(2px);
+}
 
 /* Capsule: the only bordered surface; the textarea stays flat inside it. */
 .ucc-field {
@@ -518,6 +549,11 @@
 [data-ui-resolved-mode='dark'] .ucc-attach-menu__item[data-highlighted="true"] :is(.ucc-attach-menu__icon, .ucc-attach-menu__badge) {
   background: var(--ui-accent);
 }
+@media (hover: hover) {
+  [data-ui-resolved-mode='dark'] .ucc-attach-menu[data-pinned="true"] .ucc-attach-menu__item:not([data-highlighted="true"], [data-disabled="true"]):hover {
+    background: var(--ui-surface-highest);
+  }
+}
 
 /* ---- Keyframes ------------------------------------------------------------------- */
 @keyframes ucc-spin { to { transform: rotate(360deg); } }
@@ -539,6 +575,11 @@
   from { opacity: 0; translate: 0 6px; }
   to { opacity: 1; translate: 0 0; }
 }
+/* Outline (not box-shadow) so it layers over the highlighted item's own lift shadow. */
+@keyframes ucc-attach-pinned-pulse {
+  0%, 100% { outline: 0 solid transparent; outline-offset: 0; }
+  50% { outline: 3px solid color-mix(in oklch, var(--ui-accent) 28%, transparent); outline-offset: 1px; }
+}
 
 /* ---- Reduced motion ---------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
@@ -547,9 +588,11 @@
   .ucc-send,
   .ucc-send[data-send-visual-state="ready"]:active { transform: none; }
   .ucc-spinner { animation-duration: 1.6s; }
-  .ucc-attach-menu, .ucc-attach-menu__item { animation: none; }
+  .ucc-attach-menu, .ucc-attach-menu__item,
+  .ucc-attach-menu[data-pinned="true"] .ucc-attach-menu__item[data-highlighted="true"] { animation: none; }
   .ucc-attach-menu__item, .ucc-attach-menu__icon, .ucc-attach-menu__cue, .ucc-attach-menu__badge { transition-duration: 1ms; }
   .ucc-attach-menu__item[data-highlighted="true"],
   .ucc-attach-menu__item[data-highlighted="true"] .ucc-attach-menu__icon,
+  .ucc-attach-menu[data-pinned="true"] .ucc-attach-menu__item:is(:active, [data-highlighted="true"]:active),
   .ucc .ucc-attach[data-hold-menu-open="true"] { transform: none; }
 }

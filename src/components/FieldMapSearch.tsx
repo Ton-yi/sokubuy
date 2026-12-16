@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, LocateFixed, MapPin, Search, X } from 'lucide-react';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { fieldChatBoothKey, type FieldChatBooth } from '../lib/field-chat-booths.ts';
@@ -11,6 +11,7 @@ import {
   type FieldMapSearchFilter,
   type FieldMapSearchFilterContext,
 } from '../lib/field-map-search.ts';
+import { observeSoftKeyboardDismiss } from '../lib/field-search-keyboard.ts';
 import FieldTodoRows from './FieldTodoRows.tsx';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import './field-map-search.css';
@@ -44,23 +45,60 @@ function isMapSearchInput(target: EventTarget | null) {
   return target instanceof Element && target.matches('input[data-field-map-query]');
 }
 
-export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
+export function FieldMapHeaderSearch({ mapSearch, children }: {
+  mapSearch: boolean;
+  children: (mapSearchExpanded: boolean, setMapSearchExpanded: (expanded: boolean) => void) => ReactNode;
+}) {
+  const [state, setState] = useState({ open: mapSearch, expanded: mapSearch });
+  if (state.open !== mapSearch) setState({ open: mapSearch, expanded: mapSearch });
+  const setMapSearchExpanded = useCallback((expanded: boolean) => setState(current =>
+    current.open && current.expanded !== expanded ? { open: true, expanded } : current), []);
+  return children(mapSearch && (state.open === mapSearch ? state.expanded : mapSearch), setMapSearchExpanded);
+}
+
+export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose, onExpandedChange }: {
   open: boolean;
   query: string;
   onOpen: () => void;
   onQuery: (query: string) => void;
   onClose: () => void;
+  /** Header expansion: true on every open and on input focus; false once the keyboard is dismissed. */
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   // Keyboard/AT activation moves focus to the new input. A tap just opens the results.
   const focusOnOpen = useRef(false);
+  // Reset during render so the opening frame is already expanded; closing always retracts.
+  const [expansion, setExpansion] = useState({ open, expanded: open });
+  if (expansion.open !== open) setExpansion({ open, expanded: open });
+  const expanded = open && (expansion.open === open ? expansion.expanded : open);
 
   useEffect(() => {
+    onExpandedChange?.(open);
     if (!open) { focusOnOpen.current = false; return; }
     if (!focusOnOpen.current) return;
     focusOnOpen.current = false;
     input.current?.focus();
   }, [open]);
+
+  function setExpanded(next: boolean) {
+    if (!open) return;
+    setExpansion(current => current.expanded === next ? current : { ...current, expanded: next });
+    onExpandedChange?.(next);
+  }
+
+  // Keyboard dismissed: drop focus so the next tap re-expands, and retract the bar between the
+  // side buttons. The results drawer stays open and browsable.
+  function dismissKeyboard() {
+    focusedMapSearch()?.blur();
+    setExpanded(false);
+  }
+
+  // Android / WKWebView may hide the keyboard without blurring the input: retract on the viewport rebound.
+  useEffect(() => {
+    if (!expanded) return;
+    return observeSoftKeyboardDismiss(() => Boolean(input.current) && focusedMapSearch() === input.current, dismissKeyboard);
+  }, [expanded]);
 
   function close() {
     focusedMapSearch()?.blur();
@@ -75,15 +113,27 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
   }
 
   return <form className="live-field-map-search-bar" role="search" aria-label="搜索地图摊位" data-open={open || undefined}
-    onSubmit={event => { event.preventDefault(); onOpen(); focusedMapSearch()?.blur(); }}
+    data-expanded={expanded || undefined}
+    onSubmit={event => { event.preventDefault(); onOpen(); dismissKeyboard(); }}
     onKeyDown={event => {
-      if (open && mapSearchDismissOnKey(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); close(); }
+      if (!open || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      if (mapSearchDismissOnKey(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); close(); return; }
+      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+        event.preventDefault();
+        dismissKeyboard();
+      }
     }}>
     {open ? <label>
       <Search size={20} aria-hidden="true" />
       <input ref={input} type="search" inputMode="search" enterKeyHint="search" autoComplete="off" maxLength={300} data-field-map-query data-field-park-nav
         aria-label={searchPlaceholder} placeholder={searchPlaceholder} value={query}
-        onFocus={onOpen} onChange={event => onQuery(event.target.value)} />
+        onFocus={() => { setExpanded(true); onOpen(); }} onChange={event => onQuery(event.target.value)}
+        onBlur={event => {
+          // Focus moving to the bar's own clear / close buttons keeps it expanded; anything else retracts it.
+          const next = event.relatedTarget;
+          if (next instanceof Node && event.currentTarget.form?.contains(next)) return;
+          setExpanded(false);
+        }} />
     </label> : <button type="button" className="live-field-map-search-trigger" aria-label={searchPlaceholder}
       onClick={event => { focusOnOpen.current = mapSearchFocusOnActivation(event); onOpen(); }}>
       <Search size={20} aria-hidden="true" />

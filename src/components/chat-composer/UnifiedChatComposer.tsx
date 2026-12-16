@@ -37,6 +37,8 @@ import './chat-composer.css';
  * - With `attachMenuActions`, holding the attach button (~235ms) pops a command menu above it;
  *   sliding onto an item highlights it and releasing runs it (outside = cancel). A quick tap
  *   keeps the original single-click file picker. State machine: `attach-hold-menu.ts`.
+ *   If the browser refuses to open a picker from the release (touch drags), the touchend and the
+ *   trailing trusted click retry it; failing those, the menu stays pinned for one plain tap.
  * - Hosts that float the composer over the keyboard can pair it with `useChatComposerViewport`,
  *   which writes `--chat-composer-keyboard-offset` onto the form element.
  */
@@ -136,6 +138,8 @@ function filterAcceptedFiles(files: ArrayLike<File>, accept: string): File[] {
 
 /** Swallow window for the synthetic click that trails a hold release / cancel. */
 const ATTACH_CLICK_SUPPRESS_MS = 420;
+/** How long a refused release waits for its touchend / trailing click before pinning the menu. */
+const ATTACH_RELEASE_RETRY_MS = 120;
 
 const ATTACH_COMMAND_ICONS = {
   album: Images,
@@ -232,15 +236,20 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
   const hasCameraPicker = Boolean(attachMenuActions?.some(command => command.picker === 'camera'));
   const pendingPickMetaRef = useRef<UnifiedComposerAttachMeta | undefined>(undefined);
   const pendingDirectRetryRef = useRef<(() => void) | undefined>(undefined);
+  /** Released command the browser refused to open; its touchend retry or trailing click may still open it. */
+  const pendingReleaseCommandRef = useRef<UnifiedComposerAttachCommand | undefined>(undefined);
   const holdStateRef = useRef<AttachHoldState>(INITIAL_ATTACH_HOLD_STATE);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdDetachRef = useRef<(() => void) | null>(null);
   const suppressNextClickUntilRef = useRef(0);
-  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const attachWrapRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
   const menuActionsRef = useRef(attachMenuActions);
   useIsomorphicLayoutEffect(() => { menuActionsRef.current = attachMenuActions; }, [attachMenuActions]);
   const [holdMenuOpen, setHoldMenuOpen] = useState(false);
   const [holdActiveId, setHoldActiveId] = useState<string | null>(null);
+  /** Nothing could open the picker after release: the menu stays up and one plain tap on the item opens it. */
+  const [holdMenuPinned, setHoldMenuPinned] = useState(false);
 
   const clearPendingDirectRetry = useCallback(() => {
     pendingDirectRetryRef.current?.();
@@ -258,11 +267,14 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
 
   const resetHold = useCallback((suppressClick: boolean) => {
     stopHoldTracking();
+    clearPendingDirectRetry();
+    pendingReleaseCommandRef.current = undefined;
     holdStateRef.current = INITIAL_ATTACH_HOLD_STATE;
     if (suppressClick) suppressNextClickUntilRef.current = performance.now() + ATTACH_CLICK_SUPPRESS_MS;
     setHoldMenuOpen(false);
     setHoldActiveId(null);
-  }, [stopHoldTracking]);
+    setHoldMenuPinned(false);
+  }, [stopHoldTracking, clearPendingDirectRetry]);
 
   // Unmount: drop the timer, every window listener, and any pending iOS touchend retry.
   useEffect(() => () => {
@@ -277,10 +289,32 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
     input.addEventListener('cancel', clearPendingMeta);
     return () => input.removeEventListener('cancel', clearPendingMeta);
   }, [showAttach]);
-  // The button became unavailable mid-hold (slots filled, sending, disabled): cancel safely.
+  // The button became unavailable mid-hold or while the menu waits for a tap (slots filled,
+  // sending, disabled): cancel safely.
   useEffect(() => {
-    if (!holdMenuEnabled && holdStateRef.current.phase !== 'idle') resetHold(true);
-  }, [holdMenuEnabled, resetHold]);
+    if (!holdMenuEnabled && (holdMenuOpen || holdStateRef.current.phase !== 'idle')) resetHold(true);
+  }, [holdMenuEnabled, holdMenuOpen, resetHold]);
+  // Once released (retrying or pinned), a press outside the attach control or Escape closes the menu.
+  // During the hold itself the gesture listeners own cancellation.
+  useEffect(() => {
+    if (!holdMenuOpen) return;
+    const released = () => holdStateRef.current.phase === 'idle';
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      if (!released() || (event.target instanceof Node && attachWrapRef.current?.contains(event.target))) return;
+      resetHold(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || !released()) return;
+      event.stopPropagation();
+      resetHold(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [holdMenuOpen, resetHold]);
 
   const setTextareaNode = useCallback((node: HTMLTextAreaElement | null) => {
     innerTextareaRef.current = node;
@@ -327,74 +361,73 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
     event.currentTarget.value = '';
   };
 
+  /**
+   * Opens a command's picker. Release paths pass `directSwipe: true`, which goes through
+   * `showPicker()`: a refused activation throws NotAllowedError and reports false, instead of a
+   * `click()` the browser drops silently. Trusted click handlers pass false for a plain `click()`.
+   */
   const launchPickerInput = (command: UnifiedComposerAttachCommand, directSwipe: boolean): boolean => {
+    if (!command.picker) return true;
     const userActivation = typeof navigator !== 'undefined'
       ? (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation ?? null
       : null;
-    if (command.picker === 'camera') {
-      return triggerCameraInput(cameraInputRef.current, { directSwipe, userActivation });
-    }
-    if (command.picker === 'hd') {
-      pendingPickMetaRef.current = { hd: true, source: 'hd' };
-      const ok = triggerCameraInput(fileInputRef.current, { directSwipe, userActivation });
-      if (!ok) pendingPickMetaRef.current = undefined;
-      return ok;
-    }
-    if (command.picker === 'album') {
-      pendingPickMetaRef.current = { hd: false, source: 'album' };
-      const ok = triggerCameraInput(fileInputRef.current, { directSwipe, userActivation });
-      if (!ok) pendingPickMetaRef.current = undefined;
-      return ok;
-    }
-    return true;
+    const camera = command.picker === 'camera';
+    if (!camera) pendingPickMetaRef.current = command.picker === 'hd' ? { hd: true, source: 'hd' } : { hd: false, source: 'album' };
+    const ok = triggerCameraInput(camera ? cameraInputRef.current : fileInputRef.current, { directSwipe, userActivation });
+    if (!ok && !camera) pendingPickMetaRef.current = undefined;
+    return ok;
   };
 
-  // Runs inside the releasing pointerup so the picker keeps the browser's user activation.
-  // On iOS WebKit, touch drags often grant file-picker activation on the matching touchend
-  // rather than pointerup; retry once synchronously on that touchend and clear stale meta if blocked.
-  const runAttachCommand = (command: UnifiedComposerAttachCommand, pointerType?: string) => {
-    if (command.disabled) return;
-    clearPendingDirectRetry();
-    if (command.picker) {
-      const isTouch = pointerType === 'touch';
-      const triggered = launchPickerInput(command, isTouch);
-      if (!triggered && isTouch) {
-        const controller = new AbortController();
-        let settled = false;
-        const cleanup = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          controller.abort();
-          if (pendingDirectRetryRef.current === cleanup) pendingDirectRetryRef.current = undefined;
-        };
-        const timer = setTimeout(() => {
-          cleanup();
-          pendingPickMetaRef.current = undefined;
-        }, 80);
-        pendingDirectRetryRef.current = cleanup;
-        document.addEventListener('touchend', () => {
-          cleanup();
-          if (document.hidden) {
-            pendingPickMetaRef.current = undefined;
-            return;
-          }
-          const retried = launchPickerInput(command, true);
-          if (!retried) pendingPickMetaRef.current = undefined;
-        }, { capture: true, once: true, signal: controller.signal });
-        document.addEventListener('pointerdown', () => {
-          cleanup();
-          pendingPickMetaRef.current = undefined;
-        }, { capture: true, signal: controller.signal });
-        document.addEventListener('visibilitychange', () => {
-          if (document.hidden) {
-            cleanup();
-            pendingPickMetaRef.current = undefined;
-          }
-        }, { capture: true, signal: controller.signal });
-      }
-    }
+  // The picker opened from a later trusted event: close the menu and run the command's hook.
+  const completeAttachCommand = (command: UnifiedComposerAttachCommand) => {
+    resetHold(true);
     command.onSelect?.();
+  };
+
+  // Trusted click (the trailing click or a tap on a pinned item) always carries activation.
+  const clickAttachCommand = (command: UnifiedComposerAttachCommand) => {
+    if (command.disabled) return;
+    launchPickerInput(command, false);
+    completeAttachCommand(command);
+  };
+
+  /**
+   * Runs a released command inside the releasing pointerup. Touch drags on iOS Safari, Android
+   * Chrome and WebViews often refuse the picker there, so the menu stays up on the target while the
+   * matching touchend retries once and the trailing trusted click (routed to the attach button by
+   * pointer capture) opens it in `handleAttachClick`. If neither lands within 120ms the menu is
+   * pinned for one plain tap. Returns true while the release is still pending.
+   */
+  const releaseAttachCommand = (command: UnifiedComposerAttachCommand, pointerType: string): boolean => {
+    clearPendingDirectRetry();
+    pendingReleaseCommandRef.current = undefined;
+    if (command.disabled) return false;
+    if (launchPickerInput(command, true)) {
+      command.onSelect?.();
+      return false;
+    }
+    pendingReleaseCommandRef.current = command;
+    const controller = new AbortController();
+    const cleanup = () => {
+      clearTimeout(timer);
+      controller.abort();
+      if (pendingDirectRetryRef.current === cleanup) pendingDirectRetryRef.current = undefined;
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      if (pendingReleaseCommandRef.current !== command) return;
+      pendingReleaseCommandRef.current = undefined;
+      setHoldActiveId(command.id);
+      setHoldMenuPinned(true);
+    }, ATTACH_RELEASE_RETRY_MS);
+    pendingDirectRetryRef.current = cleanup;
+    if (pointerType !== 'mouse') {
+      document.addEventListener('touchend', () => {
+        if (pendingReleaseCommandRef.current !== command || document.hidden) return;
+        if (launchPickerInput(command, true)) completeAttachCommand(command);
+      }, { capture: true, once: true, signal: controller.signal });
+    }
+    return true;
   };
 
   const collectMenuItemRects = (): AttachMenuItemRect[] => {
@@ -418,6 +451,11 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
     }
     if (!holdMenuEnabled) return;
     if (!event.isPrimary || event.button !== 0) return;
+    // A released menu is still up (retrying or pinned): pressing the button again only dismisses it.
+    if (holdMenuOpen && holdStateRef.current.phase === 'idle') {
+      resetHold(true);
+      return;
+    }
     stopHoldTracking();
     const pointerId = event.pointerId;
     holdStateRef.current = beginAttachHold(pointerId, { x: event.clientX, y: event.clientY });
@@ -457,18 +495,28 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
     const onUp = (upEvent: globalThis.PointerEvent) => {
       if (upEvent.pointerId !== pointerId) return;
       stopHoldTracking();
+      // Re-hit-test at the release point: the finger may lift without a final pointermove, or while
+      // the menu is still finishing its pop-in, so the last highlight can be stale.
+      if (holdStateRef.current.phase === 'open') {
+        holdStateRef.current = moveAttachHold(holdStateRef.current, pointerId,
+          { x: upEvent.clientX, y: upEvent.clientY }, collectMenuItemRects());
+      }
       const result = finishAttachHold(holdStateRef.current, pointerId);
       holdStateRef.current = result.state;
-      setHoldMenuOpen(false);
-      setHoldActiveId(null);
-      if (result.outcome === 'execute' && result.executedId !== null) {
-        suppressNextClickUntilRef.current = performance.now() + ATTACH_CLICK_SUPPRESS_MS;
-        const command = menuActionsRef.current?.find(item => item.id === result.executedId);
-        if (command) runAttachCommand(command, upEvent.pointerType);
-      } else if (result.outcome === 'cancel') {
+      // 'tap' leaves the native click untouched: the original single-click picker path.
+      if (result.outcome === 'execute' || result.outcome === 'cancel') {
         suppressNextClickUntilRef.current = performance.now() + ATTACH_CLICK_SUPPRESS_MS;
       }
-      // 'tap' leaves the native click untouched: the original single-click picker path.
+      const command = result.outcome === 'execute'
+        ? menuActionsRef.current?.find(item => item.id === result.executedId)
+        : undefined;
+      if (command && releaseAttachCommand(command, upEvent.pointerType)) {
+        // Refused on release: keep the target lit while the touchend / trailing click retries run.
+        setHoldActiveId(command.id);
+        return;
+      }
+      setHoldMenuOpen(false);
+      setHoldActiveId(null);
     };
     const onCancel = (cancelEvent: globalThis.PointerEvent) => {
       if (cancelEvent.pointerId === pointerId) resetHold(true);
@@ -504,17 +552,25 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
   };
 
   const handleAttachClick = (event: MouseEvent<HTMLButtonElement>) => {
+    // The trusted click trailing a refused release (routed here by pointer capture) carries full
+    // activation: it opens the pending picker before any click suppression applies.
+    const pending = pendingReleaseCommandRef.current;
+    if (pending) {
+      clickAttachCommand(pending);
+      return;
+    }
     // Keyboard activation (detail 0) is never swallowed.
     if (event.detail !== 0 && performance.now() <= suppressNextClickUntilRef.current) {
       suppressNextClickUntilRef.current = 0;
       return;
     }
+    if (holdMenuOpen) resetHold(false);
     clearPendingDirectRetry();
     pendingPickMetaRef.current = { source: 'album' };
     fileInputRef.current?.click();
   };
 
-  const setMenuItemNode = (id: string) => (node: HTMLDivElement | null) => {
+  const setMenuItemNode = (id: string) => (node: HTMLButtonElement | null) => {
     if (node) itemRefs.current.set(id, node);
     else itemRefs.current.delete(id);
   };
@@ -590,7 +646,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
       <div className="ucc-row">
         {showAttach && (
           <>
-            <div className="ucc-attach-wrap" data-hold-menu-open={holdMenuOpen ? 'true' : undefined}>
+            <div ref={attachWrapRef} className="ucc-attach-wrap" data-hold-menu-open={holdMenuOpen ? 'true' : undefined}>
               <button
                 type="button"
                 className="ucc-icon-btn ucc-attach"
@@ -614,25 +670,34 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
                   role="menu"
                   aria-label="图片快捷指令"
                   data-open="true"
+                  data-pinned={holdMenuPinned ? 'true' : undefined}
                 >
                   {/* Cue sits on top: the thumb covers the bottom of the menu while sliding. */}
                   <div className="ucc-attach-menu__cue" data-armed={holdActiveId !== null ? 'true' : undefined} aria-hidden="true">
-                    {holdActiveId !== null ? '松手执行' : '滑至指令后松手 · 移出取消'}
+                    {holdMenuPinned
+                      ? `轻点「${attachMenuActions.find(command => command.id === holdActiveId)?.label ?? '指令'}」打开`
+                      : holdActiveId !== null ? '松手执行' : '滑至指令后松手 · 移出取消'}
                   </div>
                   {attachMenuActions.map((command, index) => {
                     const Icon = attachCommandIcon(command);
                     const isHd = (command.icon ?? command.picker) === 'hd';
+                    // Real buttons: while sliding, pointer capture keeps events on the attach button;
+                    // once pinned (or if a trusted click lands here) onClick opens the picker directly.
                     return (
-                      <div
+                      <button
                         key={command.id}
                         ref={setMenuItemNode(command.id)}
+                        type="button"
                         role="menuitem"
                         className="ucc-attach-menu__item"
                         data-attach-command={command.id}
                         data-highlighted={holdActiveId === command.id ? 'true' : undefined}
                         data-disabled={command.disabled ? 'true' : undefined}
                         aria-disabled={command.disabled || undefined}
+                        disabled={command.disabled}
                         style={{ '--ucc-attach-item-rise': attachMenuActions.length - 1 - index } as CSSProperties}
+                        onPointerDown={actionPointerDown}
+                        onClick={() => clickAttachCommand(command)}
                       >
                         <span className="ucc-attach-menu__icon" aria-hidden="true">
                           <Icon size={18} strokeWidth={2} />
@@ -642,7 +707,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
                           {command.description && <span className="ucc-attach-menu__desc">{command.description}</span>}
                         </span>
                         {isHd && <span className="ucc-attach-menu__badge" aria-hidden="true">HD</span>}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
