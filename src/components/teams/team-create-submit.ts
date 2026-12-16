@@ -1,0 +1,106 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createStandaloneTeam } from '../../lib/activity-lifecycle.ts';
+import { canClearRejectedEventAttempt } from '../../lib/event-attempt.ts';
+import { operationId } from '../../lib/id.ts';
+import { cloudConfig } from '../../lib/supabase.ts';
+import {
+  clearTeamAttempt, readTeamAttempt, sameTeamCreateInput, saveTeamAttempt, type TeamCreateAttempt,
+} from '../../lib/team-attempt.ts';
+import {
+  describeTeamEditorError, executeTeamCreateWithProfile, toSaveTeamProfileInput, type TeamEditorDraft,
+} from '../../lib/team-editor-flow.ts';
+import { saveTeamProfile, validateTeamProfileDraft } from '../../lib/team-profile.ts';
+
+/** Placeholder id used only to validate a create-mode profile draft before the team exists. */
+const VALIDATION_TEAM_ID = '00000000-0000-4000-8000-000000000000';
+
+export function isCreateProfileDraftValid(draft: TeamEditorDraft): boolean {
+  return validateTeamProfileDraft(toSaveTeamProfileInput(draft, VALIDATION_TEAM_ID, 0, false)).ok;
+}
+
+/** Reads the unverified team-create attempt persisted in sessionStorage (same key as the legacy panel). */
+export function readPendingTeamAttempt(userId: string): TeamCreateAttempt | null {
+  if (cloudConfig.status !== 'configured' || typeof window === 'undefined') return null;
+  try { return readTeamAttempt(window.sessionStorage, cloudConfig.projectRef, userId); } catch { return null; }
+}
+
+function forgetAttempt(attempt: TeamCreateAttempt) {
+  if (cloudConfig.status !== 'configured' || typeof window === 'undefined') return;
+  try { clearTeamAttempt(window.sessionStorage, cloudConfig.projectRef, attempt); } catch { /* Next visit can verify the same operation again. */ }
+}
+
+export type TeamCreateSubmitOutcome =
+  | { kind: 'restored'; attempt: TeamCreateAttempt; message: string }
+  | { kind: 'blocked'; message: string }
+  | { kind: 'create_failed'; attempt: TeamCreateAttempt | null; message: string }
+  | { kind: 'profile_failed'; attempt: TeamCreateAttempt | null; teamId: string; duplicate: boolean; message: string }
+  | { kind: 'done'; teamId: string; duplicate: boolean; profileSaved: boolean };
+
+export interface TeamCreateSubmitOptions {
+  client: SupabaseClient;
+  userId: string;
+  draft: TeamEditorDraft;
+  /** Attempt currently held by the drawer (pending recovery or an earlier ambiguous submit). */
+  attempt: TeamCreateAttempt | null;
+  /** Set when the team exists and only the follow-up profile save failed. */
+  created: { teamId: string; duplicate: boolean } | null;
+  signal: AbortSignal;
+}
+
+/**
+ * Standalone team creation with the shared `TeamCreateAttempt` idempotency key, followed by the
+ * optional revision-0 profile save. A failed profile save is retried without creating again.
+ */
+export async function submitTeamCreate({ client, userId, draft, attempt: held, created, signal }: TeamCreateSubmitOptions): Promise<TeamCreateSubmitOutcome> {
+  const input = { teamName: draft.name.trim(), displayName: draft.displayName.trim() };
+  let attempt = held;
+  const replay = Boolean(held && held.userId === userId && sameTeamCreateInput(held.input, input));
+  if (!created) {
+    if (!input.teamName || !input.displayName) return { kind: 'blocked', message: '请填写团队名称和你在团队内的显示名。' };
+    if (cloudConfig.status !== 'configured' || typeof window === 'undefined') {
+      return { kind: 'blocked', message: '当前环境未连接云端，无法创建团队。' };
+    }
+    attempt = replay && held ? held : { id: operationId(), userId, input };
+    try {
+      const persisted = readTeamAttempt(window.sessionStorage, cloudConfig.projectRef, userId);
+      if (persisted && persisted.id !== attempt.id) {
+        return { kind: 'restored', attempt: persisted, message: '已恢复上次尚未核对的创建进度。请先核对上次内容，再决定是否另建团队。' };
+      }
+      saveTeamAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
+    } catch (cause) {
+      return { kind: 'blocked', message: describeTeamEditorError(cause, '浏览器暂时无法保存创建进度，请允许本站使用会话存储后重试。') };
+    }
+  }
+
+  const fixed = attempt;
+  const result = await executeTeamCreateWithProfile({
+    input: { ...draft, attemptId: fixed?.id ?? '', teamName: fixed?.input.teamName ?? input.teamName, displayName: fixed?.input.displayName ?? input.displayName },
+    existingTeamId: created?.teamId ?? null,
+    existingDuplicate: created?.duplicate ?? false,
+    createTeam: async id => {
+      if (!fixed) throw new Error('团队创建进度无效，请重新提交。');
+      return createStandaloneTeam(client, userId, { operationId: id, teamName: fixed.input.teamName, displayName: fixed.input.displayName }, signal);
+    },
+    saveProfile: (teamId, revision) => saveTeamProfile(client, userId, toSaveTeamProfileInput(draft, teamId, revision, false), signal),
+  });
+
+  if (!result.ok && result.phase === 'create_team') {
+    const error = result.error as { code?: unknown; status?: unknown } | null;
+    const code = error && typeof error === 'object' ? String(error.code ?? '') : '';
+    const status = error && typeof error === 'object' ? Number(error.status ?? 0) : 0;
+    if (fixed && canClearRejectedEventAttempt(replay, status, code)) {
+      forgetAttempt(fixed);
+      return { kind: 'create_failed', attempt: null, message: describeTeamEditorError(result.error, '团队未能建立，请核对后重试。') };
+    }
+    return { kind: 'create_failed', attempt: fixed, message: describeTeamEditorError(result.error, '连接中断，创建结果尚未确认。请重试上次内容以核对结果。') };
+  }
+  // The team exists now: the create attempt is verified and can be released.
+  if (fixed) forgetAttempt(fixed);
+  if (!result.ok) {
+    return {
+      kind: 'profile_failed', attempt: null, teamId: result.teamId, duplicate: result.duplicate,
+      message: `团队已建立，但团队档案尚未保存：${describeTeamEditorError(result.error, '网络中断')}`,
+    };
+  }
+  return { kind: 'done', teamId: result.teamId, duplicate: result.duplicate, profileSaved: result.profileSaved };
+}

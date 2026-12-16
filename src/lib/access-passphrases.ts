@@ -8,13 +8,14 @@ import {
   type DualAspectBannerCrop,
 } from './dual-aspect-crop.ts';
 import { isValidEventBannerPath } from './event-banner.ts';
+import { parseTeamProfileSummary, type TeamProfileSummary } from './team-profile.ts';
 import { normalizeEventOfficialUrl } from './event-official-url.ts';
 import { isEventManager, isEventRole, type EventRole, type TeamRole, type WorkspaceSelection } from './workspace-selection.ts';
 
 export type OutsiderPrivacy = 'low' | 'high';
 export type JoinRole = Exclude<TeamRole, 'owner'>;
 export type AccessSettings = { teamId: string; eventId: string | null; enabled: boolean; revision: number; joinRole: JoinRole; passphrase: string | null };
-export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
+export type AccessTeamSpace = Partial<TeamProfileSummary> & { id: string; name: string; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
 export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
@@ -396,8 +397,11 @@ export async function saveAccessSettings(client: SupabaseClient, userId: string,
   return row;
 }
 export async function loadMyAccessSpaces(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<MyAccessSpaces> {
+  return parseMyAccessSpaces(await rpc(client, userId, 'list_my_access_spaces', {}, signal));
+}
+export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
   const operation = 'list_my_access_spaces';
-  const result = record(await rpc(client, userId, operation, {}, signal), operation);
+  const result = record(data, operation);
   if (!Array.isArray(result.teams) || !Array.isArray(result.events)) {
     throw new AccessPassphraseError('invalid_response', '团队与活动清单无法识别。', { operation });
   }
@@ -406,7 +410,12 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
     if (!isId(row.id) || !isName(row.name) || !isTeamRole(row.role) || typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || row.membershipKind !== 'member') {
       throw new AccessPassphraseError('invalid_response', '团队清单资料无效。', { operation });
     }
-    return { id: row.id, name: row.name, role: row.role, isMine: row.isMine, canManage: row.canManage, membershipKind: 'member' as const };
+    try {
+      return { id: row.id, name: row.name, role: row.role, isMine: row.isMine, canManage: row.canManage,
+        membershipKind: 'member' as const, ...parseTeamProfileSummary(row) };
+    } catch {
+      throw new AccessPassphraseError('invalid_response', '团队档案摘要无效。', { operation });
+    }
   });
   const events = result.events.map(value => {
     const row = record(value, operation);

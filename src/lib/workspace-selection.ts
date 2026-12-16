@@ -2,6 +2,7 @@ import { readEventPreferences, type EventPreferences } from './event-preferences
 import { DEFAULT_EVENT_PRIORITY_MODE, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadMyAccessSpaces, type MyAccessSpaces } from './access-passphrases.ts';
+import type { TeamProfileSummary } from './team-profile.ts';
 import { cloneDualAspectBannerCrop, type DualAspectBannerCrop } from './dual-aspect-crop.ts';
 export type TeamRole = 'owner' | 'admin' | 'member' | 'guest';
 export type EventRole = 'owner' | 'lead' | 'runner' | 'viewer';
@@ -19,7 +20,7 @@ export function isEventManager(role: EventRole | null | undefined): boolean {
 export function initialEventRole(teamRole: TeamRole): EventRole {
   return teamRole === 'owner' ? 'owner' : teamRole === 'admin' ? 'lead' : 'runner';
 }
-export interface TeamRow { id: string; name: string; role: TeamRole; membershipKind?: 'member' | 'event_guest' }
+export interface TeamRow extends Partial<TeamProfileSummary> { id: string; name: string; role: TeamRole; membershipKind?: 'member' | 'event_guest' }
 export interface EventRow extends Partial<EventPreferences> {
   priorityMode?: EventPriorityMode;
   id: string;
@@ -83,7 +84,9 @@ export function authorizeWorkspaceSelection(value: WorkspaceSelection | null, te
 }
 // Event-only participants need a navigation label, not access to the team's assets.
 export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: TeamRow[]; events: EventRow[] } {
-  const teams: TeamRow[] = spaces.teams.map(team => ({ id: team.id, name: team.name, role: team.role, membershipKind: 'member' }));
+  const teams: TeamRow[] = spaces.teams.map(({ isMine, canManage, ...team }) => ({
+    ...team, ...(team.bannerCrop ? { bannerCrop: cloneDualAspectBannerCrop(team.bannerCrop) } : {}),
+  }));
   for (const activity of spaces.events) {
     if (!teams.some(team => team.id === activity.teamId)) teams.push({ id: activity.teamId, name: activity.teamName, role: 'member', membershipKind: 'event_guest' });
   }
