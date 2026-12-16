@@ -76,6 +76,34 @@ export function fieldBoothDeferralIndex<T extends BoothDeferralIdentity>(entries
   return indexed;
 }
 
+export function filterPersonalDeferrals<T extends Pick<FieldDeferral, 'recipientId' | 'notifyMe'>>(
+  rows: readonly T[],
+  userId: string,
+): T[] {
+  return rows.filter(row => row.recipientId === userId || row.notifyMe);
+}
+
+export function resolveVisibleDeferralKinds(options: {
+  dualEnabled: boolean;
+  signingCount: number;
+  activeKind?: FieldDeferralKind | null;
+  requestedKind?: FieldDeferralKind | null;
+}): FieldDeferralKind[] {
+  return options.dualEnabled
+    || options.signingCount > 0
+    || options.activeKind === 'signing'
+    || options.requestedKind === 'signing'
+    ? ['general', 'signing']
+    : ['general'];
+}
+
+export function dueFieldDeferralReminders<T extends Pick<FieldDeferral, 'dueAt' | 'leadMinutes' | 'notifyMe'>>(
+  rows: readonly T[],
+  nowMs: number,
+): T[] {
+  return rows.filter(row => row.notifyMe && Date.parse(row.dueAt) - row.leadMinutes * minute <= nowMs);
+}
+
 export function fieldDeferralSummaries(rows: readonly (BoothDeferralIdentity & { dueAt: string })[], tasks: readonly BoothTask[], now: number) {
   const byTask = new Map(tasks.map(task => [task.taskId, task]));
   const booths = { general: new Map<string, boolean>(), signing: new Map<string, boolean>() };
@@ -365,7 +393,6 @@ export function useFieldDeferrals(
   const { teamId, eventId, userId } = scope ?? {};
   const enabled = options.enabled !== false;
   const remindersEnabled = options.remindersEnabled ?? enabled;
-  const dualDeferralEnabled = options.dualDeferralEnabled === true;
   const polling = options.polling !== false;
   const key = teamId && eventId && userId ? `${teamId}:${eventId}:${userId}` : '';
   const [state, setState] = useState<ScopedState>();
@@ -481,12 +508,12 @@ export function useFieldDeferrals(
       setClock(Date.now());
       let next = 60_000;
       for (const row of snapshot!.rows) {
-        if (row.deferralKind === 'signing' && !dualDeferralEnabled) continue;
         const due = Date.parse(row.dueAt);
         const alertAt = due - row.leadMinutes * minute;
         if (due > timestamp) next = Math.min(next, due - timestamp);
-        if (!row.notifyMe) continue;
-        if (alertAt > timestamp) { next = Math.min(next, alertAt - timestamp); continue; }
+        if (row.notifyMe && alertAt > timestamp) next = Math.min(next, alertAt - timestamp);
+      }
+      for (const row of dueFieldDeferralReminders(snapshot!.rows, timestamp)) {
         if (!callback.current) continue;
         const audience = row.audience;
         const target = audience.kind === 'person' ? audience.userId : audience.kind === 'venue' ? audience.venueId : row.recipientId;
@@ -507,7 +534,7 @@ export function useFieldDeferrals(
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [snapshot, key, offset, userId, remindersEnabled, dualDeferralEnabled, state?.error]);
+  }, [snapshot, key, offset, userId, remindersEnabled, state?.error]);
 
   async function mutate(command: Command, target: string) {
     const selected = teamId && eventId && userId ? { teamId, eventId, userId } : undefined;

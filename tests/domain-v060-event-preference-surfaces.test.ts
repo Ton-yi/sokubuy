@@ -82,9 +82,10 @@ test('activity settings show four named preference switches with saved values an
   const { ActivitySettingsPanel } = await server.ssrLoadModule('/src/components/ActivityManagementPanel.tsx');
   for (const canManage of [true, false]) {
     const html = renderToStaticMarkup(createElement(ActivitySettingsPanel, {
-      ...createRehearsalSupabaseClient(), event: { id: 'e', name: 'Test', status: 'draft', startsAt: null, canManage, ...changed }, onUpdated() {},
+      ...createRehearsalSupabaseClient(), event: { id: 'e', name: 'Test', status: 'draft', startsAt: null, canManage, ...changed, mapBoothHyphenated: true }, onUpdated() {},
     }));
-    for (const [label, checked] of [['开启指派', false], ['AI 识别后填入摊位备注', true], ['双滞后模式', true], ['添加任务必填购买商品', false]] as const) {
+    assert.equal(html.includes('双滞后模式'), false);
+    for (const [label, checked] of [['开启指派', false], ['AI 识别后填入摊位备注', true], ['地图摊位添加分隔符', true], ['添加任务必填购买商品', false]] as const) {
       const tag = [...html.matchAll(/<button\b[^>]*>/g)].map(match => match[0]).find(button => button.includes('aria-label="' + label + '"'));
       assert.ok(tag, label);
       assert.ok(tag.includes('role="switch"'));

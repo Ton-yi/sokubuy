@@ -246,7 +246,8 @@ export function createDeferralPanel(
     const actions = boothDeferralActions(groupId, group?.rows ?? [], states, boothQueue, purchaseQueue.tasks);
     const settings = preferences.deferral;
     const existing = slots.general.get(row.taskId);
-    const signing = dualDeferralEnabled ? slots.signing.get(row.taskId) : undefined;
+    const signingSlot = slots.signing.get(row.taskId);
+    const signing = dualDeferralEnabled || (signingSlot && (signingSlot.recipientId === userId || signingSlot.notifyMe)) ? signingSlot : undefined;
     const eventDay = row.eventDay ?? maps.find(map => map.id === row.eventMapId)?.event_day;
     const dailyHours = eventDayHours?.find(hours => hours.date === eventDay);
     const times = eventDayTimes(dailyHours);

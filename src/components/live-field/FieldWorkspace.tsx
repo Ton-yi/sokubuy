@@ -1,4 +1,3 @@
-import { deferralKinds } from '../../lib/field-deferrals.ts';
 import { type CSSProperties } from 'react';
 import { ImageOff, MapPin, Plus, RotateCw, Settings } from 'lucide-react';
 import { comparisonScopeLabels } from '../../lib/comparison-filters.ts';
@@ -94,7 +93,7 @@ export function renderFieldWorkspace(
   const { chatBooths, searchRemoteChatBooths, markHalls, markNotice } = model.directory;
   const { enqueueReminder } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { inDeferred, refreshAfterMutation, deferredSummary, dualDeferralEnabled, selectedKind, refresh } = model.sync;
+  const { inDeferred, refreshAfterMutation, deferredSummary, dualDeferralEnabled, selectedKind, visibleDeferralKinds, refresh } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
   const { openSheet, clearSheets, chooseTab, showDeferred, selectNextFieldMap } = model.sheetNavigation;
   const { endSelection, choosePhoto } = model.purchases;
@@ -347,7 +346,7 @@ export function renderFieldWorkspace(
       {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
           setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined);
-          showDeferred(false, dualDeferralEnabled ? deferredReminder.deferralKind : 'general');
+          showDeferred(false, deferredReminder.deferralKind ?? 'general');
           dismissReminder(deferredReminder.id);
         }}>{deferredReminder.body}</button>
         <button type="button" className="text-button" onClick={() => dismissReminder(deferredReminder.id)}>关闭</button>
@@ -402,7 +401,7 @@ export function renderFieldWorkspace(
             onToggleStatus={key => { clearListFocus(); setPurchaseFilter(current => cyclePurchaseStatusFilter(current, key)); }}
             onClearStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
             deferred={item === 'tasks' && preferences.deferral.enabled && !routeDraftState
-              ? deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind => ({
+              ? visibleDeferralKinds.map(kind => ({
                 kind, icon: preferences.deferral.icons[kind], active: inDeferred && selectedKind === kind,
                 ...deferredSummary[kind], onToggle: () => showDeferred(true, kind),
               })) : undefined}

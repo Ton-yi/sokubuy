@@ -12,6 +12,15 @@
   background: transparent;
 }
 
+.showcase-root:lang(ja) {
+  line-break: strict;
+}
+
+.showcase-root:lang(ja) :where(h1, h2, h3, h4) {
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
 .showcase-root :where(h1, h2, h3, p, ul, ol, dl, dd, figure) { margin: 0; padding: 0; }
 .showcase-root :where(ul, ol) { list-style: none; }
 .showcase-root h1 { font-size: clamp(28px, 4.2vw, 44px); line-height: 1.18; letter-spacing: -0.03em; font-weight: 700; color: var(--ui-ink); }
@@ -277,6 +286,7 @@
   border: 1px solid var(--ui-border-hairline);
   font-size: 11.5px;
   color: var(--ui-ink-secondary);
+  white-space: nowrap;
 }
 .showcase-cap-links { display: flex; flex-wrap: wrap; gap: 2px 14px; padding-top: 6px; border-top: 1px solid var(--ui-border-hairline); }
 

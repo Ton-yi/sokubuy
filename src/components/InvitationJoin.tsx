@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Link, LogIn, Users } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
+import { useLoginMessages } from '../i18n/login.ts';
 import { canClearMemberAttempt, clearMemberAttempt, clearPendingInviteToken, invokeMemberOperation, parseInvitationToken, readMemberAttempt, saveMemberAttempt, type MemberAttempt } from '../lib/member-operations.ts';
 import { EndMemberRecovery, inFlightMemberAttempts } from './EventMembers.tsx';
 import './event-members.css';
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export default function InvitationJoin({ client, projectRef, userId, token, onJoined, onDismiss, onBusyChange }: Props) {
+  const { t } = useLoginMessages();
   const [displayName, setDisplayName] = useState('');
   const [pending, setPending] = useState<MemberAttempt | null>(null);
   const [error, setError] = useState('');
@@ -114,17 +116,17 @@ export default function InvitationJoin({ client, projectRef, userId, token, onJo
   }
 
   if (!effectiveToken) return null;
-  return <section className="invitation-join panel" aria-label="接受活动邀请">
-    <span className="eyebrow"><Link size={14} />ACTIVITY INVITATION</span><h2><Users size={21} />有人邀请你加入活动</h2>
-    <p>先登录自己的ソクバイ账号，再确认接受。加入后会载入对应活动，你的现有团队权限不会被替换。</p>
-    {!client ? <p className="members-warning">账号服务暂时不可用，请稍后再打开邀请。</p> : !userId ? <div className="members-signin-note"><LogIn size={18} /><p>先在下方登录或注册。若需确认邮件，请在此浏览器完成，再回到这个标签页接受邀请。</p></div> : accountPending && !acceptance ? <div className="members-pending"><strong>还有一项成员操作等待核对</strong><p>请先在活动成员区核对上次操作；若原活动已无法访问，也可选择结束本机核对。</p><EndMemberRecovery key={accountPending.id} disabled={busy || blocked || inFlightMemberAttempts.has(accountPending.id)} onEnd={endRecovery} /></div> : <form className="invitation-join-form" onSubmit={accept}>
-      <label>你的显示名<input required autoComplete="nickname" maxLength={80} value={acceptance?.input.displayName ?? displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy || Boolean(acceptance) || blocked} placeholder="活动成员将看到这个名字" /></label>
-      {acceptance && <p className="members-warning">上次加入结果尚未确认。本次核对会沿用原邀请和显示名，不会重新加入一次。</p>}
-      <div className="members-actions"><button type="submit" className="primary" disabled={busy || blocked || Boolean(acceptance && inFlightMemberAttempts.has(acceptance.id))}>{busy ? '正在核对加入结果…' : acceptance ? '核对上次加入结果' : '接受邀请并加入'}</button>{!acceptance && <button type="button" className="text-button" disabled={busy} onClick={() => callbacks.current.onDismiss()}>暂不加入</button>}</div>
+  return <section className="invitation-join panel" aria-label={t('inviteSectionAria')}>
+    <span className="eyebrow"><Link size={14} />{t('inviteEyebrow')}</span><h2><Users size={21} />{t('inviteHeading')}</h2>
+    <p>{t('inviteDescription')}</p>
+    {!client ? <p className="members-warning">{t('inviteServiceUnavailable')}</p> : !userId ? <div className="members-signin-note"><LogIn size={18} /><p>{t('inviteSignedOutNote')}</p></div> : accountPending && !acceptance ? <div className="members-pending"><strong>{t('invitePendingTitle')}</strong><p>{t('invitePendingDesc')}</p><EndMemberRecovery key={accountPending.id} disabled={busy || blocked || inFlightMemberAttempts.has(accountPending.id)} onEnd={endRecovery} /></div> : <form className="invitation-join-form" onSubmit={accept}>
+      <label>{t('inviteDisplayNameLabel')}<input required autoComplete="nickname" maxLength={80} value={acceptance?.input.displayName ?? displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy || Boolean(acceptance) || blocked} placeholder={t('inviteDisplayNamePlaceholder')} /></label>
+      {acceptance && <p className="members-warning">{t('inviteAcceptanceWarning')}</p>}
+      <div className="members-actions"><button type="submit" className="primary" disabled={busy || blocked || Boolean(acceptance && inFlightMemberAttempts.has(acceptance.id))}>{busy ? t('inviteAcceptBusy') : acceptance ? t('inviteAcceptRetry') : t('inviteAcceptSubmit')}</button>{!acceptance && <button type="button" className="text-button" disabled={busy} onClick={() => callbacks.current.onDismiss()}>{t('inviteDecline')}</button>}</div>
       {acceptance && cannotVerify === acceptance.id && <EndMemberRecovery key={acceptance.id} disabled={busy || blocked || inFlightMemberAttempts.has(acceptance.id)} onEnd={endRecovery} />}
     </form>}
-    {!userId && <button type="button" className="text-button" onClick={() => callbacks.current.onDismiss()}>收起邀请</button>}
-    {incomingToken && acceptance && incomingToken !== acceptance.input.token && <p className="members-subtle">另有一条新邀请，先核对上次加入结果后再处理。</p>}
+    {!userId && <button type="button" className="text-button" onClick={() => callbacks.current.onDismiss()}>{t('inviteDismiss')}</button>}
+    {incomingToken && acceptance && incomingToken !== acceptance.input.token && <p className="members-subtle">{t('inviteAnotherPending')}</p>}
     {error && <p className="environment-error" role="alert">{error}</p>}{message && <p className="environment-message" role="status">{message}</p>}
   </section>;
 }

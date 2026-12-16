@@ -46,6 +46,22 @@
   top: max(14px, env(safe-area-inset-top));
   right: max(16px, env(safe-area-inset-right));
   z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-screen:lang(ja) {
+  line-break: strict;
+  word-break: auto-phrase;
+}
+
+.login-screen:lang(ja) .login-intro h1 {
+  text-wrap: balance;
+}
+
+.login-screen:lang(ja) .login-capabilities strong {
+  line-height: 1.45;
 }
 
 .login-layout {

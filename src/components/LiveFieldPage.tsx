@@ -195,7 +195,6 @@ function useFieldDeferralUpdates(
   const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, {
     enabled: !accessLost,
     remindersEnabled: !accessLost && preferences.deferral.enabled,
-    dualDeferralEnabled: model.session.data?.snapshot.dualDeferralEnabled,
     polling: false,
     onReminder: reminder,
     onAccessLost: handleAccessLost,
@@ -744,7 +743,6 @@ function createFieldSheetRenderer(
       </section>}
       {sheet.kind === 'settings' && <FieldSettingsPanel
         key={JSON.stringify([userId, teamId, eventId])}
-        dualDeferralEnabled={progress?.dualDeferralEnabled}
         markDraftScopeKey={JSON.stringify([userId, teamId, eventId])}
         preferences={preferences} onChange={setPreferences}
         routeArrowStyle={routeArrowStyle} onRouteArrowStyleChange={setRouteArrowStyle}

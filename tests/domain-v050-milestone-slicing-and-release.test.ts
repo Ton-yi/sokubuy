@@ -88,14 +88,17 @@ test('manifest and both lockfile versions match the release', () => {
 
 test('roadmap archives v0.4 and shows the v0.5 milestone on the current card', () => {
   const source = read(join(components, 'PublicShowcasePages.tsx'));
-  const milestones = source.match(/const milestones\b[\s\S]*?\n\];/)?.[0] ?? '';
+  const zhData = read(join(root, 'src/i18n/showcase-zh.ts'));
+  const milestones = zhData.match(/milestones:\s*\[[\s\S]*?\n    \],/)?.[0] ?? '';
   assert.match(milestones, /v:\s*['"]v0\.4['"],\s*title:\s*['"]AI 录单、公开招单与媒体网关['"]/);
-  assert.match(source, /milestones\.map\([\s\S]*?showcase-stage is-done/);
+  assert.match(source, /copy\.milestones\.map\([\s\S]*?showcase-stage is-done/);
   const card = source.match(/<li className="showcase-stage is-current">[\s\S]*?<\/li>/)?.[0] ?? '';
   assert.match(card, /v\{appVersion\}/);
-  assert.match(card, /<h2>[^<]*(三万|30,?000)[^<]*<\/h2>/);
-  assert.match(card, /IndexedDB/);
-  assert.doesNotMatch(card, /AI 录单、公开招单与媒体网关/);
+  assert.match(card, /<h2>\{copy\.current\.title\}<\/h2>/);
+  const currentBlock = zhData.match(/current:\s*\{[\s\S]*?\n    \},/)?.[0] ?? '';
+  assert.match(currentBlock, /title:\s*['"][^'"]*(三万|30,?000)[^'"]*['"]/);
+  assert.match(currentBlock, /IndexedDB/);
+  assert.doesNotMatch(currentBlock, /AI 录单、公开招单与媒体网关/);
 });
 
 test('release log and handoff documents record the v0.5.0 baseline', () => {

@@ -4,7 +4,13 @@ import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, withF
   type FieldOperation, type FieldTaskState } from '../../lib/field-operations.ts';
 import { createFieldRefresh } from '../../lib/field-refresh.ts';
 import { isAccessLostError } from '../../lib/field-sync-watermarks.ts';
-import { fieldBoothDeferralIndex, fieldDeferralSummaries, type FieldDeferralKind } from '../../lib/field-deferrals.ts';
+import {
+  fieldBoothDeferralIndex,
+  fieldDeferralSummaries,
+  filterPersonalDeferrals,
+  resolveVisibleDeferralKinds,
+  type FieldDeferralKind,
+} from '../../lib/field-deferrals.ts';
 import { loadEventDayRoster } from '../../lib/event-day-access.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
 import { useBoothProductEdits } from '../useBoothProductEdits.ts';
@@ -35,19 +41,27 @@ export function useFieldDataRefresh(
   const { rows, pollerRef, handleAccessLost, readsStopRef, refreshDeferralsRef } = model.updates;
   const { deferrals } = model.deferralUpdates;
 
-  const dualDeferralEnabled = data?.snapshot.dualDeferralEnabled === true;
-  const selectedKind: FieldDeferralKind = dualDeferralEnabled && deferred === 'signing' ? 'signing' : 'general';
+  const dualDeferralEnabled = preferences.deferral.dualEnabled === true;
+  const selectedKind: FieldDeferralKind = deferred === 'signing' ? 'signing' : 'general';
   const inDeferred = Boolean(deferred && preferences.deferral.enabled && tab === 'tasks');
-  const personalDeferrals = useMemo(() => (deferrals.snapshot?.rows ?? []).filter(row =>
-    (dualDeferralEnabled || row.deferralKind !== 'signing') && (row.recipientId === userId || row.notifyMe)), [deferrals.snapshot, userId, dualDeferralEnabled]);
+  const personalDeferrals = useMemo(
+    () => filterPersonalDeferrals(deferrals.snapshot?.rows ?? [], userId),
+    [deferrals.snapshot, userId],
+  );
   const deferralRows = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows, inDeferred ? selectedKind : undefined),
     [personalDeferrals, rows, inDeferred, selectedKind]);
   const slots = useMemo(() => ({
     general: fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows, 'general'),
     signing: fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows, 'signing'),
   }), [deferrals.snapshot, rows]);
-  const allDeferrals = useMemo(() => dualDeferralEnabled ? new Map([...slots.signing, ...slots.general]) : slots.general,
-    [slots, dualDeferralEnabled]);
+  const personalSigningSlots = useMemo(
+    () => fieldBoothDeferralIndex(personalDeferrals, rows, 'signing'),
+    [personalDeferrals, rows],
+  );
+  const allDeferrals = useMemo(
+    () => new Map([...(dualDeferralEnabled ? slots.signing : personalSigningSlots), ...slots.general]),
+    [slots, personalSigningSlots, dualDeferralEnabled],
+  );
   const deferralOutcomes = useMemo(() => ({
     general: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'general'),
     signing: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'signing'),
@@ -59,6 +73,15 @@ export function useFieldDataRefresh(
     return personalDeferrals.filter(row => row.deferralKind === selectedKind && !taskIds.has(row.taskId) && !visibleReminders.has(row.taskId));
   }, [data, inDeferred, selectedKind, rows, personalDeferrals, deferralRows]);
   const deferredSummary = useMemo(() => fieldDeferralSummaries(personalDeferrals, rows, deferrals.now), [personalDeferrals, rows, deferrals.now]);
+  const visibleDeferralKinds = useMemo(
+    () => resolveVisibleDeferralKinds({
+      dualEnabled: dualDeferralEnabled,
+      signingCount: deferredSummary.signing.count,
+      activeKind: inDeferred ? selectedKind : null,
+      requestedKind: location.view === 'deferred' ? location.deferralKind ?? null : null,
+    }),
+    [dualDeferralEnabled, deferredSummary.signing.count, inDeferred, selectedKind, location.view, location.deferralKind],
+  );
   const focusedReminder = reminderTask?.id ?? (location.view === 'deferred' ? location.taskId : undefined);
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
@@ -172,7 +195,7 @@ export function useFieldDataRefresh(
     refresh, reads, inDeferred, focusedReminder, deferralRows, reminderOnly, purchaseQueue, syncedPurchases,
     canSavePurchase, setSyncedPurchases, refreshAfterMutation, allDeferrals, deferralOutcomes, productEdits,
     taskPreferences, saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange,
-    deferredSummary, slots, dualDeferralEnabled, selectedKind,
+    deferredSummary, slots, dualDeferralEnabled, selectedKind, visibleDeferralKinds,
   };
 }
 

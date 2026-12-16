@@ -36,7 +36,8 @@ const sectionIcon = { size: 15, strokeWidth: 2.25 } as const;
 const rowIcon = { size: 17, strokeWidth: 2 } as const;
 const REMINDER_MAX = 240;
 
-export function NavDeviceSubpage({ preferences, onChange, dualDeferralEnabled }: FieldSettingsProps) {
+export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) {
+  const dualEnabled = preferences.deferral.enabled && preferences.deferral.dualEnabled;
   const defaults = useMemo(() => defaultFieldPreferences(), []);
   const isDefault = preferences.deferral.longPressKind === defaults.deferral.longPressKind && JSON.stringify([preferences.nav, preferences.rotate, preferences.shake])
     === JSON.stringify([defaults.nav, defaults.rotate, defaults.shake]);
@@ -88,7 +89,7 @@ export function NavDeviceSubpage({ preferences, onChange, dualDeferralEnabled }:
           </>;
         }}
       />
-      {dualDeferralEnabled && <SegmentedRow label="长按「待办」进入" value={preferences.deferral.longPressKind}
+      {dualEnabled && <SegmentedRow label="长按「待办」进入" value={preferences.deferral.longPressKind}
         options={deferralKinds} labels={deferralKindLabels}
         onChange={longPressKind => onChange(v => ({ ...v, deferral: { ...v.deferral, longPressKind } }))} />}
       {visibleCount === 1 && <p className="field-settings-hint" role="status">
@@ -132,7 +133,7 @@ export function DetailOrderSubpage({ preferences, onChange, navigation }: FieldS
   </div>;
 }
 
-export function DeferralSubpage({ preferences, onChange, dualDeferralEnabled }: FieldSettingsProps) {
+export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
   const defaults = useMemo(() => defaultFieldPreferences().deferral, []);
   const { deferral } = preferences;
   const visibleTabs = preferences.nav.filter(row => row.visible).map(row => row.tab);
@@ -167,8 +168,14 @@ export function DeferralSubpage({ preferences, onChange, dualDeferralEnabled }: 
       </span>}>
       <PillToggle label="启用滞后" checked={deferral.enabled} onChange={enabled => update({ enabled })} />
       {deferral.enabled && <>
+        <PillToggle
+          label="双滞后模式（一般 ＋ 签名）"
+          description="开启后可分别设置一般提醒与签名提醒；关闭时仍会自动接收队友发给自己的签名提醒。"
+          checked={deferral.dualEnabled}
+          onChange={dualEnabled => update({ dualEnabled })}
+        />
         <p className="field-settings-hint">也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。</p>
-        {deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind =>
+        {deferralKinds.filter(kind => kind === 'general' || deferral.dualEnabled).map(kind =>
           <SegmentedRow<FieldDeferralIcon> key={kind} label={deferralKindLabels[kind] + '图标'} value={deferral.icons[kind]}
             options={['clock', 'pen']} labels={{ clock: '时钟', pen: '签名笔' }}
             onChange={icon => onChange(v => ({ ...v, deferral: { ...v.deferral, icons: { ...v.deferral.icons, [kind]: icon } } }))} />)}
