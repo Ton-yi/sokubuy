@@ -465,4 +465,15 @@ test('all newly added ux-lab modules stay strictly <= 350 lines and use OKLCH --
       `${cssFile} must strictly use OKLCH --ui-* tokens with zero hardcoded hex/rgb/hsl colors`,
     );
   }
+
+  // Regression guards for P2 blind-review fixes: focus-trap recapture & lost-pointer-capture cleanup
+  const uxSheetSrc = readSource('src/components/ux-lab/UxSheet.tsx');
+  assert.match(uxSheetSrc, /select:not\(:disabled\),\s*textarea:not\(:disabled\)/);
+  assert.match(uxSheetSrc, /getClientRects\(\)\.length\s*>\s*0/);
+  assert.match(uxSheetSrc, /!panel\.contains\(document\.activeElement\)/);
+
+  const dualCropSrc = readSource('src/components/ux-lab/D2DualCropPreview.tsx');
+  assert.match(dualCropSrc, /onLostPointerCapture=\{endDrag\}/);
+  assert.match(dualCropSrc, /if\s*\(\s*dragRef\.current\s*\)\s*return;/);
+  assert.match(dualCropSrc, /event\.buttons\s*&\s*1/);
 });
