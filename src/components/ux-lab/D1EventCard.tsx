@@ -217,12 +217,12 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
       <article className="ux-row" data-selected={selected ? 'true' : 'false'} data-batch={batchMode ? 'true' : 'false'}>
         <div className="ux-row-thumb">
           {artwork('portrait')}
-          {mediaActions}
         </div>
         <div className="ux-row-body">
           <div className="ux-row-top">
             <span className="ux-status" data-status={event.status}>{statusText}</span>
             <span className="ux-meta-date">{dateText}</span>
+            {mediaActions}
           </div>
           <h3 className="ux-row-title">{event.name}</h3>
           <p className="ux-row-submeta">

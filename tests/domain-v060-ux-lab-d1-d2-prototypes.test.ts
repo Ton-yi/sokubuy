@@ -711,6 +711,9 @@ test('Scheme C timeline toggle, D2 underline no-scrollbar tabs, full-width 3x3 g
   const eventCardSrc = readSource('src/components/ux-lab/D1EventCard.tsx');
   assert.match(eventCardSrc, /resolveEventOfficialUrl/);
   assert.match(eventCardSrc, /StickyNote/);
+  // 9:16 list row places link/memo/edit icons in the right top-right (.ux-row-top), keeping .ux-row-thumb clean
+  assert.match(eventCardSrc, /className="ux-row-top"[\s\S]*?mediaActions/);
+  assert.doesNotMatch(eventCardSrc, /className="ux-row-thumb"[\s\S]*?mediaActions[\s\S]*?className="ux-row-body"/);
   const extrasCss = readSource('src/components/ux-lab/ux-lab-extras.css');
   assert.match(extrasCss, /opacity:\s*0\.4\b/);
   assert.match(extrasCss, /opacity:\s*0\.8\b/);
