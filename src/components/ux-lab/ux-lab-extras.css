@@ -75,11 +75,22 @@
   content: ''; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%;
   background: oklch(0.86 0.15 92); box-shadow: 0 0 0 1px oklch(0.18 0.015 260 / 0.86);
 }
-/* 9:16 list thumb: smaller chips stacked in the bottom-right corner of the narrow poster. */
-.ux-row-thumb .ux-media-actions { right: 4px; bottom: 4px; flex-direction: column; align-items: flex-end; gap: 3px; }
-.ux-row-thumb .ux-media-icon-btn { width: 22px; height: 22px; border-radius: 6px; }
-.ux-row-thumb .ux-media-icon-btn.ux-media-memo-edit { width: 18px; height: 18px; border-radius: 5px; }
-.ux-row-thumb .ux-media-memo[data-note-kind='view']::after { top: 3px; right: 3px; width: 4px; height: 4px; }
+/* 9:16 list row: the narrow poster stays clean; link / memo / edit sit inline at the top-right of the
+   row body as quiet card-surface icons (same 40% → 80% rhythm), on the status + date line. */
+.ux-row-top > .ux-status { flex: none; }
+.ux-row-top .ux-media-actions {
+  position: static; flex: none; margin-left: auto; flex-direction: row; align-items: center; gap: 3px; pointer-events: auto;
+}
+.ux-row-top .ux-media-icon-btn {
+  width: 24px; height: 24px; border-radius: 6px; background: var(--ui-surface-high); color: var(--ui-ink-secondary);
+  border: 1px solid var(--ui-border-hairline); box-shadow: none;
+}
+.ux-row-top .ux-media-icon-btn:is(:hover, :focus-visible) { color: var(--ui-ink); border-color: var(--ui-border-strong); }
+.ux-row-top .ux-media-icon-btn.ux-media-memo-edit { width: 22px; height: 22px; border-radius: 6px; }
+/* Theme-aware dot: deep amber on light surfaces, bright amber on dark ones. */
+.ux-row-top .ux-media-memo[data-note-kind='view']::after {
+  top: 3px; right: 3px; width: 5px; height: 5px; background: var(--ui-warn-fg); box-shadow: 0 0 0 1px var(--ui-surface-high);
+}
 
 /* ---------- Note sheet: event header, preview, image wall, inline zoom ---------- */
 .ux-note-view, .ux-note-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
