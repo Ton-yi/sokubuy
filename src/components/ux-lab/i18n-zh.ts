@@ -149,6 +149,7 @@ export const UX_LAB_MESSAGES_ZH = {
   'd1.note.savedToast': '已保存「{event}」的备注',
   'd1.note.clearedToast': '已清空「{event}」的备注',
   'd1.note.openExternal': '打开链接',
+  'd1.event.officialUrl': '活动官方链接',
   'd1.lab.controls': '实验台控制',
   'd1.lab.preview': '预览形态',
   'd1.card.select': '选择「{name}」',

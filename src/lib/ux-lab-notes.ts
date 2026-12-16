@@ -1,5 +1,11 @@
 import { parseSafeMarkdown, sanitizeMarkdownUrl } from './safe-markdown.ts';
-import type { UxLabPersonalNote, UxLabPersonalNoteImage } from './ux-lab-types.ts';
+import type { UxLabEvent, UxLabPersonalNote, UxLabPersonalNoteImage } from './ux-lab-types.ts';
+
+/** Returns a safe normalized http(s) URL for an event's official link, or null if absent/invalid. */
+export function resolveEventOfficialUrl(event: Pick<UxLabEvent, 'officialUrl'> | null | undefined): string | null {
+  if (!event?.officialUrl) return null;
+  return sanitizeMarkdownUrl(event.officialUrl);
+}
 
 export const PERSONAL_NOTE_MAX_CHARS = 1000;
 export const PERSONAL_NOTE_MAX_IMAGES = 9;

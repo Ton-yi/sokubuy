@@ -25,30 +25,27 @@
 }
 .ux-folder-preview-pill[data-empty='true'] { border-style: dashed; }
 .ux-folder-preview-pill[data-empty='true'] strong { color: var(--ui-ink-muted); font-style: italic; font-weight: 600; }
-/* One row of 9 at 390px (each ≥ 30px), wraps rather than overflows on anything narrower. */
-.ux-tone-grid { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+/* Two quiet single rows of 9: 26px swatches, 26px icon-only squares (14px glyphs); wrap only below ~320px. */
+.ux-tone-grid, .ux-icon-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .ux-tone-grid > .ux-tone-swatch {
-  flex: 1 1 0; width: auto; min-width: 30px; max-width: 40px; height: auto; aspect-ratio: 1 / 1;
+  flex: none; width: 26px; height: 26px; border-width: 2px;
   transition: box-shadow var(--ui-dur-fast), transform var(--ui-dur-fast) var(--ui-ease-spring);
 }
-.ux-tone-grid > .ux-tone-swatch:hover { transform: scale(1.06); }
+.ux-tone-grid > .ux-tone-swatch:hover { transform: scale(1.08); }
 .ux-tone-grid > .ux-tone-swatch[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--ux-tone-solid), 0 0 0 4px var(--ui-accent-ring); }
-.ux-icons { gap: 8px; }
-.ux-icon-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.ux-tones, .ux-icons { gap: 6px; }
 .ux-icon-pick {
-  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 10px;
-  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-md); background: var(--ui-surface-lowest);
-  color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer;
+  display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0;
+  border: 1px solid transparent; border-radius: 7px; background: var(--ui-surface-low); color: var(--ui-ink-muted); cursor: pointer;
   transition: background-color var(--ui-dur-fast), border-color var(--ui-dur-fast), color var(--ui-dur-fast), transform var(--ui-dur-fast);
 }
-.ux-icon-pick:hover { border-color: var(--ui-border-strong); color: var(--ui-ink); }
+.ux-icon-pick:hover { border-color: var(--ui-border-subtle); background: var(--ui-surface-lowest); color: var(--ui-ink); }
 .ux-icon-pick:active { transform: scale(var(--ui-press-scale)); }
-.ux-icon-pick > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ux-icon-pick[aria-pressed='true'] {
-  border-color: var(--ux-tone-solid); background: var(--ux-tone-soft); color: var(--ux-tone-fg);
-  box-shadow: inset 0 0 0 1px var(--ux-tone-solid);
+.ux-icon-pick[aria-pressed='true'] { border-color: var(--ux-tone-solid); background: var(--ux-tone-soft); color: var(--ux-tone-fg); }
+@media (pointer: coarse) {
+  .ux-tone-grid > .ux-tone-swatch, .ux-icon-pick { width: 30px; height: 30px; }
 }
-.ux-badge-field { margin-top: 4px; }
+.ux-badge-field { margin-top: 2px; }
 .ux-badge-input { position: relative; display: flex; align-items: center; min-width: 0; }
 .ux-badge-input > .ux-input { flex: 1 1 auto; min-width: 0; padding-right: 60px; letter-spacing: 0.06em; }
 .ux-badge-count {
@@ -58,24 +55,31 @@
 }
 .ux-badge-count[data-valid='false'] { background: var(--ui-danger-bg); color: var(--ui-danger-fg); }
 
-/* ---------- Event card: personal note entry ---------- */
-.ux-note-direct { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
-.ux-btn.ux-note-link {
-  min-width: 0; min-height: 36px; padding: 0 10px; border-color: var(--ui-info-border); background: var(--ui-info-bg);
-  color: var(--ui-info-fg); box-shadow: none; font-size: 12.5px; text-decoration: none;
-  transition: box-shadow var(--ui-dur-fast), transform var(--ui-dur-fast) var(--ui-ease-spring), border-color var(--ui-dur-fast);
+/* ---------- Event media corner: official link + personal memo, icon-only, 40% → 80% ----------
+   A dark translucent chip reads on any poster in both themes; it stays quiet until pointed at. */
+.ux-media-actions {
+  position: absolute; right: 6px; bottom: 6px; z-index: 2;
+  display: flex; align-items: center; gap: 4px; pointer-events: none;
 }
-.ux-btn.ux-note-link:hover { background: var(--ui-info-bg); color: var(--ui-info-fg); text-decoration: none; transform: translateY(-1px); box-shadow: 0 3px 10px -4px var(--ui-shadow-color-deep); }
-.ux-btn.ux-note-link:active { transform: scale(var(--ui-press-scale)); }
-.ux-btn.ux-note-link-edit { width: 32px; min-width: 32px; min-height: 36px; opacity: 0.72; }
-.ux-btn.ux-note-link-edit:is(:hover, :focus-visible) { opacity: 1; }
-.ux-btn.ux-note-btn { min-height: 36px; padding: 0 10px; font-size: 12.5px; }
-.ux-btn.ux-note-btn[data-has-note='true'] { border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
-.ux-btn.ux-note-btn[data-has-note='true']:hover { border-color: var(--ui-accent); }
-.ux-note-btn > .ux-note-badge {
-  display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 5px; overflow: visible;
-  border-radius: 999px; background: var(--ui-accent); color: var(--ui-accent-fg); font-size: 10.5px; font-weight: 700;
+.ux-media-icon-btn {
+  position: relative; display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 8px; background: oklch(0.18 0.015 260 / 0.86); color: oklch(0.98 0 0);
+  box-shadow: 0 1px 3px oklch(0.15 0.02 260 / 0.35); opacity: 0.4; cursor: pointer; pointer-events: auto; text-decoration: none;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-spring);
 }
+.ux-media-icon-btn:is(:hover, :focus-visible) { opacity: 0.8; color: oklch(0.98 0 0); text-decoration: none; }
+.ux-media-icon-btn:active { transform: scale(var(--ui-press-scale)); }
+.ux-media-icon-btn.ux-media-memo-edit { width: 22px; height: 22px; border-radius: 7px; }
+/* A saved note (text or images) gets a tiny accent dot; the button itself stays icon-only. */
+.ux-media-memo[data-note-kind='view']::after {
+  content: ''; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%;
+  background: oklch(0.86 0.15 92); box-shadow: 0 0 0 1px oklch(0.18 0.015 260 / 0.86);
+}
+/* 9:16 list thumb: smaller chips stacked in the bottom-right corner of the narrow poster. */
+.ux-row-thumb .ux-media-actions { right: 4px; bottom: 4px; flex-direction: column; align-items: flex-end; gap: 3px; }
+.ux-row-thumb .ux-media-icon-btn { width: 22px; height: 22px; border-radius: 6px; }
+.ux-row-thumb .ux-media-icon-btn.ux-media-memo-edit { width: 18px; height: 18px; border-radius: 5px; }
+.ux-row-thumb .ux-media-memo[data-note-kind='view']::after { top: 3px; right: 3px; width: 4px; height: 4px; }
 
 /* ---------- Note sheet: event header, preview, image wall, inline zoom ---------- */
 .ux-note-view, .ux-note-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
@@ -164,9 +168,8 @@
   .ux-btn.ux-note-clear { margin-right: auto; }
 }
 @media (hover: none) {
-  .ux-btn.ux-note-link-edit { opacity: 1; }
   .ux-note-wall-item:hover .ux-note-img, .ux-tone-grid > .ux-tone-swatch:hover { transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ux-btn.ux-note-link:hover, .ux-note-wall-item:hover .ux-note-img, .ux-tone-grid > .ux-tone-swatch:hover { transform: none; }
+  .ux-media-icon-btn:active, .ux-note-wall-item:hover .ux-note-img, .ux-tone-grid > .ux-tone-swatch:hover { transform: none; }
 }

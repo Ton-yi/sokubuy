@@ -1,5 +1,6 @@
-import { Check, ChevronDown, ExternalLink, FolderInput, FolderMinus, FolderPlus, NotebookText, PencilLine } from 'lucide-react';
-import { resolvePersonalNoteAction } from '../../lib/ux-lab-notes.ts';
+import type { ReactNode } from 'react';
+import { Check, ChevronDown, FolderInput, FolderMinus, FolderPlus, Globe, PencilLine, StickyNote } from 'lucide-react';
+import { resolveEventOfficialUrl, resolvePersonalNoteAction } from '../../lib/ux-lab-notes.ts';
 import type { UxLabEvent } from '../../lib/ux-lab-types.ts';
 import {
   Menu,
@@ -108,36 +109,49 @@ function FolderQuickMenu({ event }: { event: UxLabEvent }) {
 }
 
 /**
- * Personal note entry. A note that is exactly one safe URL opens directly in a new tab, with a
- * small pencil beside it for editing; anything else (or nothing yet) opens the note sheet.
+ * Icon-only corner cluster over the poster: official event site (when known) + personal memo.
+ * The memo is one `StickyNote` glyph in all three states: a note that is exactly one safe URL opens
+ * directly in a new tab (with a small pencil to edit it); otherwise it previews or starts a note.
  */
-function NoteControl({ eventId }: { eventId: string }) {
+function MediaActions({ event }: { event: UxLabEvent }) {
   const { notesByEventId, openNote } = useD1();
   const { t } = useUxLabI18n();
-  if (!openNote) return null;
-  const note = notesByEventId?.[eventId] ?? null;
-  const noteAction = resolvePersonalNoteAction(note);
-  if (noteAction.kind === 'direct_link') {
-    return (
-      <span className="ux-note-direct">
-        <a className="ux-btn ux-note-link" href={noteAction.href} target="_blank" rel="noopener noreferrer" title={noteAction.href}>
-          <ExternalLink size={14} aria-hidden="true" />
-          <span>{t('d1.note.directLink')}</span>
+  const officialUrl = resolveEventOfficialUrl(event);
+  const noteAction = openNote ? resolvePersonalNoteAction(notesByEventId?.[event.id] ?? null) : null;
+  if (!officialUrl && !noteAction) return null;
+  let memo: ReactNode = null;
+  if (openNote && noteAction?.kind === 'direct_link') {
+    memo = (
+      <>
+        <a href={noteAction.href} target="_blank" rel="noopener noreferrer" className="ux-media-icon-btn ux-media-memo" data-note-kind="direct_link"
+          aria-label={t('d1.note.directLink')} title={`${t('d1.note.directLink')} · ${noteAction.href}`}>
+          <StickyNote size={14} aria-hidden="true" />
         </a>
-        <button type="button" className="ux-btn ux-btn--ghost ux-btn--icon ux-note-link-edit" aria-label={t('d1.note.editDirectLink')}
-          title={t('d1.note.editDirectLink')} onClick={() => openNote(eventId, 'edit')}>
-          <PencilLine size={13} aria-hidden="true" />
+        <button type="button" className="ux-media-icon-btn ux-media-memo-edit" aria-label={t('d1.note.editDirectLink')}
+          title={t('d1.note.editDirectLink')} onClick={() => openNote(event.id, 'edit')}>
+          <PencilLine size={12} aria-hidden="true" />
         </button>
-      </span>
+      </>
+    );
+  } else if (openNote && noteAction) {
+    const label = t(noteAction.hasContent ? 'd1.note.button' : 'd1.note.add');
+    memo = (
+      <button type="button" className="ux-media-icon-btn ux-media-memo" data-note-kind={noteAction.hasContent ? 'view' : 'add'}
+        aria-label={label} title={label} onClick={() => openNote(event.id, noteAction.hasContent ? 'preview' : 'edit')}>
+        <StickyNote size={14} aria-hidden="true" />
+      </button>
     );
   }
   return (
-    <button type="button" className="ux-btn ux-note-btn" data-has-note={noteAction.hasContent ? 'true' : 'false'}
-      onClick={() => openNote(eventId, noteAction.hasContent ? 'preview' : 'edit')}>
-      <NotebookText size={14} aria-hidden="true" />
-      <span>{t(noteAction.hasContent ? 'd1.note.button' : 'd1.note.add')}</span>
-      {note && note.images.length > 0 ? <span className="ux-note-badge ux-num">{note.images.length}</span> : null}
-    </button>
+    <div className="ux-media-actions">
+      {officialUrl ? (
+        <a href={officialUrl} target="_blank" rel="noopener noreferrer" className="ux-media-icon-btn ux-media-official"
+          aria-label={t('d1.event.officialUrl')} title={`${t('d1.event.officialUrl')} · ${officialUrl}`}>
+          <Globe size={14} aria-hidden="true" />
+        </a>
+      ) : null}
+      {memo}
+    </div>
   );
 }
 
@@ -164,20 +178,16 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
     </span>
   );
 
-  // Batch mode shows a read-only folder tag; otherwise the note entry and folder menu share one wrapping group.
-  const actions = (groupClass: string) => (batchMode
+  // Batch mode shows a read-only folder tag; otherwise the folder menu. Either shares one row with the team badge.
+  const folderControl = batchMode
     ? (folder ? (
       <span className="ux-folder-tag" data-tone={folder.colorTone}>
         <D1FolderIcon icon={folder.icon} tone={folder.colorTone} size={14} />
         <span>{folder.name}</span>
       </span>
     ) : null)
-    : (
-      <div className={groupClass}>
-        <NoteControl eventId={event.id} />
-        <FolderQuickMenu event={event} />
-      </div>
-    ));
+    : <FolderQuickMenu event={event} />;
+  const mediaActions = batchMode ? null : <MediaActions event={event} />;
 
   const selectLayer = batchMode ? (
     <>
@@ -205,18 +215,24 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
   if (viewMode === 'list') {
     return (
       <article className="ux-row" data-selected={selected ? 'true' : 'false'} data-batch={batchMode ? 'true' : 'false'}>
-        <div className="ux-row-thumb">{artwork('portrait')}</div>
+        <div className="ux-row-thumb">
+          {artwork('portrait')}
+          {mediaActions}
+        </div>
         <div className="ux-row-body">
           <div className="ux-row-top">
             <span className="ux-status" data-status={event.status}>{statusText}</span>
-            {teamBadge}
+            <span className="ux-meta-date">{dateText}</span>
           </div>
           <h3 className="ux-row-title">{event.name}</h3>
-          <p className="ux-meta-date">{dateText}</p>
-          <p className="ux-meta-venue">{event.venue}</p>
+          <p className="ux-row-submeta">
+            <span>{event.venue}</span>
+            <span className="ux-num">{t('d1.meta.halls', { count: event.hallCount })}</span>
+            <span className="ux-num">{t('d1.meta.tasks', { count: event.taskCount })}</span>
+          </p>
           <div className="ux-row-foot">
-            {meta}
-            {actions('ux-row-actions')}
+            {teamBadge}
+            {folderControl}
           </div>
         </div>
         {selectLayer}
@@ -229,6 +245,7 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
       <div className="ux-card-media">
         {artwork('landscape')}
         <span className="ux-status ux-card-status" data-status={event.status}>{statusText}</span>
+        {mediaActions}
       </div>
       <div className="ux-card-body">
         <h3 className="ux-card-title">{event.name}</h3>
@@ -237,7 +254,7 @@ export function D1EventCard({ event, viewMode, batchMode = false, selected = fal
         {meta}
         <div className="ux-card-foot">
           {teamBadge}
-          {actions('ux-card-actions')}
+          {folderControl}
         </div>
       </div>
       {selectLayer}

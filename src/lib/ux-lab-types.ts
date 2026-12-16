@@ -68,6 +68,8 @@ export interface UxLabEvent {
   motif: UxLabArtworkMotif;
   bannerCode: string;
   bannerCrop: DualAspectBannerCrop;
+  /** Optional official website URL for the event (validated http/https link). */
+  officialUrl?: string;
   summaryZh: string;
   summaryJa: string;
 }

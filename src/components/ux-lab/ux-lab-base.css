@@ -223,20 +223,31 @@
 .ux-meta-date { font-size: 12.5px; color: var(--ui-ink-secondary); font-variant-numeric: tabular-nums; }
 .ux-meta-venue { font-size: 12.5px; color: var(--ui-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ux-meta-line { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--ui-ink-muted); font-variant-numeric: tabular-nums; }
-.ux-card-foot, .ux-row-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; }
-.ux-card-foot > .ux-team-badge, .ux-row-foot > .ux-team-badge { flex: 0 1 auto; }
-/* Note entry + folder menu share one wrapping, right-aligned group: nothing is pushed off-edge at 390px. */
-.ux-card-actions, .ux-row-actions {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px;
-  margin-left: auto; min-width: 0; max-width: 100%;
+.ux-card-foot, .ux-row-foot { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; }
+/* Team badge + folder share one row. The folder shrinks first (flex-shrink 999) down to a >=4-byte + ellipsis floor,
+   only then does the team name truncate (flex-shrink 1). */
+.ux-card-foot > .ux-team-badge, .ux-row-foot > .ux-team-badge { flex: 0 1 auto; min-width: 0; }
+.ux-btn.ux-folder-trigger {
+  flex: 0 999 auto; gap: 4px; min-width: calc(5ch + 52px); max-width: 100%; min-height: 32px; margin-left: auto; padding: 0 8px;
+  font-weight: 600; font-size: 12.5px;
 }
-.ux-folder-trigger { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; padding: 0 10px; font-weight: 600; font-size: 12.5px; }
-:is(.ux-card-actions, .ux-row-actions) .ux-folder-trigger { margin-left: 0; }
+.ux-btn.ux-folder-trigger > span { min-width: 5ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ux-btn.ux-folder-trigger > svg { flex: none; }
 .ux-folder-trigger[data-filed='true'] { background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); }
-.ux-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; padding: 10px; border-radius: var(--ui-r-md); }
-.ux-row-thumb .ux-art-frame { width: 56px; border-radius: 9px; }
-.ux-row-body { display: grid; align-content: start; gap: 2px; min-width: 0; }
-.ux-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 2px; }
+/* 9:16 list row: 62px poster (~110px tall) + four tight lines (status · date / title / venue · halls · tasks / team · folder). */
+.ux-row { display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: start; padding: 6px; border-radius: var(--ui-r-md); }
+.ux-row-thumb { position: relative; width: 62px; }
+.ux-row-thumb .ux-art-frame { width: 62px; border-radius: 8px; }
+.ux-row-body { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 2px 4px 2px 10px; }
+.ux-row-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ux-row-top > .ux-meta-date { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.ux-row-title { font-size: 14px; line-height: 1.32; }
+.ux-row-submeta {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; color: var(--ui-ink-muted);
+}
+.ux-row-submeta > span + span::before { content: '·'; margin: 0 5px; color: var(--ui-ink-subtle); }
+.ux-row-foot { margin-top: 3px; }
 .ux-select-hit { position: absolute; inset: 0; z-index: 3; width: 100%; border: 0; background: transparent; cursor: pointer; border-radius: inherit; }
 .ux-check {
   position: absolute; top: 8px; left: 8px; z-index: 2; display: grid; place-items: center; width: 26px; height: 26px;

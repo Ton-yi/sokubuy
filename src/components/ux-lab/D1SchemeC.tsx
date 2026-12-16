@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  CalendarClock, CalendarRange, ChevronsUpDown, FolderInput, FunnelX, Inbox, Layers, PencilLine, Search, SearchX, Trash2, X,
+  CalendarClock, CalendarRange, Check, ChevronDown, ChevronsUpDown, FunnelX, Inbox, Layers, PencilLine, Search, SearchX, Trash2, X,
 } from 'lucide-react';
 import {
   buildD1TimelineProjection, collectAvailableMonthsForYear, collectAvailableYears, filterD1Events, reconcileDateFilter,
@@ -10,10 +10,10 @@ import type { D1FilterState } from '../../lib/ux-lab-types.ts';
 import { ActiveFilterTags, D1FilterFields, EmptyState, EventCollection, ResultCount, SearchField } from './D1Controls.tsx';
 import { D1FolderIcon } from './D1FolderIcon.tsx';
 import { D1FolderTree } from './D1FolderTree.tsx';
-import { EventArtwork } from './EventArtwork.tsx';
+import { D1OrganizePanel } from './D1OrganizePanel.tsx';
 import { UxSheet } from './UxSheet.tsx';
 import { countActiveFilters, EMPTY_D1_FILTER, useD1, type D1FolderSelection } from './d1-model.ts';
-import { formatLocalizedDateRange, statusMessageKey, useUxLabI18n } from './i18n.ts';
+import { statusMessageKey, useUxLabI18n } from './i18n.ts';
 
 /** Flat grid / list ⇄ sticky year / month timeline. `compact` is the icon-only phone top-bar variant. */
 function TimelineToggle({ on, onToggle, compact = false }: { on: boolean; onToggle: () => void; compact?: boolean }) {
@@ -28,15 +28,97 @@ function TimelineToggle({ on, onToggle, compact = false }: { on: boolean; onTogg
   );
 }
 
-interface QuickFilterBarProps {
+interface FilterProps {
   filter: D1FilterState;
   onChange: (next: D1FilterState) => void;
-  timelineMode: boolean;
-  onToggleTimeline: () => void;
 }
 
-/** Desktop composite strip: search + clear icon, year/month selects, dense status toggles, timeline toggle. */
-function QuickFilterBar({ filter, onChange, timelineMode, onToggleTimeline }: QuickFilterBarProps) {
+/**
+ * Status multi-select. A mouse hovering the trigger opens it (a short close delay plus the menu's CSS
+ * hover bridge stop flicker); click / Enter pins it open for touch and keyboard; Escape, an outside
+ * press or tabbing away closes it. Toggling statuses never closes the menu.
+ */
+function StatusDropdown({ filter, onChange }: FilterProps) {
+  const { t } = useUxLabI18n();
+  const menuId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hovered || pinned;
+  const close = () => { window.clearTimeout(closeTimer.current); setHovered(false); setPinned(false); };
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) { setHovered(false); setPinned(false); }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+
+  const selected = UX_LAB_STATUS_ORDER.filter(status => filter.statuses.includes(status));
+  return (
+    <div
+      ref={rootRef}
+      className="ux-status-dd"
+      data-open={open ? 'true' : 'false'}
+      onPointerEnter={event => {
+        if (event.pointerType !== 'mouse') return;
+        window.clearTimeout(closeTimer.current);
+        setHovered(true);
+      }}
+      onPointerLeave={event => {
+        if (event.pointerType !== 'mouse') return;
+        closeTimer.current = window.setTimeout(() => {
+          if (!rootRef.current?.contains(document.activeElement)) setHovered(false);
+        }, 140);
+      }}
+      onKeyDown={event => {
+        if (open && event.key === 'Escape' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+          event.stopPropagation();
+          close();
+          triggerRef.current?.focus();
+        }
+      }}
+      onBlur={event => {
+        if (!rootRef.current?.contains(event.relatedTarget as Node | null)) close();
+      }}
+    >
+      <button ref={triggerRef} type="button" className="ux-btn ux-status-dd-trigger" aria-expanded={open} aria-controls={menuId}
+        onClick={() => { if (pinned) close(); else setPinned(true); }}>
+        <span>{t('d1.filter.status')}</span>
+        {selected.length > 0 ? (
+          <span className="ux-status-dd-dots" aria-hidden="true">
+            {selected.slice(0, 3).map(status => <span key={status} className="ux-dot" data-status={status} />)}
+          </span>
+        ) : null}
+        {selected.length > 0 ? <span className="ux-count">{selected.length}</span> : null}
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div id={menuId} className="ux-status-dd-menu" role="group" aria-label={t('d1.filter.status')}>
+          {UX_LAB_STATUS_ORDER.map(status => {
+            const on = filter.statuses.includes(status);
+            const statuses = on ? filter.statuses.filter(item => item !== status) : [...filter.statuses, status];
+            return (
+              <button key={status} type="button" className="ux-status-dd-opt" aria-pressed={on} onClick={() => onChange({ ...filter, statuses })}>
+                <span className="ux-dot" data-status={status} aria-hidden="true" />
+                <span>{t(statusMessageKey(status))}</span>
+                {on ? <Check size={14} aria-hidden="true" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Desktop composite strip, one row: search + clear icon, year / month selects, status dropdown. */
+function QuickFilterBar({ filter, onChange }: FilterProps) {
   const { events } = useD1();
   const { t } = useUxLabI18n();
   const years = collectAvailableYears(events);
@@ -67,19 +149,7 @@ function QuickFilterBar({ filter, onChange, timelineMode, onToggleTimeline }: Qu
         <option value="">{t('d1.filter.allMonths')}</option>
         {months.map(month => <option key={month} value={month}>{t('d1.filter.monthSuffix', { month })}</option>)}
       </select>
-      <div className="ux-c-q-status" role="group" aria-label={t('d1.filter.status')}>
-        {UX_LAB_STATUS_ORDER.map(status => {
-          const on = filter.statuses.includes(status);
-          const statuses = on ? filter.statuses.filter(item => item !== status) : [...filter.statuses, status];
-          return (
-            <button key={status} type="button" className="ux-chip ux-chip--dense" aria-pressed={on} onClick={() => onChange({ ...filter, statuses })}>
-              <span className="ux-dot" data-status={status} aria-hidden="true" />
-              {t(statusMessageKey(status))}
-            </button>
-          );
-        })}
-      </div>
-      <TimelineToggle on={timelineMode} onToggle={onToggleTimeline} />
+      <StatusDropdown filter={filter} onChange={onChange} />
     </div>
   );
 }
@@ -97,8 +167,8 @@ export interface D1SchemeCProps {
  * tree and the year / month / status filters each live in a swipe-dismissable bottom drawer.
  */
 export function D1SchemeC({ initialTimeline = false, onTimelineChange }: D1SchemeCProps) {
-  const { events, folders, assign, requestFolder } = useD1();
-  const { t, locale } = useUxLabI18n();
+  const { events, folders, requestFolder } = useD1();
+  const { t } = useUxLabI18n();
   const [selection, setSelection] = useState<D1FolderSelection>(null);
   const [filter, setFilter] = useState<D1FilterState>(EMPTY_D1_FILTER);
   const [timelineMode, setTimelineMode] = useState<boolean>(initialTimeline);
@@ -205,24 +275,28 @@ export function D1SchemeC({ initialTimeline = false, onTimelineChange }: D1Schem
         </div>
         <div className="ux-c-mtags"><ActiveFilterTags filter={filter} onChange={setFilter} /></div>
 
-        <QuickFilterBar filter={filter} onChange={setFilter} timelineMode={timelineMode} onToggleTimeline={toggleTimeline} />
-
+        {/* Desktop: folder head (with the timeline toggle) sits above the filter strip. */}
         <div className="ux-c-head">
           <h3 className="ux-c-title">{selectionIcon}<span>{selectionLabel}</span></h3>
           <ResultCount count={filtered.length} />
-          {currentFolder ? (
-            <span className="ux-c-head-actions">
-              <button type="button" className="ux-btn ux-btn--ghost ux-btn--icon" aria-label={t('d1.folder.edit')} title={t('d1.folder.edit')}
-                onClick={() => requestFolder({ mode: 'edit', folder: currentFolder })}>
-                <PencilLine size={15} aria-hidden="true" />
-              </button>
-              <button type="button" className="ux-btn ux-btn--ghost ux-btn--icon ux-tree-danger" aria-label={t('d1.folder.delete')} title={t('d1.folder.delete')}
-                onClick={() => requestFolder({ mode: 'delete', folder: currentFolder })}>
-                <Trash2 size={15} aria-hidden="true" />
-              </button>
-            </span>
-          ) : null}
+          <span className="ux-c-head-actions">
+            {currentFolder ? (
+              <>
+                <button type="button" className="ux-btn ux-btn--ghost ux-btn--icon" aria-label={t('d1.folder.edit')} title={t('d1.folder.edit')}
+                  onClick={() => requestFolder({ mode: 'edit', folder: currentFolder })}>
+                  <PencilLine size={15} aria-hidden="true" />
+                </button>
+                <button type="button" className="ux-btn ux-btn--ghost ux-btn--icon ux-tree-danger" aria-label={t('d1.folder.delete')} title={t('d1.folder.delete')}
+                  onClick={() => requestFolder({ mode: 'delete', folder: currentFolder })}>
+                  <Trash2 size={15} aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+            <TimelineToggle on={timelineMode} onToggle={toggleTimeline} />
+          </span>
         </div>
+
+        <QuickFilterBar filter={filter} onChange={setFilter} />
 
         {filtered.length === 0 ? <EmptyState /> : projection.mode === 'timeline' ? (
           <div className="ux-b-timeline">
@@ -263,34 +337,7 @@ export function D1SchemeC({ initialTimeline = false, onTimelineChange }: D1Schem
           </button>
         )}>
         <D1FolderTree selected={validSelection} onSelect={setSelection} actions="always" allCount={events.length} unfiledCount={unfiled.length} />
-        <section className="ux-c-organize" aria-label={t('d1.folder.organizeTitle')}>
-          <h3 className="ux-label">{t('d1.folder.organizeTitle')}</h3>
-          <p className="ux-c-organize-hint">
-            {currentFolder ? t('d1.folder.organizeHint', { folder: currentFolder.name }) : t('d1.folder.organizePick')}
-          </p>
-          {unfiled.length === 0 ? (
-            <p className="ux-c-organize-empty">{t('d1.folder.organizeEmpty')}</p>
-          ) : (
-            <ul className="ux-c-org-list">
-              {unfiled.map(event => (
-                <li key={event.id} className="ux-c-org-row">
-                  <span className="ux-c-org-thumb">
-                    <EventArtwork motif={event.motif} palette={event.palette} code={event.bannerCode} crop={event.bannerCrop} aspect="portrait" />
-                  </span>
-                  <span className="ux-c-org-text">
-                    <strong>{event.name}</strong>
-                    <span className="ux-num">{formatLocalizedDateRange(event.startDate, event.endDate, event.days, locale)}</span>
-                  </span>
-                  <button type="button" className="ux-btn ux-btn--tonal" disabled={!currentFolder}
-                    onClick={() => { if (currentFolder) assign(currentFolder.id, [event.id]); }}>
-                    <FolderInput size={15} aria-hidden="true" />
-                    <span>{t('d1.folder.fileHere')}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <D1OrganizePanel currentFolder={currentFolder} unfiled={unfiled} />
       </UxSheet>
     </div>
   );

@@ -565,6 +565,12 @@ test('Personal notes enforce 1000-char limit, 9-image cap, and smart direct_link
   assert.deepEqual(notes.resolvePersonalNoteAction(undefined), { kind: 'modal', hasContent: false });
   assert.deepEqual(notes.resolvePersonalNoteAction({ markdown: '   \n  ', images: [] }), { kind: 'modal', hasContent: false });
 
+  // Official event URL sanitizer invariant
+  assert.equal(notes.resolveEventOfficialUrl({ officialUrl: ' https://www.comiket.co.jp/ ' }), 'https://www.comiket.co.jp/');
+  assert.equal(notes.resolveEventOfficialUrl({ officialUrl: 'javascript:alert(1)' }), null);
+  assert.equal(notes.resolveEventOfficialUrl({ officialUrl: '' }), null);
+  assert.equal(notes.resolveEventOfficialUrl({}), null);
+
   // upsertPersonalNote saves valid, rejects overflow, deletes empty
   const saved = notes.upsertPersonalNote({}, 'evt-c109', { markdown: 'https://s.bbeday.cc/', images: [] });
   assert.equal(saved.ok, true);
@@ -692,11 +698,24 @@ test('Scheme C timeline toggle, D2 underline no-scrollbar tabs, full-width 3x3 g
   assert.match(editorSrc, /DialogTabsBar[^>]*hideScrollbar/);
   assert.match(editorSrc, /TabsList[^>]*variant="underline"/);
 
-  // D2 3x3 gallery stretches full width (no 680px cap) and empty slots never overflow column track
+  // D2 3x3 gallery is compactly sized, centered, keeps 3 equal columns, and empty slots never overflow column track
   const d2Css = readSource('src/components/ux-lab/ux-lab-d2.css');
-  assert.doesNotMatch(d2Css, /\.ux-gal\s*\{[^}]*max-width:\s*680px/);
+  assert.match(d2Css, /\.ux-gal\s*\{[^}]*margin-inline:\s*auto/);
+  assert.match(d2Css, /\.ux-gal\s*\{[^}]*max-width:\s*(?:4\d\d|5\d\d)px/);
   assert.match(d2Css, /\.ux-gal-grid\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(d2Css, /\.ux-gal-cell\.ux-gal-slot\s*\{[^}]*width:\s*100%/);
+
+  // Polish invariants: icon-only compact folder picker, hover status dropdown, image-corner 40%->80% memo/official icons
+  const folderDialogSrc = readSource('src/components/ux-lab/D1FolderDialog.tsx');
+  assert.doesNotMatch(folderDialogSrc, /<span>\{t\(`d1\.icon\.\$\{kind\}`/, 'folder icon picker buttons must be compact icon-only without visible text labels');
+  const eventCardSrc = readSource('src/components/ux-lab/D1EventCard.tsx');
+  assert.match(eventCardSrc, /resolveEventOfficialUrl/);
+  assert.match(eventCardSrc, /StickyNote/);
+  const extrasCss = readSource('src/components/ux-lab/ux-lab-extras.css');
+  assert.match(extrasCss, /opacity:\s*0\.4\b/);
+  assert.match(extrasCss, /opacity:\s*0\.8\b/);
+  const schemeCSource = readSource('src/components/ux-lab/D1SchemeC.tsx');
+  assert.match(schemeCSource, /ux-status-dd/);
 
   // Blind-review regression guards: IME composing Escape & shared blob registry isolation
   const uxSheetSource = readSource('src/components/ux-lab/UxSheet.tsx');

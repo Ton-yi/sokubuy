@@ -232,14 +232,17 @@ function FolderDialogBody({
         <fieldset className="ux-field ux-icons">
           <legend className="ux-label">{t('d1.folder.iconLabel')}</legend>
           <div className="ux-icon-grid" data-tone={tone}>
-            {UX_LAB_FOLDER_ICON_KINDS.map(kind => (
-              <button key={kind} type="button" className="ux-icon-pick" data-tone={tone} aria-pressed={iconKind === kind}
-                onClick={() => { setIconKind(kind); setError(null); }}>
-                <FolderIconGlyph kind={kind} size={18} tone={tone}
-                  badgeText={isBadgeKind(kind) ? sanitizeFolderBadgeInput(kind, badges[kind]) : undefined} />
-                <span>{t(`d1.icon.${kind}` as const)}</span>
-              </button>
-            ))}
+            {UX_LAB_FOLDER_ICON_KINDS.map(kind => {
+              // Icon-only: the localized name stays the accessible name and the hover tooltip.
+              const label = t(`d1.icon.${kind}` as const);
+              return (
+                <button key={kind} type="button" className="ux-icon-pick" data-tone={tone} aria-pressed={iconKind === kind}
+                  aria-label={label} title={label} onClick={() => { setIconKind(kind); setError(null); }}>
+                  <FolderIconGlyph kind={kind} size={14} tone={tone}
+                    badgeText={isBadgeKind(kind) ? sanitizeFolderBadgeInput(kind, badges[kind]) : undefined} />
+                </button>
+              );
+            })}
           </div>
           {badgeKind && badge ? (
             <label className="ux-field ux-badge-field" htmlFor={`${uid}-badge`}>

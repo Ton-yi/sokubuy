@@ -151,6 +151,7 @@ export const UX_LAB_MESSAGES_JA: Record<UxLabMessageKey, string> = {
   'd1.note.savedToast': '「{event}」のメモを保存しました',
   'd1.note.clearedToast': '「{event}」のメモを消去しました',
   'd1.note.openExternal': 'リンクを開く',
+  'd1.event.officialUrl': 'イベント公式リンク',
   'd1.lab.controls': 'ラボ操作',
   'd1.lab.preview': 'プレビュー形式',
   'd1.card.select': '「{name}」を選択',
