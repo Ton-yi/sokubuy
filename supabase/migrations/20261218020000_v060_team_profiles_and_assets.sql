@@ -190,7 +190,7 @@ returns private.team_profiles language plpgsql set search_path = '' as $$
 declare
   v_old private.team_profiles;
 begin
-  perform from public.teams where id = p_team_id for update;
+  perform from public.teams where id = p_team_id for no key update;
   perform from public.team_members m where (m.team_id,m.user_id) = (p_team_id,p_actor)
     and m.status = 'active' and m.membership_kind = 'member' and m.role in ('owner','admin') for update;
   if not found then raise insufficient_privilege; end if;

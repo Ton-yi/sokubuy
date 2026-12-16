@@ -25,6 +25,7 @@ import {
   type TeamCreateInput,
 } from '../lib/team-attempt.ts';
 import { isActivityStatus } from '../lib/activity-lifecycle.ts';
+import type { TeamEditorTabId } from '../lib/team-editor-flow.ts';
 import { readEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
 import { authorizeWorkspaceSelection, eventRoleLabels, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken } from '../lib/member-operations.ts';
@@ -119,6 +120,9 @@ const CloudDemandImport = lazy(() => import('./CloudDemandImport.tsx'));
 const ActivityCreatePanel = lazy(() => import('./ActivityCreatePanel.tsx'));
 const CloudFixtureSetup = lazy(() => import('./CloudFixtureSetup.tsx'));
 const PersonalEventsDirectory = lazy(() => import('./directory/PersonalEventsDirectory.tsx'));
+// D2 team create / edit drawer (profile, gallery, dual-ratio banner and the shared passphrase draft cache).
+const TeamEditorDrawer = lazy(() => import('./teams/TeamEditorDrawer.tsx'));
+type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; tab?: TeamEditorTabId | undefined };
 
 export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
   onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false,
@@ -157,6 +161,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [readError, setReadError] = useState('');
   const [reload, setReload] = useState(0);
   const [teamCreateOpen, setTeamCreateOpen] = useState(false);
+  const [teamEditor, setTeamEditor] = useState<TeamEditorRequest | null>(null);
+  const [teamProfileReload, setTeamProfileReload] = useState(0);
   const [teamCreateInput, setTeamCreateInput] = useState<TeamCreateInput>(emptyTeamCreateInput);
   const [teamCreating, setTeamCreating] = useState(false);
   const [teamCreateError, setTeamCreateError] = useState('');
@@ -208,6 +214,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const taskLeaveGuard = useRef<TaskManagementLeaveGuard | null>(null);
   const [accessDraft, setAccessDraft] = useState(false);
   const accessDraftOpen = useRef(false);
+  const [editorAccessDraft, setEditorAccessDraft] = useState(false);
+  const editorAccessDraftOpen = useRef(false);
+  const teamEditorNeedsRefresh = useRef(false);
   const venueFormOpen = useRef(false);
   const profileFormOpen = useRef(false);
   const creationFormOpen = useRef(false);
@@ -225,6 +234,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const onAccessDraft = useCallback((value: boolean) => {
     accessDraftOpen.current = value;
     setAccessDraft(value);
+  }, []);
+  const onEditorAccessDraft = useCallback((value: boolean) => {
+    editorAccessDraftOpen.current = value;
+    setEditorAccessDraft(value);
   }, []);
 
   useEffect(() => {
@@ -264,7 +277,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     // Returning from the OS file picker also fires focus. Defer background reads while editing.
     const canRefreshDirectory = () => document.visibilityState === 'visible' && !mutation.current && !Object.values(childBusy.current).some(Boolean)
       && !creationFormOpen.current && !profileFormOpen.current && !venueFormOpen.current && !mapEditorOpen.current
-      && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current;
+      && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && !editorAccessDraftOpen.current;
     function refreshDirectoryOnReturn() {
       const userId = verifiedUserId.current;
       const now = performance.now();
@@ -314,6 +327,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         if (confirmed && setupUserId.current !== confirmed.id) {
           setupUserId.current = confirmed.id;
           teamCreateAttempt.current = null;
+          setTeamEditor(null);
           setUncertainTeamAttempt(null);
           setTeamCreateInput(emptyTeamCreateInput);
           setTeamCreateOpen(false);
@@ -419,6 +433,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         retainedSelection.current = null;
         setupUserId.current = null;
         teamCreateAttempt.current = null;
+        setTeamEditor(null);
         setUncertainTeamAttempt(null);
         setTeamCreateInput(emptyTeamCreateInput);
         setTeamCreateOpen(false);
@@ -565,15 +580,40 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setTeamCreateMessage('');
   }
 
+  // "创建团队" opens the D2 drawer. It reuses an unverified TeamCreateAttempt, so retrying never creates twice.
   function openStandaloneTeamCreate() {
     if (!user || busy) return;
-    setTeamCreateOpen(true);
-    setTeamCreateInput(current => current.displayName ? current : { ...current, displayName: accountDisplayName(user) });
+    teamEditorNeedsRefresh.current = false;
     setTeamCreateError('');
     setTeamCreateMessage('');
-    window.setTimeout(() => {
-      teamCreateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 0);
+    setTeamEditor({ mode: 'create' });
+  }
+
+  const editingTeamId = teamEditor?.mode === 'edit' ? teamEditor.teamId : null;
+  const editingTeam = editingTeamId ? teams.find(team => team.id === editingTeamId && team.membershipKind !== 'event_guest') ?? null : null;
+
+  function openTeamEditor(teamId: string, tab?: TeamEditorTabId) {
+    if (!user || busy) return;
+    teamEditorNeedsRefresh.current = false;
+    setTeamEditor({ mode: 'edit', teamId, tab });
+  }
+
+  function handleDrawerTeamCreated(result: { teamId: string; duplicate: boolean; profileSaved: boolean }) {
+    if (!user) return;
+    teamCreateAttempt.current = null;
+    setUncertainTeamAttempt(null);
+    setTeamCreateInput(emptyTeamCreateInput);
+    setTeamCreateOpen(false);
+    setTeamCreateError('');
+    setTeamCreateMessage('');
+    retainedSelection.current = { userId: user.id, value: { teamId: result.teamId, eventId: null } };
+    if (cloudConfig.status === 'configured') {
+      try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, retainedSelection.current.value); }
+      catch { setSelectionMessage('已选中新团队，但浏览器未能保存选择，下次打开页面时请重新选择。'); }
+    }
+    setTeamProfileReload(value => value + 1);
+    refreshWorkspace();
+    onOpenWorkspace({ teamId: result.teamId, eventId: null });
   }
 
   function dismissLegacyWorkspaceAttempt() {
@@ -627,7 +667,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     teamPage && teamSection === 'events' && canCreateEvent && selectedTeam
     && (pendingEvent ? (pendingEventForSelectedTeam && !pendingEventMinimized) : eventOpen),
   );
-  creationFormOpen.current = teamCreateOpen || createModalOpen;
+  // An open team editor also defers background directory reads (returning from the file picker fires focus).
+  creationFormOpen.current = teamCreateOpen || createModalOpen || teamEditor !== null;
 
   function resetCreateDraft() {
     clearDraftFields();
@@ -893,7 +934,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         : undefined;
   const fieldEntry = resolveEventFieldEntry(activeShellMaps?.rows ?? [], effectiveFieldDay, preferredMapId);
 
-  const canSwitchSection = !(busy || accessDraft);
+  const anyAccessDraft = accessDraft || editorAccessDraft;
+  const canSwitchSection = !(busy || anyAccessDraft);
 
   function switchScope(next: WorkspaceScope) {
     if (!canSwitchSection) return;
@@ -1119,7 +1161,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         brandHref="#environment"
         brandAriaLabel="ソクバイ个人档案"
         onBrandClick={leaveSuperAdminToProfile}
-        navigationLocked={busy || accessDraft}
+        navigationLocked={busy || anyAccessDraft}
         scope={
           managementOnly
             ? undefined
@@ -1294,7 +1336,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   onEditChange={onProfileFormOpen}
                 />
                 <div className="ws-profile-actions-bar">
-                  <Button variant="ghost" size="sm" scene="crisp" disabled={busy || accessDraft} onClick={refreshWorkspace}>
+                  <Button variant="ghost" size="sm" scene="crisp" disabled={busy || anyAccessDraft} onClick={refreshWorkspace}>
                     <RefreshCw size={14} aria-hidden="true" />刷新
                   </Button>
                   <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={signOut}>
@@ -1307,6 +1349,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             {readError ? <p className="environment-error" role="alert">{readError}</p> : <ProfileDirectory key={user.id} teams={teams} events={events} disabled={busy}
               {...(client ? { client } : {})} userId={user.id}
               onCreateTeam={openStandaloneTeamCreate}
+              onEditTeam={teamId => openTeamEditor(teamId)}
               onViewAllEvents={() => setPersonalSection('events')}
               onTeam={teamId => onOpenWorkspace({ teamId, eventId: null })}
               onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} />}
@@ -1319,16 +1362,18 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 onPassphraseChange={setLegacyRecoveryPassphrase} error={legacyRecoveryError} recovering={legacyRecovering} busy={busy}
                 onRecover={() => void recoverLegacyWorkspace(legacyWorkspaceAttempt)} onDismiss={dismissLegacyWorkspaceAttempt} />
             )}
-            <TeamCreatePanel sectionRef={teamCreateSectionRef} open={teamCreateOpen} input={teamCreateInput} pendingAttempt={pendingTeamAttempt}
+            {/* Legacy inline form stays only for verifying a restored, unconfirmed create attempt (and its messages). */}
+            {(pendingTeamAttempt || teamCreateError || teamCreateMessage) && <TeamCreatePanel sectionRef={teamCreateSectionRef} open={teamCreateOpen && Boolean(pendingTeamAttempt)} input={teamCreateInput} pendingAttempt={pendingTeamAttempt}
               creating={teamCreating} busy={busy} error={teamCreateError} message={teamCreateMessage}
               onToggle={() => {
+                if (!pendingTeamAttempt) { openStandaloneTeamCreate(); return; }
                 setTeamCreateOpen(value => !value);
                 setTeamCreateInput(current => current.displayName ? current : { ...current, displayName: accountDisplayName(user) });
                 setTeamCreateError('');
               }}
               onEdit={editTeamCreate}
               onSubmit={() => { void createTeam(pendingTeamAttempt ?? undefined); }}
-              onCancel={() => { setTeamCreateOpen(false); setTeamCreateError(''); }} />
+              onCancel={() => { setTeamCreateOpen(false); setTeamCreateError(''); }} />}
           </>
         ) : teamPage && client && selectedTeam ? (
           teamSection === 'events' ? <>
@@ -1352,6 +1397,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             )}
             <TeamDirectory key={`${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam}
               events={selectedEvents} disabled={busy && !directoryBusy} onRenamed={refreshWorkspace}
+              onEditTeam={tab => openTeamEditor(selectedTeam.id, tab)}
+              profileReloadToken={teamProfileReload}
               canCreateEvent={canCreateEvent}
               createEventOpen={createModalOpen}
               hasCreateDraft={!pendingEvent && hasCreateDraft}
@@ -1608,5 +1655,51 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         defaultDisplayName={profilePage && user ? accountDisplayName(user) : undefined}
         onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
     {profilePage && personalSection === 'home' && user && !loading && <LocalPracticeDetails />}
+    {!managementOnly && teamEditor && client && user ? (
+      <RouteErrorBoundary variant="panel" resetKey={`team-editor:${user.id}:${teamEditor.mode === 'edit' ? teamEditor.teamId : 'new'}`}>
+        <Suspense fallback={null}>
+          <TeamEditorDrawer open mode={teamEditor.mode} client={client} userId={user.id}
+            team={editingTeam}
+            initialTab={teamEditor.mode === 'edit' ? teamEditor.tab : undefined}
+            defaultDisplayName={accountDisplayName(user)}
+            accessSettingsDraftCache={accessSettingsDraftCache.current}
+            pendingAttempt={teamEditor.mode === 'create' ? pendingTeamAttempt : null}
+            onOpenChange={open => {
+              if (!open) {
+                setTeamEditor(null);
+                onEditorAccessDraft(false);
+                if (teamEditorNeedsRefresh.current) {
+                  teamEditorNeedsRefresh.current = false;
+                  refreshWorkspace();
+                }
+              }
+            }}
+            onAccessDraftChange={onEditorAccessDraft}
+            onCreated={handleDrawerTeamCreated}
+            onSaved={saved => {
+              teamEditorNeedsRefresh.current = true;
+              setTeams(current => current.map(row => (row.id === saved.teamId && row.membershipKind !== 'event_guest' ? {
+                ...row,
+                name: saved.teamName,
+                shortCode: saved.shortCode,
+                summary: saved.summary,
+                palette: saved.palette,
+                bannerMotif: saved.bannerMotif,
+                iconInitial: saved.iconInitial,
+                iconPath: saved.iconPath,
+                bannerPath: saved.bannerPath,
+                bannerCrop: saved.bannerCrop,
+                galleryCount: saved.gallery.length,
+                profileRevision: saved.revision,
+                memberCount: saved.memberCount,
+                totalEventCount: saved.totalEventCount,
+                activeEventCount: saved.activeEventCount,
+              } : row)));
+              setTeamProfileReload(value => value + 1);
+            }}
+            onPassphraseSaved={() => { teamEditorNeedsRefresh.current = true; }} />
+        </Suspense>
+      </RouteErrorBoundary>
+    ) : null}
   </div>, { wide: !managementOnly && (Boolean(selectedEvent && canManageEvent && eventSection === 'portal') || Boolean(profilePage && personalSection === 'events') || Boolean(teamPage && teamSection === 'events')) });
 }

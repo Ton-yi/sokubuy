@@ -1,0 +1,231 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { BookOpen, ChevronDown, ChevronUp, ImageIcon, Images, Map as MapIcon, Pencil, RefreshCw } from 'lucide-react';
+import { resolveTeamUiPermissions, type TeamEditorTabId } from '../../lib/team-editor-flow.ts';
+import { loadTeamProfile, TEAM_GALLERY_MAX_ITEMS, type TeamProfile } from '../../lib/team-profile.ts';
+import { useTeamAssets } from '../../lib/useTeamAssets.ts';
+import type { TeamRow } from '../../lib/workspace-selection.ts';
+import { Button } from '../../ui/index.ts';
+import { SafeMarkdown } from '../SafeMarkdown.tsx';
+import { TeamArtwork, TeamAvatar, TeamCodeTag, TeamRoleBadge, TeamStatsRow } from './TeamBrandVisuals.tsx';
+
+const FieldImageViewer = lazy(() => import('../FieldImageViewer.tsx'));
+const COLLAPSE_KEY = 'sokubuy.team-showcase.collapsed.v1';
+
+export interface TeamProfileShowcaseProps {
+  team: TeamRow;
+  /** Preloaded (or SSR) profile. When omitted, formal members load it with `client` / `userId`. */
+  profile?: TeamProfile | null | undefined;
+  /** Pre-signed asset URLs keyed by storage path (SSR / tests). Merged with live signatures. */
+  assetUrls?: ReadonlyMap<string, string> | undefined;
+  client?: SupabaseClient | null | undefined;
+  userId?: string | null | undefined;
+  reloadToken?: number | undefined;
+  disabled?: boolean | undefined;
+  onEdit?: ((tab?: TeamEditorTabId) => void) | undefined;
+  onOpenMaps?: (() => void) | undefined;
+  onProfileLoaded?: ((profile: TeamProfile) => void) | undefined;
+}
+
+/** Team home header. Event-only guests get an isolated header that never reads team assets. */
+export default function TeamProfileShowcase(props: TeamProfileShowcaseProps) {
+  if (props.team.membershipKind === 'event_guest') return <GuestTeamHeader team={props.team} />;
+  return <FormalTeamShowcase {...props} />;
+}
+
+function GuestTeamHeader({ team }: { team: TeamRow }) {
+  return (
+    <header className="team-guest" data-team-guest-isolated="true">
+      <TeamAvatar name={team.name} palette="pine" size="md" />
+      <div className="team-guest-text">
+        <h1>{team.name}</h1>
+        <p>你以活动访客身份参与该团队的活动，团队主页资料仅对正式成员开放。</p>
+      </div>
+    </header>
+  );
+}
+
+function readCollapsed(): boolean {
+  try { return typeof window !== 'undefined' && window.localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; }
+}
+function writeCollapsed(value: boolean) {
+  try { window.localStorage.setItem(COLLAPSE_KEY, value ? '1' : '0'); } catch { /* Remembering is optional. */ }
+}
+
+function FormalTeamShowcase({
+  team, profile: providedProfile, assetUrls, client, userId, reloadToken = 0, disabled = false, onEdit, onOpenMaps, onProfileLoaded,
+}: TeamProfileShowcaseProps) {
+  const [loaded, setLoaded] = useState<{ scope: string; profile: TeamProfile }>();
+  const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [viewerId, setViewerId] = useState<string | null>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+  const loadedCallback = useRef(onProfileLoaded);
+  loadedCallback.current = onProfileLoaded;
+  const scope = `${userId ?? ''}:${team.id}`;
+  const shouldLoad = !providedProfile && Boolean(client && userId);
+
+  useEffect(() => {
+    if (!shouldLoad || !client || !userId) return;
+    const controller = new AbortController();
+    setLoading(true); setLoadError('');
+    loadTeamProfile(client, userId, team.id, controller.signal).then(next => {
+      if (controller.signal.aborted) return;
+      setLoaded({ scope, profile: next });
+      loadedCallback.current?.(next);
+    }).catch(cause => {
+      if (!controller.signal.aborted) setLoadError(cause instanceof Error ? cause.message : '团队档案暂时无法读取。');
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [shouldLoad, client, userId, team.id, scope, reloadToken, retry]);
+
+  const profile = providedProfile ?? (loaded?.scope === scope ? loaded.profile : undefined);
+  const paths = useMemo(() => profile
+    ? [profile.iconPath, profile.bannerPath, ...profile.gallery.map(item => item.path)]
+    : [team.iconPath, team.bannerPath], [profile, team.iconPath, team.bannerPath]);
+  const signed = useTeamAssets(client, userId, paths);
+  const urlOf = (path: string | null | undefined) => path ? assetUrls?.get(path) ?? signed.get(path) : undefined;
+
+  const role = profile?.teamRole ?? team.role;
+  const permissions = resolveTeamUiPermissions({ role, membershipKind: team.membershipKind });
+  const canEdit = permissions.canEditProfile && profile?.canEdit !== false && Boolean(onEdit);
+  const name = profile?.teamName ?? team.name;
+  const palette = profile?.palette ?? team.palette ?? 'pine';
+  const motif = profile?.bannerMotif ?? team.bannerMotif ?? 'comiket';
+  const shortCode = profile?.shortCode ?? team.shortCode ?? '';
+  const summary = profile?.summary ?? team.summary ?? '';
+  const iconInitial = profile?.iconInitial ?? team.iconInitial;
+  const iconPath = profile ? profile.iconPath : team.iconPath;
+  const bannerPath = profile ? profile.bannerPath : team.bannerPath;
+  const bannerCrop = profile ? profile.bannerCrop : team.bannerCrop;
+  const gallery = profile?.gallery ?? [];
+  const stats = {
+    memberCount: profile?.memberCount ?? team.memberCount,
+    totalEventCount: profile?.totalEventCount ?? team.totalEventCount,
+    activeEventCount: profile?.activeEventCount ?? team.activeEventCount,
+  };
+
+  function toggleCollapsed() {
+    setCollapsed(current => { writeCollapsed(!current); return !current; });
+  }
+
+  const editButton = canEdit ? (
+    <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} data-team-profile-edit=""
+      onClick={() => onEdit?.('basic')}>
+      <Pencil size={13} aria-hidden="true" />编辑团队
+    </Button>
+  ) : null;
+  const mapsButton = onOpenMaps ? (
+    <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} onClick={onOpenMaps}>
+      <MapIcon size={14} aria-hidden="true" />团队地图管理
+    </Button>
+  ) : null;
+  const toggleButton = (
+    <Button variant="ghost" size="sm" scene="crisp" className="team-hero-toggle" aria-expanded={!collapsed}
+      onClick={toggleCollapsed}>
+      {collapsed ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
+      {collapsed ? '展开团队主页' : '收起'}
+    </Button>
+  );
+
+  const viewerEntries = gallery.map((item, index) => ({
+    id: item.path, label: item.caption || `展示图 ${index + 1}`, alt: item.caption || `${name} 展示图 ${index + 1}`,
+    url: urlOf(item.path), loading: !urlOf(item.path),
+  }));
+
+  return (
+    <section className="team-showcase" aria-label={`${name} 团队主页`}>
+      <header className="team-hero" data-palette={palette} data-collapsed={collapsed ? 'true' : 'false'}>
+        {collapsed ? (
+          <div className="team-hero-bar">
+            <TeamAvatar name={name} palette={palette} iconInitial={iconInitial} imageUrl={urlOf(iconPath)} size="sm" />
+            <h1 className="team-hero-title">{name}</h1>
+            <TeamRoleBadge role={role} />
+            <TeamCodeTag code={shortCode} />
+            {mapsButton}
+            {editButton}
+            {toggleButton}
+          </div>
+        ) : <>
+          <div className="team-hero-media">
+            <TeamArtwork palette={palette} motif={motif} code={shortCode} crop={bannerCrop}
+              imageUrl={bannerPath ? urlOf(bannerPath) : undefined} label={`${name} 团队横幅`} />
+            {toggleButton}
+          </div>
+          <div className="team-hero-body">
+            <TeamAvatar name={name} palette={palette} iconInitial={iconInitial} imageUrl={urlOf(iconPath)} size="xl"
+              className="team-hero-icon" />
+            <div className="team-hero-head">
+              <h1 className="team-hero-title">{name}</h1>
+              <TeamRoleBadge role={role} />
+              <TeamCodeTag code={shortCode} />
+            </div>
+            {summary ? <p className="team-hero-summary">{summary}</p> : null}
+            <TeamStatsRow {...stats} />
+            <div className="team-hero-actions">
+              {mapsButton}
+              <span className="team-hero-actions-end">{editButton}</span>
+            </div>
+          </div>
+        </>}
+      </header>
+
+      {loadError ? (
+        <p className="team-notice" data-tone="error" role="alert">
+          <span>{loadError}</span>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={loading} onClick={() => setRetry(v => v + 1)}>
+            <RefreshCw size={13} aria-hidden="true" />重试
+          </Button>
+        </p>
+      ) : null}
+
+      {!collapsed ? (
+        <div className="team-detail">
+          <section className="team-panel" aria-label="团队介绍">
+            <h2 className="team-panel-title"><BookOpen size={15} aria-hidden="true" />团队介绍</h2>
+            {profile ? (
+              <SafeMarkdown content={profile.bioMarkdown} headingOffset={2}
+                emptyFallback={<p className="team-placeholder">{canEdit ? '还没有团队介绍，可在「编辑团队」中补充集合方式与分工说明。' : '团队尚未填写介绍。'}</p>} />
+            ) : <p className="team-placeholder">{loading ? '正在读取团队介绍…' : '团队介绍暂未读取。'}</p>}
+          </section>
+          <section className="team-panel" aria-label="展示图墙">
+            <h2 className="team-panel-title">
+              <Images size={15} aria-hidden="true" />展示图墙
+              <span className="ui-num">{`${gallery.length} / ${TEAM_GALLERY_MAX_ITEMS}`}</span>
+            </h2>
+            {gallery.length ? (
+              <ul className="team-gallery-wall" data-team-gallery-wall="">
+                {gallery.map((item, index) => {
+                  const url = urlOf(item.path);
+                  return (
+                    <li key={item.path}>
+                      <button type="button" className="team-wall-item" title={item.caption || undefined}
+                        aria-label={`查看展示图 ${index + 1}${item.caption ? `：${item.caption}` : ''}`}
+                        onClick={event => { restoreRef.current = event.currentTarget; setViewerId(item.path); }}>
+                        {url ? <img src={url} alt="" loading="lazy" draggable={false} />
+                          : <span className="team-wall-pending"><ImageIcon size={18} aria-hidden="true" /></span>}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="team-placeholder" data-team-gallery-wall="">
+                {profile ? (canEdit ? '还没有展示图，最多可放 9 张。' : '团队尚未添加展示图。') : loading ? '正在读取展示图…' : '展示图暂未读取。'}
+              </p>
+            )}
+          </section>
+        </div>
+      ) : null}
+
+      {viewerId && viewerEntries.length ? (
+        <Suspense fallback={null}>
+          <FieldImageViewer entries={viewerEntries} initialImageId={viewerId} restoreTo={restoreRef.current}
+            onClose={() => setViewerId(null)} />
+        </Suspense>
+      ) : null}
+    </section>
+  );
+}

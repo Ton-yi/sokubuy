@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CalendarDays, Check, CheckSquare, ChevronRight, Globe, Map, MapPin, Pencil, Plus, RefreshCw, Users, X } from 'lucide-react';
+import { CalendarDays, Check, CheckSquare, Globe, MapPin, Plus, RefreshCw, X } from 'lucide-react';
 import { EVENT_PRIORITY_MODE_LABELS } from '../domain/priority.ts';
 import { buildActivityFolderTree, collectFiledActivityIds, type ActivityFolder, type PersonalActivityFolder, type TeamActivityFolder } from '../lib/activity-folder-domain.ts';
 import { loadPersonalActivityFolders } from '../lib/activity-folders.ts';
@@ -11,12 +11,13 @@ import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { MemberRpcFailure } from '../lib/member-operations.ts';
 import { formatDirectoryDateRange, resolveDirectoryPermissions } from '../lib/production-directory.ts';
 import {
-  authorizedDirectoryActivity, describeTeamDirectoryActivity, groupProfileTeams, joinDirectoryActivity,
-  loadTeamActivityDirectory, profileTeamTabs, renameDirectoryTeam, sortDirectoryActivities,
-  type ProfileTeamTab, type TeamActivityDirectory, type TeamActivityEntry,
+  authorizedDirectoryActivity, describeTeamDirectoryActivity, joinDirectoryActivity,
+  loadTeamActivityDirectory, renameDirectoryTeam, sortDirectoryActivities,
+  type TeamActivityDirectory, type TeamActivityEntry,
 } from '../lib/workspace-directory.ts';
+import type { TeamEditorTabId } from '../lib/team-editor-flow.ts';
 import { eventRoleLabels, isEventManager, teamRoleLabels, type EventRow, type TeamRow } from '../lib/workspace-selection.ts';
-import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
+import { Button } from '../ui/index.ts';
 import { DirectoryBatchToolbar } from './directory/DirectoryBatchToolbar.tsx';
 import { DirectoryViewSwitch } from './directory/DirectoryControls.tsx';
 import { DirectorySchemeC } from './directory/DirectorySchemeC.tsx';
@@ -34,20 +35,18 @@ const PersonalEventNoteSheet = lazy(() => import('./directory/PersonalEventNoteS
 const ActivityManagementModal = lazy(() => import('./ActivityManagementPanel.tsx').then(m => ({ default: m.ActivityManagementModal })));
 const ActivityDeleteDialog = lazy(() => import('./ActivityManagementPanel.tsx').then(m => ({ default: m.ActivityDeleteDialog })));
 const ActivityBatchActionDialog = lazy(() => import('./ActivityManagementPanel.tsx').then(m => ({ default: m.ActivityBatchActionDialog })));
+// D2 team branding: list cards on the personal home, profile showcase on the team home.
+const MyTeamsDirectory = lazy(() => import('./teams/MyTeamsDirectory.tsx'));
+const TeamProfileShowcase = lazy(() => import('./teams/TeamProfileShowcase.tsx'));
 
-const tabNames: Record<ProfileTeamTab, string> = { all: '全部', participating: '参与', managing: '管理', owned: '拥有' };
-
-export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam, onViewAllEvents, disabled = false, client, userId }: {
+export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam, onEditTeam, onViewAllEvents, disabled = false, client, userId }: {
   teams: TeamRow[]; events: EventRow[]; onTeam: (id: string) => void;
   onEvent: (teamId: string, eventId: string) => void;
-  onCreateTeam?: () => void; onViewAllEvents?: () => void; disabled?: boolean;
+  onCreateTeam?: () => void; onEditTeam?: (teamId: string) => void; onViewAllEvents?: () => void; disabled?: boolean;
   client?: SupabaseClient; userId?: string;
 }) {
-  const [tab, setTab] = useState<ProfileTeamTab>(profileTeamTabs[0]);
   const [personalFolders, setPersonalFolders] = useState<PersonalActivityFolder[]>([]);
   const { view, setView } = useDirectoryView(false);
-  const groups = groupProfileTeams(teams);
-  const shown = groups[tab];
   const banners = useEventBanners(client, userId, events.map(event => event.bannerPath));
   const eventIds = useMemo(() => events.map(event => event.id), [events]);
   const notes = usePersonalNotesState({ client, userId, eventIds });
@@ -66,41 +65,12 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
     : null;
 
   return <div className="workspace-directory dir-root">
-    <section className="workspace-directory-section" aria-label="我的团队">
-      <div className="workspace-directory-heading">
-        <h2>
-          <span className="workspace-directory-heading-icon"><Users size={16} aria-hidden="true" /></span>
-          <span>我的团队</span>
-        </h2>
-        <div className="workspace-directory-heading-right">
-          <span className="workspace-directory-count ui-num">{groups.all.length} 个团队</span>
-          {onCreateTeam && <Button variant="primary" size="sm" scene="crisp" disabled={disabled} onClick={onCreateTeam}>
-            <Plus size={14} aria-hidden="true" />创建团队
-          </Button>}
-        </div>
-      </div>
-      <div className="workspace-directory-tabs-wrap">
-        <SegmentedControl<ProfileTeamTab> aria-label="按团队身份筛选" value={tab} onValueChange={setTab}
-          size="sm" scene="crisp" className="workspace-directory-seg">
-          {profileTeamTabs.map(value => <SegmentedControlItem key={value} value={value}>
-            <span>{tabNames[value]}</span>
-            <span className="workspace-directory-tab-count ui-num">{groups[value].length}</span>
-          </SegmentedControlItem>)}
-        </SegmentedControl>
-      </div>
-      {shown.length ? <ul className="workspace-directory-team-list">{shown.map(team => <li key={team.id}>
-        <button type="button" disabled={disabled} onClick={() => onTeam(team.id)}>
-          <span className="workspace-directory-icon"><Users size={17} aria-hidden="true" /></span>
-          <span className="workspace-directory-team-info">
-            <strong>{team.name}</strong>
-            <span className="workspace-directory-role">{teamRoleLabels[team.role]}</span>
-          </span>
-          <ChevronRight size={16} className="workspace-directory-chevron" aria-hidden="true" />
-        </button>
-      </li>)}</ul> : <p className="workspace-directory-empty">{tab === 'all'
-        ? '你尚未加入任何正式团队。先创建一个团队，再在团队下新建活动。'
-        : `暂无你${tabNames[tab]}的团队。`}</p>}
-    </section>
+    <div className="workspace-directory-section">
+      <Suspense fallback={<p className="workspace-directory-empty" role="status">正在载入我的团队…</p>}>
+        <MyTeamsDirectory teams={teams} client={client} userId={userId} disabled={disabled}
+          onOpenTeam={onTeam} onEditTeam={onEditTeam} onCreateTeam={onCreateTeam} />
+      </Suspense>
+    </div>
 
     <section className="workspace-directory-section" aria-label="已加入的活动">
       {notes.notesError ? (
@@ -149,13 +119,15 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
 
 export function TeamDirectory({ client, userId, team, events, onEvent, onJoined, onOpenMaps, onRenamed,
   canCreateEvent, createEventOpen, hasCreateDraft, hasPendingCreate, onToggleCreateEvent, onEventsMutated, onOpenPortalLinks,
-  disabled = false, onBusyChange }: {
+  onEditTeam, profileReloadToken = 0, disabled = false, onBusyChange }: {
   client: SupabaseClient; userId: string; team: TeamRow; events: EventRow[];
   onEvent: (teamId: string, eventId: string, withoutAccess: boolean) => void;
   onJoined?: (selection: { teamId: string; eventId: string }) => void;
   onOpenMaps: () => void; onRenamed: () => void;
   canCreateEvent?: boolean; createEventOpen?: boolean; hasCreateDraft?: boolean; hasPendingCreate?: boolean;
   onToggleCreateEvent?: () => void; onEventsMutated?: () => void; onOpenPortalLinks?: (eventId: string) => void;
+  /** Opens the team editor drawer. Without it, "编辑团队" falls back to the inline rename form. */
+  onEditTeam?: (tab?: TeamEditorTabId) => void; profileReloadToken?: number;
   disabled?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
   const nameId = useId();
@@ -407,23 +379,19 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
     : null;
 
   return <section className="workspace-directory workspace-directory-section dir-root" aria-label="团队主页">
-    <header className="workspace-directory-team-heading">
+    <Suspense fallback={<header className="workspace-directory-team-heading">
       <div className="workspace-directory-team-lead">
         <span className="workspace-directory-role-badge">{teamRoleLabels[role]}</span>
         <h1>{teamName}</h1>
-        <p className="workspace-directory-team-sub">团队持有活动与可复用的地图模板目录；正式成员可浏览并确认加入活动，进入具体活动后可在顶部或左侧栏打开「任务管理」。</p>
       </div>
-      <div className="workspace-directory-team-actions">
-        {canRename && <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || actionBusy} aria-expanded={editing}
-          onClick={() => { setEditing(v => !v); setName(teamName); setSaveError(''); setJoinError(''); setNotice(''); }}>
-          <Pencil size={14} aria-hidden="true" />修改名称
-        </Button>}
-        <Button variant="secondary" size="sm" scene="crisp" disabled={disabled || actionBusy} onClick={onOpenMaps}>
-          <Map size={15} aria-hidden="true" />团队地图管理
-        </Button>
-      </div>
-    </header>
-    {editing && <form className="workspace-directory-rename" onSubmit={saveName}>
+    </header>}>
+      <TeamProfileShowcase team={{ ...team, name: teamName, role }} client={client} userId={userId}
+        reloadToken={profileReloadToken + reload} disabled={disabled || actionBusy} onOpenMaps={onOpenMaps}
+        onEdit={onEditTeam ?? (canRename ? () => {
+          setEditing(v => !v); setName(teamName); setSaveError(''); setJoinError(''); setNotice('');
+        } : undefined)} />
+    </Suspense>
+    {!onEditTeam && editing && <form className="workspace-directory-rename" onSubmit={saveName}>
       <label htmlFor={nameId}>团队名称<input id={nameId} value={name} maxLength={120} required disabled={disabled || actionBusy || !canRename}
         onChange={e => setName(e.currentTarget.value)} autoComplete="off" /></label>
       <div className="workspace-directory-form-actions">
