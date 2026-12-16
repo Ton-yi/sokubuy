@@ -14,6 +14,7 @@ import {
 import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.tsx';
 import { useLocale, type SupportedLocale } from './i18n/index.ts';
+import { isUxLabHash, parseUxLabHash } from './lib/ux-lab-route.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -26,12 +27,13 @@ const EnvironmentPage = lazy(() => import('./components/EnvironmentPage.tsx'));
 const WorkspaceShell = lazy(() => import('./components/WorkspaceShell.tsx'));
 const RuleLab = lazy(() => import('./components/RuleLab.tsx'));
 const ImportLab = lazy(() => import('./components/ImportLab.tsx'));
+const UxLabPage = lazy(() => import('./components/ux-lab/UxLabPage.tsx'));
 
 function RouteFallback({ label }: { label: string }) {
   return <div role="status" style={{ padding: 24 }}>{label}</div>;
 }
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'portal' | 'intake';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'portal' | 'intake' | 'ux-lab';
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 function teamMapsLocation(hash: string): string | undefined {
@@ -105,6 +107,7 @@ function pageFromHash(): Page {
   // 客户免登录分享链接与公开招单链接优先于登录与工作区路由；无效令牌也由对应客户页统一呈现失效提示。
   if (hash.startsWith('#portal=')) return 'portal';
   if (hash.startsWith('#intake=')) return 'intake';
+  if (isUxLabHash(hash)) return 'ux-lab';
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (workspaceRoute(hash)) return 'environment';
@@ -277,6 +280,18 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     return guarded(<RouteErrorBoundary resetKey={portalHash} showReturnWorkspace={false}>
       <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开公开招单入口…</div>}>
         <CustomerPortalIntakePage key={portalHash} hash={portalHash} />
+      </Suspense>
+    </RouteErrorBoundary>);
+  }
+  if (page === 'ux-lab') {
+    const uxLabState = parseUxLabHash(typeof window === 'undefined' ? '#ux-lab' : window.location.hash);
+    return guarded(<RouteErrorBoundary resetKey="ux-lab">
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? 'UX プロトタイプを開いています…' : '正在打开 UX 原型实验台…'}</div>}>
+        <UxLabPage
+          initialTab={uxLabState.tab}
+          initialScheme={uxLabState.scheme}
+          initialTeamId={uxLabState.teamId}
+        />
       </Suspense>
     </RouteErrorBoundary>);
   }

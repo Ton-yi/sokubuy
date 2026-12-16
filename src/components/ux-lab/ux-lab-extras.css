@@ -1,0 +1,175 @@
+/* ソクバイ UX Lab · D1 extras: folder icon badges, 9 × 9 folder pickers, personal-note card controls,
+   note sheet (preview wall + unified inline-upload composer). Imported after ux-lab-d1.css.
+   Colors: --ui-* tokens, --ux-tone-* ramps (ux-lab-d1.css) or oklch() only. */
+
+/* ---------- Folder icon: latin (≤ 3) / kana (1) badge ----------
+   [data-kind] lifts specificity over `.ux-btn > span`, which would otherwise zero the min-width. */
+.ux-ficon-badge[data-kind] {
+  --ux-ficon-s: var(--ux-ficon-size, 18px);
+  display: inline-grid; place-items: center; flex: none; min-width: var(--ux-ficon-s); height: var(--ux-ficon-s); padding: 0 3px;
+  overflow: visible; border: 1px solid color-mix(in oklch, var(--ux-tone-solid) 32%, transparent); border-radius: 5px;
+  background: var(--ux-tone-soft); color: var(--ux-tone-fg);
+  font-family: var(--ui-font-sans); font-size: max(8px, calc(var(--ux-ficon-s) * 0.6)); font-style: normal; font-weight: 800;
+  line-height: 1; letter-spacing: -0.02em; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.ux-ficon-badge[data-chars='1'] { padding: 0; font-size: max(9px, calc(var(--ux-ficon-s) * 0.7)); }
+.ux-ficon-badge[data-chars='2'] { padding: 0 2px; font-size: max(8px, calc(var(--ux-ficon-s) * 0.6)); }
+.ux-ficon-badge[data-chars='3'] { padding: 0 2px; font-size: max(8px, calc(var(--ux-ficon-s) * 0.54)); letter-spacing: -0.04em; }
+.ux-ficon-badge[data-kind='kana'] { padding: 0; font-size: max(9px, calc(var(--ux-ficon-s) * 0.66)); font-weight: 700; letter-spacing: 0; }
+
+/* ---------- Folder dialog: live preview, 9 tone swatches, 9 icon kinds, badge text ---------- */
+.ux-folder-preview { gap: 6px; }
+.ux-folder-preview-pill {
+  min-height: 48px; border: 1px solid color-mix(in oklch, var(--ux-tone-solid) 26%, transparent);
+  transition: background-color var(--ui-dur-base) var(--ui-ease-spring), color var(--ui-dur-base), border-color var(--ui-dur-base);
+}
+.ux-folder-preview-pill[data-empty='true'] { border-style: dashed; }
+.ux-folder-preview-pill[data-empty='true'] strong { color: var(--ui-ink-muted); font-style: italic; font-weight: 600; }
+/* Two quiet single rows of 9: 26px swatches, 26px icon-only squares (14px glyphs); wrap only below ~320px. */
+.ux-tone-grid, .ux-icon-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ux-tone-grid > .ux-tone-swatch {
+  flex: none; width: 26px; height: 26px; border-width: 2px;
+  transition: box-shadow var(--ui-dur-fast), transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+.ux-tone-grid > .ux-tone-swatch:hover { transform: scale(1.08); }
+.ux-tone-grid > .ux-tone-swatch[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--ux-tone-solid), 0 0 0 4px var(--ui-accent-ring); }
+.ux-tones, .ux-icons { gap: 6px; }
+.ux-icon-pick {
+  display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0;
+  border: 1px solid transparent; border-radius: 7px; background: var(--ui-surface-low); color: var(--ui-ink-muted); cursor: pointer;
+  transition: background-color var(--ui-dur-fast), border-color var(--ui-dur-fast), color var(--ui-dur-fast), transform var(--ui-dur-fast);
+}
+.ux-icon-pick:hover { border-color: var(--ui-border-subtle); background: var(--ui-surface-lowest); color: var(--ui-ink); }
+.ux-icon-pick:active { transform: scale(var(--ui-press-scale)); }
+.ux-icon-pick[aria-pressed='true'] { border-color: var(--ux-tone-solid); background: var(--ux-tone-soft); color: var(--ux-tone-fg); }
+@media (pointer: coarse) {
+  .ux-tone-grid > .ux-tone-swatch, .ux-icon-pick { width: 30px; height: 30px; }
+}
+.ux-badge-field { margin-top: 2px; }
+.ux-badge-input { position: relative; display: flex; align-items: center; min-width: 0; }
+.ux-badge-input > .ux-input { flex: 1 1 auto; min-width: 0; padding-right: 60px; letter-spacing: 0.06em; }
+.ux-badge-count {
+  position: absolute; right: 8px; display: inline-grid; place-items: center; min-width: 38px; height: 22px; padding: 0 7px;
+  border-radius: 999px; background: var(--ui-surface-high); color: var(--ui-ink-muted);
+  font-size: 11.5px; font-weight: 700; pointer-events: none; transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.ux-badge-count[data-valid='false'] { background: var(--ui-danger-bg); color: var(--ui-danger-fg); }
+
+/* ---------- Event media corner: official link + personal memo, icon-only, 40% → 80% ----------
+   A dark translucent chip reads on any poster in both themes; it stays quiet until pointed at. */
+.ux-media-actions {
+  position: absolute; right: 6px; bottom: 6px; z-index: 2;
+  display: flex; align-items: center; gap: 4px; pointer-events: none;
+}
+.ux-media-icon-btn {
+  position: relative; display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 8px; background: oklch(0.18 0.015 260 / 0.86); color: oklch(0.98 0 0);
+  box-shadow: 0 1px 3px oklch(0.15 0.02 260 / 0.35); opacity: 0.4; cursor: pointer; pointer-events: auto; text-decoration: none;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+.ux-media-icon-btn:is(:hover, :focus-visible) { opacity: 0.8; color: oklch(0.98 0 0); text-decoration: none; }
+.ux-media-icon-btn:active { transform: scale(var(--ui-press-scale)); }
+.ux-media-icon-btn.ux-media-memo-edit { width: 22px; height: 22px; border-radius: 7px; }
+/* A saved note (text or images) gets a tiny accent dot; the button itself stays icon-only. */
+.ux-media-memo[data-note-kind='view']::after {
+  content: ''; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%;
+  background: oklch(0.86 0.15 92); box-shadow: 0 0 0 1px oklch(0.18 0.015 260 / 0.86);
+}
+/* 9:16 list thumb: smaller chips stacked in the bottom-right corner of the narrow poster. */
+.ux-row-thumb .ux-media-actions { right: 4px; bottom: 4px; flex-direction: column; align-items: flex-end; gap: 3px; }
+.ux-row-thumb .ux-media-icon-btn { width: 22px; height: 22px; border-radius: 6px; }
+.ux-row-thumb .ux-media-icon-btn.ux-media-memo-edit { width: 18px; height: 18px; border-radius: 5px; }
+.ux-row-thumb .ux-media-memo[data-note-kind='view']::after { top: 3px; right: 3px; width: 4px; height: 4px; }
+
+/* ---------- Note sheet: event header, preview, image wall, inline zoom ---------- */
+.ux-note-view, .ux-note-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.ux-note-event {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; overflow: hidden;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-md); background: var(--ui-surface-low);
+}
+.ux-note-event-code {
+  display: inline-grid; place-items: center; flex: none; min-width: 42px; height: 32px; padding: 0 7px; border-radius: 8px;
+  background: var(--ux-tone-solid); color: var(--ux-tone-on); font-size: 11px; font-weight: 800; letter-spacing: 0.04em;
+}
+.ux-note-event-text { display: grid; flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+.ux-note-event-text > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ux-note-event-text strong { font-size: 13.5px; font-weight: 680; }
+.ux-note-event-text small { font-size: 11.5px; color: var(--ui-ink-muted); }
+.ux-note-empty {
+  padding: 18px 12px; border: 1px dashed var(--ui-border-subtle); border-radius: var(--ui-r-md);
+  color: var(--ui-ink-muted); font-size: 13px; text-align: center;
+}
+.ux-note-zoom { display: grid; gap: 6px; min-width: 0; margin: 0; animation: ux-fade var(--ui-dur-base) ease-out; }
+.ux-note-zoom-frame {
+  display: grid; place-items: center; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-lg); background: var(--ui-surface-high); cursor: zoom-out;
+}
+.ux-note-zoom-frame > .ux-note-img { width: 100%; }
+.ux-note-zoom-frame > img.ux-note-img { display: block; height: auto; max-height: 52dvh; object-fit: contain; }
+.ux-note-zoom figcaption { font-size: 12.5px; color: var(--ui-ink-secondary); text-align: center; overflow-wrap: anywhere; }
+.ux-note-wall, .ux-note-thumb-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.ux-note-wall-item {
+  display: block; width: 100%; padding: 0; overflow: hidden; border: 0; border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-high); cursor: zoom-in; transition: box-shadow var(--ui-dur-fast);
+}
+.ux-note-wall-item[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--ui-surface-lowest), 0 0 0 4px var(--ui-accent); }
+:is(.ux-note-wall-item, .ux-note-thumb) .ux-note-img { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; }
+.ux-note-wall-item .ux-note-img { transition: transform var(--ui-dur-slow) var(--ui-ease-spring); }
+.ux-note-wall-item:hover .ux-note-img { transform: scale(1.04); }
+
+/* ---------- Note editor: toolbar + unified composer (textarea + hint + inline upload) ---------- */
+.ux-note-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ux-note-counter { font-size: 12px; color: var(--ui-ink-muted); white-space: nowrap; }
+.ux-note-counter[data-over='true'] { color: var(--ui-danger-fg); font-weight: 700; }
+.ux-note-composer {
+  display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; overflow: hidden;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-md); background: var(--ui-surface-lowest);
+  transition: border-color var(--ui-dur-fast), background-color var(--ui-dur-fast);
+}
+.ux-note-composer:focus-within { outline: 2px solid var(--ui-accent-ring); border-color: var(--ui-accent); }
+.ux-note-composer[data-drag-over='true'] { border-color: var(--ui-accent); background: var(--ui-accent-soft); }
+/* Borderless inside the frame; the frame owns the focus ring (font-size left to .ux-input: 16px on phones). */
+.ux-input.ux-note-textarea {
+  display: block; width: 100%; min-width: 0; min-height: 168px; padding: 12px 12px 6px; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; font-family: var(--ui-font-sans); line-height: 1.6; resize: vertical;
+}
+.ux-input.ux-note-textarea:is(:focus, :focus-visible) { outline: none; border: 0; }
+.ux-note-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 4px 8px 6px 12px; }
+.ux-note-hint { flex: 1 1 auto; min-width: 0; font-size: 11.5px; line-height: 1.35; color: var(--ui-ink-muted); }
+.ux-btn.ux-note-upload-btn { position: relative; flex: none; width: 36px; min-width: 36px; min-height: 36px; color: var(--ui-ink-secondary); cursor: pointer; }
+.ux-btn.ux-note-upload-btn:hover { color: var(--ui-accent); }
+.ux-note-upload-btn:focus-within { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.ux-btn.ux-note-upload-btn[data-disabled='true'] { opacity: 0.4; cursor: not-allowed; }
+.ux-note-live {
+  min-width: 0; min-height: 214px; padding: 12px 14px; overflow-x: auto;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-md); background: var(--ui-surface-lowest);
+}
+
+/* Attached images (only rendered when ≥ 1): count pill + square thumbs with a glass remove button. */
+.ux-note-thumbs { display: grid; gap: 8px; min-width: 0; }
+.ux-note-pill {
+  justify-self: start; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px;
+  background: var(--ui-surface-high); color: var(--ui-ink-secondary); font-size: 11.5px; font-weight: 700;
+}
+.ux-note-thumb {
+  position: relative; aspect-ratio: 1 / 1; min-width: 0; overflow: hidden; border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm); background: var(--ui-surface-high);
+}
+.ux-note-thumb > .ux-note-img { height: 100%; }
+.ux-btn.ux-note-thumb-remove {
+  position: absolute; top: 4px; right: 4px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; border: 0; border-radius: 999px;
+  background: var(--ui-surface-glass-strong); color: var(--ui-ink); backdrop-filter: blur(8px); box-shadow: 0 1px 4px var(--ui-shadow-color);
+}
+.ux-btn.ux-note-thumb-remove:hover { background: var(--ui-danger-bg); color: var(--ui-danger-fg); }
+.ux-btn.ux-note-clear { color: var(--ui-danger-fg); }
+
+@media (min-width: 640px) {
+  .ux-note-thumb-list { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+  .ux-btn.ux-note-clear { margin-right: auto; }
+}
+@media (hover: none) {
+  .ux-note-wall-item:hover .ux-note-img, .ux-tone-grid > .ux-tone-swatch:hover { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ux-media-icon-btn:active, .ux-note-wall-item:hover .ux-note-img, .ux-tone-grid > .ux-tone-swatch:hover { transform: none; }
+}
