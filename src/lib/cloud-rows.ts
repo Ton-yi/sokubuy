@@ -16,3 +16,18 @@ export async function readCloudRows<Row>(
   } while (rows.length < expected);
   return rows;
 }
+
+export async function readCloudRowsUncounted<Row>(
+  page: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: unknown }>,
+  errorMessage: string,
+  pageSize = 500,
+): Promise<Row[]> {
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1) throw new RangeError('Invalid page size.');
+  const rows: Row[] = [];
+  for (;;) {
+    const result = await page(rows.length, rows.length + pageSize - 1);
+    if (result.error || !result.data) throw new Error(errorMessage);
+    rows.push(...result.data);
+    if (result.data.length < pageSize) return rows;
+  }
+}

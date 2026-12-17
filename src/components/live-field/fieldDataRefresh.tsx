@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { loadCloudDemandTasks } from '../../lib/cloud-demand.ts';
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, withFieldRequestDeadline,
   type FieldOperation, type FieldTaskState } from '../../lib/field-operations.ts';
@@ -206,18 +206,51 @@ export function useFieldRosterRefresh(
   const { accessLost, teamId, eventId } = model.session;
   const { chatDay, taskDetailOpen } = model.updates;
   const { setMembers, setAssignmentMembers, assignmentDay } = model.roster;
+  const sharedDay = chatDay !== undefined && assignmentDay === chatDay;
+  const chatMembers = useRef<{ id: string; name: string }[]>([]);
+  const updateChatMembers = useEffectEvent((members: typeof chatMembers.current) => {
+    chatMembers.current = members;
+    setMembers(members);
+    if (sharedDay) setAssignmentMembers(members);
+  });
+  const refreshChatRoster = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
-    setMembers([]);
+    updateChatMembers([]);
     if (accessLost || chatDay === undefined) return;
     const request = new AbortController();
-    void loadEventDayRoster(client, userId, teamId, eventId, chatDay, request.signal).then(roster => {
-      if (!request.signal.aborted) setMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
-    }).catch(() => { if (!request.signal.aborted) setMembers([]); });
-    return () => request.abort();
-  }, [accessLost, client, userId, teamId, eventId, chatDay, taskDetailOpen]);
+    let pending = false;
+    const refresh = () => {
+      if (pending) return;
+      pending = true;
+      void loadEventDayRoster(client, userId, teamId, eventId, chatDay, request.signal).then(roster => {
+        if (!request.signal.aborted) updateChatMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
+      }).catch(() => {
+        if (!request.signal.aborted) updateChatMembers([]);
+      }).finally(() => { pending = false; });
+    };
+    refreshChatRoster.current = refresh;
+    refresh();
+    return () => {
+      request.abort();
+      refreshChatRoster.current = undefined;
+    };
+  }, [accessLost, client, userId, teamId, eventId, chatDay]);
+
+  // Opening task details can refresh the roster. An assignment sheet uses the
+  // current chat result (or its pending delivery) without restarting that read.
+  const onDetailOpen = useEffectEvent(() => {
+    if (assignmentDay === undefined) refreshChatRoster.current?.();
+  });
+  useEffect(() => {
+    if (taskDetailOpen) onDetailOpen();
+  }, [taskDetailOpen]);
 
   useEffect(() => {
+    if (sharedDay) {
+      setAssignmentMembers(chatMembers.current);
+      return;
+    }
     setAssignmentMembers([]);
     if (accessLost || assignmentDay === undefined) return;
     const request = new AbortController();
@@ -225,5 +258,5 @@ export function useFieldRosterRefresh(
       if (!request.signal.aborted) setAssignmentMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
     }).catch(() => { if (!request.signal.aborted) setAssignmentMembers([]); });
     return () => request.abort();
-  }, [accessLost, client, userId, teamId, eventId, assignmentDay]);
+  }, [accessLost, client, userId, teamId, eventId, assignmentDay, sharedDay]);
 }

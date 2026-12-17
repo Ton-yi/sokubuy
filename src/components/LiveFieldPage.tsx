@@ -228,6 +228,7 @@ function useFieldRealtimeSync(
       teamId,
       eventId,
       expectedUserId: userId,
+      seedInitialBaseline: true,
       enabled: true,
       baseIntervalMs: 7_000,
       canPoll: () => !document.hidden && navigator.onLine && !write.current && !batchWriting.current,

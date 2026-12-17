@@ -4,7 +4,7 @@ import { fieldMediaPathKey, readFieldAttachmentBytes } from './field-media-cache
 import { fieldImageBytes } from './field-image-bytes.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, serializeMapTemplateFile, validateMapTemplateFile, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
-import { readCloudRows } from './cloud-rows.ts';
+import { readCloudRows, readCloudRowsUncounted } from './cloud-rows.ts';
 import type { MapDraft, MapDraftVersion } from './map-drafts.ts';
 import { inspectCloudRaster, MAP_IMAGE_MAX_BYTES, type TemplateImage } from './map-template-package.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -158,18 +158,18 @@ export async function loadCloudMapDraftSummaries(client: SupabaseClient, scope: 
   validateCloudMapScope(selectedScope);
   const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
   try {
-    const rows = await readCloudRows<CloudMapDraftRow>(async (from, to) => {
+    const rows = await readCloudRowsUncounted<CloudMapDraftRow>(async (from, to) => {
       await mapRequestBearer(client, selectedScope.userId, signal);
-      const request = client.rpc('list_map_draft_summaries', scopeParameters(selectedScope), { count: 'exact' })
+      const request = client.rpc('list_map_draft_summaries', scopeParameters(selectedScope))
         .setHeader('Authorization', bearer).order('saved_at', { ascending: false }).order('id')
-        .range(from, Math.min(to, from + 100 - 1));
+        .range(from, to);
       const response = await (signal ? request.abortSignal(signal) : request);
       await mapRequestBearer(client, selectedScope.userId, signal);
       if (response.error?.code === 'PGRST202' || response.error?.code === '42883') {
         throw new MissingSummaryRpcError();
       }
       return response;
-    }, '暂时无法读取云端地图草稿，请重试。');
+    }, '暂时无法读取云端地图草稿，请重试。', 100);
     const drafts = rows.map(row => decodeCloudMapDraftSummaryRow(row, selectedScope));
     if (new Set(drafts.map(draft => draft.id)).size !== drafts.length) throw new Error('云端地图草稿清单包含重复编号，请重新读取。');
     return drafts;
