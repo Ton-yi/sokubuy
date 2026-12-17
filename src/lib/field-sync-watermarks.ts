@@ -248,6 +248,7 @@ export type FieldSyncWatermarkPollerOptions = {
   eventId: string;
   expectedUserId?: string;
   enabled?: boolean;
+  seedInitialBaseline?: boolean;
   baseIntervalMs?: number;
   jitterMinMs?: number;
   jitterMaxMs?: number;
@@ -279,6 +280,7 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
     teamId,
     eventId,
     expectedUserId,
+    seedInitialBaseline = false,
     baseIntervalMs = 7_000,
     jitterMinMs = 1_000,
     jitterMaxMs = 2_000,
@@ -388,6 +390,10 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
 
       consecutiveErrors = 0;
       const next = result.watermarks;
+      if (seedInitialBaseline && lastWatermarks === null && !wasDirty && mutationEpoch === epochAtStart) {
+        lastWatermarks = next;
+        return;
+      }
       const baseDiff = diffFieldSyncWatermarks(lastWatermarks, next);
       const effectiveDiff: FieldSyncWatermarkDiff = (wasDirty || mutationEpoch !== epochAtStart)
         ? { ...ALL_FIELD_SYNC_CHANGED }

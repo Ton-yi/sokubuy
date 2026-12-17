@@ -1,7 +1,7 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decodeCloudMapDraftRow, decodeCloudMapDraftSummaryRow, saveCloudMapDraft, validateCloudMapScope, type CloudMapDraft, type CloudMapScope, type CloudMapTemplateSource } from './cloud-map-drafts.ts';
-import { readCloudRows } from './cloud-rows.ts';
+import { readCloudRows, readCloudRowsUncounted } from './cloud-rows.ts';
 import type { HallRow } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { Venue } from './venues.ts';
@@ -413,9 +413,9 @@ export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapSc
 export async function loadEventMapConfiguration(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<EventMapHallConfiguration[]> {
   const selected = eventScope({ ...scope });
   const bearer = await mapRequestBearer(client, selected.userId, signal);
-  const rows = await readCloudRows<unknown>(async (from, to) => {
+  const rows = await readCloudRowsUncounted<unknown>(async (from, to) => {
     await mapRequestBearer(client, selected.userId, signal);
-    const request = client.rpc('list_event_map_configuration_for_days', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+    const request = client.rpc('list_event_map_configuration_for_days', { p_team_id: selected.teamId, p_event_id: selected.eventId })
       .setHeader('Authorization', bearer).order('event_day').order('venue_name').order('hall_name').order('hall_id').range(from, to);
     const result = await (signal ? request.abortSignal(signal) : request);
     await mapRequestBearer(client, selected.userId, signal);
@@ -430,9 +430,9 @@ export async function loadEventMapConfigurationSummaries(client: SupabaseClient,
   const selected = eventScope({ ...scope });
   const bearer = await mapRequestBearer(client, selected.userId, signal);
   try {
-    const rows = await readCloudRows<unknown>(async (from, to) => {
+    const rows = await readCloudRowsUncounted<unknown>(async (from, to) => {
       await mapRequestBearer(client, selected.userId, signal);
-      const request = client.rpc('list_event_map_configuration_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+      const request = client.rpc('list_event_map_configuration_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId })
         .setHeader('Authorization', bearer).order('event_day').order('venue_name').order('hall_name').order('hall_id').range(from, to);
       const result = await (signal ? request.abortSignal(signal) : request);
       await mapRequestBearer(client, selected.userId, signal);

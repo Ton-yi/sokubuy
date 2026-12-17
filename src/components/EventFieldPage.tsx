@@ -53,13 +53,16 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const [backgroundRetry, setBackgroundRetry] = useState(0);
   const retryAuth = useRef<(() => void) | undefined>(undefined);
   const directoryRequest = useRef<AbortController | undefined>(undefined);
+  const directoryLoadedAt = useRef<number | undefined>(undefined);
   const mapRequest = useRef<AbortController | undefined>(undefined);
+  const probeAfterMapLoad = useRef<(() => void) | undefined>(undefined);
   const backgroundRequest = useRef<AbortController | undefined>(undefined);
   const mapIdRef = useRef(mapId);
   mapIdRef.current = mapId;
   const previousUserIdRef = useRef<string | undefined>(undefined);
   const userId = account && 'userId' in account ? account.userId : undefined;
   const mapVersions = useMemo(() => new Map<string, string | undefined>(), [client, userId, teamId, eventId]);
+  const mapVersionConfirmedAt = useMemo(() => new Map<string, number>(), [client, userId, teamId, eventId]);
   const currentAccessLost = userId && accessLost && accessLost.userId === userId
     && accessLost.teamId === teamId && accessLost.eventId === eventId
     && (!accessLost.mapId || accessLost.mapId === mapId)
@@ -155,6 +158,10 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   }, [client]);
 
   useEffect(() => {
+    directoryLoadedAt.current = undefined;
+  }, [client, userId, teamId, eventId]);
+
+  useEffect(() => {
     if (!client || !userId || isAccessLost) return;
     const request = new AbortController();
     directoryRequest.current = request;
@@ -193,7 +200,9 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     };
     const refreshCalendar = () => { if (!stopped && !document.hidden && navigator.onLine) void readCalendar(); };
     void loadEventMaps(client, teamId, eventId, request.signal, true).then(maps => {
-      if (!stopped && !request.signal.aborted) setDirectory({ userId, maps });
+      if (stopped || request.signal.aborted) return;
+      directoryLoadedAt.current = Date.now();
+      setDirectory({ userId, maps });
     }).catch(cause => {
       if (stopped || request.signal.aborted) return;
       const accessDenied = isAccessLostError(cause);
@@ -210,7 +219,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       if (directoryRequest.current === request) directoryRequest.current = undefined;
     });
     void readCalendar();
-    refreshTimer = window.setInterval(refreshCalendar, 15_000);
+    refreshTimer = window.setInterval(refreshCalendar, 45_000);
     window.addEventListener('online', refreshCalendar);
     document.addEventListener('visibilitychange', refreshCalendar);
     return () => {
@@ -228,14 +237,21 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     const request = new AbortController();
     mapRequest.current = request;
     // The directory is an initial hint. An explicit undefined forces a version check after a background mismatch.
-    const expectedTemplateVersionId = mapVersions.has(mapId) ? mapVersions.get(mapId) : knownTemplateVersionId;
+    const usedCachedVersion = mapVersions.has(mapId);
+    const expectedTemplateVersionId = usedCachedVersion ? mapVersions.get(mapId) : knownTemplateVersionId;
     // Load map geometry and metadata immediately (0ms from IDB cache on version match) without blocking on background image bytes.
     void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, false, userId, {
       expectedTemplateVersionId,
       fieldDirectory: maps,
-    }).then(({ background, backgroundRef, ...details }) => {
+    }).then(({ background, backgroundRef, fromCache, ...details }) => {
       if (request.signal.aborted) return;
       mapVersions.set(mapId, details.map.templateVersionId);
+      if (!fromCache) {
+        mapVersionConfirmedAt.set(mapId, Date.now());
+      } else if (!usedCachedVersion && !mapVersionConfirmedAt.has(mapId) && directoryLoadedAt.current !== undefined) {
+        // Hydrating a directory hint cannot make that hint any newer.
+        mapVersionConfirmedAt.set(mapId, directoryLoadedAt.current);
+      }
       setMapLoad({
         userId,
         mapId,
@@ -259,7 +275,11 @@ export default function EventFieldPage({ client: providedClient, location, onMap
         ? previous
         : { userId, mapId, error: cause instanceof Error ? cause.message : '活动地图暂时无法打开。', retryable: true });
     }).finally(() => {
-      if (mapRequest.current === request) mapRequest.current = undefined;
+      if (mapRequest.current === request) {
+        mapRequest.current = undefined;
+        probeAfterMapLoad.current?.();
+        probeAfterMapLoad.current = undefined;
+      }
     });
     return () => {
       request.abort();
@@ -305,6 +325,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       }
       if (cause instanceof FieldMapVersionChangedError) {
         mapVersions.set(mapId, undefined);
+        mapVersionConfirmedAt.delete(mapId);
         setMapRetry(value => value + 1);
         return;
       }
@@ -329,10 +350,14 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     const versionId = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
     if (signal.aborted || mapRequest.current) return;
     if (!versionId) {
+      mapVersionConfirmedAt.delete(mapId);
       setMapLoad({ userId, mapId, error: mapUnavailable, retryable: false });
       setDirectoryRetry(value => value + 1);
       void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
-    } else if (versionId !== currentVersion) {
+      return;
+    }
+    mapVersionConfirmedAt.set(mapId, Date.now());
+    if (versionId !== currentVersion) {
       mapVersions.set(mapId, versionId);
       setMapRetry(value => value + 1);
     }
@@ -356,6 +381,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     const request = new AbortController();
     let pending: ReturnType<typeof setTimeout> | undefined;
     let checking = false;
+    let queued = false;
     let stopped = false;
     let poll: number | undefined;
     const stopProbe = () => {
@@ -364,6 +390,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       request.abort();
       clearTimeout(pending);
       pending = undefined;
+      probeAfterMapLoad.current = undefined;
       if (poll !== undefined) {
         window.clearInterval(poll);
         poll = undefined;
@@ -372,8 +399,23 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       window.removeEventListener('online', reconnect);
       document.removeEventListener('visibilitychange', reconnect);
     };
-    async function check() {
-      if (stopped || checking) return;
+    function recentlyConfirmed() {
+      const confirmedAt = mapVersionConfirmedAt.get(mapId);
+      return confirmedAt !== undefined && Date.now() - confirmedAt < 5_000;
+    }
+    async function check(subscribed: boolean) {
+      pending = undefined;
+      if (stopped || (subscribed && recentlyConfirmed())) return;
+      // Changes and reconnects arriving during a load must still check its result.
+      if (mapRequest.current) {
+        if (!subscribed) probeAfterMapLoad.current = probe;
+        else probeAfterMapLoad.current ??= () => probe(true);
+        return;
+      }
+      if (checking) {
+        if (!subscribed) queued = true;
+        return;
+      }
       checking = true;
       try {
         await checkMapVersion(request.signal);
@@ -386,12 +428,18 @@ export default function EventFieldPage({ client: providedClient, location, onMap
         }
       } finally {
         checking = false;
+        if (queued) {
+          queued = false;
+          probe();
+        }
       }
     }
-    function probe() {
-      if (stopped) return;
+    function probe(subscribed = false) {
+      if (stopped || document.hidden || !navigator.onLine) return;
+      // A subscription acknowledgement must never replace a pending change probe.
+      if (subscribed && (pending !== undefined || recentlyConfirmed())) return;
       clearTimeout(pending);
-      if (!document.hidden && navigator.onLine) pending = setTimeout(() => void check(), 120);
+      pending = setTimeout(() => void check(subscribed), 120);
     }
     function reconnect() {
       if (stopped) return;
@@ -405,8 +453,8 @@ export default function EventFieldPage({ client: providedClient, location, onMap
           if (change.command_type === 'detach_activity_map_location') setDirectoryRetry(value => value + 1);
           if (change.command_type === 'replace_event_map' || change.command_type === 'reformat_event_map' || change.command_type === 'detach_activity_map_location') probe();
         })
-      .subscribe(status => { if (status === 'SUBSCRIBED') probe(); });
-    poll = window.setInterval(probe, 8000);
+      .subscribe(status => { if (status === 'SUBSCRIBED') probe(true); });
+    poll = window.setInterval(probe, 30_000);
     window.addEventListener('online', reconnect);
     document.addEventListener('visibilitychange', reconnect);
     return () => {

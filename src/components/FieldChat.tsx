@@ -1,5 +1,5 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ChevronDown, ImagePlus, Link2, MapPin, RefreshCw, TriangleAlert, X } from 'lucide-react';
@@ -247,12 +247,11 @@ function RoomSelection(props: ChatDayProps) {
   mentionHandler.current = props.onMention;
   const boothMessageHandler = useRef(props.onBoothMessages);
   boothMessageHandler.current = props.onBoothMessages;
-  const roomCatalog = useRef(catalog?.rooms);
-  roomCatalog.current = catalog?.rooms;
   const observeOtherRooms = Boolean(props.onMention || props.onBoothMessages);
   const notified = useRef(new Set<string>());
   const checkedBoothMessages = useRef(new Set<string>());
   const checkedRooms = useRef(new Set<string>());
+  const roomCursors = useRef(new Map<string, string>());
   const notifyMention = useCallback((message: FieldChatMessage, historical = false) => {
     if (notified.current.has(message.id)) return;
     notified.current.add(message.id);
@@ -329,12 +328,24 @@ function RoomSelection(props: ChatDayProps) {
     };
   }, [client, scope, eventDay]);
 
-  useEffect(() => {
-    if (!availableRoomIds || !observeOtherRooms) return;
-    const rooms = new Set(availableRoomIds.split(','));
-    for (const id of checkedRooms.current) {
-      if (!rooms.has(id)) checkedRooms.current.delete(id);
+  const deliverBackgroundMessages = useEffectEvent((id: string, messages: readonly FieldChatMessage[]) => {
+    const syncedRoom = catalog?.rooms.find(item => item.id === id);
+    if (syncedRoom) notifyBoothMessages(messages, syncedRoom.kind === 'main' ? undefined : syncedRoom.eventDay);
+    const historical = !checkedRooms.current.has(id);
+    checkedRooms.current.add(id);
+    for (const message of messages) {
+      if (message.mentioned) notifyMention(message, historical);
     }
+  });
+  useEffect(() => {
+    const rooms = new Set(availableRoomIds ? availableRoomIds.split(',') : []);
+    for (const id of checkedRooms.current) {
+      if (!rooms.has(id)) {
+        checkedRooms.current.delete(id);
+        roomCursors.current.delete(id);
+      }
+    }
+    if (!rooms.size || !observeOtherRooms) return;
     const session = new AbortController();
     const reading = new Set<string>();
     const queued = new Set<string>();
@@ -343,14 +354,17 @@ function RoomSelection(props: ChatDayProps) {
       if (reading.has(id)) { queued.add(id); return; }
       reading.add(id);
       try {
-        const messages = await loadFieldChat(client, { ...scope, roomId: id }, {}, session.signal);
-        if (session.signal.aborted || id === selectedRoomId.current) return;
-        const syncedRoom = roomCatalog.current?.find(item => item.id === id);
-        if (syncedRoom) notifyBoothMessages(messages, syncedRoom.kind === 'main' ? undefined : syncedRoom.eventDay);
-        const historical = !checkedRooms.current.has(id);
-        checkedRooms.current.add(id);
-        for (const message of messages) {
-          if (message.mentioned) notifyMention(message, historical);
+        const roomScope = { ...scope, roomId: id };
+        let cursor = roomCursors.current.get(id);
+        for (;;) {
+          const page = await loadFieldChat(client, roomScope, cursor === undefined ? {} : { after: cursor }, session.signal);
+          if (session.signal.aborted || id === selectedRoomId.current) return;
+          const latest = page.at(-1)?.sequence ?? cursor ?? '0';
+          deliverBackgroundMessages(id, page);
+          roomCursors.current.set(id, latest);
+          // History returns the newest window. Only forward reads can have more pages.
+          if (cursor === undefined || page.length < 50 || latest === cursor) break;
+          cursor = latest;
         }
       } catch {
         // The room catalog refresh removes revoked rooms. The next check retries network failures.
@@ -381,7 +395,7 @@ function RoomSelection(props: ChatDayProps) {
       window.removeEventListener('online', refreshMentions);
       void client.removeChannel(channel);
     };
-  }, [client, scope, teamId, eventId, availableRoomIds, observeOtherRooms, notifyMention, notifyBoothMessages]);
+  }, [client, scope, teamId, eventId, availableRoomIds, observeOtherRooms]);
 
   async function manage(operation: (signal?: AbortSignal) => Promise<void>) {
     if (managementBlocked) return;

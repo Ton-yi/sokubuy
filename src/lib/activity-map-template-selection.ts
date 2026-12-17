@@ -1,7 +1,7 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decodeCloudMapDraftRow, validateCloudMapScope, type CloudMapDraft, type CloudMapScope } from './cloud-map-drafts.ts';
-import { readCloudRows } from './cloud-rows.ts';
+import { readCloudRowsUncounted } from './cloud-rows.ts';
 import { fieldTokyoTimestamp } from './field-deferrals.ts';
 import { decodeEventMapConfigurationRow, type EventMapHallConfiguration } from './map-management.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -84,9 +84,9 @@ export async function loadAppliedActivityMapTemplates(client: SupabaseClient, sc
   const eventSelected = { ...selected, eventId: selected.eventId };
   const errorMessage = '活动已套用模板暂时无法读取，请重试。';
   const bearer = await mapRequestBearer(client, selected.userId, signal);
-  const rows = await readCloudRows<AppliedTemplateRow>(async (from, to) => {
+  const rows = await readCloudRowsUncounted<AppliedTemplateRow>(async (from, to) => {
     await mapRequestBearer(client, selected.userId, signal);
-    const request = client.rpc('list_applied_activity_map_templates', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+    const request = client.rpc('list_applied_activity_map_templates', { p_team_id: selected.teamId, p_event_id: selected.eventId })
       .setHeader('Authorization', bearer).order('event_day').order('hall_id').range(from, to);
     const result = await (signal ? request.abortSignal(signal) : request);
     await mapRequestBearer(client, selected.userId, signal);
@@ -103,9 +103,9 @@ export async function loadAppliedActivityMapTemplateSummaries(client: SupabaseCl
   const errorMessage = '活动已套用模板暂时无法读取，请重试。';
   const bearer = await mapRequestBearer(client, selected.userId, signal);
   try {
-    const rows = await readCloudRows<AppliedTemplateRow>(async (from, to) => {
+    const rows = await readCloudRowsUncounted<AppliedTemplateRow>(async (from, to) => {
       await mapRequestBearer(client, selected.userId, signal);
-      const request = client.rpc('list_applied_activity_map_template_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+      const request = client.rpc('list_applied_activity_map_template_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId })
         .setHeader('Authorization', bearer).order('event_day').order('hall_id').range(from, to);
       const result = await (signal ? request.abortSignal(signal) : request);
       await mapRequestBearer(client, selected.userId, signal);
