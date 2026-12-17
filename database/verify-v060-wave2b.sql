@@ -371,11 +371,35 @@ begin
   allocs := public.list_field_booth_purchase_allocations(f.team, f.ev, f.runner_id, f.day1, false);
   assert allocs = '[]'::jsonb, 'Allocation queue must stay empty: ' || allocs::text;
 
+  -- Reopening and staging a price-only edit must preserve decoupled partial status on re-completion.
+  perform public.execute_field_booth_action(
+    f.team, f.ev, f.runner_id, gen_random_uuid(), b3, f.day1,
+    jsonb_build_object(t1, task_snap->>'version'), '{"type":"completion","completed":false}'::jsonb
+  );
+  snap := public.field_snapshot(f.team, f.ev);
+  select t into strict task_snap from jsonb_array_elements(snap->'tasks') t where (t->>'taskId')::uuid = t1;
+  perform public.save_field_booth_product_edit(
+    f.team, f.ev, f.runner_id, gen_random_uuid(), t1,
+    jsonb_build_object(t1, task_snap->>'version'), '["新刊套装",500,"件"]', 'price', 550, null
+  );
+  perform public.execute_field_booth_action(
+    f.team, f.ev, f.runner_id, gen_random_uuid(), b3, f.day1,
+    jsonb_build_object(t1, task_snap->>'version'), '{"type":"complete_purchase","completed":true}'::jsonb
+  );
+  snap := public.field_snapshot(f.team, f.ev);
+  select t into strict task_snap from jsonb_array_elements(snap->'tasks') t where (t->>'taskId')::uuid = t1;
+  assert task_snap->>'resultStatus' = 'partial'
+    and task_snap#>>'{purchase,resultStatus}' = 'partial'
+    and (task_snap#>>'{purchase,amountMinor}')::bigint = 1100
+    and task_snap#>>'{boothPurchase,outcome}' = 'partial'
+    and (task_snap#>>'{boothPurchase,pendingAllocation}')::boolean = false,
+    'Price-only staged edit on reopened decoupled partial booth must preserve partial status: ' || task_snap::text;
+
   report := public.field_reconciliation_report(f.team, f.ev, f.day1);
   select l into strict line from jsonb_array_elements(report->'lines') l where (l->>'taskId')::uuid = t1;
-  assert line->>'resultStatus' = 'partial' and line->>'actualMinor' = '1000'
+  assert line->>'resultStatus' = 'partial' and line->>'actualMinor' = '1100'
     and (line#>>'{boothPricing,pendingAllocation}')::boolean = false,
-    'Reconciliation must account 1000 and preserve partial badge: ' || line::text;
+    'Reconciliation must account 1100 and preserve partial badge: ' || line::text;
 
   -- Price correction in reconciliation at same quantity=2 preserves partial status
   propose_res := public.field_reconciliation_command(f.team, f.ev, gen_random_uuid(), jsonb_build_object(

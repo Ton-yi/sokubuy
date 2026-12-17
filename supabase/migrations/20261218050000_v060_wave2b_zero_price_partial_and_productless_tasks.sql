@@ -619,6 +619,77 @@ begin
 end;
 $function$;
 
+CREATE OR REPLACE FUNCTION private.field_product_edit_receipt(t uuid, e uuid, b uuid, day date)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  with groups as materialized (
+    select g.*, ed.fields from private.field_edit_products(t, e, b, day) g left join private.field_booth_product_edits ed on
+      (ed.team_id, ed.event_id, ed.booth_id, ed.product_key, ed.roster) = (t, e, b, g.product_key, g.roster) and ed.event_day is not distinct from day
+  ), lines as materialized (
+    select g.wire_key, id.task_id, bt.version, bt.provisional_result, p.id purchase_id, p.quantity, p.unit_price_minor,
+      p.result_status as purchase_status, r.outcome as receipt_outcome,
+      r.id receipt_id, member.product_key as member_product_key, coalesce(r.note, p.note) note, member.quantity is null and r.id is not null pending, rp.product
+    from groups g cross join lateral unnest(g.task_ids) id(task_id)
+    join public.booth_tasks bt on bt.id = id.task_id left join private.field_latest_purchases(t, e) p on p.task_id = id.task_id
+    left join private.field_booth_purchase_members member on member.task_id = id.task_id and member.active and (member.quantity is null or member.purchase_id = p.id)
+    left join private.field_booth_purchase_receipts r on r.id = member.receipt_id
+    left join lateral (select product from jsonb_array_elements(r.products) product where product->>'key' = member.product_key) rp on true
+  ), defaults as (
+    select wire_key, bool_and(purchase_id is not null or pending) recorded,
+      bool_or(provisional_result = 'partial') filter(where purchase_id is null and not pending) partial,
+      bool_or(purchase_status = 'partial' or receipt_outcome = 'partial') as saved_partial,
+      bool_or(coalesce(provisional_result = 'unavailable', false)) filter(where purchase_id is null and not pending) any_unavailable,
+      bool_and(coalesce(provisional_result = 'unavailable', false)) filter(where purchase_id is null and not pending) all_unavailable
+    from lines group by wire_key
+  ), submitted as (
+    select g.wire_key, g.requested,
+      coalesce(d.saved_partial, false) as saved_partial,
+      coalesce(g.fields ? 'quantity', false) as qty_edited,
+      not coalesce(g.fields ? 'quantity', false) and (d.partial is true or (d.any_unavailable and not d.all_unavailable) is true) needs_quantity,
+      coalesce((g.fields->>'quantity')::bigint, case when d.recorded or d.all_unavailable or d.partial then
+        coalesce((select sum(l.quantity) from lines l where l.wire_key = g.wire_key and not l.pending), 0) +
+        coalesce((select sum(x.qty) from (select distinct l.receipt_id, l.member_product_key, (l.product->>'quantity')::bigint qty from lines l
+          where l.wire_key = g.wire_key and l.pending) x), 0) +
+        coalesce((select sum(u.quantity) from private.field_booth_unallocated_items u
+          where u.active
+            and exists (select 1 from lines l where l.wire_key = g.wire_key and l.receipt_id = u.receipt_id and l.member_product_key = u.product_key)
+            and not exists (
+              select 1 from private.field_booth_purchase_members m where m.receipt_id = u.receipt_id
+                and m.product_key = u.product_key and m.active and not (m.task_id = any(g.task_ids))
+            )), 0)
+        else g.requested end) qty,
+      case when g.fields ? 'actualUnitPriceMinor' then (g.fields->>'actualUnitPriceMinor')::bigint
+        when obs.n = 1 then obs.price when obs.n > 1 then null else (g.product_key->>1)::bigint end price
+    from groups g join defaults d using(wire_key) cross join lateral (
+      select count(*) n, min(v.price) price from (select distinct case when l.receipt_id is not null then (l.product->>'actualUnitPriceMinor')::bigint
+        else l.unit_price_minor end price from lines l where l.wire_key = g.wire_key and
+        ((l.receipt_id is not null and l.product ? 'actualUnitPriceMinor') or (l.receipt_id is null and l.purchase_id is not null))) v
+    ) obs
+  )
+  select case when exists (
+    select from groups g join private.field_booth_product_edits ed on (ed.team_id, ed.event_id, ed.booth_id) = (t, e, b)
+      and ed.event_day is not distinct from day and ed.roster <> '{}'::jsonb and ed.roster <@ g.roster
+      and (ed.product_key, ed.roster) is distinct from (g.product_key, g.roster)
+  ) then jsonb_build_object('needsQuantity', true)
+  when exists(select 1 from groups where fields is not null) then
+    jsonb_build_object('needsQuantity', bool_or(needs_quantity),
+      'note', coalesce((select string_agg(distinct nullif(note, ''), E'\n' order by nullif(note, '')) from lines), ''),
+      'imagePaths', '[]'::jsonb, 'amountSource', 'products',
+      'outcome', case
+        when sum(qty) = 0 then 'unavailable'
+        when not bool_and(qty >= requested) then 'partial'
+        when not bool_or(qty_edited) and bool_or(saved_partial) then 'partial'
+        else 'purchased'
+      end,
+      'amountMinor', case when bool_and(qty = 0 or price is not null) then sum(case when qty = 0 then 0 else qty::numeric * price end) end,
+      'products', jsonb_agg(jsonb_build_object('key', wire_key, 'quantity', qty, 'actualUnitPriceMinor', price) order by wire_key),
+      'lines', (select jsonb_agg(jsonb_build_object('taskId', task_id, 'version', version::text, 'key', wire_key) order by task_id) from lines))
+    end from submitted;
+$function$;
+
 CREATE OR REPLACE FUNCTION private.complete_field_booth_tasks(p_team_id uuid, p_event_id uuid, p_actor uuid, p_operation_id uuid, p_booth_id uuid, p_event_day date, p_digest text, p_skip_completed_edits boolean DEFAULT false)
  RETURNS integer
  LANGUAGE plpgsql
