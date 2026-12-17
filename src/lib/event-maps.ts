@@ -1056,7 +1056,7 @@ export async function loadEventFieldMap(
   downloadBackground = true,
   userId?: string,
   options?: LoadEventFieldMapOptions,
-) {
+): Promise<CachedEventMapGeometryPayload & { image: Blob | undefined; fromCache?: true }> {
   const cacheStore = options?.cacheStore ?? defaultEventMapGeometryCacheStore;
   const cacheEnabled = nonEmptyKeyPart(userId) && !options?.bypassCache;
 
@@ -1074,7 +1074,7 @@ export async function loadEventFieldMap(
       );
       if (cached) {
         const hydrated = await hydrateCachedFieldMap(client, location, cached, signal, downloadBackground, userId);
-        if (hydrated) return hydrated;
+        if (hydrated) return { ...hydrated, fromCache: true as const };
       }
       const reusable = await resolveFieldMapSkeleton(client, { ...scopeKey, templateVersionId: options.expectedTemplateVersionId },
         signal, options, cacheStore);
@@ -1108,7 +1108,7 @@ export async function loadEventFieldMap(
             cacheStore,
           );
           const hydrated = await hydrateCachedFieldMap(client, location, assembledPayload, signal, downloadBackground, userId);
-          if (hydrated) return hydrated;
+          if (hydrated) return { ...hydrated, fromCache: true as const };
         }
       }
     } else {

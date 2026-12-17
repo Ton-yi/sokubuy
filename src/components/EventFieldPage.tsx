@@ -53,6 +53,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const [backgroundRetry, setBackgroundRetry] = useState(0);
   const retryAuth = useRef<(() => void) | undefined>(undefined);
   const directoryRequest = useRef<AbortController | undefined>(undefined);
+  const directoryLoadedAt = useRef<number | undefined>(undefined);
   const mapRequest = useRef<AbortController | undefined>(undefined);
   const probeAfterMapLoad = useRef<(() => void) | undefined>(undefined);
   const backgroundRequest = useRef<AbortController | undefined>(undefined);
@@ -157,6 +158,10 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   }, [client]);
 
   useEffect(() => {
+    directoryLoadedAt.current = undefined;
+  }, [client, userId, teamId, eventId]);
+
+  useEffect(() => {
     if (!client || !userId || isAccessLost) return;
     const request = new AbortController();
     directoryRequest.current = request;
@@ -195,7 +200,9 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     };
     const refreshCalendar = () => { if (!stopped && !document.hidden && navigator.onLine) void readCalendar(); };
     void loadEventMaps(client, teamId, eventId, request.signal, true).then(maps => {
-      if (!stopped && !request.signal.aborted) setDirectory({ userId, maps });
+      if (stopped || request.signal.aborted) return;
+      directoryLoadedAt.current = Date.now();
+      setDirectory({ userId, maps });
     }).catch(cause => {
       if (stopped || request.signal.aborted) return;
       const accessDenied = isAccessLostError(cause);
@@ -230,15 +237,21 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     const request = new AbortController();
     mapRequest.current = request;
     // The directory is an initial hint. An explicit undefined forces a version check after a background mismatch.
-    const expectedTemplateVersionId = mapVersions.has(mapId) ? mapVersions.get(mapId) : knownTemplateVersionId;
+    const usedCachedVersion = mapVersions.has(mapId);
+    const expectedTemplateVersionId = usedCachedVersion ? mapVersions.get(mapId) : knownTemplateVersionId;
     // Load map geometry and metadata immediately (0ms from IDB cache on version match) without blocking on background image bytes.
     void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, false, userId, {
       expectedTemplateVersionId,
       fieldDirectory: maps,
-    }).then(({ background, backgroundRef, ...details }) => {
+    }).then(({ background, backgroundRef, fromCache, ...details }) => {
       if (request.signal.aborted) return;
       mapVersions.set(mapId, details.map.templateVersionId);
-      mapVersionConfirmedAt.set(mapId, Date.now());
+      if (!fromCache) {
+        mapVersionConfirmedAt.set(mapId, Date.now());
+      } else if (!usedCachedVersion && !mapVersionConfirmedAt.has(mapId) && directoryLoadedAt.current !== undefined) {
+        // Hydrating a directory hint cannot make that hint any newer.
+        mapVersionConfirmedAt.set(mapId, directoryLoadedAt.current);
+      }
       setMapLoad({
         userId,
         mapId,
@@ -396,6 +409,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       // Changes and reconnects arriving during a load must still check its result.
       if (mapRequest.current) {
         if (!subscribed) probeAfterMapLoad.current = probe;
+        else probeAfterMapLoad.current ??= () => probe(true);
         return;
       }
       if (checking) {

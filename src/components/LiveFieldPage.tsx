@@ -221,7 +221,8 @@ function useFieldRealtimeSync(
       reads.stop();
       return;
     }
-    void refresh();
+    const mountedAt = Date.now();
+    let sawInitialSubscribe = false;
     let debounce: ReturnType<typeof setTimeout> | undefined;
     const poller = createFieldSyncWatermarkPoller({
       client,
@@ -255,12 +256,21 @@ function useFieldRealtimeSync(
     });
     pollerRef.current = poller;
     poller.start();
+    // Capture the baseline alongside the initial reads, before the first scheduled poll.
+    void poller.pollNow();
+    void refresh();
     const refreshSoon = () => {
       poller.invalidate();
       clearTimeout(debounce);
       debounce = setTimeout(() => void refresh(), 120);
     };
-    const unsubscribe = subscribeFieldOperations(client, eventId, refreshSoon);
+    const unsubscribe = subscribeFieldOperations(client, eventId, revision => {
+      if (revision === undefined && !sawInitialSubscribe) {
+        sawInitialSubscribe = true;
+        if (Date.now() - mountedAt < 5_000) return;
+      }
+      refreshSoon();
+    });
     const unsubscribeComments = subscribeFieldTaskCommentSaves({ teamId, eventId, userId }, comment => {
       if (comment.mentionUserIds.length) refreshSoon();
     });

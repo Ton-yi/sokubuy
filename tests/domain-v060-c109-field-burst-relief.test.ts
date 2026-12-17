@@ -342,6 +342,8 @@ test('2. Watermark poller baseline seeding skips initial redundant onSync, fires
     /createFieldSyncWatermarkPoller\(\{[\s\S]{0,400}seedInitialBaseline:\s*true/,
     'LiveFieldPage must opt into initial baseline seeding on createFieldSyncWatermarkPoller',
   );
+  assert.match(liveFieldSource, /poller\.start\(\);[\s\S]*?void poller\.pollNow\(\);\s*void refresh\(\);/,
+    'Start the baseline read before the initial field refresh');
 
   // Subcase A: Clean mount baseline seed -> skip tick 1 onSync -> skip unchanged tick 2 -> fire precise slice on tick 3.
   {
@@ -780,6 +782,8 @@ test('4. useFieldRosterRefresh shares a single get_event_day_roster RPC when cha
 
 test('5. EventFieldPage skips duplicate SUBSCRIBED checkMapVersion within 5s, preserves realtime event_changes probe, and relaxes fallback intervals to 30s / 45s', async t => {
   const dom = installDomGlobals(t);
+  const cachedMapId = '10000000-0000-4000-8000-000000000008';
+  const checkedMaps: string[] = [];
   let versionCheckCalls = 0;
   let subscribeCb: ((status: string) => void) | undefined;
   let changesCb: ((payload: { new: { command_type: string } }) => void) | undefined;
@@ -833,9 +837,12 @@ test('5. EventFieldPage skips duplicate SUBSCRIBED checkMapVersion within 5s, pr
           return `
             export const clearEventMapGeometryCache = async () => {};
             export const deleteEventMapGeometryCache = async () => {};
-            export const loadEventMaps = async () => [{ id: '${mapId}', template_version_id: 'v1' }];
-            export const loadEventFieldMap = async () => ({ map: { id: '${mapId}', templateVersionId: 'v1', units: [] } });
-            export const loadEventMapVersionId = async () => { globalThis.__versionCheckSpy(); return 'v1'; };
+            export const loadEventMaps = async () => ['${mapId}', '${cachedMapId}'].map(id => ({ id, template_version_id: 'v1' }));
+            export const loadEventFieldMap = async (_, { mapId: id }, signal, download, user, options) => ({
+              map: { id, templateVersionId: 'v1', units: [] },
+              ...(id === '${cachedMapId}' && options.expectedTemplateVersionId === 'v1' ? { fromCache: true } : {}),
+            });
+            export const loadEventMapVersionId = async (_, { mapId }) => { globalThis.__versionCheckSpy(mapId); return 'v1'; };
             export class FieldMapVersionChangedError extends Error {}
             export const loadEventFieldMapBackground = async () => new Blob();
           `;
@@ -844,7 +851,7 @@ test('5. EventFieldPage skips duplicate SUBSCRIBED checkMapVersion within 5s, pr
     }],
   });
   t.after(() => server.close());
-  (globalThis as Record<string, unknown>).__versionCheckSpy = () => { versionCheckCalls++; };
+  (globalThis as Record<string, unknown>).__versionCheckSpy = (id: string) => { versionCheckCalls++; checkedMaps.push(id); };
   t.after(() => { delete (globalThis as Record<string, unknown>).__versionCheckSpy; });
 
   const { default: EventFieldPage } = await server.ssrLoadModule('/src/components/EventFieldPage.tsx') as typeof import('../src/components/EventFieldPage.tsx');
@@ -886,4 +893,87 @@ test('5. EventFieldPage skips duplicate SUBSCRIBED checkMapVersion within 5s, pr
     await Promise.resolve();
   });
   assert.equal(versionCheckCalls, 1, 'Realtime replace_event_map must ALWAYS trigger checkMapVersion even within 5s window');
+
+  // A cached second map inherits the age of its directory hint, not the switch time.
+  const later = Date.now() + 6_000;
+  t.mock.method(Date, 'now', () => later);
+  await dom.render(createElement(EventFieldPage, {
+    client: client as unknown as SupabaseClient,
+    location: { teamId, eventId, mapId: cachedMapId },
+    onMapChange: noop, onBack: noop,
+  }));
+  await act(async () => {
+    subscribeCb!('SUBSCRIBED');
+    for (const [id, entry] of [...dom.timeouts]) {
+      dom.timeouts.delete(id);
+      entry.fn();
+    }
+  });
+  assert.deepEqual(checkedMaps, [mapId, cachedMapId], 'A stale directory cache hit must probe on SUBSCRIBED');
+});
+
+test('6. LiveFieldPage seeds at mount and only skips the first early SUBSCRIBED', async t => {
+  let remote = baseWatermarks;
+  const client = clientWithFetch(async () => Response.json(remote));
+  const dom = installDomGlobals(t);
+  const server = await createServer({
+    configFile: false, appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    plugins: [{
+      name: 'expose-field-sync-hook',
+      transform(code, id) {
+        if (id.endsWith('/LiveFieldPage.tsx')) return code + '\nexport { useFieldRealtimeSync };';
+      },
+    }],
+  });
+  t.after(() => server.close());
+  const { useFieldRealtimeSync } = await server.ssrLoadModule('/src/components/LiveFieldPage.tsx');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let subscribed!: (status: string) => void;
+  let insert!: (payload: { new: { revision: number } }) => void;
+  const channel = {
+    on(_name: string, _filter: unknown, callback: typeof insert) { insert = callback; return this; },
+    subscribe(callback: typeof subscribed) { subscribed = callback; return this; },
+  };
+  Object.assign(client, { channel: () => channel, removeChannel: () => {} });
+  const pollerRef = { current: null as ReturnType<typeof createFieldSyncWatermarkPoller> | null };
+  const refresh = t.mock.fn();
+  const refreshFieldMarks = t.mock.fn();
+  function Probe() {
+    useFieldRealtimeSync({
+      props: { client, userId }, session: { teamId, eventId, accessLost: false },
+      viewportState: { write: { current: false }, batchWriting: { current: false } },
+      updates: { pollerRef, syncTargetsRef: { current: { refresh, refreshFieldMarks } } },
+      sync: { refresh, reads: { stop() {} } },
+    });
+    return null;
+  }
+  await dom.render(createElement(Probe));
+  assert.deepEqual(pollerRef.current?.getLastWatermarks(), baseWatermarks);
+  assert.equal(refresh.mock.callCount(), 1);
+  const invalidations = t.mock.method(pollerRef.current!, 'invalidate');
+  now += 500;
+  subscribed('SUBSCRIBED');
+  assert.equal(invalidations.mock.callCount(), 0);
+  assert.ok(![...dom.timeouts.values()].some(timer => timer.delay === 120));
+  remote = { ...baseWatermarks, marks_watermark: 'marks:6' };
+  const scheduled = [...dom.timeouts].filter(([, timer]) => timer.delay >= 8_000 && timer.delay <= 9_000);
+  assert.equal(scheduled.length, 1, 'Exactly one follow-up poll should remain after seeding');
+  const [[id, timer]] = scheduled;
+  dom.timeouts.delete(id);
+  timer.fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(refreshFieldMarks.mock.callCount(), 1, 'First scheduled read must detect a write since mount');
+  assert.equal(refresh.mock.callCount(), 1, 'Early subscription must not force a full refresh');
+  insert({ new: { revision: 13 } });
+  assert.equal(invalidations.mock.callCount(), 1);
+  subscribed('SUBSCRIBED');
+  assert.equal(invalidations.mock.callCount(), 2, 'Reconnect must invalidate even within 5s');
+  await dom.render(createElement(Probe, { key: 'late' }));
+  const lateInvalidations = t.mock.method(pollerRef.current!, 'invalidate');
+  now += 5_000;
+  subscribed('SUBSCRIBED');
+  assert.equal(lateInvalidations.mock.callCount(), 1, 'A first subscription at 5s must invalidate');
 });
