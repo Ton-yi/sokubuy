@@ -1,8 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AlertTriangle, Check, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AccessSettingsDraftCache } from '../../lib/access-passphrases.ts';
-import { decodeEventBannerSource, type DecodedEventBannerSource } from '../../lib/event-banner.ts';
+import { clipboardHasImage, extractClipboardImageFiles, shouldRouteDrawerPaste } from '../../lib/image-drop-routing.ts';
 import type { TeamCreateAttempt } from '../../lib/team-attempt.ts';
 import {
   describeTeamEditorError, draftFromTeamProfile, emptyTeamEditorDraft, getTeamEditorTabs, isTeamEditorDraftDirty,
@@ -18,16 +18,19 @@ import {
 } from '../../ui/index.ts';
 import { AccessSettingsEditor } from '../AccessSettingsEditor.tsx';
 import { MarkdownModeToggle, SafeMarkdown, type MarkdownEditorMode } from '../SafeMarkdown.tsx';
-import TeamBannerTab, { TEAM_BANNER_ACCEPT } from './TeamBannerTab.tsx';
+import TeamBannerTab from './TeamBannerTab.tsx';
 import TeamBasicTab from './TeamBasicTab.tsx';
 import { TeamGalleryEditor } from './TeamGalleryEditor.tsx';
 import { isCreateProfileDraftValid, readPendingTeamAttempt, submitTeamCreate } from './team-create-submit.ts';
 import { useObjectUrl } from './useObjectUrls.ts';
+import { useTeamBannerIntake } from './useTeamBannerIntake.ts';
 import '../access-passphrases.css';
 import './team-editor.css';
 
 const DualAspectBannerCropDialog = lazy(() => import('../directory/DualAspectBannerCropDialog.tsx'));
-const BANNER_SOURCE_MAX_BYTES = 25 * 1024 * 1024;
+const TEXT_ENTRY = 'input, textarea, [contenteditable]:not([contenteditable="false"])';
+type PasteHandler = (files: File[]) => void;
+type CreatedTeam = { teamId: string; duplicate: boolean; profileSaved: boolean };
 
 export interface TeamEditorDrawerProps {
   open: boolean;
@@ -55,8 +58,6 @@ export default function TeamEditorDrawer(props: TeamEditorDrawerProps) {
   return <TeamEditorSession key={`${props.mode}:${props.userId}:${props.team?.id ?? 'new'}`} {...props} />;
 }
 
-type CropRequest = { mode: 'new'; source: DecodedEventBannerSource } | { mode: 'recrop' };
-
 function TeamEditorSession({
   mode, client, userId, team, initialTab, defaultDisplayName = '', accessSettingsDraftCache, pendingAttempt,
   onOpenChange, onCreated, onSaved, onPassphraseSaved, onAccessDraftChange, onBusyChange,
@@ -78,27 +79,28 @@ function TeamEditorSession({
   const [notice, setNotice] = useState('');
   const [conflict, setConflict] = useState(false);
   const [created, setCreated] = useState<{ teamId: string; duplicate: boolean } | null>(null);
+  // Team created but the follow-up banner save failed: the drawer stays open only to explain that.
+  const [finished, setFinished] = useState<CreatedTeam | null>(null);
   const [passphraseDirty, setPassphraseDirty] = useState(false);
   const [accessBusy, setAccessBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [bioMode, setBioMode] = useState<MarkdownEditorMode>('edit');
-  const [crop, setCrop] = useState<CropRequest | null>(null);
-  const [decoding, setDecoding] = useState(false);
-  const [bannerError, setBannerError] = useState('');
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const bannerIntake = useTeamBannerIntake();
+  const { crop, decoding } = bannerIntake;
   const controller = useRef(new AbortController());
-  const decodeTicket = useRef(0);
   const callbacks = useRef({ onBusyChange, onAccessDraftChange });
   callbacks.current = { onBusyChange, onAccessDraftChange };
-  const cropRef = useRef(crop);
-  cropRef.current = crop;
+  const pasteHandlers = useRef<Partial<Record<TeamEditorTabId, PasteHandler>>>({});
+  const pasteRegistrars = useMemo(() => {
+    const slot = (id: TeamEditorTabId) => (handler: PasteHandler | null) => { pasteHandlers.current[id] = handler ?? undefined; };
+    return { basic: slot('basic'), banner: slot('banner'), gallery: slot('gallery') };
+  }, []);
 
   useEffect(() => {
     const current = new AbortController();
     controller.current = current;
-    return () => {
-      current.abort(); decodeTicket.current += 1; callbacks.current.onBusyChange?.(false);
-      if (cropRef.current?.mode === 'new') cropRef.current.source.release();
-    };
+    return () => { current.abort(); callbacks.current.onBusyChange?.(false); };
   }, []);
   const busy = saving || accessBusy || decoding;
   useEffect(() => { callbacks.current.onBusyChange?.(busy); }, [busy]);
@@ -126,7 +128,7 @@ function TeamEditorSession({
   const iconUrl = draft.iconFile ? localIcon : draft.iconPath ? signed.get(draft.iconPath) : undefined;
   const bannerUrl = draft.bannerFile ? localBanner : draft.bannerPath ? signed.get(draft.bannerPath) : undefined;
   const profileDirty = isTeamEditorDraftDirty(draft, baseline);
-  const locked = saving || (mode === 'edit' && (loading || !profile));
+  const locked = saving || Boolean(finished) || (mode === 'edit' && (loading || !profile));
   const identityLocked = mode === 'create' && (Boolean(attempt) || Boolean(created));
 
   const patch = useCallback((next: Partial<TeamEditorDraft>) => {
@@ -142,7 +144,8 @@ function TeamEditorSession({
 
   function requestClose() {
     if (saving || decoding || accessBusy) return;
-    if (crop) return;
+    if (crop || viewerOpen) return;
+    if (finished) { finishCreate(finished); return; }
     if (shouldBlockEditorClose({ profileDirty: profileDirty || Boolean(created), passphraseDirty })) { setConfirmClose(true); return; }
     onOpenChange(false);
   }
@@ -195,43 +198,42 @@ function TeamEditorSession({
         setAttempt(null); setCreated({ teamId: outcome.teamId, duplicate: outcome.duplicate }); setError(outcome.message);
       } else {
         setAttempt(null);
-        callbacks.current.onAccessDraftChange?.(false);
-        onCreated?.({ teamId: outcome.teamId, duplicate: outcome.duplicate, profileSaved: outcome.profileSaved });
-        onOpenChange(false);
+        const result = { teamId: outcome.teamId, duplicate: outcome.duplicate, profileSaved: outcome.profileSaved };
+        if (outcome.bannerError) { setCreated(null); setFinished(result); setError(outcome.bannerError); }
+        else finishCreate(result);
       }
     } finally {
       if (!controller.current.signal.aborted) setSaving(false);
     }
   }
 
-  async function pickBanner(file: File) {
-    if (!TEAM_BANNER_ACCEPT.split(',').includes(file.type)) { setBannerError('请选择 JPG、PNG 或 WebP 格式的图片。'); return; }
-    if (file.size > BANNER_SOURCE_MAX_BYTES) { setBannerError('图片超过 25 MB，请先压缩或更换图片。'); return; }
-    const ticket = ++decodeTicket.current;
-    setDecoding(true); setBannerError('');
-    try {
-      const source = await decodeEventBannerSource(file);
-      if (ticket !== decodeTicket.current) { source.release(); return; }
-      setCrop({ mode: 'new', source });
-    } catch (cause) {
-      if (ticket === decodeTicket.current) setBannerError(describeTeamEditorError(cause, '无法读取所选图片。'));
-    } finally {
-      if (ticket === decodeTicket.current) setDecoding(false);
-    }
+  function finishCreate(result: CreatedTeam) {
+    callbacks.current.onAccessDraftChange?.(false);
+    onCreated?.(result);
+    onOpenChange(false);
   }
 
-  function closeCrop() {
-    setCrop(current => { if (current?.mode === 'new') current.source.release(); return null; });
+  // Image pastes anywhere in the drawer go to the active tab; text fields keep mixed text + image clipboards as text.
+  function routePaste(event: ClipboardEvent<HTMLDivElement>) {
+    const data = event.clipboardData;
+    const inTextField = event.target instanceof Element && event.target.closest(TEXT_ENTRY) !== null;
+    const hasImage = clipboardHasImage(data) && !(inTextField && data.types.includes('text/plain'));
+    if (!shouldRouteDrawerPaste({ tab, defaultPrevented: event.isDefaultPrevented(), hasImage })) return;
+    const handler = pasteHandlers.current[tab];
+    if (!handler || locked || decoding || crop || viewerOpen) return;
+    event.preventDefault();
+    handler(extractClipboardImageFiles(data));
   }
 
   const title = mode === 'create' ? '创建团队' : `编辑团队 · ${profile?.teamName ?? team?.name ?? ''}`;
   const primaryLabel = mode === 'edit' ? (saving ? '正在保存…' : '保存团队档案')
-    : created ? (saving ? '正在保存档案…' : '仅重试保存团队档案')
-      : saving ? '正在创建…' : attempt ? '核对上次创建' : '建立团队';
+    : finished ? '完成'
+      : created ? (saving ? '正在保存档案…' : '仅重试保存团队档案')
+        : saving ? '正在创建…' : attempt ? '核对上次创建' : '建立团队';
 
   return (
     <Dialog open onOpenChange={next => { if (!next) requestClose(); }}>
-      <DialogContent size="xl" scrollable fixedHeight className="team-editor-popup" closeLabel="关闭团队编辑">
+      <DialogContent size="xl" scrollable fixedHeight className="team-editor-popup" closeLabel="关闭团队编辑" onPaste={routePaste}>
         <DialogCompactHeader className="team-editor-head">
           <DialogTitle className="team-editor-head-title">{title}</DialogTitle>
           <DialogDescription>
@@ -262,7 +264,9 @@ function TeamEditorSession({
 
             <TabsContent keepMounted value="basic" className="mt-0">
               <TeamBasicTab mode={mode} draft={draft} iconUrl={iconUrl} bannerUrl={bannerUrl} disabled={locked}
-                identityLocked={identityLocked} onPatch={patch} />
+                identityLocked={identityLocked} onPatch={patch} registerPasteHandler={pasteRegistrars.basic}
+                onPickBanner={mode === 'create' ? file => { void bannerIntake.pick(file); } : undefined}
+                onRecropBanner={() => { if (bannerUrl) bannerIntake.recrop(); }} bannerDecoding={decoding} bannerError={bannerIntake.error} />
             </TabsContent>
             <TabsContent keepMounted value="bio" className="mt-0">
               <div className="team-editor-stack">
@@ -285,12 +289,13 @@ function TeamEditorSession({
               </div>
             </TabsContent>
             <TabsContent keepMounted value="gallery" className="mt-0">
-              <TeamGalleryEditor items={draft.gallery} assetUrls={signed} disabled={locked} onChange={gallery => patch({ gallery })} />
+              <TeamGalleryEditor items={draft.gallery} assetUrls={signed} disabled={locked} onChange={gallery => patch({ gallery })}
+                registerPasteHandler={pasteRegistrars.gallery} onViewerOpenChange={setViewerOpen} />
             </TabsContent>
             <TabsContent keepMounted value="banner" className="mt-0">
-              <TeamBannerTab draft={draft} bannerUrl={bannerUrl} decoding={decoding} error={bannerError} disabled={locked}
-                onPickFile={file => { void pickBanner(file); }}
-                onRecrop={() => { if (bannerUrl) setCrop({ mode: 'recrop' }); }}
+              <TeamBannerTab draft={draft} bannerUrl={bannerUrl} decoding={decoding} error={bannerIntake.error} disabled={locked}
+                registerPasteHandler={pasteRegistrars.banner} onPickFile={file => { void bannerIntake.pick(file); }}
+                onRecrop={() => { if (bannerUrl) bannerIntake.recrop(); }}
                 onReset={() => patch({ bannerFile: null, bannerPath: null, bannerCrop: null })} />
             </TabsContent>
             {mode === 'edit' && team && permissions?.canEditPassphrase ? (
@@ -315,7 +320,8 @@ function TeamEditorSession({
             </div>
           ) : <>
             <span className="team-editor-footer-note">
-              {tab === 'passphrase' ? '合言葉使用上方的独立保存按钮。' : profileDirty ? '有未保存的修改' : mode === 'edit' ? '没有未保存的修改' : ''}
+              {tab === 'passphrase' ? '合言葉使用上方的独立保存按钮。' : finished ? '团队已建立，横幅未保存'
+                : profileDirty ? '有未保存的修改' : mode === 'edit' ? '没有未保存的修改' : ''}
             </span>
             {conflict || (mode === 'edit' && !loading && !profile) ? (
               <Button variant="secondary" size="sm" scene="crisp" disabled={saving || loading} onClick={() => setReload(v => v + 1)}>
@@ -326,12 +332,12 @@ function TeamEditorSession({
               <Button variant="ghost" size="sm" scene="crisp" disabled={saving} onClick={discardAndClose}>
                 <RotateCcw size={13} aria-hidden="true" />稍后再编辑
               </Button>
-            ) : (
+            ) : finished ? null : (
               <Button variant="ghost" size="sm" scene="crisp" disabled={saving || decoding || accessBusy} onClick={requestClose}>取消</Button>
             )}
             <Button variant="primary" size="sm" scene="crisp" loading={saving}
-              disabled={locked || decoding || (mode === 'edit' && (!profileDirty || conflict))}
-              onClick={() => { void (mode === 'edit' ? saveEdit() : saveCreate()); }}>
+              disabled={finished ? false : locked || decoding || (mode === 'edit' && (!profileDirty || conflict))}
+              onClick={() => { if (finished) finishCreate(finished); else void (mode === 'edit' ? saveEdit() : saveCreate()); }}>
               {primaryLabel}
             </Button>
           </>}
@@ -343,9 +349,9 @@ function TeamEditorSession({
               existingUrl={crop.mode === 'recrop' ? bannerUrl : undefined}
               bannerKey={draft.bannerPath ?? 'local-draft'} initialCrop={crop.mode === 'recrop' ? draft.bannerCrop : null}
               previewTitle={draft.name.trim() || '新团队'}
-              onOpenChange={next => { if (!next) closeCrop(); }}
-              onConfirmNew={result => { patch({ bannerFile: result.file, bannerPath: null, bannerCrop: result.crop }); closeCrop(); }}
-              onConfirmRecrop={next => { patch({ bannerCrop: next }); closeCrop(); }} />
+              onOpenChange={next => { if (!next) bannerIntake.close(); }}
+              onConfirmNew={result => { patch({ bannerFile: result.file, bannerPath: null, bannerCrop: result.crop }); bannerIntake.close(); }}
+              onConfirmRecrop={next => { patch({ bannerCrop: next }); bannerIntake.close(); }} />
           </Suspense>
         ) : null}
       </DialogContent>

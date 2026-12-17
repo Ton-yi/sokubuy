@@ -1,0 +1,70 @@
+/* ソクバイ · C6 team basic tab: 1:1 avatar intake and the create-only banner section. --ui-* tokens / oklch() only. */
+
+/* ---------- 1:1 avatar ---------- */
+.team-icon-row.team-basic-avatar-row { align-items: flex-start; flex-wrap: wrap; }
+.team-basic-avatar-intake { display: grid; flex: 1 1 200px; gap: 8px; min-width: 0; }
+
+.team-basic-avatar-hit {
+  position: relative; flex: none; display: grid; place-items: center; padding: 3px; cursor: pointer;
+  border: 1px dashed transparent; border-radius: calc(56px * 0.28 + 4px); background: transparent; color: inherit;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-spring), box-shadow var(--ui-dur-fast) var(--ui-ease-spring),
+    transform var(--ui-dur-fast) var(--ui-ease-spring);
+}
+.team-basic-avatar-hit > * { pointer-events: none; }
+.team-basic-avatar-hit:hover { border-color: var(--ui-accent-soft-border); }
+.team-basic-avatar-hit:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.team-basic-avatar-hit[data-dragging] {
+  border-color: var(--ui-accent); background: var(--ui-accent-soft); box-shadow: 0 0 0 3px var(--ui-accent-ring); transform: scale(1.04);
+}
+.team-basic-avatar-hit[aria-disabled='true'] { cursor: not-allowed; opacity: 0.55; }
+.team-basic-avatar-badge {
+  position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  border: 1px solid var(--ui-border-hairline); background: var(--ui-card-bg); color: var(--ui-ink-secondary);
+  box-shadow: 0 2px 6px -2px var(--ui-shadow-color-deep);
+}
+.team-basic-avatar-hit:is(:hover, :focus-visible, [data-dragging]) .team-basic-avatar-badge { color: var(--ui-accent); border-color: var(--ui-accent-soft-border); }
+
+/* ---------- Create-only banner section ---------- */
+.team-basic-banner { min-width: 0; border: 1px dashed var(--ui-border-hairline); border-radius: var(--ui-r-md); background: var(--ui-card-bg); }
+.team-basic-banner[open] { border-style: solid; }
+.team-basic-banner-summary {
+  display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 12px; cursor: pointer; list-style: none;
+  color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 650; border-radius: inherit;
+}
+.team-basic-banner-summary::-webkit-details-marker { display: none; }
+.team-basic-banner-summary:hover { color: var(--ui-ink); }
+.team-basic-banner-summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.team-basic-banner-chevron { flex: none; transform: rotate(-90deg); transition: transform var(--ui-dur-fast) var(--ui-ease-spring); }
+.team-basic-banner[open] .team-basic-banner-chevron { transform: none; }
+.team-basic-banner-badge {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding: 1px 8px; border-radius: 999px;
+  background: var(--ui-ok-bg); color: var(--ui-ok-fg); font-size: 11px; font-weight: 700;
+}
+.team-basic-banner-body { display: grid; gap: 10px; min-width: 0; padding: 0 12px 12px; }
+
+.team-basic-banner-previews { display: grid; grid-template-columns: minmax(0, 1fr) minmax(56px, 0.3fr); gap: 10px; align-items: start; }
+.team-basic-banner-preview {
+  display: grid; gap: 5px; min-width: 0; padding: 3px; cursor: pointer; text-align: left;
+  border: 1px dashed transparent; border-radius: var(--ui-r-md); background: transparent; color: inherit;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-spring), box-shadow var(--ui-dur-fast) var(--ui-ease-spring);
+}
+.team-basic-banner-preview > * { pointer-events: none; }
+.team-basic-banner-preview .team-art { border-radius: var(--ui-r-sm); }
+.team-basic-banner-preview:hover { border-color: var(--ui-accent-soft-border); }
+.team-basic-banner-preview:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.team-basic-banner-preview[data-dragging] { border-color: var(--ui-accent); background: var(--ui-accent-soft); box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.team-basic-banner-preview[aria-disabled='true'] { cursor: default; }
+.team-basic-banner-caption {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--ui-ink-muted); font-size: 11.5px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .team-basic-avatar-intake { flex-basis: 100%; }
+  .team-basic-banner-previews { grid-template-columns: minmax(0, 1fr) minmax(48px, 0.32fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-basic-avatar-hit, .team-basic-banner-chevron, .team-basic-banner-preview { transition: none; }
+  .team-basic-avatar-hit[data-dragging] { transform: none; }
+}

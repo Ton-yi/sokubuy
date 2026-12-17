@@ -7,7 +7,7 @@ import {
   clearTeamAttempt, readTeamAttempt, sameTeamCreateInput, saveTeamAttempt, type TeamCreateAttempt,
 } from '../../lib/team-attempt.ts';
 import {
-  describeTeamEditorError, executeTeamCreateWithProfile, toSaveTeamProfileInput, type TeamEditorDraft,
+  describeTeamEditorError, draftFromTeamProfile, executeTeamCreateWithProfile, toSaveTeamProfileInput, type TeamEditorDraft,
 } from '../../lib/team-editor-flow.ts';
 import { saveTeamProfile, validateTeamProfileDraft } from '../../lib/team-profile.ts';
 
@@ -34,7 +34,8 @@ export type TeamCreateSubmitOutcome =
   | { kind: 'blocked'; message: string }
   | { kind: 'create_failed'; attempt: TeamCreateAttempt | null; message: string }
   | { kind: 'profile_failed'; attempt: TeamCreateAttempt | null; teamId: string; duplicate: boolean; message: string }
-  | { kind: 'done'; teamId: string; duplicate: boolean; profileSaved: boolean };
+  /** `bannerError`: the team (and the rest of the profile) exists, only the follow-up banner save failed. */
+  | { kind: 'done'; teamId: string; duplicate: boolean; profileSaved: boolean; bannerError?: string };
 
 export interface TeamCreateSubmitOptions {
   client: SupabaseClient;
@@ -72,16 +73,19 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
     }
   }
 
+  // A new banner master is saved in a follow-up revision, so its failure never costs the team or the rest of the profile.
+  const bannerFile = draft.bannerFile;
+  const core: TeamEditorDraft = bannerFile ? { ...draft, bannerFile: null, bannerPath: null, bannerCrop: null } : draft;
   const fixed = attempt;
   const result = await executeTeamCreateWithProfile({
-    input: { ...draft, attemptId: fixed?.id ?? '', teamName: fixed?.input.teamName ?? input.teamName, displayName: fixed?.input.displayName ?? input.displayName },
+    input: { ...core, attemptId: fixed?.id ?? '', teamName: fixed?.input.teamName ?? input.teamName, displayName: fixed?.input.displayName ?? input.displayName },
     existingTeamId: created?.teamId ?? null,
     existingDuplicate: created?.duplicate ?? false,
     createTeam: async id => {
       if (!fixed) throw new Error('团队创建进度无效，请重新提交。');
       return createStandaloneTeam(client, userId, { operationId: id, teamName: fixed.input.teamName, displayName: fixed.input.displayName }, signal);
     },
-    saveProfile: (teamId, revision) => saveTeamProfile(client, userId, toSaveTeamProfileInput(draft, teamId, revision, false), signal),
+    saveProfile: (teamId, revision) => saveTeamProfile(client, userId, toSaveTeamProfileInput(core, teamId, revision, false), signal),
   });
 
   if (!result.ok && result.phase === 'create_team') {
@@ -102,5 +106,18 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
       message: `团队已建立，但团队档案尚未保存：${describeTeamEditorError(result.error, '网络中断')}`,
     };
   }
-  return { kind: 'done', teamId: result.teamId, duplicate: result.duplicate, profileSaved: result.profileSaved };
+  const done = { kind: 'done' as const, teamId: result.teamId, duplicate: result.duplicate, profileSaved: result.profileSaved };
+  if (!bannerFile) return done;
+  // Rebase on the saved profile (remote paths, next revision) so icon / gallery files are not uploaded twice.
+  const saved = result.profile;
+  const base = saved ? draftFromTeamProfile(saved) : core;
+  try {
+    await saveTeamProfile(client, userId, toSaveTeamProfileInput(
+      { ...base, bannerFile, bannerPath: null, bannerCrop: draft.bannerCrop }, result.teamId, saved ? saved.revision : 0, false,
+    ), signal);
+    return { ...done, profileSaved: true };
+  } catch (cause) {
+    const reason = describeTeamEditorError(cause, '网络中断').replace(/[。.\s]+$/u, '');
+    return { ...done, bannerError: `团队已创建，横幅保存失败（${reason}），可稍后在「编辑团队 · 双比例横幅」中重试。` };
+  }
 }

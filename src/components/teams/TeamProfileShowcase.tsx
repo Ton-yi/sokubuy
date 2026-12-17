@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { BookOpen, ChevronDown, ChevronUp, ImageIcon, Images, Map as MapIcon, Pencil, RefreshCw } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronUp, ImageIcon, ImagePlus, Images, Map as MapIcon, Pencil, RefreshCw } from 'lucide-react';
 import { resolveTeamUiPermissions, type TeamEditorTabId } from '../../lib/team-editor-flow.ts';
 import { loadTeamProfile, TEAM_GALLERY_MAX_ITEMS, type TeamProfile } from '../../lib/team-profile.ts';
 import { useTeamAssets } from '../../lib/useTeamAssets.ts';
@@ -42,6 +42,25 @@ function GuestTeamHeader({ team }: { team: TeamRow }) {
         <p>你以活动访客身份参与该团队的活动，团队主页资料仅对正式成员开放。</p>
       </div>
     </header>
+  );
+}
+
+type ShortcutTab = Extract<TeamEditorTabId, 'banner' | 'basic' | 'gallery' | 'bio'>;
+const SHORTCUT_ICONS = { banner: ImagePlus, basic: Pencil, gallery: Images, bio: Pencil } as const;
+
+/** Owner / admin quick entry into one editor tab. No hooks: rendered inline next to the content it edits. */
+function EditShortcut({ tab, label, text, placement, disabled, onEdit }: {
+  tab: ShortcutTab; label: string; text?: string | undefined; placement: 'banner' | 'avatar' | 'panel' | 'cta';
+  disabled: boolean; onEdit: (tab: TeamEditorTabId) => void;
+}) {
+  const Icon = placement === 'cta' ? ImagePlus : SHORTCUT_ICONS[tab];
+  return (
+    <button type="button" className="team-edit-shortcut" data-edit-shortcut={tab} data-placement={placement}
+      aria-label={text ? undefined : label} title={label} disabled={disabled}
+      onClick={event => { event.stopPropagation(); onEdit(tab); }}>
+      <Icon size={placement === 'avatar' ? 13 : 14} aria-hidden="true" />
+      {text ? <span>{text}</span> : null}
+    </button>
   );
 }
 
@@ -91,6 +110,7 @@ function FormalTeamShowcase({
   const role = profile?.teamRole ?? team.role;
   const permissions = resolveTeamUiPermissions({ role, membershipKind: team.membershipKind });
   const canEdit = permissions.canEditProfile && profile?.canEdit !== false && Boolean(onEdit);
+  const edit = canEdit && onEdit ? onEdit : null;
   const name = profile?.teamName ?? team.name;
   const palette = profile?.palette ?? team.palette ?? 'pine';
   const motif = profile?.bannerMotif ?? team.bannerMotif ?? 'comiket';
@@ -152,11 +172,13 @@ function FormalTeamShowcase({
           <div className="team-hero-media">
             <TeamArtwork palette={palette} motif={motif} code={shortCode} crop={bannerCrop}
               imageUrl={bannerPath ? urlOf(bannerPath) : undefined} label={`${name} 团队横幅`} />
+            {edit ? <EditShortcut tab="banner" placement="banner" text="编辑横幅" label="编辑横幅" disabled={disabled} onEdit={edit} /> : null}
             {toggleButton}
           </div>
           <div className="team-hero-body">
             <TeamAvatar name={name} palette={palette} iconInitial={iconInitial} imageUrl={urlOf(iconPath)} size="xl"
               className="team-hero-icon" />
+            {edit ? <EditShortcut tab="basic" placement="avatar" label="编辑头像与基本资料" disabled={disabled} onEdit={edit} /> : null}
             <div className="team-hero-head">
               <h1 className="team-hero-title">{name}</h1>
               <TeamRoleBadge role={role} />
@@ -184,17 +206,25 @@ function FormalTeamShowcase({
       {!collapsed ? (
         <div className="team-detail">
           <section className="team-panel" aria-label="团队介绍">
-            <h2 className="team-panel-title"><BookOpen size={15} aria-hidden="true" />团队介绍</h2>
+            <div className="team-panel-head">
+              <h2 className="team-panel-title"><BookOpen size={15} aria-hidden="true" />团队介绍</h2>
+              {edit ? <EditShortcut tab="bio" placement="panel" text="编辑介绍" label="编辑介绍" disabled={disabled} onEdit={edit} /> : null}
+            </div>
             {profile ? (
               <SafeMarkdown content={profile.bioMarkdown} headingOffset={2}
                 emptyFallback={<p className="team-placeholder">{canEdit ? '还没有团队介绍，可在「编辑团队」中补充集合方式与分工说明。' : '团队尚未填写介绍。'}</p>} />
             ) : <p className="team-placeholder">{loading ? '正在读取团队介绍…' : '团队介绍暂未读取。'}</p>}
           </section>
           <section className="team-panel" aria-label="展示图墙">
-            <h2 className="team-panel-title">
-              <Images size={15} aria-hidden="true" />展示图墙
-              <span className="ui-num">{`${gallery.length} / ${TEAM_GALLERY_MAX_ITEMS}`}</span>
-            </h2>
+            <div className="team-panel-head">
+              <h2 className="team-panel-title">
+                <Images size={15} aria-hidden="true" />展示图墙
+                <span className="ui-num">{`${gallery.length} / ${TEAM_GALLERY_MAX_ITEMS}`}</span>
+              </h2>
+              {edit && gallery.length ? (
+                <EditShortcut tab="gallery" placement="panel" text="管理图墙" label="管理图墙" disabled={disabled} onEdit={edit} />
+              ) : null}
+            </div>
             {gallery.length ? (
               <ul className="team-gallery-wall" data-team-gallery-wall="">
                 {gallery.map((item, index) => {
@@ -212,8 +242,11 @@ function FormalTeamShowcase({
                 })}
               </ul>
             ) : (
-              <p className="team-placeholder" data-team-gallery-wall="">
-                {profile ? (canEdit ? '还没有展示图，最多可放 9 张。' : '团队尚未添加展示图。') : loading ? '正在读取展示图…' : '展示图暂未读取。'}
+              <p className="team-placeholder team-gallery-empty" data-team-gallery-wall="">
+                <span>{profile ? (canEdit ? '还没有展示图，最多可放 9 张。' : '团队尚未添加展示图。') : loading ? '正在读取展示图…' : '展示图暂未读取。'}</span>
+                {edit && profile ? (
+                  <EditShortcut tab="gallery" placement="cta" text="添加展示图" label="添加展示图" disabled={disabled} onEdit={edit} />
+                ) : null}
               </p>
             )}
           </section>
