@@ -6,7 +6,7 @@ import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { validateUploadImageInput } from '../lib/upload-image.ts';
 import { boothRecordingRows, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
-import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, initialBoothPurchaseInput, migrateBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
+import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, hasPositiveBoothProductCount, initialBoothPurchaseInput, migrateBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
@@ -172,9 +172,12 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   }
 
   function countsForOutcome(value: BoothPurchaseInput, request?: OutcomeRequest) {
-    // Entering an amount preserves the displayed quantities, including across a draft restore.
-    if (request === 'amount' && value.outcome !== 'partial' && !products.some(product => value.counts[product.key]?.trim())) {
-      return Object.fromEntries(products.map(product => [product.key, productQuantityInput(value, product)]));
+    // Entering an amount or choosing partial preserves the displayed quantities, including across a draft restore.
+    if ((request === 'amount' || request === 'partial') && !hasPositiveBoothProductCount(value.counts, products)) {
+      return Object.fromEntries(products.map(product => [
+        product.key,
+        value.outcome === 'purchased' ? productQuantityInput(value, product) : String(product.quantity),
+      ]));
     }
     return value.counts;
   }
@@ -191,7 +194,9 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     const value = latest.current;
     const outcome = request === 'amount' ? (productless ? value.outcome : 'partial') : request;
     if (value.outcome !== outcome || value.pendingOutcome) {
-      update({ ...value, outcome, counts: countsForOutcome(value, request), pendingOutcome: undefined });
+      const amount = productless && value.outcome === 'unavailable' && outcome !== 'unavailable' && value.amount === '0'
+        ? '' : value.amount;
+      update({ ...value, outcome, amount, counts: countsForOutcome(value, request), pendingOutcome: undefined });
     }
     setPendingOutcome(undefined);
     return true;
@@ -253,7 +258,10 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       initialFocus.current = undefined;
       if (wanted === 'price') startEditing('amount');
       else if (wanted === 'note') startEditing('note');
-      else if (wanted === 'partial' || wanted === 'complete-partial') startEditing(productless ? 'amount' : 'products', undefined, firstNamedProduct?.key, 'quantity');
+      else if (wanted === 'partial' || wanted === 'complete-partial') {
+        if (productless) applyOutcome('partial');
+        else startEditing('products', undefined, firstNamedProduct?.key, 'quantity');
+      }
       else if (pendingOutcome) applyOutcome(pendingOutcome);
     });
     return () => cancelAnimationFrame(frame);

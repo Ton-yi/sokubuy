@@ -22,6 +22,8 @@ import {
   boothPurchaseSubmission,
   initialBoothPurchaseInput,
   migrateBoothPurchaseInput,
+  preparePartialBoothPurchaseInput,
+  productQuantityInput,
   type BoothPurchaseInput,
 } from '../src/lib/field-booth-purchase-draft.ts';
 import { loadBoothPurchaseAllocations, prepareBoothPurchasePayload, saveBoothPurchase } from '../src/lib/field-booth-purchase.ts';
@@ -371,6 +373,57 @@ describe('Wave 2-B Pillar 2: Decoupled partial status & pendingAllocation rules'
     }]]);
     const reopened = initialBoothPurchaseInput([baseTask], products, states, versions);
     assert.equal(reopened.outcome, 'partial');
+
+    // Unrecorded provisional partial and quick-partial transitions keep demanded quantities & optional actual amount.
+    const provisionalStates = new Map<string, FieldTaskState>([[baseTask.taskId, {
+      taskId: baseTask.taskId,
+      version: '1',
+      executionStatus: 'assigned',
+      resultStatus: 'not_recorded',
+      provisional: 'partial',
+      purchase: null,
+    }]]);
+    const provisionalInitial = initialBoothPurchaseInput([baseTask], products, provisionalStates, versions);
+    assert.equal(provisionalInitial.outcome, 'partial');
+    assert.equal(productQuantityInput(provisionalInitial, product), '2');
+    assert.equal(boothAmountInput(provisionalInitial, products), '1000');
+    const provisionalSubmission = boothPurchaseSubmission(provisionalInitial, products);
+    assert.equal(provisionalSubmission.outcome, 'partial');
+    assert.equal(provisionalSubmission.amountMinor, 1000);
+    assert.equal(provisionalSubmission.products[0].quantity, 2);
+
+    const preparedFromUnavailable = preparePartialBoothPurchaseInput({
+      outcome: 'unavailable',
+      amount: '0',
+      amountSource: 'products',
+      note: '',
+      counts: { [product.key]: '0' },
+      images: [],
+      versions,
+    }, products);
+    assert.equal(preparedFromUnavailable.outcome, 'partial');
+    assert.equal(preparedFromUnavailable.counts[product.key], '2');
+    assert.equal(boothPurchaseSubmission(preparedFromUnavailable, products).amountMinor, 1000);
+
+    const productlessGroups = fieldBoothProductGroups([{
+      ...baseTask,
+      itemName: '',
+      quantityRequested: 1,
+      unitLabel: '件',
+      referenceUnitPriceMinor: null,
+    }]);
+    const preparedProductlessFromUnavailable = preparePartialBoothPurchaseInput({
+      outcome: 'unavailable',
+      amount: '0',
+      amountSource: 'manual',
+      note: '',
+      counts: { [productlessGroups[0].key]: '0' },
+      images: [],
+      versions,
+    }, productlessGroups);
+    assert.equal(preparedProductlessFromUnavailable.outcome, 'partial');
+    assert.equal(preparedProductlessFromUnavailable.amount, '');
+    assert.equal(boothPurchaseSubmission(preparedProductlessFromUnavailable, productlessGroups).amountMinor, null);
   });
 
   test('matchesBoothPurchaseFilter and groupReconciliationItems respect decoupled partial status when qty === requested', () => {

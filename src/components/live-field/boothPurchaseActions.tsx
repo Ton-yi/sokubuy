@@ -9,7 +9,7 @@ import { fieldBoothProductGroups, type FieldBoothTodo } from '../../lib/field-bo
 import { operationId } from '../../lib/id.ts';
 import { type PurchaseIntent } from '../FieldPurchaseEditor.tsx';
 import { boothRecordingRows } from '../FieldBoothPurchaseEditor.tsx';
-import { boothPurchaseSubmission, initialBoothPurchaseInput, withBoothProductEdits } from '../../lib/field-booth-purchase-draft.ts';
+import { boothPurchaseSubmission, initialBoothPurchaseInput, preparePartialBoothPurchaseInput, withBoothProductEdits } from '../../lib/field-booth-purchase-draft.ts';
 import { type BoothPurchaseDraft } from '../../lib/field-booth-purchase.ts';
 import { executeFieldBoothAction, type FieldBoothAction } from '../../lib/field-booth-actions.ts';
 import LiveFieldTaskCard from '../LiveFieldTaskCard.tsx';
@@ -84,7 +84,7 @@ export function createBoothPurchaseActions(
     trackTaskMark(group.task.taskId);
   }
 
-  async function quickBoothPurchase(group: FieldBoothTodo, outcome: 'purchased' | 'unavailable') {
+  async function quickBoothPurchase(group: FieldBoothTodo, outcome: 'purchased' | 'partial' | 'unavailable') {
     if (batchWriting.current) return false;
     batchWriting.current = true;
     setBatchBusy(true);
@@ -100,11 +100,13 @@ export function createBoothPurchaseActions(
       const edits = productEdits.forGroup(group, states);
       const initial = initialBoothPurchaseInput(working, products, states, versions);
       // The route's next stop records the quantities actually observed at this booth.
-      // The separate no-stock command explicitly sets all purchased quantities to zero.
+      // Explicit no-stock sets quantities to zero; decoupled partial keeps current quantities/amounts optional.
       const input = withBoothProductEdits(initial, products, edits);
       const draft = boothPurchaseSubmission(outcome === 'unavailable'
         ? { ...input, outcome, amountSource: 'products', amount: '0' }
-        : input, products);
+        : outcome === 'partial'
+          ? preparePartialBoothPurchaseInput(input, products)
+          : input, products);
       await storeBoothPurchase(group, draft, operationId(), versions);
       return true;
     } catch (cause) {
@@ -214,13 +216,13 @@ export function createBoothPurchaseActions(
       void setBoothCompletion(group, completed);
       return true;
     }
-    if (action === 'complete-unavailable') {
+    if (action === 'complete-unavailable' || action === 'complete-partial') {
       if (group.rows.every(row => states.get(row.taskId)?.executionStatus === 'done')) openSheet(booth, target);
-      else void quickBoothPurchase(group, 'unavailable');
+      else void quickBoothPurchase(group, action === 'complete-unavailable' ? 'unavailable' : 'partial');
       return true;
     }
     const intent: PurchaseIntent = action === 'focus-price' ? 'price' : action === 'focus-note' ? 'detail' :
-      action === 'complete-partial' || action === 'edit-partial' ? 'partial' : action === 'edit-unavailable' ? 'unavailable' : 'detail';
+      action === 'edit-partial' ? 'partial' : action === 'edit-unavailable' ? 'unavailable' : 'detail';
     openSheet({ ...booth, intent, focusComments: action === 'focus-note', showDeferral: action === 'defer' }, target);
     return true;
   }

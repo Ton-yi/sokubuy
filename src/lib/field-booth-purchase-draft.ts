@@ -230,7 +230,7 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
       const [price] = recordedPrices;
       unitPrices[product.key] = recordedPrices.size === 1 && price != null ? String(price) : '';
     }
-    counts[product.key] = recorded ? String(productCount) : '';
+    if (recorded) counts[product.key] = String(productCount);
   }
   const recorded = records.length > 0 && records.every(state => state?.boothPurchase || state?.purchase);
   let outcome: BoothPurchaseInput['outcome'] = 'purchased';
@@ -257,7 +257,34 @@ export function productQuantityInput(input: BoothPurchaseInput, product: FieldBo
     const parsed = raw ? fieldInteger(raw, MAX_FIELD_PRODUCT_QUANTITY) : null;
     return String(parsed !== null && parsed >= product.quantity ? parsed : product.quantity);
   }
+  if (!(product.key in input.counts)) return String(product.quantity);
   return input.counts[product.key] ?? '';
+}
+
+export function hasPositiveBoothProductCount(
+  counts: Readonly<Record<string, string>>,
+  products: readonly FieldBoothProductGroup[],
+): boolean {
+  return products.some(product => {
+    const raw = counts[product.key]?.trim();
+    const parsed = raw ? fieldInteger(raw, MAX_FIELD_PRODUCT_QUANTITY) : null;
+    return parsed !== null && parsed > 0;
+  });
+}
+
+export function preparePartialBoothPurchaseInput(
+  input: BoothPurchaseInput,
+  products: readonly FieldBoothProductGroup[],
+): BoothPurchaseInput {
+  const productless = !hasNamedBoothProducts(products);
+  const amount = productless && input.outcome === 'unavailable' && input.amount === '0' ? '' : input.amount;
+  const counts = hasPositiveBoothProductCount(input.counts, products)
+    ? input.counts
+    : Object.fromEntries(products.map(product => [
+      product.key,
+      input.outcome === 'purchased' ? productQuantityInput(input, product) : String(product.quantity),
+    ]));
+  return { ...input, outcome: 'partial', amount, counts };
 }
 
 export function productUnitPriceInput(input: BoothPurchaseInput, product: FieldBoothProductGroup) {
