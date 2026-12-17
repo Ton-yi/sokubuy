@@ -71,6 +71,38 @@
   font-size: 13px;
 }
 
+.image-upload .image-upload-notice {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.image-upload-drop[data-full] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Compact variant for narrow columns (avatar picker, gallery sidebar). */
+.image-upload--compact {
+  gap: 6px;
+}
+
+.image-upload--compact .image-upload-drop {
+  min-height: 64px;
+  padding: 10px;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.image-upload--compact .image-upload-paste input {
+  min-height: 38px;
+}
+
+.image-upload--compact .image-upload-paste span {
+  font-size: 11px;
+}
+
 @media (max-width: 420px) {
   .image-upload-paste {
     grid-template-columns: minmax(0, 1fr);
