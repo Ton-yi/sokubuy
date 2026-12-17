@@ -207,6 +207,7 @@ function QuantityCell({ line }: { line: ReconciliationLine }) {
     <span>{line.quantityRequested}</span>
     <span className="desktop-ledger-qty-arrow" aria-hidden="true">→</span>
     <span>{effectiveQty ?? '—'}</span>
+    {(line.proposal?.resultStatus ?? line.resultStatus) === 'partial' && <small>少货</small>}
   </span>;
 }
 
@@ -806,9 +807,9 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
                           <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} />
                         </span>}
                         <button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
-                          aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`}
+                          aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName.trim() || '纯摊位任务'}`}
                           onClick={event => { event.stopPropagation(); selectRow(line); }}>
-                          {line.itemName}
+                          {line.itemName.trim() || '纯摊位任务'}
                         </button>
                         {purchase && <span className="desktop-ledger-purchase-dot" data-status={purchase} aria-hidden="true" />}
                       </div>

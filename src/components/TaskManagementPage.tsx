@@ -340,6 +340,7 @@ function ManagementWorkspace({
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
   const numberSelectedInFilter = displayed.filter(({ row }) => selected.has(row.taskId)).length;
+  const requireTaskProducts = data?.snapshot.requireTaskProducts ?? true;
   const aiBoothNoteEnabled = data?.snapshot.aiBoothNoteEnabled ?? false;
   const { assignmentEnabled } = list;
   const canWrite = !!data?.snapshot.canWrite && !data.snapshot.finalized;
@@ -631,7 +632,7 @@ function ManagementWorkspace({
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (renderedEditor === 'add' && catalog) {
-    detail = <TaskEntryPanel aiBoothNoteEnabled={aiBoothNoteEnabled} priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
+    detail = <TaskEntryPanel aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts} priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
       getExtraBoothProducts={getExtraBoothProducts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
@@ -660,7 +661,7 @@ function ManagementWorkspace({
         </Button>
       </header>}
       <TweetAiAutofillPanel
-        aiBoothNoteEnabled={aiBoothNoteEnabled}
+        aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts}
         key={aiPanelKey}
         client={client}
         scope={desktopAiScope}
@@ -686,7 +687,7 @@ function ManagementWorkspace({
     const location = target?.hall.canAdd !== false && target?.hall.mapId === row?.eventMapId ? target?.hall : undefined;
     const booth = target?.booth;
     const boothCatalogProducts = (row?.joinedBoothIds ? booth?.joinedBooth : booth)?.existingProducts;
-    detail = row ? <BoothManagementEditor aiBoothNoteEnabled={aiBoothNoteEnabled} priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
+    detail = row ? <BoothManagementEditor aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts} priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
       revision={data.snapshot.revision} writable={boothWritable} catalogProducts={boothCatalogProducts} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
       lockedDays={lockedDates} halls={catalog?.halls}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
@@ -744,7 +745,7 @@ function ManagementWorkspace({
         </TabsList>
       </Tabs>
       {detailTab === 'edit' && <div className="task-management-detail-body">
-        <ManagedTaskEditor priorityMode={priorityMode} key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
+        <ManagedTaskEditor requireTaskProducts={requireTaskProducts} priorityMode={priorityMode} key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
           boothTasks={boothTasks} revision={data!.snapshot.revision} onDelete={() => requestDelete([current])}
           lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days)}
           onEnsureDayLoaded={ensureCatalogDayLoaded}
@@ -969,11 +970,11 @@ function ManagementWorkspace({
                     if (isInteractiveRowTarget(event.target)) return;
                     requestOpenTask(row.taskId);
                   }}>
-                  <td data-stop-row><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + row.itemName}
+                  <td data-stop-row><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + (row.itemName.trim() || '纯摊位任务')}
                     checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
                   <td><button type="button" className="task-management-item-trigger" aria-current={isCurrent ? 'true' : undefined}
                     onClick={() => requestOpenTask(row.taskId)}>
-                    <strong className="task-management-item">{row.itemName}</strong>
+                    <strong className="task-management-item">{row.itemName.trim() || '纯摊位任务'}</strong>
                     <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small>
                   </button></td>
                   <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
@@ -982,7 +983,7 @@ function ManagementWorkspace({
                   </div> : <span className="task-management-muted">未指派</span>}</td>}
                   {review && <td data-stop-row><label className="task-management-confirm" data-stop-row>
                     <input type="checkbox" checked={isTaskManagementConfirmed(review, state)}
-                      aria-label={'确认 ' + row.boothCode + ' · ' + row.itemName}
+                      aria-label={'确认 ' + row.boothCode + ' · ' + (row.itemName.trim() || '纯摊位任务')}
                       onChange={event => confirmTasks([task], event.currentTarget.checked)} />
                     <span>{isTaskManagementConfirmed(review, state) ? '已确认' : '未确认'}</span>
                   </label></td>}
@@ -1047,7 +1048,7 @@ function ManagementWorkspace({
                   return <li key={summary.taskId} className="tm-delete-transacted-item">
                     <span className="tm-delete-booth ui-mono">{summary.boothCode || '未匹配'}</span>
                     <span className="tm-delete-transacted-main">
-                      <strong className="tm-delete-item-name">{summary.itemName}</strong>
+                      <strong className="tm-delete-item-name">{summary.itemName || '纯摊位任务'}</strong>
                       <span className="tm-delete-customer">{summary.customerName}</span>
                     </span>
                     <span className="tm-delete-transacted-detail ui-mono ui-num" data-status={summary.statusLabel}>{summary.detailText}</span>
@@ -1095,7 +1096,7 @@ function ManagementWorkspace({
     </Dialog>
     {authorized && !isMobile && (
       <TweetAiConfirmModal
-        aiBoothNoteEnabled={aiBoothNoteEnabled}
+        aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts}
         open={quickConfirmOpen && quickConfirmSeed !== null}
         onOpenChange={setQuickConfirmOpen}
         seed={quickConfirmSeed}

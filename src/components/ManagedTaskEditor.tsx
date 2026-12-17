@@ -32,6 +32,7 @@ import './task-entry.css';
 
 type Props = {
   priorityMode?: EventPriorityMode;
+  requireTaskProducts?: boolean;
   scope: TaskManagementScope;
   task: ManagedTask;
   catalog?: TaskEntryCatalog;
@@ -63,7 +64,7 @@ const hallLabel = (hall: TaskEntryHall) => [hall.venueName, hall.name].filter(Bo
 const catalogImageKey = (image: FieldDemandImage) => image.path || image.url;
 const formatYen = (minor: number) => `¥${minor.toLocaleString('ja-JP')}`;
 
-export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange, onEnsureDayLoaded }: Props) {
+export default function ManagedTaskEditor({ priorityMode = 'three_tier', requireTaskProducts = true, scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange, onEnsureDayLoaded }: Props) {
   const [base, setBase] = useState(task);
   const { row, state } = base;
   const formRef = useRef<HTMLFormElement>(null);
@@ -136,7 +137,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
   const originalValues = managedProductValues(row);
   let patch: ReturnType<typeof managedProductChanges> = {};
   let invalid = '';
-  try { patch = managedProductChanges(row, originalValues, values); }
+  try { patch = managedProductChanges(row, originalValues, values, requireTaskProducts); }
   catch (cause) { invalid = cause instanceof Error ? cause.message : '请核对商品资料。'; }
   const imagesChanged = !sameManagementPictures(noteImages, (row.orderNoteImages ?? []).map(managementImageValue));
 
@@ -219,7 +220,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
   const productSummary = summarizeTaskEntryProducts([values, ...appended].map(item => ({
     name: item.itemName, price: item.referencePrice, quantity: item.quantity,
   })));
-  const showProductSummary = appended.length > 0 || productSummary.totalOverflow || (productSummary.knownTotalMinor ?? 0) > 0;
+  const showProductSummary = appended.length > 0 || productSummary.totalOverflow || productSummary.knownTotalMinor !== null;
 
   function addProduct() {
     clearAttempt();
@@ -538,7 +539,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         customerName: customerChanged ? nextCustomerName : row.customerName,
         priority: selectablePrioritiesForEventMode(priorityMode).includes(appendPriority) ? appendPriority : 'normal', items: appended.map((item, index) => {
           const name = item.itemName.trim();
-          if (!name) throw new Error(`请输入追加商品 ${index + 1} 的名称。`);
+          if (!name && (requireTaskProducts || appended.length > 1)) throw new Error(`请输入追加商品 ${index + 1} 的名称。`);
           return { name, quantity: taskEntryAmount(item.quantity, '需求数量', 1, 1_000_000)!,
             referenceUnitPriceMinor: taskEntryAmount(item.referencePrice, '参考单价', 0),
             maxUnitPriceMinor: taskEntryAmount(item.maxPrice, '单价上限', 0),
@@ -733,7 +734,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
     <div className="task-entry-products">
       <section className="task-entry-product" aria-label={appended.length ? '商品 1' : '商品'}>
         {appended.length > 0 && <div className="task-entry-product-title"><span>商品 1</span></div>}
-        <ManagedProductFields scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
+        <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
           existingProducts={boothExistingProducts}
           onChange={change => { clearAttempt(); setValues(previous => ({ ...previous, ...change })); }} />
       </section>
@@ -748,7 +749,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
             </button>
           </span>
         </div>
-        <ManagedProductFields scope={scope} row={row} value={product} autoFocus disabled={inputsDisabled} lockDemand={false}
+        <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={product} autoFocus disabled={inputsDisabled} lockDemand={false}
           existingProducts={boothExistingProducts}
           onChange={change => { clearAttempt(); setAppended(items => items.map(item => item.id === product.id ? { ...item, ...change } : item)); }} />
       </section>)}
@@ -761,7 +762,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         {showProductSummary && <p className="task-entry-products-summary">
           共 <span className="ui-mono">{productSummary.itemCount}</span> 项 · {productSummary.totalOverflow
             ? '参考合计超出显示范围'
-            : <>参考合计 <span className="ui-mono">{formatYen(productSummary.knownTotalMinor ?? 0)}</span></>}
+            : <>参考合计 <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
           {productSummary.unknownPriceCount > 0 && <span className="task-entry-products-summary-pending">
             （<span className="ui-mono">{productSummary.unknownPriceCount}</span> 项待定）
           </span>}

@@ -551,6 +551,7 @@ function createFieldSheetRenderer(
     const hidePurchaseSummary = !compactMapDetail && hiddenDetailSections.includes('purchase') && !detailSheet?.showPurchase &&
       (!detailSheet?.intent || detailSheet.intent === 'detail') && !legacyWithDraft && !detailAttempt?.rejected;
     const sectionOrder = preferences.detailOrder.filter(id => {
+      if (id === 'goods' && detailGroup?.summary.products.length === 0) return false;
       if (!hiddenDetailSections.includes(id) || id === 'purchase' || (compactMapDetail && id === 'goods') || detailSheet?.revealSection === id) return true;
       if (id === 'deferral') return detailSheet?.showDeferral;
       if (id === 'comments') return detailSheet?.kind === 'task' ? Boolean(detailSheet.focusCommentId || detailSheet.showCommentFailure) : detailSheet?.focusComments;
@@ -734,7 +735,7 @@ function createFieldSheetRenderer(
             {row ? <button type="button" className="text-button" onClick={() => openSheet({ kind: 'legacy-purchase', id: taskId })}>{row.boothCode} · {row.itemName}</button>
               : <strong>购买记录</strong>}
             <small>{label}</small>
-            {draft && <p>{row?.eventDay && `${row.eventDay} · `}数量 {draft.quantity || '—'} · 单价 {draft.price ? `¥${draft.price}` : '待补价'}</p>}
+            {draft && <p>{row?.eventDay && `${row.eventDay} · `}数量 {draft.quantity || '—'} · 单价 {draft.price.trim() ? `¥${draft.price.trim()}` : '待补价'}</p>}
             {(item.pending?.error || item.rejected?.error) && <p>{item.pending?.error ?? item.rejected?.error}</p>}
             {draft?.note && <p>{draft.note}</p>}
           </li>;
@@ -884,7 +885,7 @@ function createFieldSheetRenderer(
       {sheet.kind === 'image' && task && sheet.image === 'product' &&
         <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label="商品图" />}
       {sheet.kind === 'add' && activity && <FieldTemporaryOrder
-        aiBoothNoteEnabled={progress?.aiBoothNoteEnabled}
+        aiBoothNoteEnabled={progress?.aiBoothNoteEnabled} requireTaskProducts={progress?.requireTaskProducts ?? true}
         key={userId}
         client={client}
         userId={userId}

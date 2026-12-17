@@ -105,6 +105,7 @@ export type TweetAiAutofillPanelProps = {
   hideReferencePrice?: boolean;
   hideBoothNotice?: boolean;
   aiBoothNoteEnabled?: boolean;
+  requireTaskProducts?: boolean;
   confirmLabel?: string;
   scene?: AppearanceScene;
   compact?: boolean;
@@ -192,7 +193,7 @@ export function resolvePanelOptions({
   fillIfEmptyHint = false,
   hideReferencePrice = false,
   hideBoothNotice = false,
-  aiBoothNoteEnabled = false,
+  aiBoothNoteEnabled = false, requireTaskProducts = true,
   confirmLabel,
   scene,
   compact = false,
@@ -212,7 +213,7 @@ export function resolvePanelOptions({
   return {
     client, scope, capabilitiesOverride, parseOverride, initialTweetUrl, autoOpenKey, boothContext, mode,
     allowCatalogImageUpload, catalogUploadDisabledReason, fillIfEmptyHint, hideReferencePrice,
-    hideBoothNotice, aiBoothNoteEnabled, confirmLabel, scene, compact, disabled, defaultExpanded, expandedProp,
+    hideBoothNotice, aiBoothNoteEnabled, requireTaskProducts, confirmLabel, scene, compact, disabled, defaultExpanded, expandedProp,
     onExpandedChange, hideCollapsedBar, onDraftStateChange, confirmInModal, hideHeader, handoffSeed,
     onDirtyChange, onApply, onClose,
   };

@@ -115,11 +115,11 @@ function TaskTouchRow({ assignmentEnabled = true, task, selected, memberNames, r
   const confirmed = isTaskManagementConfirmed(review, state);
   return <div className="tm-task" data-current={activeTaskId === row.taskId || undefined} data-selected={selected.has(row.taskId) || undefined}>
     <label className="tm-check" data-stop-row>
-      <input type="checkbox" aria-label={`选中 ${row.boothCode} · ${row.itemName}`} checked={selected.has(row.taskId)}
+      <input type="checkbox" aria-label={`选中 ${row.boothCode} · ${row.itemName.trim() || '纯摊位任务'}`} checked={selected.has(row.taskId)}
         onChange={event => onSelect([task], event.currentTarget.checked)} />
     </label>
     <button type="button" className="tm-task-body" aria-current={activeTaskId === row.taskId || undefined} onClick={() => onTask(row.taskId)}>
-      <span className="tm-item-line"><strong>{row.itemName}</strong>
+      <span className="tm-item-line"><strong>{row.itemName.trim() || '纯摊位任务'}</strong>
         <span className="task-management-status" data-status={status}>{statusLabels[status]}</span>
       </span>
       <span className="tm-item-meta">
@@ -131,7 +131,7 @@ function TaskTouchRow({ assignmentEnabled = true, task, selected, memberNames, r
       </span>
     </button>
     {review && <label className="tm-confirm" data-stop-row data-confirmed={confirmed || undefined}>
-      <input type="checkbox" aria-label={`确认 ${row.itemName}`} checked={confirmed} onChange={event => onConfirm([task], event.currentTarget.checked)} />
+      <input type="checkbox" aria-label={`确认 ${row.itemName.trim() || '纯摊位任务'}`} checked={confirmed} onChange={event => onConfirm([task], event.currentTarget.checked)} />
       <span>{confirmed ? '已确认' : '未确认'}</span>
     </label>}
   </div>;

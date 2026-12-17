@@ -59,6 +59,7 @@ import './task-entry.css';
 type Props = {
   priorityMode?: EventPriorityMode;
   aiBoothNoteEnabled?: boolean;
+  requireTaskProducts?: boolean;
   catalog: TaskEntryCatalog;
   scope?: CustomerSelectionScope & { client?: SupabaseClient };
   customerTaskCounts?: ReadonlyMap<string, number>;
@@ -221,7 +222,7 @@ function DraftImages({ images, label, disabled, onRemove, children }: { images: 
   </>;
 }
 
-export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode,
+export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, requireTaskProducts = true, catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode,
   initialCustomer, initialCustomerId, entrySource, initialAiPrefill, lockedDays,
   onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied, onEnsureDayLoaded }: Props) {
   const initialLocation = initialBoothId ? catalogLookupIndex(catalog).byId.get(initialBoothId) : undefined;
@@ -296,6 +297,10 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     initialCustomerId && initialCustomer?.trim() ? { id: initialCustomerId, name: initialResolvedCustomer } : null
   ));
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
+  const enteredProducts = requireTaskProducts ? products : products.filter(product =>
+    product.name.trim() || product.price.trim() || product.cap.trim() || product.productImages.length
+    || (product.quantity.trim() && product.quantity.trim() !== '1'));
+  const productless = !requireTaskProducts && enteredProducts.length === 0;
   const [openCaps, setOpenCaps] = useState<ReadonlySet<number>>(() => new Set());
   const [selectedPriority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
   const options = allowedPrioritiesForEventMode(priorityMode);
@@ -813,7 +818,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     const savedBoothKey = boothNoteKey;
     const lifetime = new AbortController();
     try {
-      const items = products.map((product, index) => {
+      const items: TaskEntryDraft['items'] = enteredProducts.map((product, index) => {
         const name = product.name.trim();
         if (!name) throw new Error(`请填写第 ${index + 1} 项商品的名称。`);
         return { name, referenceUnitPriceMinor: taskEntryAmount(product.price, `第 ${index + 1} 项商品的参考单价`, 0),
@@ -821,6 +826,9 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
           maxUnitPriceMinor: taskEntryAmount(product.cap, `第 ${index + 1} 项商品的单价上限`, 0),
           productImagesHd: product.productImagesHd, productImages: product.productImages.map(image => image.file) };
       });
+      if (productless) {
+        items.push({ name: '', quantity: 1, referenceUnitPriceMinor: null, maxUnitPriceMinor: null, productImages: [] });
+      }
       const draftNote = boothDraft && changedBooth ? { text: boothDraft.text.trim(), version: boothDraft.version } : undefined;
       const newCatalogImages = boothDraft?.catalogImages.map(image => image.file);
       const activeCustomerId = pinnedCustomer && savedCustomer === pinnedCustomer.name ? pinnedCustomer.id : undefined;
@@ -846,7 +854,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
       const nextCount = sessionAddedCount + 1;
       setSessionAddedCount(nextCount);
       bannerSeq.current += 1;
-      setSavedBanner({ id: bannerSeq.current, text: `${savedBoothCode} · ${savedCustomer} · ${items.length} 项商品`, count: nextCount });
+      setSavedBanner({ id: bannerSeq.current, text: `${savedBoothCode} · ${savedCustomer} · ${productless ? '纯摊位任务' : items.length + ' 项商品'}`, count: nextCount });
 
       // 两种续录模式共同重置：商品、订单备注、优先级与展开状态；保留活动日与展厅；仅清除本次已保存摊位的草稿，保留其他摊位尚未提交的草稿。
       setProducts([blankProduct(nextId.current++)]);
@@ -951,8 +959,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
   const singleDay = catalog.days.length === 1 ? catalog.days[0] : undefined;
   const singleDayLocked = singleDay !== undefined && (lockedDays?.includes(singleDay) ?? false);
   const circleUntouched = !nameChangeUnconfirmed && !boothName && !boothNameError;
-  const productSummary = summarizeTaskEntryProducts(products);
-  const showProductSummary = products.length > 1 || productSummary.totalOverflow || (productSummary.knownTotalMinor ?? 0) > 0;
+  const productSummary = summarizeTaskEntryProducts(enteredProducts);
+  const showProductSummary = enteredProducts.length > 1 || productSummary.totalOverflow || productSummary.knownTotalMinor !== null;
   const boothNoteText = boothDraft?.text ?? boothNote?.text ?? '';
   const pendingCatalogImages = boothDraft?.catalogImages ?? [];
   const orderNoteEvents = imageInputEvents(addOrderPictures, orderNoteImagesDisabled, { onDragStateChange: setOrderNoteDrag });
@@ -1030,7 +1038,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
     </header>}
     {aiScope && catalog.canAdd && (
       <TweetAiAutofillPanel
-        aiBoothNoteEnabled={aiBoothNoteEnabled}
+        aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts}
         client={scope?.client ?? null}
         scope={aiScope}
         initialTweetUrl={aiInitialUrl}
@@ -1178,6 +1186,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
         </div>
       </div>
       <div className="task-entry-products">
+        {productless && <p className="field-notice">纯摊位任务 · 可直接保存，也可以填写商品明细。</p>}
         {products.map((product, index) => {
           const nameId = `${notesId}-product-${product.id}`;
           const priceId = `${nameId}-price`;
@@ -1205,7 +1214,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
                   compact={!mobileSheet.inSheet}
                   maxLength={300}
                 />
-                {products.length > 1 && <button type="button" className="task-entry-icon task-entry-remove-product" aria-label={`移除商品 ${index + 1}`}
+                {(!requireTaskProducts || products.length > 1) && <button type="button" className="task-entry-icon task-entry-remove-product" aria-label={`移除商品 ${index + 1}`}
                   title="移除商品" disabled={fieldsDisabled} onClick={() => {
                     setProducts(previous => previous.filter(current => current.id !== product.id));
                     setCapOpen(product.id, false);
@@ -1284,7 +1293,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', aiBoothNot
           {showProductSummary && <p className="task-entry-products-summary">
             共 <span className="ui-mono">{productSummary.itemCount}</span> 项 · {productSummary.totalOverflow
               ? '参考合计超出显示范围'
-              : <>参考合计 <span className="ui-mono">{formatYen(productSummary.knownTotalMinor ?? 0)}</span></>}
+              : <>参考合计 <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
             {productSummary.unknownPriceCount > 0 && <span className="task-entry-products-summary-pending">
               （<span className="ui-mono">{productSummary.unknownPriceCount}</span> 项待定）
             </span>}

@@ -19,7 +19,9 @@ export type SummaryResult = 'purchased' | 'partial' | 'unavailable' | 'cancelled
 
 export type SummaryImageRow = {
   key: string;
-  kind?: 'item' | 'expense';
+  kind?: 'item' | 'product' | 'expense';
+  plannedMinor?: number | null;
+  confirmed?: boolean;
   hallName: string | null;
   boothCode: string;
   boothName?: string | null;
@@ -80,7 +82,7 @@ export type SummaryBooth = {
   venueName: string | null;
   items: SummaryImageRow[];
   expenses: SummaryImageRow[];
-  subtotalMinor: number;
+  subtotalMinor: number | null;
 };
 
 export type SummaryStats = {
@@ -503,7 +505,7 @@ export function groupSummaryBooths(rows: readonly SummaryImageRow[]): SummaryBoo
     let booth = booths.get(key);
     if (!booth) {
       booth = { key, hallName: row.hallName, boothCode: row.boothCode, boothName: null, boothInfoUrl: null,
-        dayLabel: row.dayLabel ?? null, venueName: row.venueName ?? null, items: [], expenses: [], subtotalMinor: 0 };
+        dayLabel: row.dayLabel ?? null, venueName: row.venueName ?? null, items: [], expenses: [], subtotalMinor: null };
       booths.set(key, booth);
       members.set(key, []);
     }
@@ -511,9 +513,16 @@ export function groupSummaryBooths(rows: readonly SummaryImageRow[]): SummaryBoo
     if (!booth.boothInfoUrl && row.boothInfoUrl) booth.boothInfoUrl = row.boothInfoUrl;
     (row.kind === 'expense' ? booth.expenses : booth.items).push(row);
     members.get(key)!.push(row);
-    booth.subtotalMinor += row.actualMinor ?? 0;
+    if (row.actualMinor !== null) booth.subtotalMinor = (booth.subtotalMinor ?? 0) + row.actualMinor;
   }
-  for (const [key, booth] of booths) booth.subtotalMinor += summaryAllocationTotals(members.get(key)!).minor;
+  for (const [key, booth] of booths) {
+    const allocation = summaryAllocationTotals(members.get(key)!);
+    // A customer filter can exclude other candidates from a priced receipt.
+    // None of that known payment is attributable to this subset.
+    if (allocation.groups > allocation.unknown || members.get(key)!.some(row => row.pendingAllocation?.productAmountMinor != null)) {
+      booth.subtotalMinor = (booth.subtotalMinor ?? 0) + allocation.minor;
+    }
+  }
   return [...booths.values()];
 }
 
@@ -523,6 +532,7 @@ export function computeSummaryStats(rows: readonly SummaryImageRow[]): SummarySt
   for (const row of rows) {
     if (row.kind === 'expense') {
       stats.hasExpense = true;
+      if (row.actualMinor === null) stats.unknownAmountCount++;
       stats.expenseMinor += row.actualMinor ?? 0;
       continue;
     }
@@ -530,7 +540,8 @@ export function computeSummaryStats(rows: readonly SummaryImageRow[]): SummarySt
     stats.plannedQty += row.plannedQty ?? 0;
     stats.actualQty += row.actualQty ?? 0;
     stats.productMinor += row.actualMinor ?? 0;
-    if (row.actualMinor === null && (row.actualQty ?? 0) > 0) stats.unknownAmountCount++;
+    if (row.actualMinor === null && !row.pendingAllocation
+      && ((row.actualQty ?? 0) > 0 || row.result === 'purchased' || row.result === 'partial')) stats.unknownAmountCount++;
     if (isSummaryDiffRow(row)) stats.diffCount++;
     const badges = deriveSummaryRowBadges(row);
     if (badges.includes('pending') || badges.includes('allocation')) stats.pendingCount++;
@@ -751,6 +762,11 @@ export function diffSubLabel(stats: Pick<SummaryStats, 'diffCount' | 'pendingCou
 function planKpis(ctx: Ctx): Block {
   const f = fontOf(ctx);
   const { stats } = ctx;
+  const rows = ctx.input.rows;
+  const allocations = summaryAllocationTotals(rows);
+  const hasProductAmount = rows.some(row => row.kind !== 'expense' && row.actualMinor !== null)
+    || allocations.groups > allocations.unknown;
+  const hasExpenseAmount = rows.some(row => row.kind === 'expense' && row.actualMinor !== null);
   const cols = stats.hasExpense ? 4 : 3;
   const gap = 10;
   const colW = (CONTENT_W - gap * (cols - 1)) / cols;
@@ -760,11 +776,11 @@ function planKpis(ctx: Ctx): Block {
   const cells: Cell[] = [
     { label: '摊位数', value: String(stats.boothCount), sub: `${stats.itemCount} 项`, col: 0, span: 1, row: 0 },
     { label: '件数 实购/原需', value: `${stats.actualQty}/${stats.plannedQty}`, col: 1, span: 1, row: 0 },
-    { label: '商品小计', value: formatSummaryYen(stats.productMinor), col: 2, span: 1, row: 0 },
+    { label: '商品小计', value: formatSummaryYen(hasProductAmount ? stats.productMinor : null), col: 2, span: 1, row: 0 },
   ];
-  if (stats.hasExpense) cells.push({ label: '摊位费', value: formatSummaryYen(stats.expenseMinor), col: 3, span: 1, row: 0 });
+  if (stats.hasExpense) cells.push({ label: '摊位费', value: formatSummaryYen(hasExpenseAmount ? stats.expenseMinor : null), col: 3, span: 1, row: 0 });
   cells.push({ label: '差异项', value: String(stats.diffCount), sub: diffSubLabel(stats), col: 0, span: 1, row: 1 });
-  cells.push({ label: '实付合计 JPY', value: formatSummaryYen(stats.totalMinor),
+  cells.push({ label: '实付合计 JPY', value: formatSummaryYen(hasProductAmount || hasExpenseAmount ? stats.totalMinor : null),
     sub: stats.unknownAmountCount > 0 ? `另有 ${stats.unknownAmountCount} 项未计价` : undefined,
     col: 1, span: cols - 1, row: 1, strong: true });
   return {
@@ -813,7 +829,7 @@ function planItemRow(ctx: Ctx, row: SummaryImageRow, pad: number): RowPlan {
   const nameW = innerW - 112 - detailW - 8;
   const lineH = ctx.compact ? 18 : 20;
   const nameSize = ctx.compact ? 14 : 15;
-  const nameLines = wrapCanvasText(row.itemName, nameW, s => ctx.measure(s, f.body), 2);
+  const nameLines = wrapCanvasText(row.itemName.trim() || '纯摊位任务', nameW, s => ctx.measure(s, f.body), 2);
   const customer = row.customerName ? truncateText(`客户 ${row.customerName}`, nameW, s => ctx.measure(s, f.cust)) : null;
   const badges = layoutBadges(ctx, itemBadges(row), nameW, 3);
   const leftH = nameLines.length * lineH + (customer ? 17 : 0) + (badges.length ? 6 + badgeBlockHeight(badges.length) : 0);

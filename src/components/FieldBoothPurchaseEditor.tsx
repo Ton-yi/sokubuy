@@ -6,7 +6,7 @@ import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { validateUploadImageInput } from '../lib/upload-image.ts';
 import { boothRecordingRows, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
-import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, initialBoothPurchaseInput, migrateBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
+import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, hasPositiveBoothProductCount, initialBoothPurchaseInput, migrateBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
@@ -82,6 +82,9 @@ export default function FieldBoothPurchaseEditor(props: Props) {
 function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, confirmTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, getProductEdits = () => emptyEdits, hasPendingEdit = () => false, productEditsReady = true, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
   const rows = useMemo(() => boothRecordingRows(group.rows, states), [group.rows, states]);
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
+  const firstNamedProduct = products.find(product => product.name.trim());
+  const productless = !firstNamedProduct;
+  const purchaseTitle = productless ? '摊位购买情况' : '商品购买情况';
   const productsRef = useRef(products);
   productsRef.current = products;
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
@@ -126,7 +129,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   const requestedOutcome = intent === 'unavailable' ? 'unavailable'
     : intent === 'partial' || intent === 'complete-partial' ? 'partial' : undefined;
   const [pendingOutcome, setPendingOutcome] = useState<OutcomeRequest | undefined>(requestedOutcome ??
-    (intent === 'price' ? 'amount' : intent === 'note' ? 'unavailable' : undefined));
+    (intent === 'price' ? 'amount' : intent === 'note' && !productless ? 'unavailable' : undefined));
   const waiting = busy || saving || !ready;
   const locked = !canEdit || waiting;
   const productsLocked = locked || !productEditsReady;
@@ -169,9 +172,12 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   }
 
   function countsForOutcome(value: BoothPurchaseInput, request?: OutcomeRequest) {
-    // Entering an amount preserves the displayed quantities, including across a draft restore.
-    if (request === 'amount' && value.outcome !== 'partial' && !products.some(product => value.counts[product.key]?.trim())) {
-      return Object.fromEntries(products.map(product => [product.key, productQuantityInput(value, product)]));
+    // Entering an amount or choosing partial preserves the displayed quantities, including across a draft restore.
+    if ((request === 'amount' || request === 'partial') && !hasPositiveBoothProductCount(value.counts, products)) {
+      return Object.fromEntries(products.map(product => [
+        product.key,
+        value.outcome === 'purchased' ? productQuantityInput(value, product) : String(product.quantity),
+      ]));
     }
     return value.counts;
   }
@@ -180,15 +186,17 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     if (!commitProduct()) return;
     const value = latest.current;
     update({ ...value, counts: countsForOutcome(value, pendingOutcome),
-      pendingOutcome: pendingOutcome === 'amount' ? 'partial' : pendingOutcome, ...fields });
+      pendingOutcome: pendingOutcome === 'amount' ? (productless ? value.outcome : 'partial') : pendingOutcome, ...fields });
   }
 
   function applyOutcome(request: OutcomeRequest) {
     if (!commitProduct()) return false;
     const value = latest.current;
-    const outcome = request === 'amount' ? 'partial' : request;
+    const outcome = request === 'amount' ? (productless ? value.outcome : 'partial') : request;
     if (value.outcome !== outcome || value.pendingOutcome) {
-      update({ ...value, outcome, counts: countsForOutcome(value, request), pendingOutcome: undefined });
+      const amount = productless && value.outcome === 'unavailable' && outcome !== 'unavailable' && value.amount === '0'
+        ? '' : value.amount;
+      update({ ...value, outcome, amount, counts: countsForOutcome(value, request), pendingOutcome: undefined });
     }
     setPendingOutcome(undefined);
     return true;
@@ -199,7 +207,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     initialFocus.current = undefined;
     returnFocus.current = trigger ?? entry.current?.querySelector<HTMLButtonElement>(next === 'note' ? '[data-field-purchase-note]' : '[data-field-price]') ?? null;
     productSource.current = next === 'products' ? trigger?.closest<HTMLElement>('.booth-detail-products[data-editable]') ?? null : null;
-    const request = pendingOutcome ?? (next === 'note' ? 'unavailable' : next === 'amount' ? 'amount' : undefined);
+    const request = pendingOutcome ?? (next === 'note' && !productless ? 'unavailable' : next === 'amount' ? 'amount' : undefined);
     if (canEdit && request) {
       if (!productEditsReady) setPendingOutcome(request);
       else if (!applyOutcome(request)) return;
@@ -250,7 +258,10 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       initialFocus.current = undefined;
       if (wanted === 'price') startEditing('amount');
       else if (wanted === 'note') startEditing('note');
-      else if (wanted === 'partial' || wanted === 'complete-partial') startEditing('products', undefined, products[0]?.key, 'quantity');
+      else if (wanted === 'partial' || wanted === 'complete-partial') {
+        if (productless) applyOutcome('partial');
+        else startEditing('products', undefined, firstNamedProduct?.key, 'quantity');
+      }
       else if (pendingOutcome) applyOutcome(pendingOutcome);
     });
     return () => cancelAnimationFrame(frame);
@@ -355,7 +366,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       <button type="button" disabled={locked} onClick={() => setFields({ versions })}>核对后保留我的输入</button></div>}
     {(error || storageError) && <p className="field-error" role="alert">{error || storageError}</p>}
   </>;
-  const productInputs = <FieldBoothPurchaseProducts products={products} input={input} scope={scope} disabled={productsLocked}
+  const productInputs = !productless && <FieldBoothPurchaseProducts products={products} input={input} scope={scope} disabled={productsLocked}
     focused={typing} onFocus={focusProduct} onChange={changeProduct} onBlur={commitProduct}
     onStepQuantity={productsLocked ? undefined : stepProductQuantity} />;
   const photos = input.images.length > 0 && <><DraftPhotos images={input.images} remove={locked ? undefined : id =>
@@ -368,14 +379,14 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
 
   return <div ref={entry} className="booth-purchase" aria-label="购买情况记录" data-summary-hidden={hideSummary || undefined}
     data-purchase-input-unsaved={draft ? true : undefined} data-field-sheet-pull>
-    {estimateTarget && createPortal(expectedLabel, estimateTarget)}
+    {!productless && estimateTarget && createPortal(expectedLabel, estimateTarget)}
     {confirmTarget && createPortal(renderConfirmButton('booth-purchase-confirm booth-purchase-route-confirm'), confirmTarget)}
     {showDetailSurroundings && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
     {!hideSummary && <div className="booth-purchase-summary">
       <div className="booth-purchase-headings">
         <span>购买备注</span>
         <span>实际使用</span>
-        <span title={expectedLabel}>{expectedLabel}</span>
+        {!productless && <span title={expectedLabel}>{expectedLabel}</span>}
       </div>
       <button type="button" data-field-purchase-note data-no-swipe className="booth-purchase-note-entry"
         aria-label="购买备注" aria-describedby={summaryId + '-note'} aria-haspopup="dialog" disabled={waiting}
@@ -411,13 +422,13 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
           if (!event.touches.length && event.changedTouches.length === 1 &&
             endSwipe(event.changedTouches[0].clientX, event.changedTouches[0].clientY)) event.preventDefault();
         }}>
-        <header><strong>{view === 'note' ? '购买备注' : '商品购买情况'}</strong>
+        <header><strong>{view === 'note' ? '购买备注' : purchaseTitle}</strong>
           {canEdit && <button type="button" className="booth-purchase-note-link" onClick={() => {
             if (!commitProduct()) return;
             const showNote = view !== 'note';
             flushSync(() => setView(showNote ? 'note' : 'amount'));
             (showNote ? note.current : amount.current)?.focus({ preventScroll: true });
-          }}>{view === 'note' ? '商品购买情况' : '购买备注'}</button>}
+          }}>{view === 'note' ? purchaseTitle : '购买备注'}</button>}
           <button type="button" onClick={closeEditor} aria-label="收起购买编辑" className="booth-purchase-close"><X size={21} /></button>
         </header>
         {view === 'note' && <textarea ref={note} className="booth-purchase-note" aria-label="购买备注内容" maxLength={2000}

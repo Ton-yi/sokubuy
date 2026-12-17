@@ -10,12 +10,12 @@ import {
   saveBoothPurchase,
   saveBoothProductEdit,
 } from '../src/lib/field-booth-purchase.ts';
-import { fieldBoothProductGroups } from '../src/lib/field-booth-todos.ts';
+import { fieldBoothProductGroups, groupFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
 import { boothResolutionCommand, requestSnapshot } from '../src/lib/field-deferrals.ts';
 import { loadFormalSettlement, submitFormalSettlement } from '../src/lib/field-formal-settlement.ts';
 import { executeFieldOperation, loadFieldOperations } from '../src/lib/field-operations.ts';
 import { loadFieldPresence, saveFieldPresence } from '../src/lib/field-presence.ts';
-import { loadReconciliation } from '../src/lib/field-reconciliation.ts';
+import { loadReconciliation, saveReconciliation } from '../src/lib/field-reconciliation.ts';
 import { PRIVATE_REHEARSAL_FORMAT, readPrivateRehearsal } from '../src/lib/private-rehearsal.ts';
 import {
   clearRehearsalIndexedDbStores,
@@ -677,6 +677,32 @@ test('Fix #9: field_formal_settlement_command supports freeze, propose, approve,
   const sandbox = createRehearsalSupabaseClient({ storage });
   const signal = new AbortController().signal;
   const scope = { client: sandbox.client, teamId: sandbox.teamId, eventId: sandbox.eventId, userId: sandbox.userId };
+
+  // The seed intentionally includes a shared shortage and open tasks. Resolve
+  // those through the same field and reconciliation commands used on site.
+  const [shortage] = await loadBoothPurchaseAllocations(sandbox.client, scope, REHEARSAL_DAY_1, signal);
+  assert.ok(shortage);
+  const blocked = await loadFormalSettlement(scope, REHEARSAL_DAY_1, null, signal);
+  await assert.rejects(submitFormalSettlement(scope,
+    { type: 'freeze', day: REHEARSAL_DAY_1, expectedRevision: blocked.revision }, randomUUID(), signal), /结算条件/);
+  await allocateBoothPurchase(sandbox.client, scope, randomUUID(), shortage,
+    Object.fromEntries(shortage.products[0].requests.map(request => [request.taskId, 1])), signal);
+  const tasks = await loadCloudDemandTasks(sandbox.client, scope.teamId, scope.eventId, signal, scope.userId);
+  const open = tasks.filter(task => task.eventDay === REHEARSAL_DAY_1 && task.executionStatus !== 'done');
+  const snapshot = await loadFieldOperations(sandbox.client, scope.teamId, scope.eventId, signal, scope.userId);
+  const states = new Map(snapshot.tasks.map(ts => [ts.taskId, ts]));
+  for (const { rows } of groupFieldBoothTodos(open)) {
+    await saveBoothPurchase(sandbox.client, scope, randomUUID(), rows, states, {
+      outcome: 'purchased', amountSource: 'manual', amountMinor: 0, note: '', images: [],
+      products: fieldBoothProductGroups(rows).map(group => ({ key: group.key, quantity: group.quantity, actualUnitPriceMinor: 0 })),
+    }, signal);
+  }
+  const ready = await loadReconciliation(scope, REHEARSAL_DAY_1, signal);
+  for (const line of ready.lines) {
+    if (line.recorderId || !line.taskId || !line.purchaseId) continue;
+    await saveReconciliation(scope, { type: 'confirm', taskId: line.taskId, purchaseId: line.purchaseId,
+      reviewRevision: line.reviewRevision }, randomUUID(), signal);
+  }
 
   // 1. Freeze Day 1.
   const initialFormal = await loadFormalSettlement(scope, REHEARSAL_DAY_1, null, signal);

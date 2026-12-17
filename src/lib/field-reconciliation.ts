@@ -8,7 +8,8 @@ export const ledgerMetrics = [
   ['actualMinor', '实际使用金额'],
 ] as const;
 export type LedgerMetric = typeof ledgerMetrics[number][0];
-type PurchaseResult = 'purchased' | 'partial' | 'unavailable' | 'cancelled';
+export type CorrectionResult = 'purchased' | 'partial';
+type PurchaseResult = CorrectionResult | 'unavailable' | 'cancelled';
 
 export type LedgerBoothPricing = {
   receiptId: string;
@@ -76,10 +77,15 @@ export type ReconciliationLine = {
   } | null;
 };
 export type ReconciliationReport = { eventName: string; revision: string; lines: ReconciliationLine[] };
+export function correctionResultStatus(line: ReconciliationLine, quantity: number | null, markPartial: boolean): CorrectionResult | undefined {
+  if (line.boothExpenseId || line.unallocatedItemId || quantity === null || quantity <= 0 || quantity < line.quantityRequested) return;
+  return markPartial ? 'partial' : 'purchased';
+}
+
 type ReconciliationBase = { taskId: string; purchaseId: string; reviewRevision: string | null };
 export type ReconciliationCommand = ReconciliationBase & (
   { type: 'confirm' } |
-  { type: 'propose'; quantity: number; unitPriceMinor: number | null; note: string; cancelled: boolean }
+  { type: 'propose'; resultStatus?: CorrectionResult; quantity: number; unitPriceMinor: number | null; note: string; cancelled: boolean }
 );
 type Scope = { client: SupabaseClient; userId: string; teamId: string; eventId: string };
 
@@ -99,7 +105,26 @@ export function ledgerBoothLabel({ boothCode, boothName }: Pick<ReconciliationLi
   return boothName ? `${code} · ${boothName}` : code;
 }
 
-export async function loadReconciliation({ client, userId, teamId, eventId }: Scope, eventDay: string | null, signal: AbortSignal) {
+type ExactReport = Omit<ReconciliationReport, 'lines'> & {
+  lines: (Omit<ReconciliationLine, 'plannedMinor' | 'actualMinor' | 'correctionMinor'> & {
+    plannedMinor: bigint | null; actualMinor: bigint | null; correctionMinor: bigint | null;
+  })[];
+};
+
+export function loadReconciliation(scope: Scope, eventDay: string | null, signal: AbortSignal): Promise<ReconciliationReport>;
+export function loadReconciliation(client: SupabaseClient, teamId: string, eventId: string, eventDay: string | null,
+  signal: AbortSignal, userId: string): Promise<ExactReport>;
+export async function loadReconciliation(...args: [Scope, string | null, AbortSignal]
+  | [SupabaseClient, string, string, string | null, AbortSignal, string]): Promise<ReconciliationReport | ExactReport> {
+  // The positional loader follows the other field loaders and exposes exact amounts for arithmetic.
+  if (args.length === 6) {
+    const [client, teamId, eventId, day, signal, userId] = args;
+    const report = await loadReconciliation({ client, teamId, eventId, userId }, day, signal);
+    const exact = (value: string | null) => value === null ? null : BigInt(value);
+    return { ...report, lines: report.lines.map(line => ({ ...line, plannedMinor: exact(line.plannedMinor),
+      actualMinor: exact(line.actualMinor), correctionMinor: exact(line.correctionMinor) })) };
+  }
+  const [{ client, userId, teamId, eventId }, eventDay, signal] = args;
   const bearer = await mapRequestBearer(client, userId, signal);
   const { data, error } = await client.rpc('field_reconciliation_report', {
     p_team_id: teamId, p_event_id: eventId, p_event_day: eventDay,

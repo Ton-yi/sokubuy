@@ -29,7 +29,7 @@ import { withFieldRequestDeadline, type FieldOperationsSnapshot, type FieldTaskS
 import { FormalSettlementError, loadFormalSettlement, submitFormalSettlement,
   type FormalCommand, type FormalReport } from '../lib/field-formal-settlement.ts';
 import {
-  exportReconciliation, ledgerBoothLabel, ledgerMetrics, ledgerMoney, ledgerResultLabels, ledgerStatus, ledgerTotal,
+  correctionResultStatus, exportReconciliation, ledgerBoothLabel, ledgerMetrics, ledgerMoney, ledgerResultLabels, ledgerStatus, ledgerTotal,
   loadReconciliation, ReconciliationError, saveReconciliation,
   type LedgerMetric, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
@@ -149,7 +149,7 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
 
   return <article ref={target} className="field-ledger-task" data-focused={focused || undefined}>
     {!hideTitle && <div className="field-ledger-task-title">
-      <div><strong>{line.itemName}</strong>{line.customerName && <small>{line.customerName}</small>}
+      <div><strong>{line.itemName.trim() || '纯摊位任务'}</strong>{line.customerName && <small>{line.customerName}</small>}
         {showBoothName && line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}</div>
       <span>{frozen ? '正式账目' : ledgerStatus(line)}</span>
     </div>}
@@ -255,13 +255,15 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
   const [price, setPrice] = useState(String(initial.unitPriceMinor ?? ''));
   const [note, setNote] = useState(initial.note ?? '');
   const [cancelled, setCancelled] = useState(initial.resultStatus === 'cancelled');
+  const [markPartial, setMarkPartial] = useState(initial.resultStatus === 'partial');
+  const count = fieldInteger(quantity, 1_000_000);
+  const resultStatus = correctionResultStatus(line, count, markPartial);
   const [error, setError] = useState('');
   const changed = original.purchaseId !== base.purchaseId || original.reviewRevision !== base.reviewRevision;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || changed) return;
-    const count = fieldInteger(quantity, 1_000_000);
     const unitPriceMinor = price.trim() ? fieldInteger(price) : null;
     if (count === null || (price.trim() && unitPriceMinor === null)
       || (unitPriceMinor !== null && !Number.isSafeInteger(count * unitPriceMinor))) {
@@ -269,7 +271,8 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
       return;
     }
     setError('');
-    void onSave({ ...original, type: 'propose', quantity: count, unitPriceMinor, note, cancelled: count === 0 && cancelled });
+    void onSave({ ...original, type: 'propose', quantity: count, unitPriceMinor, note, cancelled: count === 0 && cancelled,
+      ...(resultStatus && { resultStatus }) });
   }
 
   return <form className="live-field-form field-ledger-editor" onSubmit={submit}>
@@ -279,7 +282,9 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
       <label>{line.boothExpenseId ? '摊位费用（日元）' : line.boothPricing ? '分摊单价（日元）' : '实际单价（日元）'}<input inputMode="numeric" placeholder="未知可留空" value={price}
         onChange={event => setPrice(event.target.value)} disabled={busy || changed} /></label>
     </div>
-    {fieldInteger(quantity) === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
+    {resultStatus && <label className="live-field-inline"><input type="checkbox" checked={markPartial}
+      onChange={event => setMarkPartial(event.target.checked)} disabled={busy || changed} />标记为少货</label>}
+    {count === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
       onChange={event => setCancelled(event.target.checked)} disabled={busy || changed} />取消这项购买</label>}
     <label>补正说明<textarea value={note} onChange={event => setNote(event.target.value)} rows={2}
       maxLength={2000} disabled={busy || changed} /></label>
@@ -695,7 +700,7 @@ const anomalyTones: Record<ReconciliationAnomalyKind, RecTone> = {
   pending_allocation: 'warn', pending_correction: 'warn', pending_price: 'warn', pending_review: 'accent',
   shortage: 'warn', overbuy: 'accent', diff: 'warn', unrecorded: 'muted',
 };
-const resultShortLabels: Partial<Record<string, string>> = { unavailable: '无货', cancelled: '取消' };
+const resultShortLabels: Partial<Record<string, string>> = { partial: '少货', unavailable: '无货', cancelled: '取消' };
 
 function RecDelta({ value }: { value: bigint | null }) {
   if (value === null || value === 0n) return null;
@@ -731,10 +736,10 @@ function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onCo
   return <div className="field-rec-row" role="listitem" ref={focusRef} tabIndex={focusRef ? -1 : undefined}
     data-chat-focused={item.focused || undefined} data-out-of-scope={item.outOfScope || undefined} data-tone={item.status.tone}>
     <button type="button" className="field-rec-row__main" onClick={event => onOpen(item.target, event.currentTarget)}
-      aria-label={`${item.boothCode} ${item.itemName}，${customer}，${item.status.label}`}>
+      aria-label={`${item.boothCode} ${item.itemName.trim() || '纯摊位任务'}，${customer}，${item.status.label}`}>
       <span className="field-rec-row__line">
         {mode === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{item.boothCode || '—'}</span>}
-        <strong className="field-rec-row__name">{item.itemName}</strong>
+        <strong className="field-rec-row__name">{item.itemName.trim() || '纯摊位任务'}</strong>
         {mode === 'booth' && <span className="field-rec-chip" data-tone={item.unallocated || !item.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
         <span className="field-rec-status" data-tone={item.status.tone}>{item.status.label}</span>
       </span>
@@ -747,7 +752,7 @@ function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onCo
     {mode === 'customer' && item.boothInfoUrl && <BoothInfoLink url={item.boothInfoUrl} label={item.boothName ?? item.boothCode}
       className="field-rec-row__link" />}
     {item.confirmable && item.line && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
-      aria-busy={confirming || undefined} aria-label={`${action}：${item.boothCode} ${item.itemName}`}
+      aria-busy={confirming || undefined} aria-label={`${action}：${item.boothCode} ${item.itemName.trim() || '纯摊位任务'}`}
       onClick={event => {
         event.stopPropagation();
         if (item.line) onConfirm(item.line);
@@ -931,7 +936,7 @@ function ScopedMobileReconciliationPanel({
     groupable.push(reconciliationGroupItemFromFieldItem({
       id: item.key, item, eventDay, venueName: row.venueName ?? '', hallName: row.hallName, boothCode: row.boothCode,
       boothName: item.boothName, boothInfoUrl, customerName: row.customerName,
-      quantityRequested: row.quantityRequested, referenceUnitPriceMinor, quantityActual: item.quantityActual, actualMinor, recorded,
+      quantityRequested: row.quantityRequested, referenceUnitPriceMinor, quantityActual: item.quantityActual, resultStatus: purchase?.resultStatus, actualMinor, recorded,
       pendingPrice, pendingReview: !frozen && Boolean(line?.purchaseId && !line.recorderId && !line.proposal),
       pendingCorrection: !frozen && Boolean(line?.proposal), pendingAllocation,
       comparisonKind: comparisonKinds.get(row.taskId) ?? 'pending', frozen,
@@ -1395,7 +1400,7 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
         </button>}
         {location && <small className="field-rec-single__loc">{location}</small>}
         <div className="field-rec-single__item">
-          <strong>{line.itemName}</strong>
+          <strong>{line.itemName.trim() || '纯摊位任务'}</strong>
           <span className="field-rec-chip" data-tone={line.unallocatedItemId || !line.customerName?.trim() ? 'warn' : undefined}>{customer}</span>
           <span className="field-rec-status" data-tone={statusTones[status] ?? 'muted'}>{status}</span>
         </div>

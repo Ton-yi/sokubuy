@@ -60,6 +60,7 @@ export type ReconciliationGroupableItem<T = unknown> = {
   deltaMinor?: bigint | number | string | null;
   quantityRequested?: number | null;
   quantityActual?: number | null;
+  resultStatus?: ReconciliationLine['resultStatus'];
   recorded: boolean;
   /** Whether the line is still unsettled/unconfirmed (for overview pending metric). */
   isPending?: boolean;
@@ -251,6 +252,7 @@ export function reconciliationGroupItemFromLedgerLine(
     deltaMinor: line.correctionMinor,
     quantityRequested: line.boothExpenseId || line.unallocatedItemId ? null : line.quantityRequested,
     quantityActual: line.boothExpenseId ? null : effectiveQty,
+    resultStatus: line.proposal?.resultStatus ?? line.resultStatus,
     recorded: Boolean(line.purchaseId || line.unallocatedItemId || line.boothExpenseId),
     isPending: status !== '已核对' && status !== '已结算',
     pendingPrice: desktopLedgerMatchesQueue(line, 'price', formal),
@@ -284,6 +286,7 @@ export type FieldGroupItemInput<T> = {
   quantityRequested: number | null;
   referenceUnitPriceMinor: number | null;
   quantityActual: number | null;
+  resultStatus?: ReconciliationLine['resultStatus'];
   actualMinor: number | string | bigint | null;
   recorded: boolean;
   pendingPrice?: boolean;
@@ -326,6 +329,7 @@ export function reconciliationGroupItemFromFieldItem<T>(
     actualMinor: input.actualMinor,
     quantityRequested: input.quantityRequested,
     quantityActual: input.quantityActual,
+    resultStatus: input.resultStatus,
     recorded: input.recorded,
     isPending,
     pendingPrice,
@@ -481,14 +485,36 @@ function computeAnomalies(counts: {
   return { anomalies, anomalyPriority: priority, primaryAnomalyLabel: primaryLabel };
 }
 
+type TaskComparison = Pick<ReconciliationGroupableItem, 'id' | 'boothCode' | 'boothName' | 'hallName' | 'customerName'
+  | 'quantityActual' | 'quantityRequested' | 'plannedMinor' | 'actualMinor' | 'resultStatus'> & {
+  kind: 'task'; itemName: string; plannedUnitMinor: number | null; actualUnitMinor: number | null;
+  pendingAllocation: boolean | ReconciliationGroupedPendingAllocation; confirmed: boolean; hasCorrection: boolean;
+};
+
+function groupableTask(row: TaskComparison): ReconciliationGroupableItem<TaskComparison> {
+  const { pendingAllocation, ...fields } = row;
+  const recorded = !pendingAllocation && row.quantityActual != null;
+  return { ...fields, item: row, eventDay: null, venueName: null, recorded,
+    pendingAllocation: pendingAllocation === true
+      ? { groupKey: row.id, candidateCount: 1, productAmountMinor: null } : pendingAllocation || null,
+    pendingPrice: recorded && row.actualMinor === null && (row.quantityActual ?? 0) > 0, pendingReview: recorded && !row.confirmed,
+    pendingCorrection: row.hasCorrection, comparisonKind: row.quantityActual == null ? 'pending'
+      : row.quantityRequested !== row.quantityActual || row.plannedUnitMinor !== row.actualUnitMinor ? 'diff' : 'identical' };
+}
+
+export function groupReconciliationItems<T>(items: readonly ReconciliationGroupableItem<T>[], groupBy: ReconciliationGroupBy,
+  options?: { sortAnomaliesFirst?: boolean }): ReconciliationGroup<T>[];
+export function groupReconciliationItems(items: readonly TaskComparison[], groupBy: ReconciliationGroupBy,
+  options?: { sortAnomaliesFirst?: boolean }): ReconciliationGroup<TaskComparison>[];
 export function groupReconciliationItems<T>(
-  items: readonly ReconciliationGroupableItem<T>[],
+  items: readonly (ReconciliationGroupableItem<T> | TaskComparison)[],
   groupBy: ReconciliationGroupBy,
   options?: { sortAnomaliesFirst?: boolean },
-): ReconciliationGroup<T>[] {
-  const buckets = new Map<string, ReconciliationGroupableItem<T>[]>();
+): ReconciliationGroup<T | TaskComparison>[] {
+  const buckets = new Map<string, ReconciliationGroupableItem<T | TaskComparison>[]>();
 
-  for (const entry of items) {
+  for (const row of items) {
+    const entry = 'item' in row ? row : groupableTask(row);
     const key = groupBy === 'booth'
       ? reconciliationBoothGroupKey(entry)
       : comparisonCustomerKey(entry.customerName);
@@ -497,7 +523,7 @@ export function groupReconciliationItems<T>(
     else buckets.set(key, [entry]);
   }
 
-  const groups: ReconciliationGroup<T>[] = [];
+  const groups: ReconciliationGroup<T | TaskComparison>[] = [];
   for (const [key, bucket] of buckets) {
     const first = bucket[0];
     const financials = aggregateFinancials(bucket);
@@ -522,8 +548,8 @@ export function groupReconciliationItems<T>(
       if (entry.comparisonKind === 'diff') diffCount++;
 
       const qtyDiff = reconciliationQuantityDiffKind(entry.quantityRequested, entry.quantityActual);
-      if (qtyDiff === 'shortage' || qtyDiff === 'zero') shortageCount++;
-      else if (qtyDiff === 'overbuy') overbuyCount++;
+      if (qtyDiff === 'shortage' || qtyDiff === 'zero' || entry.resultStatus === 'partial') shortageCount++;
+      if (qtyDiff === 'overbuy') overbuyCount++;
     }
 
     const pendingAllocationCount = pendingAllocKeys.size;
@@ -578,7 +604,7 @@ export function groupReconciliationItems<T>(
     });
   }
 
-  const compareNatural = (a: ReconciliationGroup<T>, b: ReconciliationGroup<T>): number => {
+  const compareNatural = (a: ReconciliationGroup, b: ReconciliationGroup): number => {
     if (groupBy === 'customer') {
       const aUnassigned = a.key === UNASSIGNED_CUSTOMER_KEY;
       const bUnassigned = b.key === UNASSIGNED_CUSTOMER_KEY;

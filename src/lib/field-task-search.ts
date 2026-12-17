@@ -110,7 +110,9 @@ function boothPurchaseResult(group: SearchableBooth, states: ReadonlyMap<string,
     const result = rowPurchaseResult(row, state);
     if (!state?.purchase || memberAwaitsAllocation(state) || result === 'cancelled') return result;
     const bought = state.purchase.quantity;
-    return bought === 0 ? 'unavailable' : bought < row.quantityRequested ? 'partial' : 'purchased';
+    if (bought === 0) return 'unavailable';
+    return bought < row.quantityRequested || state.purchase.resultStatus === 'partial' || state.boothPurchase?.outcome === 'partial'
+      ? 'partial' : 'purchased';
   });
   if (!results.length || results.includes('not_recorded')) return 'not_recorded';
   if (results.every(result => result === 'cancelled')) return 'cancelled';

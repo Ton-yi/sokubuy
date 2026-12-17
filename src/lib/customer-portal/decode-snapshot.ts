@@ -343,7 +343,7 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
       || typeof task.hallName !== 'string'
       || typeof task.boothCode !== 'string'
       || (task.boothName !== null && typeof task.boothName !== 'string')
-      || typeof task.itemName !== 'string' || !task.itemName.trim()
+      || typeof task.itemName !== 'string'
       || !isSnapshotQuantity(task.quantityRequested)
       || typeof task.unitLabel !== 'string'
       || !isNullableMinor(task.referenceUnitPriceMinor)
@@ -399,7 +399,8 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
         || !isNullableMinor(rawPurchase.unitPriceMinor)
         || !isNullableMinor(rawPurchase.amountMinor)
         || !PURCHASE_RESULTS.has(rawPurchase.resultStatus as CustomerPortalPurchase['resultStatus'])
-        || !isTimestamp(rawPurchase.recordedAt)) {
+        || (task.itemName.trim() && rawPurchase.recordedAt === undefined)
+        || (rawPurchase.recordedAt !== undefined && !isTimestamp(rawPurchase.recordedAt))) {
         throw new Error(message);
       }
       purchase = {

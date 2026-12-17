@@ -33,6 +33,7 @@ import './booth-management-editor.css';
 type Props = {
   priorityMode?: EventPriorityMode;
   aiBoothNoteEnabled?: boolean;
+  requireTaskProducts?: boolean;
   scope: TaskManagementScope;
   tasks: readonly ManagedTask[];
   halls?: readonly TaskEntryHall[];
@@ -114,7 +115,7 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   };
 }
 
-function evaluateChanges({ base, values }: Editing, revision: string, priorityMode: EventPriorityMode): ChangesResult {
+function evaluateChanges({ base, values }: Editing, revision: string, priorityMode: EventPriorityMode, requireTaskProducts: boolean): ChangesResult {
   const before = base.values;
   const draft: BoothManagementDraft = { boothId: base.tasks[0].row.eventBoothId, expectedEventRevision: revision };
   try {
@@ -155,7 +156,7 @@ function evaluateChanges({ base, values }: Editing, revision: string, priorityMo
     const previousCustomer = before.customers[customerKey];
     let patch: BoothManagementItem;
     try {
-      patch = { taskId: row.taskId, version: state.version, ...managedProductChanges(row, original, item) };
+      patch = { taskId: row.taskId, version: state.version, ...managedProductChanges(row, original, item, requireTaskProducts) };
     } catch (cause) {
       return { invalid: cause instanceof Error ? cause.message : '请核对任务资料。', invalidTaskId: row.taskId };
     }
@@ -208,7 +209,8 @@ function formatPriceLine(item: ItemValues): string {
   return `${priceRaw} × ${qtyDisplay}`;
 }
 
-function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProducts, lockedDays, onToggle, onChange, onOpenTask, onDelete, navigationDisabled }: {
+function ItemEditor({ requireTaskProducts, scope, task, item, writable, dirty, expanded, existingProducts, lockedDays, onToggle, onChange, onOpenTask, onDelete, navigationDisabled }: {
+  requireTaskProducts: boolean;
   scope: TaskManagementScope;
   lockedDays?: readonly (string | null)[];
   task: ManagedTask;
@@ -228,7 +230,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProd
   const noteDisabled = !writable || !!state.settlementFrozen;
   const taskStatus = managedTaskStatus(task);
   const bodyId = `booth-edit-item-body-${row.taskId}`;
-  const displayName = item.itemName || row.itemName;
+  const displayName = item.itemName.trim() || '纯摊位任务';
   return <fieldset className="booth-edit-item" data-task-id={row.taskId}>
     <div className="booth-edit-item-bar">
       <button type="button" className="booth-edit-item-summary" aria-expanded={expanded} aria-controls={bodyId} onClick={onToggle}>
@@ -247,14 +249,14 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProd
     </div>
     {expanded && <div className="booth-edit-item-body" id={bodyId}>
       {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? '结算保护中' : '已有购买结果'}，需求资料已锁定。</p>}
-      <ManagedProductFields scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} existingProducts={existingProducts} onChange={onChange} />
+      <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} existingProducts={existingProducts} onChange={onChange} />
       {classifyTasksForDeletion([task], lockedDays).canDeleteAll && <Button variant="danger" size="sm" disabled={navigationDisabled} onClick={onDelete}>删除此需求…</Button>}
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </div>}
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, scope, tasks, halls, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, requireTaskProducts = true, scope, tasks, halls, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
   const circleInputId = useId();
   const notesId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
@@ -321,7 +323,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   let invalidCustomerGroupId: string | undefined;
   let invalidBoothUrl = false;
   if (editing) {
-    const result = evaluateChanges({ ...editing, values: { ...values, syncBoothToEventDays } }, revision, priorityMode);
+    const result = evaluateChanges({ ...editing, values: { ...values, syncBoothToEventDays } }, revision, priorityMode, requireTaskProducts);
     draft = result.draft;
     invalid = result.invalid ?? '';
     invalidTaskId = result.invalidTaskId;
@@ -591,7 +593,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         setBoothNoteExpanded(true);
       }
     }
-    if (payload.products.length > 0 && onAiAddDemands) {
+    if ((payload.products.length > 0 || !requireTaskProducts) && onAiAddDemands) {
       if (!dirty && !changed) {
         onAiApplied?.();
         forwardAiDemands(payload, false);
@@ -637,7 +639,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     </header>
     {canEdit && (
       <TweetAiAutofillPanel
-        aiBoothNoteEnabled={aiBoothNoteEnabled}
+        aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts}
         client={scope.client}
         scope={{ kind: 'member', teamId: scope.teamId, eventId: scope.eventId }}
         initialTweetUrl={aiInitialUrl}
@@ -660,7 +662,9 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     {pendingAiDemands && onAiAddDemands && (
       <div className="booth-edit-ai-handoff" role="status">
         <p>
-          {pendingAiDemands.metadataSaved
+          {!pendingAiDemands.payload.products.length
+            ? '未选择商品，可将摊位资料带入「添加任务」创建纯摊位任务。'
+            : pendingAiDemands.metadataSaved
             ? `摊位资料已保存，可将已确认的 ${pendingAiDemands.payload.products.length} 项商品直接带入「添加任务」。`
             : `已带入摊位资料草稿；另确认了 ${pendingAiDemands.payload.products.length} 项商品，可先保存修改后再带入「添加任务」。`}
         </p>
@@ -811,7 +815,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
           const item = values.items[task.row.taskId];
           const original = base.values.items[task.row.taskId];
           const dirtyItem = itemIsDirty(item, original) || invalidTaskId === task.row.taskId;
-          return <ItemEditor key={task.row.taskId} scope={scope} task={task} item={item}
+          return <ItemEditor requireTaskProducts={requireTaskProducts} key={task.row.taskId} scope={scope} task={task} item={item}
             onDelete={() => onDelete([task])} writable={!inputsDisabled} dirty={dirtyItem}
             expanded={expandedTaskIds.has(task.row.taskId)}
             existingProducts={existingProductsByTaskId.get(task.row.taskId) ?? []}

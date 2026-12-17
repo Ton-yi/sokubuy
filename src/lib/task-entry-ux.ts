@@ -182,6 +182,7 @@ export function summarizeTaskEntryProducts(
 ): TaskEntryProductSummary {
   let namedCount = 0;
   let totalExact = 0n;
+  let pricedCount = 0;
   let unknownPriceCount = 0;
   for (const product of products) {
     if (product.name.trim()) namedCount += 1;
@@ -191,13 +192,14 @@ export function summarizeTaskEntryProducts(
       continue;
     }
     const qty = parsePositiveQuantity(product.quantity);
+    pricedCount++;
     totalExact += BigInt(price) * BigInt(qty);
   }
   const totalOverflow = totalExact > BigInt(Number.MAX_SAFE_INTEGER);
   return {
     itemCount: products.length,
     namedCount,
-    knownTotalMinor: totalOverflow ? null : Number(totalExact),
+    knownTotalMinor: totalOverflow || pricedCount === 0 ? null : Number(totalExact),
     totalOverflow,
     unknownPriceCount,
   };

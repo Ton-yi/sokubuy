@@ -100,6 +100,7 @@ function Quantity({ line }: { line: ReconciliationLine }) {
   return <span className="field-rec-qty" data-diff={kind} aria-label={`原需 ${line.quantityRequested}，实买 ${actual ?? '待录'}`}>
     <b className="ui-mono">{line.quantityRequested}</b><span aria-hidden="true">→</span>
     <b className={actual === null ? undefined : 'ui-mono'}>{actual ?? '待录'}</b>
+    {(line.proposal?.resultStatus ?? line.resultStatus) === 'partial' && <small>少货</small>}
   </span>;
 }
 
@@ -113,10 +114,10 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
   const action = line.proposal ? '确认补正' : '确认记录';
   return <div className="field-rec-row mobile-recon-row" role="listitem" data-tone={statusTones[status]} data-open={open || undefined}>
     <button type="button" className="field-rec-row__main" aria-haspopup="dialog"
-      aria-label={`${line.boothCode || '未定位摊位'} ${line.itemName}，${customer}，${status}`} onClick={onOpen}>
+      aria-label={`${line.boothCode || '未定位摊位'} ${line.itemName.trim() || '纯摊位任务'}，${customer}，${status}`} onClick={onOpen}>
       <span className="field-rec-row__line">
         {groupBy === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{line.boothCode || '—'}</span>}
-        <strong className="field-rec-row__name">{line.itemName}</strong>
+        <strong className="field-rec-row__name">{line.itemName.trim() || '纯摊位任务'}</strong>
         {groupBy === 'booth' && <span className="field-rec-chip"
           data-tone={line.unallocatedItemId || !line.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
         <span className="field-rec-status" data-tone={statusTones[status]}>{status}</span>
@@ -131,7 +132,7 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
     {groupBy === 'customer' && line.boothInfoUrl && <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode}
       className="field-rec-row__link" />}
     {confirmable && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
-      aria-busy={confirming || undefined} aria-label={`${action}：${line.boothCode} ${line.itemName}`}
+      aria-busy={confirming || undefined} aria-label={`${action}：${line.boothCode} ${line.itemName.trim() || '纯摊位任务'}`}
       onClick={event => { event.stopPropagation(); onConfirm(); }}>{confirming ? '…' : '确认'}</button>}
     {error && <p className="field-rec-row__error" role="alert">
       <span>{error}</span>

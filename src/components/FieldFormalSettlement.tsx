@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, CircleCheck, Clock3, LockKeyhole } from 'lucide-react';
-import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
+import { correctionResultStatus, ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import {
   formalDayLabel, formalTime, formalVersionLabels, signedFormalMoney,
   type FormalCommand, type FormalDay, type FormalProposal, type FormalReport,
@@ -74,7 +74,7 @@ export function PendingFormalProposals({ report, busy, onSubmit, taskId }: Pick<
       const review = confirming?.id === proposal.id ? confirming : undefined;
       return <article key={proposal.id}>
         <div className="field-formal-proposal-heading">
-          <strong className="field-ledger-circle-name">{item ? `${ledgerBoothLabel(item)} · ${item.itemName}`
+          <strong className="field-ledger-circle-name">{item ? `${ledgerBoothLabel(item)} · ${item.itemName.trim() || '纯摊位任务'}`
             : proposal.kind === 'transfer' ? '跨日移账' : '账目更正'}</strong>
           <span>{proposal.status === 'stale' ? '版本已更新' : '待处理'}</span>
         </div>
@@ -185,6 +185,7 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
   const [quantity, setQuantity] = useState(String(line.quantity ?? ''));
   const [price, setPrice] = useState(String(line.unitPriceMinor ?? ''));
   const [cancelled, setCancelled] = useState(line.resultStatus === 'cancelled');
+  const [markPartial, setMarkPartial] = useState(line.resultStatus === 'partial');
   const [reason, setReason] = useState('');
   const [targetDay, setTargetDay] = useState('');
   const [correctedBooth, setCorrectedBooth] = useState(line.boothCode);
@@ -197,7 +198,8 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
   const count = fieldInteger(quantity, 1_000_000);
   const unitPriceMinor = count === 0 || !price.trim() ? null : fieldInteger(price);
   const boothChanged = correctedBooth.trim() !== line.boothCode;
-  const changed = boothChanged || count !== line.quantity ||
+  const resultStatus = correctionResultStatus(line, count, markPartial);
+  const changed = boothChanged || count !== line.quantity || (resultStatus !== undefined && resultStatus !== line.resultStatus) ||
     (count === 0 ? cancelled !== (line.resultStatus === 'cancelled') : unitPriceMinor !== line.unitPriceMinor);
   const amount = count === null || (count > 0 && unitPriceMinor === null) ? null : BigInt(count) * BigInt(unitPriceMinor ?? 0);
 
@@ -220,6 +222,7 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
         return;
       }
       command = { ...base, type: 'propose', quantity: count, unitPriceMinor, cancelled: count === 0 && cancelled,
+        ...(resultStatus && { resultStatus }),
         ...(boothChanged ? { boothCode: correctedBooth.trim() } : {}) };
     }
     if (await onSubmit(command)) {
@@ -234,12 +237,15 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
     {canChangeLocation && transferDays.length > 0 && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing('transfer')}>申请移至另一天</button>}
   </div>;
   return <form className="live-field-form field-ledger-editor" onSubmit={submit}>
+    {line.resultStatus === 'partial' && <span className="field-ledger-caption">少货</span>}
     {editing === 'correction' ? <>
       {canChangeLocation && <label>更正后摊位号<input value={correctedBooth} maxLength={80} onChange={event => setCorrectedBooth(event.target.value)} disabled={busy} required /></label>}
       <div className="field-entry-grid">
         {!line.boothExpenseId && <label>更正后实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)} disabled={busy} required /></label>}
         <label>{line.boothExpenseId ? '更正后摊位费用（日元）' : line.boothPricing ? '更正后分摊单价（日元）' : '更正后实际单价（日元）'}<input inputMode="numeric" value={price} onChange={event => setPrice(event.target.value)} disabled={busy || count === 0} required={count !== 0} /></label>
       </div>
+      {resultStatus && <label className="live-field-inline"><input type="checkbox" checked={markPartial}
+        onChange={event => setMarkPartial(event.target.checked)} disabled={busy} />标记为少货</label>}
       {count === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
         onChange={event => setCancelled(event.target.checked)} disabled={busy} />将结果记为取消</label>}
       {amount !== null && line.actualMinor !== null && <p className="field-ledger-caption">

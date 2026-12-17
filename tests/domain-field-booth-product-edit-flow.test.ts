@@ -522,17 +522,21 @@ test('persisted local purchase drafts migrate legacy split keys by summing count
   assert.deepEqual(submittedPartial.products, [{ key: mergedKey, quantity: 2, actualUnitPriceMinor: null }]);
   assert.equal(submittedPartial.amountMinor, 1100);
 
-  const unanimousDraft = migrateBoothPurchaseInput({
-    outcome: 'partial',
+  const unanimousInput = {
+    outcome: 'purchased' as const,
     amount: '2200',
-    amountSource: 'products',
+    amountSource: 'products' as const,
     note: '',
     counts: { [mergedKey]: '2', [legacyUnpricedKey]: '2' },
     unitPrices: { [mergedKey]: '550', [legacyUnpricedKey]: '550' },
     images: [],
     versions: { A: '1', B: '1' },
-  }, merged);
+  };
+  const unanimousDraft = migrateBoothPurchaseInput(unanimousInput, merged);
   assert.equal(unanimousDraft.outcome, 'purchased');
+  const manualPartial = migrateBoothPurchaseInput({ ...unanimousInput, outcome: 'partial' }, merged);
+  assert.equal(manualPartial.outcome, 'partial');
+  assert.equal(boothPurchaseSubmission(manualPartial, merged).amountMinor, 2200);
   assert.equal(unanimousDraft.counts[mergedKey], '4');
   assert.equal(unanimousDraft.unitPrices?.[mergedKey], '550');
   assert.equal(unanimousDraft.amountSource, 'products');

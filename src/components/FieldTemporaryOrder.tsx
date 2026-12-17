@@ -153,7 +153,7 @@ export default function FieldTemporaryOrder({
   joinedBooths,
   busy,
   canManageEvent = false,
-  aiBoothNoteEnabled = false,
+  aiBoothNoteEnabled = false, requireTaskProducts = true,
   revision,
   boothMetaIndex,
   authoritativeBoothIds,
@@ -174,6 +174,7 @@ export default function FieldTemporaryOrder({
   busy: boolean;
   canManageEvent?: boolean;
   aiBoothNoteEnabled?: boolean;
+  requireTaskProducts?: boolean;
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
   /** Latest event snapshot revision already loaded by the parent field view. */
   revision?: string;
@@ -512,12 +513,13 @@ export default function FieldTemporaryOrder({
       const row = items[index]!;
       const label = items.length > 1 ? `第 ${index + 1} 项商品的` : '';
       const name = row.name.trim();
-      const count = fieldInteger(row.quantity, 1_000_000);
+      const productless = !requireTaskProducts && items.length === 1 && !name;
+      const count = productless ? 1 : fieldInteger(row.quantity, 1_000_000);
       const priceText = row.price.trim();
       const limitText = row.limit.trim();
       const reference = priceText ? fieldInteger(priceText) : null;
       const maximum = limitText ? fieldInteger(limitText) : null;
-      if (!name || !count || (priceText && reference === null) || (limitText && maximum === null)) {
+      if ((!name && !productless) || !count || (priceText && reference === null) || (limitText && maximum === null)) {
         setError(`请填写${label}商品名，并核对金额和数量。`);
         return;
       }
@@ -548,6 +550,7 @@ export default function FieldTemporaryOrder({
           customerName,
           note: noteText,
         };
+
         if (reference !== null) command.referenceUnitPriceMinor = reference;
 
         if (row.images.length) {
@@ -741,7 +744,7 @@ export default function FieldTemporaryOrder({
 
   return <div className="field-temporary-order-shell">
     <TweetAiAutofillPanel
-      aiBoothNoteEnabled={aiBoothNoteEnabled}
+      aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts}
       client={client}
       scope={{ kind: 'member', teamId, eventId }}
       boothContext={aiBoothContext}
@@ -867,9 +870,9 @@ export default function FieldTemporaryOrder({
                   id={nameId}
                   value={item.name}
                   products={boothExistingProducts}
-                  placeholder="输入商品名，可粘贴或拖入商品图"
+                  placeholder={requireTaskProducts || items.length > 1 ? '输入商品名，可粘贴或拖入商品图' : '留空创建纯摊位任务'}
                   maxLength={300}
-                  required
+                  required={requireTaskProducts || items.length > 1}
                   disabled={imagesDisabled}
                   onChange={name => updateItem(item.id, { name })}
                   onSelectProduct={product => updateItem(item.id, {

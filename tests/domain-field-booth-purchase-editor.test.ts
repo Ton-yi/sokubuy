@@ -95,8 +95,11 @@ async function mountEditor(t: TestContext, inputs: Partial<EditorProps>) {
     if (callback) await act(async () => callback(0));
   }
   await render();
+  function queryControl(attribute: string, value: unknown) {
+    return controls.find(item => item[attribute] === value);
+  }
   function control(attribute: string, value: unknown) {
-    const result = controls.find(item => item[attribute] === value);
+    const result = queryControl(attribute, value);
     assert.ok(result, 'Missing control: ' + attribute + '=' + value);
     return result;
   }
@@ -109,7 +112,7 @@ async function mountEditor(t: TestContext, inputs: Partial<EditorProps>) {
     await act(async () => root.render(null));
     await render(changes);
   }
-  return { render, control, click, reopen, storedDraft: () => draftRows.get(props.storageKey) };
+  return { render, control, queryControl, click, reopen, storedDraft: () => draftRows.get(props.storageKey) };
 }
 
 test('resubmitting a rebased rejected purchase checks the outbox even after its last product revision disappears', async t => {
@@ -241,6 +244,91 @@ for (const [entry, outcome] of [['购买备注', 'unavailable'], ['实际使用�
     }
   });
 }
+
+test('productless amount entry keeps the selected outcome and partial does not prompt for actual amount', async t => {
+  const [booth] = groupFieldBoothTodos([{ ...row, itemName: '', quantityRequested: 1, unitLabel: '件', referenceUnitPriceMinor: null }]);
+  const saved: BoothPurchaseDraft[] = [];
+  const { click, control, queryControl, reopen } = await mountEditor(t, {
+    group: booth,
+    onSave: async draft => { saved.push(draft); return true; },
+  });
+  await click('aria-label', '实际使用金额');
+  assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'purchased');
+  assert.equal(control('title', '整摊实付').value, '');
+  await reopen({ intent: 'complete-partial' });
+  assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'partial');
+  assert.equal(queryControl('role', 'dialog'), undefined, 'Choosing partial on a productless booth must not open the actual-amount dialog');
+  await click('className', 'booth-purchase-confirm');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].outcome, 'partial');
+  assert.equal(saved[0].amountMinor, null);
+  assert.equal(saved[0].products[0].quantity, 1);
+});
+
+test('toggling status to partial preserves quantities and submits without forcing actual amount entry', async t => {
+  const saved: BoothPurchaseDraft[] = [];
+  const { click, control, queryControl } = await mountEditor(t, {
+    onSave: async draft => { saved.push(draft); return true; },
+  });
+  assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'purchased');
+  await click('className', 'booth-purchase-status');
+  assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'unavailable');
+  await click('className', 'booth-purchase-status');
+  assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'partial');
+  assert.equal(queryControl('role', 'dialog'), undefined);
+  await click('className', 'booth-purchase-confirm');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].outcome, 'partial');
+  assert.equal(saved[0].amountMinor, 1000);
+  assert.deepEqual(saved[0].products, [{ key, quantity: 2, actualUnitPriceMinor: 500 }]);
+});
+
+test('toggling an unpriced booth to partial confirms without requiring actual amount', async t => {
+  const unpricedRow: CloudDemandTask = { ...row, referenceUnitPriceMinor: null };
+  const [unpricedGroup] = groupFieldBoothTodos([unpricedRow]);
+  const [{ key: unpricedKey }] = fieldBoothProductGroups([unpricedRow]);
+  const savedUnpriced: BoothPurchaseDraft[] = [];
+  const unpriced = await mountEditor(t, {
+    group: unpricedGroup,
+    storageKey: 'editor-test-unpriced-partial',
+    onSave: async draft => { savedUnpriced.push(draft); return true; },
+  });
+  await unpriced.click('className', 'booth-purchase-status');
+  await unpriced.click('className', 'booth-purchase-status');
+  assert.equal(unpriced.control('className', 'booth-purchase-status')['data-outcome'], 'partial');
+  await unpriced.click('className', 'booth-purchase-confirm');
+  assert.equal(savedUnpriced.length, 1);
+  assert.equal(savedUnpriced[0].outcome, 'partial');
+  assert.equal(savedUnpriced[0].amountMinor, null);
+  assert.deepEqual(savedUnpriced[0].products, [{ key: unpricedKey, quantity: 2, actualUnitPriceMinor: null }]);
+});
+
+test('toggling a previously unavailable booth to partial restores quantities and confirms cleanly', async t => {
+  const unavailableStates = new Map([[row.taskId, {
+    taskId: row.taskId, version: '2', executionStatus: 'done' as const, resultStatus: 'unavailable' as const,
+    provisional: null,
+    purchase: { id: 'p-unavail', quantity: 0, unitPriceMinor: 500, amountMinor: 0, resultStatus: 'unavailable' as const, note: '', recordedBy: 'u1', recordedAt: '2026-12-30T01:00:00Z' },
+    boothPurchase: {
+      id: 'r-unavail', outcome: 'unavailable' as const, amountMinor: 0, amountSource: 'products' as const, note: '',
+      pendingAllocation: false, memberPendingAllocation: false,
+      products: [{ key, quantity: 0, requestedQuantity: 2, actualUnitPriceMinor: 500, amountMinor: 0 }],
+    },
+  }]]);
+  const savedReopened: BoothPurchaseDraft[] = [];
+  const reopened = await mountEditor(t, {
+    states: unavailableStates,
+    storageKey: 'editor-test-reopened-unavailable-partial',
+    onSave: async draft => { savedReopened.push(draft); return true; },
+  });
+  assert.equal(reopened.control('className', 'booth-purchase-status')['data-outcome'], 'unavailable');
+  await reopened.click('className', 'booth-purchase-status');
+  assert.equal(reopened.control('className', 'booth-purchase-status')['data-outcome'], 'partial');
+  await reopened.click('className', 'booth-purchase-confirm');
+  assert.equal(savedReopened.length, 1);
+  assert.equal(savedReopened[0].outcome, 'partial');
+  assert.equal(savedReopened[0].amountMinor, 1000);
+  assert.deepEqual(savedReopened[0].products, [{ key, quantity: 2, actualUnitPriceMinor: 500 }]);
+});
 
 test('an explicit status choice after loading cancels the deferred amount outcome', async t => {
   const { click, control, render, storedDraft } = await mountEditor(t, { productEditsReady: false });
