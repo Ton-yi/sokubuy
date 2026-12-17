@@ -153,7 +153,7 @@ export function DialogTabsBar({ className, hideScrollbar = false, ...props }: Di
   return (
     <div
       className={cn(
-        'flex-none overflow-x-auto border-b border-hairline px-5',
+        'flex-none shrink-0 overflow-x-auto overflow-y-hidden overscroll-x-contain [touch-action:pan-x] border-b border-hairline px-5',
         hideScrollbar && hiddenScrollbarClasses,
         className,
       )}

@@ -718,7 +718,10 @@ function createFieldSheetRenderer(
           if (sheet.routePick) addRouteStop(sheet.routePick);
           closeEntry();
         }}>{routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId) ? '已在路线中' : '追加到路线'}</button>}
-      {sheet.kind === 'status' && pageFeedback}
+      {sheet.kind === 'status' && <>
+        {!online && <p className="field-notice" role="status">网络已断开。已读取的任务仍可勾选完成、取消完成或记录购买结果，联网后会同步。</p>}
+        {pageFeedback}
+      </>}
       {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label={syncLabel + '记录'}>
         {failedCount > 0 && <p className="field-notice" role="status">记录已保存在此设备，可继续处理其他任务。</p>}
         {completionEntries.length > 0 && <ul>{completionEntries.map(entry => {
@@ -759,6 +762,7 @@ function createFieldSheetRenderer(
         preferences={preferences} onChange={setPreferences}
         routeArrowStyle={routeArrowStyle} onRouteArrowStyleChange={setRouteArrowStyle}
         client={client} userId={userId}
+        online={online}
         markCommands={markCommands} imagePreload={imagePreload}
         subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
         navigation={navigation}

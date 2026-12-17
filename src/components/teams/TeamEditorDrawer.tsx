@@ -241,7 +241,7 @@ function TeamEditorSession({
 
         <Tabs value={tab} onValueChange={next => { if (isTeamEditorTabId(next)) setTab(next); }} className="flex min-h-0 flex-1 flex-col">
           <DialogTabsBar hideScrollbar className="team-editor-tabs">
-            <TabsList variant="underline" className="border-b-0" aria-label="团队编辑分页">
+            <TabsList variant="underline" className="border-b-0 flex-nowrap" aria-label="团队编辑分页">
               {tabs.map(item => (
                 <TabsTrigger key={item.id} value={item.id}>
                   {item.label}

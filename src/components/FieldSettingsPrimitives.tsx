@@ -41,6 +41,7 @@ export type FieldSettingsProps = {
   onMarkSavingChange?: (saving: boolean) => void;
   markExitGuardRef: MutableRefObject<SettingsExitGuard | null>;
   navigation?: RefObject<HTMLElement | null>;
+  online?: boolean;
 };
 
 export const sideLabels: Record<FieldSide, string> = { left: '左侧', right: '右侧' };

@@ -1,5 +1,12 @@
 import type { FieldDeferralKind } from '../../lib/field-deferrals.ts';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  createFieldOfflineNoticeState,
+  deriveFieldOfflineUi,
+  dismissFieldOfflineToast,
+  setFieldOfflineNetworkStatus,
+  type FieldOfflineNoticeState,
+} from '../../lib/field-offline-notice.ts';
 import { DEFAULT_COMPARISON_FILTERS, type ComparisonFilters } from '../../lib/comparison-filters.ts';
 import { useAppearance } from '../../lib/use-appearance.ts';
 import { type FieldChromeScroll } from '../../lib/field-chrome.ts';
@@ -48,6 +55,13 @@ export function useFieldSessionState(
   const [settleBusy, setSettleBusy] = useState(false);
   const [preparingMark, setPreparingMark] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
+  const [offlineNoticeState, setOfflineNoticeState] = useState<FieldOfflineNoticeState>(() => createFieldOfflineNoticeState(online));
+  useEffect(() => {
+    setOfflineNoticeState(current => setFieldOfflineNetworkStatus(current, online));
+  }, [online]);
+  const dismissOfflineToast = useCallback(() => {
+    setOfflineNoticeState(current => dismissFieldOfflineToast(current));
+  }, []);
   const [tab, setTab] = useState<FieldTab>(() => location.view === 'chat' ? 'chat'
     : location.view === 'deferred' ? 'tasks' : resolveVisibleFieldTab(preferences.nav, preferences.rotate && landscape() ? 'map' : 'tasks'));
   const fieldNavPreference = useRef(preferences.nav);
@@ -60,6 +74,10 @@ export function useFieldSessionState(
   const baseEntry = sheetStack[0];
   const hasStackedOverlay = sheetStack.length > 1;
   const settingsOpen = sheetStack.some(entry => entry.sheet.kind === 'settings');
+  const offlineUi = useMemo(
+    () => deriveFieldOfflineUi(offlineNoticeState, { settingsOpen }),
+    [offlineNoticeState, settingsOpen],
+  );
   const markOpen = sheetStack.some(entry => entry.sheet.kind === 'mark');
   const visibleSheet = useRef(sheet);
   visibleSheet.current = sheet;
@@ -110,7 +128,7 @@ export function useFieldSessionState(
     showCombinedDemand, navigation, settingsOpen, guardSettingsExit, setQuery, settingsExitGuardRef,
     settleBusy, setPreferences, markCommands, settingsSubpage, photoRevision, preparingMark, setNavDialogs,
     navDialogs, setComparisonShareTarget, setPurchaseFilter, setAssignedToMe, setTodoIncompleteFirst,
-    comparisonShareTarget, appearanceTheme,
+    comparisonShareTarget, appearanceTheme, offlineUi, dismissOfflineToast,
   };
 }
 

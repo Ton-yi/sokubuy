@@ -41,6 +41,7 @@ import {
 } from '../lib/tweet-ai-entry-adapters.ts';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import FieldTempBoothPicker from './FieldTempBoothPicker.tsx';
 import type { FieldActivity } from './live-field/FieldSheet.tsx';
 import ProductQuickPresetBar from './ProductQuickPresetBar.tsx';
 import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
@@ -196,25 +197,35 @@ export default function FieldTemporaryOrder({
   getBoothExistingProducts?: (boothId: string) => readonly BoothExistingProduct[];
 }) {
   const formId = useId();
-  const [aiMatchedJoinedId, setAiMatchedJoinedId] = useState<string | null>(null);
-  const booths = useMemo(() => {
-    const joinedByHalf = new Map<string, FieldJoinedBooth>();
+  // Every existing joined booth is selectable through FieldTempBoothPicker, so the AI match no longer gates options.
+  const [, setAiMatchedJoinedId] = useState<string | null>(null);
+  const [boothId, setBoothId] = useState(() => {
+    let halfOf: FieldJoinedBooth | undefined;
     for (const joined of joinedBooths.values()) {
-      for (const half of joined.halves) joinedByHalf.set(half.id, joined);
+      if (joined.code === boothCode) return joined.id;
+      if (!halfOf && joined.halves.some(half => half.code === boothCode)) halfOf = joined;
     }
-    return activity.map.units.flatMap(unit => {
-      const joined = joinedByHalf.get(unit.id);
-      if (!joined) return [{ id: unit.id, code: unit.code }];
-      return (joined.code === boothCode || joined.id === aiMatchedJoinedId) && unit.id === joined.halves[0].id
-        ? [{ id: joined.id, code: joined.code }]
-        : [];
-    });
-  }, [activity.map.units, boothCode, joinedBooths, aiMatchedJoinedId]);
-
-  const [boothId, setBoothId] = useState(() => booths.find(booth => booth.code === boothCode)?.id ?? '');
-  const availableIds = useMemo(() => new Set(booths.map(booth => booth.id)), [booths]);
-  const boothOptions = useMemo(() => booths.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>), [booths]);
+    return halfOf?.id ?? activity.map.units.find(unit => unit.code === boothCode)?.id ?? '';
+  });
+  // Halves of a joined booth are only selectable through the joined booth itself.
+  const occupiedHalfIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const joined of joinedBooths.values()) {
+      ids.add(joined.halves[0].id);
+      ids.add(joined.halves[1].id);
+    }
+    return ids;
+  }, [joinedBooths]);
+  const availableIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const joined of joinedBooths.values()) ids.add(joined.id);
+    for (const unit of activity.map.units) if (!occupiedHalfIds.has(unit.id)) ids.add(unit.id);
+    return ids;
+  }, [activity.map.units, joinedBooths, occupiedHalfIds]);
+  // A half that was joined while the form stayed open is stale: show the reselect notice instead of hitting 23P01.
   const currentBoothId = availableIds.has(boothId) ? boothId : '';
+  // Booth the staged AI booth metadata belongs to; invalidating the input must not drop it.
+  const metaBoothIdRef = useRef(boothId);
   const scope = useMemo(() => ({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const boothWriter = useMemo(() => createBoothManagementWriter(scope), [scope]);
   const quickPresets = useTeamProductQuickPresets(scope);
@@ -454,6 +465,7 @@ export default function FieldTemporaryOrder({
         }
       : null;
 
+    if (targetBoothId) metaBoothIdRef.current = targetBoothId;
     if (targetBoothId && matchInfo) {
       setAiBoothMatchMeta({ boothId: targetBoothId, meta: matchInfo });
     } else {
@@ -742,7 +754,7 @@ export default function FieldTemporaryOrder({
         ? `批量添加 ${items.length} 项到共享待办`
         : '添加到共享待办';
 
-  return <div className="field-temporary-order-shell">
+  return <div className="field-temporary-order-shell" data-field-park-nav="">
     <TweetAiAutofillPanel
       aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts}
       client={client}
@@ -765,13 +777,24 @@ export default function FieldTemporaryOrder({
     {aiNotice && <p className="field-notice" role="status">{aiNotice}</p>}
     <form className="live-field-form field-temporary-order" data-field-sheet-keyboard-first onSubmit={submit}>
       <fieldset disabled={busy || uploading}>
-        <label>摊位 · {activity.hallName}<select value={currentBoothId} onChange={event => {
-          setBoothId(event.target.value);
-          clearPendingBoothMeta();
-          setError('');
-        }} required>
-          <option value="">选择摊位</option>{boothOptions}
-        </select></label>
+        <FieldTempBoothPicker
+          hallName={activity.hallName}
+          units={activity.map.units}
+          joinedBooths={joinedBooths}
+          numbering={activity.map.numbering}
+          boothMetaIndex={boothMetaIndex}
+          value={currentBoothId}
+          disabled={busy || uploading}
+          required
+          onChange={nextBoothId => {
+            setBoothId(nextBoothId);
+            setError('');
+            // Editing the text emits '' first; only committing a different booth discards staged booth metadata.
+            if (!nextBoothId || nextBoothId === metaBoothIdRef.current) return;
+            metaBoothIdRef.current = nextBoothId;
+            clearPendingBoothMeta();
+          }}
+        />
         {boothId && !currentBoothId && <p className="field-notice" role="status">选中的摊位已更新，请重新选择。可从地图打开合摊后追加订单。</p>}
 
         {hasPendingBoothMeta && (

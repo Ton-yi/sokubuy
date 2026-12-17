@@ -4,7 +4,8 @@ set local plpgsql.check_asserts = on;
 create temporary table fixture (
   team uuid default gen_random_uuid(), ev uuid default gen_random_uuid(), owner_id uuid default gen_random_uuid(),
   runner uuid default gen_random_uuid(), lead_id uuid default gen_random_uuid(), hall uuid default gen_random_uuid(),
-  venue uuid default gen_random_uuid(), day date default '2099-07-10', booth uuid, task uuid
+  venue uuid default gen_random_uuid(), day date default '2099-07-10',
+  booth_a uuid, task_a uuid, booth_b uuid, task_b uuid
 ) on commit drop;
 insert into fixture default values;
 grant select on fixture to authenticated;
@@ -43,18 +44,23 @@ begin
   map_id:=(public.apply_activity_map_copy_for_day(f.team,f.ev,f.hall,draft,1,0,gen_random_uuid(),f.day)->>'published_map_id')::uuid;
   reset role;
   assert (select count(*)=5004 from public.event_booths where event_map_id=map_id);
-  select id into strict f.booth from public.event_booths where event_map_id=map_id and cell_key='cell-0' and unit_suffix='a';
+  select id into strict f.booth_a from public.event_booths where event_map_id=map_id and cell_key='cell-0' and unit_suffix='a';
+  select id into strict f.booth_b from public.event_booths where event_map_id=map_id and cell_key='cell-1' and unit_suffix='a';
   set local role authenticated;
-  f.task:=(public.field_command(f.team,f.ev,gen_random_uuid(),jsonb_build_object('type','add','boothId',f.booth,
+  f.task_a:=(public.field_command(f.team,f.ev,gen_random_uuid(),jsonb_build_object('type','add','boothId',f.booth_a,
     'itemName','Stand','customerName','Customer','quantity',1,'unitPriceMinor',500,'note',''))->>'taskId')::uuid;
+  f.task_b:=(public.field_command(f.team,f.ev,gen_random_uuid(),jsonb_build_object('type','add','boothId',f.booth_b,
+    'itemName','Book','customerName','Customer','quantity',1,'unitPriceMinor',600,'note',''))->>'taskId')::uuid;
   reset role;
-  update fixture set booth=f.booth,task=f.task;
+  update fixture set booth_a=f.booth_a,task_a=f.task_a,booth_b=f.booth_b,task_b=f.task_b;
 end $setup$;
 analyze public.event_booths,public.booth_tasks;
 
 create function pg_temp.write_slot(f fixture, command jsonb) returns jsonb language sql as $$
   select public.write_field_booth_deferral(f.team,f.ev,gen_random_uuid(),
-    jsonb_build_object('kind','save','boothId',f.booth,'taskId',f.task,'eventDay',f.day,
+    jsonb_build_object('kind','save','eventDay',f.day,
+      'boothId',case when command->>'deferralKind'='signing' then f.booth_b else f.booth_a end,
+      'taskId',case when command->>'deferralKind'='signing' then f.task_b else f.task_a end,
       'dueAt',(f.day+time '10:00') at time zone 'Asia/Tokyo','leadMinutes',5,
       'messageTemplate','{booth}','audience',jsonb_build_object('kind','self')) || command)
 $$;
@@ -92,6 +98,7 @@ begin
 end $prefs$;
 
 -- case: separate delivery IDs, isolated revisions and terminal outcomes
+savepoint slots;
 do $slots$
 declare f fixture; r jsonb; g jsonb; s jsonb;
 begin
@@ -103,29 +110,31 @@ begin
   end if;
   r:=pg_temp.write_slot(f,'{}');
   g:=r#>'{rows,0}';
-  assert g->>'deferralKind'='general';
+  assert g->>'deferralKind'='general' and g->>'boothId'=f.booth_a::text;
   r:=pg_temp.write_slot(f,'{"deferralKind":"signing"}');
   assert jsonb_array_length(r->'rows')=2;
   select row into strict s from jsonb_array_elements(r->'rows') row where row->>'deferralKind'='signing';
-  assert g->>'deferralId'<>s->>'deferralId';
+  assert s->>'boothId'=f.booth_b::text and g->>'deferralId'<>s->>'deferralId';
   r:=pg_temp.write_slot(f,'{"deferralKind":"signing","revision":"1","signingNote":"new"}');
   assert r->'rows' @> jsonb_build_array(g);
-  assert r->'rows' @> '[{"deferralKind":"signing","revision":"2","signingNote":"new"}]';
+  assert r->'rows' @> jsonb_build_array(s || '{"revision":"2","signingNote":"new"}'::jsonb);
   r:=pg_temp.write_slot(f,'{"kind":"resolve","resolution":"cancelled","revision":"1"}');
-  assert r->'outcomes' @> '[{"deferralKind":"general","resolution":"cancelled"}]';
+  assert r->'outcomes' @> jsonb_build_array(jsonb_build_object('boothId',f.booth_a,'deferralKind','general','resolution','cancelled'));
   assert jsonb_array_length(r->'rows')=1 and r#>>'{rows,0,deferralKind}'='signing';
   perform pg_temp.write_slot(f,'{}');
   r:=pg_temp.write_slot(f,'{"kind":"resolve_complete","deferralKind":"signing","resolution":"signed","revision":"2"}'
-    || jsonb_build_object('taskVersions',jsonb_build_object(f.task::text,
-      (select version::text from public.booth_tasks where id=f.task))));
-  assert r->'outcomes' @> '[{"deferralKind":"signing","resolution":"signed"}]';
+    || jsonb_build_object('taskVersions',jsonb_build_object(f.task_b::text,
+      (select version::text from public.booth_tasks where id=f.task_b))));
+  assert r->'outcomes' @> jsonb_build_array(jsonb_build_object('boothId',f.booth_b,'deferralKind','signing','resolution','signed'));
   assert jsonb_array_length(r->'rows')=1 and r#>>'{rows,0,deferralKind}'='general';
   reset role;
 end $slots$;
+rollback to slots;
 
--- case: cancel both open slots when removing a booth
+-- case: removing one booth cancels its open slot and leaves the other booth unchanged
+savepoint removal;
 do $remove$
-declare f fixture; r jsonb; versions jsonb;
+declare f fixture; r jsonb; versions jsonb; signing jsonb;
 begin
   select * into strict f from fixture;
   set local role authenticated;
@@ -134,14 +143,17 @@ begin
     perform public.update_event_preferences(f.team,f.ev,'{"dualDeferralEnabled":true}');
   end if;
   perform pg_temp.write_slot(f,'{}');
-  perform pg_temp.write_slot(f,'{"deferralKind":"signing"}');
-  select jsonb_build_object(f.task::text,version::text) into strict versions from public.booth_tasks where id=f.task;
-  perform public.execute_field_booth_action(f.team,f.ev,f.owner_id,gen_random_uuid(),f.booth,f.day,versions,'{"type":"remove"}');
+  r:=pg_temp.write_slot(f,'{"deferralKind":"signing"}');
+  select row into strict signing from jsonb_array_elements(r->'rows') row where row->>'boothId'=f.booth_b::text;
+  select jsonb_build_object(f.task_a::text,version::text) into strict versions from public.booth_tasks where id=f.task_a;
+  perform public.execute_field_booth_action(f.team,f.ev,f.owner_id,gen_random_uuid(),f.booth_a,f.day,versions,'{"type":"remove"}');
   r:=public.get_field_booth_deferrals(f.team,f.ev);
-  assert r->'rows'='[]' and jsonb_array_length(r->'outcomes')=2 and r->'outcomes' @>
-    '[{"deferralKind":"signing","resolution":"cancelled"},{"deferralKind":"general","resolution":"cancelled"}]';
+  assert r->'rows'=jsonb_build_array(signing);
+  assert jsonb_array_length(r->'outcomes')=1 and r->'outcomes' @>
+    jsonb_build_array(jsonb_build_object('boothId',f.booth_a,'deferralKind','general','resolution','cancelled'));
   reset role;
 end $remove$;
+rollback to removal;
 
 -- case: two-slot query and indexed watermarks on 5004 booths
 do $perf$
@@ -163,6 +175,9 @@ begin
   r:=public.get_field_booth_deferrals(f.team,f.ev);
   assert clock_timestamp()-started < interval '500 milliseconds';
   assert jsonb_array_length(r->'rows')=2;
+  assert r->'rows' @> jsonb_build_array(
+    jsonb_build_object('boothId',f.booth_a,'deferralKind','general'),
+    jsonb_build_object('boothId',f.booth_b,'deferralKind','signing'));
   assert public.get_field_sync_watermarks(f.team,f.ev)->'deferrals_watermark' is distinct from w->'deferrals_watermark';
   assert (select seq_scan=scans from pg_stat_xact_user_tables where relid='public.event_booths'::regclass);
   reset role;
