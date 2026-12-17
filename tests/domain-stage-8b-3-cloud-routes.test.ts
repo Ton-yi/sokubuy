@@ -486,11 +486,23 @@ test('Part B UI components separate run-mode capsule from draft/editor style con
     appType: 'custom',
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
+    plugins: [{
+      name: 'open-map-nav-dialog-for-ssr',
+      enforce: 'pre',
+      transform(code, id) {
+        if (id.endsWith('/FieldMapNavMenu.tsx')) {
+          return code.replace('const [open, setOpen] = useState(false)', 'const [open, setOpen] = useState(true)');
+        }
+        if (id.endsWith('/FieldNavDialog.tsx')) {
+          return 'export default function Dialog({ children }) { return children; }';
+        }
+      },
+    }],
   });
   try {
     const { default: FieldRouteArrowSettings } = await server.ssrLoadModule('/src/components/FieldRouteArrowSettings.tsx') as typeof import('../src/components/FieldRouteArrowSettings.tsx');
     const { default: FieldRouteEditor } = await server.ssrLoadModule('/src/components/FieldRouteEditor.tsx') as typeof import('../src/components/FieldRouteEditor.tsx');
-    const { default: FieldEventMenu } = await server.ssrLoadModule('/src/components/FieldEventMenu.tsx') as typeof import('../src/components/FieldEventMenu.tsx');
+    const { default: FieldMapNavMenu } = await server.ssrLoadModule('/src/components/FieldMapNavMenu.tsx') as typeof import('../src/components/FieldMapNavMenu.tsx');
     const { default: TeamRoutePermissions } = await server.ssrLoadModule('/src/components/TeamRoutePermissions.tsx') as typeof import('../src/components/TeamRoutePermissions.tsx');
 
     // 1. Run-mode capsule shows preview, visibility pill, personal switch & edit route shortcut without direct style sliders.
@@ -637,13 +649,8 @@ test('Part B UI components separate run-mode capsule from draft/editor style con
     assert.match(lockedEditorMarkup, /class="field-route-editor__style-card"[^>]*inert=""/);
     assert.match(lockedEditorMarkup, /class="[^"]*field-route-editor__list[^"]*"[^>]*inert=""/);
 
-    // 4. FieldEventMenu displays shared/private badges, route duplicate/edit actions, and load errors.
-    const menuMarkup = renderToStaticMarkup(createElement(FieldEventMenu, {
-      open: true,
-      onOpenChange() {},
-      onBack() {},
-      onLog() {},
-      onMapChange() {},
+    // 4. FieldMapNavMenu displays shared/private badges, route duplicate/edit actions, and load errors (moved from FieldEventMenu in Wave 5).
+    const menuMarkup = renderToStaticMarkup(createElement(FieldMapNavMenu, {
       maps: [mapRow],
       selectedMapId: mapId,
       selectedDay: '2026-11-26',
@@ -652,12 +659,14 @@ test('Part B UI components separate run-mode capsule from draft/editor style con
         { ...route, id: deterministicMigrationUuid('priv'), name: '自用路线', visibility: 'private', stops: [{ ...sharedStop, visited: false }] },
       ],
       currentRouteId: route.id,
+      onMapChange() {},
       onRouteSelect() {},
       onRouteDuplicate() {},
       onRouteEdit() {},
       onRouteAdd() {},
       routeError: '路线读取失败，请检查网络。',
       onRouteRetry() {},
+      children: () => null,
     }));
     assert.match(menuMarkup, /data-visibility="shared">共享</);
     assert.match(menuMarkup, /data-visibility="private">私人</);

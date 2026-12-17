@@ -19,6 +19,7 @@ export type EventMapRow = {
   id: string;
   name: string;
   event_day?: string | null;
+  published_booth_count?: number | null;
   template_version_id?: string;
   template_content_hash?: string;
   created_at?: string;
@@ -117,7 +118,7 @@ export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.f
 
 export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal, includeFieldMetadata = false): Promise<EventMapRow[]> {
   const columns = includeFieldMetadata
-    ? 'id,name,event_day,template_version_id,template_content_hash,created_at,event:events(name),hall:halls(id,name,venue:venues(id,name)),template:template_versions(version,template_id)'
+    ? 'id,name,event_day,template_version_id,template_content_hash,created_at,published_booth_count,event:events(name),hall:halls(id,name,venue:venues(id,name)),template:template_versions(version,template_id)'
     : 'id,name,event_day,template_version_id,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)';
   return readCloudRows(async (from, to) => {
     const result = await client.from('event_maps')

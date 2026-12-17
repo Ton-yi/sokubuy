@@ -2,9 +2,11 @@ import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { AtSign, X, type LucideIcon } from 'lucide-react';
 
-export default function FieldMentionToast({ body, sender, title, more, persistent, manualDismiss, dismissLabel, icon: Icon = AtSign, onOpen, onDismiss }: {
+export default function FieldMentionToast({ body, sender, title, more, persistent, manualDismiss, dismissLabel, icon: Icon = AtSign, tone = 'default', onOpen, onDismiss }: {
   body: string; sender?: string; title?: string; more: number; onOpen: () => void; onDismiss: () => void;
   persistent?: boolean; manualDismiss?: boolean; dismissLabel?: string; icon?: LucideIcon;
+  /** `offline` keeps the same shell/animation/swipe but lets CSS apply the danger accent and 2-line wrap. */
+  tone?: 'default' | 'offline';
 }) {
   useNoticeTimeout(manualDismiss ? undefined : true, onDismiss);
   const drag = useRef<{ id: number; x: number; y: number; axis?: 'x' | 'y' }>(undefined);
@@ -35,6 +37,7 @@ export default function FieldMentionToast({ body, sender, title, more, persisten
   }
 
   return <div className="live-field-mention" data-dragging={Boolean(offset)} data-persistent={persistent || undefined}
+    data-tone={tone !== 'default' ? tone : undefined}
     style={offset && { '--mention-x': `${offset.x}px`, '--mention-y': `${offset.y}px` } as CSSProperties}
     onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0) return;

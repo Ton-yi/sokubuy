@@ -1,9 +1,10 @@
 import { useRef } from 'react';
 import {
   BellRing, BookmarkCheck, Clock, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
-  PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, ZoomIn,
+  PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, WifiOff, ZoomIn,
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
+import { FIELD_OFFLINE_TOAST_BODY, FIELD_OFFLINE_TOAST_TITLE } from '../lib/field-offline-notice.ts';
 import {
   FIELD_PURCHASE_SYNC_SECONDS,
   FIELD_TASK_DENSITIES,
@@ -97,7 +98,7 @@ export default function FieldSettingsPanel(props: FieldSettingsProps) {
   );
 }
 
-function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId, markCommands, imagePreload, pushController, onOpenSubpage }: FieldSettingsProps & {
+function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId, markCommands, imagePreload, online, pushController, onOpenSubpage }: FieldSettingsProps & {
   pushController: FieldPushController;
   onOpenSubpage: (next: FieldSettingsSubpage, opener: HTMLButtonElement) => void;
 }) {
@@ -113,6 +114,17 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
   const markSummary = summarizeMarkCommands(personalCount, sharedCount, Boolean(markCommands.error));
 
   return <div className="field-settings-overview">
+    {online === false && (
+      <section className="field-settings-offline-card" role="status" aria-live="polite" aria-label={FIELD_OFFLINE_TOAST_TITLE}>
+        <span className="field-settings-offline-card__icon" aria-hidden="true">
+          <WifiOff size={18} />
+        </span>
+        <div className="field-settings-offline-card__body">
+          <strong>{FIELD_OFFLINE_TOAST_TITLE}</strong>
+          <p>{FIELD_OFFLINE_TOAST_BODY}</p>
+        </div>
+      </section>
+    )}
     <SectionCard title="常用与导航" icon={<SlidersHorizontal size={CARD_ICON} />}>
       <DrillRow id="nav-device" icon={<PanelBottom size={ROW_ICON} />} title="底部菜单与设备操作" summary={navSummary}
         onClick={opener => onOpenSubpage('nav-device', opener)} />

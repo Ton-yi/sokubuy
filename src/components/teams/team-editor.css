@@ -16,6 +16,16 @@
 }
 .team-editor-head { display: grid; gap: 2px; }
 .team-editor-head-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 5-tab bar: horizontal scroll only — the underline indicator must never create a vertical scroll/wobble. */
+.team-editor-tabs {
+  flex-shrink: 0; overflow-x: auto; overflow-y: hidden;
+  overscroll-behavior-x: contain; overscroll-behavior-y: none; touch-action: pan-x;
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.team-editor-tabs::-webkit-scrollbar { display: none; }
+.team-editor-tabs [role='tablist'] { flex-wrap: nowrap; min-width: max-content; }
+.team-editor-tabs [data-variant='underline'] > [aria-hidden='true'] { bottom: 0; }
+.team-editor-tabs [role='tab'] { flex-shrink: 0; white-space: nowrap; }
 .team-editor-tabs .team-editor-tab-dot {
   width: 6px; height: 6px; border-radius: 50%; background: var(--ui-warn-fg);
 }

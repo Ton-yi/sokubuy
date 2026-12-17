@@ -338,6 +338,7 @@ function buildEastHall(): RehearsalHallDefinition {
   };
   const row: EventMapRow = {
     id: REHEARSAL_IDS.mapEastId,
+    published_booth_count: map.units.length,
     name: '東456ホール（1日目）',
     event_day: REHEARSAL_DAY_1,
     template_version_id: REHEARSAL_IDS.templateEastVersionId,
@@ -457,6 +458,7 @@ function buildWestHall(): RehearsalHallDefinition {
   };
   const row: EventMapRow = {
     id: REHEARSAL_IDS.mapWestId,
+    published_booth_count: map.units.length,
     name: '西12ホール（1日目·递增摊位）',
     event_day: REHEARSAL_DAY_1,
     template_version_id: REHEARSAL_IDS.templateWestVersionId,
@@ -2039,6 +2041,7 @@ export function createPrivateRehearsalDataset(pkg: PrivateRehearsal): {
     };
     const row: EventMapRow = {
       id: mapId,
+      published_booth_count: map.units.length,
       name: fixtureHall.hallName,
       event_day: eventDay,
       template_version_id: templateVersionId,

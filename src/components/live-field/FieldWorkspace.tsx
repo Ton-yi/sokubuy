@@ -1,5 +1,5 @@
 import { type CSSProperties } from 'react';
-import { ImageOff, MapPin, Plus, RotateCw, Settings } from 'lucide-react';
+import { ImageOff, MapPin, Plus, RotateCw } from 'lucide-react';
 import { comparisonScopeLabels } from '../../lib/comparison-filters.ts';
 import { eventFieldHash } from '../../lib/event-maps.ts';
 import { moveFieldChromeScroll } from '../../lib/field-chrome.ts';
@@ -123,7 +123,7 @@ export function renderFieldWorkspace(
     errors, capture, recoveryRows, boothEntries, syncLabel, selectedBoothCount, combinedDemand,
     commentSearchError, visibleBooths, priorityMode, selectedDayFrozen, displayedProgress, deferredReminder,
     dismissReminder, activeNav, todoSortRouteOptions, effectiveTodoSortRoute, appliedLiveRoute, mentions,
-    taskNotification, mention,
+    taskNotification, mention, mapProgress, routeProgress: routeProgressMap,
   } = model.list;
   const { openMapBooth, openChatBooth, resolveBoothReference, rememberBoothMentions, openTask } = model.chatActions;
   const {
@@ -131,7 +131,7 @@ export function renderFieldWorkspace(
   } = model.mapActions;
   const { card } = model.boothActions;
   const {
-    routeEditingTasks, hideNavigation, coveredNavigation, topbar, listPanel, pageStatus, pageFeedback,
+    routeEditingTasks, hideNavigation, coveredNavigation, topbar, settingsTrigger, offlineToast, listPanel, pageStatus, pageFeedback,
     queueHasAttention, purchaseSyncButton, eventMenu, queueTitle, selectFromNavigation, mapMenuDisabled,
     routeMenuProps, changeMapFromMenu, showDayWithoutMap, clearListFocus, openFailedComment, openFailedChat,
   } = model.menus;
@@ -200,7 +200,7 @@ export function renderFieldWorkspace(
                 {!eventMenuOpen && !routeDraft && routeVisit?.mode !== 'practice' && !!markHallOptions.length &&
                   <button type="button" className="field-icon-button" aria-label="标记" title="标记"
                     onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={20} aria-hidden="true" /></button>}
-                <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
+                {settingsTrigger}
               </div>
             </header>}</FieldMapHeaderSearch>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
@@ -379,23 +379,11 @@ export function renderFieldWorkspace(
             trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred} onHoldDeferred={sheet ? undefined : holdTasks}
             onNextMap={!sheet && !suppressNextMap && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
           if (sheet || item !== tab) return button();
-          if (item === 'map') return <FieldMapNavMenu key={item}
-            maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
-            eventDays={eventDays} selectableDays={selectableDays} disabled={mapMenuDisabled}
-            {...routeMenuProps}
-            activeRoute={routeVisit ? {
-              name: routeVisit.route.name,
-              practice: routeVisit.mode === 'practice',
-              onStop: stopRoute,
-              stopDisabled: busy || batchBusy,
-            } : undefined}
-            onMapChange={changeMapFromMenu} onDayWithoutMap={showDayWithoutMap}
-            onHold={trigger === 'hold' ? toggleDeferred : undefined}
-            onOpen={() => {
-              setEventMenuOpen(false);
-              if (mapSearch) closeMapSearch();
-              setChromeHidden(false);
-            }}>{(openMenu, menuOpen) => button(openMenu, menuOpen)}</FieldMapNavMenu>;
+          if (item === 'map') return <FieldMapNavMenu key={item} maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
+            eventDays={eventDays} selectableDays={selectableDays} disabled={mapMenuDisabled} mapProgress={mapProgress} routeProgress={routeProgressMap}
+            {...routeMenuProps} activeRoute={routeVisit ? { name: routeVisit.route.name, practice: routeVisit.mode === 'practice', onStop: stopRoute, stopDisabled: busy || batchBusy } : undefined}
+            onMapChange={changeMapFromMenu} onDayWithoutMap={showDayWithoutMap} onHold={trigger === 'hold' ? toggleDeferred : undefined}
+            onOpen={() => { setEventMenuOpen(false); if (mapSearch) closeMapSearch(); setChromeHidden(false); }}>{(openMenu, menuOpen) => button(openMenu, menuOpen)}</FieldMapNavMenu>;
           if (!listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
             statusFilter={purchaseFilter}
@@ -485,7 +473,8 @@ export function renderFieldWorkspace(
           else proceed();
         }}
         onDismiss={() => dismissReminder(mention.id)} />}
-    {!sheet && !markNotice && !taskNotification && !mention && imageFailureId && imageFailureId !== dismissedImageFailure &&
+    {!markNotice && !taskNotification && !mention && offlineToast}
+    {!sheet && !markNotice && !taskNotification && !mention && !offlineToast && imageFailureId && imageFailureId !== dismissedImageFailure &&
       <FieldMentionToast key={imageFailureId} title="图片发送失败" body="查看并重试" more={0} icon={ImageOff}
         persistent dismissLabel="关闭图片发送提醒" onDismiss={() => setDismissedImageFailure(imageFailureId)}
         onOpen={() => {

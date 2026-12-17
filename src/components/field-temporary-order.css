@@ -170,3 +170,145 @@
   .field-temp-cap-toggle, .field-temp-cap-expand, .field-temp-upload-btn,
   .field-temp-customer-chip, .field-temporary-product .booth-product-combo__input { transition: none; }
 }
+
+/* Booth picker: searchable combobox. Desktop drops an inline listbox; phones dock the same input
+   to the top of the visual viewport with the candidates filling the space above the keyboard. */
+.field-temp-booth-picker { position: relative; display: grid; gap: 8px; min-width: 0; }
+.field-temp-booth-picker__label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.82rem; }
+.field-temp-booth-picker__label > label { flex: none; color: var(--ui-ink-secondary); font-weight: 600; }
+.field-temp-booth-picker__pill {
+  min-width: 0; max-width: 60%; padding: 2px 8px;
+  border: 1px solid var(--ui-accent-soft-border); border-radius: var(--ui-r-pill);
+  background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+  font-size: 0.74rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.field-temp-booth-picker__tag {
+  flex: none; padding: 1px 6px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-base); color: var(--ui-ink-secondary);
+  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; line-height: 1.4;
+}
+.field-temp-booth-picker__stage { position: relative; min-width: 0; }
+.field-temp-booth-picker__panel { display: grid; min-width: 0; }
+.field-temp-booth-picker__row { position: relative; display: block; min-width: 0; }
+.field-temporary-order .field-temp-booth-picker__row > input {
+  width: 100%; min-width: 0; height: 44px; min-height: 44px; padding: 0 48px 0 12px; box-sizing: border-box;
+  font-size: 16px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-temporary-order .field-temp-booth-picker__row > input:focus-visible {
+  outline: none; border-color: var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+.field-temp-booth-picker__clear {
+  position: absolute; top: 0; right: 0; display: grid; place-items: center;
+  width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--ui-r-sm);
+  background: transparent; color: var(--ui-ink-muted); cursor: pointer;
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy), background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-temp-booth-picker__clear:hover { color: var(--ui-ink); background-color: var(--ui-surface-high); }
+.field-temp-booth-picker__clear:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -4px; }
+
+.field-temp-booth-picker__popup {
+  position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0;
+  display: flex; flex-direction: column; max-height: min(320px, 50vh); overflow: hidden;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest); box-shadow: var(--ui-popup-shadow);
+  animation: field-temp-booth-pop var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+@keyframes field-temp-booth-pop { from { opacity: 0; transform: translate3d(0, -4px, 0); } }
+.field-temp-booth-picker__hint {
+  flex: none; margin: 0; padding: 8px 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); font-size: 0.76rem; font-weight: 600;
+}
+.field-temp-booth-picker__list {
+  flex: 1 1 auto; min-height: 0; margin: 0; padding: 4px; list-style: none;
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch;
+}
+.field-temp-booth-picker__option {
+  display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; min-width: 0;
+  border-radius: var(--ui-r-sm); color: var(--ui-ink); cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+@media (hover: hover) {
+  .field-temp-booth-picker__option:hover { background: var(--ui-surface-high); }
+}
+.field-temp-booth-picker__option[data-active] { background: var(--ui-surface-high); }
+.field-temp-booth-picker__option[data-selected] { background: var(--ui-accent-soft); }
+.field-temp-booth-picker__option[data-selected][data-active] {
+  background: color-mix(in oklch, var(--ui-accent-soft) 70%, var(--ui-surface-high));
+}
+.field-temp-booth-picker__code {
+  flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.field-temp-booth-picker__option[data-selected] .field-temp-booth-picker__code { color: var(--ui-accent-soft-fg); }
+.field-temp-booth-picker__name {
+  flex: 1 1 auto; min-width: 0; color: var(--ui-ink-muted); font-size: 0.8rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.field-temp-booth-picker__check { flex: none; color: var(--ui-accent); }
+/* Exit glide: the committed choice is final; a second tap must not pick another booth. */
+.field-temp-booth-picker__stage[data-dock-phase='closing'],
+.field-temp-booth-picker__stage[data-dock-phase='closing'] .field-temp-booth-picker__list { pointer-events: none; }
+.field-temp-booth-picker__empty { padding: 14px 12px; color: var(--ui-ink-muted); font-size: 0.8rem; text-align: center; }
+
+@media (max-width: 767px) {
+  .field-temp-booth-picker__option { min-height: 44px; }
+  /* Docked stage: pinned to the visual-viewport top, sized to the area above the keyboard. */
+  .field-temp-booth-picker__stage[data-docked] {
+    position: fixed; z-index: 65; left: 0; right: 0;
+    top: var(--booth-dock-top, 0px); height: var(--booth-dock-height, 100dvh);
+    display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px); touch-action: none;
+  }
+  .field-temp-booth-picker__stage[data-docked]::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background: var(--ui-scrim); opacity: 0;
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='open']::before {
+    opacity: 1; transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='closing']::before {
+    opacity: 0; transition: opacity 200ms var(--ui-ease-snappy);
+  }
+  .field-temp-booth-picker__stage[data-docked] > .field-temp-booth-picker__panel {
+    position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 100%;
+    padding: 8px 10px 0; box-sizing: border-box;
+    border-bottom: 1px solid var(--ui-border-subtle);
+    border-radius: 0 0 var(--ui-r-md) var(--ui-r-md);
+    background: var(--ui-surface-lowest); box-shadow: var(--ui-popup-shadow);
+    /* FLIP: start where the idle input sat, then glide to the top edge. */
+    transform: translate3d(0, calc(var(--booth-dock-from-y, 0px) - env(safe-area-inset-top, 0px) - 8px), 0);
+    will-change: transform;
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='open'] > .field-temp-booth-picker__panel {
+    transform: translate3d(0, 0, 0);
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='closing'] > .field-temp-booth-picker__panel {
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__row { flex: none; }
+  .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__popup {
+    position: static; flex: 1 1 auto; min-height: 0; max-height: none; margin-top: 8px;
+    border: 0; border-radius: 0; background: transparent; box-shadow: none; animation: none;
+  }
+  .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__hint {
+    border: 0; border-radius: var(--ui-r-sm); margin-bottom: 4px;
+  }
+  .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__list {
+    padding: 0 0 calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='closing'] .field-temp-booth-picker__popup {
+    opacity: 0; transition: opacity 120ms var(--ui-ease-snappy);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-temporary-order .field-temp-booth-picker__row > input,
+  .field-temp-booth-picker__clear, .field-temp-booth-picker__option,
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase] > .field-temp-booth-picker__panel,
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase]::before,
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase] .field-temp-booth-picker__popup { transition: none; }
+  .field-temp-booth-picker__popup { animation: none; }
+}

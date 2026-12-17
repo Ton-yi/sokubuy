@@ -1259,6 +1259,7 @@ export function createRehearsalSupabaseClient(options?: {
     }
 
     switch (name) {
+      case 'list_field_tasks':
       case 'list_demand_tasks': {
         const after = typeof args.p_after === 'string' ? args.p_after : null;
         const states = stateMap();
@@ -2607,8 +2608,10 @@ export function createRehearsalSupabaseClient(options?: {
         if (deferralKind !== 'general' && deferralKind !== 'signing') {
           return { data: null, error: { code: '22023', message: 'Invalid deferral kind.' } };
         }
-        const sameSlot = (row: { boothId?: string; eventDay?: string | null; deferralKind?: FieldDeferralKind }) =>
-          row.boothId === command.boothId && (row.eventDay ?? null) === (command.eventDay ?? null) && (row.deferralKind ?? 'general') === deferralKind;
+        type Slot = { boothId?: string; eventDay?: string | null; deferralKind?: FieldDeferralKind };
+        const sameBooth = (row: Slot) =>
+          row.boothId === command.boothId && (row.eventDay ?? null) === (command.eventDay ?? null);
+        const sameSlot = (row: Slot) => sameBooth(row) && (row.deferralKind ?? 'general') === deferralKind;
         const existing = state.deferrals.find(sameSlot);
         if ((existing?.revision ?? null) !== command.revision) {
           return { data: null, error: { code: 'PT409', message: 'Deferral revision changed.' } };
@@ -2616,6 +2619,20 @@ export function createRehearsalSupabaseClient(options?: {
 
         if (command.kind === 'save') {
           const task = state.tasks.find(t => t.taskId === command.taskId);
+          const oppositeSlot = (row: Slot) => sameBooth(row) && (row.deferralKind ?? 'general') !== deferralKind;
+          const cancelled = state.deferrals.filter(oppositeSlot);
+          if (cancelled.length) {
+            state.deferrals = state.deferrals.filter(row => !oppositeSlot(row));
+            state.deferralOutcomes = state.deferralOutcomes.filter(row => !oppositeSlot(row));
+            const resolvedAt = new Date().toISOString();
+            for (const other of cancelled) {
+              state.deferralOutcomes.push({
+                deferralKind: other.deferralKind ?? 'general', deferralId: other.deferralId,
+                taskId: other.taskId, boothId: other.boothId, eventDay: other.eventDay ?? null,
+                resolution: 'cancelled', resolvedAt, signingNote: other.signingNote ?? '',
+              });
+            }
+          }
           const existingIdx = state.deferrals.findIndex(sameSlot);
           const prevRev = existing?.revision ?? '0';
           const audience = command.audience ?? { kind: 'self' as const };
@@ -3517,6 +3534,7 @@ export function createRehearsalSupabaseClient(options?: {
           event_id: meta.eventId,
           name: h.mapName,
           event_day: h.eventDay,
+          published_booth_count: h.map.units.length,
           created_at: h.map.createdAt,
           event: { name: meta.eventName },
           template_version_id: h.templateVersionId,

@@ -8,6 +8,7 @@ import { summaryRowFromFieldComparison, type SummaryImageRow } from '../../lib/r
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { type FieldTaskState } from '../../lib/field-operations.ts';
 import { fieldBoothTodoKey, groupFieldBoothTodos } from '../../lib/field-booth-todos.ts';
+import { summarizeFieldDays, summarizeFieldMaps, summarizeFieldRoutes } from '../../lib/field-menu-progress.ts';
 import { fieldChatBoothKey } from '../../lib/field-chat-booths.ts';
 import { resolveEffectiveTodoSortRoute, sortFieldTodoBooths, type FieldTodoSortRouteOption } from '../../lib/field-todo-sort.ts';
 import { fieldTodoCandidates, isPurchaseStatusFilterEmpty, matchesBoothPurchaseFilter,
@@ -116,7 +117,7 @@ export function useFieldComparison(
   const { comparisonFocusTarget, chromeScroll, mainViewport } = model.viewportState;
   const { boothsById, selectedDay, displayedStates } = model.updates;
   const { chatBooths } = model.directory;
-  const { dayRows } = model.dayRoutes;
+  const { dayRows, selectableDays } = model.dayRoutes;
   const { searchTerms, commentSearch, purchaseFilterEmpty } = model.taskSearch;
 
   const progress = data?.snapshot;
@@ -291,9 +292,10 @@ export function useFieldComparison(
 
 export function useFieldListSummary(
   model: Pick<FieldPageModels,
-    'session' | 'mapChat' | 'updates' | 'deferralUpdates' | 'sync' | 'purchases' | 'dayRoutes' | 'routeLibrary' |
+    'props' | 'session' | 'mapChat' | 'updates' | 'deferralUpdates' | 'sync' | 'purchases' | 'dayRoutes' | 'routeLibrary' |
     'taskSearch' | 'comparison'>,
 ) {
+  const { maps, activity, eventDays } = model.props;
   const {
     todoRouteSort, todoIncompleteFirst, todoPrioritySort, teamId, eventId, mapId, tab, selected, openTaskSwipe,
     setOpenTaskSwipe, preferences, online, sheet, writeError, showCombinedDemand, setShowCombinedDemand,
@@ -305,9 +307,9 @@ export function useFieldListSummary(
     boothsById, displayedStates, selectedDay, states, boothQueue, taskNotifications, canWrite, rows,
   } = model.updates;
   const { deferrals } = model.deferralUpdates;
-  const { inDeferred, deferralRows, purchaseQueue } = model.sync;
+  const { inDeferred, deferralRows, purchaseQueue, syncedPurchases } = model.sync;
   const { uploadPhoto } = model.purchases;
-  const { dayRows } = model.dayRoutes;
+  const { dayRows, selectableDays } = model.dayRoutes;
   const { routeVisit, availableRoutes } = model.routeLibrary;
   const { shown, mapGroups, commentSearch } = model.taskSearch;
   const { progress } = model.comparison;
@@ -427,11 +429,30 @@ export function useFieldListSummary(
       <p>{selectedItems[0].itemName} × {total}{selectedItems[0].unitLabel}</p>
     </section>;
   }
+  const isTaskEffectivelyDone = useMemo(() => (row: CloudDemandTask) => {
+    const state = displayedStates.get(row.taskId);
+    const synced = syncedPurchases.get(row.taskId);
+    const waitingForReceipt = synced && state && BigInt(state.version) < BigInt(synced.version);
+    const queuedBooth = boothQueue.entries.get(fieldBoothTodoKey(row));
+    return (state?.executionStatus ?? row.executionStatus) === 'done'
+      || Boolean(purchaseQueue.tasks.get(row.taskId)?.pending || waitingForReceipt || (queuedBooth && !queuedBooth.rejected));
+  }, [displayedStates, syncedPurchases, purchaseQueue.tasks, boothQueue.entries]);
+  const daySummaries = useMemo(() => summarizeFieldDays({
+    maps, rows, states: displayedStates, isTaskCompleted: isTaskEffectivelyDone, eventDays, selectableDays, selectedDay,
+  }), [maps, rows, displayedStates, isTaskEffectivelyDone, eventDays, selectableDays, selectedDay]);
+  const activeMapUnitCount = activity ? { mapId: activity.map.id, count: activity.map.units.length } : null;
+  const mapProgress = useMemo(() => summarizeFieldMaps({
+    maps, rows, states: displayedStates, isTaskCompleted: isTaskEffectivelyDone, activeMapUnitCount,
+  }), [maps, rows, displayedStates, isTaskEffectivelyDone, activeMapUnitCount?.mapId, activeMapUnitCount?.count]);
+  const routeProgress = useMemo(() => summarizeFieldRoutes({
+    routes: availableRoutes, rows, states: displayedStates, isTaskCompleted: isTaskEffectivelyDone,
+  }), [availableRoutes, rows, displayedStates, isTaskEffectivelyDone]);
   return {
     priorityMode, activeTaskSwipe, swipeList, failedCount, reviewCount, pendingCount, draftCount, syncLabel,
     activeDate, canManageEvent, selectedDayFrozen, errors, capture, completionEntries, boothEntries,
     recoveryRows, allBoothEntries, selectedBoothCount, combinedDemand, commentSearchError, visibleBooths,
     displayedProgress, deferredReminder, dismissReminder, activeNav, todoSortRouteOptions,
     effectiveTodoSortRoute, appliedLiveRoute, mentions, taskNotification, mention,
+    daySummaries, mapProgress, routeProgress,
   };
 }

@@ -109,6 +109,8 @@
   flex-direction: column;
   inline-size: min(calc(100% - 24px), 360px);
   max-block-size: calc(100% - 20px);
+  min-width: 0;
+  box-sizing: border-box;
   padding: 0;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-lg, 18px);
@@ -136,11 +138,17 @@
   display: none;
 }
 
+/* minmax(0, 1fr) + min-width 0 keep long map/route names from widening the single column past
+   the panel on 320–375px screens; overflow-x hidden is the last line of defense. */
 .field-filter-dialog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
+  box-sizing: border-box;
   max-block-size: calc(100dvh - var(--live-field-nav-height, 64px) - 36px);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px 14px 16px;
@@ -187,7 +195,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   min-height: 32px;
+  box-sizing: border-box;
 }
 
 .field-filter-dialog__head--subview {
@@ -196,9 +206,11 @@
 
 .field-filter-dialog__title-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
   flex: 1 1 auto;
+  box-sizing: border-box;
 }
 
 .live-field-task-nav__picker h2 {
@@ -353,7 +365,22 @@
 
 .field-filter-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* Dialog-safe guard: every direct row of the picker column may shrink, and the title-group text
+   truncates instead of pushing the action cluster off-screen. */
+.field-filter-dialog > * {
+  min-width: 0;
+  max-inline-size: 100%;
+}
+
+.field-filter-dialog__title-group > :is(h2, .field-filter-dialog__hint) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .field-filter-section--divided {
@@ -782,7 +809,7 @@
   border-radius: 999px;
   background: var(--ui-surface-lowest);
   box-shadow: 0 1px 2px var(--ui-shadow-color-deep),
-    0 0 0 0.5px rgba(0, 0, 0, 0.04);
+    0 0 0 0.5px color-mix(in oklch, var(--ui-ink) 4%, transparent);
   transform: translateX(0);
   transition: transform var(--ui-dur-base) var(--ui-ease-spring),
     background-color var(--ui-dur-fast) var(--ui-ease-snappy);

@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer, type ViteDevServer } from 'vite';
 import { createRehearsalSupabaseClient } from '../src/lib/rehearsal-field-client.ts';
+import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import { fieldBoothDeferralIndex, requestSnapshot } from '../src/lib/field-deferrals.ts';
 import { defaultFieldPreferences, parseFieldPreferences } from '../src/lib/field-preferences.ts';
 
@@ -26,25 +27,38 @@ before(async () => {
 });
 after(async () => server.close());
 
-test('sandbox preserves the other booth slot on save and cancel and returns isolated outcomes', async () => {
+test('sandbox isolates general and signing deliveries, revisions and outcomes across two booths', async () => {
   const { client, teamId, eventId, userId } = createRehearsalSupabaseClient();
   const scope = { teamId, eventId, userId };
   const signal = new AbortController().signal;
   const initial = await requestSnapshot(client, scope, signal);
   const general = initial.rows[0];
-  const target = { taskId: general.taskId, boothId: general.boothId!, eventDay: general.eventDay ?? null };
+  const { data, error } = await client.rpc('list_demand_tasks', { p_team_id: teamId, p_event_id: eventId });
+  assert.ifError(error);
+  const other = (data as CloudDemandTask[]).find(task => task.eventDay === general.eventDay
+    && task.eventBoothId && task.eventBoothId !== general.boothId && task.boothIsMapped !== false);
+  assert.ok(other);
+  const target = { taskId: other.taskId, boothId: other.eventBoothId, eventDay: other.eventDay ?? null };
   const save = { kind: 'save' as const, ...target, leadMinutes: 5, dueAt: general.dueAt, audience: { kind: 'all' as const }, messageTemplate: 'sign', signingNote: 'sign', deferralKind: 'signing' as const, revision: null };
   const write = (command: NonNullable<Parameters<typeof requestSnapshot>[3]>['command']) => requestSnapshot(client, scope, signal, { id: crypto.randomUUID(), command });
   const both = await write(save);
-  assert.equal(both.rows.filter(r => r.boothId === general.boothId).length, 2);
-  assert.deepEqual(both.rows.find(r => r.deferralKind === 'general'), general);
-  const signing = both.rows.find(r => r.boothId === general.boothId && r.deferralKind === 'signing')!;
+  assert.deepEqual(both.rows.filter(r => r.boothId === general.boothId), [general]);
+  const signing = both.rows.find(r => r.boothId === target.boothId && r.deferralKind === 'signing')!;
+  assert.ok(signing.deferralId && general.deferralId);
   assert.notEqual(signing.deferralId, general.deferralId);
   const updated = await write({ ...save, revision: signing.revision, signingNote: 'later' });
-  assert.deepEqual(updated.rows.find(r => r.deferralKind === 'general'), general);
-  const result = await write({ kind: 'resolve', ...target, resolution: 'cancelled', deferralKind: 'signing', revision: updated.rows.find(r => r.deferralKind === 'signing')!.revision });
+  assert.deepEqual(updated.rows.filter(r => r.boothId === general.boothId), [general]);
+  const revised = updated.rows.find(r => r.deferralId === signing.deferralId)!;
+  assert.equal(Number(revised.revision), Number(signing.revision) + 1);
+  assert.equal(revised.signingNote, 'later');
+  const result = await write({ kind: 'resolve', ...target, resolution: 'cancelled', deferralKind: 'signing', revision: revised.revision });
   assert.deepEqual(result.rows, initial.rows);
-  assert.equal(result.outcomes.find(r => r.boothId === general.boothId)?.deferralKind, 'signing');
+  assert.deepEqual(result.outcomes.filter(r => r.boothId !== target.boothId), initial.outcomes);
+  const outcome = result.outcomes.find(r => r.boothId === target.boothId)!;
+  assert.equal(outcome.deferralKind, 'signing');
+  assert.equal(outcome.deferralId, signing.deferralId);
+  assert.equal(outcome.resolution, 'cancelled');
+  assert.equal(outcome.signingNote, 'later');
   const reread = await requestSnapshot(client, scope, signal);
   assert.deepEqual(reread.rows, result.rows);
   assert.deepEqual(reread.outcomes, result.outcomes);
