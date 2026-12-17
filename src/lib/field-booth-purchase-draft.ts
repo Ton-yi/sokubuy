@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { fieldInteger } from './field-money.ts';
-import { fieldBoothProductGroups, suggestedPurchasePrice, type FieldBoothProductGroup } from './field-booth-todos.ts';
+import { boothProductLabel, hasNamedBoothProducts, fieldBoothProductGroups, suggestedPurchasePrice, type FieldBoothProductGroup } from './field-booth-todos.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
 import { matchBoothReceiptProduct, matchBoothReceiptProducts, type BoothProductEdit, type BoothPurchaseDraft, type BoothPurchaseSummary } from './field-booth-purchase.ts';
@@ -140,20 +140,9 @@ export function migrateBoothPurchaseInput(input: BoothPurchaseInput, products: r
     }
   }
 
-  let outcome = input.outcome;
-  if (outcome === 'partial' && products.length > 0) {
-    const allReached = products.every(product => {
-      const raw = counts[product.key]?.trim() ?? '';
-      const parsed = raw ? fieldInteger(raw, MAX_FIELD_PRODUCT_QUANTITY) : null;
-      return parsed !== null && parsed >= product.quantity;
-    });
-    if (allReached) outcome = 'purchased';
-  }
-
   const amountSource = priceConflicted && input.amount.trim() ? 'manual' : input.amountSource;
   return {
     ...input,
-    outcome,
     amountSource,
     counts,
     unitPrices,
@@ -182,12 +171,15 @@ function requestedQuantityCovered(lines: BoothPurchaseSummary['products'], rows:
 export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], products: readonly FieldBoothProductGroup[],
   states: ReadonlyMap<string, FieldTaskState>, versions: Record<string, string>): BoothPurchaseInput {
   const records = rows.map(row => states.get(row.taskId));
+  const productless = !hasNamedBoothProducts(products);
+  const hasPartial = records.some(state => state?.purchase?.resultStatus === 'partial' || state?.boothPurchase?.outcome === 'partial');
   const receipt = records[0]?.boothPurchase;
   if (receipt && records.every(state => state?.boothPurchase?.id === receipt.id)) {
     const matches = products.map(product => ({ product, lines: matchBoothReceiptProducts(receipt, product, receiptMemberKeys(product.rows, states)) }));
     const matched = matches.flatMap(match => match.lines);
     if (matched.length === receipt.products.length && new Set(matched).size === matched.length && matches.every(match => match.lines.length > 0)) {
-      const draft = { ...receipt, amountSource: receipt.amountSource ?? undefined, images: [] };
+      const draft: BoothPurchaseDraft = { ...receipt, outcome: hasPartial ? 'partial' : receipt.outcome,
+        amountSource: productless ? 'manual' : receipt.amountSource ?? undefined, images: [] };
       return fromBoothSubmission(mergeSubmissionLines(draft, matches), versions);
     }
   }
@@ -242,7 +234,7 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
   }
   const recorded = records.length > 0 && records.every(state => state?.boothPurchase || state?.purchase);
   let outcome: BoothPurchaseInput['outcome'] = 'purchased';
-  if (recorded) outcome = quantityOutcome(products, counts);
+  if (recorded) outcome = hasPartial ? 'partial' : products.length ? quantityOutcome(products, counts) : 'purchased';
   else if (records.some(state => state?.provisional === 'partial')) outcome = 'partial';
   else if (records.length && records.every(state => state?.provisional === 'unavailable')) outcome = 'unavailable';
   const boothExpenses = new Map(records.flatMap(state => {
@@ -254,11 +246,12 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
   }
   const amount = recorded && Number.isSafeInteger(totalAmount) ? String(totalAmount) : '';
   const notes = [...new Set(records.map(state => state?.boothPurchase?.note ?? state?.purchase?.note).filter(Boolean))];
-  return { outcome, amount, amountSource: recorded ? 'manual' : 'products', unitPrices, counts, note: notes.join('\n'), versions, images: [] };
+  return { outcome, amount, amountSource: recorded || productless ? 'manual' : 'products', unitPrices, counts, note: notes.join('\n'), versions, images: [] };
 }
 
 export function productQuantityInput(input: BoothPurchaseInput, product: FieldBoothProductGroup) {
   if (input.outcome === 'unavailable') return '0';
+  if (!product.name.trim() && !input.counts[product.key]?.trim()) return String(product.quantity);
   if (input.outcome === 'purchased') {
     const raw = input.counts[product.key]?.trim();
     const parsed = raw ? fieldInteger(raw, MAX_FIELD_PRODUCT_QUANTITY) : null;
@@ -294,6 +287,7 @@ export function boothAmountSource(input: BoothPurchaseInput) {
 
 export function boothAmountInput(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[]) {
   if (boothAmountSource(input) === 'manual') return input.amount;
+  if (!hasNamedBoothProducts(products)) return '';
   let total = 0;
   for (const product of products) {
     const subtotal = productLineTotal(input, product);
@@ -435,16 +429,18 @@ export function boothWorkingProductBounds(workingRows: readonly CloudDemandTask[
 }
 
 export function boothPurchaseSubmission(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[], legacyRetry = false): BoothPurchaseDraft {
+  const productless = !hasNamedBoothProducts(products);
+  // A hidden quantity from a previous no-stock receipt must not override the booth-level choice.
+  const productInput = productless ? { ...input, counts: {} } : input;
   const quantities = products.map(product => {
-    const { quantity, actualUnitPriceMinor, invalidPrice } = productNumbers(input, product);
-    if (quantity === null) throw new Error(product.name + '的实购数量须在 0 至 ' + MAX_FIELD_PRODUCT_QUANTITY + ' 之间。');
-    if (invalidPrice) throw new Error(product.name + '的实际单价请填写非负整数日元。');
-    if (quantity && actualUnitPriceMinor !== null && productLineTotal(input, product) === null) throw new Error(product.name + '的金额过大。');
+    const { quantity, actualUnitPriceMinor, invalidPrice } = productNumbers(productInput, product);
+    if (quantity === null) throw new Error(boothProductLabel(product) + '的实购数量须在 0 至 ' + MAX_FIELD_PRODUCT_QUANTITY + ' 之间。');
+    if (invalidPrice) throw new Error(boothProductLabel(product) + '的实际单价请填写非负整数日元。');
+    if (quantity && actualUnitPriceMinor !== null && productLineTotal(productInput, product) === null) throw new Error(boothProductLabel(product) + '的金额过大。');
     return { key: product.key, quantity, actualUnitPriceMinor };
   });
   if (input.outcome === 'partial') {
     if (!quantities.some(item => item.quantity > 0)) throw new Error('请填写至少一种商品的实购数量，全部没买到可选「无」。');
-    if (!quantities.some((item, i) => item.quantity < products[i].quantity)) throw new Error('实购数已达到需求数，可选「全」或调整数量。');
   }
   if (legacyRetry) {
     // An old draft may already have reached the server before its acknowledgement arrived.
@@ -454,9 +450,9 @@ export function boothPurchaseSubmission(input: BoothPurchaseInput, products: rea
     return { outcome: input.outcome, amountMinor, note: input.note.trim(), ...(input.hdImages && { hdImages: true }), images: input.images,
       products: quantities.map(({key, quantity}) => ({ key, quantity })) };
   }
-  const amountSource = boothAmountSource(input);
-  const text = boothAmountInput(input, products).trim();
-  const amountMinor = text ? fieldInteger(text) : null;
+  const amountSource = productless ? 'manual' : boothAmountSource(input);
+  const text = (productless ? input.amount : boothAmountInput(input, products)).trim();
+  const amountMinor = text ? fieldInteger(text) : productless && input.outcome === 'unavailable' ? 0 : null;
   if (amountSource === 'products' && !text && quantities.every(line => !line.quantity || line.actualUnitPriceMinor !== null)) {
     throw new Error('整摊商品合计过大。');
   }

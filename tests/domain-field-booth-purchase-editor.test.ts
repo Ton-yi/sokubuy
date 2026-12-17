@@ -242,6 +242,17 @@ for (const [entry, outcome] of [['购买备注', 'unavailable'], ['实际使用�
   });
 }
 
+test('productless amount entry keeps the selected outcome and partial opens the amount dialog', async t => {
+  const [booth] = groupFieldBoothTodos([{ ...row, itemName: '', quantityRequested: 1, unitLabel: '件', referenceUnitPriceMinor: null }]);
+  const { click, control, reopen } = await mountEditor(t, { group: booth });
+  await click('aria-label', '实际使用金额');
+  assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'purchased');
+  assert.equal(control('title', '整摊实付').value, '');
+  await reopen({ intent: 'complete-partial' });
+  assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'partial');
+  assert.equal(control('role', 'dialog')['data-view'], 'amount');
+});
+
 test('an explicit status choice after loading cancels the deferred amount outcome', async t => {
   const { click, control, render, storedDraft } = await mountEditor(t, { productEditsReady: false });
   await click('aria-label', '实际使用金额');

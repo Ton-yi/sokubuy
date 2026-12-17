@@ -216,9 +216,10 @@ begin
   f.bought1:=pg_temp.add_task(s,booth,'Receipt',1);
   task:=pg_temp.add_task(s,booth,'Second customer',1);
   f.receipt1:=pg_temp.receipt(s,array[f.bought1,task],3,1500,'purchased');
-  perform public.allocate_field_booth_purchase(s.team,s.event_id,s.owner_id,gen_random_uuid(),f.receipt1,
-    public.list_field_booth_purchase_allocations(s.team,s.event_id,s.owner_id,s.day1,false)#>>'{0,revision}',
-    jsonb_build_object(f.bought1,1,task,1),jsonb_build_object(jsonb_build_array('Book',500,'件')::text,1));
+  -- Shared surplus is materialized by the receipt itself, with no allocation step.
+  assert public.list_field_booth_purchase_allocations(s.team,s.event_id,s.owner_id,s.day1,false) = '[]'::jsonb;
+  assert (select count(*) = 2 from public.booth_tasks
+    where id in (f.bought1,task) and result_status = 'purchased');
   reset role;
   insert into pg_temp.task_fixture values(315,task,booth,s.day1);
   select id into strict booth from public.event_booths where event_map_id=m.id and cell_key='cell-2';
@@ -745,11 +746,11 @@ do $overpurchase$
 declare s pg_temp.scenarios:=pg_temp.make_scenario('existing surplus'); alice uuid; helper uuid; receipt uuid;
   pending jsonb; k text:=jsonb_build_array('Book',500,'件')::text; original_item uuid;
 begin
-  -- Single-customer excess normally goes to that customer. Use the allocation RPC to
-  -- establish a real 1+2 split; retire the zero allocation before testing the sole member.
+  -- Only a shortage enters allocation. Use a real short receipt to establish
+  -- the 1+2 split and retire the zero allocation before testing the sole member.
   set local role authenticated;
-  alice:=pg_temp.add_task(s,s.b1,'Alice',1); helper:=pg_temp.add_task(s,s.b1,'Bob',1);
-  receipt:=pg_temp.receipt(s,array[alice,helper],3,1500,'purchased');
+  alice:=pg_temp.add_task(s,s.b1,'Alice',1); helper:=pg_temp.add_task(s,s.b1,'Bob',3);
+  receipt:=pg_temp.receipt(s,array[alice,helper],3,1500,'partial');
   pending:=public.list_field_booth_purchase_allocations(s.team,s.event_id,s.owner_id,s.day1,false)->0;
   perform public.allocate_field_booth_purchase(s.team,s.event_id,s.owner_id,gen_random_uuid(),receipt,pending->>'revision',
     jsonb_build_object(alice,1,helper,0),jsonb_build_object(k,2));

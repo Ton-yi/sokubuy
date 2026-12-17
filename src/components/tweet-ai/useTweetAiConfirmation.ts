@@ -317,6 +317,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
       for (let idx = 0; idx < selectedProductRows.length; idx += 1) {
         const row = selectedProductRows[idx]!;
         const trimmedName = row.name.trim();
+        if (!trimmedName && !options.requireTaskProducts && selectedProductRows.length === 1) continue;
         if (!trimmedName) {
           setApplyError(`请为第 ${idx + 1} 项已勾选商品填写商品名称，或取消勾选空白行。`);
           return;

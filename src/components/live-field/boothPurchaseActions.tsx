@@ -101,9 +101,10 @@ export function createBoothPurchaseActions(
       const initial = initialBoothPurchaseInput(working, products, states, versions);
       // The route's next stop records the quantities actually observed at this booth.
       // The separate no-stock command explicitly sets all purchased quantities to zero.
-      const input = withBoothProductEdits(edits.size ? initial : { ...initial, outcome }, products, edits);
+      const input = withBoothProductEdits(initial, products, edits);
       const draft = boothPurchaseSubmission(outcome === 'unavailable'
-        ? { ...input, outcome, amountSource: 'products' } : input, products);
+        ? { ...input, outcome, amountSource: 'products', amount: '0' }
+        : input, products);
       await storeBoothPurchase(group, draft, operationId(), versions);
       return true;
     } catch (cause) {

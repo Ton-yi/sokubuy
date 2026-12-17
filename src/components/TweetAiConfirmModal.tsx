@@ -69,6 +69,7 @@ export type TweetAiConfirmModalProps = {
   hideReferencePrice?: boolean;
   hideBoothNotice?: boolean;
   aiBoothNoteEnabled?: boolean;
+  requireTaskProducts?: boolean;
   confirmLabel?: string;
   scene?: AppearanceScene;
   disabled?: boolean;
@@ -166,7 +167,7 @@ export function TweetAiConfirmModal({
   fillIfEmptyHint = false,
   hideReferencePrice = false,
   hideBoothNotice = false,
-  aiBoothNoteEnabled = false,
+  aiBoothNoteEnabled = false, requireTaskProducts = true,
   confirmLabel,
   scene,
   disabled = false,
@@ -709,6 +710,7 @@ export function TweetAiConfirmModal({
       for (let idx = 0; idx < selectedProductRows.length; idx += 1) {
         const row = selectedProductRows[idx]!;
         const trimmedName = row.name.trim();
+        if (!trimmedName && !requireTaskProducts && selectedProductRows.length === 1) continue;
         if (!trimmedName) {
           setApplyError(`请为第 ${idx + 1} 项已勾选商品填写商品名称，或取消勾选空白行。`);
           return;
@@ -1025,7 +1027,7 @@ export function TweetAiConfirmModal({
                 <div className="tweet-ai-section-title-group">
                   <h4>识别商品清单</h4>
                   <span className="tweet-ai-count-pill ui-num">
-                    已选 {selectedProductRows.length}/{draftProducts.length}
+                    {!requireTaskProducts && !selectedProductRows.length ? '纯摊位任务' : `已选 ${selectedProductRows.length}/${draftProducts.length}`}
                   </span>
                 </div>
                 <div className="tweet-ai-section-tools">

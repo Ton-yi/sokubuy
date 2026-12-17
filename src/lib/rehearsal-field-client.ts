@@ -334,6 +334,14 @@ function hydratePersistedState(
   return { state: createBaseline(), raw: null };
 }
 
+function correctionStatus(command: { cancelled: boolean; quantity: number; resultStatus?: string | null },
+  requested: number, previous?: { quantity: number | null; resultStatus: string | null } | null) {
+  if (command.quantity === 0) return command.cancelled ? 'cancelled' : 'unavailable';
+  if (command.quantity < requested) return 'partial';
+  if (command.resultStatus === 'partial' || command.resultStatus === 'purchased') return command.resultStatus;
+  return previous?.quantity === command.quantity && previous.resultStatus === 'partial' ? 'partial' : 'purchased';
+}
+
 function apportionAmountMinor(totalAmountMinor: number | null, weights: readonly number[]): (number | null)[] {
   if (totalAmountMinor === null) return weights.map(w => (w === 0 ? 0 : null));
   const totalWeight = weights.reduce((acc, w) => acc + BigInt(Math.max(0, w)), 0n);
@@ -806,12 +814,12 @@ export function createRehearsalSupabaseClient(options?: {
           pendingRequestCount: Math.max(1, pendingPeers.length),
           amountSource: bp.amountSource ?? 'products',
           referenceUnitPriceMinor: prod?.referenceUnitPriceMinor ?? refPrice,
-          actualUnitPriceMinor: prod?.actualUnitPriceMinor ?? purchase?.unitPriceMinor ?? refPrice,
+          actualUnitPriceMinor: prod?.actualUnitPriceMinor !== undefined ? prod.actualUnitPriceMinor : purchase ? purchase.unitPriceMinor : refPrice,
           productQuantity: prod?.quantity ?? purchase?.quantity ?? 0,
           productRequestedQuantity: prod?.requestedQuantity ?? task.quantityRequested,
-          productAmountMinor: prod?.amountMinor ?? bp.amountMinor,
+          productAmountMinor: prod?.amountMinor === undefined ? bp.amountMinor : prod.amountMinor,
           receiptAmountMinor: bp.amountMinor,
-          pendingAllocation: Boolean(bp.pendingAllocation),
+          pendingAllocation: Boolean(bp.memberPendingAllocation ?? bp.pendingAllocation),
         };
       }
 
@@ -920,7 +928,7 @@ export function createRehearsalSupabaseClient(options?: {
         if (!line.resultStatus) unrecorded++;
         else if (line.boothPricing?.pendingAllocation) unconfirmed++;
         else if (line.actualMinor === null) unpriced++;
-        else if (!line.recorderId) unconfirmed++;
+        else if (!line.recorderId || line.proposal) unconfirmed++;
       }
       const latest = state.formalVersions.filter(v => v.day === d).sort((a, b) => b.version - a.version)[0] ?? null;
       const latestSummary: FormalVersionSummary | null = latest ? {
@@ -1215,6 +1223,15 @@ export function createRehearsalSupabaseClient(options?: {
     return null;
   }
 
+  function unrecordedRows(ids: string[]) {
+    const roster = new Set(ids);
+    const states = new Map(state.taskStates.map(ts => [ts.taskId, ts]));
+    return state.tasks.filter(task => {
+      const ts = states.get(task.taskId);
+      return roster.has(task.taskId) && ts && !ts.purchase && !ts.boothPurchase && ts.resultStatus === 'not_recorded';
+    });
+  }
+
   function handleRpc(name: string, rawArgs?: Record<string, unknown>): QueryResult {
     syncFromStorage();
     const args = rawArgs ?? {};
@@ -1404,9 +1421,14 @@ export function createRehearsalSupabaseClient(options?: {
         }
 
         if (command.type === 'add') {
+          const itemName = command.itemName?.trim();
+          if (itemName === undefined || (!itemName && state.eventPreferences?.requireTaskProducts !== false)) {
+            return { data: null, error: { code: '22023', message: 'Enter the product name.' } };
+          }
           const newTaskId = command.temporaryTaskId ?? generateUuid();
           const newReqId = generateUuid();
-          let foundHall = meta.halls[0];
+          const existing = state.tasks.find(row => row.eventBoothId === command.boothId);
+          let foundHall = meta.halls.find(hall => hall.mapId === existing?.eventMapId) ?? meta.halls[0];
           let boothCode = 'A-02a';
           for (const hall of meta.halls) {
             const unit = hall.map.units.find(u => u.id === command.boothId);
@@ -1422,20 +1444,22 @@ export function createRehearsalSupabaseClient(options?: {
             requestId: newReqId,
             eventMapId: foundHall.mapId,
             eventBoothId: command.boothId,
-            day: 1,
+            day: meta.eventDays.indexOf(foundHall.eventDay) + 1,
             eventDay: foundHall.eventDay,
             venueName: foundHall.venueName,
             hallName: foundHall.hallName,
-            boothCode,
+            boothCode: existing?.boothCode ?? boothCode,
+            joinedBoothIds: existing?.joinedBoothIds,
+            joinedBoothCodes: existing?.joinedBoothCodes,
             boothIsMapped: true,
             sourceType: 'manual',
             customerRef: 'TEMP-' + newTaskId.slice(0, 6),
             customerName: command.customerName || '临时加单',
-            itemName: command.itemName,
-            quantityRequested: command.quantity,
+            itemName,
+            quantityRequested: itemName ? command.quantity : 1,
             unitLabel: '件',
-            maxUnitPriceMinor: command.unitPriceMinor,
-            referenceUnitPriceMinor: command.referenceUnitPriceMinor ?? command.unitPriceMinor,
+            maxUnitPriceMinor: command.unitPriceMinor ?? null,
+            referenceUnitPriceMinor: command.referenceUnitPriceMinor === undefined ? command.unitPriceMinor ?? null : command.referenceUnitPriceMinor,
             priority: 'normal',
             catalogImages: [],
             productImages: (command.productImages ?? []).map((path, i) => ({
@@ -1526,6 +1550,25 @@ export function createRehearsalSupabaseClient(options?: {
         } else {
           const isCompleting = action.type === 'complete_purchase' || (action.type === 'completion' && action.completed);
           if (isCompleting) {
+            const unrecorded = unrecordedRows(taskIds);
+            if (unrecorded.length && unrecorded.every(row => !row.itemName.trim())) {
+              const members = unrecorded.map(row => state.taskStates.find(ts => ts.taskId === row.taskId)!);
+              const outcome = members.some(ts => ts.provisional === 'partial') ? 'partial'
+                : members.every(ts => ts.provisional === 'unavailable') ? 'unavailable' : 'purchased';
+              if (outcome === 'purchased' && members.some(ts => ts.provisional === 'unavailable')) {
+                return { data: null, error: { code: 'SR101', message: 'Confirm the purchased quantities for a partially available booth.' } };
+              }
+              const groups = fieldBoothProductGroups(unrecorded);
+              const amountMinor = outcome === 'unavailable' ? 0 : null;
+              const saved = handleRpc('record_field_booth_purchase', { p_record: {
+                outcome, amountMinor, amountSource: 'manual', note: '', imagePaths: [],
+                products: groups.map(g => ({ key: g.key, quantity: outcome === 'unavailable' ? 0 : g.quantity,
+                  actualUnitPriceMinor: null, amountMinor })),
+                lines: groups.flatMap(g => g.rows.map(row => ({ taskId: row.taskId, version: versions[row.taskId], key: g.key }))),
+              } });
+              if (saved.error) return saved;
+              changedCount += members.length;
+            }
             for (const taskId of taskIds) {
               const ts = state.taskStates.find(s => s.taskId === taskId);
               if (!ts) continue;
@@ -1591,11 +1634,11 @@ export function createRehearsalSupabaseClient(options?: {
                   recordedAt: now,
                 };
               } else {
-                const unitPrice = ts.boothProductEdit?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
+                const unitPrice = ts.boothProductEdit?.actualUnitPriceMinor === undefined ? suggestedPurchasePrice(task) ?? null : ts.boothProductEdit.actualUnitPriceMinor;
                 const qty = typeof ts.boothProductEdit?.quantity === 'number'
                   ? ts.boothProductEdit.quantity
                   : task.quantityRequested;
-                const resultStatus = qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
+                const resultStatus = qty === 0 ? 'unavailable' : ts.provisional === 'partial' || qty < task.quantityRequested ? 'partial' : 'purchased';
                 ts.resultStatus = resultStatus;
                 ts.provisional = null;
                 ts.purchase = {
@@ -1704,7 +1747,8 @@ export function createRehearsalSupabaseClient(options?: {
           lines: { taskId: string; version: string; key: string }[];
           imagePaths: string[];
         };
-        if (!record || !Array.isArray(record.lines) || !record.lines.length) {
+        if (!record || !Array.isArray(record.lines) || !record.lines.length || !Array.isArray(record.products)
+          || !['purchased', 'partial', 'unavailable'].includes(record.outcome)) {
           return { data: null, error: { code: '22023', message: 'Invalid booth purchase payload.' } };
         }
         const receiptId = generateUuid();
@@ -1715,7 +1759,19 @@ export function createRehearsalSupabaseClient(options?: {
           .filter((t): t is CloudDemandTask => Boolean(t));
         const groupedProducts = fieldBoothProductGroups(lineTasks);
         const byProductKey = new Map(groupedProducts.map(g => [g.key, g]));
-        const productRecords = new Map(record.products.map(p => [p.key, p]));
+        const sharedProducts = new Set(groupedProducts.filter(g =>
+          new Set(g.rows.map(row => row.customerRef || row.customerName)).size > 1).map(g => g.key));
+        const receiptHasShortage = record.products.some(p => p.quantity < (byProductKey.get(p.key)?.quantity ?? 0));
+        const boughtAny = record.products.some(p => p.quantity > 0);
+        const expectedKeys = new Map(groupedProducts.flatMap(g => g.rows.map(row => [row.taskId, g.key] as const)));
+        if (expectedKeys.size !== record.lines.length || record.lines.some(line => expectedKeys.get(line.taskId) !== line.key)
+          || record.products.length !== groupedProducts.length || record.products.some(p =>
+            !byProductKey.has(p.key) || !Number.isSafeInteger(p.quantity) || p.quantity < 0 || p.quantity > 1000000)
+          || new Set(record.products.map(p => p.key)).size !== groupedProducts.length
+          || (record.outcome === 'partial' && !boughtAny) || (record.outcome === 'unavailable' && boughtAny)
+          || (record.outcome === 'purchased' && receiptHasShortage)) {
+          return { data: null, error: { code: '22023', message: 'Product quantities do not match this purchase.' } };
+        }
 
         // Determine which product keys need multi-customer shortage allocation.
         const allocationProducts: BoothPurchaseAllocation['products'] = [];
@@ -1723,15 +1779,15 @@ export function createRehearsalSupabaseClient(options?: {
         for (const prod of record.products) {
           const group = byProductKey.get(prod.key);
           if (!group) continue;
-          const totalReq = group.rows.reduce((sum, r) => sum + r.quantityRequested, 0);
-          if (record.outcome === 'partial' && group.rows.length > 1 && prod.quantity > 0 && prod.quantity < totalReq) {
+          const totalReq = group.quantity;
+          if (prod.quantity > 0 && prod.quantity < totalReq && sharedProducts.has(prod.key)) {
             pendingKeys.add(prod.key);
             allocationProducts.push({
               key: prod.key,
               name: group.name,
               unitLabel: group.unitLabel,
               quantity: prod.quantity,
-              actualUnitPriceMinor: prod.actualUnitPriceMinor ?? group.unitPriceMinor ?? null,
+              actualUnitPriceMinor: prod.actualUnitPriceMinor === undefined ? group.unitPriceMinor : prod.actualUnitPriceMinor,
               referenceUnitPriceMinor: group.unitPriceMinor ?? null,
               amountMinor: prod.amountMinor,
               requests: group.rows.map(r => ({
@@ -1751,7 +1807,7 @@ export function createRehearsalSupabaseClient(options?: {
             quantity: prod.quantity,
             requestedQuantity: group?.quantity,
             amountMinor: prod.amountMinor,
-            actualUnitPriceMinor: prod.actualUnitPriceMinor ?? group?.unitPriceMinor ?? null,
+            actualUnitPriceMinor: prod.actualUnitPriceMinor === undefined ? group?.unitPriceMinor ?? null : prod.actualUnitPriceMinor,
             referenceUnitPriceMinor: group?.unitPriceMinor ?? null,
           };
         });
@@ -1781,8 +1837,14 @@ export function createRehearsalSupabaseClient(options?: {
           let surplus = 0;
           if (effectiveQty === 0) {
             rowQtys = group.rows.map(() => 0);
-          } else if (group.rows.length === 1) {
-            rowQtys = [effectiveQty];
+          } else if (!sharedProducts.has(prod.key)) {
+            // Same customer, possibly several requests. Give any excess to the last one.
+            let remaining = effectiveQty;
+            rowQtys = group.rows.map((row, index) => {
+              const qty = index === group.rows.length - 1 ? remaining : Math.min(remaining, row.quantityRequested);
+              remaining -= qty;
+              return qty;
+            });
           } else {
             rowQtys = group.rows.map(r => r.quantityRequested);
             surplus = Math.max(0, effectiveQty - totalReq);
@@ -1790,7 +1852,7 @@ export function createRehearsalSupabaseClient(options?: {
 
           const weights = surplus > 0 ? [...rowQtys, surplus] : rowQtys;
           const apportioned = apportionAmountMinor(effectiveQty === 0 ? 0 : prod.amountMinor, weights);
-          const fallbackUnitPrice = prod.actualUnitPriceMinor ?? group.unitPriceMinor ?? null;
+          const fallbackUnitPrice = prod.actualUnitPriceMinor === undefined ? group.unitPriceMinor : prod.actualUnitPriceMinor;
 
           group.rows.forEach((row, index) => {
             const qty = rowQtys[index];
@@ -1802,7 +1864,7 @@ export function createRehearsalSupabaseClient(options?: {
                 : fallbackUnitPrice;
             const resultStatus: 'purchased' | 'partial' | 'unavailable' = record.outcome === 'unavailable' || qty === 0
               ? 'unavailable'
-              : qty >= row.quantityRequested ? 'purchased' : 'partial';
+              : qty < row.quantityRequested || (record.outcome === 'partial' && !receiptHasShortage) ? 'partial' : 'purchased';
             perTaskDistribution.set(row.taskId, { quantity: qty, amountMinor, unitPriceMinor, resultStatus });
           });
 
@@ -1852,13 +1914,7 @@ export function createRehearsalSupabaseClient(options?: {
             ts.resultStatus = record.outcome;
             ts.purchase = null;
           } else {
-            const dist = perTaskDistribution.get(line.taskId);
-            const qty = dist ? dist.quantity : (record.outcome === 'unavailable' ? 0 : task.quantityRequested);
-            const amountMinor = dist ? dist.amountMinor : (qty === 0 ? 0 : null);
-            const unitPrice = dist ? dist.unitPriceMinor : (qty === 0 ? null : suggestedPurchasePrice(task) ?? null);
-            const rowStatus = dist
-              ? dist.resultStatus
-              : (record.outcome === 'unavailable' || qty === 0 ? 'unavailable' : qty >= task.quantityRequested ? 'purchased' : 'partial');
+            const { quantity: qty, amountMinor, unitPriceMinor: unitPrice, resultStatus: rowStatus } = perTaskDistribution.get(line.taskId)!;
             const purchaseId = generateUuid();
             purchaseIds.push(purchaseId);
             ts.resultStatus = rowStatus;
@@ -1934,8 +1990,15 @@ export function createRehearsalSupabaseClient(options?: {
         const quantities = (args.p_quantities ?? {}) as Record<string, number>;
         const unallocated = (args.p_unallocated ?? {}) as Record<string, number>;
         const allocation = state.allocations.find(a => a.id === receiptId);
-        if (!allocation) {
-          return { data: null, error: { code: '40001', message: 'Allocation already completed.' } };
+        if (!allocation || allocation.revision !== args.p_expected_revision) {
+          return { data: null, error: { code: 'PT409', message: 'Allocation changed.' } };
+        }
+        for (const product of allocation.products) {
+          const counts = [...product.requests.map(req => quantities[req.taskId]), unallocated[product.key] ?? 0];
+          if (counts.some(count => !Number.isSafeInteger(count) || count < 0)
+            || counts.reduce((sum, count) => sum + count, 0) !== product.quantity) {
+            return { data: null, error: { code: '22023', message: 'Allocate the purchased quantity exactly.' } };
+          }
         }
         const now = new Date().toISOString();
         const origin = state.receiptMeta[receiptId];
@@ -1943,9 +2006,9 @@ export function createRehearsalSupabaseClient(options?: {
         const boughtAt = origin?.boughtAt ?? now;
         const tasksById = taskMap();
         for (const prod of allocation.products) {
-          const fallbackUnitPrice = prod.actualUnitPriceMinor ?? prod.referenceUnitPriceMinor ?? null;
-          const reqQtys = prod.requests.map(req => Math.max(0, Math.floor(quantities[req.taskId] ?? 0)));
-          const leftover = Math.max(0, Math.floor(unallocated[prod.key] ?? 0));
+          const fallbackUnitPrice = prod.actualUnitPriceMinor === undefined ? prod.referenceUnitPriceMinor ?? null : prod.actualUnitPriceMinor;
+          const reqQtys = prod.requests.map(req => quantities[req.taskId]);
+          const leftover = unallocated[prod.key] ?? 0;
           const weights = leftover > 0 ? [...reqQtys, leftover] : reqQtys;
           const apportioned = apportionAmountMinor(prod.amountMinor, weights);
 
@@ -2004,6 +2067,9 @@ export function createRehearsalSupabaseClient(options?: {
               amountMinor: leftoverAmount,
             });
           }
+        }
+        for (const ts of state.taskStates) {
+          if (ts.boothPurchase?.id === receiptId) ts.boothPurchase.pendingAllocation = false;
         }
         state.allocations = state.allocations.filter(a => a.id !== receiptId);
         bumpFieldData('allocate_field_booth_purchase');
@@ -2096,7 +2162,7 @@ export function createRehearsalSupabaseClient(options?: {
 
         const linkedTask = taskId ? state.tasks.find(t => t.taskId === taskId) : undefined;
         const taskLabel = linkedTask
-          ? (linkedTask.boothName ? `${linkedTask.boothCode} · ${linkedTask.boothName}` : `${linkedTask.boothCode} · ${linkedTask.itemName}`)
+          ? (linkedTask.boothName ? `${linkedTask.boothCode} · ${linkedTask.boothName}` : [linkedTask.boothCode, linkedTask.itemName].filter(Boolean).join(' · '))
           : null;
 
         const resolvedMarks: FieldMarkTarget[] = [];
@@ -2589,11 +2655,12 @@ export function createRehearsalSupabaseClient(options?: {
 
         if (command.kind === 'resolve' || command.kind === 'resolve_complete') {
           if (command.kind === 'resolve_complete' && command.taskVersions) {
+            const productless = unrecordedRows(Object.keys(command.taskVersions)).every(row => !row.itemName.trim());
             for (const taskId of Object.keys(command.taskVersions)) {
               const ts = state.taskStates.find(s => s.taskId === taskId);
               if (!ts) continue;
               const alreadyRecorded = Boolean(ts.purchase || ts.boothPurchase?.pendingAllocation || ts.resultStatus !== 'not_recorded');
-              if (!alreadyRecorded && ts.provisional === 'partial' && typeof ts.boothProductEdit?.quantity !== 'number') {
+              if (!productless && !alreadyRecorded && ts.provisional === 'partial' && typeof ts.boothProductEdit?.quantity !== 'number') {
                 return {
                   data: null,
                   error: { code: 'SR101', message: 'Partial quantity required before completing deferred booth.' },
@@ -2637,11 +2704,11 @@ export function createRehearsalSupabaseClient(options?: {
                     recordedAt: now,
                   };
                 } else {
-                  const price = ts.boothProductEdit?.actualUnitPriceMinor ?? suggestedPurchasePrice(task) ?? null;
+                  const price = ts.boothProductEdit?.actualUnitPriceMinor === undefined ? suggestedPurchasePrice(task) ?? null : ts.boothProductEdit.actualUnitPriceMinor;
                   const qty = typeof ts.boothProductEdit?.quantity === 'number'
                     ? ts.boothProductEdit.quantity
                     : task.quantityRequested;
-                  const status = qty >= task.quantityRequested ? 'purchased' : qty > 0 ? 'partial' : 'unavailable';
+                  const status = qty === 0 ? 'unavailable' : ts.provisional === 'partial' || qty < task.quantityRequested ? 'partial' : 'purchased';
                   ts.resultStatus = status;
                   ts.provisional = null;
                   ts.purchase = {
@@ -2769,6 +2836,9 @@ export function createRehearsalSupabaseClient(options?: {
         if (!ts || !task) return { data: null, error: { code: '22023', message: 'Task not found.' } };
         const now = new Date().toISOString();
         const prev = state.reconciliation[command.taskId];
+        if (!ts.purchase || (ts.boothPurchase?.memberPendingAllocation ?? ts.boothPurchase?.pendingAllocation)) {
+          return { data: null, error: { code: '23514', message: 'Allocate the purchase before reconciliation.' } };
+        }
         const nextRev = nextRevisionString(prev?.reviewRevision ?? '0');
 
         if (command.type === 'confirm') {
@@ -2789,11 +2859,8 @@ export function createRehearsalSupabaseClient(options?: {
             proposal: null,
           };
         } else if (command.type === 'propose') {
-          const resultStatus = command.cancelled
-            ? 'cancelled'
-            : command.quantity === 0
-              ? 'unavailable'
-              : command.quantity >= task.quantityRequested ? 'purchased' : 'partial';
+          const previous = prev?.proposal ?? ts.purchase;
+          const resultStatus = correctionStatus(command, task.quantityRequested, previous);
           const amountMinor = command.quantity === 0
             ? '0'
             : command.unitPriceMinor !== null
@@ -2832,6 +2899,10 @@ export function createRehearsalSupabaseClient(options?: {
         const now = new Date().toISOString();
         if (command.type === 'freeze') {
           const report = buildReconciliationReport(command.day);
+          if (report.lines.some(line => line.boothPricing?.pendingAllocation || line.actualMinor === null
+            || (!line.unallocatedItemId && (!line.recorderId || line.proposal)))) {
+            return { data: null, error: { code: '23514', message: 'Resolve all pending, unpriced and unconfirmed lines before freezing.' } };
+          }
           let planned = 0n;
           let actual = 0n;
           let allPlanned = true;
@@ -2886,7 +2957,7 @@ export function createRehearsalSupabaseClient(options?: {
           const nextQuantity = command.type === 'propose' ? (command.cancelled ? 0 : command.quantity) : (targetLine.quantity ?? 0);
           const nextUnitPrice = command.type === 'propose' ? (command.cancelled || nextQuantity === 0 ? null : command.unitPriceMinor) : targetLine.unitPriceMinor;
           const nextResult: ReconciliationLine['resultStatus'] = command.type === 'propose'
-            ? (command.cancelled ? 'cancelled' : nextQuantity === 0 ? 'unavailable' : nextQuantity >= targetLine.quantityRequested ? 'purchased' : 'partial')
+            ? correctionStatus({ ...command, quantity: nextQuantity }, targetLine.quantityRequested, targetLine)
             : targetLine.resultStatus;
           if (command.type === 'propose' && !command.cancelled && nextQuantity > 0 && nextUnitPrice === null) {
             return { data: null, error: { code: '22023', message: 'Unit price is required for a formal correction.' } };
@@ -3097,6 +3168,7 @@ export function createRehearsalSupabaseClient(options?: {
           customerName: string;
           priority: DemandPriority;
           boothNote?: { text: string; images: string[] };
+          orderNote?: { text: string; images: string[] };
           items: {
             taskId: string;
             name: string;
@@ -3107,10 +3179,17 @@ export function createRehearsalSupabaseClient(options?: {
             orderNote?: { text: string; images: string[] };
           }[];
         };
-        if (!command || !Array.isArray(command.items) || !command.items.length) {
+        const required = state.eventPreferences?.requireTaskProducts !== false;
+        if (!command || !Array.isArray(command.items) || command.items.length > 50 || (required && !command.items.length)
+          || command.items.some(item => typeof item.name !== 'string' || (!item.name.trim() && (required || command.items.length > 1))
+            || ((item.name.trim() || item.quantity !== undefined)
+              && (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 1000000)))) {
           return { data: null, error: { code: '22023', message: 'Invalid task entry payload.' } };
         }
-        const target = units.get(command.boothId);
+        const items = command.items.length ? command.items : [{ taskId: generateUuid(), name: '', quantity: 1,
+          referenceUnitPriceMinor: null, maxUnitPriceMinor: null, images: [], orderNote: command.orderNote }];
+        const joined = state.tasks.find(row => row.eventBoothId === command.boothId)?.joinedBoothIds;
+        const target = units.get(joined?.[0] ?? command.boothId);
         if (!target) return { data: null, error: { code: '42501', message: 'Booth is unavailable.' } };
         const { unit, hall: targetHall } = target;
         let boothCode = unit.code;
@@ -3118,8 +3197,9 @@ export function createRehearsalSupabaseClient(options?: {
         let joinedBoothIds: [string, string] | undefined;
         let joinedBoothCodes: [string, string] | undefined;
         const physicalInfo = boothRows(unit.id).metadata(unit.id, false);
-        if (command.joinedBoothId) {
-          const partner = units.get(command.joinedBoothId);
+        const partnerId = command.joinedBoothId ?? joined?.[1];
+        if (partnerId) {
+          const partner = units.get(partnerId);
           if (!partner || partner.hall !== targetHall || partner.unit.id === unit.id || partner.unit.cellId !== unit.cellId) {
             return { data: null, error: { code: '22023', message: 'Invalid booth pair.' } };
           }
@@ -3143,7 +3223,7 @@ export function createRehearsalSupabaseClient(options?: {
         };
         for (const row of state.tasks) if (row.eventBoothId === eventBoothId) Object.assign(row, shared);
         const createdIds: string[] = [];
-        for (const item of command.items) {
+        for (const item of items) {
           const taskId = item.taskId || generateUuid();
           createdIds.push(taskId);
           state.tasks.push({
@@ -3161,13 +3241,13 @@ export function createRehearsalSupabaseClient(options?: {
             ...shared,
             boothIsMapped: true,
             sourceType: 'manual',
-            customerRef: 'REHEARSAL-' + taskId.slice(0, 6),
+            customerRef: 'REHEARSAL-' + (command.customerName?.trim() || '临时客户'),
             customerName: command.customerName || '临时客户',
-            itemName: item.name,
-            quantityRequested: item.quantity,
+            itemName: item.name.trim(),
+            quantityRequested: item.quantity ?? 1,
             unitLabel: '件',
-            maxUnitPriceMinor: item.maxUnitPriceMinor,
-            referenceUnitPriceMinor: item.referenceUnitPriceMinor,
+            maxUnitPriceMinor: item.maxUnitPriceMinor ?? null,
+            referenceUnitPriceMinor: item.referenceUnitPriceMinor ?? null,
             priority: command.priority ?? 'normal',
             productImages: (item.images ?? []).map((path, i) => ({ path, url: '', alt: `商品图 ${i + 1}` })),
             note: item.orderNote?.text || null,
@@ -3215,6 +3295,10 @@ export function createRehearsalSupabaseClient(options?: {
             note?: string | null;
           }[];
         };
+        if (state.eventPreferences?.requireTaskProducts !== false && command.items?.some(item =>
+          item.itemName !== undefined && !item.itemName.trim() && state.tasks.find(t => t.taskId === item.taskId)?.itemName.trim())) {
+          return { data: null, error: { code: '22023', message: 'Enter the product name.' } };
+        }
         const updatedTaskIds: string[] = [];
         for (const task of state.tasks) {
           if (task.eventBoothId === command?.boothId) {
@@ -3239,7 +3323,7 @@ export function createRehearsalSupabaseClient(options?: {
           const ts = state.taskStates.find(s => s.taskId === item.taskId);
           if (!task || !ts) continue;
           if (item.customerName !== undefined) task.customerName = item.customerName;
-          if (item.itemName !== undefined) task.itemName = item.itemName;
+          if (item.itemName !== undefined) task.itemName = item.itemName.trim();
           if (item.quantityRequested !== undefined) task.quantityRequested = item.quantityRequested;
           if (item.referenceUnitPriceMinor !== undefined) task.referenceUnitPriceMinor = item.referenceUnitPriceMinor;
           if (item.maxUnitPriceMinor !== undefined) task.maxUnitPriceMinor = item.maxUnitPriceMinor;
@@ -3278,6 +3362,11 @@ export function createRehearsalSupabaseClient(options?: {
           state.tasks = state.tasks.filter(t => !ids.has(t.taskId));
           state.taskStates = state.taskStates.filter(s => !ids.has(s.taskId));
         } else {
+          if (command.product?.itemName !== undefined && !command.product.itemName.trim()
+            && state.eventPreferences?.requireTaskProducts !== false
+            && command.items.some(item => state.tasks.find(t => t.taskId === item.taskId)?.itemName.trim())) {
+            return { data: null, error: { code: '22023', message: 'Enter the product name.' } };
+          }
           for (const item of command.items) {
             const task = state.tasks.find(t => t.taskId === item.taskId);
             const ts = state.taskStates.find(s => s.taskId === item.taskId);
@@ -3300,7 +3389,7 @@ export function createRehearsalSupabaseClient(options?: {
             if (command.boothName !== undefined) task.boothName = command.boothName;
             if (command.boothInfoUrl !== undefined) task.boothInfoUrl = command.boothInfoUrl;
             if (command.product) {
-              if (command.product.itemName !== undefined) task.itemName = command.product.itemName;
+              if (command.product.itemName !== undefined) task.itemName = command.product.itemName.trim();
               if (command.product.quantityRequested !== undefined) task.quantityRequested = command.product.quantityRequested;
               if (command.product.referenceUnitPriceMinor !== undefined) task.referenceUnitPriceMinor = command.product.referenceUnitPriceMinor;
               if (command.product.maxUnitPriceMinor !== undefined) task.maxUnitPriceMinor = command.product.maxUnitPriceMinor;

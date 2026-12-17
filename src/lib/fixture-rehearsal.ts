@@ -214,7 +214,7 @@ export function buildFixtureRehearsal(value: unknown, eventScope = fixtureEventI
         });
         return createPurchaseRequest({
           id, eventId: map.eventId, eventMapId: map.id, hallId: map.hallId, boothCode, createdAt,
-          itemName: field(row.itemName, '商品名', 300), quantityRequested: demandNumber(row.quantityRequested, '需求数量', 1, 1000000),
+          itemName: field(row.itemName, '商品名', 300, true), quantityRequested: demandNumber(row.quantityRequested, '需求数量', 1, 1000000),
           maxUnitPriceJpy: row.maxUnitPriceMinor === null ? null : demandNumber(row.maxUnitPriceMinor, '单价上限', 0),
           note: field(row.note ?? '', '需求备注', 2000, true),
         });

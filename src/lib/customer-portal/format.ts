@@ -145,7 +145,7 @@ export function portalTaskToManagedTask(task: CustomerPortalTask, customerName: 
           note: '',
           resultStatus: task.purchase.resultStatus,
           recordedBy: '',
-          recordedAt: task.purchase.recordedAt,
+          recordedAt: task.purchase.recordedAt ?? '',
         }
       : null,
   };
@@ -226,7 +226,10 @@ export function formatPortalChatRoomDisplay(
   return { dateLabel, heading, ariaLabel };
 }
 
-export function summarizePortalTasks(tasks: readonly CustomerPortalTask[]): CustomerPortalTaskSummary {
+type PortalSummaryTask = Pick<CustomerPortalTask, 'quantityRequested' | 'referenceUnitPriceMinor' | 'resultStatus'>
+  & Partial<CustomerPortalTask>;
+
+export function summarizePortalTasks(tasks: readonly PortalSummaryTask[]): CustomerPortalTaskSummary {
   let purchased = 0;
   let partial = 0;
   let unavailable = 0;

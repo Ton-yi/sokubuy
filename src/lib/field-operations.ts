@@ -66,7 +66,7 @@ export type FieldOperation =
   | ({ type: 'record'; quantity: number; unitPriceMinor: number | null; note: string; resultStatus: PurchaseResult } & TaskVersion)
   | ({ type: 'mark'; mark: ProvisionalResult } & TaskVersion)
   | { type: 'add'; boothId: string; itemName: string; quantity: number; unitPriceMinor: number | null; customerName: string; note: string;
-      referenceUnitPriceMinor?: number; productImages?: string[]; temporaryTaskId?: string }
+      referenceUnitPriceMinor?: number | null; productImages?: string[]; temporaryTaskId?: string }
   | { type: 'finalize'; expectedRevision: string };
 
 export type FieldOperationReceipt = {

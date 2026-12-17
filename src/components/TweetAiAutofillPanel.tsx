@@ -140,7 +140,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
       fillIfEmptyHint={fillIfEmptyHint}
       hideReferencePrice={hideReferencePrice}
       hideBoothNotice={hideBoothNotice}
-      aiBoothNoteEnabled={options.aiBoothNoteEnabled}
+      aiBoothNoteEnabled={options.aiBoothNoteEnabled} requireTaskProducts={options.requireTaskProducts}
       confirmLabel={confirmLabel}
       scene={scene}
       disabled={disabled}

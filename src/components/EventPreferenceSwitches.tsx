@@ -6,7 +6,7 @@ const preferenceSwitches: ReadonlyArray<[keyof EventPreferences, string, string]
   ['assignmentEnabled', '开启指派', '在任务、现场待办和对照中显示指派成员。'],
   ['aiBoothNoteEnabled', 'AI 识别后填入摊位备注', '在 AI 确认面板中默认勾选摊位备注，每次识别都可单独调整。'],
   ['mapBoothHyphenated', '地图摊位添加分隔符', '关闭时显示 A01，开启时显示 A-01。此设置与各天活动地图的编号格式双向同步。'],
-  ['requireTaskProducts', '添加任务必填购买商品', '保存活动的商品必填偏好，建单校验将在后续版本接入。'],
+  ['requireTaskProducts', '添加任务必填购买商品', '关闭后，添加任务、AI 确认与编辑摊位时可以不填商品名，直接创建纯摊位任务。'],
 ];
 
 export function EventPreferenceSwitches({ preferences, disabled, onToggle }: {

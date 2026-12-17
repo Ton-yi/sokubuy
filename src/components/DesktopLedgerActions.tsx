@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, Download, ExternalLink, Pencil, User } from 'lucide-react';
 import {
-  exportReconciliation, ledgerMoney, ledgerResultLabels, ledgerStatus, type ReconciliationCommand, type ReconciliationLine,
+  correctionResultStatus, exportReconciliation, ledgerMoney, ledgerResultLabels, ledgerStatus, type ReconciliationCommand, type ReconciliationLine,
   type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
 import type { FormalCommand, FormalReport } from '../lib/field-formal-settlement.ts';
@@ -69,13 +69,15 @@ function DraftCorrectionForm({ line, base, busy, onCancel, onSave }: {
   const [price, setPrice] = useState(String(initial.unitPriceMinor ?? ''));
   const [note, setNote] = useState(initial.note ?? '');
   const [cancelled, setCancelled] = useState(initial.resultStatus === 'cancelled');
+  const [markPartial, setMarkPartial] = useState(initial.resultStatus === 'partial');
+  const count = fieldInteger(quantity, 1_000_000);
+  const resultStatus = correctionResultStatus(line, count, markPartial);
   const [error, setError] = useState('');
   const changed = original.purchaseId !== base.purchaseId || original.reviewRevision !== base.reviewRevision;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || changed) return;
-    const count = fieldInteger(quantity, 1_000_000);
     const unitPriceMinor = price.trim() ? fieldInteger(price) : null;
     if (count === null || (price.trim() && unitPriceMinor === null)
       || (unitPriceMinor !== null && !Number.isSafeInteger(count * unitPriceMinor))) {
@@ -83,7 +85,8 @@ function DraftCorrectionForm({ line, base, busy, onCancel, onSave }: {
       return;
     }
     setError('');
-    void onSave({ ...original, type: 'propose', quantity: count, unitPriceMinor, note, cancelled: count === 0 && cancelled });
+    void onSave({ ...original, type: 'propose', quantity: count, unitPriceMinor, note, cancelled: count === 0 && cancelled,
+      ...(resultStatus && { resultStatus }) });
   }
 
   return <form className="live-field-form desktop-ledger-correction" onSubmit={submit} aria-label="提出补正">
@@ -93,7 +96,9 @@ function DraftCorrectionForm({ line, base, busy, onCancel, onSave }: {
       <label>{line.boothExpenseId ? '摊位费用（日元）' : line.boothPricing ? '分摊单价（日元）' : '实际单价（日元）'}<input inputMode="numeric" placeholder="未知可留空" value={price}
         onChange={event => setPrice(event.target.value)} disabled={busy || changed} /></label>
     </div>
-    {fieldInteger(quantity) === 0 && <label className="live-field-inline desktop-ledger-correction-check"><input type="checkbox" checked={cancelled}
+    {resultStatus && <label className="live-field-inline desktop-ledger-correction-check"><input type="checkbox" checked={markPartial}
+      onChange={event => setMarkPartial(event.target.checked)} disabled={busy || changed} />标记为少货</label>}
+    {count === 0 && <label className="live-field-inline desktop-ledger-correction-check"><input type="checkbox" checked={cancelled}
       onChange={event => setCancelled(event.target.checked)} disabled={busy || changed} />取消这项购买</label>}
     <label>补正说明<textarea value={note} onChange={event => setNote(event.target.value)} rows={2}
       maxLength={2000} disabled={busy || changed} /></label>
@@ -180,7 +185,7 @@ function LedgerLine({
           </div>
           <span className="desktop-ledger-status" data-status={resolvedStatus}>{resolvedStatus}</span>
         </div>
-        <h3>{line.itemName}</h3>
+        <h3>{line.itemName.trim() || '纯摊位任务'}{line.resultStatus === 'partial' && !line.boothPricing?.pendingAllocation && <small> · 少货</small>}</h3>
         <div className="desktop-ledger-detail-chips">
           {line.boothName && <span className="desktop-ledger-circle-chip">{line.boothName}</span>}
           <span className={'desktop-ledger-customer-chip' + (customerName ? '' : ' is-empty')}>

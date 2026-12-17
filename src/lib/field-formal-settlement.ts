@@ -1,6 +1,6 @@
 import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ledgerMoney, type ReconciliationLine } from './field-reconciliation.ts';
+import { ledgerMoney, type CorrectionResult, type ReconciliationLine } from './field-reconciliation.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type FormalSettlementScope = { client: SupabaseClient; userId: string; teamId: string; eventId: string };
@@ -79,7 +79,7 @@ export type FormalReport = {
 type ProposalFields = { day: string | null; taskId: string; baseVersionId: string; reason: string };
 export type FormalCommand =
   | { type: 'freeze'; day: string | null; expectedRevision: string }
-  | (ProposalFields & { type: 'propose'; quantity: number; unitPriceMinor: number | null; cancelled: boolean; boothCode?: string })
+  | (ProposalFields & { type: 'propose'; resultStatus?: CorrectionResult; quantity: number; unitPriceMinor: number | null; cancelled: boolean; boothCode?: string })
   | (ProposalFields & { type: 'propose_transfer'; targetDay: string; boothCode?: string })
   | { type: 'approve' | 'reject'; proposalId: string };
 

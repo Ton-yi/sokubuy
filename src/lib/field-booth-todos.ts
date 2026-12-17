@@ -129,9 +129,21 @@ function safeInteger(value: bigint): number | null {
   return value <= Number.MAX_SAFE_INTEGER ? Number(value) : null;
 }
 
+export function hasNamedBoothProducts(products: readonly FieldBoothProductGroup[]) {
+  return products.some(product => product.name.trim());
+}
+
+export function boothProductLabel(product: FieldBoothProductGroup) {
+  return product.name.trim() || '纯摊位任务';
+}
+
+export function isProductlessTask(row: Pick<CloudDemandTask, 'itemName'>) {
+  return !row.itemName.trim();
+}
+
 export function summarizeFieldBoothTodos(rows: readonly BoothTodoDemand[]): FieldBoothTodoSummary {
   const products: FieldBoothTodoProduct[] = [];
-  const { groups, invalidRowCount } = groupProducts(rows);
+  const { groups, invalidRowCount } = groupProducts(rows.filter(row => !isProductlessTask(row)));
   let quantity = 0n;
   let pricedSubtotal = 0n;
   let pricedCount = 0;

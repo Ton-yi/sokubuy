@@ -54,10 +54,10 @@ function price(value: string, label: string) {
   return parsed;
 }
 
-export function managedProductChanges(row: CloudDemandTask, before: ManagedProductValues, values: ManagedProductValues) {
+export function managedProductChanges(row: CloudDemandTask, before: ManagedProductValues, values: ManagedProductValues, requireTaskProducts = true) {
   const patch: Partial<Pick<BoothManagementItem, 'itemName' | 'quantityRequested' | 'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'productImages' | 'productImagesHd'>> = {};
   if (values.itemName.trim() !== before.itemName.trim()) {
-    if (!values.itemName.trim()) throw new Error('请输入商品名称。');
+    if (requireTaskProducts && !values.itemName.trim()) throw new Error('请输入商品名称。');
     patch.itemName = values.itemName.trim();
   }
   if (values.quantity !== before.quantity) {
@@ -221,7 +221,8 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
   </div>;
 }
 
-export default function ManagedProductFields({ scope, row, value, disabled, lockDemand, onAddProduct, autoFocus, existingProducts, onChange }: {
+export default function ManagedProductFields({ requireTaskProducts = true, scope, row, value, disabled, lockDemand, onAddProduct, autoFocus, existingProducts, onChange }: {
+  requireTaskProducts?: boolean;
   scope: TaskManagementScope;
   row: CloudDemandTask;
   value: ManagedProductValues;
@@ -278,7 +279,7 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
       autoFocus={autoFocus}
       value={value.itemName}
       products={existingProducts ?? []}
-      placeholder={disabled ? '输入商品名' : '输入商品名，可粘贴或拖入商品图'}
+      placeholder={!requireTaskProducts || !row.itemName.trim() ? '纯摊位任务（商品名可留空）' : disabled ? '输入商品名' : '输入商品名，可粘贴或拖入商品图'}
       maxLength={300}
       disabled={disabled}
       readOnly={lockDemand}

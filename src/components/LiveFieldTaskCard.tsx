@@ -3,12 +3,12 @@ import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, ExternalLink, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
-import type { FieldBoothTodoSummary } from '../lib/field-booth-todos.ts';
+import type { FieldBoothTodo, FieldBoothTodoSummary } from '../lib/field-booth-todos.ts';
 import { matchesBoothPurchaseFilter } from '../lib/field-task-search.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
-import { FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
+import { defaultFieldPreferences, FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
 import { resolveCurrentCardImageTarget } from '../lib/field-card-preview-studio.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import {
@@ -29,7 +29,7 @@ type Props = {
   priority?: CloudDemandTask['priority'];
   gestureVersion?: string;
   preferences: FieldTaskPreferences;
-  scope: FieldTaskLocationScope;
+  scope?: FieldTaskLocationScope;
   selected?: boolean;
   selecting?: boolean;
   onSelect: () => void;
@@ -161,7 +161,28 @@ function endDeferLift(frame: HTMLElement | null, session: { current: DeferLiftSe
     '--task-defer-live-height', '--task-defer-progress']) frame.style.removeProperty(name);
 }
 
-export default function LiveFieldTaskCard({
+type GroupCardProps = Pick<Props, 'status' | 'states' | 'selected' | 'scope'> & {
+  group: FieldBoothTodo;
+  compact: boolean;
+  canWrite: boolean;
+  onToggleComplete: () => void;
+  onOpen: () => void;
+};
+
+export default function LiveFieldTaskCard(props: Props | GroupCardProps) {
+  if (!('group' in props)) return <TaskCard {...props} />;
+  const { group, compact, canWrite, onToggleComplete, onOpen, ...common } = props;
+  const preferences = defaultFieldPreferences().normal;
+  return <TaskCard {...common} task={group.task} tasks={group.rows} summary={group.summary} busy={!canWrite}
+    preferences={{ ...preferences, controls: 'checkbox', density: compact ? 'minimal' : 'standard' }}
+    swipeDirection={null} onSwipeDirectionChange={() => {}} onSwipeStart={() => {}} onSelect={onOpen}
+    onStartSelect={onOpen} onImage={onOpen} onAction={action => {
+      if (action === 'complete-full' && canWrite) onToggleComplete();
+      else onOpen();
+    }} />;
+}
+
+function TaskCard({
   task, tasks, summary, status, states, priority, gestureVersion, preferences, scope,
   selected = false, selecting = false, onSelect, onStartSelect, swipeDirection, onSwipeDirectionChange, onSwipeStart,
   onAction, onImage, mapPreview, deferPanel,
@@ -207,7 +228,10 @@ export default function LiveFieldTaskCard({
     ? swipeDirection : undefined;
   const menuVisible = menuOpen && showMore && !activeDirection;
   const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
-  const pendingAllocation = tasks.some(row => states?.get(row.taskId)?.boothPurchase?.pendingAllocation);
+  const pendingAllocation = tasks.some(row => {
+    const receipt = states?.get(row.taskId)?.boothPurchase;
+    return receipt?.memberPendingAllocation ?? receipt?.pendingAllocation;
+  });
   const hasPurchase = tasks.some(row => {
     const state = states?.get(row.taskId);
     return state?.purchase || state?.boothPurchase || (state?.resultStatus ?? row.resultStatus) !== 'not_recorded';
@@ -220,6 +244,16 @@ export default function LiveFieldTaskCard({
     : shortageTone === 'unavailable' ? '无货' : '';
   const products = summary.products.map(({ name, unitPriceMinor, quantity }) =>
     `${name} ${unitPriceMinor === null ? '—' : yen.format(unitPriceMinor)} ×${quantity}`).join(' · ');
+  const payments = new Map<string, number | null>();
+  if (!summary.products.length) {
+    for (const row of tasks) {
+      const state = states?.get(row.taskId);
+      const payment = state?.boothPurchase ?? state?.purchase;
+      if (payment) payments.set(payment.id, payment.amountMinor);
+    }
+  }
+  const paid = [...payments.values()].reduce<number | null>((sum, amount) =>
+    sum === null || amount == null ? null : sum + amount, 0);
   const total = summary.totalMinor !== null ? yen.format(summary.totalMinor)
     : summary.unpricedCount > 0 ? `${summary.pricedSubtotalMinor === null ? '' : `${yen.format(summary.pricedSubtotalMinor)} + `}待补价` : '—';
 
@@ -579,7 +613,7 @@ export default function LiveFieldTaskCard({
     tabIndex={activeDirection ? -1 : undefined}
     onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
     {...imageGesture}>
-    {image ? <FieldCachedImage resource={{ scope, bucket: 'stallrun-demand-images', path: image.path }} src={image.path ? undefined : image.url} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+    {image ? <FieldCachedImage resource={scope && { scope, bucket: 'stallrun-demand-images', path: image.path }} src={image.path ? undefined : image.url} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
       onError={() => setFailedImages(previous => new Set([...previous, image.path ?? image.url]))} />
       : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
     {!image && <span>{imageLabels[imageKind]}</span>}
@@ -648,8 +682,10 @@ export default function LiveFieldTaskCard({
                   aria-label={shortageLabel} title={shortageLabel}>
                   {preferences.density === 'minimal' && pendingAllocation ? '待分配' : shortageLabel}
                 </span>}</strong>
-              <span className="live-field-task__products">{products}</span>
-              <span className="live-field-task__total"><span>合计</span> {total}</span>
+              {summary.products.length > 0 ? <>
+                <span className="live-field-task__products">{products}</span>
+                <span className="live-field-task__total"><span>合计</span> {total}</span>
+              </> : payments.size > 0 && <span className="live-field-task__total"><span>实付</span> {paid === null ? '待补价' : yen.format(paid)}</span>}
               {(provisionalLabel || deferredLabel || purchaseSyncLabel || assigneeLabel) && <span className="live-field-task__flags">
                 {assigneeLabel && <span>指派：{assigneeLabel}</span>}
                 {provisionalLabel && <span>{provisionalLabel}</span>}

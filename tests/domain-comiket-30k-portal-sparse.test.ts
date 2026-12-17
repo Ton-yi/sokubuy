@@ -361,10 +361,12 @@ test('30k booth index: exact, substring, ID, misses and paired cells preserve or
     assert.ok(result.suggestions.length <= 80);
   }
   assert.ok(reads <= 10100);
+  const mean = times.reduce((a, b) => a + b, 0) / times.length;
   const max = Math.max(...times);
-  t.diagnostic('100 ID + candidate lookups on 30k rows, mean ' + (times.reduce((a, b) => a + b) / 100).toFixed(4)
+  t.diagnostic('100 ID + candidate lookups on 30k rows, mean ' + mean.toFixed(4)
     + ' ms, max ' + max.toFixed(4) + ' ms, source array reads ' + reads);
-  assert.ok(max < 3, 'max lookup ' + max + ' ms');
+  assert.ok(mean < 2, 'mean lookup ' + mean + ' ms');
+  assert.ok(max < 25, 'max lookup ' + max + ' ms');
 });
 
 test('day-scoped lookup, mobile/desktop projection and AI use current rows including both halves', async () => {

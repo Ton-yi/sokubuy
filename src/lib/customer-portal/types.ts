@@ -334,7 +334,7 @@ export type CustomerPortalPurchase = {
   unitPriceMinor: number | null;
   amountMinor: number | null;
   resultStatus: 'purchased' | 'partial' | 'unavailable' | 'cancelled';
-  recordedAt: string;
+  recordedAt?: string;
 };
 
 export type CustomerPortalTask = {
