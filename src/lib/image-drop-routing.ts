@@ -62,24 +62,39 @@ export function galleryRemaining(count: number, capacity = DEFAULT_GALLERY_CAPAC
   return Math.max(0, Math.floor(capacity) - Math.max(0, Math.floor(count)));
 }
 
+export type ImageIntakeOptions = {
+  remaining: number;
+  multiple: boolean;
+  capacity?: number | undefined;
+  /** Narrower MIME filter applied before the slot cap; defaults to `acceptsUploadImageType`. */
+  acceptsType?: ((mime: string) => boolean) | undefined;
+  /** Appended to the unsupported-format note, e.g. `（仅限 JPG、PNG、WebP）`. */
+  formatHint?: string | undefined;
+};
+
 /**
- * Filters non-images and caps intake. Invariant: accepted + overflow + rejectedType === files.length.
+ * Filters by type first, then caps intake. Invariant: accepted + overflow + rejectedType === files.length.
  * A non-empty notice with an empty `accepted` is an error; otherwise it is an informational truncation note.
  */
-export function planImageIntake(files: readonly File[], options: { remaining: number; multiple: boolean; capacity?: number }): ImageIntakePlan {
-  const images = files.filter(file => acceptsUploadImageType(file.type));
+export function planImageIntake(files: readonly File[], options: ImageIntakeOptions): ImageIntakePlan {
+  const acceptsType = options.acceptsType ?? acceptsUploadImageType;
+  const images = files.filter(file => acceptsType(file.type));
   const rejectedType = files.length - images.length;
+  // Image-like files the narrower filter refused are reported as a format problem, not "non-image".
+  const unsupported = files.filter(file => !acceptsType(file.type) && acceptsUploadImageType(file.type)).length;
+  const nonImage = rejectedType - unsupported;
   const remaining = Number.isNaN(options.remaining) ? 0 : Math.max(0, Math.floor(options.remaining));
   const limit = options.capacity !== undefined && Number.isFinite(options.capacity) ? `（最多 ${options.capacity} 张）` : '';
+  const skipped: string[] = [];
+  if (unsupported > 0) skipped.push(`${unsupported} 张格式不支持的图片已跳过${options.formatHint ?? ''}`);
+  if (nonImage > 0) skipped.push(`${nonImage} 个非图片文件已跳过`);
   const reject = (notice: string): ImageIntakePlan => ({ accepted: [], rejectedType, overflow: images.length, notice });
   if (remaining <= 0) return reject(`已达上限${limit}，无法继续添加图片。`);
   if (!options.multiple && files.length > 1) return reject('请一次添加一张图片。');
-  if (!images.length) return reject('请选择或粘贴图片。');
+  if (!images.length) return reject(unsupported > 0 ? `${skipped.join('，')}。` : '请选择或粘贴图片。');
   const accepted = images.slice(0, options.multiple ? remaining : 1);
   const overflow = images.length - accepted.length;
-  const parts: string[] = [];
-  if (overflow > 0) parts.push(`另有 ${overflow} 张超出上限未添加${limit}`);
-  if (rejectedType > 0) parts.push(`${rejectedType} 个非图片文件已跳过`);
+  const parts = overflow > 0 ? [`另有 ${overflow} 张超出上限未添加${limit}`, ...skipped] : skipped;
   return { accepted, rejectedType, overflow, notice: parts.length ? `已添加 ${accepted.length} 张，${parts.join('，')}。` : '' };
 }
 

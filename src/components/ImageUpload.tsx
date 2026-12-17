@@ -20,6 +20,10 @@ type BaseProps = {
   compact?: boolean;
   /** Receives every intake notice (`''` clears), errors included. */
   onNotice?: (notice: string) => void;
+  /** Narrower MIME filter applied before the `maxFiles` cap (see `planImageIntake`). */
+  acceptsType?: (mime: string) => boolean;
+  /** Format note appended when `acceptsType` skips images. */
+  formatHint?: string;
 };
 
 type SingleFileProps = BaseProps & {
@@ -44,6 +48,8 @@ export default function ImageUpload({
   capacity,
   compact = false,
   onNotice,
+  acceptsType,
+  formatHint,
   accept = 'image/*',
   disabled = false,
   chooserRef,
@@ -64,7 +70,7 @@ export default function ImageUpload({
 
   async function pick(files: File[]) {
     if (disabled || inFlight.current) return;
-    const plan = planImageIntake(files, { remaining: maxFiles ?? Number.POSITIVE_INFINITY, multiple, capacity });
+    const plan = planImageIntake(files, { remaining: maxFiles ?? Number.POSITIVE_INFINITY, multiple, capacity, acceptsType, formatHint });
     onNotice?.(plan.notice);
     if (!plan.accepted.length) { setNotice(''); setError(plan.notice); return; }
     if (precompress) for (const file of plan.accepted) void precompressUploadImage(file, precompress);

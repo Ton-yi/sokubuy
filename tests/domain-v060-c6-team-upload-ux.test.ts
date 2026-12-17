@@ -544,3 +544,95 @@ test('[stage 2] TeamGalleryEditor: multiple ImageUpload bound to remaining slots
   assert.match(fullMarkup.match(/<button[^>]*class="image-upload-drop"[^>]*>/)?.[0] ?? '', /disabled=""/);
   assertNoNestedButtons(fullMarkup, 'TeamGalleryEditor(full)');
 });
+
+// ============================================================================
+// Regression — format filter runs before the slot cap
+// ============================================================================
+
+const gif = (name: string) => new File([name], name, { type: 'image/gif' });
+const storableOnly = (mime: string) => ['image/jpeg', 'image/png', 'image/webp'].includes(mime);
+const STORABLE_HINT = '（仅限 JPG、PNG、WebP）';
+
+test('planImageIntake applies acceptsType before truncating to remaining', () => {
+  const anim = gif('anim.gif'), photo = jpg('photo.jpg');
+  const plan = planImageIntake([anim, photo], { remaining: 1, multiple: true, capacity: 9, acceptsType: storableOnly });
+  assert.deepEqual(plan.accepted, [photo]);
+  assert.equal(plan.overflow, 0);
+  assert.equal(plan.rejectedType, 1);
+  assert.match(plan.notice, /格式不支持/);
+  assert.doesNotMatch(plan.notice, /超出上限/);
+  assert.equal(plan.notice, '已添加 1 张，1 张格式不支持的图片已跳过。');
+
+  // Only unsupported images: the format, not "please pick an image", explains the empty intake.
+  assert.deepEqual(planImageIntake([anim], { remaining: 3, multiple: true, acceptsType: storableOnly, formatHint: STORABLE_HINT }),
+    { accepted: [], rejectedType: 1, overflow: 0, notice: `1 张格式不支持的图片已跳过${STORABLE_HINT}。` });
+
+  // Overflow, unsupported formats and non-images are counted separately; the invariant holds.
+  const mixed = [anim, png('1.png'), txt('x.txt'), jpg('2.jpg'), gif('b.gif')];
+  const mixedPlan = planImageIntake(mixed, { remaining: 1, multiple: true, capacity: 9, acceptsType: storableOnly, formatHint: STORABLE_HINT });
+  assert.deepEqual(mixedPlan, {
+    accepted: [mixed[1]], rejectedType: 3, overflow: 1,
+    notice: `已添加 1 张，另有 1 张超出上限未添加（最多 9 张），2 张格式不支持的图片已跳过${STORABLE_HINT}，1 个非图片文件已跳过。`,
+  });
+  assert.equal(mixedPlan.accepted.length + mixedPlan.overflow + mixedPlan.rejectedType, mixed.length);
+
+  // Default filter is unchanged: any image MIME passes, and a full target still reports the limit.
+  assert.deepEqual(planImageIntake([anim], { remaining: 1, multiple: false }).accepted, [anim]);
+  assert.equal(planImageIntake([anim, photo], { remaining: 0, multiple: true, capacity: 9, acceptsType: storableOnly }).notice,
+    '已达上限（最多 9 张），无法继续添加图片。');
+});
+
+test('ImageUpload forwards acceptsType so drops fill free slots with valid images', async () => {
+  const ImageUpload = await loadImageUpload();
+  const received: File[][] = [];
+  const notices: string[] = [];
+  const [rootEl] = probe(createElement(ImageUpload, {
+    multiple: true, maxFiles: 1, capacity: 9, acceptsType: storableOnly, formatHint: STORABLE_HINT,
+    onFiles: (files: File[]) => { received.push(files); },
+    onNotice: (notice: string) => { notices.push(notice); },
+  }), element => typeof element.props.onDrop === 'function');
+  assert.ok(rootEl);
+  const anim = gif('anim.gif'), photo = jpg('photo.jpg');
+  invoke(rootEl, 'onDrop', dragEvent(['Files'], [anim, photo]).event);
+  await flush();
+  assert.deepEqual(received, [[photo]]);
+  assert.deepEqual(notices, [`已添加 1 张，1 张格式不支持的图片已跳过${STORABLE_HINT}。`]);
+
+  // Without acceptsType the uploader keeps the default image filter (GIF accepted, JPEG overflows).
+  const plain: File[][] = [];
+  const [plainRoot] = probe(createElement(ImageUpload, { multiple: true, maxFiles: 1, onFiles: (files: File[]) => { plain.push(files); } }),
+    element => typeof element.props.onDrop === 'function');
+  invoke(plainRoot, 'onDrop', dragEvent(['Files'], [anim, photo]).event);
+  await flush();
+  assert.deepEqual(plain, [[anim]]);
+});
+
+test('TeamGalleryEditor: with 8 images, uploader and grid drops of [GIF, JPEG] add the JPEG', async () => {
+  const TeamGalleryEditor = (await server.ssrLoadModule('/src/components/teams/TeamGalleryEditor.tsx')).default as LooseComponent;
+  const remote = (n: number) => ({ id: `remote:${IMG(n)}`, kind: 'remote', path: IMG(n), caption: '' });
+  const changes: Array<Array<{ kind: string; file?: File }>> = [];
+  const props = {
+    items: Array.from({ length: 8 }, (_, index) => remote(index + 1)), assetUrls: new Map<string, string>(),
+    onChange: (next: Array<{ kind: string; file?: File }>) => { changes.push(next); },
+  };
+  const anim = gif('anim.gif'), photo = jpg('photo.jpg');
+
+  const [uploaderRoot] = probe(createElement(TeamGalleryEditor, props), element =>
+    element.type === 'div' && typeof element.props.onDrop === 'function' && String(element.props.className ?? '').includes('image-upload'));
+  assert.ok(uploaderRoot, 'gallery uploader root found');
+  invoke(uploaderRoot, 'onDrop', dragEvent(['Files'], [anim, photo]).event);
+  await flush();
+  const viaUploader = changes.at(-1);
+  assert.ok(viaUploader, 'uploader drop appends');
+  assert.equal(viaUploader.length, 9);
+  assert.equal(viaUploader.at(-1)?.file, photo);
+
+  changes.length = 0;
+  const [grid] = probe(createElement(TeamGalleryEditor, props), element => element.type === 'ol' && typeof element.props.onDrop === 'function');
+  assert.ok(grid, 'gallery grid found');
+  invoke(grid, 'onDrop', dragEvent(['Files'], [anim, photo]).event);
+  const viaGrid = changes.at(-1);
+  assert.ok(viaGrid, 'grid drop appends');
+  assert.equal(viaGrid.length, 9);
+  assert.equal(viaGrid.at(-1)?.file, photo);
+});

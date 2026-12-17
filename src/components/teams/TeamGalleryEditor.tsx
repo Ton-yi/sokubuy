@@ -3,7 +3,6 @@ import { ArrowLeft, ArrowRight, GripVertical, ImageIcon, ImagePlus, Trash2 } fro
 import { classifyDrag, galleryRemaining, planImageIntake } from '../../lib/image-drop-routing.ts';
 import type { TeamGalleryEditorItem } from '../../lib/team-editor-flow.ts';
 import { TEAM_GALLERY_CAPTION_MAX, TEAM_GALLERY_MAX_ITEMS } from '../../lib/team-profile.ts';
-import { acceptsUploadImageType } from '../../lib/upload-image.ts';
 import ImageUpload from '../ImageUpload.tsx';
 import { useObjectUrls } from './useObjectUrls.ts';
 import { useRegisteredPasteHandler, type PasteHandlerRegistrar } from './useTeamPasteRegistration.ts';
@@ -22,17 +21,16 @@ function localId(): string {
   return `local:${random}:${localCounter}`;
 }
 
-/** Caps intake to the free slots; image formats the save pipeline cannot store are counted out with their own note. */
-function planGalleryIntake(files: readonly File[], count: number): { accepted: File[]; notice: string } {
-  const rest = files.filter(file => !acceptsUploadImageType(file.type) || STORABLE_TYPES.has(file.type));
-  const unsupported = files.length - rest.length;
-  const remaining = galleryRemaining(count, TEAM_GALLERY_MAX_ITEMS);
-  const plan = planImageIntake(rest, { remaining, multiple: true, capacity: TEAM_GALLERY_MAX_ITEMS });
-  if (!unsupported) return { accepted: plan.accepted, notice: plan.notice };
-  const format = `${unsupported} 张图片格式不支持（仅限 JPG、PNG、WebP），已跳过。`;
-  // Room left but nothing storable: the format is the real reason, not "please pick an image".
-  if (remaining > 0 && !plan.accepted.length && !plan.overflow) return { accepted: [], notice: format };
-  return { accepted: plan.accepted, notice: `${plan.notice}${format}` };
+/** Only formats the save pipeline can store; filtered before the slot cap on every intake path. */
+const acceptsStorable = (mime: string) => STORABLE_TYPES.has(mime);
+const FORMAT_HINT = '（仅限 JPG、PNG、WebP）';
+
+/** Shared by the uploader, grid drops and drawer pastes so all report the same counts. */
+function planGalleryIntake(files: readonly File[], count: number) {
+  return planImageIntake(files, {
+    remaining: galleryRemaining(count, TEAM_GALLERY_MAX_ITEMS), multiple: true, capacity: TEAM_GALLERY_MAX_ITEMS,
+    acceptsType: acceptsStorable, formatHint: FORMAT_HINT,
+  });
 }
 
 type FilesOver = 'accept' | 'full' | null;
@@ -190,7 +188,8 @@ export function TeamGalleryEditor({
         </span>
       </div>
       <ImageUpload key={uploadEpoch} multiple compact className="team-gallery-upload" accept={ACCEPT}
-        maxFiles={remaining} capacity={TEAM_GALLERY_MAX_ITEMS} disabled={disabled} chooserRef={chooserRef}
+        maxFiles={remaining} capacity={TEAM_GALLERY_MAX_ITEMS} acceptsType={acceptsStorable} formatHint={FORMAT_HINT}
+        disabled={disabled} chooserRef={chooserRef}
         dropLabel={`将图片拖到这里，或点击批量选图（还可加 ${remaining} 张）`}
         onNotice={() => setNotice('')} onFiles={files => { setNotice(admit(files)); }} />
       <p className="team-field-hint">
