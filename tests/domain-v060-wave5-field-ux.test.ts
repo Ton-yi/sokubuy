@@ -322,7 +322,9 @@ test('W5-3: FieldTempBoothPicker search reuses 30k O(1) index, handles multi-for
   const tempOrderCss = read('src/components/field-temporary-order.css');
   assert.match(pickerSrc, /visualViewport/);
   assert.match(pickerSrc, /observeSoftKeyboardDismiss/);
+  assert.match(pickerSrc, /data-field-park-nav/);
   assert.match(tempOrderSrc, /FieldTempBoothPicker/);
+  assert.match(tempOrderSrc, /data-field-park-nav/);
   assert.doesNotMatch(tempOrderSrc, /<select\s+value=\{currentBoothId\}/, 'Raw booth <select> must be replaced by FieldTempBoothPicker');
   assert.doesNotMatch(pickerSrc, /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/);
   assert.doesNotMatch(tempOrderCss, /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/);

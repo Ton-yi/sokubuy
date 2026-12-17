@@ -754,7 +754,7 @@ export default function FieldTemporaryOrder({
         ? `批量添加 ${items.length} 项到共享待办`
         : '添加到共享待办';
 
-  return <div className="field-temporary-order-shell">
+  return <div className="field-temporary-order-shell" data-field-park-nav="">
     <TweetAiAutofillPanel
       aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts}
       client={client}

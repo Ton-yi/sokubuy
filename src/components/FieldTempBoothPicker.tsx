@@ -18,8 +18,8 @@ type DockPhase = 'idle' | 'entering' | 'open' | 'closing';
 
 const MOBILE_QUERY = '(max-width: 767px)';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-const DOCK_CLOSE_MS = 200;
-const DOCK_VARS = ['--booth-dock-top', '--booth-dock-height', '--booth-dock-from-y'] as const;
+const DOCK_CLOSE_MS = 220;
+const DOCK_VARS = ['--booth-dock-top', '--booth-dock-height', '--booth-dock-from-y', '--booth-dock-inset-x', '--booth-dock-inset-end'];
 
 function mediaMatches(query: string) {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
@@ -122,7 +122,8 @@ export default function FieldTempBoothPicker({
     if (!stage || !wrapper) return;
     const vv = window.visualViewport;
     const viewport = vv ? { offsetTop: vv.offsetTop, height: vv.height } : { offsetTop: 0, height: window.innerHeight };
-    const originTop = wrapper.getBoundingClientRect().top + originDeltaRef.current;
+    const wrapperRect = wrapper.getBoundingClientRect(), stageRect = stage.getBoundingClientRect();
+    const originTop = wrapperRect.top + originDeltaRef.current;
     const containerTop = fixedContainingBlockTop(stage);
     // Clip to the sheet backdrop so the last candidate never sits under the bottom nav.
     const clipBottom = stage.closest('.field-backdrop')?.getBoundingClientRect().bottom ?? window.innerHeight;
@@ -132,6 +133,9 @@ export default function FieldTempBoothPicker({
     stage.style.setProperty('--booth-dock-top', `${metrics.top}px`);
     stage.style.setProperty('--booth-dock-height', `${height}px`);
     stage.style.setProperty('--booth-dock-from-y', `${metrics.fromOffsetY}px`);
+    // The fixed stage spans its containing block; inset the docked input onto the idle input's live columns.
+    stage.style.setProperty('--booth-dock-inset-x', `${Math.max(10, Math.round(wrapperRect.left - stageRect.left))}px`);
+    stage.style.setProperty('--booth-dock-inset-end', `${Math.max(10, Math.round(stageRect.right - wrapperRect.right))}px`);
   }, []);
 
   const retractMobileDock = useCallback((blur = true) => {
@@ -151,7 +155,7 @@ export default function FieldTempBoothPicker({
     if (dockPhase === 'idle' || dockPhase === 'closing') setDockPhase('entering');
   };
 
-  // Phase machine: measure before paint, glide in on the next frame, settle after the exit glide.
+  // Phase machine: measure before paint, glide in once the start frame is painted, settle after the exit glide.
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (dockPhase === 'idle') {
@@ -160,8 +164,10 @@ export default function FieldTempBoothPicker({
     }
     syncDock();
     if (dockPhase === 'entering') {
-      void stage?.offsetHeight; // commit the start offset so the transition has a from-state
-      const frame = requestAnimationFrame(() => setDockPhase(phase => (phase === 'entering' ? 'open' : phase)));
+      void stage?.offsetHeight; // commit the start offset; two frames so mobile Safari/Chrome paint it first
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setDockPhase(phase => (phase === 'entering' ? 'open' : phase)));
+      });
       return () => cancelAnimationFrame(frame);
     }
     if (dockPhase === 'closing') {
@@ -272,7 +278,7 @@ export default function FieldTempBoothPicker({
   const dockAttrs = dockActive ? { 'data-docked': 'true', 'data-purchase-lift': '', 'data-no-swipe': '' } : {};
 
   return (
-    <div ref={wrapperRef} className="field-temp-booth-picker" data-dock-phase={dockPhase}
+    <div ref={wrapperRef} className="field-temp-booth-picker" data-dock-phase={dockPhase} data-field-park-nav=""
       style={dockActive ? { minHeight: placeholderHeight } : undefined}>
       <div className="field-temp-booth-picker__label">
         <label htmlFor={inputId}>摊位 · {hallName}</label>

@@ -266,32 +266,54 @@
     background: var(--ui-scrim); opacity: 0;
   }
   .field-temp-booth-picker__stage[data-docked][data-dock-phase='open']::before {
-    opacity: 1; transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity: 1; transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .field-temp-booth-picker__stage[data-docked][data-dock-phase='closing']::before {
-    opacity: 0; transition: opacity 200ms var(--ui-ease-snappy);
+    opacity: 0; transition: opacity 200ms cubic-bezier(0.32, 0.72, 0, 1);
   }
+  /* Two layers: the transparent panel carries the input; its card surface fades in on ::before.
+     Horizontal insets are measured from the idle input so frame 0 lines up pixel for pixel. */
   .field-temp-booth-picker__stage[data-docked] > .field-temp-booth-picker__panel {
-    position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 100%;
-    padding: 8px 10px 0; box-sizing: border-box;
-    border-bottom: 1px solid var(--ui-border-subtle);
+    position: relative; isolation: isolate;
+    display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 100%;
+    padding: 8px var(--booth-dock-inset-end, var(--booth-dock-inset-x, 20px)) 0 var(--booth-dock-inset-x, 20px);
+    box-sizing: border-box;
+    border-bottom: 0;
     border-radius: 0 0 var(--ui-r-md) var(--ui-r-md);
-    background: var(--ui-surface-lowest); box-shadow: var(--ui-popup-shadow);
+    background: transparent; box-shadow: none;
     /* FLIP: start where the idle input sat, then glide to the top edge. */
     transform: translate3d(0, calc(var(--booth-dock-from-y, 0px) - env(safe-area-inset-top, 0px) - 8px), 0);
     will-change: transform;
   }
+  .field-temp-booth-picker__stage[data-docked] > .field-temp-booth-picker__panel::before {
+    content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    border-bottom: 1px solid var(--ui-border-subtle); border-radius: inherit;
+    background: var(--ui-surface-lowest); box-shadow: var(--ui-popup-shadow);
+    opacity: 0;
+  }
   .field-temp-booth-picker__stage[data-docked][data-dock-phase='open'] > .field-temp-booth-picker__panel {
     transform: translate3d(0, 0, 0);
-    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='open'] > .field-temp-booth-picker__panel::before {
+    opacity: 1; transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .field-temp-booth-picker__stage[data-docked][data-dock-phase='closing'] > .field-temp-booth-picker__panel {
-    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='closing'] > .field-temp-booth-picker__panel::before {
+    opacity: 0; transition: opacity 180ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__row { flex: none; }
   .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__popup {
     position: static; flex: 1 1 auto; min-height: 0; max-height: none; margin-top: 8px;
     border: 0; border-radius: 0; background: transparent; box-shadow: none; animation: none;
+    /* Input leads; the candidates unfurl just below it once the glide is underway. */
+    opacity: 0; transform: translate3d(0, 12px, 0);
+  }
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase='open'] .field-temp-booth-picker__popup {
+    opacity: 1; transform: translate3d(0, 0, 0);
+    transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) 55ms, transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 55ms;
   }
   .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__hint {
     border: 0; border-radius: var(--ui-r-sm); margin-bottom: 4px;
@@ -299,8 +321,15 @@
   .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__list {
     padding: 0 0 calc(8px + env(safe-area-inset-bottom, 0px));
   }
+  /* Exit: the list tucks away first so no wall of rows drags downward, then the card dissolves. */
   .field-temp-booth-picker__stage[data-docked][data-dock-phase='closing'] .field-temp-booth-picker__popup {
-    opacity: 0; transition: opacity 120ms var(--ui-ease-snappy);
+    opacity: 0; transform: translate3d(0, 8px, 0);
+    transition: opacity 110ms cubic-bezier(0.32, 0.72, 0, 1) 0ms, transform 110ms cubic-bezier(0.32, 0.72, 0, 1) 0ms;
+  }
+}
+@media (max-width: 360px) {
+  .field-temp-booth-picker__stage[data-docked] > .field-temp-booth-picker__panel {
+    padding: 8px var(--booth-dock-inset-end, var(--booth-dock-inset-x, 16px)) 0 var(--booth-dock-inset-x, 16px);
   }
 }
 
@@ -308,7 +337,9 @@
   .field-temporary-order .field-temp-booth-picker__row > input,
   .field-temp-booth-picker__clear, .field-temp-booth-picker__option,
   .field-temp-booth-picker__stage[data-docked][data-dock-phase] > .field-temp-booth-picker__panel,
+  .field-temp-booth-picker__stage[data-docked][data-dock-phase] > .field-temp-booth-picker__panel::before,
   .field-temp-booth-picker__stage[data-docked][data-dock-phase]::before,
   .field-temp-booth-picker__stage[data-docked][data-dock-phase] .field-temp-booth-picker__popup { transition: none; }
+  .field-temp-booth-picker__stage[data-docked] .field-temp-booth-picker__popup { transform: none; }
   .field-temp-booth-picker__popup { animation: none; }
 }
