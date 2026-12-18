@@ -4,14 +4,16 @@ import { taskCardSwipeIntent } from './swipe.ts';
 // pulling down past the top opens search, pulling up past the bottom refreshes.
 // Pure state machine; the DOM hook feeds it pointer coordinates and scroll metrics.
 
-export const FIELD_EDGE_PULL_THRESHOLD_PX = 88;
+export const FIELD_EDGE_PULL_THRESHOLD_PX = 120;
 /** Visual travel ceiling of the rubber-banded indicator. */
-export const FIELD_EDGE_PULL_MAX_OFFSET_PX = 88;
+export const FIELD_EDGE_PULL_MAX_OFFSET_PX = 104;
+/** Search box widening fraction reached right before trigger (0..1 -> 0..0.8), then snapping to 1.0 on arm. */
+export const FIELD_EDGE_PULL_PRE_ARM_WIDEN = 0.8;
 /** Top-edge list opacity at the trigger threshold (progress = 1) and full overpull end. */
 export const FIELD_EDGE_PULL_TRIGGER_OPACITY = 0.4;
 export const FIELD_EDGE_PULL_END_OPACITY = 0.2;
-const OVERPULL_FADE_SPAN = 1;
-const DAMPING_PX = 96;
+const OVERPULL_FADE_SPAN = 0.9;
+const DAMPING_PX = 120;
 const EDGE_TOLERANCE_PX = 1;
 
 export type FieldEdgePullEdge = 'top' | 'bottom';
@@ -58,6 +60,12 @@ export function createFieldEdgePullState(): FieldEdgePullState {
 export function fieldEdgePullOffset(rawDistance: number) {
   if (!(rawDistance > 0)) return 0;
   return FIELD_EDGE_PULL_MAX_OFFSET_PX * (1 - Math.exp(-rawDistance / DAMPING_PX));
+}
+
+/** Search box widening ratio: 0 -> 0.80 smoothly before trigger, snapping to 1.00 once armed. */
+export function fieldEdgePullSearchWiden(progress: number, armed: boolean): number {
+  const pre = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0)) * FIELD_EDGE_PULL_PRE_ARM_WIDEN;
+  return armed ? 1 : pre;
 }
 
 export type FieldEdgePullBackdropOpacity = {

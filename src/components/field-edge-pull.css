@@ -9,6 +9,7 @@
 @property --field-edge-pull-fade-top { syntax: '<number>'; inherits: true; initial-value: 1; }
 @property --field-edge-pull-fade-mid { syntax: '<number>'; inherits: true; initial-value: 1; }
 @property --field-edge-pull-fade-bottom { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --field-edge-pull-snap { syntax: '<number>'; inherits: true; initial-value: 0; }
 
 .field-edge-pull {
   position: relative;
@@ -248,11 +249,20 @@
   100% { opacity: 0; }
 }
 
-/* ---- Top edge: the real search box widens progressively to full topbar width as it pulls down ----
-   Pull offset and negative inline margins live on .field-task-search-box, never mutating the flex
-   layout of .live-field-task-search-slot mid-drag. At progress = 1 (trigger point), the box hits
-   the exact inner width of .live-field-search-topbar. On armed release, [data-edge-pull-settling="search"]
-   snaps the flex container to 100% instantly while the box springs smoothly back up to y = 0. */
+/* ---- Top edge: two-stage widening as the real search box pulls down ----
+   0 -> trigger: 1:1 finger tracking widens smoothly up to 80% of target full width (zero lag).
+   At trigger ([data-edge-pull-armed]): --field-edge-pull-snap springs 0 -> 1 over 185ms with a
+   crisp tactile detent, snapping the remaining 20% cleanly to 100% topbar width.
+   On armed release, [data-edge-pull-settling="search"] snaps the flex slot to 100% immediately
+   while the box springs vertically back up to y = 0 as the keyboard opens. */
+.live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]) {
+  --field-edge-pull-snap: 0;
+  transition: --field-edge-pull-snap 150ms cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+.live-field-page .field-main[data-edge-pull="top"][data-edge-pull-armed]:is([data-panel="tasks"],[data-panel="differences"]) {
+  --field-edge-pull-snap: 1;
+  transition: --field-edge-pull-snap 185ms cubic-bezier(0.22, 1.24, 0.36, 1);
+}
 .live-field-page .field-main > .live-field-search-topbar .field-task-search-box {
   transform-origin: 50% 40%;
   margin-inline: 0;
@@ -268,8 +278,9 @@
 }
 .live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar .field-task-search-box {
   z-index: 2;
-  margin-inline-start: calc(-1 * var(--field-edge-pull-expand-left, 0px) * var(--field-edge-pull-progress, 0));
-  margin-inline-end: calc(-1 * var(--field-edge-pull-expand-right, 0px) * var(--field-edge-pull-progress, 0));
+  --field-edge-pull-widen: calc(var(--field-edge-pull-progress, 0) * 0.8 + var(--field-edge-pull-snap, 0) * 0.2);
+  margin-inline-start: calc(-1 * var(--field-edge-pull-expand-left, 0px) * var(--field-edge-pull-widen));
+  margin-inline-end: calc(-1 * var(--field-edge-pull-expand-right, 0px) * var(--field-edge-pull-widen));
   transform: translate3d(0, calc(var(--field-edge-pull-offset, 0px) * 0.68), 0);
   transition: none;
 }
@@ -387,6 +398,10 @@
   [data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] .field-edge-pull__icon,
   .field-edge-pull[data-phase] .field-edge-pull__icon { rotate: none; }
   .field-edge-pull[data-phase="refreshing"] .field-edge-pull__ring-fill { stroke-dasharray: 69.12px 69.12px; stroke-dashoffset: 0px; }
+  .live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]),
+  .live-field-page .field-main[data-edge-pull="top"][data-edge-pull-armed]:is([data-panel="tasks"],[data-panel="differences"]) {
+    transition: none;
+  }
   .live-field-page .field-main > .live-field-search-topbar .field-task-search-box,
   .live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar .field-task-search-box,
   .live-field-page .field-main[data-edge-pull-settling="search"] > .live-field-search-topbar .field-task-search-box {
