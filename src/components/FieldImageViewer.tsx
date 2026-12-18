@@ -41,7 +41,6 @@ type BlobRequest = { id: string; load: ImageLoader };
 type BlobImage = { request: BlobRequest; url?: string; blob?: Blob };
 type ResolvedMedia = FieldCachedImageMedia & { key: string };
 
-const readableInMemory = (url: string | undefined): url is string => Boolean(url && /^(blob|data):/i.test(url));
 const appleKeyboard = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 
 function imageResourceKey(id: string, url: string | undefined) {
@@ -73,7 +72,6 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   const [blobRetry, setBlobRetry] = useState<{ id: string; attempt: number }>();
   const [resolvedMedia, setResolvedMedia] = useState<ResolvedMedia>();
   const [menu, setMenu] = useState<ViewerMenu>();
-  const { toast, clearToast, copyImage: copyToClipboard, copyUrl } = useViewerCopy();
   const imageRef = useRef<HTMLImageElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // The "⋯" button that opened the menu gets focus back when the menu closes.
@@ -100,9 +98,13 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   const selectedFailed = Boolean(selected?.failed || unavailable || (currentBlob && !url) || failedLoads.has(selectedKey));
   const media = resolvedMedia?.key === selectedKey ? resolvedMedia : undefined;
   const contextMenu = selected && menu?.imageId === selected.id ? menu : undefined;
+  const copyableUrl = resolveCopyableFieldImageUrl({ directUrl: media?.directUrl, displayUrl: url, entryUrl: selected?.url });
+  const imageSourceUrls = [media?.displayUrl, media?.directUrl, url, selected?.url];
+  const { toast, clearToast, copyImage: copyToClipboard, saveImage: saveToAlbum, copyUrl } = useViewerCopy({
+    active: Boolean(contextMenu) && !selectedFailed, key: selectedKey, hasBlob: Boolean(currentBlob?.blob ?? media?.blob), urls: imageSourceUrls,
+  });
   const shownToast = selected && toast?.imageId === selected.id ? toast : undefined;
   const toastVisible = Boolean(shownToast?.visible);
-  const copyableUrl = resolveCopyableFieldImageUrl({ directUrl: media?.directUrl, displayUrl: url, entryUrl: selected?.url });
 
   useEffect(() => {
     if (!blobRequest) return;
@@ -204,11 +206,12 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
     chrome.dispatch({ type: open ? 'help-open' : 'help-close' });
   }
 
-  function copyImage() {
-    if (!selected || !measured || selectedFailed) return;
-    copyToClipboard({ imageId: selected.id, blob: currentBlob?.blob ?? media?.blob, image: imageRef.current,
-      readable: [media?.displayUrl, url].find(readableInMemory) });
-  }
+  const mediaSource = () => selected && measured && !selectedFailed ? {
+    imageId: selected.id, label: selected.label, blob: currentBlob?.blob ?? media?.blob, image: imageRef.current,
+    sourceUrls: imageSourceUrls, hasCopyableUrl: Boolean(copyableUrl),
+  } : undefined;
+  const copyImage = () => { const src = mediaSource(); if (src) copyToClipboard(src, selectedKey); };
+  const saveImage = () => { const src = mediaSource(); if (src) saveToAlbum(src, selectedKey); };
 
   function copyImageUrl() {
     if (selected && copyableUrl) copyUrl(selected.id, copyableUrl);
@@ -338,8 +341,10 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
         {selected && <ViewerHintBar input={input} multiple={entries.length > 1} visible={hint.visible && !toastVisible} leaving={hint.leaving} />}
       </div>
     </div>
-    {contextMenu && <ViewerContextMenu menu={contextMenu} menuRef={menuRef} canCopyImage={canTransform} canCopyUrl={Boolean(copyableUrl)}
-      canRotate={canTransform} onCopyImage={() => { closeMenu(); copyImage(); }} onCopyUrl={() => { closeMenu(); copyImageUrl(); }}
-      onRotate={rotateImage} onDismiss={dismissMenu} />}
+    {contextMenu && <ViewerContextMenu menu={contextMenu} menuRef={menuRef} input={input} canCopyImage={canTransform}
+      canSaveImage={canTransform} canCopyUrl={Boolean(copyableUrl)}
+      onCopyImage={() => { copyImage(); closeMenu(); }} onSaveImage={() => { saveImage(); closeMenu(); }}
+      onCopyUrl={() => { copyImageUrl(); closeMenu(); }} onOpenHelp={() => { closeMenu(); setHelp(true); }}
+      onDismiss={dismissMenu} />}
   </dialog>, document.body);
 }

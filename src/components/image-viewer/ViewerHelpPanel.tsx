@@ -33,10 +33,11 @@ export default function ViewerHelpPanel({ input, open, onClose, mac = false, mul
     const dialog = panel.closest('dialog');
     closeRef.current?.focus({ preventScroll: true });
     return () => {
-      // Return focus to "?" unless the user already moved it elsewhere inside the viewer.
+      // Return focus to "?" (desktop) or "⋯" (touch) unless focus already moved elsewhere inside the viewer.
       const active = document.activeElement;
       if (dialog && active && dialog.contains(active) && !panel.contains(active)) return;
-      const toggle = dialog?.querySelector<HTMLElement>('.field-image-viewer__help-toggle');
+      const toggle = dialog?.querySelector<HTMLElement>('.field-image-viewer__help-toggle')
+        ?? dialog?.querySelector<HTMLElement>('.field-image-viewer__more');
       if (toggle && !toggle.closest('[inert]')) toggle.focus({ preventScroll: true });
       else dialog?.focus({ preventScroll: true });
     };

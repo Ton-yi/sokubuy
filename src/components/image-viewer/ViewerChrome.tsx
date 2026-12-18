@@ -88,7 +88,7 @@ export default function ViewerChrome({
         {counter && <span className="field-image-viewer__counter">{counter}</span>}
       </div>
       <div className="field-image-viewer__island field-image-viewer__corner">
-        {viewing && <ChromeButton label="操作说明" hint="操作说明" keyLabel="?" shortcut="?" className="field-image-viewer__help-toggle"
+        {mouse && viewing && <ChromeButton label="操作说明" hint="操作说明" keyLabel="?" shortcut="?" className="field-image-viewer__help-toggle"
           aria-expanded={helpOpen} onClick={onToggleHelp}>
           <HelpCircle size={icon} aria-hidden="true" />
         </ChromeButton>}

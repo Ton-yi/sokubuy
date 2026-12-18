@@ -65,7 +65,7 @@ export function viewerHintText(input: ViewerInput, options?: ViewerHintOptions):
   if (input === 'touch') {
     return ['双指张合或双击缩放', multiple ? '左右滑动切换，上下滑动关闭' : '上下滑动关闭', '轻点图片显示或隐藏按钮'];
   }
-  return ['滚轮或双击缩放，放大后可拖动', multiple ? '← → 切换图片，右键复制或旋转' : '右键复制或旋转', '按 ? 查看全部快捷键'];
+  return ['滚轮或双击缩放，放大后可拖动', multiple ? '← → 切换图片，右键复制图片' : '右键复制图片或链接', '按 ? 查看全部快捷键'];
 }
 
 /** Keyboard shortcuts for the help panel (mouse input only). */
@@ -99,7 +99,7 @@ export function viewerGestureList(input: ViewerInput, options?: ViewerHintOption
     { keys: ['拖动'], label: '放大后平移' },
     multiple && { keys: ['左右拖动'], label: '切换上一张／下一张' },
     { keys: ['上下拖动'], label: '关闭查看器' },
-    { keys: ['右键'], label: '复制图片、复制链接或旋转' },
+    { keys: ['右键'], label: '复制图片或复制链接' },
     { keys: ['单击图片'], label: '显示／隐藏按钮' },
   ];
   return list.filter((item): item is ViewerShortcut => Boolean(item));

@@ -55,7 +55,7 @@
   transform: translateY(-4px); pointer-events: none; transition-duration: var(--ui-dur-slow);
 }
 .field-image-viewer__count {
-  flex: 0 1 auto; min-width: 0; max-width: calc(100% - 120px); min-height: var(--image-viewer-island-h);
+  flex: 0 1 auto; min-width: 0; max-width: calc(100% - 76px); min-height: var(--image-viewer-island-h);
   gap: 6px; padding-inline: 14px; white-space: nowrap;
 }
 .field-image-viewer__count:empty { display: none; }

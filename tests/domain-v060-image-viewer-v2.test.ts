@@ -477,7 +477,8 @@ test('V2: ViewerChrome adapts to touch, single image, bounds, hiding, zoom and l
   const touch = render(Chrome, chromeProps({ input: 'touch' }));
   assert.equal(findButton(touch, /放大/), undefined, 'no +/- buttons on touch');
   assert.equal(findButton(touch, /缩小/), undefined);
-  for (const label of [/^退出图片阅览器$/, /操作说明/, /更多/, /^顺时针旋转图片 90°$/, /^上一张图片$/, /^下一张图片$/]) button(touch, label);
+  assert.equal(findButton(touch, /操作说明/), undefined, 'touch moves help into the more menu');
+  for (const label of [/^退出图片阅览器$/, /更多/, /^顺时针旋转图片 90°$/, /^上一张图片$/, /^下一张图片$/]) button(touch, label);
 
   const single = render(Chrome, chromeProps({ index: 0, total: 1, title: '摊位图 1' }));
   assert.ok(textOf(single).includes('摊位图 1'), 'single image keeps its title');
@@ -743,4 +744,116 @@ test('V2: CSS - neutral OKLCH palette, safe areas, input branches, reduced motio
   const reduced = mediaBlocks(css, /prefers-reduced-motion:\s*reduce/).join('\n');
   assert.match(reduced, /transition(?:-property)?\s*:[^;]*\bopacity\b/, 'reduced motion keeps opacity fades');
   assert.match(reduced, /(?:transform|translate)\s*:\s*none/, 'reduced motion removes movement');
+});
+
+test('V2: ViewerContextMenu omits rotate; touch replaces copy image with save to album + help', async () => {
+  const Menu = await loadDefault('/src/components/image-viewer/ViewerContextMenu.tsx');
+  const base = {
+    menu: { imageId: 'img-1', x: 100, y: 100, anchor: 'button' },
+    menuRef: { current: null },
+    canCopyImage: true,
+    canSaveImage: true,
+    canCopyUrl: true,
+    onCopyImage: noop,
+    onSaveImage: noop,
+    onCopyUrl: noop,
+    onOpenHelp: noop,
+    onDismiss: noop,
+  };
+
+  const mouseHtml = render(Menu, { ...base, input: 'mouse' });
+  const mouseItems = elements(mouseHtml, /^<button\b[^>]*role="menuitem"/).map(textOf);
+  assert.deepEqual(mouseItems, ['复制图片', '复制图片 URL']);
+
+  const touchHtml = render(Menu, { ...base, input: 'touch' });
+  const touchItems = elements(touchHtml, /^<button\b[^>]*role="menuitem"/).map(textOf);
+  assert.deepEqual(touchItems, ['保存到手机相册', '复制图片 URL', '操作说明']);
+
+  // Disabled state reflects canSaveImage / canCopyUrl while help remains enabled on touch.
+  const disabledTouch = render(Menu, { ...base, input: 'touch', canSaveImage: false, canCopyUrl: false });
+  const disabledButtons = elements(disabledTouch, /^<button\b[^>]*role="menuitem"/);
+  assert.equal(hasAttr(firstTag(disabledButtons[0]), 'disabled'), true);
+  assert.equal(hasAttr(firstTag(disabledButtons[1]), 'disabled'), true);
+  assert.equal(hasAttr(firstTag(disabledButtons[2]), 'disabled'), false);
+});
+
+test('V2: CORS fetch fallback resolves HTTPS image bytes for desktop copy and mobile album save', async () => {
+  const clip = await import('../src/lib/field-image-clipboard.ts' as string) as {
+    buildImageSaveFilename: (label?: string, mimeType?: string) => string;
+    fetchFieldImageBlobFromUrls: (
+      urls: readonly (string | undefined)[],
+      fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>,
+    ) => Promise<Blob | null>;
+    saveFieldImageToAlbum: (options: {
+      blob?: Blob;
+      label?: string;
+      fetchBlob?: () => Promise<Blob | null>;
+      capturePng?: () => Promise<Blob | null>;
+      share?: (data: ShareData) => Promise<void>;
+      canShare?: (data?: ShareData) => boolean;
+      downloadBlob?: (blob: Blob, filename: string) => boolean;
+    }) => Promise<{ ok: boolean; outcome?: string; reason?: string }>;
+  };
+
+  assert.equal(clip.buildImageSaveFilename('品书图 3', 'image/jpeg'), '品书图-3.jpg');
+  assert.equal(clip.buildImageSaveFilename('A/B:C*?', 'image/webp'), 'A-B-C.webp');
+  assert.equal(clip.buildImageSaveFilename('poster.png', 'image/png'), 'poster.png');
+  assert.equal(clip.buildImageSaveFilename('', 'image/png'), 'sokubuy-image.png');
+
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const jpegBlob = new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' });
+  const fetched = await clip.fetchFieldImageBlobFromUrls(
+    ['sokubuy-local://ignored', 'https://cdn.example.test/signed.jpg?token=1', 'https://cdn.example.test/signed.jpg?token=1'],
+    async (url, init) => {
+      calls.push({ url, init });
+      return new Response(jpegBlob, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    },
+  );
+  assert.ok(fetched instanceof Blob);
+  assert.equal(fetched.type, 'image/jpeg');
+  assert.equal(calls.length, 1, 'dedupes URLs and skips local placeholders');
+  assert.equal(calls[0].init?.mode, 'cors');
+  assert.equal(calls[0].init?.credentials, 'omit');
+  assert.equal(calls[0].init?.cache, 'no-store', 'bypasses non-CORS <img> cache entries');
+
+  // Mobile save: prefers Web Share with files (iOS Photos), treats AbortError as quiet cancel, falls back to download.
+  const sharedFiles: File[] = [];
+  const shared = await clip.saveFieldImageToAlbum({
+    blob: jpegBlob,
+    label: '摊位图 1',
+    canShare: data => Boolean(data?.files?.length),
+    share: async data => { sharedFiles.push(...(data.files ?? [])); },
+    downloadBlob: () => { throw new Error('should not download when share succeeded'); },
+  });
+  assert.deepEqual(shared, { ok: true, outcome: 'shared' });
+  assert.equal(sharedFiles.length, 1);
+  assert.equal(sharedFiles[0].name, '摊位图-1.jpg');
+  assert.equal(sharedFiles[0].type, 'image/jpeg');
+
+  const cancelled = await clip.saveFieldImageToAlbum({
+    blob: jpegBlob,
+    label: '摊位图 1',
+    canShare: () => true,
+    share: async () => { throw new DOMException('cancelled', 'AbortError'); },
+    downloadBlob: () => { throw new Error('AbortError must not trigger fallback download'); },
+  });
+  assert.deepEqual(cancelled, { ok: true, outcome: 'cancelled' });
+
+  const downloaded: Array<{ name: string; type: string }> = [];
+  const fallback = await clip.saveFieldImageToAlbum({
+    fetchBlob: async () => jpegBlob,
+    label: '摊位图 2',
+    canShare: () => true,
+    share: async () => { throw new DOMException('expired activation', 'NotAllowedError'); },
+    downloadBlob: (blob, filename) => { downloaded.push({ name: filename, type: blob.type }); return true; },
+  });
+  assert.deepEqual(fallback, { ok: true, outcome: 'downloaded' });
+  assert.deepEqual(downloaded, [{ name: '摊位图-2.jpg', type: 'image/jpeg' }]);
+
+  const unavailable = await clip.saveFieldImageToAlbum({
+    fetchBlob: async () => null,
+    capturePng: async () => null,
+    downloadBlob: () => true,
+  });
+  assert.deepEqual(unavailable, { ok: false, reason: 'image-unavailable' });
 });

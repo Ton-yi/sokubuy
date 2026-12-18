@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
-import { Copy, Link2, RotateCw } from 'lucide-react';
+import { Copy, Download, HelpCircle, Link2 } from 'lucide-react';
 import { clampImageContextMenuPosition } from '../../lib/field-image-clipboard.ts';
+import type { ViewerInput } from '../../lib/image-viewer-chrome.ts';
 
 /** `x`/`y`: pointer position, or the anchor button's right/top edge when `anchor` is 'button'. */
 export type ViewerMenu = { imageId: string; x: number; y: number; anchor?: 'pointer' | 'button' };
@@ -9,22 +10,26 @@ export type ViewerMenuDismissReason = 'escape' | 'tab' | 'resize';
 type Props = {
   menu: ViewerMenu;
   menuRef: RefObject<HTMLDivElement | null>;
+  input?: ViewerInput;
   canCopyImage: boolean;
+  canSaveImage?: boolean;
   canCopyUrl: boolean;
-  canRotate: boolean;
   onCopyImage: () => void;
+  onSaveImage?: () => void;
   onCopyUrl: () => void;
-  onRotate: () => void;
+  onOpenHelp?: () => void;
   onDismiss: (reason: ViewerMenuDismissReason) => void;
 };
 
 const BUTTON_GAP_PX = 8;
 
 export default function ViewerContextMenu({
-  menu, menuRef, canCopyImage, canCopyUrl, canRotate, onCopyImage, onCopyUrl, onRotate, onDismiss,
+  menu, menuRef, input = 'mouse', canCopyImage, canSaveImage = canCopyImage, canCopyUrl,
+  onCopyImage, onSaveImage, onCopyUrl, onOpenHelp, onDismiss,
 }: Props) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
+  const touch = input === 'touch';
 
   useLayoutEffect(() => {
     const element = menuRef.current;
@@ -68,18 +73,22 @@ export default function ViewerContextMenu({
 
   return <div ref={menuRef} className="field-image-viewer__context-menu" role="menu" aria-label="图片操作" tabIndex={-1}
     onKeyDown={keyDown} onContextMenu={event => event.preventDefault()}>
-    <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
+    {touch ? <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
+      disabled={!canSaveImage} onClick={onSaveImage}>
+      <Download size={16} strokeWidth={1.9} aria-hidden="true" /><span>保存到手机相册</span>
+    </button> : <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
       disabled={!canCopyImage} onClick={onCopyImage}>
       <Copy size={16} strokeWidth={1.9} aria-hidden="true" /><span>复制图片</span>
-    </button>
+    </button>}
     <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
       disabled={!canCopyUrl} onClick={onCopyUrl}>
       <Link2 size={16} strokeWidth={1.9} aria-hidden="true" /><span>复制图片 URL</span>
     </button>
-    <div className="field-image-viewer__menu-separator" role="separator" />
-    <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
-      disabled={!canRotate} onClick={onRotate}>
-      <RotateCw size={16} strokeWidth={1.9} aria-hidden="true" /><span>顺时针旋转 90°</span>
-    </button>
+    {touch && <>
+      <div className="field-image-viewer__menu-separator" role="separator" />
+      <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item" onClick={onOpenHelp}>
+        <HelpCircle size={16} strokeWidth={1.9} aria-hidden="true" /><span>操作说明</span>
+      </button>
+    </>}
   </div>;
 }
