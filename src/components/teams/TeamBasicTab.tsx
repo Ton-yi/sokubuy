@@ -1,17 +1,24 @@
-import { useId, type ChangeEvent } from 'react';
-import { Check, ImagePlus, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type DragEvent } from 'react';
+import { Check, Crop, ImagePlus, Trash2 } from 'lucide-react';
+import { classifyDrag, planImageIntake } from '../../lib/image-drop-routing.ts';
 import type { TeamEditorDraft, TeamEditorMode } from '../../lib/team-editor-flow.ts';
 import {
   TEAM_BANNER_MOTIFS, TEAM_ICON_INITIAL_MAX, TEAM_PALETTES, TEAM_SHORT_CODE_MAX, TEAM_SUMMARY_MAX,
 } from '../../lib/team-profile.ts';
+import ImageUpload from '../ImageUpload.tsx';
 import {
   TEAM_MOTIF_LABELS, TEAM_PALETTE_LABELS, TeamArtwork, TeamAvatar, TeamCodeTag,
 } from './TeamBrandVisuals.tsx';
+import { CreateBannerSection } from './TeamCreateBannerSection.tsx';
+import { useAvatarCropIntake } from './useTeamAvatarCrop.ts';
 import './team-editor.css';
+import './team-basic-upload.css';
 
-const ICON_ACCEPT = 'image/jpeg,image/png,image/webp';
+const AvatarCropDialog = lazy(() => import('../AvatarCropDialog.tsx'));
 const clip = (value: string, max: number) => [...value].slice(0, max).join('');
 const length = (value: string) => [...value].length;
+
+type PasteHandler = (files: File[]) => void;
 
 export interface TeamBasicTabProps {
   mode: TeamEditorMode;
@@ -24,21 +31,110 @@ export interface TeamBasicTabProps {
   /** Locks the team name / display name while an earlier create attempt is being verified. */
   identityLocked?: boolean | undefined;
   onPatch: (patch: Partial<TeamEditorDraft>) => void;
+  /** Create mode: banner master for the optional section (the drawer decodes and opens the dual crop). */
+  onPickBanner?: ((file: File) => void) | undefined;
+  onRecropBanner?: (() => void) | undefined;
+  bannerDecoding?: boolean | undefined;
+  bannerError?: string | undefined;
+  /** Gives the drawer this tab's image-paste handler (opens the avatar crop); `null` on unmount. */
+  registerPasteHandler?: ((handler: PasteHandler | null) => void) | undefined;
 }
 
 function Counter({ value, max }: { value: string; max: number }) {
   return <span className="team-field-count ui-num" data-over={length(value) > max ? 'true' : 'false'}>{`${length(value)} / ${max}`}</span>;
 }
 
-export default function TeamBasicTab({ mode, draft, iconUrl, bannerUrl, disabled = false, identityLocked = false, onPatch }: TeamBasicTabProps) {
-  const ids = { name: useId(), display: useId(), code: useId(), initial: useId(), summary: useId(), icon: useId() };
-  const previewName = draft.name.trim() || '新团队';
+interface AvatarFieldProps {
+  draft: TeamEditorDraft;
+  previewName: string;
+  iconUrl?: string | undefined;
+  disabled: boolean;
+  onPatch: (patch: Partial<TeamEditorDraft>) => void;
+  registerPasteHandler?: ((handler: PasteHandler | null) => void) | undefined;
+}
 
-  function pickIcon(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = '';
-    if (file && ICON_ACCEPT.split(',').includes(file.type)) onPatch({ iconFile: file });
+/** 1:1 icon: click / drop (on the uploader or the preview) / paste, then crop before it replaces the icon. */
+function AvatarField({ draft, previewName, iconUrl, disabled, onPatch, registerPasteHandler }: AvatarFieldProps) {
+  const chooserRef = useRef<HTMLInputElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const intake = useAvatarCropIntake(draft.iconFile, file => onPatch({ iconFile: file }));
+  const blocked = disabled || intake.decoding;
+  const hasIcon = Boolean(draft.iconFile || draft.iconPath);
+  const routed = useRef<PasteHandler>(() => {});
+  routed.current = files => { if (!blocked && files[0]) void intake.pick(files[0]); };
+
+  useEffect(() => {
+    if (!registerPasteHandler) return;
+    registerPasteHandler(files => routed.current(files));
+    return () => registerPasteHandler(null);
+  }, [registerPasteHandler]);
+
+  function dragOver(event: DragEvent<HTMLButtonElement>) {
+    if (classifyDrag(event.dataTransfer.types, null) !== 'external-files') return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = blocked ? 'none' : 'copy';
+    if (!blocked) setDragging(true);
   }
+
+  function drop(event: DragEvent<HTMLButtonElement>) {
+    if (classifyDrag(event.dataTransfer.types, null) !== 'external-files') return;
+    event.preventDefault();
+    setDragging(false);
+    if (blocked) return;
+    const plan = planImageIntake(Array.from(event.dataTransfer.files), { remaining: 1, multiple: false });
+    if (plan.accepted[0]) void intake.pick(plan.accepted[0]); else intake.fail(plan.notice);
+  }
+
+  const previewLabel = intake.canRecrop ? '重新裁切团队头像' : hasIcon ? '更换团队头像' : '上传团队头像';
+  return (
+    <div className="team-field">
+      <span className="team-field-label">1:1 团队头像</span>
+      <div className="team-icon-row team-basic-avatar-row">
+        <button type="button" className="team-basic-avatar-hit" data-dragging={dragging || undefined}
+          aria-disabled={blocked || undefined} aria-label={previewLabel} title={`${previewLabel}（也可把图片拖到这里）`}
+          onClick={() => { if (blocked) return; if (intake.canRecrop) intake.recrop(); else chooserRef.current?.click(); }}
+          onDragOver={dragOver} onDragLeave={() => setDragging(false)} onDrop={drop}>
+          <TeamAvatar name={previewName} palette={draft.palette} iconInitial={draft.iconInitial} imageUrl={iconUrl} size="lg" />
+          <span className="team-basic-avatar-badge" aria-hidden="true">
+            {intake.canRecrop ? <Crop size={12} /> : <ImagePlus size={12} />}
+          </span>
+        </button>
+        <div className="team-basic-avatar-intake">
+          <ImageUpload compact chooserRef={chooserRef} disabled={blocked} onFile={file => intake.pick(file)}
+            dropLabel={intake.decoding ? '正在读取图片…' : hasIcon ? '拖入或点击更换头像' : '将头像拖到这里，或点击上传'} />
+          {hasIcon ? (
+            <div className="team-inline">
+              {intake.canRecrop ? (
+                <button type="button" className="team-text-btn" disabled={blocked} onClick={intake.recrop}>
+                  <Crop size={13} aria-hidden="true" />重新裁切
+                </button>
+              ) : null}
+              <button type="button" className="team-text-btn" data-tone="danger" disabled={blocked}
+                onClick={() => { intake.forget(); onPatch({ iconFile: null, iconPath: null }); }}>
+                <Trash2 size={13} aria-hidden="true" />移除头像
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {intake.error ? <p className="team-notice" data-tone="error" role="alert">{intake.error}</p> : null}
+      <p className="team-field-hint">选图、拖入（上传框或头像预览）或粘贴后先裁切为 1:1，确认后才替换头像；点击头像预览可重新裁切。未上传时显示首字徽章，图片在保存时才压缩上传。</p>
+      {intake.pending ? (
+        <Suspense fallback={null}>
+          <AvatarCropDialog open source={intake.pending.source} initialState={intake.pending.initial}
+            onOpenChange={next => { if (!next) intake.close(); }} onConfirm={intake.confirm} />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}
+
+export default function TeamBasicTab({
+  mode, draft, iconUrl, bannerUrl, disabled = false, identityLocked = false, onPatch,
+  onPickBanner, onRecropBanner, bannerDecoding = false, bannerError, registerPasteHandler,
+}: TeamBasicTabProps) {
+  const ids = { name: useId(), display: useId(), code: useId(), initial: useId(), summary: useId() };
+  const previewName = draft.name.trim() || '新团队';
 
   return (
     <div className="team-editor-split">
@@ -101,25 +197,13 @@ export default function TeamBasicTab({ mode, draft, iconUrl, bannerUrl, disabled
           <p className="team-field-hint">上传自定义横幅后，预设纹样仅在横幅图片读取失败或被移除时显示。</p>
         </fieldset>
 
-        <div className="team-field">
-          <span className="team-field-label">1:1 团队头像</span>
-          <div className="team-icon-row">
-            <TeamAvatar name={previewName} palette={draft.palette} iconInitial={draft.iconInitial} imageUrl={iconUrl} size="lg" />
-            <div className="team-inline">
-              <label htmlFor={ids.icon} className="team-upload-label" data-disabled={disabled ? 'true' : 'false'}>
-                <ImagePlus size={14} aria-hidden="true" />{draft.iconFile || draft.iconPath ? '更换头像' : '上传头像'}
-              </label>
-              <input id={ids.icon} className="team-visually-hidden" type="file" accept={ICON_ACCEPT} disabled={disabled} onChange={pickIcon} />
-              {draft.iconFile || draft.iconPath ? (
-                <button type="button" className="team-text-btn" data-tone="danger" disabled={disabled}
-                  onClick={() => onPatch({ iconFile: null, iconPath: null })}>
-                  <Trash2 size={13} aria-hidden="true" />移除头像
-                </button>
-              ) : null}
-            </div>
-          </div>
-          <p className="team-field-hint">未上传时显示首字徽章。图片在保存时才压缩上传。</p>
-        </div>
+        <AvatarField draft={draft} previewName={previewName} iconUrl={iconUrl} disabled={disabled} onPatch={onPatch}
+          registerPasteHandler={registerPasteHandler} />
+
+        {mode === 'create' && onPickBanner ? (
+          <CreateBannerSection draft={draft} bannerUrl={bannerUrl} decoding={bannerDecoding} error={bannerError}
+            disabled={disabled} onPickBanner={onPickBanner} onRecropBanner={onRecropBanner} onPatch={onPatch} />
+        ) : null}
       </div>
 
       <aside className="team-editor-preview" aria-label="品牌卡片预览">
