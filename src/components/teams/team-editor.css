@@ -7,6 +7,14 @@
 
 /* ---------- Drawer frame ---------- */
 .team-editor-popup { display: flex; flex-direction: column; }
+/* Mobile horizontal-swipe guard: a tab-bar swipe that hits its scroll end must never pan the dialog
+   viewport, the popup or the page behind it. Only the tab bar itself scrolls sideways. */
+:has(> .team-editor-popup) { overflow-x: hidden; overscroll-behavior: contain; }
+.team-editor-popup { overscroll-behavior: contain; touch-action: pan-y pinch-zoom; }
+.team-editor-popup [role='tabpanel'] { min-width: 0; max-width: 100%; }
+.team-editor-popup .team-editor-body {
+  overflow-x: hidden; overscroll-behavior-x: none; overscroll-behavior-y: contain; touch-action: pan-y pinch-zoom;
+}
 @media (max-width: 639px) {
   .team-editor-popup {
     width: calc(100% + 24px); max-width: none; height: calc(100dvh - 12px); max-height: none;
@@ -20,6 +28,7 @@
 .team-editor-tabs {
   flex-shrink: 0; overflow-x: auto; overflow-y: hidden;
   overscroll-behavior-x: contain; overscroll-behavior-y: none; touch-action: pan-x;
+  max-width: 100%; min-width: 0;
   scrollbar-width: none; -ms-overflow-style: none;
 }
 .team-editor-tabs::-webkit-scrollbar { display: none; }

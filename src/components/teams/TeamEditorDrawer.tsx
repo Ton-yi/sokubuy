@@ -253,7 +253,7 @@ function TeamEditorSession({
             </TabsList>
           </DialogTabsBar>
 
-          <DialogScrollBody hideScrollbar>
+          <DialogScrollBody hideScrollbar className="team-editor-body">
             {error ? (
               <p className="team-notice" data-tone="error" role="alert" style={{ marginBottom: 12 }}>
                 <AlertTriangle size={14} aria-hidden="true" /><span>{error}</span>

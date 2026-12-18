@@ -374,6 +374,25 @@ test('team editor 5-tab bar keeps its overflow guards', () => {
   assert.match(tabRule, /white-space:\s*nowrap/);
 });
 
+test('team editor mobile: tab-bar swipes never pan the dialog viewport, popup or body sideways', () => {
+  const css = readSource('src/components/teams/team-editor.css');
+  const rule = (selector: RegExp) => css.match(new RegExp(`${selector.source}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+  const viewport = rule(/:has\(> \.team-editor-popup\)/);
+  assert.match(viewport, /overflow-x:\s*hidden/);
+  assert.match(viewport, /overscroll-behavior:\s*contain/);
+  const popup = rule(/\.team-editor-popup(?= \{ overscroll)/);
+  assert.match(popup, /overscroll-behavior:\s*contain/);
+  assert.match(popup, /touch-action:\s*pan-y/);
+  const body = rule(/\.team-editor-popup \.team-editor-body/);
+  assert.match(body, /overflow-x:\s*hidden/);
+  assert.match(body, /overscroll-behavior-x:\s*none/);
+  assert.match(body, /touch-action:\s*pan-y/);
+  const tabs = rule(/\.team-editor-tabs/);
+  assert.match(tabs, /touch-action:\s*pan-x/);
+  assert.match(tabs, /overscroll-behavior-x:\s*contain/);
+  assert.match(readSource('src/components/teams/TeamEditorDrawer.tsx'), /<DialogScrollBody[^>]*className="team-editor-body"/);
+});
+
 test('line budget: team components and ImageUpload stay within 420 lines', () => {
   for (const rel of [
     'src/components/ImageUpload.tsx',
