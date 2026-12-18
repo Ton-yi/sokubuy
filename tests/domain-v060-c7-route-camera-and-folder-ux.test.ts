@@ -446,6 +446,32 @@ test('C7-4: dual-edge pull state machine handles top search, bottom refresh, thr
   assert.equal(s.phase, 'yielded');
   assert.equal(s.armed, false);
   assert.equal(finishFieldEdgePull(s).action, 'none');
+
+  // Backdrop vertical gradient fade: 1.0 at rest -> 0.40 at trigger -> continues to 0.20 on overpull,
+  // with top (near search box) always most transparent and lower bands progressively more opaque.
+  const fieldEdgePullBackdropOpacity = mod.fieldEdgePullBackdropOpacity as (progress: number) => { top: number; mid: number; bottom: number };
+  assert.equal(typeof fieldEdgePullBackdropOpacity, 'function');
+  assert.deepEqual(fieldEdgePullBackdropOpacity(0), { top: 1, mid: 1, bottom: 1 });
+  const atTrigger = fieldEdgePullBackdropOpacity(1);
+  assert.ok(Math.abs(atTrigger.top - 0.4) < 1e-6, `Expected top opacity 0.40 at trigger, got ${atTrigger.top}`);
+  assert.ok(atTrigger.top < atTrigger.mid && atTrigger.mid < atTrigger.bottom && atTrigger.bottom < 1);
+  const atOverpull = fieldEdgePullBackdropOpacity(2.5);
+  assert.ok(Math.abs(atOverpull.top - 0.2) < 1e-6, `Expected top opacity 0.20 at overpull end, got ${atOverpull.top}`);
+  assert.ok(atOverpull.top < atOverpull.mid && atOverpull.mid < atOverpull.bottom && atOverpull.bottom < 1);
+
+  // Regression guard: todo task cards carry [data-no-swipe], so useFieldEdgePullGesture must NOT ignore [data-no-swipe]
+  // and must listen to native touchstart/touchmove/touchend in capture phase.
+  const hookSrc = await fs.readFile(path.join(process.cwd(), 'src/components/useFieldEdgePullGesture.ts'), 'utf8');
+  const ignoredLine = hookSrc.match(/const IGNORED_START = ([^;]+);/)?.[1] ?? '';
+  assert.equal(ignoredLine.includes('data-no-swipe'), false, 'IGNORED_START must not block task cards carrying [data-no-swipe]');
+  assert.match(hookSrc, /addEventListener\('touchstart'/);
+  assert.match(hookSrc, /addEventListener\('touchend'/);
+
+  // Regression guard: CSS animates real search box pull-down, vertical gradient fade, and prominent bottom refresh phases.
+  const pullCss = await fs.readFile(path.join(process.cwd(), 'src/components/field-edge-pull.css'), 'utf8');
+  assert.match(pullCss, /\.field-main\[data-edge-pull="top"\]\s*>\s*\.live-field-search-topbar\s+\.field-task-search-box/);
+  assert.match(pullCss, /--field-edge-pull-fade-top/);
+  assert.match(pullCss, /\[data-phase="done"\]/);
 });
 
 // ============================================================================

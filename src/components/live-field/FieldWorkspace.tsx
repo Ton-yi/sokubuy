@@ -145,7 +145,7 @@ export function renderFieldWorkspace(
     || (sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog'));
   const edgePullEnabled = !sheet && !accessLost && !routeEditingTasks && !eventMenuOpen && navDialogs.length === 0
     && (tab === 'tasks' || tab === 'differences');
-  const edgePullSearch = () => { setChromeHidden(false); listSearchInputRef.current?.focus(); };
+  const edgePullSearch = () => { setChromeHidden(false); listSearchInputRef.current?.focus({ preventScroll: true }); };
 
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}

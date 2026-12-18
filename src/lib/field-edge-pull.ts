@@ -7,6 +7,10 @@ import { taskCardSwipeIntent } from './swipe.ts';
 export const FIELD_EDGE_PULL_THRESHOLD_PX = 56;
 /** Visual travel ceiling of the rubber-banded indicator. */
 export const FIELD_EDGE_PULL_MAX_OFFSET_PX = 76;
+/** Top-edge list opacity at the trigger threshold (progress = 1) and full overpull end. */
+export const FIELD_EDGE_PULL_TRIGGER_OPACITY = 0.4;
+export const FIELD_EDGE_PULL_END_OPACITY = 0.2;
+const OVERPULL_FADE_SPAN = 1.2;
 const DAMPING_PX = 72;
 const EDGE_TOLERANCE_PX = 1;
 
@@ -50,6 +54,34 @@ export function createFieldEdgePullState(): FieldEdgePullState {
 export function fieldEdgePullOffset(rawDistance: number) {
   if (!(rawDistance > 0)) return 0;
   return FIELD_EDGE_PULL_MAX_OFFSET_PX * (1 - Math.exp(-rawDistance / DAMPING_PX));
+}
+
+export type FieldEdgePullBackdropOpacity = {
+  /** Opacity at the top edge right beneath the search box (1 -> 0.4 at trigger -> 0.2 at overpull end). */
+  top: number;
+  /** Opacity around mid-height of the list (less transparent than top). */
+  mid: number;
+  /** Opacity near the lower section of the list (progressively closer to opaque). */
+  bottom: number;
+};
+
+/**
+ * Vertical gradient opacity stops for the background list while pulling the search box down.
+ * Reaches ~0.40 at trigger (`progress = 1`) and continues smoothly down to ~0.20 on overpull.
+ */
+export function fieldEdgePullBackdropOpacity(progress: number): FieldEdgePullBackdropOpacity {
+  if (!Number.isFinite(progress) || progress <= 0) return { top: 1, mid: 1, bottom: 1 };
+  const top = progress <= 1
+    ? 1 - (1 - FIELD_EDGE_PULL_TRIGGER_OPACITY) * progress
+    : FIELD_EDGE_PULL_TRIGGER_OPACITY
+      - (FIELD_EDGE_PULL_TRIGGER_OPACITY - FIELD_EDGE_PULL_END_OPACITY)
+        * Math.min(1, (progress - 1) / OVERPULL_FADE_SPAN);
+  const fade = 1 - top;
+  return {
+    top,
+    mid: 1 - fade * 0.48,
+    bottom: 1 - fade * 0.14,
+  };
 }
 
 function released(state: FieldEdgePullState, phase: FieldEdgePullPhase): FieldEdgePullState {
