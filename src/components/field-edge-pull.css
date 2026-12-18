@@ -1,0 +1,418 @@
+/* Craft.do-style dual-edge pull for the Todo and Comparison lists.
+   The scroll container (.field-main) carries the live state written by useFieldEdgePullGesture:
+   [data-edge-pull="top|bottom"], [data-edge-pull-armed],
+   --field-edge-pull-offset (damped px) and --field-edge-pull-progress (0..1).
+   Top: the real topbar search box is pulled down out of the topbar and springs back on release.
+   Bottom: a sticky refresh capsule with a progress ring, spinner and "refreshed" confirmation
+   ([data-phase="refreshing|done"] on the anchor, from the hook's refresh lifecycle). */
+
+@property --field-edge-pull-fade-top { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --field-edge-pull-fade-mid { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --field-edge-pull-fade-bottom { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --field-edge-pull-snap { syntax: '<number>'; inherits: true; initial-value: 0; }
+
+.field-edge-pull {
+  position: relative;
+  z-index: 3;
+  height: 0;
+  margin: 0;
+  pointer-events: none;
+  --field-edge-pull-travel: 0px;
+  --field-edge-pull-reveal: 0;
+}
+
+/* The bottom anchor sticks just above the bottom navigation, so on a long list the capsule is
+   never left in the end padding or under the nav; on a short list it follows the last card. */
+.field-edge-pull[data-edge="bottom"] {
+  position: sticky;
+  bottom: calc(var(--live-field-visible-nav, var(--live-field-nav-height, 64px)) + 12px);
+  z-index: 12;
+  --field-edge-pull-travel: 14px;
+}
+.field-edge-pull[data-edge="top"] { --field-edge-pull-travel: -8px; }
+
+.field-edge-pull__pill {
+  position: absolute;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px 0 11px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-hairline, oklch(0.885 0.012 250 / 0.72));
+  border-radius: 999px;
+  background: var(--ui-surface-glass-strong, oklch(0.996 0.004 250 / 0.92));
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: 0 8px 20px -10px var(--ui-shadow-color-deep, oklch(0.2 0.025 250 / 0.13)),
+    0 1px 2px var(--ui-shadow-color, oklch(0.24 0.02 250 / 0.07)), var(--ui-specular-top, 0 0 transparent);
+  color: var(--ui-ink-secondary, oklch(0.38 0.016 250));
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  opacity: var(--field-edge-pull-reveal);
+  translate: -50% var(--field-edge-pull-travel);
+  scale: calc(0.84 + 0.16 * var(--field-edge-pull-progress, 0));
+  transition: opacity 0.2s ease-out, translate 0.32s var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    scale 0.32s var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.2s ease;
+}
+/* Halo layer for the armed pulse and the refreshing breath. */
+.field-edge-pull__pill::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.field-edge-pull[data-edge="top"] .field-edge-pull__pill { top: 0; transform-origin: 50% 0; }
+/* Card-sized refresh capsule, readable at a glance at the bottom of the screen. */
+.field-edge-pull[data-edge="bottom"] .field-edge-pull__pill {
+  bottom: 0;
+  transform-origin: 50% 100%;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px 0 14px;
+  font-size: 13.5px;
+  font-weight: 650;
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: 0 16px 32px -14px var(--ui-shadow-color-deep, oklch(0.2 0.025 250 / 0.2)),
+    0 3px 8px -2px var(--ui-shadow-color, oklch(0.24 0.02 250 / 0.1)), var(--ui-specular-top, 0 0 transparent);
+}
+
+.field-edge-pull__icon {
+  flex: none;
+  transition: rotate 0.2s var(--ui-ease-snappy, cubic-bezier(0.2, 0.8, 0.2, 1)), scale 0.2s var(--ui-ease-snappy, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+/* Progress ring around the refresh glyph; 69.12px = 2π × r(11), see FieldEdgePullIndicator. */
+.field-edge-pull__glyph {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-inline-start: -4px;
+}
+.field-edge-pull__glyph > * { grid-area: 1 / 1; }
+.field-edge-pull__ring { display: block; width: 26px; height: 26px; overflow: visible; rotate: -90deg; }
+.field-edge-pull__ring circle { fill: none; stroke-width: 2.25; }
+.field-edge-pull__ring-track { stroke: currentColor; opacity: 0.16; }
+.field-edge-pull__ring-fill {
+  stroke: var(--field-edge-pull-ring, currentColor);
+  stroke-linecap: round;
+  stroke-dasharray: 69.12px 69.12px;
+  stroke-dashoffset: calc(69.12px * (1 - var(--field-edge-pull-progress, 0)));
+  transition: stroke-dashoffset 0.3s var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), stroke 0.16s ease;
+}
+
+.field-edge-pull__label:not([data-when="pull"]) { display: none; }
+
+.field-edge-pull__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- Live pull: follows the finger with no lag ---- */
+[data-edge-pull="top"] .field-edge-pull[data-edge="top"] {
+  --field-edge-pull-reveal: min(1, calc(var(--field-edge-pull-progress, 0) * 1.6));
+  /* Rides just below the search box, which travels 0.68 × the pull offset. */
+  --field-edge-pull-travel: calc(var(--field-edge-pull-offset, 0px) * 0.68 - 4px);
+}
+[data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] {
+  --field-edge-pull-reveal: min(1, calc(var(--field-edge-pull-progress, 0) * 1.8));
+  --field-edge-pull-travel: calc(14px - var(--field-edge-pull-offset, 0px) * 0.6);
+  --field-edge-pull-ring: var(--ui-accent, oklch(0.485 0.145 244));
+}
+[data-edge-pull="top"] .field-edge-pull[data-edge="top"] .field-edge-pull__pill,
+[data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] .field-edge-pull__pill {
+  transition: opacity 0.08s linear, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+[data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] .field-edge-pull__icon {
+  rotate: calc(var(--field-edge-pull-progress, 0) * 360deg);
+  transition: none;
+}
+[data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] .field-edge-pull__ring-fill { transition: stroke 0.16s ease; }
+
+/* ---- Armed: past the threshold, release to act ---- */
+[data-edge-pull="top"][data-edge-pull-armed] .field-edge-pull[data-edge="top"] .field-edge-pull__pill,
+[data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] .field-edge-pull__pill {
+  border-color: transparent;
+  background: var(--ui-accent, oklch(0.485 0.145 244));
+  color: var(--ui-accent-fg, oklch(0.99 0.004 244));
+  box-shadow: 0 10px 22px -10px var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.28)),
+    0 1px 2px var(--ui-shadow-color, oklch(0.24 0.02 250 / 0.07));
+}
+[data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] {
+  --field-edge-pull-ring: var(--ui-accent-fg, oklch(0.99 0.004 244));
+}
+[data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] .field-edge-pull__pill {
+  scale: 1.05;
+  box-shadow: 0 16px 30px -12px var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.36)),
+    0 2px 6px var(--ui-shadow-color, oklch(0.24 0.02 250 / 0.1));
+  transition: opacity 0.08s linear, scale 0.26s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+[data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] .field-edge-pull__pill::after {
+  animation: field-edge-pull-halo 1.1s ease-out infinite;
+}
+[data-edge-pull="top"][data-edge-pull-armed] .field-edge-pull[data-edge="top"] .field-edge-pull__icon { scale: 1.12; }
+[data-edge-pull="top"][data-edge-pull-armed] .field-edge-pull[data-edge="top"] .field-edge-pull__label[data-when="pull"],
+[data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] .field-edge-pull__label[data-when="pull"] { display: none; }
+[data-edge-pull="top"][data-edge-pull-armed] .field-edge-pull[data-edge="top"] .field-edge-pull__label[data-when="armed"],
+[data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] .field-edge-pull__label[data-when="armed"] { display: inline; }
+
+/* ---- Refreshing / done: the capsule parks above the nav ---- */
+.field-edge-pull[data-edge="bottom"][data-phase] {
+  --field-edge-pull-reveal: 1;
+  --field-edge-pull-travel: -6px;
+  --field-edge-pull-progress: 1;
+}
+.field-edge-pull[data-phase] .field-edge-pull__pill .field-edge-pull__label { display: none; }
+.field-edge-pull[data-phase="refreshing"] .field-edge-pull__pill .field-edge-pull__label[data-when="refreshing"],
+.field-edge-pull[data-phase="done"] .field-edge-pull__pill .field-edge-pull__label[data-when="done"] { display: inline; }
+
+.field-edge-pull[data-phase="refreshing"] { --field-edge-pull-ring: var(--ui-accent, oklch(0.485 0.145 244)); }
+.field-edge-pull[data-phase="refreshing"] .field-edge-pull__pill {
+  border-color: var(--ui-accent-soft-border, oklch(0.83 0.046 244));
+  background: var(--ui-accent-soft, oklch(0.942 0.032 244));
+  color: var(--ui-accent-soft-fg, oklch(0.3 0.138 244));
+  box-shadow: 0 16px 32px -14px var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.36)),
+    0 3px 8px -2px var(--ui-shadow-color, oklch(0.24 0.02 250 / 0.1));
+}
+.field-edge-pull[data-phase="refreshing"] .field-edge-pull__pill::after { animation: field-edge-pull-breathe 1.5s ease-in-out infinite; }
+.field-edge-pull[data-phase="refreshing"] .field-edge-pull__icon {
+  rotate: 0deg;
+  animation: field-edge-pull-spin 0.9s linear infinite;
+}
+.field-edge-pull[data-phase="refreshing"] .field-edge-pull__ring { animation: field-edge-pull-ring-spin 1.2s linear infinite; }
+.field-edge-pull[data-phase="refreshing"] .field-edge-pull__ring-fill {
+  transition: none;
+  animation: field-edge-pull-ring-flow 1.5s ease-in-out infinite;
+}
+
+.field-edge-pull[data-phase="done"] { --field-edge-pull-ring: var(--ui-ok-fg, oklch(0.36 0.092 152)); }
+.field-edge-pull[data-phase="done"] .field-edge-pull__pill {
+  border-color: var(--ui-ok-border, oklch(0.84 0.068 152));
+  background: var(--ui-ok-bg, oklch(0.942 0.044 152));
+  color: var(--ui-ok-fg, oklch(0.36 0.092 152));
+  /* 890ms = FIELD_EDGE_PULL_DONE_MS (650) + FIELD_EDGE_PULL_RETRACT_MS (240): confirm, then fade away. */
+  animation: field-edge-pull-done 890ms var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) forwards;
+}
+.field-edge-pull[data-phase="done"] .field-edge-pull__ring-fill { stroke-dasharray: 69.12px 69.12px; stroke-dashoffset: 0px; transition: none; }
+.field-edge-pull[data-phase="done"] .field-edge-pull__icon { animation: field-edge-pull-check-pop 0.34s cubic-bezier(0.34, 1.56, 0.64, 1); }
+
+@keyframes field-edge-pull-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes field-edge-pull-ring-spin {
+  from { rotate: -90deg; }
+  to { rotate: 270deg; }
+}
+@keyframes field-edge-pull-ring-flow {
+  0% { stroke-dasharray: 8px 61.12px; stroke-dashoffset: 0px; }
+  50% { stroke-dasharray: 40px 29.12px; stroke-dashoffset: -14px; }
+  100% { stroke-dasharray: 8px 61.12px; stroke-dashoffset: -69.12px; }
+}
+@keyframes field-edge-pull-halo {
+  0% { opacity: 0.9; box-shadow: 0 0 0 0 var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.36)); }
+  100% { opacity: 0; box-shadow: 0 0 0 12px var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.36)); }
+}
+@keyframes field-edge-pull-breathe {
+  0%, 100% { opacity: 0.15; box-shadow: 0 0 0 1px var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.36)); }
+  50% { opacity: 0.85; box-shadow: 0 0 0 7px var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.36)); }
+}
+@keyframes field-edge-pull-done {
+  0% { scale: 0.96; }
+  18% { scale: 1.06; }
+  34% { scale: 1; }
+  73% { opacity: 1; scale: 1; translate: -50% -6px; }
+  100% { opacity: 0; scale: 0.94; translate: -50% 10px; }
+}
+@keyframes field-edge-pull-check-pop {
+  0% { scale: 0.4; opacity: 0; }
+  100% { scale: 1; opacity: 1; }
+}
+@keyframes field-edge-pull-done-fade {
+  0%, 73% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ---- Top edge: two-stage widening as the real search box pulls down ----
+   0 -> trigger: 1:1 finger tracking widens smoothly up to 80% of target full width (zero lag).
+   At trigger ([data-edge-pull-armed]): --field-edge-pull-snap springs 0 -> 1 over 185ms with a
+   crisp tactile detent, snapping the remaining 20% cleanly to 100% topbar width.
+   On armed release, [data-edge-pull-settling="search"] snaps the flex slot to 100% immediately
+   while the box springs vertically back up to y = 0 as the keyboard opens. */
+.live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]) {
+  --field-edge-pull-snap: 0;
+  transition: --field-edge-pull-snap 150ms cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+.live-field-page .field-main[data-edge-pull="top"][data-edge-pull-armed]:is([data-panel="tasks"],[data-panel="differences"]) {
+  --field-edge-pull-snap: 1;
+  transition: --field-edge-pull-snap 185ms cubic-bezier(0.22, 1.24, 0.36, 1);
+}
+.live-field-page .field-main > .live-field-search-topbar .field-task-search-box {
+  transform-origin: 50% 40%;
+  margin-inline: 0;
+  transition: transform 360ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    margin-inline-start 340ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    margin-inline-end 340ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+.live-field-page .field-main > .live-field-search-topbar .field-task-search-box .field-search > svg {
+  transition: color 160ms ease, scale 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar > .live-field-task-search-slot {
+  z-index: 2;
+}
+.live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar .field-task-search-box {
+  z-index: 2;
+  --field-edge-pull-widen: calc(var(--field-edge-pull-progress, 0) * 0.8 + var(--field-edge-pull-snap, 0) * 0.2);
+  margin-inline-start: calc(-1 * var(--field-edge-pull-expand-left, 0px) * var(--field-edge-pull-widen));
+  margin-inline-end: calc(-1 * var(--field-edge-pull-expand-right, 0px) * var(--field-edge-pull-widen));
+  transform: translate3d(0, calc(var(--field-edge-pull-offset, 0px) * 0.68), 0);
+  transition: none;
+}
+/* Seamless armed handoff: the user already widened the box to 100% during the pull, so the slot
+   takes full width immediately while the box springs vertically back to the topbar as keyboard opens. */
+.live-field-page .field-main[data-edge-pull-settling="search"] > .live-field-search-topbar,
+.live-field-page .field-main[data-edge-pull-settling="search"] > .live-field-search-topbar > * {
+  transition: none;
+}
+.live-field-page .field-main[data-edge-pull-settling="search"] > .live-field-search-topbar .field-task-search-box {
+  margin-inline: 0;
+  transition: none;
+  animation: field-edge-pull-search-return 360ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+@keyframes field-edge-pull-search-return {
+  from { transform: translate3d(0, var(--field-edge-pull-release-y, 44px), 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+.live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar .field-task-search-box .field-search {
+  background-color: var(--ui-surface-lowest, oklch(0.995 0.003 250));
+  box-shadow: 0 calc(4px + 12px * var(--field-edge-pull-progress, 0)) calc(10px + 20px * var(--field-edge-pull-progress, 0)) -8px
+      var(--ui-shadow-color-deep, oklch(0.2 0.025 250 / 0.2)),
+    0 1px 3px var(--ui-shadow-color, oklch(0.24 0.02 250 / 0.08));
+  transition: border-color 160ms ease;
+}
+.live-field-page .field-main[data-edge-pull="top"][data-edge-pull-armed] > .live-field-search-topbar .field-task-search-box .field-search {
+  border-color: var(--ui-accent, oklch(0.485 0.145 244));
+  box-shadow: 0 0 0 3px var(--ui-accent-ring, oklch(0.485 0.145 244 / 0.28)),
+    0 18px 32px -10px var(--ui-shadow-color-deep, oklch(0.2 0.025 250 / 0.2)),
+    0 1px 3px var(--ui-shadow-color, oklch(0.24 0.02 250 / 0.08));
+}
+.live-field-page .field-main[data-edge-pull="top"][data-edge-pull-armed] > .live-field-search-topbar .field-task-search-box .field-search > svg {
+  color: var(--ui-accent, oklch(0.485 0.145 244));
+  scale: 1.14;
+}
+/* The event title and settings button step back with the same fade curve as the background list. */
+.live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar > :not(.live-field-task-search-slot) {
+  opacity: var(--field-edge-pull-fade-top, 1);
+  transition: none;
+}
+/* Soften the sticky topbar backdrop while the search box detaches so no harsh bar seam cuts across the fade. */
+.live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar {
+  background-color: color-mix(in oklch, var(--ui-surface-glass-strong, var(--ui-surface-lowest)) calc(var(--field-edge-pull-fade-top, 1) * 100%), transparent);
+  border-bottom-color: color-mix(in oklch, var(--ui-border-hairline, transparent) calc(var(--field-edge-pull-fade-top, 1) * 100%), transparent);
+}
+/* Background list fades with a directional gradient while pulling either edge:
+   - top pull: most transparent near the search box (to bottom), ~40% at trigger -> ~20% on overpull;
+   - bottom pull: most transparent near the refresh capsule (to top), ~40% at trigger -> ~20% on overpull.
+   Excludes .live-field-add so the fixed FAB is never trapped in a mask containing block. */
+.live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]) {
+  --field-edge-pull-fade-dir: to bottom;
+}
+.live-field-page .field-main[data-edge-pull-last="bottom"]:is([data-panel="tasks"],[data-panel="differences"]) {
+  --field-edge-pull-fade-dir: to top;
+}
+.live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]) > .field-task-section > :not(.live-field-add),
+.live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]) > :is(.field-differences, .live-field-sync-button) {
+  -webkit-mask-image: linear-gradient(
+    var(--field-edge-pull-fade-dir, to bottom),
+    rgb(0 0 0 / var(--field-edge-pull-fade-top, 1)) 0%,
+    rgb(0 0 0 / var(--field-edge-pull-fade-mid, 1)) 42%,
+    rgb(0 0 0 / var(--field-edge-pull-fade-bottom, 1)) 85%,
+    rgb(0 0 0 / 1) 100%
+  );
+  mask-image: linear-gradient(
+    var(--field-edge-pull-fade-dir, to bottom),
+    rgb(0 0 0 / var(--field-edge-pull-fade-top, 1)) 0%,
+    rgb(0 0 0 / var(--field-edge-pull-fade-mid, 1)) 42%,
+    rgb(0 0 0 / var(--field-edge-pull-fade-bottom, 1)) 85%,
+    rgb(0 0 0 / 1) 100%
+  );
+  transition: --field-edge-pull-fade-top 280ms ease-out, --field-edge-pull-fade-mid 280ms ease-out, --field-edge-pull-fade-bottom 280ms ease-out;
+}
+.live-field-page .field-main[data-edge-pull] > .field-task-section > :not(.live-field-add),
+.live-field-page .field-main[data-edge-pull] > :is(.field-differences, .live-field-sync-button) {
+  transition: none;
+}
+/* A scrolled-away (hidden) topbar still shows and never clips the box being pulled down. */
+.live-field-page [data-chrome-hidden="true"] .field-main[data-edge-pull="top"]:is([data-panel="tasks"],[data-panel="differences"]) > .field-topbar.live-field-search-topbar {
+  opacity: 1;
+  overflow: visible;
+}
+
+/* ---- Reduced motion: no travel, spin, pulse or spring; state still reads via text, colour and opacity ---- */
+@media (prefers-reduced-motion: reduce) {
+  .field-edge-pull[data-edge="top"],
+  [data-edge-pull="top"] .field-edge-pull[data-edge="top"] { --field-edge-pull-travel: 6px; }
+  .field-edge-pull[data-edge="bottom"],
+  [data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"],
+  .field-edge-pull[data-edge="bottom"][data-phase] { --field-edge-pull-travel: -6px; }
+  .field-edge-pull__pill,
+  [data-edge-pull="top"] .field-edge-pull[data-edge="top"] .field-edge-pull__pill,
+  [data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] .field-edge-pull__pill,
+  [data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] .field-edge-pull__pill {
+    scale: none;
+    transition: opacity 0.12s linear, background-color 0.12s linear, color 0.12s linear;
+  }
+  .field-edge-pull__pill::after,
+  [data-edge-pull="bottom"][data-edge-pull-armed] .field-edge-pull[data-edge="bottom"] .field-edge-pull__pill::after,
+  .field-edge-pull[data-phase="refreshing"] .field-edge-pull__pill::after { animation: none; opacity: 0; }
+  .field-edge-pull[data-phase="done"] .field-edge-pull__pill { animation: field-edge-pull-done-fade 890ms linear forwards; }
+  .field-edge-pull__icon,
+  .field-edge-pull__ring,
+  .field-edge-pull__ring-fill,
+  [data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] .field-edge-pull__icon,
+  [data-edge-pull="top"][data-edge-pull-armed] .field-edge-pull[data-edge="top"] .field-edge-pull__icon,
+  .field-edge-pull[data-phase] .field-edge-pull__icon,
+  .field-edge-pull[data-phase] .field-edge-pull__ring,
+  .field-edge-pull[data-phase] .field-edge-pull__ring-fill {
+    scale: none;
+    animation: none;
+    transition: none;
+  }
+  .field-edge-pull__icon,
+  [data-edge-pull="bottom"] .field-edge-pull[data-edge="bottom"] .field-edge-pull__icon,
+  .field-edge-pull[data-phase] .field-edge-pull__icon { rotate: none; }
+  .field-edge-pull[data-phase="refreshing"] .field-edge-pull__ring-fill { stroke-dasharray: 69.12px 69.12px; stroke-dashoffset: 0px; }
+  .live-field-page .field-main:is([data-panel="tasks"],[data-panel="differences"]),
+  .live-field-page .field-main[data-edge-pull="top"][data-edge-pull-armed]:is([data-panel="tasks"],[data-panel="differences"]) {
+    transition: none;
+  }
+  .live-field-page .field-main > .live-field-search-topbar .field-task-search-box,
+  .live-field-page .field-main[data-edge-pull="top"] > .live-field-search-topbar .field-task-search-box,
+  .live-field-page .field-main[data-edge-pull-settling="search"] > .live-field-search-topbar .field-task-search-box {
+    transform: none;
+    margin-inline: 0;
+    transition: none;
+    animation: none;
+  }
+  .live-field-page .field-main > .live-field-search-topbar .field-task-search-box .field-search > svg,
+  .live-field-page .field-main[data-edge-pull="top"][data-edge-pull-armed] > .live-field-search-topbar .field-task-search-box .field-search > svg {
+    scale: none;
+    transition: color 120ms linear;
+  }
+}

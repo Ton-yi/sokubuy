@@ -9,6 +9,10 @@ import { FolderIcon } from './FolderIcon.tsx';
 export interface DirectoryFolderTreeProps {
   tree: readonly ActivityFolderTreeNode[];
   selected: ActivityFolderSelection;
+  /**
+   * Called only from a row's `.dir-tree-main` button; edit / delete / create are sibling buttons that stop
+   * propagation, so the phone drawer's second-tap confirm never fires from them.
+   */
   onSelect: (selection: ActivityFolderSelection) => void;
   /** `hover`: desktop rail reveals actions on hover / focus. `always`: touch drawers. */
   actions?: 'hover' | 'always' | 'none';
@@ -61,7 +65,7 @@ export function DirectoryFolderTree({
               aria-label={`编辑文件夹 · ${folder.name}`}
               title="编辑文件夹"
               disabled={disabled}
-              onClick={() => onRequestFolder?.({ mode: 'edit', folder })}
+              onClick={event => { event.stopPropagation(); onRequestFolder?.({ mode: 'edit', folder }); }}
             >
               <PencilLine size={15} aria-hidden="true" />
             </button>
@@ -71,7 +75,7 @@ export function DirectoryFolderTree({
               aria-label={`删除文件夹 · ${folder.name}`}
               title="删除文件夹"
               disabled={disabled}
-              onClick={() => onRequestFolder?.({ mode: 'delete', folder })}
+              onClick={event => { event.stopPropagation(); onRequestFolder?.({ mode: 'delete', folder }); }}
             >
               <Trash2 size={15} aria-hidden="true" />
             </button>
@@ -104,7 +108,7 @@ export function DirectoryFolderTree({
           type="button"
           className="dir-tree-new"
           disabled={disabled}
-          onClick={() => onRequestFolder({ mode: 'create', parentId: null })}
+          onClick={event => { event.stopPropagation(); onRequestFolder({ mode: 'create', parentId: null }); }}
         >
           <FolderPlus size={16} aria-hidden="true" />
           <span>新建文件夹</span>

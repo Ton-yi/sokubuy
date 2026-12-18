@@ -609,7 +609,8 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-sheet[data-map-level="low"]:has(> .field-sheet-content > .field-route-note-bar) .booth-product-list:is([data-product-rows="2"],[data-product-rows="3"]) {
   mask-image:linear-gradient(to bottom, black 68%, rgba(0,0,0,.42));
 }
-.field-sheet[data-map-level="low"] .booth-detail-products :is(thead,.booth-product-original) { display:none; }
+.field-sheet[data-map-level]:not([data-map-level="high"]) .booth-detail-products thead,
+.field-sheet[data-map-level="low"] .booth-detail-products .booth-product-original { display:none; }
 .field-sheet[data-map-level="low"] .booth-detail-products tbody tr { height:var(--map-compact-product-row); }
 .field-sheet[data-map-level="low"] .booth-detail-products td {
   height:var(--map-compact-product-row); padding-block:0; font-size:.86rem; line-height:1.25; vertical-align:middle;

@@ -17,6 +17,7 @@ import FieldChat from '../FieldChat.tsx';
 import FieldMentionToast from '../FieldMentionToast.tsx';
 import FieldRouteEditor from '../FieldRouteEditor.tsx';
 import FieldRouteArrowSettings from '../FieldRouteArrowSettings.tsx';
+import FieldEdgePullIndicator, { FieldListEdgePull } from '../FieldEdgePullIndicator.tsx';
 import { nav, tokyoDeferralTime, fieldEditableTarget, NavigationButton } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldMapChatState, useFieldSessionState, useFieldViewportState } from './fieldPageState.tsx';
@@ -69,7 +70,7 @@ export function renderFieldWorkspace(
     setWriteError, readError, dayWithoutMap, comparisonFilters, setComparisonShareTarget, mapId, navigation,
     batchBusy, purchaseFilter, setPurchaseFilter, assignedToMe, setAssignedToMe, todoIncompleteFirst,
     setTodoIncompleteFirst, todoPrioritySort, setTodoPrioritySort, setTodoRouteSort, comparisonShareTarget, appearanceTheme, settingsOpen,
-    guardSettingsExit,
+    guardSettingsExit, accessLost,
   } = model.session;
   const {
     root, routeStyleOpen, viewportBounds, eventMenuOpen, routeStyleNotice, mapSearch, mapQuery,
@@ -84,7 +85,7 @@ export function renderFieldWorkspace(
   const {
     baseMapDetailOpen, effectiveMapSheetLevel, mapControlsHidden, chatKeyboardVisible, mapKeyboardVisible,
     chromeHidden, mapAvailable, mainViewport, chromeScroll, setChromeHidden, todoFocusTarget,
-    comparisonFocusTarget, write, camera,
+    comparisonFocusTarget, write, camera, listSearchInputRef,
   } = model.viewportState;
   const {
     canWrite, states, pollerRef, selectedDay, displayedStates, chatDay, tasksById, orderedMaps, fieldMarks,
@@ -142,6 +143,9 @@ export function renderFieldWorkspace(
   const navKeyboardParked = chatKeyboardVisible || coveredNavigation;
   const navHardHidden = mapKeyboardVisible || routeEditingTasks
     || (sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog'));
+  const edgePullEnabled = !sheet && !accessLost && !routeEditingTasks && !eventMenuOpen && navDialogs.length === 0
+    && (tab === 'tasks' || tab === 'differences');
+  const edgePullSearch = () => { setChromeHidden(false); listSearchInputRef.current?.focus({ preventScroll: true }); };
 
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}
@@ -163,6 +167,7 @@ export function renderFieldWorkspace(
           if (hidden !== undefined && !document.activeElement?.matches(fieldEditableTarget)) setChromeHidden(hidden);
         }} onFocusCapture={event => { if (event.target.matches(fieldEditableTarget)) setChromeHidden(false); }}>
         {listPanel && topbar}
+        {listPanel && <FieldEdgePullIndicator edge="top" />}
         {tab !== 'map' && (tab === 'chat' ? pageStatus && <button type="button" className="live-field-status-bar" title={pageStatus}
           onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · 查看详情</button>
           : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>)}
@@ -326,6 +331,7 @@ export function renderFieldWorkspace(
             onRevision={refreshAfterMutation}
           />
         </section>
+        {listPanel && <FieldListEdgePull scroller={mainViewport} enabled={edgePullEnabled} onSearch={edgePullSearch} onRefresh={refresh} />}
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
             eventDay={chatDay} onImageFailureChange={setChatImageFailure} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}

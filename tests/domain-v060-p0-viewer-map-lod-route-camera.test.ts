@@ -731,7 +731,8 @@ test('P0-C: highlightCurrentSegment & currentSegmentOpacity defaults, overrides,
     const { default: FieldMapCanvas } = await ssrLoad('/src/components/FieldMapCanvas.tsx') as typeof import('../src/components/FieldMapCanvas.tsx');
     const { FieldRouteArrowStyleEditor } = await ssrLoad('/src/components/FieldRouteArrowSettings.tsx') as typeof import('../src/components/FieldRouteArrowSettings.tsx');
 
-    // Highlight enabled (default): segment 0 is current (opacity 1), segment 1 is dimmed (< 0.4), current painted after dimmed.
+    // Highlight enabled (default): at stop 1, incoming segment 0 (A-01 -> A-02) is current (opacity 1),
+    // segment 1 is dimmed (< 0.4), current painted after dimmed.
     const highlightedSvg = renderToStaticMarkup(createElement(FieldMapCanvas, {
       map,
       zoom: 1,
@@ -742,7 +743,7 @@ test('P0-C: highlightCurrentSegment & currentSegmentOpacity defaults, overrides,
       open() {},
       route: {
         stops: [{ boothCode: 'A-01' }, { boothCode: 'A-02' }, { boothCode: 'A-03' }],
-        currentIndex: 0,
+        currentIndex: 1,
         arrowStyle: defaultFieldRouteArrowStyle,
       },
     }));
@@ -758,7 +759,7 @@ test('P0-C: highlightCurrentSegment & currentSegmentOpacity defaults, overrides,
       'Highlighted current segment must render on top of dimmed segments',
     );
 
-    // Custom currentSegmentOpacity: 70 => segment 0 renders with opacity 0.7
+    // Custom currentSegmentOpacity: 70 => incoming segment 0 renders with opacity 0.7 at stop 1
     const customOpacitySvg = renderToStaticMarkup(createElement(FieldMapCanvas, {
       map,
       zoom: 1,
@@ -769,7 +770,7 @@ test('P0-C: highlightCurrentSegment & currentSegmentOpacity defaults, overrides,
       open() {},
       route: {
         stops: [{ boothCode: 'A-01' }, { boothCode: 'A-02' }, { boothCode: 'A-03' }],
-        currentIndex: 0,
+        currentIndex: 1,
         arrowStyle: parseFieldRouteArrowStyle({ ...defaultFieldRouteArrowStyle, currentSegmentOpacity: 70 }),
       },
     }));
@@ -787,7 +788,7 @@ test('P0-C: highlightCurrentSegment & currentSegmentOpacity defaults, overrides,
       open() {},
       route: {
         stops: [{ boothCode: 'A-01' }, { boothCode: 'A-02' }, { boothCode: 'A-03' }],
-        currentIndex: 0,
+        currentIndex: 1,
         arrowStyle: custom,
       },
     }));

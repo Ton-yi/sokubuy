@@ -49,7 +49,7 @@ export type LiveFieldPageProps = {
 export type MapDetailSection = 'comments' | 'deferral';
 export type BoothSheet = { kind: 'booth'; revealSection?: MapDetailSection; showPurchase?: boolean; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };
 export type TaskSheet = { kind: 'task'; revealSection?: MapDetailSection; showPurchase?: boolean; showCommentFailure?: boolean; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
-export type RouteVisit = { route: FieldSavedRoute; index: number; mode: 'practice' | 'live' };
+export type RouteVisit = { route: FieldSavedRoute; index: number; mode: 'practice' | 'live'; previousIndex?: number };
 export type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; mode?: 'single' | 'settlement' | 'allocation'; taskId?: string; unallocatedItemId?: string };
 export type Sheet = TaskSheet
   | BoothSheet

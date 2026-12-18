@@ -8,6 +8,8 @@ export type FieldRouteLiveOptions<S extends FieldRouteStop = FieldRouteStop> = {
   mode?: FieldRouteRunMode;
   resolveBoothCode?: (stop: S) => string | undefined;
   isStopCompleted?: (stop: S, index: number) => boolean;
+  /** Optional index of the stop just departed from, retained as incoming leg origin in live mode. */
+  previousIndex?: number;
 };
 
 export type ProjectedFieldMapRoute = {
@@ -102,18 +104,57 @@ export function projectFieldMapRoute<S extends FieldRouteStop>(
     };
   }
 
-  const projectedStops: { boothCode: string }[] = [];
+  const kept: { index: number; boothCode: string }[] = [];
   let projectedCurrentIndex: number | undefined;
   for (let index = 0; index < stops.length; index++) {
     const stop = stops[index];
     if (isLiveRouteStopSkipped(stop, index, { ...options, mode: 'live' })) continue;
     const code = resolvedCode(stop, options);
     if (!code) continue;
-    if (index === currentIndex) projectedCurrentIndex = projectedStops.length;
-    projectedStops.push({ boothCode: code });
+    if (index === currentIndex) projectedCurrentIndex = kept.length;
+    kept.push({ index, boothCode: code });
   }
+
+  // Retain the incoming leg's origin stop in live mode so the route still renders
+  // and highlights the `previous -> current` segment after finishing the previous stop.
+  if (projectedCurrentIndex !== undefined && currentIndex !== undefined && currentIndex > 0) {
+    const currentCode = kept[projectedCurrentIndex]?.boothCode;
+    const explicitPrev = options?.previousIndex;
+    const adjacentToCurrent = projectedCurrentIndex === 0 || (explicitPrev !== undefined && kept[projectedCurrentIndex - 1].index < explicitPrev);
+    let retainIndex: number | undefined;
+    if (
+      explicitPrev !== undefined
+      && Number.isInteger(explicitPrev)
+      && explicitPrev >= 0
+      && explicitPrev < currentIndex
+      && adjacentToCurrent
+      && !kept.some(entry => entry.index === explicitPrev)
+    ) {
+      const code = resolvedCode(stops[explicitPrev], options);
+      if (code && code !== currentCode) retainIndex = explicitPrev;
+    }
+    if (retainIndex === undefined && projectedCurrentIndex === 0) {
+      for (let j = currentIndex - 1; j >= 0; j--) {
+        const code = resolvedCode(stops[j], options);
+        if (code && code !== currentCode) {
+          retainIndex = j;
+          break;
+        }
+      }
+    }
+    if (retainIndex !== undefined) {
+      const prevCode = resolvedCode(stops[retainIndex], options);
+      if (prevCode) {
+        let insertAt = 0;
+        while (insertAt < kept.length && kept[insertAt].index < retainIndex) insertAt++;
+        kept.splice(insertAt, 0, { index: retainIndex, boothCode: prevCode });
+        if (insertAt <= projectedCurrentIndex) projectedCurrentIndex += 1;
+      }
+    }
+  }
+
   return {
-    stops: projectedStops,
+    stops: kept.map(({ boothCode }) => ({ boothCode })),
     currentIndex: projectedCurrentIndex,
   };
 }

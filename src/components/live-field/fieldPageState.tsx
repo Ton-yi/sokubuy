@@ -282,6 +282,8 @@ export function useFieldViewportState(
   }, [client, teamId, eventId, userId, accessLost]);
   const mainViewport = useRef<HTMLElement>(null);
   useFieldListPull(mainViewport, !sheet && !accessLost && (tab === 'tasks' || tab === 'differences') ? tab : undefined);
+  // Shared Todo / Comparison topbar search; the top-edge pull focuses it inside the release gesture.
+  const listSearchInputRef = useRef<HTMLInputElement>(null);
   const todoFocusTarget = useRef<HTMLDivElement>(null);
   const comparisonFocusTarget = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -319,6 +321,6 @@ export function useFieldViewportState(
     mainViewport, openedLink, retry, photoTask, camera, mapControlsHidden, effectiveMapSheetLevel,
     todoFocusTarget, chromeScroll, comparisonFocusTarget, setMapSheetLevel, chatKeyboardVisible,
     mapKeyboardVisible, isFreeMapSheet, mapSheetLevel, expandMapSheet, setMapSubpanelOpen,
-    mapSheetParkedHeight, mapSheetCoverHeight, mapAvailable, chromeHidden,
+    mapSheetParkedHeight, mapSheetCoverHeight, mapAvailable, chromeHidden, listSearchInputRef,
   };
 }

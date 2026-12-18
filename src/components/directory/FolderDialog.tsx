@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
   buildActivityFolderTree,
@@ -14,6 +14,7 @@ import {
   type ActivityFolderIcon, type ActivityFolderIconKind, type ActivityFolderTone,
   type FolderIconValidationReason, type FolderNameValidationReason,
 } from '../../lib/activity-folder-meta.ts';
+import { attachFolderSheetSwipe, resolveFolderDrawerOverlayState } from '../../lib/directory-folder-drawer.ts';
 import {
   Button, Dialog, DialogCompactHeader, DialogContent, DialogDescription, DialogScrollBody, DialogStickyFooter, DialogTitle,
 } from '../../ui/index.ts';
@@ -85,10 +86,25 @@ export function FolderDialog({ request, busy = false, onClose, ...rest }: Folder
     setSession(value => value + 1);
   }
   const locked = submitting || busy;
+  // Top layer above the phone folder drawer: owns swipe-down + Escape, both blocked while submitting.
+  const overlay = resolveFolderDrawerOverlayState({ drawerOpen: false, folderRequestOpen: request !== null, folderDialogLocked: locked });
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const swipeEnabled = overlay.dialogSwipeEnabled;
+  const handleRef = useCallback((node: HTMLDivElement | null) => (node && swipeEnabled
+    ? attachFolderSheetSwipe(node, {
+      backdropClass: 'dir-sheet-backdrop',
+      onDismiss: () => { if (!lockedRef.current) closeRef.current(); },
+    })
+    : undefined), [swipeEnabled]);
 
   return (
-    <Dialog open={request !== null} onOpenChange={next => { if (!next && !locked) onClose(); }} disablePointerDismissal={locked}>
-      <DialogContent size="sm" scene="crisp" scrollable showClose={!locked} className="dir-folder-dialog">
+    <Dialog open={request !== null} onOpenChange={next => { if (!next && overlay.dialogEscapeEnabled) onClose(); }} disablePointerDismissal={locked}>
+      <DialogContent size="sm" scene="crisp" scrollable showClose={!locked} className="dir-folder-dialog dir-sheet"
+        backdropClassName="dir-sheet-backdrop dir-folder-dialog-backdrop">
+        <div ref={handleRef} className="dir-sheet-handle" data-nav-dialog-grabber="" aria-hidden="true"><span /></div>
         {held ? (
           <FolderDialogBody key={session} {...rest} request={held} locked={locked} onClose={onClose} onSubmittingChange={setSubmitting} />
         ) : null}
@@ -239,7 +255,7 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{scopeHint}</DialogDescription>
         </DialogCompactHeader>
-        <DialogScrollBody>
+        <DialogScrollBody className="dir-sheet-body">
           <div className="dir-dialog-delete">
             <p className="dir-dialog-target" data-tone={folder.colorTone}>
               <FolderIcon icon={folder.icon} tone={folder.colorTone} size={18} />
@@ -261,7 +277,7 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{scopeHint}</DialogDescription>
       </DialogCompactHeader>
-      <DialogScrollBody>
+      <DialogScrollBody className="dir-sheet-body">
         <form className="dir-dialog-form" noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>
           <div className="dir-field dir-folder-preview" aria-hidden="true">
             <span className="dir-label">预览</span>

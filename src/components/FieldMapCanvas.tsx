@@ -10,6 +10,7 @@ import {
   resolveFieldRouteSegmentOpacities,
 } from '../lib/field-route-arrow-style.ts';
 import {
+  fieldRouteActiveSegmentIndex,
   fieldRouteArrowEndpoints,
   fieldRouteArrowMetrics,
   fieldRouteMapGeometry,
@@ -208,8 +209,9 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
 
   const startCapFill = arrowStyle.startCapColor ?? arrowStyle.color;
   const arrowHeadFill = arrowStyle.arrowHeadColor ?? arrowStyle.color;
-  // The leg leaving the current stop (current → next) is emphasized; the remaining legs are dimmed.
-  const activeSegmentIndex = route?.currentIndex;
+  // The incoming leg arriving at the current stop (previous → current) is emphasized;
+  // stop 0 has no predecessor so all legs remain at the base opacity.
+  const activeSegmentIndex = fieldRouteActiveSegmentIndex(route?.currentIndex);
   const hasCurrentSegment = Boolean(routeLines && activeSegmentIndex !== undefined
     && routeLines.some(line => line.index === activeSegmentIndex));
   const segmentOpacities = resolveFieldRouteSegmentOpacities(arrowStyle, hasCurrentSegment);

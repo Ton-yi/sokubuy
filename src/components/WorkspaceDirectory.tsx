@@ -478,6 +478,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       onAssignFolder={permissions.canWriteFolders ? async (fid, ids) => { await teamFolders.assignEvents(fid, ids); } : undefined}
       onUnassignFolder={permissions.canWriteFolders ? async ids => { await teamFolders.assignEvents(null, ids); } : undefined}
       onRequestFolder={permissions.canWriteFolders ? setFolderRequest : undefined}
+      folderDialogOpen={Boolean(folderRequest)}
       emptyMessage={rows.length === 0 ? (error ? '目录恢复后可查看团队的其他活动。' : '团队尚未创建活动。') : undefined}
       emptyHint={rows.length === 0 ? '' : undefined}
       loading={loading && rows.length === 0}
