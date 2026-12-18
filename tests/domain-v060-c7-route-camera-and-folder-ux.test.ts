@@ -400,7 +400,7 @@ test('C7-4: dual-edge pull state machine handles top search, bottom refresh, thr
     finishFieldEdgePull: (state: unknown) => { action: 'search' | 'refresh' | 'none' };
   };
 
-  assert.equal(FIELD_EDGE_PULL_THRESHOLD_PX, 56);
+  assert.equal(FIELD_EDGE_PULL_THRESHOLD_PX, 88);
 
   // Mouse pointer or disabled modal overlay never activates.
   const mouseStart = beginFieldEdgePull({ pointerType: 'mouse', pointerId: 1, x: 100, y: 100, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
@@ -408,25 +408,40 @@ test('C7-4: dual-edge pull state machine handles top search, bottom refresh, thr
   const disabledStart = beginFieldEdgePull({ pointerType: 'touch', pointerId: 1, x: 100, y: 100, scrollTop: 0, clientHeight: 600, scrollHeight: 1200, disabled: true });
   assert.equal(disabledStart.phase, 'idle');
 
-  // Top edge downward pull below threshold -> does not trigger search.
+  // Top edge downward pull below raised threshold (88px) -> does not trigger search.
   let s = beginFieldEdgePull({ pointerType: 'touch', pointerId: 1, x: 150, y: 120, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
-  s = moveFieldEdgePull(s, { x: 152, y: 160, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 }); // dy=40 < 56
+  s = moveFieldEdgePull(s, { x: 152, y: 192, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 }); // dy=72 < 88
   assert.equal(s.edge, 'top');
   assert.equal(s.armed, false);
   assert.equal(finishFieldEdgePull(s).action, 'none');
 
-  // Top edge downward pull past threshold -> arms and triggers search on release.
+  // Top edge downward pull past threshold (>= 88px) -> arms and triggers search on release.
   s = beginFieldEdgePull({ pointerType: 'touch', pointerId: 2, x: 150, y: 120, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
-  s = moveFieldEdgePull(s, { x: 154, y: 200, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 }); // dy=80 >= 56
+  s = moveFieldEdgePull(s, { x: 154, y: 220, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 }); // dy=100 >= 88
   assert.equal(s.phase, 'pulling');
   assert.equal(s.edge, 'top');
   assert.equal(s.armed, true);
   assert.ok(s.progress >= 1 && s.offset > 0);
   assert.equal(finishFieldEdgePull(s).action, 'search');
 
-  // Bottom edge upward pull past threshold -> arms and triggers refresh on release.
+  // Anti-misoperation: scrolling back to top from mid-list in ONE gesture must NOT trigger search
+  // even if the finger continues dragging far past scrollTop=0; only the NEXT gesture after reaching top can pull.
+  s = beginFieldEdgePull({ pointerType: 'touch', pointerId: 21, x: 150, y: 120, scrollTop: 120, clientHeight: 600, scrollHeight: 1200 });
+  s = moveFieldEdgePull(s, { x: 150, y: 380, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
+  assert.equal(s.edge, null);
+  assert.equal(s.armed, false);
+  assert.equal(finishFieldEdgePull(s).action, 'none');
+
+  // Anti-misoperation (bottom): scrolling down to the bottom from mid-list in ONE gesture must NOT trigger refresh.
+  s = beginFieldEdgePull({ pointerType: 'touch', pointerId: 22, x: 150, y: 500, scrollTop: 480, clientHeight: 600, scrollHeight: 1200 });
+  s = moveFieldEdgePull(s, { x: 150, y: 240, scrollTop: 600, clientHeight: 600, scrollHeight: 1200 });
+  assert.equal(s.edge, null);
+  assert.equal(s.armed, false);
+  assert.equal(finishFieldEdgePull(s).action, 'none');
+
+  // Bottom edge upward pull starting already at bottom past threshold (>= 88px) -> arms and triggers refresh on release.
   s = beginFieldEdgePull({ pointerType: 'touch', pointerId: 3, x: 150, y: 500, scrollTop: 600, clientHeight: 600, scrollHeight: 1200 });
-  s = moveFieldEdgePull(s, { x: 148, y: 420, scrollTop: 600, clientHeight: 600, scrollHeight: 1200 }); // dy=-80
+  s = moveFieldEdgePull(s, { x: 148, y: 396, scrollTop: 600, clientHeight: 600, scrollHeight: 1200 }); // dy=-104 <= -88
   assert.equal(s.phase, 'pulling');
   assert.equal(s.edge, 'bottom');
   assert.equal(s.armed, true);
@@ -442,7 +457,7 @@ test('C7-4: dual-edge pull state machine handles top search, bottom refresh, thr
   s = beginFieldEdgePull({ pointerType: 'touch', pointerId: 5, x: 150, y: 200, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
   s = moveFieldEdgePull(s, { x: 185, y: 205, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
   assert.equal(s.phase, 'yielded');
-  s = moveFieldEdgePull(s, { x: 185, y: 310, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
+  s = moveFieldEdgePull(s, { x: 185, y: 350, scrollTop: 0, clientHeight: 600, scrollHeight: 1200 });
   assert.equal(s.phase, 'yielded');
   assert.equal(s.armed, false);
   assert.equal(finishFieldEdgePull(s).action, 'none');
@@ -467,10 +482,13 @@ test('C7-4: dual-edge pull state machine handles top search, bottom refresh, thr
   assert.match(hookSrc, /addEventListener\('touchstart'/);
   assert.match(hookSrc, /addEventListener\('touchend'/);
 
-  // Regression guard: CSS animates real search box pull-down, vertical gradient fade, and prominent bottom refresh phases.
+  // Regression guard: CSS animates progressive search box widening to full topbar width, seamless return, vertical gradient fade, and prominent bottom refresh phases.
   const pullCss = await fs.readFile(path.join(process.cwd(), 'src/components/field-edge-pull.css'), 'utf8');
   assert.match(pullCss, /\.field-main\[data-edge-pull="top"\]\s*>\s*\.live-field-search-topbar\s+\.field-task-search-box/);
+  assert.match(pullCss, /--field-edge-pull-expand-left/);
+  assert.match(pullCss, /data-edge-pull-settling="search"/);
   assert.match(pullCss, /--field-edge-pull-fade-top/);
+  assert.match(pullCss, /--field-edge-pull-fade-dir:\s*to top/);
   assert.match(pullCss, /\[data-phase="done"\]/);
 });
 

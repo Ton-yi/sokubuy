@@ -4,14 +4,14 @@ import { taskCardSwipeIntent } from './swipe.ts';
 // pulling down past the top opens search, pulling up past the bottom refreshes.
 // Pure state machine; the DOM hook feeds it pointer coordinates and scroll metrics.
 
-export const FIELD_EDGE_PULL_THRESHOLD_PX = 56;
+export const FIELD_EDGE_PULL_THRESHOLD_PX = 88;
 /** Visual travel ceiling of the rubber-banded indicator. */
-export const FIELD_EDGE_PULL_MAX_OFFSET_PX = 76;
+export const FIELD_EDGE_PULL_MAX_OFFSET_PX = 88;
 /** Top-edge list opacity at the trigger threshold (progress = 1) and full overpull end. */
 export const FIELD_EDGE_PULL_TRIGGER_OPACITY = 0.4;
 export const FIELD_EDGE_PULL_END_OPACITY = 0.2;
-const OVERPULL_FADE_SPAN = 1.2;
-const DAMPING_PX = 72;
+const OVERPULL_FADE_SPAN = 1;
+const DAMPING_PX = 96;
 const EDGE_TOLERANCE_PX = 1;
 
 export type FieldEdgePullEdge = 'top' | 'bottom';
@@ -26,6 +26,9 @@ export type FieldEdgePullState = {
   startY: number;
   /** Scroll position when the finger landed; scrolled distance is not overscroll. */
   startScrollTop: number;
+  /** Whether the list was already resting at top/bottom when this touch started (anti-misoperation). */
+  startedAtTop: boolean;
+  startedAtBottom: boolean;
   /** The gesture has committed to the vertical axis and can no longer yield. */
   vertical: boolean;
   rawDistance: number;
@@ -46,7 +49,8 @@ export type FieldEdgePullMoveInput = FieldEdgePullMetrics & { x: number; y: numb
 
 export function createFieldEdgePullState(): FieldEdgePullState {
   return {
-    phase: 'idle', edge: null, pointerId: null, startX: 0, startY: 0, startScrollTop: 0, vertical: false,
+    phase: 'idle', edge: null, pointerId: null, startX: 0, startY: 0, startScrollTop: 0,
+    startedAtTop: false, startedAtBottom: false, vertical: false,
     rawDistance: 0, offset: 0, progress: 0, armed: false,
   };
 }
@@ -92,9 +96,11 @@ export function beginFieldEdgePull(input: FieldEdgePullBeginInput): FieldEdgePul
   const initial = createFieldEdgePullState();
   if (input.pointerType !== 'touch' || input.disabled) return initial;
   if (![input.x, input.y, input.scrollTop].every(Number.isFinite)) return initial;
+  const startedAtTop = input.scrollTop <= EDGE_TOLERANCE_PX;
+  const startedAtBottom = input.scrollTop + input.clientHeight >= input.scrollHeight - EDGE_TOLERANCE_PX;
   return {
     ...initial, phase: 'pending', pointerId: input.pointerId, startX: input.x, startY: input.y,
-    startScrollTop: Math.max(0, input.scrollTop),
+    startScrollTop: Math.max(0, input.scrollTop), startedAtTop, startedAtBottom,
   };
 }
 
@@ -115,19 +121,23 @@ export function moveFieldEdgePull(state: FieldEdgePullState, input: FieldEdgePul
   const maxScroll = Math.max(0, input.scrollHeight - input.clientHeight);
   const atTop = input.scrollTop <= EDGE_TOLERANCE_PX;
   const atBottom = input.scrollTop + input.clientHeight >= input.scrollHeight - EDGE_TOLERANCE_PX;
+  // Once the list actually scrolls away from an edge during a gesture, require a fresh
+  // gesture after returning to that edge before entering overscroll pull.
+  const startedAtTop = state.startedAtTop && atTop;
+  const startedAtBottom = state.startedAtBottom && atBottom;
   let edge: FieldEdgePullEdge | null = null;
   let rawDistance = 0;
   // A short list sits at both edges: direction alone picks search or refresh.
-  if (atTop && dy > 0) {
+  if (startedAtTop && dy > 0) {
     edge = 'top';
     rawDistance = dy - Math.max(0, state.startScrollTop - scrollTop);
-  } else if (atBottom && dy < 0) {
+  } else if (startedAtBottom && dy < 0) {
     edge = 'bottom';
     rawDistance = -dy - Math.max(0, Math.min(scrollTop, maxScroll) - state.startScrollTop);
   }
-  if (!edge || rawDistance <= 0) return { ...released(state, 'pending'), vertical };
+  if (!edge || rawDistance <= 0) return { ...released(state, 'pending'), startedAtTop, startedAtBottom, vertical };
   return {
-    ...state, phase: 'pulling', edge, vertical, rawDistance,
+    ...state, phase: 'pulling', edge, startedAtTop, startedAtBottom, vertical, rawDistance,
     offset: fieldEdgePullOffset(rawDistance),
     progress: rawDistance / FIELD_EDGE_PULL_THRESHOLD_PX,
     armed: rawDistance >= FIELD_EDGE_PULL_THRESHOLD_PX,

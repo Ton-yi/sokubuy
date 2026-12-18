@@ -11,6 +11,10 @@ export const FIELD_EDGE_PULL_MIN_REFRESH_MS = 750;
 export const FIELD_EDGE_PULL_DONE_MS = 650;
 /** Fade-out after the confirmation; field-edge-pull.css runs the done animation for DONE + RETRACT. */
 export const FIELD_EDGE_PULL_RETRACT_MS = 240;
+/** Duration of the search box's spring-back return to the topbar after armed release. */
+const SEARCH_SETTLE_MS = 380;
+/** Must match the CSS pull travel multiplier for `.field-task-search-box`. */
+const SEARCH_PULL_Y_RATIO = 0.68;
 /** Safety ceiling for a refresh promise that never settles. */
 const MAX_REFRESH_MS = 15_000;
 // Task cards carry [data-no-swipe] for their own horizontal swipe; they must
@@ -102,25 +106,53 @@ export function useFieldEdgePullGesture(scroller: RefObject<HTMLElement | null>,
     // Resting extent measured at touch-down; the list rubber band translates
     // its layer and can briefly inflate scrollHeight mid-gesture.
     let extent = { clientHeight: 0, scrollHeight: 0 };
+    let searchExpand = { left: 0, right: 0 };
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
     let painted = false;
+
+    function clearSearchSettle() {
+      clearTimeout(settleTimer);
+      settleTimer = undefined;
+      viewport.removeAttribute('data-edge-pull-settling');
+      viewport.style.removeProperty('--field-edge-pull-release-y');
+    }
+
+    function measureSearchExpand() {
+      if (viewport.scrollTop > 1) return { left: 0, right: 0 };
+      const topbar = viewport.querySelector<HTMLElement>('.live-field-search-topbar');
+      const slot = topbar?.querySelector<HTMLElement>('.live-field-task-search-slot');
+      if (!topbar || !slot) return { left: 0, right: 0 };
+      const barRect = topbar.getBoundingClientRect();
+      const slotRect = slot.getBoundingClientRect();
+      if (!barRect.width || !slotRect.width) return { left: 0, right: 0 };
+      const cs = document.defaultView?.getComputedStyle(topbar);
+      const padLeft = cs ? parseFloat(cs.paddingLeft) || 0 : 0;
+      const padRight = cs ? parseFloat(cs.paddingRight) || 0 : 0;
+      return {
+        left: Math.max(0, slotRect.left - (barRect.left + padLeft)),
+        right: Math.max(0, (barRect.right - padRight) - slotRect.right),
+      };
+    }
 
     function paint(next: FieldEdgePullState) {
       // A refresh in flight (or its confirmation) keeps its parked capsule; a second bottom pull stays silent.
       if (next.phase === 'pulling' && next.edge && !(next.edge === 'bottom' && phaseRef.current !== 'idle')) {
         painted = true;
         viewport.setAttribute('data-edge-pull', next.edge);
+        viewport.setAttribute('data-edge-pull-last', next.edge);
         viewport.toggleAttribute('data-edge-pull-armed', next.armed);
         viewport.style.setProperty('--field-edge-pull-offset', next.offset.toFixed(2) + 'px');
         viewport.style.setProperty('--field-edge-pull-progress', Math.min(1, next.progress).toFixed(3));
+        const fade = fieldEdgePullBackdropOpacity(next.progress);
+        viewport.style.setProperty('--field-edge-pull-fade-top', fade.top.toFixed(3));
+        viewport.style.setProperty('--field-edge-pull-fade-mid', fade.mid.toFixed(3));
+        viewport.style.setProperty('--field-edge-pull-fade-bottom', fade.bottom.toFixed(3));
         if (next.edge === 'top') {
-          const fade = fieldEdgePullBackdropOpacity(next.progress);
-          viewport.style.setProperty('--field-edge-pull-fade-top', fade.top.toFixed(3));
-          viewport.style.setProperty('--field-edge-pull-fade-mid', fade.mid.toFixed(3));
-          viewport.style.setProperty('--field-edge-pull-fade-bottom', fade.bottom.toFixed(3));
+          viewport.style.setProperty('--field-edge-pull-expand-left', searchExpand.left.toFixed(2) + 'px');
+          viewport.style.setProperty('--field-edge-pull-expand-right', searchExpand.right.toFixed(2) + 'px');
         } else {
-          viewport.style.removeProperty('--field-edge-pull-fade-top');
-          viewport.style.removeProperty('--field-edge-pull-fade-mid');
-          viewport.style.removeProperty('--field-edge-pull-fade-bottom');
+          viewport.style.removeProperty('--field-edge-pull-expand-left');
+          viewport.style.removeProperty('--field-edge-pull-expand-right');
         }
       } else if (painted) {
         painted = false;
@@ -131,6 +163,8 @@ export function useFieldEdgePullGesture(scroller: RefObject<HTMLElement | null>,
         viewport.style.removeProperty('--field-edge-pull-fade-top');
         viewport.style.removeProperty('--field-edge-pull-fade-mid');
         viewport.style.removeProperty('--field-edge-pull-fade-bottom');
+        viewport.style.removeProperty('--field-edge-pull-expand-left');
+        viewport.style.removeProperty('--field-edge-pull-expand-right');
       }
     }
     function update(next: FieldEdgePullState) {
@@ -140,8 +174,10 @@ export function useFieldEdgePullGesture(scroller: RefObject<HTMLElement | null>,
     }
     function reset() { update(createFieldEdgePullState()); }
     function begin(kind: 'pointer' | 'touch', target: EventTarget | null, id: number, x: number, y: number) {
+      clearSearchSettle();
       source = kind;
       extent = { clientHeight: viewport.clientHeight, scrollHeight: viewport.scrollHeight };
+      searchExpand = measureSearchExpand();
       update(beginFieldEdgePull({
         pointerType: 'touch', pointerId: id, x, y, scrollTop: viewport.scrollTop, ...extent,
         disabled: !(target instanceof Element) || Boolean(target.closest(IGNORED_START)),
@@ -151,7 +187,13 @@ export function useFieldEdgePullGesture(scroller: RefObject<HTMLElement | null>,
       update(moveFieldEdgePull(state, { x, y, scrollTop: viewport.scrollTop, ...extent }));
     }
     function release() {
+      const releaseY = state.phase === 'pulling' && state.edge === 'top' ? state.offset * SEARCH_PULL_Y_RATIO : 0;
       const { action, state: next } = finishFieldEdgePull(state);
+      if (action === 'search' && releaseY > 0.5) {
+        viewport.style.setProperty('--field-edge-pull-release-y', releaseY.toFixed(2) + 'px');
+        viewport.setAttribute('data-edge-pull-settling', 'search');
+        settleTimer = setTimeout(clearSearchSettle, SEARCH_SETTLE_MS);
+      }
       update(next);
       if (action === 'search') callbacks.current.onSearch();
       else if (action === 'refresh') runRefresh.current();
@@ -209,6 +251,8 @@ export function useFieldEdgePullGesture(scroller: RefObject<HTMLElement | null>,
 
     return () => {
       controller.abort();
+      clearSearchSettle();
+      viewport.removeAttribute('data-edge-pull-last');
       state = createFieldEdgePullState();
       paint(state);
     };
