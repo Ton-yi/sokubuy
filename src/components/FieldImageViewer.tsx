@@ -2,16 +2,27 @@ import type { FieldImageResource } from '../lib/field-image-bytes.ts';
 import FieldCachedImage, { type FieldCachedImageMedia } from './FieldCachedImage.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Copy, Link2, RotateCw, X } from 'lucide-react';
-import {
-  captureImageElementAsPng, clampImageContextMenuPosition, convertBlobToPng, copyFieldImageToClipboard,
-  copyFieldImageUrlToClipboard, resolveCopyableFieldImageUrl,
-} from '../lib/field-image-clipboard.ts';
+import { resolveCopyableFieldImageUrl } from '../lib/field-image-clipboard.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { useFieldImageSource, type FieldImageGalleryEntry, type FieldImageGalleryKind } from '../lib/field-image-gallery.ts';
+import {
+  isViewerZoomed, resolveBackdropTap, resolveViewerKeyAction, viewerThumbStripEnabled, VIEWER_ZOOM_STEP, type ViewerKeyAction,
+} from '../lib/image-viewer-chrome.ts';
 import { useFieldImageOrientation } from './useFieldImageOrientation.ts';
 import { useFieldImageViewerGesture } from './useFieldImageViewerGesture.ts';
+import ViewerChrome from './image-viewer/ViewerChrome.tsx';
+import ViewerContextMenu, {
+  anchorTopRightInFrame, viewportPointToFrame, type ViewerMenu, type ViewerMenuDismissReason,
+} from './image-viewer/ViewerContextMenu.tsx';
+import ViewerHelpPanel from './image-viewer/ViewerHelpPanel.tsx';
+import ViewerHintBar from './image-viewer/ViewerHintBar.tsx';
+import ViewerThumbStrip from './image-viewer/ViewerThumbStrip.tsx';
+import ViewerZoomBadge from './image-viewer/ViewerZoomBadge.tsx';
+import { useViewerChromeVisibility } from './image-viewer/useViewerChromeVisibility.ts';
+import { useViewerCopy } from './image-viewer/useViewerCopy.ts';
+import { useViewerFirstRunHint } from './image-viewer/useViewerFirstRunHint.ts';
 import './field-image-viewer.css';
+import './image-viewer/image-viewer.css';
 
 export type ImageViewerEntry = { id: string; label: string; alt?: string; url?: string; loading?: boolean; failed?: boolean; resource?: FieldImageResource };
 type ViewerSlide = ImageViewerEntry & { kind?: FieldImageGalleryKind };
@@ -31,11 +42,8 @@ type Props = ViewerControls & (
 type BlobRequest = { id: string; load: ImageLoader };
 type BlobImage = { request: BlobRequest; url?: string; blob?: Blob };
 type ResolvedMedia = FieldCachedImageMedia & { key: string };
-type ContextMenu = { imageId: string; x: number; y: number };
-type Toast = { imageId: string; id: number; message: string; visible: boolean };
 
-const toastDurationMs = 2000;
-const readableInMemory = (url: string | undefined): url is string => Boolean(url && /^(blob|data):/i.test(url));
+const appleKeyboard = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 
 function imageResourceKey(id: string, url: string | undefined) {
   return JSON.stringify([id, url]);
@@ -60,21 +68,23 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   onRetry?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState(initialImageId);
-  const [chromeHidden, setChromeHidden] = useState(false);
   const [failedLoads, setFailedLoads] = useState<ReadonlySet<string>>(() => new Set());
   const [dimensions, setDimensions] = useState<{ key: string; width: number; height: number }>();
   const [blobImage, setBlobImage] = useState<BlobImage>();
   const [blobRetry, setBlobRetry] = useState<{ id: string; attempt: number }>();
   const [resolvedMedia, setResolvedMedia] = useState<ResolvedMedia>();
-  const [menu, setMenu] = useState<ContextMenu>();
-  const [toast, setToast] = useState<Toast>();
+  const [menu, setMenu] = useState<ViewerMenu>();
   const imageRef = useRef<HTMLImageElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const toastSequence = useRef(0);
+  // The "⋯" button that opened the menu gets focus back when the menu closes.
+  const menuOpener = useRef<HTMLElement>(undefined);
   // Set for a press that only dismisses the context menu, so it neither closes the viewer nor toggles chrome.
   const menuDismissPress = useRef(false);
-  // Escape that closed the menu must not also close the dialog through its cancel event.
-  const menuEscape = useRef(false);
+  // The "⋯" press that dismissed the menu must not reopen it on click.
+  const menuToggleSkip = useRef(false);
+  // Escape that closed the menu or help must not also close the dialog through its cancel event.
+  const escapeConsumed = useRef(false);
   const { turn, frameStyle, viewportRef } = useFieldImageOrientation();
   const opener = useRef(restoreTo ?? document.activeElement);
   const selected = entries.find(image => image.id === selectedId)
@@ -91,8 +101,13 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   const selectedFailed = Boolean(selected?.failed || unavailable || (currentBlob && !url) || failedLoads.has(selectedKey));
   const media = resolvedMedia?.key === selectedKey ? resolvedMedia : undefined;
   const contextMenu = selected && menu?.imageId === selected.id ? menu : undefined;
-  const shownToast = selected && toast?.imageId === selected.id ? toast : undefined;
   const copyableUrl = resolveCopyableFieldImageUrl({ directUrl: media?.directUrl, displayUrl: url, entryUrl: selected?.url });
+  const imageSourceUrls = [media?.displayUrl, media?.directUrl, url, selected?.url];
+  const { toast, clearToast, copyImage: copyToClipboard, saveImage: saveToAlbum, copyUrl } = useViewerCopy({
+    active: Boolean(contextMenu) && !selectedFailed, key: selectedKey, hasBlob: Boolean(currentBlob?.blob ?? media?.blob), urls: imageSourceUrls,
+  });
+  const shownToast = selected && toast?.imageId === selected.id ? toast : undefined;
+  const toastVisible = Boolean(shownToast?.visible);
 
   useEffect(() => {
     if (!blobRequest) return;
@@ -120,81 +135,90 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
       viewportRef.current?.focus({ preventScroll: true });
     }
     closeMenu();
-    setToast(undefined);
+    clearToast();
     setSelectedId(image.id);
   }
 
   function closeMenu() {
     setMenu(undefined);
     // Keep keyboard focus inside the modal once the focused menu item disappears.
-    if (menuRef.current?.contains(document.activeElement)) viewportRef.current?.focus({ preventScroll: true });
+    if (!menuRef.current?.contains(document.activeElement)) return;
+    const back = menuOpener.current;
+    (back?.isConnected && !back.closest('[inert]') ? back : viewportRef.current)?.focus({ preventScroll: true });
   }
 
-  function closeMenuFromEscape() {
+  function consumeEscape() {
     // The dialog's cancel event for this same key press follows in this task; later close requests are honored.
-    menuEscape.current = true;
-    setTimeout(() => { menuEscape.current = false; }, 0);
+    escapeConsumed.current = true;
+    setTimeout(() => { escapeConsumed.current = false; }, 0);
+  }
+
+  function dismissMenu(reason: ViewerMenuDismissReason) {
+    if (reason === 'resize') { setMenu(undefined); return; }
+    if (reason === 'escape') consumeEscape();
     closeMenu();
   }
 
-  function showToast(imageId: string, message: string) {
-    toastSequence.current += 1;
-    setToast({ imageId, id: toastSequence.current, message, visible: true });
+  function openMenuFrom(anchor: HTMLElement) {
+    if (menuToggleSkip.current) { menuToggleSkip.current = false; return; }
+    if (!selected) return;
+    if (contextMenu) { closeMenu(); return; }
+    const { x, y } = anchorTopRightInFrame(frameRef.current, turn, anchor);
+    menuOpener.current = anchor;
+    setMenu({ imageId: selected.id, x, y, anchor: 'button', input });
   }
 
-  const hideChrome = viewing && chromeHidden;
   const {
     surfaceRef, surfaceHandlers, imageStyle, emptyStatusStyle, viewerStyle, emptyDragging,
-    measured, smoothTransition, rotateClockwise, resetZoom,
+    measured, smoothTransition, rotateClockwise, resetZoom, zoomRatio, zoomBy,
   } = useFieldImageViewerGesture({
     open: true,
     imageKey: selected?.id ?? '', imageSize: dimensions?.key === selectedKey ? dimensions : undefined,
     orientationTurn: turn,
     onTap: () => {
       if (menuDismissPress.current) { menuDismissPress.current = false; return; }
-      setChromeHidden(hidden => !hidden);
+      chrome.dispatch({ type: 'tap-image' });
     },
     onPrevious: () => switchImage(index - 1), onNext: () => switchImage(index + 1),
     onDismiss: onClose,
     onBackdropTap: () => {
       if (menuDismissPress.current) { menuDismissPress.current = false; return; }
-      if (contextMenu) { closeMenu(); return; }
-      onClose();
+      // Touch: a tap on the blank backdrop first brings hidden controls back instead of closing.
+      const action = resolveBackdropTap({ chromeVisible: chrome.state.visible, helpOpen, menuOpen: Boolean(contextMenu) });
+      if (action === 'close-menu') closeMenu();
+      else if (action === 'close-help') setHelp(false);
+      else if (action === 'reveal-chrome') chrome.dispatch({ type: 'reveal' });
+      else onClose();
     },
     onContextMenu: event => {
       if (!selected) return;
       // macOS Ctrl+click is a primary-button press; its release must not dismiss the menu it opened.
       menuDismissPress.current = true;
-      setMenu({ imageId: selected.id, x: event.clientX, y: event.clientY });
+      menuOpener.current = undefined;
+      const { x, y } = viewportPointToFrame(frameRef.current, turn, event.clientX, event.clientY);
+      setMenu({ imageId: selected.id, x, y, input });
     },
   });
+  const zoomed = isViewerZoomed(zoomRatio);
+  const canTransform = measured && !selectedFailed;
+  const chrome = useViewerChromeVisibility({ zoomed, dialogRef: viewportRef });
+  const { input, helpOpen } = chrome.state;
+  const thumbs = viewerThumbStripEnabled(entries.length, input);
+  const hint = useViewerFirstRunHint(viewportRef, viewing);
 
-  function copyImage() {
-    if (!selected || !measured || selectedFailed) return;
-    const imageId = selected.id;
-    const image = imageRef.current;
-    const readable = [media?.displayUrl, url].find(readableInMemory);
-    // Start the clipboard write synchronously so the user activation still applies.
-    void copyFieldImageToClipboard({
-      blob: currentBlob?.blob ?? media?.blob,
-      capturePng: async () => {
-        const captured = await captureImageElementAsPng(image);
-        if (captured || !readable) return captured;
-        try {
-          const response = await fetch(readable);
-          return response.ok ? await convertBlobToPng(await response.blob()) : null;
-        } catch {
-          return null;
-        }
-      },
-    }).then(result => showToast(imageId, result.ok ? '已复制图片' : '无法复制图片'));
+  function setHelp(open: boolean) {
+    chrome.dispatch({ type: open ? 'help-open' : 'help-close' });
   }
 
+  const mediaSource = () => selected && measured && !selectedFailed ? {
+    imageId: selected.id, label: selected.label, blob: currentBlob?.blob ?? media?.blob, image: imageRef.current,
+    sourceUrls: imageSourceUrls, hasCopyableUrl: Boolean(copyableUrl),
+  } : undefined;
+  const copyImage = () => { const src = mediaSource(); if (src) copyToClipboard(src, selectedKey); };
+  const saveImage = () => { const src = mediaSource(); if (src) saveToAlbum(src, selectedKey); };
+
   function copyImageUrl() {
-    if (!selected || !copyableUrl) return;
-    const imageId = selected.id;
-    void copyFieldImageUrlToClipboard(copyableUrl)
-      .then(result => showToast(imageId, result.ok ? '已复制图片 URL' : '无法复制图片 URL'));
+    if (selected && copyableUrl) copyUrl(selected.id, copyableUrl);
   }
 
   function rotateImage() {
@@ -203,50 +227,6 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   }
 
   useLayoutEffect(() => {
-    const element = menuRef.current;
-    if (!contextMenu || !element) return;
-    const { width, height } = element.getBoundingClientRect();
-    const position = clampImageContextMenuPosition({ x: contextMenu.x, y: contextMenu.y }, { width, height },
-      { width: window.innerWidth, height: window.innerHeight });
-    // Written before paint and outside React's style prop, so re-renders keep the clamped spot.
-    element.style.left = `${position.x}px`;
-    element.style.top = `${position.y}px`;
-    (element.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? element).focus({ preventScroll: true });
-  }, [contextMenu]);
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setMenu(undefined);
-    window.addEventListener('resize', close);
-    return () => window.removeEventListener('resize', close);
-  }, [contextMenu]);
-
-  useEffect(() => {
-    if (!toast?.visible) return;
-    const { id } = toast;
-    const timer = setTimeout(() => setToast(current => current?.id === id ? { ...current, visible: false } : current), toastDurationMs);
-    return () => clearTimeout(timer);
-  }, [toast]);
-
-  function menuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    event.stopPropagation();
-    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])')];
-    const position = items.findIndex(item => item === document.activeElement);
-    let next: HTMLButtonElement | undefined;
-    if (event.key === 'ArrowDown') next = items[position < 0 ? 0 : (position + 1) % items.length];
-    else if (event.key === 'ArrowUp') next = position < 0 ? items.at(-1) : items[(position - 1 + items.length) % items.length];
-    else if (event.key === 'Home') next = items[0];
-    else if (event.key === 'End') next = items.at(-1);
-    else if (event.key === 'Escape' || event.key === 'Tab') {
-      event.preventDefault();
-      if (event.key === 'Escape') closeMenuFromEscape();
-      else closeMenu();
-      return;
-    } else return;
-    event.preventDefault();
-    next?.focus({ preventScroll: true });
-  }
-  useLayoutEffect(() => {
     const stage = viewportRef.current;
     if (!stage) return;
     stage.showModal();
@@ -254,9 +234,8 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   }, [viewportRef]);
 
   useLayoutEffect(() => {
-    const stage = viewportRef.current;
-    stage?.focus({ preventScroll: true });
-  }, [hideChrome, viewing, viewportRef]);
+    viewportRef.current?.focus({ preventScroll: true });
+  }, [viewing, viewportRef]);
 
   useEffect(() => {
     const previous = opener.current;
@@ -278,18 +257,23 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
     onRetry?.();
   }
 
+  function runKeyAction(action: ViewerKeyAction) {
+    switch (action) {
+      case 'close-menu': dismissMenu('escape'); break;
+      case 'close-help': consumeEscape(); setHelp(false); break;
+      case 'close': escapeConsumed.current = false; onClose(); break;
+      case 'toggle-help': setHelp(!helpOpen); break;
+      case 'previous': switchImage(index - 1); break;
+      case 'next': switchImage(index + 1); break;
+      case 'zoom-in': zoomBy(VIEWER_ZOOM_STEP); break;
+      case 'zoom-out': zoomBy(1 / VIEWER_ZOOM_STEP); break;
+      case 'zoom-reset': resetZoom(); break;
+      case 'rotate': rotateImage(); break;
+    }
+  }
+
   function keyDown(event: KeyboardEvent<HTMLElement>) {
     event.stopPropagation();
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      if (contextMenu) {
-        closeMenuFromEscape();
-        return;
-      }
-      menuEscape.current = false;
-      onClose();
-      return;
-    }
     if (viewing && !selectedFailed && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
       && event.key.toLowerCase() === 'c') {
       // Leave an explicit text selection inside the modal dialog to native copy,
@@ -300,44 +284,35 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
       copyImage();
       return;
     }
-    if (event.key === 'Tab') {
-      if (hideChrome) {
-        event.preventDefault();
-        setChromeHidden(false);
-        return;
-      }
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')];
-      const first = buttons[0], last = buttons.at(-1);
-      const active = document.activeElement;
-      if (!first || (event.shiftKey ? active === first : active === last) || active === event.currentTarget) {
-        event.preventDefault();
-        (event.shiftKey ? last : first)?.focus({ preventScroll: true });
-      }
-      return;
-    }
-    if (!viewing || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === 'ArrowLeft') switchImage(index - 1);
-    else if (event.key === 'ArrowRight') switchImage(index + 1);
-    else if (event.key === '0') resetZoom();
-    else return;
+    if (event.key === 'Tab') { chrome.trapTab(event); return; }
+    // Shift stays allowed for "?" and "+"; Escape always reaches the resolver.
+    if (event.key !== 'Escape' && (event.altKey || event.ctrlKey || event.metaKey)) return;
+    const action = resolveViewerKeyAction(event.key, { helpOpen, zoomed, menuOpen: Boolean(contextMenu) });
+    if (!action || (!viewing && !action.startsWith('close'))) return;
     event.preventDefault();
+    runKeyAction(action);
   }
 
-  return createPortal(<dialog className="field-image-viewer" ref={viewportRef} tabIndex={-1} data-no-swipe
-    data-empty-dragging={emptyDragging || undefined} style={viewerStyle}
-    aria-label="图片阅览器" onClick={event => event.stopPropagation()} onKeyDown={keyDown} onCancel={event => {
+  return createPortal(<dialog className="field-image-viewer" ref={viewportRef} tabIndex={-1} data-no-swipe aria-modal="true"
+    aria-label="图片阅览器" data-empty-dragging={emptyDragging || undefined} data-zoomed={zoomed || undefined}
+    data-thumbs={thumbs || undefined} style={viewerStyle} {...chrome.rootHandlers}
+    onClick={event => event.stopPropagation()} onKeyDown={keyDown} onCancel={event => {
       event.preventDefault();
       event.stopPropagation();
-      if (menuEscape.current) { menuEscape.current = false; return; }
+      if (escapeConsumed.current) { escapeConsumed.current = false; return; }
+      // Android back gesture and Escape share one order: menu, help, then the viewer.
       if (contextMenu) { closeMenu(); return; }
+      if (helpOpen) { setHelp(false); return; }
       onClose();
     }} onPointerDownCapture={event => {
       // A press outside an open menu only dismisses the menu.
-      const outsideMenu = Boolean(contextMenu) && !(event.target instanceof Node && menuRef.current?.contains(event.target));
+      const target = event.target instanceof Element ? event.target : null;
+      const outsideMenu = Boolean(contextMenu) && !(target && menuRef.current?.contains(target));
       menuDismissPress.current = outsideMenu;
+      menuToggleSkip.current = outsideMenu && Boolean(target?.closest('[aria-haspopup="menu"]'));
       if (outsideMenu) closeMenu();
     }}>
-    <div className="field-image-viewer__frame" style={frameStyle} data-orientation-turn={turn || undefined}>
+    <div ref={frameRef} className="field-image-viewer__frame" style={frameStyle} data-orientation-turn={turn || undefined}>
       <div ref={surfaceRef} className="field-image-viewer__surface" data-smooth-zoom={smoothTransition || undefined} {...surfaceHandlers}>
         {selected && url && !selectedFailed && <FieldCachedImage key={selectedKey} resource={selected.resource} style={imageStyle} src={url} alt={selected.alt || selected.label}
           imgRef={imageRef} onResolvedMedia={info => setResolvedMedia({ key: selectedKey, ...info })}
@@ -349,38 +324,31 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
         {!selected && <p className="field-image-viewer__stage-status field-image-viewer__stage-status--empty"
           style={emptyStatusStyle} role="status">没有可查看的图片。</p>}
       </div>
-      <div className="field-image-viewer__chrome" data-hidden={hideChrome || undefined} inert={hideChrome}>
-        <header className="field-image-viewer__toolbar">
-          {selected && <span className="field-image-viewer__count" aria-live="polite">{selected.label} · {index + 1} / {entries.length}</span>}
-          <button type="button" className="field-image-viewer__button" aria-label="退出图片阅览器" title="退出图片阅览器" onClick={onClose}><X size={24} /></button>
-        </header>
-        {index > 0 && <button type="button" className="field-image-viewer__button field-image-viewer__prev" aria-label="上一张图片" onClick={() => switchImage(index - 1)}><ChevronLeft size={23} /></button>}
-        {index >= 0 && index + 1 < entries.length && <button type="button" className="field-image-viewer__button field-image-viewer__next" aria-label="下一张图片" onClick={() => switchImage(index + 1)}><ChevronRight size={23} /></button>}
-        {selectedFailed && <div className="field-image-viewer__stage-status field-image-viewer__failure" role="alert">
-          <span>图片暂时无法打开。</span><button type="button" onClick={reloadImages}>重试</button>
-        </div>}
-        {selected && <button type="button" className="field-image-viewer__button field-image-viewer__transform" onClick={rotateImage}
-          disabled={!measured || selectedFailed} aria-label="顺时针旋转图片 90°" title="顺时针旋转 90°"><RotateCw size={20} /></button>}
+      {selectedFailed && <div className="field-image-viewer__stage-status field-image-viewer__failure" role="alert">
+        <span>图片暂时无法打开。</span><button type="button" onClick={reloadImages}>重试</button>
+      </div>}
+      <ViewerChrome visible={chrome.state.visible} compact={chrome.state.zooming} input={input} title={selected?.label ?? ''}
+        index={index} total={entries.length} zoomRatio={zoomRatio} canTransform={canTransform} helpOpen={helpOpen}
+        menuOpen={Boolean(contextMenu)} edge={chrome.edge} containerProps={{ ref: chrome.chromeRef }}
+        onClose={onClose} onPrevious={() => switchImage(index - 1)} onNext={() => switchImage(index + 1)}
+        onZoomIn={() => zoomBy(VIEWER_ZOOM_STEP)} onZoomOut={() => zoomBy(1 / VIEWER_ZOOM_STEP)} onZoomReset={resetZoom}
+        onRotate={rotateImage} onMore={openMenuFrom} onToggleHelp={() => setHelp(!helpOpen)}>
+        {thumbs && <ViewerThumbStrip entries={entries} selectedIndex={index} onSelect={switchImage} />}
+        <ViewerHelpPanel input={input} open={helpOpen} onClose={() => setHelp(false)} mac={appleKeyboard} multiple={entries.length > 1} />
+      </ViewerChrome>
+      {/* Shared status slot above the bottom controls: toast > zoom badge > first-run hint. */}
+      <div className="field-image-viewer__status">
+        <div className="field-image-viewer__toast" role="status" aria-live="polite" data-visible={toastVisible || undefined}>
+          {shownToast?.message}
+        </div>
+        <ViewerZoomBadge key={selected?.id ?? ''} ratio={zoomRatio} suppressed={toastVisible} />
+        {selected && <ViewerHintBar input={input} multiple={entries.length > 1} visible={hint.visible && !toastVisible} leaving={hint.leaving} />}
       </div>
-      <div className="field-image-viewer__toast" role="status" aria-live="polite" data-visible={shownToast?.visible || undefined}>
-        {shownToast?.message}
-      </div>
+      {contextMenu && <ViewerContextMenu menu={contextMenu} menuRef={menuRef} input={input} canCopyImage={canTransform}
+        canSaveImage={canTransform} canCopyUrl={Boolean(copyableUrl)}
+        onCopyImage={() => { copyImage(); closeMenu(); }} onSaveImage={() => { saveImage(); closeMenu(); }}
+        onCopyUrl={() => { copyImageUrl(); closeMenu(); }} onOpenHelp={() => { closeMenu(); setHelp(true); }}
+        onDismiss={dismissMenu} />}
     </div>
-    {contextMenu && <div ref={menuRef} className="field-image-viewer__context-menu" role="menu" aria-label="图片操作" tabIndex={-1}
-      onKeyDown={menuKeyDown} onContextMenu={event => event.preventDefault()}>
-      <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
-        disabled={!measured || selectedFailed} onClick={() => { closeMenu(); copyImage(); }}>
-        <Copy size={16} strokeWidth={1.9} aria-hidden="true" /><span>复制图片</span>
-      </button>
-      <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
-        disabled={!copyableUrl} onClick={() => { closeMenu(); copyImageUrl(); }}>
-        <Link2 size={16} strokeWidth={1.9} aria-hidden="true" /><span>复制图片 URL</span>
-      </button>
-      <div className="field-image-viewer__menu-separator" role="separator" />
-      <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
-        disabled={!measured || selectedFailed} onClick={rotateImage}>
-        <RotateCw size={16} strokeWidth={1.9} aria-hidden="true" /><span>顺时针旋转 90°</span>
-      </button>
-    </div>}
   </dialog>, document.body);
 }

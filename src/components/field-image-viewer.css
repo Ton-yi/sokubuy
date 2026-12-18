@@ -1,14 +1,19 @@
+/* Image viewer base: neutral stage, image, failure, context menu and the shared status slot.
+   Floating chrome (islands, arrows, thumbnails, help, hint, zoom badge) lives in image-viewer/image-viewer.css.
+   Chroma stays 0 so every theme and light/dark mode frames pictures the same way. */
 .field-image-viewer {
-  --image-viewer-bg: oklch(0.09 0.008 150);
   --image-viewer-backdrop-alpha: 1;
-  --image-viewer-ink: oklch(0.96 0.006 150);
-  --image-viewer-muted: oklch(0.74 0.012 150);
-  --image-viewer-edge: oklch(1 0 0 / 0.13);
+  --image-viewer-ink: oklch(0.96 0 0);
+  --image-viewer-muted: oklch(0.78 0 0);
+  --image-viewer-edge: oklch(1 0 0 / 0.1);
+  --image-viewer-panel: oklch(0.18 0 0 / 0.86);
   position: fixed; inset: 0; width: 100%; height: 100%;
   max-width: none; max-height: none; margin: 0; border: 0; padding: 0;
   overflow: hidden; overscroll-behavior: none;
-  background: var(--image-viewer-bg);
-  background: oklch(0.09 0.008 150 / var(--image-viewer-backdrop-alpha)); color: var(--image-viewer-ink); outline: none;
+  background: oklch(0.14 0 0 / calc(0.96 * var(--image-viewer-backdrop-alpha)));
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  color: var(--image-viewer-ink); color-scheme: dark; outline: none;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 200ms ease-out;
 }
 .field-image-viewer::backdrop { background: transparent; }
@@ -43,50 +48,16 @@
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .field-image-viewer__surface img { display: block; max-width: none; max-height: none; pointer-events: none; }
-/* Only discrete wheel, double-tap and reset steps ease; drag, pinch and rotation follow instantly. */
+/* Only discrete wheel, double-tap, button and reset steps ease; drag, pinch and rotation follow instantly. */
 .field-image-viewer__surface[data-smooth-zoom] img {
   transition: left 90ms cubic-bezier(0.22, 1, 0.36, 1), top 90ms cubic-bezier(0.22, 1, 0.36, 1),
     width 90ms cubic-bezier(0.22, 1, 0.36, 1), height 90ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.field-image-viewer__chrome {
-  position: absolute; inset: 0; pointer-events: none; opacity: 1; visibility: visible;
-  transition: opacity 150ms ease, visibility 0s;
+@media (hover: hover) and (pointer: fine) {
+  .field-image-viewer[data-zoomed] .field-image-viewer__surface { cursor: grab; }
+  .field-image-viewer[data-zoomed] .field-image-viewer__surface:active { cursor: grabbing; }
 }
-.field-image-viewer__chrome[data-hidden] { opacity: 0; visibility: hidden; transition-delay: 0s, 150ms; }
-.field-image-viewer__button, .field-image-viewer__failure button {
-  display: inline-grid; place-items: center; width: 44px; height: 44px; flex: none;
-  border: 1px solid var(--image-viewer-edge); border-radius: 50%;
-  background: oklch(0.11 0.008 150 / 0.55); color: var(--image-viewer-ink);
-}
-.field-image-viewer__button:hover { background: oklch(0.11 0.008 150 / 0.82); }
-.field-image-viewer button:focus-visible { outline: 2px solid oklch(0.9 0.012 150); outline-offset: 3px; }
-.field-image-viewer__chrome button { pointer-events: auto; touch-action: manipulation; }
-.field-image-viewer__chrome[data-hidden] button { pointer-events: none; }
-/* The visible toolbar owns its strip, so presses there never reach the backdrop. */
-.field-image-viewer__chrome:not([data-hidden]) .field-image-viewer__toolbar { pointer-events: auto; }
-.field-image-viewer__chrome[data-hidden] .field-image-viewer__toolbar { pointer-events: none; }
-.field-image-viewer__toolbar {
-  display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 12px;
-  padding-block: calc(8px + var(--image-viewer-safe-top)) 8px;
-  padding-inline: max(14px, var(--image-viewer-safe-left)) max(14px, var(--image-viewer-safe-right));
-}
-.field-image-viewer__toolbar > button { grid-column: 3; }
-.field-image-viewer__count {
-  grid-column: 2; justify-self: center; max-width: 100%; overflow: hidden;
-  padding: 5px 10px; border-radius: 999px;
-  background: oklch(0.11 0.008 150 / 0.65); color: var(--image-viewer-ink);
-  font-size: .82rem; text-overflow: ellipsis; white-space: nowrap;
-}
-.field-image-viewer__prev, .field-image-viewer__next { position: absolute; top: 50%; transform: translateY(-50%); }
-.field-image-viewer__prev { left: max(14px, var(--image-viewer-safe-left)); }
-.field-image-viewer__next { right: max(14px, var(--image-viewer-safe-right)); }
-.field-image-viewer__button.field-image-viewer__transform {
-  position: absolute; right: max(14px, var(--image-viewer-safe-right));
-  bottom: calc(14px + var(--image-viewer-safe-bottom));
-  border-color: oklch(1 0 0 / 0.47); background: oklch(1 0 0 / 0.35); color: var(--image-viewer-ink);
-  filter: drop-shadow(0 1px 4px oklch(0 0 0 / 0.7));
-}
-.field-image-viewer__button.field-image-viewer__transform:hover { background: oklch(1 0 0 / 0.54); }
+
 .field-image-viewer__stage-status {
   position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
   text-align: center; font-size: .875rem; color: var(--image-viewer-muted);
@@ -96,18 +67,36 @@
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .field-image-viewer[data-empty-dragging] .field-image-viewer__stage-status--empty { transition: none; }
-.field-image-viewer__failure { display: grid; place-items: center; gap: 10px; }
-.field-image-viewer__failure button { width: auto; height: auto; min-height: 40px; padding-inline: 12px; }
+/* Outside the chrome so it stays readable while controls are hidden; only the button takes presses. */
+.field-image-viewer__failure {
+  z-index: 1; display: grid; place-items: center; gap: 12px; width: max-content; max-width: calc(100% - 48px);
+  pointer-events: none;
+}
+.field-image-viewer__failure button {
+  min-height: 36px; padding: 0 18px; border: 1px solid var(--image-viewer-edge); border-radius: 999px;
+  background: oklch(1 0 0 / 0.1); color: var(--image-viewer-ink); font-size: .8125rem; font-weight: 500;
+  pointer-events: auto; touch-action: manipulation; cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-image-viewer__failure button:active { background: oklch(1 0 0 / 0.16); }
+.field-image-viewer__failure button:focus-visible { outline: 2px solid oklch(0.92 0 0); outline-offset: 2px; }
+@media (hover: hover) {
+  .field-image-viewer__failure button:hover { background: oklch(1 0 0 / 0.14); }
+}
+
 .field-image-viewer__context-menu {
-  position: fixed; left: 0; top: 0; z-index: 2;
+  position: absolute; left: 0; top: 0; z-index: 4;
   display: grid; min-width: 184px; max-width: min(280px, calc(100vw - 20px)); padding: 5px;
   border: 1px solid var(--image-viewer-edge); border-radius: 12px;
-  background: oklch(0.15 0.008 150 / 0.86); color: var(--image-viewer-ink);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
-  box-shadow: 0 1px 0 oklch(1 0 0 / 0.06) inset, 0 12px 32px oklch(0 0 0 / 0.45), 0 2px 6px oklch(0 0 0 / 0.3);
-  font-size: .86rem; line-height: 1.2; outline: none;
+  background: var(--image-viewer-panel); color: var(--image-viewer-ink);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06), 0 12px 32px oklch(0 0 0 / 0.45), 0 2px 6px oklch(0 0 0 / 0.3);
+  font-size: .8125rem; line-height: 1.2; outline: none;
   user-select: none; -webkit-user-select: none;
+  transform-origin: top left;
+  animation: field-image-viewer-menu-in var(--ui-dur-fast) var(--ui-ease-spring) backwards;
 }
+.field-image-viewer__context-menu[data-placement='above'] { transform-origin: bottom right; }
 .field-image-viewer__menu-item {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 7px 12px 7px 10px;
   border: 0; border-radius: 8px; background: transparent; color: inherit;
@@ -115,32 +104,45 @@
 }
 .field-image-viewer__menu-item svg { flex: none; color: var(--image-viewer-muted); }
 .field-image-viewer__menu-item:not(:disabled):hover,
-.field-image-viewer__menu-item:not(:disabled):focus-visible { background: oklch(1 0 0 / 0.11); }
+.field-image-viewer__menu-item:not(:disabled):focus-visible { background: oklch(1 0 0 / 0.1); }
 .field-image-viewer__menu-item:not(:disabled):hover svg,
 .field-image-viewer__menu-item:not(:disabled):focus-visible svg { color: var(--image-viewer-ink); }
-.field-image-viewer .field-image-viewer__menu-item:focus-visible { outline: 1px solid oklch(0.9 0.012 150 / 0.55); outline-offset: -1px; }
+.field-image-viewer .field-image-viewer__menu-item:focus-visible { outline: 1px solid oklch(0.92 0 0 / 0.55); outline-offset: -1px; }
 .field-image-viewer__menu-item:not(:disabled):active { background: oklch(1 0 0 / 0.16); }
-.field-image-viewer__menu-item:disabled { color: oklch(0.96 0.006 150 / 0.36); }
+.field-image-viewer__menu-item:disabled { opacity: 1; color: oklch(0.96 0 0 / 0.36); }
 .field-image-viewer__menu-item:disabled svg { color: currentColor; }
 .field-image-viewer__menu-separator { height: 1px; margin: 4px 6px; background: var(--image-viewer-edge); }
+@keyframes field-image-viewer-menu-in { from { opacity: 0; transform: scale(0.97); } }
+
+/* Shared status slot above the bottom controls; toast, zoom badge and hint stack in one cell. */
+.field-image-viewer__status {
+  position: absolute; z-index: 2; left: 0; right: 0; bottom: calc(76px + var(--image-viewer-safe-bottom));
+  display: grid; justify-items: center; padding-inline: calc(16px + var(--image-viewer-safe-left)) calc(16px + var(--image-viewer-safe-right));
+  pointer-events: none;
+}
+.field-image-viewer__status > * { grid-area: 1 / 1; align-self: end; }
 .field-image-viewer__toast {
-  position: absolute; left: 50%; bottom: calc(24px + var(--image-viewer-safe-bottom)); z-index: 1;
-  max-width: calc(100% - 120px); overflow: hidden; padding: 8px 16px; border-radius: 999px;
-  border: 1px solid var(--image-viewer-edge);
-  background: oklch(0.15 0.008 150 / 0.86); color: var(--image-viewer-ink);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
-  box-shadow: 0 8px 24px oklch(0 0 0 / 0.38);
-  font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
-  opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
-  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 220ms;
+  max-width: min(100%, 420px); overflow: hidden; padding: 7px 14px; border-radius: 999px;
+  border: 1px solid var(--image-viewer-edge); background: var(--image-viewer-panel); color: var(--image-viewer-ink);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 6px 20px oklch(0 0 0 / 0.32);
+  font-size: .8125rem; text-overflow: ellipsis; white-space: nowrap;
+  opacity: 0; visibility: hidden; transform: translateY(4px);
+  transition: opacity var(--ui-dur-slow) var(--ui-ease-spring), transform var(--ui-dur-slow) var(--ui-ease-spring),
+    visibility 0s linear var(--ui-dur-slow);
 }
 .field-image-viewer__toast[data-visible] {
-  opacity: 1; visibility: visible; transform: translate(-50%, 0);
-  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+  opacity: 1; visibility: visible; transform: none;
+  transition: opacity var(--ui-dur-base) var(--ui-ease-spring), transform var(--ui-dur-base) var(--ui-ease-spring), visibility 0s;
 }
+@media (hover: hover) and (pointer: fine) and (min-width: 720px) {
+  /* The thumbnail island is taller than the action island. */
+  .field-image-viewer[data-thumbs] .field-image-viewer__status { bottom: calc(88px + var(--image-viewer-safe-bottom)); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .field-image-viewer, .field-image-viewer__stage-status--empty,
-  .field-image-viewer__chrome, .field-image-viewer__chrome[data-hidden],
-  .field-image-viewer__surface[data-smooth-zoom] img,
-  .field-image-viewer__toast, .field-image-viewer__toast[data-visible] { transition: none; }
+  .field-image-viewer__surface[data-smooth-zoom] img { transition: none; }
+  .field-image-viewer__toast, .field-image-viewer__toast[data-visible] { transform: none; transition-property: opacity, transform, visibility; }
+  .field-image-viewer__context-menu { animation-name: field-image-viewer-fade; }
 }
