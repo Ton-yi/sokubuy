@@ -1,15 +1,16 @@
-/* ソクバイ UX Lab · teammate presence prototype — booth canvas and the four marker schemes.
-   Colors come only from --ui-* tokens or oklch(). */
+/* ソクバイ UX Lab · teammate presence prototype — booth canvas, map HUD and the finalized
+   Scheme C marker (freshness ring). Colors come only from --ui-* tokens or oklch(). */
 
-/* ---------- Canvas card ---------- */
+/* ---------- Canvas (lives inside the sticky preview card, which owns border & shadow) ---------- */
+/* Block (not grid) so the viewport keeps its full width when max-height clamps its aspect ratio. */
 .ux-pc {
-  display: grid; grid-template-rows: auto 1fr; gap: 0; margin: 0; min-width: 0;
-  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-lg);
-  background: var(--ui-card-bg); box-shadow: var(--ui-card-shadow); overflow: hidden;
+  display: block; margin: 0; min-width: 0;
+  border-radius: calc(var(--ui-r-lg) - 1px) calc(var(--ui-r-lg) - 1px) 0 0;
+  overflow: hidden; /* clips the scaled hall to the card's rounded top; never an ancestor of the sticky card */
 }
 .ux-pc-caption {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0;
-  padding: 9px 12px 8px; border-bottom: 1px solid var(--ui-border-hairline);
+  padding: 10px 12px 9px; border-bottom: 1px solid var(--ui-border-hairline);
   font-size: 12.5px; line-height: 1.35;
 }
 .ux-pc-caption strong { font-weight: 650; color: var(--ui-ink); }
@@ -24,19 +25,38 @@
    animate together and markers keep a constant screen size during zoom transitions. */
 @property --pc-zoom { syntax: '<number>'; inherits: true; initial-value: 1; }
 .ux-pc-viewport {
-  position: relative; overflow: hidden; min-height: 0; aspect-ratio: 4 / 3;
+  position: relative; overflow: hidden; min-height: 0; aspect-ratio: 16 / 9;
   background-color: oklch(0.975 0.006 85);
   background-image:
     linear-gradient(oklch(0.9 0.008 85 / 0.7) 1px, transparent 1px),
     linear-gradient(90deg, oklch(0.9 0.008 85 / 0.7) 1px, transparent 1px);
   background-size: 24px 24px;
 }
-.ux-pc[data-variant='full'] .ux-pc-viewport { aspect-ratio: 16 / 10; min-height: 300px; }
 .ux-pc-layer {
   position: absolute; left: 50%; top: 50%;
   transform-origin: 0 0;
   transition: --pc-zoom 220ms var(--ui-ease-snappy);
 }
+
+/* ---------- Map HUD: zoom state (left) + live opacity readout (right); never blocks touches ---------- */
+.ux-pc-hud {
+  position: absolute; z-index: 3; top: 8px; left: 8px; right: 8px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px;
+  pointer-events: none;
+}
+.ux-pc-chip {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 0 8px;
+  border: 1px solid oklch(0.86 0.01 85 / 0.9); border-radius: 999px;
+  background: oklch(0.995 0.003 85 / 0.88); box-shadow: 0 1px 3px oklch(0.3 0.02 255 / 0.12);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  color: oklch(0.36 0.02 255); font-size: 11px; font-weight: 650; line-height: 1; white-space: nowrap;
+}
+.ux-pc-chip[data-zoom-state]::before {
+  content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: oklch(0.7 0.015 255);
+}
+.ux-pc-chip[data-zoom-state='blend']::before { background: oklch(0.74 0.11 75); }
+.ux-pc-chip[data-zoom-state='close'] { border-color: oklch(0.82 0.06 152); color: oklch(0.38 0.08 152); }
+.ux-pc-chip[data-zoom-state='close']::before { background: oklch(0.56 0.11 152); }
 
 /* ---------- Booths ---------- */
 .ux-pc-booth {
@@ -48,16 +68,19 @@
 .ux-pc-booth[data-booth-state='bought'] { background: oklch(0.9 0.045 150); border-color: oklch(0.72 0.06 150); color: oklch(0.34 0.05 150); }
 .ux-pc-booth[data-booth-state='todo'] { background: oklch(0.93 0.055 80); border-color: oklch(0.78 0.07 75); color: oklch(0.4 0.06 60); }
 
-/* ---------- Marker base (all schemes) ---------- */
+/* ---------- Marker · Scheme C freshness ring (finalized) ----------
+   A thin arc around the avatar sweeps closed as the report ages (--pm-fresh 1 → 0).
+   Default: paper-white arc; with an outline tone the arc takes that low-chroma colour. */
 .ux-pm {
-  --pm-ring: oklch(1 0 0 / 0.85);
+  --pm-ring: oklch(1 0 0 / 0.9);
+  --pm-ring-rest: oklch(1 0 0 / 0.22);
   position: absolute; width: 0; height: 0; z-index: 2; pointer-events: none;
   transition: opacity 180ms linear;
 }
-.ux-pm[data-outline='tone'] { --pm-ring: var(--pm-outline); }
+.ux-pm[data-outline='tone'] { --pm-ring: var(--pm-outline); --pm-ring-rest: oklch(1 0 0 / 0.18); }
 .ux-pm-scale { position: absolute; left: 0; top: 0; transform: scale(calc(1 / var(--pc-zoom))); transform-origin: 0 0; }
 .ux-pm-body {
-  position: absolute; left: var(--pm-dx); top: var(--pm-dy);
+  position: absolute; left: var(--pm-dx); top: 0;
   width: var(--pm-size); height: var(--pm-size);
   transform: translate(-50%, -50%);
 }
@@ -66,61 +89,15 @@
   background: oklch(0.72 0.085 var(--pm-hue)); color: oklch(0.99 0.005 var(--pm-hue));
   font-size: var(--pm-font); font-weight: 700; line-height: 1; letter-spacing: 0;
   text-shadow: 0 0.5px 1px oklch(0.3 0.05 var(--pm-hue) / 0.45);
+  box-shadow: 0 1px 4px oklch(0.3 0.02 255 / 0.18);
 }
-
-/* A · borderless soft seal: a faint paper halo instead of a hard edge. */
-.ux-pm--a .ux-pm-avatar {
-  box-shadow:
-    0 0 0 calc(var(--pm-stroke) + 1.5px) oklch(0.99 0.004 85 / 0.55),
-    0 1px 5px oklch(0.3 0.02 255 / 0.18);
-}
-.ux-pm--a[data-outline='tone'] .ux-pm-avatar {
-  box-shadow:
-    0 0 0 var(--pm-stroke) var(--pm-outline),
-    0 0 0 calc(var(--pm-stroke) + 2px) oklch(0.99 0.004 85 / 0.45),
-    0 1px 5px oklch(0.3 0.02 255 / 0.16);
-}
-
-/* B · micro-pin teardrop: the tip touches the booth's top edge, the head floats above. */
-.ux-pm--b .ux-pm-body { transform: translate(-50%, calc(-100% - var(--pm-size) * 0.32)); }
-.ux-pm--b .ux-pm-avatar { box-shadow: 0 0 0 var(--pm-stroke) var(--pm-ring), 0 1.5px 4px oklch(0.3 0.02 255 / 0.22); }
-.ux-pm--b .ux-pm-tip {
-  position: absolute; left: 50%; top: 100%;
-  width: calc(var(--pm-size) * 0.3); height: calc(var(--pm-size) * 0.34);
-  transform: translateX(-50%);
-  background: var(--pm-ring);
-  clip-path: polygon(0 0, 100% 0, 50% 100%);
-}
-.ux-pm--b[data-outline='none'] .ux-pm-tip { background: oklch(0.72 0.085 var(--pm-hue)); }
-
-/* C · breathing freshness ring: a thin arc that sweeps closed as the report ages. */
-.ux-pm--c .ux-pm-ring {
+.ux-pm-ring {
   position: absolute; inset: calc(var(--pm-stroke) * -2.2); border-radius: 50%;
-  background:
-    conic-gradient(var(--pm-ring) calc(var(--pm-fresh) * 360deg), oklch(1 0 0 / 0.18) 0);
+  background: conic-gradient(var(--pm-ring) calc(var(--pm-fresh) * 360deg), var(--pm-ring-rest) 0);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--pm-stroke) - 0.5px), black calc(100% - var(--pm-stroke)));
   mask: radial-gradient(farthest-side, transparent calc(100% - var(--pm-stroke) - 0.5px), black calc(100% - var(--pm-stroke)));
   filter: drop-shadow(0 0 1.5px oklch(0.3 0.02 255 / 0.25));
 }
-.ux-pm--c[data-outline='none'] .ux-pm-ring {
-  background: conic-gradient(oklch(1 0 0 / 0.9) calc(var(--pm-fresh) * 360deg), oklch(1 0 0 / 0.22) 0);
-}
-.ux-pm--c .ux-pm-avatar { box-shadow: 0 1px 4px oklch(0.3 0.02 255 / 0.18); }
-
-/* D · top-right shoulder badge with a hairline leader back to the booth corner.
-   In a same-booth stack only the front (freshest) marker renders the leader, so the
-   hairline never compounds opacity; older heads fan out diagonally behind it. */
-.ux-pm--d .ux-pm-body {
-  transform: translate(calc(var(--pm-size) * 0.18), calc(-100% - var(--pm-size) * 0.18));
-}
-.ux-pm--d .ux-pm-avatar { box-shadow: 0 0 0 var(--pm-stroke) var(--pm-ring), 0 1px 3px oklch(0.3 0.02 255 / 0.2); }
-.ux-pm--d .ux-pm-leader {
-  position: absolute; left: 0; top: 0;
-  width: calc(var(--pm-size) * 0.42); height: 1px;
-  background: oklch(0.35 0.02 255 / 0.55);
-  transform-origin: 0 50%; transform: rotate(-45deg);
-}
-.ux-pm--d[data-outline='tone'] .ux-pm-leader { background: var(--pm-outline); }
 
 @media (prefers-reduced-motion: reduce) {
   .ux-pc-layer, .ux-pm { transition: none; }

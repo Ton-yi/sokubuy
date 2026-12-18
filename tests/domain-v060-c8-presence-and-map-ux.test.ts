@@ -30,53 +30,66 @@ after(async () => {
 });
 
 /* ============================================================================
- * 1. Pure domain: 80% -> minOpacity smooth decay, close-zoom 10% cap, +N stack
+ * 1. Pure domain: 80% -> minOpacity (default 20% over 50s), step=5, close-zoom 10%, +N stack
  * ============================================================================ */
 
-test('presence constants pin the agreed defaults and ranges', () => {
+test('presence constants pin the finalized defaults (50s / 20% / step 5) and ranges', () => {
   assert.equal(presence.PRESENCE_INITIAL_OPACITY, 0.8);
-  assert.equal(presence.PRESENCE_DEFAULT_DECAY_SECONDS, 30);
+  assert.equal(presence.PRESENCE_DEFAULT_DECAY_SECONDS, 50);
   assert.equal(presence.PRESENCE_DECAY_SECONDS_MIN, 15);
   assert.equal(presence.PRESENCE_DECAY_SECONDS_MAX, 180);
-  assert.equal(presence.PRESENCE_DEFAULT_MIN_OPACITY, 0.15);
+  assert.equal(presence.PRESENCE_DECAY_STEP_SECONDS, 5);
+  assert.equal(presence.PRESENCE_DEFAULT_MIN_OPACITY, 0.2);
   assert.equal(presence.PRESENCE_MIN_OPACITY_FLOOR, 0);
   assert.equal(presence.PRESENCE_MIN_OPACITY_CEILING, 0.5);
+  assert.equal(presence.PRESENCE_MIN_OPACITY_STEP_PCT, 5);
   assert.equal(presence.PRESENCE_CLOSE_ZOOM_OPACITY, 0.1);
   assert.ok(presence.PRESENCE_CLOSE_ZOOM_THRESHOLD > 1, 'close-zoom threshold must be above 1x overview');
 
   assert.equal(presence.clampDecaySeconds(5), 15);
   assert.equal(presence.clampDecaySeconds(999), 180);
-  assert.equal(presence.clampDecaySeconds(Number.NaN), 30);
+  assert.equal(presence.clampDecaySeconds(Number.NaN), 50);
   assert.equal(presence.clampMinOpacity(-0.2), 0);
   assert.equal(presence.clampMinOpacity(0.9), 0.5);
-  assert.equal(presence.clampMinOpacity(Number.NaN), 0.15);
+  assert.equal(presence.clampMinOpacity(Number.NaN), 0.2);
+
+  // Stepper arithmetic with step 5
+  assert.equal(presence.stepPresenceSetting(50, 1, 15, 180, 5), 55);
+  assert.equal(presence.stepPresenceSetting(50, -1, 15, 180, 5), 45);
+  assert.equal(presence.stepPresenceSetting(15, -1, 15, 180, 5), 15);
+  assert.equal(presence.stepPresenceSetting(180, 1, 15, 180, 5), 180);
+  assert.equal(presence.stepPresenceSetting(20, 1, 0, 50, 5), 25);
+  assert.equal(presence.stepPresenceSetting(20, -1, 0, 50, 5), 15);
+  assert.equal(presence.stepPresenceSetting(0, -1, 0, 50, 5), 0);
+  assert.equal(presence.stepPresenceSetting(50, 1, 0, 50, 5), 50);
+  assert.equal(presence.stepPresenceSetting(Number.NaN, 1, 15, 180, 5), 20);
 });
 
-test('decay starts at 80%, eases smoothly and settles on minOpacity at decaySeconds (0s / 15s / 30s / 180s)', () => {
+test('decay starts at 80%, eases smoothly and settles on minOpacity at decaySeconds (default 50s -> 20%)', () => {
   const decay = presence.presenceDecayOpacity;
-  // Defaults: 30 s decay, 15 % floor.
+  // Defaults: 50 s decay, 20 % floor.
   near(decay(0), 0.8, '0s');
-  near(decay(15), (0.8 + 0.15) / 2, '15s is the eased midpoint');
-  near(decay(30), 0.15, '30s');
-  near(decay(180), 0.15, '180s stays on the floor');
+  near(decay(25), (0.8 + 0.2) / 2, '25s is the eased midpoint');
+  near(decay(50), 0.2, '50s');
+  near(decay(180), 0.2, '180s stays on the floor');
   near(decay(-5), 0.8, 'negative elapsed clamps to fresh');
-  near(decay(Number.POSITIVE_INFINITY), 0.15, 'unknown very old age is fully faded');
-  near(decay(Number.NaN), 0.15, 'invalid age is never shown as fresh');
+  near(decay(Number.POSITIVE_INFINITY), 0.2, 'unknown very old age is fully faded');
+  near(decay(Number.NaN), 0.2, 'invalid age is never shown as fresh');
 
   // Smooth (ease-in-out): flat near both ends, monotonically non-increasing.
   let previous = Number.POSITIVE_INFINITY;
-  for (let s = 0; s <= 40; s += 0.5) {
+  for (let s = 0; s <= 60; s += 0.5) {
     const value = decay(s);
     assert.ok(value <= previous + 1e-12, `opacity must never rise (t=${s})`);
-    assert.ok(value >= 0.15 - 1e-12 && value <= 0.8 + 1e-12);
+    assert.ok(value >= 0.2 - 1e-12 && value <= 0.8 + 1e-12);
     previous = value;
   }
   const earlyDrop = 0.8 - decay(1);
-  const middleDrop = decay(14.5) - decay(15.5);
+  const middleDrop = decay(24.5) - decay(25.5);
   assert.ok(earlyDrop < middleDrop, 'ease-in: first second drops less than the middle second');
 
-  for (const minOpacity of [0, 0.1, 0.25, 0.5]) {
-    for (const decaySeconds of [15, 30, 180]) {
+  for (const minOpacity of [0, 0.1, 0.2, 0.25, 0.5]) {
+    for (const decaySeconds of [15, 30, 50, 180]) {
       const opts = { decaySeconds, minOpacity };
       near(decay(0, opts), 0.8, `fresh @min=${minOpacity} decay=${decaySeconds}`);
       near(decay(decaySeconds, opts), minOpacity, `settled @min=${minOpacity} decay=${decaySeconds}`);
@@ -84,23 +97,21 @@ test('decay starts at 80%, eases smoothly and settles on minOpacity at decaySeco
       near(decay(decaySeconds / 2, opts), (0.8 + minOpacity) / 2, `midpoint @min=${minOpacity} decay=${decaySeconds}`);
     }
   }
-  // 15 s decay is fully settled at 15 s; 180 s decay is still well above the floor at 15 s.
   near(decay(15, { decaySeconds: 15, minOpacity: 0 }), 0, '15s decay window');
   assert.ok(decay(15, { decaySeconds: 180, minOpacity: 0 }) > 0.75);
-  // Out-of-range options are clamped, never extrapolated.
   near(decay(1000, { decaySeconds: 1, minOpacity: 0.9 }), 0.5, 'clamped floor');
   near(decay(15, { decaySeconds: 1, minOpacity: 0 }), 0, 'clamped 15 s minimum window');
 
-  // Freshness is the inverse eased progress (1 -> 0), used by the breathing ring.
+  // Freshness is the inverse eased progress (1 -> 0), used by the breathing ring (Scheme C).
   near(presence.presenceFreshness(0), 1, 'fresh');
-  near(presence.presenceFreshness(30), 0, 'stale');
-  near(presence.presenceFreshness(15), 0.5, 'half');
+  near(presence.presenceFreshness(50), 0, 'stale at default 50s');
+  near(presence.presenceFreshness(25), 0.5, 'half at 25s');
 });
 
 test('close zoom smoothly forces markers down to 10% so booth numbers stay readable', () => {
   const resolve = presence.resolvePresenceOpacity;
   const threshold = presence.PRESENCE_CLOSE_ZOOM_THRESHOLD;
-  const base = { elapsedSeconds: 0, decaySeconds: 30, minOpacity: 0.15 };
+  const base = { elapsedSeconds: 0, decaySeconds: 50, minOpacity: 0.2 };
 
   near(resolve({ ...base, zoom: 1 }), 0.8, 'overview keeps fresh 80%');
   near(resolve({ ...base, zoom: threshold }), 0.1, 'at the close threshold');
@@ -109,9 +120,9 @@ test('close zoom smoothly forces markers down to 10% so booth numbers stay reada
   assert.equal(presence.isCloseZoom(1), false);
 
   // Already-decayed markers below 10% are never brightened by zooming in.
-  near(resolve({ elapsedSeconds: 180, decaySeconds: 30, minOpacity: 0, zoom: threshold }), 0, 'never brighten');
-  near(resolve({ elapsedSeconds: 180, decaySeconds: 30, minOpacity: 0.15, zoom: threshold }), 0.1, 'floor capped to 10%');
-  near(resolve({ elapsedSeconds: 180, decaySeconds: 30, minOpacity: 0.05, zoom: threshold }), 0.05, 'a 5% floor stays at 5%');
+  near(resolve({ elapsedSeconds: 180, decaySeconds: 50, minOpacity: 0, zoom: threshold }), 0, 'never brighten');
+  near(resolve({ elapsedSeconds: 180, decaySeconds: 50, minOpacity: 0.2, zoom: threshold }), 0.1, 'floor capped to 10%');
+  near(resolve({ elapsedSeconds: 180, decaySeconds: 50, minOpacity: 0.05, zoom: threshold }), 0.05, 'a 5% floor stays at 5%');
 
   // The blend band below the threshold is smooth and monotonic (no popping).
   const blend = presence.closeZoomBlend;
@@ -146,7 +157,6 @@ test('marker size specs, low-saturation outline swatches (default none) and over
     assert.match(String(color), /^oklch\(\s*0?\.\d+\s+0?\.(0\d+|1[0-2]\d*)\s+\d+(\.\d+)?\s*\)$/, `${tone} must be a low-chroma oklch swatch`);
   }
 
-  // Same-booth overlap fans out symmetrically around the booth anchor.
   assert.deepEqual(presence.presenceOverlapOffset(0, 1, 20), { x: 0, y: 0 });
   const two = [0, 1].map(i => presence.presenceOverlapOffset(i, 2, 20));
   near(two[0].x, -two[1].x, 'two markers are mirrored');
@@ -186,7 +196,7 @@ test('avatar stack keeps at most maxVisible slots and folds the rest into +N (fr
 });
 
 /* ============================================================================
- * 2. #ux-lab presence tab: route, SSR, four marker schemes, controls, map panel
+ * 2. #ux-lab presence tab: finalized Scheme C, sticky live preview, step-5 controls
  * ============================================================================ */
 
 test('#ux-lab?tab=presence round-trips through the route parser without breaking d1/d2', async () => {
@@ -198,7 +208,7 @@ test('#ux-lab?tab=presence round-trips through the route parser without breaking
   assert.equal(formatted, '#ux-lab?tab=presence');
 });
 
-test('presence tab renders 4 marker schemes over a dense booth canvas with live controls and map avatar stacks', async () => {
+test('presence tab finalizes on Scheme C with 50s/20% defaults, step-5 steppers, and a scroll-following sticky preview', async () => {
   const pageMod = await server.ssrLoadModule('/src/components/ux-lab/UxLabPage.tsx');
   const UxLabPage = pageMod.default;
   for (const locale of ['zh-CN', 'ja'] as const) {
@@ -207,30 +217,30 @@ test('presence tab renders 4 marker schemes over a dense booth canvas with live 
     assert.equal(html.includes('undefined'), false, `${locale} leaked undefined`);
     assert.equal(html.includes('NaN'), false, `${locale} leaked NaN`);
     assert.match(html, /data-presence-lab=""/);
-    for (const scheme of ['a', 'b', 'c', 'd']) {
-      assert.match(html, new RegExp(`data-presence-scheme="${scheme}"`), `scheme ${scheme} must render (${locale})`);
-    }
+    // Finalized Scheme C with scroll-following sticky live preview
+    assert.match(html, /data-presence-scheme="c"/, `Scheme C must render (${locale})`);
+    assert.match(html, /data-presence-sticky-preview=""/, `scroll-following sticky preview container must exist (${locale})`);
     // Dense booth canvas with purchased / todo tones and a same-booth overlap.
     const booths = html.match(/data-booth-state="/g) ?? [];
-    assert.ok(booths.length >= 4 * 60, `expected >= 60 booths per canvas, got ${booths.length}`);
+    assert.ok(booths.length >= 60, `expected >= 60 booths in Scheme C canvas, got ${booths.length}`);
     assert.match(html, /data-booth-state="bought"/);
     assert.match(html, /data-booth-state="todo"/);
     assert.match(html, /data-presence-overlap="[2-9]"/);
-    // Live controls: zoom, decay seconds, min opacity, time scrubber.
-    for (const control of ['zoom', 'decay', 'min-opacity', 'elapsed']) {
-      assert.match(html, new RegExp(`<input[^>]*type="range"[^>]*data-presence-control="${control}"`), `${control} slider (${locale})`);
+    // Step-5 steppers for decay (default 50s) and min opacity (default 20%)
+    for (const key of ['decay', 'min-opacity']) {
+      assert.match(html, new RegExp(`data-presence-stepper="${key}"`), `${key} stepper (${locale})`);
+      assert.match(html, new RegExp(`data-presence-step="${key}:dec"`), `${key} decrement button (${locale})`);
+      assert.match(html, new RegExp(`data-presence-step="${key}:inc"`), `${key} increment button (${locale})`);
     }
-    assert.match(html, /data-presence-control="zoom"[^>]*min="0\.6"/);
-    assert.match(html, /data-presence-control="decay"[^>]*min="15"[^>]*max="180"|data-presence-control="decay"[^>]*max="180"[^>]*min="15"/);
-    assert.match(html, /data-presence-control="min-opacity"[^>]*max="50"|max="50"[^>]*data-presence-control="min-opacity"/);
+    assert.match(html, /50\s*(秒|s)/, `default 50s decay must show (${locale})`);
+    assert.match(html, /20%/, `default 20% min opacity must show (${locale})`);
+    // Interactive preview controls: zoom, elapsed, play, size, outline (default none)
     assert.match(html, /data-presence-action="zoom-toggle"/);
     assert.match(html, /data-presence-action="play"/);
+    assert.match(html, /data-presence-control="elapsed"/);
     assert.match(html, /data-presence-size="compact"/);
     assert.match(html, /data-presence-size="standard"/);
     assert.match(html, /data-presence-outline="none"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-presence-outline="none"/, 'no outline is the default');
-    assert.match(html, /data-presence-view="compare"/);
-    assert.match(html, /data-presence-view="single"/);
-    // Fresh markers at t=0 render at 80% opacity in overview zoom.
     assert.match(html, /opacity:0\.8\b/);
     // Map & route picker panel with avatar stacks and a +N chip that discloses all teammates.
     assert.match(html, /data-presence-map-row="/);
@@ -238,6 +248,9 @@ test('presence tab renders 4 marker schemes over a dense booth canvas with live 
     assert.match(html, /\+5/);
     assert.match(html, /data-presence-map-empty=""/);
   }
+  const presenceCss = readSource('src/components/ux-lab/ux-lab-presence.css');
+  assert.match(presenceCss, /position:\s*sticky/, 'live preview must stick while scrolling settings');
+  assert.match(presenceCss, /--ux-sticky-top/, 'sticky preview must offset below the sticky topbar');
 });
 
 test('UX lab top bar exposes the third presence tab and catalogs stay in zh/ja parity', async () => {
@@ -249,7 +262,7 @@ test('UX lab top bar exposes the third presence tab and catalogs stay in zh/ja p
   const i18nMod = await server.ssrLoadModule('/src/components/ux-lab/i18n.ts');
   const zh = Object.keys(i18nMod.UX_LAB_MESSAGES_ZH).filter(key => key.startsWith('presence.'));
   const ja = Object.keys(i18nMod.UX_LAB_MESSAGES_JA).filter(key => key.startsWith('presence.'));
-  assert.ok(zh.length >= 30, 'presence catalog should be comprehensive');
+  assert.ok(zh.length >= 25, 'presence catalog should be comprehensive');
   assert.deepEqual([...ja].sort(), [...zh].sort());
   assert.ok(Object.keys(i18nMod.UX_LAB_MESSAGES_ZH).includes('lab.tab.presence'));
 });
@@ -277,10 +290,8 @@ test('presence lab files stay modular (<= 350 lines), use OKLCH-only CSS and nev
     assert.ok(countLines(rel) <= 350, `${rel} has ${countLines(rel)} lines (<= 350)`);
     assert.doesNotMatch(readSource(rel), /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/, `${rel} must be OKLCH-only`);
   }
-  // The pure domain module is framework-free so production field code can reuse it later.
   const domainSrc = readSource('src/lib/field-teammate-presence.ts');
   assert.doesNotMatch(domainSrc, /from\s+['"]react|ux-lab|\.css['"]/);
-  // Only the lazily-loaded ux-lab chunk may import the lab components.
   const appSrc = readSource('src/App.tsx');
   assert.doesNotMatch(appSrc, /Presence(Workbench|Canvas|Marker|Controls|MapListPanel)/);
   for (const entry of ['src/App.tsx', 'src/main.tsx']) {
@@ -290,8 +301,8 @@ test('presence lab files stay modular (<= 350 lines), use OKLCH-only CSS and nev
 });
 
 /* ============================================================================
- * 3. Track B regression: map template management keeps behaviour and gains a
- *    reserved Wave 6 action slot; activity create panel wiring is intact.
+ * 3. Track B regression & refinements: map template management, venue step mobile
+ *    header alignment, schedule edit button alignment, no draft checkbox, X-only unselect
  * ============================================================================ */
 
 test('MapManagement keeps existing library markup and exposes a reserved Wave 6 action slot', async () => {
@@ -316,9 +327,37 @@ test('MapManagement keeps existing library markup and exposes a reserved Wave 6 
   assert.match(sources, /map-ux-actions/);
 });
 
-test('ActivityCreatePanel keeps its schedule / venue wiring while gaining the refined venue step', () => {
-  const src = readSource('src/components/ActivityCreatePanel.tsx');
+test('ActivityCreatePanel & ActivityLocationFields enforce mobile title-row badges, icon-only unselect, and no draft hall checkbox', async () => {
+  const panelSrc = readSource('src/components/ActivityCreatePanel.tsx');
   for (const wiring of ['onDatesChange', 'onHoursChange', 'onLocationsChange', 'onSubmit', 'onCancel', 'evaluateActivityCreateWizard']) {
-    assert.match(src, new RegExp(wiring), `${wiring} wiring must remain`);
+    assert.match(panelSrc, new RegExp(wiring), `${wiring} wiring must remain`);
   }
+  // Schedule context puts "修改日程" in the header row alongside "举办日程" rather than below day chips.
+  assert.match(panelSrc, /activity-create-context-head[\s\S]*举办日程[\s\S]*activity-create-context-edit/, '修改日程 must live in the 举办日程 title row');
+  // StepIntro keeps heading and aside pill on one title row (for mobile "至少选 1 个展厅" alignment).
+  assert.match(panelSrc, /activity-create-step-intro-head[\s\S]*<h3>\{meta\.label\}<\/h3>[\s\S]*activity-create-step-intro-aside/, 'StepIntro heading + aside must share the top title row');
+
+  const locSrc = readSource('src/components/ActivityLocationFields.tsx');
+  assert.doesNotMatch(locSrc, /用于所选日期/, 'newly added draft halls must not render a "用于所选日期" checkbox');
+
+  const { default: ActivityLocationFields } = await server.ssrLoadModule('/src/components/ActivityLocationFields.tsx');
+  const rendered = renderToStaticMarkup(createElement(ActivityLocationFields, {
+    dates: ['2026-12-30', '2026-12-31'],
+    value: {
+      dayHalls: [
+        { day: '2026-12-30', hallIds: ['draft-hall-1'] },
+        { day: '2026-12-31', hallIds: ['draft-hall-1'] },
+      ],
+      newVenues: [{ id: 'draft-venue-1', name: '東京ビッグサイト' }],
+      newHalls: [{ id: 'draft-hall-1', venueId: 'draft-venue-1', name: '東 4-6 ホール' }],
+    },
+    onChange() {},
+  }));
+  assert.doesNotMatch(rendered, /用于所选日期/, 'SSR of draft hall must not contain 用于所选日期');
+  // Selected hall unselect button must be icon-only (no visible "取消选用" text inside button), keeping aria-label.
+  const unselectBtn = rendered.match(/<button[^>]*class="activity-location-unselect"[^>]*>[\s\S]*?<\/button>/);
+  assert.ok(unselectBtn, 'selected hall card must render the unselect icon button');
+  assert.match(unselectBtn[0], /aria-label="取消选用展厅 東 4-6 ホール"/);
+  assert.doesNotMatch(unselectBtn[0], />取消选用</, 'unselect button must not show visible 取消选用 text');
+  assert.doesNotMatch(unselectBtn[0], /<\/svg>\s*取消选用/, 'unselect button must only render the X icon');
 });

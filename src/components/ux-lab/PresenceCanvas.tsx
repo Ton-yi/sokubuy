@@ -1,6 +1,9 @@
 import type { CSSProperties } from 'react';
 import {
+  PRESENCE_CLOSE_ZOOM_OPACITY,
+  closeZoomBlend,
   groupPresenceByBooth,
+  isCloseZoom,
   presenceFreshness,
   presenceMarkerSpec,
   presenceOverlapOffset,
@@ -14,7 +17,7 @@ import {
   type PresenceLabBooth,
   type PresenceLabTeammate,
 } from '../../lib/ux-lab-presence-fixtures.ts';
-import { PresenceMarker, type PresenceScheme } from './PresenceMarker.tsx';
+import { PresenceMarker } from './PresenceMarker.tsx';
 import { formatPresenceAge } from './presence-format.ts';
 import { useUxLabI18n } from './i18n.ts';
 
@@ -29,34 +32,22 @@ export interface PresenceLabSettings {
 }
 
 export interface PresenceCanvasProps {
-  scheme: PresenceScheme;
   booths: readonly PresenceLabBooth[];
   teammates: readonly PresenceLabTeammate[];
   settings: PresenceLabSettings;
-  variant: 'compact' | 'full';
 }
 
-/**
- * Same-booth fan-out per scheme (screen px). A / C spread sideways; B keeps every
- * pin tip inside its own booth's top edge; D keeps the freshest (front-most) head on
- * the booth shoulder and fans older heads diagonally behind it.
- */
-function schemeOffset(scheme: PresenceScheme, index: number, count: number, avatar: number, boothWidth: number, zoom: number) {
-  const base = presenceOverlapOffset(index, count, avatar);
-  if (scheme === 'b') {
-    const limit = Math.max(0, (boothWidth * zoom) / 2 - avatar * 0.15 - 1);
-    return { x: Math.max(-limit, Math.min(limit, base.x)), y: 0 };
-  }
-  if (scheme === 'd') {
-    // `ordered` is oldest-first, so the last index is the freshest and sits at (0, 0).
-    const step = avatar * 0.42;
-    const dist = Math.max(0, count - 1 - index);
-    return { x: dist * step, y: -dist * step };
-  }
-  return base;
+type ZoomState = 'overview' | 'blend' | 'close';
+
+const pct = (value: number) => `${Math.round(value * 100)}%`;
+
+function zoomState(zoom: number): ZoomState {
+  if (isCloseZoom(zoom)) return 'close';
+  return closeZoomBlend(zoom) > 0 ? 'blend' : 'overview';
 }
 
-export function PresenceCanvas({ scheme, booths, teammates, settings, variant }: PresenceCanvasProps) {
+/** Dense hall canvas with the finalized Scheme C markers and a small map HUD. */
+export function PresenceCanvas({ booths, teammates, settings }: PresenceCanvasProps) {
   const { t } = useUxLabI18n();
   const boothById = new Map(booths.map(booth => [booth.id, booth]));
   const focus = boothById.get(PRESENCE_LAB_FOCUS_BOOTH) ?? booths[0];
@@ -64,9 +55,10 @@ export function PresenceCanvas({ scheme, booths, teammates, settings, variant }:
   const focusY = focus ? focus.y + focus.height / 2 : PRESENCE_LAB_CANVAS.height / 2;
   const spec = presenceMarkerSpec(settings.size);
   const minOpacity = settings.minOpacityPct / 100;
-  const groups = groupPresenceByBooth(teammates);
-  const schemeName = t(`presence.scheme.${scheme}.name` as const);
-  const schemeTitle = t(`presence.scheme.${scheme}.title` as const);
+  const schemeName = t('presence.scheme.c.name');
+  const schemeTitle = t('presence.scheme.c.title');
+  const state = zoomState(settings.zoom);
+  const capPct = Math.round(PRESENCE_CLOSE_ZOOM_OPACITY * 100);
 
   const layerStyle = {
     width: `${PRESENCE_LAB_CANVAS.width}px`,
@@ -75,12 +67,47 @@ export function PresenceCanvas({ scheme, booths, teammates, settings, variant }:
     '--pc-zoom': settings.zoom,
   } as CSSProperties;
 
+  const opacities: number[] = [];
+  const markers = [...groupPresenceByBooth(teammates).entries()].flatMap(([boothId, members]) => {
+    const booth = boothById.get(boothId);
+    if (!booth) return [];
+    // Oldest first so the freshest report is painted on top of the stack.
+    const ordered = [...members].sort((a, b) => b.baseSecondsAgo - a.baseSecondsAgo);
+    return ordered.map((member, index) => {
+      const age = settings.elapsed + member.baseSecondsAgo;
+      const opacity = resolvePresenceOpacity({
+        elapsedSeconds: age,
+        decaySeconds: settings.decaySeconds,
+        minOpacity,
+        zoom: settings.zoom,
+      });
+      opacities.push(opacity);
+      return (
+        <PresenceMarker
+          key={member.id}
+          booth={booth}
+          initial={member.initial}
+          hue={member.hue}
+          size={settings.size}
+          outline={settings.outline}
+          opacity={opacity}
+          freshness={presenceFreshness(age, settings.decaySeconds)}
+          offsetX={presenceOverlapOffset(index, ordered.length, spec.avatar).x}
+          overlapCount={ordered.length}
+          label={t('presence.marker.aria', { name: member.name, booth: booth.label, ago: formatPresenceAge(age, t) })}
+        />
+      );
+    });
+  });
+  const fresh = opacities.length > 0 ? Math.max(...opacities) : 0;
+  const stale = opacities.length > 0 ? Math.min(...opacities) : 0;
+
   return (
-    <figure className="ux-pc" data-presence-scheme={scheme} data-variant={variant}>
+    <figure className="ux-pc" data-presence-scheme="c">
       <figcaption className="ux-pc-caption">
         <span className="ux-pc-badge">{schemeName}</span>
         <strong>{schemeTitle}</strong>
-        {variant === 'full' ? <span className="ux-pc-desc">{t(`presence.scheme.${scheme}.desc` as const)}</span> : null}
+        <span className="ux-pc-desc">{t('presence.scheme.c.desc')}</span>
       </figcaption>
       <div
         className="ux-pc-viewport"
@@ -99,40 +126,20 @@ export function PresenceCanvas({ scheme, booths, teammates, settings, variant }:
               {booth.label}
             </span>
           ))}
-          {[...groups.entries()].flatMap(([boothId, members]) => {
-            const booth = boothById.get(boothId);
-            if (!booth) return [];
-            // Oldest first so the freshest report is painted on top of the stack.
-            const ordered = [...members].sort((a, b) => b.baseSecondsAgo - a.baseSecondsAgo);
-            return ordered.map((member, index) => {
-              const age = settings.elapsed + member.baseSecondsAgo;
-              const opacity = resolvePresenceOpacity({
-                elapsedSeconds: age,
-                decaySeconds: settings.decaySeconds,
-                minOpacity,
-                zoom: settings.zoom,
-              });
-              const offset = schemeOffset(scheme, index, ordered.length, spec.avatar, booth.width, settings.zoom);
-              return (
-                <PresenceMarker
-                  key={member.id}
-                  scheme={scheme}
-                  booth={booth}
-                  initial={member.initial}
-                  hue={member.hue}
-                  size={settings.size}
-                  outline={settings.outline}
-                  opacity={opacity}
-                  freshness={presenceFreshness(age, settings.decaySeconds)}
-                  offsetX={offset.x}
-                  offsetY={offset.y}
-                  overlapCount={ordered.length}
-                  showLeader={index === ordered.length - 1}
-                  label={t('presence.marker.aria', { name: member.name, booth: booth.label, ago: formatPresenceAge(age, t) })}
-                />
-              );
-            });
-          })}
+          {markers}
+        </div>
+        {/* Map HUD: zoom state on the left, live opacity of the freshest / stalest marker on the right. */}
+        <div className="ux-pc-hud">
+          <span className="ux-pc-chip" data-zoom-state={state}>
+            {state === 'close'
+              ? t('presence.zoom.closeActive', { cap: capPct })
+              : t(state === 'blend' ? 'presence.zoom.blendActive' : 'presence.zoom.overviewActive')}
+          </span>
+          <span className="ux-pc-chip ux-num">
+            {t('presence.readout.fresh', { value: pct(fresh) })}
+            {' · '}
+            {t('presence.readout.stale', { value: pct(stale) })}
+          </span>
         </div>
       </div>
     </figure>

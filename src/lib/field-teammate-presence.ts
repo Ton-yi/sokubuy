@@ -10,12 +10,14 @@
  */
 
 export const PRESENCE_INITIAL_OPACITY = 0.8;
-export const PRESENCE_DEFAULT_DECAY_SECONDS = 30;
+export const PRESENCE_DEFAULT_DECAY_SECONDS = 50;
 export const PRESENCE_DECAY_SECONDS_MIN = 15;
 export const PRESENCE_DECAY_SECONDS_MAX = 180;
-export const PRESENCE_DEFAULT_MIN_OPACITY = 0.15;
+export const PRESENCE_DECAY_STEP_SECONDS = 5;
+export const PRESENCE_DEFAULT_MIN_OPACITY = 0.2;
 export const PRESENCE_MIN_OPACITY_FLOOR = 0;
 export const PRESENCE_MIN_OPACITY_CEILING = 0.5;
+export const PRESENCE_MIN_OPACITY_STEP_PCT = 5;
 
 /** Opacity cap applied while the map is zoomed in to read booth numbers. */
 export const PRESENCE_CLOSE_ZOOM_OPACITY = 0.1;
@@ -47,6 +49,23 @@ export function clampDecaySeconds(value: number): number {
 export function clampMinOpacity(value: number): number {
   if (!Number.isFinite(value)) return PRESENCE_DEFAULT_MIN_OPACITY;
   return clamp(value, PRESENCE_MIN_OPACITY_FLOOR, PRESENCE_MIN_OPACITY_CEILING);
+}
+
+/**
+ * Steps a numeric preference by `step` (default 5), snapping to the nearest
+ * step grid point and clamping within `[min, max]`.
+ */
+export function stepPresenceSetting(
+  current: number,
+  direction: -1 | 1,
+  min: number,
+  max: number,
+  step = PRESENCE_DECAY_STEP_SECONDS,
+): number {
+  const safeStep = Number.isFinite(step) && step > 0 ? step : 5;
+  const base = Number.isFinite(current) ? current : min;
+  const snapped = Math.round((base - min) / safeStep) * safeStep + min;
+  return clamp(snapped + direction * safeStep, min, max);
 }
 
 /** Eased decay progress in [0, 1] (0 = just reported, 1 = fully settled). */

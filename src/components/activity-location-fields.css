@@ -235,8 +235,7 @@
   background-color: var(--ui-surface-lowest);
 }
 
-.activity-location-hall-draft > .activity-location-checkbox { grid-column: 1 / -1; }
-.activity-location-hall-draft input:not([type='checkbox']), .activity-location-draft-heading input { min-width: 0; }
+.activity-location-hall-draft input, .activity-location-draft-heading input { min-width: 0; }
 
 .activity-location-remove {
   width: 44px;
@@ -336,27 +335,35 @@
   line-height: 1.6;
 }
 
-/* Quiet destructive-ghost: muted until hovered. */
+/* Icon-only 「×」: a quiet framed square that clearly reads as a button, danger-tinted on hover / press. */
 .activity-location-unselect {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  padding: 0 10px;
-  border: 1px solid transparent;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
-  background: transparent;
-  color: var(--ui-ink-muted);
-  font-size: 12px;
-  white-space: nowrap;
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy);
+    color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.activity-location-unselect:hover:not(:disabled) {
+.activity-location-unselect:hover:not(:disabled),
+.activity-location-unselect:active:not(:disabled) {
   border-color: var(--ui-danger-border);
   background-color: var(--ui-danger-bg);
   color: var(--ui-danger-fg);
+}
+
+.activity-location-unselect:active:not(:disabled) { transform: scale(var(--ui-press-scale)); }
+
+@media (pointer: coarse) {
+  .activity-location-unselect { width: 40px; height: 40px; }
 }
 
 .activity-location-fields :is(.activity-location-unselect, .activity-location-remove):disabled { opacity: 0.5; cursor: not-allowed; }
@@ -369,7 +376,7 @@
   .activity-location-toolbar label { width: 100%; }
   .activity-location-section-actions > .activity-location-add-venue { flex: 1 1 100%; }
   .activity-location-selected-card { gap: 8px; padding-left: 10px; }
-  .activity-location-unselect { padding: 0 8px; }
+  .activity-location-unselect { width: 40px; height: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

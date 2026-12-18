@@ -110,15 +110,16 @@ export default function ActivityLocationFields({ client, userId, teamId, dates, 
     return Array.from(next, ([day, hallIds]) => ({ day, hallIds }));
   }
 
+  // A new draft hall is used right away on the date(s) being edited (every valid day under 「全部日期」).
   function addVenue() {
     const venueId = operationId(), hallId = operationId();
-    onChange({ dayHalls: selectHall(hallId, true, validDays), newVenues: [...value.newVenues, { id: venueId, name: '' }],
+    onChange({ dayHalls: selectHall(hallId, true, editingDays), newVenues: [...value.newVenues, { id: venueId, name: '' }],
       newHalls: [...value.newHalls, { id: hallId, venueId, name: '' }] });
   }
 
   function addHall(venueId: string) {
     const hallId = operationId();
-    onChange({ ...value, dayHalls: selectHall(hallId, true, validDays), newHalls: [...value.newHalls, { id: hallId, venueId, name: '' }] });
+    onChange({ ...value, dayHalls: selectHall(hallId, true, editingDays), newHalls: [...value.newHalls, { id: hallId, venueId, name: '' }] });
   }
 
   function removeHalls(hallIds: readonly string[], venueId?: string) {
@@ -141,7 +142,6 @@ export default function ActivityLocationFields({ client, userId, teamId, dates, 
       }} /></label>
       <button type="button" className="text-button activity-location-remove" aria-label={`移除展厅 ${hall.name || '未命名'}`}
         onClick={() => removeHalls([hall.id])}><X size={17} aria-hidden /></button>
-      {hallCheckbox(hall.id, '用于所选日期')}
     </div>);
   }
 
@@ -229,7 +229,7 @@ export default function ActivityLocationFields({ client, userId, teamId, dates, 
         <span className="activity-location-count ui-num" data-empty={hasSelection ? undefined : ''}>
           {hasSelection ? `共 ${selectedAnyDay.size} 个` : '未选择'}
         </span>
-        <p>核对每个展厅的会场与使用日期；不需要的展厅可取消选用。</p>
+        <p>核对每个展厅的会场与使用日期；不需要的展厅点右侧 × 取消选用。</p>
       </header>
       {selectedRows.length > 0 && <ul className="activity-location-selected-list">
         {selectedRows.map(hall => {
@@ -242,10 +242,15 @@ export default function ActivityLocationFields({ client, userId, teamId, dates, 
               <strong>{hallName}{hall.isNew && <span className="activity-location-new">新建</span>}</strong>
               <small>{venueName}{coverage && <span className="ui-num"> · {coverage}</span>}</small>
             </span>
+            {/* Draft halls have no checkbox to re-select them, so unselecting one discards the draft;
+                team catalogue halls are only unselected and stay in the directory. */}
             <button type="button" className="activity-location-unselect" aria-label={`取消选用展厅 ${hallName}`}
-              title="取消选用（不会删除团队目录中的展厅）"
-              onClick={() => onChange({ ...value, dayHalls: selectHall(hall.id, false, validDays) })}>
-              <X size={13} aria-hidden="true" />取消选用
+              title={hall.isNew ? '取消选用（新建展厅尚未保存，将一并移除）' : '取消选用（不会删除团队目录中的展厅）'}
+              onClick={() => {
+                if (hall.isNew) removeHalls([hall.id]);
+                else onChange({ ...value, dayHalls: selectHall(hall.id, false, validDays) });
+              }}>
+              <X size={16} strokeWidth={2.2} aria-hidden="true" />
             </button>
           </li>;
         })}

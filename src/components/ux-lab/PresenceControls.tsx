@@ -1,51 +1,143 @@
-import { Pause, Play, RotateCcw, ScanSearch, Map as MapIcon } from 'lucide-react';
+import { Minus, Plus } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import {
+  PRESENCE_CLOSE_ZOOM_BLEND_START,
+  PRESENCE_CLOSE_ZOOM_OPACITY,
+  PRESENCE_CLOSE_ZOOM_THRESHOLD,
   PRESENCE_DECAY_SECONDS_MAX,
   PRESENCE_DECAY_SECONDS_MIN,
+  PRESENCE_DECAY_STEP_SECONDS,
+  PRESENCE_DEFAULT_DECAY_SECONDS,
+  PRESENCE_DEFAULT_MIN_OPACITY,
   PRESENCE_MARKER_SIZES,
   PRESENCE_MIN_OPACITY_CEILING,
+  PRESENCE_MIN_OPACITY_FLOOR,
+  PRESENCE_MIN_OPACITY_STEP_PCT,
   PRESENCE_OUTLINE_TONES,
-  isCloseZoom,
   presenceOutlineColor,
+  stepPresenceSetting,
 } from '../../lib/field-teammate-presence.ts';
-import {
-  PRESENCE_LAB_ELAPSED_MAX,
-  PRESENCE_LAB_ZOOM_CLOSE,
-  PRESENCE_LAB_ZOOM_MAX,
-  PRESENCE_LAB_ZOOM_MIN,
-  PRESENCE_LAB_ZOOM_OVERVIEW,
-} from '../../lib/ux-lab-presence-fixtures.ts';
+import { PRESENCE_LAB_ZOOM_MAX, PRESENCE_LAB_ZOOM_MIN } from '../../lib/ux-lab-presence-fixtures.ts';
 import type { PresenceLabSettings } from './PresenceCanvas.tsx';
 import { useUxLabI18n } from './i18n.ts';
 
-export const PRESENCE_PLAY_SPEEDS = [1, 5, 15] as const;
-export type PresencePlaySpeed = typeof PRESENCE_PLAY_SPEEDS[number];
+/** One-tap jumps (all on the 5-unit grid); the stepper fine-tunes in between. */
+const DECAY_PRESETS = [15, 30, 50, 90, 180] as const;
+const MIN_OPACITY_PRESETS = [0, 10, 20, 30, 50] as const;
+const MIN_OPACITY_MIN_PCT = Math.round(PRESENCE_MIN_OPACITY_FLOOR * 100);
+const MIN_OPACITY_MAX_PCT = Math.round(PRESENCE_MIN_OPACITY_CEILING * 100);
+
+interface PresenceStepperProps {
+  id: 'decay' | 'min-opacity';
+  label: string;
+  /** Quiet cue beside the label, e.g. 「默认 50 秒 · 刻度 5 秒」. */
+  cue: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  presets: readonly number[];
+  format: (value: number) => string;
+  decLabel: string;
+  incLabel: string;
+  presetsLabel: string;
+  onChange: (value: number) => void;
+}
+
+/**
+ * Step-5 stepper: [ − ] value [ + ] joined like a printed tally box, a stepped meter
+ * (one segment per step) and one-tap presets. No range thumb fights vertical scrolling,
+ * and `touch-action: manipulation` keeps rapid taps from triggering double-tap zoom.
+ * The end buttons use aria-disabled (not `disabled`) so keyboard focus is never dropped.
+ */
+function PresenceStepper({
+  id, label, cue, value, min, max, step, presets, format, decLabel, incLabel, presetsLabel, onChange,
+}: PresenceStepperProps) {
+  const labelId = `ux-pl-${id}-label`;
+  const atMin = value <= min;
+  const atMax = value >= max;
+  const fill = max > min ? Math.round(((value - min) / (max - min)) * 10000) / 100 : 0;
+  const meterStyle = { '--pl-fill': `${fill}%`, '--pl-steps': Math.max(1, Math.round((max - min) / step)) } as CSSProperties;
+  const nudge = (direction: -1 | 1) => {
+    if (direction < 0 ? atMin : atMax) return;
+    onChange(stepPresenceSetting(value, direction, min, max, step));
+  };
+
+  return (
+    <div className="ux-pl-field">
+      <div className="ux-pl-field-head">
+        <span className="ux-pl-field-label" id={labelId}>{label}</span>
+        <span className="ux-pl-field-cue ux-num">{cue}</span>
+      </div>
+      <div className="ux-pl-stepper" role="group" aria-labelledby={labelId} data-presence-stepper={id}>
+        <button
+          type="button" className="ux-pl-step-btn" data-presence-step={`${id}:dec`}
+          aria-label={decLabel} title={decLabel} aria-disabled={atMin || undefined} onClick={() => nudge(-1)}
+        >
+          <Minus size={18} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+        <output className="ux-pl-stepper-value ux-num" aria-live="polite">{format(value)}</output>
+        <button
+          type="button" className="ux-pl-step-btn" data-presence-step={`${id}:inc`}
+          aria-label={incLabel} title={incLabel} aria-disabled={atMax || undefined} onClick={() => nudge(1)}
+        >
+          <Plus size={18} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </div>
+      <span className="ux-pl-meter" aria-hidden="true" style={meterStyle} />
+      <div className="ux-pl-presets" role="group" aria-label={presetsLabel}>
+        {presets.map(preset => (
+          <button
+            key={preset} type="button" className="ux-pl-preset ux-num"
+            aria-pressed={value === preset} onClick={() => onChange(preset)}
+          >
+            {format(preset)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export interface PresenceControlsProps {
   settings: PresenceLabSettings;
   onChange: (patch: Partial<PresenceLabSettings>) => void;
-  playing: boolean;
-  onTogglePlay: () => void;
-  onRestart: () => void;
-  speed: PresencePlaySpeed;
-  onSpeedChange: (speed: PresencePlaySpeed) => void;
-  /** Opacity of the freshest and the stalest marker right now (0–1). */
-  readout: { fresh: number; stale: number };
 }
 
-const pct = (value: number) => `${Math.round(value * 100)}%`;
-
-export function PresenceControls({
-  settings, onChange, playing, onTogglePlay, onRestart, speed, onSpeedChange, readout,
-}: PresenceControlsProps) {
+export function PresenceControls({ settings, onChange }: PresenceControlsProps) {
   const { t } = useUxLabI18n();
-  const close = isCloseZoom(settings.zoom);
-  const elapsedWhole = Math.round(settings.elapsed);
+  const seconds = (n: number) => t('presence.seconds', { n });
+  const percent = (n: number) => t('presence.percent', { n });
+  const decayLabel = t('presence.decay.label');
+  const minOpacityLabel = t('presence.minOpacity.label');
 
   return (
     <section className="ux-pl-panel ux-pl-controls" aria-labelledby="ux-pl-controls-heading">
       <h3 id="ux-pl-controls-heading" className="ux-pl-panel-title">{t('presence.controls.heading')}</h3>
+
+      <PresenceStepper
+        id="decay" label={decayLabel}
+        cue={t('presence.decay.cue', { def: PRESENCE_DEFAULT_DECAY_SECONDS, step: PRESENCE_DECAY_STEP_SECONDS })}
+        value={settings.decaySeconds} min={PRESENCE_DECAY_SECONDS_MIN} max={PRESENCE_DECAY_SECONDS_MAX}
+        step={PRESENCE_DECAY_STEP_SECONDS} presets={DECAY_PRESETS} format={seconds}
+        decLabel={t('presence.decay.dec', { n: PRESENCE_DECAY_STEP_SECONDS })}
+        incLabel={t('presence.decay.inc', { n: PRESENCE_DECAY_STEP_SECONDS })}
+        presetsLabel={t('presence.presets', { label: decayLabel })}
+        onChange={decaySeconds => onChange({ decaySeconds })}
+      />
+
+      <PresenceStepper
+        id="min-opacity" label={minOpacityLabel}
+        cue={t('presence.minOpacity.cue', {
+          def: Math.round(PRESENCE_DEFAULT_MIN_OPACITY * 100), step: PRESENCE_MIN_OPACITY_STEP_PCT,
+        })}
+        value={settings.minOpacityPct} min={MIN_OPACITY_MIN_PCT} max={MIN_OPACITY_MAX_PCT}
+        step={PRESENCE_MIN_OPACITY_STEP_PCT} presets={MIN_OPACITY_PRESETS} format={percent}
+        decLabel={t('presence.minOpacity.dec', { n: PRESENCE_MIN_OPACITY_STEP_PCT })}
+        incLabel={t('presence.minOpacity.inc', { n: PRESENCE_MIN_OPACITY_STEP_PCT })}
+        presetsLabel={t('presence.presets', { label: minOpacityLabel })}
+        onChange={minOpacityPct => onChange({ minOpacityPct })}
+      />
 
       <div className="ux-pl-field">
         <div className="ux-pl-field-head">
@@ -57,83 +149,13 @@ export function PresenceControls({
           min={PRESENCE_LAB_ZOOM_MIN} max={PRESENCE_LAB_ZOOM_MAX} step={0.05} value={settings.zoom}
           onChange={event => onChange({ zoom: Number(event.currentTarget.value) })}
         />
-        <div className="ux-pl-field-foot">
-          <span className="ux-pl-state" data-close={close ? 'true' : 'false'}>
-            {t(close ? 'presence.zoom.closeActive' : 'presence.zoom.overviewActive')}
-          </span>
-          <button
-            type="button" className="ux-btn ux-pl-zoom-toggle" data-presence-action="zoom-toggle"
-            onClick={() => onChange({ zoom: close ? PRESENCE_LAB_ZOOM_OVERVIEW : PRESENCE_LAB_ZOOM_CLOSE })}
-          >
-            {close ? <MapIcon size={15} aria-hidden="true" /> : <ScanSearch size={15} aria-hidden="true" />}
-            <span>{t(close ? 'presence.zoom.toOverview' : 'presence.zoom.toClose')}</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="ux-pl-field">
-        <div className="ux-pl-field-head">
-          <label htmlFor="ux-pl-decay">{t('presence.decay.label')}</label>
-          <output className="ux-num" htmlFor="ux-pl-decay">{t('presence.seconds', { n: settings.decaySeconds })}</output>
-        </div>
-        <input
-          id="ux-pl-decay" className="ux-pl-range" type="range" data-presence-control="decay"
-          min={PRESENCE_DECAY_SECONDS_MIN} max={PRESENCE_DECAY_SECONDS_MAX} step={5} value={settings.decaySeconds}
-          onChange={event => onChange({ decaySeconds: Number(event.currentTarget.value) })}
-        />
-      </div>
-
-      <div className="ux-pl-field">
-        <div className="ux-pl-field-head">
-          <label htmlFor="ux-pl-min-opacity">{t('presence.minOpacity.label')}</label>
-          <output className="ux-num" htmlFor="ux-pl-min-opacity">{t('presence.percent', { n: settings.minOpacityPct })}</output>
-        </div>
-        <input
-          id="ux-pl-min-opacity" className="ux-pl-range" type="range" data-presence-control="min-opacity"
-          min={0} max={Math.round(PRESENCE_MIN_OPACITY_CEILING * 100)} step={5} value={settings.minOpacityPct}
-          onChange={event => onChange({ minOpacityPct: Number(event.currentTarget.value) })}
-        />
-      </div>
-
-      <div className="ux-pl-field">
-        <div className="ux-pl-field-head">
-          <label htmlFor="ux-pl-elapsed">{t('presence.elapsed.label')}</label>
-          <output className="ux-num" htmlFor="ux-pl-elapsed">{t('presence.seconds', { n: elapsedWhole })}</output>
-        </div>
-        <div className="ux-pl-scrub">
-          <button
-            type="button" className="ux-btn ux-btn--icon" data-presence-action="play"
-            aria-label={t(playing ? 'presence.pause' : 'presence.play')}
-            title={t(playing ? 'presence.pause' : 'presence.play')} onClick={onTogglePlay}
-          >
-            {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
-          </button>
-          <input
-            id="ux-pl-elapsed" className="ux-pl-range" type="range" data-presence-control="elapsed"
-            min={0} max={PRESENCE_LAB_ELAPSED_MAX} step={1} value={elapsedWhole}
-            onChange={event => onChange({ elapsed: Number(event.currentTarget.value) })}
-          />
-          <button
-            type="button" className="ux-btn ux-btn--icon ux-btn--ghost" data-presence-action="restart"
-            aria-label={t('presence.restart')} title={t('presence.restart')} onClick={onRestart}
-          >
-            <RotateCcw size={15} aria-hidden="true" />
-          </button>
-        </div>
-        <div className="ux-pl-field-foot">
-          <div className="ux-seg ux-pl-speed" role="group" aria-label={t('presence.speed.label')}>
-            {PRESENCE_PLAY_SPEEDS.map(value => (
-              <button key={value} type="button" aria-pressed={speed === value} onClick={() => onSpeedChange(value)}>
-                <span className="ux-num">{value}×</span>
-              </button>
-            ))}
-          </div>
-          <span className="ux-pl-readout ux-num">
-            {t('presence.readout.fresh', { value: pct(readout.fresh) })}
-            {' · '}
-            {t('presence.readout.stale', { value: pct(readout.stale) })}
-          </span>
-        </div>
+        <p className="ux-pl-field-note ux-num">
+          {t('presence.zoom.band', {
+            start: PRESENCE_CLOSE_ZOOM_BLEND_START.toFixed(1),
+            full: PRESENCE_CLOSE_ZOOM_THRESHOLD.toFixed(1),
+            cap: Math.round(PRESENCE_CLOSE_ZOOM_OPACITY * 100),
+          })}
+        </p>
       </div>
 
       <div className="ux-pl-field">

@@ -1,12 +1,16 @@
 import './ux-lab-presence.css';
+import './ux-lab-presence-controls.css';
 import './ux-lab-presence-markers.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  PRESENCE_CLOSE_ZOOM_OPACITY,
   PRESENCE_DEFAULT_DECAY_SECONDS,
   PRESENCE_DEFAULT_MIN_OPACITY,
   PRESENCE_DEFAULT_OUTLINE,
+  PRESENCE_INITIAL_OPACITY,
+  PRESENCE_MIN_OPACITY_CEILING,
+  PRESENCE_MIN_OPACITY_FLOOR,
   clampDecaySeconds,
-  resolvePresenceOpacity,
 } from '../../lib/field-teammate-presence.ts';
 import {
   PRESENCE_LAB_ELAPSED_MAX,
@@ -17,17 +21,17 @@ import {
   createPresenceLabBooths,
 } from '../../lib/ux-lab-presence-fixtures.ts';
 import { PresenceCanvas, type PresenceLabSettings } from './PresenceCanvas.tsx';
-import { PresenceControls, type PresencePlaySpeed } from './PresenceControls.tsx';
+import { PresenceControls } from './PresenceControls.tsx';
+import { PresenceLiveStrip, type PresencePlaySpeed } from './PresenceLiveStrip.tsx';
 import { PresenceMapListPanel } from './PresenceMapListPanel.tsx';
-import { PRESENCE_SCHEMES, type PresenceScheme } from './PresenceMarker.tsx';
 import { useUxLabI18n } from './i18n.ts';
 
-type PresenceView = 'compare' | 'single';
+const toPct = (value: number) => Math.round(value * 100);
 
 const INITIAL_SETTINGS: PresenceLabSettings = {
   zoom: PRESENCE_LAB_ZOOM_OVERVIEW,
   decaySeconds: PRESENCE_DEFAULT_DECAY_SECONDS,
-  minOpacityPct: Math.round(PRESENCE_DEFAULT_MIN_OPACITY * 100),
+  minOpacityPct: toPct(PRESENCE_DEFAULT_MIN_OPACITY),
   elapsed: 0,
   size: 'standard',
   outline: PRESENCE_DEFAULT_OUTLINE,
@@ -46,8 +50,11 @@ function sanitize(patch: Partial<PresenceLabSettings>): Partial<PresenceLabSetti
   }
   if (next.decaySeconds !== undefined) next.decaySeconds = clampDecaySeconds(next.decaySeconds);
   if (next.minOpacityPct !== undefined) {
-    if (Number.isFinite(next.minOpacityPct)) next.minOpacityPct = clamp(Math.round(next.minOpacityPct), 0, 50);
-    else delete next.minOpacityPct;
+    if (Number.isFinite(next.minOpacityPct)) {
+      next.minOpacityPct = clamp(
+        Math.round(next.minOpacityPct), toPct(PRESENCE_MIN_OPACITY_FLOOR), toPct(PRESENCE_MIN_OPACITY_CEILING),
+      );
+    } else delete next.minOpacityPct;
   }
   if (next.elapsed !== undefined) {
     if (Number.isFinite(next.elapsed)) next.elapsed = clamp(next.elapsed, 0, PRESENCE_LAB_ELAPSED_MAX);
@@ -56,12 +63,15 @@ function sanitize(patch: Partial<PresenceLabSettings>): Partial<PresenceLabSetti
   return next;
 }
 
+/**
+ * #ux-lab?tab=presence — finalized on Scheme C. The live preview (map + simulation
+ * strip) is one sticky card: pinned above the settings on phones, and pinned beside
+ * them on desktop, so every stepper tap can be watched without scrolling back.
+ */
 export function PresenceWorkbench() {
   const { t } = useUxLabI18n();
   const booths = useMemo(createPresenceLabBooths, []);
   const [settings, setSettings] = useState<PresenceLabSettings>(INITIAL_SETTINGS);
-  const [view, setView] = useState<PresenceView>('compare');
-  const [scheme, setScheme] = useState<PresenceScheme>('a');
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<PresencePlaySpeed>(5);
   const elapsedRef = useRef(INITIAL_SETTINGS.elapsed);
@@ -104,75 +114,49 @@ export function PresenceWorkbench() {
     updateSettings({ elapsed: 0 });
   };
 
-  const readout = useMemo(() => {
-    const values = PRESENCE_LAB_TEAMMATES.map(member => resolvePresenceOpacity({
-      elapsedSeconds: settings.elapsed + member.baseSecondsAgo,
-      decaySeconds: settings.decaySeconds,
-      minOpacity: settings.minOpacityPct / 100,
-      zoom: settings.zoom,
-    }));
-    return { fresh: Math.max(...values), stale: Math.min(...values) };
-  }, [settings]);
-
   return (
     <section className="ux-pl" data-presence-lab="" aria-labelledby="ux-pl-heading">
       <header className="ux-pl-head">
         <div className="ux-pl-head-text">
           <h2 id="ux-pl-heading">{t('presence.heading')}</h2>
-          <p>{t('presence.caption')}</p>
+          <p>
+            {t('presence.caption', {
+              fresh: toPct(PRESENCE_INITIAL_OPACITY),
+              decay: PRESENCE_DEFAULT_DECAY_SECONDS,
+              floor: toPct(PRESENCE_DEFAULT_MIN_OPACITY),
+              cap: toPct(PRESENCE_CLOSE_ZOOM_OPACITY),
+            })}
+          </p>
         </div>
-        <div className="ux-seg ux-pl-view" role="group" aria-label={t('presence.view.label')}>
-          {(['compare', 'single'] as const).map(mode => (
-            <button key={mode} type="button" data-presence-view={mode} aria-pressed={view === mode} onClick={() => setView(mode)}>
-              <span>{t(`presence.view.${mode}` as const)}</span>
-            </button>
-          ))}
-        </div>
+        <ul className="ux-pl-legend" aria-hidden="true">
+          <li><span className="ux-pl-legend-swatch" data-booth-legend="bought" />{t('presence.legend.bought')}</li>
+          <li><span className="ux-pl-legend-swatch" data-booth-legend="todo" />{t('presence.legend.todo')}</li>
+          <li><span className="ux-pl-legend-swatch" data-booth-legend="overlap" />{t('presence.legend.overlap')}</li>
+        </ul>
       </header>
 
       <div className="ux-pl-layout">
-        <div className="ux-pl-stage">
-          {view === 'compare' ? (
-            <div className="ux-pl-compare">
-              {PRESENCE_SCHEMES.map(item => (
-                <PresenceCanvas
-                  key={item} scheme={item} booths={booths} teammates={PRESENCE_LAB_TEAMMATES}
-                  settings={settings} variant="compact"
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="ux-pl-single">
-              <div className="ux-seg ux-pl-pick" role="group" aria-label={t('presence.scheme.pick')}>
-                {PRESENCE_SCHEMES.map(item => (
-                  <button key={item} type="button" data-presence-pick={item} aria-pressed={scheme === item} onClick={() => setScheme(item)}>
-                    <span>{t(`presence.scheme.${item}.name` as const)}</span>
-                  </button>
-                ))}
-              </div>
-              <PresenceCanvas scheme={scheme} booths={booths} teammates={PRESENCE_LAB_TEAMMATES} settings={settings} variant="full" />
-            </div>
-          )}
-          <ul className="ux-pl-legend" aria-hidden="true">
-            <li><span className="ux-pl-legend-swatch" data-booth-legend="bought" />{t('presence.legend.bought')}</li>
-            <li><span className="ux-pl-legend-swatch" data-booth-legend="todo" />{t('presence.legend.todo')}</li>
-            <li><span className="ux-pl-legend-swatch" data-booth-legend="overlap" />{t('presence.legend.overlap')}</li>
-          </ul>
-        </div>
-
-        <aside className="ux-pl-side">
-          <PresenceControls
-            settings={settings}
-            onChange={updateSettings}
+        {/* Sticky card: no ancestor may clip overflow (or it stops following the page), and the card
+            itself stays unclipped so its paper band above can mask scrolled content. */}
+        <div className="ux-pl-preview" data-presence-sticky-preview="" role="region" aria-label={t('presence.preview.label')}>
+          <PresenceCanvas booths={booths} teammates={PRESENCE_LAB_TEAMMATES} settings={settings} />
+          <PresenceLiveStrip
+            elapsed={settings.elapsed}
+            zoom={settings.zoom}
             playing={playing}
+            speed={speed}
             onTogglePlay={togglePlay}
             onRestart={restart}
-            speed={speed}
             onSpeedChange={setSpeed}
-            readout={readout}
+            onElapsedChange={elapsed => updateSettings({ elapsed })}
+            onZoomChange={zoom => updateSettings({ zoom })}
           />
+        </div>
+
+        <div className="ux-pl-side">
+          <PresenceControls settings={settings} onChange={updateSettings} />
           <PresenceMapListPanel elapsed={settings.elapsed} />
-        </aside>
+        </div>
       </div>
     </section>
   );
