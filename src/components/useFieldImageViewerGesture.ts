@@ -42,6 +42,8 @@ type ViewerFrame = {
   emptyDragging: boolean;
   /** Eased discrete zoom steps; direct manipulation and rotation always follow instantly. */
   smooth: boolean;
+  /** Scale divided by the fit of the layout this camera was placed for (1 = fit). */
+  ratio: number;
 };
 
 const doubleDelay = 290;
@@ -49,12 +51,13 @@ const doubleTolerance = 26;
 const movementTolerance = 8;
 const emptySwipeVelocityWindowMs = 100;
 const interactiveSelector = 'button, a, input, select, textarea, [role="button"], [role="menu"], [role="menuitem"], '
-  + '.field-image-viewer__toolbar, .field-image-viewer__context-menu, .field-image-viewer__failure';
+  + '.field-image-viewer__toolbar, .field-image-viewer__context-menu, .field-image-viewer__failure, '
+  + '.field-image-viewer__island, .field-image-viewer__help, .field-image-viewer__thumbs';
 const emptySize = { width: 0, height: 0 };
 const loadingSize = { width: 1, height: 1 };
 const origin = { x: 0, y: 0 };
 const initialCamera: FieldImageCamera = { ...origin, scale: 1, turns: 0 };
-const initialFrame: ViewerFrame = { camera: initialCamera, pull: origin, emptyBackdropOpacity: 1, emptyDragging: false, smooth: false };
+const initialFrame: ViewerFrame = { camera: initialCamera, pull: origin, emptyBackdropOpacity: 1, emptyDragging: false, smooth: false, ratio: 1 };
 const distance = (a: FieldImagePoint, b: FieldImagePoint) => Math.hypot(a.x - b.x, a.y - b.y);
 const resist = (distance: number) => Math.sign(distance) * Math.min(64, Math.abs(distance) * .3);
 const isInteractiveTarget = (target: EventTarget | null) =>
@@ -91,14 +94,18 @@ export function useFieldImageViewerGesture({
 
   const place = useCallback((next: FieldImageCamera, pull = origin, emptyBackdropOpacity = 1, emptyDragging = false, smooth = false) => {
     camera.current = next;
+    // The layout effect records the layout before placing, so the ratio never mixes a stale camera with a new fit.
+    const placed = previousLayout.current?.layout;
+    const fit = placed ? fitFieldImage(placed, next.turns).scale : 0;
+    const ratio = fit > 0 && Number.isFinite(fit) ? next.scale / fit : 1;
     setFrame(previous => (
       previous.camera.x === next.x && previous.camera.y === next.y
       && previous.camera.scale === next.scale && previous.camera.turns === next.turns
       && previous.pull.x === pull.x && previous.pull.y === pull.y
       && previous.emptyBackdropOpacity === emptyBackdropOpacity
       && previous.emptyDragging === emptyDragging
-      && previous.smooth === smooth
-    ) ? previous : { camera: next, pull, emptyBackdropOpacity, emptyDragging, smooth });
+      && previous.smooth === smooth && previous.ratio === ratio
+    ) ? previous : { camera: next, pull, emptyBackdropOpacity, emptyDragging, smooth, ratio });
   }, []);
   const placeSmoothly = (next: FieldImageCamera) => place(next, origin, 1, false, true);
 
@@ -355,5 +362,14 @@ export function useFieldImageViewerGesture({
     // Rotation swaps the box instantly so 270° -> 0° never animates backwards.
     rotateClockwise() { if (measured) place(reframeFieldImage(layout, layout, camera.current, true, FIELD_IMAGE_WHEEL_ZOOM_LIMITS)); },
     resetZoom() { if (measured) placeSmoothly(fitFieldImage(layout, camera.current.turns)); },
+    /** Current scale relative to fit; 1 until the image is measured. */
+    zoomRatio: measured ? frame.ratio : 1,
+    /** Keyboard and button zoom steps, anchored at the viewport center within the wheel limits. */
+    zoomBy(multiplier: number) {
+      if (!measured || !Number.isFinite(multiplier) || multiplier <= 0 || pointers.current.size) return;
+      clearTap();
+      const middle = { x: viewport.width / 2, y: viewport.height / 2 };
+      placeSmoothly(zoomFieldImage(layout, camera.current, middle, middle, multiplier, FIELD_IMAGE_WHEEL_ZOOM_LIMITS));
+    },
   };
 }
