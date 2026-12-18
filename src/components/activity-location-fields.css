@@ -1,111 +1,174 @@
+/* ==========================================================================
+   Activity create · 会场与展厅 step
+   Calm paper & ink: hairline borders, level-1 shadows, 4/8/12/16 rhythm.
+   ========================================================================== */
 .activity-location-fields {
   display: grid;
-  gap: 10px;
+  gap: 16px;
   min-width: 0;
-  padding: 12px;
+  margin: 0;
+  padding: 16px;
   border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-md);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-lowest);
   color: var(--ui-ink);
 }
 
-.activity-location-fields legend {
-  padding: 0 5px;
-  color: var(--ui-ink-secondary);
-  font-size: 13px;
+.activity-location-fields legend { padding: 0 6px; color: var(--ui-ink-secondary); font-size: 12px; font-weight: 600; }
+
+/* ---- ① → ② → ③ guide strip -------------------------------------------- */
+.activity-location-guide {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
+.activity-location-guide-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 4px 0;
+  border-top: 2px solid var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.activity-location-guide-no {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 50%;
+  background-color: var(--ui-surface-low);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.activity-location-guide-label { min-width: 0; overflow-wrap: anywhere; }
+.activity-location-guide-step[data-state='done'] { border-top-color: var(--ui-accent); color: var(--ui-ink-secondary); }
+
+.activity-location-guide-step[data-state='done'] .activity-location-guide-no {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-location-guide-step[data-state='current'] {
+  border-top-color: color-mix(in oklch, var(--ui-accent) 45%, var(--ui-border-subtle));
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+.activity-location-guide-step[data-state='current'] .activity-location-guide-no {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+/* ---- Day toolbar ------------------------------------------------------- */
 .activity-location-toolbar {
   display: flex;
   align-items: end;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
+  min-width: 0;
 }
 
-.activity-location-toolbar label {
-  width: min(100%, 220px);
-}
+.activity-location-toolbar label { width: min(100%, 240px); }
 
 .activity-location-toolbar > span,
 .activity-location-hint {
+  margin: 0;
   color: var(--ui-ink-muted);
   font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
-.activity-location-toolbar > span {
-  padding-block: 6px;
-}
+.activity-location-toolbar > span { padding-block: 6px; }
+.activity-location-read-error { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.activity-location-read-error p { margin: 0; color: var(--ui-danger-fg); font-size: 12px; }
 
-.activity-location-read-error {
-  display: flex;
+/* ---- Sections (会场目录 / 已选展厅) -------------------------------------- */
+.activity-location-section { display: grid; gap: 12px; min-width: 0; }
+.activity-location-section + .activity-location-section { padding-top: 16px; border-top: 1px solid var(--ui-border-hairline); }
+.activity-location-section-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+
+.activity-location-section-head h4 { margin: 0; color: var(--ui-ink); font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+.activity-location-section-head p { flex: 1 1 100%; margin: 0; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.55; }
+
+.activity-location-count {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.7;
 }
 
-.activity-location-read-error p {
-  color: var(--ui-danger-fg);
-  font-size: 12px;
+.activity-location-count[data-empty] {
+  border-color: var(--ui-border-subtle);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
 }
 
+.activity-location-section-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---- Venue cards ------------------------------------------------------- */
 .activity-location-venue {
   min-width: 0;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-low);
+  box-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color);
 }
+
+.activity-location-venue[open] { background-color: var(--ui-surface-lowest); }
 
 .activity-location-venue summary {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
-  padding: 10px;
-  min-height: 44px;
+  min-height: 48px;
+  padding: 8px 12px;
   list-style: none;
   cursor: pointer;
   color: var(--ui-ink);
+  border-radius: var(--ui-r-md);
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.activity-location-venue summary::-webkit-details-marker {
-  display: none;
-}
+.activity-location-venue summary::-webkit-details-marker { display: none; }
+.activity-location-venue summary:hover { background-color: color-mix(in oklch, var(--ui-accent-soft) 45%, transparent); }
+.activity-location-venue summary > svg { color: var(--ui-ink-muted); }
+.activity-location-venue summary strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.activity-location-venue summary small { color: var(--ui-ink-muted); font-size: 11px; white-space: nowrap; }
+.activity-location-venue[open] summary > svg:last-child { transform: rotate(180deg); }
 
-.activity-location-venue summary strong {
-  font-size: 13px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.activity-location-venue summary small {
-  color: var(--ui-ink-muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.activity-location-venue[open] summary > svg:last-child {
-  transform: rotate(180deg);
-}
-
-.activity-location-venue summary:focus-visible {
+.activity-location-venue summary:focus-visible,
+.activity-location-unselect:focus-visible,
+.activity-location-remove:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
-  border-radius: var(--ui-r-sm);
 }
 
-.activity-location-venue-body,
-.activity-location-venue-draft {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
-}
+.activity-location-venue-body, .activity-location-venue-draft { display: grid; gap: 8px; min-width: 0; padding: 12px; }
 
-.activity-location-venue-body {
-  border-top: 1px solid var(--ui-border-hairline);
-}
+.activity-location-venue-body { border-top: 1px solid var(--ui-border-hairline); }
 
 .activity-location-venue-body > .text-button,
 .activity-location-venue-draft > .text-button,
@@ -113,10 +176,11 @@
   justify-self: start;
 }
 
+/* Hall choices as calm selectable tiles. */
 .activity-location-hall-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
-  gap: 4px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -126,59 +190,198 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  min-height: 40px;
-  gap: 7px;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
   cursor: pointer;
   overflow-wrap: anywhere;
   color: var(--ui-ink);
 }
 
-.activity-location-checkbox input {
-  flex: none;
-  width: 17px;
-  height: 17px;
-  margin: 0;
-  accent-color: var(--ui-accent);
+.activity-location-hall-list .activity-location-checkbox {
+  padding: 4px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.activity-location-checkbox small {
-  flex: none;
-  color: var(--ui-ink-muted);
-  font-size: 11px;
+.activity-location-hall-list .activity-location-checkbox:hover { border-color: var(--ui-border-strong); }
+
+.activity-location-hall-list .activity-location-checkbox:has(input:checked) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
 }
 
+.activity-location-hall-list .activity-location-checkbox:has(input:indeterminate) { border-style: dashed; border-color: var(--ui-accent-soft-border); }
+.activity-location-checkbox input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--ui-accent); }
+.activity-location-checkbox > span { flex: 1 1 auto; min-width: 0; }
+.activity-location-checkbox small { flex: none; color: var(--ui-ink-muted); font-size: 11px; }
+
+/* New (draft) venue / hall inputs share one baseline with their remove button. */
 .activity-location-hall-draft,
 .activity-location-draft-heading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
   align-items: end;
-  gap: 0 7px;
+  gap: 4px 8px;
 }
 
 .activity-location-hall-draft {
-  padding: 9px;
+  padding: 12px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
   background-color: var(--ui-surface-lowest);
 }
 
-.activity-location-hall-draft > .activity-location-checkbox {
-  grid-column: 1 / -1;
-}
+.activity-location-hall-draft input, .activity-location-draft-heading input { min-width: 0; }
 
 .activity-location-remove {
+  width: 44px;
   min-height: 44px;
-  color: var(--ui-danger-fg);
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy);
+  padding: 0;
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink-muted);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.activity-location-remove:hover:not(:disabled) {
+.activity-location-remove:hover:not(:disabled) { background-color: var(--ui-danger-bg); color: var(--ui-danger-fg); }
+
+/* ---- Empty states -------------------------------------------------------- */
+.activity-location-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 20px 16px;
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  text-align: center;
+}
+
+.activity-location-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-location-empty.is-quiet .activity-location-empty-icon { background-color: var(--ui-surface-high); color: var(--ui-ink-muted); }
+.activity-location-empty > .activity-location-hint { color: var(--ui-ink-secondary); font-size: 13px; font-weight: 600; }
+.activity-location-empty > small { max-width: 32em; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.55; }
+.activity-location-empty > .activity-location-add-venue { justify-self: center; margin-top: 6px; }
+
+/* ---- Selected hall cards ----------------------------------------------- */
+.activity-location-selected-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-location-selected-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color);
+}
+
+.activity-location-selected-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-location-selected-text { display: grid; gap: 2px; min-width: 0; }
+
+.activity-location-selected-text strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-location-selected-text small { color: var(--ui-ink-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+
+.activity-location-new {
+  padding: 0 6px;
+  border: 1px solid var(--ui-info-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+/* Icon-only 「×」: a quiet framed square that clearly reads as a button, danger-tinted on hover / press. */
+.activity-location-unselect {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-location-unselect:hover:not(:disabled),
+.activity-location-unselect:active:not(:disabled) {
+  border-color: var(--ui-danger-border);
   background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
 }
 
-.activity-location-remove:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+.activity-location-unselect:active:not(:disabled) { transform: scale(var(--ui-press-scale)); }
+
+@media (pointer: coarse) {
+  .activity-location-unselect { width: 40px; height: 40px; }
+}
+
+.activity-location-fields :is(.activity-location-unselect, .activity-location-remove):disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ---- Narrow phones (360–480px) ----------------------------------------- */
+@media (max-width: 480px) {
+  .activity-location-fields { gap: 14px; padding: 12px; }
+  .activity-location-guide { gap: 6px; }
+  .activity-location-guide-step { flex-direction: column; align-items: flex-start; gap: 4px; font-size: 11px; }
+  .activity-location-toolbar label { width: 100%; }
+  .activity-location-section-actions > .activity-location-add-venue { flex: 1 1 100%; }
+  .activity-location-selected-card { gap: 8px; padding-left: 10px; }
+  .activity-location-unselect { width: 40px; height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-location-venue summary,
+  .activity-location-hall-list .activity-location-checkbox,
+  .activity-location-remove,
+  .activity-location-unselect { transition: none; }
 }

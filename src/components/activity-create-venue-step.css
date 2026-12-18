@@ -1,0 +1,142 @@
+/* ==========================================================================
+   Activity create wizard · 日程 → 会场与展厅 hierarchy helpers
+   (The venue / hall picker itself lives in activity-location-fields.css.)
+   ========================================================================== */
+
+/* Step intro (every step): the icon and text column never wrap apart, and the
+   heading shares one title row with its optional status pill (e.g. 「至少选 1 个展厅」),
+   so the pill stays flush right on 360px phones instead of dropping below the hint.
+   Overrides the base rules in activity-management.css (imported just before). */
+.activity-create-step-intro {
+  flex-wrap: nowrap;
+}
+
+.activity-create-step-intro-text {
+  flex: 1 1 0;
+}
+
+.activity-create-step-intro-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px; /* = step icon, so icon · title · pill share one centre line */
+}
+
+.activity-create-step-intro-head > h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-create-step-intro-head > .activity-create-step-intro-aside {
+  margin-inline-start: auto;
+}
+
+.activity-create-step-intro-text > p {
+  margin-top: 0;
+}
+
+/* Schedule step: one quiet line that explains how the next step uses the dates. */
+.activity-create-flow-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: -6px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.activity-create-flow-note > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ui-accent);
+}
+
+/* Venue step: read-only schedule context that the hall selection hangs off.
+   Title row = icon · 「举办日程 · 共 N 天」 · 「修改日程」 (flush right); day chips sit underneath. */
+.activity-create-context {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 8px 12px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+
+.activity-create-context-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-create-context-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+}
+
+.activity-create-context-head > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.activity-create-context-edit {
+  flex: none;
+  min-height: 36px;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+/* Chips align under the title text (icon 28px + gap 8px). */
+.activity-create-context-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 0 36px;
+  list-style: none;
+}
+
+.activity-create-context-days li {
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  line-height: 1.8;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .activity-create-context-edit { min-height: 40px; }
+}
+
+/* Same breakpoint where activity-management.css shrinks the step icon to 24px. */
+@media (max-width: 640px) {
+  .activity-create-step-intro-head { min-height: 24px; }
+}
+
+@media (max-width: 480px) {
+  .activity-create-context-days li {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

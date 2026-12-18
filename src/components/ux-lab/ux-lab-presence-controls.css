@@ -1,0 +1,85 @@
+/* ソクバイ UX Lab · teammate presence prototype — settings card: step-5 steppers, stepped meter,
+   one-tap presets, zoom, marker size and outline swatches. Colors come only from --ui-* tokens or oklch(). */
+
+.ux-pl-field { display: grid; gap: 8px; min-width: 0; }
+.ux-pl-field + .ux-pl-field { padding-top: 12px; border-top: 1px solid var(--ui-border-hairline); }
+.ux-pl-field-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; min-width: 0; }
+.ux-pl-field-head label, .ux-pl-field-label { font-size: 12.5px; font-weight: 600; color: var(--ui-ink-secondary); }
+.ux-pl-field-label { display: flex; align-items: baseline; gap: 8px; }
+.ux-pl-field-value { font-weight: 500; color: var(--ui-ink-muted); }
+.ux-pl-field-head output { font-size: 12.5px; font-weight: 650; color: var(--ui-ink); }
+.ux-pl-field-cue, .ux-pl-field-note { font-size: 11.5px; color: var(--ui-ink-muted); }
+
+.ux-pl-range { width: 100%; min-width: 0; height: 28px; margin: 0; accent-color: var(--ui-accent); cursor: pointer; }
+
+/* ---------- Step-5 stepper: [ − ] value [ + ] joined like a printed tally box ---------- */
+.ux-pl-stepper {
+  --pl-r-inner: calc(var(--ui-r-md) - 1px);
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; min-height: 42px; min-width: 0;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest); box-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color);
+}
+.ux-pl-step-btn {
+  display: grid; place-items: center; padding: 0; border: 0;
+  background: var(--ui-surface-low); color: var(--ui-ink); cursor: pointer;
+  touch-action: manipulation; -webkit-user-select: none; user-select: none;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.ux-pl-step-btn:first-child { border-right: 1px solid var(--ui-border-hairline); border-radius: var(--pl-r-inner) 0 0 var(--pl-r-inner); }
+.ux-pl-step-btn:last-child { border-left: 1px solid var(--ui-border-hairline); border-radius: 0 var(--pl-r-inner) var(--pl-r-inner) 0; }
+.ux-pl-step-btn > svg { transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.ux-pl-step-btn:hover:not([aria-disabled='true']) { background: var(--ui-surface-high); }
+.ux-pl-step-btn:active:not([aria-disabled='true']) { background: var(--ui-surface-highest); }
+.ux-pl-step-btn:active:not([aria-disabled='true']) > svg { transform: scale(0.86); }
+.ux-pl-step-btn[aria-disabled='true'] { background: var(--ui-surface-lowest); color: var(--ui-ink-subtle); opacity: 0.6; cursor: not-allowed; }
+.ux-pl-step-btn:focus-visible { outline-offset: -3px; }
+.ux-pl-stepper-value {
+  display: grid; place-items: center; min-width: 0; padding: 0 8px;
+  color: var(--ui-ink); font-size: 17px; font-weight: 700; line-height: 1; letter-spacing: 0.01em; white-space: nowrap;
+}
+
+/* Stepped meter: one segment per 5-unit step, inked from the minimum up to the current value. */
+.ux-pl-meter {
+  --pl-seg: calc(100% / var(--pl-steps, 10));
+  display: block; height: 6px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--ui-accent) var(--pl-fill, 0%), var(--ui-surface-highest) var(--pl-fill, 0%));
+  -webkit-mask: repeating-linear-gradient(90deg, transparent 0 1px, black 1px calc(var(--pl-seg) - 1px), transparent calc(var(--pl-seg) - 1px) var(--pl-seg));
+  mask: repeating-linear-gradient(90deg, transparent 0 1px, black 1px calc(var(--pl-seg) - 1px), transparent calc(var(--pl-seg) - 1px) var(--pl-seg));
+}
+
+.ux-pl-presets { display: flex; gap: 6px; min-width: 0; }
+.ux-pl-preset {
+  flex: 1 1 0; min-width: 0; min-height: 32px; padding: 0 4px;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm); background: transparent;
+  color: var(--ui-ink-muted); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer; touch-action: manipulation;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.ux-pl-preset:hover { border-color: var(--ui-border-strong); color: var(--ui-ink); }
+.ux-pl-preset[aria-pressed='true'] { border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+
+/* ---------- Marker size & outline ---------- */
+.ux-pl-size { justify-self: start; }
+.ux-pl-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.ux-pl-swatch {
+  position: relative; width: 32px; height: 32px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1px solid var(--ui-border-subtle); background: var(--ui-surface-lowest);
+}
+.ux-pl-swatch::after {
+  content: ''; position: absolute; inset: 7px; border-radius: 50%;
+  border: 3px solid var(--pl-swatch, transparent);
+}
+.ux-pl-swatch[data-presence-outline='none']::after {
+  border: 0;
+  background: linear-gradient(135deg, transparent calc(50% - 1px), var(--ui-danger-fg) calc(50% - 1px), var(--ui-danger-fg) calc(50% + 1px), transparent calc(50% + 1px));
+}
+.ux-pl-swatch[aria-pressed='true'] { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent-ring); }
+
+/* ---------- Touch: >= 40px targets; swatches settle into a tidy 4 × 2 grid ---------- */
+@media (pointer: coarse) {
+  .ux-pl-stepper { grid-template-columns: 52px minmax(0, 1fr) 52px; min-height: 46px; }
+  .ux-pl-preset, .ux-pl-size > button { min-height: 40px; }
+  .ux-pl-swatches { display: grid; grid-template-columns: repeat(4, 40px); gap: 10px 12px; }
+  .ux-pl-swatch { width: 40px; height: 40px; }
+  .ux-pl-swatch::after { inset: 10px; }
+}

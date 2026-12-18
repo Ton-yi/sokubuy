@@ -1,0 +1,148 @@
+/* ソクバイ UX Lab · teammate presence prototype — layout, sticky live preview, simulation strip
+   and the map list. Colors come only from --ui-* tokens or oklch(). */
+
+.ux-pl { display: grid; gap: 14px; min-width: 0; }
+.ux-pl-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; }
+.ux-pl-head-text { display: grid; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.ux-pl-head h2 { font-size: 16px; font-weight: 700; }
+.ux-pl-head p { font-size: 12.5px; color: var(--ui-ink-muted); max-width: 70ch; }
+
+/* ---------- Legend ---------- */
+.ux-pl-legend {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none;
+  font-size: 12px; color: var(--ui-ink-muted);
+}
+.ux-pl-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ux-pl-legend-swatch { width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--ui-border-subtle); }
+.ux-pl-legend-swatch[data-booth-legend='bought'] { background: oklch(0.9 0.045 150); border-color: oklch(0.72 0.06 150); }
+.ux-pl-legend-swatch[data-booth-legend='todo'] { background: oklch(0.93 0.055 80); border-color: oklch(0.78 0.07 75); }
+.ux-pl-legend-swatch[data-booth-legend='overlap'] {
+  width: 18px; border: 0; border-radius: 999px;
+  background:
+    radial-gradient(circle at 30% 50%, oklch(0.72 0.085 18) 0 4px, transparent 4.5px),
+    radial-gradient(circle at 70% 50%, oklch(0.72 0.085 210) 0 4px, transparent 4.5px);
+}
+
+/* ---------- Layout ----------
+   Never put overflow clipping on .ux-pl, .ux-pl-layout or the preview card: any clipping
+   ancestor becomes the sticky scroll box and the preview stops following the page. */
+.ux-pl-layout { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ux-pl-side { display: grid; gap: 12px; min-width: 0; align-content: start; }
+
+/* ---------- Sticky live preview (phones & tablets < 1100px: pinned above the settings) ---------- */
+.ux-pl-preview {
+  position: sticky; top: calc(var(--ux-sticky-top, 0px) + 8px); z-index: 20;
+  display: grid; min-width: 0;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-lg);
+  background: var(--ui-card-bg); box-shadow: var(--ui-popup-shadow);
+}
+/* Paper band over the 8px gap above the pinned card, so scrolled settings never peek through. */
+.ux-pl-preview::before {
+  content: ''; position: absolute; left: -12px; right: -12px; bottom: calc(100% + 1px); height: 8px;
+  background: var(--ui-canvas); pointer-events: none;
+}
+.ux-pl-preview .ux-pc-viewport { aspect-ratio: 16 / 9; max-height: min(205px, 34dvh); }
+
+@media (max-width: 1099px) {
+  /* The scheme caption is redundant while pinned (the section heading names it); keep it for AT only. */
+  .ux-pl-preview .ux-pc-caption {
+    position: absolute; width: 1px; height: 1px; padding: 0; border: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+
+/* ---------- Desktop >= 1100px: preview pinned beside the settings column ---------- */
+@media (min-width: 1100px) {
+  .ux-pl-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; gap: 16px; }
+  .ux-pl-preview { top: calc(var(--ux-sticky-top, 0px) + 12px); z-index: 5; box-shadow: var(--ui-card-shadow); }
+  .ux-pl-preview::before { content: none; }
+  .ux-pl-preview .ux-pc-viewport {
+    aspect-ratio: 16 / 10; min-height: 280px;
+    max-height: min(600px, calc(100dvh - var(--ux-sticky-top, 0px) - 200px));
+  }
+}
+
+/* ---------- Live simulation strip (attached under the pinned map) ---------- */
+.ux-pl-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0;
+  padding: 8px 10px; border-top: 1px solid var(--ui-border-hairline);
+}
+.ux-pl-strip-time { display: flex; align-items: center; gap: 6px; flex: 1 1 250px; min-width: 0; }
+.ux-pl-strip-time .ux-pl-range { flex: 1 1 auto; height: 32px; }
+.ux-pl-strip-value {
+  flex: none; min-width: 3.6em; text-align: right;
+  font-size: 12.5px; font-weight: 650; color: var(--ui-ink);
+}
+.ux-pl-strip-view { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.ux-pl-strip .ux-btn { min-height: 36px; font-size: 12.5px; }
+.ux-pl-strip .ux-btn--icon { width: 36px; min-width: 36px; }
+.ux-pl-strip .ux-pl-speed { padding: 2px; }
+.ux-pl-speed > button { min-height: 30px; padding: 0 10px; font-size: 12px; }
+.ux-pl-zoom-toggle { padding: 0 11px; }
+.ux-pl-strip-zoom { min-width: 3.3em; font-size: 12px; font-weight: 650; color: var(--ui-ink-secondary); }
+@media (pointer: coarse) {
+  .ux-pl-strip .ux-btn { min-height: 40px; }
+  .ux-pl-strip .ux-btn--icon { width: 40px; min-width: 40px; }
+  .ux-pl-speed > button { min-height: 40px; }
+}
+
+/* ---------- Side panels ---------- */
+.ux-pl-panel {
+  display: grid; gap: 12px; min-width: 0; padding: 14px;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-lg);
+  background: var(--ui-card-bg); box-shadow: var(--ui-card-shadow);
+}
+.ux-pl-panel-title { font-size: 13.5px; font-weight: 700; }
+.ux-pl-panel-caption { margin-top: -6px; font-size: 12px; color: var(--ui-ink-muted); }
+
+/* ---------- Map & route picker ---------- */
+.ux-pml-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ux-pml-item {
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest); overflow: hidden;
+}
+.ux-pml-item[data-selected='true'] { border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); }
+.ux-pml-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px 4px 4px; }
+.ux-pml-pick {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; min-height: 44px;
+  padding: 4px 8px; border: 0; border-radius: calc(var(--ui-r-md) - 3px);
+  background: transparent; color: var(--ui-ink-secondary); text-align: left; cursor: pointer;
+}
+.ux-pml-pick:hover { background: var(--ui-surface-low); }
+.ux-pml-name { display: grid; min-width: 0; line-height: 1.3; }
+.ux-pml-name strong { font-size: 13px; font-weight: 650; color: var(--ui-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ux-pml-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 11px; color: var(--ui-ink-muted); }
+.ux-pml-current { color: var(--ui-accent-soft-fg); font-weight: 650; }
+.ux-pml-empty { flex: none; padding: 0 8px; font-size: 11.5px; color: var(--ui-ink-subtle); }
+
+.ux-pml-stack {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 40px; padding: 0 6px 0 8px;
+  border: 1px solid transparent; border-radius: var(--ui-r-pill); background: transparent; cursor: pointer;
+  color: var(--ui-ink-muted);
+}
+.ux-pml-stack:hover { border-color: var(--ui-border-subtle); background: var(--ui-surface-low); }
+.ux-pml-stack[aria-expanded='true'] { border-color: var(--ui-border-subtle); background: var(--ui-surface-high); }
+.ux-pml-avatars { display: inline-flex; align-items: center; }
+.ux-pml-avatar, .ux-pml-more {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  box-shadow: 0 0 0 2px var(--ui-card-bg);
+}
+.ux-pml-avatars > * + * { margin-left: -7px; }
+.ux-pml-avatar { background: oklch(0.72 0.085 var(--pm-hue)); color: oklch(0.99 0.005 var(--pm-hue)); }
+.ux-pml-more { min-width: 24px; width: auto; padding: 0 6px; border-radius: 999px; background: var(--ui-surface-highest); color: var(--ui-ink-secondary); font-size: 10.5px; }
+.ux-pml-chevron { transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.ux-pml-stack[aria-expanded='true'] .ux-pml-chevron { transform: rotate(180deg); }
+
+.ux-pml-members { border-top: 1px solid var(--ui-border-hairline); background: var(--ui-card-bg); }
+.ux-pml-members[hidden] { display: none; }
+.ux-pml-members ul { display: grid; gap: 2px; margin: 0; padding: 6px; list-style: none; max-height: 240px; overflow-y: auto; }
+.ux-pml-member {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  min-height: 34px; padding: 3px 6px; border-radius: var(--ui-r-sm); font-size: 12.5px;
+}
+.ux-pml-member:hover { background: var(--ui-surface-low); }
+.ux-pml-member .ux-pml-avatar { width: 22px; height: 22px; box-shadow: none; }
+.ux-pml-member-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ux-pml-member-booth { font-size: 12px; color: var(--ui-ink-secondary); }
+.ux-pml-member-ago { font-size: 11.5px; color: var(--ui-ink-muted); min-width: 4.5em; text-align: right; }

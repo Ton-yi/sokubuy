@@ -1,4 +1,7 @@
+import { UX_LAB_PRESENCE_MESSAGES_ZH } from './i18n-presence-zh.ts';
+
 export const UX_LAB_MESSAGES_ZH = {
+  ...UX_LAB_PRESENCE_MESSAGES_ZH,
   'lab.badge': 'UX 原型沙盒',
   'lab.title': 'ソクバイ D1 · D2 真机选型实验台',
   'lab.subtitle': '免登录独立沙盒 · 即时切换方案与视角，不影响正式业务目录',

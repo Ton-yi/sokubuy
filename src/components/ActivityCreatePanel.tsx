@@ -98,6 +98,7 @@ import {
   TabsTrigger,
 } from '../ui/index.ts';
 import './activity-management.css';
+import './activity-create-venue-step.css';
 
 export interface ActivityCreatePanelProps {
   open: boolean;
@@ -216,10 +217,13 @@ function StepIntro({ step, aside }: { step: ActivityCreateStepId; aside?: ReactN
     <div className="activity-create-step-intro">
       <span className="activity-create-step-intro-icon" aria-hidden="true"><Icon size={15} /></span>
       <div className="activity-create-step-intro-text">
-        <h3>{meta.label}</h3>
+        {/* Title row: the heading and an optional status pill share one line, even on 360px phones. */}
+        <div className="activity-create-step-intro-head">
+          <h3>{meta.label}</h3>
+          {aside && <div className="activity-create-step-intro-aside">{aside}</div>}
+        </div>
         <p>{STEP_HINTS[step]}</p>
       </div>
-      {aside && <div className="activity-create-step-intro-aside">{aside}</div>}
     </div>
   );
 }
@@ -999,6 +1003,11 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                     </div>
                   </div>
 
+                  <p className="activity-create-flow-note">
+                    <ArrowRight size={12} aria-hidden="true" />
+                    先确定举办日；下一步「会场与展厅」会按这里的日期分别选择展厅。
+                  </p>
+
                   <div className="activity-schedule-list" data-times={timesEnabled ? 'on' : 'off'}>
                     {timesEnabled && (
                       <div className="activity-schedule-head" aria-hidden="true">
@@ -1088,6 +1097,24 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                     </span>
                   )} />
                   {showIssues('locations') && <StepIssues messages={evaluation.stepIssues.locations} />}
+                  {validEventDates(dates) && (
+                    <div className="activity-create-context" role="group" aria-label="已确定的举办日程">
+                      {/* Title row keeps 「修改日程」 on the right of 「举办日程」 at every width. */}
+                      <div className="activity-create-context-head">
+                        <span className="activity-create-context-icon" aria-hidden="true"><CalendarClock size={14} /></span>
+                        <strong className="ui-num">举办日程 · 共 {scheduleSummary.dayCount} 天</strong>
+                        <Button variant="ghost" size="sm" scene="crisp" className="activity-create-context-edit"
+                          onClick={() => goToStep('schedule')}>
+                          <Pencil size={12} aria-hidden="true" />修改日程
+                        </Button>
+                      </div>
+                      <ul className="activity-create-context-days">
+                        {scheduleSummary.days.map(day => (
+                          <li key={day.dayNumber} className="ui-num">第 {day.dayNumber} 天 · {day.date}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {!validEventDates(dates) && (
                     <div className="activity-create-inline-note" data-tone="warn">
                       <Info size={14} aria-hidden="true" />
