@@ -9,6 +9,7 @@ import { AppearanceSwitcher } from '../../ui/index.ts';
 import { LanguageSwitcher } from '../LanguageSwitcher.tsx';
 import { D1Workbench } from './D1Workbench.tsx';
 import { D2Workbench } from './D2Workbench.tsx';
+import { PresenceWorkbench } from './PresenceWorkbench.tsx';
 import { collectTeamMediaUrls, revokeMediaUrl, sweepMediaUrls } from './d2-media.ts';
 import type { D1NoteDraft, D1ViewMode } from './d1-model.ts';
 import { useUxLabI18n } from './i18n.ts';
@@ -61,7 +62,7 @@ function syncHash(tab: UxLabTab, teamId: string | null, locale: string) {
 export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTeamId = null }: UxLabPageProps) {
   const { t, locale } = useUxLabI18n();
   const [data, setData] = useState(createUxLabInitialState);
-  const [tab, setTab] = useState<UxLabTab>(initialTab === 'd2' ? 'd2' : 'd1');
+  const [tab, setTab] = useState<UxLabTab>(initialTab === 'd2' || initialTab === 'presence' ? initialTab : 'd1');
   const [teamId, setTeamId] = useState<string | null>(() => resolveTeamId(data.teams, initialTeamId));
   const [viewMode, setViewMode] = useState<D1ViewMode>('grid');
   const [epoch, setEpoch] = useState(0);
@@ -147,6 +148,9 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTea
           <button type="button" className="ux-lab-tab" aria-pressed={tab === 'd2'} onClick={() => setTab('d2')}>
             {t('lab.tab.d2')}
           </button>
+          <button type="button" className="ux-lab-tab" aria-pressed={tab === 'presence'} onClick={() => setTab('presence')}>
+            {t('lab.tab.presence')}
+          </button>
         </nav>
         <div className="ux-lab-tools">
           <LanguageSwitcher compact />
@@ -179,6 +183,8 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTea
             onViewModeChange={setViewMode}
             onToast={showToast}
           />
+        ) : tab === 'presence' ? (
+          <PresenceWorkbench key={`presence-${epoch}`} />
         ) : (
           <D2Workbench
             key={`d2-${epoch}`}

@@ -1,6 +1,8 @@
 import type { UxLabMessageKey } from './i18n-zh.ts';
+import { UX_LAB_PRESENCE_MESSAGES_JA } from './i18n-presence-ja.ts';
 
 export const UX_LAB_MESSAGES_JA: Record<UxLabMessageKey, string> = {
+  ...UX_LAB_PRESENCE_MESSAGES_JA,
   'lab.badge': 'UX プロトタイプ',
   'lab.title': 'ソクバイ D1・D2 実機検証ラボ',
   'lab.subtitle': 'ログイン不要の独立サンドボックス・本番ディレクトリに影響せず操作感を比較',

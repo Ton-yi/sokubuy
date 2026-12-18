@@ -98,6 +98,7 @@ import {
   TabsTrigger,
 } from '../ui/index.ts';
 import './activity-management.css';
+import './activity-create-venue-step.css';
 
 export interface ActivityCreatePanelProps {
   open: boolean;
@@ -999,6 +1000,11 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                     </div>
                   </div>
 
+                  <p className="activity-create-flow-note">
+                    <ArrowRight size={12} aria-hidden="true" />
+                    先确定举办日；下一步「会场与展厅」会按这里的日期分别选择展厅。
+                  </p>
+
                   <div className="activity-schedule-list" data-times={timesEnabled ? 'on' : 'off'}>
                     {timesEnabled && (
                       <div className="activity-schedule-head" aria-hidden="true">
@@ -1088,6 +1094,23 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                     </span>
                   )} />
                   {showIssues('locations') && <StepIssues messages={evaluation.stepIssues.locations} />}
+                  {validEventDates(dates) && (
+                    <div className="activity-create-context" role="group" aria-label="已确定的举办日程">
+                      <span className="activity-create-context-icon" aria-hidden="true"><CalendarClock size={14} /></span>
+                      <div className="activity-create-context-text">
+                        <strong className="ui-num">举办日程 · 共 {scheduleSummary.dayCount} 天</strong>
+                        <ul className="activity-create-context-days">
+                          {scheduleSummary.days.map(day => (
+                            <li key={day.dayNumber} className="ui-num">第 {day.dayNumber} 天 · {day.date}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <Button variant="ghost" size="sm" scene="crisp" className="activity-create-context-edit"
+                        onClick={() => goToStep('schedule')}>
+                        <Pencil size={12} aria-hidden="true" />修改日程
+                      </Button>
+                    </div>
+                  )}
                   {!validEventDates(dates) && (
                     <div className="activity-create-inline-note" data-tone="warn">
                       <Info size={14} aria-hidden="true" />

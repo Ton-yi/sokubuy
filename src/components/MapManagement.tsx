@@ -18,6 +18,7 @@ import { LazyMapGeometryPreview, MapGeometryPreview } from './MapGeometryPreview
 import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from './TeamLibrarySaveModePanel.tsx';
 import type { TemplateLocation } from './TemplateVenuePicker.tsx';
 import './map-management.css';
+import './map-template-ux-refine.css';
 
 export { MapGeometryPreview };
 
@@ -255,7 +256,8 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
         {uses && <small className={`map-management-template-live${usesStale ? ' is-stale' : ''}`}>{uses}</small>}
       </span>
     </button>
-    <div className={`map-management-template-actions${compact ? ' is-single-row' : ''}`}>
+    {/* `map-ux-actions` is the shared action-bar hook; Wave 6 buttons go into a `.map-ux-actions-extra` group here. */}
+    <div className={`map-management-template-actions${compact ? ' is-single-row' : ''} map-ux-actions`}>
       {compact
         ? <button type="button" className="map-management-icon map-management-template-preview-icon" disabled={blocked}
             onClick={onPreview} aria-label={`预览 ${template.file.name}`} title="预览">
@@ -1165,6 +1167,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             {(activityView ? onAttachVenue : onCreateVenue) && <button className="map-management-icon" type="button" aria-label={activityView ? '添加会场到活动' : '新增会场'} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-venue' : 'venue' })}><Plus size={17} /></button>}
           </div>
+          <div className="map-ux-actions-extra" data-map-ux-slot="venue-order" />
         </div>
         <div className="map-management-navigation-list">{shownVenues.map(venue => {
           const venueHallCount = shownHalls.filter(hall => hall.venue_id === venue.id).length;
@@ -1201,6 +1204,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               aria-label={activityView ? `添加${selectedVenueDetails.name}的展厅到活动` : `为${selectedVenueDetails.name}新增展厅`} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-hall' : 'hall', venue: selectedVenueDetails })}><Plus size={17} /></button>}
           </div>
+          <div className="map-ux-actions-extra" data-map-ux-slot="hall-order" />
         </div>
         {showUnassigned ? <p className="map-management-empty-copy">{canEdit && onAssignTemplateHall
           ? '这些模板尚未关联展厅，可直接在卡片上点击「分配到展厅…」，或在编辑器顶栏选择归属展厅。'
@@ -1228,7 +1232,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           })}</div>
           {selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">这个会场尚未添加展厅。</p>}
           {hallFeedback && <RemovalFeedback id={hallRemovalHintId} reason={hallFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
-          {activityView && selectedConfiguration && <div className="map-management-hall-actions">
+          {activityView && selectedConfiguration && <div className="map-management-hall-actions map-ux-actions">
             {selectedConfiguration.published && onViewActivityMap && <button className="map-management-link is-lead" type="button" disabled={blocked}
               onClick={() => void act(() => onViewActivityMap(selectedConfiguration.published!))}><Eye size={14} />查看活动地图</button>}
             {selectedConfiguration.published && canEditActivity && onEditActivityMap && selectedHall &&
@@ -1280,7 +1284,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             {!activityView && !showUnassigned && selectedVenueDetails?.address?.trim() && <p className="map-management-heading-address">
               <MapPin size={12} aria-hidden="true" />{selectedVenueDetails.address.trim()}</p>}
           </div>
-          <div className="map-management-actions">
+          <div className="map-management-actions map-ux-actions">
             {!activityView && canEdit && onImportTemplate && <button className="map-management-button map-management-import" type="button"
               disabled={mutationDisabled} title="导入 .zip / .json 地图模板"
               onClick={() => { if (!mutationDisabled) onImportTemplate(showUnassigned ? undefined : selectedHall); }}>
@@ -1296,6 +1300,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <button className="map-management-icon" type="button" aria-label="打开团队地图模板一览" title="从团队模板库选择" disabled={blocked}
                 onClick={() => openModal({ kind: 'pick-template', hall: selectedCatalogueHall })}><Plus size={17} /></button>}
           </div>
+          <div className="map-ux-actions-extra" data-map-ux-slot="apply-preferences" />
         </div>
         {!showUnassigned && selectedHall && renderBackgroundLibrary?.(selectedHall, blocked, activityView, setAuxiliaryBusy)}
         {activityView && selectedHall ? (() => {
@@ -1315,7 +1320,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <p className="map-management-legacy-live-note">
                 这是早期发布的活动地图。点击「编辑活动地图」将自动转为本活动独立模板，不改动团队模板库。
               </p>
-              <div className="map-management-legacy-live-actions">
+              <div className="map-management-legacy-live-actions map-ux-actions">
                 {onViewActivityMap && <button type="button" className="map-management-link" disabled={blocked}
                   onClick={() => void act(() => onViewActivityMap(published))}><Eye size={14} aria-hidden="true" />查看活动地图</button>}
                 {canEditActivity && onEditActivityMap && <button type="button" className="map-management-link" disabled={activityMutationDisabled}

@@ -1,0 +1,100 @@
+/* ==========================================================================
+   Activity create wizard · 日程 → 会场与展厅 hierarchy helpers
+   (The venue / hall picker itself lives in activity-location-fields.css.)
+   ========================================================================== */
+
+/* Schedule step: one quiet line that explains how the next step uses the dates. */
+.activity-create-flow-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: -6px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.activity-create-flow-note > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ui-accent);
+}
+
+/* Venue step: read-only schedule context that the hall selection hangs off. */
+.activity-create-context {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+
+.activity-create-context-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+}
+
+.activity-create-context-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.activity-create-context-text strong {
+  color: var(--ui-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.activity-create-context-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-create-context-days li {
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  line-height: 1.8;
+  white-space: nowrap;
+}
+
+.activity-create-context-edit {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .activity-create-context {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 10px 12px;
+  }
+
+  .activity-create-context-edit {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+
+  .activity-create-context-days li {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

@@ -1,6 +1,6 @@
 import type { SupportedLocale } from '../i18n/index.ts';
 
-export type UxLabTab = 'd1' | 'd2';
+export type UxLabTab = 'd1' | 'd2' | 'presence';
 export type D1Scheme = 'a' | 'b' | 'c';
 
 export interface UxLabHashState {
@@ -10,7 +10,7 @@ export interface UxLabHashState {
   teamId: string | null;
 }
 
-const VALID_TABS: readonly UxLabTab[] = ['d1', 'd2'];
+const VALID_TABS: readonly UxLabTab[] = ['d1', 'd2', 'presence'];
 const VALID_SCHEMES: readonly D1Scheme[] = ['a', 'b', 'c'];
 
 /**

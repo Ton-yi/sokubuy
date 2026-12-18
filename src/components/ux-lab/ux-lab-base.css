@@ -42,7 +42,7 @@
 .ux-lab-brand-text span { font-size: 11px; color: var(--ui-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ux-lab-tools { display: flex; align-items: center; gap: 6px; }
 .ux-lab .ux-lab-tools .language-switcher__option { min-height: 34px; }
-.ux-lab-tabs { order: 3; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; padding: 3px; border-radius: var(--ui-r-md); background: var(--ui-seg-bg); border: var(--ui-seg-border); }
+.ux-lab-tabs { order: 3; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; width: 100%; padding: 3px; border-radius: var(--ui-r-md); background: var(--ui-seg-bg); border: var(--ui-seg-border); }
 .ux-lab-tab {
   min-height: 38px; padding: 0 12px; border: 0; border-radius: calc(var(--ui-r-md) - 3px);
   background: transparent; color: var(--ui-ink-muted); font-size: 13px; font-weight: 600; cursor: pointer;
@@ -59,12 +59,13 @@
 @media (max-width: 1099px) { .ux-lab-tools .ux-btn-label-wide { display: none; } }
 @media (max-width: 639px) {
   .ux-lab-brand-text span, .ux-btn-label-wide { display: none; }
+  .ux-lab-tab { padding: 0 6px; font-size: 12px; } /* 3 tabs share a 360px phone row */
   .ux-lab .ux-input { font-size: 16px; } /* avoid iOS focus zoom */
 }
 @media (min-width: 900px) {
   .ux-lab { --ux-sticky-top: 64px; }
   .ux-lab-topbar { position: sticky; top: 0; min-height: 64px; padding: 10px 24px; gap: 12px; }
-  .ux-lab-tabs { order: 0; width: auto; grid-template-columns: auto auto; }
+  .ux-lab-tabs { order: 0; width: auto; grid-template-columns: auto auto auto; }
   .ux-lab-main { padding: 22px 24px 120px; }
   .ux-lab-hero h1 { font-size: 21px; }
 }
