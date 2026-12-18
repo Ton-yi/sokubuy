@@ -856,4 +856,70 @@ test('V2: CORS fetch fallback resolves HTTPS image bytes for desktop copy and mo
     downloadBlob: () => true,
   });
   assert.deepEqual(unavailable, { ok: false, reason: 'image-unavailable' });
+
+  // Codex P2 regressions:
+  // 1) Web Share must probe canShare({ files }) WITHOUT title, and fall back when canShare is absent.
+  const canShareProbes: ShareData[] = [];
+  let shareCalled = false;
+  const noCanShareDownloads: string[] = [];
+  const noCanShare = await clip.saveFieldImageToAlbum({
+    blob: jpegBlob,
+    label: '标题测试',
+    share: async () => { shareCalled = true; },
+    canShare: undefined,
+    downloadBlob: (_blob, filename) => { noCanShareDownloads.push(filename); return true; },
+  });
+  assert.deepEqual(noCanShare, { ok: true, outcome: 'downloaded' });
+  assert.equal(shareCalled, false, 'must not call share() without canShare({ files }) confirmation');
+  assert.deepEqual(noCanShareDownloads, ['标题测试.jpg']);
+
+  await clip.saveFieldImageToAlbum({
+    blob: jpegBlob,
+    label: '仅测文件分享',
+    canShare: data => { if (data) canShareProbes.push(data); return false; },
+    share: async () => { throw new Error('must not share when canShare returns false'); },
+    downloadBlob: () => true,
+  });
+  assert.equal(canShareProbes.length, 1);
+  assert.equal(canShareProbes[0].title, undefined, 'canShare probe must not include title');
+  assert.equal(canShareProbes[0].files?.length, 1);
+
+  // 2) Generic application/octet-stream JPEG bytes sniff to image/jpeg + .jpg instead of mismatched .png.
+  const genericJpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])], { type: 'application/octet-stream' });
+  const sniffedDownloads: Array<{ name: string; type: string }> = [];
+  await clip.saveFieldImageToAlbum({
+    blob: genericJpeg,
+    label: '神秘二进制图',
+    canShare: () => false,
+    downloadBlob: (blob, filename) => { sniffedDownloads.push({ name: filename, type: blob.type }); return true; },
+  });
+  assert.deepEqual(sniffedDownloads, [{ name: '神秘二进制图.jpg', type: 'image/jpeg' }]);
+
+  // 3) Menu freezes its input layout on open (hybrid mouse -> touch press keeps original action).
+  const menuMod = await server.ssrLoadModule('/src/components/image-viewer/ViewerContextMenu.tsx') as {
+    default: Loose;
+    viewportPointToFrame: (frame: HTMLElement | null, turn: number, x: number, y: number) => { x: number; y: number };
+  };
+  const frozenMouseHtml = render(menuMod.default, {
+    menu: { imageId: 'img-1', x: 100, y: 100, anchor: 'button', input: 'mouse' },
+    menuRef: { current: null },
+    input: 'touch',
+    canCopyImage: true,
+    canSaveImage: true,
+    canCopyUrl: true,
+    onCopyImage: noop,
+    onSaveImage: noop,
+    onCopyUrl: noop,
+    onOpenHelp: noop,
+    onDismiss: noop,
+  });
+  assert.deepEqual(elements(frozenMouseHtml, /^<button\b[^>]*role="menuitem"/).map(textOf), ['复制图片', '复制图片 URL']);
+
+  // 4) Rotated orientation frame coordinate mapping maps screen (20, 780) back to local (780, 380) at turn=1.
+  const fakeFrame = {
+    clientWidth: 800,
+    clientHeight: 400,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 800 }),
+  } as unknown as HTMLElement;
+  assert.deepEqual(menuMod.viewportPointToFrame(fakeFrame, 1, 20, 780), { x: 780, y: 380 });
 });

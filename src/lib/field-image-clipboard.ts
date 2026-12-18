@@ -31,6 +31,45 @@ const MIME_EXTENSIONS: Record<string, string> = {
   'image/avif': 'avif',
 };
 
+/** Sniff common image container magic bytes when a response omits or masks Content-Type. */
+export function detectImageMimeFromBytes(bytes: Uint8Array): string | undefined {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return 'image/png';
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+  if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (brand === 'avif' || brand === 'avis') return 'image/avif';
+  }
+  return undefined;
+}
+
+async function normalizeImageBlobForSave(
+  blob: Blob,
+  convertToPng: (source: Blob) => Promise<Blob>,
+): Promise<Blob | null> {
+  const declared = blob.type.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (declared && declared in MIME_EXTENSIONS) {
+    const canonical = declared === 'image/jpg' ? 'image/jpeg' : declared;
+    return blob.type === canonical ? blob : new Blob([blob], { type: canonical });
+  }
+  try {
+    const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    const detected = detectImageMimeFromBytes(head);
+    if (detected) return new Blob([blob], { type: detected });
+  } catch {
+    // Fall through to PNG transcode if header bytes cannot be read.
+  }
+  try {
+    return await convertToPng(blob);
+  } catch {
+    return null;
+  }
+}
+
 /** Build a safe filename with an extension matching the blob MIME type. */
 export function buildImageSaveFilename(label?: string, mimeType?: string): string {
   const normalizedMime = mimeType?.split(';')[0]?.trim().toLowerCase() ?? '';
@@ -318,19 +357,23 @@ export async function saveFieldImageToAlbum(options: {
   label?: string;
   fetchBlob?: () => Promise<Blob | null>;
   capturePng?: () => Promise<Blob | null>;
+  convertToPng?: (blob: Blob) => Promise<Blob>;
   share?: (data: ShareData) => Promise<void>;
   canShare?: (data?: ShareData) => boolean;
   downloadBlob?: (blob: Blob, filename: string) => boolean;
 }): Promise<FieldImageSaveResult> {
-  let blob = options.blob && options.blob.size > 0 ? options.blob : null;
-  if (!blob && options.fetchBlob) {
-    try { blob = await options.fetchBlob(); }
-    catch { blob = null; }
+  let rawBlob = options.blob && options.blob.size > 0 ? options.blob : null;
+  if (!rawBlob && options.fetchBlob) {
+    try { rawBlob = await options.fetchBlob(); }
+    catch { rawBlob = null; }
   }
-  if (!blob && options.capturePng) {
-    try { blob = await options.capturePng(); }
-    catch { blob = null; }
+  if (!rawBlob && options.capturePng) {
+    try { rawBlob = await options.capturePng(); }
+    catch { rawBlob = null; }
   }
+  if (!rawBlob || !(rawBlob.size > 0)) return { ok: false, reason: 'image-unavailable' };
+
+  const blob = await normalizeImageBlobForSave(rawBlob, options.convertToPng ?? convertBlobToPng);
   if (!blob || !(blob.size > 0)) return { ok: false, reason: 'image-unavailable' };
 
   const filename = buildImageSaveFilename(options.label, blob.type);
@@ -339,15 +382,15 @@ export async function saveFieldImageToAlbum(options: {
   const canShareFn = options.canShare
     ?? (typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' ? data => navigator.canShare(data) : undefined);
 
-  if (shareFn && typeof File === 'function') {
+  // Only invoke Web Share when `canShare({ files })` explicitly confirms file-sharing support;
+  // probing with `title` or omitting `canShare` can open a text-only share sheet on browsers without file share.
+  if (shareFn && canShareFn && typeof File === 'function') {
     const file = new File([blob], filename, { type: blob.type || 'image/png' });
-    const shareData: ShareData = { files: [file], ...(options.label?.trim() ? { title: options.label.trim() } : {}) };
-    let shareSupported = true;
-    if (canShareFn) {
-      try { shareSupported = canShareFn(shareData); }
-      catch { shareSupported = false; }
-    }
+    let shareSupported = false;
+    try { shareSupported = canShareFn({ files: [file] }); }
+    catch { shareSupported = false; }
     if (shareSupported) {
+      const shareData: ShareData = { files: [file], ...(options.label?.trim() ? { title: options.label.trim() } : {}) };
       try {
         await shareFn(shareData);
         return { ok: true, outcome: 'shared' };

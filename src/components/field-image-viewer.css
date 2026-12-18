@@ -85,7 +85,7 @@
 }
 
 .field-image-viewer__context-menu {
-  position: fixed; left: 0; top: 0; z-index: 4;
+  position: absolute; left: 0; top: 0; z-index: 4;
   display: grid; min-width: 184px; max-width: min(280px, calc(100vw - 20px)); padding: 5px;
   border: 1px solid var(--image-viewer-edge); border-radius: 12px;
   background: var(--image-viewer-panel); color: var(--image-viewer-ink);

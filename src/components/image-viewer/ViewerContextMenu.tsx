@@ -3,8 +3,8 @@ import { Copy, Download, HelpCircle, Link2 } from 'lucide-react';
 import { clampImageContextMenuPosition } from '../../lib/field-image-clipboard.ts';
 import type { ViewerInput } from '../../lib/image-viewer-chrome.ts';
 
-/** `x`/`y`: pointer position, or the anchor button's right/top edge when `anchor` is 'button'. */
-export type ViewerMenu = { imageId: string; x: number; y: number; anchor?: 'pointer' | 'button' };
+/** `x`/`y`: pointer or anchor-button right/top in frame-local coordinates; `input` freezes the layout on open. */
+export type ViewerMenu = { imageId: string; x: number; y: number; anchor?: 'pointer' | 'button'; input?: ViewerInput };
 export type ViewerMenuDismissReason = 'escape' | 'tab' | 'resize';
 
 type Props = {
@@ -23,23 +23,51 @@ type Props = {
 
 const BUTTON_GAP_PX = 8;
 
+/** Map a viewport coordinate into the viewer frame's local (possibly rotated) coordinate space. */
+export function viewportPointToFrame(frame: HTMLElement | null, turn: number, clientX: number, clientY: number): { x: number; y: number } {
+  if (!frame || !(frame.clientWidth > 0 && frame.clientHeight > 0)) return { x: clientX, y: clientY };
+  const rect = frame.getBoundingClientRect();
+  const dx = clientX - (rect.left + rect.width / 2);
+  const dy = clientY - (rect.top + rect.height / 2);
+  const hw = frame.clientWidth / 2;
+  const hh = frame.clientHeight / 2;
+  const t = ((turn % 4) + 4) % 4;
+  if (t === 1) return { x: hw + dy, y: hh - dx };
+  if (t === 2) return { x: hw - dx, y: hh - dy };
+  if (t === 3) return { x: hw - dy, y: hh + dx };
+  return { x: hw + dx, y: hh + dy };
+}
+
+/** Anchor button's top-right edge in frame-local coordinates across any orientation turn. */
+export function anchorTopRightInFrame(frame: HTMLElement | null, turn: number, anchor: HTMLElement): { x: number; y: number } {
+  const rect = anchor.getBoundingClientRect();
+  const a = viewportPointToFrame(frame, turn, rect.left, rect.top);
+  const b = viewportPointToFrame(frame, turn, rect.right, rect.bottom);
+  return { x: Math.max(a.x, b.x), y: Math.min(a.y, b.y) };
+}
+
 export default function ViewerContextMenu({
   menu, menuRef, input = 'mouse', canCopyImage, canSaveImage = canCopyImage, canCopyUrl,
   onCopyImage, onSaveImage, onCopyUrl, onOpenHelp, onDismiss,
 }: Props) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
-  const touch = input === 'touch';
+  const touch = (menu.input ?? input) === 'touch';
 
   useLayoutEffect(() => {
     const element = menuRef.current;
     if (!element) return;
-    const { width, height } = element.getBoundingClientRect();
+    // Use offsetWidth/offsetHeight and offsetParent bounds so the menu stays upright and clamped inside a rotated frame.
+    const width = element.offsetWidth || element.getBoundingClientRect().width;
+    const height = element.offsetHeight || element.getBoundingClientRect().height;
+    const parent = element.offsetParent instanceof HTMLElement ? element.offsetParent : null;
+    const bounds = parent && parent.clientWidth > 0 && parent.clientHeight > 0
+      ? { width: parent.clientWidth, height: parent.clientHeight }
+      : { width: window.innerWidth, height: window.innerHeight };
     const point = menu.anchor === 'button'
       ? { x: menu.x - width, y: menu.y - height - BUTTON_GAP_PX }
       : { x: menu.x, y: menu.y };
-    const position = clampImageContextMenuPosition(point, { width, height },
-      { width: window.innerWidth, height: window.innerHeight });
+    const position = clampImageContextMenuPosition(point, { width, height }, bounds);
     // Written before paint and outside React's style prop, so re-renders keep the clamped spot.
     element.style.left = `${position.x}px`;
     element.style.top = `${position.y}px`;

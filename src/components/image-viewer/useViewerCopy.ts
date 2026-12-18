@@ -36,7 +36,8 @@ export function useViewerCopy(prefetch?: PrefetchOptions) {
   const [toast, setToast] = useState<ViewerToast>();
   const sequence = useRef(0);
   // Pre-warmed blob while the menu is open so iOS navigator.share and clipboard.write keep user activation.
-  const warmed = useRef<{ key: string; blob?: Blob; pending?: Promise<Blob | null> }>(undefined);
+  // Once an action claims an in-flight request, closing the menu transfers ownership instead of aborting it.
+  const warmed = useRef<{ key: string; blob?: Blob; pending?: Promise<Blob | null>; claimed?: boolean }>(undefined);
   const prefetchUrlSig = prefetch ? JSON.stringify(prefetch.urls) : '';
 
   useEffect(() => {
@@ -44,14 +45,16 @@ export function useViewerCopy(prefetch?: PrefetchOptions) {
     if (warmed.current?.key === prefetch.key && (warmed.current.blob || warmed.current.pending)) return;
     const controller = new AbortController();
     const urls: readonly (string | undefined)[] = JSON.parse(prefetchUrlSig);
-    const pending = fetchFieldImageBlobFromUrls(urls, undefined, controller.signal).then(blob => {
-      if (warmed.current?.key === prefetch.key) warmed.current = { key: prefetch.key, blob: blob ?? undefined };
+    const entry: { key: string; blob?: Blob; pending?: Promise<Blob | null>; claimed?: boolean } = { key: prefetch.key };
+    entry.pending = fetchFieldImageBlobFromUrls(urls, undefined, controller.signal).then(blob => {
+      if (warmed.current === entry) warmed.current = { key: entry.key, blob: blob ?? undefined };
       return blob;
     });
-    warmed.current = { key: prefetch.key, pending };
+    warmed.current = entry;
     return () => {
+      if (entry.claimed) return;
       controller.abort();
-      if (warmed.current?.key === prefetch.key && warmed.current.pending === pending) warmed.current = undefined;
+      if (warmed.current === entry) warmed.current = undefined;
     };
   }, [prefetch?.active, prefetch?.key, prefetch?.hasBlob, prefetchUrlSig]);
 
@@ -73,6 +76,7 @@ export function useViewerCopy(prefetch?: PrefetchOptions) {
     if (directBlob && directBlob.size > 0) return { syncBlob: directBlob, fetchBlob: async () => directBlob };
     const hit = warmed.current?.key === key ? warmed.current : undefined;
     if (hit?.blob) return { syncBlob: hit.blob, fetchBlob: async () => hit.blob ?? null };
+    if (hit?.pending) hit.claimed = true;
     return {
       syncBlob: undefined,
       fetchBlob: async () => {

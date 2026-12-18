@@ -11,7 +11,9 @@ import {
 import { useFieldImageOrientation } from './useFieldImageOrientation.ts';
 import { useFieldImageViewerGesture } from './useFieldImageViewerGesture.ts';
 import ViewerChrome from './image-viewer/ViewerChrome.tsx';
-import ViewerContextMenu, { type ViewerMenu, type ViewerMenuDismissReason } from './image-viewer/ViewerContextMenu.tsx';
+import ViewerContextMenu, {
+  anchorTopRightInFrame, viewportPointToFrame, type ViewerMenu, type ViewerMenuDismissReason,
+} from './image-viewer/ViewerContextMenu.tsx';
 import ViewerHelpPanel from './image-viewer/ViewerHelpPanel.tsx';
 import ViewerHintBar from './image-viewer/ViewerHintBar.tsx';
 import ViewerThumbStrip from './image-viewer/ViewerThumbStrip.tsx';
@@ -73,6 +75,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   const [resolvedMedia, setResolvedMedia] = useState<ResolvedMedia>();
   const [menu, setMenu] = useState<ViewerMenu>();
   const imageRef = useRef<HTMLImageElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // The "⋯" button that opened the menu gets focus back when the menu closes.
   const menuOpener = useRef<HTMLElement>(undefined);
@@ -160,9 +163,9 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
     if (menuToggleSkip.current) { menuToggleSkip.current = false; return; }
     if (!selected) return;
     if (contextMenu) { closeMenu(); return; }
-    const { right, top } = anchor.getBoundingClientRect();
+    const { x, y } = anchorTopRightInFrame(frameRef.current, turn, anchor);
     menuOpener.current = anchor;
-    setMenu({ imageId: selected.id, x: right, y: top, anchor: 'button' });
+    setMenu({ imageId: selected.id, x, y, anchor: 'button', input });
   }
 
   const {
@@ -192,7 +195,8 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
       // macOS Ctrl+click is a primary-button press; its release must not dismiss the menu it opened.
       menuDismissPress.current = true;
       menuOpener.current = undefined;
-      setMenu({ imageId: selected.id, x: event.clientX, y: event.clientY });
+      const { x, y } = viewportPointToFrame(frameRef.current, turn, event.clientX, event.clientY);
+      setMenu({ imageId: selected.id, x, y, input });
     },
   });
   const zoomed = isViewerZoomed(zoomRatio);
@@ -308,7 +312,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
       menuToggleSkip.current = outsideMenu && Boolean(target?.closest('[aria-haspopup="menu"]'));
       if (outsideMenu) closeMenu();
     }}>
-    <div className="field-image-viewer__frame" style={frameStyle} data-orientation-turn={turn || undefined}>
+    <div ref={frameRef} className="field-image-viewer__frame" style={frameStyle} data-orientation-turn={turn || undefined}>
       <div ref={surfaceRef} className="field-image-viewer__surface" data-smooth-zoom={smoothTransition || undefined} {...surfaceHandlers}>
         {selected && url && !selectedFailed && <FieldCachedImage key={selectedKey} resource={selected.resource} style={imageStyle} src={url} alt={selected.alt || selected.label}
           imgRef={imageRef} onResolvedMedia={info => setResolvedMedia({ key: selectedKey, ...info })}
@@ -340,11 +344,11 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
         <ViewerZoomBadge key={selected?.id ?? ''} ratio={zoomRatio} suppressed={toastVisible} />
         {selected && <ViewerHintBar input={input} multiple={entries.length > 1} visible={hint.visible && !toastVisible} leaving={hint.leaving} />}
       </div>
+      {contextMenu && <ViewerContextMenu menu={contextMenu} menuRef={menuRef} input={input} canCopyImage={canTransform}
+        canSaveImage={canTransform} canCopyUrl={Boolean(copyableUrl)}
+        onCopyImage={() => { copyImage(); closeMenu(); }} onSaveImage={() => { saveImage(); closeMenu(); }}
+        onCopyUrl={() => { copyImageUrl(); closeMenu(); }} onOpenHelp={() => { closeMenu(); setHelp(true); }}
+        onDismiss={dismissMenu} />}
     </div>
-    {contextMenu && <ViewerContextMenu menu={contextMenu} menuRef={menuRef} input={input} canCopyImage={canTransform}
-      canSaveImage={canTransform} canCopyUrl={Boolean(copyableUrl)}
-      onCopyImage={() => { copyImage(); closeMenu(); }} onSaveImage={() => { saveImage(); closeMenu(); }}
-      onCopyUrl={() => { copyImageUrl(); closeMenu(); }} onOpenHelp={() => { closeMenu(); setHelp(true); }}
-      onDismiss={dismissMenu} />}
   </dialog>, document.body);
 }
