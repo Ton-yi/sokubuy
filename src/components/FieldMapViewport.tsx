@@ -8,7 +8,8 @@ import { mapSheetCameraCover, type MapSheetDragMode, type MapSheetLevel } from '
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
   boundFieldMapCamera, coastFieldMapCamera, defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, locateFieldMap,
-  focusFieldMapFrame, frameRouteTransitionCamera, moveFieldMapCamera, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout,
+  focusFieldMapFrame, frameRouteTransitionCamera, moveFieldMapCamera, recordFieldMapPan, releaseFieldMapPan,
+  snapDrawerRealignCamera, updateFieldMapLayout,
   type FieldMapCamera, type FieldMapLayout, type FieldMapPanSample, type FieldMapPoint,
 } from '../lib/field-map-camera.ts';
 import {
@@ -137,6 +138,7 @@ export default function FieldMapViewport({
   const focusTarget = useRef<FieldMapCamera>(undefined);
   const inertiaFrame = useRef<number>(undefined);
   const prevLayout = useRef<FieldMapLayout>(undefined);
+  const prevDetailLevel = useRef<MapSheetLevel | undefined>(detailLevel);
   const wasDetailOpen = useRef(detailOpen);
   const gestureAnchor = useRef<FieldMapPoint>({ x: 0, y: 0 });
   const pointers = useRef(new Map<number, FieldMapPoint>());
@@ -218,16 +220,34 @@ export default function FieldMapViewport({
     focus: focusPoint ?? centerPoint,
   }), [map.id, viewport, canvas, focusCode, focusRevision, resetRevision, focusPoint]);
   const focusedProductRows = useMemo(() => focusCode ? boothProductRows(focusCode) : 0, [focusCode, boothProductRows]);
-  // useLiveFreeHeight: an open free drawer anchors above its actual parked
-  // height. A closed drawer about to open (booth tap) uses the default middle stop.
-  function mapAnchor(size: MapEditorSize, level?: MapSheetLevel, productRows = 0, useLiveFreeHeight = detailOpen) {
+  function measureTopInset(size: MapEditorSize): number {
+    const surfaceNode = surface.current;
+    if (!surfaceNode || !size.height) return 0;
+    const header = surfaceNode.closest('.live-field-map-panel')?.querySelector<HTMLElement>('.live-field-map-header');
+    if (!header) return 0;
+    const surfaceTop = surfaceNode.getBoundingClientRect().top;
+    const headerBottom = header.getBoundingClientRect().bottom;
+    const inset = headerBottom - surfaceTop;
+    if (!Number.isFinite(inset) || inset <= 0) return 0;
+    return Math.min(size.height * 0.3, inset);
+  }
+  function measureBottomFloatClearance(level?: MapSheetLevel): number {
+    if (level !== 'low' && level !== 'middle') return 0;
+    if (!routeNav || (routeNav.corner !== 'bottom-left' && routeNav.corner !== 'bottom-right')) return 0;
+    const navNode = surface.current?.parentElement?.querySelector<HTMLElement>(
+      '.field-map-corner-dock[data-map-float-bottom="true"] .field-map-route-nav',
+    );
+    const height = navNode?.getBoundingClientRect().height ?? 0;
+    return height > 0 ? height + 10 : 54;
+  }
+  function measureCoveredHeight(size: MapEditorSize, level?: MapSheetLevel, productRows = 0, useLiveFreeHeight = detailOpen): number {
     const meter = stopMeter.current;
-    if (!meter || !level) return fieldMapAnchor(size);
+    if (!meter || !level) return 0;
     const rows = String(Math.min(2, productRows));
     const height = `var(--map-sheet-${level}-height)`;
     if (meter.dataset.mapProductRows !== rows) meter.dataset.mapProductRows = rows;
     if (meter.style.height !== height) meter.style.height = height;
-    const stopHeight = meter.getBoundingClientRect().height;
+    let stopHeight = meter.getBoundingClientRect().height;
     if (sheetDragMode === 'free' && useLiveFreeHeight && level !== 'high') {
       const liveParked = freeSheetHeightRef?.current ?? freeSheetHeight;
       if (liveParked !== undefined && Number.isFinite(liveParked)) {
@@ -235,11 +255,27 @@ export default function FieldMapViewport({
         const highHeight = meter.getBoundingClientRect().height;
         const maxCover = highHeight > 0 ? Math.min(size.height, highHeight) : size.height;
         const clamped = Math.min(Math.max(0, liveParked), maxCover);
-        return fieldMapAnchor(size, mapSheetCameraCover('free', stopHeight, clamped));
+        return mapSheetCameraCover('free', stopHeight, clamped);
       }
-      return fieldMapAnchor(size, mapSheetCameraCover('free', stopHeight, liveParked));
+      return mapSheetCameraCover('free', stopHeight, liveParked);
     }
-    return fieldMapAnchor(size, stopHeight);
+    if (sheetDragMode === 'snap' && level === 'low' && useLiveFreeHeight && detailLevel === 'low') {
+      const mountedSheet = surface.current?.closest('.field-page')
+        ?.querySelector<HTMLElement>('.field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]');
+      if (mountedSheet && !mountedSheet.dataset.sheetMotion) {
+        const actual = mountedSheet.getBoundingClientRect().height;
+        if (Number.isFinite(actual) && actual > stopHeight) stopHeight = Math.min(size.height, actual);
+      }
+    }
+    return mapSheetCameraCover('snap', stopHeight);
+  }
+  // useLiveFreeHeight: an open free drawer anchors above its actual parked
+  // height. A closed drawer about to open (booth tap) uses the default middle stop.
+  function mapAnchor(size: MapEditorSize, level?: MapSheetLevel, productRows = 0, useLiveFreeHeight = detailOpen) {
+    if (!level) return fieldMapAnchor(size);
+    const coveredHeight = measureCoveredHeight(size, level, productRows, useLiveFreeHeight);
+    const topInset = level === 'low' || level === 'middle' ? measureTopInset(size) : 0;
+    return fieldMapAnchor(size, coveredHeight, topInset);
   }
   function currentAnchor() {
     return mapAnchor(viewport, detailLevel, focusedProductRows);
@@ -342,6 +378,8 @@ export default function FieldMapViewport({
   useLayoutEffect(() => {
     const closing = wasDetailOpen.current && !detailOpen;
     wasDetailOpen.current = detailOpen;
+    const previousDetailLevel = prevDetailLevel.current;
+    prevDetailLevel.current = detailLevel;
     if (!active || !layout.viewport.width || !layout.viewport.height) return;
     const previous = prevLayout.current;
     prevLayout.current = layout;
@@ -376,16 +414,48 @@ export default function FieldMapViewport({
     // Stepping between route stops on one map: keep both stops in view when the jump leaves the screen.
     if (refocus && focusFromRevision && focusFromRevision === layout.focusRevision && focusFromPoint && focusPoint) {
       const { minScale, maxScale } = scaleBounds();
+      const coveredHeight = measureCoveredHeight(layout.viewport, anchorLevel, focusedProductRows);
+      const topInset = measureTopInset(layout.viewport);
+      const bottomInset = measureBottomFloatClearance(anchorLevel);
       const framed = frameRouteTransitionCamera({
         camera: liveCamera.current, from: focusFromPoint, to: focusPoint, canvas: layout.canvas, viewport: layout.viewport,
-        anchor, minScale, maxScale, defaultScale,
+        anchor, coveredHeight, topInset, bottomInset, minScale, maxScale, defaultScale,
       });
       clearLocateOverview();
       flyTo(framed.camera);
       return;
     }
     const next = updateFieldMapLayout(liveCamera.current, previous, layout, zoomRule, anchor);
-    if (next === liveCamera.current) return;
+    if (next === liveCamera.current) {
+      if (
+        sheetDragMode === 'snap'
+        && previousDetailLevel !== detailLevel
+        && (detailLevel === 'low' || detailLevel === 'middle')
+        && !searchOpen
+        && layout.focusCode
+        && focusPoint
+      ) {
+        const coveredHeight = measureCoveredHeight(layout.viewport, detailLevel, focusedProductRows);
+        const topInset = measureTopInset(layout.viewport);
+        const bottomInset = measureBottomFloatClearance(detailLevel);
+        const inFlightTarget = focusTarget.current;
+        const realigned = snapDrawerRealignCamera({
+          camera: inFlightTarget ?? liveCamera.current,
+          focus: focusPoint,
+          canvas: layout.canvas,
+          viewport: layout.viewport,
+          coveredHeight,
+          topInset,
+          bottomInset,
+          onlyIfOccluded: Boolean(inFlightTarget),
+        });
+        if (realigned) {
+          clearLocateOverview();
+          flyTo(realigned);
+        }
+      }
+      return;
+    }
     if (refocus || !previous || previous.mapId !== layout.mapId || previous.resetRevision !== layout.resetRevision) {
       clearLocateOverview();
     }
@@ -394,7 +464,7 @@ export default function FieldMapViewport({
     } else {
       cancelFocus(); cancelInertia(); place(next);
     }
-  }, [active, layout, zoomRule, detailOpen, detailLevel, focusedProductRows, searchOpen, focusReadableRevision, focusBoothSize,
+  }, [active, layout, zoomRule, detailOpen, detailLevel, sheetDragMode, focusedProductRows, searchOpen, focusReadableRevision, focusBoothSize,
     focusFromRevision, focusFromPoint, focusPoint, defaultScale, scaleBounds, clearTap, cancelFocus, cancelInertia, clearLocateOverview, flyTo]);
 
   function scrollToCamera(next: FieldMapCamera) {
@@ -712,6 +782,9 @@ export default function FieldMapViewport({
 
   function buildLocateContext(cameraOverride = liveCamera.current): LocateGestureContext {
     const { minScale, maxScale } = scaleBounds();
+    const openVisibleLevel = detailLevel === 'low' || detailLevel === 'middle' ? detailLevel : undefined;
+    const coveredHeight = openVisibleLevel ? measureCoveredHeight(viewport, openVisibleLevel, focusedProductRows) : 0;
+    const topInset = openVisibleLevel ? measureTopInset(viewport) : 0;
     return {
       camera: cameraOverride,
       viewport,
@@ -721,6 +794,8 @@ export default function FieldMapViewport({
       defaultScale,
       minScale,
       maxScale,
+      coveredHeight: openVisibleLevel ? coveredHeight : undefined,
+      topInset: openVisibleLevel ? topInset : undefined,
     };
   }
 

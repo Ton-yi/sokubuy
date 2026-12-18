@@ -271,6 +271,7 @@ export function PersonalEventsDirectory({
         onOpenEvent={item => onEvent(item.teamId, item.id)} onOpenNote={openNote}
         onAssignFolder={(folderId, ids) => assignEvents(folderId, ids)}
         onUnassignFolder={ids => assignEvents(null, ids)} onRequestFolder={setFolderRequest}
+        folderDialogOpen={Boolean(folderRequest)}
         emptyMessage={items.length === 0 ? '你尚未加入任何活动' : undefined}
         emptyHint={items.length === 0 ? '进入团队主页创建或加入活动后，会汇集在这里。' : undefined}
         loading={loading && items.length === 0}

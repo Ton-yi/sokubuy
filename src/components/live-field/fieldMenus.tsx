@@ -53,6 +53,7 @@ export function createFieldMenus(
   } = model.mapChat;
   const {
     write, batchWriting, chatKeyboardVisible, mapKeyboardVisible, setChromeHidden, baseMapDetailOpen,
+    listSearchInputRef,
   } = model.viewportState;
   const { chatDay, selectedDay, activeMap, pollerRef, rows, tasksById, boothsById, states } = model.updates;
   const { deferrals } = model.deferralUpdates;
@@ -226,7 +227,8 @@ export function createFieldMenus(
     {!headingInTrigger && eventHeading}
     {tab === 'chat' && <div className="live-field-chat-room-slot" ref={setChatRoomControlsTarget} />}
     {listPanel && <div className="live-field-task-search-slot" ref={tab === 'tasks' ? setRouteSearchTarget : undefined}>
-      {!routeEditingTasks && <FieldSearchBox query={query} onQuery={value => { clearListFocus(); setQuery(value); }} compact />}
+      {!routeEditingTasks && <FieldSearchBox query={query} onQuery={value => { clearListFocus(); setQuery(value); }} compact
+        inputRef={listSearchInputRef} />}
     </div>}
     {hiddenMapMenuTrigger}
     {settingsTrigger}

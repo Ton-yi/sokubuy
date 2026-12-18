@@ -148,7 +148,8 @@ export function useRouteNavigation(
     );
     if (index === null) return;
     const previousStop = routeVisit.route.stops[routeVisit.index];
-    showRouteStop({ ...routeVisit, index }, undefined, previousStop);
+    const previousIndex = direction === 1 && routeVisit.index < index ? routeVisit.index : undefined;
+    showRouteStop({ ...routeVisit, index, previousIndex }, undefined, previousStop);
   }
 
   function advanceRecordedVisit(visit: RouteVisit, recordedTask?: string) {
@@ -157,7 +158,7 @@ export function useRouteNavigation(
     const expectedStop = visit.route.stops[visit.index];
     const activeStop = base.route.stops[base.index];
     if (expectedStop && (!activeStop || activeStop.mapId !== expectedStop.mapId || activeStop.boothId !== expectedStop.boothId)) return;
-    const next = { ...base, index: nextRouteStop(base, base.index + 1, recordedTask) };
+    const next = { ...base, index: nextRouteStop(base, base.index + 1, recordedTask), previousIndex: base.index };
     // A late receipt advances the active route without reopening a drawer the user left.
     if (mapScope.current === 'map' && visibleSheet.current === sheet && navigationRevision.current === originNavigationRevision) {
       const previousStop = base.route.stops[base.index];
@@ -356,7 +357,7 @@ export function useRouteNavigation(
     const projected = projectFieldMapRoute(
       routeDisplayed.stops,
       routeVisit?.index,
-      routeLiveOptions(mode),
+      { ...routeLiveOptions(mode), previousIndex: routeVisit?.previousIndex },
     );
     return {
       stops: projected.stops,

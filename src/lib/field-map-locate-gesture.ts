@@ -30,6 +30,10 @@ export type LocateGestureContext = {
   defaultScale: number;
   minScale: number;
   maxScale: number;
+  /** Bottom height covered by an open drawer (snap low/middle or parked free sheet). */
+  coveredHeight?: number;
+  /** Safe top inset for floating map header / search bar / route capsule. */
+  topInset?: number;
 };
 
 export type LocateGestureState = {
@@ -93,14 +97,24 @@ export function clearLocateOverviewOnManualMove(state: LocateGestureState): Loca
 export function computeFullMapOverviewCamera(
   viewport: LocateGestureSize, canvas: LocateGestureSize, anchor: FieldMapPoint,
   minScale: number, maxScale: number, paddingRatio = DEFAULT_OVERVIEW_PADDING_RATIO,
+  uncoveredBounds?: { topInset?: number; coveredHeight?: number },
 ): FieldMapCamera {
   const safeCanvasW = Math.max(1, canvas.width);
   const safeCanvasH = Math.max(1, canvas.height);
   const visibleWidth = Math.max(1, Math.min(viewport.width, anchor.x * 2, (viewport.width - anchor.x) * 2));
-  const visibleHeight = Math.max(1, Math.min(viewport.height, anchor.y * 2, (viewport.height - anchor.y) * 2));
+  let visibleHeight: number;
+  let overviewAnchor = anchor;
+  if (uncoveredBounds && (uncoveredBounds.topInset !== undefined || uncoveredBounds.coveredHeight !== undefined)) {
+    const safeTop = Math.max(0, uncoveredBounds.topInset ?? 0);
+    const uncoveredBottom = Math.max(safeTop + 1, viewport.height - Math.max(0, uncoveredBounds.coveredHeight ?? 0));
+    visibleHeight = Math.max(1, uncoveredBottom - safeTop);
+    overviewAnchor = { x: anchor.x, y: safeTop + visibleHeight / 2 };
+  } else {
+    visibleHeight = Math.max(1, Math.min(viewport.height, anchor.y * 2, (viewport.height - anchor.y) * 2));
+  }
   const fitScale = Math.min(visibleWidth / safeCanvasW, visibleHeight / safeCanvasH);
   const scale = clamp(fitScale * paddingRatio, minScale, maxScale);
-  return positionFieldMap(scale, anchor, { x: canvas.width / 2, y: canvas.height / 2 });
+  return positionFieldMap(scale, overviewAnchor, { x: canvas.width / 2, y: canvas.height / 2 });
 }
 
 export function recordLocateTapStart(
@@ -169,7 +183,10 @@ export function resolveLocateDoubleClick(
     };
   }
 
-  const overview = computeFullMapOverviewCamera(ctx.viewport, ctx.canvas, ctx.anchor, ctx.minScale, ctx.maxScale);
+  const uncoveredBounds = ctx.coveredHeight !== undefined || ctx.topInset !== undefined
+    ? { coveredHeight: ctx.coveredHeight, topInset: ctx.topInset }
+    : undefined;
+  const overview = computeFullMapOverviewCamera(ctx.viewport, ctx.canvas, ctx.anchor, ctx.minScale, ctx.maxScale, undefined, uncoveredBounds);
   return {
     mode: 'overview',
     target: overview,

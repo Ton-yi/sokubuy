@@ -251,23 +251,23 @@ test('skipCloseDistanceUnits omits close segments without shifting segment indic
     open: () => {},
     route: {
       stops,
-      currentIndex: 2, // A-03 -> A-04 (segment index 2)
+      currentIndex: 3, // incoming leg A-03 -> A-04 (segment index 2)
       arrowStyle: defaultFieldRouteArrowStyle, // default skipCloseDistanceUnits = 2
     },
   }));
 
-  // All 4 stops stay highlighted on the map, with A-03 marked current.
+  // All 4 stops stay highlighted on the map, with A-04 marked current.
   assert.match(html, /data-field-booth="A-01"[^>]*data-field-route-stop="included"/);
   assert.match(html, /data-field-booth="A-02"[^>]*data-field-route-stop="included"/);
-  assert.match(html, /data-field-booth="A-03"[^>]*data-field-route-stop="current"/);
-  assert.match(html, /data-field-booth="A-04"[^>]*data-field-route-stop="included"/);
+  assert.match(html, /data-field-booth="A-03"[^>]*data-field-route-stop="included"/);
+  assert.match(html, /data-field-booth="A-04"[^>]*data-field-route-stop="current"/);
 
-  // Close segments 0 and 1 are omitted; segment 2 renders and stays matched as current.
+  // Close segments 0 and 1 are omitted; incoming segment 2 renders and stays matched as current.
   assert.equal(html.includes('data-field-route-segment="0"'), false);
   assert.equal(html.includes('data-field-route-segment="1"'), false);
   assert.match(html, /data-field-route-segment="2"[^>]*data-field-route-segment-state="current"/);
 
-  // Setting skipCloseDistanceUnits = 0 draws all 3 segments.
+  // Setting skipCloseDistanceUnits = 0 draws all 3 segments; stop 1 highlights incoming segment 0.
   const htmlAll = renderToStaticMarkup(createElement(FieldMapCanvas, {
     map,
     zoom: 1,
@@ -277,7 +277,7 @@ test('skipCloseDistanceUnits omits close segments without shifting segment indic
     open: () => {},
     route: {
       stops,
-      currentIndex: 0,
+      currentIndex: 1,
       arrowStyle: { ...defaultFieldRouteArrowStyle, skipCloseDistanceUnits: 0 },
     },
   }));

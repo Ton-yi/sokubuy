@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarRange, ChevronsUpDown, Inbox, Layers, PencilLine, Search, SearchX, Trash2, X } from 'lucide-react';
 import {
   buildActivityFolderTree, type ActivityFolder, type ActivityFolderSelection,
 } from '../../lib/activity-folder-domain.ts';
+import {
+  attachFolderSheetSwipe, folderDrawerDoneTone, resolveFolderDrawerOverlayState, resolveFolderDrawerTap,
+} from '../../lib/directory-folder-drawer.ts';
 import type { DirectoryView } from '../../lib/directory-view-prefs.ts';
 import type { PersonalEventNote } from '../../lib/personal-event-note-domain.ts';
 import {
@@ -46,6 +49,8 @@ export interface DirectorySchemeCProps {
   onAssignFolder?: (folderId: string, eventIds: string[]) => Promise<void> | void;
   onUnassignFolder?: (eventIds: string[]) => Promise<void> | void;
   onRequestFolder?: (request: DirectoryFolderRequest) => void;
+  /** True while the host's FolderDialog is open; it stacks above the phone folder drawer and owns swipe / Escape. */
+  folderDialogOpen?: boolean;
   emptyMessage?: string;
   emptyHint?: string;
   loading?: boolean;
@@ -62,8 +67,8 @@ const isImeKey = (event: { nativeEvent: KeyboardEvent; keyCode: number }) =>
 export function DirectorySchemeC({
   scope, items, folders, viewMode, timelineMode, onTimelineChange, canReadFolders, canWriteFolders, disabled = false,
   batchMode = false, selectedIds, selectableIds, onToggleSelect, onVisibleIdsChange, batchToolbar, notesByEventId, onOpenEvent, onJoinEvent,
-  onManageEvent, onDeleteEvent, onOpenNote, onAssignFolder, onUnassignFolder, onRequestFolder, emptyMessage, emptyHint,
-  loading = false,
+  onManageEvent, onDeleteEvent, onOpenNote, onAssignFolder, onUnassignFolder, onRequestFolder, folderDialogOpen = false,
+  emptyMessage, emptyHint, loading = false,
 }: DirectorySchemeCProps) {
   const [selection, setSelection] = useState<ActivityFolderSelection>(null);
   const [filter, setFilter] = useState<DirectoryFilterState>(EMPTY_DIRECTORY_FILTER);
@@ -86,6 +91,25 @@ export function DirectorySchemeC({
     else if (searchWasOpen.current) searchButtonRef.current?.focus();
     searchWasOpen.current = mobileSearchOpen;
   }, [mobileSearchOpen]);
+
+  // The folder drawer stays open under a FolderDialog; only the top layer owns swipe-dismiss, Escape and backdrop taps.
+  const overlay = resolveFolderDrawerOverlayState({ drawerOpen, folderRequestOpen: folderDialogOpen });
+  const folderDialogClosedAt = useRef(0);
+  const folderDialogWasOpen = useRef(false);
+  useEffect(() => {
+    // The gesture that closed FolderDialog (backdrop tap / Escape) must not fall through and also close the drawer.
+    if (folderDialogWasOpen.current && !folderDialogOpen) folderDialogClosedAt.current = Date.now();
+    folderDialogWasOpen.current = folderDialogOpen;
+  }, [folderDialogOpen]);
+  const handleDrawerOpenChange = (open: boolean) => {
+    if (open) { setDrawerOpen(true); return; }
+    if (!overlay.drawerEscapeEnabled || Date.now() - folderDialogClosedAt.current < 400) return;
+    setDrawerOpen(false);
+  };
+  const drawerSwipeEnabled = overlay.drawerSwipeEnabled;
+  const drawerHandleRef = useCallback((node: HTMLDivElement | null) => (node && drawerSwipeEnabled
+    ? attachFolderSheetSwipe(node, { backdropClass: 'dir-sheet-backdrop', onDismiss: () => setDrawerOpen(false) })
+    : undefined), [drawerSwipeEnabled]);
 
   const currentFolder = validSelection && validSelection !== '__unfiled__'
     ? folders.find(folder => folder.id === validSelection) ?? null
@@ -123,6 +147,13 @@ export function DirectorySchemeC({
     : validSelection === '__unfiled__'
       ? <Inbox size={17} aria-hidden="true" />
       : <FolderIcon icon={currentFolder?.icon} tone={currentFolder?.colorTone} size={17} />;
+  const doneTone = folderDrawerDoneTone(currentFolder);
+  /** Phone drawer rows: the first tap previews a folder, tapping the selected row again confirms and closes. */
+  const tapDrawerFolder = (tapped: ActivityFolderSelection) => {
+    const { nextSelection, shouldConfirmClose } = resolveFolderDrawerTap(validSelection, tapped);
+    setSelection(nextSelection);
+    if (shouldConfirmClose) setDrawerOpen(false);
+  };
 
   const assign = onAssignFolder
     ? (folderId: string, eventIds: string[]) => { void onAssignFolder(folderId, eventIds); }
@@ -294,19 +325,22 @@ export function DirectorySchemeC({
       </Dialog>
 
       {canReadFolders ? (
-        <Dialog open={drawerOpen} onOpenChange={open => setDrawerOpen(open)}>
-          <DialogContent size="md" scene="crisp" scrollable className="dir-mobile-sheet">
+        <Dialog open={drawerOpen} onOpenChange={handleDrawerOpenChange} disablePointerDismissal={overlay.topLayer === 'folder-dialog'}>
+          <DialogContent size="md" scene="crisp" scrollable className="dir-mobile-sheet dir-sheet" backdropClassName="dir-sheet-backdrop">
+            <div ref={drawerHandleRef} className="dir-sheet-handle" data-nav-dialog-grabber="" aria-hidden="true"><span /></div>
             <DialogCompactHeader><DialogTitle>选择与整理文件夹</DialogTitle></DialogCompactHeader>
-            <DialogScrollBody>
-              <DirectoryFolderTree tree={tree} selected={validSelection} onSelect={setSelection} actions="always"
+            <DialogScrollBody className="dir-sheet-body">
+              {/* Create / edit / delete keep this drawer open underneath the stacked FolderDialog. */}
+              <DirectoryFolderTree tree={tree} selected={validSelection} onSelect={tapDrawerFolder} actions="always"
                 canWriteFolders={canWriteFolders} allCount={items.length} unfiledCount={unfiled.length} disabled={disabled}
-                onRequestFolder={onRequestFolder ? req => { setDrawerOpen(false); onRequestFolder(req); } : undefined} />
+                onRequestFolder={onRequestFolder} />
               {canWriteFolders && onAssignFolder ? (
                 <DirectoryOrganizePanel currentFolder={currentFolder} unfiled={unfiled} busy={disabled} onAssign={onAssignFolder} />
               ) : null}
             </DialogScrollBody>
             <DialogStickyFooter>
-              <Button variant="primary" scene="crisp" className="dir-c-drawer-done" onClick={() => setDrawerOpen(false)}>
+              <Button variant="primary" scene="crisp" className="dir-c-drawer-done" data-folder-tone={doneTone ?? undefined}
+                onClick={() => setDrawerOpen(false)}>
                 {selectionIcon}
                 <span>{selectionLabel}</span>
                 <span className="dir-num">{`· ${filtered.length} 场`}</span>

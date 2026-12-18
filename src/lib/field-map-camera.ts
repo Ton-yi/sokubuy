@@ -27,8 +27,52 @@ export function defaultFieldMapScale(rule: MapEditorZoomRule, viewport: MapEdito
   return mapFitScale(viewport, canvas) / mapEditorFraming * rule.percent / 100;
 }
 
-export function fieldMapAnchor(viewport: MapEditorSize, coveredHeight = 0): FieldMapPoint {
-  return { x: viewport.width / 2, y: Math.max(0, viewport.height - coveredHeight) / 2 };
+export function fieldMapAnchor(viewport: MapEditorSize, coveredHeight = 0, topInset = 0): FieldMapPoint {
+  const uncoveredBottom = Math.max(0, viewport.height - Math.max(0, coveredHeight));
+  const safeTop = topInset > 0 ? Math.min(topInset, uncoveredBottom * 0.45) : 0;
+  return { x: viewport.width / 2, y: safeTop + (uncoveredBottom - safeTop) / 2 };
+}
+
+export type SnapDrawerRealignOptions = {
+  camera: FieldMapCamera;
+  /** Focused booth position, normalized 0..1 map coordinates. */
+  focus: FieldMapPoint;
+  canvas: MapEditorSize;
+  viewport: MapEditorSize;
+  coveredHeight: number;
+  /** Safe inset from top of viewport for floating search bar / route header capsule. */
+  topInset?: number;
+  /** Extra safe clearance above the drawer top (e.g. floating route controls). */
+  bottomInset?: number;
+  /** Allowed distance in CSS px from the uncovered anchor before re-aligning (default 4). */
+  tolerancePx?: number;
+  /** When true (e.g. a route framing flight is already in progress), only realign if the target is occluded. */
+  onlyIfOccluded?: boolean;
+};
+
+/**
+ * Re-aligns the camera when a snap-mode drawer changes level (closed -> low/middle, low <-> middle,
+ * or high -> low/middle) and the focused booth falls into the covered zone or drifts off-anchor.
+ */
+export function snapDrawerRealignCamera(options: SnapDrawerRealignOptions): FieldMapCamera | undefined {
+  const {
+    camera, focus, canvas, viewport, coveredHeight, topInset = 0, bottomInset = 0, tolerancePx = 4, onlyIfOccluded = false,
+  } = options;
+  if (!viewport.width || !viewport.height || !Number.isFinite(camera.scale) || camera.scale <= 0) return undefined;
+  const uncoveredBottom = Math.max(0, viewport.height - Math.max(0, coveredHeight));
+  const safeTop = topInset > 0 ? Math.min(topInset, uncoveredBottom * 0.45) : 0;
+  const effectiveBottom = Math.max(safeTop, uncoveredBottom - Math.max(0, bottomInset));
+  let anchor = fieldMapAnchor(viewport, coveredHeight, topInset);
+  if (bottomInset > 0 && effectiveBottom > safeTop && anchor.y > effectiveBottom) {
+    anchor = { x: anchor.x, y: safeTop + (effectiveBottom - safeTop) / 2 };
+  }
+  const focusCanvas = { x: focus.x * canvas.width, y: focus.y * canvas.height };
+  const screenX = camera.x + focusCanvas.x * camera.scale;
+  const screenY = camera.y + focusCanvas.y * camera.scale;
+  const occluded = screenY > effectiveBottom || screenY < safeTop || screenX < 0 || screenX > viewport.width;
+  const offAnchor = !onlyIfOccluded && Math.hypot(screenX - anchor.x, screenY - anchor.y) > tolerancePx;
+  if (!occluded && !offAnchor) return undefined;
+  return positionFieldMap(camera.scale, anchor, focusCanvas);
 }
 
 export function positionFieldMap(scale: number, anchor: FieldMapPoint, mapPoint: FieldMapPoint): FieldMapCamera {
@@ -111,6 +155,12 @@ export type FieldRouteTransitionCameraOptions = {
   viewport: MapEditorSize;
   /** Focus anchor of the uncovered viewport; its y is half the height left above the drawer. */
   anchor: FieldMapPoint;
+  /** Explicit bottom drawer covered height in px; falls back to `anchor.y * 2` uncovered height when omitted. */
+  coveredHeight?: number;
+  /** Safe top inset in px for floating header / search bar / route capsule. */
+  topInset?: number;
+  /** Extra safe clearance in px above the drawer top (e.g. floating route nav controls). */
+  bottomInset?: number;
   minScale: number;
   maxScale: number;
   defaultScale?: number;
@@ -131,14 +181,50 @@ export type FieldRouteTransitionCameraResult = {
  * stop so the incoming direction stays visible.
  */
 export function frameRouteTransitionCamera(options: FieldRouteTransitionCameraOptions): FieldRouteTransitionCameraResult {
-  const { camera, from, to, canvas, viewport, anchor, minScale, maxScale, defaultScale, minFramingScale } = options;
+  const {
+    camera, from, to, canvas, viewport, anchor, coveredHeight, topInset, bottomInset,
+    minScale, maxScale, defaultScale, minFramingScale,
+  } = options;
   const visibleWidth = Math.max(1, viewport.width);
-  const visibleHeight = Math.max(1, Math.min(viewport.height, anchor.y * 2));
+  const uncoveredBottom = coveredHeight !== undefined
+    ? Math.max(1, viewport.height - Math.max(0, coveredHeight))
+    : Math.max(1, Math.min(viewport.height, anchor.y * 2));
   const marginX = Math.min(Math.max(24, visibleWidth * 0.12), visibleWidth * 0.25);
-  const marginTop = Math.min(Math.max(36, visibleHeight * 0.14), visibleHeight * 0.28);
-  const marginBottom = Math.min(Math.max(24, visibleHeight * 0.12), visibleHeight * 0.25);
   const safeMinX = marginX, safeMaxX = visibleWidth - marginX;
-  const safeMinY = marginTop, safeMaxY = visibleHeight - marginBottom;
+
+  const hasExplicitInsets = topInset !== undefined || bottomInset !== undefined;
+  const baseMarginTop = Math.min(Math.max(36, uncoveredBottom * 0.14), uncoveredBottom * 0.28);
+  const baseMarginBottom = Math.min(Math.max(24, uncoveredBottom * 0.12), uncoveredBottom * 0.25);
+  let safeMinY: number;
+  let safeMaxY: number;
+  if (!hasExplicitInsets) {
+    safeMinY = baseMarginTop;
+    safeMaxY = uncoveredBottom - baseMarginBottom;
+  } else {
+    const rawTop = Math.max(0, topInset ?? 0);
+    const rawBottom = Math.max(0, bottomInset ?? 0);
+    const usable = uncoveredBottom - rawTop - rawBottom;
+    if (usable >= 32) {
+      const pad = Math.min(20, Math.max(10, usable * 0.08));
+      const desiredTop = Math.max(rawTop + pad, baseMarginTop);
+      const desiredBottom = Math.max(rawBottom + pad, baseMarginBottom);
+      if (uncoveredBottom - desiredTop - desiredBottom >= 32) {
+        safeMinY = desiredTop;
+        safeMaxY = uncoveredBottom - desiredBottom;
+      } else {
+        safeMinY = rawTop + pad;
+        safeMaxY = uncoveredBottom - rawBottom - pad;
+      }
+    } else {
+      const clampedTop = Math.min(rawTop, uncoveredBottom * 0.35);
+      const clampedBottom = Math.min(rawBottom, Math.max(0, uncoveredBottom - clampedTop - Math.max(16, uncoveredBottom * 0.25)));
+      safeMinY = clampedTop;
+      safeMaxY = Math.max(safeMinY + 1, uncoveredBottom - clampedBottom);
+    }
+  }
+  const focusAnchor = hasExplicitInsets
+    ? { x: anchor.x, y: Math.min(safeMaxY, Math.max(safeMinY, anchor.y)) }
+    : anchor;
 
   const fromCanvas = { x: from.x * canvas.width, y: from.y * canvas.height };
   const toCanvas = { x: to.x * canvas.width, y: to.y * canvas.height };
@@ -147,7 +233,7 @@ export function frameRouteTransitionCamera(options: FieldRouteTransitionCameraOp
   const insideSafe = (point: FieldMapPoint) =>
     point.x >= safeMinX && point.x <= safeMaxX && point.y >= safeMinY && point.y <= safeMaxY;
   if (insideSafe(screenFrom) && insideSafe(screenTo)) {
-    return { mode: 'focus', camera: positionFieldMap(camera.scale, anchor, toCanvas) };
+    return { mode: 'focus', camera: positionFieldMap(camera.scale, focusAnchor, toCanvas) };
   }
 
   const availW = Math.max(1, safeMaxX - safeMinX);

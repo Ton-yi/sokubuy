@@ -15,6 +15,15 @@ export type FieldMapRoute = {
   arrowStyle?: FieldRouteArrowStyle;
 };
 
+/**
+ * Segment index of the incoming leg arriving at `currentIndex` (`previous -> current`).
+ * Stop 0 has no predecessor, so no segment is highlighted and all legs stay at base opacity.
+ */
+export function fieldRouteActiveSegmentIndex(currentIndex: number | undefined): number | undefined {
+  if (currentIndex === undefined || !Number.isInteger(currentIndex) || currentIndex <= 0) return undefined;
+  return currentIndex - 1;
+}
+
 export type FieldRouteCollinearAxis = 'horizontal' | 'vertical';
 
 /** A booth the straight segment would run through, measured against the center-to-center chord. */
