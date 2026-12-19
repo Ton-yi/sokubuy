@@ -1,19 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
+import { resolveBoothInfoUrl } from '../../lib/booth-info-url.ts';
+import { mergeBoothExistingProducts } from '../../lib/booth-product-catalog.ts';
 import {
   buildExcelExportBundle,
   computeSplitMatrixPreview,
+  DEFAULT_EXCEL_FILENAME_ORDER,
   executeExcelImportPlan,
   formatEventDayToExcelLabel,
   normalizeExcelColumnOptions,
+  normalizeFileNameOrder,
   parseExcelImportFiles,
   planExcelImport,
   resolveExcelColumnConstraints,
+  type ExcelAudience,
   type ExcelColumnOptions,
   type ExcelEventContext,
+  type ExcelExistingCatalogItem,
   type ExcelExportMode,
   type ExcelExportOptions,
+  type ExcelFileNameSegmentKey,
   type ExcelImportCommitProgress,
   type ExcelImportCommitResult,
   type ExcelImportMode,
@@ -34,6 +41,30 @@ import type { ManagedTask, TaskManagementScope } from '../../lib/task-management
 import ExcelExportDialog from './ExcelExportDialog.tsx';
 import ExcelImportDialog, { type ExcelAvailableBoothOption } from './ExcelImportDialog.tsx';
 
+const FILENAME_ORDER_STORAGE_KEY = 'sokubuy.excel.filename-order.v1';
+
+function loadStoredFileNameOrder(): ExcelFileNameSegmentKey[] {
+  try {
+    const raw = window.localStorage.getItem(FILENAME_ORDER_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_EXCEL_FILENAME_ORDER];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return normalizeFileNameOrder(parsed as ExcelFileNameSegmentKey[]);
+    }
+  } catch {
+    // Ignore storage read errors in restricted browsers.
+  }
+  return [...DEFAULT_EXCEL_FILENAME_ORDER];
+}
+
+function saveStoredFileNameOrder(order: readonly ExcelFileNameSegmentKey[]) {
+  try {
+    window.localStorage.setItem(FILENAME_ORDER_STORAGE_KEY, JSON.stringify(order));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
 export type ExcelIoModalsProps = {
   modal: 'export' | 'import';
   onClose: () => void;
@@ -41,6 +72,7 @@ export type ExcelIoModalsProps = {
   isMobile: boolean;
   scope: TaskManagementScope;
   eventName: string;
+  teamName?: string;
   days: readonly string[];
   allTasks: readonly ManagedTask[];
   filteredTasks: readonly ManagedTask[];
@@ -76,6 +108,7 @@ export default function ExcelIoModals({
   isMobile,
   scope,
   eventName,
+  teamName,
   days,
   allTasks,
   filteredTasks,
@@ -89,27 +122,39 @@ export default function ExcelIoModals({
   onImportCommitted,
 }: ExcelIoModalsProps) {
   const [fullCatalog, setFullCatalog] = useState<TaskEntryCatalog | undefined>(catalog);
+  const fullCatalogRef = useRef<TaskEntryCatalog | undefined>(catalog);
+  fullCatalogRef.current = fullCatalog;
   const [catalogHydrating, setCatalogHydrating] = useState(false);
   const [catalogHydrationError, setCatalogHydrationError] = useState('');
 
   useEffect(() => {
-    setFullCatalog(current => current ?? catalog);
+    if (!catalog) return;
+    setFullCatalog(current => {
+      if (!current) return catalog;
+      // Preserve already-loaded day booth dictionaries when parent catalog refreshes sparsely.
+      const prevByHallId = new Map(current.halls.map(h => [h.id, h] as const));
+      const mergedHalls = catalog.halls.map(h => {
+        if (h.boothsLoaded !== false) return h;
+        const prev = prevByHallId.get(h.id);
+        return prev && prev.boothsLoaded !== false ? { ...h, booths: prev.booths, boothsLoaded: true } : h;
+      });
+      return { ...catalog, halls: mergedHalls };
+    });
   }, [catalog]);
 
   useEffect(() => {
-    if (modal !== 'import') return;
     const controller = new AbortController();
     setCatalogHydrationError('');
-    const needsLoad = !catalog || catalog.halls.some(h => h.boothsLoaded === false);
+    const current = fullCatalogRef.current ?? catalog;
+    const needsLoad = !current || current.halls.some(h => h.boothsLoaded === false);
     if (!needsLoad) {
-      setFullCatalog(catalog);
       setCatalogHydrating(false);
       return;
     }
-    setCatalogHydrating(true);
+    if (modal === 'import') setCatalogHydrating(true);
     void (async () => {
       try {
-        let base = catalog;
+        let base = current;
         if (!base) {
           base = await withFieldRequestDeadline(controller.signal, deadline =>
             loadTaskEntryCatalog(scope, deadline, { loadAllDays: true }), 20_000);
@@ -127,7 +172,7 @@ export default function ExcelIoModals({
         }
         if (!controller.signal.aborted) setFullCatalog(hydrated);
       } catch (cause) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && modal === 'import') {
           setCatalogHydrationError(cause instanceof Error ? cause.message : '部分活动日的摊位字典未能加载，请刷新后重试。');
         }
       } finally {
@@ -155,9 +200,108 @@ export default function ExcelIoModals({
         seen.add(key);
         return true;
       });
+    const existingCatalog: ExcelExistingCatalogItem[] = [];
+    const seenCatalogKey = new Set<string>();
+    const boothsWithProducts = new Set<string>();
+    const pushCatalog = (item: ExcelExistingCatalogItem) => {
+      if (!item.boothCode.trim()) return;
+      const boothKey = `${item.day ?? ''}::${item.hallName}::${item.boothCode}`;
+      if (item.itemName.trim()) boothsWithProducts.add(boothKey);
+      const key = `${boothKey}::${item.itemName.trim()}`;
+      if (seenCatalogKey.has(key)) return;
+      seenCatalogKey.add(key);
+      existingCatalog.push(item);
+    };
+    const seenJoinedIds = new Set<string>();
+    for (const hall of effectiveCatalog?.halls ?? []) {
+      for (const booth of hall.booths) {
+        const bUrl = booth.boothInfoUrl ?? booth.boothURL ?? null;
+        if (booth.existingProducts?.length) {
+          for (const product of booth.existingProducts) {
+            pushCatalog({
+              day: hall.day,
+              hallName: hall.name,
+              boothCode: booth.code,
+              boothName: booth.boothName ?? null,
+              boothInfoUrl: bUrl,
+              itemName: product.name,
+              referenceUnitPriceMinor: product.referenceUnitPriceMinor ?? null,
+            });
+          }
+        }
+        const joined = booth.joinedBooth;
+        if (joined && !seenJoinedIds.has(joined.id)) {
+          seenJoinedIds.add(joined.id);
+          const jUrl = joined.boothInfoUrl ?? joined.boothURL ?? null;
+          if (joined.existingProducts?.length) {
+            for (const product of joined.existingProducts) {
+              pushCatalog({
+                day: hall.day,
+                hallName: hall.name,
+                boothCode: joined.code,
+                boothName: joined.boothName ?? null,
+                boothInfoUrl: jUrl,
+                itemName: product.name,
+                referenceUnitPriceMinor: product.referenceUnitPriceMinor ?? null,
+              });
+            }
+          }
+        }
+      }
+    }
+    // Consensus product prices from allTasks (never leaking one customer's non-consensus price when conflicted).
+    const tasksByBooth = new Map<string, ManagedTask[]>();
+    for (const task of allTasks) {
+      const bKey = `${task.row.eventDay ?? ''}::${task.row.hallName}::${task.row.boothCode}`;
+      const list = tasksByBooth.get(bKey);
+      if (list) list.push(task);
+      else tasksByBooth.set(bKey, [task]);
+    }
+    for (const group of tasksByBooth.values()) {
+      const head = group[0].row;
+      const boothName = group.find(t => t.row.boothName)?.row.boothName ?? null;
+      const boothUrl = group.map(t => resolveBoothInfoUrl(t.row)).find(Boolean) ?? null;
+      const consensus = mergeBoothExistingProducts({ rows: group.map(t => t.row) });
+      for (const product of consensus) {
+        pushCatalog({
+          day: head.eventDay ?? null,
+          hallName: head.hallName,
+          boothCode: head.boothCode,
+          boothName,
+          boothInfoUrl: boothUrl,
+          itemName: product.name,
+          referenceUnitPriceMinor: product.priceConflict ? null : (product.referenceUnitPriceMinor ?? null),
+        });
+      }
+    }
+    // Add booth-only metadata entries ONLY for booths with zero named products (avoiding blank rows in product dropdown).
+    for (const hall of effectiveCatalog?.halls ?? []) {
+      for (const booth of hall.booths) {
+        const bKey = `${hall.day ?? ''}::${hall.name}::${booth.code}`;
+        const bUrl = booth.boothInfoUrl ?? booth.boothURL ?? null;
+        if (!boothsWithProducts.has(bKey) && (booth.boothName || bUrl)) {
+          pushCatalog({
+            day: hall.day,
+            hallName: hall.name,
+            boothCode: booth.code,
+            boothName: booth.boothName ?? null,
+            boothInfoUrl: bUrl,
+            itemName: '',
+            referenceUnitPriceMinor: null,
+          });
+        }
+      }
+    }
+
+    const existingCustomers = [...new Set([
+      ...(effectiveCatalog?.customers ?? []),
+      ...allTasks.map(t => t.row.customerName),
+    ].map(c => c.trim()).filter(Boolean))];
+
     return {
       eventId: scope.eventId,
       eventName,
+      teamName,
       days,
       halls: [...hallsFromCatalog, ...extraHalls],
       assignmentEnabled,
@@ -165,32 +309,57 @@ export default function ExcelIoModals({
       priorityMode,
       lockedDays,
       baselineRevision,
+      existingCatalog,
+      existingCustomers,
     };
-  }, [effectiveCatalog, allTasks, scope.eventId, eventName, days, assignmentEnabled, requireTaskProducts, priorityMode, lockedDays, baselineRevision]);
+  }, [effectiveCatalog, allTasks, scope.eventId, eventName, teamName, days, assignmentEnabled, requireTaskProducts, priorityMode, lockedDays, baselineRevision]);
 
   const constraints = useMemo(() => resolveExcelColumnConstraints(context), [context]);
 
   // --- Export state ---
   const [exportMode, setExportMode] = useState<ExcelExportMode>(() => (filteredTasks.length > 0 ? 'tasks' : 'template'));
+  const [exportAudience, setExportAudience] = useState<ExcelAudience>('admin');
   const [exportLocale, setExportLocale] = useState<ExcelLocale>('zh-CN');
-  const [splitMatrix, setSplitMatrix] = useState<ExcelSplitMatrix>({ byDay: 'none', byHall: 'none' });
+  const [rawSplitMatrix, setRawSplitMatrix] = useState<ExcelSplitMatrix>({ byDay: 'none', byHall: 'none' });
+  const splitMatrix = useMemo<ExcelSplitMatrix>(() => ({
+    byDay: constraints.distinctDayCount <= 1 ? 'none' : rawSplitMatrix.byDay,
+    byHall: constraints.distinctHallCount <= 1 ? 'none' : rawSplitMatrix.byHall,
+  }), [constraints.distinctDayCount, constraints.distinctHallCount, rawSplitMatrix]);
+  const [fileNameOrder, setFileNameOrder] = useState<ExcelFileNameSegmentKey[]>(() => loadStoredFileNameOrder());
   const [rawColumns, setRawColumns] = useState<ExcelColumnOptions>(() => normalizeExcelColumnOptions(context));
-  const columns = useMemo(() => normalizeExcelColumnOptions(context, rawColumns), [context, rawColumns]);
+  const columns = useMemo(
+    () => normalizeExcelColumnOptions(context, { ...rawColumns, audience: exportAudience }),
+    [context, rawColumns, exportAudience],
+  );
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
+  const handleFileNameOrderChange = useCallback((next: ExcelFileNameSegmentKey[]) => {
+    const normalized = normalizeFileNameOrder(next);
+    setFileNameOrder(normalized);
+    saveStoredFileNameOrder(normalized);
+  }, []);
+
+  const handleResetFileNameOrder = useCallback(() => {
+    const defaults = [...DEFAULT_EXCEL_FILENAME_ORDER];
+    setFileNameOrder(defaults);
+    saveStoredFileNameOrder(defaults);
+  }, []);
+
   const exportOptions = useMemo<ExcelExportOptions>(() => ({
     mode: exportMode,
+    audience: exportAudience,
     locale: exportLocale,
     splitMatrix,
     columns,
+    fileNameOrder,
     isFilteredExport: exportMode === 'tasks' && hasActiveFilters,
     scopeLabel: exportMode === 'template'
       ? (exportLocale === 'ja' ? '新規テンプレート' : '空白模板')
       : hasActiveFilters
         ? (exportLocale === 'ja' ? `絞り込み結果（${filteredTasks.length}件）` : `当前筛选结果（${filteredTasks.length} 项）`)
         : (exportLocale === 'ja' ? `全依頼（${filteredTasks.length}件）` : `全部任务（${filteredTasks.length} 项）`),
-  }), [exportMode, exportLocale, splitMatrix, columns, hasActiveFilters, filteredTasks.length]);
+  }), [exportMode, exportAudience, exportLocale, splitMatrix, columns, fileNameOrder, hasActiveFilters, filteredTasks.length]);
 
   const preview = useMemo(
     () => computeSplitMatrixPreview(context, exportOptions, filteredTasks),
@@ -222,6 +391,7 @@ export default function ExcelIoModals({
   const [parseError, setParseError] = useState('');
   const [importMode, setImportMode] = useState<ExcelImportMode>('incremental');
   const [ignoreOrderNotes, setIgnoreOrderNotes] = useState(false);
+  const [fallbackCustomerName, setFallbackCustomerName] = useState('');
   const [manualBoothOverrides, setManualBoothOverrides] = useState<Map<string, ExcelManualBoothOverride>>(() => new Map());
   const [rowResolutions, setRowResolutions] = useState<Map<string, ExcelRowResolution>>(() => new Map());
   const [deleteSelections, setDeleteSelections] = useState<Map<string, boolean>>(() => new Map());
@@ -239,6 +409,7 @@ export default function ExcelIoModals({
     setUploadedFiles([]);
     setParsedBatch(null);
     setParseError('');
+    setFallbackCustomerName('');
     setManualBoothOverrides(new Map());
     setRowResolutions(new Map());
     setDeleteSelections(new Map());
@@ -259,6 +430,7 @@ export default function ExcelIoModals({
     setGlobalNoteAcknowledged(false);
     setCrossEventAcknowledged(false);
     setFullSyncConfirmed(false);
+    setFallbackCustomerName('');
     setManualBoothOverrides(new Map());
     setRowResolutions(new Map());
     setDeleteSelections(new Map());
@@ -280,6 +452,11 @@ export default function ExcelIoModals({
     }
   }, [context]);
 
+  const needsFallbackCustomer = useMemo(
+    () => Boolean(parsedBatch?.rows.some(r => !r.customerName.trim())),
+    [parsedBatch],
+  );
+
   const plan = useMemo(() => {
     if (!parsedBatch || !effectiveCatalog || catalogHydrating || catalogHydrationError) return null;
     return planExcelImport({
@@ -290,12 +467,13 @@ export default function ExcelIoModals({
       options: {
         mode: importMode,
         ignoreOrderNotes,
+        fallbackCustomerName,
         manualBoothOverrides,
         rowResolutions,
         deleteSelections,
       },
     });
-  }, [parsedBatch, effectiveCatalog, catalogHydrating, catalogHydrationError, allTasks, context, importMode, ignoreOrderNotes, manualBoothOverrides, rowResolutions, deleteSelections]);
+  }, [parsedBatch, effectiveCatalog, catalogHydrating, catalogHydrationError, allTasks, context, importMode, ignoreOrderNotes, fallbackCustomerName, manualBoothOverrides, rowResolutions, deleteSelections]);
 
   const availableBooths = useMemo<ExcelAvailableBoothOption[]>(() => {
     if (!effectiveCatalog) return [];
@@ -371,9 +549,12 @@ export default function ExcelIoModals({
         onProgress: setProgress,
       });
       if (controller.signal.aborted) return;
-      setCommitResult(result);
       if (result.addedCount > 0 || result.updatedCount > 0 || result.deletedCount > 0) {
+        setProgress({ completedSteps: 1, totalSteps: 1, phase: 'done', label: '正在刷新活动任务列表…' });
         await onImportCommitted(result);
+      }
+      if (!controller.signal.aborted) {
+        setCommitResult(result);
       }
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -398,10 +579,23 @@ export default function ExcelIoModals({
         hasActiveFilters={hasActiveFilters}
         mode={exportMode}
         onModeChange={setExportMode}
+        audience={exportAudience}
+        onAudienceChange={next => {
+          setExportAudience(next);
+          setRawColumns(prev => normalizeExcelColumnOptions(context, {
+            ...prev,
+            audience: next,
+            includeMaxPrice: next === 'admin',
+            includeBoothNote: next === 'admin',
+          }));
+        }}
         locale={exportLocale}
         onLocaleChange={setExportLocale}
         splitMatrix={splitMatrix}
-        onSplitMatrixChange={setSplitMatrix}
+        onSplitMatrixChange={setRawSplitMatrix}
+        fileNameOrder={fileNameOrder}
+        onFileNameOrderChange={handleFileNameOrderChange}
+        onResetFileNameOrder={handleResetFileNameOrder}
         columns={columns}
         constraints={constraints}
         onColumnsChange={setRawColumns}
@@ -432,6 +626,10 @@ export default function ExcelIoModals({
       }}
       ignoreOrderNotes={ignoreOrderNotes}
       onIgnoreOrderNotesChange={setIgnoreOrderNotes}
+      needsFallbackCustomer={needsFallbackCustomer}
+      fallbackCustomerName={fallbackCustomerName}
+      onFallbackCustomerNameChange={setFallbackCustomerName}
+      existingCustomers={context.existingCustomers}
       plan={plan}
       globalNoteAcknowledged={globalNoteAcknowledged}
       onGlobalNoteAcknowledgedChange={setGlobalNoteAcknowledged}

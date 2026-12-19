@@ -115,7 +115,11 @@ function parseWorksheetXml(xml: string, sharedStrings: readonly string[]): XlsxP
           : '';
         cells.set(colIndex, { colIndex, kind: 'string', text, numberValue: null });
       } else if (cellType === 'str' || cellType === 'e') {
-        cells.set(colIndex, { colIndex, kind: 'string', text: rawVal, numberValue: null });
+        if (!rawVal) {
+          cells.set(colIndex, { colIndex, kind: 'empty', text: '', numberValue: null });
+        } else {
+          cells.set(colIndex, { colIndex, kind: 'string', text: rawVal, numberValue: null });
+        }
       } else if (cellType === 'b') {
         const text = rawVal === '1' || rawVal.toLowerCase() === 'true' ? 'TRUE' : 'FALSE';
         cells.set(colIndex, { colIndex, kind: 'boolean', text, numberValue: null });
@@ -171,21 +175,38 @@ export async function decodeXlsxWorkbook(
   const wbXml = decodeXmlSafe(wbEntry.data, 'xl/workbook.xml');
   const relsXml = decodeXmlSafe(relsEntry.data, 'xl/_rels/workbook.xml.rels');
 
-  const sharedStringsEntry = entries.get('xl/sharedStrings.xml');
-  const sharedStrings = sharedStringsEntry
-    ? parseSharedStringsXml(decodeXmlSafe(sharedStringsEntry.data, 'xl/sharedStrings.xml'))
-    : [];
-
   const relTargets = new Map<string, string>();
-  const relRe = /<Relationship\b([^>]*?)\/?\s*>/gu;
+  let sharedStringsTarget: string | null = null;
+  const relRe = /<Relationship\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/?\s*>/gu;
   let relMatch: RegExpExecArray | null;
   while ((relMatch = relRe.exec(relsXml)) !== null) {
     const attrs = parseAttributes(relMatch[1]);
-    if (attrs.Id && attrs.Target) relTargets.set(attrs.Id, attrs.Target);
+    if (attrs.Id && attrs.Target) {
+      relTargets.set(attrs.Id, attrs.Target);
+      if (attrs.Type?.toLowerCase().endsWith('/sharedstrings')) {
+        sharedStringsTarget = resolveWorkbookTarget(attrs.Target);
+      }
+    }
   }
 
+  const findEntryCaseInsensitive = (targetPath: string) => {
+    const direct = entries.get(targetPath);
+    if (direct) return direct;
+    const lower = targetPath.toLowerCase();
+    for (const [k, v] of entries.entries()) {
+      if (k.toLowerCase() === lower) return v;
+    }
+    return undefined;
+  };
+
+  const sharedStringsEntry = (sharedStringsTarget ? findEntryCaseInsensitive(sharedStringsTarget) : undefined)
+    ?? findEntryCaseInsensitive('xl/sharedStrings.xml');
+  const sharedStrings = sharedStringsEntry
+    ? parseSharedStringsXml(decodeXmlSafe(sharedStringsEntry.data, sharedStringsTarget ?? 'xl/sharedStrings.xml'))
+    : [];
+
   const sheets: XlsxParsedSheet[] = [];
-  const sheetRe = /<sheet\b([^>]*?)\/?\s*>/gu;
+  const sheetRe = /<sheet\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/?\s*>/gu;
   let sheetMatch: RegExpExecArray | null;
   while ((sheetMatch = sheetRe.exec(wbXml)) !== null) {
     const attrs = parseAttributes(sheetMatch[1]);
@@ -194,7 +215,7 @@ export async function decodeXlsxWorkbook(
     const target = relTargets.get(rId);
     if (!name || !target) continue;
     const entryPath = resolveWorkbookTarget(target);
-    const sheetEntry = entries.get(entryPath);
+    const sheetEntry = findEntryCaseInsensitive(entryPath);
     if (!sheetEntry) continue;
     const sheetXml = decodeXmlSafe(sheetEntry.data, entryPath);
     const state = attrs.state === 'hidden' || attrs.state === 'veryHidden' ? attrs.state : 'visible';

@@ -1,10 +1,11 @@
-import { allowedPrioritiesForEventMode, PRIORITY_LABELS, type DemandPriority, type EventPriorityMode } from '../../domain/priority.ts';
+import { allowedPrioritiesForEventMode, type DemandPriority, type EventPriorityMode } from '../../domain/priority.ts';
 import { resolveBoothInfoUrl } from '../booth-info-url.ts';
 import { customerNameKey } from '../customer-selection-memory.ts';
 import { catalogLookupIndex, taskEntryBoothCandidates } from '../task-entry-booth.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../task-entry.ts';
 import { isTransactedTask } from '../task-management-stage-8l.ts';
 import type { ManagedTask } from '../task-management.ts';
+import { EXCEL_PRIORITY_LABELS } from './bilingual-dictionary.ts';
 import type { ExcelEventContext, ExcelFieldDiff, ExcelMatchedBooth, ExcelParsedRow } from './types.ts';
 
 export function sanitizePriorityForMode(
@@ -49,6 +50,8 @@ function toMatchedBooth(
       eventDay: hall.day,
       currentBoothName: existingJoined?.boothName ?? null,
       currentBoothInfoUrl: existingJoined?.boothInfoUrl ?? existingJoined?.boothURL ?? null,
+      currentBoothNoteText: existingJoined?.note?.text ?? null,
+      currentBoothNoteVersion: existingJoined?.note?.version ?? null,
     };
   }
   return {
@@ -59,6 +62,8 @@ function toMatchedBooth(
     eventDay: hall.day,
     currentBoothName: booth.boothName ?? null,
     currentBoothInfoUrl: booth.boothInfoUrl ?? booth.boothURL ?? null,
+    currentBoothNoteText: booth.note?.text ?? null,
+    currentBoothNoteVersion: booth.note?.version ?? null,
   };
 }
 
@@ -224,8 +229,8 @@ export function computeRowDiffs(
       diffs.push({
         field: 'priority',
         label: '优先级',
-        before: PRIORITY_LABELS[curPriority],
-        after: PRIORITY_LABELS[effectivePriority],
+        before: EXCEL_PRIORITY_LABELS['zh-CN'][curPriority],
+        after: EXCEL_PRIORITY_LABELS['zh-CN'][effectivePriority],
       });
     }
   }
@@ -238,6 +243,18 @@ export function computeRowDiffs(
         label: '订单备注',
         before: curNote || '（空）',
         after: nextNote || '（清空）',
+      });
+    }
+  }
+  if (hasCol('boothNote') && row.boothNote) {
+    const curBoothNote = (cur.boothTaskNote?.text ?? '').replace(/\r\n?/gu, '\n').trim();
+    const nextBoothNote = row.boothNote.replace(/\r\n?/gu, '\n').trim();
+    if (nextBoothNote && nextBoothNote !== curBoothNote) {
+      diffs.push({
+        field: 'boothNote',
+        label: '摊位备注',
+        before: curBoothNote || '（空）',
+        after: nextBoothNote,
       });
     }
   }

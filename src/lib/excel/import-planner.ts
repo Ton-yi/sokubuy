@@ -140,12 +140,16 @@ export function planExcelImport(input: {
       referencedByAnyRow.add(rawRow.taskId);
     }
 
-    // Booth-only row with blank quantity defaults to 1 when requireTaskProducts === false
-    const isBlankQtyBoothOnly = !context.requireTaskProducts
-      && !rawRow.itemName.trim()
-      && rawRow.quantityRequested === null
-      && !rawRow.rawQuantity;
-    const row = isBlankQtyBoothOnly ? { ...rawRow, quantityRequested: 1 } : rawRow;
+    // Blank quantity defaults to 1 across all rows (aligning with Row 3 hint "留空默认 1" / "空欄=1" and _EffQty/_LineAmt).
+    const isBlankDefaultQty = rawRow.quantityRequested === null && !rawRow.rawQuantity;
+    const fallbackCustomer = !rawRow.customerName.trim() ? (options.fallbackCustomerName?.trim() ?? '') : '';
+    const row = (isBlankDefaultQty || fallbackCustomer)
+      ? {
+          ...rawRow,
+          ...(isBlankDefaultQty ? { quantityRequested: 1 } : {}),
+          ...(fallbackCustomer ? { customerName: fallbackCustomer } : {}),
+        }
+      : rawRow;
 
     const invalidReasons: string[] = [];
     if (!row.customerName.trim()) invalidReasons.push('缺少客户名');

@@ -1,5 +1,5 @@
-import { useRef, useState, type DragEvent } from 'react';
-import { Check, Copy, FileSpreadsheet, StickyNote, TriangleAlert, Upload, X } from 'lucide-react';
+import { useId, useRef, useState, type DragEvent } from 'react';
+import { Check, Copy, FileSpreadsheet, StickyNote, TriangleAlert, Upload, UserRound, X } from 'lucide-react';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import type {
   ExcelGlobalNote,
@@ -49,6 +49,10 @@ export type ExcelImportDialogProps = {
   onModeChange: (mode: ExcelImportMode) => void;
   ignoreOrderNotes: boolean;
   onIgnoreOrderNotesChange: (value: boolean) => void;
+  needsFallbackCustomer?: boolean;
+  fallbackCustomerName?: string;
+  onFallbackCustomerNameChange?: (value: string) => void;
+  existingCustomers?: readonly string[];
   plan: ExcelImportPlan | null;
   globalNoteAcknowledged: boolean;
   onGlobalNoteAcknowledgedChange: (value: boolean) => void;
@@ -164,13 +168,16 @@ function CompletionView({ result }: { result: ExcelImportCommitResult }) {
 export default function ExcelImportDialog(props: ExcelImportDialogProps) {
   const {
     open, onOpenChange, scene, isMobile, busy, parsing, parseError, uploadedFiles, onFilesSelected, onClearFiles,
-    mode, onModeChange, ignoreOrderNotes, onIgnoreOrderNotesChange, plan, globalNoteAcknowledged, onGlobalNoteAcknowledgedChange,
+    mode, onModeChange, ignoreOrderNotes, onIgnoreOrderNotesChange,
+    needsFallbackCustomer = false, fallbackCustomerName = '', onFallbackCustomerNameChange, existingCustomers = [],
+    plan, globalNoteAcknowledged, onGlobalNoteAcknowledgedChange,
     crossEventAcknowledged = false, onCrossEventAcknowledgedChange,
     fullSyncConfirmed, onFullSyncConfirmedChange, manualOverrideKeys,
     onToggleItemResolution, onSelectBoothOverride, onToggleDeleteCandidate,
     availableBooths, progress, commitResult, onCommit,
   } = props;
   const inputRef = useRef<HTMLInputElement>(null);
+  const customerListId = useId();
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState('');
   const locked = busy || parsing;
@@ -287,6 +294,30 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
                 {parsing && <p className="excel-io-muted" role="status">正在读取摊位字典并解析工作簿…</p>}
                 {(dropError || parseError) && <p className="excel-io-error" role="alert">{dropError || parseError}</p>}
               </section>
+              {hasFiles && needsFallbackCustomer && onFallbackCustomerNameChange && (
+                <section className="excel-io-fallback-cust" aria-label="客户版表格归属客户">
+                  <div className="excel-io-fallback-cust-head">
+                    <UserRound size={15} aria-hidden="true" />
+                    <strong>检测到客户版表格（存在未填客户名行）</strong>
+                  </div>
+                  <p className="excel-io-muted">请指定这批需求归属的客户名称，系统将自动补齐缺失行并实时更新下方预检结果。</p>
+                  <input
+                    type="text"
+                    className="excel-io-fallback-input"
+                    list={customerListId}
+                    value={fallbackCustomerName}
+                    disabled={locked}
+                    placeholder="输入或选择归属客户名…"
+                    aria-label="归属客户名称"
+                    onChange={event => onFallbackCustomerNameChange(event.currentTarget.value)}
+                  />
+                  {existingCustomers.length > 0 && (
+                    <datalist id={customerListId}>
+                      {existingCustomers.map(name => <option key={name} value={name} />)}
+                    </datalist>
+                  )}
+                </section>
+              )}
               {hasFiles && (
                 <section className="excel-io-controls" aria-label="导入方式">
                   <SegmentedControl<ExcelImportMode> className="excel-io-seg" value={mode} onValueChange={onModeChange} disabled={locked} fullWidth={isMobile} scene={scene}>
@@ -360,7 +391,7 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
             </div>
           )}
           {commitResult ? (
-            <Button variant="primary" scene={scene} onClick={() => onOpenChange(false)}>完成并关闭</Button>
+            <Button variant="primary" scene={scene} loading={busy} disabled={busy} onClick={() => onOpenChange(false)}>完成并关闭</Button>
           ) : (
             <>
               {footerHint && <span className="excel-io-footer-hint">{footerHint}</span>}

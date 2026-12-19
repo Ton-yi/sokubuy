@@ -9,6 +9,7 @@ export default function RehearsalTaskManagementPage({ onBack }: { onBack: () => 
       <TaskManagementPage
         client={sandbox.client}
         teamId={sandbox.teamId}
+        teamName="ソクバイ演练团"
         eventId={sandbox.eventId}
         userId={sandbox.userId}
         eventName="Comiket 本机演练 · 即売会オーダーメイド"

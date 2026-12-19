@@ -5,7 +5,15 @@ import type { ZipReadLimits } from '../zip-container.ts';
 
 export type ExcelLocale = 'zh-CN' | 'ja';
 export type ExcelExportMode = 'template' | 'tasks';
+export type ExcelAudience = 'admin' | 'customer';
 export type ExcelSplitStrategy = 'none' | 'sheet' | 'file';
+
+export type ExcelFileNameSegmentKey =
+  | 'eventWithDate'
+  | 'teamName'
+  | 'day'
+  | 'locale'
+  | 'hallAndKind';
 
 export type ExcelSplitMatrix = {
   byDay: ExcelSplitStrategy;
@@ -13,27 +21,34 @@ export type ExcelSplitMatrix = {
 };
 
 export type ExcelColumnKey =
+  | 'customerName'
   | 'day'
   | 'hall'
   | 'boothCode'
   | 'boothName'
   | 'boothInfoUrl'
-  | 'customerName'
   | 'itemName'
-  | 'quantity'
   | 'referencePrice'
+  | 'quantity'
   | 'maxPrice'
   | 'priority'
-  | 'orderNote';
+  | 'orderNote'
+  | 'boothNote';
 
 export type ExcelColumnOptions = {
+  /** 'admin' includes customerName & optional boothNote; 'customer' hides internal columns. */
+  audience?: ExcelAudience;
   includeDay: boolean;
   includeHall: boolean;
   /** Always forced true during export/template generation. */
   includeOrderNote: true;
   includePriority: boolean;
+  /** Optional priority tier override clamped by the event's priorityMode (v3 spec). */
+  priorityTierOverride?: EventPriorityMode;
   includeMaxPrice: boolean;
   includeBoothInfoUrl: boolean;
+  /** Internal booth shared note (admin audience only). */
+  includeBoothNote?: boolean;
 };
 
 export type ExcelColumnConstraints = {
@@ -41,8 +56,19 @@ export type ExcelColumnConstraints = {
   hallLocked: boolean;
   orderNoteLocked: true;
   priorityAvailable: boolean;
+  maxPriorityMode: EventPriorityMode;
   distinctDayCount: number;
   distinctHallCount: number;
+};
+
+export type ExcelExistingCatalogItem = {
+  day: string | null;
+  hallName: string;
+  boothCode: string;
+  boothName: string | null;
+  boothInfoUrl: string | null;
+  itemName: string;
+  referenceUnitPriceMinor: number | null;
 };
 
 export type ExcelHallDescriptor = {
@@ -56,6 +82,7 @@ export type ExcelHallDescriptor = {
 export type ExcelEventContext = {
   eventId: string;
   eventName: string;
+  teamName?: string;
   days: readonly string[];
   halls: readonly ExcelHallDescriptor[];
   assignmentEnabled: boolean;
@@ -63,13 +90,20 @@ export type ExcelEventContext = {
   priorityMode: EventPriorityMode;
   lockedDays?: readonly (string | null)[];
   baselineRevision?: string;
+  /** Public existing booth + product catalog (strictly zero customer names/notes) for Sheet 3 auto-lookup. */
+  existingCatalog?: readonly ExcelExistingCatalogItem[];
+  /** Existing customer names (admin dictionary dropdown only). */
+  existingCustomers?: readonly string[];
 };
 
 export type ExcelExportOptions = {
   mode: ExcelExportMode;
+  audience?: ExcelAudience;
   locale: ExcelLocale;
   splitMatrix: ExcelSplitMatrix;
   columns: ExcelColumnOptions;
+  /** Custom ordering of the 5 filename segments after fixed `sokubuy-` prefix. */
+  fileNameOrder?: readonly ExcelFileNameSegmentKey[];
   /** Optional filter description persisted into `_sokubuy_meta` and Summary sheet. */
   scopeLabel?: string;
   /** True when exported from a filtered view (restricts full_sync deletions strictly to exported task baseline). */
@@ -133,7 +167,9 @@ export type ExcelWorkbookMeta = {
   format: 'sokubuy.excel.v1';
   eventId: string;
   eventName: string;
+  teamName?: string;
   locale: ExcelLocale;
+  audience?: ExcelAudience;
   exportMode: ExcelExportMode;
   exportedAt: string;
   baselineRevision?: string;
@@ -141,6 +177,7 @@ export type ExcelWorkbookMeta = {
   columns: ExcelColumnOptions;
   dayDates: Record<string, string>;
   hallNames: string[];
+  globalNoteCell?: string;
   isFilteredExport?: boolean;
   scopeDays?: string[];
   scopeHalls?: string[];
@@ -173,6 +210,7 @@ export type ExcelParsedRow = {
   priority: DemandPriority | null;
   rawPriority: string;
   orderNote: string | null;
+  boothNote: string | null;
   hasInvalidPrice?: boolean;
   hasInvalidMaxPrice?: boolean;
   hasInvalidUrl?: boolean;
@@ -230,7 +268,8 @@ export type ExcelFieldDiff = {
     | 'referenceUnitPriceMinor'
     | 'maxUnitPriceMinor'
     | 'priority'
-    | 'orderNote';
+    | 'orderNote'
+    | 'boothNote';
   label: string;
   before: string;
   after: string;
@@ -245,6 +284,8 @@ export type ExcelMatchedBooth = {
   eventDay: string | null;
   currentBoothName: string | null;
   currentBoothInfoUrl: string | null;
+  currentBoothNoteText?: string | null;
+  currentBoothNoteVersion?: string | null;
 };
 
 export type ExcelManualBoothOverride = {
@@ -313,6 +354,8 @@ export type ExcelImportPlan = {
 export type ExcelImportPlanOptions = {
   mode: ExcelImportMode;
   ignoreOrderNotes: boolean;
+  /** Optional customer name applied when importing a customer-audience workbook that omits customerName. */
+  fallbackCustomerName?: string;
   manualBoothOverrides?: ReadonlyMap<string, ExcelManualBoothOverride>;
   rowResolutions?: ReadonlyMap<string, ExcelRowResolution>;
   deleteSelections?: ReadonlyMap<string, boolean>;

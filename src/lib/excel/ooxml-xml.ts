@@ -6,24 +6,41 @@ export const DEFAULT_XLSX_ZIP_LIMITS: Required<ZipReadLimits> = Object.freeze({
   maxTotalBytes: 32 * 1024 * 1024,
 });
 
-/** Style indices matching `buildStylesXml()` cellXfs order. */
+/** Style indices matching `buildStylesXml()` cellXfs order (v3 pine-green palette + formula-safe quotePrefix variants). */
 export const XLSX_STYLE = Object.freeze({
   DEFAULT: 0,
-  HEADER: 1,
-  TEXT: 2,
-  TEXT_FORMULA_SAFE: 3,
-  URL: 4,
-  URL_FORMULA_SAFE: 5,
-  INTEGER: 6,
+  /** Pine green banner (#1F4E3D, white bold 11pt, wrap). */
+  BANNER: 1,
+  /** Required column header (#E3EFEA bg, #163A2D bold, center). */
+  HEADER_REQUIRED: 2,
+  /** Optional column header (#F3F4F6 bg, #374151 bold, center). */
+  HEADER_OPTIONAL: 3,
+  /** Scrollable Row 3 hint cell (#FAFAFA bg, #6B7280 9pt, left wrap). */
+  HINT: 4,
+  /** Data text (@, left, wrap=1, thin border). */
+  TEXT: 5,
+  /** Data text with quotePrefix="1" for formula-leading strings. */
+  TEXT_FORMULA_SAFE: 6,
+  /** Data number / Yen (#,##0, right, thin border). */
   YEN: 7,
-  SUMMARY_TITLE: 8,
-  SUMMARY_LABEL: 9,
-  SUMMARY_VALUE: 10,
-  NOTE_HEADER: 11,
-  NOTE_INPUT: 12,
-  HINT: 13,
-  CENTER: 14,
-  CENTER_FORMULA_SAFE: 15,
+  /** Data integer / centered general (center, thin border). */
+  INTEGER: 8,
+  /** Centered text (@, center, thin border). */
+  CENTER: 9,
+  /** Centered text with quotePrefix="1". */
+  CENTER_FORMULA_SAFE: 10,
+  /** Section / Group Header (#EEF5F2 bg, #1F4E3D bold, left). */
+  SECTION_HEADER: 11,
+  /** Grand Total bold number (#E3EFEA bg, #163A2D bold 11pt, right #,##0). */
+  GRAND_TOTAL_NUM: 12,
+  /** Sub-indent Hall Row (left indent=2, thin border). */
+  SUB_INDENT: 13,
+  /** Global Note Input Box (#FFFDF5 warm ivory bg, medium #1F4E3D border, top-left wrap). */
+  NOTE_INPUT: 14,
+  /** Single-line no-wrap URL cell (@, left, wrapText="0", thin border). */
+  URL: 15,
+  /** Single-line no-wrap URL cell with quotePrefix="1" (wrapText="0"). */
+  URL_FORMULA_SAFE: 16,
 } as const);
 
 export type XlsxStyleId = (typeof XLSX_STYLE)[keyof typeof XLSX_STYLE];
@@ -31,7 +48,9 @@ export type XlsxStyleId = (typeof XLSX_STYLE)[keyof typeof XLSX_STYLE];
 export type XlsxCellInput =
   | { kind: 'empty'; style?: XlsxStyleId }
   | { kind: 'string'; value: string; style?: XlsxStyleId; isUrl?: boolean; centered?: boolean }
-  | { kind: 'number'; value: number; style?: XlsxStyleId };
+  | { kind: 'number'; value: number; style?: XlsxStyleId }
+  /** System-generated static workbook formula ONLY (never constructed from user text). */
+  | { kind: 'formula'; formula: string; cached?: number | string | null; style?: XlsxStyleId };
 
 export type XlsxDataValidation = {
   sqref: string;
@@ -39,9 +58,17 @@ export type XlsxDataValidation = {
   allowBlank?: boolean;
 };
 
+export type XlsxDefinedName = {
+  name: string;
+  formula: string;
+};
+
 export type XlsxSheetSpec = {
   name: string;
   state?: 'visible' | 'hidden' | 'veryHidden';
+  /** Number of top rows to freeze (e.g. 2 freezes Banner + Header while letting Row 3 Hint scroll). */
+  freezeRow?: number;
+  /** Legacy shorthand for freezeRow: 1. */
   freezeTopRow?: boolean;
   columnWidths?: readonly number[];
   hiddenColumns?: readonly number[];
@@ -99,26 +126,26 @@ export function unescapeXml(raw: string): string {
   });
   return withoutOoxmlEscapes.replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));/gu, (match, dec?: string, hex?: string, named?: string) => {
     if (dec) {
-      const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
     }
     if (hex) {
-      const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
     }
     switch (named) {
       case 'lt': return '<';
       case 'gt': return '>';
-      case 'quot': return '"';
-      case 'apos': return "'";
       case 'amp': return '&';
+      case 'quot': return '"';
+      case 'apos': return '\'';
       default: return match;
     }
   });
 }
 
-export function indexToColLetters(index0Based: number): string {
-  let n = index0Based + 1;
+export function indexToColLetters(index: number): string {
+  let n = index + 1;
   let result = '';
   while (n > 0) {
     const rem = (n - 1) % 26;
@@ -129,117 +156,145 @@ export function indexToColLetters(index0Based: number): string {
 }
 
 export function colLettersToIndex(letters: string): number {
-  let result = 0;
+  let acc = 0;
   for (let i = 0; i < letters.length; i++) {
     const code = letters.charCodeAt(i);
     if (code < 65 || code > 90) return -1;
-    result = result * 26 + (code - 64);
+    acc = acc * 26 + (code - 64);
   }
-  return result - 1;
+  return acc - 1;
 }
 
-export function sanitizeSheetName(raw: string, usedLower: Set<string>, fallback = 'Sheet'): string {
-  let cleaned = raw
-    .replace(ILLEGAL_XML_CHARS_RE, '')
-    .replace(/[:\\/?*\[\]]/gu, ' ')
-    .replace(/^'+|'+$/gu, '')
+export function sanitizeSheetName(raw: string, used: Set<string>, fallback = 'Sheet'): string {
+  let base = raw
+    .replace(/[\[\]:*?/\\]/gu, ' ')
     .replace(/\s+/gu, ' ')
-    .trim();
-  if (!cleaned) cleaned = fallback;
-  if (cleaned.length > 31) cleaned = cleaned.slice(0, 31).trim();
-  if (!usedLower.has(cleaned.toLowerCase())) {
-    usedLower.add(cleaned.toLowerCase());
-    return cleaned;
+    .trim()
+    .replace(/^'+|'+$/gu, '');
+  if (!base) base = fallback;
+  if (base.length > 31) base = base.slice(0, 31).trim() || fallback;
+
+  let candidate = base;
+  let suffix = 2;
+  while (used.has(candidate.toLowerCase())) {
+    const tag = `_${suffix++}`;
+    candidate = `${base.slice(0, Math.max(1, 31 - tag.length))}${tag}`;
   }
-  for (let n = 2; n < 1000; n++) {
-    const suffix = ` (${n})`;
-    const candidate = cleaned.slice(0, 31 - suffix.length).trimEnd() + suffix;
-    if (!usedLower.has(candidate.toLowerCase())) {
-      usedLower.add(candidate.toLowerCase());
-      return candidate;
-    }
-  }
-  const unique = `${fallback.slice(0, 24)}_${usedLower.size + 1}`;
-  usedLower.add(unique.toLowerCase());
-  return unique;
+  used.add(candidate.toLowerCase());
+  return candidate;
 }
 
 export function quoteSheetNameForFormula(sheetName: string): string {
-  return `'${sheetName.replace(/'/g, "''")}'`;
+  return `'${sheetName.replace(/'/gu, '\'\'')}'`;
 }
 
 export function measureDisplayWidth(text: string): number {
-  let maxLine = 0;
-  for (const line of text.split(/\r?\n/u)) {
-    let width = 0;
-    for (const ch of line) {
-      const cp = ch.codePointAt(0) ?? 0;
-      width += cp > 0x2e7f ? 2.05 : 1.05;
-    }
-    if (width > maxLine) maxLine = width;
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    width += code > 0xff ? 2 : 1.05;
   }
-  return maxLine;
+  return Math.ceil(width);
 }
 
-export function buildStylesXml(): string {
+/** Builds exact v3 pine-green styles.xml matching XLSX_STYLE indices 0..16. */
+export function buildStylesXml(fontName = 'Microsoft YaHei UI'): string {
+  const fn = escapeXml(fontName);
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="1">
-    <numFmt numFmtId="164" formatCode="&quot;¥&quot;#,##0"/>
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="@"/>
+    <numFmt numFmtId="165" formatCode="#,##0"/>
   </numFmts>
-  <fonts count="6">
-    <font><sz val="11"/><color rgb="FF1F2937"/><name val="Meiryo UI"/></font>
-    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Meiryo UI"/></font>
-    <font><sz val="10"/><color rgb="FF1D4ED8"/><u/><name val="Meiryo UI"/></font>
-    <font><b/><sz val="13"/><color rgb="FF1E4D3B"/><name val="Meiryo UI"/></font>
-    <font><b/><sz val="11"/><color rgb="FF92400E"/><name val="Meiryo UI"/></font>
-    <font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Meiryo UI"/></font>
+  <fonts count="7">
+    <font><sz val="10"/><name val="${fn}"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="${fn}"/></font>
+    <font><b/><sz val="10"/><color rgb="FF163A2D"/><name val="${fn}"/></font>
+    <font><b/><sz val="10"/><color rgb="FF374151"/><name val="${fn}"/></font>
+    <font><sz val="9"/><color rgb="FF6B7280"/><name val="${fn}"/></font>
+    <font><b/><sz val="10"/><color rgb="FF1F4E3D"/><name val="${fn}"/></font>
+    <font><b/><sz val="11"/><color rgb="FF163A2D"/><name val="${fn}"/></font>
   </fonts>
-  <fills count="6">
+  <fills count="8">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1E4D3B"/><bgColor indexed="64"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFECF3EF"/><bgColor indexed="64"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/><bgColor indexed="64"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1F4E3D"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE3EFEA"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF3F4F6"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFAFAFA"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEEF5F2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFDF5"/></patternFill></fill>
   </fills>
   <borders count="3">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border>
-      <left style="thin"><color rgb="FFD6DFDA"/></left>
-      <right style="thin"><color rgb="FFD6DFDA"/></right>
-      <top style="thin"><color rgb="FFD6DFDA"/></top>
-      <bottom style="thin"><color rgb="FFD6DFDA"/></bottom>
+      <left style="thin"><color rgb="FFD1D5DB"/></left>
+      <right style="thin"><color rgb="FFD1D5DB"/></right>
+      <top style="thin"><color rgb="FFD1D5DB"/></top>
+      <bottom style="thin"><color rgb="FFD1D5DB"/></bottom>
       <diagonal/>
     </border>
     <border>
-      <left style="thin"><color rgb="FFF59E0B"/></left>
-      <right style="thin"><color rgb="FFF59E0B"/></right>
-      <top style="thin"><color rgb="FFF59E0B"/></top>
-      <bottom style="thin"><color rgb="FFF59E0B"/></bottom>
+      <left style="medium"><color rgb="FF1F4E3D"/></left>
+      <right style="medium"><color rgb="FF1F4E3D"/></right>
+      <top style="medium"><color rgb="FF1F4E3D"/></top>
+      <bottom style="medium"><color rgb="FF1F4E3D"/></bottom>
       <diagonal/>
     </border>
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="16">
+  <cellXfs count="17">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" quotePrefix="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" quotePrefix="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="5" borderId="2" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" quotePrefix="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="164" fontId="3" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="164" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" quotePrefix="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="right" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" quotePrefix="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="164" fontId="5" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="165" fontId="6" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="right" vertical="center"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" indent="2"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="top" wrapText="1"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="0"/>
+    </xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" quotePrefix="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="0"/>
+    </xf>
   </cellXfs>
 </styleSheet>`;
 }

@@ -66,8 +66,11 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
     customerName: string;
     priority: DemandPriority;
     orderNoteText?: string;
+    boothNoteText?: string;
     items: ExcelImportPlanItem[];
     initialKnownBoothName: string | null;
+    initialKnownBoothNoteText: string | null;
+    initialKnownBoothNoteVersion: string | null;
   };
   const addBatches: AddBatch[] = [];
   const groupedAddMap = new Map<string, AddBatch>();
@@ -90,8 +93,11 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
         customerName: item.row.customerName.trim(),
         priority,
         orderNoteText: effectiveNote || undefined,
+        boothNoteText: item.row.boothNote ?? undefined,
         items: [item],
         initialKnownBoothName: booth.currentBoothName,
+        initialKnownBoothNoteText: booth.currentBoothNoteText ?? null,
+        initialKnownBoothNoteVersion: booth.currentBoothNoteVersion ?? null,
       });
       continue;
     }
@@ -114,14 +120,18 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
         customerName: item.row.customerName.trim(),
         priority,
         orderNoteText: effectiveNote || undefined,
+        boothNoteText: item.row.boothNote ?? undefined,
         items: [],
         initialKnownBoothName: booth.currentBoothName,
+        initialKnownBoothNoteText: booth.currentBoothNoteText ?? null,
+        initialKnownBoothNoteVersion: booth.currentBoothNoteVersion ?? null,
       };
       groupedAddMap.set(groupKey, batch);
       addBatches.push(batch);
     }
     if (!batch.boothName && item.row.boothName) batch.boothName = item.row.boothName;
     if (batch.boothInfoUrl === undefined && item.row.boothInfoUrl) batch.boothInfoUrl = item.row.boothInfoUrl;
+    if (!batch.boothNoteText && item.row.boothNote) batch.boothNoteText = item.row.boothNote;
     batch.items.push(item);
   }
 
@@ -139,6 +149,7 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
   let completedSteps = 0;
   let currentRevision = baselineRevision;
   const boothNameTracker = new Map<string, string | null>();
+  const boothNoteTracker = new Map<string, { text: string; version: string | null }>();
   let updatedCount = 0;
   let deletedCount = 0;
   let addedCount = 0;
@@ -159,6 +170,7 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
     const editItems: BoothManagementItem[] = [];
     let nextBoothName: string | undefined;
     let nextBoothInfoUrl: string | undefined;
+    let nextBoothNote: string | undefined;
 
     for (const item of chunk.items) {
       const patch: BoothManagementItem = {
@@ -173,6 +185,9 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
             break;
           case 'boothInfoUrl':
             if (item.row.boothInfoUrl) nextBoothInfoUrl = item.row.boothInfoUrl;
+            break;
+          case 'boothNote':
+            if (item.row.boothNote) nextBoothNote = item.row.boothNote;
             break;
           case 'itemName':
             patch.itemName = item.row.itemName;
@@ -207,11 +222,18 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
       if (hasItemChange) editItems.push(patch);
     }
 
+    const boothKey = boothTrackKey(firstRow.joinedBoothIds?.[0] ?? firstRow.eventBoothId, firstRow.joinedBoothIds?.[1]);
+    const currentTrackedNoteText = boothNoteTracker.get(boothKey)?.text ?? (firstRow.boothTaskNote?.text ?? '');
+    const effectiveNextBoothNote = nextBoothNote !== undefined && nextBoothNote !== currentTrackedNoteText
+      ? nextBoothNote
+      : undefined;
+
     const draft: BoothManagementDraft = {
       boothId: chunk.boothGroupId,
       expectedEventRevision: currentRevision,
       ...(nextBoothName !== undefined ? { boothName: nextBoothName } : {}),
       ...(nextBoothInfoUrl !== undefined ? { boothInfoUrl: nextBoothInfoUrl } : {}),
+      ...(effectiveNextBoothNote !== undefined ? { boothNote: { text: effectiveNextBoothNote } } : {}),
       ...(editItems.length ? { items: editItems } : {}),
     };
 
@@ -220,8 +242,12 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
       currentRevision = nextRev;
       updatedCount += chunk.items.length;
       if (nextBoothName !== undefined) {
-        const key = boothTrackKey(firstRow.joinedBoothIds?.[0] ?? firstRow.eventBoothId, firstRow.joinedBoothIds?.[1]);
-        boothNameTracker.set(key, nextBoothName);
+        boothNameTracker.set(boothKey, nextBoothName);
+      }
+      if (effectiveNextBoothNote !== undefined) {
+        const prevVer = boothNoteTracker.get(boothKey)?.version ?? firstRow.boothTaskNote?.version ?? null;
+        const nextVerNum = prevVer && /^\d+$/u.test(prevVer) ? Number(prevVer) + 1 : 1;
+        boothNoteTracker.set(boothKey, { text: effectiveNextBoothNote, version: String(nextVerNum) });
       }
     } catch (cause) {
       if (signal.aborted) throw cause;
@@ -275,12 +301,22 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
       ? boothNameTracker.get(trackKey)!
       : batch.initialKnownBoothName;
     const shouldWriteBoothName = Boolean(batch.boothName && batch.boothName !== (knownBoothName ?? ''));
+    const knownBoothNote = boothNoteTracker.get(trackKey) ?? {
+      text: batch.initialKnownBoothNoteText ?? '',
+      version: batch.initialKnownBoothNoteVersion ?? null,
+    };
+    // Avoid reverting a boothNote already updated in Phase 1 if a Phase 3 row still carries the old baseline text.
+    const isStaleBaselineNote = boothNoteTracker.has(trackKey) && batch.boothNoteText === (batch.initialKnownBoothNoteText ?? '');
+    const shouldWriteBoothNote = Boolean(
+      batch.boothNoteText && !isStaleBaselineNote && batch.boothNoteText !== knownBoothNote.text,
+    );
 
     const draft: TaskEntryDraft = {
       boothId: batch.boothId,
       ...(batch.joinedBoothId ? { joinedBoothId: batch.joinedBoothId } : {}),
       ...(shouldWriteBoothName ? { boothName: batch.boothName, expectedBoothName: knownBoothName } : {}),
       ...(batch.boothInfoUrl !== undefined ? { boothInfoUrl: batch.boothInfoUrl } : {}),
+      ...(shouldWriteBoothNote ? { boothNote: { text: batch.boothNoteText!, version: knownBoothNote.version } } : {}),
       customerName: batch.customerName,
       priority: batch.priority,
       ...(batch.orderNoteText ? { orderNote: { text: batch.orderNoteText, images: [] } } : {}),
@@ -297,6 +333,12 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
       const createdIds = await entryWriter(draft, signal);
       addedCount += createdIds.length;
       if (shouldWriteBoothName) boothNameTracker.set(trackKey, batch.boothName ?? null);
+      if (shouldWriteBoothNote) {
+        const nextVerNum = knownBoothNote.version && /^\d+$/u.test(knownBoothNote.version)
+          ? Number(knownBoothNote.version) + 1
+          : 1;
+        boothNoteTracker.set(trackKey, { text: batch.boothNoteText!, version: String(nextVerNum) });
+      }
     } catch (cause) {
       if (signal.aborted) throw cause;
       errors.push(`导入摊位 ${batch.boothCode}（${batch.customerName}）失败：${cause instanceof Error ? cause.message : '未知错误'}`);

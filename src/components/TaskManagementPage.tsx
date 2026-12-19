@@ -70,6 +70,7 @@ const ExcelIoModals = lazy(() => import('./excel-io/ExcelIoModals.tsx'));
 export type TaskManagementLeaveGuard = (label: string, proceed: () => void) => void;
 type Props = TaskManagementScope & {
   eventName: string;
+  teamName?: string;
   leaveGuard?: Ref<TaskManagementLeaveGuard>;
   onBack?: () => void;
   controlledPage?: TaskManagementSubPage;
@@ -82,7 +83,7 @@ type Props = TaskManagementScope & {
 };
 
 function ManagementWorkspace({
-  client, teamId, eventId, userId, eventName, onBack, leaveGuard,
+  client, teamId, eventId, userId, eventName, teamName, onBack, leaveGuard,
   controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, embedded = false,
 }: Props) {
   const scope = { client, teamId, eventId, userId };
@@ -1134,6 +1135,7 @@ function ManagementWorkspace({
             isMobile={isMobile}
             scope={scope}
             eventName={eventName}
+            teamName={teamName}
             days={days}
             allTasks={tasks}
             filteredTasks={displayed}

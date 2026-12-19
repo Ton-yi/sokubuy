@@ -13,15 +13,21 @@ import type { TaskActivityEntry } from '../src/lib/field-task-activity-log.ts';
 import {
   buildExcelExportBundle,
   computeSplitMatrixPreview,
+  DEFAULT_EXCEL_FILENAME_ORDER,
+  EXCEL_PRIORITY_LABELS,
   executeExcelImportPlan,
   formatExcelDayLabel,
+  formatExcelPriority,
   getExcelColumnHeader,
   normalizeExcelColumnOptions,
   parseExcelImportFiles,
+  parseExcelPriority,
   planExcelImport,
+  recognizeExcelHeader,
   resolveExcelColumnConstraints,
   type ExcelEventContext,
   type ExcelExportOptions,
+  type ExcelFileNameSegmentKey,
   type ExcelSplitMatrix,
   type ExcelSplitStrategy,
 } from '../src/lib/excel/index.ts';
@@ -248,25 +254,23 @@ async function injectGlobalNoteIntoXlsx(xlsxBytes: Uint8Array, noteLine1: string
   assert.ok(summaryEntry, `Summary sheet XML ${targetPath} must exist`);
 
   let xml = textDecoder.decode(summaryEntry.data);
-  // Find the two global note rows after the label row containing 全局备注 / 全体メモ
-  const labelRowMatch = /<row\b[^>]*r="(\d+)"[^>]*>(?:(?!<\/row>).)*(?:全局备注|全体メモ)(?:(?!<\/row>).)*<\/row>/su.exec(xml);
-  assert.ok(labelRowMatch, 'Summary sheet must contain 全局备注 / 全体メモ label row');
+  // Locate the footer Global Note title row (skip Row 1 banner which may also mention 全局备注/全体メモ)
+  const labelMatches = [...xml.matchAll(/<row\b[^>]*r="(\d+)"[^>]*>(?:(?!<\/row>).)*(?:全局备注|全体メモ|全体備考)(?:(?!<\/row>).)*<\/row>/gsu)]
+    .filter(m => Number(m[1]) > 1);
+  const labelRowMatch = labelMatches[labelMatches.length - 1];
+  assert.ok(labelRowMatch, 'Summary sheet must contain footer 全局备注 / 全体メモ label row');
   const labelRowNum = Number(labelRowMatch[1]);
   const noteRow1 = labelRowNum + 1;
-  const noteRow2 = labelRowNum + 2;
 
   const esc = (value: string) => value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
-  const replaceRowCellA = (source: string, rowNum: number, text: string) => {
-    const rowRe = new RegExp(`(<row\\b[^>]*r="${rowNum}"[^>]*>)([\\s\\S]*?)(<\\/row>)`, 'u');
-    assert.match(source, rowRe, `Summary sheet must contain note row ${rowNum}`);
-    return source.replace(rowRe, `$1<c r="A${rowNum}" t="inlineStr"><is><t xml:space="preserve">${esc(text)}</t></is></c>$3`);
-  };
-  xml = replaceRowCellA(xml, noteRow1, noteLine1);
-  if (noteLine2) xml = replaceRowCellA(xml, noteRow2, noteLine2);
+  const combinedNote = noteLine2 ? `${noteLine1}\n${noteLine2}` : noteLine1;
+  const rowRe = new RegExp(`(<row\\b[^>]*r="${noteRow1}"[^>]*>)([\\s\\S]*?)(<\\/row>)`, 'u');
+  assert.match(xml, rowRe, `Summary sheet must contain global note input row ${noteRow1}`);
+  xml = xml.replace(rowRe, `$1<c r="A${noteRow1}" t="inlineStr"><is><t xml:space="preserve">${esc(combinedNote)}</t></is></c>$3`);
 
   const nextEntries = [...entries.values()].map(entry => ({
     name: entry.name,
@@ -277,23 +281,33 @@ async function injectGlobalNoteIntoXlsx(xlsxBytes: Uint8Array, noteLine1: string
 }
 
 describe('v0.6.0 Bilingual Excel IO — Suite 1: Glossary, Bilingual Round-trip, Wave 2-B, URL wrapText & Security', () => {
-  test('bilingual headers align with src/i18n/glossary.ts and day format is strictly N日目 in both languages', () => {
+  test('bilingual headers align with v3 locked template and recognize all src/i18n/glossary.ts terms', () => {
     assert.equal(formatExcelDayLabel(1), '1日目');
     assert.equal(formatExcelDayLabel(2), '2日目');
     assert.equal(formatExcelDayLabel(3), '3日目');
 
-    assert.equal(getExcelColumnHeader('boothCode', 'zh-CN'), DOUJIN_GLOSSARY_BY_KEY.get('venue.spaceNumber')!.zhCN);
-    assert.equal(getExcelColumnHeader('boothCode', 'ja'), DOUJIN_GLOSSARY_BY_KEY.get('venue.spaceNumber')!.ja);
-    assert.equal(getExcelColumnHeader('boothName', 'zh-CN'), DOUJIN_GLOSSARY_BY_KEY.get('catalog.circleName')!.zhCN);
-    assert.equal(getExcelColumnHeader('boothName', 'ja'), DOUJIN_GLOSSARY_BY_KEY.get('catalog.circleName')!.ja);
-    assert.equal(getExcelColumnHeader('hall', 'zh-CN'), DOUJIN_GLOSSARY_BY_KEY.get('venue.hall')!.zhCN);
-    assert.equal(getExcelColumnHeader('hall', 'ja'), DOUJIN_GLOSSARY_BY_KEY.get('venue.hall')!.ja);
-    assert.equal(getExcelColumnHeader('customerName', 'zh-CN'), DOUJIN_GLOSSARY_BY_KEY.get('collaboration.client')!.zhCN);
-    assert.equal(getExcelColumnHeader('customerName', 'ja'), DOUJIN_GLOSSARY_BY_KEY.get('collaboration.client')!.ja);
-    assert.equal(getExcelColumnHeader('itemName', 'zh-CN'), DOUJIN_GLOSSARY_BY_KEY.get('catalog.item')!.zhCN);
-    assert.equal(getExcelColumnHeader('itemName', 'ja'), DOUJIN_GLOSSARY_BY_KEY.get('catalog.item')!.ja);
-    assert.equal(getExcelColumnHeader('referencePrice', 'zh-CN'), DOUJIN_GLOSSARY_BY_KEY.get('catalog.price')!.zhCN);
-    assert.equal(getExcelColumnHeader('referencePrice', 'ja'), DOUJIN_GLOSSARY_BY_KEY.get('catalog.price')!.ja);
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('venue.spaceNumber')!.zhCN), 'boothCode');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('venue.spaceNumber')!.ja), 'boothCode');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('catalog.circleName')!.zhCN), 'boothName');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('catalog.circleName')!.ja), 'boothName');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('venue.hall')!.zhCN), 'hall');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('venue.hall')!.ja), 'hall');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('collaboration.client')!.zhCN), 'customerName');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('collaboration.client')!.ja), 'customerName');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('catalog.item')!.zhCN), 'itemName');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('catalog.item')!.ja), 'itemName');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('catalog.price')!.zhCN), 'referencePrice');
+    assert.equal(recognizeExcelHeader(DOUJIN_GLOSSARY_BY_KEY.get('catalog.price')!.ja), 'referencePrice');
+
+    // v3 locked bilingual display headers round-trip through recognizeExcelHeader
+    assert.equal(getExcelColumnHeader('boothName', 'zh-CN'), '社团名');
+    assert.equal(getExcelColumnHeader('boothName', 'ja'), 'サークル名');
+    assert.equal(getExcelColumnHeader('hall', 'zh-CN'), '展厅');
+    assert.equal(getExcelColumnHeader('hall', 'ja'), 'ホール');
+    assert.equal(recognizeExcelHeader(getExcelColumnHeader('boothCode', 'zh-CN')), 'boothCode');
+    assert.equal(recognizeExcelHeader(getExcelColumnHeader('boothCode', 'ja')), 'boothCode');
+    assert.equal(recognizeExcelHeader(getExcelColumnHeader('boothNote', 'zh-CN')), 'boothNote');
+    assert.equal(recognizeExcelHeader(getExcelColumnHeader('boothNote', 'ja')), 'boothNote');
   });
 
   for (const locale of ['zh-CN', 'ja'] as const) {
@@ -317,7 +331,7 @@ describe('v0.6.0 Bilingual Excel IO — Suite 1: Glossary, Bilingual Round-trip,
 
       assert.match(wbXml, /name="_sokubuy_meta"[^>]*state="(?:veryHidden|hidden)"/u);
       assert.match(wbXml, locale === 'zh-CN' ? /name="汇总"/u : /name="集計"/u);
-      assert.match(sheet1Xml, /<pane\b[^>]*ySplit="1"[^>]*state="frozen"/u, 'Header row must be frozen');
+      assert.match(sheet1Xml, /<pane\b[^>]*ySplit="2"[^>]*topLeftCell="A3"[^>]*state="frozen"/u, 'Banner + Header rows (1..2) must be frozen while Row 3 hint scrolls');
       assert.match(sheet1Xml, /<dataValidations\b/u, 'Template sheet must include Excel Data Validation dropdowns');
       assert.match(stylesXml, /wrapText="0"/u, 'Styles must define explicit wrapText="0" for URL cells');
 
@@ -343,8 +357,12 @@ describe('v0.6.0 Bilingual Excel IO — Suite 1: Glossary, Bilingual Round-trip,
       const sheet1Xml = textDecoder.decode(entries.get('xl/worksheets/sheet1.xml')!.data);
       const stylesXml = textDecoder.decode(entries.get('xl/styles.xml')!.data);
 
-      // Zero formula tags anywhere in worksheet XML!
-      assert.doesNotMatch(sheet1Xml, /<f[\s>]/u, 'Exported worksheet must never emit <f> formula nodes');
+      // User-controlled payloads must NEVER appear inside <f> formula nodes; they must be inlineStr with quotePrefix="1"
+      const formulaTags = [...sheet1Xml.matchAll(/<f\b[^>]*>([\s\S]*?)<\/f>/gu)].map(m => m[1]);
+      for (const fBody of formulaTags) {
+        assert.doesNotMatch(fBody, /CMD|calc|HYPERLINK|evil|特装版/u, 'User text must never be emitted inside <f> formula nodes');
+      }
+      assert.match(sheet1Xml, /t="inlineStr"><is><t[^>]*>=CMD\|&apos;\/C calc&apos;!A0<\/t>/u);
       // Formula-guarded style must include quotePrefix="1"
       assert.match(stylesXml, /quotePrefix="1"/u, 'Formula-leading text cells must use a quotePrefix="1" style');
       // Day values must be 1日目 / 2日目 regardless of zh-CN or ja
@@ -1411,5 +1429,441 @@ describe('v0.6.0 Bilingual Excel IO — Suite 5: Blind Review Regression Guardra
     const saved2 = reloaded.tasks.find(t => t.row.customerName === '备注双行客户' && t.row.itemName === '双行商品2');
     assert.equal(saved1?.row.note, '两条都必须保留的备注');
     assert.equal(saved2?.row.note, '两条都必须保留的备注');
+  });
+});
+
+describe('v0.6.0 Bilingual Excel IO — Suite 6: v3 Locked Format, Priority Labels, Custom Filename Order, Customer Audience & Booth Note', () => {
+  test('priority labels strictly use 必須/高/中/低/任意 (ja) and 必得/高/中/低/随缘 (zh-CN) while remaining backward-compatible on import', () => {
+    assert.deepEqual(EXCEL_PRIORITY_LABELS.ja, {
+      must: '必須',
+      high: '高',
+      normal: '中',
+      low: '低',
+      casual: '任意',
+    });
+    assert.deepEqual(EXCEL_PRIORITY_LABELS['zh-CN'], {
+      must: '必得',
+      high: '高',
+      normal: '中',
+      low: '低',
+      casual: '随缘',
+    });
+    assert.equal(formatExcelPriority('must', 'ja'), '必須');
+    assert.equal(formatExcelPriority('normal', 'ja'), '中');
+    assert.equal(formatExcelPriority('casual', 'ja'), '任意');
+    assert.equal(formatExcelPriority('must', 'zh-CN'), '必得');
+    assert.equal(formatExcelPriority('normal', 'zh-CN'), '中');
+    assert.equal(formatExcelPriority('casual', 'zh-CN'), '随缘');
+
+    // Backward-compatible parsing of older labels
+    assert.equal(parseExcelPriority('必須'), 'must');
+    assert.equal(parseExcelPriority('最優先'), 'must');
+    assert.equal(parseExcelPriority('中'), 'normal');
+    assert.equal(parseExcelPriority('普通'), 'normal');
+    assert.equal(parseExcelPriority('任意'), 'casual');
+    assert.equal(parseExcelPriority('おまかせ'), 'casual');
+    assert.equal(parseExcelPriority('高优先'), 'high');
+    assert.equal(parseExcelPriority('低优先'), 'low');
+  });
+
+  test('filename uses sokubuy- prefix with event+YYYYMMDD, teamName, day, locale, hall/kind and supports custom segment ordering', async () => {
+    assert.deepEqual(DEFAULT_EXCEL_FILENAME_ORDER, ['eventWithDate', 'teamName', 'day', 'locale', 'hallAndKind']);
+    const namedContext: ExcelEventContext = {
+      ...multiContext,
+      eventName: 'C109',
+      teamName: '星屑跑团',
+    };
+    const defaultPreview = computeSplitMatrixPreview(namedContext, {
+      mode: 'template',
+      audience: 'admin',
+      locale: 'ja',
+      splitMatrix: { byDay: 'file', byHall: 'sheet' },
+      columns: normalizeExcelColumnOptions(namedContext),
+    }, []);
+    assert.equal(defaultPreview.isZip, true);
+    assert.ok(defaultPreview.archiveFileName.startsWith('sokubuy-'), `Archive filename must start with sokubuy-: ${defaultPreview.archiveFileName}`);
+    assert.ok(!defaultPreview.archiveFileName.includes('stallrun'), 'Filename must not use legacy stallrun prefix');
+    assert.ok(defaultPreview.archiveFileName.includes('C10920261230'), 'Filename must include eventName + YYYYMMDD');
+    assert.ok(defaultPreview.archiveFileName.includes('星屑跑团'), 'Filename must include teamName');
+    assert.equal(defaultPreview.files.length, 2);
+    assert.match(defaultPreview.files[0].fileName, /^sokubuy-C10920261230-星屑跑团-1日目-日本語-.+\.xlsx$/u);
+    assert.match(defaultPreview.files[1].fileName, /^sokubuy-C10920261230-星屑跑团-2日目-日本語-.+\.xlsx$/u);
+
+    // Custom segment ordering
+    const customOrder: ExcelFileNameSegmentKey[] = ['locale', 'day', 'hallAndKind', 'teamName', 'eventWithDate'];
+    const customPreview = computeSplitMatrixPreview(namedContext, {
+      mode: 'template',
+      audience: 'customer',
+      locale: 'zh-CN',
+      splitMatrix: { byDay: 'file', byHall: 'none' },
+      columns: normalizeExcelColumnOptions(namedContext, { audience: 'customer' }),
+      fileNameOrder: customOrder,
+    }, []);
+    assert.match(customPreview.files[0].fileName, /^sokubuy-中文-1日目-[^-]+-星屑跑团-C10920261230\.xlsx$/u);
+
+    // Missing teamName must never produce "--"
+    const noTeamContext: ExcelEventContext = { ...multiContext, eventName: 'C109', teamName: '' };
+    const noTeamPreview = computeSplitMatrixPreview(noTeamContext, {
+      mode: 'template',
+      locale: 'zh-CN',
+      splitMatrix: { byDay: 'none', byHall: 'none' },
+      columns: normalizeExcelColumnOptions(noTeamContext),
+    }, []);
+    assert.ok(!noTeamPreview.archiveFileName.includes('--'), 'Empty teamName must not leave double hyphens');
+  });
+
+  test('v3 four visible sheets + _sokubuy_meta: pine banner, green/gray headers, scrollable Row 3 hint, hierarchical Summary SUM/SUMIFS, Existing Catalog lookup formulas, and PC keyboard tips', async () => {
+    const richContext: ExcelEventContext = {
+      ...multiContext,
+      teamName: '星屑跑团',
+      existingCustomers: ['甲客户', '乙客户'],
+      existingCatalog: [
+        {
+          day: DAY_1,
+          hallName: '東4ホール',
+          boothCode: 'A-01a',
+          boothName: '星屑社',
+          boothInfoUrl: 'https://x.com/hoshikuzu_circle/status/123',
+          itemName: '新刊セット',
+          referenceUnitPriceMinor: 2000,
+        },
+        {
+          day: DAY_2,
+          hallName: '西1ホール',
+          boothCode: 'F-08a',
+          boothName: '雪音工房',
+          boothInfoUrl: null,
+          itemName: '冬コミ限定セット',
+          referenceUnitPriceMinor: 4000,
+        },
+      ],
+    };
+
+    for (const locale of ['zh-CN', 'ja'] as const) {
+      const bundle = await buildExcelExportBundle({
+        context: richContext,
+        options: {
+          mode: 'template',
+          audience: 'admin',
+          locale,
+          splitMatrix: { byDay: 'none', byHall: 'none' },
+          columns: normalizeExcelColumnOptions(richContext),
+        },
+        tasks: [],
+      });
+
+      const entries = await readZipArchive(bundle.bytes, { maxEntries: 128, maxEntryBytes: 12 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024 });
+      const wbXml = textDecoder.decode(entries.get('xl/workbook.xml')!.data);
+      const sheet1Xml = textDecoder.decode(entries.get('xl/worksheets/sheet1.xml')!.data);
+      const sheet2Xml = textDecoder.decode(entries.get('xl/worksheets/sheet2.xml')!.data);
+      const sheet3Xml = textDecoder.decode(entries.get('xl/worksheets/sheet3.xml')!.data);
+      const sheet4Xml = textDecoder.decode(entries.get('xl/worksheets/sheet4.xml')!.data);
+
+      // 5 sheets: Data + Summary + Existing Catalog + Option Dictionary/Tips + veryHidden _sokubuy_meta
+      assert.equal(bundle.files[0].sheetNames.length, 5);
+      assert.match(wbXml, locale === 'zh-CN' ? /name="汇总"/u : /name="集計"/u);
+      assert.match(wbXml, locale === 'zh-CN' ? /name="既有摊位与商品表"/u : /name="登録済スペース一覧"/u);
+      assert.match(wbXml, locale === 'zh-CN' ? /name="选项字典与输入技巧"/u : /name="選択肢・入力のコツ"/u);
+      assert.match(wbXml, /name="_sokubuy_meta"[^>]*state="veryHidden"/u);
+
+      // Defined names for v3 auto-lookup formulas
+      assert.match(wbXml, /<definedName name="CatNormBooth">/u);
+      assert.match(wbXml, /<definedName name="CatBoothProdKey">/u);
+      assert.match(wbXml, /<definedName name="CatCircleCol">/u);
+      assert.match(wbXml, /<definedName name="CatUrlCol">/u);
+      assert.match(wbXml, /<definedName name="CatPriceCol">/u);
+      assert.match(wbXml, /<definedName name="CatProdAnchor">/u);
+
+      // Data sheet: Row 1 pine banner merged, Row 2 frozen header (ySplit=2, topLeftCell=A3), Row 3 scrollable hint, blank rows have INDEX/MATCH formulas
+      assert.match(sheet1Xml, /<pane\b[^>]*ySplit="2"[^>]*topLeftCell="A3"[^>]*state="frozen"/u);
+      assert.match(sheet1Xml, /INDEX\(CatCircleCol,MATCH\(/u, 'Blank template rows must wire v3 circle auto-lookup formula');
+      assert.match(sheet1Xml, /OFFSET\(CatProdAnchor,MATCH\(/u, 'Blank template must include booth-dependent existing product dropdown');
+
+      // Summary sheet: hierarchical Day (Level 1 with ISO date) -> Hall (Level 2) + SUM/SUMIFS + Global Note box
+      assert.match(sheet2Xml, /1日目 \(2026-12-30\)/u);
+      assert.match(sheet2Xml, /東4ホール/u);
+      assert.match(sheet2Xml, /SUM\(/u);
+      assert.match(sheet2Xml, /SUMIFS\(/u);
+      assert.match(sheet2Xml, locale === 'zh-CN' ? /全局备注/u : /全体メモ/u);
+
+      // Existing catalog sheet: has public circle & item, zero private customer names
+      assert.match(sheet3Xml, /星屑社/u);
+      assert.match(sheet3Xml, /新刊セット/u);
+      assert.doesNotMatch(sheet3Xml, /甲客户|乙客户/u, 'Existing catalog sheet must never expose customer names');
+
+      // Dictionary + PC keyboard tips sheet: Alt + Enter, Ctrl + D, Ctrl + Shift + V, Alt + ↓, Ctrl + Z + wide column
+      assert.match(sheet4Xml, /Alt \+ Enter/u);
+      assert.match(sheet4Xml, /Ctrl \+ D/u);
+      assert.match(sheet4Xml, /Ctrl \+ Shift \+ V/u);
+      assert.match(sheet4Xml, /Ctrl \+ Z/u);
+      assert.match(sheet4Xml, locale === 'zh-CN' ? /必得/u : /必須/u);
+      assert.match(sheet4Xml, locale === 'zh-CN' ? /随缘/u : /任意/u);
+
+      // Round-trip parse of blank template skips Row 3 hint row cleanly -> 0 rows
+      const parsed = await parseExcelImportFiles([{ name: bundle.fileName, bytes: bundle.bytes }], richContext);
+      assert.equal(parsed.rows.length, 0, 'Blank template with Row 3 hints and lookup formulas must parse to 0 task rows');
+    }
+  });
+
+  test('customer audience omits customerName & boothNote, enforces priorityTierOverride, and admin import supports fallbackCustomerName + boothNote round-trip', async () => {
+    const threeTierContext: ExcelEventContext = { ...multiContext, priorityMode: 'three_tier' };
+    // Trying to request five_tier on a three_tier event clamps to three_tier
+    const clampedCols = normalizeExcelColumnOptions(threeTierContext, { priorityTierOverride: 'five_tier' });
+    assert.equal(clampedCols.priorityTierOverride, 'three_tier');
+
+    // Customer workbook omits customerName and boothNote
+    const custTask = makeManagedTask({
+      taskId: '70000000-0000-4000-8000-000000000001',
+      eventDay: DAY_1,
+      hallName: '東4ホール',
+      eventBoothId: 'b-d1-e4-a01a',
+      boothCode: 'A-01a',
+      customerName: '指定客户A',
+      itemName: '客户版测试商品',
+      quantityRequested: 2,
+      referenceUnitPriceMinor: 1200,
+      priority: 'high',
+      note: '客户注文备注',
+      boothTaskNote: { text: '内部秘密摊位备注', images: [], version: '1' },
+    });
+    const custBundle = await buildExcelExportBundle({
+      context: multiContext,
+      options: {
+        mode: 'tasks',
+        audience: 'customer',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(multiContext, { audience: 'customer', priorityTierOverride: 'three_tier' }),
+      },
+      tasks: [custTask],
+    });
+    const custEntries = await readZipArchive(custBundle.bytes, { maxEntries: 128, maxEntryBytes: 12 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024 });
+    const custSheet1 = textDecoder.decode(custEntries.get('xl/worksheets/sheet1.xml')!.data);
+    assert.doesNotMatch(custSheet1, /内部秘密摊位备注/u, 'Customer workbook must never export internal boothNote');
+    assert.doesNotMatch(custSheet1, /指定客户A/u, 'Customer workbook must omit customerName column');
+
+    const custParsed = await parseExcelImportFiles([{ name: custBundle.fileName, bytes: custBundle.bytes }], multiContext);
+    assert.equal(custParsed.rows.length, 1);
+    assert.equal(custParsed.rows[0].customerName, '');
+
+    // Without fallbackCustomerName -> flagged invalid
+    const planMissingCust = planExcelImport({
+      batch: custParsed,
+      catalog: sampleCatalog,
+      existingTasks: [],
+      context: multiContext,
+      options: { mode: 'incremental', ignoreOrderNotes: false },
+    });
+    assert.equal(planMissingCust.summary.invalidRowCount, 1);
+
+    // With fallbackCustomerName -> clean new task!
+    const planWithFallback = planExcelImport({
+      batch: custParsed,
+      catalog: sampleCatalog,
+      existingTasks: [],
+      context: multiContext,
+      options: { mode: 'incremental', ignoreOrderNotes: false, fallbackCustomerName: '客户归属补填' },
+    });
+    assert.equal(planWithFallback.summary.newCount, 1);
+    assert.equal(planWithFallback.items[0].row.customerName, '客户归属补填');
+
+    // Admin workbook preserves boothNote round-trip and diffs changes cleanly
+    const adminBundle = await buildExcelExportBundle({
+      context: multiContext,
+      options: {
+        mode: 'tasks',
+        audience: 'admin',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(multiContext, { audience: 'admin', includeBoothNote: true }),
+      },
+      tasks: [custTask],
+    });
+    const adminParsed = await parseExcelImportFiles([{ name: adminBundle.fileName, bytes: adminBundle.bytes }], multiContext);
+    assert.equal(adminParsed.rows.length, 1);
+    assert.equal(adminParsed.rows[0].boothNote, '内部秘密摊位备注');
+
+    const modifiedBatch = {
+      ...adminParsed,
+      rows: adminParsed.rows.map(r => ({ ...r, boothNote: '更新后的内部摊位备注' })),
+    };
+    const boothNoteDiffPlan = planExcelImport({
+      batch: modifiedBatch,
+      catalog: sampleCatalog,
+      existingTasks: [custTask],
+      context: multiContext,
+      options: { mode: 'incremental', ignoreOrderNotes: false },
+    });
+    assert.equal(boothNoteDiffPlan.summary.updateCount, 1);
+    assert.ok(boothNoteDiffPlan.items[0].diffs.some(d => d.field === 'boothNote'));
+  });
+
+  test('v3 blind-review P0/P1/P2 guardrails: empty INDEX no-0 coercion, multi-day booth key isolation, definedName DV, 1-day omitted Summary SUM, blank qty=1, customer privacy, Row 3 overwrite, and system-name collision', async () => {
+    // P0-1 & P0-2: Same booth code on Day 1 vs Day 2 + null URL/price in catalog
+    const collisionContext: ExcelEventContext = {
+      ...multiContext,
+      existingCustomers: ['甲客户'],
+      existingCatalog: [
+        {
+          day: DAY_1,
+          hallName: '東4ホール',
+          boothCode: 'A-01a',
+          boothName: '第一天社团',
+          boothInfoUrl: null,
+          itemName: '新刊',
+          referenceUnitPriceMinor: null, // 待补价!
+        },
+        {
+          day: DAY_2,
+          hallName: '東4ホール',
+          boothCode: 'A-01a',
+          boothName: '第二天社团',
+          boothInfoUrl: 'https://x.com/day2_circle',
+          itemName: '新刊',
+          referenceUnitPriceMinor: 0, // 無料配布 ¥0!
+        },
+      ],
+    };
+    const tplBundle = await buildExcelExportBundle({
+      context: collisionContext,
+      options: {
+        mode: 'template',
+        audience: 'admin',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(collisionContext),
+      },
+      tasks: [],
+    });
+    const tplEntries = await readZipArchive(tplBundle.bytes, { maxEntries: 128, maxEntryBytes: 12 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024 });
+    const wbXml = textDecoder.decode(tplEntries.get('xl/workbook.xml')!.data);
+    const s1Xml = textDecoder.decode(tplEntries.get('xl/worksheets/sheet1.xml')!.data);
+    const s3Xml = textDecoder.decode(tplEntries.get('xl/worksheets/sheet3.xml')!.data);
+
+    // P0-1: String INDEX formulas append &"" (escaped as &amp;&quot;&quot;) so blank cells never become 0; null price in Sheet 3 is empty string inlineStr (NOT empty cell)
+    assert.match(s1Xml, /INDEX\(CatCircleCol,MATCH\([^)]+\)\)&amp;&quot;&quot;/u);
+    assert.match(s1Xml, /INDEX\(CatUrlCol,MATCH\([^)]+\)\)&amp;&quot;&quot;/u);
+    assert.match(s3Xml, /<c r="G4" s="7" t="inlineStr"><is><t xml:space="preserve"><\/t><\/is><\/c>/u, 'Null price in catalog sheet must emit empty string cell so INDEX evaluates to "" instead of 0');
+    assert.match(s3Xml, /<c r="G5" s="7" t="n"><v>0<\/v><\/c>/u, 'Free ¥0 price in catalog sheet stays numeric 0');
+
+    // P0-2: CatNormBooth keys include day|hall|normBooth separating Day 1 vs Day 2 A-01a
+    assert.match(s3Xml, /1日目\|東4ホール\|A01A/u);
+    assert.match(s3Xml, /2日目\|東4ホール\|A01A/u);
+
+    // P1-1: Data validations use workbook-level definedNames (=DictDays / =DictHalls / =DictPriorities / =DictCustomers), NEVER raw cross-sheet 'sheet'!$A$3 strings
+    assert.match(wbXml, /<definedName name="DictDays">/u);
+    assert.match(wbXml, /<definedName name="DictHalls">/u);
+    assert.match(wbXml, /<definedName name="DictPriorities">/u);
+    assert.match(wbXml, /<definedName name="DictCustomers">/u);
+    assert.match(s1Xml, /<formula1>=DictDays<\/formula1>/u);
+    assert.match(s1Xml, /<formula1>=DictHalls<\/formula1>/u);
+    assert.doesNotMatch(s1Xml, /<formula1>'选项字典与输入技巧'!/u);
+
+    // P1-2: 1-day, 1-hall event with BOTH Day and Hall omitted still emits real SUM formulas (never literal 0) and &"" in COUNTIFS
+    const oneDayOneHall: ExcelEventContext = {
+      eventId: 'evt-single',
+      eventName: '单日单厅展',
+      days: [DAY_1],
+      halls: [{ day: DAY_1, venueName: '会场', hallName: '東1' }],
+      assignmentEnabled: true,
+      requireTaskProducts: true,
+      priorityMode: 'three_tier',
+    };
+    const singleOmitBundle = await buildExcelExportBundle({
+      context: oneDayOneHall,
+      options: {
+        mode: 'tasks',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(oneDayOneHall, { includeDay: false, includeHall: false }),
+      },
+      tasks: [makeManagedTask({ eventDay: DAY_1, hallName: '東1', boothCode: 'A-01a', referenceUnitPriceMinor: 1000, quantityRequested: 2 })],
+    });
+    const singleEntries = await readZipArchive(singleOmitBundle.bytes, { maxEntries: 128, maxEntryBytes: 12 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024 });
+    const singleS1 = textDecoder.decode(singleEntries.get('xl/worksheets/sheet1.xml')!.data);
+    const singleSummary = textDecoder.decode(singleEntries.get('xl/worksheets/sheet2.xml')!.data);
+    assert.match(singleS1, /COUNTIFS\([^)]*&amp;&quot;&quot;\)=1/u);
+    assert.doesNotMatch(singleSummary, /<f>0<\/f>/u, 'Single-day/single-hall omitted columns must still produce real SUM formulas in Summary');
+
+    // P1-3: Normal product row with blank quantity defaults cleanly to 1
+    const blankQtyPlan = planExcelImport({
+      batch: {
+        workbooks: [],
+        globalNotes: [],
+        metaMismatches: [],
+        warnings: [],
+        rows: [{
+          rowKey: 'blank-qty-row',
+          sourceFile: 'test.xlsx',
+          sheetName: 'Sheet1',
+          rowNumber: 4,
+          taskId: null,
+          dayNumber: 1,
+          rawDay: '1日目',
+          eventDay: DAY_1,
+          hallName: '東4ホール',
+          boothCode: 'A-01a',
+          boothName: '星屑社',
+          boothInfoUrl: null,
+          customerName: '甲客户',
+          itemName: '新刊A',
+          quantityRequested: null,
+          rawQuantity: '',
+          referenceUnitPriceMinor: 1000,
+          rawReferencePrice: '1000',
+          maxUnitPriceMinor: null,
+          rawMaxPrice: '',
+          priority: 'normal',
+          rawPriority: '中',
+          orderNote: null,
+          boothNote: null,
+          presentColumns: ['customerName', 'day', 'hall', 'boothCode', 'itemName', 'quantity', 'referencePrice'],
+        }],
+      },
+      catalog: sampleCatalog,
+      existingTasks: [],
+      context: { ...multiContext, requireTaskProducts: true },
+      options: { mode: 'incremental', ignoreOrderNotes: false },
+    });
+    assert.equal(blankQtyPlan.summary.newCount, 1);
+    assert.equal(blankQtyPlan.items[0].row.quantityRequested, 1);
+
+    // P1-4: Customer workbook never writes plaintext customerName into _sokubuy_meta
+    const custLeakBundle = await buildExcelExportBundle({
+      context: multiContext,
+      options: {
+        mode: 'tasks',
+        audience: 'customer',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(multiContext, { audience: 'customer' }),
+      },
+      tasks: [makeManagedTask({ customerName: '绝密客户真名' })],
+    });
+    const custLeakEntries = await readZipArchive(custLeakBundle.bytes, { maxEntries: 128, maxEntryBytes: 12 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024 });
+    const metaXml = textDecoder.decode(custLeakEntries.get('xl/worksheets/sheet5.xml')!.data);
+    assert.doesNotMatch(metaXml, /绝密客户真名/u, 'Customer workbook _sokubuy_meta must never leak plaintext customerName');
+
+    // P2-2: A hall literally named "汇总" must NOT hijack the Summary sheet
+    const reservedHallCtx: ExcelEventContext = {
+      ...multiContext,
+      halls: [
+        { day: DAY_1, venueName: 'V', hallName: '汇总' },
+        { day: DAY_1, venueName: 'V', hallName: '西1ホール' },
+      ],
+    };
+    const reservedHallBundle = await buildExcelExportBundle({
+      context: reservedHallCtx,
+      options: {
+        mode: 'tasks',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'sheet' },
+        columns: normalizeExcelColumnOptions(reservedHallCtx),
+      },
+      tasks: [makeManagedTask({ hallName: '汇总', boothCode: 'A-01a', itemName: '同名展厅商品' })],
+    });
+    const reservedParsed = await parseExcelImportFiles([{ name: reservedHallBundle.fileName, bytes: reservedHallBundle.bytes }], reservedHallCtx);
+    assert.equal(reservedParsed.rows.length, 1, 'Hall named 汇总 must be disambiguated so its data sheet is never skipped on import');
+    assert.equal(reservedParsed.rows[0].itemName, '同名展厅商品');
   });
 });

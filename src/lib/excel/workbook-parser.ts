@@ -3,6 +3,7 @@ import { isZipMagic, readZipArchive } from '../zip-container.ts';
 import {
   EXCEL_META_SHEET_NAME,
   GLOBAL_NOTE_PLACEHOLDERS,
+  isExcelHintRowValues,
   isNonDataSheetName,
   isSummarySheetName,
   parseExcelDayLabel,
@@ -65,27 +66,40 @@ function parseMetaSheet(sheet: XlsxParsedSheet | undefined): ExcelWorkbookMeta |
   return null;
 }
 
-function extractGlobalNote(sheet: XlsxParsedSheet | undefined, sourceFile: string): ExcelGlobalNote | null {
+function extractGlobalNote(
+  sheet: XlsxParsedSheet | undefined,
+  sourceFile: string,
+  meta: ExcelWorkbookMeta | null,
+): ExcelGlobalNote | null {
   if (!sheet) return null;
   const rowsByNumber = new Map(sheet.rows.map(row => [row.rowNumber, row] as const));
 
-  let labelRowNumber = -1;
-  for (const row of sheet.rows) {
-    const combined = [...row.cells.values()].map(c => c.text).join(' ');
-    if (/全局备注|全体メモ/u.test(combined)) {
-      labelRowNumber = row.rowNumber;
-      break;
+  let startRowNumber = -1;
+  if (meta?.globalNoteCell) {
+    const m = /![A-Z]+(\d+)$/iu.exec(meta.globalNoteCell.trim());
+    if (m) startRowNumber = Number(m[1]);
+  }
+  if (startRowNumber < 0) {
+    // Scan from the last row upward (ignoring Row 1 banner) to locate the footer Global Note heading reliably.
+    for (let i = sheet.rows.length - 1; i >= 0; i--) {
+      const row = sheet.rows[i];
+      if (row.rowNumber <= 1) continue;
+      const combined = [...row.cells.values()].map(c => c.text).join(' ');
+      if (/全局备注|全体メモ|全体備考/u.test(combined)) {
+        startRowNumber = row.rowNumber + 1;
+        break;
+      }
     }
   }
-  if (labelRowNumber < 0) return null;
+  if (startRowNumber < 0) return null;
 
   const lines: string[] = [];
-  for (const offset of [1, 2]) {
-    const row = rowsByNumber.get(labelRowNumber + offset);
+  for (const offset of [0, 1]) {
+    const row = rowsByNumber.get(startRowNumber + offset);
     if (!row) continue;
     const rawLine = [...row.cells.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([, cell]) => cell.text.trim())
+      .map(([, cell]) => cell.text.replace(/\r\n?/gu, '\n').trim())
       .filter(Boolean)
       .join(' ')
       .trim();
@@ -281,7 +295,7 @@ export async function parseExcelImportFiles(
     }
 
     const summarySheet = sheets.find(s => isSummarySheetName(s.name));
-    const globalNote = extractGlobalNote(summarySheet, item.name);
+    const globalNote = extractGlobalNote(summarySheet, item.name, meta);
     if (globalNote) globalNotes.push(globalNote);
 
     let workbookRowCount = 0;
@@ -296,8 +310,9 @@ export async function parseExcelImportFiles(
         continue;
       }
       const { headerRowIndex, columnMap } = detected;
+      const isCustomerWorkbook = meta?.audience === 'customer';
       const presentColumns: ExcelColumnKey[] = [...columnMap.keys()].filter(
-        (key): key is ExcelColumnKey => key !== 'taskId',
+        (key): key is ExcelColumnKey => key !== 'taskId' && (!isCustomerWorkbook || key !== 'boothNote'),
       );
       const sheetScope = inferSheetScope(sheet.name, meta, context);
 
@@ -321,12 +336,29 @@ export async function parseExcelImportFiles(
         const maxPrice = parsePriceCell(getCell(row, 'maxPrice'));
         const rawPriority = getText(row, 'priority').trim();
         const rawOrderNote = getText(row, 'orderNote').replace(/\r\n?/gu, '\n').trim();
+        // Customer-audience workbooks must never modify internal staff booth notes.
+        const rawBoothNote = isCustomerWorkbook ? '' : getText(row, 'boothNote').replace(/\r\n?/gu, '\n').trim();
         const rawTaskId = getText(row, 'taskId').trim();
+
+        // Skip v3 scrollable Row 3 hint row immediately following the header row.
+        if (i === headerRowIndex + 1 && !rawTaskId && isExcelHintRowValues({
+          rawDay,
+          rawHall,
+          boothCode,
+          boothName: rawBoothName,
+          rawQuantity: qtyParsed.raw,
+          quantityValue: qtyParsed.value,
+          rawReferencePrice: refPrice.raw,
+          referencePriceValue: refPrice.value,
+          rawOrderNote,
+        })) {
+          continue;
+        }
 
         // Skip completely blank trailing template rows
         const hasAnyContent = Boolean(
           rawDay || rawHall || boothCode || rawBoothName || rawUrl || customerName
-          || itemName || qtyParsed.raw || refPrice.raw || maxPrice.raw || rawPriority || rawOrderNote || rawTaskId,
+          || itemName || qtyParsed.raw || refPrice.raw || maxPrice.raw || rawPriority || rawOrderNote || rawBoothNote || rawTaskId,
         );
         if (!hasAnyContent) continue;
 
@@ -366,6 +398,7 @@ export async function parseExcelImportFiles(
           priority: parseExcelPriority(rawPriority),
           rawPriority,
           orderNote: rawOrderNote || null,
+          boothNote: rawBoothNote || null,
           hasInvalidPrice: refPrice.invalid,
           hasInvalidMaxPrice: maxPrice.invalid,
           hasInvalidUrl,
