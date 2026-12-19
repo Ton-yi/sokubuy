@@ -1,3 +1,19 @@
+import {
+  PRESENCE_DECAY_SECONDS_MAX,
+  PRESENCE_DECAY_SECONDS_MIN,
+  PRESENCE_DECAY_STEP_SECONDS,
+  PRESENCE_DEFAULT_DECAY_SECONDS,
+  PRESENCE_DEFAULT_MIN_OPACITY,
+  PRESENCE_DEFAULT_OUTLINE,
+  PRESENCE_MARKER_SIZES,
+  PRESENCE_MIN_OPACITY_CEILING,
+  PRESENCE_MIN_OPACITY_FLOOR,
+  PRESENCE_MIN_OPACITY_STEP_PCT,
+  PRESENCE_OUTLINE_TONES,
+  type PresenceMarkerSize,
+  type PresenceOutlineTone,
+} from './field-teammate-presence.ts';
+
 export const FIELD_MAP_MARK_ACTIONS = ['mark-menu', 'mark', 'mark-chat'] as const;
 export const FIELD_MAP_BOOTH_ACTIONS = [
   ...FIELD_MAP_MARK_ACTIONS, 'focus-todo', 'focus-comparison', 'catalog-images', 'booth-photo',
@@ -82,6 +98,14 @@ export const FIELD_MAP_LOCATE_DRAG_MODE_HINTS: Record<FieldMapLocateDragMode, st
   zoom: '按住定位按钮上滑放大、下滑缩小，围绕画面中心平滑无极缩放。',
 };
 
+export type FieldTeammatePresencePreferences = {
+  enabled: boolean;
+  decaySeconds: number;
+  minOpacityPercent: number;
+  size: PresenceMarkerSize;
+  outline: PresenceOutlineTone;
+};
+
 export type FieldMapHighlightSetting = { rule: FieldMapHighlightRule; color: FieldMapColor; opacity: number };
 export type FieldMapPreferences = {
   gestures: { double: FieldMapBoothAction; hold: FieldMapBoothAction };
@@ -95,6 +119,7 @@ export type FieldMapPreferences = {
   mapControlsCorner: FieldMapCorner;
   routeNavLowCorner: FieldMapCorner;
   routeNavMiddlePlacement: FieldRouteNavMiddlePlacement;
+  teammatePresence: FieldTeammatePresencePreferences;
 };
 
 const defaultHighlights: readonly FieldMapHighlightSetting[] = [
@@ -111,6 +136,16 @@ const defaultHighlights: readonly FieldMapHighlightSetting[] = [
   { rule: 'incomplete', color: 'amber', opacity: 42 },
 ];
 
+export function defaultFieldTeammatePresencePreferences(): FieldTeammatePresencePreferences {
+  return {
+    enabled: true,
+    decaySeconds: PRESENCE_DEFAULT_DECAY_SECONDS,
+    minOpacityPercent: Math.round(PRESENCE_DEFAULT_MIN_OPACITY * 100),
+    size: 'standard',
+    outline: PRESENCE_DEFAULT_OUTLINE,
+  };
+}
+
 export function defaultFieldMapPreferences(): FieldMapPreferences {
   return {
     gestures: { double: 'focus-todo', hold: 'catalog-images' },
@@ -124,6 +159,7 @@ export function defaultFieldMapPreferences(): FieldMapPreferences {
     mapControlsCorner: 'bottom-right',
     routeNavLowCorner: 'bottom-right',
     routeNavMiddlePlacement: 'sheet',
+    teammatePresence: defaultFieldTeammatePresencePreferences(),
   };
 }
 
@@ -150,6 +186,39 @@ function readMiddlePlacement(value: unknown, fallback: FieldRouteNavMiddlePlacem
 
 function isColor(value: unknown): value is FieldMapColor {
   return typeof value === 'string' && Object.hasOwn(FIELD_MAP_COLORS, value);
+}
+
+function readSteppedInt(value: unknown, fallback: number, min: number, max: number, step: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const clamped = Math.max(min, Math.min(max, value));
+  const snapped = Math.round((clamped - min) / step) * step + min;
+  return Math.max(min, Math.min(max, snapped));
+}
+
+function parseFieldTeammatePresence(value: unknown): FieldTeammatePresencePreferences {
+  const saved = record(value);
+  const defaults = defaultFieldTeammatePresencePreferences();
+  const minPct = Math.round(PRESENCE_MIN_OPACITY_FLOOR * 100);
+  const maxPct = Math.round(PRESENCE_MIN_OPACITY_CEILING * 100);
+  return {
+    enabled: typeof saved.enabled === 'boolean' ? saved.enabled : defaults.enabled,
+    decaySeconds: readSteppedInt(
+      saved.decaySeconds,
+      defaults.decaySeconds,
+      PRESENCE_DECAY_SECONDS_MIN,
+      PRESENCE_DECAY_SECONDS_MAX,
+      PRESENCE_DECAY_STEP_SECONDS,
+    ),
+    minOpacityPercent: readSteppedInt(
+      saved.minOpacityPercent,
+      defaults.minOpacityPercent,
+      minPct,
+      maxPct,
+      PRESENCE_MIN_OPACITY_STEP_PCT,
+    ),
+    size: PRESENCE_MARKER_SIZES.find(option => option === saved.size) ?? defaults.size,
+    outline: PRESENCE_OUTLINE_TONES.find(option => option === saved.outline) ?? defaults.outline,
+  };
 }
 
 export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
@@ -188,6 +257,7 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
     mapControlsCorner: readCorner(settings.mapControlsCorner, defaults.mapControlsCorner),
     routeNavLowCorner: readCorner(settings.routeNavLowCorner, defaults.routeNavLowCorner),
     routeNavMiddlePlacement: readMiddlePlacement(settings.routeNavMiddlePlacement, defaults.routeNavMiddlePlacement),
+    teammatePresence: parseFieldTeammatePresence(settings.teammatePresence),
   };
 }
 

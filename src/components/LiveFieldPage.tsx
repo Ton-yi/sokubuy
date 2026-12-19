@@ -61,6 +61,7 @@ import { useFieldTaskSearch, useFieldComparison, useFieldListSummary } from './l
 import { createFieldChatActions, useFieldMapActions, createChatShareAction } from './live-field/fieldMapActions.tsx';
 import { createBoothPurchaseActions } from './live-field/boothPurchaseActions.tsx';
 import { createFieldMenus } from './live-field/fieldMenus.tsx';
+import { useLiveTeammatePresence } from './live-field/fieldTeammatePresence.tsx';
 import { renderFieldWorkspace } from './live-field/FieldWorkspace.tsx';
 import './live-field-page.css';
 
@@ -88,6 +89,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'props' | 'updates' | 'markUpdates' 
   chatActions: ReturnType<typeof createFieldChatActions>;
   comparison: ReturnType<typeof useFieldComparison>;
   deferralPanelView: ReturnType<typeof createDeferralPanel>;
+  teammatePresence: ReturnType<typeof useLiveTeammatePresence>;
 };
 
 function useFieldTaskUpdates(
@@ -243,6 +245,7 @@ function useFieldRealtimeSync(
         if (diff.marksChanged) {
           tasks.push(Promise.resolve(targets.refreshFieldMarks()));
           if (targets.refreshMapMarks) tasks.push(Promise.resolve(targets.refreshMapMarks()));
+          if (targets.refreshHallPresence) tasks.push(Promise.resolve(targets.refreshHallPresence()));
         }
         if (diff.routesChanged && targets.refreshCloudRoutes) {
           tasks.push(Promise.resolve(targets.refreshCloudRoutes()));
@@ -325,7 +328,7 @@ function createMapFocusAction(
 function useFieldRouteUpdates(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'updates' | 'markUpdates' | 'deferralUpdates' | 'sync' |
-    'dayRoutes'>,
+    'dayRoutes' | 'teammatePresence'>,
 ) {
   const { client, userId, mapsLoaded } = model.props;
   const { teamId, eventId, accessLost } = model.session;
@@ -338,6 +341,7 @@ function useFieldRouteUpdates(
     projectRef, dayMapIds, activeCloudRouteId, handleCloudRouteVanished, handleCloudRouteAccessDenied,
     cloudRoutesEnabled,
   } = model.dayRoutes;
+  const { refreshHallPresence } = model.teammatePresence;
 
   const cloudRoutes = useFieldCloudRoutes(client, {
     teamId,
@@ -360,6 +364,7 @@ function useFieldRouteUpdates(
     refreshTaskNotifications: taskNotifications.refresh,
     refreshFieldMarks: fieldMarks.refresh,
     refreshMapMarks: mapMarksEnabled ? mapMarks.refresh : undefined,
+    refreshHallPresence: !accessLost ? refreshHallPresence : undefined,
     refreshCloudRoutes: cloudRoutesEnabled ? cloudRoutes.refresh : undefined,
     refreshDeferrals: !accessLost ? deferrals.refresh : undefined,
   };
@@ -952,7 +957,7 @@ function createFieldSheetRenderer(
 function createFieldMapViewport(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'roster' | 'navigationEffects' |
-    'routeLibrary' | 'routes' | 'chatActions' | 'mapActions'>,
+    'routeLibrary' | 'routes' | 'chatActions' | 'mapActions' | 'teammatePresence'>,
 ) {
   const { activity, mapError, onRetryMap } = model.props;
   const { dayWithoutMap, tab, preferences, busy, batchBusy, mapId } = model.session;
@@ -971,6 +976,7 @@ function createFieldMapViewport(
   } = model.routes;
   const { mapBoothEntry, openMapCell } = model.chatActions;
   const { mapHighlight, performMapBooth } = model.mapActions;
+  const { teammatePresence } = model;
 
   function renderMapViewport() {
     // Only the latest focus counts as a route transition, and only on the map that shows both stops.
@@ -983,6 +989,8 @@ function createFieldMapViewport(
             showZoomButtons={preferences.map.showZoomButtons}
             controlsCorner={preferences.map.mapControlsCorner}
             locateDragMode={preferences.map.locateDragMode}
+            teammateMarkers={teammatePresence.activeMapMarkers}
+            teammatePresence={preferences.map.teammatePresence}
             routeStopAlreadyOpen={routeStopAlreadyOpen}
             routeStopKey={routeVisit && locateRouteIndex !== undefined ? `${routeVisit.route.id}:${routeVisit.mode}:${locateRouteIndex}` : undefined}
             routeNav={routeVisit && routeNavPlacement.mapCorner ? {
@@ -1073,7 +1081,8 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
     navigationEffects, focus, sheetNavigation, purchases };
 
   const dayRoutes = useDayRoutes(shared);
-  const routeUpdates = useFieldRouteUpdates({ ...shared, dayRoutes });
+  const teammatePresence = useLiveTeammatePresence({ props, session, updates, markUpdates, roster, dayRoutes });
+  const routeUpdates = useFieldRouteUpdates({ ...shared, dayRoutes, teammatePresence });
   const routeLibrary = useRouteLibraryActions({ ...shared, dayRoutes, routeUpdates });
   const routes = useRouteNavigation({ ...shared, dayRoutes, routeUpdates, routeLibrary },
     (group, outcome) => boothActions.quickBoothPurchase(group, outcome));
@@ -1102,10 +1111,10 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
     </section>
   </main>;
 
-  const menus = createFieldMenus({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, list });
+  const menus = createFieldMenus({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, list, teammatePresence });
   const sheets = createFieldSheetRenderer({ ...shared, dayRoutes, routeLibrary, routes, comparison, list, detailLocation, chatActions,
     mapActions, sharing, draftReader, deferralPanelView, boothActions, menus });
-  const viewport = createFieldMapViewport({ ...shared, routeLibrary, routes, chatActions, mapActions });
+  const viewport = createFieldMapViewport({ ...shared, routeLibrary, routes, chatActions, mapActions, teammatePresence });
   return renderFieldWorkspace({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, taskSearch, comparison, list, chatActions,
     mapActions, boothActions, menus, sheets, viewport });
 }

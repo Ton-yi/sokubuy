@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, LocateFixed, Minus, Plus } from 'lucide-reac
 import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldBoothTaskCount } from '../lib/field-map-sparse.ts';
-import { FIELD_MAP_CORNERS, type FieldMapCorner, type FieldMapLocateDragMode } from '../lib/field-map-preferences.ts';
+import { FIELD_MAP_CORNERS, type FieldMapCorner, type FieldMapLocateDragMode, type FieldTeammatePresencePreferences } from '../lib/field-map-preferences.ts';
+import { resolveFieldPresenceZoom, type LiveTeammateMarker } from '../lib/field-live-presence.ts';
 import { mapSheetCameraCover, type MapSheetDragMode, type MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
@@ -34,6 +35,7 @@ import {
 import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
 import { computeBufferedLabelViewport, type LabelViewportBounds } from '../lib/map-label-culling.ts';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
+import FieldMapTeammateOverlay from './FieldMapTeammateOverlay.tsx';
 import { suppressReleaseClick } from './useFieldGesture.ts';
 import './field-map-viewport.css';
 
@@ -88,6 +90,11 @@ interface Props {
   /** Stable identifier for the active route stop (e.g. routeId:mode:index) used to cancel stale locate taps without reacting to callback identity changes. */
   routeStopKey?: string;
   routeNav?: FieldMapRouteNav;
+  /** Teammates' latest sightings on this map (Scheme C overlay); omitted or empty leaves the map unchanged. */
+  teammateMarkers?: readonly LiveTeammateMarker[];
+  teammatePresence?: FieldTeammatePresencePreferences;
+  /** Shared presence clock driving decay; falls back to the render time. */
+  presenceNowMs?: number;
   onBoothSingle: (code: string, opener: SVGElement) => void;
   onBoothDouble: (code: string, opener: SVGElement) => void;
   onBoothHold: (code: string, opener: SVGElement) => void;
@@ -120,11 +127,26 @@ const distance = (a: FieldMapPoint, b: FieldMapPoint) => Math.hypot(a.x - b.x, a
 const interactionAvailable = (element: Element) =>
   element.isConnected && !element.ownerDocument.hidden && !element.closest('[hidden],[inert]');
 
+/** Median booth footprint from an even sample, so the teammate presence fade tracks booth readability on any hall size. */
+function typicalPresenceBooth(units: EventMapSnapshot['units']) {
+  if (!units.length) return undefined;
+  const stride = Math.max(1, Math.floor(units.length / 64));
+  const widths: number[] = [];
+  const heights: number[] = [];
+  for (let index = 0; index < units.length; index += stride) {
+    widths.push(units[index].hitArea.width);
+    heights.push(units[index].hitArea.height);
+  }
+  const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1];
+  return { width: median(widths), height: median(heights) };
+}
+
 export default function FieldMapViewport({
   map, published = true, managed = false, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
   focusRevision, focusReadableRevision, focusFromCode, focusFromAliases, focusFromRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
   showZoomButtons = true, controlsCorner = 'bottom-right', locateDragMode = 'joystick', routeStopAlreadyOpen = false, routeStopKey, routeNav,
+  teammateMarkers, teammatePresence, presenceNowMs,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
   const detailOpen = Boolean(detailLevel);
@@ -992,6 +1014,9 @@ export default function FieldMapViewport({
     for (const alias of focusAliases ?? []) set.add(alias);
     return set;
   }, [activeCodes, focusCode, focusAliases]);
+  const presenceSampleBooth = useMemo(() => typicalPresenceBooth(map.units), [map.units]);
+  const presenceMarkers = teammatePresence?.enabled && teammateMarkers?.length ? teammateMarkers : undefined;
+  const presenceZoom = presenceMarkers ? resolveFieldPresenceZoom(camera.scale, viewport, canvas, presenceSampleBooth) : 1;
   return <div className="field-map-camera" data-detail-open={detailOpen || undefined}>
     <div ref={surface} className="field-map-camera-surface" onPointerDown={start} onPointerMove={move}
       onPointerUp={event => finish(event, false)} onPointerCancel={event => finish(event, true)}
@@ -1008,6 +1033,8 @@ export default function FieldMapViewport({
           viewportBounds={labelViewport} activeCodes={effectiveActiveCodes}
           joinedBooths={joinedBooths} tone={tone} highlight={highlight} route={route}
           requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
+        {presenceMarkers && teammatePresence && <FieldMapTeammateOverlay markers={presenceMarkers}
+          preferences={teammatePresence} effectiveZoom={presenceZoom} nowMs={presenceNowMs} />}
       </div>}
     </div>
     {active && measured && FIELD_MAP_CORNERS.map(corner => {
