@@ -427,6 +427,7 @@ test('production wiring keeps LiveFieldPage < 1200 lines, live-field slices <= 5
   const hookSrc = readSource('src/components/live-field/fieldTeammatePresence.tsx');
   assert.doesNotMatch(hookSrc, /setInterval/, 'root presence hook must not tick every second');
   assert.match(hookSrc, /seenMarks/, 'hook must retain latest location mark per actor across toast dismissals');
+  assert.match(hookSrc, /loadRecentFieldLocationMarks/, 'hook must load authoritative cross-map location marks independent of unread cursor');
   assert.match(hookSrc, /activity\?\.map\.id === mapId/, 'boothMarks must be gated on active map match');
   const overlaySrc = readSource('src/components/FieldMapTeammateOverlay.tsx');
   assert.match(overlaySrc, /hasActivePresenceDecay[\s\S]*?setInterval/, 'leaf overlay owns the battery-friendly 1 s decay clock');
