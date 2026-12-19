@@ -14,7 +14,9 @@ import {
   FIELD_MAP_COLORS,
   FIELD_MAP_HIGHLIGHT_LABELS,
   type FieldMapPreferences,
+  type FieldTeammatePresencePreferences,
 } from './field-map-preferences.ts';
+import type { PresenceMarkerSize, PresenceOutlineTone } from './field-teammate-presence.ts';
 import {
   DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_AMOUNT,
   DEFAULT_FIELD_ROUTE_COLLINEAR_CURVE_DIRECTION,
@@ -32,6 +34,7 @@ export const FIELD_SETTINGS_SUBPAGES = [
   'deferral',
   'map-display',
   'map-highlights',
+  'teammate-presence',
   'route-style',
   'mark-commands',
 ] as const;
@@ -44,6 +47,7 @@ export const FIELD_SETTINGS_SUBPAGE_TITLES: Record<FieldSettingsSubpage, string>
   deferral: '滞后提醒设置',
   'map-display': '地图显示与手势',
   'map-highlights': '高亮颜色与优先级',
+  'teammate-presence': '队友位置图标',
   'route-style': '默认路线样式',
   'mark-commands': '标记快捷指令',
 };
@@ -423,6 +427,27 @@ export function summarizeRouteArrowStyle(style: FieldRouteArrowStyle): string {
     parts.push(`当前段 ${currentSegment.opacity}%`);
   }
   return parts.join(' · ');
+}
+
+const presenceSizeLabels: Record<PresenceMarkerSize, string> = {
+  compact: '紧凑',
+  standard: '标准',
+};
+
+const presenceOutlineLabels: Record<PresenceOutlineTone, string> = {
+  none: '无外框',
+  ink: '墨',
+  slate: '石板',
+  sage: '鼠尾草',
+  moss: '苔绿',
+  sand: '砂',
+  clay: '陶土',
+  plum: '梅紫',
+};
+
+export function summarizeTeammatePresence(presence: FieldTeammatePresencePreferences): string {
+  if (!presence.enabled) return '已关闭';
+  return `${presence.decaySeconds} 秒 · ${presence.minOpacityPercent}% · ${presenceSizeLabels[presence.size]} · ${presenceOutlineLabels[presence.outline]}`;
 }
 
 export function summarizeMarkCommands(personal: number | null, shared: number | null, hasError = false): string {

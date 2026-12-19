@@ -118,6 +118,18 @@ async function requestMarks(client: SupabaseClient, scope: Scope, lifetime: Abor
   });
 }
 
+/**
+ * Fetches the authoritative latest location marks (up to 100) across all maps of
+ * the selected event day, independent of the unread-notice dismissal cursor.
+ */
+export function loadRecentFieldLocationMarks(
+  client: SupabaseClient,
+  scope: Scope,
+  signal: AbortSignal,
+): Promise<FieldLocationMark[]> {
+  return requestMarks(client, scope, signal, null);
+}
+
 function savedCursor(key: string) {
   try {
     const value = localStorage.getItem(key);

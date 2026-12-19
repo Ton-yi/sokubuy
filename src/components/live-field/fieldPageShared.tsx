@@ -170,6 +170,7 @@ export interface FieldSyncTargets {
   refreshTaskNotifications: () => Promise<void> | undefined;
   refreshFieldMarks: () => Promise<void> | undefined;
   refreshMapMarks?: () => Promise<void>;
+  refreshHallPresence?: () => Promise<void>;
   refreshCloudRoutes?: () => Promise<void>;
   refreshDeferrals?: () => void;
 }

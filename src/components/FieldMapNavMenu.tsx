@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { Check, ChevronUp, Copy, Map as MapIcon, Pencil, Plus, Route, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronUp, Copy, Map as MapIcon, Pencil, Plus, Route, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import { fieldEventDayLabel } from '../lib/field-event-menu.ts';
+import { formatLivePresenceAge, type LiveTeammateMapEntry } from '../lib/field-live-presence.ts';
 import {
   groupCurrentDayFieldMaps, type FieldMapProgressSummary, type FieldRouteProgressSummary,
 } from '../lib/field-menu-progress.ts';
 import type { FieldSavedRoute } from '../lib/field-route-library.ts';
 import { clearFieldPointerHeld, createFieldNavGestureGuard, subscribeFieldPointerHeld } from '../lib/field-nav-gesture-guard.ts';
+import { stackPresenceAvatars } from '../lib/field-teammate-presence.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
+import './field-teammate-presence.css';
 
 export type FieldMapNavActiveRoute = {
   name: string;
@@ -46,10 +49,68 @@ export type FieldMapNavMenuProps = {
   onHold?: () => void;
   /** Called once each time the picker opens so the page can fold other map chrome. */
   onOpen?: () => void;
+  /** Teammates whose latest sighting is on each map (freshest first); drives the right-side `+N` avatar stack. */
+  mapTeammates?: ReadonlyMap<string, readonly LiveTeammateMapEntry[]>;
+  /** Shared presence clock (ms). The picker never shows ages older than its own render time. */
+  nowMs?: number;
+  /** Called each time the picker opens so teammate hall presence is fresh. */
+  onPresenceRefresh?: () => void;
   children: (openMenu: () => void, open: boolean) => ReactNode;
 };
 
 const TITLE = '选取地图与路线';
+/** At most four avatar slots; a larger group shows three avatars plus a `+N` chip. */
+const TEAMMATE_STACK_SLOTS = 4;
+/** Server renders (SSR checks) have no document to portal into, so the picker body renders inline there. */
+const CAN_PORTAL = typeof document !== 'undefined';
+
+/** Portals the picker as a navigation dialog in the browser; server renders keep the same body inline. */
+function PickerLayer({ onDismiss, children }: { onDismiss: () => void; children: ReactNode }) {
+  if (!CAN_PORTAL) return <>{children}</>;
+  return <FieldNavDialog className="live-field-task-nav__picker live-field-map-nav__picker" title={TITLE} onDismiss={onDismiss}>
+    {children}
+  </FieldNavDialog>;
+}
+
+type AgedTeammate = LiveTeammateMapEntry & { secondsAgo: number };
+
+function TeammateAvatar({ member }: { member: LiveTeammateMapEntry }) {
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const url = member.avatarUrl && member.avatarUrl !== failedUrl ? member.avatarUrl : undefined;
+  return <span className="field-map-nav-presence__avatar" aria-hidden="true" style={{ '--fp-hue': member.hue } as CSSProperties}>
+    {url ? <img src={url} alt="" decoding="async" onError={() => setFailedUrl(url)} /> : member.initial}
+  </span>;
+}
+
+function TeammateStackButton({ teammates, mapName, expanded, panelId, onToggle }: {
+  teammates: readonly AgedTeammate[]; mapName: string; expanded: boolean; panelId: string; onToggle: () => void;
+}) {
+  const stack = stackPresenceAvatars(teammates, TEAMMATE_STACK_SLOTS);
+  const label = `${mapName}：${stack.total} 名队友在此，${expanded ? '收起' : '展开'}队友位置`;
+  return <button type="button" className="field-map-nav-presence__stack"
+    data-presence-overflow={stack.overflowCount > 0 ? stack.overflowCount : undefined}
+    aria-expanded={expanded} aria-controls={panelId} aria-label={label} onClick={onToggle}>
+    <span className="field-map-nav-presence__avatars" aria-hidden="true">
+      {stack.visible.map(member => <TeammateAvatar key={member.userId} member={member} />)}
+      {stack.overflowCount > 0 && <span className="field-map-nav-presence__more">{`+${stack.overflowCount}`}</span>}
+    </span>
+    <ChevronDown className="field-map-nav-presence__chevron" size={14} aria-hidden="true" />
+  </button>;
+}
+
+function TeammateList({ id, teammates, mapName, hidden }: {
+  id: string; teammates: readonly AgedTeammate[]; mapName: string; hidden: boolean;
+}) {
+  const ordered = [...teammates].sort((a, b) => a.secondsAgo - b.secondsAgo);
+  return <div id={id} className="field-map-nav-presence__members" hidden={hidden}>
+    <ul aria-label={`${mapName} · 队友位置`}>{ordered.map(member => <li key={member.userId} className="field-map-nav-presence__member">
+      <TeammateAvatar member={member} />
+      <span className="field-map-nav-presence__name">{member.displayName}</span>
+      <span className="field-map-nav-presence__booth">{member.boothCode ?? '当前展厅'}</span>
+      <span className="field-map-nav-presence__age">{formatLivePresenceAge(member.secondsAgo)}</span>
+    </li>)}</ul>
+  </div>;
+}
 
 /**
  * Bottom-navigation map picker scoped to the selected event day's maps and routes. It mirrors the
@@ -59,13 +120,18 @@ const TITLE = '选取地图与路线';
 export default function FieldMapNavMenu({
   maps, selectedMapId, selectedDay, eventDays, disabled, routes, currentRouteId, activeRoute,
   mapProgress, routeProgress, routeError, onRouteRetry, onMapChange, onRouteSelect, onRouteAdd, onRouteEdit,
-  onRouteDuplicate, onHold, onOpen, children,
+  onRouteDuplicate, onHold, onOpen, mapTeammates, nowMs, onPresenceRefresh, children,
 }: FieldMapNavMenuProps) {
   const [open, setOpen] = useState(false);
+  const [expandedMapId, setExpandedMapId] = useState<string | null>(null);
+  const [pickerNowMs, setPickerNowMs] = useState(() => nowMs ?? Date.now());
   const navGuard = useRef(createFieldNavGestureGuard());
   const dismissedAt = useRef(0);
   const opened = useRef(onOpen);
   opened.current = onOpen;
+  const presenceRefresh = useRef(onPresenceRefresh);
+  presenceRefresh.current = onPresenceRefresh;
+  const presenceIdBase = useId();
 
   useEffect(() => subscribeFieldPointerHeld((pointerId, at) => {
     if (navGuard.current.hasActivePointer(pointerId)) {
@@ -74,8 +140,21 @@ export default function FieldMapNavMenu({
   }), []);
 
   useEffect(() => {
-    if (open) opened.current?.();
-  }, [open]);
+    if (!open) {
+      // Each opening starts with every teammate list folded.
+      setExpandedMapId(null);
+      return;
+    }
+    opened.current?.();
+    presenceRefresh.current?.();
+    if (nowMs === undefined) setPickerNowMs(Date.now());
+  }, [open, nowMs]);
+
+  useEffect(() => {
+    if (!open || nowMs !== undefined || !mapTeammates?.size || typeof window === 'undefined') return undefined;
+    const timer = window.setInterval(() => setPickerNowMs(Date.now()), 10_000);
+    return () => window.clearInterval(timer);
+  }, [open, nowMs, mapTeammates]);
 
   const halls = useMemo(() => groupCurrentDayFieldMaps(maps, selectedDay), [maps, selectedDay]);
   const dayLabel = fieldEventDayLabel(selectedDay, eventDays);
@@ -90,6 +169,7 @@ export default function FieldMapNavMenu({
   }, [routes]);
   const current = halls.flatMap(group => group.maps).find(map => map.id === selectedMapId);
   const routeShown = Boolean(activeRoute || currentRouteId);
+  const presenceNow = nowMs ?? pickerNowMs;
   const hint = activeRoute
     ? `${activeRoute.practice ? '正在演练' : '正在执行'}路线 · ${activeRoute.name}`
     : current
@@ -203,7 +283,7 @@ export default function FieldMapNavMenu({
       </button>
     </span>
 
-    {open && <FieldNavDialog className="live-field-task-nav__picker live-field-map-nav__picker" title={TITLE} onDismiss={dismissFromDialog}>
+    {open && <PickerLayer onDismiss={dismissFromDialog}>
       <div className="field-filter-dialog field-filter-dialog--main live-field-map-nav">
         <div className="field-filter-dialog__head">
           <div className="field-filter-dialog__title-group">
@@ -245,16 +325,29 @@ export default function FieldMapNavMenu({
             <ul className="live-field-map-nav__list">{group.maps.map((map, index) => {
               const currentMap = map.id === selectedMapId && !currentRouteId;
               const mp = mapProgress?.get(map.id);
+              const mapName = map.name || '活动地图';
+              const option = <button type="button" className="live-field-map-nav__option" aria-current={currentMap ? 'true' : undefined}
+                disabled={disabled} onClick={() => { closeMenu(); if (!currentMap) onMapChange(map.id); }}>
+                <MapIcon size={16} aria-hidden="true" />
+                <span className="live-field-map-nav__name">{mapName}</span>
+                {group.maps.some(candidate => candidate.id !== map.id && candidate.name === map.name)
+                  && <small className="live-field-map-nav__count">#{index + 1}</small>}
+                {mp && <small className="live-field-map-nav__progress" data-tone={mp.tone}>{mp.progressText}</small>}
+                {currentMap && <Check className="live-field-map-nav__check" size={16} aria-hidden="true" />}
+              </button>;
+              const members = mapTeammates?.get(map.id);
+              // Maps without teammates keep the original compact row, with no empty stack chrome.
+              if (!members?.length) return <li key={map.id}>{option}{routeOptions(map.id)}</li>;
+              const teammates = members.map(member => ({ ...member, secondsAgo: Math.max(0, (presenceNow - member.atMs) / 1000) }));
+              const expanded = expandedMapId === map.id;
+              const panelId = `${presenceIdBase}-teammates-${map.id}`;
               return <li key={map.id}>
-                <button type="button" className="live-field-map-nav__option" aria-current={currentMap ? 'true' : undefined}
-                  disabled={disabled} onClick={() => { closeMenu(); if (!currentMap) onMapChange(map.id); }}>
-                  <MapIcon size={16} aria-hidden="true" />
-                  <span className="live-field-map-nav__name">{map.name || '活动地图'}</span>
-                  {group.maps.some(candidate => candidate.id !== map.id && candidate.name === map.name)
-                    && <small className="live-field-map-nav__count">#{index + 1}</small>}
-                  {mp && <small className="live-field-map-nav__progress" data-tone={mp.tone}>{mp.progressText}</small>}
-                  {currentMap && <Check className="live-field-map-nav__check" size={16} aria-hidden="true" />}
-                </button>
+                <div className="live-field-map-nav__map-row" data-map-teammates={map.id}>
+                  {option}
+                  <TeammateStackButton teammates={teammates} mapName={mapName} expanded={expanded} panelId={panelId}
+                    onToggle={() => setExpandedMapId(previous => previous === map.id ? null : map.id)} />
+                </div>
+                <TeammateList id={panelId} teammates={teammates} mapName={mapName} hidden={!expanded} />
                 {routeOptions(map.id)}
               </li>;
             })}</ul>
@@ -263,6 +356,6 @@ export default function FieldMapNavMenu({
           {maps.length ? '当前日期暂无已发布地图，可在左上角活动信息中切换日期。' : '当前活动暂无可切换的地图。'}
         </p>}
       </div>
-    </FieldNavDialog>}
+    </PickerLayer>}
   </div>;
 }

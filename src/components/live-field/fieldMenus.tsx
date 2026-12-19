@@ -20,6 +20,7 @@ import type { useFieldDataRefresh } from './fieldDataRefresh.tsx';
 import type { useFieldListSummary } from './fieldComparison.tsx';
 import type { useRouteLibraryActions, useDayRoutes } from './fieldRouteLibrary.tsx';
 import type { useRouteNavigation } from './fieldRouteNavigation.tsx';
+import type { useLiveTeammatePresence } from './fieldTeammatePresence.tsx';
 
 type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates' | 'deferralUpdates'> & {
   viewportState: ReturnType<typeof useFieldViewportState>;
@@ -32,13 +33,14 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates'
   dayRoutes: ReturnType<typeof useDayRoutes>;
   routes: ReturnType<typeof useRouteNavigation>;
   navigationEffects: ReturnType<typeof useFieldNavigationEffects>;
+  teammatePresence: ReturnType<typeof useLiveTeammatePresence>;
 };
 
 export function createFieldMenus(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'deferralUpdates' | 'sync' |
     'navigationEffects' | 'sheetNavigation' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary' | 'routes' |
-    'list'>,
+    'list' | 'teammatePresence'>,
 ) {
   const { maps, activity, onBack, eventDays, eventDayHours } = model.props;
   const {
@@ -68,6 +70,7 @@ export function createFieldMenus(
     failedCount, reviewCount, pendingCount, draftCount, syncLabel, activeDate,
     activeNav, daySummaries, mapProgress, routeProgress,
   } = model.list;
+  const { teammatePresence } = model;
 
   function openFailedChat(failure: FieldChatImageFailure) {
     if (write.current || batchWriting.current) return;
@@ -167,6 +170,8 @@ export function createFieldMenus(
     onRouteAdd: dayMaps.length && data && (!useCloudRoutes || cloudRoutes.ready) ? () => editRoute() : undefined,
     routeError: useCloudRoutes ? cloudRoutes.error : undefined,
     onRouteRetry: useCloudRoutes && cloudRoutes.error ? () => void cloudRoutes.refresh() : undefined,
+    mapTeammates: teammatePresence.byMapId,
+    onPresenceRefresh: () => void teammatePresence.refreshHallPresence(),
   };
   const headingInTrigger = listPanel || tab === 'chat';
   const eventMenu = <FieldEventMenu triggerHeading={headingInTrigger ? eventHeading : undefined} open={eventMenuOpen} onOpenChange={open => {

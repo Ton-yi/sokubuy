@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import {
   BellRing, BookmarkCheck, Clock, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
-  PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, WifiOff, ZoomIn,
+  PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, Users, WifiOff, ZoomIn,
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import { FIELD_OFFLINE_TOAST_BODY, FIELD_OFFLINE_TOAST_TITLE } from '../lib/field-offline-notice.ts';
@@ -28,6 +28,7 @@ import {
   summarizeNavDevice,
   summarizeRouteArrowStyle,
   summarizeTaskCard,
+  summarizeTeammatePresence,
   type FieldSettingsSubpage,
 } from '../lib/field-settings-presets.ts';
 import { fieldRouteArrowColorLabel } from '../lib/field-route-arrow-style.ts';
@@ -46,12 +47,15 @@ import {
 import { TaskCardSubpage } from './FieldSettingsTaskCardSubpage.tsx';
 import { MapDisplaySubpage, MapHighlightsSubpage, RouteStyleSubpage } from './FieldSettingsMapSubpages.tsx';
 import { DeferralSubpage, DetailOrderSubpage, MarkCommandsSubpage, NavDeviceSubpage } from './FieldSettingsExtraSubpages.tsx';
+import { TeammatePresenceSubpage } from './FieldSettingsTeammatePresenceSubpage.tsx';
 import './field-settings-panel.css';
 
 export type { SettingsExitKind, SettingsExitGuard } from './FieldSettingsPrimitives.tsx';
 
 const CARD_ICON = 15;
 const ROW_ICON = 17;
+/** The stacked subpage sheet portals into the page; server renders (SSR checks) have no document, so it renders inline there. */
+const CAN_PORTAL = typeof document !== 'undefined';
 
 export default function FieldSettingsPanel(props: FieldSettingsProps) {
   const { subpage, onSubpageChange, markExitGuardRef } = props;
@@ -76,7 +80,7 @@ export default function FieldSettingsPanel(props: FieldSettingsProps) {
   return (
     <div ref={root} className="field-settings-root" data-settings-subpage={subpage ?? 'overview'}>
       <OverviewPanel {...props} pushController={pushController} onOpenSubpage={openSubpage} />
-      {subpage !== null && <FieldSheet stacked settingsList
+      {subpage !== null && <FieldSheet stacked={CAN_PORTAL} settingsList
         title={FIELD_SETTINGS_SUBPAGE_TITLES[subpage]}
         label="现场设置"
         closeLabel={`关闭${FIELD_SETTINGS_SUBPAGE_TITLES[subpage]}，返回现场设置`}
@@ -91,6 +95,7 @@ export default function FieldSettingsPanel(props: FieldSettingsProps) {
         {subpage === 'deferral' && <DeferralSubpage {...props} />}
         {subpage === 'map-display' && <MapDisplaySubpage {...props} />}
         {subpage === 'map-highlights' && <MapHighlightsSubpage {...props} />}
+        {subpage === 'teammate-presence' && <TeammatePresenceSubpage {...props} />}
         {subpage === 'route-style' && <RouteStyleSubpage {...props} />}
         {subpage === 'mark-commands' && <MarkCommandsSubpage {...props} />}
       </FieldSheet>}
@@ -151,6 +156,9 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
           {mapHighlightsSummary.swatches.map((s, idx) => <i key={idx} style={{ backgroundColor: s.color }} title={s.label} />)}
         </span>}
         onClick={opener => onOpenSubpage('map-highlights', opener)} />
+      <DrillRow id="teammate-presence" icon={<Users size={ROW_ICON} />} title="队友位置图标"
+        summary={summarizeTeammatePresence(preferences.map.teammatePresence)}
+        onClick={opener => onOpenSubpage('teammate-presence', opener)} />
       <DrillRow id="route-style" icon={<Route size={ROW_ICON} />} title="默认路线样式" summary={routeStyleSummary}
         extra={<span className="field-settings-swatch-row" aria-hidden="true">
           {routeArrowStyle.startCap !== 'none' && routeArrowStyle.startCapColor &&

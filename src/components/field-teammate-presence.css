@@ -1,0 +1,306 @@
+/* ソクバイ · teammate presence (Scheme C freshness ring) — live map overlay, map-picker avatar stack,
+   and the settings subpage (sticky live preview, simulation bar, step-5 steppers, outline swatches).
+   Colors come only from --ui-* tokens or oklch(). */
+
+/* ---------- Live map overlay ----------
+   Mounted inside .field-map-camera-art, whose box is resized (never CSS-scaled) on zoom, so markers
+   keep one screen size at every zoom without counter-scaling. It never intercepts booth taps or pans. */
+.field-presence-layer {
+  position: absolute; inset: 0; z-index: 2;
+  overflow: visible; pointer-events: none;
+}
+.field-pm {
+  --fp-ring: oklch(1 0 0 / 0.9);
+  --fp-ring-rest: oklch(1 0 0 / 0.22);
+  position: absolute; width: 0; height: 0;
+  pointer-events: none;
+  transition: opacity 240ms linear;
+}
+.field-pm[data-outline='tone'] { --fp-ring: var(--fp-outline); --fp-ring-rest: oklch(1 0 0 / 0.18); }
+.field-pm-body {
+  position: absolute; left: var(--fp-dx, 0px); top: 0;
+  width: var(--fp-size); height: var(--fp-size);
+  transform: translate(-50%, -50%);
+}
+.field-pm-avatar {
+  position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; border-radius: 50%;
+  background: oklch(0.72 0.085 var(--fp-hue)); color: oklch(0.99 0.005 var(--fp-hue));
+  font-size: var(--fp-font); font-weight: 700; line-height: 1; letter-spacing: 0;
+  text-shadow: 0 0.5px 1px oklch(0.3 0.05 var(--fp-hue) / 0.45);
+  box-shadow: 0 1px 4px oklch(0.3 0.02 255 / 0.18);
+  -webkit-user-select: none; user-select: none;
+}
+.field-pm-img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+/* The hairline arc sweeps closed as the sighting ages (--fp-fresh 1 → 0). */
+.field-pm-ring {
+  position: absolute; inset: calc(var(--fp-stroke) * -2.2); border-radius: 50%;
+  background: conic-gradient(var(--fp-ring) calc(var(--fp-fresh) * 360deg), var(--fp-ring-rest) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--fp-stroke) - 0.5px), oklch(0 0 0) calc(100% - var(--fp-stroke)));
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--fp-stroke) - 0.5px), oklch(0 0 0) calc(100% - var(--fp-stroke)));
+  filter: drop-shadow(0 0 1.5px oklch(0.3 0.02 255 / 0.25));
+}
+
+/* ---------- Map & route picker: compact right-side +N teammate stack ---------- */
+.live-field-map-nav__map-row { display: flex; align-items: stretch; gap: 4px; min-width: 0; max-width: 100%; }
+.field-map-nav-presence__stack {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  min-width: 44px; max-width: 46%; min-height: 44px; padding: 0 6px 0 8px; box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest); color: var(--ui-ink-muted);
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+@media (hover: hover) { .field-map-nav-presence__stack:hover { background: var(--ui-surface-base); } }
+.field-map-nav-presence__stack:active { transform: scale(var(--ui-press-scale, 0.98)); }
+.field-map-nav-presence__stack[aria-expanded='true'] {
+  border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+}
+.field-map-nav-presence__avatars { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; padding: 2px; }
+.field-map-nav-presence__avatars > * + * { margin-left: -7px; }
+.field-map-nav-presence__avatar,
+.field-map-nav-presence__more {
+  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; overflow: hidden;
+  border-radius: 50%; font-size: 10.5px; font-weight: 700; line-height: 1;
+  box-shadow: 0 0 0 2px var(--ui-surface-lowest);
+}
+.field-map-nav-presence__avatar { background: oklch(0.72 0.085 var(--fp-hue)); color: oklch(0.99 0.005 var(--fp-hue)); }
+.field-map-nav-presence__avatar > img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.field-map-nav-presence__more {
+  width: auto; min-width: 22px; padding: 0 5px; border-radius: 999px;
+  background: var(--ui-surface-highest); color: var(--ui-ink-secondary); font-variant-numeric: tabular-nums;
+}
+.field-map-nav-presence__chevron { flex: none; transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.field-map-nav-presence__stack[aria-expanded='true'] .field-map-nav-presence__chevron { transform: rotate(180deg); }
+
+.field-map-nav-presence__members {
+  min-width: 0; margin: 4px 0 2px; padding: 4px;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm); background: var(--ui-surface-low);
+}
+.field-map-nav-presence__members[hidden] { display: none; }
+.field-map-nav-presence__members > ul { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.field-map-nav-presence__member {
+  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  min-width: 0; min-height: 36px; padding: 4px 8px; border-radius: calc(var(--ui-r-sm) - 2px);
+  color: var(--ui-ink); font-size: 12.5px;
+}
+.field-map-nav-presence__member .field-map-nav-presence__avatar { box-shadow: none; }
+.field-map-nav-presence__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.field-map-nav-presence__booth {
+  max-width: 8.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ui-ink-secondary); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.field-map-nav-presence__age {
+  min-width: 4.2em; text-align: right; white-space: nowrap;
+  color: var(--ui-ink-muted); font-size: 11.5px; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Settings subpage: scroll-following live preview ----------
+   Direct child of .field-settings-subpage, so it pins to the FieldSheet scroller. Never add overflow
+   clipping to the subpage or this band: a clipping ancestor would become the sticky scroll box. */
+.field-presence-subpage { gap: 12px; }
+.field-presence-preview-sticky {
+  --fpp-band: var(--ui-surface-lowest);
+  position: sticky; top: 0; z-index: 3;
+  min-width: 0; margin-inline: -2px; padding: 2px 2px 8px;
+  background: var(--fpp-band);
+  border-radius: 0 0 var(--ui-r-lg) var(--ui-r-lg);
+}
+/* Soft fade under the pinned preview so scrolled settings never read through it. */
+.field-presence-preview-sticky::after {
+  content: ''; position: absolute; inset-inline: 0; inset-block-start: 100%; block-size: 8px;
+  background: linear-gradient(var(--fpp-band), transparent); pointer-events: none;
+}
+.field-presence-preview {
+  display: grid; min-width: 0;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-lg);
+  background: var(--field-settings-card-bg, var(--ui-surface-lowest));
+  box-shadow: 0 10px 22px -18px var(--ui-shadow-color-deep);
+}
+/* Paper hall board: always light, like the published map canvas in both themes. */
+.field-presence-preview__board {
+  position: relative; overflow: hidden; min-width: 0;
+  height: clamp(124px, 38vw, 172px);
+  border-radius: calc(var(--ui-r-lg) - 1px) calc(var(--ui-r-lg) - 1px) 0 0;
+  background-color: oklch(0.975 0.006 85);
+  background-image:
+    linear-gradient(oklch(0.9 0.008 85 / 0.7) 1px, transparent 1px),
+    linear-gradient(90deg, oklch(0.9 0.008 85 / 0.7) 1px, transparent 1px);
+  background-size: 20px 20px;
+  color-scheme: light;
+}
+@media (max-height: 700px) { .field-presence-preview__board { height: clamp(112px, 32vw, 148px); } }
+/* Fixed 16:7 hall stage centred on the board, so booth proportions never stretch with the sheet width. */
+.field-presence-preview__stage {
+  position: absolute; top: 0; left: 50%; height: 100%; aspect-ratio: 16 / 7;
+  transform: translateX(-50%);
+}
+/* The art box is resized by the preview zoom exactly like the live camera art. */
+.field-presence-preview__art {
+  position: absolute;
+  transition: left 220ms var(--ui-ease-snappy), top 220ms var(--ui-ease-snappy), width 220ms var(--ui-ease-snappy),
+    height 220ms var(--ui-ease-snappy), font-size 220ms var(--ui-ease-snappy);
+}
+.field-presence-preview__booth {
+  position: absolute; display: grid; place-items: center; box-sizing: border-box; overflow: hidden;
+  border: 0.75px solid oklch(0.78 0.012 85); background: oklch(0.995 0.003 85);
+  color: oklch(0.38 0.015 255); font-size: 1em; font-weight: 600; line-height: 1; white-space: nowrap;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.02em; -webkit-user-select: none; user-select: none;
+}
+.field-presence-preview__booth[data-booth-state='bought'] { background: oklch(0.9 0.045 150); border-color: oklch(0.72 0.06 150); color: oklch(0.34 0.05 150); }
+.field-presence-preview__booth[data-booth-state='todo'] { background: oklch(0.93 0.055 80); border-color: oklch(0.78 0.07 75); color: oklch(0.4 0.06 60); }
+.field-presence-preview__board[data-presence-off] .field-presence-preview__stage { opacity: 0.72; filter: saturate(0.6); }
+
+/* Status chips: zoom state (left) + live freshest / stalest opacity (right); never blocks touches. */
+.field-presence-preview__hud {
+  position: absolute; z-index: 3; top: 6px; left: 6px; right: 6px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; min-width: 0;
+  pointer-events: none;
+}
+.field-presence-preview__chip {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; min-height: 22px; padding: 0 8px;
+  border: 1px solid oklch(0.86 0.01 85 / 0.9); border-radius: 999px;
+  background: oklch(0.995 0.003 85 / 0.9); box-shadow: 0 1px 3px oklch(0.3 0.02 255 / 0.12);
+  color: oklch(0.36 0.02 255); font-size: 11px; font-weight: 650; line-height: 1.2;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.field-presence-preview__chip[data-zoom-state]::before {
+  content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: oklch(0.7 0.015 255);
+}
+.field-presence-preview__chip[data-zoom-state='blend']::before { background: oklch(0.74 0.11 75); }
+.field-presence-preview__chip[data-zoom-state='close'] { border-color: oklch(0.82 0.06 152); color: oklch(0.38 0.08 152); }
+.field-presence-preview__chip[data-zoom-state='close']::before { background: oklch(0.56 0.11 152); }
+.field-presence-preview__chip[data-zoom-state='off'] { color: oklch(0.5 0.015 255); }
+
+/* ---------- Simulation bar: time playback group + speed / zoom group (wraps to two rows on phones) ---------- */
+.field-presence-sim {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
+  padding: 6px 8px; border-top: 1px solid var(--ui-border-hairline);
+}
+.field-presence-sim__time { display: flex; align-items: center; gap: 4px; flex: 1 1 220px; min-width: 0; }
+.field-presence-sim__time > .field-settings-range { flex: 1 1 auto; min-width: 56px; height: 32px; }
+.field-presence-sim__value {
+  flex: none; min-width: 3.4em; text-align: right;
+  color: var(--ui-ink); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.field-presence-sim__view { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.field-presence-sim__btn {
+  display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest); color: var(--ui-ink); touch-action: manipulation;
+}
+.field-presence-sim__btn[data-presence-action='play'] {
+  border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+}
+.field-presence-sim__speed { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 999px; background: var(--ui-surface-high); }
+.field-presence-sim__speed > button {
+  min-width: 34px; min-height: 32px; padding: 0 8px; border-radius: 999px;
+  background: transparent; color: var(--ui-ink-secondary); font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; touch-action: manipulation;
+}
+.field-presence-sim__speed > button[aria-pressed='true'] {
+  background: var(--ui-surface-lowest); color: var(--ui-ink); box-shadow: 0 1px 2px var(--ui-shadow-color);
+}
+.field-presence-sim__zoom {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 0; min-height: 36px; padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle); border-radius: 999px;
+  background: var(--ui-surface-lowest); color: var(--ui-ink-muted);
+  font-size: 12px; font-weight: 600; white-space: nowrap; touch-action: manipulation;
+}
+.field-presence-sim__zoom [data-active] { color: var(--ui-accent-soft-fg); font-weight: 700; }
+.field-presence-sim__zoom-value { color: var(--ui-ink); font-variant-numeric: tabular-nums; }
+
+/* ---------- Settings fields: step-5 steppers, stepped meter, presets, outline swatches ---------- */
+.field-presence-field { display: grid; gap: 8px; min-width: 0; }
+.field-presence-field + .field-presence-field,
+.field-settings-segmented-row + .field-presence-field { padding-top: 12px; border-top: 1px solid var(--ui-border-hairline); }
+.field-presence-field__head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; min-width: 0;
+}
+.field-presence-field__cue {
+  min-width: 0; color: var(--ui-ink-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.field-presence-field__readout { color: var(--ui-ink); font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+/* [ − ] value [ + ] joined like a printed tally box; no range thumb fights vertical scrolling. */
+.field-presence-stepper {
+  --fps-r: calc(var(--ui-r-md) - 1px);
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; min-width: 0; min-height: 42px;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest); box-shadow: 0 1px 2px var(--ui-shadow-color);
+}
+.field-presence-stepper__btn {
+  display: grid; place-items: center; padding: 0; border: 0;
+  background: var(--ui-surface-low); color: var(--ui-ink);
+  touch-action: manipulation; -webkit-user-select: none; user-select: none;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-presence-stepper__btn:first-child { border-right: 1px solid var(--ui-border-hairline); border-radius: var(--fps-r) 0 0 var(--fps-r); }
+.field-presence-stepper__btn:last-child { border-left: 1px solid var(--ui-border-hairline); border-radius: 0 var(--fps-r) var(--fps-r) 0; }
+.field-presence-stepper__btn > svg { transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+@media (hover: hover) { .field-presence-stepper__btn:hover:not([aria-disabled='true']) { background: var(--ui-surface-high); } }
+.field-presence-stepper__btn:active:not([aria-disabled='true']) { background: var(--ui-surface-highest); }
+.field-presence-stepper__btn:active:not([aria-disabled='true']) > svg { transform: scale(0.86); }
+.field-presence-stepper__btn[aria-disabled='true'] { background: var(--ui-surface-lowest); color: var(--ui-ink-subtle); opacity: 0.6; cursor: not-allowed; }
+.field-presence-stepper__btn:focus-visible { outline-offset: -3px; }
+.field-presence-stepper__value {
+  display: grid; place-items: center; min-width: 0; padding: 0 8px;
+  color: var(--ui-ink); font-size: 17px; font-weight: 700; line-height: 1; letter-spacing: 0.01em;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+/* Stepped meter: one segment per 5-unit step, inked from the minimum up to the current value. */
+.field-presence-meter {
+  --fps-seg: calc(100% / var(--fps-steps, 10));
+  display: block; height: 6px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--ui-accent) var(--fps-fill, 0%), var(--ui-surface-highest) var(--fps-fill, 0%));
+  -webkit-mask: repeating-linear-gradient(90deg, transparent 0 1px, oklch(0 0 0) 1px calc(var(--fps-seg) - 1px), transparent calc(var(--fps-seg) - 1px) var(--fps-seg));
+  mask: repeating-linear-gradient(90deg, transparent 0 1px, oklch(0 0 0) 1px calc(var(--fps-seg) - 1px), transparent calc(var(--fps-seg) - 1px) var(--fps-seg));
+}
+.field-presence-presets { display: flex; gap: 6px; min-width: 0; }
+.field-presence-preset {
+  flex: 1 1 0; min-width: 0; min-height: 34px; padding: 0 4px;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm); background: transparent;
+  color: var(--ui-ink-muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; touch-action: manipulation;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+@media (hover: hover) { .field-presence-preset:hover { border-color: var(--ui-border-strong); color: var(--ui-ink); } }
+.field-presence-preset[aria-pressed='true'] { border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+
+.field-presence-swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 36px)); gap: 6px; min-width: 0; }
+.field-presence-swatch {
+  position: relative; width: 100%; aspect-ratio: 1 / 1; padding: 0;
+  border: 1px solid var(--ui-border-subtle); border-radius: 50%; background: var(--ui-surface-lowest);
+  touch-action: manipulation;
+}
+.field-presence-swatch::after {
+  content: ''; position: absolute; inset: 24%; border-radius: 50%;
+  border: 3px solid var(--fps-swatch, transparent);
+}
+.field-presence-swatch[data-presence-outline='none']::after {
+  border: 0;
+  background: linear-gradient(135deg, transparent calc(50% - 1px), var(--ui-ink-muted) calc(50% - 1px),
+    var(--ui-ink-muted) calc(50% + 1px), transparent calc(50% + 1px));
+}
+.field-presence-swatch[aria-pressed='true'] { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent-ring); }
+
+/* ---------- Touch: >= 40px targets; swatches settle into a tidy 4 × 2 grid ---------- */
+@media (pointer: coarse) {
+  .field-presence-stepper { grid-template-columns: 52px minmax(0, 1fr) 52px; min-height: 46px; }
+  .field-presence-preset { min-height: 40px; }
+  .field-presence-swatches { grid-template-columns: repeat(4, 40px); gap: 10px 14px; }
+  .field-presence-sim__btn { width: 40px; height: 40px; }
+  .field-presence-sim__speed > button { min-height: 36px; }
+  .field-presence-sim__zoom { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-pm,
+  .field-presence-preview__art,
+  .field-map-nav-presence__stack,
+  .field-map-nav-presence__chevron,
+  .field-presence-stepper__btn,
+  .field-presence-stepper__btn > svg,
+  .field-presence-preset { transition: none; }
+  .field-map-nav-presence__stack:active { transform: none; }
+}
