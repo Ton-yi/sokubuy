@@ -9,6 +9,7 @@ import {
   naturalTaskKey,
   normText,
   resolveBoothForRow,
+  sanitizePriorityForMode,
 } from './booth-matcher.ts';
 import type {
   ExcelDeleteCandidate,
@@ -279,6 +280,47 @@ export function planExcelImport(input: {
       diffs,
       resolution: customResolution ?? 'apply',
     });
+  }
+
+  // Enforce private.task_booth_edit group invariant: every task sharing a customerDemandId must end up with the same priority.
+  const demandGroups = new Map<string, ManagedTask[]>();
+  for (const task of existingTasks) {
+    const demandId = task.row.customerDemandId;
+    if (!demandId) continue;
+    const list = demandGroups.get(demandId);
+    if (list) list.push(task);
+    else demandGroups.set(demandId, [task]);
+  }
+  const updateByTaskId = new Map<string, ExcelImportPlanItem>();
+  for (const item of items) {
+    if (item.status === 'update' && item.existingTask) {
+      updateByTaskId.set(item.existingTask.row.taskId, item);
+    }
+  }
+  for (const groupTasks of demandGroups.values()) {
+    if (groupTasks.length <= 1) continue;
+    const changingPriorityItems = groupTasks
+      .map(task => updateByTaskId.get(task.row.taskId))
+      .filter((item): item is ExcelImportPlanItem =>
+        Boolean(item && item.resolution === 'apply' && item.diffs.some(d => d.field === 'priority')),
+      );
+    if (!changingPriorityItems.length) continue;
+
+    const resultingPriorities = new Set<string>();
+    for (const task of groupTasks) {
+      const planned = updateByTaskId.get(task.row.taskId);
+      const effectivePriority = planned && planned.resolution === 'apply' && planned.diffs.some(d => d.field === 'priority')
+        ? sanitizePriorityForMode(planned.row.priority, context.priorityMode)
+        : (task.row.priority ?? 'normal');
+      resultingPriorities.add(effectivePriority);
+    }
+    if (resultingPriorities.size > 1) {
+      for (const item of changingPriorityItems) {
+        item.status = 'conflict_invalid_row';
+        item.resolution = 'skip';
+        item.reason = '同摊同一客户需求组内的全部商品须保持相同优先级，请同步修改该组其余商品后再导入。';
+      }
+    }
   }
 
   const scope = resolveFullSyncScope(batch, items);

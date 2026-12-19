@@ -78,7 +78,9 @@ export async function executeExcelImportPlan(input: ExcelImportExecutionInput): 
     const effectiveNote = plan.ignoreOrderNotes ? '' : (item.row.orderNote ?? '');
     const priority: DemandPriority = sanitizePriorityForMode(item.row.priority, priorityMode);
 
-    if (!trimmedName) {
+    // Productless rows (SQL contract) and rows carrying an orderNote (createTaskEntryWriter attaches orderNote
+    // only to items[0]) are sent as standalone 1-item batches so no row's orderNote is dropped.
+    if (!trimmedName || effectiveNote) {
       addBatches.push({
         boothId: booth.boothId,
         joinedBoothId: booth.joinedBoothId,

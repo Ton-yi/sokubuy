@@ -1268,4 +1268,148 @@ describe('v0.6.0 Bilingual Excel IO — Suite 5: Blind Review Regression Guardra
     assert.equal(edgePlan.items[2].status, 'new', 'P2-7: booth-only row with blank qty must default to qty=1 when requireTaskProducts=false');
     assert.equal(edgePlan.items[2].row.quantityRequested, 1);
   });
+
+  test('PR review P2 fixes: preserves orderNote on every new row in same booth/customer and flags divergent customerDemandId priority edits', async () => {
+    // 1. Divergent priority within same customerDemandId is flagged at plan time instead of failing SQL at commit
+    const sharedDemandId = '50000000-0000-4000-8000-000000000999';
+    const siblingA = makeManagedTask({
+      taskId: '50000000-0000-4000-8000-000000000001',
+      customerDemandId: sharedDemandId,
+      eventDay: DAY_1,
+      hallName: '東4ホール',
+      eventBoothId: 'b-d1-e4-a01a',
+      boothCode: 'A-01a',
+      customerName: '甲客户',
+      itemName: '同组商品A',
+      priority: 'normal',
+    });
+    const siblingB = makeManagedTask({
+      taskId: '50000000-0000-4000-8000-000000000002',
+      customerDemandId: sharedDemandId,
+      eventDay: DAY_1,
+      hallName: '東4ホール',
+      eventBoothId: 'b-d1-e4-a01a',
+      boothCode: 'A-01a',
+      customerName: '甲客户',
+      itemName: '同组商品B',
+      priority: 'normal',
+    });
+
+    const partialEditBundle = await buildExcelExportBundle({
+      context: multiContext,
+      options: {
+        mode: 'tasks',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(multiContext),
+      },
+      tasks: [{ ...siblingA, row: { ...siblingA.row, priority: 'high' } }],
+    });
+    const partialParsed = await parseExcelImportFiles([{ name: partialEditBundle.fileName, bytes: partialEditBundle.bytes }], multiContext);
+    const partialPlan = planExcelImport({
+      batch: partialParsed,
+      catalog: sampleCatalog,
+      existingTasks: [siblingA, siblingB],
+      context: multiContext,
+      options: { mode: 'incremental', ignoreOrderNotes: false },
+    });
+    assert.equal(partialPlan.items[0].status, 'conflict_invalid_row');
+    assert.match(partialPlan.items[0].reason ?? '', /同一客户需求组.*优先级/u);
+
+    // Updating BOTH siblings to the same priority is accepted cleanly
+    const syncedBundle = await buildExcelExportBundle({
+      context: multiContext,
+      options: {
+        mode: 'tasks',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(multiContext),
+      },
+      tasks: [
+        { ...siblingA, row: { ...siblingA.row, priority: 'high' } },
+        { ...siblingB, row: { ...siblingB.row, priority: 'high' } },
+      ],
+    });
+    const syncedParsed = await parseExcelImportFiles([{ name: syncedBundle.fileName, bytes: syncedBundle.bytes }], multiContext);
+    const syncedPlan = planExcelImport({
+      batch: syncedParsed,
+      catalog: sampleCatalog,
+      existingTasks: [siblingA, siblingB],
+      context: multiContext,
+      options: { mode: 'incremental', ignoreOrderNotes: false },
+    });
+    assert.equal(syncedPlan.summary.updateCount, 2);
+    assert.equal(syncedPlan.summary.conflictCount, 0);
+
+    // 2. Multiple new rows with same booth, customer, priority, and non-empty orderNote ALL retain their orderNote
+    const sandbox = createRehearsalSupabaseClient({ reset: true });
+    const scope = { client: sandbox.client, teamId: sandbox.teamId, eventId: sandbox.eventId, userId: sandbox.userId };
+    const signal = new AbortController().signal;
+    const loaded = await loadManagedTasks(scope, signal);
+    const catalog = await loadTaskEntryCatalog(scope, signal, { loadAllDays: true });
+    const context: ExcelEventContext = {
+      eventId: sandbox.eventId,
+      eventName: '演练活动',
+      days: sandbox.eventDays,
+      halls: catalog.halls.map(h => ({ day: h.day, venueName: h.venueName, hallName: h.name })),
+      assignmentEnabled: loaded.snapshot.assignmentEnabled !== false,
+      requireTaskProducts: loaded.snapshot.requireTaskProducts !== false,
+      priorityMode: loaded.snapshot.priorityMode ?? 'three_tier',
+      lockedDays: loaded.snapshot.frozenDays,
+      baselineRevision: loaded.snapshot.revision,
+    };
+    const anchor = loaded.tasks[0].row;
+    const row1 = makeManagedTask({
+      ...anchor,
+      taskId: '',
+      customerName: '备注双行客户',
+      itemName: '双行商品1',
+      quantityRequested: 1,
+      referenceUnitPriceMinor: 500,
+      priority: 'normal',
+      note: '两条都必须保留的备注',
+    });
+    const row2 = makeManagedTask({
+      ...anchor,
+      taskId: '',
+      customerName: '备注双行客户',
+      itemName: '双行商品2',
+      quantityRequested: 1,
+      referenceUnitPriceMinor: 600,
+      priority: 'normal',
+      note: '两条都必须保留的备注',
+    });
+    const noteBundle = await buildExcelExportBundle({
+      context,
+      options: {
+        mode: 'tasks',
+        locale: 'zh-CN',
+        splitMatrix: { byDay: 'none', byHall: 'none' },
+        columns: normalizeExcelColumnOptions(context),
+      },
+      tasks: [row1, row2],
+    });
+    const noteParsed = await parseExcelImportFiles([{ name: noteBundle.fileName, bytes: noteBundle.bytes }], context);
+    const notePlan = planExcelImport({
+      batch: noteParsed,
+      catalog,
+      existingTasks: loaded.tasks,
+      context,
+      options: { mode: 'incremental', ignoreOrderNotes: false },
+    });
+    const res = await executeExcelImportPlan({
+      scope,
+      plan: notePlan,
+      catalog,
+      baselineRevision: loaded.snapshot.revision,
+      priorityMode: context.priorityMode,
+      signal,
+    });
+    assert.equal(res.addedCount, 2);
+    const reloaded = await loadManagedTasks(scope, signal);
+    const saved1 = reloaded.tasks.find(t => t.row.customerName === '备注双行客户' && t.row.itemName === '双行商品1');
+    const saved2 = reloaded.tasks.find(t => t.row.customerName === '备注双行客户' && t.row.itemName === '双行商品2');
+    assert.equal(saved1?.row.note, '两条都必须保留的备注');
+    assert.equal(saved2?.row.note, '两条都必须保留的备注');
+  });
 });
