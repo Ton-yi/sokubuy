@@ -28,12 +28,13 @@ const WorkspaceShell = lazy(() => import('./components/WorkspaceShell.tsx'));
 const RuleLab = lazy(() => import('./components/RuleLab.tsx'));
 const ImportLab = lazy(() => import('./components/ImportLab.tsx'));
 const UxLabPage = lazy(() => import('./components/ux-lab/UxLabPage.tsx'));
+const RehearsalTaskManagementPage = lazy(() => import('./components/RehearsalTaskManagementPage.tsx'));
 
 function RouteFallback({ label }: { label: string }) {
   return <div role="status" style={{ padding: 24 }}>{label}</div>;
 }
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'portal' | 'intake' | 'ux-lab';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'rehearsal-tasks' | 'portal' | 'intake' | 'ux-lab';
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 function teamMapsLocation(hash: string): string | undefined {
@@ -114,6 +115,7 @@ function pageFromHash(): Page {
   if (teamMapsLocation(hash)) return 'team-maps';
   const baseHash = hash.split('?')[0];
   if (baseHash === '#field' || parseFieldReminderLocation(hash)) return 'field';
+  if (baseHash === '#rehearsal-tasks') return 'rehearsal-tasks';
   if (taskManagementLocation(hash)) return 'task-management';
   if (baseHash === '#fixture') return 'fixture';
   if (baseHash === '#map-editor') return 'map-editor';
@@ -292,6 +294,14 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
           initialScheme={uxLabState.scheme}
           initialTeamId={uxLabState.teamId}
         />
+      </Suspense>
+    </RouteErrorBoundary>);
+  }
+
+  if (page === 'rehearsal-tasks') {
+    return guarded(<RouteErrorBoundary resetKey="rehearsal-tasks">
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开本机演练任务管理…</div>}>
+        <RehearsalTaskManagementPage onBack={() => navigate('environment')} />
       </Suspense>
     </RouteErrorBoundary>);
   }
