@@ -326,7 +326,7 @@ export function buildDictionaryAndTipsSheet(
   const effectivePriorityMode = options.columns.includePriority
     ? (options.columns.priorityTierOverride ?? context.priorityMode)
     : 'off';
-  const priorityLabels = excelPriorityDropdownLabels(effectivePriorityMode, options.locale);
+  const priorityLabels = excelPriorityDropdownLabels(effectivePriorityMode, options.locale, context.priorityDisplayStyle);
   const customers = isAdmin ? uniqueNonEmpty(context.existingCustomers ?? []).slice(0, 200) : [];
   const tips = copy.keyboardTips;
 

@@ -159,7 +159,7 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
         const requested = quantity !== product.quantity ? <small className="booth-product-original">需 {product.quantity}</small> : null;
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(editKey)));
         return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={editKey}>
-          <td><FieldProductName product={product} scope={scope} />{mixedPriority && <FieldPriorityPill priority={highestPriority(product.rows.map(row => row.priority))} />}</td>
+          <td><FieldProductName product={product} scope={scope} />{mixedPriority && <FieldPriorityPill priority={highestPriority(product.rows.map(row => row.priority))} mode={priorityMode} />}</td>
           <td className="booth-product-price">{editable ? <button type="button" className="booth-product-value"
             onClick={event => { event.stopPropagation(); onEdit?.(editKey, 'price', event.currentTarget); }}
             aria-label={'编辑' + boothProductLabel(product) + '的实际单价'} aria-description={priceHint ? priceLabel + '，' + priceHint : priceLabel}>{priceLabel}</button> : priceLabel}

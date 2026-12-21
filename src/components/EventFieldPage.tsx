@@ -1,5 +1,16 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { isAuthRetryableFetchError, type AuthError, type SupabaseClient } from '@supabase/supabase-js';
+import {
+  DEFAULT_EVENT_PRIORITY_MODE,
+  DEFAULT_PRIORITY_DISPLAY_STYLE,
+  type EventPriorityMode,
+  type ResolvedPriorityDisplayStyle,
+} from '../domain/priority.ts';
+import {
+  getFieldSnapshotPriorityDisplay,
+  subscribeFieldSnapshotPriorityDisplay,
+} from '../lib/field-operations.ts';
+import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import {
   clearEventMapGeometryCache,
   deleteEventMapGeometryCache,
@@ -16,6 +27,7 @@ import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import type { FieldActivity } from './live-field/FieldSheet.tsx';
 import type { FieldReminderLocation } from '../lib/field-reminder-location.ts';
 import LiveFieldPage from './LiveFieldPage.tsx';
+import type { LiveFieldPageProps } from './live-field/fieldPageShared.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
 
@@ -34,13 +46,41 @@ function isTemporaryAuthError(error: AuthError) {
   return isAuthRetryableFetchError(error) || error.status === 429 || (error.status ?? 0) >= 500;
 }
 
-export default function EventFieldPage({ client: providedClient, location, onMapChange, onBack }: {
+function FieldPriorityDisplayShell({
+  priorityMode,
+  priorityDisplayStyle,
+  ...liveProps
+}: LiveFieldPageProps & {
+  priorityMode: EventPriorityMode;
+  priorityDisplayStyle: ResolvedPriorityDisplayStyle;
+}) {
+  return (
+    <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
+      <LiveFieldPage {...liveProps} />
+    </PriorityDisplayStyleProvider>
+  );
+}
+
+export default function EventFieldPage({ client: providedClient, location, priorityMode, priorityDisplayStyle, onMapChange, onBack }: {
   client?: SupabaseClient;
   location: FieldReminderLocation;
+  priorityMode?: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   onMapChange: (mapId: string) => void;
   onBack: () => void;
 }) {
   const { teamId, eventId, mapId } = location;
+  const subscribePriorityDisplay = useCallback(
+    (listener: () => void) => subscribeFieldSnapshotPriorityDisplay(teamId, eventId, listener),
+    [teamId, eventId],
+  );
+  const readPriorityDisplay = useCallback(
+    () => getFieldSnapshotPriorityDisplay(teamId, eventId),
+    [teamId, eventId],
+  );
+  const livePriorityDisplay = useSyncExternalStore(subscribePriorityDisplay, readPriorityDisplay, readPriorityDisplay);
+  const effectivePriorityMode = livePriorityDisplay?.priorityMode ?? priorityMode ?? DEFAULT_EVENT_PRIORITY_MODE;
+  const effectivePriorityDisplayStyle = livePriorityDisplay?.priorityDisplayStyle ?? priorityDisplayStyle ?? DEFAULT_PRIORITY_DISPLAY_STYLE;
   const client = providedClient ?? getSupabaseClient();
   const [account, setAccount] = useState<Account>();
   const [directory, setDirectory] = useState<Directory>();
@@ -494,7 +534,10 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     onMapChange(id);
   }
   const currentCalendar = calendar && calendar.userId === userId && calendar.eventId === eventId ? calendar.value : undefined;
-  if (client && userId && !currentAccessLost) return <LiveFieldPage key={userId} client={client} userId={userId} location={location}
+  if (client && userId && !currentAccessLost) return <FieldPriorityDisplayShell key={userId}
+    priorityMode={effectivePriorityMode}
+    priorityDisplayStyle={effectivePriorityDisplayStyle}
+    client={client} userId={userId} location={location}
     activity={currentActivity}
     mapError={current && 'error' in current ? current.error : mapList && 'error' in mapList ? mapList.error : undefined}
     backgroundError={activeBackground?.error}

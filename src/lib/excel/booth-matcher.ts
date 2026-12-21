@@ -5,7 +5,7 @@ import { catalogLookupIndex, taskEntryBoothCandidates } from '../task-entry-boot
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../task-entry.ts';
 import { isTransactedTask } from '../task-management-stage-8l.ts';
 import type { ManagedTask } from '../task-management.ts';
-import { EXCEL_PRIORITY_LABELS } from './bilingual-dictionary.ts';
+import { formatExcelPriority } from './bilingual-dictionary.ts';
 import type { ExcelEventContext, ExcelFieldDiff, ExcelMatchedBooth, ExcelParsedRow } from './types.ts';
 
 export function sanitizePriorityForMode(
@@ -229,8 +229,8 @@ export function computeRowDiffs(
       diffs.push({
         field: 'priority',
         label: '优先级',
-        before: EXCEL_PRIORITY_LABELS['zh-CN'][curPriority],
-        after: EXCEL_PRIORITY_LABELS['zh-CN'][effectivePriority],
+        before: formatExcelPriority(curPriority, 'zh-CN', { mode: context.priorityMode, style: context.priorityDisplayStyle }),
+        after: formatExcelPriority(effectivePriority, 'zh-CN', { mode: context.priorityMode, style: context.priorityDisplayStyle }),
       });
     }
   }

@@ -1,4 +1,4 @@
-import { decodeEventPriorityMode, resolveEffectivePortalPriorities, isDemandPriority } from '../../domain/priority.ts';
+import { decodeEventPriorityMode, decodeResolvedPriorityDisplayStyle, resolveEffectivePortalPriorities, isDemandPriority } from '../../domain/priority.ts';
 import type { NumberingRule } from '../../domain/types.ts';
 import { normalizeBoothInfoUrl } from '../booth-info-url.ts';
 import type { BoothExistingProductSource } from '../booth-product-catalog.ts';
@@ -291,6 +291,7 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
   const chatRooms = decodeAuthorizedChatRooms(portalRaw.chatRooms, portalRaw.eventClosed, hasValidCustomerName, message);
 
   const priorityMode = decodeEventPriorityMode(portalRaw.priorityMode);
+  const priorityDisplayStyle = decodeResolvedPriorityDisplayStyle(portalRaw.priorityDisplayStyle, message);
   const fieldPolicy = portalRaw.fieldPolicy === undefined ? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY : decodeFieldPolicy(portalRaw.fieldPolicy, message);
   const effective = resolveEffectivePortalPriorities(priorityMode, fieldPolicy.priority === 'hidden' ? [] : fieldPolicy.allowedPriorities);
   const allowedPriorities = portalRaw.allowedPriorities === undefined ? effective : decodePriorityList(portalRaw.allowedPriorities, message);
@@ -305,7 +306,7 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
   if (!showProductQuickPresets && productQuickPresets.length > 0) throw new Error(message);
   const portal: CustomerPortalInfo = {
     ...(portalRaw.aiBoothNoteEnabled === undefined ? {} : { aiBoothNoteEnabled: portalRaw.aiBoothNoteEnabled }),
-    priorityMode, allowedPriorities, fieldPolicy,
+    priorityMode, priorityDisplayStyle, allowedPriorities, fieldPolicy,
     supportsBoothPriority: portalRaw.allowedPriorities !== undefined,
     ...(portalRaw.chatImagesSupported === undefined ? {} : { chatImagesSupported: portalRaw.chatImagesSupported }),
     ...(identity === undefined ? {} : { identity }),

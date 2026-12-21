@@ -1,3 +1,4 @@
+import { normalizeResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { resolveBoothInfoUrl } from '../booth-info-url.ts';
 import { createZipArchive } from '../zip-container.ts';
 import type { ManagedTask } from '../task-management.ts';
@@ -171,6 +172,7 @@ function buildDataSheet(input: {
     audience,
     requireTaskProducts: context.requireTaskProducts,
     priorityMode: effectivePriorityMode,
+    priorityDisplayStyle: context.priorityDisplayStyle,
   }));
 
   const colWidths = columns.map((key, idx) => Math.max(defaultColumnWidth(key), measureDisplayWidth(headers[idx]) + 3));
@@ -340,8 +342,11 @@ function buildDataSheet(input: {
               ? { kind: 'number', value: row.maxUnitPriceMinor, style: XLSX_STYLE.YEN }
               : { kind: 'empty', style: XLSX_STYLE.YEN };
           case 'priority': {
-            const val = formatExcelPriority(row.priority ?? 'normal', options.locale);
-            return { kind: 'string', value: val, centered: true };
+            const val = formatExcelPriority(row.priority ?? 'normal', options.locale, {
+              mode: effectivePriorityMode,
+              style: context.priorityDisplayStyle,
+            });
+            return val ? { kind: 'string', value: val, centered: true } : { kind: 'empty', style: XLSX_STYLE.CENTER };
           }
           case 'orderNote': {
             const val = row.note ?? '';
@@ -568,6 +573,9 @@ export async function buildExcelExportBundle(input: {
       baselineRevision: context.baselineRevision,
       splitMatrix: options.splitMatrix,
       columns: normalizedColumns,
+      ...(context.priorityDisplayStyle
+        ? { priorityDisplayStyle: normalizeResolvedPriorityDisplayStyle(context.priorityDisplayStyle) }
+        : {}),
       dayDates,
       hallNames,
       globalNoteCell: summaryBuilt.globalNoteCell,

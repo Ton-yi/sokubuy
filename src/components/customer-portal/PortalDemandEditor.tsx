@@ -21,6 +21,8 @@ import BoothProductNameCombobox from '../BoothProductNameCombobox.tsx';
 import ProductQuickPresetBar from '../ProductQuickPresetBar.tsx';
 import type { ProductQuickPreset } from '../../lib/team-product-quick-presets.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
+import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
+import '../task-priority-picker.css';
 
 /* --------------------------------------------------------------------------
    Shared pricing block — ref-price (with embedded + toggle) + quantity,
@@ -135,6 +137,10 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const { locale, t } = usePortalMessages();
+  const priorityDisplay = usePriorityDisplayStyle();
+  const formatPriorityOption = (tier: DemandPriority) => priorityDisplay.style.preset === 'standard'
+    ? portalPriorityLabel(tier, locale)
+    : priorityDisplay.resolveTier(tier, { mode: priorityMode, locale }).label;
   const fieldLabels = portalFieldLabels(locale);
   const savedSession = sessions.current.get(task.taskId);
   const [base, setBase] = useState(() => savedSession?.base ?? task);
@@ -373,7 +379,7 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
                     const label = side === 'mine' ? t('conflictSideMine') : t('conflictSideTheirs');
                     return <div key={side} data-side={side} data-chosen={choice === side || undefined}>
                       <small>{label}</small>
-                      <span>{displayField(key, values, locale)}</span>
+                      <span>{key === 'priority' ? formatPriorityOption(values.priority) : displayField(key, values, locale)}</span>
                       {key === 'demandImages' && <PortalDemandImages images={values.demandImages}
                         labelPrefix={t('conflictSideImagesPrefix', { side: label })} signedUrls={actions.signedUrls} failedPaths={actions.failedImagePaths}
                         onImageError={actions.onImageError} onRetry={actions.onRetryImage}
@@ -442,13 +448,16 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
         {fieldLabels.priority}
         {fieldPolicy.priority === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
       </legend>
-      {allowedPriorities.map(value => <label key={value} data-tier={value} data-checked={fields.priority === value || undefined}>
-        <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
-          onChange={() => update('priority', value)} />
-        <span>{portalPriorityLabel(value, locale)}</span>
-      </label>)}
+      {allowedPriorities.map(value => {
+        const resolved = priorityDisplay.resolveTier(value, { mode: priorityMode, locale });
+        return <label key={value} data-tier={value} data-tone={resolved.tone} data-checked={fields.priority === value || undefined}>
+          <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
+            onChange={() => update('priority', value)} />
+          <span>{formatPriorityOption(value)}</span>
+        </label>;
+      })}
       {legacyPriority && <p className="customer-portal-detail__hint" role="status">
-        {t('legacyPriorityHint', { label: portalPriorityLabel(legacyPriority, locale) })}
+        {t('legacyPriorityHint', { label: formatPriorityOption(legacyPriority) })}
       </p>}
     </fieldset>}
     <PortalDemandImageField idPrefix={formId} showNote={showNote} noteRequired={fieldPolicy.note === 'required'}

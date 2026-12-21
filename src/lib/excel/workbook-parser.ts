@@ -1,3 +1,4 @@
+import { decodeResolvedPriorityDisplayStyle, type ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { normalizeBoothInfoUrl } from '../booth-info-url.ts';
 import { isZipMagic, readZipArchive } from '../zip-container.ts';
 import {
@@ -283,6 +284,15 @@ export async function parseExcelImportFiles(
     const sheets = await decodeXlsxWorkbook(item.bytes, limits);
     const metaSheet = sheets.find(s => s.name === EXCEL_META_SHEET_NAME);
     const meta = parseMetaSheet(metaSheet);
+    let workbookPriorityStyle: ResolvedPriorityDisplayStyle | null = null;
+    if (meta?.priorityDisplayStyle !== undefined) {
+      try {
+        workbookPriorityStyle = decodeResolvedPriorityDisplayStyle(meta.priorityDisplayStyle);
+      } catch {
+        workbookPriorityStyle = null;
+      }
+    }
+    const workbookPriorityMode = meta?.columns?.priorityTierOverride ?? context.priorityMode;
     const wbWarnings: string[] = [];
 
     if (meta && meta.eventId !== context.eventId) {
@@ -395,7 +405,12 @@ export async function parseExcelImportFiles(
           rawReferencePrice: refPrice.raw,
           maxUnitPriceMinor: maxPrice.value,
           rawMaxPrice: maxPrice.raw,
-          priority: parseExcelPriority(rawPriority),
+          priority: parseExcelPriority(rawPriority, {
+            mode: context.priorityMode,
+            style: context.priorityDisplayStyle,
+            workbookMode: workbookPriorityMode,
+            workbookStyle: workbookPriorityStyle,
+          }),
           rawPriority,
           orderNote: rawOrderNote || null,
           boothNote: rawBoothNote || null,

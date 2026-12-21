@@ -1,6 +1,11 @@
 import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
 import { isConflictCode } from './conflict-code.ts';
-import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
+import {
+  decodeEventPriorityMode,
+  decodeResolvedPriorityDisplayStyle,
+  type EventPriorityMode,
+  type ResolvedPriorityDisplayStyle,
+} from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { BoothProductEdit, BoothPurchaseSummary } from './field-booth-purchase.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -32,6 +37,7 @@ export type FieldTaskState = TaskVersion & {
 
 export type FieldOperationsSnapshot = Partial<EventPreferences> & {
   priorityMode?: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   tasks: FieldTaskState[];
   boothExpenses?: { receiptId: string; eventDay: string | null; amountMinor: number | null }[];
   unallocatedItems?: readonly {
@@ -128,7 +134,78 @@ export async function loadFieldOperations(
     || !isMinor(data.totalMinor) || !isMinor(data.knownTotalMinor) || !validUnallocatedItems(data.unallocatedItems)) {
     throw new Error('现场购买记录暂时无法读取，请刷新重试。');
   }
-  return { ...data, ...readEventPreferences(data), priorityMode: decodeEventPriorityMode(data.priorityMode) } as FieldOperationsSnapshot;
+  const decodedPriorityMode = decodeEventPriorityMode(data.priorityMode);
+  const decodedPriorityDisplayStyle = decodeResolvedPriorityDisplayStyle(data.priorityDisplayStyle);
+  publishFieldSnapshotPriorityDisplay(teamId, eventId, {
+    priorityMode: decodedPriorityMode,
+    priorityDisplayStyle: decodedPriorityDisplayStyle,
+  });
+  return {
+    ...data,
+    ...readEventPreferences(data),
+    priorityMode: decodedPriorityMode,
+    priorityDisplayStyle: decodedPriorityDisplayStyle,
+  } as FieldOperationsSnapshot;
+}
+
+export type FieldSnapshotPriorityDisplay = {
+  priorityMode: EventPriorityMode;
+  priorityDisplayStyle: ResolvedPriorityDisplayStyle;
+};
+
+const fieldPriorityDisplayStore = new Map<string, FieldSnapshotPriorityDisplay>();
+const fieldPriorityDisplayListeners = new Map<string, Set<() => void>>();
+
+function fieldPriorityDisplayKey(teamId: string, eventId: string): string {
+  return `${teamId}:${eventId}`;
+}
+
+function publishFieldSnapshotPriorityDisplay(
+  teamId: string,
+  eventId: string,
+  next: FieldSnapshotPriorityDisplay,
+): void {
+  const key = fieldPriorityDisplayKey(teamId, eventId);
+  const prev = fieldPriorityDisplayStore.get(key);
+  if (
+    prev
+    && prev.priorityMode === next.priorityMode
+    && JSON.stringify(prev.priorityDisplayStyle) === JSON.stringify(next.priorityDisplayStyle)
+  ) {
+    return;
+  }
+  fieldPriorityDisplayStore.set(key, next);
+  const listeners = fieldPriorityDisplayListeners.get(key);
+  if (listeners) {
+    for (const listener of listeners) listener();
+  }
+}
+
+export function getFieldSnapshotPriorityDisplay(
+  teamId: string,
+  eventId: string,
+): FieldSnapshotPriorityDisplay | undefined {
+  return fieldPriorityDisplayStore.get(fieldPriorityDisplayKey(teamId, eventId));
+}
+
+export function subscribeFieldSnapshotPriorityDisplay(
+  teamId: string,
+  eventId: string,
+  listener: () => void,
+): () => void {
+  const key = fieldPriorityDisplayKey(teamId, eventId);
+  let set = fieldPriorityDisplayListeners.get(key);
+  if (!set) {
+    set = new Set();
+    fieldPriorityDisplayListeners.set(key, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = fieldPriorityDisplayListeners.get(key);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) fieldPriorityDisplayListeners.delete(key);
+  };
 }
 
 export async function executeFieldOperation(

@@ -1,4 +1,5 @@
 import { FieldPriorityPill } from './FieldPriorityPill.tsx';
+import { usePriorityDisplayStyle } from '../lib/priority-display-style.ts';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, ExternalLink, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
@@ -189,6 +190,10 @@ function TaskCard({
   deferredLabel, provisionalLabel, purchaseSyncLabel, assigneeLabel, busy = false,
 }: Props) {
   const panelId = useId();
+  const priorityDisplay = usePriorityDisplayStyle();
+  const priorityTone = priority && priorityDisplay.isVisible && priority !== 'normal'
+    ? priorityDisplay.resolveTone(priority)
+    : undefined;
   const [menuOpen, setMenuOpen] = useState(false);
   const [dragDirection, setDragDirection] = useState<Direction>();
   const [lastRailDirection, setLastRailDirection] = useState<Direction>();
@@ -636,7 +641,7 @@ function TaskCard({
   }
 
   return <article className="live-field-task" data-no-swipe data-density={preferences.density} data-check={showCheckbox} data-check-side={preferences.checkSide}
-    data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-result={status} aria-busy={busy || undefined}
+    data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-priority-tone={priorityTone} data-result={status} aria-busy={busy || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || !(activeDirection || menuVisible)) return;
       event.preventDefault();

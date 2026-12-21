@@ -1,4 +1,5 @@
-import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
+import { highestPriority, type EventPriorityMode } from '../domain/priority.ts';
+import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
 import { ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { compareMapPrefixes } from '../domain/map-order.ts';
@@ -202,7 +203,9 @@ export default function TaskManagementGroups({ groups, priorityMode = 'three_tie
                     <button type="button" className="task-management-group-toggle" aria-expanded={customerExpanded}
                       onClick={() => toggle(customer.id)}>
                       <ChevronRight size={13} aria-hidden="true" /><strong>{customer.name || '未指定客户'}</strong>
-                      {priorityMode !== 'off' && priority && priority !== 'normal' && <span className="task-management-group-priority" data-priority={priority}>{PRIORITY_VERBOSE_LABELS[priority]}</span>}
+                      {priorityMode !== 'off' && priority && priority !== 'normal' && (
+                        <FieldPriorityPill priority={priority} mode={priorityMode} variant="verbose" className="task-management-group-priority" />
+                      )}
                       <span className="task-management-group-meta ui-num">{customer.tasks.length} 项商品</span>
                     </button>
                   </td></tr>

@@ -1,4 +1,4 @@
-import type { EventPriorityMode } from '../../domain/priority.ts';
+import type { EventPriorityMode, ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import type { NumberingRule } from '../../domain/types.ts';
 import type { BoothExistingProductSource } from '../booth-product-catalog.ts';
 import type { DemandPriority } from '../cloud-demand.ts';
@@ -272,6 +272,7 @@ export type CustomerPortalAuditEvent = {
 
 export type CustomerPortalLinksResponse = {
   eventPriorityMode: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   supportsPriorityControls: boolean;
   supportsPublicIntake?: boolean;
   supportsIntakeUntilEventEnd?: boolean;
@@ -300,6 +301,7 @@ export type CustomerPortalLinksResponse = {
 export type CustomerPortalInfo = {
   aiBoothNoteEnabled?: boolean;
   priorityMode: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   supportsBoothPriority: boolean;
   allowedPriorities: DemandPriority[];
   chatImagesSupported?: boolean;
