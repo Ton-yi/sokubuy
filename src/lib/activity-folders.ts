@@ -6,6 +6,8 @@ import {
   type ActivityFolderTone,
 } from './activity-folder-meta.ts';
 import type {
+  ActivityFolderAssignedItem,
+  ActivityFolderAssignMode,
   PersonalActivityFolder,
   PersonalActivityFoldersSnapshot,
   TeamActivityFolder,
@@ -13,9 +15,11 @@ import type {
 } from './activity-folder-domain.ts';
 import {
   canonicalizeUuid,
+  isAssignMode,
   isNonNegativeInt,
   isPositiveInt,
   mapFolderRpcError,
+  parseAssignedFolderItems,
   parseEventIdArray,
   parsePersonalActivityFolder,
   parsePersonalActivityFolders,
@@ -24,6 +28,8 @@ import {
   parseUpdatedFolderRevisions,
   sameEventIdSet,
   validateAssignEventIds,
+  validateAssignFolderIds,
+  validateExpectedFolderRevisions,
   validateMutationFields,
   validateReorderPermutation,
 } from './activity-folders-wire.ts';
@@ -87,6 +93,24 @@ export interface SetTeamActivityFolderItemsResult {
   updatedFolderRevisions: Record<string, number>;
 }
 
+export interface AssignTeamActivityFolderItemsInput {
+  teamId: string;
+  eventIds: readonly string[];
+  folderIds: readonly string[];
+  mode?: ActivityFolderAssignMode;
+  expectedFolderRevisions?: Readonly<Record<string, number>> | null;
+}
+
+export interface AssignTeamActivityFolderItemsResult {
+  teamId: string;
+  mode: ActivityFolderAssignMode;
+  eventIds: string[];
+  folderIds: string[];
+  affectedCount: number;
+  updatedFolderRevisions: Record<string, number>;
+  items: ActivityFolderAssignedItem[];
+}
+
 export interface CreatePersonalActivityFolderInput {
   name: string;
   colorTone?: ActivityFolderTone;
@@ -133,6 +157,22 @@ export interface SetPersonalActivityFolderItemsResult {
   eventIds: string[];
   affectedCount: number;
   updatedFolderRevisions: Record<string, number>;
+}
+
+export interface AssignPersonalActivityFolderItemsInput {
+  eventIds: readonly string[];
+  folderIds: readonly string[];
+  mode?: ActivityFolderAssignMode;
+  expectedFolderRevisions?: Readonly<Record<string, number>> | null;
+}
+
+export interface AssignPersonalActivityFolderItemsResult {
+  mode: ActivityFolderAssignMode;
+  eventIds: string[];
+  folderIds: string[];
+  affectedCount: number;
+  updatedFolderRevisions: Record<string, number>;
+  items: ActivityFolderAssignedItem[];
 }
 
 export async function loadTeamActivityFolders(
@@ -291,6 +331,57 @@ export async function setTeamActivityFolderItems(
   };
 }
 
+export async function assignTeamActivityFolderItems(
+  client: SupabaseClient,
+  userId: string,
+  input: AssignTeamActivityFolderItemsInput,
+  signal?: AbortSignal,
+): Promise<AssignTeamActivityFolderItemsResult> {
+  if (!isAccountId(userId)) throw new Error('请选择有效的团队。');
+  const canonicalTeamId = canonicalizeUuid(input.teamId, '请选择有效的团队。');
+  const mode: ActivityFolderAssignMode = input.mode ?? 'set';
+  if (!isAssignMode(mode)) throw new Error('文件夹归类模式无效。');
+  const uniqueEventIds = validateAssignEventIds(input.eventIds, false);
+  const uniqueFolderIds = validateAssignFolderIds(input.folderIds, mode, uniqueEventIds[0]);
+  const expectedRevisions = validateExpectedFolderRevisions(input.expectedFolderRevisions);
+  const { data, error, status } = await rpcAsMember(client, userId, 'assign_team_activity_folder_items', {
+    p_team_id: canonicalTeamId,
+    p_event_ids: uniqueEventIds,
+    p_folder_ids: uniqueFolderIds,
+    p_mode: mode,
+    p_expected_folder_revisions: expectedRevisions,
+  }, signal);
+  if (error) {
+    throw mapFolderRpcError('team', error, status, '团队活动归类尚未确认保存，请重试。', { multiAssign: true });
+  }
+  const row = data as Record<string, unknown> | null;
+  const fail = (): never => { throw new Error('团队活动归类结果无法核对，请刷新后重试。'); };
+  if (
+    !row
+    || !isAccountId(row.teamId) || row.teamId.toLowerCase() !== canonicalTeamId
+    || row.mode !== mode
+    || !isNonNegativeInt(row.affectedCount)
+    || row.affectedCount > uniqueEventIds.length
+  ) {
+    return fail();
+  }
+  const returnedEventIds = parseEventIdArray(row.eventIds, fail);
+  if (!sameEventIdSet(returnedEventIds, uniqueEventIds)) return fail();
+  const returnedFolderIds = parseEventIdArray(row.folderIds, fail);
+  if (!sameEventIdSet(returnedFolderIds, uniqueFolderIds)) return fail();
+  const updatedFolderRevisions = parseUpdatedFolderRevisions(row.updatedFolderRevisions, fail);
+  const items = parseAssignedFolderItems(row.items, uniqueEventIds, fail);
+  return {
+    teamId: canonicalTeamId,
+    mode,
+    eventIds: returnedEventIds,
+    folderIds: returnedFolderIds,
+    affectedCount: row.affectedCount,
+    updatedFolderRevisions,
+    items,
+  };
+}
+
 export async function loadPersonalActivityFolders(
   client: SupabaseClient,
   userId: string,
@@ -440,5 +531,52 @@ export async function setPersonalActivityFolderItems(
     eventIds: returnedIds,
     affectedCount: row.affectedCount,
     updatedFolderRevisions,
+  };
+}
+
+export async function assignPersonalActivityFolderItems(
+  client: SupabaseClient,
+  userId: string,
+  input: AssignPersonalActivityFolderItemsInput,
+  signal?: AbortSignal,
+): Promise<AssignPersonalActivityFolderItemsResult> {
+  if (!isAccountId(userId)) throw new Error('请先登录有效账号。');
+  const mode: ActivityFolderAssignMode = input.mode ?? 'set';
+  if (!isAssignMode(mode)) throw new Error('文件夹归类模式无效。');
+  const uniqueEventIds = validateAssignEventIds(input.eventIds, false);
+  const uniqueFolderIds = validateAssignFolderIds(input.folderIds, mode, uniqueEventIds[0]);
+  const expectedRevisions = validateExpectedFolderRevisions(input.expectedFolderRevisions);
+  const { data, error, status } = await rpcAsMember(client, userId, 'assign_personal_activity_folder_items', {
+    p_event_ids: uniqueEventIds,
+    p_folder_ids: uniqueFolderIds,
+    p_mode: mode,
+    p_expected_folder_revisions: expectedRevisions,
+  }, signal);
+  if (error) {
+    throw mapFolderRpcError('personal', error, status, '个人活动归类尚未确认保存，请重试。', { multiAssign: true });
+  }
+  const row = data as Record<string, unknown> | null;
+  const fail = (): never => { throw new Error('个人活动归类结果无法核对，请刷新后重试。'); };
+  if (
+    !row
+    || row.mode !== mode
+    || !isNonNegativeInt(row.affectedCount)
+    || row.affectedCount > uniqueEventIds.length
+  ) {
+    return fail();
+  }
+  const returnedEventIds = parseEventIdArray(row.eventIds, fail);
+  if (!sameEventIdSet(returnedEventIds, uniqueEventIds)) return fail();
+  const returnedFolderIds = parseEventIdArray(row.folderIds, fail);
+  if (!sameEventIdSet(returnedFolderIds, uniqueFolderIds)) return fail();
+  const updatedFolderRevisions = parseUpdatedFolderRevisions(row.updatedFolderRevisions, fail);
+  const items = parseAssignedFolderItems(row.items, uniqueEventIds, fail);
+  return {
+    mode,
+    eventIds: returnedEventIds,
+    folderIds: returnedFolderIds,
+    affectedCount: row.affectedCount,
+    updatedFolderRevisions,
+    items,
   };
 }

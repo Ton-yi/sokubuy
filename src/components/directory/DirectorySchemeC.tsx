@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarRange, ChevronsUpDown, Inbox, Layers, PencilLine, Search, SearchX, Trash2, X } from 'lucide-react';
 import {
-  buildActivityFolderTree, type ActivityFolder, type ActivityFolderSelection,
+  buildActivityFolderTree, type ActivityFolder, type ActivityFolderAssignMode, type ActivityFolderSelection,
 } from '../../lib/activity-folder-domain.ts';
 import {
   attachFolderSheetSwipe, folderDrawerDoneTone, resolveFolderDrawerOverlayState, resolveFolderDrawerTap,
@@ -46,6 +46,7 @@ export interface DirectorySchemeCProps {
   onManageEvent?: (item: DirectoryCardItem) => void;
   onDeleteEvent?: (item: DirectoryCardItem) => void;
   onOpenNote?: (item: DirectoryCardItem, initialMode: 'preview' | 'edit') => void;
+  onAssignFolders?: (folderIds: string[], mode: ActivityFolderAssignMode, eventIds: string[]) => Promise<void> | void;
   onAssignFolder?: (folderId: string, eventIds: string[]) => Promise<void> | void;
   onUnassignFolder?: (eventIds: string[]) => Promise<void> | void;
   onRequestFolder?: (request: DirectoryFolderRequest) => void;
@@ -67,7 +68,7 @@ const isImeKey = (event: { nativeEvent: KeyboardEvent; keyCode: number }) =>
 export function DirectorySchemeC({
   scope, items, folders, viewMode, timelineMode, onTimelineChange, canReadFolders, canWriteFolders, disabled = false,
   batchMode = false, selectedIds, selectableIds, onToggleSelect, onVisibleIdsChange, batchToolbar, notesByEventId, onOpenEvent, onJoinEvent,
-  onManageEvent, onDeleteEvent, onOpenNote, onAssignFolder, onUnassignFolder, onRequestFolder, folderDialogOpen = false,
+  onManageEvent, onDeleteEvent, onOpenNote, onAssignFolders, onAssignFolder, onUnassignFolder, onRequestFolder, folderDialogOpen = false,
   emptyMessage, emptyHint, loading = false,
 }: DirectorySchemeCProps) {
   const [selection, setSelection] = useState<ActivityFolderSelection>(null);
@@ -155,9 +156,17 @@ export function DirectorySchemeC({
     if (shouldConfirmClose) setDrawerOpen(false);
   };
 
+  const assignMulti = onAssignFolders
+    ? (folderIds: string[], mode: ActivityFolderAssignMode, eventIds: string[]) => {
+      void onAssignFolders(folderIds, mode, eventIds);
+    }
+    : undefined;
   const assign = onAssignFolder
     ? (folderId: string, eventIds: string[]) => { void onAssignFolder(folderId, eventIds); }
     : undefined;
+  const organizeAssign = onAssignFolders
+    ? (folderId: string, eventIds: string[]) => onAssignFolders([folderId], 'add', eventIds)
+    : onAssignFolder;
   const unassign = onUnassignFolder ? (eventIds: string[]) => { void onUnassignFolder(eventIds); } : undefined;
 
   const renderCollection = (list: readonly DirectoryCardItem[]) => (
@@ -182,6 +191,7 @@ export function DirectorySchemeC({
           onManage={onManageEvent}
           onDelete={onDeleteEvent}
           onOpenNote={onOpenNote}
+          onAssignFolders={assignMulti}
           onAssignFolder={assign}
           onUnassignFolder={unassign}
           onRequestFolder={onRequestFolder}
@@ -334,8 +344,8 @@ export function DirectorySchemeC({
               <DirectoryFolderTree tree={tree} selected={validSelection} onSelect={tapDrawerFolder} actions="always"
                 canWriteFolders={canWriteFolders} allCount={items.length} unfiledCount={unfiled.length} disabled={disabled}
                 onRequestFolder={onRequestFolder} />
-              {canWriteFolders && onAssignFolder ? (
-                <DirectoryOrganizePanel currentFolder={currentFolder} unfiled={unfiled} busy={disabled} onAssign={onAssignFolder} />
+              {canWriteFolders && organizeAssign ? (
+                <DirectoryOrganizePanel currentFolder={currentFolder} unfiled={unfiled} busy={disabled} onAssign={organizeAssign} />
               ) : null}
             </DialogScrollBody>
             <DialogStickyFooter>

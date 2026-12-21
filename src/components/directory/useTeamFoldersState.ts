@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  applyActivityFolderAssignment,
+  applyActivityFolderAssignmentItems,
+  buildExpectedFolderRevisions,
+  MAX_FOLDERS_PER_EVENT,
   removeActivityFolder,
   upsertActivityFolder,
+  type ActivityFolderAssignMode,
   type TeamActivityFolder,
 } from '../../lib/activity-folder-domain.ts';
 import type { ActivityFolderIcon, ActivityFolderTone } from '../../lib/activity-folder-meta.ts';
 import {
+  assignTeamActivityFolderItems,
   createTeamActivityFolder,
   deleteTeamActivityFolder,
   loadTeamActivityFolders,
-  setTeamActivityFolderItems,
   updateTeamActivityFolder,
 } from '../../lib/activity-folders.ts';
 import { isConflictCode } from '../../lib/conflict-code.ts';
@@ -35,6 +38,7 @@ export function useTeamFoldersState({
   onNotice?: (message: string) => void;
 }) {
   const [folders, setFolders] = useState<TeamActivityFolder[]>([]);
+  const [maxFoldersPerEvent, setMaxFoldersPerEvent] = useState<number>(MAX_FOLDERS_PER_EVENT);
   const [canManageFolders, setCanManageFolders] = useState<boolean | undefined>(undefined);
   const [folderError, setFolderError] = useState('');
   const [folderBusy, setFolderBusy] = useState(false);
@@ -66,6 +70,7 @@ export function useTeamFoldersState({
       .then(snapshot => {
         if (controller.signal.aborted || ticket !== generation.current) return;
         setFolders(snapshot.folders);
+        setMaxFoldersPerEvent(snapshot.maxFoldersPerEvent);
         setCanManageFolders(snapshot.canManage);
         setFolderError('');
       })
@@ -130,7 +135,7 @@ export function useTeamFoldersState({
     busyCb.current?.(true);
     try {
       const updated = await updateTeamActivityFolder(client, userId, { teamId, ...input });
-      setFolders(prev => upsertActivityFolder(prev, updated));
+      setFolders(prev => upsertActivityFolder(prev, updated, undefined, { exclusive: false }));
       noticeCb.current?.(`已更新文件夹「${updated.name}」。`);
       return updated;
     } catch (cause) {
@@ -147,13 +152,17 @@ export function useTeamFoldersState({
     setFolderError('');
     busyCb.current?.(true);
     try {
-      await deleteTeamActivityFolder(client, userId, {
+      const deleted = await deleteTeamActivityFolder(client, userId, {
         teamId,
         folderId: folder.id,
         expectedRevision: folder.revision,
       });
       setFolders(prev => removeActivityFolder(prev, folder.id));
-      noticeCb.current?.(`已删除文件夹「${folder.name}」，活动已回到未分类。`);
+      noticeCb.current?.(
+        deleted.unfiledEventCount > 0
+          ? `已删除文件夹「${folder.name}」，${deleted.unfiledEventCount} 场活动已回到未分类。`
+          : `已删除文件夹「${folder.name}」。`,
+      );
     } catch (cause) {
       handleFailure(cause, '团队文件夹删除失败，请重试。');
       throw cause;
@@ -163,25 +172,38 @@ export function useTeamFoldersState({
     }
   }, [client, userId, teamId, handleFailure]);
 
-  const assignEvents = useCallback(async (folderId: string | null, eventIds: readonly string[]): Promise<boolean> => {
+  const assignFoldersMulti = useCallback(async (
+    folderIds: readonly string[],
+    mode: ActivityFolderAssignMode,
+    eventIds: readonly string[],
+  ): Promise<boolean> => {
     if (eventIds.length === 0) return false;
-    const target = folderId ? folders.find(f => f.id === folderId) : null;
+    const expectedRevisions = buildExpectedFolderRevisions(folders, eventIds, folderIds, mode);
+    const singleFolder = folderIds.length === 1 ? folders.find(f => f.id === folderIds[0]) ?? null : null;
     setFolderBusy(true);
     setFolderError('');
     busyCb.current?.(true);
     try {
-      const result = await setTeamActivityFolderItems(client, userId, {
+      const result = await assignTeamActivityFolderItems(client, userId, {
         teamId,
         eventIds,
-        folderId,
-        expectedFolderRevision: target ? target.revision : null,
+        folderIds,
+        mode,
+        expectedFolderRevisions: Object.keys(expectedRevisions).length > 0 ? expectedRevisions : null,
       });
-      setFolders(prev => applyActivityFolderAssignment(prev, result.eventIds, result.folderId, result.updatedFolderRevisions));
-      noticeCb.current?.(
-        target
-          ? `已将 ${result.eventIds.length} 场活动归入「${target.name}」。`
-          : `已将 ${result.eventIds.length} 场活动移出文件夹。`,
-      );
+      setFolders(prev => applyActivityFolderAssignmentItems(prev, result.items, result.updatedFolderRevisions));
+      const count = result.eventIds.length;
+      if (mode === 'set' && result.folderIds.length === 0) {
+        noticeCb.current?.(`已将 ${count} 场活动移出所有文件夹。`);
+      } else if (mode === 'add' && singleFolder) {
+        noticeCb.current?.(`已为 ${count} 场活动添加文件夹「${singleFolder.name}」。`);
+      } else if (mode === 'remove' && singleFolder) {
+        noticeCb.current?.(`已将 ${count} 场活动移出「${singleFolder.name}」。`);
+      } else if (singleFolder) {
+        noticeCb.current?.(`已将 ${count} 场活动归入「${singleFolder.name}」。`);
+      } else {
+        noticeCb.current?.(`已更新 ${count} 场活动的文件夹归属。`);
+      }
       return true;
     } catch (cause) {
       handleFailure(cause, '活动归类尚未确认保存，请重试。');
@@ -192,8 +214,13 @@ export function useTeamFoldersState({
     }
   }, [client, userId, teamId, folders, handleFailure]);
 
+  const assignEvents = useCallback(async (folderId: string | null, eventIds: readonly string[]): Promise<boolean> => {
+    return assignFoldersMulti(folderId ? [folderId] : [], 'set', eventIds);
+  }, [assignFoldersMulti]);
+
   return {
     folders,
+    maxFoldersPerEvent,
     canManageFolders,
     folderError,
     folderBusy,
@@ -203,5 +230,6 @@ export function useTeamFoldersState({
     editFolder,
     removeFolder,
     assignEvents,
+    assignFoldersMulti,
   };
 }

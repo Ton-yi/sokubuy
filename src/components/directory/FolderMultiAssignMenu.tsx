@@ -1,0 +1,209 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { Check, FolderMinus, FolderPlus, Minus } from 'lucide-react';
+import {
+  computeFolderAssignStates,
+  MAX_FOLDERS_PER_EVENT,
+  type ActivityFolder,
+  type ActivityFolderAssignMode,
+  type ActivityFolderTreeNode,
+} from '../../lib/activity-folder-domain.ts';
+import { Popover, PopoverContent, PopoverTrigger } from '../../ui/index.ts';
+import { FolderIcon } from './FolderIcon.tsx';
+import './folder-multi-assign.css';
+
+export interface FolderMultiAssignMenuProps {
+  folders: readonly ActivityFolder[];
+  tree: readonly ActivityFolderTreeNode[];
+  targetEventIds: readonly string[];
+  maxFoldersPerEvent?: number;
+  align?: 'start' | 'center' | 'end';
+  disabled?: boolean;
+  triggerClassName?: string;
+  triggerAriaLabel: string;
+  triggerTitle?: string;
+  triggerDataFiled?: 'true' | 'false';
+  triggerChildren: ReactNode;
+  onAssignFolders: (folderIds: string[], mode: ActivityFolderAssignMode, eventIds: string[]) => Promise<void> | void;
+  onCreateFolder?: () => void;
+}
+
+/**
+ * Shared D1-Plus "Folder x Tag" multi-assignment popover used by both Team and Personal directories
+ * (per-card folder control and batch toolbar):
+ * - Checkbox toggles Tag-style membership (`add` / `remove`, keeping the popover open, guarding max 5).
+ * - Folder name performs quick one-click exclusive assignment (`set` with `[folderId]`) and closes.
+ * - Includes clear-all (`set` with `[]`) to return activities to 未分类 and optional folder creation.
+ */
+export function FolderMultiAssignMenu({
+  folders,
+  tree,
+  targetEventIds,
+  maxFoldersPerEvent = MAX_FOLDERS_PER_EVENT,
+  align = 'end',
+  disabled = false,
+  triggerClassName,
+  triggerAriaLabel,
+  triggerTitle,
+  triggerDataFiled,
+  triggerChildren,
+  onAssignFolders,
+  onCreateFolder,
+}: FolderMultiAssignMenuProps) {
+  const [open, setOpen] = useState(false);
+  const isBatch = targetEventIds.length > 1;
+  const targets = useMemo(() => [...targetEventIds], [targetEventIds]);
+  const summary = useMemo(
+    () => computeFolderAssignStates(folders, targets, maxFoldersPerEvent),
+    [folders, targets, maxFoldersPerEvent],
+  );
+
+  const counterLabel = !isBatch
+    ? `已选 ${summary.maxAssignedFolders} / ${maxFoldersPerEvent}`
+    : summary.minAssignedFolders === summary.maxAssignedFolders
+      ? `已选 ${summary.maxAssignedFolders} / ${maxFoldersPerEvent}`
+      : `已选 ${summary.minAssignedFolders}–${summary.maxAssignedFolders} / ${maxFoldersPerEvent}`;
+  const atCap = summary.maxAssignedFolders >= maxFoldersPerEvent;
+  const noTargets = targets.length === 0;
+
+  const handleToggleCheckbox = (folderId: string, checkState: 'checked' | 'unchecked' | 'indeterminate') => {
+    if (disabled || noTargets) return;
+    const mode: ActivityFolderAssignMode = checkState === 'checked' ? 'remove' : 'add';
+    void onAssignFolders([folderId], mode, targets);
+  };
+
+  const handleQuickSingleAssign = (folderId: string) => {
+    if (disabled || noTargets) return;
+    setOpen(false);
+    void onAssignFolders([folderId], 'set', targets);
+  };
+
+  const handleClearAll = () => {
+    if (disabled || noTargets) return;
+    setOpen(false);
+    void onAssignFolders([], 'set', targets);
+  };
+
+  const handleCreate = () => {
+    if (disabled || !onCreateFolder) return;
+    setOpen(false);
+    onCreateFolder();
+  };
+
+  const triggerDisabled = !open && (disabled || noTargets);
+
+  return (
+    <Popover open={open} onOpenChange={next => { if (!disabled || !next) setOpen(next); }}>
+      <PopoverTrigger
+        className={triggerClassName}
+        disabled={triggerDisabled}
+        aria-label={triggerAriaLabel}
+        title={triggerTitle ?? triggerAriaLabel}
+        data-filed={triggerDataFiled}
+      >
+        {triggerChildren}
+      </PopoverTrigger>
+      <PopoverContent align={align} sideOffset={6} scene="crisp" className="dir-multi-pop">
+        <div className="dir-multi-head">
+          <div className="dir-multi-head-top">
+            <span className="dir-multi-title">{isBatch ? `批量归入文件夹（${targets.length} 场）` : '归入文件夹'}</span>
+            <span className="dir-multi-counter dir-num" data-at-cap={atCap ? 'true' : 'false'}>{counterLabel}</span>
+          </div>
+          <p className="dir-multi-hint">{`勾选可多选归属（最多 ${maxFoldersPerEvent} 个），点名称一键仅归入该文件夹`}</p>
+        </div>
+
+        <div className="dir-multi-list" role="group" aria-label="文件夹多选列表">
+          {tree.length === 0 ? <p className="dir-multi-empty">还没有文件夹</p> : null}
+          {tree.map(node => {
+            const state = summary.statesByFolderId[node.folder.id] ?? {
+              folderId: node.folder.id,
+              checkState: 'unchecked' as const,
+              assignedCount: 0,
+              totalCount: targets.length,
+              blockedByCap: false,
+            };
+            const ariaChecked = state.checkState === 'checked'
+              ? true
+              : state.checkState === 'indeterminate' ? 'mixed' : false;
+            const checkDisabled = disabled || noTargets || state.blockedByCap;
+            const checkLabel = state.checkState === 'checked'
+              ? `取消归属「${node.folder.name}」`
+              : state.blockedByCap
+                ? `已达 ${maxFoldersPerEvent} 个上限，无法再勾选「${node.folder.name}」`
+                : `勾选归属「${node.folder.name}」`;
+
+            return (
+              <div
+                key={node.folder.id}
+                className="dir-multi-row"
+                data-state={state.checkState}
+                data-capped={state.blockedByCap ? 'true' : undefined}
+              >
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={ariaChecked}
+                  aria-label={checkLabel}
+                  title={checkLabel}
+                  className="dir-multi-check"
+                  disabled={checkDisabled}
+                  onClick={() => handleToggleCheckbox(node.folder.id, state.checkState)}
+                >
+                  <span className="dir-multi-box" aria-hidden="true">
+                    {state.checkState === 'checked' ? <Check size={12} strokeWidth={3} /> : null}
+                    {state.checkState === 'indeterminate' ? <Minus size={12} strokeWidth={3} /> : null}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="dir-multi-pick"
+                  style={{ paddingInlineStart: `${4 + Math.min(node.depth * 14, 70)}px` }}
+                  disabled={disabled || noTargets}
+                  title={`仅归入「${node.folder.name}」（替换现有文件夹）`}
+                  onClick={() => handleQuickSingleAssign(node.folder.id)}
+                >
+                  <FolderIcon icon={node.folder.icon} tone={node.folder.colorTone} size={15} />
+                  <span className="dir-multi-name">{node.folder.name}</span>
+                  {state.blockedByCap ? (
+                    <span className="dir-multi-cap">{`已达 ${maxFoldersPerEvent} 个上限`}</span>
+                  ) : state.checkState === 'indeterminate' ? (
+                    <span className="dir-multi-partial dir-num">{`${state.assignedCount}/${state.totalCount}`}</span>
+                  ) : null}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {(summary.hasAnyMembership || onCreateFolder) ? (
+          <div className="dir-multi-foot">
+            {summary.hasAnyMembership ? (
+              <button
+                type="button"
+                className="dir-multi-action"
+                data-tone="warn"
+                disabled={disabled || noTargets}
+                onClick={handleClearAll}
+              >
+                <FolderMinus size={15} aria-hidden="true" />
+                <span>移出所有文件夹（退回未分类）</span>
+              </button>
+            ) : null}
+            {onCreateFolder ? (
+              <button
+                type="button"
+                className="dir-multi-action"
+                disabled={disabled}
+                onClick={handleCreate}
+              >
+                <FolderPlus size={15} aria-hidden="true" />
+                <span>新建文件夹</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export default FolderMultiAssignMenu;

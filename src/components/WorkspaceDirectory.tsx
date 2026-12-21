@@ -349,6 +349,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       allSelected={allSelected}
       selectableCount={selectableIds.size}
       selectedCount={validSelectedIds.size}
+      selectedEventIds={[...validSelectedIds]}
       canBatchFolders={permissions.canBatchFolders}
       canBatchLifecycle={permissions.canBatchLifecycle}
       hasFiledSelection={hasFiledSelection}
@@ -357,14 +358,19 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       tree={tree}
       busy={controlsLocked}
       onToggleSelectAll={toggleSelectAll}
+      onBatchAssignFolders={(folderIds, mode) => {
+        void teamFolders.assignFoldersMulti(folderIds, mode, [...validSelectedIds]).then(ok => {
+          if (ok && mode === 'set') { setSelectedIds(new Set()); setBatchMode(false); }
+        });
+      }}
       onBatchAssign={folderId => {
-        void teamFolders.assignEvents(folderId, [...validSelectedIds]).then(ok => {
+        void teamFolders.assignFoldersMulti([folderId], 'set', [...validSelectedIds]).then(ok => {
           if (ok) { setSelectedIds(new Set()); setBatchMode(false); }
         });
       }}
       onBatchCreateFolder={() => setFolderRequest({ mode: 'create', parentId: null, assignEventIds: [...validSelectedIds] })}
       onBatchUnassign={() => {
-        void teamFolders.assignEvents(null, [...validSelectedIds]).then(ok => {
+        void teamFolders.assignFoldersMulti([], 'set', [...validSelectedIds]).then(ok => {
           if (ok) { setSelectedIds(new Set()); setBatchMode(false); }
         });
       }}
@@ -475,6 +481,9 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
         subtitle: [teamName, formatDirectoryDateRange(item.startsAt, item.days)].filter(Boolean).join(' · '),
         officialUrl: item.officialUrl ?? null,
       }, mode)}
+      onAssignFolders={permissions.canWriteFolders
+        ? async (folderIds, mode, ids) => { await teamFolders.assignFoldersMulti(folderIds, mode, ids); }
+        : undefined}
       onAssignFolder={permissions.canWriteFolders ? async (fid, ids) => { await teamFolders.assignEvents(fid, ids); } : undefined}
       onUnassignFolder={permissions.canWriteFolders ? async ids => { await teamFolders.assignEvents(null, ids); } : undefined}
       onRequestFolder={permissions.canWriteFolders ? setFolderRequest : undefined}
