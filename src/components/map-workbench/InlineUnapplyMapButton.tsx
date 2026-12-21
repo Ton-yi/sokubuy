@@ -11,6 +11,11 @@ export type InlineUnapplyMapButtonProps = {
   mapName: string;
   disabled?: boolean;
   compact?: boolean;
+  /**
+   * Toolbar mode: the idle trigger is a bare trash icon (full wording stays in
+   * `aria-label` / `title`); arming swaps it for a short red 「确认卸载」 pill.
+   */
+  iconOnly?: boolean;
   onUnapply: (
     hall: HallRow,
     eventDays: readonly (string | null)[],
@@ -26,6 +31,7 @@ export default function InlineUnapplyMapButton({
   mapName,
   disabled = false,
   compact = false,
+  iconOnly = false,
   onUnapply,
   onBusyChange,
 }: InlineUnapplyMapButtonProps) {
@@ -76,31 +82,42 @@ export default function InlineUnapplyMapButton({
     },
   });
 
-  const expanded = activeTaskCount !== null || Boolean(inlineError);
+  const expanded = activeTaskCount !== null;
+  const hasError = Boolean(inlineError);
+  // Toolbar mode keeps the label short so the armed pill still fits a 360px card row.
+  const label = pending
+    ? (iconOnly ? '卸载中…' : '正在取消套用…')
+    : confirm.armed
+      ? (iconOnly ? '确认卸载' : '确认删除此活动地图')
+      : '取消套用';
+  const showsLabel = !iconOnly || pending || confirm.armed;
 
   return (
     <div
       ref={rootRef}
-      className={`map-unapply-control${compact ? ' is-compact' : ''}`}
+      className={`map-unapply-control${compact ? ' is-compact' : ''}${iconOnly ? ' is-icon-only' : ''}`}
       data-expanded={expanded || undefined}
+      data-has-error={hasError || undefined}
     >
       {activeTaskCount === null && (
         <button
           type="button"
           className={`map-management-link map-management-danger map-unapply-trigger${confirm.armed ? ' is-armed' : ''}`}
           data-armed={confirm.armed || undefined}
+          data-pending={pending || undefined}
+          data-tool={iconOnly ? (showsLabel ? 'pill' : 'icon') : undefined}
           disabled={disabled || pending}
           aria-label={confirm.armed
             ? `确认删除此活动地图 ${mapName}`
             : `取消套用活动地图 ${mapName}（保留展厅并退回未配图状态）`}
-          title={confirm.armed ? '再次点击确认取消套用' : '保留展厅，仅卸载已套用的活动地图'}
+          title={confirm.armed ? '再次点击确认取消套用' : '取消套用：保留展厅，仅卸载已套用的活动地图'}
           onClick={() => {
             setInlineError('');
             confirm.press();
           }}
         >
           <Trash2 size={14} aria-hidden="true" />
-          <span>{pending ? '正在取消套用…' : confirm.armed ? '确认删除此活动地图' : '取消套用'}</span>
+          {showsLabel && <span className="map-unapply-trigger-label">{label}</span>}
         </button>
       )}
 

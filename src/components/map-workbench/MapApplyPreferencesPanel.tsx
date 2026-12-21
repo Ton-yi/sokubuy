@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { ChevronRight, RotateCcw } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import type { HallRow } from '../../lib/event-maps.ts';
 import {
@@ -67,7 +67,10 @@ export default function MapApplyPreferencesPanel({
 
   return (
     <fieldset className="map-apply-prefs" disabled={disabled}>
-      <legend>套用首选项</legend>
+      <legend className="map-apply-prefs-title">
+        <SlidersHorizontal size={13} aria-hidden="true" />
+        <span>套用首选项</span>
+      </legend>
 
       <div className="map-apply-prefs-field">
         <label htmlFor={nameInputId}>活动地图显示名称</label>
@@ -92,8 +95,11 @@ export default function MapApplyPreferencesPanel({
             data-selected={uniformHyphenated || undefined}
             onClick={() => onUniformHyphenatedChange(true)}
           >
-            <span>带连字符</span>
-            <code>{hyphenSample}</code>
+            <span className="map-apply-sep-copy">
+              <span>带连字符</span>
+              <code>{hyphenSample}</code>
+            </span>
+            <span className="map-apply-sep-check" aria-hidden="true"><Check size={11} /></span>
           </button>
           <button
             type="button"
@@ -103,19 +109,23 @@ export default function MapApplyPreferencesPanel({
             data-selected={!uniformHyphenated || undefined}
             onClick={() => onUniformHyphenatedChange(false)}
           >
-            <span>无连字符</span>
-            <code>{compactSample}</code>
+            <span className="map-apply-sep-copy">
+              <span>无连字符</span>
+              <code>{compactSample}</code>
+            </span>
+            <span className="map-apply-sep-check" aria-hidden="true"><Check size={11} /></span>
           </button>
         </div>
         <small className="map-apply-prefs-hint">
-          套用时将按所选分隔符即时格式化生成的摊位编号与活动草稿。
+          生成的摊位编号与活动草稿按所选格式套用。
         </small>
       </div>
 
       {multiDaySelected && (
         <div className="map-apply-prefs-multiday">
           <p className="map-apply-sync-banner">
-            一键同步：以上名称与分隔符默认套用到所选全部 {datedDays.length} 个举办日
+            <CalendarDays size={13} aria-hidden="true" />
+            <span>一键同步：名称与分隔符套用到全部 <strong>{datedDays.length}</strong> 个举办日</span>
           </p>
           <details className="map-apply-day-overrides">
             <summary>
@@ -129,19 +139,17 @@ export default function MapApplyPreferencesPanel({
               {datedDays.map(day => {
                 const override = perDayOverrides[day.date];
                 const effectiveHyphenated = override?.boothHyphenated ?? uniformHyphenated;
-                const effectiveSample = effectiveHyphenated ? hyphenSample : compactSample;
                 const isCustom = Boolean(override?.mapName?.trim()) || override?.boothHyphenated !== undefined;
                 return (
                   <div key={day.date} className="map-apply-day-override-row" data-custom={isCustom || undefined}>
                     <div className="map-apply-day-override-head">
-                      <strong>第{day.number}天 · {formatShortEventDay(day.date)}</strong>
-                      <span className="map-apply-day-sample">
-                        <code>{effectiveSample}</code>
-                      </span>
+                      <strong>第{day.number}天</strong>
+                      <span className="map-apply-day-date">{formatShortEventDay(day.date)}</span>
                       {isCustom && (
                         <button
                           type="button"
                           className="map-apply-day-reset"
+                          aria-label={`第${day.number}天恢复跟随统一设定`}
                           title="恢复跟随统一设定"
                           onClick={() => resetDayOverride(day.date)}
                         >
@@ -163,22 +171,26 @@ export default function MapApplyPreferencesPanel({
                         <button
                           type="button"
                           aria-pressed={effectiveHyphenated}
+                          aria-label={`带连字符 ${hyphenSample}`}
+                          title="带连字符"
                           data-selected={effectiveHyphenated || undefined}
                           onClick={() => patchDayOverride(day.date, {
                             boothHyphenated: true === uniformHyphenated ? undefined : true,
                           })}
                         >
-                          带连字符
+                          <code>{hyphenSample}</code>
                         </button>
                         <button
                           type="button"
                           aria-pressed={!effectiveHyphenated}
+                          aria-label={`无连字符 ${compactSample}`}
+                          title="无连字符"
                           data-selected={!effectiveHyphenated || undefined}
                           onClick={() => patchDayOverride(day.date, {
                             boothHyphenated: false === uniformHyphenated ? undefined : false,
                           })}
                         >
-                          无连字符
+                          <code>{compactSample}</code>
                         </button>
                       </div>
                     </div>
