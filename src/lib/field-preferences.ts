@@ -95,6 +95,7 @@ export type FieldPreferencesValue = {
   nav: { tab: FieldTab; visible: boolean }[];
   rotate: boolean;
   shake: boolean;
+  autoFollowMapChatRoom: boolean;
   purchaseSyncSeconds: typeof FIELD_PURCHASE_SYNC_SECONDS[number];
   detailOrder: FieldDetailSection[];
   hiddenDetailSections: FieldDetailSection[];
@@ -166,6 +167,7 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     nav: tabs.map(tab => ({ tab, visible: true })),
     rotate: true,
     shake: false,
+    autoFollowMapChatRoom: true,
     purchaseSyncSeconds: 30,
     detailOrder: [...defaultDetailOrder],
     hiddenDetailSections: [],
@@ -297,6 +299,7 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
       ? [...new Set(entry.hiddenDetailSections.filter((id): id is FieldDetailSection => allowed(id, defaultDetailOrder)))] : [],
     rotate: boolean(entry.rotate, defaults.rotate),
     shake: boolean(entry.shake, defaults.shake),
+    autoFollowMapChatRoom: boolean(entry.autoFollowMapChatRoom, defaults.autoFollowMapChatRoom),
     purchaseSyncSeconds: choice(entry.purchaseSyncSeconds, FIELD_PURCHASE_SYNC_SECONDS, defaults.purchaseSyncSeconds),
     normal: readTaskPreferences(entry.normal, defaults.normal, version),
     deferred: readTaskPreferences(entry.deferred, defaults.deferred, version),

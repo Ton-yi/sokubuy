@@ -1,4 +1,4 @@
-import { ClipboardList, RefreshCw } from 'lucide-react';
+import { ClipboardList, MessageCircle, RefreshCw } from 'lucide-react';
 import { activityStatusLabel, activityStatusTone } from '../../lib/activity-lifecycle.ts';
 import { eventRoleLabels, type EventRow, type TeamRow, type WorkspaceSelection } from '../../lib/workspace-selection.ts';
 import { Button } from '../../ui/index.ts';
@@ -52,13 +52,14 @@ export function ManagementWorkspaceHeader({
   </>;
 }
 
-/** Heading card of an opened activity (team name, title, status and role badges, task management shortcut). */
-export function ActivityWorkspaceHeading({ teamName, event, canManage, busy, onOpenTasks }: {
+/** Heading card of an opened activity (team name, title, status and role badges, task & chat room shortcuts). */
+export function ActivityWorkspaceHeading({ teamName, event, canManage, busy, onOpenTasks, onOpenChatRooms }: {
   teamName: string;
   event: EventRow;
   canManage: boolean;
   busy: boolean;
   onOpenTasks: () => void;
+  onOpenChatRooms?: () => void;
 }) {
   return (
     <header className="environment-activity-heading panel">
@@ -74,10 +75,18 @@ export function ActivityWorkspaceHeading({ teamName, event, canManage, busy, onO
           {event.role && <span className="workspace-directory-role">{eventRoleLabels[event.role]}</span>}
         </div>
       </div>
-      {canManage && <Button variant="tonal" size="sm" scene="crisp" disabled={busy}
-        onClick={onOpenTasks}>
-        <ClipboardList size={15} aria-hidden="true" />任务管理
-      </Button>}
+      {(canManage || onOpenChatRooms) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && <Button variant="tonal" size="sm" scene="crisp" disabled={busy}
+            onClick={onOpenTasks}>
+            <ClipboardList size={15} aria-hidden="true" />任务管理
+          </Button>}
+          {onOpenChatRooms && <Button variant="secondary" size="sm" scene="crisp" disabled={busy}
+            onClick={onOpenChatRooms}>
+            <MessageCircle size={15} aria-hidden="true" />聊天室
+          </Button>}
+        </div>
+      )}
     </header>
   );
 }

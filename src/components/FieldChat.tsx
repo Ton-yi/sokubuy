@@ -1,10 +1,10 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ChevronDown, ImagePlus, Link2, MapPin, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import {
-  Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger,
+  Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger,
 } from '../ui/Menu.tsx';
 import { useFieldChatImageOutbox, type ChatImageOutbox } from './useFieldChatImageOutbox.ts';
 import type { ChatImageJob } from '../lib/field-chat-image-outbox.ts';
@@ -26,6 +26,13 @@ import {
   type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatReferenceKind,
   type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
+import {
+  createFieldChatAutoFollowState,
+  reconcileAutoFollowChatRoom,
+  recordManualChatRoomSelect,
+  resolveAutoFollowChatRoom,
+  type FieldChatMapContext,
+} from '../lib/field-chat-auto-follow.ts';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
@@ -53,6 +60,22 @@ import {
   type OptimisticSendEntry,
 } from '../lib/field-chat-send-state.ts';
 import './field-chat.css';
+
+const FieldChatRoomManagerModal = lazy(() => import('./FieldChatRoomManagerModal.tsx'));
+
+function isCrossDayChatRoom(room: FieldChatRoom): boolean {
+  return room.kind === 'main' || (room.kind === 'custom' && room.eventDay === null);
+}
+
+function formatChatRoomMenuMeta(room: FieldChatRoom): string | null {
+  if (room.kind === 'main') return '主聊天室 · 全活动';
+  if (room.kind === 'day') return room.eventDay ? `当天 · ${room.eventDay}` : '当天';
+  if (room.kind === 'venue') return room.eventDay ? `场馆 · ${room.eventDay}` : '场馆';
+  const parts: string[] = [];
+  if (room.hallName && room.hallName !== room.label) parts.push(room.hallName);
+  parts.push(room.eventDay ? room.eventDay : '全活动共用');
+  return parts.join(' · ');
+}
 
 type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
 type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venueName?: string };
@@ -86,6 +109,9 @@ export type FieldChatProps = FieldChatScope & {
   onImageFailureChange?: (failure: FieldChatImageFailure | null) => void;
   client: SupabaseClient;
   eventDay: string | null | undefined;
+  activeHallId?: string | null;
+  autoFollowMapChatRoom?: boolean;
+  onAutoFollowMapChatRoomChange?: (enabled: boolean) => void;
   roomControlsTarget: HTMLElement | null;
   roomMembersTarget?: HTMLElement | null;
   requestedRoomId?: string;
@@ -206,8 +232,12 @@ export default function FieldChat(props: FieldChatProps) {
 type ChatDayProps = FieldChatProps & { eventDay: string | null; imageOutbox: ChatImageOutbox };
 
 function RoomSelection(props: ChatDayProps) {
-  const { client, teamId, eventId, userId, eventDay, requestedRoomId, onRequestedRoomConsumed, requestedMessage, active = true } = props;
+  const {
+    client, teamId, eventId, userId, eventDay, activeHallId = null, autoFollowMapChatRoom = true,
+    onAutoFollowMapChatRoomChange, requestedRoomId, onRequestedRoomConsumed, requestedMessage, active = true,
+  } = props;
   const scope = useMemo(() => ({ teamId, eventId, userId }), [teamId, eventId, userId]);
+  const mapContext: FieldChatMapContext = useMemo(() => ({ hallId: activeHallId ?? null, eventDay }), [activeHallId, eventDay]);
   const storageKey = `stallrun:chat-room:${teamId}:${eventId}:${userId}:${eventDay ?? 'undated'}`;
   const [roomId, setRoomId] = useState(() => {
     if (requestedMessage) return requestedMessage.roomId;
@@ -222,6 +252,7 @@ function RoomSelection(props: ChatDayProps) {
   const [busy, setBusy] = useState(false);
   const [managerPanel, setManagerPanel] = useState<'venue' | 'main' | 'edit'>();
   const [managerOpen, setManagerOpen] = useState(false);
+  const [roomManagerModalOpen, setRoomManagerModalOpen] = useState(false);
   const roomTriggerRef = useRef<HTMLButtonElement>(null);
   const [editorBusy, setEditorBusy] = useState(false);
   const [grants, setGrants] = useState<FieldChatMainGrant[]>();
@@ -229,15 +260,24 @@ function RoomSelection(props: ChatDayProps) {
   const catalogVersion = useRef(0);
   const refresh = useRef<() => void>(() => {});
   const handledRequest = useRef<string>(undefined);
+  const autoFollowStateRef = useRef(createFieldChatAutoFollowState());
+  const prevAutoFollowEnabledRef = useRef(autoFollowMapChatRoom);
   const dayRoom = catalog?.rooms.find(item => item.kind === 'day');
+  const fallbackRoom = useMemo(
+    () => resolveAutoFollowChatRoom(catalog?.rooms ?? [], mapContext) ?? dayRoom ?? catalog?.rooms.find(item => item.kind === 'main') ?? catalog?.rooms[0],
+    [catalog?.rooms, mapContext, dayRoom],
+  );
   const messageRoom = catalog?.rooms.find(item => item.id === requestedMessage?.roomId);
   const draftMark = props.sharedDraft?.mark;
   const draftMap = draftMark && props.markHalls?.find(hall => hall.mapId === draftMark.mapId);
-  const markRoom = draftMark && (!draftMap || draftMap.eventDay === eventDay) ? dayRoom : undefined;
-  const room = messageRoom ?? markRoom ?? catalog?.rooms.find(item => item.id === roomId) ?? dayRoom;
-  const dayRoomId = dayRoom?.id;
-  const presenceScope = useMemo(() => dayRoomId ? { ...scope, roomId: dayRoomId } : undefined, [scope, dayRoomId]);
-  const editRoom = room && room.kind !== 'main' ? room : undefined;
+  const markRoom = draftMark && (!draftMap || draftMap.eventDay === eventDay)
+    ? (resolveAutoFollowChatRoom(catalog?.rooms ?? [], { hallId: draftMark.hallId, eventDay }) ?? dayRoom ?? fallbackRoom)
+    : undefined;
+  const room = messageRoom ?? markRoom ?? catalog?.rooms.find(item => item.id === roomId) ?? fallbackRoom;
+  const presenceRoom = dayRoom ?? fallbackRoom;
+  const presenceRoomId = presenceRoom?.id;
+  const presenceScope = useMemo(() => presenceRoomId ? { ...scope, roomId: presenceRoomId } : undefined, [scope, presenceRoomId]);
+  const editRoom = room && (room.kind === 'day' || room.kind === 'venue') ? room : undefined;
   const managementBlocked = busy || editorBusy;
   const newVenues = catalog?.venueOptions.filter(venue => !catalog.rooms.some(item => item.venueId === venue.id)) ?? [];
   const availableRoomIds = catalog?.rooms.map(item => item.id).sort().join(',') ?? '';
@@ -270,7 +310,7 @@ function RoomSelection(props: ChatDayProps) {
     if (unseen.length) handler(unseen, day);
   }, []);
   useEffect(() => {
-    if (!active || !catalog?.canManage) { setManagerOpen(false); setManagerPanel(undefined); }
+    if (!active || !catalog?.canManage) { setManagerOpen(false); setManagerPanel(undefined); setRoomManagerModalOpen(false); }
   }, [active, catalog?.canManage]);
 
   useEffect(() => {
@@ -278,21 +318,44 @@ function RoomSelection(props: ChatDayProps) {
       handledRequest.current = undefined;
     } else if (catalog?.rooms.some(item => item.id === requestedRoomId) && handledRequest.current !== requestedRoomId) {
       handledRequest.current = requestedRoomId;
+      autoFollowStateRef.current = recordManualChatRoomSelect(autoFollowStateRef.current, mapContext, requestedRoomId);
       setRoomId(requestedRoomId);
       setManagerOpen(false);
       setManagerPanel(undefined);
       onRequestedRoomConsumed?.();
     }
-  }, [catalog, requestedRoomId, onRequestedRoomConsumed]);
+  }, [catalog, requestedRoomId, onRequestedRoomConsumed, mapContext]);
   useEffect(() => {
     if (!requestedMessage || !messageRoom) return;
+    autoFollowStateRef.current = recordManualChatRoomSelect(autoFollowStateRef.current, mapContext, messageRoom.id);
     setRoomId(messageRoom.id);
     setManagerOpen(false);
     setManagerPanel(undefined);
-  }, [messageRoom?.id, requestedMessage]);
+  }, [messageRoom?.id, requestedMessage, mapContext]);
   useEffect(() => {
-    if (markRoom && !requestedMessage) setRoomId(markRoom.id);
-  }, [markRoom?.id, requestedMessage]);
+    if (!markRoom || requestedMessage) return;
+    autoFollowStateRef.current = recordManualChatRoomSelect(autoFollowStateRef.current, mapContext, markRoom.id);
+    setRoomId(markRoom.id);
+  }, [markRoom?.id, requestedMessage, mapContext]);
+  useEffect(() => {
+    const justEnabled = !prevAutoFollowEnabledRef.current && autoFollowMapChatRoom;
+    prevAutoFollowEnabledRef.current = autoFollowMapChatRoom;
+    if (!catalog?.rooms.length) return;
+    if (requestedMessage && messageRoom) return;
+    if (requestedRoomId && catalog.rooms.some(item => item.id === requestedRoomId) && handledRequest.current !== requestedRoomId) return;
+    if (markRoom && !requestedMessage) return;
+    const result = reconcileAutoFollowChatRoom(autoFollowStateRef.current, {
+      enabled: autoFollowMapChatRoom,
+      context: mapContext,
+      rooms: catalog.rooms,
+      currentRoomId: roomId || null,
+      justEnabled,
+    });
+    autoFollowStateRef.current = result.nextState;
+    if (result.didAutoSwitch && result.nextRoomId && result.nextRoomId !== roomId) {
+      setRoomId(result.nextRoomId);
+    }
+  }, [autoFollowMapChatRoom, catalog?.rooms, mapContext, roomId, requestedMessage, messageRoom, requestedRoomId, markRoom]);
   useEffect(() => {
     if (!room) return;
     try { localStorage.setItem(storageKey, room.id); } catch { /* storage can be unavailable */ }
@@ -330,7 +393,7 @@ function RoomSelection(props: ChatDayProps) {
 
   const deliverBackgroundMessages = useEffectEvent((id: string, messages: readonly FieldChatMessage[]) => {
     const syncedRoom = catalog?.rooms.find(item => item.id === id);
-    if (syncedRoom) notifyBoothMessages(messages, syncedRoom.kind === 'main' ? undefined : syncedRoom.eventDay);
+    if (syncedRoom) notifyBoothMessages(messages, isCrossDayChatRoom(syncedRoom) ? undefined : syncedRoom.eventDay);
     const historical = !checkedRooms.current.has(id);
     checkedRooms.current.add(id);
     for (const message of messages) {
@@ -444,16 +507,39 @@ function RoomSelection(props: ChatDayProps) {
         <MenuRadioGroup value={room?.id ?? ''} onValueChange={nextId => {
           if (!nextId) return;
           if (requestedMessage) props.onRequestedMessageConsumed?.();
+          autoFollowStateRef.current = recordManualChatRoomSelect(autoFollowStateRef.current, mapContext, nextId);
           setRoomId(nextId);
           setManagerPanel(undefined);
           setManagerOpen(false);
         }}>
-          {catalog?.rooms.map(item => <MenuRadioItem key={item.id} value={item.id} closeOnClick={true}>{item.label}</MenuRadioItem>)}
+          {catalog?.rooms.map(item => {
+            const meta = formatChatRoomMenuMeta(item);
+            return (
+              <MenuRadioItem key={item.id} value={item.id} closeOnClick={true}>
+                <span className="flex flex-col gap-0.5 min-w-0">
+                  <span className="truncate font-medium">{item.label}</span>
+                  {meta && <span className="truncate text-[11px] text-ink-muted">{meta}</span>}
+                </span>
+              </MenuRadioItem>
+            );
+          })}
         </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuCheckboxItem
+          checked={autoFollowMapChatRoom}
+          closeOnClick={false}
+          disabled={sending || managementBlocked || !onAutoFollowMapChatRoomChange}
+          onCheckedChange={checked => onAutoFollowMapChatRoomChange?.(checked)}
+        >
+          自动跟随当前地图切换聊天室
+        </MenuCheckboxItem>
         {catalog?.canManage && <>
           <MenuSeparator />
           <MenuGroup>
             <MenuGroupLabel>聊天室管理</MenuGroupLabel>
+            <MenuItem disabled={managementBlocked} onClick={() => setRoomManagerModalOpen(true)}>
+              管理活动聊天室…
+            </MenuItem>
             {editRoom && <MenuItem disabled={managementBlocked} onClick={() => openManagement('edit')}>
               {editRoom.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室'}
             </MenuItem>}
@@ -527,6 +613,19 @@ function RoomSelection(props: ChatDayProps) {
       }}>刷新聊天室</button>
     </>}
     </ChatDialog>
+    {roomManagerModalOpen && active && catalog?.canManage && (
+      <Suspense fallback={null}>
+        <FieldChatRoomManagerModal
+          open={roomManagerModalOpen}
+          onOpenChange={setRoomManagerModalOpen}
+          client={client}
+          scope={scope}
+          disabled={sending}
+          initialEventDay={eventDay}
+          onRoomsChanged={() => refresh.current()}
+        />
+      </Suspense>
+    )}
   </div>;
 
   if (!room) return <section className="field-chat" hidden={!active} aria-label="活动聊天">
@@ -537,13 +636,13 @@ function RoomSelection(props: ChatDayProps) {
   const waitsForRoom = reference?.referenceKind === 'booth' && reference.eventDay !== undefined && reference.eventDay !== eventDay;
   return <>
     {active && props.roomControlsTarget && createPortal(roomControls, props.roomControlsTarget)}
-    {active && dayRoom && presenceScope && <FieldChatRoomPresence key={`presence:${dayRoom.id}`} client={client} scope={presenceScope}
-      roomLabel={dayRoom.label} target={props.roomMembersTarget} />}
+    {active && presenceRoom && presenceScope && <FieldChatRoomPresence key={`presence:${presenceRoom.id}`} client={client} scope={presenceScope}
+      roomLabel={presenceRoom.label} target={props.roomMembersTarget} />}
     <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
       sharedDraft={draftMark && (!markRoom || messageRoom) ? undefined : props.sharedDraft}
       requestedMessage={requestedMessage?.roomId === room.id ? requestedMessage : undefined}
       unavailableMessageRoom={Boolean(requestedMessage && !messageRoom)}
-      roomId={room.id} boothRoomDay={room.kind === 'main' ? undefined : room.eventDay}
+      roomId={room.id} boothRoomDay={isCrossDayChatRoom(room) ? undefined : room.eventDay}
       onSendingChange={setSending} onMention={notifyMention} onBoothMessages={notifyBoothMessages} />
   </>;
 }

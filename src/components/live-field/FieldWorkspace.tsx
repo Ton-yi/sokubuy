@@ -66,7 +66,7 @@ export function renderFieldWorkspace(
     eventDays, location, maps,
   } = model.props;
   const {
-    setNavDialogs, sheet, navDialogs, tab, preferences, selected, teamId, eventId, busy, data, online,
+    setNavDialogs, sheet, navDialogs, tab, preferences, setPreferences, selected, teamId, eventId, busy, data, online,
     setWriteError, readError, dayWithoutMap, comparisonFilters, setComparisonShareTarget, mapId, navigation,
     batchBusy, purchaseFilter, setPurchaseFilter, assignedToMe, setAssignedToMe, todoIncompleteFirst,
     setTodoIncompleteFirst, todoPrioritySort, setTodoPrioritySort, setTodoRouteSort, comparisonShareTarget, appearanceTheme, settingsOpen,
@@ -89,7 +89,7 @@ export function renderFieldWorkspace(
   } = model.viewportState;
   const {
     canWrite, states, pollerRef, selectedDay, displayedStates, chatDay, tasksById, orderedMaps, fieldMarks,
-    taskNotifications, rows,
+    taskNotifications, rows, activeMap,
   } = model.updates;
   const { chatBooths, searchRemoteChatBooths, markHalls, markNotice } = model.directory;
   const { enqueueReminder } = model.roster;
@@ -334,7 +334,11 @@ export function renderFieldWorkspace(
         {listPanel && <FieldListEdgePull scroller={mainViewport} enabled={edgePullEnabled} onSearch={edgePullSearch} onRefresh={refresh} />}
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
-            eventDay={chatDay} onImageFailureChange={setChatImageFailure} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}
+            eventDay={chatDay}
+            activeHallId={dayWithoutMap ? null : (activeMap?.hall?.id ?? null)}
+            autoFollowMapChatRoom={preferences.autoFollowMapChatRoom}
+            onAutoFollowMapChatRoomChange={enabled => setPreferences(previous => ({ ...previous, autoFollowMapChatRoom: enabled }))}
+            onImageFailureChange={setChatImageFailure} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}
             requestedRoomId={reminderRoom ?? location.chatRoomId}
             requestedMessage={requestedMessage} onRequestedMessageConsumed={() => setRequestedMessage(undefined)}
             booths={chatBooths.entries} onSearchBooths={searchRemoteChatBooths} preferredBoothMapId={dayWithoutMap ? undefined : mapId} markHalls={markHalls}

@@ -47,8 +47,7 @@ import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorTool } from '.
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import { SplitNumberingSelect } from './SplitTypePicker.tsx';
 import MapDrawPreset from './MapDrawPreset.tsx';
-import MapManagement, { type MapManagementActivityHall, type MapManagementProps } from './MapManagement.tsx';
-import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
+import MapManagement, { type MapManagementActivityHall } from './MapManagement.tsx';
 import HallMapBackgroundLibrary from './HallMapBackgroundLibrary.tsx';
 import ImageUpload from './ImageUpload.tsx';
 import type { ActivityDayContext } from './ActivityCalendar.tsx';
@@ -865,15 +864,6 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     </MapWorkspaceShell>
   </div>, document.body);
 
-  const venueChatEditor: MapManagementProps['venueChatEditor'] = eventId && eventName && activityDay && capabilities?.canEditActivity ? {
-    dayLabel: `${eventName} · 第${activityDayContext?.number ?? 1}天 · ${activityDay}`,
-    venueIds: new Set([
-      ...activeConfigurations.map(row => row.venue.id),
-      ...activityMaps.flatMap(map => map.event_day === activityDay && map.hall?.venue ? [map.hall.venue.id] : []),
-    ]),
-    render: (venueId, disabled, onBusyChange) => <FieldChatRoomEditor client={client} scope={{ teamId, eventId, userId }}
-      eventDay={activityDay} venueId={venueId} disabled={disabled} onBusyChange={onBusyChange} />,
-  } : undefined;
   const publishedActivityRevisions = useMemo(() => {
     const map: Record<string, number> = {};
     for (const row of configurations) {
@@ -937,7 +927,6 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         appliedActivityTemplates={appliedActivityTemplates}
         activityMapDrafts={activeDrafts}
         publishedActivityRevisions={publishedActivityRevisions}
-        venueChatEditor={venueChatEditor}
         renderBackgroundLibrary={capabilities?.canReadTemplates ? (hall, disabled, _inActivity, onBusyChange) => <HallMapBackgroundLibrary
           key={`${teamId}:${userId}:${hall.id}`} client={client} scope={templateCloudScope} hallId={hall.id} disabled={disabled}
           allowDelete={capabilities.canManageCatalogue} onBusyChange={onBusyChange}
