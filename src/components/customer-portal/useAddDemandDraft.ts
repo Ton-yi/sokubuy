@@ -17,10 +17,12 @@ import {
   type ProductDraft, type LocalCatalogDraft, type PortalAddAttempt, type AddDemandFormProps, noDay,
   nameOrder, normalizeDigits, revokeLocalImages,
 } from './portal-model.ts';
+import { usePortalMessages } from '../../i18n/portal.ts';
 
 export function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined, initial: {
   code?: string; boothId?: string; partnerId?: string;
 }) {
+  const { t } = usePortalMessages();
   const [value, setValue] = useState(initial.code ?? '');
   const [chosen, setChosen] = useState(() => initial.boothId
     ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
@@ -34,10 +36,10 @@ export function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined,
   const code = joined?.code ?? booth?.code ?? input.code.trim();
   const occupied = joined ? [joined.left, joined.right].filter(half => half.hasIndependentTasks) : [];
   let locationError: string | undefined;
-  if (candidates?.joinedRequested && !joined) locationError = '同一个双格内需要有两个相邻半摊，请核对摊位号。';
-  else if (occupied.length) locationError = `${occupied.map(half => half.code).join('、')} 已有独立任务，无法合摊。`;
+  if (candidates?.joinedRequested && !joined) locationError = t('errJoinedNeedsPair');
+  else if (occupied.length) locationError = t('errJoinedHalfOccupied', { codes: occupied.map(half => half.code).join('、') });
   else if (!joined && booth?.joinedBooth?.hasTasks) {
-    locationError = `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。`;
+    locationError = t('errBoothAlreadyJoined', { code: booth.code, joinedCode: booth.joinedBooth.code });
   }
   return {
     value, code, booth, joined, locationError,
@@ -61,6 +63,7 @@ export function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined,
 }
 
 export function useAddDemandDraft(props: AddDemandFormProps) {
+  const { t } = usePortalMessages();
   const {
     client, token, sessionKey, sessions, transitioning, catalog, fieldPolicy, effectiveAi, priorityMode,
     allowedPriorities, target, actions, onDirtyChange, detectSourceUrl,
@@ -286,17 +289,17 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     if (!files.length || formLocked || !fillState.canFillCatalogImages) return;
     const remaining = CUSTOMER_PORTAL_MAX_CATALOG_IMAGES - pendingCatalogFiles.length;
     if (remaining <= 0) {
-      setCatalogFileError(`品书图最多补录 ${CUSTOMER_PORTAL_MAX_CATALOG_IMAGES} 张。`);
+      setCatalogFileError(t('errCatalogMaxReached', { max: CUSTOMER_PORTAL_MAX_CATALOG_IMAGES }));
       return;
     }
     if (files.length > remaining) {
-      setCatalogFileError(`品书图最多补录 ${CUSTOMER_PORTAL_MAX_CATALOG_IMAGES} 张，本次还可选择 ${remaining} 张。`);
+      setCatalogFileError(t('errCatalogMaxRemaining', { max: CUSTOMER_PORTAL_MAX_CATALOG_IMAGES, remaining }));
       return;
     }
     try {
       files.forEach(checkDemandImageInput);
     } catch (cause) {
-      setCatalogFileError(cause instanceof Error ? cause.message : '请选择有效的图片文件。');
+      setCatalogFileError(cause instanceof Error ? cause.message : t('errInvalidImageFile'));
       return;
     }
     files.forEach(file => { void precompressCustomerPortalDemandImage(file, 'catalog'); });

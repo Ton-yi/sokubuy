@@ -265,7 +265,7 @@ test('folder domain enforces tree ordering, cycle/depth guards, single-folder ex
   });
 });
 
-test('wire parsers reject cross-team leakage, exclusivity violations, and invalid personal hierarchies (cycles, missing parents, depth > 6)', () => {
+test('wire parsers reject cross-team leakage, >5 multi-folder cap violations, and invalid personal hierarchies (cycles, missing parents, depth > 6)', () => {
   const validTeam = makeTeamFolder();
   const parsedTeam = parseTeamActivityFolders({ teamId, canManage: true, folders: [validTeam] }, teamId.toUpperCase());
   assert.equal(parsedTeam.teamId, teamId);
@@ -278,25 +278,31 @@ test('wire parsers reject cross-team leakage, exclusivity violations, and invali
     folders: [{ ...validTeam, teamId: otherTeamId }],
   }, teamId), /无法核对/);
 
-  // Same event in two folders (violates single-folder exclusivity) rejected
+  // Same event in 6 folders (exceeds D1-Plus max 5 cap) rejected
+  const sixTeamFolders = Array.from({ length: 6 }, (_, idx) => makeTeamFolder({
+    id: `11111111-1111-4111-8111-11111111110${idx + 1}`,
+    name: `Team ${idx + 1}`,
+    sortOrder: idx,
+    eventIds: [idx === 1 ? event1.toUpperCase() : event1],
+  }));
   assert.throws(() => parseTeamActivityFolders({
     teamId,
     canManage: true,
-    folders: [
-      makeTeamFolder({ id: folder1, eventIds: [event1] }),
-      makeTeamFolder({ id: folder2, name: 'Other', eventIds: [event1.toUpperCase()] }),
-    ],
+    folders: sixTeamFolders,
   }, teamId), /无法核对/);
 
-  // Personal parser rejects self-parent, duplicate events, 2-folder cycle, missing parent, and depth-7 tree
+  // Personal parser rejects self-parent, >5 folder cap, 2-folder cycle, missing parent, and depth-7 tree
   assert.throws(() => parsePersonalActivityFolders({
     folders: [makePersonalFolder({ id: folder1, parentId: folder1 })],
   }), /无法核对/);
+  const sixPersonalFolders = Array.from({ length: 6 }, (_, idx) => makePersonalFolder({
+    id: `22222222-2222-4222-8222-22222222220${idx + 1}`,
+    name: `Personal ${idx + 1}`,
+    sortOrder: idx,
+    eventIds: [event1],
+  }));
   assert.throws(() => parsePersonalActivityFolders({
-    folders: [
-      makePersonalFolder({ id: folder1, eventIds: [event1] }),
-      makePersonalFolder({ id: folder2, name: 'Second', eventIds: [event1] }),
-    ],
+    folders: sixPersonalFolders,
   }), /无法核对/);
   assert.throws(() => parsePersonalActivityFolders({
     folders: [

@@ -7,13 +7,12 @@ import {
   type CustomerPortalTask,
 } from '../../lib/customer-portal.ts';
 import {
-  normalizeDigits, fieldLabels, type EditFields, type FieldKey, type Choice, type EditSession,
+  normalizeDigits, type EditFields, type FieldKey, type Choice, type EditSession,
   type PortalActions, parseAmount, softAmount, fieldKeys, fieldsOf, sameField, displayField,
   fieldModeOf, demandPreviewItems,
 } from './portal-model.ts';
-import {
-  PRIORITY_LABELS as priorityLabels, type DemandPriority, type EventPriorityMode,
-} from '../../domain/priority.ts';
+import type { DemandPriority, EventPriorityMode } from '../../domain/priority.ts';
+import { portalFieldLabels, portalPriorityLabel, usePortalMessages } from '../../i18n/portal.ts';
 import { operationId } from '../../lib/id.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
 import { PortalDemandImageField, PortalDemandImages, type DemandImageDraft } from '../PortalDemandImages.tsx';
@@ -38,6 +37,8 @@ export function PortalPricingBlock({ refMode, maxMode, quantityValue, onQuantity
   capWarning: boolean;
   optionalPlaceholder: string;
 }) {
+  const { locale, t } = usePortalMessages();
+  const fieldLabels = portalFieldLabels(locale);
   const showRef = refMode !== 'hidden';
   const showMax = maxMode !== 'hidden';
   const maxInput = useRef<HTMLInputElement>(null);
@@ -59,7 +60,7 @@ export function PortalPricingBlock({ refMode, maxMode, quantityValue, onQuantity
 
   const showMaxDirectly = !showRef && showMax;
   const showExpandable = showRef && showMax;
-  const requirePlaceholder = '必填';
+  const requirePlaceholder = t('requiredPlaceholder');
 
   const quantityField = <label className="customer-portal-detail__field">
     <span>{fieldLabels.quantity}<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
@@ -71,7 +72,7 @@ export function PortalPricingBlock({ refMode, maxMode, quantityValue, onQuantity
     <div className="customer-portal-detail__pricing-row">
       {showRef ? <label className="customer-portal-detail__field">
         <span>
-          {fieldLabels.reference}（日元）
+          {fieldLabels.reference}{t('priceUnitSuffix')}
           {refMode === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
         </span>
         <div className="customer-portal-detail__price-input">
@@ -81,14 +82,14 @@ export function PortalPricingBlock({ refMode, maxMode, quantityValue, onQuantity
             onChange={event => onRefChange(event.currentTarget.value)} />
           {showMax && <button type="button" className="customer-portal-detail__cap-toggle"
             aria-expanded={capOpen} data-open={capOpen || undefined}
-            aria-label={capOpen ? '收起单价上限' : '添加单价上限'}
+            aria-label={capOpen ? t('capCollapseAria') : t('capExpandAria')}
             onClick={toggleCap}>
             <Plus size={14} aria-hidden="true" />
           </button>}
         </div>
       </label> : showMaxDirectly ? <label className="customer-portal-detail__field">
         <span>
-          {fieldLabels.max}（日元）
+          {fieldLabels.max}{t('priceUnitSuffix')}
           {maxMode === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
         </span>
         <input value={maxValue} inputMode="numeric" pattern="[0-9]*"
@@ -104,7 +105,7 @@ export function PortalPricingBlock({ refMode, maxMode, quantityValue, onQuantity
       <div>
         <label className="customer-portal-detail__field">
           <span>
-            {fieldLabels.max}（日元）
+            {fieldLabels.max}{t('priceUnitSuffix')}
             {maxMode === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
           </span>
           <input ref={maxInput} value={maxValue} inputMode="numeric" pattern="[0-9]*"
@@ -133,6 +134,8 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
   onSaved: (taskId: string, message: string) => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
+  const { locale, t } = usePortalMessages();
+  const fieldLabels = portalFieldLabels(locale);
   const savedSession = sessions.current.get(task.taskId);
   const [base, setBase] = useState(() => savedSession?.base ?? task);
   const [fields, setFields] = useState(() => savedSession?.fields ?? fieldsOf(task));
@@ -253,28 +256,28 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
     let next: CustomerPortalTask;
     try {
       const itemName = fields.itemName.trim();
-      if (!itemName) throw new Error('请填写必填项「商品名称」。');
+      if (!itemName) throw new Error(t('errRequiredField', { field: fieldLabels.itemName }));
       const minQuantity = base.quantityRequested === 0 ? 0 : 1;
-      const quantity = parseAmount(fields.quantity, '需求数量', minQuantity, 1_000_000);
-      if (quantity == null) throw new Error('请填写必填项「需求数量」。');
+      const quantity = parseAmount(fields.quantity, fieldLabels.quantity, minQuantity, 1_000_000, locale);
+      if (quantity == null) throw new Error(t('errRequiredField', { field: fieldLabels.quantity }));
       if (quantity === 0 && quantity !== base.quantityRequested) {
-        throw new Error('需求数量须介于 1 至 1,000,000 之间。');
+        throw new Error(t('errQtyRange'));
       }
       if (fieldPolicy.referenceUnitPriceMinor === 'required' && !normalizeDigits(fields.reference)) {
-        throw new Error('请填写必填项「参考单价」。');
+        throw new Error(t('errRequiredField', { field: fieldLabels.reference }));
       }
       if (fieldPolicy.maxUnitPriceMinor === 'required' && !normalizeDigits(fields.max)) {
-        throw new Error('请填写必填项「单价上限」。');
+        throw new Error(t('errRequiredField', { field: fieldLabels.max }));
       }
       if (showPriority && fieldPolicy.priority === 'required'
         && (!fields.priority || (fields.priority !== base.priority && !allowedPriorities.includes(fields.priority)))) {
-        throw new Error('请选择必填项「优先级」。');
+        throw new Error(t('errRequiredSelectField', { field: fieldLabels.priority }));
       }
       if (fieldPolicy.note === 'required' && !fields.note.trim()) {
-        throw new Error('请填写必填项「备注」。');
+        throw new Error(t('errRequiredField', { field: fieldLabels.note }));
       }
-      const reference = showRef ? parseAmount(fields.reference, '参考单价', 0) : base.referenceUnitPriceMinor;
-      const max = showMax ? parseAmount(fields.max, '单价上限', 0) : base.maxUnitPriceMinor;
+      const reference = showRef ? parseAmount(fields.reference, fieldLabels.reference, 0, Number.MAX_SAFE_INTEGER, locale) : base.referenceUnitPriceMinor;
+      const max = showMax ? parseAmount(fields.max, fieldLabels.max, 0, Number.MAX_SAFE_INTEGER, locale) : base.maxUnitPriceMinor;
       const priorityValue = showPriority ? (fields.priority as DemandPriority) : base.priority;
       const note = showNote ? (fields.note.trim() ? fields.note : null) : base.note;
       const baseNote = base.note?.trim() ? base.note : null;
@@ -286,13 +289,13 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
       if (showPriority && priorityValue !== base.priority) patch.priority = priorityValue;
       if (showNote && note !== baseNote) patch.note = note;
       if (!sameCustomerPortalDemandImages(fields.demandImages, base.demandImages)) patch.demandImages = [...fields.demandImages];
-      if (Object.keys(patch).length === 2) throw new Error('没有需要保存的修改。');
+      if (Object.keys(patch).length === 2) throw new Error(t('errNoChanges'));
       next = {
         ...base, itemName, quantityRequested: quantity, referenceUnitPriceMinor: reference, maxUnitPriceMinor: max,
         priority: priorityValue, note, demandImages: [...fields.demandImages],
       };
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '请核对输入内容。');
+      setError(cause instanceof Error ? cause.message : t('errCheckInput'));
       return;
     }
     const payload = JSON.stringify(patch);
@@ -313,7 +316,7 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
       const saved = { ...next, taskVersion: result.taskVersion };
       setBase(saved);
       setFields(fieldsOf(saved));
-      onSaved(result.taskId, `「${saved.itemName}」的修改已保存。`);
+      onSaved(result.taskId, t('editSavedNotice', { item: saved.itemName }));
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof CustomerPortalConflictError) {
@@ -339,26 +342,26 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
   }
 
   return <form className="customer-portal-detail__form" onSubmit={submit} aria-labelledby={`${formId}-title`} noValidate>
-    <h3 id={`${formId}-title`}>修改需求</h3>
-    {conflict && <section className="customer-portal-detail__conflict" role="group" aria-label="冲突恢复">
+    <h3 id={`${formId}-title`}>{t('editHeading')}</h3>
+    {conflict && <section className="customer-portal-detail__conflict" role="group" aria-label={t('conflictAria')}>
       <div className="customer-portal-detail__conflict-head">
         <AlertTriangle size={16} aria-hidden="true" />
         <div>
-          <strong>现场或主办团队刚刚更新了这项需求</strong>
-          <p>你的修改仍保留在下方。请先查看最新内容，再决定保留哪一方。</p>
+          <strong>{t('conflictTitle')}</strong>
+          <p>{t('conflictDesc')}</p>
         </div>
       </div>
       {versionDrift ? <div className="customer-portal-detail__conflict-actions">
         <Button variant="tonal" size="sm" scene={portalScene} aria-expanded={showDiff} onClick={() => setShowDiff(value => !value)}>
-          {showDiff ? '收起差异' : '查看差异'}
+          {showDiff ? t('conflictHideDiff') : t('conflictShowDiff')}
         </Button>
-        <Button variant="secondary" size="sm" scene={portalScene} disabled={uploading} onClick={acceptLatest}>载入最新状态</Button>
+        <Button variant="secondary" size="sm" scene={portalScene} disabled={uploading} onClick={acceptLatest}>{t('conflictLoadLatest')}</Button>
       </div> : <div className="customer-portal-detail__conflict-actions">
-        <span className="customer-portal-detail__hint" role="status">正在载入最新状态…</span>
-        <Button variant="ghost" size="sm" scene={portalScene} onClick={actions.reload}><RotateCw size={13} aria-hidden="true" />重新载入</Button>
+        <span className="customer-portal-detail__hint" role="status">{t('conflictLoadingLatest')}</span>
+        <Button variant="ghost" size="sm" scene={portalScene} onClick={actions.reload}><RotateCw size={13} aria-hidden="true" />{t('reloadBtn')}</Button>
       </div>}
       {showDiff && versionDrift && <div className="customer-portal-detail__diff">
-        {diffKeys.length === 0 ? <p className="customer-portal-detail__hint">最新内容与你的修改一致，可直接继续。</p>
+        {diffKeys.length === 0 ? <p className="customer-portal-detail__hint">{t('conflictSameHint')}</p>
           : <ul>
             {diffKeys.map(key => {
               const choice = choices[key] ?? (sameField(key, fields, baseFields) ? 'theirs' : 'mine');
@@ -367,30 +370,30 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
                 <div className="customer-portal-detail__diff-values">
                   {(['mine', 'theirs'] as const).map(side => {
                     const values = side === 'mine' ? fields : latestFields;
-                    const label = side === 'mine' ? '我的修改' : '最新内容';
+                    const label = side === 'mine' ? t('conflictSideMine') : t('conflictSideTheirs');
                     return <div key={side} data-side={side} data-chosen={choice === side || undefined}>
                       <small>{label}</small>
-                      <span>{displayField(key, values)}</span>
+                      <span>{displayField(key, values, locale)}</span>
                       {key === 'demandImages' && <PortalDemandImages images={values.demandImages}
-                        labelPrefix={`${label}的需求附图`} signedUrls={actions.signedUrls} failedPaths={actions.failedImagePaths}
+                        labelPrefix={t('conflictSideImagesPrefix', { side: label })} signedUrls={actions.signedUrls} failedPaths={actions.failedImagePaths}
                         onImageError={actions.onImageError} onRetry={actions.onRetryImage}
-                        onPreview={index => actions.onOpenPreview(`${task.itemName} · ${label}`, demandPreviewItems(values.demandImages), index)} />}
+                        onPreview={index => actions.onOpenPreview(`${task.itemName} · ${label}`, demandPreviewItems(values.demandImages, locale), index)} />}
                     </div>;
                   })}
                 </div>
-                <SegmentedControl<Choice> aria-label={`${fieldLabels[key]}保留哪一方`} size="sm" scene={portalScene} value={choice}
+                <SegmentedControl<Choice> aria-label={t('conflictChooseAria', { field: fieldLabels[key] })} size="sm" scene={portalScene} value={choice}
                   onValueChange={value => setChoices(previous => ({ ...previous, [key]: value }))}>
-                  <SegmentedControlItem value="mine">保留我的</SegmentedControlItem>
-                  <SegmentedControlItem value="theirs">采用最新</SegmentedControlItem>
+                  <SegmentedControlItem value="mine">{t('conflictKeepMine')}</SegmentedControlItem>
+                  <SegmentedControlItem value="theirs">{t('conflictKeepTheirs')}</SegmentedControlItem>
                 </SegmentedControl>
               </li>;
             })}
           </ul>}
-        <Button variant="primary" size="sm" scene={portalScene} disabled={uploading} onClick={applyChoices}>按所选内容继续编辑</Button>
+        <Button variant="primary" size="sm" scene={portalScene} disabled={uploading} onClick={applyChoices}>{t('conflictApplyBtn')}</Button>
       </div>}
     </section>}
     {hasHiddenField && <p className="customer-portal-detail__hint" role="status">
-      部分字段由主办团队统一维护，此处仅显示允许编辑的项目。
+      {t('hiddenFieldsHint')}
     </p>}
     <div className="customer-portal-detail__field">
       <div className="customer-portal-detail__field-head">
@@ -413,7 +416,7 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
         value={fields.itemName}
         products={existingProducts}
         hideReferencePrice={!showRef}
-        placeholder="输入或选择商品名"
+        placeholder={t('productNamePlaceholder')}
         maxLength={300}
         required
         disabled={busy}
@@ -432,8 +435,8 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
       quantityValue={fields.quantity} onQuantityChange={value => update('quantity', value)}
       refValue={fields.reference} onRefChange={value => update('reference', value)}
       maxValue={fields.max} onMaxChange={value => update('max', value)}
-      capWarning={capWarning} optionalPlaceholder="未填写" />
-    {capWarning && <p className="customer-portal-detail__warn" role="status">单价上限低于参考单价，请确认。</p>}
+      capWarning={capWarning} optionalPlaceholder={t('displayUnfilled')} />
+    {capWarning && <p className="customer-portal-detail__warn" role="status">{t('capLowerWarning')}</p>}
     {showPriority && <fieldset className="customer-portal-detail__radio-group">
       <legend>
         {fieldLabels.priority}
@@ -442,15 +445,15 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
       {allowedPriorities.map(value => <label key={value} data-tier={value} data-checked={fields.priority === value || undefined}>
         <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
           onChange={() => update('priority', value)} />
-        <span>{priorityLabels[value]}</span>
+        <span>{portalPriorityLabel(value, locale)}</span>
       </label>)}
       {legacyPriority && <p className="customer-portal-detail__hint" role="status">
-        当前为「{priorityLabels[legacyPriority]}」（已停用此档位，可改选以下档位）
+        {t('legacyPriorityHint', { label: portalPriorityLabel(legacyPriority, locale) })}
       </p>}
     </fieldset>}
     <PortalDemandImageField idPrefix={formId} showNote={showNote} noteRequired={fieldPolicy.note === 'required'}
       noteValue={fields.note} onNoteChange={value => update('note', value)}
-      notePlaceholder={fieldPolicy.note === 'required' ? '必填：给主办团队的补充说明；粘贴或拖入的图片会加入需求附图' : '给主办团队的补充说明；粘贴或拖入的图片会加入需求附图'}
+      notePlaceholder={fieldPolicy.note === 'required' ? t('notePlaceholderRequired') : t('notePlaceholderEdit')}
       images={fields.demandImages} onImagesChange={updater => {
         setFields(prev => ({ ...prev, demandImages: updater(prev.demandImages) }));
         setError('');
@@ -458,13 +461,13 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
       draft={draft} scope={{ mode: 'edit', taskId: base.taskId }} upload={actions.uploadDemandImage}
       discard={actions.discardDemandImages} reportError={actions.reportError} signedUrls={actions.signedUrls}
       failedPaths={actions.failedImagePaths} onImageError={actions.onImageError} onRetry={actions.onRetryImage}
-      onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(fields.demandImages), index)}
+      onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(fields.demandImages, locale), index)}
       onUploadingChange={setUploading} disabled={busy} />
     {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
     <div className="customer-portal-detail__actions">
-      <Button variant="ghost" size="md" scene={portalScene} disabled={!dirty || busy || uploading} onClick={acceptLatest}>还原</Button>
+      <Button variant="ghost" size="md" scene={portalScene} disabled={!dirty || busy || uploading} onClick={acceptLatest}>{t('revertBtn')}</Button>
       <Button type="submit" variant="primary" size="md" scene={portalScene} loading={busy} disabled={!dirty || busy || uploading || conflict}>
-        {busy ? '正在保存…' : '保存修改'}
+        {busy ? t('savingBtn') : t('saveChangesBtn')}
       </Button>
     </div>
   </form>;

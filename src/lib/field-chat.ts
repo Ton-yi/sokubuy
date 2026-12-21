@@ -7,14 +7,62 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseFieldMarkTarget, type FieldMarkTarget } from './field-marks.ts';
 
 export type FieldChatScope = { teamId: string; eventId: string; userId: string; roomId?: string };
+export type FieldChatRoomKind = 'main' | 'day' | 'venue' | 'custom';
+export type FieldChatRoomScope = 'main' | 'day' | 'venue' | 'hall' | 'hall_day' | 'event';
 export type FieldChatRoom = {
   id: string;
-  kind: 'main' | 'day' | 'venue';
+  kind: FieldChatRoomKind;
+  scope?: FieldChatRoomScope;
+  isCustom?: boolean;
   eventDay: string | null;
   venueId: string | null;
+  hallId?: string | null;
+  hallName?: string | null;
+  hallVenueName?: string | null;
   label: string;
   customName: string | null;
   defaultLabel: string;
+  sortOrder?: number;
+  archivedAt?: string | null;
+  updatedAt?: string | null;
+};
+export type FieldChatHallOption = { id: string; name: string; venueId: string; venueName: string };
+export type FieldChatEventHallOption = FieldChatHallOption & { eventDays: string[] };
+export type FieldChatEventRoom = FieldChatRoom & {
+  scope: FieldChatRoomScope;
+  isCustom: boolean;
+  hallId: string | null;
+  hallName: string | null;
+  hallVenueName: string | null;
+  sortOrder: number;
+  archivedAt: string | null;
+  updatedAt: string | null;
+  messageCount: number;
+};
+export type EventFieldChatRoomsSnapshot = {
+  teamId: string;
+  eventId: string;
+  canManage: boolean;
+  eventDays: string[];
+  hallOptions: FieldChatEventHallOption[];
+  rooms: FieldChatEventRoom[];
+};
+export type FieldChatRoomCreateInput = {
+  name?: string | null;
+  hallId?: string | null;
+  eventDay?: string | null;
+  sortOrder?: number | null;
+};
+export type FieldChatRoomUpdateInput = {
+  roomId: string;
+  name?: string | null;
+  hallId?: string | null;
+  clearHall?: boolean;
+  eventDay?: string | null;
+  clearEventDay?: boolean;
+  sortOrder?: number | null;
+  archived?: boolean | null;
+  expectedUpdatedAt?: string | null;
 };
 export type FieldChatMember = { userId: string; displayName: string };
 export type FieldChatPresenceMember = FieldChatMember & { online: boolean };
@@ -335,6 +383,74 @@ export async function downloadFieldChatImage(client: SupabaseClient, scope: Fiel
   return blob;
 }
 
+const roomTrimPattern = /^[\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+|[\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$/g;
+const roomControlPattern = /[\u0000-\u001F\u007F-\u009F]/;
+const eventDayPattern = /^\d{4}-\d{2}-\d{2}$/;
+const roomScopes = new Set<FieldChatRoomScope>(['main', 'day', 'venue', 'hall', 'hall_day', 'event']);
+
+function trimRoomName(raw: string | null | undefined): string {
+  return (raw ?? '').replace(roomTrimPattern, '');
+}
+
+export function deriveFieldChatRoomScope(room: Pick<FieldChatRoom, 'kind' | 'hallId' | 'eventDay' | 'scope'>): FieldChatRoomScope {
+  if (room.scope && roomScopes.has(room.scope)) return room.scope;
+  if (room.kind === 'main' || room.kind === 'day' || room.kind === 'venue') return room.kind;
+  if (room.hallId && room.eventDay) return 'hall_day';
+  if (room.hallId) return 'hall';
+  if (room.eventDay) return 'day';
+  return 'event';
+}
+
+function mapChatRoomRpcError(name: string, error: { code?: string; message?: string }): FieldChatError {
+  const code = error.code;
+  const detail = (error.message ?? '').toLowerCase();
+  if (code === '42501') return new FieldChatError('当前账号无法执行此聊天室操作。', { denied: true });
+  if (code === '23505') {
+    return new FieldChatError('相同展厅与日期或同名的活跃聊天室已存在，请调整后再试。', { conflict: true });
+  }
+  if (isConflictCode(code)) {
+    if (name === 'create_named_field_chat_venue_room') {
+      return new FieldChatError('这个场馆的聊天室已创建，请刷新列表后进入或编辑。', { conflict: true });
+    }
+    if (name === 'reorder_field_chat_rooms') {
+      return new FieldChatError('聊天室列表已被其他设备更新，请刷新后重新排序。', { conflict: true });
+    }
+    return new FieldChatError('其他设备已修改聊天室名称，请读取最新名称。', { conflict: true });
+  }
+  if (code === '23514') {
+    if (detail.includes('main') || detail.includes('cannot be archived')) {
+      return new FieldChatError('主聊天室不可归档。', { rejected: true });
+    }
+    if (detail.includes('100')) {
+      return new FieldChatError('单场活动最多保留 100 个活跃聊天室。', { rejected: true });
+    }
+    if (detail.includes('name') || detail.includes('hall')) {
+      return new FieldChatError('未绑定展厅时请填写聊天室名称。', { rejected: true });
+    }
+    return new FieldChatError('聊天室设置不符合规则，请检查后重试。', { rejected: true });
+  }
+  if (code === '22023') {
+    if (name === 'set_field_chat_room_name') return new FieldChatError('请填写有效的聊天室名称。', { rejected: true });
+    if (name === 'reorder_field_chat_rooms') {
+      return new FieldChatError('排序列表包含无效或重复的聊天室，请刷新后重试。', { rejected: true });
+    }
+    if (detail.includes('only custom rooms can change scope')) {
+      return new FieldChatError('系统默认聊天室不可更改展厅或日期范围。', { rejected: true });
+    }
+    if (detail.includes('scheduled activity day')) {
+      return new FieldChatError('请选择该活动已安排的举办日。', { rejected: true });
+    }
+    if (detail.includes('hall configured')) {
+      return new FieldChatError('请选择该活动（及所选日期）已配置的展厅。', { rejected: true });
+    }
+    if (name === 'create_field_chat_room' || name === 'update_field_chat_room') {
+      return new FieldChatError('请检查聊天室名称、展厅或活动日期。', { rejected: true });
+    }
+    return new FieldChatError('请检查活动日期、成员或场馆。', { rejected: true });
+  }
+  return new FieldChatError('聊天室暂时无法同步，请重试。');
+}
+
 async function chatRoomRpc(
   client: SupabaseClient, scope: FieldChatScope, name: string, args: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<unknown> {
@@ -342,13 +458,7 @@ async function chatRoomRpc(
   const request = client.rpc(name, { p_team_id: scope.teamId, p_event_id: scope.eventId, ...args }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await getBearer(client, scope, signal);
-  if (error?.code === '42501') throw new FieldChatError('当前账号无法执行此聊天室操作。', { denied: true });
-  if (isConflictCode(error?.code)) throw new FieldChatError(name === 'create_named_field_chat_venue_room'
-    ? '这个场馆的聊天室已创建，请刷新列表后进入或编辑。'
-    : '其他设备已修改聊天室名称，请读取最新名称。', { conflict: true });
-  if (error?.code === '22023' && name === 'set_field_chat_room_name') throw new FieldChatError('请填写有效的聊天室名称。', { rejected: true });
-  if (error?.code === '22023') throw new FieldChatError('请检查活动日期、成员或场馆。', { rejected: true });
-  if (error) throw new FieldChatError('聊天室暂时无法同步，请重试。');
+  if (error) throw mapChatRoomRpcError(name, error);
   return data;
 }
 
@@ -357,13 +467,64 @@ type RoomResponse = Omit<FieldChatRoom, 'customName' | 'defaultLabel'> & Partial
 function isRoom(value: unknown): value is RoomResponse {
   if (!value || typeof value !== 'object') return false;
   const r = value as RoomResponse;
-  return typeof r.id === 'string' && id.test(r.id) && typeof r.label === 'string' &&
-    (r.customName == null || typeof r.customName === 'string') &&
-    (r.defaultLabel === undefined || typeof r.defaultLabel === 'string') &&
-    (r.eventDay === null || typeof r.eventDay === 'string') &&
-    (r.kind === 'venue' ? typeof r.venueId === 'string' && id.test(r.venueId) && r.eventDay !== null
-      : r.venueId === null && (r.kind === 'day' || (r.kind === 'main' && r.eventDay === null)));
+  if (typeof r.id !== 'string' || !id.test(r.id) || typeof r.label !== 'string') return false;
+  if (r.customName != null && typeof r.customName !== 'string') return false;
+  if (r.defaultLabel !== undefined && typeof r.defaultLabel !== 'string') return false;
+  if (r.eventDay !== null && typeof r.eventDay !== 'string') return false;
+  if (r.scope !== undefined && !roomScopes.has(r.scope)) return false;
+  if (r.isCustom !== undefined && typeof r.isCustom !== 'boolean') return false;
+  if (r.hallId != null && (typeof r.hallId !== 'string' || !id.test(r.hallId))) return false;
+  if (r.hallName != null && typeof r.hallName !== 'string') return false;
+  if (r.hallVenueName != null && typeof r.hallVenueName !== 'string') return false;
+  if (r.sortOrder !== undefined && (typeof r.sortOrder !== 'number' || !Number.isInteger(r.sortOrder) || r.sortOrder < 0)) return false;
+  if (r.archivedAt != null && typeof r.archivedAt !== 'string') return false;
+  if (r.updatedAt != null && typeof r.updatedAt !== 'string') return false;
+  if (r.kind === 'venue') {
+    return typeof r.venueId === 'string' && id.test(r.venueId) && r.eventDay !== null && r.hallId == null;
+  }
+  if (r.kind === 'main') {
+    return r.venueId === null && r.eventDay === null && r.hallId == null;
+  }
+  if (r.kind === 'day') {
+    return r.venueId === null && r.hallId == null;
+  }
+  if (r.kind === 'custom') {
+    return r.venueId === null;
+  }
+  return false;
 }
+
+function normalizeRoom(room: RoomResponse): FieldChatRoom & {
+  scope: FieldChatRoomScope;
+  isCustom: boolean;
+  hallId: string | null;
+  hallName: string | null;
+  hallVenueName: string | null;
+  sortOrder: number;
+  archivedAt: string | null;
+  updatedAt: string | null;
+} {
+  const hallId = room.hallId ?? null;
+  const eventDay = room.eventDay ?? null;
+  return {
+    id: room.id,
+    kind: room.kind,
+    scope: deriveFieldChatRoomScope({ kind: room.kind, hallId, eventDay, scope: room.scope }),
+    isCustom: typeof room.isCustom === 'boolean' ? room.isCustom : room.kind === 'custom',
+    eventDay,
+    venueId: room.venueId,
+    hallId,
+    hallName: room.hallName ?? null,
+    hallVenueName: room.hallVenueName ?? null,
+    defaultLabel: room.defaultLabel ?? room.label,
+    customName: room.customName ?? null,
+    label: room.label,
+    sortOrder: typeof room.sortOrder === 'number' ? room.sortOrder : 0,
+    archivedAt: room.archivedAt ?? null,
+    updatedAt: room.updatedAt ?? null,
+  };
+}
+
 function isVenue(value: unknown): value is FieldChatVenue {
   if (!value || typeof value !== 'object') return false;
   const v = value as FieldChatVenue;
@@ -371,6 +532,19 @@ function isVenue(value: unknown): value is FieldChatVenue {
 }
 function isHall(value: unknown): value is FieldChatHall {
   return isVenue(value) && typeof (value as FieldChatHall).venueName === 'string';
+}
+function isHallOption(value: unknown): value is FieldChatHallOption {
+  if (!isHall(value)) return false;
+  const h = value as Partial<FieldChatHallOption>;
+  return typeof h.venueId === 'string' && id.test(h.venueId);
+}
+function isEventHallOption(value: unknown): value is FieldChatEventHallOption {
+  return isHallOption(value) && strings((value as Partial<FieldChatEventHallOption>).eventDays);
+}
+function isEventRoom(value: unknown): value is RoomResponse & { messageCount: number } {
+  if (!isRoom(value)) return false;
+  const count = (value as { messageCount?: unknown }).messageCount;
+  return typeof count === 'number' && Number.isInteger(count) && count >= 0;
 }
 function isMember(value: unknown): value is FieldChatMember {
   if (!value || typeof value !== 'object') return false;
@@ -381,32 +555,207 @@ function isGrant(value: unknown): value is FieldChatMainGrant {
   return isMember(value) && typeof (value as FieldChatMainGrant).granted === 'boolean';
 }
 
-export async function loadFieldChatRooms(client: SupabaseClient, scope: FieldChatScope, eventDay: string | null, signal?: AbortSignal) {
+function parseEventRoomsSnapshot(data: unknown, scope: FieldChatScope): EventFieldChatRoomsSnapshot {
+  if (!data || typeof data !== 'object') throw new FieldChatError('无法核对活动聊天室列表。');
+  const raw = data as Record<string, unknown>;
+  if (
+    raw.teamId !== scope.teamId ||
+    raw.eventId !== scope.eventId ||
+    typeof raw.canManage !== 'boolean' ||
+    !strings(raw.eventDays) ||
+    !Array.isArray(raw.hallOptions) ||
+    !raw.hallOptions.every(isEventHallOption) ||
+    !Array.isArray(raw.rooms) ||
+    !raw.rooms.every(isEventRoom)
+  ) {
+    throw new FieldChatError('无法核对活动聊天室列表。');
+  }
+  return {
+    teamId: raw.teamId,
+    eventId: raw.eventId,
+    canManage: raw.canManage,
+    eventDays: [...raw.eventDays],
+    hallOptions: raw.hallOptions.map(option => ({ ...option, eventDays: [...option.eventDays] })),
+    rooms: raw.rooms.map(room => ({ ...normalizeRoom(room), messageCount: room.messageCount })),
+  };
+}
+
+export async function loadFieldChatRooms(client: SupabaseClient, scope: FieldChatScope, eventDay: string | null, signal?: AbortSignal): Promise<{
+  rooms: FieldChatRoom[];
+  venueOptions: FieldChatVenue[];
+  hallOptions: FieldChatHallOption[];
+  canManage: boolean;
+}> {
   const data = await chatRoomRpc(client, scope, 'list_field_chat_rooms', { p_event_day: eventDay }, signal);
   if (!data || typeof data !== 'object') throw new FieldChatError('无法核对聊天室。');
-  const { rooms, venueOptions, canManage } = data as Record<string, unknown>;
-  if (typeof canManage !== 'boolean' || !Array.isArray(rooms) || !rooms.every(isRoom) ||
-    !rooms.every(room => room.kind === 'main' || room.eventDay === eventDay) ||
-    !Array.isArray(venueOptions) || !venueOptions.every(isVenue)) throw new FieldChatError('无法核对聊天室。');
-  return { rooms: rooms.map(room => ({ ...room, customName: room.customName ?? null, defaultLabel: room.defaultLabel ?? room.label })),
-    venueOptions, canManage };
+  const { rooms, venueOptions, hallOptions, canManage } = data as Record<string, unknown>;
+  if (
+    typeof canManage !== 'boolean' ||
+    !Array.isArray(rooms) ||
+    !rooms.every(isRoom) ||
+    !rooms.every(room => room.kind === 'main' || (room.kind === 'custom' && room.eventDay === null) || room.eventDay === eventDay) ||
+    !Array.isArray(venueOptions) ||
+    !venueOptions.every(isVenue) ||
+    (hallOptions !== undefined && (!Array.isArray(hallOptions) || !hallOptions.every(isHallOption)))
+  ) {
+    throw new FieldChatError('无法核对聊天室。');
+  }
+  return {
+    rooms: rooms.map(normalizeRoom),
+    venueOptions,
+    hallOptions: hallOptions ? [...hallOptions] : [],
+    canManage,
+  };
+}
+
+export async function listEventFieldChatRooms(
+  client: SupabaseClient,
+  scope: FieldChatScope,
+  options?: { includeArchived?: boolean },
+  signal?: AbortSignal,
+): Promise<EventFieldChatRoomsSnapshot> {
+  const data = await chatRoomRpc(
+    client,
+    scope,
+    'list_event_field_chat_rooms',
+    { p_include_archived: options?.includeArchived === true },
+    signal,
+  );
+  return parseEventRoomsSnapshot(data, scope);
+}
+
+export async function createFieldChatRoom(
+  client: SupabaseClient,
+  scope: FieldChatScope,
+  input: FieldChatRoomCreateInput,
+  signal?: AbortSignal,
+): Promise<FieldChatRoom> {
+  const trimmedName = trimRoomName(input.name);
+  const hallId = input.hallId ?? null;
+  const eventDay = input.eventDay ?? null;
+  const sortOrder = input.sortOrder ?? null;
+  if (hallId !== null && !id.test(hallId)) {
+    throw new FieldChatError('请选择有效的展厅。', { rejected: true });
+  }
+  if (!trimmedName && hallId === null) {
+    throw new FieldChatError('未绑定展厅时请填写聊天室名称。', { rejected: true });
+  }
+  if (trimmedName && ([...trimmedName].length > fieldChatRoomNameMax || roomControlPattern.test(trimmedName))) {
+    throw new FieldChatError(`请填写 1 至 ${fieldChatRoomNameMax} 个字符的有效聊天室名称。`, { rejected: true });
+  }
+  if (eventDay !== null && !eventDayPattern.test(eventDay)) {
+    throw new FieldChatError('请选择有效的活动日期。', { rejected: true });
+  }
+  if (sortOrder !== null && (!Number.isInteger(sortOrder) || sortOrder < 0)) {
+    throw new FieldChatError('聊天室排序值无效。', { rejected: true });
+  }
+  const data = await chatRoomRpc(
+    client,
+    scope,
+    'create_field_chat_room',
+    {
+      p_name: trimmedName,
+      p_hall_id: hallId,
+      p_event_day: eventDay,
+      p_sort_order: sortOrder,
+    },
+    signal,
+  );
+  if (!isRoom(data)) throw new FieldChatError('无法核对新增的聊天室。');
+  return normalizeRoom(data);
+}
+
+export async function updateFieldChatRoom(
+  client: SupabaseClient,
+  scope: FieldChatScope,
+  input: FieldChatRoomUpdateInput,
+  signal?: AbortSignal,
+): Promise<FieldChatRoom> {
+  if (!id.test(input.roomId)) {
+    throw new FieldChatError('请选择有效的聊天室。', { rejected: true });
+  }
+  const clearHall = input.clearHall === true;
+  const clearEventDay = input.clearEventDay === true;
+  const hallId = input.hallId ?? null;
+  const eventDay = input.eventDay ?? null;
+  const sortOrder = input.sortOrder ?? null;
+  if ((clearHall && hallId !== null) || (clearEventDay && eventDay !== null)) {
+    throw new FieldChatError('聊天室展厅或日期修改参数冲突。', { rejected: true });
+  }
+  if (hallId !== null && !id.test(hallId)) {
+    throw new FieldChatError('请选择有效的展厅。', { rejected: true });
+  }
+  if (eventDay !== null && !eventDayPattern.test(eventDay)) {
+    throw new FieldChatError('请选择有效的活动日期。', { rejected: true });
+  }
+  if (sortOrder !== null && (!Number.isInteger(sortOrder) || sortOrder < 0)) {
+    throw new FieldChatError('聊天室排序值无效。', { rejected: true });
+  }
+  let nameArg: string | null = null;
+  if (typeof input.name === 'string') {
+    const trimmed = trimRoomName(input.name);
+    if (trimmed && ([...trimmed].length > fieldChatRoomNameMax || roomControlPattern.test(trimmed))) {
+      throw new FieldChatError(`请填写 1 至 ${fieldChatRoomNameMax} 个字符的有效聊天室名称。`, { rejected: true });
+    }
+    nameArg = trimmed;
+  }
+  const data = await chatRoomRpc(
+    client,
+    { ...scope, roomId: input.roomId },
+    'update_field_chat_room',
+    {
+      p_room_id: input.roomId,
+      p_name: nameArg,
+      p_hall_id: clearHall ? null : hallId,
+      p_clear_hall: clearHall,
+      p_event_day: clearEventDay ? null : eventDay,
+      p_clear_event_day: clearEventDay,
+      p_sort_order: sortOrder,
+      p_archived: typeof input.archived === 'boolean' ? input.archived : null,
+      p_expected_updated_at: input.expectedUpdatedAt ?? null,
+    },
+    signal,
+  );
+  if (!isRoom(data) || data.id !== input.roomId) {
+    throw new FieldChatError('暂时无法核对聊天室修改是否已保存，请重试。');
+  }
+  return normalizeRoom(data);
+}
+
+export async function reorderFieldChatRooms(
+  client: SupabaseClient,
+  scope: FieldChatScope,
+  roomIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<EventFieldChatRoomsSnapshot> {
+  if (!roomIds.every(roomId => id.test(roomId)) || new Set(roomIds).size !== roomIds.length) {
+    throw new FieldChatError('排序列表包含无效或重复的聊天室。', { rejected: true });
+  }
+  const data = await chatRoomRpc(
+    client,
+    scope,
+    'reorder_field_chat_rooms',
+    { p_room_ids: [...roomIds] },
+    signal,
+  );
+  return parseEventRoomsSnapshot(data, scope);
 }
 
 export async function setFieldChatRoomName(
   client: SupabaseClient, scope: FieldChatScope, room: FieldChatRoom, name: string, signal?: AbortSignal,
 ): Promise<FieldChatRoom> {
-  const nextName = name.trim() || null;
-  if (nextName && [...nextName].length > fieldChatRoomNameMax) {
+  const nextName = trimRoomName(name) || null;
+  if (nextName && ([...nextName].length > fieldChatRoomNameMax || roomControlPattern.test(nextName))) {
     throw new FieldChatError(`聊天室名称最多 ${fieldChatRoomNameMax} 个字符。`, { rejected: true });
   }
   const data = await chatRoomRpc(client, { ...scope, roomId: room.id }, 'set_field_chat_room_name', {
     p_room_id: room.id, p_name: nextName, p_expected_name: room.customName, p_expected_user_id: scope.userId,
   }, signal);
   if (!isRoom(data) || data.id !== room.id || data.kind !== room.kind || data.eventDay !== room.eventDay ||
-    data.venueId !== room.venueId || data.customName !== nextName || data.defaultLabel === undefined) {
+    data.venueId !== room.venueId || (data.customName ?? null) !== nextName || data.defaultLabel === undefined) {
     throw new FieldChatError('暂时无法核对名称是否已保存，请重试。');
   }
-  return { ...data, customName: data.customName, defaultLabel: data.defaultLabel };
+  return normalizeRoom(data);
 }
 
 export async function loadFieldChatRoomMembers(client: SupabaseClient, scope: FieldChatScope, signal?: AbortSignal) {

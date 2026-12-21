@@ -2,12 +2,13 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowLeft, Check, CheckSquare, Lock, RefreshCw } from 'lucide-react';
 import {
-  applyActivityFolderAssignment, buildActivityFolderTree, collectFiledActivityIds,
-  removeActivityFolder, upsertActivityFolder, type ActivityFolder, type PersonalActivityFolder,
+  applyActivityFolderAssignmentItems, buildActivityFolderTree, buildExpectedFolderRevisions,
+  collectFiledActivityIds, removeActivityFolder, upsertActivityFolder,
+  type ActivityFolder, type ActivityFolderAssignMode, type PersonalActivityFolder,
 } from '../../lib/activity-folder-domain.ts';
 import {
-  createPersonalActivityFolder, deletePersonalActivityFolder, loadPersonalActivityFolders,
-  setPersonalActivityFolderItems, updatePersonalActivityFolder,
+  assignPersonalActivityFolderItems, createPersonalActivityFolder, deletePersonalActivityFolder,
+  loadPersonalActivityFolders, updatePersonalActivityFolder,
 } from '../../lib/activity-folders.ts';
 import { isConflictCode } from '../../lib/conflict-code.ts';
 import { MemberRpcFailure } from '../../lib/member-operations.ts';
@@ -142,7 +143,7 @@ export function PersonalEventsDirectory({
           name: input.name, colorTone: input.colorTone, icon: input.icon,
           parentId: input.parentId ?? null, updateParent: input.updateParent === true,
         });
-        setFolders(prev => upsertActivityFolder(prev, updated));
+        setFolders(prev => upsertActivityFolder(prev, updated, undefined, { exclusive: false }));
         setNotice(`已更新文件夹「${updated.name}」。`);
       }
     } catch (cause) {
@@ -156,9 +157,13 @@ export function PersonalEventsDirectory({
   const handleDeleteFolder = useCallback(async (folder: ActivityFolder) => {
     setMutationBusy(true); setError(''); setNotice('');
     try {
-      await deletePersonalActivityFolder(client, userId, { folderId: folder.id, expectedRevision: folder.revision });
+      const deleted = await deletePersonalActivityFolder(client, userId, {
+        folderId: folder.id, expectedRevision: folder.revision,
+      });
       setFolders(prev => removeActivityFolder(prev, folder.id));
-      setNotice(`已删除文件夹「${folder.name}」，活动已回到未分类。`);
+      setNotice(deleted.unfiledEventCount > 0
+        ? `已删除文件夹「${folder.name}」，${deleted.unfiledEventCount} 场活动已回到未分类。`
+        : `已删除文件夹「${folder.name}」。`);
     } catch (cause) {
       handleRpcError(cause, '个人文件夹删除失败，请重试。');
       throw cause;
@@ -167,19 +172,33 @@ export function PersonalEventsDirectory({
     }
   }, [client, userId, setMutationBusy, handleRpcError]);
 
-  const assignEvents = useCallback(async (folderId: string | null, ids: readonly string[], exitBatch = false) => {
+  const assignFoldersMulti = useCallback(async (
+    folderIds: readonly string[],
+    mode: ActivityFolderAssignMode,
+    ids: readonly string[],
+    exitBatch = false,
+  ) => {
     if (ids.length === 0) return;
-    const target = folderId ? folders.find(f => f.id === folderId) : null;
+    const expectedRevisions = buildExpectedFolderRevisions(folders, ids, folderIds, mode);
+    const single = folderIds.length === 1 ? folders.find(f => f.id === folderIds[0]) ?? null : null;
     setMutationBusy(true); setError(''); setNotice('');
     try {
-      const result = await setPersonalActivityFolderItems(client, userId, {
-        eventIds: ids, folderId, expectedFolderRevision: target ? target.revision : null,
+      const result = await assignPersonalActivityFolderItems(client, userId, {
+        eventIds: ids,
+        folderIds,
+        mode,
+        expectedFolderRevisions: mode === 'set'
+          ? expectedRevisions
+          : (Object.keys(expectedRevisions).length > 0 ? expectedRevisions : null),
       });
-      setFolders(prev => applyActivityFolderAssignment(prev, result.eventIds, result.folderId, result.updatedFolderRevisions));
+      setFolders(prev => applyActivityFolderAssignmentItems(prev, result.items, result.updatedFolderRevisions));
       if (exitBatch) { setSelectedIds(new Set()); setBatchMode(false); }
-      setNotice(target
-        ? `已将 ${result.eventIds.length} 场活动归入「${target.name}」。`
-        : `已将 ${result.eventIds.length} 场活动移出文件夹。`);
+      const count = result.eventIds.length;
+      if (mode === 'set' && result.folderIds.length === 0) setNotice(`已将 ${count} 场活动移出所有文件夹。`);
+      else if (mode === 'add' && single) setNotice(`已为 ${count} 场活动添加文件夹「${single.name}」。`);
+      else if (mode === 'remove' && single) setNotice(`已将 ${count} 场活动移出「${single.name}」。`);
+      else if (single) setNotice(`已将 ${count} 场活动归入「${single.name}」。`);
+      else setNotice(`已更新 ${count} 场活动的文件夹归属。`);
     } catch (cause) {
       handleRpcError(cause, '活动归类尚未确认保存，请重试。');
     } finally {
@@ -206,13 +225,17 @@ export function PersonalEventsDirectory({
   const batchToolbar = batchMode ? (
     <DirectoryBatchToolbar
       allSelected={allSelected} selectableCount={visibleEventIds.length} selectedCount={validSelectedIds.size}
+      selectedEventIds={[...validSelectedIds]}
       canBatchFolders={permissions.canBatchFolders} canBatchLifecycle={false}
       hasFiledSelection={hasFiledSelection} manageableSelectedCount={0}
       folders={folders} tree={tree} busy={locked}
       onToggleSelectAll={toggleSelectAll}
-      onBatchAssign={folderId => { void assignEvents(folderId, [...validSelectedIds], true); }}
+      onBatchAssignFolders={(folderIds, mode) => {
+        void assignFoldersMulti(folderIds, mode, [...validSelectedIds], mode === 'set');
+      }}
+      onBatchAssign={folderId => { void assignFoldersMulti([folderId], 'set', [...validSelectedIds], true); }}
       onBatchCreateFolder={() => setFolderRequest({ mode: 'create', parentId: null, assignEventIds: [...validSelectedIds] })}
-      onBatchUnassign={() => { void assignEvents(null, [...validSelectedIds], true); }}
+      onBatchUnassign={() => { void assignFoldersMulti([], 'set', [...validSelectedIds], true); }}
       onExit={() => { setBatchMode(false); setSelectedIds(new Set()); }}
     />
   ) : undefined;
@@ -269,8 +292,9 @@ export function PersonalEventsDirectory({
         disabled={locked} batchMode={batchMode} selectedIds={validSelectedIds} selectableIds={selectableIds}
         onToggleSelect={toggleSelect} onVisibleIdsChange={handleVisibleIdsChange} batchToolbar={batchToolbar} notesByEventId={notes.notesByEventId}
         onOpenEvent={item => onEvent(item.teamId, item.id)} onOpenNote={openNote}
-        onAssignFolder={(folderId, ids) => assignEvents(folderId, ids)}
-        onUnassignFolder={ids => assignEvents(null, ids)} onRequestFolder={setFolderRequest}
+        onAssignFolders={(folderIds, mode, ids) => assignFoldersMulti(folderIds, mode, ids)}
+        onAssignFolder={(folderId, ids) => assignFoldersMulti([folderId], 'set', ids)}
+        onUnassignFolder={ids => assignFoldersMulti([], 'set', ids)} onRequestFolder={setFolderRequest}
         folderDialogOpen={Boolean(folderRequest)}
         emptyMessage={items.length === 0 ? '你尚未加入任何活动' : undefined}
         emptyHint={items.length === 0 ? '进入团队主页创建或加入活动后，会汇集在这里。' : undefined}

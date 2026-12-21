@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import {
   BellRing, BookmarkCheck, Clock, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
-  PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, Users, WifiOff, ZoomIn,
+  MessageCircle, PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, Users, WifiOff, ZoomIn,
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import { FIELD_OFFLINE_TOAST_BODY, FIELD_OFFLINE_TOAST_TITLE } from '../lib/field-offline-notice.ts';
@@ -148,6 +148,13 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
     <SectionCard title="地图与标记" icon={<MapPinned size={CARD_ICON} />}>
       <PillToggle icon={<ZoomIn size={ROW_ICON} />} label="显示地图缩放按钮（＋／－）" checked={preferences.map.showZoomButtons}
         onChange={showZoomButtons => onChange(v => ({ ...v, map: { ...v.map, showZoomButtons } }))} />
+      <PillToggle
+        icon={<MessageCircle size={ROW_ICON} />}
+        label="切换地图时自动切换聊天室"
+        description="开启后切换展厅或活动日会自动切至对应聊天室；关闭后保持当前手动选择"
+        checked={preferences.autoFollowMapChatRoom}
+        onChange={autoFollowMapChatRoom => onChange(v => ({ ...v, autoFollowMapChatRoom }))}
+      />
       <DrillRow id="map-display" icon={<MapIcon size={ROW_ICON} />} title="地图显示与手势" summary={mapDisplaySummary}
         onClick={opener => onOpenSubpage('map-display', opener)} />
       <DrillRow id="map-highlights" icon={<Palette size={ROW_ICON} />} title="高亮颜色与优先级"

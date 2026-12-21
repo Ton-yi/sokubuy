@@ -9,6 +9,7 @@ import {
 } from '../lib/customer-portal.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/index.ts';
+import { usePortalMessages } from '../i18n/portal.ts';
 import './portal-demand-images.css';
 
 export type SignedDemandImageEntry = { url: string; expiresAtMs: number };
@@ -24,7 +25,7 @@ type SignedImageProps = {
 };
 
 export function PortalDemandImages({ images, signedUrls, failedPaths, onImageError, onRetry, onPreview, onRemove,
-  disabled, labelPrefix = '需求附图' }: {
+  disabled, labelPrefix }: {
   images: readonly string[];
   signedUrls: SignedImageProps['signedUrls'];
   failedPaths?: ReadonlySet<string>;
@@ -35,24 +36,26 @@ export function PortalDemandImages({ images, signedUrls, failedPaths, onImageErr
   disabled?: boolean;
   labelPrefix?: string;
 }) {
+  const { t } = usePortalMessages();
+  const prefix = labelPrefix ?? t('fieldDemandImages');
   if (!images.length) return null;
   return <div className="portal-demand-images">
     {images.map((path, i) => {
       const entry = signedUrls.get(path);
-      const label = `${labelPrefix} ${i + 1}`;
+      const label = `${prefix} ${i + 1}`;
       return <div className="portal-demand-images__tile" key={path}>
         {failedPaths?.has(path) ? <button type="button" className="portal-demand-images__fallback"
-          aria-label={`重新载入${label}`} title="图片载入失败，点击重试" onClick={() => onRetry?.(path)}>
-          <ImageOff size={16} aria-hidden="true" /><span>重试</span>
+          aria-label={t('imageRetryAria', { label })} title={t('imageRetryTitle')} onClick={() => onRetry?.(path)}>
+          <ImageOff size={16} aria-hidden="true" /><span>{t('imageRetryBtn')}</span>
         </button> : entry ? <button type="button" className="portal-demand-images__thumb"
-          aria-label={`预览${label}`} onClick={() => onPreview?.(i)}>
+          aria-label={t('imagePreviewAria', { label })} onClick={() => onPreview?.(i)}>
           <img src={entry.url} alt={label} loading="lazy" decoding="async" referrerPolicy="no-referrer"
             onError={() => onImageError?.(path)} />
-        </button> : <button type="button" className="portal-demand-images__placeholder" aria-label={`正在载入${label}`} disabled>
+        </button> : <button type="button" className="portal-demand-images__placeholder" aria-label={t('imageLoadingAria', { label })} disabled>
           <ImageIcon size={18} aria-hidden="true" />
         </button>}
-        {onRemove && <button type="button" className="portal-demand-images__remove" aria-label={`移除${label}`}
-          title={`移除${label}`} disabled={disabled} onClick={() => onRemove(path)}><X size={13} aria-hidden="true" /></button>}
+        {onRemove && <button type="button" className="portal-demand-images__remove" aria-label={t('imageRemoveAria', { label })}
+          title={t('imageRemoveAria', { label })} disabled={disabled} onClick={() => onRemove(path)}><X size={13} aria-hidden="true" /></button>}
       </div>;
     })}
   </div>;
@@ -62,13 +65,14 @@ export function PortalRowImageStrip({ items, signedUrls, failedPaths, onImageErr
   items: readonly PortalImagePreviewItem[];
   onOpenPreview: (items: readonly PortalImagePreviewItem[], index: number) => void;
 }) {
+  const { t } = usePortalMessages();
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   if (!items.length) return null;
-  return <div className="portal-row-thumbs" data-stop-row role="group" aria-label="需求附图预览">
+  return <div className="portal-row-thumbs" data-stop-row role="group" aria-label={t('imageStripAria')}>
     {items.slice(0, 3).map((item, index) => {
       const failed = item.kind === 'external' ? broken.has(item.url) : failedPaths.has(item.path);
       const url = item.kind === 'external' ? item.url : signedUrls.get(item.path)?.url;
-      return <button key={item.key} type="button" aria-label={`预览${item.alt}`} data-loading={!failed && !url || undefined}
+      return <button key={item.key} type="button" aria-label={t('imagePreviewAria', { label: item.alt })} data-loading={!failed && !url || undefined}
         onClick={e => { e.stopPropagation(); onOpenPreview(items, index); }}>
         {failed ? <ImageOff size={14} aria-hidden="true" /> : url
           ? <img src={url} alt={item.alt} loading="lazy" decoding="async" referrerPolicy="no-referrer"
@@ -77,7 +81,7 @@ export function PortalRowImageStrip({ items, signedUrls, failedPaths, onImageErr
       </button>;
     })}
     {items.length > 3 && <button className="portal-row-thumbs__count ui-num" type="button"
-      aria-label={`预览其余 ${items.length - 3} 张图片`}
+      aria-label={t('imageMoreAria', { count: items.length - 3 })}
       onClick={e => { e.stopPropagation(); onOpenPreview(items, 3); }}>+{items.length - 3}</button>}
   </div>;
 }
@@ -92,6 +96,7 @@ export function PortalImageLightbox({ open, title, items, index, signedUrls, fai
   onIndexChange: (index: number) => void;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = usePortalMessages();
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     if (!open) setBroken(new Set());
@@ -113,7 +118,7 @@ export function PortalImageLightbox({ open, title, items, index, signedUrls, fai
     });
   }
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent scene="crisp" size="lg" showClose closeLabel="关闭图片预览" className="portal-lightbox" onKeyDown={e => {
+    <DialogContent scene="crisp" size="lg" showClose closeLabel={t('lightboxCloseAria')} className="portal-lightbox" onKeyDown={e => {
       if (!open || items.length < 2 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
       e.preventDefault();
       step(e.key === 'ArrowLeft' ? -1 : 1);
@@ -126,18 +131,18 @@ export function PortalImageLightbox({ open, title, items, index, signedUrls, fai
       <DialogBody>
         <div className="portal-lightbox__stage">
           {failed ? <div className="portal-lightbox__status">
-            <ImageOff size={24} aria-hidden="true" /><span>图片载入失败</span>
-            <Button variant="secondary" size="sm" scene="crisp" onClick={retry}>重试</Button>
+            <ImageOff size={24} aria-hidden="true" /><span>{t('lightboxLoadFailed')}</span>
+            <Button variant="secondary" size="sm" scene="crisp" onClick={retry}>{t('imageRetryBtn')}</Button>
           </div> : currentUrl ? <img key={current.key} src={currentUrl} alt={current.alt} referrerPolicy="no-referrer"
             onError={() => current.kind === 'external' ? setBroken(prev => new Set(prev).add(current.url)) : onImageError(current.path)} />
             : <div className="portal-lightbox__status" role="status" data-loading>
-              <ImageIcon size={24} aria-hidden="true" /><span>正在载入图片…</span>
+              <ImageIcon size={24} aria-hidden="true" /><span>{t('lightboxLoading')}</span>
             </div>}
           {items.length > 1 && <>
-            <button type="button" className="portal-lightbox__prev" aria-label="上一张图片" onClick={() => step(-1)}>
+            <button type="button" className="portal-lightbox__prev" aria-label={t('lightboxPrevAria')} onClick={() => step(-1)}>
               <ChevronLeft size={18} aria-hidden="true" />
             </button>
-            <button type="button" className="portal-lightbox__next" aria-label="下一张图片" onClick={() => step(1)}>
+            <button type="button" className="portal-lightbox__next" aria-label={t('lightboxNextAria')} onClick={() => step(1)}>
               <ChevronRight size={18} aria-hidden="true" />
             </button>
           </>}
@@ -145,8 +150,8 @@ export function PortalImageLightbox({ open, title, items, index, signedUrls, fai
       </DialogBody>
       <DialogFooter>
         {currentUrl && <a className="portal-lightbox__original" href={currentUrl} target="_blank" rel="noopener noreferrer"
-          referrerPolicy="no-referrer">在新窗口打开原图<ExternalLink size={13} aria-hidden="true" /></a>}
-        <Button variant="secondary" size="sm" scene="crisp" onClick={() => onOpenChange(false)}>关闭</Button>
+          referrerPolicy="no-referrer">{t('lightboxOpenOriginal')}<ExternalLink size={13} aria-hidden="true" /></a>}
+        <Button variant="secondary" size="sm" scene="crisp" onClick={() => onOpenChange(false)}>{t('lightboxCloseBtn')}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;
@@ -174,6 +179,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
   disabled?: boolean;
   multiProductHint?: boolean;
 }) {
+  const { t } = usePortalMessages();
   const picker = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(false);
   const imagesRef = useRef(images);
@@ -208,11 +214,11 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
     if (!files.length || disabled || uploadControllerRef.current) return;
     const remaining = CUSTOMER_PORTAL_MAX_DEMAND_IMAGES - imagesRef.current.length;
     if (remaining <= 0) {
-      setUploadError(`最多可附 ${CUSTOMER_PORTAL_MAX_DEMAND_IMAGES} 张需求附图。`);
+      setUploadError(t('uploadMaxReached', { max: CUSTOMER_PORTAL_MAX_DEMAND_IMAGES }));
       return;
     }
     if (files.length > remaining) {
-      setUploadError(`最多可附 ${CUSTOMER_PORTAL_MAX_DEMAND_IMAGES} 张需求附图，本次还可添加 ${remaining} 张。`);
+      setUploadError(t('uploadMaxRemaining', { max: CUSTOMER_PORTAL_MAX_DEMAND_IMAGES, remaining }));
       return;
     }
     const controller = new AbortController();
@@ -223,7 +229,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
     try {
       for (const file of files) {
         if (controller.signal.aborted) break;
-        setUploadingName(file.name || '需求附图');
+        setUploadingName(file.name || t('uploadDefaultName'));
         let timedOut = false;
         const timer = window.setTimeout(() => {
           if (controller.signal.aborted) return;
@@ -240,7 +246,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
           onImagesChange(prev => prev.includes(result.path) ? prev : [...prev, result.path]);
         } catch (cause) {
           if (controller.signal.aborted) break;
-          const msg = reportError(cause) || '上传失败，请重试。';
+          const msg = reportError(cause) || t('uploadFailedFallback');
           if (cause instanceof CustomerPortalQuotaError || cause instanceof CustomerPortalAccessError
             || cause instanceof CustomerPortalReadOnlyError || cause instanceof CustomerPortalLockedError
             || cause instanceof CustomerPortalPolicyError) {
@@ -250,7 +256,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
           errors.push(file.name ? `${file.name}：${msg}` : msg);
         } finally {
           window.clearTimeout(timer);
-          if (timedOut && mountedRef.current) errors.push('上传超时，请检查网络后重试。');
+          if (timedOut && mountedRef.current) errors.push(t('uploadTimeout'));
         }
       }
     } finally {
@@ -276,8 +282,8 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
 
   const inputEvents = imageInputEvents(files => { void handleFiles(files); }, uploadDisabled);
   const filePicker = <>
-    <button type="button" className="customer-portal-detail__note-upload" aria-label="上传需求附图"
-      title="上传需求附图（支持点击选择、粘贴或拖入）" disabled={uploadDisabled || full} onClick={() => picker.current?.click()}>
+    <button type="button" className="customer-portal-detail__note-upload" aria-label={t('uploadBtnAria')}
+      title={t('uploadBtnTitle')} disabled={uploadDisabled || full} onClick={() => picker.current?.click()}>
       <ImagePlus size={15} aria-hidden="true" />
     </button>
     <input ref={picker} type="file" accept={CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT} multiple hidden
@@ -289,14 +295,14 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
   </>;
   return <div className="customer-portal-detail__field">
     {showNote ? <>
-      <label htmlFor={`${idPrefix}-note`}>备注{noteRequired && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}</label>
+      <label htmlFor={`${idPrefix}-note`}>{t('fieldNote')}{noteRequired && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}</label>
       <div className="customer-portal-detail__note-input" {...inputEvents}>
         <textarea id={`${idPrefix}-note`} value={noteValue} maxLength={2000} rows={3} disabled={disabled}
           required={noteRequired} placeholder={notePlaceholder} onChange={e => onNoteChange(e.currentTarget.value)} />
         {filePicker}
       </div>
     </> : <>
-      <span id={`${idPrefix}-images-label`}>需求附图</span>
+      <span id={`${idPrefix}-images-label`}>{t('fieldDemandImages')}</span>
       <div className="customer-portal-detail__image-dropzone" role="group" aria-labelledby={`${idPrefix}-images-label`}
         tabIndex={uploadDisabled ? -1 : 0} data-disabled={uploadDisabled || undefined} {...inputEvents}
         onClick={e => {
@@ -308,15 +314,15 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
             picker.current?.click();
           }
         }}>
-        <span className="customer-portal-detail__image-dropzone-text">{full ? `已附满 ${CUSTOMER_PORTAL_MAX_DEMAND_IMAGES} 张需求附图` : '点击选择、粘贴或拖入图片加入需求附图'}</span>
+        <span className="customer-portal-detail__image-dropzone-text">{full ? t('uploadDropzoneFull', { max: CUSTOMER_PORTAL_MAX_DEMAND_IMAGES }) : t('uploadDropzoneEmpty')}</span>
         {filePicker}
       </div>
     </>}
     <small className="customer-portal-detail__hint ui-num"><ImageHdToggle scene="crisp" mode="next" pressed={hdImages}
-      onPressedChange={setHdImages} disabled={uploadDisabled || full} /> 已附 {images.length} / {CUSTOMER_PORTAL_MAX_DEMAND_IMAGES} 张</small>
-    {multiProductHint && <small className="customer-portal-detail__hint">附上的图片会同步附带到本次提交的各项商品，提交后也可逐项调整。</small>}
-    {uploadingName && <div className="portal-demand-upload-chip" role="status"><span>正在上传 {uploadingName}…</span>
-      <button type="button" className="portal-demand-upload-chip__cancel" onClick={cancelUpload}>取消</button>
+      onPressedChange={setHdImages} disabled={uploadDisabled || full} /> {t('uploadCountLabel', { count: images.length, max: CUSTOMER_PORTAL_MAX_DEMAND_IMAGES })}</small>
+    {multiProductHint && <small className="customer-portal-detail__hint">{t('uploadMultiProductHint')}</small>}
+    {uploadingName && <div className="portal-demand-upload-chip" role="status"><span>{t('uploadProgress', { name: uploadingName })}</span>
+      <button type="button" className="portal-demand-upload-chip__cancel" onClick={cancelUpload}>{t('cancelBtn')}</button>
     </div>}
     {uploadError && <p className="customer-portal-detail__error" role="alert">{uploadError}</p>}
     <PortalDemandImages images={images} signedUrls={signedUrls} failedPaths={failedPaths} onImageError={onImageError}

@@ -34,6 +34,7 @@ import type {
   CustomerPortalCustomerIdentity,
   CustomerPortalRecoveryPinStatus,
 } from '../lib/customer-portal-intake.ts';
+import { usePortalMessages } from '../i18n/portal.ts';
 
 import './customer-portal-intake.css';
 
@@ -81,6 +82,7 @@ export function PortalIntakeWelcomeBanner({
   recoveryPin,
   onOpenPinDialog,
 }: PortalIntakeWelcomeBannerProps) {
+  const { t } = usePortalMessages();
   const [visible, setVisible] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
@@ -114,13 +116,13 @@ export function PortalIntakeWelcomeBanner({
   if (recoveryPin?.enabled) return null;
 
   return (
-    <section className="cpi-welcome-banner" role="status" aria-label="欢迎提示">
+    <section className="cpi-welcome-banner" role="status" aria-label={t('welcomeAria')}>
       <h2 className="cpi-welcome-banner__title">
         <Sparkles size={16} aria-hidden="true" />
-        欢迎您，已成功领取专属链接
+        {t('welcomeTitle')}
       </h2>
       <p className="cpi-welcome-banner__body">
-        请立即复制并收藏下面的专属链接；也可一键设置 6 位数字跨装置找回码，方便换手机或清除缓存时在原公开招单页快速找回。
+        {t('welcomeBody')}
       </p>
       <div className="cpi-welcome-banner__actions">
         <button
@@ -132,12 +134,12 @@ export function PortalIntakeWelcomeBanner({
           {copied ? (
             <>
               <Check size={14} aria-hidden="true" />
-              已复制
+              {t('intakeCopied')}
             </>
           ) : (
             <>
               <Copy size={14} aria-hidden="true" />
-              复制当前专属链接
+              {t('welcomeCopyBtn')}
             </>
           )}
         </button>
@@ -147,7 +149,7 @@ export function PortalIntakeWelcomeBanner({
           onClick={onOpenPinDialog}
         >
           <KeyRound size={14} aria-hidden="true" />
-          设置 6 位跨装置找回码
+          {t('welcomeSetPinBtn')}
         </button>
         <button
           type="button"
@@ -155,7 +157,7 @@ export function PortalIntakeWelcomeBanner({
           onClick={handleDismiss}
         >
           <X size={14} aria-hidden="true" />
-          我知道了
+          {t('welcomeDismissBtn')}
         </button>
       </div>
     </section>
@@ -185,6 +187,7 @@ export function PortalIdentityPinDialog({
   initialSection,
   onUpdated,
 }: PortalIdentityPinDialogProps) {
+  const { t } = usePortalMessages();
   const canEditIdentity = identity ? identity.canEditIdentity !== false : false;
 
   const [baseName, setBaseName] = useState<string>('');
@@ -227,10 +230,10 @@ export function PortalIdentityPinDialog({
   }, [open, token, identity]);
 
   const pinStatusText = useMemo(() => {
-    if (!recoveryPin) return '未设置';
-    if (recoveryPin.locked) return '自助找回已因多次试错锁定（重设即可解锁）';
-    return recoveryPin.enabled ? '已设置' : '未设置';
-  }, [recoveryPin]);
+    if (!recoveryPin) return t('pinStatusUnset');
+    if (recoveryPin.locked) return t('pinStatusLocked');
+    return recoveryPin.enabled ? t('pinStatusSet') : t('pinStatusUnset');
+  }, [recoveryPin, t]);
 
   const pinStatusTone: 'ok' | 'warn' | 'muted' = useMemo(() => {
     if (!recoveryPin) return 'muted';
@@ -242,7 +245,7 @@ export function PortalIdentityPinDialog({
     if (!canEditIdentity) return;
     const trimmed = baseName.trim();
     if (!trimmed) {
-      setIdentityError('请输入 1 至 200 个字符的客户名称。');
+      setIdentityError(t('identityErrNameLength'));
       return;
     }
     const suffix = nameSuffix.trim() || null;
@@ -269,20 +272,20 @@ export function PortalIdentityPinDialog({
       onUpdated();
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      const message = err instanceof Error ? err.message : '更新客户名称或尾码失败，请重试。';
+      const message = err instanceof Error ? err.message : t('identityErrUpdateFallback');
       setIdentityError(message);
     } finally {
       if (!ctrl.signal.aborted) setIdentitySaving(false);
     }
-  }, [baseName, canEditIdentity, nameSuffix, onUpdated, token]);
+  }, [baseName, canEditIdentity, nameSuffix, onUpdated, t, token]);
 
   const handlePinSave = useCallback(async () => {
     if (!/^[0-9]{6}$/.test(pinValue)) {
-      setPinError('请输入 6 位数字找回码。');
+      setPinError(t('intakeErrPinFormat'));
       return;
     }
     if (pinValue !== pinConfirm) {
-      setPinError('两次输入的 6 位找回码不一致，请核对后重试。');
+      setPinError(t('pinErrMismatch'));
       return;
     }
     const payloadKey = `set:${pinValue}`;
@@ -305,12 +308,12 @@ export function PortalIdentityPinDialog({
       onUpdated();
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      const message = err instanceof Error ? err.message : '保存 6 位找回码失败，请重试。';
+      const message = err instanceof Error ? err.message : t('intakeErrPinSaveFallback');
       setPinError(message);
     } finally {
       if (!ctrl.signal.aborted) setPinSaving(false);
     }
-  }, [onUpdated, pinConfirm, pinValue, token]);
+  }, [onUpdated, pinConfirm, pinValue, t, token]);
 
   const handlePinClear = useCallback(async () => {
     const payloadKey = 'clear';
@@ -331,12 +334,12 @@ export function PortalIdentityPinDialog({
       onUpdated();
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      const message = err instanceof Error ? err.message : '关闭 6 位找回码失败，请重试。';
+      const message = err instanceof Error ? err.message : t('pinErrClearFallback');
       setPinError(message);
     } finally {
       if (!ctrl.signal.aborted) setPinClearing(false);
     }
-  }, [onUpdated, token]);
+  }, [onUpdated, t, token]);
 
   const handleCopy = useCallback(async () => {
     if (!portalUrl) return;
@@ -351,24 +354,24 @@ export function PortalIdentityPinDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent scrollable size="md" className="cpi-sheet-dialog" closeLabel="关闭客户身份与找回码">
+      <DialogContent scrollable size="md" className="cpi-sheet-dialog" closeLabel={t('identityDialogCloseAria')}>
         <DialogCompactHeader className="cpi-sheet-dialog__header">
-          <DialogTitle>客户身份与跨装置找回码</DialogTitle>
+          <DialogTitle>{t('identityDialogTitle')}</DialogTitle>
           <DialogDescription className="cpi-sheet-dialog__description">
-            您可以在此调整在本活动中的客户名称与同名尾码，或设置 6 位数字找回码，便于换装置后快速找回本页。
+            {t('identityDialogDesc')}
           </DialogDescription>
         </DialogCompactHeader>
 
         <DialogScrollBody className="cpi-sheet-dialog__body">
           <div className="cpi-sheet">
-            <section className="cpi-sheet__section" aria-label="客户名称与同名尾码">
+            <section className="cpi-sheet__section" aria-label={t('identitySectionTitle')}>
                 <h3 className="cpi-sheet__heading">
                   <UserCheck size={16} aria-hidden="true" />
-                  客户名称与同名尾码
+                  {t('identitySectionTitle')}
                 </h3>
                 {identity ? (
                   <div className="cpi-sheet__row">
-                    <span className="cpi-sheet__note">当前显示名称</span>
+                    <span className="cpi-sheet__note">{t('identityCurrentDisplayName')}</span>
                     <span className="cpi-current-name">{identity.displayName}</span>
                   </div>
                 ) : null}
@@ -377,9 +380,9 @@ export function PortalIdentityPinDialog({
                   <div className="cpi-alert cpi-alert--info" role="status">
                     <Tag size={16} aria-hidden="true" className="cpi-alert__icon" />
                     <div className="cpi-alert__body">
-                      当前活动存在同名客户，系统已附加尾码
+                      {t('identityCollisionPrefix')}
                       <strong> #{identity.nameSuffix}</strong>
-                      {' '}以区分。您可自定义尾码，或修改客户名以消除尾码。
+                      {t('identityCollisionSuffix')}
                     </div>
                   </div>
                 ) : null}
@@ -387,12 +390,12 @@ export function PortalIdentityPinDialog({
                 {!canEditIdentity ? (
                   <div className="cpi-alert cpi-alert--warn" role="status">
                     <Lock size={16} aria-hidden="true" className="cpi-alert__icon" />
-                    <div className="cpi-alert__body">活动已结束或已结算，暂不可修改客户名称或尾码。</div>
+                    <div className="cpi-alert__body">{t('identityEditLockedNote')}</div>
                   </div>
                 ) : null}
 
                 <div className="cpi-field">
-                  <label htmlFor="cpi-identity-basename" className="cpi-field__label">客户名称</label>
+                  <label htmlFor="cpi-identity-basename" className="cpi-field__label">{t('intakeCustomerNameLabel')}</label>
                   <input
                     id="cpi-identity-basename"
                     className="cpi-input"
@@ -406,7 +409,7 @@ export function PortalIdentityPinDialog({
                 </div>
 
                 <div className="cpi-field">
-                  <label htmlFor="cpi-identity-suffix" className="cpi-field__label">同名尾码（可选）</label>
+                  <label htmlFor="cpi-identity-suffix" className="cpi-field__label">{t('identitySuffixLabel')}</label>
                   <div className="cpi-input-group">
                     <span className="cpi-input-group__prefix" aria-hidden="true">#</span>
                     <input
@@ -416,13 +419,13 @@ export function PortalIdentityPinDialog({
                       value={nameSuffix}
                       onChange={e => setNameSuffix(e.currentTarget.value)}
                       maxLength={16}
-                      placeholder="1-16 字符，不含 #"
+                      placeholder={t('identitySuffixPlaceholder')}
                       disabled={!canEditIdentity || identitySaving}
                       autoComplete="off"
                     />
                   </div>
                   <span className="cpi-field__hint">
-                    留空将保留当前尾码。如要消除同名尾码，请直接修改上方的客户名称。
+                    {t('identitySuffixHint')}
                   </span>
                 </div>
 
@@ -436,7 +439,7 @@ export function PortalIdentityPinDialog({
                 {identitySaved ? (
                   <div className="cpi-alert cpi-alert--ok" role="status">
                     <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
-                    <div className="cpi-alert__body">客户名称已更新。</div>
+                    <div className="cpi-alert__body">{t('identitySavedNote')}</div>
                   </div>
                 ) : null}
 
@@ -447,20 +450,20 @@ export function PortalIdentityPinDialog({
                     onClick={handleIdentitySave}
                     disabled={!canEditIdentity || identitySaving}
                   >
-                    {identitySaving ? '保存中…' : '保存名称与尾码'}
+                    {identitySaving ? t('intakeSaving') : t('identitySaveBtn')}
                   </button>
                 </div>
               </section>
 
-            <section className="cpi-sheet__section" aria-label={recoveryPin?.fromPublicIntake ? '跨装置 6 位找回码' : '我的专属链接'}>
+            <section className="cpi-sheet__section" aria-label={recoveryPin?.fromPublicIntake ? t('pinSectionTitleIntake') : t('pinSectionTitleDirect')}>
               <h3 className="cpi-sheet__heading">
                 <KeyRound size={16} aria-hidden="true" />
-                {recoveryPin?.fromPublicIntake ? '跨装置 6 位找回码' : '我的专属链接'}
+                {recoveryPin?.fromPublicIntake ? t('pinSectionTitleIntake') : t('pinSectionTitleDirect')}
               </h3>
 
               {recoveryPin?.fromPublicIntake ? (
                 <div className="cpi-sheet__row">
-                  <span className="cpi-sheet__note">当前状态</span>
+                  <span className="cpi-sheet__note">{t('pinCurrentStatusLabel')}</span>
                   <span
                     className={`cpi-pill ${
                       pinStatusTone === 'ok'
@@ -478,8 +481,8 @@ export function PortalIdentityPinDialog({
               ) : null}
 
               <div className="cpi-field">
-                <label className="cpi-field__label">您的专属链接</label>
-                <div className="cpi-url-box" aria-label="专属链接 URL">
+                <label className="cpi-field__label">{t('intakeYourLinkLabel')}</label>
+                <div className="cpi-url-box" aria-label={t('intakeLinkUrlAria')}>
                   <span className="cpi-url-box__text">{portalUrl || '—'}</span>
                 </div>
                 <div className="cpi-card__actions">
@@ -492,19 +495,19 @@ export function PortalIdentityPinDialog({
                     {copied ? (
                       <>
                         <Check size={14} aria-hidden="true" />
-                        已复制
+                        {t('intakeCopied')}
                       </>
                     ) : (
                       <>
                         <Copy size={14} aria-hidden="true" />
-                        复制专属链接
+                        {t('intakeCopyLink')}
                       </>
                     )}
                   </button>
                 </div>
                 {!recoveryPin?.fromPublicIntake ? (
                   <span className="cpi-field__hint">
-                    此链接由主办团队直接生成，若不慎遗失请联系主办团队重新发送。
+                    {t('pinDirectLinkHint')}
                   </span>
                 ) : null}
               </div>
@@ -512,7 +515,7 @@ export function PortalIdentityPinDialog({
               {recoveryPin?.fromPublicIntake ? (
                 <>
                   <div className="cpi-field">
-                    <label htmlFor="cpi-dialog-pin" className="cpi-field__label">设置 6 位数字找回码</label>
+                    <label htmlFor="cpi-dialog-pin" className="cpi-field__label">{t('pinDialogInputLabel')}</label>
                     <input
                       id="cpi-dialog-pin"
                       className="cpi-input cpi-input--pin"
@@ -530,7 +533,7 @@ export function PortalIdentityPinDialog({
                   </div>
 
                   <div className="cpi-field">
-                    <label htmlFor="cpi-dialog-pin-confirm" className="cpi-field__label">再次输入 6 位找回码</label>
+                    <label htmlFor="cpi-dialog-pin-confirm" className="cpi-field__label">{t('pinDialogConfirmLabel')}</label>
                     <input
                       id="cpi-dialog-pin-confirm"
                       className="cpi-input cpi-input--pin"
@@ -545,7 +548,7 @@ export function PortalIdentityPinDialog({
                       disabled={pinSaving}
                     />
                     <span className="cpi-field__hint">
-                      设置后，换手机或清除缓存时可在原公开招单链接中凭「客户名 + 6 位找回码」找回本页；不设置仍可继续正常使用。
+                      {t('pinDialogHint')}
                     </span>
                   </div>
 
@@ -559,7 +562,7 @@ export function PortalIdentityPinDialog({
                   {pinSaved ? (
                     <div className="cpi-alert cpi-alert--ok" role="status">
                       <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
-                      <div className="cpi-alert__body">6 位找回码设置已更新。</div>
+                      <div className="cpi-alert__body">{t('pinDialogSavedNote')}</div>
                     </div>
                   ) : null}
 
@@ -570,7 +573,7 @@ export function PortalIdentityPinDialog({
                       onClick={handlePinSave}
                       disabled={pinSaving || pinValue.length !== 6 || pinConfirm.length !== 6}
                     >
-                      {pinSaving ? '保存中…' : recoveryPin?.enabled ? '更新 6 位找回码' : '保存 6 位找回码'}
+                      {pinSaving ? t('intakeSaving') : recoveryPin?.enabled ? t('pinDialogUpdateBtn') : t('intakeSavePinBtn')}
                     </button>
                     {recoveryPin?.enabled ? (
                       <button
@@ -580,7 +583,7 @@ export function PortalIdentityPinDialog({
                         disabled={pinClearing}
                       >
                         <RotateCcw size={14} aria-hidden="true" />
-                        {pinClearing ? '处理中…' : '关闭并清除找回码'}
+                        {pinClearing ? t('pinDialogClearBusy') : t('pinDialogClearBtn')}
                       </button>
                     ) : null}
                   </div>
@@ -592,7 +595,7 @@ export function PortalIdentityPinDialog({
 
         <DialogStickyFooter className="cpi-sheet-dialog__footer">
           <Button onClick={() => onOpenChange(false)}>
-            完成
+            {t('pinDialogDoneBtn')}
           </Button>
         </DialogStickyFooter>
       </DialogContent>

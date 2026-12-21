@@ -419,6 +419,7 @@ export const chatRoomKindLabels: Record<CustomerPortalChatRoomOption['kind'], st
   main: '主聊天室',
   day: '活动日',
   venue: '场馆聊天室',
+  custom: '展厅 / 自定义聊天室',
 };
 
 export function displayCustomerName(name: string | null | undefined): string {

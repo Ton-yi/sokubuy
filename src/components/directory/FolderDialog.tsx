@@ -262,7 +262,7 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
               <strong>{folder.name}</strong>
               <span className="dir-num">{folder.eventIds.length} 场</span>
             </p>
-            <p className="dir-dialog-hint">仅移除文件夹本身，活动会回到未分类，不会删除活动。</p>
+            <p className="dir-dialog-hint">仅移除文件夹本身，不会删除活动；不再归属其他文件夹的活动会回到未分类。</p>
             {errorFor('server')}
           </div>
         </DialogScrollBody>

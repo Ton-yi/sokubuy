@@ -10,7 +10,12 @@ import {
   type ActivityFolderTone,
 } from './activity-folder-meta.ts';
 import {
+  ActivityFolderLimitError,
+  buildEventFolderIdsMap,
+  MAX_FOLDERS_PER_EVENT,
   sortActivityFolders,
+  type ActivityFolderAssignedItem,
+  type ActivityFolderAssignMode,
   type PersonalActivityFolder,
   type PersonalActivityFoldersSnapshot,
   type TeamActivityFolder,
@@ -142,6 +147,63 @@ export function parsePersonalActivityFolder(value: unknown): PersonalActivityFol
   };
 }
 
+const PG_INT4_MAX = 2_147_483_647;
+
+export const isPositiveInt32 = (value: unknown): value is number =>
+  isPositiveInt(value) && value <= PG_INT4_MAX;
+
+export const isAssignMode = (value: unknown): value is ActivityFolderAssignMode =>
+  value === 'set' || value === 'add' || value === 'remove';
+
+function parseSnapshotMultiFolderMeta(
+  row: Record<string, unknown>,
+  sortedFolders: readonly { id: string; eventIds: string[]; sortOrder: number; createdAt: string }[],
+  knownFolderIds: ReadonlySet<string>,
+  fail: () => never,
+): { maxFoldersPerEvent: number; eventFolderIds: Record<string, string[]> } {
+  let maxFoldersPerEvent = MAX_FOLDERS_PER_EVENT;
+  if (row.maxFoldersPerEvent !== undefined) {
+    if (!isPositiveInt(row.maxFoldersPerEvent) || row.maxFoldersPerEvent > MAX_FOLDERS_PER_EVENT) return fail();
+    maxFoldersPerEvent = row.maxFoldersPerEvent;
+  }
+
+  const derived = buildEventFolderIdsMap(sortedFolders);
+  for (const folderList of Object.values(derived)) {
+    if (folderList.length > maxFoldersPerEvent) return fail();
+  }
+
+  if (row.eventFolderIds === undefined) {
+    return { maxFoldersPerEvent, eventFolderIds: derived };
+  }
+  if (!row.eventFolderIds || typeof row.eventFolderIds !== 'object' || Array.isArray(row.eventFolderIds)) {
+    return fail();
+  }
+  const parsedMap: Record<string, string[]> = {};
+  for (const [rawEventId, rawFolderIds] of Object.entries(row.eventFolderIds as Record<string, unknown>)) {
+    if (!isAccountId(rawEventId)) return fail();
+    const canonicalEventId = rawEventId.toLowerCase();
+    if (Object.hasOwn(parsedMap, canonicalEventId)) return fail();
+    const folderIds = parseEventIdArray(rawFolderIds, fail);
+    if (folderIds.length === 0 || folderIds.length > maxFoldersPerEvent) return fail();
+    for (const fid of folderIds) {
+      if (!knownFolderIds.has(fid)) return fail();
+    }
+    parsedMap[canonicalEventId] = folderIds;
+  }
+
+  const derivedKeys = Object.keys(derived);
+  const parsedKeys = Object.keys(parsedMap);
+  if (derivedKeys.length !== parsedKeys.length) return fail();
+  for (const eid of derivedKeys) {
+    const expected = derived[eid];
+    const actual = parsedMap[eid];
+    if (!actual || actual.length !== expected.length || actual.some((fid, idx) => fid !== expected[idx])) {
+      return fail();
+    }
+  }
+  return { maxFoldersPerEvent, eventFolderIds: parsedMap };
+}
+
 export function parseTeamActivityFolders(value: unknown, teamId: string): TeamActivityFoldersSnapshot {
   const fail = (): never => { throw new Error('团队文件夹列表无法核对，请刷新后重试。'); };
   if (!isAccountId(teamId) || !value || typeof value !== 'object' || Array.isArray(value)) return fail();
@@ -156,19 +218,16 @@ export function parseTeamActivityFolders(value: unknown, teamId: string): TeamAc
     return fail();
   }
   const seenFolders = new Set<string>();
-  const seenEvents = new Set<string>();
   const folders: TeamActivityFolder[] = [];
   for (const item of row.folders) {
     const parsed = parseTeamActivityFolder(item, canonicalTeamId);
     if (seenFolders.has(parsed.id)) return fail();
     seenFolders.add(parsed.id);
-    for (const eventId of parsed.eventIds) {
-      if (seenEvents.has(eventId)) return fail();
-      seenEvents.add(eventId);
-    }
     folders.push(parsed);
   }
-  return { teamId: canonicalTeamId, canManage: row.canManage, folders: sortActivityFolders(folders) };
+  const sorted = sortActivityFolders(folders);
+  const { maxFoldersPerEvent, eventFolderIds } = parseSnapshotMultiFolderMeta(row, sorted, seenFolders, fail);
+  return { teamId: canonicalTeamId, canManage: row.canManage, folders: sorted, maxFoldersPerEvent, eventFolderIds };
 }
 
 export function parsePersonalActivityFolders(value: unknown): PersonalActivityFoldersSnapshot {
@@ -177,16 +236,11 @@ export function parsePersonalActivityFolders(value: unknown): PersonalActivityFo
   const row = value as Record<string, unknown>;
   if (!Array.isArray(row.folders)) return fail();
   const seenFolders = new Set<string>();
-  const seenEvents = new Set<string>();
   const folders: PersonalActivityFolder[] = [];
   for (const item of row.folders) {
     const parsed = parsePersonalActivityFolder(item);
     if (seenFolders.has(parsed.id)) return fail();
     seenFolders.add(parsed.id);
-    for (const eventId of parsed.eventIds) {
-      if (seenEvents.has(eventId)) return fail();
-      seenEvents.add(eventId);
-    }
     folders.push(parsed);
   }
   // Validate complete personal folder hierarchy: parent existence, acyclicity, and max depth 6.
@@ -204,7 +258,9 @@ export function parsePersonalActivityFolders(value: unknown): PersonalActivityFo
       cursor = parent.parentId;
     }
   }
-  return { folders: sortActivityFolders(folders) };
+  const sorted = sortActivityFolders(folders);
+  const { maxFoldersPerEvent, eventFolderIds } = parseSnapshotMultiFolderMeta(row, sorted, seenFolders, fail);
+  return { folders: sorted, maxFoldersPerEvent, eventFolderIds };
 }
 
 export function validateMutationFields(name: string, colorTone: ActivityFolderTone, icon: ActivityFolderIcon) {
@@ -282,6 +338,79 @@ export function validateReorderPermutation(
   return { folderIds: next, expectedFolderIds: expected };
 }
 
+export function validateAssignFolderIds(
+  folderIds: readonly string[],
+  mode: ActivityFolderAssignMode,
+  sampleEventId: string,
+  maxFoldersPerEvent = MAX_FOLDERS_PER_EVENT,
+): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const id of folderIds) {
+    if (!isAccountId(id)) throw new Error('请选择有效的目标文件夹。');
+    const canonical = id.toLowerCase();
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      unique.push(canonical);
+    }
+  }
+  if (mode !== 'set' && unique.length === 0) {
+    throw new Error('请至少选择一个目标文件夹。');
+  }
+  if ((mode === 'set' || mode === 'add') && unique.length > maxFoldersPerEvent) {
+    throw new ActivityFolderLimitError(sampleEventId, maxFoldersPerEvent);
+  }
+  return unique;
+}
+
+export function validateExpectedFolderRevisions(
+  revisions: Readonly<Record<string, number>> | null | undefined,
+  options?: { allowEmpty?: boolean },
+): Record<string, number> | null {
+  if (revisions == null) return null;
+  if (typeof revisions !== 'object' || Array.isArray(revisions)) {
+    throw new Error('文件夹版本号格式无效。');
+  }
+  const out: Record<string, number> = {};
+  const entries = Object.entries(revisions);
+  if (entries.length === 0) return options?.allowEmpty ? out : null;
+  for (const [key, rev] of entries) {
+    if (!isAccountId(key) || !isPositiveInt32(rev)) {
+      throw new Error('文件夹版本号无效。');
+    }
+    const canonical = key.toLowerCase();
+    if (Object.hasOwn(out, canonical) && out[canonical] !== rev) {
+      throw new Error('文件夹版本号存在冲突，请刷新后重试。');
+    }
+    out[canonical] = rev;
+  }
+  return out;
+}
+
+export function parseAssignedFolderItems(
+  value: unknown,
+  expectedEventIds: readonly string[],
+  fail: () => never,
+  maxFoldersPerEvent = MAX_FOLDERS_PER_EVENT,
+): ActivityFolderAssignedItem[] {
+  if (!Array.isArray(value) || value.length !== expectedEventIds.length) return fail();
+  const expected = new Set(expectedEventIds);
+  const seen = new Set<string>();
+  const items: ActivityFolderAssignedItem[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail();
+    const entry = raw as Record<string, unknown>;
+    if (!isAccountId(entry.eventId)) return fail();
+    const eventId = entry.eventId.toLowerCase();
+    if (!expected.has(eventId) || seen.has(eventId)) return fail();
+    seen.add(eventId);
+    const folderIds = parseEventIdArray(entry.folderIds, fail);
+    if (folderIds.length > maxFoldersPerEvent) return fail();
+    items.push({ eventId, folderIds });
+  }
+  return items;
+}
+
 export function sameEventIdSet(returnedIds: readonly string[], expectedIds: readonly string[]): boolean {
   if (returnedIds.length !== expectedIds.length) return false;
   const expected = new Set(expectedIds);
@@ -293,6 +422,7 @@ export function mapFolderRpcError(
   error: { code: string; message?: string },
   status: number,
   fallbackMessage: string,
+  options?: { multiAssign?: boolean },
 ): MemberRpcFailure {
   if (isConflictCode(error.code)) {
     return new MemberRpcFailure('文件夹状态已变化，请刷新后再试。', error.code, status);
@@ -310,6 +440,13 @@ export function mapFolderRpcError(
     return new MemberRpcFailure('已存在同名文件夹，请更换名称。', error.code, status);
   }
   if (error.code === '23514') {
+    if (options?.multiAssign || (typeof error.message === 'string' && /at most 5\b/i.test(error.message))) {
+      return new MemberRpcFailure(
+        `单场活动最多归属 ${MAX_FOLDERS_PER_EVENT} 个文件夹，请先取消其他文件夹再试。`,
+        error.code,
+        status,
+      );
+    }
     return new MemberRpcFailure('文件夹数量或层级已达到上限。', error.code, status);
   }
   if (error.code === '22023') {

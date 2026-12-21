@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CalendarDays, ChevronDown, MessageCircle, Pencil, RefreshCw } from 'lucide-react';
+import { CalendarDays, ChevronDown, Pencil, RefreshCw } from 'lucide-react';
 import { blankDayHours, displayDayHours, eventDayTimes, resolveEventHours, validateDayHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
 import { fieldTokyoDateTime } from '../lib/field-deferrals.ts';
 import { loadEventDays, saveEventDayHours, saveEventSchedule, type EventDays } from '../lib/map-management.ts';
 import ActivityDateFields, { DayHoursFields } from './ActivityDateFields.tsx';
-import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
 
 export type ActivityDayContext = {
   date: string | null;
@@ -43,7 +42,6 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   const [selected, setSelected] = useState<string>();
   const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>();
   const [hours, setHours] = useState<DayHours>();
-  const [chatDay, setChatDay] = useState<string>();
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const request = useRef<AbortController>(undefined);
@@ -112,7 +110,6 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
     if (dayChangeDisabled || request.current || !visibleDays.includes(date)) return;
     setSelected(date);
     onDaySelect?.(date);
-    if (date !== day) setChatDay(undefined);
   }
 
   function changeDates(dates: string[]) {
@@ -155,7 +152,6 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
       if (pending.signal.aborted) return;
       setCalendar(result);
       setScheduleDraft(undefined);
-      if (chatDay && !result.days.includes(chatDay)) setChatDay(undefined);
       onCalendarChange?.();
     } catch (cause) {
       if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : '举办日期与时间暂时无法保存。');
@@ -227,17 +223,8 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
           </form>
           : <button type="button" className="text-button environment-edit-day-hours" disabled={disabled} onClick={() => {
             if (day) setSelected(day);
-            setChatDay(undefined);
             setHours({ openTime: schedule.openTime ?? '', closeTime: schedule.closeTime ?? '' }); setError('');
           }}><Pencil size={14} />编辑第{dayNumber}天时间</button>)}
-        {day && editable && !hours && <div className="environment-edit-day-hours">
-          <button type="button" className="text-button" disabled={disabled} aria-expanded={chatDay === day} onClick={() => {
-            setSelected(day);
-            setChatDay(current => current === day ? undefined : day);
-          }}><MessageCircle size={14} />编辑第{dayNumber}天聊天室</button>
-          {chatDay === day && <FieldChatRoomEditor client={client} scope={{ teamId, eventId, userId }} eventDay={day}
-            disabled={disabled} onBusyChange={onBusyChange} />}
-        </div>}
       </> : !error && <p className="environment-loading" role="status">正在读取活动举办日…</p>}
       {error && <p className="environment-error" role="alert">{error}</p>}
       {error && <button type="button" className="text-button" disabled={disabled} onClick={() => {

@@ -9,6 +9,7 @@ import {
   ListTodo,
   LogOut,
   MapPin,
+  MessageCircle,
   ReceiptText,
   RefreshCw,
   ShieldCheck,
@@ -122,6 +123,7 @@ const CloudFixtureSetup = lazy(() => import('./CloudFixtureSetup.tsx'));
 const PersonalEventsDirectory = lazy(() => import('./directory/PersonalEventsDirectory.tsx'));
 // D2 team create / edit drawer (profile, gallery, dual-ratio banner and the shared passphrase draft cache).
 const TeamEditorDrawer = lazy(() => import('./teams/TeamEditorDrawer.tsx'));
+const FieldChatRoomManagerModal = lazy(() => import('./FieldChatRoomManagerModal.tsx'));
 type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; tab?: TeamEditorTabId | undefined };
 
 export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
@@ -162,6 +164,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [reload, setReload] = useState(0);
   const [teamCreateOpen, setTeamCreateOpen] = useState(false);
   const [teamEditor, setTeamEditor] = useState<TeamEditorRequest | null>(null);
+  const [chatRoomsModalOpen, setChatRoomsModalOpen] = useState(false);
   const [teamProfileReload, setTeamProfileReload] = useState(0);
   const [teamCreateInput, setTeamCreateInput] = useState<TeamCreateInput>(emptyTeamCreateInput);
   const [teamCreating, setTeamCreating] = useState(false);
@@ -650,6 +653,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const teamMapsDisabled = teamMapsExternalBusy || demandBusy || fixtureBusy;
   const accessTeamId = selectedTeam?.id;
   const accessEventId = selectedEvent?.id;
+  useEffect(() => {
+    setChatRoomsModalOpen(false);
+  }, [accessTeamId, accessEventId, managementOnly]);
   const accessUserId = user?.id;
   const refreshWorkspace = useCallback(() => setReload(value => value + 1), []);
   const { createTeam, recoverLegacyWorkspace } = createTeamCreationActions({
@@ -1042,6 +1048,18 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' });
               },
             },
+          ]
+          : []),
+        {
+          id: 'event-chat-rooms',
+          label: '聊天室',
+          icon: MessageCircle,
+          active: chatRoomsModalOpen,
+          disabled: !canSwitchSection || !client || !user || cloudConfig.status !== 'configured',
+          onSelect: () => setChatRoomsModalOpen(true),
+        },
+        ...(canManageEvent
+          ? [
             {
               id: 'event-reconciliation',
               label: '对照结算',
@@ -1198,7 +1216,24 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         wide={options?.wide}
         alertMessage={navigationError || undefined}
       >
-        {content}
+        {chatRoomsModalOpen && !managementOnly && client && user && selectedTeam && selectedEvent && cloudConfig.status === 'configured'
+          ? <>
+            {content}
+            <RouteErrorBoundary variant="panel" resetKey={`chat-rooms:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}>
+              <Suspense fallback={null}>
+                <FieldChatRoomManagerModal
+                  open={chatRoomsModalOpen}
+                  onOpenChange={setChatRoomsModalOpen}
+                  client={client}
+                  scope={{ teamId: selectedTeam.id, eventId: selectedEvent.id, userId: user.id }}
+                  eventName={selectedEvent.name}
+                  disabled={busy}
+                  initialEventDay={activeEventDay}
+                />
+              </Suspense>
+            </RouteErrorBoundary>
+          </>
+          : content}
       </WorkspaceShell>
     );
   }
@@ -1514,7 +1549,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             canManage={canCreateEvent && cloudConfig.status === 'configured'} />
         ) : selectedEvent && selectedTeam ? (
           canManageEvent && eventSection === 'portal' ? null : <ActivityWorkspaceHeading teamName={selectedTeam.name} event={selectedEvent}
-            canManage={canManageEvent} busy={busy} onOpenTasks={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })} />
+            canManage={canManageEvent} busy={busy}
+            onOpenTasks={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })}
+            onOpenChatRooms={client && user && cloudConfig.status === 'configured' ? () => setChatRoomsModalOpen(true) : undefined} />
         ) : previewEventId && selectedTeam && client ? <ActivityJoinPreview key={`${user.id}:${selectedTeam.id}:${previewEventId}`}
           client={client} userId={user.id} teamId={selectedTeam.id} eventId={previewEventId} disabled={busy && !directoryBusy}
           onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy} />

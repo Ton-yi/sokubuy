@@ -59,15 +59,18 @@ export function ChatRoomEditor({ chatRooms, grants, onChange, disabled }: {
   chatRooms: RuleContext['chatRooms']; grants: readonly Grant[]; onChange: (grants: Grant[]) => void; disabled: boolean;
 }) {
   if (!chatRooms.length) return <p className="portal-page__hint">本活动尚无现场聊天室。</p>;
-  return <div className="portal-page__chat-groups">{(['main', 'day', 'venue'] as const).map(kind => {
+  return <div className="portal-page__chat-groups">{(['main', 'day', 'venue', 'custom'] as const).map(kind => {
     const rooms = chatRooms.filter(room => room.kind === kind);
     if (!rooms.length) return null;
     return <section key={kind} className="portal-page__chat-group">
       <h3 className="portal-page__chat-group-title">{chatRoomKindLabels[kind]}</h3>
       <div className="portal-page__policy-rows">{rooms.map(room => {
         const value = grants.find(grant => grant.roomId === room.id)?.permission ?? 'none';
+        const subtitle = room.kind === 'custom'
+          ? [room.hallName && room.hallName !== room.label ? room.hallName : null, room.eventDay ?? '全活动共用'].filter(Boolean).join(' · ')
+          : room.eventDay;
         return <div key={room.id} className="portal-page__policy-row" data-perm={value}>
-          <div className="portal-page__policy-row-text"><strong>{room.label}</strong><small>{room.eventDay}</small></div>
+          <div className="portal-page__policy-row-text"><strong>{room.label}</strong><small>{subtitle}</small></div>
           <SegmentedControl<CustomerPortalChatPermission> aria-label={room.label + '授权'} size="sm" scene="crisp"
             className="portal-page__chat-perm-seg" disabled={disabled} value={value} onValueChange={permission => {
               const next = grants.filter(grant => grant.roomId !== room.id);

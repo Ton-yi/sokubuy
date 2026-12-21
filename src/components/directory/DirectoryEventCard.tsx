@@ -1,18 +1,18 @@
 import type { ReactNode } from 'react';
 import { Check, ChevronDown, FolderInput, Globe, PencilLine, Settings2, Shield, StickyNote, Trash2 } from 'lucide-react';
 import {
-  findActivityFolder, type ActivityFolder, type ActivityFolderTreeNode,
+  summarizeActivityFolderBadge, type ActivityFolder, type ActivityFolderAssignMode, type ActivityFolderTreeNode,
 } from '../../lib/activity-folder-domain.ts';
 import { activityStatusLabel } from '../../lib/activity-lifecycle.ts';
 import type { DirectoryView } from '../../lib/directory-view-prefs.ts';
 import { normalizeEventOfficialUrl } from '../../lib/event-official-url.ts';
 import { resolvePersonalNoteAction, type PersonalEventNote } from '../../lib/personal-event-note-domain.ts';
 import { formatDirectoryDateRange, formatDirectoryJoinedDate } from '../../lib/production-directory.ts';
-import { Button, Menu, MenuContent, MenuTrigger } from '../../ui/index.ts';
+import { Button } from '../../ui/index.ts';
 import { EventBannerArt } from '../EventBannerCropDialog.tsx';
-import { DirectoryFolderMenuItems } from './DirectoryControls.tsx';
 import type { DirectoryCardItem, DirectoryFolderRequest, DirectoryScope } from './directory-types.ts';
 import { FolderIcon } from './FolderIcon.tsx';
+import { FolderMultiAssignMenu } from './FolderMultiAssignMenu.tsx';
 
 export interface DirectoryEventCardProps {
   scope: DirectoryScope;
@@ -32,6 +32,7 @@ export interface DirectoryEventCardProps {
   onManage?: (item: DirectoryCardItem) => void;
   onDelete?: (item: DirectoryCardItem) => void;
   onOpenNote?: (item: DirectoryCardItem, initialMode: 'preview' | 'edit') => void;
+  onAssignFolders?: (folderIds: string[], mode: ActivityFolderAssignMode, eventIds: string[]) => Promise<void> | void;
   onAssignFolder?: (folderId: string, eventIds: string[]) => void;
   onUnassignFolder?: (eventIds: string[]) => void;
   onRequestFolder?: (request: DirectoryFolderRequest) => void;
@@ -105,10 +106,10 @@ function countText(value: number | null | undefined, unit: string): string | nul
 export function DirectoryEventCard({
   scope, item, viewMode, folders, tree, canWriteFolders, disabled = false, batchMode = false, selected = false,
   selectable, note = null, onToggleSelect, onOpen, onJoin, onManage, onDelete, onOpenNote,
-  onAssignFolder, onUnassignFolder, onRequestFolder,
+  onAssignFolders, onAssignFolder, onUnassignFolder, onRequestFolder,
 }: DirectoryEventCardProps) {
   const isList = viewMode === 'list';
-  const current = findActivityFolder(folders, item.id);
+  const badge = summarizeActivityFolderBadge(folders, item.id);
   const dateText = formatDirectoryDateRange(item.startsAt, item.days);
   const venueText = item.venueNames.join('、');
   const statusText = activityStatusLabel(item.status);
@@ -129,33 +130,48 @@ export function DirectoryEventCard({
     <MediaActions item={item} note={note} disabled={disabled} onOpenNote={onOpenNote} />
   );
 
-  const folderTag = current ? (
-    <span className="dir-folder-tag" data-tone={current.colorTone}>
-      <FolderIcon icon={current.icon} tone={current.colorTone} size={14} />
-      <span>{current.name}</span>
+  const folderLabel = !badge
+    ? '归入文件夹'
+    : badge.extraCount > 0
+      ? `已归属 ${badge.folders.length} 个文件夹：${badge.tooltip}`
+      : `文件夹：${badge.primary.name}`;
+  const folderTag = badge ? (
+    <span className="dir-folder-tag" data-tone={badge.primary.colorTone} title={folderLabel}>
+      <FolderIcon icon={badge.primary.icon} tone={badge.primary.colorTone} size={14} />
+      <span>{badge.primary.name}</span>
+      {badge.extraCount > 0 ? <b className="dir-folder-extra dir-num">{`+${badge.extraCount}`}</b> : null}
     </span>
   ) : null;
-  const folderControl = !batchMode && canWriteFolders && onAssignFolder ? (
-    <Menu>
-      <MenuTrigger className="dir-btn dir-folder-trigger" data-filed={current ? 'true' : 'false'} disabled={disabled}
-        aria-label={current ? `文件夹：${current.name}` : '归入文件夹'} title={current ? `文件夹：${current.name}` : '归入文件夹'}>
-        {current
-          ? <FolderIcon icon={current.icon} tone={current.colorTone} size={14} />
-          : <FolderInput size={14} aria-hidden="true" />}
-        <span className="dir-folder-trigger-name">{current ? current.name : '归入文件夹'}</span>
-        <ChevronDown size={13} aria-hidden="true" />
-      </MenuTrigger>
-      <MenuContent align="end" scene="crisp" className="dir-menu">
-        <DirectoryFolderMenuItems
-          tree={tree}
-          currentFolderId={current?.id ?? null}
-          onPick={folderId => onAssignFolder(folderId, [item.id])}
-          onUnfile={current && onUnassignFolder ? () => onUnassignFolder([item.id]) : undefined}
-          onCreate={onRequestFolder ? () => onRequestFolder({ mode: 'create', assignEventIds: [item.id] }) : undefined}
-          disabled={disabled}
-        />
-      </MenuContent>
-    </Menu>
+  const handleAssignFolders = onAssignFolders ?? (onAssignFolder
+    ? (folderIds: string[], mode: ActivityFolderAssignMode, eventIds: string[]) => {
+      if (mode === 'set' && folderIds.length === 0) onUnassignFolder?.(eventIds);
+      else if (folderIds[0]) onAssignFolder(folderIds[0], eventIds);
+    }
+    : undefined);
+  const folderControl = !batchMode && canWriteFolders && handleAssignFolders ? (
+    <FolderMultiAssignMenu
+      folders={folders}
+      tree={tree}
+      targetEventIds={[item.id]}
+      align="end"
+      disabled={disabled}
+      triggerClassName="dir-btn dir-folder-trigger"
+      triggerDataFiled={badge ? 'true' : 'false'}
+      triggerAriaLabel={folderLabel}
+      triggerTitle={folderLabel}
+      onAssignFolders={handleAssignFolders}
+      onCreateFolder={onRequestFolder ? () => onRequestFolder({ mode: 'create', assignEventIds: [item.id] }) : undefined}
+      triggerChildren={(
+        <>
+          {badge
+            ? <FolderIcon icon={badge.primary.icon} tone={badge.primary.colorTone} size={14} />
+            : <FolderInput size={14} aria-hidden="true" />}
+          <span className="dir-folder-trigger-name">{badge ? badge.primary.name : '归入文件夹'}</span>
+          {badge && badge.extraCount > 0 ? <b className="dir-folder-extra dir-num">{`+${badge.extraCount}`}</b> : null}
+          <ChevronDown size={13} aria-hidden="true" />
+        </>
+      )}
+    />
   ) : folderTag;
 
   const teamBadge = scope === 'personal' && item.teamName ? (

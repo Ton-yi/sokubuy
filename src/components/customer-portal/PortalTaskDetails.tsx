@@ -1,7 +1,7 @@
 import { useEffect, useState, type MutableRefObject, useMemo, useRef } from 'react';
 import { ExternalLink, Lock, Undo2, ChevronRight, Trash2, X, Plus, RotateCw } from 'lucide-react';
 import {
-  portalLockReasonLabel, type CustomerPortalExternalImage, type CustomerPortalLockReason,
+  type CustomerPortalExternalImage, type CustomerPortalLockReason,
   type CustomerPortalTask, type CustomerPortalFieldPolicy, type CustomerPortalInfo,
   CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError,
   CustomerPortalPolicyError, CustomerPortalReadOnlyError,
@@ -11,39 +11,43 @@ import {
   PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger,
 } from '../../ui/index.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
-import {
-  PRIORITY_LABELS as priorityLabels, PRIORITY_SHORT_LABELS, type DemandPriority,
-} from '../../domain/priority.ts';
+import type { DemandPriority } from '../../domain/priority.ts';
 import type { ManagedTask } from '../../lib/task-management.ts';
 import { PortalDemandImages } from '../PortalDemandImages.tsx';
 import type { BoothExistingProduct } from '../../lib/booth-product-catalog.ts';
 import {
-  type EditSession, type PortalActions, EMPTY_QUICK_PRESETS, statusLabels, executionLabels, money,
+  type EditSession, type PortalActions, EMPTY_QUICK_PRESETS, money,
   dayLabel, formatTime, taskStatus, demandPreviewItems,
 } from './portal-model.ts';
+import {
+  portalExecutionLabels, portalLockReasonText, portalPriorityLabel, portalPriorityShortLabel,
+  portalStatusLabels, usePortalMessages,
+} from '../../i18n/portal.ts';
 import { TaskEditor } from './PortalDemandEditor.tsx';
 import { operationId } from '../../lib/id.ts';
 
 export function LockReasonPopover({ scene: portalScene, reason, itemName }: { scene: AppearanceScene; reason: CustomerPortalLockReason | null; itemName: string }) {
-  const label = portalLockReasonLabel(reason) || '该需求当前已锁定，暂不可修改';
+  const { locale, t } = usePortalMessages();
+  const label = portalLockReasonText(reason, locale) || t('lockDefault');
   return <Popover>
-    <PopoverTrigger className="customer-portal__lock-trigger" aria-label={`查看锁定原因：${itemName}`} title="查看锁定原因">
+    <PopoverTrigger className="customer-portal__lock-trigger" aria-label={t('lockTriggerAria', { item: itemName })} title={t('lockTriggerTitle')}>
       <Lock size={14} aria-hidden="true" />
     </PopoverTrigger>
     <PopoverContent scene={portalScene} side="top" align="end" className="max-w-[260px]">
-      <PopoverTitle>暂不可修改</PopoverTitle>
+      <PopoverTitle>{t('lockPopoverTitle')}</PopoverTitle>
       <PopoverDescription>{label}</PopoverDescription>
     </PopoverContent>
   </Popover>;
 }
 
 export function ImageStrip({ images, label }: { images: readonly CustomerPortalExternalImage[]; label: string }) {
+  const { t } = usePortalMessages();
   if (!images.length) return null;
   return <section className="customer-portal-detail__section" aria-label={label}>
     <h3>{label}</h3>
     <div className="customer-portal-detail__images">
       {images.map((image, index) => <a key={image.url} href={image.url} target="_blank" rel="noopener noreferrer"
-        referrerPolicy="no-referrer" className="customer-portal-detail__image" aria-label={`在新窗口打开${label} ${index + 1}`}>
+        referrerPolicy="no-referrer" className="customer-portal-detail__image" aria-label={t('imageOpenNewWindowAria', { label, index: index + 1 })}>
         <img src={image.url} alt={`${label} ${index + 1}`} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
       </a>)}
     </div>
@@ -64,6 +68,7 @@ export function WithdrawDialog({ scene: portalScene, task, open, onOpenChange, o
   onOpenChange: (open: boolean) => void;
   onConfirm: (task: CustomerPortalTask) => Promise<string | null>;
 }) {
+  const { t } = usePortalMessages();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { if (open) setError(''); }, [open]);
@@ -79,18 +84,18 @@ export function WithdrawDialog({ scene: portalScene, task, open, onOpenChange, o
   }
 
   return <Dialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}>
-    <DialogContent size="sm" scene={portalScene} closeLabel="取消撤回">
+    <DialogContent size="sm" scene={portalScene} closeLabel={t('withdrawCloseAria')}>
       <DialogHeader>
-        <DialogTitle>撤回这项需求？</DialogTitle>
+        <DialogTitle>{t('withdrawDialogTitle')}</DialogTitle>
         <DialogDescription>
-          撤回后，主办团队将不再为你购买「{task?.itemName ?? '该商品'}」。此操作无法恢复，如需再次提交，请重新新增需求。
+          {t('withdrawDialogDesc', { item: task?.itemName ?? t('withdrawFallbackItem') })}
         </DialogDescription>
       </DialogHeader>
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
       <DialogFooter>
-        <Button variant="ghost" size="md" scene={portalScene} disabled={busy} onClick={() => onOpenChange(false)}>取消</Button>
+        <Button variant="ghost" size="md" scene={portalScene} disabled={busy} onClick={() => onOpenChange(false)}>{t('cancelBtn')}</Button>
         <Button variant="danger" size="md" scene={portalScene} loading={busy} onClick={() => void confirm()}>
-          <Undo2 size={14} aria-hidden="true" />撤回需求
+          <Undo2 size={14} aria-hidden="true" />{t('withdrawConfirmBtn')}
         </Button>
       </DialogFooter>
     </DialogContent>
@@ -115,6 +120,9 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
   onRequestWithdraw: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
+  const { locale, t } = usePortalMessages();
+  const statusLabels = portalStatusLabels(locale);
+  const executionLabels = portalExecutionLabels(locale);
   const status = taskStatus(managed, task);
   const editable = canEdit && !task.locked;
   const purchase = task.purchase;
@@ -127,61 +135,61 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
     <header className="customer-portal-detail__head">
       <div className="customer-portal-detail__badges">
         <button type="button" className="customer-portal-detail__booth-pill" onClick={onOpenBooth}
-          aria-label={`查看摊位 ${boothCode || '未匹配摊位'} 的全部需求`}>
-          <span className="ui-mono">{boothCode || '未匹配摊位'}</span>
-          {task.joinedBoothCodes && <span className="customer-portal-detail__tag">合摊</span>}
+          aria-label={t('viewBoothAllAria', { code: boothCode || t('unmatchedBooth') })}>
+          <span className="ui-mono">{boothCode || t('unmatchedBooth')}</span>
+          {task.joinedBoothCodes && <span className="customer-portal-detail__tag">{t('joinedBoothTag')}</span>}
           <ChevronRight size={13} aria-hidden="true" />
         </button>
         <span className="customer-portal__status" data-status={status}>{statusLabels[status]}</span>
-        {portal.priorityMode !== 'off' && task.priority !== 'normal' && <span className="customer-portal__priority" data-priority={task.priority}>{priorityLabels[task.priority]}</span>}
+        {portal.priorityMode !== 'off' && task.priority !== 'normal' && <span className="customer-portal__priority" data-priority={task.priority}>{portalPriorityLabel(task.priority, locale)}</span>}
       </div>
-      {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭需求详情" onClick={onClose}>
+      {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label={t('closeDetailAria')} onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>}
     </header>
     <h2 className="customer-portal-detail__title">{task.itemName}</h2>
-    {task.boothInfoUrl ? <BoothInfoLink url={task.boothInfoUrl} label={task.boothName || '摊位资讯链接'} />
+    {task.boothInfoUrl ? <BoothInfoLink url={task.boothInfoUrl} label={task.boothName || t('addBoothInfoLinkFallback')} />
       : task.boothName && <p className="customer-portal-detail__circle">{task.boothName}</p>}
     <p className="customer-portal-detail__location ui-num">
-      {[dayLabel(task.eventDay, portal.days), task.venueName, task.hallName].filter(Boolean).join(' · ')}
+      {[dayLabel(task.eventDay, portal.days, locale), task.venueName, task.hallName].filter(Boolean).join(' · ')}
     </p>
 
-    <section className="customer-portal-detail__compare" aria-label="需求与现场结果对照">
+    <section className="customer-portal-detail__compare" aria-label={t('compareAria')}>
       <div>
-        <span>原需求</span>
+        <span>{t('compareOriginalLabel')}</span>
         <strong className="ui-mono">{money(task.referenceUnitPriceMinor)} × {task.quantityRequested}{unit}</strong>
-        <small className="ui-num">{task.maxUnitPriceMinor != null ? `单价上限 ${money(task.maxUnitPriceMinor)}` : '未设单价上限'}</small>
+        <small className="ui-num">{task.maxUnitPriceMinor != null ? t('compareMaxPrice', { amount: money(task.maxUnitPriceMinor) }) : t('compareNoMaxPrice')}</small>
       </div>
       <ChevronRight size={16} aria-hidden="true" className="customer-portal-detail__compare-arrow" />
       <div>
-        <span>现场结果</span>
+        <span>{t('compareResultLabel')}</span>
         {purchase ? <>
           <strong className="ui-mono">{money(purchase.unitPriceMinor)} × {purchase.quantity}{unit}</strong>
-          <small className="ui-num">{statusLabels[status]} · 实付 {money(purchase.amountMinor)} · {formatTime(purchase.recordedAt)}</small>
+          <small className="ui-num">{t('comparePurchaseMeta', { status: statusLabels[status], amount: money(purchase.amountMinor), time: formatTime(purchase.recordedAt, locale) })}</small>
         </> : status === 'pending_allocation' ? <>
           <strong>{statusLabels.pending_allocation}</strong>
-          <small>现场已购入此摊位商品，等待工作人员分配各客户件数。</small>
+          <small>{t('comparePendingAllocHint')}</small>
         </> : <>
           <strong>{task.provisional ? statusLabels[task.provisional] : executionLabels[task.executionStatus]}</strong>
-          <small>{task.provisional ? '现场已初步标记，待最终记录' : '尚未记录购买结果'}</small>
+          <small>{task.provisional ? t('compareProvisionalHint') : t('compareNotRecordedHint')}</small>
         </>}
       </div>
     </section>
 
     {task.locked && <p className="customer-portal-detail__lock" role="status">
-      <Lock size={14} aria-hidden="true" /><span>{portalLockReasonLabel(task.lockReason) || '该需求当前已锁定，暂不可修改'}</span>
+      <Lock size={14} aria-hidden="true" /><span>{portalLockReasonText(task.lockReason, locale) || t('lockDefault')}</span>
     </p>}
-    {(!editable || fieldPolicy.note === 'hidden') && task.note && <section className="customer-portal-detail__section" aria-label="备注">
-      <h3>备注</h3>
+    {(!editable || fieldPolicy.note === 'hidden') && task.note && <section className="customer-portal-detail__section" aria-label={t('sectionNote')}>
+      <h3>{t('sectionNote')}</h3>
       <p className="customer-portal-detail__note">{task.note}</p>
     </section>}
-    <ImageStrip images={requestImages} label="商品图" />
-    <ImageStrip images={boothImages} label="品书图" />
-    {!editable && task.demandImages.length > 0 && <section className="customer-portal-detail__section" aria-label="需求附图">
-      <h3>需求附图</h3>
+    <ImageStrip images={requestImages} label={t('sectionProductImages')} />
+    <ImageStrip images={boothImages} label={t('sectionCatalogImages')} />
+    {!editable && task.demandImages.length > 0 && <section className="customer-portal-detail__section" aria-label={t('sectionDemandImages')}>
+      <h3>{t('sectionDemandImages')}</h3>
       <PortalDemandImages images={task.demandImages} signedUrls={actions.signedUrls} failedPaths={actions.failedImagePaths}
         onImageError={actions.onImageError} onRetry={actions.onRetryImage}
-        onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(task.demandImages), index)} />
+        onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(task.demandImages, locale), index)} />
     </section>}
 
     {editable && <TaskEditor scene={portalScene} key={task.taskId} task={task} existingProducts={existingProducts}
@@ -191,11 +199,11 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
       sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
     {editable && canRemove && <div className="customer-portal-detail__withdraw">
       <div>
-        <strong>不再需要这项商品？</strong>
-        <p>尚未开始购买的需求可以撤回。</p>
+        <strong>{t('withdrawPromptTitle')}</strong>
+        <p>{t('withdrawPromptDesc')}</p>
       </div>
       <Button variant="danger" size="sm" scene={portalScene} onClick={onRequestWithdraw}>
-        <Trash2 size={13} aria-hidden="true" />撤回需求
+        <Trash2 size={13} aria-hidden="true" />{t('withdrawConfirmBtn')}
       </Button>
     </div>}
   </div>;
@@ -210,6 +218,7 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
   actions: PortalActions;
   onBoothPriorityUpdated: (message: string) => void;
 }) {
+  const { locale, t } = usePortalMessages();
   const allowedPriorities = portal.allowedPriorities;
   const editableTasks = useMemo(() => boothTasks.filter(item => !item.priorityLocked), [boothTasks]);
   const lockedCount = boothTasks.length - editableTasks.length;
@@ -251,7 +260,7 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
       }, controller.signal);
       if (controller.signal.aborted) return;
       pendingOpRef.current = null;
-      onBoothPriorityUpdated(`已将你在此摊位的优先级调整为「${priorityLabels[tier]}」。`);
+      onBoothPriorityUpdated(t('boothPriorityUpdated', { label: portalPriorityLabel(tier, locale) }));
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof CustomerPortalConflictError) {
@@ -272,39 +281,39 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
   }
 
   const readOnlyLabel = !canEdit
-    ? (portalLockReasonLabel(portal.writeLockReason) || '当前为只读模式')
+    ? (portalLockReasonText(portal.writeLockReason, locale) || t('boothPriorityReadOnlyFallback'))
     : editableTasks.length === 0
-      ? '此摊位需求均已锁定，无法修改优先级'
+      ? t('boothPriorityAllLocked')
       : '';
 
-  return <section className="customer-portal-detail__section customer-portal-detail__booth-priority" aria-label="我在此摊位的优先级">
-    <h3>我在此摊位的优先级</h3>
-    <div className="customer-portal-detail__priority-pills" role="group" aria-label="选择此摊位优先级">
+  return <section className="customer-portal-detail__section customer-portal-detail__booth-priority" aria-label={t('boothPriorityTitle')}>
+    <h3>{t('boothPriorityTitle')}</h3>
+    <div className="customer-portal-detail__priority-pills" role="group" aria-label={t('boothPriorityGroupAria')}>
       {allowedPriorities.map(tier => {
         const active = currentPriority === tier;
         const loading = busy === tier;
         return <button key={tier} type="button" className="customer-portal-detail__priority-pill" data-tier={tier}
           data-active={active || undefined} data-busy={loading || undefined}
-          aria-pressed={active} aria-label={`将此摊位优先级设为${priorityLabels[tier]}`}
+          aria-pressed={active} aria-label={t('boothPrioritySetAria', { label: portalPriorityLabel(tier, locale) })}
           disabled={!interactive || busy !== null}
           onClick={() => void choose(tier)}>
-          <span>{PRIORITY_SHORT_LABELS[tier]}</span>
+          <span>{portalPriorityShortLabel(tier, locale)}</span>
           {loading && <RotateCw size={12} aria-hidden="true" data-spinning="true" />}
         </button>;
       })}
-      {mixed && <span className="customer-portal-detail__priority-mixed" aria-label="当前此摊位需求含多个优先级">多档混合</span>}
+      {mixed && <span className="customer-portal-detail__priority-mixed" aria-label={t('boothPriorityMixedAria')}>{t('boothPriorityMixed')}</span>}
     </div>
     {interactive ? <p className="customer-portal-detail__hint">
-      仅调整你本人在此摊位名下未锁定需求的优先级，不影响摊位本身或其他客户。
-      {lockedCount > 0 && ` 已锁定的 ${lockedCount} 项需求保持原样。`}
+      {t('boothPriorityHint')}
+      {lockedCount > 0 && t('boothPriorityLockedSuffix', { count: lockedCount })}
     </p> : <p className="customer-portal-detail__hint" role="status">
       {readOnlyLabel}
-      {lockedCount > 0 && canEdit && ` · 已锁定的 ${lockedCount} 项需求无法修改`}
+      {lockedCount > 0 && canEdit && t('boothPriorityLockedReadOnlySuffix', { count: lockedCount })}
     </p>}
     {conflict && <p className="customer-portal-detail__warn" role="status">
-      优先级或任务已更新，请核对最新状态后再试。
+      {t('boothPriorityConflict')}
       <Button variant="ghost" size="sm" scene={portalScene} onClick={actions.reload}>
-        <RotateCw size={13} aria-hidden="true" />重新载入
+        <RotateCw size={13} aria-hidden="true" />{t('reloadBtn')}
       </Button>
     </p>}
     {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
@@ -325,6 +334,7 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
   onAdd?: () => void;
   onBoothPriorityUpdated: (message: string) => void;
 }) {
+  const { t } = usePortalMessages();
   const images = [...new Map(boothTasks.flatMap(item => item.externalImages.filter(image => image.source === 'booth'))
     .map(image => [image.url, image] as const)).values()];
   const priorityFieldVisible = portal.supportsBoothPriority && portal.priorityMode !== 'off'
@@ -332,37 +342,37 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
   return <div className="customer-portal-detail" data-ui-scene={portalScene}>
     {(!compact || task.joinedBoothCodes?.length) ? <header className="customer-portal-detail__head">
       <div className="customer-portal-detail__badges">
-        {!compact && <span className="customer-portal-detail__booth-code ui-mono">{task.boothCode || '未匹配摊位'}</span>}
-        {task.joinedBoothCodes && <span className="customer-portal-detail__tag" title={task.joinedBoothCodes.join(' ＋ ')}>合摊</span>}
+        {!compact && <span className="customer-portal-detail__booth-code ui-mono">{task.boothCode || t('unmatchedBooth')}</span>}
+        {task.joinedBoothCodes && <span className="customer-portal-detail__tag" title={task.joinedBoothCodes.join(' ＋ ')}>{t('joinedBoothTag')}</span>}
       </div>
-      {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭摊位详情" onClick={onClose}>
+      {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label={t('closeBoothDetailAria')} onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>}
     </header> : null}
-    <h2 className="customer-portal-detail__title">{task.boothName || '未登记社团名'}</h2>
-    <BoothInfoLink url={task.boothInfoUrl} label="打开摊位资讯链接" />
+    <h2 className="customer-portal-detail__title">{task.boothName || t('addCircleUnregistered')}</h2>
+    <BoothInfoLink url={task.boothInfoUrl} label={t('boothOpenInfoLink')} />
     <p className="customer-portal-detail__location">{[task.venueName, task.hallName].filter(Boolean).join(' · ')}</p>
-    {task.joinedBoothCodes && <p className="customer-portal-detail__hint ui-mono">合摊范围 {task.joinedBoothCodes.join(' ＋ ')}</p>}
+    {task.joinedBoothCodes && <p className="customer-portal-detail__hint ui-mono">{t('boothJoinedRange', { codes: task.joinedBoothCodes.join(' ＋ ') })}</p>}
     {priorityFieldVisible && boothTasks.length > 0 && <BoothPrioritySection scene={portalScene} task={task}
       boothTasks={boothTasks} portal={portal} canEdit={canEdit} actions={actions}
       onBoothPriorityUpdated={onBoothPriorityUpdated} />}
-    <section className="customer-portal-detail__section" aria-label="此摊位的需求">
-      <h3>此摊位的需求 · <span className="ui-num">{boothTasks.length}</span> 项</h3>
+    <section className="customer-portal-detail__section" aria-label={t('boothTasksSectionAria')}>
+      <h3>{t('boothTasksHeadingPrefix')}<span className="ui-num">{boothTasks.length}</span>{t('boothTasksHeadingSuffix')}</h3>
       <ul className="customer-portal-detail__items">
         {boothTasks.map(item => <li key={item.taskId}>
           <button type="button" className="customer-portal-detail__item-button" onClick={() => onOpenTask(item.taskId)}>
             <span>{item.itemName}</span>
             <span className="ui-mono">{money(item.referenceUnitPriceMinor)} × {item.quantityRequested}</span>
-            {item.locked && <Lock size={12} aria-label="已锁定" />}
+            {item.locked && <Lock size={12} aria-label={t('boothLockedAria')} />}
             <ChevronRight size={14} aria-hidden="true" />
           </button>
         </li>)}
       </ul>
     </section>
-    <ImageStrip images={images} label="品书图" />
-    <p className="customer-portal-detail__hint">社团名、摊位链接与品书图由主办团队维护，此处仅供核对。</p>
+    <ImageStrip images={images} label={t('sectionCatalogImages')} />
+    <p className="customer-portal-detail__hint">{t('boothMaintainedHint')}</p>
     {canAdd && onAdd && <div className="customer-portal-detail__actions">
-      <Button variant="primary" size="md" scene={portalScene} onClick={onAdd}><Plus size={14} aria-hidden="true" />为此摊位新增需求</Button>
+      <Button variant="primary" size="md" scene={portalScene} onClick={onAdd}><Plus size={14} aria-hidden="true" />{t('boothAddDemandBtn')}</Button>
     </div>}
   </div>;
 }

@@ -16,7 +16,7 @@ import type {
   BoothPurchaseSummary,
 } from './field-booth-purchase.ts';
 import type { FieldBoothAction } from './field-booth-actions.ts';
-import type { FieldChatMessage, FieldChatRoom } from './field-chat.ts';
+import { deriveFieldChatRoomScope, type FieldChatEventHallOption, type FieldChatMessage, type FieldChatRoom } from './field-chat.ts';
 import type { FieldChatBoothCatalogEntry } from './field-chat-booth-catalog.ts';
 import type { FieldDeferral, FieldDeferralAudience, FieldDeferralKind, FieldDeferralResolution, FieldDeferralSnapshot } from './field-deferrals.ts';
 import type { FormalCommand, FormalDay, FormalProposal, FormalReport, FormalVersionSummary } from './field-formal-settlement.ts';
@@ -312,12 +312,25 @@ function hydratePersistedState(
           : Array.isArray(parsed.presence)
             ? { [REHEARSAL_DAY_1]: parsed.presence }
             : baseline.presenceByDay;
+        const normalizedChatRooms = Array.isArray(parsed.chatRooms)
+          ? parsed.chatRooms.map((room, index) => ({
+            ...room,
+            scope: deriveFieldChatRoomScope(room),
+            isCustom: typeof room.isCustom === 'boolean' ? room.isCustom : room.kind === 'custom',
+            hallId: room.hallId ?? null,
+            hallName: room.hallName ?? null,
+            hallVenueName: room.hallVenueName ?? null,
+            sortOrder: typeof room.sortOrder === 'number' ? room.sortOrder : index,
+            archivedAt: room.archivedAt ?? null,
+          }))
+          : baseline.chatRooms;
         return {
           raw,
           state: {
             ...baseline,
             ...parsed,
             tasks,
+            chatRooms: normalizedChatRooms,
             watermarks: { ...baseline.watermarks, ...(parsed.watermarks ?? {}) },
             receiptMeta: { ...baseline.receiptMeta, ...(parsed.receiptMeta ?? {}) },
             presenceByDay,
@@ -2150,12 +2163,240 @@ export function createRehearsalSupabaseClient(options?: {
 
       case 'list_field_chat_rooms': {
         const eventDay = (args.p_event_day as string | null | undefined) ?? null;
-        const rooms = state.chatRooms.filter(r => r.kind === 'main' || r.eventDay === eventDay);
+        const rooms = state.chatRooms
+          .filter(r => !r.archivedAt && (r.kind === 'main' || (r.kind === 'custom' && r.eventDay === null) || r.eventDay === eventDay))
+          .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+        const hallMap = new Map<string, { id: string; name: string; venueId: string; venueName: string }>();
+        for (const h of meta.halls) {
+          if (eventDay !== null && h.eventDay !== eventDay) continue;
+          if (!hallMap.has(h.hallId)) {
+            hallMap.set(h.hallId, { id: h.hallId, name: h.hallName, venueId: h.venueId, venueName: h.venueName });
+          }
+        }
         return {
           data: {
             rooms: clone(rooms),
             venueOptions: [{ id: meta.venueId, name: meta.venueName }],
+            hallOptions: [...hallMap.values()],
             canManage: true,
+          },
+          error: null,
+        };
+      }
+
+      case 'list_event_field_chat_rooms': {
+        const includeArchived = args.p_include_archived === true;
+        const hallOptionMap = new Map<string, FieldChatEventHallOption>();
+        for (const h of meta.halls) {
+          const existing = hallOptionMap.get(h.hallId);
+          if (existing) {
+            if (!existing.eventDays.includes(h.eventDay)) existing.eventDays.push(h.eventDay);
+          } else {
+            hallOptionMap.set(h.hallId, {
+              id: h.hallId,
+              name: h.hallName,
+              venueId: h.venueId,
+              venueName: h.venueName,
+              eventDays: [h.eventDay],
+            });
+          }
+        }
+        for (const option of hallOptionMap.values()) option.eventDays.sort();
+        const messageCounts = new Map<string, number>();
+        for (const msg of state.chatMessages) {
+          if (msg.roomId) messageCounts.set(msg.roomId, (messageCounts.get(msg.roomId) ?? 0) + 1);
+        }
+        const rooms = state.chatRooms
+          .filter(r => includeArchived || !r.archivedAt)
+          .sort((a, b) => {
+            const archivedDiff = Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt));
+            if (archivedDiff !== 0) return archivedDiff;
+            return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+          })
+          .map(r => ({ ...clone(r), messageCount: messageCounts.get(r.id) ?? 0 }));
+        return {
+          data: {
+            teamId: meta.teamId,
+            eventId: meta.eventId,
+            canManage: true,
+            eventDays: [...meta.eventDays],
+            hallOptions: [...hallOptionMap.values()],
+            rooms,
+          },
+          error: null,
+        };
+      }
+
+      case 'create_field_chat_room': {
+        const rawName = typeof args.p_name === 'string' ? args.p_name.trim() : '';
+        const hallId = typeof args.p_hall_id === 'string' && args.p_hall_id ? args.p_hall_id : null;
+        const eventDay = typeof args.p_event_day === 'string' && args.p_event_day ? args.p_event_day : null;
+        const requestedOrder = typeof args.p_sort_order === 'number' ? args.p_sort_order : null;
+        if ((!rawName && !hallId) || [...rawName].length > 80 || (requestedOrder !== null && requestedOrder < 0)) {
+          return { data: null, error: { code: '22023', message: 'Invalid chat room name or order.' } };
+        }
+        if (eventDay && !meta.eventDays.includes(eventDay)) {
+          return { data: null, error: { code: '22023', message: 'Choose a scheduled activity day.' } };
+        }
+        const matchedHall = hallId ? meta.halls.find(h => h.hallId === hallId && (!eventDay || h.eventDay === eventDay)) : null;
+        if (hallId && !matchedHall) {
+          return { data: null, error: { code: '22023', message: 'Choose a hall configured for this activity.' } };
+        }
+        const activeRooms = state.chatRooms.filter(r => !r.archivedAt);
+        if (activeRooms.length >= 100) {
+          return { data: null, error: { code: '23514', message: 'An activity can have at most 100 active chat rooms.' } };
+        }
+        const duplicate = activeRooms.some(r =>
+          r.kind === 'custom' &&
+          (r.eventDay ?? null) === eventDay &&
+          (r.hallId ?? null) === hallId &&
+          (hallId !== null || (r.customName ?? '').toLowerCase() === rawName.toLowerCase()),
+        );
+        if (duplicate) {
+          return { data: null, error: { code: '23505', message: 'An active chat room already exists for this selection.' } };
+        }
+        const nextOrder = requestedOrder ?? (Math.max(-1, ...activeRooms.map(r => r.sortOrder ?? 0)) + 1);
+        const defaultLabel = matchedHall?.hallName ?? (rawName || '自定义聊天室');
+        const customName = rawName || null;
+        const created: FieldChatRoom = {
+          id: generateUuid(),
+          kind: 'custom',
+          scope: hallId && eventDay ? 'hall_day' : hallId ? 'hall' : eventDay ? 'day' : 'event',
+          isCustom: true,
+          eventDay,
+          venueId: null,
+          hallId,
+          hallName: matchedHall?.hallName ?? null,
+          hallVenueName: matchedHall?.venueName ?? null,
+          defaultLabel,
+          customName,
+          label: customName ?? defaultLabel,
+          sortOrder: nextOrder,
+          archivedAt: null,
+        };
+        state.chatRooms.push(created);
+        persist();
+        return { data: clone(created), error: null };
+      }
+
+      case 'update_field_chat_room': {
+        const roomId = typeof args.p_room_id === 'string' ? args.p_room_id : '';
+        const room = state.chatRooms.find(r => r.id === roomId);
+        if (!room) return { data: null, error: { code: '42501', message: 'This chat room is unavailable.' } };
+        const expectedUpdatedAt = typeof args.p_expected_updated_at === 'string' && args.p_expected_updated_at ? args.p_expected_updated_at : null;
+        if (expectedUpdatedAt && (room.updatedAt ?? null) !== expectedUpdatedAt) {
+          return { data: null, error: { code: 'PT409', message: 'This chat room was updated by another member. Refresh and try again.' } };
+        }
+        const clearHall = args.p_clear_hall === true;
+        const clearEventDay = args.p_clear_event_day === true;
+        const hallIdArg = typeof args.p_hall_id === 'string' && args.p_hall_id ? args.p_hall_id : null;
+        const eventDayArg = typeof args.p_event_day === 'string' && args.p_event_day ? args.p_event_day : null;
+        const sortOrderArg = typeof args.p_sort_order === 'number' ? args.p_sort_order : null;
+        const archivedArg = typeof args.p_archived === 'boolean' ? args.p_archived : null;
+        if ((clearHall && hallIdArg) || (clearEventDay && eventDayArg) || (sortOrderArg !== null && sortOrderArg < 0)) {
+          return { data: null, error: { code: '22023', message: 'Invalid chat room changes.' } };
+        }
+        if (room.kind === 'main' && archivedArg === true) {
+          return { data: null, error: { code: '23514', message: 'The main chat room cannot be archived.' } };
+        }
+        if (room.kind !== 'custom' && (hallIdArg || clearHall || eventDayArg || clearEventDay)) {
+          return { data: null, error: { code: '22023', message: 'Only custom rooms can change scope.' } };
+        }
+        const nextHallId = clearHall ? null : (hallIdArg ?? room.hallId ?? null);
+        const nextEventDay = clearEventDay ? null : (eventDayArg ?? room.eventDay ?? null);
+        const nextCustomName = typeof args.p_name === 'string' ? (args.p_name.trim() || null) : room.customName;
+        const nextArchivedAt = archivedArg === true ? (room.archivedAt ?? new Date().toISOString())
+          : archivedArg === false ? null : (room.archivedAt ?? null);
+        if ((!nextArchivedAt && room.kind === 'custom' && !nextHallId && !nextCustomName) || (nextCustomName && [...nextCustomName].length > 80)) {
+          return { data: null, error: { code: '22023', message: 'Invalid chat room name.' } };
+        }
+        if (nextEventDay && !meta.eventDays.includes(nextEventDay)) {
+          return { data: null, error: { code: '22023', message: 'Choose a scheduled activity day.' } };
+        }
+        const matchedHall = nextHallId ? meta.halls.find(h => h.hallId === nextHallId && (!nextEventDay || h.eventDay === nextEventDay)) : null;
+        if (nextHallId && !matchedHall) {
+          return { data: null, error: { code: '22023', message: 'Choose a hall configured for this activity.' } };
+        }
+        if (!nextArchivedAt) {
+          const otherActive = state.chatRooms.filter(r => !r.archivedAt && r.id !== room.id);
+          if (room.archivedAt && otherActive.length >= 100) {
+            return { data: null, error: { code: '23514', message: 'An activity can have at most 100 active chat rooms.' } };
+          }
+          const dup = otherActive.some(r =>
+            r.kind === room.kind &&
+            (r.eventDay ?? null) === nextEventDay &&
+            (room.kind === 'main' || room.kind === 'day'
+              || (room.kind === 'venue' && r.venueId === room.venueId)
+              || (room.kind === 'custom' && (r.hallId ?? null) === nextHallId
+                && (nextHallId !== null || (r.customName ?? '').toLowerCase() === (nextCustomName ?? '').toLowerCase()))),
+          );
+          if (dup) {
+            return { data: null, error: { code: '23505', message: 'An active chat room already exists for this selection.' } };
+          }
+        }
+        room.hallId = nextHallId;
+        room.hallName = matchedHall?.hallName ?? null;
+        room.hallVenueName = matchedHall?.venueName ?? null;
+        room.eventDay = nextEventDay;
+        room.customName = nextCustomName;
+        if (room.kind === 'custom') {
+          room.defaultLabel = matchedHall?.hallName ?? nextCustomName ?? '自定义聊天室';
+          room.scope = deriveFieldChatRoomScope({ kind: room.kind, hallId: nextHallId, eventDay: nextEventDay });
+        }
+        room.label = nextCustomName ?? room.defaultLabel;
+        if (sortOrderArg !== null) room.sortOrder = sortOrderArg;
+        room.archivedAt = nextArchivedAt;
+        room.updatedAt = new Date().toISOString();
+        persist();
+        return { data: clone(room), error: null };
+      }
+
+      case 'reorder_field_chat_rooms': {
+        const roomIds = Array.isArray(args.p_room_ids) ? (args.p_room_ids as string[]) : null;
+        if (!roomIds || new Set(roomIds).size !== roomIds.length) {
+          return { data: null, error: { code: '22023', message: 'Provide distinct chat room IDs.' } };
+        }
+        const activeIds = state.chatRooms.filter(r => !r.archivedAt).map(r => r.id).sort();
+        const requestedSorted = [...roomIds].sort();
+        if (requestedSorted.length !== activeIds.length || requestedSorted.some((val, i) => val !== activeIds[i])) {
+          const allKnown = roomIds.every(rid => state.chatRooms.some(r => r.id === rid));
+          return {
+            data: null,
+            error: allKnown
+              ? { code: 'PT409', message: 'Chat rooms changed. Refresh before reordering.' }
+              : { code: '22023', message: 'Invalid chat room selection.' },
+          };
+        }
+        roomIds.forEach((rid, idx) => {
+          const target = state.chatRooms.find(r => r.id === rid);
+          if (target) target.sortOrder = idx;
+        });
+        persist();
+        const hallOptionMap = new Map<string, FieldChatEventHallOption>();
+        for (const h of meta.halls) {
+          const existing = hallOptionMap.get(h.hallId);
+          if (existing) {
+            if (!existing.eventDays.includes(h.eventDay)) existing.eventDays.push(h.eventDay);
+          } else {
+            hallOptionMap.set(h.hallId, { id: h.hallId, name: h.hallName, venueId: h.venueId, venueName: h.venueName, eventDays: [h.eventDay] });
+          }
+        }
+        const messageCounts = new Map<string, number>();
+        for (const msg of state.chatMessages) {
+          if (msg.roomId) messageCounts.set(msg.roomId, (messageCounts.get(msg.roomId) ?? 0) + 1);
+        }
+        const activeSorted = state.chatRooms
+          .filter(r => !r.archivedAt)
+          .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+          .map(r => ({ ...clone(r), messageCount: messageCounts.get(r.id) ?? 0 }));
+        return {
+          data: {
+            teamId: meta.teamId,
+            eventId: meta.eventId,
+            canManage: true,
+            eventDays: [...meta.eventDays],
+            hallOptions: [...hallOptionMap.values()],
+            rooms: activeSorted,
           },
           error: null,
         };
@@ -2308,11 +2549,18 @@ export function createRehearsalSupabaseClient(options?: {
         const newRoom: FieldChatRoom = {
           id: generateUuid(),
           kind: 'venue',
+          scope: 'venue',
+          isCustom: false,
           eventDay,
           venueId,
+          hallId: null,
+          hallName: null,
+          hallVenueName: null,
           label: roomName || meta.venueName,
           customName: roomName || null,
           defaultLabel: meta.venueName,
+          sortOrder: Math.max(-1, ...state.chatRooms.map(r => r.sortOrder ?? 0)) + 1,
+          archivedAt: null,
         };
         state.chatRooms.push(newRoom);
         persist();

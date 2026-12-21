@@ -55,6 +55,7 @@ export const ACTIVITY_FOLDER_ICON_KINDS: readonly ActivityFolderIconKind[] = [
 export const ACTIVITY_FOLDER_NAME_MAX_CHARS = 40;
 export const ACTIVITY_FOLDER_MAX_DEPTH = 6;
 export const ACTIVITY_FOLDER_MAX_COUNT = 100;
+export const ACTIVITY_FOLDER_MAX_PER_EVENT = 5;
 export const ACTIVITY_FOLDER_BATCH_MAX_EVENTS = 500;
 export const FOLDER_LATIN_BADGE_MAX_CHARS = 3;
 export const FOLDER_KANA_BADGE_MAX_CHARS = 1;
