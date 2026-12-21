@@ -314,3 +314,478 @@
     max-height: 180px;
   }
 }
+
+/* ==========================================================================
+   7. Wave 6 — Inline 2-step Unapply, Direct Apply Preferences, Sortable Rows
+   ========================================================================== */
+
+/* ---- 7a. Inline Unapply Map Control (2-step useInlineConfirm) ------------ */
+.map-unapply-control {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.map-unapply-control[data-expanded] {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.map-management .map-unapply-trigger.is-armed {
+  padding: 5px 11px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.map-unapply-callout,
+.map-unapply-error {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: var(--mmx-radius);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.map-unapply-callout {
+  border: 1px solid var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.map-unapply-callout-copy {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 7px;
+  align-items: start;
+}
+
+.map-unapply-callout-copy > svg {
+  margin-top: 2px;
+  flex: none;
+}
+
+.map-unapply-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.map-unapply-error {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border: 1px solid var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+/* ---- 7b. Direct Apply Preferences Panel (modal.kind === 'apply') --------- */
+.map-apply-prefs {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--mmx-radius);
+  background-color: var(--mm-surface);
+}
+
+.map-apply-prefs legend {
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mm-ink);
+}
+
+.map-apply-prefs-field {
+  display: grid;
+  gap: 6px;
+}
+
+.map-apply-prefs-field > label,
+.map-apply-prefs-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.map-apply-prefs-field input[type='text'],
+.map-apply-day-override-controls input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--mm-cell-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--mm-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.map-apply-prefs-field input[type='text']:focus-visible,
+.map-apply-day-override-controls input[type='text']:focus-visible {
+  outline: 2px solid var(--mm-accent);
+  outline-offset: 1px;
+}
+
+.map-apply-sep-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.map-apply-sep-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 11px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--mm-ink);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-apply-sep-option code,
+.map-apply-day-sample code {
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.map-apply-sep-option[data-selected] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+}
+
+.map-apply-sep-option[data-selected] code {
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-apply-prefs-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--mm-muted);
+}
+
+.map-apply-prefs-multiday {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.map-apply-sync-banner {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ui-ink-secondary);
+}
+
+.map-apply-day-overrides {
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+}
+
+.map-apply-day-overrides > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mm-ink);
+  list-style: none;
+}
+
+.map-apply-day-overrides > summary::-webkit-details-marker {
+  display: none;
+}
+
+.map-apply-overrides-chevron {
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-apply-day-overrides[open] > summary .map-apply-overrides-chevron {
+  transform: rotate(90deg);
+}
+
+.map-apply-overrides-badge {
+  margin-left: auto;
+  padding: 1px 7px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.map-apply-day-override-list {
+  display: grid;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+
+.map-apply-day-override-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--mm-surface);
+}
+
+.map-apply-day-override-row[data-custom] {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.map-apply-day-override-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.map-apply-day-override-head strong {
+  font-weight: 600;
+}
+
+.map-apply-day-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-pill);
+  background: transparent;
+  color: var(--mm-muted);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.map-apply-day-reset:hover:not(:disabled) {
+  color: var(--mm-ink);
+  border-color: var(--mm-cell-line);
+}
+
+.map-apply-day-override-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.map-apply-day-sep-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  gap: 2px;
+}
+
+.map-apply-day-sep-toggle button {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--ui-r-sm) - 2px);
+  background: transparent;
+  color: var(--mm-muted);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.map-apply-day-sep-toggle button[data-selected] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+}
+
+/* ---- 7c. Sortable Venue & Hall Rows (drag + accessible ↑/↓) -------------- */
+.map-management-order-hint {
+  font-size: 10px;
+  color: var(--mm-muted);
+  letter-spacing: 0.01em;
+}
+
+.map-management-row-shell.is-sortable {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--mmx-radius);
+  transition: opacity var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease,
+    background-color var(--ui-dur-fast) ease;
+}
+
+.map-management-row-shell.is-sortable[data-dragging] {
+  opacity: 0.48;
+}
+
+.map-management-row-shell.is-sortable[data-drop-position='before']::before,
+.map-management-row-shell.is-sortable[data-drop-position='after']::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 999px;
+  background-color: var(--mm-accent);
+  pointer-events: none;
+}
+
+.map-management-row-shell.is-sortable[data-drop-position='before']::before {
+  top: -3px;
+}
+
+.map-management-row-shell.is-sortable[data-drop-position='after']::after {
+  bottom: -3px;
+}
+
+.map-management-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  padding-left: 4px;
+  color: var(--mm-muted);
+  cursor: grab;
+  opacity: 0.55;
+}
+
+.map-management-row-shell.is-sortable:hover .map-management-drag-handle,
+.map-management-row-shell.is-sortable[data-selected] .map-management-drag-handle {
+  opacity: 1;
+}
+
+.map-management-row-shell.is-sortable > .map-management-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background-color: transparent;
+}
+
+.map-management-row-shell.is-sortable:hover {
+  border-color: var(--mm-line);
+  background-color: var(--mm-soft);
+}
+
+.map-management-row-shell.is-sortable[data-selected] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--mm-soft);
+  box-shadow: var(--mmx-shadow), inset 3px 0 0 var(--mm-accent);
+}
+
+.map-management-order-controls {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  padding-right: 5px;
+  opacity: 0.65;
+  transition: opacity var(--ui-dur-fast) ease;
+}
+
+.map-management-row-shell.is-sortable:hover .map-management-order-controls,
+.map-management-row-shell.is-sortable:focus-within .map-management-order-controls,
+.map-management-row-shell.is-sortable[data-selected] .map-management-order-controls {
+  opacity: 1;
+}
+
+.map-management-order-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+}
+
+.map-management-order-btn:hover:not(:disabled) {
+  border-color: var(--mm-cell-line);
+  color: var(--mm-ink);
+}
+
+.map-management-order-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.map-management-order-btn:focus-visible {
+  outline: 2px solid var(--mm-accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 859px) {
+  .map-apply-sep-group,
+  .map-apply-day-override-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .map-management-row-shell.is-sortable {
+    flex: 0 0 auto;
+    border: 1px solid var(--mm-line);
+    border-radius: var(--mmx-radius);
+    background-color: var(--mm-surface);
+  }
+
+  .map-management-order-controls {
+    flex-direction: row;
+    gap: 4px;
+    padding-right: 6px;
+    opacity: 1;
+  }
+
+  .map-management-order-btn {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+@media (pointer: coarse) {
+  .map-management-order-btn {
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  .map-apply-sep-option,
+  .map-apply-day-sep-toggle button {
+    min-height: 40px;
+  }
+}

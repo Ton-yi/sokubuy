@@ -83,6 +83,9 @@ export type RehearsalStoredFile = {
 export type RehearsalPersistedState = {
   eventPreferences?: EventPreferences;
   mapSeparatorVersionIds?: Record<string, string>;
+  venueOrder?: string[];
+  hallOrderByVenue?: Record<string, string[]>;
+  locationOrderRevision?: number;
   schemaVersion: 1;
   revision: number;
   scheduleRevision: number;

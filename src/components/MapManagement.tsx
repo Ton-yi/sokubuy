@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowRight, Building2, CalendarDays, ChevronRight, Copy, Eye, FilePlus2, FolderOpen, ImagePlus, LayoutGrid, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { activityRemovalPrompt, evaluateActivityLocationRemovalClick, getActivityLocationRemovalGuard, type activityRemovalDirectory, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
-import { activityMapTemplateChoices, type EventMapHallConfiguration } from '../lib/map-management.ts';
+import { activityMapTemplateChoices, type EventMapHallConfiguration, type UnapplyActivityMapResult } from '../lib/map-management.ts';
+import { computeReorderedIds, moveLocationId, type PerDayApplyOverride } from '../lib/map-lifecycle-preferences.ts';
 import { formatShortEventDay, hallAssociatedOnDay, summarizeHallMultiDayCoverage, type MultiDayActivitySyncResult, type MultiDayConflict,
   type MultiDayTeamApplyResult, type NumberedEventDay } from '../lib/map-multiday.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
@@ -17,6 +18,10 @@ import ActivityMapTemplateTabs, { type ActivityTemplateRenderContext } from './A
 import { LazyMapGeometryPreview, MapGeometryPreview } from './MapGeometryPreview.tsx';
 import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from './TeamLibrarySaveModePanel.tsx';
 import type { TemplateLocation } from './TemplateVenuePicker.tsx';
+import InlineUnapplyMapButton from './map-workbench/InlineUnapplyMapButton.tsx';
+import MapApplyPreferencesPanel from './map-workbench/MapApplyPreferencesPanel.tsx';
+import SortableLocationRow from './map-workbench/SortableLocationRow.tsx';
+import type { ApplyTemplateWithPreferencesInput, ApplyTemplateWithPreferencesResult } from './map-workbench/mapLifecycleActions.ts';
 import './map-management.css';
 import './map-template-ux-refine.css';
 
@@ -43,6 +48,8 @@ export type MapManagementActivity = {
   days?: readonly { date: string; number: number }[];
   onDayChange?: (date: string) => void;
   dayChangeDisabled?: boolean;
+  mapBoothHyphenated?: boolean;
+  orderRevision?: number;
   venues: readonly VenueLabel[];
   attachedHalls: readonly HallRow[];
   removalDirectory: ReturnType<typeof activityRemovalDirectory>;
@@ -93,8 +100,19 @@ export type MapManagementProps = {
   onRemoveActivityTemplate?: (template: CloudMapDraft) => Promise<void>;
   onOpenActivityDraft?: (draft: CloudMapDraft) => void | Promise<void>;
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow, replacement?: { map: EventMapRow; preview: MapReplacementPreview }) => Promise<void>;
+  onApplyTemplateWithPreferences?: (input: ApplyTemplateWithPreferencesInput) => Promise<ApplyTemplateWithPreferencesResult>;
   onUnapplyTemplate?: (hall: HallRow) => Promise<void>;
-  onPreviewReplacement?: (template: CloudMapDraft, map: EventMapRow) => Promise<MapReplacementPreview>;
+  onUnapplyActivityMap?: (
+    hall: HallRow,
+    eventDays: readonly (string | null)[],
+    options?: { confirmUnmapTasks?: boolean; expectedTaskCount?: number },
+  ) => Promise<UnapplyActivityMapResult>;
+  onReorderActivityLocations?: (input: {
+    kind: 'venue' | 'hall';
+    orderedIds: readonly string[];
+    venueId?: string | null;
+  }) => Promise<void>;
+  onPreviewReplacement?: (template: CloudMapDraft, map: EventMapRow, options?: { boothHyphenated?: boolean }) => Promise<MapReplacementPreview>;
   onPinLegacyReplacement?: (template: CloudMapDraft) => Promise<void>;
   onViewActivityMap?: (map: EventMapRow) => void | Promise<void>;
   onEditActivityMap?: (target: {
@@ -226,9 +244,10 @@ type RevisionUpdate = {
 };
 type TemplateCardExtra = { label: string; icon?: ReactNode; onClick: () => void; variant?: 'link' | 'button' | 'primary' };
 
-function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras, singleRowActions, onLoadDraftFile }: {
+function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, inlineAction, apply, summary, uses, usesStale, update, extras, singleRowActions, onLoadDraftFile }: {
   template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; editLabel?: string;
   deleteAction?: DeleteAction;
+  inlineAction?: ReactNode;
   apply?: { label: string; onClick: () => void };
   summary?: string;
   uses?: string;
@@ -275,6 +294,7 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
         aria-label={deleteAction.label} title={deleteAction.label} onClick={deleteAction.onClick}>
         <Trash2 size={14} aria-hidden="true" />{deleteAction.shortLabel ?? '删除'}
       </button>}
+      {inlineAction}
       {extras?.filter(extra => extra.variant === 'primary').map(extra => <button key={extra.label} type="button"
         className="map-management-button is-primary map-management-card-primary" disabled={blocked} onClick={extra.onClick}>
         {extra.icon}{extra.label}</button>)}
@@ -286,7 +306,8 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
 export default function MapManagement({ teamName, venues, halls, templates, appliedActivityTemplates = [],
   activityMapDrafts = [], publishedActivityRevisions, activity, renderBackgroundLibrary, venueChatEditor, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
-  onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onUnapplyTemplate,
+  onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onApplyTemplateWithPreferences, onUnapplyTemplate,
+  onUnapplyActivityMap, onReorderActivityLocations,
   onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary, onLoadDraftFile,
   onImportTemplate, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
   onBusyChange, onDialogOpenChange }: MapManagementProps) {
@@ -316,6 +337,10 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const [assignLocation, setAssignLocation] = useState<TemplateLocation | null>(null);
   const [applyDaySelection, setApplyDaySelection] = useState<readonly string[]>([]);
   const [assignUnassignedToHall, setAssignUnassignedToHall] = useState(true);
+  const [applyMapName, setApplyMapName] = useState('');
+  const [applyBoothHyphenated, setApplyBoothHyphenated] = useState(true);
+  const [applyDayOverrides, setApplyDayOverrides] = useState<Record<string, PerDayApplyOverride | undefined>>({});
+  const [dragLocation, setDragLocation] = useState<{ kind: 'venue' | 'hall'; fromIndex: number; overIndex: number } | null>(null);
   const [syncDaySelection, setSyncDaySelection] = useState<readonly string[]>([]);
   const [multiDayConflicts, setMultiDayConflicts] = useState<readonly MultiDayConflict[]>();
   const replacementRequest = useRef(0);
@@ -393,7 +418,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const applyCrossHall = Boolean(applyOrigin);
   const applyCurrentDate = modal?.kind === 'apply' ? (modal.day ?? activityDays[0]?.date ?? null) : null;
   // Team templates in a multi-day activity may target several event days at once (every day is preflighted first).
-  const applyMultiDayPicker = modal?.kind === 'apply' && !isActivityTemplateApply && multiDayActivity && Boolean(onApplyTemplateMultiDay);
+  const applyMultiDayPicker = modal?.kind === 'apply' && !isActivityTemplateApply && multiDayActivity
+    && Boolean(onApplyTemplateWithPreferences || onApplyTemplateMultiDay);
   const selectedApplyDays: NumberedEventDay[] = modal?.kind !== 'apply' ? []
     : applyMultiDayPicker ? activityDays.filter(day => applyDaySelection.includes(day.date))
     : modal.day ? [{ date: modal.day, number: modal.dayNumber }] : [];
@@ -407,11 +433,17 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     : applyCrossHall && !canEdit ? 'blocked'
     : applyMultiDayPicker && (applyCrossHall || selectedApplyDays.length !== 1 || selectedApplyDays[0].date !== applyCurrentDate) ? 'multi'
     : !applyCrossHall ? 'single'
-    : onApplyTemplateMultiDay && selectedApplyDays.length ? 'multi'
+    : (onApplyTemplateWithPreferences || onApplyTemplateMultiDay) && selectedApplyDays.length ? 'multi'
     : onPrepareActivityTemplate ? 'prepare' : 'blocked';
+  const applyWithPreferencesActive = Boolean(
+    modal?.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty
+    && applyRoute !== 'blocked' && onApplyTemplateWithPreferences,
+  );
   // Replacing a live map always runs the booth-match preview; confirmation stays gated on zero blocked booths.
   const replacing = modal?.kind === 'apply' && applyRoute === 'single' && Boolean(applyMap) && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty;
-  const replacementKey = replacing && modal?.kind === 'apply' && applyMap ? replacementCheckKey(modal.template, applyMap.id) : undefined;
+  const replacementKey = replacing && modal?.kind === 'apply' && applyMap
+    ? `${replacementCheckKey(modal.template, applyMap.id)}${applyWithPreferencesActive ? `:${applyBoothHyphenated ? 'hyphen' : 'compact'}` : ''}`
+    : undefined;
   const replacementPreview = replacementKey && replacementResult?.key === replacementKey ? replacementResult.preview : undefined;
   const replacementGate = replacementConfirmState(replacing, replacementPreview);
   const checkingReplacement = Boolean(replacementKey && replacementChecking === replacementKey);
@@ -520,6 +552,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     if (next.kind === 'apply') {
       setApplyDaySelection(defaultApplyDays(next.hall, next.day));
       setAssignUnassignedToHall(true);
+      setApplyMapName(next.template.file.name.trim() || next.hall.name);
+      setApplyBoothHyphenated(activity?.mapBoothHyphenated ?? true);
+      setApplyDayOverrides({});
     }
     if (next.kind === 'sync-days') {
       setSyncDaySelection(activityDays.filter(day => day.date !== next.sourceDay && associatedOn(next.hall.id, day.date)).map(day => day.date));
@@ -532,6 +567,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   function checkReplacement() {
     if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPreviewReplacement || blocked || actionInFlight.current) return;
     const key = replacementKey, template = modal.template, map = applyMap;
+    const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
     const request = ++replacementRequest.current;
     const current = () => mounted.current && replacementRequest.current === request;
     setReplacementResult(undefined);
@@ -539,7 +575,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     setReplacementNeedsPinKey(undefined);
     void act(async () => {
       try {
-        const preview = await onPreviewReplacement(template, map);
+        const preview = await onPreviewReplacement(template, map, previewOptions);
         if (current()) setReplacementResult({ key, preview });
       } catch (failure) {
         if (current()) {
@@ -558,6 +594,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   function pinLegacyAndCheckReplacement() {
     if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPinLegacyReplacement || !onPreviewReplacement || blocked || actionInFlight.current) return;
     const key = replacementKey, template = modal.template, map = applyMap;
+    const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
     const request = ++replacementRequest.current;
     const current = () => mounted.current && replacementRequest.current === request;
     setReplacementResult(undefined);
@@ -566,7 +603,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     void act(async () => {
       try {
         await onPinLegacyReplacement(template);
-        const preview = await onPreviewReplacement(template, map);
+        const preview = await onPreviewReplacement(template, map, previewOptions);
         if (current()) setReplacementResult({ key, preview });
       } catch (failure) {
         if (current()) throw failure;
@@ -674,6 +711,42 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     }, () => setModal(undefined));
   }
 
+  /** Wave 6 atomic apply with direct display-name + booth-separator preferences (single or multi-day). */
+  function submitApplyWithPreferences() {
+    if (modal?.kind !== 'apply' || !onApplyTemplateWithPreferences) return;
+    if (applyRoute === 'single' && replacing && !replacementGate.allowed) return;
+    const targetDays: { date: string | null; number: number }[] = applyMultiDayPicker
+      ? selectedApplyDays
+      : [{ date: modal.day, number: modal.dayNumber }];
+    if (!targetDays.length) return;
+    const uniformName = applyMapName.trim();
+    if (!uniformName) return;
+    const { template, hall, sourceOrigin } = modal;
+    setMultiDayConflicts(undefined);
+    void act(async () => {
+      const result = await onApplyTemplateWithPreferences({
+        template,
+        hall,
+        targetDays,
+        uniformName,
+        uniformHyphenated: applyBoothHyphenated,
+        perDayOverrides: targetDays.length > 1 ? applyDayOverrides : undefined,
+        assignUnassignedToHall: sourceOrigin === 'unassigned' ? assignUnassignedToHall : undefined,
+      });
+      if (!mounted.current) return;
+      if (!result.ok) {
+        setMultiDayConflicts(result.conflicts);
+        if (result.preparedTemplate) {
+          setModal(current => current?.kind === 'apply' && current.template === template && current.hall === hall
+            ? { ...current, template: result.preparedTemplate!, sourceOrigin: undefined } : current);
+        }
+        return;
+      }
+      resetReplacementCheck();
+      setModal(undefined);
+    });
+  }
+
   /** Multi-day / cross-hall team template apply. Conflicts keep the dialog open and list every blocked day. */
   function submitMultiDayApply() {
     if (modal?.kind !== 'apply' || applyRoute !== 'multi' || !onApplyTemplateMultiDay || !selectedApplyDays.length) return;
@@ -737,10 +810,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const venueFeedback = activityView && removalFeedback?.kind === 'venue' && removalFeedback.id === selectedVenue?.id ? removalFeedback : undefined;
   const hallFeedback = activityView && removalFeedback?.kind === 'hall' && removalFeedback.id === selectedHall?.id ? removalFeedback : undefined;
 
-  const canChooseActivityTemplate = canEditActivity && Boolean(onApplyTemplate && (!selectedConfiguration?.published || onPreviewReplacement));
+  const canChooseActivityTemplate = canEditActivity && Boolean((onApplyTemplate || onApplyTemplateWithPreferences)
+    && (!selectedConfiguration?.published || onPreviewReplacement || onApplyTemplateWithPreferences));
   // Unassigned / other-hall sources must be bound or copied to the target hall first, which needs team-template rights.
-  const canApplyCrossHall = canEdit && canEditActivity && Boolean(onApplyTemplate) &&
-    Boolean(onPrepareActivityTemplate || (onApplyTemplateMultiDay && (activity?.day || multiDayActivity)));
+  const canApplyCrossHall = canEdit && canEditActivity && Boolean(onApplyTemplate || onApplyTemplateWithPreferences) &&
+    Boolean(onPrepareActivityTemplate || ((onApplyTemplateWithPreferences || onApplyTemplateMultiDay) && (activity?.day || multiDayActivity)));
 
   function openCrossHallApply(template: CloudMapDraft, hall: HallRow, sourceOrigin: ApplySourceOrigin) {
     if (!activity) return;
@@ -953,10 +1027,21 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         });
       }
       let deleteAction: DeleteAction | undefined;
-      if (!isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
+      if (!onUnapplyActivityMap && !isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
         deleteAction = { label: `从本活动移除地图草稿 ${template.file.name}`, shortLabel: '移除草稿',
           onClick: () => openModal({ kind: 'remove-activity-template', template }) };
       }
+      const inlineUnapplyAction = canEditActivity && onUnapplyActivityMap && selectedHall && (cardPublishedMap || isActivityDraft)
+        ? <InlineUnapplyMapButton
+            hall={selectedHall}
+            eventDay={draftEventDay}
+            dayLabel={draftDayLabel}
+            mapName={cardPublishedMap?.name ?? template.file.name}
+            disabled={activityMutationDisabled}
+            onUnapply={onUnapplyActivityMap}
+            onBusyChange={setAuxiliaryBusy}
+          />
+        : undefined;
       const canApplyDraftToDay = Boolean(isActivityDraft && selectedHall && selectedConfiguration?.draft?.id === template.id &&
         !selectedConfiguration.published && canChooseActivityTemplate);
       const canCopyApplyHistorical = Boolean(!isActivityDraft && selectedHall && !dayUse && canChooseActivityTemplate &&
@@ -977,7 +1062,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           : undefined,
       } : undefined;
       return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={false}
-        onPreview={openPreview} deleteAction={deleteAction} summary={summary}
+        onPreview={openPreview} deleteAction={deleteAction} inlineAction={inlineUnapplyAction} summary={summary}
         uses={usageDays.length ? usageDays.join('、') : undefined} usesStale={hasUnsyncedActivityEdits}
         update={update} extras={extras} apply={apply} onLoadDraftFile={onLoadDraftFile} />;
     }
@@ -1117,6 +1202,43 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       : modal.template.revision > 0 ? modal.template : undefined)
     : undefined;
 
+  const canReorderVenues = Boolean(activityView && canEditActivity && onReorderActivityLocations && shownVenues.length > 1);
+  const canReorderHalls = Boolean(activityView && canEditActivity && onReorderActivityLocations && selectedVenue && venueHalls.length > 1);
+
+  function reorderLocations(kind: 'venue' | 'hall', orderedIds: string[], targetVenueId?: string | null) {
+    if (!onReorderActivityLocations || activityMutationDisabled) return;
+    void act(() => onReorderActivityLocations({ kind, orderedIds, venueId: targetVenueId ?? null }));
+  }
+
+  function handleLocationDragStart(kind: 'venue' | 'hall', index: number, id: string, event: DragEvent<HTMLDivElement>) {
+    if (activityMutationDisabled) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.effectAllowed = 'move';
+    try { event.dataTransfer.setData('text/plain', id); } catch { /* ignore */ }
+    setDragLocation({ kind, fromIndex: index, overIndex: index });
+  }
+
+  function handleLocationDragOver(kind: 'venue' | 'hall', index: number, event: DragEvent<HTMLDivElement>) {
+    if (!dragLocation || dragLocation.kind !== kind) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (dragLocation.overIndex !== index) {
+      setDragLocation(current => current && current.kind === kind ? { ...current, overIndex: index } : current);
+    }
+  }
+
+  function handleLocationDrop(kind: 'venue' | 'hall', index: number, ids: readonly string[], targetVenueId: string | null, event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const active = dragLocation;
+    setDragLocation(null);
+    if (!active || active.kind !== kind || active.fromIndex === index) return;
+    const nextIds = computeReorderedIds(ids, active.fromIndex, index);
+    if (nextIds.every((item, i) => item === ids[i])) return;
+    reorderLocations(kind, nextIds, targetVenueId);
+  }
+
   return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || auxiliaryPending}>
     <header className="map-management-header">
       <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>{activityView ? '地图工作区' : '团队地图管理'}</h2>
@@ -1167,17 +1289,50 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             {(activityView ? onAttachVenue : onCreateVenue) && <button className="map-management-icon" type="button" aria-label={activityView ? '添加会场到活动' : '新增会场'} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-venue' : 'venue' })}><Plus size={17} /></button>}
           </div>
-          <div className="map-ux-actions-extra" data-map-ux-slot="venue-order" />
+          <div className="map-ux-actions-extra" data-map-ux-slot="venue-order">
+            {canReorderVenues && <span className="map-management-order-hint">拖拽或↑↓排序</span>}
+          </div>
         </div>
-        <div className="map-management-navigation-list">{shownVenues.map(venue => {
+        <div className="map-management-navigation-list">{shownVenues.map((venue, index) => {
           const venueHallCount = shownHalls.filter(hall => hall.venue_id === venue.id).length;
           const address = !activityView ? venues.find(row => row.id === venue.id)?.address?.trim() : undefined;
-          return <button type="button" className="map-management-row" key={venue.id} aria-pressed={!showUnassigned && selectedVenue?.id === venue.id}
-            disabled={blocked} onClick={() => chooseVenue(venue.id)}><Building2 size={17} />
+          const selected = !showUnassigned && selectedVenue?.id === venue.id;
+          const rowContent = <>
+            <Building2 size={17} />
             <span><strong>{venue.name}</strong>
               {address && <small className="map-management-row-address" title={address}><MapPin size={10} aria-hidden="true" /><span>{address}</span></small>}
               <small className="map-management-count">{venueHallCount} 个展厅</small></span>
-            <ChevronRight size={14} /></button>;
+            <ChevronRight size={14} />
+          </>;
+          if (!canReorderVenues) {
+            return <button type="button" className="map-management-row" key={venue.id} aria-pressed={selected}
+              disabled={blocked} onClick={() => chooseVenue(venue.id)}>{rowContent}</button>;
+          }
+          const venueIds = shownVenues.map(item => item.id);
+          const isDragging = dragLocation?.kind === 'venue' && dragLocation.fromIndex === index;
+          const dropPosition = dragLocation?.kind === 'venue' && dragLocation.overIndex === index && dragLocation.fromIndex !== index
+            ? (dragLocation.fromIndex > index ? 'before' : 'after')
+            : null;
+          return <SortableLocationRow
+            key={venue.id}
+            id={venue.id}
+            label={venue.name}
+            index={index}
+            total={shownVenues.length}
+            selected={selected}
+            disabled={activityMutationDisabled}
+            dragging={isDragging}
+            dropPosition={dropPosition}
+            onSelect={() => chooseVenue(venue.id)}
+            onMoveUp={() => reorderLocations('venue', moveLocationId(venueIds, venue.id, -1), null)}
+            onMoveDown={() => reorderLocations('venue', moveLocationId(venueIds, venue.id, 1), null)}
+            onDragStart={event => handleLocationDragStart('venue', index, venue.id, event)}
+            onDragOver={event => handleLocationDragOver('venue', index, event)}
+            onDrop={event => handleLocationDrop('venue', index, venueIds, null, event)}
+            onDragEnd={() => setDragLocation(null)}
+          >
+            {rowContent}
+          </SortableLocationRow>;
         })}</div>
         {!showUnassigned && venueFeedback && <RemovalFeedback id={venueRemovalHintId} reason={venueFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
         {!shownVenues.length && !loading && <p className="map-management-empty-copy">{activityView ? '当前活动还没有会场。' : onCreateVenue ? '先创建会场，再添加展厅。' : '暂无可查看的会场。'}</p>}
@@ -1204,13 +1359,15 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               aria-label={activityView ? `添加${selectedVenueDetails.name}的展厅到活动` : `为${selectedVenueDetails.name}新增展厅`} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-hall' : 'hall', venue: selectedVenueDetails })}><Plus size={17} /></button>}
           </div>
-          <div className="map-ux-actions-extra" data-map-ux-slot="hall-order" />
+          <div className="map-ux-actions-extra" data-map-ux-slot="hall-order">
+            {canReorderHalls && <span className="map-management-order-hint">拖拽或↑↓排序</span>}
+          </div>
         </div>
         {showUnassigned ? <p className="map-management-empty-copy">{canEdit && onAssignTemplateHall
           ? '这些模板尚未关联展厅，可直接在卡片上点击「分配到展厅…」，或在编辑器顶栏选择归属展厅。'
           : '这些模板尚未关联展厅。团队模板管理者可在卡片或编辑器中为其选择归属展厅。'}</p> : <>
           <p className="map-management-column-subtitle">{selectedVenue?.name ?? '请选择会场'}</p>
-          <div className="map-management-navigation-list">{venueHalls.map(hall => {
+          <div className="map-management-navigation-list">{venueHalls.map((hall, index) => {
             const configuration = activityView ? hallConfigurations.get(hall.id) : undefined;
             const status = activityView ? hallStatus(configuration) : `${templates.filter(template => template.hallId === hall.id).length} 份模板`;
             const statusTone = configuration?.published ? 'published' : configuration?.draft ? 'draft' : undefined;
@@ -1218,8 +1375,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               hallId: hall.id, days: activityDays, publishedMaps: activity.publishedMaps ?? [],
               configurations: activity.allConfigurations ?? [], contentHashes: activity.mapContentHashes,
             }) : undefined;
-            return <button className="map-management-row" type="button" key={hall.id} aria-pressed={selectedHall?.id === hall.id}
-              disabled={blocked} onClick={() => chooseHall(hall.id)}>
+            const selected = selectedHall?.id === hall.id;
+            const rowContent = <>
               <span><strong>{hall.name}</strong>
                 {(status || coverage?.label) && <span className="map-management-hall-badges">
                   {status && <small className={activityView ? 'map-management-hall-status' : 'map-management-count'}
@@ -1228,7 +1385,36 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                     title={`跨日配图：${coverage.label}`}>{coverage.label}</span>}
                 </span>}
               </span><ChevronRight size={14} />
-            </button>;
+            </>;
+            if (!canReorderHalls) {
+              return <button className="map-management-row" type="button" key={hall.id} aria-pressed={selected}
+                disabled={blocked} onClick={() => chooseHall(hall.id)}>{rowContent}</button>;
+            }
+            const hallIdsInVenue = venueHalls.map(item => item.id);
+            const isDragging = dragLocation?.kind === 'hall' && dragLocation.fromIndex === index;
+            const dropPosition = dragLocation?.kind === 'hall' && dragLocation.overIndex === index && dragLocation.fromIndex !== index
+              ? (dragLocation.fromIndex > index ? 'before' : 'after')
+              : null;
+            return <SortableLocationRow
+              key={hall.id}
+              id={hall.id}
+              label={hall.name}
+              index={index}
+              total={venueHalls.length}
+              selected={selected}
+              disabled={activityMutationDisabled}
+              dragging={isDragging}
+              dropPosition={dropPosition}
+              onSelect={() => chooseHall(hall.id)}
+              onMoveUp={() => reorderLocations('hall', moveLocationId(hallIdsInVenue, hall.id, -1), selectedVenue!.id)}
+              onMoveDown={() => reorderLocations('hall', moveLocationId(hallIdsInVenue, hall.id, 1), selectedVenue!.id)}
+              onDragStart={event => handleLocationDragStart('hall', index, hall.id, event)}
+              onDragOver={event => handleLocationDragOver('hall', index, event)}
+              onDrop={event => handleLocationDrop('hall', index, hallIdsInVenue, selectedVenue!.id, event)}
+              onDragEnd={() => setDragLocation(null)}
+            >
+              {rowContent}
+            </SortableLocationRow>;
           })}</div>
           {selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">这个会场尚未添加展厅。</p>}
           {hallFeedback && <RemovalFeedback id={hallRemovalHintId} reason={hallFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
@@ -1252,6 +1438,17 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                     });
                   }
                 }}><Upload size={14} />回存至模板库</button>}
+            {selectedConfiguration.published && canEditActivity && onUnapplyActivityMap && selectedHall &&
+              <InlineUnapplyMapButton
+                compact
+                hall={selectedHall}
+                eventDay={activity?.day ?? null}
+                dayLabel={currentDayLabel}
+                mapName={selectedConfiguration.published.name}
+                disabled={activityMutationDisabled}
+                onUnapply={onUnapplyActivityMap}
+                onBusyChange={setAuxiliaryBusy}
+              />}
             {selectedConfiguration.draft && !selectedConfiguration.published && <>
               <button className="map-management-link" type="button" disabled={blocked}
                 onClick={() => openModal({ kind: 'preview', template: selectedConfiguration.draft!, activityDraft: true })}><Eye size={14} />预览活动草稿</button>
@@ -1338,6 +1535,16 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                       kind: 'sync-days', template: selectedConfiguration.draft!, hall: selectedHall,
                       sourceDay: activity?.day ?? null, sourceDayNumber: activity?.dayNumber, publishedMap: published,
                     })}><Copy size={14} aria-hidden="true" />同步／复制到其他日程…</button>}
+                {canEditActivity && onUnapplyActivityMap && selectedHall &&
+                  <InlineUnapplyMapButton
+                    hall={selectedHall}
+                    eventDay={activity?.day ?? null}
+                    dayLabel={currentDayLabel}
+                    mapName={published.name}
+                    disabled={activityMutationDisabled}
+                    onUnapply={onUnapplyActivityMap}
+                    onBusyChange={setAuxiliaryBusy}
+                  />}
               </div>
             </article>;
           })() : undefined;
@@ -1584,6 +1791,20 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             {!selectedApplyDays.length && <small className="map-management-day-checklist-hint">请至少勾选 1 个举办日。</small>}
           </fieldset>;
         })()}
+        {modal.kind === 'apply' && applyWithPreferencesActive && (
+          <MapApplyPreferencesPanel
+            template={modal.template}
+            hall={modal.hall}
+            selectedDays={applyMultiDayPicker ? selectedApplyDays : [{ date: modal.day, number: modal.dayNumber }]}
+            uniformName={applyMapName}
+            onUniformNameChange={setApplyMapName}
+            uniformHyphenated={applyBoothHyphenated}
+            onUniformHyphenatedChange={setApplyBoothHyphenated}
+            perDayOverrides={applyDayOverrides}
+            onPerDayOverridesChange={setApplyDayOverrides}
+            disabled={activityMutationDisabled}
+          />
+        )}
         {modal.kind === 'apply' && canEditActivity && (applyRoute === 'multi' || applyRoute === 'prepare') && !applyEmpty && !applyDateChanged &&
           <p className="map-management-picker-note">{applyRoute === 'multi'
             ? `将从${teamTemplateLabel(modal.template.revision)}复制为本活动独立模板，套用到所选 ${selectedApplyDays.length} 个举办日。已有地图的日程会先逐日核对现有任务摊位，任一日有冲突时全部暂停，不写入任何一天。`
@@ -1646,16 +1867,18 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <Pencil size={15} />编辑模板
             </button>}
           {modal.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty && applyRoute === 'multi' &&
-            <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !selectedApplyDays.length || !onApplyTemplateMultiDay}
-              onClick={submitMultiDayApply}>
+            <button type="button" className="map-management-button is-primary"
+              disabled={activityMutationDisabled || !selectedApplyDays.length || (applyWithPreferencesActive ? !applyMapName.trim() : !onApplyTemplateMultiDay)}
+              onClick={applyWithPreferencesActive ? submitApplyWithPreferences : submitMultiDayApply}>
               {pending ? '正在逐日核对并套用…'
                 : selectedApplyDays.length === 1 ? `复制并套用到第${selectedApplyDays[0].number}天`
                   : `复制并套用到 ${selectedApplyDays.length} 个举办日`}
             </button>}
           {modal.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty && applyRoute === 'prepare' &&
-            <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !onPrepareActivityTemplate || !onApplyTemplate}
-              onClick={submitPreparedApply}>
-              {pending ? '正在准备本展厅模板…'
+            <button type="button" className="map-management-button is-primary"
+              disabled={activityMutationDisabled || (applyWithPreferencesActive ? !applyMapName.trim() : (!onPrepareActivityTemplate || !onApplyTemplate))}
+              onClick={applyWithPreferencesActive ? submitApplyWithPreferences : submitPreparedApply}>
+              {pending ? '正在准备并套用…'
                 : `${applyOrigin === 'other-hall' || !assignUnassignedToHall ? '复制到本展厅' : '归入本展厅'}${applyMap ? '并核对摊位' : '并套用'}`}
             </button>}
           {modal.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty && applyRoute === 'single' && <>
@@ -1663,11 +1886,16 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               disabled={activityMutationDisabled} onClick={pinLegacyAndCheckReplacement}>加入本活动并核对</button>}
             {replacing && replacementNeedsPinKey !== replacementKey && onPreviewReplacement && !checkingReplacement && <button type="button" className="map-management-button"
               disabled={activityMutationDisabled} onClick={checkReplacement}>{replacementPreview ? '重新核对' : '核对摊位匹配'}</button>}
-            {onApplyTemplate && <button type="button"
+            {(onApplyTemplateWithPreferences || onApplyTemplate) && <button type="button"
               className={`map-management-button is-primary${replacing && replacementGate.allowed ? ' is-ready' : ''}`}
-              disabled={activityMutationDisabled || !replacementGate.allowed}
+              disabled={activityMutationDisabled || !replacementGate.allowed || (applyWithPreferencesActive && !applyMapName.trim())}
               onClick={() => {
                 if (!replacementGate.allowed || (replacing && !(applyMap && replacementPreview))) return;
+                if (applyWithPreferencesActive) {
+                  submitApplyWithPreferences();
+                  return;
+                }
+                if (!onApplyTemplate) return;
                 void act(() => onApplyTemplate(modal.template, modal.hall, replacing && applyMap && replacementPreview
                   ? { map: applyMap, preview: replacementPreview } : undefined), () => { resetReplacementCheck(); setModal(undefined); });
               }}>

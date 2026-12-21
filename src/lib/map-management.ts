@@ -4,6 +4,7 @@ import { decodeCloudMapDraftRow, decodeCloudMapDraftSummaryRow, saveCloudMapDraf
 import { readCloudRows, readCloudRowsUncounted } from './cloud-rows.ts';
 import type { HallRow } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import type { ApplyActivityMapDayPlan } from './map-lifecycle-preferences.ts';
 import type { Venue } from './venues.ts';
 import { fieldTokyoTimestamp } from './field-deferrals.ts';
 import { isDayHours, sameEventDates, validEventDates, validEventHours, type DayHours, type EventDayHours } from './event-calendar.ts';
@@ -35,6 +36,55 @@ export type SaveMapVenueInput = { id: string; name: string; address: string; des
 export type ApplyMapTemplateInput = { hallId: string; eventDay?: string | null; templateId: string; templateRevision: number; expectedConfigurationRevision: number; operationId: string };
 type ApplySavedActivityMapInput = { hallId: string; eventDay?: string | null; draftId: string; draftRevision: number; expectedConfigurationRevision: number; operationId: string };
 export type CancelMapTemplateInput = { hallId: string; eventDay: string | null; draftId: string; expectedConfigurationRevision: number; operationId: string };
+export type UnapplyExpectedTarget = {
+  eventDay: string | null;
+  expectedConfigurationRevision?: number;
+  expectedMapId?: string | null;
+  expectedVersionId?: string | null;
+};
+export type UnapplyActivityMapInput = {
+  hallId: string;
+  eventDays: readonly (string | null)[];
+  operationId: string;
+  confirmUnmapTasks?: boolean;
+  expectedTaskCount?: number;
+  expectedTargets?: readonly UnapplyExpectedTarget[];
+};
+export type UnapplyActivityMapResult =
+  | {
+      unapplied: true;
+      unappliedMapCount: number;
+      unmappedTaskCount: number;
+      activeTaskCount: number;
+      configurations: EventMapHallConfiguration[];
+      revision: string;
+    }
+  | {
+      unapplied: false;
+      reason: 'active_tasks';
+      activeTaskCount: number;
+    };
+export type ApplyActivityMapWithPreferencesInput = {
+  hallId: string;
+  sourceId: string;
+  sourceRevision: number;
+  dayPlans: readonly ApplyActivityMapDayPlan[];
+  operationId: string;
+};
+export type ApplyActivityMapDayResult = {
+  eventDay: string | null;
+  action: 'apply' | 'replace';
+  mapId: string;
+  mapName: string;
+  boothHyphenated: boolean;
+  boothCount: number;
+  configuration: EventMapHallConfiguration;
+};
+export type ApplyActivityMapWithPreferencesResult = {
+  hallId: string;
+  results: ApplyActivityMapDayResult[];
+  revision: string;
+};
 export type EventDays = { days: string[]; revision: string; schedules?: EventDayHours[] };
 
 const isEventDay = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(fieldTokyoTimestamp(value, '12:00'));
@@ -416,7 +466,7 @@ export async function loadEventMapConfiguration(client: SupabaseClient, scope: C
   const rows = await readCloudRowsUncounted<unknown>(async (from, to) => {
     await mapRequestBearer(client, selected.userId, signal);
     const request = client.rpc('list_event_map_configuration_for_days', { p_team_id: selected.teamId, p_event_id: selected.eventId })
-      .setHeader('Authorization', bearer).order('event_day').order('venue_name').order('hall_name').order('hall_id').range(from, to);
+      .setHeader('Authorization', bearer).range(from, to);
     const result = await (signal ? request.abortSignal(signal) : request);
     await mapRequestBearer(client, selected.userId, signal);
     return result;
@@ -433,7 +483,7 @@ export async function loadEventMapConfigurationSummaries(client: SupabaseClient,
     const rows = await readCloudRowsUncounted<unknown>(async (from, to) => {
       await mapRequestBearer(client, selected.userId, signal);
       const request = client.rpc('list_event_map_configuration_summaries', { p_team_id: selected.teamId, p_event_id: selected.eventId })
-        .setHeader('Authorization', bearer).order('event_day').order('venue_name').order('hall_name').order('hall_id').range(from, to);
+        .setHeader('Authorization', bearer).range(from, to);
       const result = await (signal ? request.abortSignal(signal) : request);
       await mapRequestBearer(client, selected.userId, signal);
       if (result.error?.code === 'PGRST202' || result.error?.code === '42883') {
@@ -555,4 +605,152 @@ export async function cancelMapTemplateApplication(client: SupabaseClient, scope
   if (row.hall.id !== snapshot.hallId || row.eventDay !== snapshot.eventDay || row.draft || row.source || row.publishedMapId ||
     row.configurationRevision !== snapshot.expectedConfigurationRevision + 1) throw new Error('取消套用的活动地图配置无法核对，请重新读取。');
   return row;
+}
+
+export async function unapplyActivityMap(
+  client: SupabaseClient,
+  scope: CloudMapScope,
+  input: UnapplyActivityMapInput,
+  signal?: AbortSignal,
+): Promise<UnapplyActivityMapResult> {
+  const selected = eventScope({ ...scope });
+  requireIds(input.hallId, input.operationId);
+  if (input.expectedTaskCount !== undefined && (!Number.isSafeInteger(input.expectedTaskCount) || input.expectedTaskCount < 0)) {
+    throw new Error('待办任务数量参数无效，请重新确认。');
+  }
+  const hasNullOnly = input.eventDays.length === 0 || (input.eventDays.length === 1 && input.eventDays[0] === null);
+  const days = hasNullOnly ? null : input.eventDays.map(day => {
+    if (!isEventDay(day)) throw new Error('请选择有效的活动日期。');
+    return day;
+  });
+  if (days && new Set(days).size !== days.length) throw new Error('请勿重复选择相同活动日期。');
+  const expectedTargetsPayload = input.expectedTargets?.length
+    ? input.expectedTargets.map(target => {
+      if (target.eventDay !== null && !isEventDay(target.eventDay)) throw new Error('请选择有效的活动日期。');
+      if (target.expectedConfigurationRevision !== undefined) validateRevision(target.expectedConfigurationRevision, true);
+      if (target.expectedMapId !== undefined && target.expectedMapId !== null) requireIds(target.expectedMapId);
+      if (target.expectedVersionId !== undefined && target.expectedVersionId !== null) requireIds(target.expectedVersionId);
+      return {
+        eventDay: target.eventDay,
+        ...(target.expectedConfigurationRevision !== undefined
+          ? { expectedConfigurationRevision: target.expectedConfigurationRevision } : {}),
+        ...(target.expectedMapId !== undefined ? { expectedMapId: target.expectedMapId } : {}),
+        ...(target.expectedVersionId !== undefined ? { expectedVersionId: target.expectedVersionId } : {}),
+      };
+    })
+    : undefined;
+  const data = record(await rpc(client, selected, 'unapply_activity_map', {
+    p_team_id: selected.teamId,
+    p_event_id: selected.eventId,
+    p_hall_id: input.hallId,
+    p_event_days: days,
+    p_operation_id: input.operationId,
+    p_confirm_unmap_tasks: Boolean(input.confirmUnmapTasks),
+    p_expected_task_count: input.expectedTaskCount ?? null,
+    ...(expectedTargetsPayload ? { p_expected_targets: expectedTargetsPayload } : {}),
+  }, signal, error => {
+    if (!error) return;
+    if (error.code === '42501') throw new Error('当前账号或活动状态无权取消套用活动地图。');
+    if (isConflictCode(error.code)) throw new Error('活动地图配置已在其他页面更新，请重新读取后再操作。');
+    if (error.code === '23503') throw new Error('展厅或活动地图已不可用，请重新读取。');
+    if (error.code === '22023') throw new Error('取消套用参数无效，请核对举办日期后重试。');
+    throw new Error('取消套用活动地图的结果尚未确认，请重试。');
+  }));
+  if (data.teamId !== selected.teamId.toLowerCase() || data.eventId !== selected.eventId.toLowerCase() || data.hallId !== input.hallId.toLowerCase()) {
+    throw new Error('无法核对取消套用的展厅范围，请重新读取。');
+  }
+  if (data.unapplied === false) {
+    if (data.reason === 'settled_day') throw new Error('该日程已正式结算冻结，无法取消套用活动地图。');
+    if (data.reason === 'purchased_tasks') throw new Error('该展厅当天已有实购或采购记录，无法取消套用活动地图。');
+    if (data.reason === 'active_tasks' && typeof data.activeTaskCount === 'number' && Number.isSafeInteger(data.activeTaskCount) && data.activeTaskCount > 0) {
+      return { unapplied: false, reason: 'active_tasks', activeTaskCount: data.activeTaskCount };
+    }
+    throw new Error('当前无法取消套用该活动地图，请刷新核对。');
+  }
+  if (data.unapplied !== true || !Array.isArray(data.configurations)) {
+    throw new Error('取消套用活动地图的结果无法核对，请重新读取。');
+  }
+  return {
+    unapplied: true,
+    unappliedMapCount: typeof data.unappliedMapCount === 'number' ? data.unappliedMapCount : 0,
+    unmappedTaskCount: typeof data.unmappedTaskCount === 'number' ? data.unmappedTaskCount : 0,
+    activeTaskCount: typeof data.activeTaskCount === 'number' ? data.activeTaskCount : 0,
+    configurations: data.configurations.map(row => decodeEventMapConfigurationRow(row, selected)),
+    revision: typeof data.revision === 'string' ? data.revision : '0',
+  };
+}
+
+export async function applyActivityMapWithPreferences(
+  client: SupabaseClient,
+  scope: CloudMapScope,
+  input: ApplyActivityMapWithPreferencesInput,
+  signal?: AbortSignal,
+): Promise<ApplyActivityMapWithPreferencesResult> {
+  const selected = eventScope({ ...scope });
+  requireIds(input.hallId, input.sourceId, input.operationId);
+  validateRevision(input.sourceRevision);
+  if (!input.dayPlans.length) throw new Error('请至少选择一个要套用的举办日。');
+  const seenDays = new Set<string>();
+  const dayPlansPayload = input.dayPlans.map(plan => {
+    const key = plan.eventDay ?? '__undated__';
+    if (seenDays.has(key)) throw new Error('套用日程包含重复日期，请重新核对。');
+    seenDays.add(key);
+    if (plan.eventDay !== null && !isEventDay(plan.eventDay)) throw new Error('请选择有效的活动日期。');
+    validateRevision(plan.expectedConfigurationRevision, true);
+    if (!isName(plan.mapName)) throw new Error('请填写有效的活动地图显示名称（1–200 字）。');
+    if (plan.replaceMapId !== undefined) {
+      requireIds(plan.replaceMapId, plan.expectedVersionId ?? '');
+    }
+    return {
+      eventDay: plan.eventDay,
+      expectedConfigurationRevision: plan.expectedConfigurationRevision,
+      mapName: plan.mapName.trim(),
+      boothHyphenated: Boolean(plan.boothHyphenated),
+      ...(plan.replaceMapId ? { replaceMapId: plan.replaceMapId, expectedVersionId: plan.expectedVersionId } : {}),
+    };
+  });
+  const data = record(await rpc(client, selected, 'apply_activity_map_with_preferences', {
+    p_team_id: selected.teamId,
+    p_event_id: selected.eventId,
+    p_hall_id: input.hallId,
+    p_source_id: input.sourceId,
+    p_source_revision: input.sourceRevision,
+    p_day_plans: dayPlansPayload,
+    p_operation_id: input.operationId,
+  }, signal, error => {
+    if (!error) return;
+    if (error.code === '42501') throw new Error('当前账号或活动状态无法套用地图。');
+    if (isConflictCode(error.code)) throw new Error('地图或展厅配置已在其他页面更新，请重新读取后套用。');
+    if (error.code === '23505') throw new Error('目标日程已有活动地图，请刷新后核对替换匹配。');
+    if (error.code === '23503') throw new Error('地图模板、底图或展厅暂不可用，请重新读取后套用。');
+    if (error.code === '23514') throw new Error('既有任务摊位无法按新地图编号唯一匹配，本次套用已全部中止。');
+    if (error.code === '22023') throw new Error('地图名称、格式或举办日不符合套用要求，请核对后重试。');
+    if (error.code === '57014') throw new Error('套用大型地图超时，服务器未能及时完成处理，请稍后重试。');
+    throw new Error('套用结果暂未确认，请重试本次操作。');
+  }));
+  if (data.teamId !== selected.teamId.toLowerCase() || data.eventId !== selected.eventId.toLowerCase()
+    || data.hallId !== input.hallId.toLowerCase() || !Array.isArray(data.results)) {
+    throw new Error('套用活动地图的结果无法核对，请重新读取。');
+  }
+  const results: ApplyActivityMapDayResult[] = data.results.map(item => {
+    const entry = record(item);
+    if (!isId(entry.mapId) || typeof entry.mapName !== 'string' || typeof entry.boothHyphenated !== 'boolean'
+      || typeof entry.boothCount !== 'number' || (entry.action !== 'apply' && entry.action !== 'replace')) {
+      throw new Error('套用结果条目无法核对，请重新读取。');
+    }
+    return {
+      eventDay: typeof entry.eventDay === 'string' ? entry.eventDay : null,
+      action: entry.action,
+      mapId: entry.mapId,
+      mapName: entry.mapName,
+      boothHyphenated: entry.boothHyphenated,
+      boothCount: entry.boothCount,
+      configuration: decodeEventMapConfigurationRow(entry.configuration, selected),
+    };
+  });
+  return {
+    hallId: input.hallId.toLowerCase(),
+    results,
+    revision: typeof data.revision === 'string' ? data.revision : '0',
+  };
 }

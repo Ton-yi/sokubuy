@@ -4,7 +4,8 @@ import { Hand, ListTree, MapPlus, MousePointer2, Scan, Settings2 } from 'lucide-
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import {
-  eventFieldHash, MapReplacementSourceMissingError, previewEventMapReplacement, replaceEventMap,
+  eventFieldHash, MapReplacementSourceMissingError, previewEventMapReplacement,
+  previewEventMapReplacementWithPreferences, replaceEventMap,
   type EventMapRow, type HallRow, type MapReplacementPreview,
 } from '../lib/event-maps.ts';
 import type { Venue } from '../lib/venues.ts';
@@ -28,6 +29,7 @@ import {
 import { reconcileTemplateLocation, resolveImportedTemplateLocation, syncEditableDraftLocation } from '../lib/map-draft-location.ts';
 import { resolveDefaultImportLocation } from '../lib/map-workbench-ux.ts';
 import { formatShortEventDay } from '../lib/map-multiday.ts';
+import { sortActivityHalls, sortActivityVenues } from '../lib/map-lifecycle-preferences.ts';
 import type { InspectedTemplateImport } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
 import {
@@ -56,6 +58,7 @@ import { useMapDraftPersistence, createMapVersionActions } from './map-workbench
 import { createMapCatalogueActions, createActivityDraftActions } from './map-workbench/mapManagementActions.ts';
 import { useActivityMapApplication } from './map-workbench/useActivityMapApplication.ts';
 import { createMapWorkbenchExtraActions } from './map-workbench/mapWorkbenchExtras.ts';
+import { createMapLifecycleActions } from './map-workbench/mapLifecycleActions.ts';
 import ImportTemplateDialog, { type ImportedTemplatePayload } from './map-workbench/ImportTemplateDialog.tsx';
 import './map-draft-workbench.css';
 
@@ -145,7 +148,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     catalogLoading, catalog, drafts, capabilities, activeDrafts, ensureFullCloudDraft, setConfigurations,
     setAppliedActivityTemplates, setDrafts, halls, venues, activityDay, configurations, setLoadAttempt,
     activeConfigurations, activityMaps, appliedActivityTemplates, activityLoading, draftFileCache,
-    draftFileCacheKey, loadWarning, locationError, explicitActivityVenues, capabilitiesLoading, mapContentHashes
+    draftFileCacheKey, loadWarning, locationError, explicitActivityVenues, orderRevision, hallOrders,
+    capabilitiesLoading, mapContentHashes
   } = directory;
   useEffect(() => {
     setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
@@ -328,6 +332,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     directory, operations, client, teamId, userId, eventId, dirty, canApplyActivity, activityDayContext,
     updateConfiguration, finishApplication, onMapApplied, setEdit, notify,
   });
+  const lifecycle = createMapLifecycleActions({
+    directory, operations, client, teamId, userId, eventId, dirty, canApplyActivity,
+    prepareManagedActivityTemplate: extras.prepareManagedActivityTemplate,
+    updateConfiguration, onMapApplied, setEdit, notify,
+  });
   function activeMapForHall(hallId: string) {
     return activityMaps.find(map => map.hall?.id === hallId && (map.event_day ?? null) === activityDay);
   }
@@ -365,9 +374,15 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     }
     return { teamId, eventId, mapId: map.id, templateId: template.id, templateRevision: template.revision, expectedUserId: userId };
   }
-  function previewActivityMapReplacement(template: CloudMapDraft, map: EventMapRow) {
+  function previewActivityMapReplacement(
+    template: CloudMapDraft,
+    map: EventMapRow,
+    options?: { boothHyphenated?: boolean },
+  ) {
     const target = mapReplacementTarget(template, map);
-    return managementMutation(signal => previewEventMapReplacement(client, target, signal));
+    return managementMutation(signal => options?.boothHyphenated !== undefined
+      ? previewEventMapReplacementWithPreferences(client, { ...target, boothHyphenated: options.boothHyphenated }, signal)
+      : previewEventMapReplacement(client, target, signal));
   }
   async function pinTemplateForLegacyReplacement(template: CloudMapDraft) {
     if (!activityCloudScope || !canApplyActivity || dirty || template.eventId) {
@@ -892,6 +907,29 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   for (const hall of halls) {
     if (attachedActivityHalls.has(hall.id)) attachedActivityHalls.set(hall.id, hall);
   }
+  const venueOrderMap = new Map<string, number>();
+  for (const venue of explicitActivityVenues) {
+    if (typeof venue.sortOrder === 'number') venueOrderMap.set(venue.id, venue.sortOrder);
+  }
+  for (const map of activityMaps) {
+    if (map.hall?.venue?.id && typeof map.venue_sort_order === 'number' && !venueOrderMap.has(map.hall.venue.id)) {
+      venueOrderMap.set(map.hall.venue.id, map.venue_sort_order);
+    }
+  }
+  const hallOrderMap = new Map<string, number>(Object.entries(hallOrders));
+  for (const map of activityMaps) {
+    if (map.hall?.id && typeof map.hall_sort_order === 'number' && !hallOrderMap.has(map.hall.id)) {
+      hallOrderMap.set(map.hall.id, map.hall_sort_order);
+    }
+  }
+  const orderedActivityVenues = sortActivityVenues([...activityVenues.values()], venueOrderMap);
+  const orderedAttachedHalls = sortActivityHalls([...attachedActivityHalls.values()], hallOrderMap);
+  const activeHallOrderIndex = new Map(
+    sortActivityHalls([...activeActivityHalls.values()].map(item => item.hall), hallOrderMap)
+      .map((hall, index) => [hall.id, index]),
+  );
+  const orderedActiveActivityHalls = [...activeActivityHalls.values()]
+    .sort((left, right) => (activeHallOrderIndex.get(left.hall.id) ?? 0) - (activeHallOrderIndex.get(right.hall.id) ?? 0));
 
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
@@ -911,11 +949,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         initialTab={activityView ? 'activity' : 'venues'}
         activity={eventId && eventName && capabilities?.canReadActivity ? { id: eventId, name: eventName, dayNumber: activityDayContext?.number ?? 1,
           day: activityDay, days: activityDayContext?.numberedDays, onDayChange: activityDayContext?.onDayChange,
-          dayChangeDisabled: activityDayContext?.dayChangeDisabled, venues: [...activityVenues.values()],
+          dayChangeDisabled: activityDayContext?.dayChangeDisabled, venues: orderedActivityVenues,
+          mapBoothHyphenated: mapBoothHyphenated ?? true,
+          orderRevision,
           removalDirectory: activityRemovalDirectory({ venues, halls }, explicitActivityVenues, [
             ...attachedActivityHalls.keys(), ...(drafts?.activity ?? []).flatMap(draft => draft.hallId ? [draft.hallId] : []),
           ]),
-          attachedHalls: [...attachedActivityHalls.values()], halls: [...activeActivityHalls.values()], publishedMaps: activityMaps,
+          attachedHalls: orderedAttachedHalls, halls: orderedActiveActivityHalls, publishedMaps: activityMaps,
           allConfigurations: configurations, mapContentHashes } : undefined}
         onRetry={retryCloudRead}
         onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}
@@ -934,7 +974,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onRemoveActivityTemplate={capabilities?.canEditActivity ? removeManagedActivityTemplate : undefined}
         onOpenActivityDraft={capabilities?.canEditActivity ? openManagedActivityDraft : undefined}
         onApplyTemplate={canApplyActivity ? applyTemplate : undefined}
+        onApplyTemplateWithPreferences={canApplyActivity ? lifecycle.applyTemplateWithPreferences : undefined}
         onUnapplyTemplate={capabilities?.canEditActivity ? unapplyTemplate : undefined}
+        onUnapplyActivityMap={capabilities?.canEditActivity ? lifecycle.unapplyManagedActivityMap : undefined}
+        onReorderActivityLocations={capabilities?.canEditActivity ? lifecycle.reorderManagedActivityLocations : undefined}
         onPreviewReplacement={canApplyActivity ? previewActivityMapReplacement : undefined}
         onPinLegacyReplacement={canApplyActivity ? pinTemplateForLegacyReplacement : undefined}
         onViewActivityMap={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}

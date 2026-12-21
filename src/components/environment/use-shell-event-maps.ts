@@ -27,7 +27,7 @@ export function useShellEventMaps({ client, userId, teamId, eventId, managementO
         ? previous
         : { key: shellMapsKey, status: 'loading', rows: [] },
     );
-    void loadEventMaps(client, teamId, eventId, controller.signal)
+    void loadEventMaps(client, teamId, eventId, controller.signal, false, { includeOrder: true })
       .then(rows => {
         if (!controller.signal.aborted) {
           setShellMaps({ key: shellMapsKey, status: 'ready', rows });
