@@ -1,6 +1,4 @@
-import {
-  type DemandPriority, type EventPriorityMode, PRIORITY_LABELS as priorityLabels,
-} from '../../domain/priority.ts';
+import type { DemandPriority, EventPriorityMode } from '../../domain/priority.ts';
 import { type MutableRefObject, useEffect, useState } from 'react';
 import {
   type CustomerPortalBoothPriorityInput, type CustomerPortalDemandImageUploadResult,
@@ -21,6 +19,10 @@ import type {
 import type { ProductQuickPreset } from '../../lib/team-product-quick-presets.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import { managedTaskStatus, type ManagedTask } from '../../lib/task-management.ts';
+import { getLocale, type SupportedLocale } from '../../i18n/index.ts';
+import {
+  getPortalTranslator, portalDayLabel, portalFormatTime, portalPriorityLabel,
+} from '../../i18n/portal.ts';
 
 export type Phase = 'loading' | 'ready' | 'invalid' | 'unavailable';
 export type StatusFilter = 'all' | 'pending' | 'pending_allocation' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
@@ -128,10 +130,6 @@ export const MAX_PRODUCTS = 50;
 export const INVALID_MESSAGE = '此分享链接无效、已过期或已被主办团队撤销。';
 export const noDay = 'undated';
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Tokyo' });
-const timeFormat = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Tokyo', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
 const expiryPartsFormat = new Intl.DateTimeFormat('en-US', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
@@ -156,16 +154,12 @@ export function money(value: number | bigint | null | undefined): string {
   return value == null ? '—' : yen.format(value);
 }
 
-export function dayLabel(day: string | null | undefined, days: readonly string[]): string {
-  if (!day) return '未指定日期';
-  const index = days.indexOf(day);
-  return index < 0 ? day : `第 ${index + 1} 天 · ${dateFormat.format(new Date(`${day}T12:00:00+09:00`))}`;
+export function dayLabel(day: string | null | undefined, days: readonly string[], locale: SupportedLocale = getLocale()): string {
+  return portalDayLabel(day, days, locale);
 }
 
-export function formatTime(value: string | null | undefined): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  return Number.isFinite(parsed.getTime()) ? timeFormat.format(parsed) : '—';
+export function formatTime(value: string | null | undefined, locale: SupportedLocale = getLocale()): string {
+  return portalFormatTime(value, locale);
 }
 
 /** Link expiry in Asia/Tokyo as strict `YYYY-MM-DD HH:MM`; null for missing or invalid input. */
@@ -185,13 +179,20 @@ export function normalizeDigits(value: string): string {
   return value.normalize('NFKC').replace(/[,\s，]/gu, '').replace(/^[¥]/u, '');
 }
 
-export function parseAmount(value: string, label: string, min: number, max = Number.MAX_SAFE_INTEGER): number | null {
+export function parseAmount(
+  value: string,
+  label: string,
+  min: number,
+  max = Number.MAX_SAFE_INTEGER,
+  locale: SupportedLocale = getLocale(),
+): number | null {
   const text = normalizeDigits(value);
   if (!text) return null;
-  if (!/^\d+$/u.test(text)) throw new Error(`${label}请填写整数。`);
+  const t = getPortalTranslator(locale);
+  if (!/^\d+$/u.test(text)) throw new Error(t('errIntegerRequired', { label }));
   const parsed = Number(text);
   if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
-    throw new Error(`${label}须介于 ${min.toLocaleString('ja-JP')} 至 ${max.toLocaleString('ja-JP')} 之间。`);
+    throw new Error(t('errAmountRange', { label, min: min.toLocaleString('ja-JP'), max: max.toLocaleString('ja-JP') }));
   }
   return parsed;
 }
@@ -247,15 +248,16 @@ export function sameField(key: FieldKey, a: EditFields, b: EditFields): boolean 
   return comparable(key, a[key]) === comparable(key, b[key]);
 }
 
-export function displayField(key: FieldKey, fields: EditFields): string {
-  if (key === 'demandImages') return fields.demandImages.length ? `已附 ${fields.demandImages.length} 张` : '未附图片';
-  if (key === 'priority') return priorityLabels[fields.priority];
+export function displayField(key: FieldKey, fields: EditFields, locale: SupportedLocale = getLocale()): string {
+  const t = getPortalTranslator(locale);
+  if (key === 'demandImages') return fields.demandImages.length ? t('displayAttachedImages', { count: fields.demandImages.length }) : t('displayNoImages');
+  if (key === 'priority') return portalPriorityLabel(fields.priority, locale);
   const value = fields[key];
   if (key === 'reference' || key === 'max') {
     const amount = softAmount(value);
-    return amount == null ? '未填写' : money(amount);
+    return amount == null ? t('displayUnfilled') : money(amount);
   }
-  return value.trim() || (key === 'note' ? '无备注' : '—');
+  return value.trim() || (key === 'note' ? t('displayNoNote') : '—');
 }
 export function fieldModeOf(key: FieldKey, policy: CustomerPortalFieldPolicy): CustomerPortalFieldMode {
   switch (key) {
@@ -278,8 +280,9 @@ export function fieldModeOf(key: FieldKey, policy: CustomerPortalFieldPolicy): C
 export const SIGN_BATCH_SIZE = 50;
 const DISCARD_BATCH_SIZE = 20;
 
-export function demandPreviewItems(paths: readonly string[]): PortalImagePreviewItem[] {
-  return paths.map((path, i) => ({ key: path, kind: 'demand', path, alt: `需求附图 ${i + 1}` }));
+export function demandPreviewItems(paths: readonly string[], locale: SupportedLocale = getLocale()): PortalImagePreviewItem[] {
+  const t = getPortalTranslator(locale);
+  return paths.map((path, i) => ({ key: path, kind: 'demand', path, alt: t('demandImageAlt', { index: i + 1 }) }));
 }
 
 export function revokeLocalImages(images: readonly PortalCroppedImageDraft[] | undefined) {

@@ -17,6 +17,8 @@ import {
 import { AlertTriangle, ShieldAlert } from 'lucide-react';
 import { AppearanceSwitcher } from '../../ui/index.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getPortalTranslator, usePortalMessages } from '../../i18n/portal.ts';
 
 export function usePortalSessionData(
   token: ReturnType<typeof parseCustomerPortalHash>,
@@ -134,7 +136,7 @@ export function usePortalSessionData(
         invalidateSession();
         return null;
       }
-      setRefreshError(cause instanceof Error ? cause.message : '暂时无法读取客户清单，请稍后刷新重试。');
+      setRefreshError(cause instanceof Error ? cause.message : getPortalTranslator(getLocale())('refreshErrorFallback'));
       setPhase(previous => previous === 'ready' ? previous : 'unavailable');
       return null;
     } finally {
@@ -285,7 +287,7 @@ export function usePortalSessionData(
         if (request.signal.aborted || snapshotRef.current?.catalog !== baseCatalog) return;
         if (cause instanceof CustomerPortalAccessError) invalidateSession();
         else if (cause instanceof PortalDictionaryMismatch) void load();
-        else setRefreshError(cause instanceof Error ? cause.message : '暂时无法读取当天摊位字典，请刷新重试。');
+        else setRefreshError(cause instanceof Error ? cause.message : getPortalTranslator(getLocale())('dayDictErrorFallback'));
       });
   }, [client, token, invalidateSession, load]);
 
@@ -299,22 +301,27 @@ export function usePortalSessionData(
   };
 }
 
-export function PortalTopbar({ scene: portalScene, children }: { scene: AppearanceScene; children?: ReactNode }) {
+export function PortalTopbar({ scene: portalScene, languageSwitcher, children }: {
+  scene: AppearanceScene; languageSwitcher?: ReactNode; children?: ReactNode;
+}) {
+  const { t } = usePortalMessages();
   return <header className="customer-portal__topbar">
     <div className="customer-portal__brand">
       <img src="/icon.svg" alt="" width="28" height="28" className="customer-portal__brand-mark" />
-      <span>ソクバイ</span>
+      <span>{t('brandShort')}</span>
     </div>
     <div className="customer-portal__topbar-main">{children}</div>
     <div className="customer-portal__topbar-actions" data-ui-root="" data-ui-scene={portalScene}>
+      {languageSwitcher}
       <AppearanceSwitcher compact={portalScene === 'expressive'} variant="popover" scene={portalScene} side="bottom" align="end" />
     </div>
   </header>;
 }
 
 export function PortalSkeleton() {
+  const { t } = usePortalMessages();
   return <div className="customer-portal__main" aria-busy="true">
-    <p className="customer-portal__sr" role="status">正在打开客户需求清单…</p>
+    <p className="customer-portal__sr" role="status">{t('loadingSr')}</p>
     <div className="customer-portal__kpi" aria-hidden="true">
       {[0, 1, 2].map(index => <div key={index} className="customer-portal__kpi-card customer-portal__skeleton-card">
         <span className="customer-portal__skeleton-line" data-size="sm" />
@@ -333,6 +340,7 @@ export function PortalSkeleton() {
 }
 
 export function PortalStateCard({ tone, title, message, action }: { tone: 'danger' | 'warn'; title: string; message: string; action?: ReactNode }) {
+  const { t } = usePortalMessages();
   return <div className="customer-portal__main customer-portal__state">
     <section className="customer-portal__state-card" data-tone={tone} role={tone === 'danger' ? 'alert' : 'status'}>
       <span className="customer-portal__state-icon" aria-hidden="true">
@@ -342,7 +350,7 @@ export function PortalStateCard({ tone, title, message, action }: { tone: 'dange
       <p>{message}</p>
       <div className="customer-portal__state-actions">
         {action}
-        <a href="#environment" className="customer-portal__home-link">前往ソクバイ首页</a>
+        <a href="#environment" className="customer-portal__home-link">{t('goHomeLink')}</a>
       </div>
     </section>
   </div>;

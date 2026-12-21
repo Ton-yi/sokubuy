@@ -29,13 +29,16 @@ import {
   CustomerPortalAccessError,
   CustomerPortalLockedError,
   CustomerPortalReadOnlyError,
-  formatPortalChatRoomDisplay,
   loadCustomerPortalChatMessages,
   sendCustomerPortalChatMessage,
   type CustomerPortalAuthorizedChatRoom,
   type CustomerPortalChatMessage,
   type CustomerPortalInfo,
 } from '../lib/customer-portal.ts';
+import { getLocale } from '../i18n/index.ts';
+import {
+  getPortalTranslator, portalChatRoomDisplay, portalRoomKindLabel, usePortalMessages,
+} from '../i18n/portal.ts';
 import { PortalImageLightbox, type PortalImagePreviewItem, type SignedDemandImageEntry } from './PortalDemandImages.tsx';
 import { fieldChatBoothPlainText } from '../lib/field-chat-booths.ts';
 import { fieldChatAtEnd } from '../lib/field-chat-scroll.ts';
@@ -126,12 +129,6 @@ function dayDividerLabel(value: string, now: Date): string {
   return reference && reference.year === target.year ? monthDay : `${String(target.year).padStart(4, '0')}/${monthDay}`;
 }
 
-function roomKindLabel(room: CustomerPortalAuthorizedChatRoom): string {
-  if (room.kind === 'main') return '主聊天室';
-  if (room.kind === 'day') return '活动日';
-  return '场馆';
-}
-
 export function PortalChatRoomTabs({
   rooms,
   days,
@@ -140,12 +137,13 @@ export function PortalChatRoomTabs({
   onSelectRoom,
   className,
 }: PortalChatRoomTabsProps) {
+  const { locale, t } = usePortalMessages();
   return (
-    <div className={className ? `portal-chat__rooms ${className}` : 'portal-chat__rooms'} role="tablist" aria-label="已授权聊天室">
+    <div className={className ? `portal-chat__rooms ${className}` : 'portal-chat__rooms'} role="tablist" aria-label={t('chatRoomsAria')}>
       {rooms.map(room => {
         const selected = room.roomId === selectedRoomId;
         const writable = room.permission === 'write';
-        const display = formatPortalChatRoomDisplay(room, days);
+        const display = portalChatRoomDisplay(room, days, locale);
         const switchBlocked = sendingRoomId != null && !selected;
         return (
           <button
@@ -166,13 +164,13 @@ export function PortalChatRoomTabs({
           >
             {selected ? (
               <>
-                <span className="portal-chat__room-kind">{roomKindLabel(room)}</span>
+                <span className="portal-chat__room-kind">{portalRoomKindLabel(room.kind, locale)}</span>
                 {display.dateLabel && (
                   <span className="portal-chat__room-day ui-num">{display.dateLabel}</span>
                 )}
                 <span className="portal-chat__room-label">{room.label}</span>
                 <span className="portal-chat__room-perm" data-permission={room.permission}>
-                  {writable ? '可发言' : '仅查看'}
+                  {writable ? t('chatPermWrite') : t('chatPermRead')}
                 </span>
               </>
             ) : (
@@ -205,19 +203,20 @@ function PortalChatHeader({
   roomTabs?: ReactNode;
   onRefresh: () => void;
 }) {
+  const { t } = usePortalMessages();
   return (
     <header className="portal-chat__header" data-layout={roomTabs ? 'tabs' : 'title'}>
       {roomTabs ?? (
         <div className="portal-chat__header-main">
           <strong className="portal-chat__header-title" title={heading}>{heading}</strong>
           <span className="portal-chat__header-perm" data-permission={permission}>
-            {permission === 'write' ? '可发言' : '仅查看'}
+            {permission === 'write' ? t('chatPermWrite') : t('chatPermRead')}
           </span>
         </div>
       )}
       {status !== 'ready' && (
         <span className="portal-chat__sync-status" data-status={status} role="status">
-          {status === 'loading' ? '同步中…' : status === 'denied' ? '权限已变更' : '同步异常'}
+          {status === 'loading' ? t('chatSyncLoading') : status === 'denied' ? t('chatSyncDenied') : t('chatSyncOffline')}
         </span>
       )}
       {roomTabs ? (
@@ -226,8 +225,8 @@ function PortalChatHeader({
           size="icon"
           scene={scene}
           className="portal-chat__refresh size-8"
-          aria-label="刷新消息"
-          title="刷新消息"
+          aria-label={t('chatRefreshAria')}
+          title={t('chatRefreshAria')}
           disabled={status === 'loading'}
           onClick={onRefresh}
         >
@@ -243,7 +242,7 @@ function PortalChatHeader({
           onClick={onRefresh}
         >
           <RotateCw size={13} aria-hidden="true" />
-          刷新
+          {t('chatRefreshBtn')}
         </Button>
       )}
     </header>
@@ -264,6 +263,7 @@ export default function CustomerPortalChatPanel({
   onSendingRoomChange,
   hideRoomTabs = false,
 }: CustomerPortalChatPanelProps) {
+  const { locale, t } = usePortalMessages();
   const rooms = portal.chatRooms;
   const effectiveDays = days ?? portal.days;
   const isControlled = controlledRoomId !== undefined;
@@ -314,21 +314,21 @@ export default function CustomerPortalChatPanel({
     [rooms, selectedRoomId],
   );
   const currentHeading = useMemo(
-    () => (currentRoom ? formatPortalChatRoomDisplay(currentRoom, effectiveDays).heading : ''),
-    [currentRoom, effectiveDays],
+    () => (currentRoom ? portalChatRoomDisplay(currentRoom, effectiveDays, locale).heading : ''),
+    [currentRoom, effectiveDays, locale],
   );
 
   if (!rooms.length || !currentRoom) {
     return (
-      <section data-ui-scene={scene} data-mobile-shell={mobileShell || undefined} className="portal-chat portal-chat--empty" aria-label="现场聊天">
+      <section data-ui-scene={scene} data-mobile-shell={mobileShell || undefined} className="portal-chat portal-chat--empty" aria-label={t('chatSectionAria')}>
         <MessageSquare size={22} aria-hidden="true" />
-        <p>当前未授权任何现场聊天室。</p>
+        <p>{t('chatNoRooms')}</p>
       </section>
     );
   }
 
   return (
-    <section data-mobile-shell={mobileShell || undefined} className="portal-chat" aria-label="现场聊天" data-ui-scene={scene}>
+    <section data-mobile-shell={mobileShell || undefined} className="portal-chat" aria-label={t('chatSectionAria')} data-ui-scene={scene}>
       <div className="portal-chat__shell">
         <PortalChatHeader
           scene={scene}
@@ -376,12 +376,13 @@ type PendingImage = {
 export function PortalChatPendingThumbnail({ item, sending, onRemove }: {
   item: PendingImage; sending: boolean; onRemove: (id: string) => void;
 }) {
+  const { t } = usePortalMessages();
   return <li className="portal-chat__composer-thumb" data-state={item.state}>
-    <img src={item.previewUrl} alt={item.name || '待发送图片'} />
-    {item.state === 'ready' && item.hd && <span className="portal-chat__composer-thumb-hd" title="已高清上传">HD</span>}
-    {item.state === 'uploading' && <span className="portal-chat__composer-thumb-progress" role="status" aria-label="上传中" />}
-    {item.state === 'error' && <span className="portal-chat__thumb-error">上传失败</span>}
-    <button type="button" className="portal-chat__composer-thumb-remove" aria-label={'移除图片 ' + item.name}
+    <img src={item.previewUrl} alt={item.name || t('chatPendingImageAlt')} />
+    {item.state === 'ready' && item.hd && <span className="portal-chat__composer-thumb-hd" title={t('chatHdUploadedTitle')}>HD</span>}
+    {item.state === 'uploading' && <span className="portal-chat__composer-thumb-progress" role="status" aria-label={t('chatUploadingAria')} />}
+    {item.state === 'error' && <span className="portal-chat__thumb-error">{t('chatUploadError')}</span>}
+    <button type="button" className="portal-chat__composer-thumb-remove" aria-label={t('chatRemoveImageAria', { name: item.name })}
       disabled={sending} onClick={() => onRemove(item.id)}><X size={12} aria-hidden="true" /></button>
   </li>;
 }
@@ -502,6 +503,7 @@ function PortalChatRoomView({
   onSendingChange: (sending: boolean) => void;
   onReloadPortal: () => void;
 }) {
+  const { locale, t } = usePortalMessages();
   const [messages, setMessages] = useState<CustomerPortalChatMessage[]>([]);
   const [status, setStatus] = useState<PortalChatSyncStatus>('loading');
   const [syncError, setSyncError] = useState('');
@@ -536,7 +538,7 @@ function PortalChatRoomView({
   const composingRef = useRef(false);
   const attemptRef = useRef<RoomDraftState['attempt']>(initialDraft?.attempt ?? null);
 
-  const roomDisplay = useMemo(() => formatPortalChatRoomDisplay(room, days), [room, days]);
+  const roomDisplay = useMemo(() => portalChatRoomDisplay(room, days, locale), [room, days, locale]);
   const draftLimitId = useId();
   const canWritePermission = room.permission === 'write';
   const eventClosed = portal.eventClosed;
@@ -547,8 +549,8 @@ function PortalChatRoomView({
 
   const chatImagesSupported = Boolean(portal.chatImagesSupported);
   const canSendImages = Boolean(chatImagesSupported && canSendNow && portal.accessMode === 'editable' && !portal.cutoffLocked);
-  const imageDisabledReason = !canSendNow ? '当前聊天室无法发言' : portal.accessMode !== 'editable'
-    ? '当前为只读链接，仅可发送文字消息，暂不可发送图片' : '主办团队已开启截单锁定，暂不可发送图片';
+  const imageDisabledReason = !canSendNow ? t('chatImageDisabledCannotSend') : portal.accessMode !== 'editable'
+    ? t('chatImageDisabledReadOnly') : t('chatImageDisabledCutoff');
   const [lightbox, setLightbox] = useState<{ items: PortalImagePreviewItem[]; index: number } | null>(null);
   const { signedUrls, failedPaths, cacheUrl, markFailedPath, retrySignedImage } =
     useRoomImageUrls(client, token, room.roomId, active && status !== 'denied', messages);
@@ -603,7 +605,7 @@ function PortalChatRoomView({
     } catch (cause) {
       if (signal.aborted || !pendingRef.current.some(image => image.id === item.id)) return;
       replacePending(pendingRef.current.map(image => image.id === item.id ? { ...image, state: 'error' } : image));
-      setImageNotice((cause instanceof Error ? cause.message : '上传图片失败。') + ' 请先移除失败图片。');
+      setImageNotice((cause instanceof Error ? cause.message : t('chatUploadFailedFallback')) + t('chatRemoveFailedImagePrompt'));
       if (cause instanceof CustomerPortalAccessError || cause instanceof CustomerPortalReadOnlyError
         || cause instanceof CustomerPortalLockedError || cause instanceof CustomerPortalPolicyError) onReloadRef.current();
     }
@@ -615,8 +617,8 @@ function PortalChatRoomView({
     const warnings = new Set<string>();
     for (const file of files) {
       try { validateUploadImageInput(file); }
-      catch (cause) { warnings.add(cause instanceof Error ? cause.message : '请选择有效的图片文件。'); continue; }
-      if (pendingRef.current.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES) { warnings.add('每次最多发送 3 张图片。'); break; }
+      catch (cause) { warnings.add(cause instanceof Error ? cause.message : t('errInvalidImageFile')); continue; }
+      if (pendingRef.current.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES) { warnings.add(t('chatMaxImagesNotice')); break; }
       const item: PendingImage = { id: operationId(), previewUrl: URL.createObjectURL(file), name: file.name, state: 'uploading', hd: hdImages };
       replacePending([...pendingRef.current, item]);
       void uploadImage(item, file, signal);
@@ -634,7 +636,7 @@ function PortalChatRoomView({
     afterCursorRef.current = undefined;
     initializedRef.current = false;
     setStatus('denied');
-    setSyncError(message || '当前聊天室未授权查看或链接已失效，请刷新页面核对。');
+    setSyncError(message || getPortalTranslator(getLocale())('chatDeniedFallback'));
     onReloadRef.current();
   }, []);
 
@@ -792,7 +794,7 @@ function PortalChatRoomView({
           return;
         }
         setStatus('offline');
-        setSyncError(cause instanceof Error ? cause.message : '暂时无法同步聊天记录，请稍后重试。');
+        setSyncError(cause instanceof Error ? cause.message : getPortalTranslator(getLocale())('chatSyncErrorFallback'));
       } finally {
         syncing = false;
         if (queued && !pollController.signal.aborted && !denied) {
@@ -869,7 +871,7 @@ function PortalChatRoomView({
         applyReadDenial(cause.message);
         return;
       }
-      setSyncError(cause instanceof Error ? cause.message : '暂时无法读取较早消息，请稍后重试。');
+      setSyncError(cause instanceof Error ? cause.message : getPortalTranslator(getLocale())('chatLoadOlderErrorFallback'));
     } finally {
       if (!signal?.aborted) setLoadingOlder(false);
     }
@@ -885,7 +887,7 @@ function PortalChatRoomView({
       const trimmed = bodyText.trim();
       if (!trimmed && !paths.length) return;
       if (codePointCount(trimmed) > MAX_CHAT_BODY) {
-        setSendError(`消息最多 ${MAX_CHAT_BODY} 个字符。`);
+        setSendError(getPortalTranslator(getLocale())('chatBodyTooLong', { max: MAX_CHAT_BODY }));
         return;
       }
 
@@ -940,7 +942,7 @@ function PortalChatRoomView({
         } else {
           setRetryAvailable(true);
         }
-        setSendError(cause instanceof Error ? cause.message : '消息发送未确认，请重试。');
+        setSendError(cause instanceof Error ? cause.message : getPortalTranslator(getLocale())('chatSendFailedFallback'));
       } finally {
         if (!signal?.aborted) {
           sendingRef.current = false;
@@ -967,7 +969,7 @@ function PortalChatRoomView({
   const composerImages: UnifiedComposerPendingImage[] = pendingImages.map((item, index) => ({
     id: item.id,
     previewUrl: item.previewUrl,
-    label: item.name || `待发送图片 ${index + 1}`,
+    label: item.name || t('chatPendingImageAltIndexed', { index: index + 1 }),
     state: item.state,
     // Only a successfully uploaded HD attachment carries the corner badge.
     hd: item.state === 'ready' && Boolean(item.hd),
@@ -988,7 +990,7 @@ function PortalChatRoomView({
               disabled={sendDisabled}
               onClick={() => void submitMessage(draft)}
             >
-              重试发送
+              {t('chatRetrySendBtn')}
             </Button>
           )}
         </div>
@@ -996,7 +998,7 @@ function PortalChatRoomView({
       {draftOverLimit && (
         <div id={draftLimitId} className="portal-chat__send-error" data-kind="limit" role="status">
           <AlertTriangle size={14} aria-hidden="true" />
-          <span>{`消息最多 ${MAX_CHAT_BODY} 个字符（已超出 ${draftLength - MAX_CHAT_BODY} 字）`}</span>
+          <span>{t('chatBodyOverLimit', { max: MAX_CHAT_BODY, over: draftLength - MAX_CHAT_BODY })}</span>
         </div>
       )}
       {imageNotice && <small className="portal-chat__send-error" role="status">{imageNotice}</small>}
@@ -1022,7 +1024,7 @@ function PortalChatRoomView({
             scene={scene}
             onClick={() => (status === 'denied' ? onReloadRef.current() : refreshRef.current())}
           >
-            {status === 'denied' ? '重新载入' : '重试'}
+            {status === 'denied' ? t('reloadBtn') : t('retryBtn')}
           </Button>
         </div>
       )}
@@ -1031,7 +1033,7 @@ function PortalChatRoomView({
         ref={transcriptRef}
         className="portal-chat__transcript"
         role="log"
-        aria-label={`${roomDisplay.heading} 消息记录`}
+        aria-label={t('chatTranscriptAria', { heading: roomDisplay.heading })}
         aria-live="polite"
         onScroll={event => {
           const log = event.currentTarget;
@@ -1058,7 +1060,7 @@ function PortalChatRoomView({
               disabled={loadingOlder}
               onClick={() => void loadOlder()}
             >
-              {loadingOlder ? '正在读取…' : '读取较早消息'}
+              {loadingOlder ? t('chatLoadingOlder') : t('chatLoadOlderBtn')}
             </Button>
           </div>
         )}
@@ -1068,10 +1070,10 @@ function PortalChatRoomView({
             <MessageSquare size={20} aria-hidden="true" />
             <p>
               {status === 'loading'
-                ? '正在读取现场消息…'
+                ? t('chatEmptyLoading')
                 : status === 'denied'
-                  ? '当前无法查看此聊天室，请刷新清单确认授权状态。'
-                  : '还没有现场消息。'}
+                  ? t('chatEmptyDenied')
+                  : t('chatEmptyNone')}
             </p>
           </div>
         ) : (
@@ -1106,8 +1108,8 @@ function PortalChatRoomView({
                     <div className="portal-chat__meta">
                       <strong>{message.authorName}</strong>
                       {isCustomer && (
-                        <span className="portal-chat__customer-badge" aria-label="外部客户身份">
-                          [客户]
+                        <span className="portal-chat__customer-badge" aria-label={t('chatCustomerBadgeAria')}>
+                          {t('chatCustomerBadge')}
                         </span>
                       )}
                       {timeLabel && <time dateTime={message.createdAt}>{timeLabel}</time>}
@@ -1116,29 +1118,29 @@ function PortalChatRoomView({
                       {isRescue && (
                         <strong className="portal-chat__rescue-tag">
                           <TriangleAlert size={14} aria-hidden="true" />
-                          救援请求
+                          {t('chatRescueTag')}
                         </strong>
                       )}
                       {displayBody && <p>{fieldChatBoothPlainText(message.body)}</p>}
                       {isInternalRefOnly && (
                         <p className="portal-chat__internal-ref" role="note">
-                          （现场内部引用消息）
+                          {t('chatInternalRef')}
                         </p>
                       )}
                       {customerImages.length > 0 && <div className="portal-chat__bubble-images" data-count={String(Math.min(3, customerImages.length))}>
                         {customerImages.map((path, imgIndex) => {
-                          const alt = message.authorName + ' 的附图 ' + (imgIndex + 1);
+                          const alt = t('chatAuthorImageAlt', { author: message.authorName, index: imgIndex + 1 });
                           const entry = signedUrls.get(path);
                           const failed = failedPaths.has(path);
                           return <button type="button" className="portal-chat__bubble-image" key={path}
-                            aria-label={(failed ? '重试载入' : '预览') + alt} disabled={!failed && !entry}
+                            aria-label={failed ? t('chatRetryLoadImageAria', { alt }) : t('chatPreviewImageAria', { alt })} disabled={!failed && !entry}
                             data-loading={!failed && !entry || undefined} onClick={() => {
                               if (failed) retrySignedImage(path);
                               else setLightbox({ index: imgIndex, items: customerImages.map((p, i) => ({
-                                key: p, kind: 'demand', path: p, alt: message.authorName + ' 的附图 ' + (i + 1),
+                                key: p, kind: 'demand', path: p, alt: t('chatAuthorImageAlt', { author: message.authorName, index: i + 1 }),
                               })) });
                             }}>
-                            {failed ? <><ImageOff size={16} /><span>重试</span></> : entry &&
+                            {failed ? <><ImageOff size={16} /><span>{t('retryBtn')}</span></> : entry &&
                               <img src={entry.url} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => markFailedPath(path)} />}
                           </button>;
                         })}
@@ -1146,7 +1148,7 @@ function PortalChatRoomView({
                       {!isCustomer && message.imageCount > 0 && (
                         <div className="portal-chat__private-images" role="note">
                           <ImageIcon size={13} aria-hidden="true" />
-                          <span>现场队内附图 ×{message.imageCount}（不对外公开）</span>
+                          <span>{t('chatPrivateImagesNote', { count: message.imageCount })}</span>
                         </div>
                       )}
                     </div>
@@ -1162,18 +1164,18 @@ function PortalChatRoomView({
         {!canWritePermission ? (
           <div className="portal-chat__notice-bar" role="status">
             <Eye size={15} aria-hidden="true" />
-            <span>当前聊天室仅授权查看，无法发言。</span>
+            <span>{t('chatReadOnlyBar')}</span>
           </div>
         ) : eventClosed ? (
           <div className="portal-chat__notice-bar" data-tone="warn" role="status">
             <Lock size={15} aria-hidden="true" />
-            <span>活动已结束，现场聊天室仅供查看历史记录。</span>
+            <span>{t('chatEventClosedBar')}</span>
           </div>
         ) : missingCustomerName ? (
           <div className="portal-chat__muted-composer">
             <div className="portal-chat__notice-bar" data-tone="warn" role="status">
               <AlertTriangle size={15} aria-hidden="true" />
-              <span>尚未设置有效客户名称，暂无法在现场聊天室发言，请联系主办团队完善名称。</span>
+              <span>{t('chatMissingNameBar')}</span>
             </div>
             <UnifiedChatComposer
               className="portal-chat__ucc"
@@ -1183,8 +1185,8 @@ function PortalChatRoomView({
               onSend={() => {}}
               disabled
               showAttach={false}
-              ariaLabel="聊天输入框（已禁用）"
-              placeholder="请联系主办团队完善客户名称后再发言…"
+              ariaLabel={t('chatDisabledComposerAria')}
+              placeholder={t('chatDisabledComposerPlaceholder')}
             />
           </div>
         ) : (
@@ -1202,23 +1204,23 @@ function PortalChatRoomView({
               if (retryAvailable) setRetryAvailable(false);
             }}
             onSend={() => void submitMessage(draft)}
-            ariaLabel="发送现场消息"
-            placeholder={mobileShell ? '输入消息…' : '输入消息，按 Enter 发送，Shift + Enter 换行…'}
+            ariaLabel={t('chatComposerAria')}
+            placeholder={mobileShell ? t('chatComposerPlaceholderMobile') : t('chatComposerPlaceholderDesktop')}
             maxTextareaHeight={112}
             disabled={!canSendNow}
             sending={sending}
             uploading={hasUploadingImages}
             canSendOverride={!sendDisabled}
-            sendLabel={retryAvailable ? '重试发送' : '发送'}
+            sendLabel={retryAvailable ? t('chatRetrySendBtn') : t('chatSendBtn')}
             pendingImages={composerImages}
             maxImages={CUSTOMER_PORTAL_MAX_CHAT_IMAGES}
             showAttach={chatImagesSupported}
             onAttachFiles={chatImagesSupported ? handleAddImageFiles : undefined}
             attachAccept={CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT}
             attachDisabled={!canSendImages || sending}
-            attachLabel={canSendImages ? '添加图片（最多 3 张）' : imageDisabledReason}
+            attachLabel={canSendImages ? t('chatAttachLabel') : imageDisabledReason}
             attachTitle={canSendImages
-              ? (pendingImages.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES ? '每次最多发送 3 张图片' : '添加图片（支持粘贴或拖曳，最多 3 张）')
+              ? (pendingImages.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES ? t('chatAttachTitleFull') : t('chatAttachTitle'))
               : imageDisabledReason}
             keepFocusOnActions
             onKeyDown={handleKeyDown}
@@ -1233,7 +1235,7 @@ function PortalChatRoomView({
               if (!canSendImages || sendingRef.current || pendingRef.current.length < CUSTOMER_PORTAL_MAX_CHAT_IMAGES) return;
               if (!extractClipboardImageFiles(event.clipboardData).length) return;
               event.preventDefault();
-              setImageNotice('每次最多发送 3 张图片。');
+              setImageNotice(t('chatMaxImagesNotice'));
             }}
             inputAriaProps={{
               'aria-invalid': draftOverLimit || undefined,
@@ -1247,7 +1249,7 @@ function PortalChatRoomView({
           />
         )}
       </div>
-      {lightbox && active && status !== 'denied' && <PortalImageLightbox open title="聊天附图"
+      {lightbox && active && status !== 'denied' && <PortalImageLightbox open title={t('chatLightboxTitle')}
         items={lightbox.items} index={lightbox.index} signedUrls={signedUrls} failedPaths={failedPaths}
         onImageError={markFailedPath} onRetry={retrySignedImage} onIndexChange={index => setLightbox({ ...lightbox, index })}
         onOpenChange={open => { if (!open) setLightbox(null); }} />}

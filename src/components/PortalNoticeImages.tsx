@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { X } from 'lucide-react';
 import './portal-notice-images.css';
 import { resolveCustomerPortalNoticeImageUrl, CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET } from '../lib/customer-portal.ts';
+import { usePortalMessages } from '../i18n/portal.ts';
 
 export function PortalNoticeImages({ client, images, onRemove, disabled, kind, token }: {
   client: SupabaseClient | null;
@@ -14,6 +15,7 @@ export function PortalNoticeImages({ client, images, onRemove, disabled, kind, t
   onRemove?: (path: string) => void;
   disabled?: boolean;
 }) {
+  const { t } = usePortalMessages();
   const key = JSON.stringify(images);
   const [signed, setSigned] = useState<{ key: string; kind?: 'portal' | 'intake'; token?: string | null; client: SupabaseClient | null; urls: Map<string, string> }>();
   const refresh = useRef<ReturnType<typeof startNoticeRefresh> | null>(null);
@@ -33,12 +35,12 @@ export function PortalNoticeImages({ client, images, onRemove, disabled, kind, t
   return <div className="customer-portal-notice__images">
     {images.map((path, i) => {
       const url = signed?.key === key && signed.kind === kind && signed.token === token && signed.client === client ? signed.urls.get(path) : undefined;
-      const label = `告知附图 ${i + 1}`;
+      const label = t('noticeImageAlt', { index: i + 1 });
       return <div className="customer-portal-notice__image" key={path}>
         {url && <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
           <img onError={() => refresh.current?.imageFailed()} src={url} alt={label} loading="lazy" referrerPolicy="no-referrer" />
         </a>}
-        {onRemove && <button type="button" aria-label={`移除${label}`} title={`移除${label}`}
+        {onRemove && <button type="button" aria-label={t('noticeImageRemoveAria', { label })} title={t('noticeImageRemoveAria', { label })}
           disabled={disabled} onClick={() => onRemove(path)}><X size={14} /></button>}
       </div>;
     })}

@@ -18,12 +18,15 @@ import { defaultPriorityForAllowed, type DemandPriority } from '../../domain/pri
 import type { FormEvent } from 'react';
 import { operationId } from '../../lib/id.ts';
 import { nextPortalAddDraft } from '../../lib/customer-portal-mobile.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getPortalTranslator, portalFieldLabels } from '../../i18n/portal.ts';
 
 export function applyPortalDemandAi(
   props: AddDemandFormProps,
   state: AddDemandDraft,
   payload: TweetAiApplyPayload,
 ) {
+  const t = getPortalTranslator(getLocale());
   const {
     catalog, effectiveAi, frozenDays,
   } = props;
@@ -63,13 +66,13 @@ export function applyPortalDemandAi(
     targetHasCatalogImages = resolved.hasCatalogImages;
   } else {
     if (resolved.lockedDayBlocked) {
-      notices.push('AI 识别到的活动日已冻结，未能自动切换日期，请手动选择可用活动日与摊位。');
+      notices.push(t('aiLockedDayNotice'));
     } else if (resolved.hallId) {
       targetChanged = resolved.hallId !== hallId || resolved.day !== day || Boolean(field.booth);
       setDay(resolved.day);
       setHallId(resolved.hallId);
       field.reset(resolved.boothCode ?? '');
-      if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动核对摊位编号。`);
+      if (payload.boothCode) notices.push(t('aiCheckBoothCodeNotice', { code: payload.boothCode }));
     } else if (resolved.day !== null && dayOptions.includes(resolved.day)) {
       const nextHalls = catalog.byDay.get(resolved.day) ?? [];
       const nextHallId = nextHalls.length === 1 ? nextHalls[0].id : '';
@@ -77,9 +80,9 @@ export function applyPortalDemandAi(
       setDay(resolved.day);
       setHallId(nextHallId);
       field.reset();
-      if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动选择展厅与摊位。`);
+      if (payload.boothCode) notices.push(t('aiSelectHallBoothNotice', { code: payload.boothCode }));
     } else if (payload.boothCode) {
-      notices.push(`AI 识别到摊位「${payload.boothCode}」，未在开放新增的展厅中匹配，请手动选择。`);
+      notices.push(t('aiBoothUnmatchedNotice', { code: payload.boothCode }));
     }
   }
 
@@ -141,7 +144,7 @@ export function applyPortalDemandAi(
       }
     }
     if (truncatedCount > 0) {
-      notices.push(`单次最多提交 ${MAX_PRODUCTS} 项商品，已带入前 ${nextProducts.length} 项。`);
+      notices.push(t('aiProductsTruncatedNotice', { max: MAX_PRODUCTS, count: nextProducts.length }));
     }
     setProducts(nextProducts);
   }
@@ -155,7 +158,7 @@ export function applyPortalDemandAi(
     });
   }
 
-  setFeedback(notices.length ? notices.join(' ') : '已将 AI 识别结果填入表单，请核对后点击「提交需求」。');
+  setFeedback(notices.length ? notices.join(' ') : t('aiAppliedFeedback'));
 }
 
 export async function submitPortalDemand(
@@ -163,6 +166,9 @@ export async function submitPortalDemand(
   state: AddDemandDraft,
   event: FormEvent<HTMLFormElement>,
 ) {
+  const locale = getLocale();
+  const t = getPortalTranslator(locale);
+  const fieldLabels = portalFieldLabels(locale);
   const {
     sessionKey, sessions, draft, fieldPolicy, allowedPriorities, actions, onAdded,
   } = props;
@@ -189,23 +195,25 @@ export async function submitPortalDemand(
   let targetBoothId: string;
   let targetJoinedBoothId: string | undefined;
   try {
-    if (!hall) throw new Error('请选择活动日与展厅。');
-    if (!field.booth) throw new Error('请从所选展厅的地图中选择摊位。');
+    if (!hall) throw new Error(t('errSelectDayHall'));
+    if (!field.booth) throw new Error(t('errSelectBoothFromMap'));
     if (field.locationError) throw new Error(field.locationError);
     if (showPriority && fieldPolicy.priority === 'required' && (!priority || !allowedPriorities.includes(priority))) {
-      throw new Error('请选择必填项「优先级」。');
+      throw new Error(t('errRequiredSelectField', { field: fieldLabels.priority }));
     }
     if (showNote && fieldPolicy.note === 'required' && !note.trim()) {
-      throw new Error('请填写必填项「备注」。');
+      throw new Error(t('errRequiredField', { field: fieldLabels.note }));
     }
     targetBoothId = field.booth.id;
     targetJoinedBoothId = field.joined ? field.joined.right.id : undefined;
     validatedItems = products.map((product, index) => {
-      const label = products.length > 1 ? `第 ${index + 1} 项商品的` : '';
+      const multi = products.length > 1;
+      const itemIndex = index + 1;
+      const fieldLabel = (field: string) => multi ? t('indexedFieldLabel', { index: itemIndex, field }) : field;
       const name = product.name.trim();
-      if (!name) throw new Error(`请填写${label}商品名称。`);
-      const quantity = parseAmount(product.quantity, `${label}需求数量`, 1, 1_000_000);
-      if (quantity == null) throw new Error(`请填写${label}需求数量。`);
+      if (!name) throw new Error(multi ? t('errIndexedItemNameRequired', { index: itemIndex }) : t('errItemNameRequired'));
+      const quantity = parseAmount(product.quantity, fieldLabel(fieldLabels.quantity), 1, 1_000_000, locale);
+      if (quantity == null) throw new Error(multi ? t('errIndexedItemQtyRequired', { index: itemIndex }) : t('errItemQtyRequired'));
       const item: {
         name: string;
         quantity: number;
@@ -218,23 +226,23 @@ export async function submitPortalDemand(
         croppedFiles: (product.croppedImages ?? []).map(img => img.file),
       };
       if (showRef) {
-        const ref = parseAmount(product.price, `${label}参考单价`, 0);
+        const ref = parseAmount(product.price, fieldLabel(fieldLabels.reference), 0, Number.MAX_SAFE_INTEGER, locale);
         if (fieldPolicy.referenceUnitPriceMinor === 'required' && ref == null) {
-          throw new Error(`请填写${label}必填项「参考单价」。`);
+          throw new Error(multi ? t('errIndexedItemRefRequired', { index: itemIndex }) : t('errItemRefRequired'));
         }
         item.referenceUnitPriceMinor = ref;
       }
       if (showMax) {
-        const cap = parseAmount(product.cap, `${label}单价上限`, 0);
+        const cap = parseAmount(product.cap, fieldLabel(fieldLabels.max), 0, Number.MAX_SAFE_INTEGER, locale);
         if (fieldPolicy.maxUnitPriceMinor === 'required' && cap == null) {
-          throw new Error(`请填写${label}必填项「单价上限」。`);
+          throw new Error(multi ? t('errIndexedItemCapRequired', { index: itemIndex }) : t('errItemCapRequired'));
         }
         item.maxUnitPriceMinor = cap;
       }
       return item;
     });
   } catch (cause) {
-    setError(cause instanceof Error ? cause.message : '请核对输入内容。');
+    setError(cause instanceof Error ? cause.message : t('errCheckInput'));
     return;
   }
 
@@ -304,12 +312,12 @@ export async function submitPortalDemand(
     });
     if (controller.signal.aborted) return;
     rpcSucceeded = true;
-    const catalogSkipSuffix = catalogSkippedAlreadyExists ? '（此摊位已有品书图，已跳过品书图补录）' : '';
+    const catalogSkipSuffix = catalogSkippedAlreadyExists ? t('addCatalogSkippedSuffix') : '';
     if (keepOpen) {
       revokeLocalImages(pendingCatalogFiles);
       for (const product of products) revokeLocalImages(product.croppedImages);
       const reset = nextPortalAddDraft(day, hallId, nextId.current++, fieldPolicy);
-      const message = `已新增 ${result.taskIds.length} 项需求，可以继续录入。${catalogSkipSuffix}`;
+      const message = t('addContinueSuccess', { count: result.taskIds.length, suffix: catalogSkipSuffix });
       sessions.current.set(sessionKey, {
         ...reset,
         draftBoothName: '',
@@ -337,7 +345,7 @@ export async function submitPortalDemand(
     }
     setSessionSubmitting(true);
     dirtyReporter.current(false);
-    await onAdded(result.taskIds, `已新增 ${result.taskIds.length} 项需求。${catalogSkipSuffix}`);
+    await onAdded(result.taskIds, t('addSuccess', { count: result.taskIds.length, suffix: catalogSkipSuffix }));
     if (controller.signal.aborted) return;
     setAttempt(undefined);
   } catch (cause) {
