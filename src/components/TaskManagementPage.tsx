@@ -324,15 +324,15 @@ function ManagementWorkspace({
     return () => window.removeEventListener('storage', syncReview);
   }, [reviewKey]);
 
+  const priorityDisplayStyle = data?.snapshot.priorityDisplayStyle ?? providedPriorityDisplayStyle ?? DEFAULT_PRIORITY_DISPLAY_STYLE;
   const list = useTaskListFilters({
-    externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile
+    externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile, priorityDisplayStyle
   });
   const {
     tasks, displayed, visibleHalls, showEmptyHalls, days, summary, setReviewFilter, editingBoothTasks, halls,
     day, clearFilters, setDay, setHalls, priorityMode, customerTaskCounts, getExtraBoothProducts, rosters,
     commentSearch, filterControls, memberNames
   } = list;
-  const priorityDisplayStyle = data?.snapshot.priorityDisplayStyle ?? providedPriorityDisplayStyle ?? DEFAULT_PRIORITY_DISPLAY_STYLE;
   const filterDay = day || externalDay;
   activeDayRef.current = filterDay === noDay ? null : filterDay;
   useEffect(() => {

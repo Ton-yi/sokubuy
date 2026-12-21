@@ -25,8 +25,11 @@ declare
     tiers ?& array['must','high','normal','low','casual']
     and (tiers - array['must','high','normal','low','casual'])='{}'::jsonb$expr$;
   tier text;
+  tier_list constant text[] := array['must','high','normal','low','casual'];
+  i integer;
+  j integer;
 begin
-  foreach tier in array array['must','high','normal','low','casual'] loop
+  foreach tier in array tier_list loop
     tiers_check := tiers_check || format($expr$
     and case when jsonb_typeof(tiers->%1$L)='object' then
       ((tiers->%1$L) - array['label','tone'])='{}'::jsonb
@@ -37,6 +40,14 @@ begin
       and tiers->%1$L->>'label' !~ '[[:cntrl:]]'
       and tiers->%1$L->>'tone' in ('danger','warn','neutral','info','muted','accent','pine','sky','terracotta','indigo')
     else false end$expr$,tier);
+  end loop;
+  -- Reject normalized (NFKC + trim + case-folded) label collisions across tiers so Excel round-trip is unambiguous.
+  for i in 1..array_length(tier_list,1)-1 loop
+    for j in i+1..array_length(tier_list,1) loop
+      tiers_check := tiers_check || format($expr$
+    and lower(btrim(normalize(tiers->%1$L->>'label', NFKC))) <> lower(btrim(normalize(tiers->%2$L->>'label', NFKC)))$expr$,
+        tier_list[i], tier_list[j]);
+    end loop;
   end loop;
   tiers_check := tiers_check || ' else false end';
 
@@ -68,6 +79,25 @@ create index if not exists team_priority_display_styles_team_order_idx
   on public.team_priority_display_styles (team_id,sort_order,created_at,id);
 create index if not exists team_priority_display_styles_created_by_idx
   on public.team_priority_display_styles (created_by) where created_by is not null;
+
+-- Keep revision monotonic on every direct or RPC update so field sync watermarks
+-- always invalidate and optimistic revision checks stay truthful.
+create or replace function private.team_priority_display_styles_bump_revision()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.name is distinct from old.name
+    or new.tiers is distinct from old.tiers
+    or new.sort_order is distinct from old.sort_order then
+    new.revision := greatest(coalesce(new.revision, 0), old.revision + 1);
+    new.updated_at := now();
+  end if;
+  return new;
+end $$;
+revoke all on function private.team_priority_display_styles_bump_revision() from public, anon, authenticated, service_role;
+drop trigger if exists team_priority_display_styles_bump_revision on public.team_priority_display_styles;
+create trigger team_priority_display_styles_bump_revision
+  before update on public.team_priority_display_styles
+  for each row execute function private.team_priority_display_styles_bump_revision();
 
 create or replace function private.can_read_team_priority_display_styles(p_team_id uuid, p_user_id uuid)
 returns boolean language sql stable security definer set search_path = '' as $$

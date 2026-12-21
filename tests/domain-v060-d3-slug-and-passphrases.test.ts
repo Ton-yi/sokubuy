@@ -150,13 +150,14 @@ test('2. direct join routes round-trip Unicode/special passphrases and strictly 
     lang: 'ja',
     siteUrl: 'https://s.bbeday.cc/',
   });
-  assert.ok(teamUrl.startsWith('https://s.bbeday.cc/join/team/matsu-team?code='), teamUrl);
+  assert.ok(teamUrl.startsWith('https://s.bbeday.cc/join/team/matsu-team?lang=ja#code='), teamUrl);
+  assert.doesNotMatch(teamUrl, /[?&]code=/i, 'reusable passphrase must stay in fragment, never query string');
   assert.ok(teamUrl.includes(encodeURIComponent(japaneseSecret)), 'must encode passphrase with encodeURIComponent');
   assert.ok(teamUrl.includes('lang=ja'));
   assert.doesNotMatch(teamUrl, /[?&]role=/i);
 
   const parsedTeamUrl = new URL(teamUrl);
-  const parsedTeam = routes.parseCleanRoute(parsedTeamUrl.pathname, parsedTeamUrl.search);
+  const parsedTeam = routes.parseCleanRoute(parsedTeamUrl.pathname, parsedTeamUrl.search, parsedTeamUrl.hash);
   assert.deepEqual(parsedTeam, {
     kind: 'join',
     scope: 'team',
@@ -167,7 +168,7 @@ test('2. direct join routes round-trip Unicode/special passphrases and strictly 
     lang: 'ja',
   });
 
-  // Event & Day join routes with slugs and UUIDs
+  // Event & Day join routes with slugs and UUIDs (emitted with #code=, parsed from both #code= and legacy ?code=)
   const eventPath = routes.buildDirectJoinPath({
     scope: 'event',
     teamKey: 'matsu-team',
@@ -175,7 +176,16 @@ test('2. direct join routes round-trip Unicode/special passphrases and strictly 
     code: 'maple-harbor-4829',
     redirect: 'field',
   });
-  assert.equal(eventPath, '/join/event/matsu-team/c109-2026?code=maple-harbor-4829&redirect=field');
+  assert.equal(eventPath, '/join/event/matsu-team/c109-2026?redirect=field#code=maple-harbor-4829');
+  assert.deepEqual(routes.parseCleanRoute('/join/event/matsu-team/c109-2026', '?redirect=field', '#code=maple-harbor-4829'), {
+    kind: 'join',
+    scope: 'event',
+    teamKey: 'matsu-team',
+    eventKey: 'c109-2026',
+    dayKey: null,
+    code: 'maple-harbor-4829',
+    redirect: 'field',
+  });
   assert.deepEqual(routes.parseCleanRoute('/join/event/matsu-team/c109-2026', '?code=maple-harbor-4829&redirect=field'), {
     kind: 'join',
     scope: 'event',
@@ -195,7 +205,7 @@ test('2. direct join routes round-trip Unicode/special passphrases and strictly 
     lang: 'zh-CN',
     redirect: 'field',
   });
-  assert.equal(dayPath, `/join/day/${TEAM_ID}/${EVENT_ID}/2026-12-30?code=day-slot-secret&lang=zh-CN&redirect=field`);
+  assert.equal(dayPath, `/join/day/${TEAM_ID}/${EVENT_ID}/2026-12-30?lang=zh-CN&redirect=field#code=day-slot-secret`);
   assert.deepEqual(
     routes.parseCleanRoute(`/join/day/${TEAM_ID.toUpperCase()}/${EVENT_ID.toUpperCase()}/1`, '?code=day-slot-secret'),
     {
@@ -746,4 +756,103 @@ test('6. UI SSR verifies DirectJoinCard (zh-CN/ja), EventSlugField, TeamBasicTab
   assert.ok(countLines('src/components/teams/team-create-submit.ts') <= 400);
   assert.ok(countLines('src/i18n/login.ts') <= 450);
   assert.ok(countLines('src/components/LoginPage.tsx') <= 450);
+
+  // main.tsx captures & scrubs clean routes BEFORE starting staff session sync (PKCE safety)
+  const mainSrc = readSource('src/main.tsx');
+  assert.ok(
+    mainSrc.indexOf('captureInitialCleanRoute()') > 0
+      && mainSrc.indexOf('captureInitialCleanRoute()') < mainSrc.indexOf('startStaffSessionSync()'),
+    'captureInitialCleanRoute() must run before startStaffSessionSync()',
+  );
+});
+
+test('7. Codex review regressions: scrubbed reload recovery, legacy hash precedence, and 23505+409 duplicate slug classification', async () => {
+  const routes = await server.ssrLoadModule('/src/lib/clean-routes.ts');
+  const access = await server.ssrLoadModule('/src/lib/access-passphrases.ts');
+
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  };
+
+  // 1) Reloading a scrubbed /join/... URL preserves the unexpired code in sessionStorage
+  let currentUrl = '/join/team/matsu-team?lang=ja#code=secret-reload-123';
+  const makeTarget = (pathname: string, search: string, hash: string) => ({
+    location: { pathname, search, hash },
+    history: {
+      state: null,
+      replaceState(_data: unknown, _unused: string, url?: string | URL | null) {
+        if (typeof url === 'string') currentUrl = url;
+      },
+    },
+    sessionStorage: storage,
+  });
+
+  const first = routes.captureInitialCleanRoute(makeTarget('/join/team/matsu-team', '?lang=ja', '#code=secret-reload-123'));
+  assert.equal(first?.kind, 'join');
+  assert.equal(first?.code, 'secret-reload-123');
+  assert.equal(currentUrl, '/join/team/matsu-team?lang=ja');
+
+  // StrictMode double-init or page reload on scrubbed URL keeps the pending code intact
+  const reloaded = routes.captureInitialCleanRoute(makeTarget('/join/team/matsu-team', '?lang=ja', ''));
+  assert.equal(reloaded?.kind, 'join');
+  assert.equal(reloaded?.code, 'secret-reload-123');
+
+  // Unrelated join target does NOT inherit the code from matsu-team
+  const other = routes.captureInitialCleanRoute(makeTarget('/join/team/other-team', '', ''));
+  assert.equal(other?.kind, 'join');
+  assert.equal(other?.code, '');
+
+  // Restore matsu-team pending route, then verify explicit legacy hashes take precedence over saved route
+  routes.savePendingCleanRoute(storage, first!);
+  for (const legacyHash of ['#field', `#field/${TEAM_ID}/${EVENT_ID}/map1`, `#team/${TEAM_ID}`, `#event/${TEAM_ID}/${EVENT_ID}`, '#overview']) {
+    assert.equal(
+      routes.captureInitialCleanRoute(makeTarget('/', '', legacyHash)),
+      null,
+      `explicit legacy hash ${legacyHash} must take precedence over pending clean route`,
+    );
+  }
+  // Neutral root `/` or OAuth callback `/?code=pkce` DOES restore the pending route
+  assert.equal(routes.captureInitialCleanRoute(makeTarget('/', '?code=pkce-oauth', ''))?.teamKey, 'matsu-team');
+
+  // 2) PostgREST returns SQLSTATE 23505 with HTTP 409 — must classify as validation, not generic conflict
+  const dupClient = {
+    auth: {
+      async getSession() {
+        return { data: { session: { user: { id: USER_ID, is_anonymous: false }, access_token: 'tok' } }, error: null };
+      },
+    },
+    rpc() {
+      const builder = {
+        setHeader() { return builder; },
+        abortSignal() { return builder; },
+        then(resolve: (value: unknown) => void) {
+          resolve({ data: null, error: { code: '23505', message: 'duplicate key value' }, status: 409 });
+        },
+      };
+      return builder;
+    },
+  };
+  await assert.rejects(
+    () => access.updateTeamSlug(dupClient, USER_ID, TEAM_ID, 'taken-slug'),
+    (cause: unknown) => {
+      const err = cause as { kind?: unknown; message?: unknown };
+      return cause instanceof access.AccessPassphraseError
+        && err.kind === 'validation'
+        && typeof err.message === 'string'
+        && err.message.includes('已被其他团队占用');
+    },
+  );
+  await assert.rejects(
+    () => access.updateEventSlug(dupClient, USER_ID, TEAM_ID, EVENT_ID, 'taken-event'),
+    (cause: unknown) => {
+      const err = cause as { kind?: unknown; message?: unknown };
+      return cause instanceof access.AccessPassphraseError
+        && err.kind === 'validation'
+        && typeof err.message === 'string'
+        && err.message.includes('已被本团队其他活动占用');
+    },
+  );
 });

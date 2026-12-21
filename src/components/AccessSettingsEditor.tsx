@@ -36,6 +36,8 @@ export type SettingsEditorProps = {
   teamId: string;
   eventId: string | null;
   name: string;
+  teamSlug?: string | null | undefined;
+  eventSlug?: string | null | undefined;
   disabled: boolean;
   draftCache: AccessSettingsDraftCache;
   onBusyChange: (value: boolean) => void;
@@ -110,7 +112,7 @@ function shouldFallbackToLegacySettings(cause: unknown): boolean {
 }
 
 export function AccessSettingsEditor({
-  client, userId, teamId, eventId, name, disabled, draftCache, onBusyChange, onDraftChange, onSaved, embedded = false,
+  client, userId, teamId, eventId, name, teamSlug, eventSlug, disabled, draftCache, onBusyChange, onDraftChange, onSaved, embedded = false,
 }: SettingsEditorProps & { embedded?: boolean }) {
   const [activeRole, setActiveRole] = useState<JoinRole>('member');
   const [slots, setSlots] = useState<RoleMap<AccessPassphraseSlot>>({});
@@ -331,11 +333,13 @@ export function AccessSettingsEditor({
 
   const enabledRoles = TEAM_EVENT_ROLES.filter(role => latestSlots[role]?.enabled);
   const livePassphrase = activeLatest?.enabled ? activeLatest.passphrase : null;
+  const effectiveTeamSlug = teamSlug !== undefined ? teamSlug : activeLatest?.teamSlug;
+  const effectiveEventSlug = eventSlug !== undefined ? eventSlug : activeLatest?.eventSlug;
   const directJoinUrl = livePassphrase && activeLatest
     ? buildDirectJoinUrl({
       scope,
-      teamKey: activeLatest.teamSlug || teamId,
-      eventKey: eventId ? (activeLatest.eventSlug || eventId) : null,
+      teamKey: effectiveTeamSlug || teamId,
+      eventKey: eventId ? (effectiveEventSlug || eventId) : null,
       code: livePassphrase,
       siteUrl: currentSiteUrl(),
     })

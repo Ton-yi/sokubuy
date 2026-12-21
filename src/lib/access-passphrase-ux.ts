@@ -117,12 +117,12 @@ export function passphraseRoleDescription(scope: PassphraseInviteScope, role: Pa
   }
   if (scope === 'event') {
     if (role === 'admin') return '加入整场活动（管理者），可管理活动日程、地图、任务与成员。';
-    if (role === 'guest') return '加入整场活动（访客），以受限视角查看本场活动进展。';
+    if (role === 'guest') return '加入整场活动（访客），可记录现场购买、参与聊天与协作（不含活动管理权限，不自动加入所属团队）。';
     return '加入整场活动（一般者），可执行现场跑摊、记录与结算协作。';
   }
   return role === 'guest'
-    ? '仅加入该活动日（访客），以受限视角查看当天现场进展。'
-    : '仅加入该活动日（一般者），可操作当天现场任务与展厅地图。';
+    ? '仅加入该活动日（访客），可操作当天共享任务、记录购买并参与当天聊天（不含跨日或管理权限）。'
+    : '仅加入该活动日（一般者），可操作当天现场任务、记录购买与展厅地图（不含跨日权限）。';
 }
 
 export type PassphraseInviteOptions = {

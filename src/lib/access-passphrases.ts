@@ -411,15 +411,6 @@ function classifyRpcFailure(name: string, error: RpcErrorShape, rawStatus: unkno
             : '当前账号无权修改这些加入设置，请刷新权限。';
     return new AccessPassphraseError('permission', message, meta);
   }
-  if (isConflictCode(code) || status === 409) {
-    return new AccessPassphraseError('conflict', '加入设置已被其他页面修改，请重新读取后再保存。', meta);
-  }
-  if (code === '22023') {
-    const message = name === 'update_team_slug' || name === 'update_event_slug'
-      ? '短路径需为 3–32 位小写字母、数字或连字符，且不能使用系统保留词。'
-      : '请核对合言葉、显示名及加入角色后重试。';
-    return new AccessPassphraseError('validation', message, meta);
-  }
   if (code === '23505') {
     if (name === 'save_access_role_settings' || name === 'set_access_passphrase_slot') {
       return new AccessPassphraseError('validation', '该合言葉已被其他团队或活动占用，请换一个。', meta);
@@ -430,6 +421,15 @@ function classifyRpcFailure(name: string, error: RpcErrorShape, rawStatus: unkno
     if (name === 'update_event_slug') {
       return new AccessPassphraseError('validation', '该活动短路径已被本团队其他活动占用，请换一个。', meta);
     }
+  }
+  if (isConflictCode(code) || status === 409) {
+    return new AccessPassphraseError('conflict', '加入设置已被其他页面修改，请重新读取后再保存。', meta);
+  }
+  if (code === '22023') {
+    const message = name === 'update_team_slug' || name === 'update_event_slug'
+      ? '短路径需为 3–32 位小写字母、数字或连字符，且不能使用系统保留词。'
+      : '请核对合言葉、显示名及加入角色后重试。';
+    return new AccessPassphraseError('validation', message, meta);
   }
   if ((code && authErrorCodes.has(code)) || status === 401) {
     return new AccessPassphraseError('auth', '登录凭证已失效，请刷新页面或重新登录后重试。', meta);

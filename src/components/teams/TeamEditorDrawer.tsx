@@ -311,7 +311,8 @@ function TeamEditorSession({
               <TabsContent keepMounted value="passphrase" className="mt-0">
                 <p className="team-passphrase-intro">团队合言葉用于正式成员加入团队，在本页单独保存；未保存的输入在切换分页或离开页面后仍会保留。</p>
                 <AccessSettingsEditor client={client} userId={userId} teamId={team.id} eventId={null}
-                  name={profile?.teamName ?? team.name} disabled={saving} draftCache={accessSettingsDraftCache} embedded
+                  name={profile?.teamName ?? team.name} teamSlug={profile?.slug ?? team.slug ?? null}
+                  disabled={saving} draftCache={accessSettingsDraftCache} embedded
                   onBusyChange={setAccessBusy} onDraftChange={handlePassphraseDraft}
                   onSaved={() => { setNotice('团队合言葉已保存。'); onPassphraseSaved?.(); }} />
               </TabsContent>

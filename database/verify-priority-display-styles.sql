@@ -29,6 +29,7 @@ begin
     'private.valid_priority_display_tiers(jsonb)',
     'private.can_read_team_priority_display_styles(uuid,uuid)',
     'private.can_manage_team_priority_display_styles(uuid,uuid)',
+    'private.team_priority_display_styles_bump_revision()',
     'private.team_priority_display_styles_reset_events_before_delete()',
     'private.event_priority_display_style_json(uuid,text,uuid)',
     'private.priority_display_style_json(public.team_priority_display_styles)',
@@ -267,10 +268,21 @@ begin
   reset role;
   assert pg_temp.check_surfaces(t,ev,owner_id,token,intake,standard)<>latest;
 
-  -- A direct, RLS-authorized DELETE must reset the preset before the FK fires.
+  -- Direct RLS-authorized UPDATE must also increment revision and invalidate field sync watermarks.
   set local role authenticated;
   perform pg_temp.login(owner_id);
   perform public.update_event_priority_display_style(t,ev,'custom',another);
+  previous:=public.get_field_sync_watermarks(t,ev)->>'field_data_watermark';
+  update public.team_priority_display_styles set tiers=revised where id=another;
+  assert found;
+  assert (select revision from public.team_priority_display_styles where id=another)=2;
+  latest:=public.get_field_sync_watermarks(t,ev)->>'field_data_watermark';
+  assert latest<>previous,'Direct UPDATE did not invalidate field data watermark';
+  -- Normalized (NFKC + trim + case-folded) label collisions across tiers are rejected.
+  bad:=jsonb_set(revised,'{normal,label}','"ａ"');
+  perform pg_temp.reject(format('select public.upsert_team_priority_display_style(%L,null,''Collide'',%L)',t,bad),'22023');
+  perform pg_temp.reject(format('update public.team_priority_display_styles set tiers=%L where id=%L',bad,another),'23514');
+  -- A direct, RLS-authorized DELETE must reset the preset before the FK fires.
   delete from public.team_priority_display_styles where id=another;
   assert found;
   reset role;

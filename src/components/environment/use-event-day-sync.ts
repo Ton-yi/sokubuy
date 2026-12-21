@@ -21,14 +21,17 @@ export function useEventDaySync(accessEventId: string | undefined) {
     [accessEventId],
   );
 
+  const setDaySelectionForEvent = useCallback((eventId: string, date: string) => {
+    if (!eventId) return;
+    setDaySelectionByEvent(previous => (previous[eventId] === date ? previous : { ...previous, [eventId]: date }));
+  }, []);
+
   const handleSelectEventDay = useCallback(
     (date: string) => {
       if (!accessEventId) return;
-      setDaySelectionByEvent(previous =>
-        previous[accessEventId] === date ? previous : { ...previous, [accessEventId]: date },
-      );
+      setDaySelectionForEvent(accessEventId, date);
     },
-    [accessEventId],
+    [accessEventId, setDaySelectionForEvent],
   );
 
   const handleTaskDaysLoaded = useCallback(
@@ -43,5 +46,5 @@ export function useEventDaySync(accessEventId: string | undefined) {
     [accessEventId],
   );
 
-  return { daySelectionByEvent, calendarSync, taskManagementDays, handleCalendarSync, handleSelectEventDay, handleTaskDaysLoaded };
+  return { daySelectionByEvent, calendarSync, taskManagementDays, handleCalendarSync, handleSelectEventDay, setDaySelectionForEvent, handleTaskDaysLoaded };
 }

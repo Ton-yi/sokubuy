@@ -24,9 +24,11 @@ import { BoothInfoLink } from './PortalTaskDetails.tsx';
 import { useAddDemandDraft } from './useAddDemandDraft.ts';
 import { applyPortalDemandAi, submitPortalDemand } from './add-demand-actions.ts';
 import { portalPriorityLabel, usePortalMessages } from '../../i18n/portal.ts';
+import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 
 export function AddDemandForm(props: AddDemandFormProps) {
   const { locale, t } = usePortalMessages();
+  const priorityDisplay = usePriorityDisplayStyle();
   const {
     scene: portalScene, compact, client, draft, existingTasks, productQuickPresets, fieldPolicy,
     effectiveAi, allowedPriorities, days, target, actions, onClose, detectSourceUrl,
@@ -357,10 +359,16 @@ export function AddDemandForm(props: AddDemandFormProps) {
           {t('fieldPriority')}
           {fieldPolicy.priority === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
         </legend>
-        {allowedPriorities.map(value => <label key={value} data-tier={value} data-checked={priority === value || undefined}>
-          <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => { setPriority(value); setError(''); }} />
-          <span>{portalPriorityLabel(value, locale)}</span>
-        </label>)}
+        {allowedPriorities.map(value => {
+          const tierDisplay = priorityDisplay.resolveTier(value, { locale });
+          const labelText = priorityDisplay.style.preset === 'standard'
+            ? portalPriorityLabel(value, locale)
+            : tierDisplay.label;
+          return <label key={value} data-tier={value} data-tone={tierDisplay.tone} data-checked={priority === value || undefined}>
+            <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => { setPriority(value); setError(''); }} />
+            <span>{labelText}</span>
+          </label>;
+        })}
       </fieldset>}
       <PortalDemandImageField idPrefix={formId} showNote={showNote} noteRequired={fieldPolicy.note === 'required'}
         noteValue={note} onNoteChange={value => { setNote(value); setError(''); }}

@@ -2,9 +2,16 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CalendarDays, CalendarRange, ChevronDown, ClipboardPaste, KeyRound, LogIn, RotateCcw, Timer, UserRound, Users } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
-import { joinByScopedPassphrase, normalizeAccessDisplayName, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
 import {
-  watchJoinDeadline, inspectPassphraseInput, isJoinDraftDirty, passphraseJoinRoleLabels, resolveDefaultJoinDisplayName,
+  AccessPassphraseError,
+  joinByPassphrase,
+  joinByScopedPassphrase,
+  normalizeAccessDisplayName,
+  normalizeAccessPassphrase,
+} from '../lib/access-passphrases.ts';
+import { joinEventDay } from '../lib/event-day-access.ts';
+import {
+  watchJoinDeadline, inspectEventDayCodeInput, inspectPassphraseInput, isJoinDraftDirty, passphraseJoinRoleLabels, resolveDefaultJoinDisplayName,
 } from '../lib/access-passphrase-ux.ts';
 import type { WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { Button, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '../ui/index.ts';
@@ -108,15 +115,53 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
       const key = JSON.stringify([selectedScope, secret, name]);
       const id = previousJoin.current?.key === key ? previousJoin.current.id : operationId();
       previousJoin.current = { key, id };
-      const result = await joinByScopedPassphrase(client, userId, {
-        scope: selectedScope,
-        passphrase: secret,
-        displayName: name,
-        operationId: id,
-        teamKey: null,
-        eventKey: null,
-        dayKey: null,
-      }, request.signal);
+      let result: Awaited<ReturnType<typeof joinByScopedPassphrase>>;
+      try {
+        result = await joinByScopedPassphrase(client, userId, {
+          scope: selectedScope,
+          passphrase: secret,
+          displayName: name,
+          operationId: id,
+          teamKey: null,
+          eventKey: null,
+          dayKey: null,
+        }, request.signal);
+      } catch (cause) {
+        // Pre-migration deployment window: fall back to legacy unscoped RPCs only on schema_mismatch.
+        if (!(cause instanceof AccessPassphraseError) || cause.kind !== 'schema_mismatch') throw cause;
+        if (selectedScope === 'day') {
+          const dayCode = inspectEventDayCodeInput(passphrase);
+          if (dayCode.status !== 'valid') {
+            throw new Error('云端暂未启用自定义单日合言葉，请输入 32 位旧版单日合言葉或联系管理员同步迁移。');
+          }
+          const joined = await joinEventDay(client, userId, dayCode.normalized, name, request.signal);
+          if (ticket !== generation.current || request.signal.aborted) return;
+          await finishJoined(ticket, request.signal, { teamId: joined.teamId, eventId: joined.eventId }, `已加入活动单日（${joined.day}）。`);
+          return;
+        }
+        const legacy = await joinByPassphrase(client, userId, {
+          kind: selectedScope,
+          passphrase: secret,
+          displayName: name,
+          operationId: id,
+        }, request.signal);
+        if (ticket !== generation.current || request.signal.aborted) return;
+        if (!legacy.ok) {
+          previousJoin.current = undefined;
+          if (legacy.reason === 'rate_limited' && legacy.retryAfterSeconds) {
+            setRetryUntilMs(Date.now() + legacy.retryAfterSeconds * 1000);
+            setRetryCountdown(legacy.retryAfterSeconds);
+          } else setError(legacy.reason === 'rate_limited' ? '尝试次数较多，请稍后再试。' : '暂时无法通过该合言葉加入。请核对内容，或联系管理者。');
+          return;
+        }
+        await finishJoined(
+          ticket,
+          request.signal,
+          { teamId: legacy.teamId, eventId: legacy.eventId },
+          `${legacy.duplicate ? '已确认参与' : '已加入'}${legacy.eventName ?? legacy.teamName}${legacy.membershipKind === 'event_guest' ? '（仅此活动）' : ''}。`,
+        );
+        return;
+      }
       if (ticket !== generation.current || request.signal.aborted) return;
       if (!result.ok) {
         previousJoin.current = undefined;

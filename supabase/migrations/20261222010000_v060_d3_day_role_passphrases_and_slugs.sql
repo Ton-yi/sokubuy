@@ -306,6 +306,9 @@ declare
   v_row private.access_passphrases%rowtype; v_receipt private.access_command_receipts%rowtype; v_digest text; v_result jsonb;
   v_lookup text; v_verifier text; v_cipher bytea;
   v_target private.access_passphrases%rowtype;
+  v_saved private.access_passphrases%rowtype;
+  v_privacy text;
+  v_slot_count integer := 0;
   v_role text;
 begin
   if p_team_id is null or p_operation_id is null or p_expected_revision is null or p_expected_revision<0 or p_enabled is null
@@ -319,25 +322,43 @@ begin
   if p_event_id is not null then perform private.lock_member_scope(p_team_id,p_event_id,array[v_user]);
   else perform 1 from public.team_members m where m.team_id=p_team_id and m.user_id=v_user for update; end if;
   perform private.get_access_settings(p_team_id,p_event_id);
+  if p_event_id is not null then
+    select e.outsider_privacy into strict v_privacy from public.events e where (e.team_id,e.id)=(p_team_id,p_event_id);
+  end if;
   v_digest:=private.access_phrase_digest((jsonb_build_array(p_team_id,p_event_id,p_expected_revision,p_enabled,v_phrase,p_privacy)
     || case when p_join_role is null then '[]'::jsonb else jsonb_build_array(p_join_role) end)::text);
   select * into v_receipt from private.access_command_receipts r where r.user_id=v_user and r.operation_id=p_operation_id;
   if found then
     if v_receipt.command<>'save_access_settings' or v_receipt.request_digest<>v_digest then raise exception 'The operation was already used.' using errcode='22023'; end if;
     -- The receipt never stores a recoverable passphrase. Only reveal the
-    -- currently active value when this receipt still describes the settings.
-    v_result:=private.get_access_settings(p_team_id,p_event_id);
-    if v_result->'revision'=v_receipt.result->'revision'
-      and v_result->'joinRole'=v_receipt.result->'joinRole' then return v_result; end if;
+    -- currently active value when this receipt still describes the same slot.
+    select * into v_saved from private.access_passphrases p
+      where p.scope_kind=v_kind and p.scope_id=v_scope and p.event_day is null
+        and p.join_role=v_receipt.result->>'joinRole';
+    if found and to_jsonb(v_saved.revision)=v_receipt.result->'revision' then
+      return jsonb_build_object('teamId',p_team_id,'eventId',p_event_id,'enabled',v_saved.enabled,
+        'revision',v_saved.revision,'privacy',v_privacy,'joinRole',v_saved.join_role,
+        'passphrase',convert_from(private.access_phrase_cipher(null,v_saved.reveal_cipher),'UTF8'));
+    end if;
     return v_receipt.result||jsonb_build_object('passphrase',null);
   end if;
   perform 1 from private.access_passphrases p where p.scope_kind=v_kind and p.scope_id=v_scope
     and p.event_day is null order by p.slot_id for update;
+  select count(*) into v_slot_count from private.access_passphrases p
+    where p.scope_kind=v_kind and p.scope_id=v_scope and p.event_day is null;
   select * into v_row from private.access_passphrases p where p.scope_kind=v_kind and p.scope_id=v_scope
     and p.event_day is null
     order by p.enabled desc,p.updated_at desc,p.revision desc,
       case p.join_role when 'member' then 0 when 'guest' then 1 else 2 end limit 1;
   if coalesce(v_row.revision,0)<>p_expected_revision then raise exception 'Access settings changed; reload before saving.' using errcode='PT409'; end if;
+  v_role:=coalesce(p_join_role,v_row.join_role,'member');
+  if v_slot_count>1 then
+    -- Multiple per-role slots already exist in this scope: reject ambiguous or
+    -- cross-slot legacy writes instead of silently disabling sibling slots.
+    if p_join_role is null or v_row.join_role<>p_join_role then
+      raise exception 'Access settings changed; reload before saving.' using errcode='PT409';
+    end if;
+  end if;
   if p_enabled then
     if v_phrase is null then
       if not coalesce(v_row.enabled,false) then raise exception 'A passphrase is required to enable joining.' using errcode='22023'; end if;
@@ -347,27 +368,32 @@ begin
       v_cipher:=private.access_phrase_cipher(v_phrase);
     end if;
   end if;
-  v_role:=coalesce(p_join_role,v_row.join_role,'member');
   if v_row.slot_id is null then
     insert into private.access_passphrases(scope_kind,scope_id,team_id,event_id,enabled,revision,
       lookup_digest,verifier,updated_by,join_role,reveal_cipher,updated_at)
-    values(v_kind,v_scope,p_team_id,p_event_id,p_enabled,1,v_lookup,v_verifier,v_user,v_role,v_cipher,clock_timestamp());
+    values(v_kind,v_scope,p_team_id,p_event_id,p_enabled,1,v_lookup,v_verifier,v_user,v_role,v_cipher,clock_timestamp())
+    returning * into strict v_saved;
   else
     select * into v_target from private.access_passphrases p
       where p.scope_kind=v_kind and p.scope_id=v_scope and p.event_day is null and p.join_role=v_role;
     if not found then
       v_target:=v_row;
     elsif v_target.slot_id<>v_row.slot_id then
-      -- Release the old lookup before transferring it to the target role.
-      update private.access_passphrases set enabled=false,lookup_digest=null,verifier=null,reveal_cipher=null,
-        revision=revision+1,updated_by=v_user,updated_at=clock_timestamp() where slot_id=v_row.slot_id;
+      -- Only reachable in single-slot mode if a sibling somehow existed; guard strictly.
+      raise exception 'Access settings changed; reload before saving.' using errcode='PT409';
     end if;
     update private.access_passphrases set enabled=p_enabled,join_role=v_role,
       revision=greatest(v_target.revision,p_expected_revision)+1,lookup_digest=v_lookup,verifier=v_verifier,
-      reveal_cipher=v_cipher,updated_by=v_user,updated_at=clock_timestamp() where slot_id=v_target.slot_id;
+      reveal_cipher=v_cipher,updated_by=v_user,updated_at=clock_timestamp() where slot_id=v_target.slot_id
+      returning * into strict v_saved;
   end if;
-  if p_privacy is not null then update public.events e set outsider_privacy=p_privacy where e.team_id=p_team_id and e.id=p_event_id; end if;
-  v_result:=private.get_access_settings(p_team_id,p_event_id);
+  if p_privacy is not null then
+    update public.events e set outsider_privacy=p_privacy where e.team_id=p_team_id and e.id=p_event_id;
+    v_privacy:=p_privacy;
+  end if;
+  v_result:=jsonb_build_object('teamId',p_team_id,'eventId',p_event_id,'enabled',v_saved.enabled,
+    'revision',v_saved.revision,'privacy',v_privacy,'joinRole',v_saved.join_role,
+    'passphrase',convert_from(private.access_phrase_cipher(null,v_saved.reveal_cipher),'UTF8'));
   insert into private.access_command_receipts(user_id,operation_id,command,request_digest,result)
     values(v_user,p_operation_id,'save_access_settings',v_digest,v_result-'passphrase');
   return v_result;

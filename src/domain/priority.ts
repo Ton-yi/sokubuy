@@ -207,11 +207,31 @@ export function validatePriorityDisplayTierLabel(raw: string): { ok: true; value
   return { ok: true, value };
 }
 
+export function normalizePriorityLabelKey(label: string): string {
+  return label.normalize('NFKC').trim().toLowerCase();
+}
+
+export function findDuplicatePriorityTierLabels(
+  tiers: Record<DemandPriority, { label: string }>,
+): DemandPriority[] {
+  const counts = new Map<string, number>();
+  for (const tier of FIVE_TIER_PRIORITIES) {
+    const key = normalizePriorityLabelKey(tiers[tier].label);
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return FIVE_TIER_PRIORITIES.filter(tier => {
+    const key = normalizePriorityLabelKey(tiers[tier].label);
+    return Boolean(key) && (counts.get(key) ?? 0) > 1;
+  });
+}
+
 export function isValidPriorityDisplayTiers(value: unknown): value is PriorityDisplayTiers {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
   if (keys.length !== FIVE_TIER_PRIORITIES.length) return false;
+  const seenLabels = new Set<string>();
   for (const tier of FIVE_TIER_PRIORITIES) {
     if (!Object.hasOwn(record, tier)) return false;
     const entry = record[tier];
@@ -220,6 +240,9 @@ export function isValidPriorityDisplayTiers(value: unknown): value is PriorityDi
     const entryKeys = Object.keys(entryObj);
     if (entryKeys.length !== 2 || !Object.hasOwn(entryObj, 'label') || !Object.hasOwn(entryObj, 'tone')) return false;
     if (!isValidPriorityDisplayTierLabel(entryObj.label) || !isPriorityDisplayTone(entryObj.tone)) return false;
+    const normalizedKey = normalizePriorityLabelKey(entryObj.label);
+    if (seenLabels.has(normalizedKey)) return false;
+    seenLabels.add(normalizedKey);
   }
   return true;
 }

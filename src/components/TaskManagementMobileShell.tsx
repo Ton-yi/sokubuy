@@ -1,4 +1,5 @@
 import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
+import { usePriorityDisplayStyle } from '../lib/priority-display-style.ts';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ChevronDown, ExternalLink, FilterX, Plus, SlidersHorizontal } from 'lucide-react';
 import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
@@ -139,6 +140,7 @@ function TaskTouchRow({ assignmentEnabled = true, task, selected, memberNames, r
 
 export function TaskManagementMobileList(props: ListProps) {
   const { tasks, halls, showEmptyHalls, dayLabel, onAdd, onBooth, lockedDays, activeBoothId } = props;
+  const priorityDisplay = usePriorityDisplayStyle();
   const groups = useMemo(() => buildAdaptiveTaskGroups(tasks, halls, showEmptyHalls), [tasks, halls, showEmptyHalls]);
   const [internalCollapsed, setInternalCollapsed] = useState<Set<string>>(() => new Set());
   const collapsed = props.collapsed ?? internalCollapsed;
@@ -216,9 +218,15 @@ export function TaskManagementMobileList(props: ListProps) {
             </header>
             {expanded && booth.customers.map(customer => {
               const priority = highestPriority(customer.tasks.map(task => task.row.priority));
+              const tierDisplay = priority ? priorityDisplay.resolveTier(priority, { mode: props.priorityMode }) : null;
+              const priorityText = priority
+                ? (priorityDisplay.style.preset === 'standard' ? PRIORITY_VERBOSE_LABELS[priority] : tierDisplay?.label)
+                : null;
               return <section key={customer.id}>
                 <header className="tm-customer"><strong>{customer.name || '未指定客户'}</strong>
-                  {props.priorityMode !== 'off' && priority && priority !== 'normal' && <span className="task-management-group-priority" data-priority={priority}>{PRIORITY_VERBOSE_LABELS[priority]}</span>}
+                  {props.priorityMode !== 'off' && priority && priority !== 'normal' && tierDisplay && (
+                    <span className="task-management-group-priority" data-priority={priority} data-tone={tierDisplay.tone}>{priorityText}</span>
+                  )}
                   <small>{customer.tasks.length} 项</small>
                 </header>
                 {customer.tasks.map(task => <TaskTouchRow assignmentEnabled={props.assignmentEnabled} key={task.row.taskId} task={task} selected={props.selected}

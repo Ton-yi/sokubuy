@@ -110,7 +110,7 @@ function pageFromHash(cleanRoute?: CleanRoute | null): Page {
   if (hash.startsWith('#portal=')) return 'portal';
   if (hash.startsWith('#intake=')) return 'intake';
   if (isUxLabHash(hash)) return 'ux-lab';
-  if (cleanRoute || parseCleanRoute(window.location.pathname, window.location.search)) return 'environment';
+  if (cleanRoute || parseCleanRoute(window.location.pathname, window.location.search, window.location.hash)) return 'environment';
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (workspaceRoute(hash)) return 'environment';
@@ -125,15 +125,20 @@ function pageFromHash(cleanRoute?: CleanRoute | null): Page {
 }
 
 function clearCleanPathname() {
-  if (typeof window === 'undefined' || window.location.pathname === '/') return;
+  if (typeof window === 'undefined') return;
+  const hasCodeHash = window.location.hash.startsWith('#code=');
+  if (window.location.pathname === '/' && !hasCodeHash) return;
   const keepLang = new URLSearchParams(window.location.search).get('lang');
   const search = keepLang ? `?lang=${encodeURIComponent(keepLang)}` : '';
-  window.history.replaceState(window.history.state, '', '/' + search + window.location.hash);
+  const nextHash = hasCodeHash ? '' : window.location.hash;
+  window.history.replaceState(window.history.state, '', '/' + search + nextHash);
 }
 
-export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
+export default function App({ client: workspaceClient, initialCleanRoute }: { client?: SupabaseClient; initialCleanRoute?: CleanRoute | null } = {}){
   const { locale } = useLocale();
-  const [cleanRoute, setCleanRoute] = useState<CleanRoute | null>(() => captureInitialCleanRoute());
+  const [cleanRoute, setCleanRoute] = useState<CleanRoute | null>(() => (
+    initialCleanRoute !== undefined ? initialCleanRoute : captureInitialCleanRoute()
+  ));
   const [page, setPage] = useState<Page>(() => pageFromHash(cleanRoute));
   const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
   const [fieldLocation, setFieldLocation] = useState(() => parseFieldReminderLocation(window.location.hash));

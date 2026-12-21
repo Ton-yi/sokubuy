@@ -131,11 +131,20 @@ function normalizeRouteKeySegment(segment: string | undefined): string | null {
   return isValidRouteKey(normalized) ? normalized : null;
 }
 
+function readCodeFromHash(hash: string): string {
+  if (!hash) return '';
+  const body = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!body) return '';
+  const hashParams = new URLSearchParams(body);
+  return hashParams.get('code') ?? '';
+}
+
 /**
  * Parses `/join/...` direct join routes and `/<team>[/<event>[/field]]` clean workspace routes.
- * Deliberately ignores and drops any privilege-like query params (such as `?role=admin`).
+ * Reads passphrases from the URL fragment (`#code=...`, never sent over HTTP/Referer) first and
+ * accepts legacy `?code=...` query strings for compatibility; always drops privilege params (`?role=`).
  */
-export function parseCleanRoute(pathname: string, search = ''): CleanRoute | null {
+export function parseCleanRoute(pathname: string, search = '', hash = ''): CleanRoute | null {
   const segments = decodePathSegments(pathname);
   if (!segments || segments.length === 0) return null;
 
@@ -144,7 +153,7 @@ export function parseCleanRoute(pathname: string, search = ''): CleanRoute | nul
 
   if (segments[0].toLowerCase() === 'join') {
     const scope = segments[1]?.toLowerCase();
-    const code = query.get('code') ?? '';
+    const code = readCodeFromHash(hash) || (query.get('code') ?? '');
     const redirect = parseCleanRedirect(query.get('redirect'));
     const extras = {
       ...(lang ? { lang } : {}),
@@ -220,16 +229,19 @@ export function buildDirectJoinPath(options: DirectJoinPathOptions): string {
   }
 
   const params: string[] = [];
-  if (typeof options.code === 'string' && options.code.length > 0) {
-    params.push(`code=${encodeURIComponent(options.code)}`);
-  }
   if (options.lang === 'ja' || options.lang === 'zh-CN') {
     params.push(`lang=${encodeURIComponent(options.lang)}`);
   }
   if (options.redirect === 'field') {
     params.push('redirect=field');
   }
-  return params.length > 0 ? `${path}?${params.join('&')}` : path;
+  const base = params.length > 0 ? `${path}?${params.join('&')}` : path;
+  if (typeof options.code === 'string' && options.code.length > 0) {
+    // Keep reusable passphrases in the URL fragment so browsers never send them in HTTP requests,
+    // edge/origin logs, Referer headers, or collide with Supabase OAuth PKCE `?code=` callbacks.
+    return `${base}#code=${encodeURIComponent(options.code)}`;
+  }
+  return base;
 }
 
 function originFromSiteUrl(siteUrl?: string | null): string {
@@ -358,12 +370,12 @@ function sanitizeRouteCandidate(value: unknown): CleanRoute | null {
 
 export function savePendingCleanRoute(
   storage: StorageWriter,
-  input: CleanRoute | { pathname: string; search?: string },
+  input: CleanRoute | { pathname: string; search?: string; hash?: string },
   options?: { now?: number; ttlMs?: number },
 ): CleanRoute | null {
   const route = 'kind' in input
     ? sanitizeRouteCandidate(input)
-    : parseCleanRoute(input.pathname, input.search ?? '');
+    : parseCleanRoute(input.pathname, input.search ?? '', input.hash ?? '');
   if (!route) return null;
   const savedAt = options?.now ?? Date.now();
   const ttlMs = options?.ttlMs ?? PENDING_CLEAN_ROUTE_TTL_MS;
@@ -427,20 +439,47 @@ function isIsolatedLegacyHash(hash: string): boolean {
   return hash.startsWith('#portal=') || hash.startsWith('#intake=') || hash === '#ux-lab' || hash.startsWith('#ux-lab?') || hash.startsWith('#ux-lab/');
 }
 
+function isRestorableRootHash(hash: string): boolean {
+  if (!hash || hash === '#' || hash === '#login' || hash === '#environment') return true;
+  // Genuine Supabase auth implicit/error return hashes on root `/` may restore the pending route.
+  if (hash.startsWith('#access_token=') || hash.startsWith('#error=') || hash.startsWith('#type=')) return true;
+  return false;
+}
+
+function sameJoinTarget(a: Extract<CleanRoute, { kind: 'join' }>, b: Extract<CleanRoute, { kind: 'join' }>): boolean {
+  return a.scope === b.scope && a.teamKey === b.teamKey && a.eventKey === b.eventKey && a.dayKey === b.dayKey;
+}
+
 /**
  * Captures an incoming clean route before Supabase auth initializes:
- * - Never hijacks legacy `#portal=`, `#intake=`, or `#ux-lab` hashes.
- * - For `/join/...`, saves the sanitized route to `sessionStorage` and scrubs `?code=` / `?role=` from
- *   the address bar so Supabase PKCE `detectSessionInUrl` never treats a passphrase as an OAuth code.
- * - On `/` (including OAuth callback `/?code=<pkce>`), leaves the URL untouched and peeks any saved route.
+ * - Never hijacks legacy `#portal=`, `#intake=`, `#ux-lab`, or explicit workspace/field hashes (`#field`, `#team/...`, `#event/...`).
+ * - For `/join/...`, restores an unexpired pending code when reloading a scrubbed URL (or under React StrictMode),
+ *   saves the sanitized route to `sessionStorage`, and scrubs `#code=` / `?code=` / `?role=` from the address bar
+ *   so Supabase PKCE `detectSessionInUrl` never treats a passphrase as an OAuth code.
+ * - On `/` with neutral/OAuth-return hash, leaves the URL untouched and peeks any saved route.
  */
 export function captureInitialCleanRoute(target?: BrowserCaptureTarget): CleanRoute | null {
   const win = target ?? (typeof window !== 'undefined' ? window : null);
   if (!win) return null;
   if (isIsolatedLegacyHash(win.location.hash)) return null;
 
-  const parsed = parseCleanRoute(win.location.pathname, win.location.search);
+  let parsed = parseCleanRoute(win.location.pathname, win.location.search, win.location.hash);
   if (parsed) {
+    if (parsed.kind === 'join' && !parsed.code) {
+      try {
+        const existing = peekPendingCleanRoute(win.sessionStorage);
+        if (existing && existing.kind === 'join' && sameJoinTarget(existing, parsed) && existing.code) {
+          parsed = {
+            ...parsed,
+            code: existing.code,
+            ...(!parsed.lang && existing.lang ? { lang: existing.lang } : {}),
+            ...(!parsed.redirect && existing.redirect ? { redirect: existing.redirect } : {}),
+          };
+        }
+      } catch {
+        // Keep parsed route if sessionStorage cannot be read.
+      }
+    }
     try {
       savePendingCleanRoute(win.sessionStorage, parsed);
     } catch {
@@ -448,7 +487,7 @@ export function captureInitialCleanRoute(target?: BrowserCaptureTarget): CleanRo
     }
     if (parsed.kind === 'join') {
       const scrubbed = serializeCleanRoute(parsed, { omitCode: true });
-      if (win.location.pathname + win.location.search !== scrubbed) {
+      if (win.location.pathname + win.location.search + win.location.hash !== scrubbed) {
         try {
           win.history.replaceState(win.history.state, '', scrubbed);
         } catch {
@@ -457,6 +496,12 @@ export function captureInitialCleanRoute(target?: BrowserCaptureTarget): CleanRo
       }
     }
     return parsed;
+  }
+
+  // Only restore a pending clean route on neutral root entries or genuine OAuth return URLs.
+  // Explicit legacy hashes (`#field/...`, `#team/...`, `#event/...`, `#tasks/...`, etc.) take precedence.
+  if (win.location.pathname !== '/' || !isRestorableRootHash(win.location.hash)) {
+    return null;
   }
 
   try {

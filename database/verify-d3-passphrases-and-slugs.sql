@@ -332,11 +332,22 @@ begin
 
   set local role authenticated;
   perform pg_temp.login(owner_id);
-  -- Legacy role changes can reuse an occupied role slot without overwriting siblings.
-  r:=public.save_access_role_settings(t,ev,5,true,null,'member',gen_random_uuid());
-  assert r @> '{"revision":6,"joinRole":"member","passphrase":"event-guest"}';
+  -- When multiple per-role slots exist, ambiguous/cross-slot legacy writes are rejected with PT409
+  -- instead of silently disabling sibling role slots created concurrently.
+  perform pg_temp.reject(format(
+    'select public.save_access_role_settings(%L,%L,5,true,null,''member'',%L)',
+    t,ev,gen_random_uuid()),'PT409');
   slots:=public.list_access_passphrase_slots(t,ev)->'slots';
-  assert slots#>>'{2,enabled}'='false' and slots#>>'{1,passphrase}'='event-admin';
+  assert slots#>>'{2,enabled}'='true' and slots#>>'{2,passphrase}'='event-guest'
+    and slots#>>'{1,passphrase}'='event-admin';
+  -- Disabling the active legacy slot returns that disabled slot (not a still-enabled sibling),
+  -- leaves sibling slots untouched, and replays cleanly by operation_id.
+  event_op:=gen_random_uuid();
+  r:=public.save_access_role_settings(t,ev,5,false,null,'guest',event_op);
+  assert r @> '{"enabled":false,"revision":6,"joinRole":"guest","passphrase":null}';
+  assert public.save_access_role_settings(t,ev,5,false,null,'guest',event_op)=r;
+  slots:=public.list_access_passphrase_slots(t,ev)->'slots';
+  assert slots#>>'{2,enabled}'='false' and slots#>>'{1,enabled}'='true' and slots#>>'{1,passphrase}'='event-admin';
   perform public.save_access_settings(t,other,0,true,'other-event','low',gen_random_uuid());
   perform public.set_access_passphrase_slot(t,other,d1,'member',0,true,'other-day',gen_random_uuid());
   perform public.set_access_passphrase_slot(t,other,d2,'guest',0,true,'removed-day',gen_random_uuid());

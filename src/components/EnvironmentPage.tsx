@@ -704,7 +704,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setEventError('');
   }
   const [eventSection, setEventSection] = useState<EnvironmentEventSection>('maps');
-  const { daySelectionByEvent, calendarSync, taskManagementDays, handleCalendarSync, handleSelectEventDay, handleTaskDaysLoaded } = useEventDaySync(accessEventId);
+  const { daySelectionByEvent, calendarSync, taskManagementDays, handleCalendarSync, handleSelectEventDay, setDaySelectionForEvent, handleTaskDaysLoaded } = useEventDaySync(accessEventId);
 
   useEffect(() => {
     setPersonalSection('home');
@@ -932,27 +932,31 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       );
       if (!mounted.current) return;
       const dayMatch = preferredDay ? maps.find(item => item.event_day === preferredDay) : undefined;
-      const chosen = dayMatch ?? defaultEventMap(maps);
+      const chosen = preferredDay ? dayMatch : defaultEventMap(maps);
       if (chosen) {
         onEventField({ teamId, eventId, mapId: chosen.id });
         return;
       }
-      setMessage('已进入活动，当前尚未发布展厅地图，请先在活动页查看地图。');
+      if (preferredDay) {
+        setDaySelectionForEvent(eventId, preferredDay);
+        setMessage(`已进入活动（${preferredDay}），该活动日尚未发布展厅地图，请先在活动页查看地图。`);
+      } else {
+        setMessage('已进入活动，当前尚未发布展厅地图，请先在活动页查看地图。');
+      }
       onOpenWorkspace({ teamId, eventId });
     } catch {
       if (!mounted.current) return;
+      if (preferredDay) setDaySelectionForEvent(eventId, preferredDay);
       onOpenWorkspace({ teamId, eventId });
     }
-  }, [onEventField, onOpenWorkspace]);
+  }, [onEventField, onOpenWorkspace, setDaySelectionForEvent]);
 
   useEffect(() => {
     if (!cleanRoute || cleanRoute.kind !== 'workspace' || !user || !client || loading || readError) return;
     const key = `${user.id}:${cleanRoute.teamKey}:${cleanRoute.eventKey ?? ''}:${cleanRoute.openField ? 'field' : 'ws'}`;
     if (resolvedCleanWorkspaceRef.current === key) return;
-    resolvedCleanWorkspaceRef.current = key;
     const controller = new AbortController();
     const targetRoute = cleanRoute;
-    try { consumePendingCleanRoute(window.sessionStorage); } catch { /* Ignore storage unavailability. */ }
 
     void resolveCleanRouteTarget(client, user.id, {
       teamKey: targetRoute.teamKey,
@@ -991,6 +995,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       };
     }).then(async resolved => {
       if (controller.signal.aborted || verifiedUserId.current !== user.id) return;
+      // Mark resolved & consume pending clean route only after non-aborted completion so
+      // effect cancellations (e.g. avatar sync updating `user`) can cleanly retry.
+      resolvedCleanWorkspaceRef.current = key;
+      try { consumePendingCleanRoute(window.sessionStorage); } catch { /* Ignore storage unavailability. */ }
       onClearCleanRouteRef.current?.();
       if (!resolved.found) {
         setSelectionMessage('当前账号无法访问该路径，或该链接已失效。');
@@ -1001,6 +1009,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       if (cloudConfig.status === 'configured') {
         try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, nextSelection); } catch { /* Ignore storage error. */ }
       }
+      if (resolved.eventId && resolved.eventDay) {
+        setDaySelectionForEvent(resolved.eventId, resolved.eventDay);
+      }
       if (targetRoute.openField && resolved.eventId) {
         await openFieldForEvent(client, resolved.teamId, resolved.eventId, resolved.eventDay);
         return;
@@ -1008,7 +1019,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       onOpenWorkspace(nextSelection);
     });
     return () => controller.abort();
-  }, [cleanRoute, user, client, loading, readError, teams, events, openFieldForEvent, onOpenWorkspace]);
+  }, [cleanRoute, user, client, loading, readError, teams, events, openFieldForEvent, onOpenWorkspace, setDaySelectionForEvent]);
 
   function dismissCleanJoin() {
     try { clearPendingCleanRoute(window.sessionStorage); } catch { /* Ignore storage unavailability. */ }
@@ -1021,6 +1032,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     onClearCleanRoute?.();
     const value: WorkspaceSelection = { teamId: result.teamId, eventId: result.eventId };
     retainedSelection.current = { userId: user.id, value };
+    if (result.eventId && result.eventDay) {
+      setDaySelectionForEvent(result.eventId, result.eventDay);
+    }
     setSelectionMessage('');
     if (cloudConfig.status === 'configured') {
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
@@ -1753,6 +1767,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       )}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'members' && <ActivityPassphraseSettings key={`event-access:${user.id}:${selectedEvent.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name}
+        teamSlug={selectedTeam.slug ?? selectedEvent.teamSlug ?? null} eventSlug={selectedEvent.slug ?? null}
         disabled={busy && !accessBusy} draftCache={accessSettingsDraftCache.current} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'portal' && (
         <RouteErrorBoundary variant="panel" resetKey={`portal:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}>

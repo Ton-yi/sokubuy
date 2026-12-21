@@ -580,6 +580,12 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
         </div>
       </div>
 
+      {hasChanges && (
+        <p className="activity-panel-help" role="status">
+          上方基本与状态设置存在未保存修改，请先点击「保存基本与状态设置」后再调整短路径或优先级显示样式。
+        </p>
+      )}
+
       <EventSlugField
         client={client}
         userId={userId}
@@ -587,7 +593,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
         eventId={event.id}
         slug={event.slug}
         teamSlug={event.teamSlug}
-        disabled={controlsDisabled}
+        disabled={controlsDisabled || hasChanges}
         onSaved={() => (onPartialUpdated ?? onUpdated)()}
         onBusyChange={onBusy}
       />
@@ -598,9 +604,9 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
           userId={userId}
           teamId={teamId}
           eventId={event.id}
-          priorityMode={priorityMode}
+          priorityMode={baseline.priorityMode}
           value={event.priorityDisplayStyle}
-          disabled={disabled || saving}
+          disabled={disabled || saving || hasChanges}
           onUpdated={() => (onPartialUpdated ?? onUpdated)()}
         />
       )}

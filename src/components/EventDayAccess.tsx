@@ -346,30 +346,47 @@ function DayInviteRow({
 export function EventDayAccessManager({ client, userId, teamId, eventId, days, onAccessChange, eventName }: Dates & { onAccessChange?: () => void; eventName?: string }) {
   const [settings, setSettings] = useState<EventDayAccessSettings>();
   const [slotsByDay, setSlotsByDay] = useState<Record<string, DaySlotsByRole>>({});
+  const [slotError, setSlotError] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const request = useRef<AbortController | null>(null);
+  const slotAttempts = useRef<Record<string, { key: string; id: string } | undefined>>({});
   const context = { client, userId, teamId, eventId };
   const heading = useId();
   const { copiedKey, copyError, copy } = useCopyFeedback();
   const daysKey = days.join(',');
 
   useEffect(() => {
+    slotAttempts.current = {};
+  }, [client, userId, teamId, eventId]);
+
+  useEffect(() => {
     const controller = new AbortController();
     request.current?.abort();
     request.current = controller;
-    setSettings(undefined); setSlotsByDay({}); setError(''); setMessage(''); setBusy(true);
+    setSettings(undefined); setSlotsByDay({}); setSlotError(''); setError(''); setMessage(''); setBusy(true);
     const dayList = daysKey ? daysKey.split(',') : [];
-    void Promise.all([
-      loadEventDayAccessSettings({ client, userId, teamId, eventId }, controller.signal),
-      Promise.all(dayList.map(day => listAccessPassphraseSlots(client, userId, { teamId, eventId, eventDay: day }, controller.signal))),
-    ]).then(([daySettings, slotResponses]) => {
+    const loadSettings = loadEventDayAccessSettings({ client, userId, teamId, eventId }, controller.signal);
+    const loadSlots = Promise.allSettled(
+      dayList.map(day => listAccessPassphraseSlots(client, userId, { teamId, eventId, eventDay: day }, controller.signal)),
+    );
+    void loadSettings.then(async daySettings => {
       if (controller.signal.aborted) return;
       setSettings(daySettings);
+      const settled = await loadSlots;
+      if (controller.signal.aborted) return;
       const mapped: Record<string, DaySlotsByRole> = {};
-      for (const res of slotResponses) {
+      let failedCount = 0;
+      let firstFailure = '';
+      for (const outcome of settled) {
+        if (outcome.status === 'rejected') {
+          failedCount += 1;
+          if (!firstFailure) firstFailure = errorMessage(outcome.reason);
+          continue;
+        }
+        const res = outcome.value;
         if (!res.eventDay) continue;
         const perRole: DaySlotsByRole = {};
         for (const slot of res.slots) {
@@ -378,6 +395,11 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
         mapped[res.eventDay] = perRole;
       }
       setSlotsByDay(mapped);
+      if (failedCount > 0) {
+        setSlotError(failedCount === dayList.length
+          ? `分角色单日合言葉暂时无法读取（旧版 32 位单日合言葉与成员可见范围仍可正常管理）：${firstFailure}`
+          : `部分日期的分角色合言葉未能读取：${firstFailure}`);
+      }
     }).catch(cause => {
       if (!controller.signal.aborted) setError(errorMessage(cause));
     }).finally(() => {
@@ -413,6 +435,11 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
     if (request.current) return false;
     const controller = new AbortController();
     request.current = controller;
+    const attemptSlotKey = `${day}:${role}`;
+    const requestKey = JSON.stringify([day, role, slot.revision, enabled, passphrase]);
+    const prev = slotAttempts.current[attemptSlotKey];
+    const opId = prev?.key === requestKey ? prev.id : operationId();
+    slotAttempts.current[attemptSlotKey] = { key: requestKey, id: opId };
     setBusy(true); setError(''); setMessage('');
     try {
       const updated = await setAccessPassphraseSlot(client, userId, {
@@ -423,9 +450,10 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
         expectedRevision: slot.revision,
         enabled,
         passphrase,
-        operationId: operationId(),
+        operationId: opId,
       }, controller.signal);
       if (controller.signal.aborted) return false;
+      slotAttempts.current[attemptSlotKey] = undefined;
       setSlotsByDay(current => ({
         ...current,
         [day]: { ...(current[day] ?? {}), [role]: updated },
@@ -459,6 +487,7 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
         <RefreshCw size={14} aria-hidden="true" />重新读取</Button>
     </div>
     {error && <p role="alert" className="day-access-error">{error}</p>}
+    {slotError && <p role="status" className="day-access-muted">{slotError}</p>}
     {copyError && <p role="alert" className="day-access-error">{copyError}</p>}
     {message && <p role="status" className="day-access-message">{message}</p>}
     {!settings && busy && <p role="status" className="day-access-muted">正在读取单日权限…</p>}

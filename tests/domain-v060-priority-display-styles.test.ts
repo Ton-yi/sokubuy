@@ -10,6 +10,7 @@ import {
   decodeResolvedPriorityDisplayStyle,
   DEFAULT_PRIORITY_DISPLAY_STYLE,
   FIVE_TIER_PRIORITIES,
+  findDuplicatePriorityTierLabels,
   highestPriority,
   isValidPriorityDisplayStyleName,
   isValidPriorityDisplayTierLabel,
@@ -787,5 +788,52 @@ describe('v0.6.0 Wave 8 — SSR Rendering of Pills, Picker, TeamPriorityStyleMan
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('v0.6.0 Wave 8 — Codex review regressions (label collisions & standard workbook precedence)', () => {
+  test('rejects normalized (NFKC + case-folded) label collisions across custom tiers', () => {
+    const colliding = {
+      must: { label: 'S', tone: 'danger' as const },
+      high: { label: 'A', tone: 'warn' as const },
+      normal: { label: 'ａ', tone: 'neutral' as const },
+      low: { label: 'B', tone: 'info' as const },
+      casual: { label: 'C', tone: 'muted' as const },
+    };
+    assert.equal(isValidPriorityDisplayTiers(colliding), false);
+    assert.deepEqual(findDuplicatePriorityTierLabels(colliding), ['high', 'normal']);
+  });
+
+  test('honors explicit standard workbook metadata before current event custom overrides', () => {
+    // Event reassigned the label '高' to its low tier after a standard workbook was exported.
+    const reassignedEventStyle: ResolvedPriorityDisplayStyle = {
+      preset: 'custom',
+      styleId: STYLE_ID,
+      styleName: '重映射样式',
+      tiers: {
+        must: { label: '顶', tone: 'danger' },
+        high: { label: '优', tone: 'warn' },
+        normal: { label: '中', tone: 'neutral' },
+        low: { label: '高', tone: 'info' },
+        casual: { label: '末', tone: 'muted' },
+      },
+    };
+    assert.equal(
+      parseExcelPriority('高', {
+        mode: 'three_tier',
+        style: reassignedEventStyle,
+        workbookMode: 'three_tier',
+        workbookStyle: DEFAULT_PRIORITY_DISPLAY_STYLE,
+      }),
+      'high',
+    );
+    // Without workbook standard metadata, the current event's custom label still maps to low.
+    assert.equal(
+      parseExcelPriority('高', {
+        mode: 'three_tier',
+        style: reassignedEventStyle,
+      }),
+      'low',
+    );
   });
 });

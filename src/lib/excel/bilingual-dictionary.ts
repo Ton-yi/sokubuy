@@ -349,15 +349,20 @@ function matchPriorityAgainstStyle(
   const orderedTiers: readonly DemandPriority[] = effectiveMode === 'five_tier'
     ? FIVE_TIER_PRIORITIES
     : [...THREE_TIER_PRIORITIES, 'must', 'casual'];
+  let matched: DemandPriority | null = null;
   for (const tier of orderedTiers) {
     const label = resolvePriorityDisplayTier(tier, effectiveMode, normalized, 'zh-CN')
       .label
       .normalize('NFKC')
       .trim()
       .toLowerCase();
-    if (label && label === key) return tier;
+    if (label && label === key) {
+      // Ambiguous collision across multiple tiers in the same style: refuse to guess silently.
+      if (matched !== null) return null;
+      matched = tier;
+    }
   }
-  return null;
+  return matched;
 }
 
 export function parseExcelPriority(
@@ -372,12 +377,19 @@ export function parseExcelPriority(
   const key = raw.normalize('NFKC').trim().toLowerCase();
   if (!key) return null;
   if (options?.workbookStyle) {
-    const fromWorkbook = matchPriorityAgainstStyle(
-      key,
-      options.workbookStyle,
-      options.workbookMode ?? options.mode ?? 'three_tier',
-    );
-    if (fromWorkbook) return fromWorkbook;
+    const normalizedWorkbook = normalizeResolvedPriorityDisplayStyle(options.workbookStyle);
+    if (normalizedWorkbook.preset === 'standard') {
+      // Honor explicit standard workbook metadata before current event custom overrides.
+      const fromWorkbookStandard = PRIORITY_PARSE_MAP.get(key);
+      if (fromWorkbookStandard) return fromWorkbookStandard;
+    } else {
+      const fromWorkbook = matchPriorityAgainstStyle(
+        key,
+        normalizedWorkbook,
+        options.workbookMode ?? options.mode ?? 'three_tier',
+      );
+      if (fromWorkbook) return fromWorkbook;
+    }
   }
   if (options?.style) {
     const fromEvent = matchPriorityAgainstStyle(

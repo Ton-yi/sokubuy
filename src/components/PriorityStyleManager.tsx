@@ -29,6 +29,7 @@ import {
   THREE_TIER_PRIORITIES,
   validatePriorityDisplayStyleName,
   validatePriorityDisplayTierLabel,
+  findDuplicatePriorityTierLabels,
   type BuiltInPriorityDisplayPreset,
   type DemandPriority,
   type EventPriorityMode,
@@ -404,15 +405,23 @@ function PriorityStyleStudio({
             <span>显示标签</span>
             <span>配色</span>
           </div>
-          {FIVE_TIERS.map(tier => {
+          {(() => {
+            const duplicateTiers = new Set(findDuplicatePriorityTierLabels(draft.tiers));
+            return FIVE_TIERS.map(tier => {
             const config = draft.tiers[tier];
             const anchor = TIER_ANCHOR_LABELS[tier];
             const inThree = THREE_TIER_SET.has(tier);
             const inputId = labelFieldId(idBase, tier);
             const errorId = `${inputId}-error`;
             const check = validatePriorityDisplayTierLabel(config.label);
+            const isDuplicate = check.ok && duplicateTiers.has(tier);
+            const errorMessage = !check.ok
+              ? check.error
+              : isDuplicate
+                ? '与其他档位标签重复（忽略大小写与全半角），请区分以便导出/导入准确识别。'
+                : '';
             const length = codePointCount(config.label);
-            const showError = !check.ok && (attempted || config.label.trim() !== '');
+            const showError = Boolean(errorMessage) && (attempted || config.label.trim() !== '');
             return (
               <div key={tier} className="priority-style-mgr__tier-row" data-tier={tier}>
                 <div className="priority-style-mgr__anchor">
@@ -444,8 +453,8 @@ function PriorityStyleStudio({
                       {length} / {PRIORITY_DISPLAY_TIER_LABEL_MAX_LENGTH}
                     </span>
                   </div>
-                  {showError && !check.ok && (
-                    <p id={errorId} className="priority-style-mgr__field-error">{check.error}</p>
+                  {showError && errorMessage && (
+                    <p id={errorId} className="priority-style-mgr__field-error">{errorMessage}</p>
                   )}
                 </div>
                 <div className="priority-style-mgr__swatches" role="group" aria-label={`「${anchor}」档配色`}>
@@ -469,7 +478,8 @@ function PriorityStyleStudio({
                 </div>
               </div>
             );
-          })}
+          });
+          })()}
         </div>
       </fieldset>
 
@@ -726,10 +736,13 @@ export function TeamPriorityStyleManager({
       }
       tiers[tier] = { label: check.value, tone: draft.tiers[tier].tone };
     }
-    if (!nameCheck.ok || firstInvalidTier) {
+    const duplicateTiers = firstInvalidTier ? [] : findDuplicatePriorityTierLabels(tiers);
+    if (!nameCheck.ok || firstInvalidTier || duplicateTiers.length > 0) {
       setAttempted(true);
       setSaveError(null);
-      const focusId = !nameCheck.ok ? nameFieldId(idBase) : labelFieldId(idBase, firstInvalidTier ?? 'must');
+      const focusId = !nameCheck.ok
+        ? nameFieldId(idBase)
+        : labelFieldId(idBase, firstInvalidTier ?? duplicateTiers[0] ?? 'must');
       document.getElementById(focusId)?.focus();
       return;
     }
