@@ -703,7 +703,7 @@
   flex-direction: column;
   gap: 14px;
   padding: 18px 20px 16px;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 34px);
   overflow: auto;
 }
 
@@ -736,7 +736,7 @@
   gap: 8px;
   border-top: 1px solid var(--ui-border-hairline);
   margin-top: 2px;
-  padding-top: 12px;
+  padding: 12px 0 0;
 }
 
 /* ---------- Summary ---------- */
@@ -1059,6 +1059,218 @@
   margin-top: 2px;
 }
 
+/* ---------- Two-step flow: step indicator ---------- */
+.save-library-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: var(--ui-ink-muted);
+}
+
+.save-library-step-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.save-library-step-dot {
+  width: 14px;
+  height: 4px;
+  border-radius: var(--sl-radius-pill);
+  background: var(--ui-border-subtle);
+}
+
+.save-library-step-dot.is-on {
+  background: var(--sl-accent);
+}
+
+.save-library-subdialog.is-overwrite .save-library-step-dot.is-on {
+  background: var(--ui-warn-fg, var(--sl-accent));
+}
+
+/* Step-2 heading receives programmatic focus only; the dialog keeps its own ring. */
+.save-library-subdialog-title[tabindex='-1']:focus {
+  outline: none;
+}
+
+/* ---------- Two-step flow: step-2 review panel ---------- */
+.save-library-subdialog-form.is-review {
+  overflow: hidden;
+}
+
+.save-library-review-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.save-library-review-list,
+.save-library-review-sublist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.save-library-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.save-library-review-item {
+  --sl-review-bg: var(--ui-surface-low);
+  --sl-review-fg: var(--ui-ink-muted);
+  --sl-review-border: var(--ui-border-hairline);
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px 10px 10px;
+  background: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-hairline);
+  border-left: 3px solid var(--sl-review-border);
+  border-radius: var(--sl-radius-md);
+}
+
+.save-library-review-item.is-write {
+  --sl-review-bg: var(--ui-accent-soft);
+  --sl-review-fg: var(--ui-accent-soft-fg, var(--ui-accent));
+  --sl-review-border: var(--ui-accent-soft-border, var(--ui-accent));
+}
+
+.save-library-review-item.is-warn {
+  --sl-review-bg: var(--ui-warn-bg, var(--ui-surface-low));
+  --sl-review-fg: var(--ui-warn-fg, var(--ui-ink));
+  --sl-review-border: var(--ui-warn-border, var(--ui-border-subtle));
+}
+
+.save-library-review-item.is-image {
+  --sl-review-bg: var(--ui-info-bg, var(--ui-accent-soft));
+  --sl-review-fg: var(--ui-info-fg, var(--ui-accent));
+  --sl-review-border: var(--ui-info-border, var(--ui-border-subtle));
+}
+
+.save-library-review-item.is-safe {
+  --sl-review-bg: var(--ui-ok-bg, var(--ui-surface-low));
+  --sl-review-fg: var(--ui-ok-fg, var(--ui-ink));
+  --sl-review-border: var(--ui-ok-border, var(--ui-border-subtle));
+}
+
+.save-library-review-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--sl-review-fg);
+  background: var(--sl-review-bg);
+  border: 1px solid var(--sl-review-border);
+  border-radius: var(--sl-radius-sm);
+}
+
+.save-library-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.save-library-review-label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  color: var(--sl-review-fg);
+}
+
+.save-library-review-item.is-copy .save-library-review-label,
+.save-library-review-item.is-plain .save-library-review-label {
+  color: var(--ui-ink-muted);
+}
+
+.save-library-review-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.save-library-review-text strong,
+.save-library-review-sublist strong {
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.save-library-review-text.is-muted {
+  font-size: 12px;
+  color: var(--ui-ink-muted);
+}
+
+.save-library-review-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.save-library-review-facts > .save-library-rev-arrow {
+  flex-shrink: 0;
+}
+
+.save-library-review-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ui-ink);
+  background: var(--ui-card-bg);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--sl-radius-pill);
+  overflow-wrap: anywhere;
+}
+
+.save-library-review-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.save-library-review-sublist > li {
+  position: relative;
+  padding-left: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.save-library-review-sublist > li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--sl-radius-pill);
+  background: var(--sl-review-fg);
+}
+
 /* ---------- Progress / Error ---------- */
 .save-library-progress {
   display: inline-flex;
@@ -1148,8 +1360,34 @@
     width: 100%;
     height: 120px;
   }
+  .save-library-subdialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
   .save-library-subdialog-form {
     padding: 14px 14px 14px;
+    gap: 12px;
+    max-height: calc(100dvh - 18px);
+  }
+  .save-library-subdialog-footer {
+    flex-wrap: wrap;
+  }
+  .save-library-subdialog-footer > .save-library-btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+  .save-library-review-item {
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 8px;
+    padding: 9px 10px 9px 8px;
+  }
+  .save-library-review-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .save-library-review-text,
+  .save-library-review-sublist > li {
+    font-size: 12.5px;
   }
   .save-library-warning .save-library-confirm {
     margin-left: 0;
@@ -1160,6 +1398,16 @@
   }
   .save-library-workspace-dialog > .save-library-panel.is-modal {
     max-height: calc(100dvh - 16px);
+  }
+}
+
+@media (pointer: coarse) {
+  .save-library-subdialog-footer > .save-library-btn {
+    min-height: 44px;
+  }
+  .save-library-subdialog-header .save-library-icon-btn {
+    width: 40px;
+    height: 40px;
   }
 }
 

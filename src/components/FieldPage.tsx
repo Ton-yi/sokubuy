@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowLeft, Check, FlaskConical, RotateCcw } from 'lucide-react';
-import { useRehearsalActivity } from './useRehearsalActivity.ts';
+import { useRehearsalActivity, useRehearsalMaps } from './useRehearsalActivity.ts';
 import { createRehearsalSupabaseClient, stripRehearsalResetParam, type RehearsalFieldSandbox } from '../lib/rehearsal-field-client.ts';
 import { FieldSheet as SharedFieldSheet, type FieldActivity as SharedFieldActivity } from './live-field/FieldSheet.tsx';
 import LiveFieldPage from './LiveFieldPage.tsx';
@@ -289,7 +289,8 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   }, [performReset]);
 
   const { sandbox, generation } = session;
-  const activeMapId = sandbox.maps.some(m => m.id === mapId) ? mapId : sandbox.location.mapId;
+  const maps = useRehearsalMaps(sandbox);
+  const activeMapId = maps.some(m => m.id === mapId) ? mapId : sandbox.location.mapId;
   const location = useMemo(() => ({
     ...sandbox.location,
     mapId: activeMapId,
@@ -303,7 +304,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
       userId={sandbox.userId}
       location={location}
       activity={activity}
-      maps={sandbox.maps}
+      maps={maps}
       mapsLoaded
       eventDays={sandbox.eventDays}
       eventDayHours={sandbox.eventDayHours}

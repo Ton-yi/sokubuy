@@ -125,7 +125,7 @@ export default function EventMaps({ client, teamId, eventId, appliedMapId, appli
   useEffect(() => {
     const request = new AbortController();
     setMaps({ status: 'loading' });
-    void loadEventMaps(client, teamId, eventId, request.signal).then(rows => {
+    void loadEventMaps(client, teamId, eventId, request.signal, false, { includeOrder: true }).then(rows => {
       if (!request.signal.aborted) setMaps({ status: 'ready', rows });
     }).catch(() => {
       if (!request.signal.aborted) setMaps({ status: 'error' });

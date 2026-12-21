@@ -15,7 +15,7 @@ import {
   loadActivityMapAssetSummaries, loadEventMapConfigurationSummaries, loadMapAssetCapabilities, loadMapCatalog,
   saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog,
 } from '../../lib/map-management.ts';
-import { loadActivityVenues } from '../../lib/activity-map-venues.ts';
+import { loadActivityVenuesWithOrder, type ActivityOrderedVenue } from '../../lib/activity-map-venues.ts';
 import { loadAppliedActivityMapTemplateSummaries, type AppliedActivityMapTemplate } from '../../lib/activity-map-template-selection.ts';
 import { mapRequestBearer } from '../../lib/map-request-auth.ts';
 import { readMapDrafts } from '../../lib/map-drafts.ts';
@@ -163,7 +163,9 @@ export function useMapDraftDirectory({
   const [configurations, setConfigurations] = useState<EventMapHallConfiguration[]>([]);
   const [activityMaps, setActivityMaps] = useState<EventMapRow[]>([]);
   const [mapContentHashes, setMapContentHashes] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [explicitActivityVenues, setExplicitActivityVenues] = useState<Pick<Venue, 'id' | 'name'>[]>([]);
+  const [explicitActivityVenues, setExplicitActivityVenues] = useState<ActivityOrderedVenue[]>([]);
+  const [orderRevision, setOrderRevision] = useState(0);
+  const [hallOrders, setHallOrders] = useState<Record<string, number>>({});
   const [appliedActivityTemplates, setAppliedActivityTemplates] = useState<AppliedActivityMapTemplate[]>([]);
   const activityDay = activityDayContext?.date ?? null;
   const activeConfigurations = configurations.filter(row => row.eventDay === activityDay);
@@ -318,26 +320,31 @@ export function useMapDraftDirectory({
   useEffect(() => {
     const request = new AbortController(), signal = request.signal;
     setConfigurations([]); setActivityMaps([]); setMapContentHashes(new Map()); setExplicitActivityVenues([]);
+    setOrderRevision(0); setHallOrders({});
     setAppliedActivityTemplates([]);
     setDrafts(current => current ? { ...current, activity: [] } : current);
     if (!activityCloudScope || !capabilities?.canReadActivity) { setActivityLoading(false); return () => request.abort(); }
     setActivityLoading(true);
     void Promise.all([loadTarget(activityCloudScope, signal), loadEventMapConfigurationSummaries(client, activityCloudScope, signal),
-      loadEventMaps(client, teamId, eventId!, signal),
+      loadEventMaps(client, teamId, eventId!, signal, false, { includeOrder: true }),
       loadEventMapContentHashes(client, teamId, eventId!, signal),
-      loadActivityVenues(client, activityCloudScope, signal).catch(cause => {
+      loadActivityVenuesWithOrder(client, activityCloudScope, signal).catch(cause => {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动会场暂时无法读取。');
-        return [];
+        return { venues: [] as ActivityOrderedVenue[], orderRevision: 0, hallOrders: {} as Record<string, number> };
       }),
       loadAppliedActivityMapTemplateSummaries(client, activityCloudScope, signal).catch(cause => {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : '已套用的地图模板暂时无法读取。');
         return [];
       })])
-      .then(async ([result, configured, maps, contentHashes, attachedVenues, appliedTemplates]) => {
+      .then(async ([result, configured, maps, contentHashes, attachedVenueData, appliedTemplates]) => {
         await mapRequestBearer(client, userId, signal);
         if (signal.aborted) return;
         setDrafts(current => ({ template: current?.template ?? [], activity: result.rows }));
-        setConfigurations(configured); setActivityMaps(maps); setMapContentHashes(contentHashes); setExplicitActivityVenues(attachedVenues); setAppliedActivityTemplates(appliedTemplates);
+        setConfigurations(configured); setActivityMaps(maps); setMapContentHashes(contentHashes);
+        setExplicitActivityVenues(attachedVenueData.venues);
+        setOrderRevision(attachedVenueData.orderRevision);
+        setHallOrders(attachedVenueData.hallOrders);
+        setAppliedActivityTemplates(appliedTemplates);
         if (result.warning) setLoadWarning('部分旧活动草稿尚未同步；原浏览器资料仍保留。');
       }).catch(cause => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动地图配置暂时无法读取。'); })
       .finally(() => { if (!signal.aborted) setActivityLoading(false); });
@@ -350,9 +357,9 @@ export function useMapDraftDirectory({
   return {
     catalogLoading, catalog, drafts, capabilities, activeDrafts, ensureFullCloudDraft, setConfigurations,
     setAppliedActivityTemplates, setDrafts, templateReadAllowed, setCatalog, halls, venues,
-    setExplicitActivityVenues, activityDay, configurations, setLoadAttempt, activeConfigurations, activityMaps,
+    setExplicitActivityVenues, activityDay, configurations, setLoadAttempt, activeConfigurations, activityMaps, setActivityMaps,
     mapContentHashes, appliedActivityTemplates, activityLoading, setLoadWarning, draftFileCache, draftFileCacheKey, loadWarning,
-    locationError, explicitActivityVenues, capabilitiesLoading
+    locationError, explicitActivityVenues, orderRevision, setOrderRevision, hallOrders, setHallOrders, capabilitiesLoading
   };
 }
 

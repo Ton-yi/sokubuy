@@ -199,7 +199,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       }
     };
     const refreshCalendar = () => { if (!stopped && !document.hidden && navigator.onLine) void readCalendar(); };
-    void loadEventMaps(client, teamId, eventId, request.signal, true).then(maps => {
+    void loadEventMaps(client, teamId, eventId, request.signal, true, { includeOrder: true }).then(maps => {
       if (stopped || request.signal.aborted) return;
       directoryLoadedAt.current = Date.now();
       setDirectory({ userId, maps });
@@ -450,8 +450,23 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` },
         ({ new: change }) => {
           if (stopped) return;
-          if (change.command_type === 'detach_activity_map_location') setDirectoryRetry(value => value + 1);
-          if (change.command_type === 'replace_event_map' || change.command_type === 'reformat_event_map' || change.command_type === 'detach_activity_map_location') probe();
+          if (
+            change.command_type === 'detach_activity_map_location'
+            || change.command_type === 'unapply_activity_map'
+            || change.command_type === 'apply_activity_map_with_preferences'
+            || change.command_type === 'reorder_activity_map_locations'
+          ) {
+            setDirectoryRetry(value => value + 1);
+          }
+          if (
+            change.command_type === 'replace_event_map'
+            || change.command_type === 'reformat_event_map'
+            || change.command_type === 'detach_activity_map_location'
+            || change.command_type === 'unapply_activity_map'
+            || change.command_type === 'apply_activity_map_with_preferences'
+          ) {
+            probe();
+          }
         })
       .subscribe(status => { if (status === 'SUBSCRIBED') probe(true); });
     poll = window.setInterval(probe, 30_000);

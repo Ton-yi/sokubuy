@@ -16,7 +16,7 @@ import {
   type RehearsalFieldSandbox,
 } from '../lib/rehearsal-field-client.ts';
 import LiveFieldPage from './LiveFieldPage.tsx';
-import { useRehearsalActivity } from './useRehearsalActivity.ts';
+import { useRehearsalActivity, useRehearsalMaps } from './useRehearsalActivity.ts';
 import { RehearsalEventPreferences } from './RehearsalEventPreferences.tsx';
 
 function hasResetParam(): boolean {
@@ -466,7 +466,8 @@ export default function FixtureFieldPage({ onBack }: { onBack: () => void }) {
   }, [handleReset]);
 
   const { sandbox, generation, privateInfo } = session;
-  const activeMapId = sandbox.maps.some(m => m.id === mapId) ? mapId : sandbox.location.mapId;
+  const maps = useRehearsalMaps(sandbox);
+  const activeMapId = maps.some(m => m.id === mapId) ? mapId : sandbox.location.mapId;
   const location = useMemo(() => ({
     ...sandbox.location,
     mapId: activeMapId,
@@ -480,7 +481,7 @@ export default function FixtureFieldPage({ onBack }: { onBack: () => void }) {
       userId={sandbox.userId}
       location={location}
       activity={activity}
-      maps={sandbox.maps}
+      maps={maps}
       mapsLoaded
       eventDays={sandbox.eventDays}
       eventDayHours={sandbox.eventDayHours}

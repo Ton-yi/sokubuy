@@ -8,10 +8,35 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
 
 type ActivityLocationKind = 'venue' | 'hall';
-type ActivityLocationCommand = 'list_activity_map_venues' | 'attach_activity_map_venue' | 'detach_activity_map_location';
+type ActivityLocationCommand =
+  | 'list_activity_map_venues'
+  | 'attach_activity_map_venue'
+  | 'detach_activity_map_location'
+  | 'reorder_activity_map_locations';
+
+export type ActivityOrderedVenue = Pick<Venue, 'id' | 'name'> & { sortOrder?: number | null };
+export type ActivityVenuesWithOrder = {
+  venues: ActivityOrderedVenue[];
+  orderRevision: number;
+  hallOrders: Record<string, number>;
+};
+export type ReorderActivityMapLocationsInput = {
+  kind: ActivityLocationKind;
+  orderedIds: readonly string[];
+  venueId?: string | null;
+  expectedRevision?: number | null;
+  operationId: string;
+};
+export type ReorderActivityMapLocationsResult = {
+  kind: ActivityLocationKind;
+  venueId: string | null;
+  orderedIds: string[];
+  orderRevision: number;
+  revision: string;
+};
 
 async function requestActivityLocation(client: SupabaseClient, scope: CloudMapScope, command: ActivityLocationCommand,
-  parameters: Record<string, string | boolean | number | null>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  parameters: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const { userId, teamId, eventId } = scope;
   validateCloudMapScope(scope);
   if (!eventId) throw new Error('请先选择活动再配置会场。');
@@ -30,14 +55,80 @@ async function requestActivityLocation(client: SupabaseClient, scope: CloudMapSc
   return data;
 }
 
-export async function loadActivityVenues(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<Pick<Venue, 'id' | 'name'>[]> {
-  const { venues } = await requestActivityLocation(client, scope, 'list_activity_map_venues', {}, signal);
+export async function loadActivityVenuesWithOrder(
+  client: SupabaseClient,
+  scope: CloudMapScope,
+  signal?: AbortSignal,
+): Promise<ActivityVenuesWithOrder> {
+  const data = await requestActivityLocation(client, scope, 'list_activity_map_venues', {}, signal);
+  const { venues, orderRevision, hallOrders } = data;
   if (!Array.isArray(venues) || !venues.every(venue => venue && isId(venue.id) &&
-    typeof venue.name === 'string' && venue.name.length > 0) ||
+    typeof venue.name === 'string' && venue.name.length > 0 &&
+    (venue.sortOrder === undefined || venue.sortOrder === null || (typeof venue.sortOrder === 'number' && Number.isSafeInteger(venue.sortOrder) && venue.sortOrder >= 0))) ||
     new Set(venues.map(venue => venue.id)).size !== venues.length) {
     throw new Error('无法核对云端活动会场，请重新读取。');
   }
+  const parsedHallOrders: Record<string, number> = {};
+  if (hallOrders && typeof hallOrders === 'object' && !Array.isArray(hallOrders)) {
+    for (const [hallId, order] of Object.entries(hallOrders as Record<string, unknown>)) {
+      if (isId(hallId) && typeof order === 'number' && Number.isSafeInteger(order) && order >= 0) {
+        parsedHallOrders[hallId.toLowerCase()] = order;
+      }
+    }
+  }
+  const parsedRevision = typeof orderRevision === 'number' && Number.isSafeInteger(orderRevision) && orderRevision >= 0
+    ? orderRevision : 0;
+  return {
+    venues: venues.map(venue => ({
+      id: venue.id,
+      name: venue.name,
+      ...(typeof venue.sortOrder === 'number' ? { sortOrder: venue.sortOrder } : {}),
+    })),
+    orderRevision: parsedRevision,
+    hallOrders: parsedHallOrders,
+  };
+}
+
+export async function loadActivityVenues(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<Pick<Venue, 'id' | 'name'>[]> {
+  const { venues } = await loadActivityVenuesWithOrder(client, scope, signal);
   return venues.map(venue => ({ id: venue.id, name: venue.name }));
+}
+
+export async function reorderActivityMapLocations(
+  client: SupabaseClient,
+  scope: CloudMapScope,
+  input: ReorderActivityMapLocationsInput,
+  signal?: AbortSignal,
+): Promise<ReorderActivityMapLocationsResult> {
+  const { kind, orderedIds, venueId = null, expectedRevision = null, operationId } = input;
+  if ((kind !== 'venue' && kind !== 'hall') || !isId(operationId) || !orderedIds.length || !orderedIds.every(isId)
+    || new Set(orderedIds.map(id => id.toLowerCase())).size !== orderedIds.length) {
+    throw new Error('排序参数无效，请重新读取后再试。');
+  }
+  if (venueId !== null && !isId(venueId)) {
+    throw new Error('所属会场编号无效，请重新选择。');
+  }
+  if (expectedRevision !== null && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
+    throw new Error('排序版本无效，请重新读取后再试。');
+  }
+  const result = await requestActivityLocation(client, scope, 'reorder_activity_map_locations', {
+    p_kind: kind,
+    p_ordered_ids: [...orderedIds],
+    p_venue_id: venueId,
+    p_expected_revision: expectedRevision,
+    p_operation_id: operationId,
+  }, signal);
+  if (result.kind !== kind || !Array.isArray(result.orderedIds) || typeof result.orderRevision !== 'number'
+    || !Number.isSafeInteger(result.orderRevision) || result.orderRevision < 0) {
+    throw new Error('无法核对排序保存结果，请重新读取。');
+  }
+  return {
+    kind,
+    venueId: typeof result.venueId === 'string' ? result.venueId : null,
+    orderedIds: result.orderedIds.map(id => String(id)),
+    orderRevision: result.orderRevision,
+    revision: typeof result.revision === 'string' ? result.revision : '0',
+  };
 }
 
 export async function attachActivityVenue(client: SupabaseClient, scope: CloudMapScope, venueId: string,

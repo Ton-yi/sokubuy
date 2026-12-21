@@ -206,8 +206,8 @@
 
 /* --------------------------------------------------------------------------
    4. Action-bar slots. `.map-ux-actions` marks every action group;
-   `.map-ux-actions-extra` is an empty, reserved group for upcoming
-   buttons (取消套用 / 会场展厅排序 / 套用首选项) and collapses while empty.
+   `.map-ux-actions-extra` is a reserved group (会场／展厅排序提示 / 套用首选项)
+   and collapses while empty.
    -------------------------------------------------------------------------- */
 .map-ux-actions-extra {
   display: flex;
@@ -218,6 +218,321 @@
 }
 
 .map-ux-actions-extra:empty { display: none; }
+
+/* Visually hidden, still read by screen readers and present in SSR text. */
+.map-action-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   4b. Card toolbar (`.map-card-toolbar`) — template cards, legacy card and the
+   current-hall bar share one nowrap row: equal icon tools (`data-tool=icon`)
+   + one short right-anchored CTA (`data-tool=cta`). Only an expanded unapply
+   callout / error breaks onto its own full-width row.
+   Selectors carry ≥ the specificity of the older pill rules in
+   map-management.css; this file loads later, so ties resolve here.
+   -------------------------------------------------------------------------- */
+.map-management .map-card-toolbar {
+  --mmx-tool: 30px;
+  --mmx-tool-gap: 4px;
+  --mmx-tool-icon: 15px;
+}
+
+@media (max-width: 859px) {
+  .map-management .map-card-toolbar {
+    --mmx-tool: 36px;
+    --mmx-tool-gap: 6px;
+  }
+}
+
+/* Compact single-row card toolbars intentionally use 40px / 38px squares on
+   coarse pointers so up to 5 tools + CTA still stay on one 360px phone row. */
+@media (pointer: coarse) {
+  .map-management .map-card-toolbar {
+    --mmx-tool: 40px;
+    --mmx-tool-gap: 4px;
+    --mmx-tool-icon: 16px;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 399px) {
+  .map-management .map-card-toolbar { --mmx-tool: 38px; }
+}
+
+/* Narrow cards inside a multi-column grid: tighten so 5 tools + CTA still fit. */
+@container map-management-template-card (max-width: 300px) {
+  .map-management .map-card-toolbar {
+    --mmx-tool: 28px;
+    --mmx-tool-gap: 3px;
+    --mmx-tool-icon: 14px;
+  }
+
+  @media (pointer: coarse) {
+    .map-management .map-card-toolbar {
+      --mmx-tool: 36px;
+      --mmx-tool-gap: 2px;
+    }
+  }
+}
+
+.map-management .map-card-toolbar.map-ux-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--mmx-tool-gap);
+  min-width: 0;
+}
+
+.map-management .map-management-template-actions.map-card-toolbar {
+  margin-top: 2px;
+  padding: 9px 13px 11px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+/* Expanded unapply callout, inline error, or armed confirmation pill may wrap
+   cleanly so destructive confirmation text never truncates on tight 360px rows. */
+.map-management .map-card-toolbar.map-ux-actions:has(> .map-unapply-control:is([data-expanded], [data-has-error])),
+.map-management .map-card-toolbar.map-ux-actions:has(.map-unapply-trigger:is([data-armed], [data-pending])) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.map-management .map-card-toolbar.map-ux-actions > .map-unapply-control {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.map-management .map-card-toolbar.map-ux-actions > .map-unapply-control[data-expanded] {
+  order: 10;
+  flex: 1 1 100%;
+}
+
+/* Inline error without task callout keeps the trash trigger in row 1 while only
+   the alert banner spans full width below. */
+.map-management .map-card-toolbar.map-ux-actions > .map-unapply-control[data-has-error]:not([data-expanded]) {
+  display: contents;
+}
+
+.map-management .map-card-toolbar.map-ux-actions > .map-unapply-control[data-has-error]:not([data-expanded]) > .map-unapply-error {
+  order: 10;
+  flex: 1 1 100%;
+}
+
+/* ---- Icon tools ------------------------------------------------------------ */
+.map-management .map-card-toolbar.map-ux-actions :is(.map-management-link, .map-management-icon)[data-tool='icon'] {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--mmx-tool);
+  min-width: var(--mmx-tool);
+  max-width: var(--mmx-tool);
+  height: var(--mmx-tool);
+  min-height: var(--mmx-tool);
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: none;
+  color: var(--ui-ink-secondary);
+  /* Collapses any trailing text node (e.g. 删除 kept for the SSR contract). */
+  font-size: 0 !important;
+  line-height: 0;
+  letter-spacing: 0;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-management .map-card-toolbar.map-ux-actions :is(.map-management-link, .map-management-icon)[data-tool='icon'] > svg {
+  flex: none;
+  width: var(--mmx-tool-icon);
+  height: var(--mmx-tool-icon);
+}
+
+.map-management .map-card-toolbar.map-ux-actions :is(.map-management-link, .map-management-icon)[data-tool='icon']:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--mm-soft);
+  color: var(--ui-accent-soft-fg);
+  text-decoration: none;
+}
+
+.map-management .map-card-toolbar.map-ux-actions :is(.map-management-link, .map-management-icon)[data-tool='icon']:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.map-management .map-card-toolbar.map-ux-actions :is(.map-management-link, .map-management-icon)[data-tool='icon']:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.map-management .map-card-toolbar.map-ux-actions :is(.map-management-link, .map-management-icon)[data-tool='icon']:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Destructive tools (删除 / 移除草稿 / 放弃草稿 / 取消套用): soft red ink, red wash on hover. */
+.map-management .map-card-toolbar.map-ux-actions .map-management-link.map-management-danger[data-tool='icon'] {
+  color: color-mix(in oklch, var(--ui-danger-fg) 78%, var(--ui-ink-secondary));
+}
+
+.map-management .map-card-toolbar.map-ux-actions .map-management-link.map-management-danger[data-tool='icon']:hover:not(:disabled) {
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+/* ---- Right-anchored CTA (编辑 / 套用 / 分配展厅 / 查看地图 / 编辑草稿) ---------- */
+.map-management .map-card-toolbar.map-ux-actions > :is(.map-management-link, .map-management-button)[data-tool='cta'] {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--mmx-tool);
+  min-height: var(--mmx-tool);
+  margin-left: auto;
+  padding: 0 12px;
+  gap: 5px;
+  border-radius: var(--ui-r-pill);
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.map-management .map-card-toolbar.map-ux-actions > [data-tool='cta'] ~ [data-tool='cta'] { margin-left: 0; }
+.map-management .map-card-toolbar.map-ux-actions > [data-tool='cta'] > svg { flex: none; }
+
+.map-management .map-card-toolbar .map-card-cta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Text CTA (link-based): calm accent-soft pill. */
+.map-management .map-card-toolbar.map-ux-actions > .map-management-link[data-tool='cta'] {
+  border: 1px solid var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  box-shadow: none;
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-management .map-card-toolbar.map-ux-actions > .map-management-link[data-tool='cta']:hover:not(:disabled) {
+  border-color: var(--mm-accent);
+  background-color: var(--ui-accent-soft-hover, var(--mm-soft));
+  color: var(--ui-accent-soft-fg);
+  text-decoration: none;
+}
+
+/* Commit CTA (套用 / 分配展厅): filled accent. */
+.map-management .map-card-toolbar.map-ux-actions > .map-management-button[data-tool='cta'] {
+  border-color: var(--mm-accent);
+  background-color: var(--mm-accent);
+  color: var(--ui-accent-fg);
+}
+
+.map-management .map-card-toolbar.map-ux-actions > .map-management-button[data-tool='cta']:hover:not(:disabled) {
+  border-color: var(--ui-accent-hover);
+  background-color: var(--ui-accent-hover);
+  color: var(--ui-accent-fg);
+}
+
+.map-management .map-card-toolbar.map-ux-actions > [data-tool='cta']:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+/* Ultra-narrow grid cards: CTA keeps its words, drops the leading glyph. */
+@container map-management-template-card (max-width: 260px) {
+  .map-management .map-card-toolbar.map-ux-actions > [data-tool='cta'] > svg { display: none; }
+}
+
+/* While 取消套用 is armed / running, the CTA folds to an icon square so the red pill has room. */
+.map-management .map-card-toolbar.map-ux-actions:has(.map-unapply-trigger:is([data-armed], [data-pending])) > :is(.map-management-link, .map-management-button)[data-tool='cta'] {
+  flex: none;
+  width: var(--mmx-tool);
+  min-width: var(--mmx-tool);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.map-management .map-card-toolbar.map-ux-actions:has(.map-unapply-trigger:is([data-armed], [data-pending])) > :is(.map-management-link, .map-management-button)[data-tool='cta'] .map-card-cta-text {
+  display: none;
+}
+
+/* ---- Armed 取消套用: prominent red confirmation pill ------------------------- */
+.map-management .map-card-toolbar.map-ux-actions .map-management-link.map-unapply-trigger[data-tool='pill'] {
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--mmx-tool);
+  min-height: var(--mmx-tool);
+  padding: 0 11px;
+  gap: 5px;
+  border: 1px solid var(--ui-danger-fg);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-danger-bg);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-danger-border) 45%, transparent);
+  color: var(--ui-danger-fg);
+  font-size: 12px !important;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  animation: mmx-arm-in var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-management .map-card-toolbar.map-ux-actions .map-management-link.map-unapply-trigger[data-tool='pill']:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--ui-danger-bg) 70%, var(--ui-danger-border));
+  text-decoration: none;
+}
+
+.map-management .map-card-toolbar .map-unapply-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes mmx-arm-in {
+  from { opacity: 0.55; transform: scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- Current-hall quick actions + legacy card share the toolbar ------------ */
+/* Lead pill grows from the left; icon tools follow on the same line. */
+.map-management .map-management-hall-actions.map-card-toolbar.map-ux-actions > [data-tool='cta'] {
+  flex: 1 1 auto;
+  margin-left: 0;
+}
+
+.map-management .map-management-legacy-live-actions.map-card-toolbar {
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
 
 /* --------------------------------------------------------------------------
    5. Desktop / landscape rhythm (≥ 860px). Narrow layouts keep the chip
@@ -234,6 +549,14 @@
   .map-management .map-management-column-heading h3 {
     font-size: 13px;
     font-weight: 600;
+  }
+
+  /* Sort hint: a small ⇅ chip right after the title; the heading stays one row. */
+  .map-management .map-management-column-heading > .map-management-heading-icons { order: 2; }
+
+  .map-management .map-management-column-heading > .map-ux-actions-extra[data-map-ux-slot$='-order'] {
+    order: 1;
+    margin-right: auto;
   }
 
   .map-management .map-management-column-subtitle { padding: 0 4px 8px; }
@@ -264,11 +587,13 @@
     overflow-wrap: anywhere;
   }
 
-  /* Current-hall quick actions read as a quiet grouped panel. */
-  .map-management .map-management-hall-actions {
-    gap: 0 12px;
+  /* Current-hall quick actions: quiet grouped panel; icons may drop to a
+     second line only when the desktop hall column is very narrow. */
+  .map-management .map-management-hall-actions.map-card-toolbar {
+    flex-wrap: wrap;
+    gap: var(--mmx-tool-gap);
     margin: 12px 4px 0;
-    padding: 6px 12px;
+    padding: 6px;
     border: 1px solid var(--ui-border-hairline);
     border-radius: var(--mmx-radius);
     background-color: var(--mm-surface);
@@ -276,41 +601,767 @@
 
   .map-management .map-management-hall-actions:empty { display: none; }
 
+  .map-management .map-management-hall-actions.map-card-toolbar.map-ux-actions > [data-tool='cta'] { min-width: 84px; }
+
   /* Main heading actions: right-aligned group. */
   .map-management .map-management-main-heading > .map-ux-actions {
     justify-content: flex-end;
     margin-left: auto;
   }
-
-  .map-management .map-management-legacy-live-actions.map-ux-actions {
-    justify-content: flex-end;
-    gap: 4px 16px;
-    padding-top: 10px;
-    border-top: 1px solid var(--ui-border-hairline);
-  }
 }
 
 /* --------------------------------------------------------------------------
-   6. Narrow (< 860px): heading actions wrap into full-width thumb rows
-   instead of squeezing three buttons into one line.
+   6. Narrow (< 860px): heading actions stay on one balanced row; column
+   headings drop the sort hint (ordering lives on the selected chip).
    -------------------------------------------------------------------------- */
 @media (max-width: 859px) {
   .map-management .map-management-main-heading > .map-ux-actions {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
   }
 
   .map-management .map-management-main-heading > .map-ux-actions > .map-management-button {
     flex: 1 1 auto;
-    min-width: min(100%, 128px);
+    min-width: 0;
+    padding-inline: 10px;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
+
+  .map-management .map-management-main-heading > .map-ux-actions > .map-management-icon { flex: none; }
 
   .map-management .map-management-main-heading > .map-ux-actions-extra,
   .map-management .map-management-main-heading > .map-ux-actions > .map-ux-actions-extra {
     flex: 1 1 100%;
   }
 
+  .map-management .map-management-column-heading > .map-ux-actions-extra[data-map-ux-slot$='-order'] {
+    display: none;
+  }
+
   .map-management .map-management-template-preview .map-management-geometry {
     min-height: 112px;
     max-height: 180px;
+  }
+}
+
+/* Narrow phones: heading buttons keep their words, drop leading glyphs so 3 buttons never clip. */
+@media (max-width: 419px) {
+  .map-management .map-management-main-heading > .map-ux-actions > .map-management-button {
+    padding-inline: 8px;
+  }
+
+  .map-management .map-management-main-heading > .map-ux-actions > .map-management-button > svg {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   7. Wave 6 — Inline 2-step Unapply, Direct Apply Preferences, Sortable Rows
+   ========================================================================== */
+
+/* ---- 7a. Inline Unapply Map Control (2-step useInlineConfirm) ------------ */
+.map-unapply-control {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.map-unapply-control[data-expanded] {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+/* Non-toolbar usage keeps the original armed pill. */
+.map-management .map-unapply-trigger.is-armed {
+  padding: 5px 11px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.map-unapply-callout,
+.map-unapply-error {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: var(--mmx-radius);
+  font-size: 12px;
+  line-height: 1.5;
+  animation: mmx-callout-in var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-unapply-callout {
+  border: 1px solid var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.map-unapply-callout-copy {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 7px;
+  align-items: start;
+}
+
+.map-unapply-callout-copy > svg {
+  margin-top: 2px;
+  flex: none;
+}
+
+.map-unapply-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.map-unapply-callout-actions > .map-management-button { min-width: 0; }
+
+.map-unapply-error {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border: 1px solid var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+@keyframes mmx-callout-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 859px) {
+  .map-unapply-callout-actions > .map-management-button { flex: 1 1 auto; }
+}
+
+/* ---- 7b. Direct Apply Preferences Panel (modal.kind === 'apply') --------- */
+.map-apply-prefs {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 12px 0;
+  padding: 12px 14px 14px;
+  border: 0;
+  border-radius: var(--mmx-radius);
+  background-color: var(--mm-surface);
+  box-shadow: inset 0 0 0 1px var(--ui-border-hairline);
+}
+
+/* Floated legend leaves the border notch and lays out as a plain header row. */
+.map-apply-prefs > legend.map-apply-prefs-title {
+  float: left;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0 0 9px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  color: var(--mm-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.map-apply-prefs > legend.map-apply-prefs-title + * { clear: both; }
+.map-apply-prefs-title > svg { flex: none; color: var(--mm-accent); }
+
+.map-apply-prefs-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.map-apply-prefs-field > label,
+.map-apply-prefs-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.map-apply-prefs-field input[type='text'],
+.map-apply-day-override-controls input[type='text'] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--mm-cell-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--mm-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.map-apply-prefs-field input[type='text']:focus-visible,
+.map-apply-day-override-controls input[type='text']:focus-visible {
+  outline: 2px solid var(--mm-accent);
+  outline-offset: 1px;
+}
+
+/* Separator: always a 2-up segmented pair (phones included). */
+.map-apply-sep-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.map-apply-sep-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 10px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--mm-ink);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  overflow: hidden;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-apply-sep-option:hover:not(:disabled):not([data-selected]) { border-color: var(--mm-cell-line); }
+
+.map-apply-sep-option:focus-visible,
+.map-apply-day-sep-toggle button:focus-visible,
+.map-apply-day-reset:focus-visible {
+  outline: 2px solid var(--mm-accent);
+  outline-offset: 1px;
+}
+
+.map-apply-sep-copy {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.map-apply-sep-copy > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-apply-sep-option code,
+.map-apply-day-sep-toggle code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.map-apply-sep-option code {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+.map-apply-sep-check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 50%;
+  color: transparent;
+}
+
+.map-apply-sep-option[data-selected] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+}
+
+.map-apply-sep-option[data-selected] code {
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-apply-sep-option[data-selected] .map-apply-sep-check {
+  border-color: var(--mm-accent);
+  background-color: var(--mm-accent);
+  color: var(--ui-accent-fg);
+}
+
+.map-apply-prefs-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--mm-muted);
+}
+
+.map-apply-prefs-multiday {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.map-apply-sync-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--ui-info-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.map-apply-sync-banner > svg { flex: none; }
+.map-apply-sync-banner strong { font-variant-numeric: tabular-nums; }
+
+.map-apply-day-overrides {
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+}
+
+.map-apply-day-overrides > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mm-ink);
+  list-style: none;
+}
+
+.map-apply-day-overrides > summary::-webkit-details-marker {
+  display: none;
+}
+
+.map-apply-overrides-chevron {
+  flex: none;
+  color: var(--mm-muted);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-apply-day-overrides[open] > summary .map-apply-overrides-chevron {
+  transform: rotate(90deg);
+}
+
+.map-apply-overrides-badge {
+  margin-left: auto;
+  padding: 1px 7px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.map-apply-day-override-list {
+  display: grid;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.map-apply-day-override-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px 9px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--mm-surface);
+}
+
+.map-apply-day-override-row[data-custom] {
+  border-color: var(--ui-accent-soft-border);
+  box-shadow: inset 2px 0 0 var(--mm-accent);
+}
+
+.map-apply-day-override-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  font-size: 12px;
+}
+
+.map-apply-day-override-head strong {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.map-apply-day-date {
+  color: var(--mm-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.map-apply-day-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-pill);
+  background: transparent;
+  color: var(--mm-muted);
+  cursor: pointer;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.map-apply-day-reset:hover:not(:disabled) {
+  color: var(--mm-ink);
+  border-color: var(--mm-cell-line);
+}
+
+/* Name input + あ-01a / あ01a segmented switch share one line. */
+.map-apply-day-override-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.map-apply-day-sep-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+}
+
+.map-apply-day-sep-toggle button {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--ui-r-sm) - 2px);
+  background: transparent;
+  color: var(--mm-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-apply-day-sep-toggle button:hover:not(:disabled):not([data-selected]) { color: var(--mm-ink); }
+
+.map-apply-day-sep-toggle button[data-selected] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+@media (max-width: 859px) {
+  /* Stack label over code inside each of the two side-by-side cells. */
+  .map-apply-prefs { padding: 12px 12px 12px; }
+
+  .map-apply-sep-copy {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 439px) {
+  .map-apply-day-override-controls { grid-template-columns: minmax(0, 1fr); }
+  .map-apply-day-sep-toggle { justify-self: start; }
+}
+
+/* ---- 7c. Sortable Venue & Hall Rows ---------------------------------------
+   Desktop (>= 860px): drag only — grip + draggable row, no nudge buttons.
+   Narrow (< 860px): grip hidden, ‹ / › nudge pair on the selected chip only. */
+.map-management-order-hint {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--mm-surface);
+  color: var(--mm-muted);
+  cursor: help;
+}
+
+.map-management-row-shell.is-sortable {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--mmx-radius);
+  transition: opacity var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease,
+    background-color var(--ui-dur-fast) ease;
+}
+
+.map-management-row-shell.is-sortable[data-dragging] {
+  opacity: 0.48;
+}
+
+.map-management-row-shell.is-sortable[data-drop-position='before']::before,
+.map-management-row-shell.is-sortable[data-drop-position='after']::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 999px;
+  background-color: var(--mm-accent);
+  pointer-events: none;
+}
+
+.map-management-row-shell.is-sortable[data-drop-position='before']::before {
+  top: -3px;
+}
+
+.map-management-row-shell.is-sortable[data-drop-position='after']::after {
+  bottom: -3px;
+}
+
+.map-management-row-shell.is-sortable[draggable='true'] {
+  cursor: grab;
+}
+
+.map-management-row-shell.is-sortable[draggable='true']:active,
+.map-management-row-shell.is-sortable[data-dragging] {
+  cursor: grabbing;
+}
+
+.map-management-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  align-self: stretch;
+  width: 18px;
+  margin: 3px 0 3px 3px;
+  border-radius: var(--ui-r-xs);
+  color: var(--mm-muted);
+  cursor: grab;
+  opacity: 0.45;
+  transition: opacity var(--ui-dur-fast) ease, color var(--ui-dur-fast) ease,
+    background-color var(--ui-dur-fast) ease;
+}
+
+.map-management-row-shell.is-sortable:hover .map-management-drag-handle,
+.map-management-row-shell.is-sortable[data-selected] .map-management-drag-handle {
+  opacity: 0.9;
+}
+
+.map-management-row-shell.is-sortable[draggable='true']:hover .map-management-drag-handle {
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+}
+
+.map-management-row-shell.is-sortable[draggable='true'] .map-management-drag-handle:active,
+.map-management-row-shell.is-sortable[data-dragging] .map-management-drag-handle {
+  cursor: grabbing;
+  opacity: 1;
+}
+
+/* Rows that cannot be dragged (pending / blocked) drop the grab affordance. */
+.map-management-row-shell.is-sortable[draggable='false'] .map-management-drag-handle {
+  cursor: default;
+  opacity: 0.25;
+}
+
+.map-management-row-shell.is-sortable > .map-management-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background-color: transparent;
+}
+
+.map-management-row-shell.is-sortable:hover {
+  border-color: var(--mm-line);
+  background-color: var(--mm-soft);
+}
+
+.map-management-row-shell.is-sortable[data-selected] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--mm-soft);
+  box-shadow: var(--mmx-shadow), inset 3px 0 0 var(--mm-accent);
+}
+
+/* Desktop / landscape: drag is the only reorder gesture, so no nudge buttons. */
+.map-management-order-controls {
+  display: none;
+}
+
+.map-management-order-btn {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-sm);
+  background-color: transparent;
+  color: var(--ui-accent-soft-fg);
+  cursor: pointer;
+  transition: border-color var(--ui-dur-fast) ease, color var(--ui-dur-fast) ease,
+    background-color var(--ui-dur-fast) ease;
+}
+
+.map-management-order-btn:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-management-order-btn:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.map-management-order-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.map-management-order-btn:focus-visible {
+  outline: 2px solid var(--mm-accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 859px) {
+  /* Chip strip: grip is meaningless on touch, the chip itself stays draggable for mice. */
+  .map-management-row-shell.is-sortable {
+    flex: 0 0 auto;
+    max-width: min(300px, 86vw);
+    gap: 0;
+    border: 1px solid var(--mm-line);
+    border-radius: var(--ui-r-md);
+    background-color: var(--mm-panel);
+    scroll-snap-align: start;
+  }
+
+  .map-management-row-shell.is-sortable:hover {
+    border-color: var(--mm-cell-line);
+    background-color: var(--mm-panel);
+  }
+
+  .map-management-row-shell.is-sortable[data-selected] {
+    border-color: var(--mm-accent);
+    background-color: var(--mm-soft);
+    box-shadow: inset 0 0 0 1px var(--mm-accent);
+  }
+
+  .map-management-drag-handle { display: none; }
+
+  .map-management-row-shell.is-sortable > .map-management-row {
+    flex: 1 1 auto;
+    max-width: none;
+    border-width: 0;
+    border-radius: inherit;
+  }
+
+  /* Horizontal drop markers for the horizontal strip. */
+  .map-management-row-shell.is-sortable[data-drop-position='before']::before,
+  .map-management-row-shell.is-sortable[data-drop-position='after']::after {
+    top: 8px;
+    bottom: 8px;
+    left: auto;
+    right: auto;
+    width: 2px;
+    height: auto;
+  }
+
+  .map-management-row-shell.is-sortable[data-drop-position='before']::before { left: -6px; }
+  .map-management-row-shell.is-sortable[data-drop-position='after']::after { right: -6px; }
+
+  /* Only the selected chip shows its ‹ › nudge pair; others stay scannable. */
+  .map-management-row-shell.is-sortable[data-selected] .map-management-order-controls {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    align-self: stretch;
+    padding: 0 4px 0 3px;
+    border-left: 1px solid var(--ui-accent-soft-border);
+    opacity: 1;
+    animation: mmx-callout-in var(--ui-dur-fast) var(--ui-ease-snappy);
+  }
+
+  .map-management-order-btn {
+    align-self: center;
+    width: 30px;
+    height: 30px;
+  }
+
+  .map-management-order-btn > .map-order-icon-h { display: block; }
+}
+
+@media (pointer: coarse) {
+  .map-management-order-btn {
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  .map-apply-sep-option,
+  .map-apply-day-sep-toggle button {
+    min-height: 40px;
+  }
+
+  .map-apply-prefs-field input[type='text'],
+  .map-apply-day-override-controls input[type='text'] {
+    min-height: 40px;
+  }
+
+  .map-apply-day-overrides > summary { min-height: 44px; }
+}
+
+@media (max-width: 859px) and (pointer: coarse) {
+  .map-management-order-btn {
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    min-height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-management .map-card-toolbar.map-ux-actions .map-management-link.map-unapply-trigger[data-tool='pill'],
+  .map-unapply-callout,
+  .map-unapply-error,
+  .map-management-row-shell.is-sortable[data-selected] .map-management-order-controls {
+    animation: none;
+  }
+
+  .map-management .map-card-toolbar.map-ux-actions :is(.map-management-link, .map-management-icon)[data-tool='icon'],
+  .map-management-order-btn {
+    transition: none;
   }
 }

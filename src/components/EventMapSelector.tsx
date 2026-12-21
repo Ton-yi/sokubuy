@@ -1,4 +1,5 @@
 import type { EventMapRow } from '../lib/event-maps.ts';
+import { mapHallSortOrder, mapVenueSortOrder } from '../lib/field-event-menu.ts';
 import './event-map-selector.css';
 
 interface Props {
@@ -10,26 +11,38 @@ interface Props {
   disabled?: boolean;
 }
 
-type VenueGroup = { id: string; name: string; maps: EventMapRow[] };
+type VenueGroup = { id: string; name: string; sortOrder: number; maps: EventMapRow[] };
 const order = new Intl.Collator('zh-CN', { numeric: true });
 const hallName = (map: EventMapRow) => map.hall?.name ?? map.name;
+const finiteOrder = (value: number | null) => value ?? Number.POSITIVE_INFINITY;
 
 function groupMaps(maps: readonly EventMapRow[]) {
   const venues = new Map<string, VenueGroup>();
   for (const map of maps) {
     const venue = map.hall?.venue;
     const id = venue?.id ?? '';
+    const vo = finiteOrder(mapVenueSortOrder(map));
     let group = venues.get(id);
     if (!group) {
-      group = { id, name: venue?.name ?? '会场暂不可读', maps: [] };
+      group = { id, name: venue?.name ?? '会场暂不可读', sortOrder: vo, maps: [] };
       venues.set(id, group);
+    } else {
+      group.sortOrder = Math.min(group.sortOrder, vo);
     }
     group.maps.push(map);
   }
   for (const group of venues.values()) {
-    group.maps.sort((a, b) => order.compare(hallName(a), hallName(b)) || a.id.localeCompare(b.id));
+    group.maps.sort((a, b) => {
+      const lho = finiteOrder(mapHallSortOrder(a));
+      const rho = finiteOrder(mapHallSortOrder(b));
+      if (lho !== rho) return lho - rho;
+      return order.compare(hallName(a), hallName(b)) || a.id.localeCompare(b.id);
+    });
   }
-  return [...venues.values()].sort((a, b) => order.compare(a.name, b.name) || a.id.localeCompare(b.id));
+  return [...venues.values()].sort((a, b) => {
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return order.compare(a.name, b.name) || a.id.localeCompare(b.id);
+  });
 }
 
 export default function EventMapSelector({ maps, selectedMapId, onChange, eventDays, showDate = true, disabled }: Props) {

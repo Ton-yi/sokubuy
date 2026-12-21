@@ -72,7 +72,7 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
 
   useEffect(() => {
     const request = new AbortController();
-    void loadEventMaps(client, teamId, eventId, request.signal).then(rows => {
+    void loadEventMaps(client, teamId, eventId, request.signal, false, { includeOrder: true }).then(rows => {
       if (!request.signal.aborted) setMaps(day === undefined ? rows : rows.filter(row => (row.event_day ?? null) === day));
     }).catch(() => {
       if (!request.signal.aborted) setError('无法读取活动地图。');

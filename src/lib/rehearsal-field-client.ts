@@ -2,7 +2,8 @@ import { defaultEventPreferences, readEventPreferences } from './event-preferenc
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask, DemandPriority } from './cloud-demand.ts';
 import type { EventDayHours } from './event-calendar.ts';
-import type { EventMapLocation, EventMapRow } from './event-maps.ts';
+import { defaultEventMap, type EventMapLocation, type EventMapRow } from './event-maps.ts';
+import { orderFieldEventMaps } from './field-event-menu.ts';
 import {
   fieldBoothProductGroups,
   suggestedPurchasePrice,
@@ -992,6 +993,18 @@ export function createRehearsalSupabaseClient(options?: {
     for (const unit of hall.map.units) units.set(unit.id, { hall, unit });
   }
   const seedHyphenated = seed.halls.length > 0 && seed.halls.every(h => h.numbering.format === 'hyphenated');
+  let currentInitialLocation: EventMapLocation = { ...meta.initialLocation };
+  let lastOrderSignature = '';
+  function hallLocationOrderKey(hall: Hall) {
+    const venueOrder = state.venueOrder ?? [];
+    const venueIdx = venueOrder.indexOf(hall.venueId);
+    const hallOrder = state.hallOrderByVenue?.[hall.venueId] ?? [];
+    const hallIdx = hallOrder.indexOf(hall.hallId);
+    return {
+      venueSortOrder: venueIdx >= 0 ? venueIdx : null,
+      hallSortOrder: hallIdx >= 0 ? hallIdx : null,
+    };
+  }
   function refreshMapViews() {
     const enabled = state.eventPreferences?.mapBoothHyphenated ?? seedHyphenated;
     state.eventPreferences = readEventPreferences({ ...state.eventPreferences, mapBoothHyphenated: enabled });
@@ -1007,9 +1020,33 @@ export function createRehearsalSupabaseClient(options?: {
       ordered.delete(hall.mapId);
       changed = true;
     }
-    if (changed) {
-      meta.maps = meta.halls.map(h => h.row);
-      updateRehearsalBoothLabels(state, units);
+    const orderSignature = JSON.stringify([state.venueOrder ?? null, state.hallOrderByVenue ?? null, state.locationOrderRevision ?? 0]);
+    const orderChanged = orderSignature !== lastOrderSignature;
+    if (changed || orderChanged) {
+      lastOrderSignature = orderSignature;
+      for (const hall of meta.halls) {
+        const { venueSortOrder, hallSortOrder } = hallLocationOrderKey(hall);
+        hall.row = {
+          ...hall.row,
+          venue_sort_order: venueSortOrder,
+          hall_sort_order: hallSortOrder,
+          hall: hall.row.hall ? {
+            ...hall.row.hall,
+            sort_order: hallSortOrder,
+            venue: hall.row.hall.venue ? {
+              ...hall.row.hall.venue,
+              sort_order: venueSortOrder,
+            } : null,
+          } : null,
+        };
+      }
+      meta.maps = orderFieldEventMaps(meta.halls.map(h => h.row));
+      const firstMapId = defaultEventMap(meta.maps, meta.eventDays[0])?.id ?? meta.maps[0]?.id ?? meta.initialLocation.mapId;
+      if (firstMapId !== currentInitialLocation.mapId) {
+        currentInitialLocation = { ...meta.initialLocation, mapId: firstMapId };
+        meta.initialLocation = currentInitialLocation;
+      }
+      if (changed) updateRehearsalBoothLabels(state, units);
     }
   }
   refreshMapViews();
@@ -1145,7 +1182,8 @@ export function createRehearsalSupabaseClient(options?: {
 
   function buildSparseCatalog(): SparseTaskEntryCatalog {
     const { groups, joinedByHalf, retainedPairs, metadata } = boothRows();
-    const halls: SparseTaskEntryCatalog['halls'] = meta.halls.map(hall => ({
+    const orderedHalls = meta.maps.map(row => hallByMapId.get(row.id)!).filter(Boolean);
+    const halls: SparseTaskEntryCatalog['halls'] = orderedHalls.map(hall => ({
       id: hall.hallId, day: hall.eventDay, name: hall.hallName, venueId: hall.venueId, venueName: hall.venueName,
       mapId: hall.mapId, templateVersionId: hall.templateVersionId, boothCount: hall.map.units.length,
       numbering: hall.numbering, activeBooths: [],
@@ -3510,6 +3548,103 @@ export function createRehearsalSupabaseClient(options?: {
         };
       }
 
+      case 'list_event_maps_ordered': {
+        if (args.p_team_id !== meta.teamId || args.p_event_id !== meta.eventId) {
+          return { data: null, error: { code: '42501', message: 'This activity is unavailable.' } };
+        }
+        return { data: clone(meta.maps), error: null };
+      }
+
+      case 'list_activity_map_venues': {
+        if (args.p_team_id !== meta.teamId || args.p_event_id !== meta.eventId) {
+          return { data: null, error: { code: '42501', message: 'This activity is unavailable.' } };
+        }
+        const uniqueVenues = new Map<string, { id: string; name: string; sortOrder?: number }>();
+        for (const hall of meta.halls) {
+          if (uniqueVenues.has(hall.venueId)) continue;
+          const idx = state.venueOrder?.indexOf(hall.venueId) ?? -1;
+          uniqueVenues.set(hall.venueId, {
+            id: hall.venueId,
+            name: hall.venueName,
+            ...(idx >= 0 ? { sortOrder: idx } : {}),
+          });
+        }
+        const venues = [...uniqueVenues.values()].sort((a, b) =>
+          (a.sortOrder ?? Number.POSITIVE_INFINITY) - (b.sortOrder ?? Number.POSITIVE_INFINITY)
+          || a.name.localeCompare(b.name, 'zh-CN')
+          || a.id.localeCompare(b.id, 'en'));
+        const hallOrders: Record<string, number> = {};
+        for (const ids of Object.values(state.hallOrderByVenue ?? {})) {
+          ids.forEach((id, idx) => { hallOrders[id] = idx; });
+        }
+        return {
+          data: {
+            teamId: meta.teamId,
+            eventId: meta.eventId,
+            orderRevision: state.locationOrderRevision ?? 0,
+            venues,
+            hallOrders,
+          },
+          error: null,
+        };
+      }
+
+      case 'reorder_activity_map_locations': {
+        if (args.p_team_id !== meta.teamId || args.p_event_id !== meta.eventId) {
+          return { data: null, error: { code: '42501', message: 'This activity is unavailable.' } };
+        }
+        const kind = args.p_kind === 'venue' || args.p_kind === 'hall' ? args.p_kind : null;
+        const orderedIds = Array.isArray(args.p_ordered_ids) ? args.p_ordered_ids.map(id => String(id).toLowerCase()) : [];
+        const venueId = typeof args.p_venue_id === 'string' && args.p_venue_id ? args.p_venue_id.toLowerCase() : null;
+        const expectedRevision = typeof args.p_expected_revision === 'number' ? args.p_expected_revision : null;
+        const opId = typeof args.p_operation_id === 'string' ? args.p_operation_id : '';
+        if (!kind || !opId || !orderedIds.length || new Set(orderedIds).size !== orderedIds.length) {
+          return { data: null, error: { code: '22023', message: 'Invalid reorder parameters.' } };
+        }
+        const opKey = `reorder:${opId}`;
+        const sig = JSON.stringify([kind, venueId, orderedIds]);
+        if (Object.hasOwn(state.appliedOps, opKey)) {
+          const prev = state.appliedOps[opKey] as { signature: string; data: unknown };
+          return prev.signature === sig
+            ? { data: clone(prev.data), error: null }
+            : { data: null, error: { code: '23505', message: 'Operation already used with different payload.' } };
+        }
+        const currentRev = state.locationOrderRevision ?? 0;
+        if (expectedRevision !== null && expectedRevision !== currentRev) {
+          return { data: null, error: { code: 'PT409', message: 'Location order changed.' } };
+        }
+        const knownVenues = new Set(meta.halls.map(h => h.venueId));
+        if (kind === 'venue') {
+          if (orderedIds.some(id => !knownVenues.has(id))) {
+            return { data: null, error: { code: '23503', message: 'Unknown venue in reorder list.' } };
+          }
+          state.venueOrder = [...orderedIds];
+        } else {
+          const targetVenueId = venueId ?? meta.venueId;
+          const venueHallIds = new Set(meta.halls.filter(h => h.venueId === targetVenueId).map(h => h.hallId));
+          if (!venueHallIds.size || orderedIds.some(id => !venueHallIds.has(id))) {
+            return { data: null, error: { code: '23503', message: 'Unknown hall in reorder list.' } };
+          }
+          state.hallOrderByVenue = { ...(state.hallOrderByVenue ?? {}), [targetVenueId]: [...orderedIds] };
+        }
+        state.locationOrderRevision = currentRev + 1;
+        refreshMapViews();
+        bumpFieldData('reorder_activity_map_locations');
+        emitRealtime('event_maps', 'UPDATE', { event_id: meta.eventId, order_revision: state.locationOrderRevision });
+        const receipt = {
+          teamId: meta.teamId,
+          eventId: meta.eventId,
+          kind,
+          venueId: kind === 'hall' ? (venueId ?? meta.venueId) : null,
+          orderedIds: [...orderedIds],
+          orderRevision: state.locationOrderRevision,
+          revision: String(state.revision),
+        };
+        state.appliedOps[opKey] = { signature: sig, data: receipt };
+        persist();
+        return { data: clone(receipt), error: null };
+      }
+
       case 'get_event_field_map': {
         const mapId = String(args.p_map_id ?? meta.halls[0].mapId);
         const hall = hallByMapId.get(mapId);
@@ -3545,20 +3680,25 @@ export function createRehearsalSupabaseClient(options?: {
     syncFromStorage();
     if (table === 'event_maps') {
       return {
-        data: meta.halls.map(h => ({
-          id: h.mapId,
-          team_id: meta.teamId,
-          event_id: meta.eventId,
-          name: h.mapName,
-          event_day: h.eventDay,
-          published_booth_count: h.map.units.length,
-          created_at: h.map.createdAt,
-          event: { name: meta.eventName },
-          template_version_id: h.templateVersionId,
-          background: null,
-          hall: h.row.hall,
-          template: { version: 1, ...h.row.template, template_id: h.templateId, background: null },
-        })),
+        data: meta.maps.map(row => {
+          const h = hallByMapId.get(row.id)!;
+          return {
+            id: h.mapId,
+            team_id: meta.teamId,
+            event_id: meta.eventId,
+            name: h.mapName,
+            event_day: h.eventDay,
+            published_booth_count: h.map.units.length,
+            created_at: h.map.createdAt,
+            venue_sort_order: row.venue_sort_order ?? null,
+            hall_sort_order: row.hall_sort_order ?? null,
+            event: { name: meta.eventName },
+            template_version_id: h.templateVersionId,
+            background: null,
+            hall: row.hall,
+            template: { version: 1, ...row.template, template_id: h.templateId, background: null },
+          };
+        }),
         error: null,
       };
     }
@@ -3811,7 +3951,7 @@ export function createRehearsalSupabaseClient(options?: {
     userId: meta.userId,
     teamId: meta.teamId,
     eventId: meta.eventId,
-    location: { ...meta.initialLocation },
+    get location() { syncFromStorage(); return currentInitialLocation; },
     get maps() { syncFromStorage(); return meta.maps; },
     eventDays: [...meta.eventDays],
     eventDayHours: clone(meta.eventDayHours),

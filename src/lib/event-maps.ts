@@ -23,8 +23,10 @@ export type EventMapRow = {
   template_version_id?: string;
   template_content_hash?: string;
   created_at?: string;
+  venue_sort_order?: number | null;
+  hall_sort_order?: number | null;
   event?: { name: string } | null;
-  hall: { id: string; name: string; venue: { id: string; name: string } | null } | null;
+  hall: { id: string; name: string; sort_order?: number | null; venue: { id: string; name: string; sort_order?: number | null } | null } | null;
   template: { version: number; template_id?: string } | null;
 };
 
@@ -116,7 +118,28 @@ export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.f
   return ordered.find(map => map.event_day === day) ?? ordered[0];
 }
 
-export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal, includeFieldMetadata = false): Promise<EventMapRow[]> {
+export async function loadEventMaps(
+  client: SupabaseClient,
+  teamId: string,
+  eventId: string,
+  signal: AbortSignal,
+  includeFieldMetadata = false,
+  options?: { includeOrder?: boolean },
+): Promise<EventMapRow[]> {
+  if (options?.includeOrder) {
+    signal.throwIfAborted();
+    const { data, error } = await client.rpc('list_event_maps_ordered', {
+      p_team_id: teamId, p_event_id: eventId,
+    }).abortSignal(signal);
+    signal.throwIfAborted();
+    if (!error && Array.isArray(data)) {
+      return data as EventMapRow[];
+    }
+    if (error?.code === '42501') throw new FieldMapUnavailableError();
+    if (error && !isMissingRpcError(error)) {
+      throw new Error(mapReadErrors[0]);
+    }
+  }
   const columns = includeFieldMetadata
     ? 'id,name,event_day,template_version_id,template_content_hash,created_at,published_booth_count,event:events(name),hall:halls(id,name,venue:venues(id,name)),template:template_versions(version,template_id)'
     : 'id,name,event_day,template_version_id,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)';
@@ -163,6 +186,36 @@ export async function previewEventMapReplacement(client: SupabaseClient, input: 
   const { data, error } = await client.rpc('preview_event_map_replacement', replacementArgs(input))
     .setHeader('Authorization', bearer).abortSignal(signal);
   await mapRequestBearer(client, input.expectedUserId, signal);
+  if (error?.code === '42501') throw new Error('当前账号无权更换这场活动的地图。');
+  if (error?.code === '22023') throw new Error('模板内容不符合套用要求，请检查摊位和编号。');
+  if (error?.code === '23503') throw new MapReplacementSourceMissingError('地图模板或底图暂不可用，请重新预览。');
+  if (error?.code === '57014') throw new Error('核对大型地图匹配超时，请稍后重新预览。');
+  if (error || !data || !uuid.test(data.template_version_id ?? '') || !Array.isArray(data.blocked) ||
+    !data.blocked.every((code: unknown) => typeof code === 'string') ||
+    !Number.isSafeInteger(data.matched_count) || !Number.isSafeInteger(data.booth_count)) {
+    throw new Error('暂时无法核对地图匹配，请重新预览。');
+  }
+  return data;
+}
+
+export async function previewEventMapReplacementWithPreferences(
+  client: SupabaseClient,
+  input: MapReplacementTarget & { boothHyphenated: boolean },
+  signal: AbortSignal,
+): Promise<MapReplacementPreview> {
+  const bearer = await mapRequestBearer(client, input.expectedUserId, signal);
+  const { data, error } = await client.rpc('preview_activity_map_replacement_with_preferences', {
+    p_team_id: input.teamId,
+    p_event_id: input.eventId,
+    p_map_id: input.mapId,
+    p_source_id: input.templateId,
+    p_source_revision: input.templateRevision,
+    p_booth_hyphenated: Boolean(input.boothHyphenated),
+  }).setHeader('Authorization', bearer).abortSignal(signal);
+  await mapRequestBearer(client, input.expectedUserId, signal);
+  if (error && isMissingRpcError(error)) {
+    return previewEventMapReplacement(client, input, signal);
+  }
   if (error?.code === '42501') throw new Error('当前账号无权更换这场活动的地图。');
   if (error?.code === '22023') throw new Error('模板内容不符合套用要求，请检查摊位和编号。');
   if (error?.code === '23503') throw new MapReplacementSourceMissingError('地图模板或底图暂不可用，请重新预览。');
