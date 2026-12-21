@@ -25,6 +25,9 @@ import {
 } from '../../i18n/portal.ts';
 import { TaskEditor } from './PortalDemandEditor.tsx';
 import { operationId } from '../../lib/id.ts';
+import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
+import '../live-field-task-card.css';
+import '../task-priority-picker.css';
 
 export function LockReasonPopover({ scene: portalScene, reason, itemName }: { scene: AppearanceScene; reason: CustomerPortalLockReason | null; itemName: string }) {
   const { locale, t } = usePortalMessages();
@@ -121,6 +124,7 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const { locale, t } = usePortalMessages();
+  const priorityDisplay = usePriorityDisplayStyle();
   const statusLabels = portalStatusLabels(locale);
   const executionLabels = portalExecutionLabels(locale);
   const status = taskStatus(managed, task);
@@ -130,6 +134,10 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
   const requestImages = task.externalImages.filter(image => image.source === 'request');
   const boothImages = task.externalImages.filter(image => image.source === 'booth');
   const boothCode = task.boothCode;
+  const taskPriorityTier = priorityDisplay.resolveTier(task.priority, { mode: portal.priorityMode, style: portal.priorityDisplayStyle, locale });
+  const taskPriorityText = priorityDisplay.style.preset === 'standard'
+    ? portalPriorityLabel(task.priority, locale)
+    : taskPriorityTier.label;
 
   return <div className="customer-portal-detail" data-ui-scene={portalScene}>
     <header className="customer-portal-detail__head">
@@ -141,7 +149,9 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
           <ChevronRight size={13} aria-hidden="true" />
         </button>
         <span className="customer-portal__status" data-status={status}>{statusLabels[status]}</span>
-        {portal.priorityMode !== 'off' && task.priority !== 'normal' && <span className="customer-portal__priority" data-priority={task.priority}>{portalPriorityLabel(task.priority, locale)}</span>}
+        {portal.priorityMode !== 'off' && task.priority !== 'normal' && (
+          <span className="customer-portal__priority" data-priority={task.priority} data-tone={taskPriorityTier.tone}>{taskPriorityText}</span>
+        )}
       </div>
       {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label={t('closeDetailAria')} onClick={onClose}>
         <X size={15} aria-hidden="true" />
@@ -219,6 +229,13 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
   onBoothPriorityUpdated: (message: string) => void;
 }) {
   const { locale, t } = usePortalMessages();
+  const priorityDisplay = usePriorityDisplayStyle();
+  const formatPriorityFull = (tier: DemandPriority) => priorityDisplay.style.preset === 'standard'
+    ? portalPriorityLabel(tier, locale)
+    : priorityDisplay.resolveTier(tier, { mode: portal.priorityMode, style: portal.priorityDisplayStyle, locale }).label;
+  const formatPriorityShort = (tier: DemandPriority) => priorityDisplay.style.preset === 'standard'
+    ? portalPriorityShortLabel(tier, locale)
+    : priorityDisplay.resolveTier(tier, { mode: portal.priorityMode, style: portal.priorityDisplayStyle, locale }).label;
   const allowedPriorities = portal.allowedPriorities;
   const editableTasks = useMemo(() => boothTasks.filter(item => !item.priorityLocked), [boothTasks]);
   const lockedCount = boothTasks.length - editableTasks.length;
@@ -260,7 +277,7 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
       }, controller.signal);
       if (controller.signal.aborted) return;
       pendingOpRef.current = null;
-      onBoothPriorityUpdated(t('boothPriorityUpdated', { label: portalPriorityLabel(tier, locale) }));
+      onBoothPriorityUpdated(t('boothPriorityUpdated', { label: formatPriorityFull(tier) }));
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof CustomerPortalConflictError) {
@@ -292,12 +309,14 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
       {allowedPriorities.map(tier => {
         const active = currentPriority === tier;
         const loading = busy === tier;
+        const resolved = priorityDisplay.resolveTier(tier, { mode: portal.priorityMode, style: portal.priorityDisplayStyle, locale });
         return <button key={tier} type="button" className="customer-portal-detail__priority-pill" data-tier={tier}
+          data-tone={resolved.tone}
           data-active={active || undefined} data-busy={loading || undefined}
-          aria-pressed={active} aria-label={t('boothPrioritySetAria', { label: portalPriorityLabel(tier, locale) })}
+          aria-pressed={active} aria-label={t('boothPrioritySetAria', { label: formatPriorityFull(tier) })}
           disabled={!interactive || busy !== null}
           onClick={() => void choose(tier)}>
-          <span>{portalPriorityShortLabel(tier, locale)}</span>
+          <span>{formatPriorityShort(tier)}</span>
           {loading && <RotateCw size={12} aria-hidden="true" data-spinning="true" />}
         </button>;
       })}

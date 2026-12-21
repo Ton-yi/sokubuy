@@ -1,4 +1,10 @@
-import { PRIORITY_SHORT_LABELS, resolveEffectivePortalPriorities, type EventPriorityMode } from '../domain/priority.ts';
+import {
+  resolveEffectivePortalPriorities,
+  resolvePriorityDisplayTier,
+  type EventPriorityMode,
+  type PriorityDisplayLocale,
+  type ResolvedPriorityDisplayStyle,
+} from '../domain/priority.ts';
 import type {
   CustomerPortalFieldPolicy,
   CustomerPortalProfile,
@@ -8,10 +14,16 @@ import type {
 
 const PORTAL_DAY_MS = 24 * 60 * 60 * 1000;
 
-export function summarizePortalPriority(mode: EventPriorityMode, policy: CustomerPortalFieldPolicy): string {
+export function summarizePortalPriority(
+  mode: EventPriorityMode,
+  policy: CustomerPortalFieldPolicy,
+  style?: ResolvedPriorityDisplayStyle | null,
+  locale: PriorityDisplayLocale = 'zh-CN',
+): string {
   const allowed = resolveEffectivePortalPriorities(mode, policy.priority === 'hidden' ? [] : policy.allowedPriorities);
   if (!allowed.length) return '优先级隐藏';
-  return '优先级' + (policy.priority === 'required' ? '必填' : '选填') + '（' + allowed.map(tier => PRIORITY_SHORT_LABELS[tier]).join('／') + '）';
+  return '优先级' + (policy.priority === 'required' ? '必填' : '选填') + '（'
+    + allowed.map(tier => resolvePriorityDisplayTier(tier, mode, style, locale).label).join('／') + '）';
 }
 
 export type ExpiryDaysChoice = '7d' | '30d' | 'none' | 'custom';

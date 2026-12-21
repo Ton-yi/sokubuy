@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { EventPriorityMode } from '../../domain/priority.ts';
+import type { EventPriorityMode, ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
+import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 import { useLocale } from '../../i18n/index.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import { resolveBoothInfoUrl } from '../../lib/booth-info-url.ts';
@@ -82,6 +83,7 @@ export type ExcelIoModalsProps = {
   assignmentEnabled: boolean;
   requireTaskProducts: boolean;
   priorityMode: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   lockedDays?: readonly (string | null)[];
   baselineRevision: string;
   onImportCommitted: (result: ExcelImportCommitResult) => Promise<void> | void;
@@ -118,10 +120,13 @@ export default function ExcelIoModals({
   assignmentEnabled,
   requireTaskProducts,
   priorityMode,
+  priorityDisplayStyle,
   lockedDays,
   baselineRevision,
   onImportCommitted,
 }: ExcelIoModalsProps) {
+  const { style: contextPriorityDisplayStyle } = usePriorityDisplayStyle();
+  const resolvedPriorityDisplayStyle = priorityDisplayStyle ?? contextPriorityDisplayStyle;
   const [fullCatalog, setFullCatalog] = useState<TaskEntryCatalog | undefined>(catalog);
   const fullCatalogRef = useRef<TaskEntryCatalog | undefined>(catalog);
   fullCatalogRef.current = fullCatalog;
@@ -308,12 +313,13 @@ export default function ExcelIoModals({
       assignmentEnabled,
       requireTaskProducts,
       priorityMode,
+      priorityDisplayStyle: resolvedPriorityDisplayStyle,
       lockedDays,
       baselineRevision,
       existingCatalog,
       existingCustomers,
     };
-  }, [effectiveCatalog, allTasks, scope.eventId, eventName, teamName, days, assignmentEnabled, requireTaskProducts, priorityMode, lockedDays, baselineRevision]);
+  }, [effectiveCatalog, allTasks, scope.eventId, eventName, teamName, days, assignmentEnabled, requireTaskProducts, priorityMode, resolvedPriorityDisplayStyle, lockedDays, baselineRevision]);
 
   const constraints = useMemo(() => resolveExcelColumnConstraints(context), [context]);
   const { locale: uiLocale } = useLocale();

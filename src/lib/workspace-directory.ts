@@ -1,7 +1,12 @@
 import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
 import { isConflictCode } from './conflict-code.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
+import {
+  decodeEventPriorityMode,
+  decodeResolvedPriorityDisplayStyle,
+  type EventPriorityMode,
+  type ResolvedPriorityDisplayStyle,
+} from '../domain/priority.ts';
 import {
   isActivityStatus,
   parseActivityRecordCounts,
@@ -34,6 +39,7 @@ export interface TeamActivityEntry extends Partial<EventPreferences> {
   effectiveStartsAt?: string | null;
   effectiveEndsAt?: string | null;
   priorityMode?: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   days: string[];
   daySchedules?: EventDayHours[];
   locations: ActivityLocation[];
@@ -224,6 +230,7 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
       ...(entry.effectiveStartsAt !== undefined ? { effectiveStartsAt: entry.effectiveStartsAt } : {}),
       ...(entry.effectiveEndsAt !== undefined ? { effectiveEndsAt: entry.effectiveEndsAt } : {}),
       ...readEventPreferences(entry), ...(entry.priorityMode !== undefined ? { priorityMode: decodeEventPriorityMode(entry.priorityMode) } : {}),
+      ...(entry.priorityDisplayStyle !== undefined ? { priorityDisplayStyle: decodeResolvedPriorityDisplayStyle(entry.priorityDisplayStyle, '团队活动目录无法核对，请重试。') } : {}),
       days: [...entry.days].sort(),
       ...(entry.daySchedules !== undefined ? { daySchedules: entry.daySchedules.map((item: EventDayHours) => ({ ...item })) } : {}),
       locations: (entry.locations ?? []).map(({ venueName, hallNames }: ActivityLocation) => ({ venueName, hallNames: [...hallNames] })),

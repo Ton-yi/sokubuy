@@ -7,7 +7,9 @@ import {
   ArrowLeft, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck,
   FileSpreadsheet, FileUp, Link2, Lock, Plus, ReceiptText, RotateCw, Sparkles, TriangleAlert, UserRound, X,
 } from 'lucide-react';
+import { DEFAULT_PRIORITY_DISPLAY_STYLE, type ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
 import { createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges } from '../lib/booth-management.ts';
+import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import { taskBoothPhoto } from '../lib/field-task-images.ts';
 import { FieldReadAccessError, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { summarizeTransactedDeleteTask } from '../lib/task-management-stage-8l.ts';
@@ -71,6 +73,7 @@ export type TaskManagementLeaveGuard = (label: string, proceed: () => void) => v
 type Props = TaskManagementScope & {
   eventName: string;
   teamName?: string;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   leaveGuard?: Ref<TaskManagementLeaveGuard>;
   onBack?: () => void;
   controlledPage?: TaskManagementSubPage;
@@ -83,7 +86,7 @@ type Props = TaskManagementScope & {
 };
 
 function ManagementWorkspace({
-  client, teamId, eventId, userId, eventName, teamName, onBack, leaveGuard,
+  client, teamId, eventId, userId, eventName, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard,
   controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, embedded = false,
 }: Props) {
   const scope = { client, teamId, eventId, userId };
@@ -329,6 +332,7 @@ function ManagementWorkspace({
     day, clearFilters, setDay, setHalls, priorityMode, customerTaskCounts, getExtraBoothProducts, rosters,
     commentSearch, filterControls, memberNames
   } = list;
+  const priorityDisplayStyle = data?.snapshot.priorityDisplayStyle ?? providedPriorityDisplayStyle ?? DEFAULT_PRIORITY_DISPLAY_STYLE;
   const filterDay = day || externalDay;
   activeDayRef.current = filterDay === noDay ? null : filterDay;
   useEffect(() => {
@@ -795,7 +799,8 @@ function ManagementWorkspace({
     if (editor === 'batch') setEditor('task');
   }
 
-  return <section className="task-management" data-adaptive-mode={viewport.mode} data-ui-scene={viewport.scene}
+  return <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
+    <section className="task-management" data-adaptive-mode={viewport.mode} data-ui-scene={viewport.scene}
     data-ui-root={isMobile ? '' : undefined} aria-label="任务管理工作区"
     onFocusCapture={event => { if (!isMobile && editorHost?.contains(event.target)) setMobileSheetOpen(true); }}>
     <header className="task-management-header">
@@ -1144,6 +1149,7 @@ function ManagementWorkspace({
             assignmentEnabled={assignmentEnabled}
             requireTaskProducts={requireTaskProducts}
             priorityMode={priorityMode}
+            priorityDisplayStyle={priorityDisplayStyle}
             lockedDays={lockedDates}
             baselineRevision={data.snapshot.revision}
             onImportCommitted={async result => {
@@ -1159,7 +1165,8 @@ function ManagementWorkspace({
         </Suspense>
       </RouteErrorBoundary>
     )}
-  </section>;
+  </section>
+  </PriorityDisplayStyleProvider>;
 }
 
 export default function TaskManagementPage(props: Props) {

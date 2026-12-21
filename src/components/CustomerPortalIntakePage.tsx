@@ -47,6 +47,7 @@ import type {
   RememberedIntakeClaim,
 } from '../lib/customer-portal-intake.ts';
 
+import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import './customer-portal-intake.css';
 
 export type CustomerPortalIntakePageProps = {
@@ -715,7 +716,8 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
   const activeTab: Tab = showTabs ? tab : 'claim';
 
   return (
-    <div className="cpi-root" lang={locale}>
+    <PriorityDisplayStyleProvider mode={snapshot.eventPriorityMode} style={snapshot.priorityDisplayStyle} locale={locale}>
+      <div className="cpi-root" lang={locale}>
       {topbar}
       <main className="cpi-main">
         <div className="cpi-column">
@@ -1088,7 +1090,8 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
         </div>
       </main>
       {footer}
-    </div>
+      </div>
+    </PriorityDisplayStyleProvider>
   );
 }
 
