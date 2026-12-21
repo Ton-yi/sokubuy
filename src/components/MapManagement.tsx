@@ -1318,8 +1318,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               onClick={() => openModal({ kind: activityView ? 'pick-venue' : 'venue' })}><Plus size={17} /></button>}
           </div>
           <div className="map-ux-actions-extra" data-map-ux-slot="venue-order">
-            {canReorderVenues && <span className="map-management-order-hint" title="可拖拽或用 ↑↓ 调整会场顺序">
-              <ArrowUpDown size={12} aria-hidden="true" /><span className="map-action-sr">拖拽或↑↓排序</span></span>}
+            {canReorderVenues && <span className="map-management-order-hint" title="可拖拽调整会场顺序">
+              <ArrowUpDown size={12} aria-hidden="true" /><span className="map-action-sr">拖拽排序</span></span>}
           </div>
         </div>
         <div className="map-management-navigation-list">{shownVenues.map((venue, index) => {
@@ -1389,8 +1389,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               onClick={() => openModal({ kind: activityView ? 'pick-hall' : 'hall', venue: selectedVenueDetails })}><Plus size={17} /></button>}
           </div>
           <div className="map-ux-actions-extra" data-map-ux-slot="hall-order">
-            {canReorderHalls && <span className="map-management-order-hint" title="可拖拽或用 ↑↓ 调整展厅顺序">
-              <ArrowUpDown size={12} aria-hidden="true" /><span className="map-action-sr">拖拽或↑↓排序</span></span>}
+            {canReorderHalls && <span className="map-management-order-hint" title="可拖拽调整展厅顺序">
+              <ArrowUpDown size={12} aria-hidden="true" /><span className="map-action-sr">拖拽排序</span></span>}
           </div>
         </div>
         {showUnassigned ? <p className="map-management-empty-copy">{canEdit && onAssignTemplateHall

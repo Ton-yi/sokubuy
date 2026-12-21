@@ -1,5 +1,5 @@
 import { useEffect, useRef, type DragEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, GripVertical } from 'lucide-react';
+import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react';
 
 export type SortableLocationRowProps = {
   id: string;
@@ -22,11 +22,11 @@ export type SortableLocationRowProps = {
 
 /**
  * One sortable venue / hall row.
- * - Desktop (>= 860px, vertical list): grip handle + ↑ / ↓ nudge buttons.
- * - Narrow (< 860px, horizontal chip strip): the grip is hidden, the nudge
- *   buttons render as ‹ / › and only appear on the selected chip (CSS).
- * Both icon pairs are rendered; the stylesheet shows the one matching the
- * list orientation, so the accessible names stay orientation-neutral (前移 / 后移).
+ * - Desktop (>= 860px, vertical list): drag only — grip handle + draggable
+ *   row; the nudge group is hidden by CSS.
+ * - Narrow (< 860px, horizontal chip strip): the grip is hidden and the
+ *   ‹ / › nudge pair appears on the selected chip only (touch cannot use
+ *   native HTML5 drag). Accessible names stay orientation-neutral (前移 / 后移).
  */
 export default function SortableLocationRow({
   id,
@@ -111,7 +111,6 @@ export default function SortableLocationRow({
             onMoveUp();
           }}
         >
-          <ArrowUp size={13} aria-hidden="true" className="map-order-icon-v" />
           <ChevronLeft size={15} aria-hidden="true" className="map-order-icon-h" />
         </button>
         <button
@@ -126,7 +125,6 @@ export default function SortableLocationRow({
             onMoveDown();
           }}
         >
-          <ArrowDown size={13} aria-hidden="true" className="map-order-icon-v" />
           <ChevronRight size={15} aria-hidden="true" className="map-order-icon-h" />
         </button>
       </div>
