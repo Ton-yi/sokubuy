@@ -836,4 +836,74 @@ describe('v0.6.0 Wave 8 — Codex review regressions (label collisions & standar
       'low',
     );
   });
+
+  test('treats legacy sokubuy.excel.v1 metadata without priorityDisplayStyle as standard', async () => {
+    const { encodeXlsxWorkbook } = await import('../src/lib/excel/ooxml-writer.ts');
+    const { EXCEL_META_SHEET_NAME } = await import('../src/lib/excel/bilingual-dictionary.ts');
+    const { parseExcelImportFiles } = await import('../src/lib/excel/workbook-parser.ts');
+
+    const legacyMeta = JSON.stringify({
+      format: 'sokubuy.excel.v1',
+      eventId: EVENT_ID,
+      eventName: 'C109',
+      exportedAt: '2026-12-01T00:00:00.000Z',
+      locale: 'zh-CN',
+      splitMode: 'single',
+      columns: {
+        day: true, hall: true, boothCode: true, circleName: true, customerName: true,
+        itemName: true, quantityRequested: true, referenceUnitPriceMinor: true,
+        maxUnitPriceMinor: false, priority: true, note: false, boothInfoUrl: false,
+        priorityTierOverride: 'three_tier',
+      },
+    });
+    const s = (value: string) => ({ kind: 'string' as const, value });
+    const n = (value: number) => ({ kind: 'number' as const, value });
+    const dataSheet = {
+      name: '需求清单',
+      rows: [
+        [s('举办日'), s('展厅'), s('摊位号'), s('社团名'), s('客户'), s('商品名'), s('数量'), s('优先级')],
+        [s('2026-12-30'), s('东1'), s('A-01a'), s('测试社团'), s('小王'), s('新刊'), n(1), s('高')],
+      ],
+    };
+    const legacyBytes = await encodeXlsxWorkbook([
+      dataSheet,
+      {
+        name: EXCEL_META_SHEET_NAME,
+        state: 'veryHidden',
+        rows: [[s('meta_json'), s(legacyMeta)]],
+      },
+    ]);
+    const plainBytes = await encodeXlsxWorkbook([dataSheet]);
+
+    const reassignedEventStyle: ResolvedPriorityDisplayStyle = {
+      preset: 'custom',
+      styleId: STYLE_ID,
+      styleName: '重映射样式',
+      tiers: {
+        must: { label: '顶', tone: 'danger' },
+        high: { label: '优', tone: 'warn' },
+        normal: { label: '中', tone: 'neutral' },
+        low: { label: '高', tone: 'info' },
+        casual: { label: '末', tone: 'muted' },
+      },
+    };
+    const parseContext = {
+      eventId: EVENT_ID,
+      eventName: 'C109',
+      days: ['2026-12-30'],
+      halls: [{ mapId: '00000000-0000-4000-8000-000000000099', day: '2026-12-30', venueName: 'Big Sight', hallName: '东1' }],
+      priorityMode: 'three_tier' as const,
+      priorityDisplayStyle: reassignedEventStyle,
+      assignmentEnabled: true,
+      requireTaskProducts: true,
+    };
+    const parsedLegacy = await parseExcelImportFiles([{ name: 'legacy.xlsx', bytes: legacyBytes }], parseContext);
+    assert.equal(parsedLegacy.rows.length, 1);
+    assert.equal(parsedLegacy.rows[0]?.priority, 'high');
+
+    // External workbook without sokubuy metadata continues to infer against current event's custom style.
+    const parsedPlain = await parseExcelImportFiles([{ name: 'external.xlsx', bytes: plainBytes }], parseContext);
+    assert.equal(parsedPlain.rows.length, 1);
+    assert.equal(parsedPlain.rows[0]?.priority, 'low');
+  });
 });

@@ -1,4 +1,4 @@
-import { decodeResolvedPriorityDisplayStyle, type ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
+import { DEFAULT_PRIORITY_DISPLAY_STYLE, decodeResolvedPriorityDisplayStyle, type ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { normalizeBoothInfoUrl } from '../booth-info-url.ts';
 import { isZipMagic, readZipArchive } from '../zip-container.ts';
 import {
@@ -285,11 +285,16 @@ export async function parseExcelImportFiles(
     const metaSheet = sheets.find(s => s.name === EXCEL_META_SHEET_NAME);
     const meta = parseMetaSheet(metaSheet);
     let workbookPriorityStyle: ResolvedPriorityDisplayStyle | null = null;
-    if (meta?.priorityDisplayStyle !== undefined) {
-      try {
-        workbookPriorityStyle = decodeResolvedPriorityDisplayStyle(meta.priorityDisplayStyle);
-      } catch {
-        workbookPriorityStyle = null;
+    if (meta) {
+      if (meta.priorityDisplayStyle !== undefined) {
+        try {
+          workbookPriorityStyle = decodeResolvedPriorityDisplayStyle(meta.priorityDisplayStyle);
+        } catch {
+          workbookPriorityStyle = DEFAULT_PRIORITY_DISPLAY_STYLE;
+        }
+      } else {
+        // Recognized legacy `sokubuy.excel.v1` exports predating custom priority styles always used standard labels.
+        workbookPriorityStyle = DEFAULT_PRIORITY_DISPLAY_STYLE;
       }
     }
     const workbookPriorityMode = meta?.columns?.priorityTierOverride ?? context.priorityMode;
