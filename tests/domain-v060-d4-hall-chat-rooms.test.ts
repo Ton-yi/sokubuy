@@ -487,4 +487,94 @@ test('D4 UI entrypoints, Chat Room Manager modal/drawer, and FieldChat auto-foll
   // FieldWorkspace wires active hall + auto-follow preference into FieldChat.
   assert.match(workspaceSrc, /autoFollowMapChatRoom/);
   assert.match(workspaceSrc, /activeHallId/);
+
+  // Review hardening: draft/send deferral, stable disabled fallback, expanded main-room grant wording, optimistic rename.
+  assert.match(fieldChatSrc, /if \(sending \|\| hasDraft\) return;/);
+  assert.match(fieldChatSrc, /onDraftChange=\{setHasDraft\}/);
+  assert.match(fieldChatSrc, /stableFallbackRoom/);
+  assert.match(fieldChatSrc, /主聊天室与跨日权限/);
+  assert.match(modalSrc, /expectedUpdatedAt:\s*room\.updatedAt/);
+});
+
+test('D4 review regressions: unrelated venue room excluded from day-level auto-follow and portal decoders accept custom rooms', async () => {
+  const { decodeChatRoomOptions } = await import('../src/lib/customer-portal/decode-links.ts');
+  const { decodeAuthorizedChatRooms } = await import('../src/lib/customer-portal/decode-snapshot.ts');
+
+  const day = '2026-12-30';
+  const venueRoom: FieldChatRoom = {
+    id: '20000000-0000-4000-8000-000000000001',
+    kind: 'venue',
+    scope: 'venue',
+    isCustom: false,
+    eventDay: day,
+    venueId: '30000000-0000-4000-8000-000000000001',
+    hallId: null,
+    hallName: null,
+    hallVenueName: null,
+    defaultLabel: '西馆',
+    customName: null,
+    label: '西馆',
+    sortOrder: 0,
+    archivedAt: null,
+  };
+  const dayRoom: FieldChatRoom = {
+    id: '20000000-0000-4000-8000-000000000002',
+    kind: 'day',
+    scope: 'day',
+    isCustom: false,
+    eventDay: day,
+    venueId: null,
+    hallId: null,
+    hallName: null,
+    hallVenueName: null,
+    defaultLabel: '当天聊天室',
+    customName: null,
+    label: '当天聊天室',
+    sortOrder: 5,
+    archivedAt: null,
+  };
+  const resolved = resolveAutoFollowChatRoom([venueRoom, dayRoom], {
+    hallId: '40000000-0000-4000-8000-000000000099',
+    eventDay: day,
+  });
+  assert.equal(resolved?.id, dayRoom.id, 'Unrelated legacy venue room must not preempt day room in day-level fallback');
+
+  const customRoomId = '50000000-0000-4000-8000-000000000001';
+  const hallId = '60000000-0000-4000-8000-000000000001';
+  const options = decodeChatRoomOptions([
+    {
+      id: customRoomId,
+      kind: 'custom',
+      eventDay: day,
+      venueId: null,
+      hallId,
+      hallName: '东1馆',
+      sortOrder: 2,
+      label: '东1馆 Day1',
+      defaultLabel: '东1馆',
+      customName: '东1馆 Day1',
+    },
+  ], 'bad options');
+  assert.equal(options.length, 1);
+  assert.equal(options[0]!.kind, 'custom');
+  assert.equal(options[0]!.hallId, hallId);
+  assert.equal(options[0]!.hallName, '东1馆');
+
+  const authorized = decodeAuthorizedChatRooms([
+    {
+      roomId: customRoomId,
+      kind: 'custom',
+      eventDay: null,
+      venueId: null,
+      hallId,
+      hallName: '东1馆',
+      sortOrder: 1,
+      label: '东1馆 跨日群',
+      permission: 'write',
+      canSend: true,
+    },
+  ], false, true, 'bad authorized');
+  assert.equal(authorized.length, 1);
+  assert.equal(authorized[0]!.kind, 'custom');
+  assert.equal(authorized[0]!.hallName, '东1馆');
 });

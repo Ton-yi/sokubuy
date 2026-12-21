@@ -20,8 +20,8 @@ import { AppearanceSwitcher, SegmentedControl, SegmentedControlItem } from '../u
 import LanguageSwitcher from './LanguageSwitcher.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
-import { getLocale, type SupportedLocale } from '../i18n/index.ts';
-import { getPortalTranslator, stripPortalLangQuery, usePortalMessages } from '../i18n/portal.ts';
+import { type SupportedLocale } from '../i18n/index.ts';
+import { getPortalTranslator, localizePortalIntakeError, stripPortalLangQuery, usePortalMessages } from '../i18n/portal.ts';
 import {
   buildCustomerPortalUrl,
   formatCustomerPortalHash,
@@ -127,7 +127,8 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
   const token = useMemo(() => parseCustomerPortalIntakeHash(stripPortalLangQuery(hash)), [hash]);
   const [snapshot, setSnapshot] = useState<CustomerPortalIntakeSnapshot | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorCause, setLoadErrorCause] = useState<unknown>(null);
+  const loadError = loadErrorCause === null ? null : localizePortalIntakeError(loadErrorCause, locale, 'intakeLoadErrorFallback');
   const [remembered, setRemembered] = useState<RememberedIntakeClaim | null>(null);
   const [tab, setTab] = useState<Tab>('claim');
   const [claimResult, setClaimResult] = useState<ClaimSuccess | null>(null);
@@ -181,12 +182,12 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
     if (!token) {
       setSnapshot(null);
       setLoading(false);
-      setLoadError(null);
+      setLoadErrorCause(null);
       return;
     }
     const ctrl = new AbortController();
     setLoading(true);
-    setLoadError(null);
+    setLoadErrorCause(null);
     setSnapshot(null);
     const visitorKey = getOrCreateIntakeVisitorKey(token);
     loadCustomerPortalIntakeSnapshot(token, visitorKey, ctrl.signal)
@@ -207,8 +208,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
       })
       .catch((err: unknown) => {
         if (ctrl.signal.aborted) return;
-        const message = err instanceof Error ? err.message : getPortalTranslator(getLocale())('intakeLoadErrorFallback');
-        setLoadError(message);
+        setLoadErrorCause(err);
       })
       .finally(() => {
         if (ctrl.signal.aborted) return;
@@ -354,12 +354,11 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
         setClaimError(t('intakeErrRateLimited', { seconds: wait }));
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : t('intakeErrClaimFallback');
-      setClaimError(message);
+      setClaimError(localizePortalIntakeError(err, locale, 'intakeErrClaimFallback'));
     } finally {
       setClaimSubmitting(false);
     }
-  }, [claimName, claimVerification, snapshot, t, token]);
+  }, [claimName, claimVerification, locale, snapshot, t, token]);
 
   const handleRecoverSubmit = useCallback(async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -433,12 +432,11 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
       }
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      const message = err instanceof Error ? err.message : t('intakeErrRecoverFallback');
-      setRecoverError(message);
+      setRecoverError(localizePortalIntakeError(err, locale, 'intakeErrRecoverFallback'));
     } finally {
       if (!ctrl.signal.aborted) setRecoverSubmitting(false);
     }
-  }, [recoverName, recoverPin, recoverVerification, snapshot, t, token]);
+  }, [locale, recoverName, recoverPin, recoverVerification, snapshot, t, token]);
 
   const handleHandoffCopy = useCallback(async () => {
     if (!claimPortalUrl) return;
@@ -476,12 +474,11 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
       setHandoffPinSaved(true);
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      const message = err instanceof Error ? err.message : t('intakeErrPinSaveFallback');
-      setHandoffPinError(message);
+      setHandoffPinError(localizePortalIntakeError(err, locale, 'intakeErrPinSaveFallback'));
     } finally {
       if (!ctrl.signal.aborted) setHandoffPinSaving(false);
     }
-  }, [claimResult, handoffPin, t]);
+  }, [claimResult, handoffPin, locale, t]);
 
   const topbar = (
     <header className="cpi-topbar">

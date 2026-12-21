@@ -189,7 +189,9 @@ export function useTeamFoldersState({
         eventIds,
         folderIds,
         mode,
-        expectedFolderRevisions: Object.keys(expectedRevisions).length > 0 ? expectedRevisions : null,
+        expectedFolderRevisions: mode === 'set'
+          ? expectedRevisions
+          : (Object.keys(expectedRevisions).length > 0 ? expectedRevisions : null),
       });
       setFolders(prev => applyActivityFolderAssignmentItems(prev, result.items, result.updatedFolderRevisions));
       const count = result.eventIds.length;

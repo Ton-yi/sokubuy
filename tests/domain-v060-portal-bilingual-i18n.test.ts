@@ -519,3 +519,24 @@ test('portal components render cleanly in both zh-CN and ja, switch copy authent
     i18n.setLocale('zh-CN');
   }
 });
+
+test('portal i18n localizes intake RPC errors and custom chat room kinds in both zh-CN and ja', async () => {
+  const { localizePortalIntakeError, portalRoomKindLabel } = await import('../src/i18n/portal.ts');
+  const { CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError } = await import('../src/lib/customer-portal.ts');
+
+  assert.equal(portalRoomKindLabel('custom', 'zh-CN'), '展厅 / 自定义');
+  assert.equal(portalRoomKindLabel('custom', 'ja'), 'ホール・カスタム');
+
+  const revokedErr = new CustomerPortalAccessError('此链接无效、已过期或已被主办团队停用。');
+  assert.match(localizePortalIntakeError(revokedErr, 'ja', 'intakeLoadErrorFallback'), /無効|期限切れ|停止/);
+  assert.doesNotMatch(localizePortalIntakeError(revokedErr, 'ja', 'intakeLoadErrorFallback'), /主办团队/);
+  assert.equal(localizePortalIntakeError(revokedErr, 'zh-CN', 'intakeLoadErrorFallback'), '此链接无效、已过期或已被主办团队停用。');
+
+  const claimLimitErr = new CustomerPortalLockedError('此公开招单链接已达名额上限，无法继续领取。');
+  assert.match(localizePortalIntakeError(claimLimitErr, 'ja', 'intakeErrClaimFallback'), /定員上限/);
+  assert.doesNotMatch(localizePortalIntakeError(claimLimitErr, 'ja', 'intakeErrClaimFallback'), /名额上限/);
+
+  const conflictErr = new CustomerPortalConflictError('公开招单链接已被其他成员更新，请刷新列表后重试。');
+  assert.match(localizePortalIntakeError(conflictErr, 'ja', 'intakeErrClaimFallback'), /更新されました|再読み込み/);
+  assert.doesNotMatch(localizePortalIntakeError(conflictErr, 'ja', 'intakeErrClaimFallback'), /其他成员/);
+});

@@ -343,7 +343,7 @@ export async function assignTeamActivityFolderItems(
   if (!isAssignMode(mode)) throw new Error('文件夹归类模式无效。');
   const uniqueEventIds = validateAssignEventIds(input.eventIds, false);
   const uniqueFolderIds = validateAssignFolderIds(input.folderIds, mode, uniqueEventIds[0]);
-  const expectedRevisions = validateExpectedFolderRevisions(input.expectedFolderRevisions);
+  const expectedRevisions = validateExpectedFolderRevisions(input.expectedFolderRevisions, { allowEmpty: mode === 'set' });
   const { data, error, status } = await rpcAsMember(client, userId, 'assign_team_activity_folder_items', {
     p_team_id: canonicalTeamId,
     p_event_ids: uniqueEventIds,
@@ -545,7 +545,7 @@ export async function assignPersonalActivityFolderItems(
   if (!isAssignMode(mode)) throw new Error('文件夹归类模式无效。');
   const uniqueEventIds = validateAssignEventIds(input.eventIds, false);
   const uniqueFolderIds = validateAssignFolderIds(input.folderIds, mode, uniqueEventIds[0]);
-  const expectedRevisions = validateExpectedFolderRevisions(input.expectedFolderRevisions);
+  const expectedRevisions = validateExpectedFolderRevisions(input.expectedFolderRevisions, { allowEmpty: mode === 'set' });
   const { data, error, status } = await rpcAsMember(client, userId, 'assign_personal_activity_folder_items', {
     p_event_ids: uniqueEventIds,
     p_folder_ids: uniqueFolderIds,

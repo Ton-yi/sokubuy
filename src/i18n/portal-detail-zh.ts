@@ -49,6 +49,7 @@ export const portalDetailZh = {
   chatRoomKindMain: '主聊天室',
   chatRoomKindDay: '活动日',
   chatRoomKindVenue: '场馆',
+  chatRoomKindCustom: '展厅 / 自定义',
   chatRoomsAria: '已授权聊天室',
   chatPermWrite: '可发言',
   chatPermRead: '仅查看',

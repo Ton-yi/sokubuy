@@ -426,7 +426,11 @@ export default function FieldChatRoomManagerModal({
       return;
     }
     void mutate(`rename:${room.id}`, async signal => {
-      const updated = await updateFieldChatRoom(client, rpcScope, { roomId: room.id, name: trimmed }, signal);
+      const updated = await updateFieldChatRoom(client, rpcScope, {
+        roomId: room.id,
+        name: trimmed,
+        expectedUpdatedAt: room.updatedAt ?? null,
+      }, signal);
       return {
         notice: trimmed ? `已重命名为「${updated.label}」` : `已恢复默认名称「${updated.label}」`,
       };
@@ -458,14 +462,22 @@ export default function FieldChatRoomManagerModal({
   function confirmArchive(room: FieldChatEventRoom) {
     if (room.kind === 'main') return;
     void mutate(`archive:${room.id}`, async signal => {
-      await updateFieldChatRoom(client, rpcScope, { roomId: room.id, archived: true }, signal);
+      await updateFieldChatRoom(client, rpcScope, {
+        roomId: room.id,
+        archived: true,
+        expectedUpdatedAt: room.updatedAt ?? null,
+      }, signal);
       return { notice: `已归档「${room.label}」，历史消息已保留` };
     }, () => setConfirmArchiveId(null));
   }
 
   function restoreRoom(room: FieldChatEventRoom) {
     void mutate(`restore:${room.id}`, async signal => {
-      await updateFieldChatRoom(client, rpcScope, { roomId: room.id, archived: false }, signal);
+      await updateFieldChatRoom(client, rpcScope, {
+        roomId: room.id,
+        archived: false,
+        expectedUpdatedAt: room.updatedAt ?? null,
+      }, signal);
       return { notice: `已恢复「${room.label}」` };
     });
   }
@@ -635,8 +647,15 @@ export default function FieldChatRoomManagerModal({
   }
 
   function renderArchivedRoom(room: FieldChatEventRoom): ReactNode {
+    const editing = canMutate && editingId === room.id;
+    const plainCustom = room.kind === 'custom' && room.hallId === null;
+    const editCount = countChars(editName);
+    const editTooLong = editCount > fieldChatRoomNameMax;
+    const editMissing = plainCustom && editCount === 0;
+    const inputId = `${uid}-rename-${room.id}`;
+    const helpId = `${inputId}-help`;
     return (
-      <li key={room.id} className="fcrm-room fcrm-room--archived">
+      <li key={room.id} className={`fcrm-room fcrm-room--archived${editing ? ' is-editing' : ''}`}>
         <div className="fcrm-room-head">
           <div className="fcrm-room-titles">
             <p className="fcrm-room-title">{room.label}</p>
@@ -646,6 +665,11 @@ export default function FieldChatRoomManagerModal({
           </div>
           {canMutate && (
             <div className="fcrm-room-actions">
+              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label="重命名已归档聊天室"
+                title="重命名" data-fcrm-focus={`edit-${room.id}`} aria-expanded={editing}
+                disabled={locked} onClick={() => (editing ? cancelEdit(room.id) : startEdit(room))}>
+                <Pencil size={15} aria-hidden="true" />
+              </Button>
               <Button variant="tonal" size="sm" loading={busy === `restore:${room.id}`} disabled={locked}
                 aria-label={`恢复聊天室「${room.label}」`} onClick={() => restoreRoom(room)}>
                 <ArchiveRestore size={14} aria-hidden="true" />恢复
@@ -655,6 +679,35 @@ export default function FieldChatRoomManagerModal({
         </div>
         <RoomBadges room={room} eventDays={eventDays} duplicates={duplicates}
           countText={`已保留 ${room.messageCount} 条历史消息`} />
+        {editing && (
+          <form className="fcrm-inline-form" onSubmit={event => { event.preventDefault(); saveRename(room); }}>
+            <div className="fcrm-field-head">
+              <label className="fcrm-field-label" htmlFor={inputId}>聊天室名称</label>
+              <span className={`fcrm-count${editTooLong ? ' is-over' : ''}`}>{editCount} / {fieldChatRoomNameMax}</span>
+            </div>
+            <input ref={renameInputRef} id={inputId} className="fcrm-input" value={editName}
+              maxLength={fieldChatRoomNameMax} placeholder={room.defaultLabel} autoComplete="off"
+              aria-describedby={helpId} aria-invalid={editTooLong || editMissing || undefined}
+              disabled={locked} onChange={event => setEditName(event.target.value)}
+              onKeyDown={event => onRenameKeyDown(event, room.id)} />
+            <p id={helpId} className={`fcrm-help${editTooLong || editMissing ? ' is-error' : ''}`}>
+              {editTooLong
+                ? `名称最多 ${fieldChatRoomNameMax} 个字符`
+                : editMissing
+                  ? '自定义聊天室需要填写名称后才可恢复'
+                  : '重命名后即可正常恢复该聊天室'}
+            </p>
+            <div className="fcrm-inline-buttons">
+              <Button variant="ghost" size="sm" disabled={locked} onClick={() => cancelEdit(room.id)}>
+                <X size={14} aria-hidden="true" />取消
+              </Button>
+              <Button variant="primary" size="sm" type="submit" loading={busy === `rename:${room.id}`}
+                disabled={locked || editTooLong || editMissing}>
+                <Check size={14} aria-hidden="true" />保存
+              </Button>
+            </div>
+          </form>
+        )}
       </li>
     );
   }

@@ -70,7 +70,7 @@ try {
   const newPublicRpcs = [
     'public.list_event_field_chat_rooms(uuid,uuid,boolean)',
     'public.create_field_chat_room(uuid,uuid,text,uuid,date,integer)',
-    'public.update_field_chat_room(uuid,uuid,uuid,text,uuid,boolean,date,boolean,integer,boolean)',
+    'public.update_field_chat_room(uuid,uuid,uuid,text,uuid,boolean,date,boolean,integer,boolean,timestamp with time zone)',
     'public.reorder_field_chat_rooms(uuid,uuid,uuid[])',
     'public.assign_team_activity_folder_items(uuid,uuid[],uuid[],text,jsonb)',
     'public.assign_personal_activity_folder_items(uuid[],uuid[],text,jsonb)',

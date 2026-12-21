@@ -365,6 +365,7 @@ export function validateAssignFolderIds(
 
 export function validateExpectedFolderRevisions(
   revisions: Readonly<Record<string, number>> | null | undefined,
+  options?: { allowEmpty?: boolean },
 ): Record<string, number> | null {
   if (revisions == null) return null;
   if (typeof revisions !== 'object' || Array.isArray(revisions)) {
@@ -372,7 +373,7 @@ export function validateExpectedFolderRevisions(
   }
   const out: Record<string, number> = {};
   const entries = Object.entries(revisions);
-  if (entries.length === 0) return null;
+  if (entries.length === 0) return options?.allowEmpty ? out : null;
   for (const [key, rev] of entries) {
     if (!isAccountId(key) || !isPositiveInt32(rev)) {
       throw new Error('文件夹版本号无效。');

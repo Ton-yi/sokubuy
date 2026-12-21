@@ -71,6 +71,9 @@ export function decodeAuthorizedChatRooms(
       || !CHAT_ROOM_KINDS.has(item.kind as CustomerPortalChatRoomKind)
       || (item.eventDay !== null && !isCalendarDay(item.eventDay))
       || (item.venueId !== null && !isUuid(item.venueId))
+      || (item.hallId !== undefined && item.hallId !== null && !isUuid(item.hallId))
+      || (item.hallName !== undefined && item.hallName !== null && typeof item.hallName !== 'string')
+      || (item.sortOrder !== undefined && !isNonNegativeSafeInt(item.sortOrder))
       || typeof item.label !== 'string'
       || (item.permission !== 'read' && item.permission !== 'write')
       || typeof item.canSend !== 'boolean') {
@@ -90,6 +93,9 @@ export function decodeAuthorizedChatRooms(
       kind,
       eventDay: item.eventDay as string | null,
       venueId: item.venueId as string | null,
+      ...(item.hallId !== undefined ? { hallId: item.hallId as string | null } : {}),
+      ...(item.hallName !== undefined ? { hallName: item.hallName as string | null } : {}),
+      ...(item.sortOrder !== undefined ? { sortOrder: item.sortOrder } : {}),
       label: item.label,
       permission: item.permission,
       canSend: item.canSend,

@@ -187,7 +187,9 @@ export function PersonalEventsDirectory({
         eventIds: ids,
         folderIds,
         mode,
-        expectedFolderRevisions: Object.keys(expectedRevisions).length > 0 ? expectedRevisions : null,
+        expectedFolderRevisions: mode === 'set'
+          ? expectedRevisions
+          : (Object.keys(expectedRevisions).length > 0 ? expectedRevisions : null),
       });
       setFolders(prev => applyActivityFolderAssignmentItems(prev, result.items, result.updatedFolderRevisions));
       if (exitBatch) { setSelectedIds(new Set()); setBatchMode(false); }

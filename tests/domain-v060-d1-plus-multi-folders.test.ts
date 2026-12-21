@@ -721,4 +721,9 @@ test('4. Card badge formatting (+N), batch tri-state checkboxes, and Team + Pers
   assert.match(workspaceDirSrc, /onAssignFolders=/, 'TeamDirectory must wire onAssignFolders into DirectorySchemeC');
   assert.match(workspaceDirSrc, /onBatchAssignFolders=/, 'TeamDirectory must wire onBatchAssignFolders into DirectoryBatchToolbar');
   assert.match(workspaceDirSrc, /selectedEventIds=/, 'TeamDirectory must pass selectedEventIds into DirectoryBatchToolbar');
+
+  // Guarded set replacement preserves empty `{}` revision maps so SQL rejects concurrent unseen tag additions with PT409.
+  const { validateExpectedFolderRevisions } = await import('../src/lib/activity-folders-wire.ts');
+  assert.equal(validateExpectedFolderRevisions({}), null);
+  assert.deepEqual(validateExpectedFolderRevisions({}, { allowEmpty: true }), {});
 });

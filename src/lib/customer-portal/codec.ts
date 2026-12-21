@@ -54,7 +54,7 @@ export const AUDIT_EVENT_KINDS = new Set<CustomerPortalAuditEvent['eventKind']>(
 ]);
 export const SOURCE_TYPES = new Set<CustomerPortalSourceType>(['manual', 'portal', 'external_hub']);
 export const CHAT_PERMISSIONS = new Set<CustomerPortalChatPermission>(['none', 'read', 'write']);
-export const CHAT_ROOM_KINDS = new Set<CustomerPortalChatRoomKind>(['main', 'day', 'venue']);
+export const CHAT_ROOM_KINDS = new Set<CustomerPortalChatRoomKind>(['main', 'day', 'venue', 'custom']);
 export const ACTOR_KINDS = new Set<CustomerPortalAuditEvent['actorKind']>(['manager', 'customer_portal']);
 export const EXECUTION_STATUSES = new Set<CustomerPortalTask['executionStatus']>([
   'assigned',

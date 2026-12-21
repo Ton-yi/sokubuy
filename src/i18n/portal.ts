@@ -1,10 +1,13 @@
 import { createScopedTranslator, useLocale, type SupportedLocale } from './index.ts';
 import type { DemandPriority } from '../domain/priority.ts';
-import type {
-  CustomerPortalAuthorizedChatRoom,
-  CustomerPortalLockReason,
-  CustomerPortalTask,
-  CustomerPortalTaskSummary,
+import {
+  CustomerPortalAccessError,
+  CustomerPortalConflictError,
+  CustomerPortalLockedError,
+  type CustomerPortalAuthorizedChatRoom,
+  type CustomerPortalLockReason,
+  type CustomerPortalTask,
+  type CustomerPortalTaskSummary,
 } from '../lib/customer-portal.ts';
 import { portalCoreZh } from './portal-core-zh.ts';
 import { portalCoreJa } from './portal-core-ja.ts';
@@ -243,5 +246,46 @@ export function portalRoomKindLabel(
   const t = translatePortal(locale);
   if (kind === 'main') return t('chatRoomKindMain');
   if (kind === 'day') return t('chatRoomKindDay');
+  if (kind === 'custom') return t('chatRoomKindCustom');
   return t('chatRoomKindVenue');
+}
+
+export function localizePortalIntakeError(
+  err: unknown,
+  locale: SupportedLocale,
+  fallbackKey: PortalMessageKey,
+): string {
+  const t = translatePortal(locale);
+  if (!(err instanceof Error)) return t(fallbackKey);
+  const msg = err.message.trim();
+  if (!msg) return t(fallbackKey);
+  if (locale === 'zh-CN') return msg;
+  if (err instanceof CustomerPortalConflictError || msg.includes('已被其他成员更新')) {
+    return t('intakeErrConflict');
+  }
+  if (msg.includes('无效、已过期') || msg.includes('已被主办团队停用')) {
+    return t('intakeErrLinkUnavailable');
+  }
+  if (msg.includes('活动已结束') || msg.includes('最终结算')) {
+    return t('intakeErrEventClosed');
+  }
+  if (msg.includes('名额上限')) {
+    return t('intakeErrClaimLimit');
+  }
+  if (msg.includes('访问人数上限')) {
+    return t('intakeErrVisitLimit');
+  }
+  if (msg.includes('尾码')) {
+    return t('intakeErrDuplicateSuffix');
+  }
+  if (msg.includes('重复记录')) {
+    return t('intakeErrDuplicateRecord');
+  }
+  if (err instanceof CustomerPortalAccessError) {
+    return msg.includes('暂无权限') ? t('intakeErrPermissionDenied') : t('intakeErrLinkUnavailable');
+  }
+  if (err instanceof CustomerPortalLockedError) {
+    return t('intakeErrEventClosed');
+  }
+  return t(fallbackKey);
 }

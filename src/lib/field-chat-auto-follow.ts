@@ -74,8 +74,10 @@ export function resolveAutoFollowChatRoom<T extends FieldChatRoom>(
   }
 
   if (eventDay !== null) {
+    // Only day rooms and unbound custom day rooms qualify here; legacy venue rooms
+    // always have hallId=null and must not hijack auto-follow for an unrelated venue.
     const dayRoom = active.find(
-      room => (room.hallId ?? null) === null && room.eventDay === eventDay && room.kind !== 'main',
+      room => (room.hallId ?? null) === null && room.eventDay === eventDay && (room.kind === 'day' || room.kind === 'custom'),
     );
     if (dayRoom) return dayRoom;
   }

@@ -11,12 +11,15 @@ export type CustomerPortalAccessMode = 'read_only' | 'editable';
 export type CustomerPortalLinkStatus = 'active' | 'expired' | 'revoked';
 export type CustomerPortalSourceType = 'manual' | 'portal' | 'external_hub';
 export type CustomerPortalChatPermission = 'none' | 'read' | 'write';
-export type CustomerPortalChatRoomKind = 'main' | 'day' | 'venue';
+export type CustomerPortalChatRoomKind = 'main' | 'day' | 'venue' | 'custom';
 export type CustomerPortalChatRoomOption = {
   id: string;
   kind: CustomerPortalChatRoomKind;
   eventDay: string | null;
   venueId: string | null;
+  hallId?: string | null;
+  hallName?: string | null;
+  sortOrder?: number;
   label: string;
   defaultLabel: string;
   customName: string | null;
@@ -30,6 +33,9 @@ export type CustomerPortalAuthorizedChatRoom = {
   kind: CustomerPortalChatRoomKind;
   eventDay: string | null;
   venueId: string | null;
+  hallId?: string | null;
+  hallName?: string | null;
+  sortOrder?: number;
   label: string;
   permission: 'read' | 'write';
   canSend: boolean;

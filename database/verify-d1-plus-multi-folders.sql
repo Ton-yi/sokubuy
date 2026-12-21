@@ -290,6 +290,17 @@ begin
     array[shared], personal_ids[1:1], 'remove'), '42501');
 
   perform public.assign_personal_activity_folder_items(array[e1], personal_ids[1:2]);
+  -- Guarded set replacement rejects stale membership snapshots (another tag appeared) with PT409.
+  rev := (select f.revision from public.personal_activity_folders f where f.id = personal_ids[1]);
+  perform pg_temp.expect_error(format('select public.assign_personal_activity_folder_items(%L, %L, %L, %L)',
+    array[e1], personal_ids[3:3], 'set',
+    jsonb_build_object(
+      personal_ids[1], rev,
+      personal_ids[3], (select f.revision from public.personal_activity_folders f where f.id = personal_ids[3])
+    )), 'PT409');
+  assert public.list_personal_activity_folders() -> 'eventFolderIds' -> e1::text = to_jsonb(personal_ids[1:2]);
+  perform pg_temp.expect_error(format('select public.assign_personal_activity_folder_items(%L, %L, %L, %L)',
+    array[e1], array[]::uuid[], 'set', '{}'::jsonb), 'PT409');
   for i in 1..2 loop
     rev := (public.list_personal_activity_folders() #>> '{folders,0,revision}')::integer;
     res := public.delete_personal_activity_folder(personal_ids[i], rev);
@@ -298,6 +309,21 @@ begin
       assert public.list_personal_activity_folders() -> 'eventFolderIds' -> e1::text = to_jsonb(personal_ids[2:2]);
     end if;
   end loop;
+
+  -- Team guarded set replacement also rejects stale membership snapshots with PT409.
+  reset role;
+  perform pg_temp.set_actor(boss);
+  set local role authenticated;
+  perform public.assign_team_activity_folder_items(t, array[e1], team_ids[3:4], 'set');
+  perform pg_temp.expect_error(format('select public.assign_team_activity_folder_items(%L, %L, %L, %L, %L)',
+    t, array[e1], team_ids[5:5], 'set',
+    jsonb_build_object(
+      team_ids[3], (select f.revision from public.team_activity_folders f where f.id = team_ids[3]),
+      team_ids[5], (select f.revision from public.team_activity_folders f where f.id = team_ids[5])
+    )), 'PT409');
+  assert public.list_team_activity_folders(t) -> 'eventFolderIds' -> e1::text = to_jsonb(team_ids[3:4]);
+  perform pg_temp.expect_error(format('select public.assign_team_activity_folder_items(%L, %L, %L, %L, %L)',
+    t, array[e1], array[]::uuid[], 'set', '{}'::jsonb), 'PT409');
 
   reset role;
   perform pg_temp.set_actor(null);

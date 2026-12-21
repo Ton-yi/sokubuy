@@ -24,6 +24,7 @@ export type FieldChatRoom = {
   defaultLabel: string;
   sortOrder?: number;
   archivedAt?: string | null;
+  updatedAt?: string | null;
 };
 export type FieldChatHallOption = { id: string; name: string; venueId: string; venueName: string };
 export type FieldChatEventHallOption = FieldChatHallOption & { eventDays: string[] };
@@ -35,6 +36,7 @@ export type FieldChatEventRoom = FieldChatRoom & {
   hallVenueName: string | null;
   sortOrder: number;
   archivedAt: string | null;
+  updatedAt: string | null;
   messageCount: number;
 };
 export type EventFieldChatRoomsSnapshot = {
@@ -60,6 +62,7 @@ export type FieldChatRoomUpdateInput = {
   clearEventDay?: boolean;
   sortOrder?: number | null;
   archived?: boolean | null;
+  expectedUpdatedAt?: string | null;
 };
 export type FieldChatMember = { userId: string; displayName: string };
 export type FieldChatPresenceMember = FieldChatMember & { online: boolean };
@@ -475,6 +478,7 @@ function isRoom(value: unknown): value is RoomResponse {
   if (r.hallVenueName != null && typeof r.hallVenueName !== 'string') return false;
   if (r.sortOrder !== undefined && (typeof r.sortOrder !== 'number' || !Number.isInteger(r.sortOrder) || r.sortOrder < 0)) return false;
   if (r.archivedAt != null && typeof r.archivedAt !== 'string') return false;
+  if (r.updatedAt != null && typeof r.updatedAt !== 'string') return false;
   if (r.kind === 'venue') {
     return typeof r.venueId === 'string' && id.test(r.venueId) && r.eventDay !== null && r.hallId == null;
   }
@@ -498,6 +502,7 @@ function normalizeRoom(room: RoomResponse): FieldChatRoom & {
   hallVenueName: string | null;
   sortOrder: number;
   archivedAt: string | null;
+  updatedAt: string | null;
 } {
   const hallId = room.hallId ?? null;
   const eventDay = room.eventDay ?? null;
@@ -516,6 +521,7 @@ function normalizeRoom(room: RoomResponse): FieldChatRoom & {
     label: room.label,
     sortOrder: typeof room.sortOrder === 'number' ? room.sortOrder : 0,
     archivedAt: room.archivedAt ?? null,
+    updatedAt: room.updatedAt ?? null,
   };
 }
 
@@ -706,6 +712,7 @@ export async function updateFieldChatRoom(
       p_clear_event_day: clearEventDay,
       p_sort_order: sortOrder,
       p_archived: typeof input.archived === 'boolean' ? input.archived : null,
+      p_expected_updated_at: input.expectedUpdatedAt ?? null,
     },
     signal,
   );

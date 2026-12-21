@@ -985,6 +985,16 @@ begin
   ) then
     raise exception 'A team folder changed. Refresh before assigning activities.' using errcode = 'PT409';
   end if;
+  -- Guarded replacements must cover every existing membership that `set` would remove.
+  if p_mode = 'set' and p_expected_folder_revisions is not null and exists (
+    select 1 from public.team_activity_folder_items i
+    where i.team_id = p_team_id
+      and i.event_id = any(v_event_ids)
+      and i.folder_id <> all(v_folder_ids)
+      and not (p_expected_folder_revisions ? i.folder_id::text)
+  ) then
+    raise exception 'Team folder memberships changed. Refresh before replacing folders.' using errcode = 'PT409';
+  end if;
 
   -- Count only existing tags outside the requested set to avoid double counting.
   if (p_mode in ('set', 'add') and cardinality(v_folder_ids) > 5)
@@ -1077,6 +1087,16 @@ begin
     where f.revision is distinct from x.value::integer
   ) then
     raise exception 'A personal folder changed. Refresh before assigning activities.' using errcode = 'PT409';
+  end if;
+  -- Guarded replacements must cover every existing membership that `set` would remove.
+  if p_mode = 'set' and p_expected_folder_revisions is not null and exists (
+    select 1 from public.personal_activity_folder_items i
+    where i.user_id = v_actor
+      and i.event_id = any(v_event_ids)
+      and i.folder_id <> all(v_folder_ids)
+      and not (p_expected_folder_revisions ? i.folder_id::text)
+  ) then
+    raise exception 'Personal folder memberships changed. Refresh before replacing folders.' using errcode = 'PT409';
   end if;
 
   -- Count only existing tags outside the requested set to avoid double counting.

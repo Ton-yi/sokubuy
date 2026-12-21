@@ -54,6 +54,73 @@ begin
 end;
 $$;
 
+create or replace function private.preserve_orphaned_hall_chat_rooms()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_room private.field_chat_rooms%rowtype;
+  v_base text;
+  v_candidate text;
+  v_suffix integer;
+  v_trim constant text := U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF';
+begin
+  for v_room in
+    select * from private.field_chat_rooms r
+    where (r.team_id, r.hall_id) = (old.team_id, old.id)
+    order by r.id
+    for update
+  loop
+    v_base := coalesce(
+      nullif(btrim(v_room.custom_name, v_trim), ''),
+      nullif(btrim(old.name, v_trim), ''),
+      '已删除展厅'
+    );
+    v_base := left(v_base, 80);
+    v_candidate := v_base;
+    if v_room.archived_at is null and exists (
+      select 1 from private.field_chat_rooms other
+      where (other.team_id, other.event_id) = (v_room.team_id, v_room.event_id)
+        and other.kind = 'custom' and other.hall_id is null and other.archived_at is null
+        and other.event_day is not distinct from v_room.event_day
+        and other.id <> v_room.id
+        and lower(other.custom_name) = lower(v_candidate)
+    ) then
+      v_candidate := left(v_base, 74) || '（原展厅）';
+      if exists (
+        select 1 from private.field_chat_rooms other
+        where (other.team_id, other.event_id) = (v_room.team_id, v_room.event_id)
+          and other.kind = 'custom' and other.hall_id is null and other.archived_at is null
+          and other.event_day is not distinct from v_room.event_day
+          and other.id <> v_room.id
+          and lower(other.custom_name) = lower(v_candidate)
+      ) then
+        v_candidate := left(v_base, 70) || ' (' || left(v_room.id::text, 6) || ')';
+        v_suffix := 2;
+        while exists (
+          select 1 from private.field_chat_rooms other
+          where (other.team_id, other.event_id) = (v_room.team_id, v_room.event_id)
+            and other.kind = 'custom' and other.hall_id is null and other.archived_at is null
+            and other.event_day is not distinct from v_room.event_day
+            and other.id <> v_room.id
+            and lower(other.custom_name) = lower(v_candidate)
+        ) loop
+          v_candidate := left(v_base, 66) || ' (' || left(v_room.id::text, 6) || '-' || v_suffix::text || ')';
+          v_suffix := v_suffix + 1;
+        end loop;
+      end if;
+    end if;
+    update private.field_chat_rooms r
+      set custom_name = v_candidate, hall_id = null, updated_at = clock_timestamp()
+      where (r.team_id, r.event_id, r.id) = (v_room.team_id, v_room.event_id, v_room.id);
+  end loop;
+  return old;
+end;
+$$;
+
+create trigger field_chat_preserve_orphaned_hall_rooms
+  before delete on public.halls
+  for each row
+  execute function private.preserve_orphaned_hall_chat_rooms();
+
 create trigger field_chat_custom_name_guard
   before insert or update on private.field_chat_rooms
   for each row when (new.kind = 'custom' and new.archived_at is null
@@ -133,7 +200,7 @@ create or replace function private.field_chat_room_json(
     'isCustom', r.kind = 'custom', 'eventDay', r.event_day, 'venueId', r.venue_id,
     'hallId', r.hall_id, 'hallName', p_hall_name, 'hallVenueName', p_hall_venue_name,
     'defaultLabel', default_label, 'customName', r.custom_name, 'label', coalesce(r.custom_name, default_label),
-    'sortOrder', r.sort_order, 'archivedAt', r.archived_at
+    'sortOrder', r.sort_order, 'archivedAt', r.archived_at, 'updatedAt', r.updated_at
   )
   from (select case r.kind when 'main' then '主聊天室' when 'day' then '当天聊天室'
     when 'venue' then p_venue_name else coalesce(p_hall_name, r.custom_name, '自定义聊天室') end as default_label) labels;
@@ -656,7 +723,8 @@ create or replace function private.update_field_chat_room(
   p_team_id uuid, p_event_id uuid, p_room_id uuid, p_name text default null,
   p_hall_id uuid default null, p_clear_hall boolean default false,
   p_event_day date default null, p_clear_event_day boolean default false,
-  p_sort_order integer default null, p_archived boolean default null
+  p_sort_order integer default null, p_archived boolean default null,
+  p_expected_updated_at timestamptz default null
 ) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_actor uuid := private.member_actor();
@@ -677,6 +745,9 @@ begin
   if not found then
     raise exception 'This chat room is unavailable.' using errcode = '42501';
   end if;
+  if p_expected_updated_at is not null and v_room.updated_at is distinct from p_expected_updated_at then
+    raise exception 'This chat room was updated by another member. Refresh and try again.' using errcode = 'PT409';
+  end if;
   if v_room.kind = 'main' and p_archived then
     raise exception 'The main chat room cannot be archived.' using errcode = '23514';
   end if;
@@ -695,7 +766,7 @@ begin
   if p_name is not null then
     v_next.custom_name := nullif(btrim(p_name, U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'), '');
   end if;
-  if (v_next.kind = 'custom' and v_next.hall_id is null and v_next.custom_name is null)
+  if (v_next.archived_at is null and v_next.kind = 'custom' and v_next.hall_id is null and v_next.custom_name is null)
     or char_length(v_next.custom_name) > 80 or v_next.custom_name collate "C" ~ U&'[\0001-\001F\007F-\009F]' then
     raise exception 'Invalid chat room name.' using errcode = '22023';
   end if;
@@ -885,11 +956,12 @@ create or replace function public.update_field_chat_room(
   p_team_id uuid, p_event_id uuid, p_room_id uuid, p_name text default null,
   p_hall_id uuid default null, p_clear_hall boolean default false,
   p_event_day date default null, p_clear_event_day boolean default false,
-  p_sort_order integer default null, p_archived boolean default null
+  p_sort_order integer default null, p_archived boolean default null,
+  p_expected_updated_at timestamptz default null
 )
 returns jsonb language sql volatile security invoker set search_path = '' as $$
   select private.update_field_chat_room(p_team_id, p_event_id, p_room_id, p_name, p_hall_id,
-    p_clear_hall, p_event_day, p_clear_event_day, p_sort_order, p_archived);
+    p_clear_hall, p_event_day, p_clear_event_day, p_sort_order, p_archived, p_expected_updated_at);
 $$;
 
 create or replace function public.reorder_field_chat_rooms(
@@ -918,6 +990,7 @@ $$;
 
 revoke all on function
   private.guard_field_chat_custom_name(),
+  private.preserve_orphaned_hall_chat_rooms(),
   private.field_chat_hall_in_event(uuid, uuid, uuid, date),
   private.can_access_field_chat_room(uuid, uuid, uuid, uuid),
   private.customer_portal_chat_room_active(private.field_chat_rooms),
@@ -935,8 +1008,8 @@ revoke all on function
   public.list_event_field_chat_rooms(uuid, uuid, boolean),
   private.create_field_chat_room(uuid, uuid, text, uuid, date, integer),
   public.create_field_chat_room(uuid, uuid, text, uuid, date, integer),
-  private.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean),
-  public.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean),
+  private.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean, timestamptz),
+  public.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean, timestamptz),
   private.reorder_field_chat_rooms(uuid, uuid, uuid[]),
   public.reorder_field_chat_rooms(uuid, uuid, uuid[]),
   private.set_field_chat_room_name(uuid, uuid, uuid, text, text, uuid),
@@ -954,8 +1027,8 @@ grant execute on function
   public.list_event_field_chat_rooms(uuid, uuid, boolean),
   private.create_field_chat_room(uuid, uuid, text, uuid, date, integer),
   public.create_field_chat_room(uuid, uuid, text, uuid, date, integer),
-  private.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean),
-  public.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean),
+  private.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean, timestamptz),
+  public.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean, timestamptz),
   private.reorder_field_chat_rooms(uuid, uuid, uuid[]),
   public.reorder_field_chat_rooms(uuid, uuid, uuid[]),
   private.set_field_chat_room_name(uuid, uuid, uuid, text, text, uuid),

@@ -249,6 +249,7 @@ function RoomSelection(props: ChatDayProps) {
   const [managementError, setManagementError] = useState('');
   const [managementNotice, setManagementNotice] = useState('');
   const [sending, setSending] = useState(false);
+  const [hasDraft, setHasDraft] = useState(false);
   const [busy, setBusy] = useState(false);
   const [managerPanel, setManagerPanel] = useState<'venue' | 'main' | 'edit'>();
   const [managerOpen, setManagerOpen] = useState(false);
@@ -262,10 +263,15 @@ function RoomSelection(props: ChatDayProps) {
   const handledRequest = useRef<string>(undefined);
   const autoFollowStateRef = useRef(createFieldChatAutoFollowState());
   const prevAutoFollowEnabledRef = useRef(autoFollowMapChatRoom);
+  const pendingJustEnabledRef = useRef(false);
   const dayRoom = catalog?.rooms.find(item => item.kind === 'day');
+  const stableFallbackRoom = useMemo(
+    () => dayRoom ?? catalog?.rooms.find(item => item.kind === 'main') ?? catalog?.rooms[0],
+    [catalog?.rooms, dayRoom],
+  );
   const fallbackRoom = useMemo(
-    () => resolveAutoFollowChatRoom(catalog?.rooms ?? [], mapContext) ?? dayRoom ?? catalog?.rooms.find(item => item.kind === 'main') ?? catalog?.rooms[0],
-    [catalog?.rooms, mapContext, dayRoom],
+    () => (autoFollowMapChatRoom ? (resolveAutoFollowChatRoom(catalog?.rooms ?? [], mapContext) ?? stableFallbackRoom) : stableFallbackRoom),
+    [autoFollowMapChatRoom, catalog?.rooms, mapContext, stableFallbackRoom],
   );
   const messageRoom = catalog?.rooms.find(item => item.id === requestedMessage?.roomId);
   const draftMark = props.sharedDraft?.mark;
@@ -340,22 +346,30 @@ function RoomSelection(props: ChatDayProps) {
   useEffect(() => {
     const justEnabled = !prevAutoFollowEnabledRef.current && autoFollowMapChatRoom;
     prevAutoFollowEnabledRef.current = autoFollowMapChatRoom;
+    if (justEnabled) pendingJustEnabledRef.current = true;
+    if (!autoFollowMapChatRoom) pendingJustEnabledRef.current = false;
     if (!catalog?.rooms.length) return;
     if (requestedMessage && messageRoom) return;
     if (requestedRoomId && catalog.rooms.some(item => item.id === requestedRoomId) && handledRequest.current !== requestedRoomId) return;
     if (markRoom && !requestedMessage) return;
+    // Defer automatic switching while messages are sending or the composer holds an unsent draft.
+    if (sending || hasDraft) return;
+    const consumeJustEnabled = pendingJustEnabledRef.current;
+    pendingJustEnabledRef.current = false;
     const result = reconcileAutoFollowChatRoom(autoFollowStateRef.current, {
       enabled: autoFollowMapChatRoom,
       context: mapContext,
       rooms: catalog.rooms,
       currentRoomId: roomId || null,
-      justEnabled,
+      justEnabled: consumeJustEnabled,
     });
     autoFollowStateRef.current = result.nextState;
     if (result.didAutoSwitch && result.nextRoomId && result.nextRoomId !== roomId) {
       setRoomId(result.nextRoomId);
+    } else if (!autoFollowMapChatRoom && (!roomId || !catalog.rooms.some(item => item.id === roomId)) && stableFallbackRoom) {
+      setRoomId(stableFallbackRoom.id);
     }
-  }, [autoFollowMapChatRoom, catalog?.rooms, mapContext, roomId, requestedMessage, messageRoom, requestedRoomId, markRoom]);
+  }, [autoFollowMapChatRoom, catalog?.rooms, mapContext, roomId, requestedMessage, messageRoom, requestedRoomId, markRoom, sending, hasDraft, stableFallbackRoom]);
   useEffect(() => {
     if (!room) return;
     try { localStorage.setItem(storageKey, room.id); } catch { /* storage can be unavailable */ }
@@ -491,7 +505,7 @@ function RoomSelection(props: ChatDayProps) {
 
   const dialogTitle = managerPanel === 'edit' ? (editRoom?.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室')
     : managerPanel === 'venue' ? '新增场馆聊天室'
-    : managerPanel === 'main' ? '主聊天室权限'
+    : managerPanel === 'main' ? '主聊天室与跨日权限'
     : '聊天室管理';
   const roomControls = <div className="field-chat-room-controls">
     <Menu>
@@ -547,7 +561,7 @@ function RoomSelection(props: ChatDayProps) {
               新增场馆聊天室
             </MenuItem>}
             <MenuItem disabled={managementBlocked} onClick={() => openManagement('main')}>
-              主聊天室权限
+              主聊天室与跨日权限
             </MenuItem>
           </MenuGroup>
         </>}
@@ -590,7 +604,8 @@ function RoomSelection(props: ChatDayProps) {
         }
       });
     }} />}
-    {catalog?.canManage && managerPanel === 'main' && <div className="field-chat-main-grants" aria-label="按日加入成员的主聊天室权限">
+    {catalog?.canManage && managerPanel === 'main' && <div className="field-chat-main-grants" aria-label="按日加入成员的主聊天室与跨日权限">
+      <p className="field-chat-main-grants-hint">勾选后，该单日成员可同时访问主聊天室及全活动跨日聊天室。</p>
       {grants?.length === 0 && <p>目前没有按日加入的成员。</p>}
       {grants?.map(member => <label key={member.userId}>
         <input type="checkbox" checked={member.granted} disabled={managementBlocked} onChange={event => {
@@ -643,19 +658,21 @@ function RoomSelection(props: ChatDayProps) {
       requestedMessage={requestedMessage?.roomId === room.id ? requestedMessage : undefined}
       unavailableMessageRoom={Boolean(requestedMessage && !messageRoom)}
       roomId={room.id} boothRoomDay={isCrossDayChatRoom(room) ? undefined : room.eventDay}
-      onSendingChange={setSending} onMention={notifyMention} onBoothMessages={notifyBoothMessages} />
+      onSendingChange={setSending} onDraftChange={setHasDraft} onMention={notifyMention} onBoothMessages={notifyBoothMessages} />
   </>;
 }
 
 function ChatRoom({
-  client, teamId, eventId, userId, roomId, onSendingChange, sharedTask, onSharedTaskConsumed,
+  client, teamId, eventId, userId, roomId, onSendingChange, onDraftChange, sharedTask, onSharedTaskConsumed,
   sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, onSearchBooths, preferredBoothMapId, onBoothOpen, onMarkOpen,
   markHalls = [],
   resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages, requestedMessage, onRequestedMessageConsumed,
   unavailableMessageRoom, imageOutbox,
 }: FieldChatProps & {
   imageOutbox: ChatImageOutbox;
-  roomId: string; boothRoomDay?: string | null; unavailableMessageRoom: boolean; onSendingChange: (sending: boolean) => void;
+  roomId: string; boothRoomDay?: string | null; unavailableMessageRoom: boolean;
+  onSendingChange: (sending: boolean) => void;
+  onDraftChange: (hasDraft: boolean) => void;
 }) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
   const loadAttachment = useCallback((path: string, signal: AbortSignal) =>
@@ -1124,6 +1141,10 @@ function ChatRoom({
     onSendingChange(optimisticSending);
     return () => onSendingChange(false);
   }, [optimisticSending, onSendingChange]);
+  useEffect(() => {
+    onDraftChange(!composerIdleNow || optimisticSending);
+    return () => onDraftChange(false);
+  }, [composerIdleNow, optimisticSending, onDraftChange]);
 
   useEffect(() => {
     // Payloads share one Map with the store, so only the entry list needs copying back.

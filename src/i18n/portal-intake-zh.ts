@@ -142,6 +142,14 @@ export const portalIntakeZh = {
   pinDialogClearBusy: '处理中…',
   pinDialogClearBtn: '关闭并清除找回码',
   pinDialogDoneBtn: '完成',
+  intakeErrLinkUnavailable: '此链接无效、已过期或已被主办团队停用。',
+  intakeErrEventClosed: '活动已结束或已完成最终结算，无法继续操作。',
+  intakeErrClaimLimit: '此公开招单链接已达名额上限，无法继续领取。',
+  intakeErrVisitLimit: '此公开招单链接已达访问人数上限。',
+  intakeErrConflict: '公开招单链接已被更新，请刷新后重试。',
+  intakeErrDuplicateSuffix: '此尾码已被同名客户使用，请更换其他尾码。',
+  intakeErrDuplicateRecord: '存在重复记录，请核对后重试。',
+  intakeErrPermissionDenied: '暂无权限执行此操作。',
 } as const;
 
 export type PortalIntakeMessages = typeof portalIntakeZh;

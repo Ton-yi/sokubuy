@@ -55,6 +55,7 @@ export const portalDetailJa: Record<keyof PortalDetailMessages, string> = {
   chatRoomKindMain: 'メイン',
   chatRoomKindDay: '開催日',
   chatRoomKindVenue: '会場',
+  chatRoomKindCustom: 'ホール・カスタム',
   chatRoomsAria: '許可されたチャットルーム',
   chatPermWrite: '投稿可',
   chatPermRead: '閲覧のみ',

@@ -2283,6 +2283,10 @@ export function createRehearsalSupabaseClient(options?: {
         const roomId = typeof args.p_room_id === 'string' ? args.p_room_id : '';
         const room = state.chatRooms.find(r => r.id === roomId);
         if (!room) return { data: null, error: { code: '42501', message: 'This chat room is unavailable.' } };
+        const expectedUpdatedAt = typeof args.p_expected_updated_at === 'string' && args.p_expected_updated_at ? args.p_expected_updated_at : null;
+        if (expectedUpdatedAt && (room.updatedAt ?? null) !== expectedUpdatedAt) {
+          return { data: null, error: { code: 'PT409', message: 'This chat room was updated by another member. Refresh and try again.' } };
+        }
         const clearHall = args.p_clear_hall === true;
         const clearEventDay = args.p_clear_event_day === true;
         const hallIdArg = typeof args.p_hall_id === 'string' && args.p_hall_id ? args.p_hall_id : null;
@@ -2301,7 +2305,9 @@ export function createRehearsalSupabaseClient(options?: {
         const nextHallId = clearHall ? null : (hallIdArg ?? room.hallId ?? null);
         const nextEventDay = clearEventDay ? null : (eventDayArg ?? room.eventDay ?? null);
         const nextCustomName = typeof args.p_name === 'string' ? (args.p_name.trim() || null) : room.customName;
-        if ((room.kind === 'custom' && !nextHallId && !nextCustomName) || (nextCustomName && [...nextCustomName].length > 80)) {
+        const nextArchivedAt = archivedArg === true ? (room.archivedAt ?? new Date().toISOString())
+          : archivedArg === false ? null : (room.archivedAt ?? null);
+        if ((!nextArchivedAt && room.kind === 'custom' && !nextHallId && !nextCustomName) || (nextCustomName && [...nextCustomName].length > 80)) {
           return { data: null, error: { code: '22023', message: 'Invalid chat room name.' } };
         }
         if (nextEventDay && !meta.eventDays.includes(nextEventDay)) {
@@ -2311,8 +2317,6 @@ export function createRehearsalSupabaseClient(options?: {
         if (nextHallId && !matchedHall) {
           return { data: null, error: { code: '22023', message: 'Choose a hall configured for this activity.' } };
         }
-        const nextArchivedAt = archivedArg === true ? (room.archivedAt ?? new Date().toISOString())
-          : archivedArg === false ? null : (room.archivedAt ?? null);
         if (!nextArchivedAt) {
           const otherActive = state.chatRooms.filter(r => !r.archivedAt && r.id !== room.id);
           if (room.archivedAt && otherActive.length >= 100) {
@@ -2342,6 +2346,7 @@ export function createRehearsalSupabaseClient(options?: {
         room.label = nextCustomName ?? room.defaultLabel;
         if (sortOrderArg !== null) room.sortOrder = sortOrderArg;
         room.archivedAt = nextArchivedAt;
+        room.updatedAt = new Date().toISOString();
         persist();
         return { data: clone(room), error: null };
       }

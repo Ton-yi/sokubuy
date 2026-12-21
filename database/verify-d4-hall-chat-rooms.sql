@@ -39,8 +39,8 @@ begin
     'public.list_event_field_chat_rooms(uuid, uuid, boolean)',
     'private.create_field_chat_room(uuid, uuid, text, uuid, date, integer)',
     'public.create_field_chat_room(uuid, uuid, text, uuid, date, integer)',
-    'private.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean)',
-    'public.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean)',
+    'private.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean, timestamptz)',
+    'public.update_field_chat_room(uuid, uuid, uuid, text, uuid, boolean, date, boolean, integer, boolean, timestamptz)',
     'private.reorder_field_chat_rooms(uuid, uuid, uuid[])',
     'public.reorder_field_chat_rooms(uuid, uuid, uuid[])',
     'private.set_field_chat_room_name(uuid, uuid, uuid, text, text, uuid)',
@@ -420,21 +420,52 @@ begin
     v_team,v_event,v_venue_room),'23514');
   reset role;
 
-  -- A nameless room can lose its hall only through the hall FK.
+  -- Optimistic concurrency on update_field_chat_room rejects stale updatedAt with PT409.
+  set local role authenticated;
+  res := public.update_field_chat_room(v_team,v_event,hall_day1,p_name=>'East 1 Synced');
+  perform pg_temp.expect_error(format(
+    'select public.update_field_chat_room(%L,%L,%L,p_name=>''Stale Overwrite'',p_expected_updated_at=>%L)',
+    v_team,v_event,hall_day1,'2020-01-01T00:00:00Z'),'PT409');
+  res := public.update_field_chat_room(v_team,v_event,hall_day1,p_name=>'',
+    p_expected_updated_at=>(res ->> 'updatedAt')::timestamptz);
+  assert res ->> 'label' = 'East 1';
+  reset role;
+
+  -- A nameless room cannot be created or unbound manually; deleting its hall preserves
+  -- a fallback name and deterministically disambiguates collisions with unbound rooms.
   begin
     insert into private.field_chat_rooms(team_id,event_id,kind) values (v_team,v_other_event,'custom');
     raise exception 'Nameless general room accepted';
   exception when check_violation then null; end;
+  insert into public.event_days(team_id,event_id,day)
+    values (v_team,v_other_event,v_day1)
+    on conflict do nothing;
+  insert into private.field_chat_rooms(team_id,event_id,kind,event_day,custom_name)
+    values (v_team,v_other_event,'custom',v_day1,'Collision Hall');
+  insert into private.field_chat_rooms(team_id,event_id,kind,hall_id,event_day,custom_name)
+    values (v_team,v_other_event,'custom',v_unrelated,v_day1,'Collision Hall') returning id into rid;
   insert into private.field_chat_rooms(team_id,event_id,kind,hall_id)
-    values (v_team,v_other_event,'custom',v_unrelated) returning id into rid;
+    values (v_team,v_other_event,'custom',v_unrelated) returning id into replacement;
   begin
-    update private.field_chat_rooms set hall_id = null where id = rid;
+    update private.field_chat_rooms set hall_id = null where id = replacement;
     raise exception 'Direct unbinding left a nameless room';
   exception when check_violation then null; end;
   delete from private.event_map_halls where (team_id,event_id,hall_id) = (v_team,v_other_event,v_unrelated);
   delete from public.halls where (team_id,id) = (v_team,v_unrelated);
   assert exists (select 1 from private.field_chat_rooms r where r.id = rid and r.hall_id is null
-    and private.field_chat_room_json(r,null) ->> 'label' = '自定义聊天室');
+    and r.custom_name = 'Collision Hall（原展厅）');
+  assert exists (select 1 from private.field_chat_rooms r where r.id = replacement and r.hall_id is null
+    and r.custom_name is not null and char_length(r.custom_name) > 0);
+  insert into public.event_members(team_id,event_id,user_id,role,status)
+    values (v_team,v_other_event,v_owner,'owner','active')
+    on conflict do nothing;
+  perform pg_temp.set_actor(v_owner);
+  set local role authenticated;
+  res := public.update_field_chat_room(v_team,v_other_event,replacement,p_archived=>true);
+  assert res ->> 'archivedAt' is not null;
+  res := public.update_field_chat_room(v_team,v_other_event,replacement,p_archived=>false);
+  assert res ->> 'archivedAt' is null;
+  reset role;
 end;
 $verify$;
 

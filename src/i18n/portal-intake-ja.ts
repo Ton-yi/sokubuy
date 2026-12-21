@@ -145,4 +145,12 @@ export const portalIntakeJa: Record<keyof PortalIntakeMessages, string> = {
   pinDialogClearBusy: '処理中…',
   pinDialogClearBtn: '引き継ぎコードを解除して削除',
   pinDialogDoneBtn: '完了',
+  intakeErrLinkUnavailable: 'このリンクは無効、期限切れ、または担当チームにより停止されています。',
+  intakeErrEventClosed: 'イベントは終了または最終精算済みのため、操作を続けられません。',
+  intakeErrClaimLimit: 'この受付リンクは定員上限に達したため、新規発行できません。',
+  intakeErrVisitLimit: 'この受付リンクはアクセス上限に達しています。',
+  intakeErrConflict: '受付リンクの設定が更新されました。ページを再読み込みして再度お試しください。',
+  intakeErrDuplicateSuffix: 'この識別コードは同じお名前の依頼者様が使用中です。別の識別コードをご指定ください。',
+  intakeErrDuplicateRecord: '重複する記録があります。内容をご確認のうえ再度お試しください。',
+  intakeErrPermissionDenied: 'この操作を実行する権限がありません。',
 };
