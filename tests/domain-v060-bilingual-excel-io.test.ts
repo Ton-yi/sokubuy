@@ -1865,5 +1865,12 @@ describe('v0.6.0 Bilingual Excel IO — Suite 6: v3 Locked Format, Priority Labe
     const reservedParsed = await parseExcelImportFiles([{ name: reservedHallBundle.fileName, bytes: reservedHallBundle.bytes }], reservedHallCtx);
     assert.equal(reservedParsed.rows.length, 1, 'Hall named 汇总 must be disambiguated so its data sheet is never skipped on import');
     assert.equal(reservedParsed.rows[0].itemName, '同名展厅商品');
+
+    // UI contract: FileNameOrderBuilder defaults collapsed and ExcelIoModals defaults exportLocale from useLocale()
+    const exportDialogSource = readFileSync(new URL('../src/components/excel-io/ExcelExportDialog.tsx', import.meta.url), 'utf8');
+    const modalsSource = readFileSync(new URL('../src/components/excel-io/ExcelIoModals.tsx', import.meta.url), 'utf8');
+    assert.match(exportDialogSource, /const \[expanded, setExpanded\] = useState\(false\);/u, 'FileNameOrderBuilder must default to collapsed');
+    assert.match(modalsSource, /import \{ useLocale \} from '\.\.\/\.\.\/i18n\/index\.ts';/u, 'ExcelIoModals must derive default export locale from active UI locale');
+    assert.match(modalsSource, /useState<ExcelLocale>\(\(\) => \(uiLocale === 'ja' \? 'ja' : 'zh-CN'\)\)/u);
   });
 });

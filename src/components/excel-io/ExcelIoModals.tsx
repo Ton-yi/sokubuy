@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
+import { useLocale } from '../../i18n/index.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import { resolveBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import { mergeBoothExistingProducts } from '../../lib/booth-product-catalog.ts';
@@ -315,11 +316,22 @@ export default function ExcelIoModals({
   }, [effectiveCatalog, allTasks, scope.eventId, eventName, teamName, days, assignmentEnabled, requireTaskProducts, priorityMode, lockedDays, baselineRevision]);
 
   const constraints = useMemo(() => resolveExcelColumnConstraints(context), [context]);
+  const { locale: uiLocale } = useLocale();
 
   // --- Export state ---
   const [exportMode, setExportMode] = useState<ExcelExportMode>(() => (filteredTasks.length > 0 ? 'tasks' : 'template'));
   const [exportAudience, setExportAudience] = useState<ExcelAudience>('admin');
-  const [exportLocale, setExportLocale] = useState<ExcelLocale>('zh-CN');
+  const [exportLocale, setExportLocale] = useState<ExcelLocale>(() => (uiLocale === 'ja' ? 'ja' : 'zh-CN'));
+  const exportLocaleTouchedRef = useRef(false);
+  useEffect(() => {
+    if (!exportLocaleTouchedRef.current) {
+      setExportLocale(uiLocale === 'ja' ? 'ja' : 'zh-CN');
+    }
+  }, [uiLocale]);
+  const handleExportLocaleChange = useCallback((next: ExcelLocale) => {
+    exportLocaleTouchedRef.current = true;
+    setExportLocale(next);
+  }, []);
   const [rawSplitMatrix, setRawSplitMatrix] = useState<ExcelSplitMatrix>({ byDay: 'none', byHall: 'none' });
   const splitMatrix = useMemo<ExcelSplitMatrix>(() => ({
     byDay: constraints.distinctDayCount <= 1 ? 'none' : rawSplitMatrix.byDay,
@@ -590,7 +602,7 @@ export default function ExcelIoModals({
           }));
         }}
         locale={exportLocale}
-        onLocaleChange={setExportLocale}
+        onLocaleChange={handleExportLocaleChange}
         splitMatrix={splitMatrix}
         onSplitMatrixChange={setRawSplitMatrix}
         fileNameOrder={fileNameOrder}

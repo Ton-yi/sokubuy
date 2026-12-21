@@ -134,7 +134,7 @@
 }
 .excel-io-axis-seg { justify-self: end; }
 
-:is(.excel-io-preset-card, .excel-io-reset-btn, .excel-io-order-btn, .excel-io-filter, .excel-io-resolve-btn, .excel-io-candidate, .excel-io-text-btn, .excel-io-more-btn, .excel-io-drop, .excel-io-fallback-input):focus-visible {
+:is(.excel-io-preset-card, .excel-io-reset-btn, .excel-io-order-toggle, .excel-io-order-btn, .excel-io-filter, .excel-io-resolve-btn, .excel-io-candidate, .excel-io-text-btn, .excel-io-more-btn, .excel-io-drop, .excel-io-fallback-input):focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
@@ -240,7 +240,51 @@
 }
 .excel-io-tab[data-more] { border-color: var(--ui-border-subtle); background: transparent; color: var(--ui-ink-muted); font-weight: 500; }
 
-/* Custom filename order builder */
+/* Collapsible indented custom filename order builder */
+.excel-io-order-box {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+  overflow: hidden;
+}
+.excel-io-order-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.excel-io-order-toggle:hover { background: var(--ui-surface-high); }
+.excel-io-order-toggle-main { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+.excel-io-order-chevron { color: var(--ui-ink-muted); transition: transform 140ms ease; }
+.excel-io-order-chevron[data-open] { transform: rotate(180deg); }
+.excel-io-order-toggle-preview {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ui-ink-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.excel-io-order-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 12px 12px 18px;
+  padding: 10px 0 0 12px;
+  border-top: 1px solid var(--ui-border-hairline);
+  border-left: 2px solid var(--ui-border-subtle);
+}
 .excel-io-order-row {
   display: flex;
   flex-wrap: wrap;
@@ -250,7 +294,7 @@
   padding: 8px 10px;
   border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-md);
-  background: var(--ui-surface-low);
+  background: var(--ui-surface-lowest);
 }
 .excel-io-order-prefix {
   display: inline-flex;
@@ -507,7 +551,7 @@
 .excel-io-footer-hint { margin-right: auto; color: var(--ui-warn-fg); font-size: 12px; overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
-  .excel-io-progress-track > span, .excel-io-preset-card { transition: none; }
+  .excel-io-progress-track > span, .excel-io-preset-card, .excel-io-order-chevron { transition: none; }
 }
 
 @media (max-width: 859px) {

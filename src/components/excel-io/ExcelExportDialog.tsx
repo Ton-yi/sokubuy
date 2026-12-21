@@ -1,5 +1,6 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useId, useRef, useState, type DragEvent } from 'react';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -194,9 +195,11 @@ function FileNameOrderBuilder({
   onOrderChange: (next: ExcelFileNameSegmentKey[]) => void;
   onReset: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [dragKey, setDragKey] = useState<ExcelFileNameSegmentKey | null>(null);
   const [overKey, setOverKey] = useState<ExcelFileNameSegmentKey | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
+  const panelId = useId();
   const isDefault = isSameOrder(order, DEFAULT_EXCEL_FILENAME_ORDER);
 
   const moveIndex = (from: number, to: number, focusDirection?: 'prev' | 'next') => {
@@ -236,80 +239,98 @@ function FileNameOrderBuilder({
   };
 
   return (
-    <section className="excel-io-section" aria-label="文件命名顺序">
-      <div className="excel-io-section-head">
-        <h3 className="excel-io-heading">文件命名顺序</h3>
-        {!isDefault && (
-          <button type="button" className="excel-io-reset-btn" onClick={onReset}>
-            <RotateCcw size={12} aria-hidden="true" />
-            恢复默认
-          </button>
-        )}
-      </div>
-      <div className="excel-io-order-row">
-        <span className="excel-io-order-prefix" title="固定系统前缀">
-          <Lock size={11} aria-hidden="true" />
-          sokubuy
+    <section className="excel-io-order-box" aria-label="文件命名顺序">
+      <button
+        type="button"
+        className="excel-io-order-toggle"
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={() => setExpanded(prev => !prev)}
+      >
+        <span className="excel-io-order-toggle-main">
+          <ChevronDown size={14} className="excel-io-order-chevron" data-open={expanded || undefined} aria-hidden="true" />
+          <span className="excel-io-heading">文件命名顺序</span>
+          {!isDefault && <span className="excel-io-pill" data-tone="accent">已自定义</span>}
         </span>
-        <ol ref={listRef} className="excel-io-order-list" aria-label="可拖拽或按箭头调整顺序的命名片段">
-          {order.map((key, index) => (
-            <li
-              key={key}
-              className="excel-io-order-chip"
-              draggable
-              data-dragging={dragKey === key || undefined}
-              data-over={overKey === key && dragKey !== key ? 'true' : undefined}
-              onDragStart={event => {
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', key);
-                setDragKey(key);
-              }}
-              onDragOver={event => {
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                if (overKey !== key) setOverKey(key);
-              }}
-              onDragLeave={event => {
-                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-                if (overKey === key) setOverKey(null);
-              }}
-              onDrop={event => handleDrop(key, event)}
-              onDragEnd={() => { setDragKey(null); setOverKey(null); }}
-            >
-              <GripVertical size={12} className="excel-io-order-grip" aria-hidden="true" />
-              <span className="excel-io-order-label">{EXCEL_FILENAME_SEGMENT_LABELS[key]}</span>
-              <span className="excel-io-order-arrows">
-                <button
-                  type="button"
-                  className="excel-io-order-btn"
-                  data-seg={key}
-                  data-dir="prev"
-                  disabled={index === 0}
-                  aria-label={`将「${EXCEL_FILENAME_SEGMENT_LABELS[key]}」前移`}
-                  onClick={() => moveIndex(index, index - 1, 'prev')}
+        <code className="excel-io-order-toggle-preview">{archiveFileName}</code>
+      </button>
+      {expanded && (
+        <div id={panelId} className="excel-io-order-body">
+          <div className="excel-io-section-head">
+            <span className="excel-io-muted">拖拽或点击左右箭头调整后缀顺序（前缀 sokubuy 固定）</span>
+            {!isDefault && (
+              <button type="button" className="excel-io-reset-btn" onClick={onReset}>
+                <RotateCcw size={12} aria-hidden="true" />
+                恢复默认
+              </button>
+            )}
+          </div>
+          <div className="excel-io-order-row">
+            <span className="excel-io-order-prefix" title="固定系统前缀">
+              <Lock size={11} aria-hidden="true" />
+              sokubuy
+            </span>
+            <ol ref={listRef} className="excel-io-order-list" aria-label="可拖拽或按箭头调整顺序的命名片段">
+              {order.map((key, index) => (
+                <li
+                  key={key}
+                  className="excel-io-order-chip"
+                  draggable
+                  data-dragging={dragKey === key || undefined}
+                  data-over={overKey === key && dragKey !== key ? 'true' : undefined}
+                  onDragStart={event => {
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', key);
+                    setDragKey(key);
+                  }}
+                  onDragOver={event => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    if (overKey !== key) setOverKey(key);
+                  }}
+                  onDragLeave={event => {
+                    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                    if (overKey === key) setOverKey(null);
+                  }}
+                  onDrop={event => handleDrop(key, event)}
+                  onDragEnd={() => { setDragKey(null); setOverKey(null); }}
                 >
-                  <ChevronLeft size={12} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="excel-io-order-btn"
-                  data-seg={key}
-                  data-dir="next"
-                  disabled={index === order.length - 1}
-                  aria-label={`将「${EXCEL_FILENAME_SEGMENT_LABELS[key]}」后移`}
-                  onClick={() => moveIndex(index, index + 1, 'next')}
-                >
-                  <ChevronRight size={12} aria-hidden="true" />
-                </button>
-              </span>
-            </li>
-          ))}
-        </ol>
-      </div>
-      <div className="excel-io-filename-preview">
-        <span className="excel-io-muted">下载文件名预览</span>
-        <code className="excel-io-filename">{archiveFileName}</code>
-      </div>
+                  <GripVertical size={12} className="excel-io-order-grip" aria-hidden="true" />
+                  <span className="excel-io-order-label">{EXCEL_FILENAME_SEGMENT_LABELS[key]}</span>
+                  <span className="excel-io-order-arrows">
+                    <button
+                      type="button"
+                      className="excel-io-order-btn"
+                      data-seg={key}
+                      data-dir="prev"
+                      disabled={index === 0}
+                      aria-label={`将「${EXCEL_FILENAME_SEGMENT_LABELS[key]}」前移`}
+                      onClick={() => moveIndex(index, index - 1, 'prev')}
+                    >
+                      <ChevronLeft size={12} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="excel-io-order-btn"
+                      data-seg={key}
+                      data-dir="next"
+                      disabled={index === order.length - 1}
+                      aria-label={`将「${EXCEL_FILENAME_SEGMENT_LABELS[key]}」后移`}
+                      onClick={() => moveIndex(index, index + 1, 'next')}
+                    >
+                      <ChevronRight size={12} aria-hidden="true" />
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div className="excel-io-filename-preview">
+            <span className="excel-io-muted">下载文件名预览</span>
+            <code className="excel-io-filename">{archiveFileName}</code>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
