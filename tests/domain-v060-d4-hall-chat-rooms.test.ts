@@ -484,9 +484,12 @@ test('D4 UI entrypoints, Chat Room Manager modal/drawer, and FieldChat auto-foll
   assert.match(fieldChatSrc, /field-chat-auto-follow\.ts/);
   assert.match(fieldChatSrc, /recordManualChatRoomSelect/);
 
-  // FieldWorkspace wires active hall + auto-follow preference into FieldChat.
+  // FieldWorkspace wires active hall + auto-follow preference into FieldChat, and FieldSettingsPanel exposes it directly.
   assert.match(workspaceSrc, /autoFollowMapChatRoom/);
   assert.match(workspaceSrc, /activeHallId/);
+  const fieldSettingsSrc = readFileSync(new URL('../src/components/FieldSettingsPanel.tsx', import.meta.url), 'utf8');
+  assert.match(fieldSettingsSrc, /autoFollowMapChatRoom/);
+  assert.match(fieldSettingsSrc, /切换地图时自动切换聊天室/);
 
   // Review hardening: draft/send deferral, stable disabled fallback, expanded main-room grant wording, optimistic rename.
   assert.match(fieldChatSrc, /if \(sending \|\| hasDraft\) return;/);
