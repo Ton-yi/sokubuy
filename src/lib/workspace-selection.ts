@@ -26,6 +26,8 @@ export interface EventRow extends Partial<EventPreferences> {
   id: string;
   team_id: string;
   name: string;
+  slug?: string | null;
+  teamSlug?: string | null;
   status: string;
   storedStatus?: string;
   starts_at: string | null;
@@ -88,9 +90,19 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
     ...team, ...(team.bannerCrop ? { bannerCrop: cloneDualAspectBannerCrop(team.bannerCrop) } : {}),
   }));
   for (const activity of spaces.events) {
-    if (!teams.some(team => team.id === activity.teamId)) teams.push({ id: activity.teamId, name: activity.teamName, role: 'member', membershipKind: 'event_guest' });
+    if (!teams.some(team => team.id === activity.teamId)) {
+      teams.push({
+        id: activity.teamId,
+        name: activity.teamName,
+        ...(activity.teamSlug !== undefined ? { slug: activity.teamSlug } : {}),
+        role: 'member',
+        membershipKind: 'event_guest',
+      });
+    }
   }
   return { teams, events: spaces.events.map(activity => ({ id: activity.id, team_id: activity.teamId, name: activity.name,
+    ...(activity.slug !== undefined ? { slug: activity.slug } : {}),
+    ...(activity.teamSlug !== undefined ? { teamSlug: activity.teamSlug } : {}),
     ...(activity.bannerPath !== undefined ? { bannerPath: activity.bannerPath } : {}),
     ...(activity.bannerCrop !== undefined ? { bannerCrop: activity.bannerCrop ? cloneDualAspectBannerCrop(activity.bannerCrop) : null } : {}),
     ...(activity.officialUrl !== undefined ? { officialUrl: activity.officialUrl } : {}),

@@ -33,7 +33,7 @@ export interface TeamEventAccessPanelProps {
 }
 
 function hasCachedDraft(props: SettingsEditorProps & { eventId: string }) {
-  try { return Boolean(props.draftCache.read(props.userId, props.teamId, props.eventId)); } catch { return false; }
+  try { return Boolean(props.draftCache.hasScopeDrafts(props.userId, props.teamId, props.eventId)); } catch { return false; }
 }
 
 export function ActivityPassphraseSettings(props: SettingsEditorProps & { eventId: string }) {

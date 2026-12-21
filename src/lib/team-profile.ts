@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isValidRouteSlug } from './clean-routes.ts';
 import { cloneDualAspectBannerCrop, isValidDualAspectBannerCrop, type DualAspectBannerCrop } from './dual-aspect-crop.ts';
 import { FieldMediaCache, isExplicitMediaAuthDenial } from './field-media-cache.ts';
 import { mediaUrlExpiresAt, signManagedMediaPaths, uploadManagedMediaBatch, type MediaUpload } from './media-storage.ts';
@@ -36,10 +37,11 @@ interface Branding {
   bannerCrop: DualAspectBannerCrop | null;
 }
 interface Counts { memberCount: number; totalEventCount: number; activeEventCount: number }
-export interface TeamProfileSummary extends Branding, Counts { galleryCount: number; profileRevision: number }
+export interface TeamProfileSummary extends Branding, Counts { slug?: string | null; galleryCount: number; profileRevision: number }
 export interface TeamProfile extends Branding, Counts {
   teamId: string;
   teamName: string;
+  slug?: string | null;
   teamRole: TeamRole;
   canEdit: boolean;
   bioMarkdown: string;
@@ -104,6 +106,7 @@ function branding(teamId: string, row: Record<string, unknown>, localBanner = fa
 export function parseTeamProfileSummary(value: unknown, teamId?: string): Partial<TeamProfileSummary> {
   const row = record(value);
   const result: Partial<TeamProfileSummary> = branding(id(teamId ?? row.teamId ?? row.id), row);
+  if (row.slug !== undefined) result.slug = row.slug === null || isValidRouteSlug(row.slug) ? row.slug : invalid();
   for (const key of ['memberCount','totalEventCount','activeEventCount','profileRevision','galleryCount'] as const) {
     const n = row[key];
     if (n !== undefined) result[key] = count(n, key === 'galleryCount' ? TEAM_GALLERY_MAX_ITEMS : undefined) ? n : invalid();
@@ -161,7 +164,9 @@ export function parseTeamProfile(value: unknown, expectedTeamId?: string): TeamP
     seen.add(path);
     return { path, caption };
   });
-  return { teamId, teamName, teamRole, canEdit, ...requiredBranding(teamId, row), bioMarkdown, gallery,
+  const slug = row.slug;
+  if (slug !== undefined && slug !== null && !isValidRouteSlug(slug)) invalid();
+  return { teamId, teamName, ...(slug !== undefined ? { slug } : {}), teamRole, canEdit, ...requiredBranding(teamId, row), bioMarkdown, gallery,
     revision, memberCount, totalEventCount, activeEventCount, updatedAt };
 }
 

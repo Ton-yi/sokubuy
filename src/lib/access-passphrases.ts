@@ -8,15 +8,89 @@ import {
   type DualAspectBannerCrop,
 } from './dual-aspect-crop.ts';
 import { isValidEventBannerPath } from './event-banner.ts';
+import { isValidRouteSlug, normalizeSlugInput } from './clean-routes.ts';
 import { parseTeamProfileSummary, type TeamProfileSummary } from './team-profile.ts';
 import { normalizeEventOfficialUrl } from './event-official-url.ts';
 import { isEventManager, isEventRole, type EventRole, type TeamRole, type WorkspaceSelection } from './workspace-selection.ts';
 
 export type OutsiderPrivacy = 'low' | 'high';
 export type JoinRole = Exclude<TeamRole, 'owner'>;
+export type PassphraseScope = 'team' | 'event' | 'day';
 export type AccessSettings = { teamId: string; eventId: string | null; enabled: boolean; revision: number; joinRole: JoinRole; passphrase: string | null };
-export type AccessTeamSpace = Partial<TeamProfileSummary> & { id: string; name: string; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
-export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
+export type AccessPassphraseSlot = {
+  scope: PassphraseScope;
+  teamId: string;
+  eventId: string | null;
+  eventDay: string | null;
+  joinRole: JoinRole;
+  enabled: boolean;
+  revision: number;
+  passphrase: string | null;
+  teamSlug: string | null;
+  eventSlug: string | null;
+};
+export type AccessPassphraseSlotsResponse = {
+  scope: PassphraseScope;
+  teamId: string;
+  eventId: string | null;
+  eventDay: string | null;
+  teamSlug: string | null;
+  eventSlug: string | null;
+  privacy: OutsiderPrivacy | null;
+  slots: AccessPassphraseSlot[];
+};
+export type SetAccessPassphraseSlotInput = {
+  teamId: string;
+  eventId: string | null;
+  eventDay: string | null;
+  joinRole: JoinRole;
+  expectedRevision: number;
+  enabled: boolean;
+  passphrase: string | null;
+  operationId: string;
+};
+export type JoinScopedPassphraseInput = {
+  scope: PassphraseScope;
+  passphrase: string;
+  displayName: string;
+  operationId: string;
+  teamKey?: string | null;
+  eventKey?: string | null;
+  dayKey?: string | null;
+};
+export type JoinedScopedAccess = WorkspaceSelection & {
+  ok: true;
+  scope: PassphraseScope;
+  eventDay: string | null;
+  teamSlug: string | null;
+  eventSlug: string | null;
+  teamName: string;
+  eventName: string | null;
+  joinRole: JoinRole;
+  membershipKind: 'member' | 'event_guest';
+  duplicate: boolean;
+};
+export type JoinScopedAccessResult =
+  | JoinedScopedAccess
+  | { ok: false; reason: 'unavailable' | 'rate_limited'; retryAfterSeconds?: number };
+export type ResolvedCleanRouteTarget =
+  | { found: false }
+  | {
+      found: true;
+      scope: PassphraseScope;
+      teamId: string;
+      teamSlug: string | null;
+      teamName: string;
+      eventId: string | null;
+      eventSlug: string | null;
+      eventName: string | null;
+      eventDay: string | null;
+      dayIndex: number | null;
+    };
+export type UpdateTeamSlugResult = { teamId: string; slug: string | null };
+export type UpdateEventSlugResult = { teamId: string; eventId: string; slug: string | null };
+export type AccessTeamSpace = Partial<TeamProfileSummary> & { id: string; name: string; slug?: string | null; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
+export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; slug?: string | null; teamSlug?: string | null; role: EventRole; teamRole: TeamRole;
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null;
@@ -29,6 +103,8 @@ export type JoinPassphraseInput = { kind: 'team' | 'event'; passphrase: string; 
 export type JoinedAccess = WorkspaceSelection & { ok: true; teamName: string; eventName: string | null; membershipKind: 'member' | 'event_guest'; duplicate: boolean };
 export type JoinAccessResult = JoinedAccess | { ok: false; reason: 'unavailable' | 'rate_limited'; retryAfterSeconds?: number };
 export type AccessSettingsDraft = { settings: AccessSettings; enabled: boolean; joinRole: JoinRole; passphrase: string;
+  attempt?: { key: string; id: string } };
+export type AccessSlotDraft = { slot: AccessPassphraseSlot; enabled: boolean; passphrase: string;
   attempt?: { key: string; id: string } };
 export type AccessRpcErrorKind =
   | 'service_unavailable'
@@ -243,10 +319,18 @@ export function normalizeAccessPassphrase(value: string): string {
 export function createAccessSettingsDraftCache() {
   let owner: string | undefined;
   const drafts = new Map<string, AccessSettingsDraft>();
+  const slotDrafts = new Map<string, AccessSlotDraft>();
+  function ensureOwner(userId: string) {
+    if (owner !== userId) { drafts.clear(); slotDrafts.clear(); owner = userId; }
+  }
   function scope(userId: string, teamId?: string, eventId?: string | null): string {
     requireId(userId, ...(teamId ? [teamId] : []), ...(eventId ? [eventId] : []));
-    if (owner !== userId) { drafts.clear(); owner = userId; }
+    ensureOwner(userId);
     return `${teamId ?? ''}:${eventId ?? 'team'}`;
+  }
+  function slotKey(userId: string, teamId: string, eventId: string | null, joinRole: JoinRole, eventDay: string | null = null): string {
+    const base = scope(userId, teamId, eventId);
+    return `${base}:${eventDay ?? ''}:${joinRole}`;
   }
   return {
     read(userId: string, teamId: string, eventId: string | null): AccessSettingsDraft | undefined {
@@ -256,9 +340,33 @@ export function createAccessSettingsDraftCache() {
     write(userId: string, value: AccessSettingsDraft): void {
       drafts.set(scope(userId, value.settings.teamId, value.settings.eventId), structuredClone(value));
     },
-    remove(userId: string, teamId: string, eventId: string | null): void { drafts.delete(scope(userId, teamId, eventId)); },
-    hasDrafts(userId: string): boolean { scope(userId); return drafts.size > 0; },
-    clear(): void { drafts.clear(); owner = undefined; },
+    remove(userId: string, teamId: string, eventId: string | null): void {
+      const prefix = scope(userId, teamId, eventId);
+      drafts.delete(prefix);
+      for (const key of [...slotDrafts.keys()]) {
+        if (key.startsWith(`${prefix}:`)) slotDrafts.delete(key);
+      }
+    },
+    readSlot(userId: string, teamId: string, eventId: string | null, joinRole: JoinRole, eventDay: string | null = null): AccessSlotDraft | undefined {
+      const value = slotDrafts.get(slotKey(userId, teamId, eventId, joinRole, eventDay));
+      return value ? structuredClone(value) : undefined;
+    },
+    writeSlot(userId: string, value: AccessSlotDraft): void {
+      slotDrafts.set(slotKey(userId, value.slot.teamId, value.slot.eventId, value.slot.joinRole, value.slot.eventDay), structuredClone(value));
+    },
+    removeSlot(userId: string, teamId: string, eventId: string | null, joinRole: JoinRole, eventDay: string | null = null): void {
+      slotDrafts.delete(slotKey(userId, teamId, eventId, joinRole, eventDay));
+    },
+    hasScopeDrafts(userId: string, teamId: string, eventId: string | null): boolean {
+      const prefix = scope(userId, teamId, eventId);
+      if (drafts.has(prefix)) return true;
+      for (const key of slotDrafts.keys()) {
+        if (key.startsWith(`${prefix}:`)) return true;
+      }
+      return false;
+    },
+    hasDrafts(userId: string): boolean { scope(userId); return drafts.size > 0 || slotDrafts.size > 0; },
+    clear(): void { drafts.clear(); slotDrafts.clear(); owner = undefined; },
   };
 }
 export type AccessSettingsDraftCache = ReturnType<typeof createAccessSettingsDraftCache>;
@@ -282,7 +390,10 @@ async function bearer(client: SupabaseClient, userId: string, signal?: AbortSign
 type RpcErrorShape = { code?: unknown; message?: unknown };
 
 function classifyRpcFailure(name: string, error: RpcErrorShape, rawStatus: unknown): AccessPassphraseError {
-  const isRead = name === 'list_my_access_spaces' || name === 'get_access_settings';
+  const isRead = name === 'list_my_access_spaces'
+    || name === 'get_access_settings'
+    || name === 'list_access_passphrase_slots'
+    || name === 'resolve_clean_route_target';
   const code = normalizeSafeErrorCode(error.code);
   const status = normalizeSafeHttpStatus(rawStatus);
   const rawMessage = typeof error.message === 'string' ? error.message : '';
@@ -291,19 +402,34 @@ function classifyRpcFailure(name: string, error: RpcErrorShape, rawStatus: unkno
   if (code === '42501' || status === 403) {
     const message = name === 'list_my_access_spaces'
       ? '当前账号暂时无权读取活动目录，请刷新或重新登录。'
-      : name === 'get_access_settings'
+      : name === 'get_access_settings' || name === 'list_access_passphrase_slots'
         ? '当前账号无权查看这些加入设置，请刷新权限。'
-        : '当前账号无权修改这些加入设置，请刷新权限。';
+        : name === 'update_team_slug'
+          ? '需要团队拥有者或管理者权限才能修改团队短路径。'
+          : name === 'update_event_slug'
+            ? '需要活动管理者权限才能修改活动短路径。'
+            : '当前账号无权修改这些加入设置，请刷新权限。';
     return new AccessPassphraseError('permission', message, meta);
   }
   if (isConflictCode(code) || status === 409) {
     return new AccessPassphraseError('conflict', '加入设置已被其他页面修改，请重新读取后再保存。', meta);
   }
   if (code === '22023') {
-    return new AccessPassphraseError('validation', '请核对合言葉、显示名及加入角色后重试。', meta);
+    const message = name === 'update_team_slug' || name === 'update_event_slug'
+      ? '短路径需为 3–32 位小写字母、数字或连字符，且不能使用系统保留词。'
+      : '请核对合言葉、显示名及加入角色后重试。';
+    return new AccessPassphraseError('validation', message, meta);
   }
-  if (code === '23505' && name === 'save_access_role_settings') {
-    return new AccessPassphraseError('validation', '该合言葉已被其他团队或活动占用，请换一个。', meta);
+  if (code === '23505') {
+    if (name === 'save_access_role_settings' || name === 'set_access_passphrase_slot') {
+      return new AccessPassphraseError('validation', '该合言葉已被其他团队或活动占用，请换一个。', meta);
+    }
+    if (name === 'update_team_slug') {
+      return new AccessPassphraseError('validation', '该团队短路径已被其他团队占用，请换一个。', meta);
+    }
+    if (name === 'update_event_slug') {
+      return new AccessPassphraseError('validation', '该活动短路径已被本团队其他活动占用，请换一个。', meta);
+    }
   }
   if ((code && authErrorCodes.has(code)) || status === 401) {
     return new AccessPassphraseError('auth', '登录凭证已失效，请刷新页面或重新登录后重试。', meta);
@@ -407,11 +533,12 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
   }
   const teams = result.teams.map(value => {
     const row = record(value, operation);
-    if (!isId(row.id) || !isName(row.name) || !isTeamRole(row.role) || typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || row.membershipKind !== 'member') {
+    if (!isId(row.id) || !isName(row.name) || !isTeamRole(row.role) || typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || row.membershipKind !== 'member' ||
+      (row.slug !== undefined && row.slug !== null && !isValidRouteSlug(row.slug))) {
       throw new AccessPassphraseError('invalid_response', '团队清单资料无效。', { operation });
     }
     try {
-      return { id: row.id, name: row.name, role: row.role, isMine: row.isMine, canManage: row.canManage,
+      return { id: row.id, name: row.name, ...(row.slug !== undefined ? { slug: row.slug as string | null } : {}), role: row.role, isMine: row.isMine, canManage: row.canManage,
         membershipKind: 'member' as const, ...parseTeamProfileSummary(row) };
     } catch {
       throw new AccessPassphraseError('invalid_response', '团队档案摘要无效。', { operation });
@@ -421,6 +548,8 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
     const row = record(value, operation);
     const role = row.activityRole ?? row.role;
     if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(role) || !isTeamRole(row.teamRole) ||
+      (row.slug !== undefined && row.slug !== null && !isValidRouteSlug(row.slug)) ||
+      (row.teamSlug !== undefined && row.teamSlug !== null && !isValidRouteSlug(row.teamSlug)) ||
       (row.bannerPath != null && !isValidEventBannerPath(row.teamId, row.id, row.bannerPath)) ||
       (row.bannerCrop !== undefined && row.bannerCrop !== null && !isValidDualAspectBannerCrop(row.bannerCrop)) ||
       (row.bannerCrop != null && row.bannerPath == null) ||
@@ -440,7 +569,10 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
       !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && !isEventManager(role) && row.privacy === 'high' && row.canViewMemberProfiles)) {
       throw new AccessPassphraseError('invalid_response', '活动清单资料无效。', { operation });
     }
-    return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
+    return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName,
+      ...(row.slug !== undefined ? { slug: row.slug as string | null } : {}),
+      ...(row.teamSlug !== undefined ? { teamSlug: row.teamSlug as string | null } : {}),
+      role, teamRole: row.teamRole,
       ...(row.bannerPath !== undefined ? { bannerPath: row.bannerPath as string | null } : {}),
       ...(row.bannerCrop !== undefined ? { bannerCrop: row.bannerCrop ? cloneDualAspectBannerCrop(row.bannerCrop) : null } : {}),
       ...(row.officialUrl !== undefined ? { officialUrl: row.officialUrl === null ? null : normalizeEventOfficialUrl(row.officialUrl as string) } : {}),
@@ -481,4 +613,310 @@ export async function joinByPassphrase(client: SupabaseClient, userId: string, i
   }
   return { ok: true, teamId: row.teamId, eventId: row.eventId as string | null, teamName: row.teamName,
     eventName: row.eventName as string | null, membershipKind: row.membershipKind as 'member' | 'event_guest', duplicate: row.duplicate };
+}
+
+const isOptionalSlug = (value: unknown): value is string | null => value === null || isValidRouteSlug(value);
+const isPassphraseScope = (value: unknown): value is PassphraseScope => value === 'team' || value === 'event' || value === 'day';
+
+function normalizeOptionalKey(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function decodePassphraseSlot(
+  value: unknown,
+  expected: { scope: PassphraseScope; teamId: string; eventId: string | null; eventDay: string | null },
+  operation: string,
+): AccessPassphraseSlot {
+  const row = record(value, operation);
+  if (
+    row.scope !== expected.scope
+    || row.teamId !== expected.teamId
+    || row.eventId !== expected.eventId
+    || row.eventDay !== expected.eventDay
+    || !isJoinRole(row.joinRole)
+    || (expected.scope === 'day' && row.joinRole === 'admin')
+    || typeof row.enabled !== 'boolean'
+    || !isNonNegInt(row.revision)
+    || !isOptionalSlug(row.teamSlug)
+    || !isOptionalSlug(row.eventSlug)
+    || (row.passphrase !== null && (typeof row.passphrase !== 'string' || !row.enabled || normalizeAccessPassphrase(row.passphrase) !== row.passphrase))
+  ) {
+    throw new AccessPassphraseError('invalid_response', '合言葉槽位的范围或版本无法核对，请重新读取。', { operation });
+  }
+  return {
+    scope: expected.scope,
+    teamId: expected.teamId,
+    eventId: expected.eventId,
+    eventDay: expected.eventDay,
+    joinRole: row.joinRole,
+    enabled: row.enabled,
+    revision: row.revision,
+    passphrase: row.passphrase as string | null,
+    teamSlug: row.teamSlug,
+    eventSlug: row.eventSlug,
+  };
+}
+
+export async function listAccessPassphraseSlots(
+  client: SupabaseClient,
+  userId: string,
+  target: { teamId: string; eventId?: string | null; eventDay?: string | null },
+  signal?: AbortSignal,
+): Promise<AccessPassphraseSlotsResponse> {
+  const operation = 'list_access_passphrase_slots';
+  const teamId = target.teamId;
+  const eventId = target.eventId ?? null;
+  const eventDay = target.eventDay ?? null;
+  requireId(teamId, ...(eventId ? [eventId] : []));
+  if (eventDay !== null && (!eventId || !isIsoDay(eventDay))) {
+    throw new Error('请选择有效的活动日期。');
+  }
+  const expectedScope: PassphraseScope = eventId === null ? 'team' : eventDay === null ? 'event' : 'day';
+  const raw = record(
+    await rpc(client, userId, operation, { p_team_id: teamId, p_event_id: eventId, p_event_day: eventDay }, signal),
+    operation,
+  );
+  if (
+    raw.scope !== expectedScope
+    || raw.teamId !== teamId
+    || raw.eventId !== eventId
+    || raw.eventDay !== eventDay
+    || !isOptionalSlug(raw.teamSlug)
+    || !isOptionalSlug(raw.eventSlug)
+    || (raw.privacy !== null && !isPrivacy(raw.privacy))
+    || !Array.isArray(raw.slots)
+  ) {
+    throw new AccessPassphraseError('invalid_response', '合言葉槽位清单无法核对，请重新读取。', { operation });
+  }
+  const slots = raw.slots.map(item => decodePassphraseSlot(item, { scope: expectedScope, teamId, eventId, eventDay }, operation));
+  const expectedRoles: readonly JoinRole[] = expectedScope === 'day' ? ['member', 'guest'] : ['member', 'admin', 'guest'];
+  if (slots.length !== expectedRoles.length || expectedRoles.some((role, idx) => slots[idx]?.joinRole !== role)) {
+    throw new AccessPassphraseError('invalid_response', '合言葉角色槽位不完整，请重新读取。', { operation });
+  }
+  return {
+    scope: expectedScope,
+    teamId,
+    eventId,
+    eventDay,
+    teamSlug: raw.teamSlug,
+    eventSlug: raw.eventSlug,
+    privacy: raw.privacy,
+    slots,
+  };
+}
+
+export async function setAccessPassphraseSlot(
+  client: SupabaseClient,
+  userId: string,
+  input: SetAccessPassphraseSlotInput,
+  signal?: AbortSignal,
+): Promise<AccessPassphraseSlot> {
+  const operation = 'set_access_passphrase_slot';
+  const selected = { ...input };
+  requireId(selected.teamId, selected.operationId, ...(selected.eventId ? [selected.eventId] : []));
+  if (selected.eventDay !== null && (!selected.eventId || !isIsoDay(selected.eventDay))) {
+    throw new Error('请选择有效的活动日期。');
+  }
+  if (!isNonNegInt(selected.expectedRevision) || typeof selected.enabled !== 'boolean' || !isJoinRole(selected.joinRole)) {
+    throw new Error('加入设置无效，请重新读取。');
+  }
+  if (selected.eventDay !== null && selected.joinRole === 'admin') {
+    throw new Error('活动单日不支持管理者角色合言葉。');
+  }
+  const passphrase = selected.passphrase === null ? null : normalizeAccessPassphrase(selected.passphrase);
+  const expectedScope: PassphraseScope = selected.eventId === null ? 'team' : selected.eventDay === null ? 'event' : 'day';
+  const slot = decodePassphraseSlot(
+    await rpc(
+      client,
+      userId,
+      operation,
+      {
+        p_team_id: selected.teamId,
+        p_event_id: selected.eventId,
+        p_event_day: selected.eventDay,
+        p_join_role: selected.joinRole,
+        p_expected_revision: selected.expectedRevision,
+        p_enabled: selected.enabled,
+        p_passphrase: passphrase,
+        p_operation_id: selected.operationId,
+      },
+      signal,
+    ),
+    { scope: expectedScope, teamId: selected.teamId, eventId: selected.eventId, eventDay: selected.eventDay },
+    operation,
+  );
+  if (slot.revision !== selected.expectedRevision + 1 || slot.enabled !== selected.enabled || slot.joinRole !== selected.joinRole) {
+    throw new AccessPassphraseError('invalid_response', '保存结果无法核对，请重新读取加入设置。', { operation });
+  }
+  return slot;
+}
+
+export async function joinByScopedPassphrase(
+  client: SupabaseClient,
+  userId: string,
+  input: JoinScopedPassphraseInput,
+  signal?: AbortSignal,
+): Promise<JoinScopedAccessResult> {
+  const operation = 'join_by_scoped_passphrase';
+  const selected = { ...input };
+  requireId(selected.operationId);
+  if (!isPassphraseScope(selected.scope)) throw new Error('请选择有效的加入范围。');
+  const passphrase = normalizeAccessPassphrase(selected.passphrase);
+  const displayName = normalizeAccessDisplayName(selected.displayName);
+  const teamKey = normalizeOptionalKey(selected.teamKey);
+  const eventKey = normalizeOptionalKey(selected.eventKey);
+  const dayKey = normalizeOptionalKey(selected.dayKey);
+
+  // SECURITY: Never accept or transmit any role parameter; role comes exclusively from the server slot.
+  const row = record(
+    await rpc(
+      client,
+      userId,
+      operation,
+      {
+        p_scope: selected.scope,
+        p_passphrase: passphrase,
+        p_display_name: displayName,
+        p_operation_id: selected.operationId,
+        p_team_key: teamKey,
+        p_event_key: eventKey,
+        p_day_key: dayKey,
+      },
+      signal,
+    ),
+    operation,
+  );
+  if (row.ok === false && (row.reason === 'unavailable' || row.reason === 'rate_limited')) {
+    if (row.retryAfterSeconds !== undefined && (!Number.isSafeInteger(row.retryAfterSeconds) || Number(row.retryAfterSeconds) < 1 || Number(row.retryAfterSeconds) > 86400)) {
+      throw new AccessPassphraseError('invalid_response', '加入结果无法核对，请稍后重新读取。', { operation });
+    }
+    return { ok: false, reason: row.reason, ...(row.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: row.retryAfterSeconds as number }) };
+  }
+  const scopeMatches = row.scope === selected.scope
+    && isId(row.teamId)
+    && isOptionalSlug(row.teamSlug)
+    && isOptionalSlug(row.eventSlug)
+    && isName(row.teamName)
+    && isJoinRole(row.joinRole)
+    && ['member', 'event_guest'].includes(String(row.membershipKind))
+    && typeof row.duplicate === 'boolean'
+    && (selected.scope === 'team'
+      ? row.eventId === null && row.eventName === null && row.eventDay === null && row.membershipKind === 'member'
+      : isId(row.eventId) && isName(row.eventName) && (selected.scope === 'day' ? isIsoDay(row.eventDay) : row.eventDay === null));
+  if (row.ok !== true || !scopeMatches) {
+    throw new AccessPassphraseError('invalid_response', '加入结果的范围或角色无法核对，请重新读取。', { operation });
+  }
+  return {
+    ok: true,
+    scope: row.scope as PassphraseScope,
+    teamId: row.teamId as string,
+    eventId: row.eventId as string | null,
+    eventDay: row.eventDay as string | null,
+    teamSlug: row.teamSlug as string | null,
+    eventSlug: row.eventSlug as string | null,
+    teamName: row.teamName as string,
+    eventName: row.eventName as string | null,
+    joinRole: row.joinRole as JoinRole,
+    membershipKind: row.membershipKind as 'member' | 'event_guest',
+    duplicate: row.duplicate as boolean,
+  };
+}
+
+function validateOptionalSlugInput(raw: string | null | undefined): string | null {
+  const normalized = normalizeSlugInput(raw);
+  if (!normalized) return null;
+  if (!isValidRouteSlug(normalized)) {
+    throw new Error('短路径需为 3–32 位小写字母、数字或连字符，且不能使用系统保留词。');
+  }
+  return normalized;
+}
+
+export async function updateTeamSlug(
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  slug: string | null,
+  signal?: AbortSignal,
+): Promise<UpdateTeamSlugResult> {
+  const operation = 'update_team_slug';
+  requireId(teamId);
+  const normalized = validateOptionalSlugInput(slug);
+  const row = record(await rpc(client, userId, operation, { p_team_id: teamId, p_slug: normalized }, signal), operation);
+  if (row.teamId !== teamId || row.slug !== normalized) {
+    throw new AccessPassphraseError('invalid_response', '团队短路径保存结果无法核对，请重新读取。', { operation });
+  }
+  return { teamId, slug: normalized };
+}
+
+export async function updateEventSlug(
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  eventId: string,
+  slug: string | null,
+  signal?: AbortSignal,
+): Promise<UpdateEventSlugResult> {
+  const operation = 'update_event_slug';
+  requireId(teamId, eventId);
+  const normalized = validateOptionalSlugInput(slug);
+  const row = record(
+    await rpc(client, userId, operation, { p_team_id: teamId, p_event_id: eventId, p_slug: normalized }, signal),
+    operation,
+  );
+  if (row.teamId !== teamId || row.eventId !== eventId || row.slug !== normalized) {
+    throw new AccessPassphraseError('invalid_response', '活动短路径保存结果无法核对，请重新读取。', { operation });
+  }
+  return { teamId, eventId, slug: normalized };
+}
+
+export async function resolveCleanRouteTarget(
+  client: SupabaseClient,
+  userId: string,
+  target: { teamKey: string; eventKey?: string | null; dayKey?: string | null },
+  signal?: AbortSignal,
+): Promise<ResolvedCleanRouteTarget> {
+  const operation = 'resolve_clean_route_target';
+  const teamKey = normalizeOptionalKey(target.teamKey);
+  if (!teamKey) return { found: false };
+  const eventKey = normalizeOptionalKey(target.eventKey);
+  const dayKey = normalizeOptionalKey(target.dayKey);
+  const row = record(
+    await rpc(
+      client,
+      userId,
+      operation,
+      { p_team_key: teamKey, p_event_key: eventKey, p_day_key: dayKey },
+      signal,
+    ),
+    operation,
+  );
+  if (row.found === false) return { found: false };
+  if (
+    row.found !== true
+    || !isPassphraseScope(row.scope)
+    || !isId(row.teamId)
+    || !isOptionalSlug(row.teamSlug)
+    || !isName(row.teamName)
+    || (row.eventId !== null && !isId(row.eventId))
+    || !isOptionalSlug(row.eventSlug)
+    || (row.eventName !== null && !isName(row.eventName))
+    || (row.eventDay !== null && !isIsoDay(row.eventDay))
+    || (row.dayIndex !== null && (!Number.isSafeInteger(row.dayIndex) || Number(row.dayIndex) < 1))
+  ) {
+    throw new AccessPassphraseError('invalid_response', '目标路径解析结果无法核对，请稍后重试。', { operation });
+  }
+  return {
+    found: true,
+    scope: row.scope,
+    teamId: row.teamId,
+    teamSlug: row.teamSlug,
+    teamName: row.teamName,
+    eventId: row.eventId as string | null,
+    eventSlug: row.eventSlug,
+    eventName: row.eventName as string | null,
+    eventDay: row.eventDay as string | null,
+    dayIndex: row.dayIndex as number | null,
+  };
 }

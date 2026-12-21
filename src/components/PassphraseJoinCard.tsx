@@ -2,14 +2,13 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CalendarDays, CalendarRange, ChevronDown, ClipboardPaste, KeyRound, LogIn, RotateCcw, Timer, UserRound, Users } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
-import { joinByPassphrase, normalizeAccessDisplayName, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
-import { joinEventDay } from '../lib/event-day-access.ts';
+import { joinByScopedPassphrase, normalizeAccessDisplayName, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
 import {
-  watchJoinDeadline, inspectEventDayCodeInput, inspectPassphraseInput, isJoinDraftDirty, resolveDefaultJoinDisplayName,
+  watchJoinDeadline, inspectPassphraseInput, isJoinDraftDirty, passphraseJoinRoleLabels, resolveDefaultJoinDisplayName,
 } from '../lib/access-passphrase-ux.ts';
 import type { WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { Button, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '../ui/index.ts';
-import { ClearInputButton, EventDayCodeMeter, InputShell, PassphraseMeter } from './access-passphrase-controls.tsx';
+import { ClearInputButton, InputShell, PassphraseMeter } from './access-passphrase-controls.tsx';
 import './passphrase-join.css';
 
 export type JoinScope = 'team' | 'event' | 'day';
@@ -19,8 +18,8 @@ const scopeCopy: Record<JoinScope, { tab: string; label: string; placeholder: st
     explain: '加入后成为正式团队成员，可浏览团队活动目录并自主选择参与场次；角色由团队合言葉设置决定。' },
   event: { tab: '整场活动', label: '活动合言葉', placeholder: '输入管理者提供的活动合言葉', submit: '加入整场活动',
     explain: '仅加入本场活动（不自动加入所属团队），可参与整场活动日程；角色由活动合言葉设置决定。' },
-  day: { tab: '活动单日', label: '单日合言葉（32 位）', placeholder: '例如 3f9a…（32 位 0–9 / a–f）', submit: '加入这一天',
-    explain: '凭 32 位单日合言葉仅加入指定活动日，仅可访问该日现场任务及获授权的名册与滞后提醒。' },
+  day: { tab: '活动单日', label: '单日合言葉', placeholder: '输入单日合言葉（兼容旧版 32 位码）', submit: '加入这一天',
+    explain: '凭单日合言葉仅加入指定活动日，仅可访问该日现场任务及获授权的名册与滞后提醒；角色由单日合言葉决定。' },
 };
 const scopeIcons = { team: Users, event: CalendarRange, day: CalendarDays } as const;
 const errorText = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback;
@@ -54,8 +53,8 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
   const dirty = isJoinDraftDirty({ passphrase, displayName, defaultDisplayName: defaultDisplayName ?? '', displayNameEdited: nameEdited });
   const busy = joining;
   const counting = retryCountdown > 0;
-  const rateLocked = counting && scope !== 'day';
-  const inputValid = scope === 'day' ? inspectEventDayCodeInput(passphrase).status === 'valid' : inspectPassphraseInput(passphrase).status === 'valid';
+  const rateLocked = counting;
+  const inputValid = inspectPassphraseInput(passphrase).status === 'valid';
   const copy = scopeCopy[scope], ScopeIcon = scopeIcons[scope];
 
   useEffect(() => { callbacks.current.onBusyChange(busy); }, [busy]);
@@ -101,24 +100,23 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
     let name: string, secret: string;
     try {
       name = normalizeAccessDisplayName(displayName);
-      if (selectedScope === 'day') {
-        const code = inspectEventDayCodeInput(passphrase);
-        if (code.status !== 'valid') throw new Error('请填写管理者提供的 32 位单日合言葉。');
-        secret = code.normalized;
-      } else secret = normalizeAccessPassphrase(passphrase);
+      secret = normalizeAccessPassphrase(passphrase);
     } catch (cause) { setError(errorText(cause, '请核对输入。')); return; }
     const ticket = generation.current, request = new AbortController();
     mutation.current?.abort(); mutation.current = request; running.current = true; setJoining(true); resetFeedback();
     try {
-      if (selectedScope === 'day') {
-        const joined = await joinEventDay(client, userId, secret, name, request.signal);
-        if (ticket !== generation.current || request.signal.aborted) return;
-        await finishJoined(ticket, request.signal, { teamId: joined.teamId, eventId: joined.eventId }, `已加入活动单日（${joined.day}）。`);
-        return;
-      }
       const key = JSON.stringify([selectedScope, secret, name]);
-      const id = previousJoin.current?.key === key ? previousJoin.current.id : operationId(); previousJoin.current = { key, id };
-      const result = await joinByPassphrase(client, userId, { kind: selectedScope, passphrase: secret, displayName: name, operationId: id }, request.signal);
+      const id = previousJoin.current?.key === key ? previousJoin.current.id : operationId();
+      previousJoin.current = { key, id };
+      const result = await joinByScopedPassphrase(client, userId, {
+        scope: selectedScope,
+        passphrase: secret,
+        displayName: name,
+        operationId: id,
+        teamKey: null,
+        eventKey: null,
+        dayKey: null,
+      }, request.signal);
       if (ticket !== generation.current || request.signal.aborted) return;
       if (!result.ok) {
         previousJoin.current = undefined;
@@ -128,8 +126,11 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
         } else setError(result.reason === 'rate_limited' ? '尝试次数较多，请稍后再试。' : '暂时无法通过该合言葉加入。请核对内容，或联系管理者。');
         return;
       }
-      await finishJoined(ticket, request.signal, { teamId: result.teamId, eventId: result.eventId },
-        `${result.duplicate ? '已确认参与' : '已加入'}${result.eventName ?? result.teamName}${result.membershipKind === 'event_guest' ? '（仅此活动）' : ''}。`);
+      const roleNote = passphraseJoinRoleLabels[result.joinRole];
+      const successText = result.scope === 'day'
+        ? `${result.duplicate ? '已确认参与' : '已加入'}${result.eventName ?? ''} 单日（${result.eventDay} · ${roleNote}）。`
+        : `${result.duplicate ? '已确认参与' : '已加入'}${result.eventName ?? result.teamName}（${roleNote}${result.membershipKind === 'event_guest' ? ' · 仅此活动' : ''}）。`;
+      await finishJoined(ticket, request.signal, { teamId: result.teamId, eventId: result.eventId }, successText);
     } catch (cause) {
       if (ticket === generation.current && !request.signal.aborted) setError(errorText(cause, '加入结果尚未确认，请保留输入重试。'));
     } finally {
@@ -187,7 +188,7 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
                     <CalendarDays size={15} aria-hidden="true" />
                     <span className="join-scope-menu-text">
                       <strong>活动单日</strong>
-                      <small>凭 32 位单日合言葉加入指定日</small>
+                      <small>凭单日合言葉加入指定日（兼容旧版 32 位码）</small>
                     </span>
                   </span>
                 </MenuRadioItem>
@@ -225,11 +226,11 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
             <ClipboardPaste size={14} aria-hidden="true" /><span>粘贴</span></button>
         </>}>
           <input id={codeId} className="access-mono-input" type="text"
-            autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={scope === 'day' ? 64 : 128}
+            autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={128}
             value={passphrase} disabled={locked} placeholder={copy.placeholder} aria-describedby={`${meterId} ${explainId}`}
             onChange={event => { setPassphrase(event.currentTarget.value); if (error) setError(''); }} />
         </InputShell>
-        {scope === 'day' ? <EventDayCodeMeter id={meterId} value={passphrase} /> : <PassphraseMeter id={meterId} value={passphrase} />}
+        <PassphraseMeter id={meterId} value={passphrase} />
       </div>
 
       {rateLocked && <p className="join-countdown" role="status"><Timer size={15} aria-hidden="true" />

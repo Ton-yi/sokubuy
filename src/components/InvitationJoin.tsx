@@ -1,9 +1,21 @@
 import { isConflictCode } from '../lib/conflict-code.ts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Link, LogIn, Users } from 'lucide-react';
+import { KeyRound, Link, LogIn, Timer, Users } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
-import { useLoginMessages } from '../i18n/login.ts';
+import { useDirectJoinMessages, useLoginMessages } from '../i18n/login.ts';
+import {
+  joinByScopedPassphrase,
+  normalizeAccessDisplayName,
+  normalizeAccessPassphrase,
+  type JoinedScopedAccess,
+} from '../lib/access-passphrases.ts';
+import {
+  inspectPassphraseInput,
+  resolveDefaultJoinDisplayName,
+  watchJoinDeadline,
+} from '../lib/access-passphrase-ux.ts';
+import type { CleanJoinRoute } from '../lib/clean-routes.ts';
 import { canClearMemberAttempt, clearMemberAttempt, clearPendingInviteToken, invokeMemberOperation, parseInvitationToken, readMemberAttempt, saveMemberAttempt, type MemberAttempt } from '../lib/member-operations.ts';
 import { EndMemberRecovery, inFlightMemberAttempts } from './EventMembers.tsx';
 import './event-members.css';
@@ -128,5 +140,189 @@ export default function InvitationJoin({ client, projectRef, userId, token, onJo
     {!userId && <button type="button" className="text-button" onClick={() => callbacks.current.onDismiss()}>{t('inviteDismiss')}</button>}
     {incomingToken && acceptance && incomingToken !== acceptance.input.token && <p className="members-subtle">{t('inviteAnotherPending')}</p>}
     {error && <p className="environment-error" role="alert">{error}</p>}{message && <p className="environment-message" role="status">{message}</p>}
+  </section>;
+}
+
+export interface DirectJoinCardProps {
+  client: SupabaseClient | null;
+  userId: string | null;
+  route: CleanJoinRoute;
+  defaultDisplayName?: string;
+  onJoined: (result: JoinedScopedAccess, options: { redirect?: 'field' }) => void | Promise<void>;
+  onDismiss: () => void;
+  onBusyChange?: (busy: boolean) => void;
+}
+
+export function DirectJoinCard({
+  client, userId, route, defaultDisplayName, onJoined, onDismiss, onBusyChange,
+}: DirectJoinCardProps) {
+  const { locale, t } = useDirectJoinMessages();
+  const [nameDraft, setNameDraft] = useState('');
+  const [nameEdited, setNameEdited] = useState(false);
+  const [passphrase, setPassphrase] = useState(route.code);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [retryUntilMs, setRetryUntilMs] = useState(0);
+  const [retryCountdown, setRetryCountdown] = useState(0);
+  const generation = useRef(0);
+  const running = useRef(false);
+  const requestRef = useRef<AbortController | null>(null);
+  const previousAttempt = useRef<{ key: string; id: string } | undefined>(undefined);
+  const callbacks = useRef({ onJoined, onDismiss, onBusyChange });
+  callbacks.current = { onJoined, onDismiss, onBusyChange };
+  const nameId = useId(), codeId = useId();
+
+  const routeKey = `${route.scope}:${route.teamKey}:${route.eventKey ?? ''}:${route.dayKey ?? ''}:${route.code}`;
+  useEffect(() => {
+    generation.current += 1;
+    requestRef.current?.abort();
+    running.current = false;
+    previousAttempt.current = undefined;
+    setPassphrase(route.code);
+    setBusy(false);
+    setError('');
+    setRetryUntilMs(0);
+    setRetryCountdown(0);
+    return () => {
+      generation.current += 1;
+      requestRef.current?.abort();
+      callbacks.current.onBusyChange?.(false);
+    };
+  }, [client, userId, routeKey, route.code]);
+
+  useEffect(() => {
+    if (!retryUntilMs) return;
+    return watchJoinDeadline(retryUntilMs, seconds => {
+      setRetryCountdown(seconds);
+      if (!seconds) setRetryUntilMs(0);
+    });
+  }, [retryUntilMs]);
+
+  const resolvedDefault = resolveDefaultJoinDisplayName(defaultDisplayName);
+  const displayName = nameEdited ? nameDraft : resolvedDefault;
+  const scopeLabel = route.scope === 'team' ? t('scopeTeam') : route.scope === 'event' ? t('scopeEvent') : t('scopeDay');
+  const heading = route.scope === 'team' ? t('headingTeam') : route.scope === 'event' ? t('headingEvent') : t('headingDay');
+  const dayDisplay = route.dayKey
+    ? (/^\d+$/u.test(route.dayKey) ? t('dayPrefix', { day: route.dayKey }) : route.dayKey)
+    : null;
+  const targetParts = [route.teamKey, route.eventKey, dayDisplay].filter(Boolean).join(' / ');
+  const rateLocked = retryCountdown > 0;
+  const phraseValid = inspectPassphraseInput(passphrase).status === 'valid';
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!client || !userId || busy || running.current || rateLocked) return;
+    let normalizedName: string;
+    let normalizedSecret: string;
+    try {
+      normalizedName = normalizeAccessDisplayName(displayName);
+    } catch {
+      setError(t('errorDisplayName'));
+      return;
+    }
+    try {
+      normalizedSecret = normalizeAccessPassphrase(passphrase);
+    } catch {
+      setError(t('errorPassphrase'));
+      return;
+    }
+
+    const ticket = generation.current;
+    const controller = new AbortController();
+    requestRef.current?.abort();
+    requestRef.current = controller;
+    running.current = true;
+    setBusy(true);
+    setError('');
+    callbacks.current.onBusyChange?.(true);
+
+    try {
+      const attemptKey = JSON.stringify([route.scope, normalizedSecret, normalizedName, route.teamKey, route.eventKey, route.dayKey]);
+      const id = previousAttempt.current?.key === attemptKey ? previousAttempt.current.id : operationId();
+      previousAttempt.current = { key: attemptKey, id };
+
+      // SECURITY: Never send any role parameter; role comes solely from the server passphrase slot.
+      const result = await joinByScopedPassphrase(client, userId, {
+        scope: route.scope,
+        passphrase: normalizedSecret,
+        displayName: normalizedName,
+        operationId: id,
+        teamKey: route.teamKey,
+        eventKey: route.eventKey,
+        dayKey: route.dayKey,
+      }, controller.signal);
+
+      if (ticket !== generation.current || controller.signal.aborted) return;
+      if (!result.ok) {
+        previousAttempt.current = undefined;
+        if (result.reason === 'rate_limited' && result.retryAfterSeconds) {
+          setRetryUntilMs(Date.now() + result.retryAfterSeconds * 1000);
+          setRetryCountdown(result.retryAfterSeconds);
+          setError(t('errorRateLimited', { seconds: result.retryAfterSeconds }));
+        } else {
+          setError(result.reason === 'rate_limited' ? t('errorRateLimitedGeneric') : t('errorUnavailable'));
+        }
+        return;
+      }
+      previousAttempt.current = undefined;
+      await callbacks.current.onJoined(result, { redirect: route.redirect });
+    } catch {
+      if (ticket === generation.current && !controller.signal.aborted) {
+        setError(t('errorNetwork'));
+      }
+    } finally {
+      if (ticket === generation.current && !controller.signal.aborted) {
+        running.current = false;
+        setBusy(false);
+        callbacks.current.onBusyChange?.(false);
+      }
+      if (requestRef.current === controller) requestRef.current = null;
+    }
+  }
+
+  return <section className="invitation-join panel" lang={locale} aria-label={t('sectionAria')}>
+    <span className="eyebrow">
+      <KeyRound size={14} aria-hidden="true" />{t('eyebrow')} · {scopeLabel}
+    </span>
+    <h2><Users size={21} aria-hidden="true" />{heading}</h2>
+    <p>{userId ? t('signedInDesc') : t('signedOutDesc')}</p>
+    <p className="members-subtle">
+      <strong>{t('targetLabel')}：</strong><code>{targetParts}</code>
+      {route.code && !userId ? ` · ${t('codeReadyBadge')}` : ''}
+      {route.redirect === 'field' ? ` · ${t('redirectFieldHint')}` : ''}
+    </p>
+    {!client ? (
+      <p className="members-warning">{t('serviceUnavailable')}</p>
+    ) : !userId ? (
+      <>
+        <div className="members-signin-note"><LogIn size={18} aria-hidden="true" /><p>{t('signedOutNote')}</p></div>
+        <button type="button" className="text-button" onClick={() => callbacks.current.onDismiss()}>{t('dismissSignedOut')}</button>
+      </>
+    ) : (
+      <form className="invitation-join-form" onSubmit={submit} noValidate>
+        <label htmlFor={nameId}>
+          {t('displayNameLabel')}
+          <input id={nameId} required autoComplete="nickname" maxLength={80} value={displayName}
+            disabled={busy} placeholder={t('displayNamePlaceholder')}
+            onChange={event => { setNameDraft(event.currentTarget.value); setNameEdited(true); setError(''); }} />
+        </label>
+        <label htmlFor={codeId}>
+          {t('passphraseLabel')}
+          <input id={codeId} required autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={128}
+            value={passphrase} disabled={busy} placeholder={t('passphrasePlaceholder')}
+            onChange={event => { setPassphrase(event.currentTarget.value); previousAttempt.current = undefined; setError(''); }} />
+        </label>
+        {rateLocked && <p className="members-warning" role="status"><Timer size={14} aria-hidden="true" /> {t('errorRateLimited', { seconds: retryCountdown })}</p>}
+        <div className="members-actions">
+          <button type="submit" className="primary" disabled={busy || rateLocked || !phraseValid || !displayName.trim()}>
+            {busy ? t('submitBusy') : t('submitButton')}
+          </button>
+          <button type="button" className="text-button" disabled={busy} onClick={() => callbacks.current.onDismiss()}>
+            {t('dismissSignedIn')}
+          </button>
+        </div>
+      </form>
+    )}
+    {error && <p className="environment-error" role="alert">{error}</p>}
   </section>;
 }

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { Check, Crop, ImagePlus, Trash2 } from 'lucide-react';
+import { buildCleanWorkspaceUrl, inspectSlugInput, SLUG_MAX_LENGTH } from '../../lib/clean-routes.ts';
 import { classifyDrag, planImageIntake } from '../../lib/image-drop-routing.ts';
 import type { TeamEditorDraft, TeamEditorMode } from '../../lib/team-editor-flow.ts';
 import {
@@ -133,8 +134,13 @@ export default function TeamBasicTab({
   mode, draft, iconUrl, bannerUrl, disabled = false, identityLocked = false, onPatch,
   onPickBanner, onRecropBanner, bannerDecoding = false, bannerError, registerPasteHandler,
 }: TeamBasicTabProps) {
-  const ids = { name: useId(), display: useId(), code: useId(), initial: useId(), summary: useId() };
+  const ids = { name: useId(), display: useId(), slug: useId(), slugHint: useId(), code: useId(), initial: useId(), summary: useId() };
   const previewName = draft.name.trim() || '新团队';
+  const slugInspection = inspectSlugInput(draft.slug);
+  const slugInvalid = slugInspection.status !== 'empty' && slugInspection.status !== 'valid';
+  const slugPreviewUrl = slugInspection.status === 'valid'
+    ? buildCleanWorkspaceUrl({ teamKey: slugInspection.normalized })
+    : '';
 
   return (
     <div className="team-editor-split">
@@ -151,6 +157,23 @@ export default function TeamBasicTab({
               disabled={disabled || identityLocked} placeholder="例如：你的昵称" onChange={event => onPatch({ displayName: event.currentTarget.value })} />
           </div>
         ) : null}
+        <div className="team-field">
+          <label htmlFor={ids.slug}>团队短路径（选填）<Counter value={draft.slug} max={SLUG_MAX_LENGTH} /></label>
+          <input id={ids.slug} className="team-input" style={{ fontFamily: 'var(--ui-font-mono)' }}
+            value={draft.slug} maxLength={SLUG_MAX_LENGTH} autoComplete="off" autoCapitalize="none" spellCheck={false}
+            disabled={disabled} placeholder="例如：matsu-team" aria-invalid={slugInvalid || undefined} aria-describedby={ids.slugHint}
+            onChange={event => onPatch({ slug: event.currentTarget.value.toLowerCase() })} />
+          <p id={ids.slugHint} className="team-field-hint"
+            style={slugInvalid ? { color: 'var(--ui-danger-fg)' } : slugPreviewUrl ? { color: 'var(--ui-ok-fg)' } : undefined}>
+            {slugInspection.status === 'valid'
+              ? `简洁网址预览：${slugPreviewUrl}`
+              : slugInspection.status === 'reserved'
+                ? `「${slugInspection.normalized}」为系统保留路径，请更换其他名称。`
+                : slugInvalid
+                  ? '需为 3–32 位小写字母、数字或连字符，且首尾不能为连字符。'
+                  : '设置后可通过简洁网址访问团队及生成直达合言葉链接，如 https://s.bbeday.cc/matsu-team；留空则使用默认编号。'}
+          </p>
+        </div>
         <div className="team-field-row">
           <div className="team-field">
             <label htmlFor={ids.code}>短码 <Counter value={draft.shortCode} max={TEAM_SHORT_CODE_MAX} /></label>

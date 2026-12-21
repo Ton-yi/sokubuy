@@ -14,6 +14,7 @@ import {
 import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.tsx';
 import { useLocale, type SupportedLocale } from './i18n/index.ts';
+import { captureInitialCleanRoute, parseCleanRoute, type CleanRoute } from './lib/clean-routes.ts';
 import { isUxLabHash, parseUxLabHash } from './lib/ux-lab-route.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
@@ -103,12 +104,13 @@ const shellCopy: Record<SupportedLocale, {
   },
 };
 
-function pageFromHash(): Page {
+function pageFromHash(cleanRoute?: CleanRoute | null): Page {
   const hash = window.location.hash;
   // 客户免登录分享链接与公开招单链接优先于登录与工作区路由；无效令牌也由对应客户页统一呈现失效提示。
   if (hash.startsWith('#portal=')) return 'portal';
   if (hash.startsWith('#intake=')) return 'intake';
   if (isUxLabHash(hash)) return 'ux-lab';
+  if (cleanRoute || parseCleanRoute(window.location.pathname, window.location.search)) return 'environment';
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (workspaceRoute(hash)) return 'environment';
@@ -122,9 +124,17 @@ function pageFromHash(): Page {
   return navigation.find(item => `#${item.id}` === baseHash)?.id ?? 'environment';
 }
 
+function clearCleanPathname() {
+  if (typeof window === 'undefined' || window.location.pathname === '/') return;
+  const keepLang = new URLSearchParams(window.location.search).get('lang');
+  const search = keepLang ? `?lang=${encodeURIComponent(keepLang)}` : '';
+  window.history.replaceState(window.history.state, '', '/' + search + window.location.hash);
+}
+
 export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
   const { locale } = useLocale();
-  const [page, setPage] = useState<Page>(pageFromHash);
+  const [cleanRoute, setCleanRoute] = useState<CleanRoute | null>(() => captureInitialCleanRoute());
+  const [page, setPage] = useState<Page>(() => pageFromHash(cleanRoute));
   const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
   const [fieldLocation, setFieldLocation] = useState(() => parseFieldReminderLocation(window.location.hash));
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
@@ -164,28 +174,45 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       setPage(next);
       window.scrollTo({ top: 0 });
     }
+    function onPopState() {
+      const incoming = captureInitialCleanRoute();
+      if (incoming) {
+        setCleanRoute(incoming);
+        setPage('environment');
+        return;
+      }
+      onHashChange();
+    }
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('popstate', onPopState);
+    };
   }, [mapDraftLocked, page, fieldLocation, taskLocation, viewHash]);
   function navigate(next: Page, ref?: string) {
     if (mapDraftLocked && (next !== page || (next === 'environment' && workspaceLocation))) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。'); return; }
     setNavigationError('');
     setSelectedRef(ref);
+    clearCleanPathname();
     window.location.hash = next;
   }
   function openWorkspace(location: WorkspaceSelection) {
     if (mapDraftLocked) { setNavigationError('请先完成当前操作，再切换团队或活动。'); return; }
     setNavigationError('');
+    clearCleanPathname();
     window.location.hash = workspaceHash(location);
   }
   function openTeamMaps(teamId: string) {
     if (mapDraftLocked) { setNavigationError('请先完成当前操作，再进入团队地图管理。'); return; }
     setNavigationError('');
+    clearCleanPathname();
     window.location.hash = teamMapsHash(teamId);
   }
   function openEventField(location: EventMapLocation) {
     if (mapDraftLocked) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入现场。'); return; }
     setNavigationError('');
+    clearCleanPathname();
     window.location.hash = formatFieldReminderLocation(location);
   }
   function openTaskManagement(location: TaskManagementLocation) {
@@ -194,6 +221,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       return;
     }
     setNavigationError('');
+    clearCleanPathname();
     window.location.hash = taskManagementHash(location);
   }
   function openMapWorkspace(open: boolean) {
@@ -341,6 +369,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       <Suspense fallback={<RouteFallback label="正在打开工作区…" />}>
       <EnvironmentPage client={workspaceClient} navigationError={navigationError} onDemo={() => navigate('field')}
         onNavigateOverview={() => navigate('overview')}
+        cleanRoute={cleanRoute} onClearCleanRoute={() => { setCleanRoute(null); clearCleanPathname(); }}
         workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} teamMapsTeamId={teamMapsTeamId} onOpenTeamMaps={openTeamMaps} onProfile={() => navigate('environment')}
         onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={viewHash === '#maps'}
         onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}

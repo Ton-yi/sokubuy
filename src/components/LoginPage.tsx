@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowRight, ArrowUpRight, CloudOff, Link2, LogIn, Map as MapIcon, RefreshCw, ScanText } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import { useLoginMessages, type LoginMessageKey } from '../i18n/login.ts';
+import { oauthRootRedirectUrl } from '../lib/clean-routes.ts';
 import { readGoogleProviderStatus } from '../lib/supabase.ts';
 import { AppearanceSwitcher } from '../ui/index.ts';
 import InstallApp from './InstallApp.tsx';
@@ -17,6 +18,7 @@ type Props = {
   invitation: ReactNode;
   onRetry: () => void;
   onDemo: () => void;
+  onBeforeAuthRedirect?: () => void;
 };
 
 type LoginTranslator = (key: LoginMessageKey) => string;
@@ -78,7 +80,7 @@ function GoogleMark() {
   </svg>;
 }
 
-export default function LoginPage({ client, loading, restoreError, notice, invitation, onRetry, onDemo }: Props) {
+export default function LoginPage({ client, loading, restoreError, notice, invitation, onRetry, onDemo, onBeforeAuthRedirect }: Props) {
   const { locale, t } = useLoginMessages();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -122,9 +124,10 @@ export default function LoginPage({ client, loading, restoreError, notice, invit
         if (result.error) { setErrorKey('errorLoginFailed'); return; }
         setMessageKey('msgLoggedIn');
       } else {
+        onBeforeAuthRedirect?.();
         const result = await client.auth.signUp({
           email: email.trim(), password,
-          options: { emailRedirectTo: new URL('/', window.location.origin).href },
+          options: { emailRedirectTo: oauthRootRedirectUrl(window.location.origin) },
         });
         if (!active.current) return;
         if (result.error) {
@@ -156,10 +159,11 @@ export default function LoginPage({ client, loading, restoreError, notice, invit
         return;
       }
       if (!active.current) return;
+      onBeforeAuthRedirect?.();
       const result = await client.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: new URL('/', window.location.origin).href,
+          redirectTo: oauthRootRedirectUrl(window.location.origin),
           queryParams: { prompt: 'select_account' },
           skipBrowserRedirect: true,
         },

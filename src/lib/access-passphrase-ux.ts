@@ -101,6 +101,30 @@ export function generateReadablePassphrase(randomInt: (maxExclusive: number) => 
 }
 
 export type PassphraseInviteScope = 'team' | 'event' | 'day';
+export type PassphraseJoinRole = 'member' | 'admin' | 'guest';
+
+export const passphraseJoinRoleLabels: Record<PassphraseJoinRole, string> = {
+  member: '一般者',
+  admin: '管理者',
+  guest: '访客',
+};
+
+export function passphraseRoleDescription(scope: PassphraseInviteScope, role: PassphraseJoinRole): string {
+  if (scope === 'team') {
+    if (role === 'admin') return '加入成为团队管理者，可管理团队资料、成员并创建活动。';
+    if (role === 'guest') return '加入成为团队访客成员，按授权查看并参与团队活动。';
+    return '加入成为正式团队一般成员，可浏览团队活动并在预览页自主加入。';
+  }
+  if (scope === 'event') {
+    if (role === 'admin') return '加入整场活动（管理者），可管理活动日程、地图、任务与成员。';
+    if (role === 'guest') return '加入整场活动（访客），以受限视角查看本场活动进展。';
+    return '加入整场活动（一般者），可执行现场跑摊、记录与结算协作。';
+  }
+  return role === 'guest'
+    ? '仅加入该活动日（访客），以受限视角查看当天现场进展。'
+    : '仅加入该活动日（一般者），可操作当天现场任务与展厅地图。';
+}
+
 export type PassphraseInviteOptions = {
   scope: PassphraseInviteScope;
   passphrase: string;
@@ -108,6 +132,7 @@ export type PassphraseInviteOptions = {
   dayLabel?: string | null;
   joinRoleLabel?: string | null;
   siteUrl?: string | null;
+  directJoinUrl?: string | null;
 };
 
 /** Origin-only URLs gain a trailing `/`; query/hash are dropped; anything unusable falls back to the public entry. */
@@ -133,14 +158,21 @@ const singleLine = (value?: string | null) => (typeof value === 'string' ? value
 export function buildPassphraseInviteText(options: PassphraseInviteOptions): string {
   const { scope } = options;
   const target = singleLine(options.targetName), day = singleLine(options.dayLabel), role = singleLine(options.joinRoleLabel);
+  const directUrl = singleLine(options.directJoinUrl);
+  const sanitizedPassphrase = (options.passphrase ?? '').replace(CONTROL_CHARS_GLOBAL, '').trim();
   const lines = [`【ソクバイ · 即売会オーダーメイド】${inviteScopeTitles[scope]}`];
   if (target) lines.push(`${inviteScopeTargets[scope]}：${target}`);
   if (scope === 'day' && day) lines.push(`日期：${day}`);
-  if (scope !== 'day' && role) lines.push(`加入角色：${role}`);
-  lines.push(`入口网址：${resolveInviteSiteUrl(options.siteUrl)}`);
-  lines.push(`加入方式：登录后在「个人主页 → 凭合言葉加入」选择「${inviteScopeChoices[scope]}」`);
-  const sanitizedPassphrase = (options.passphrase ?? '').replace(CONTROL_CHARS_GLOBAL, '').trim();
-  lines.push(`合言葉：${sanitizedPassphrase}`);
+  if (role && (scope !== 'day' || Boolean(directUrl))) lines.push(`加入角色：${role}`);
+  if (directUrl) {
+    lines.push(`直达链接：${directUrl}`);
+    lines.push(`合言葉：${sanitizedPassphrase}`);
+    lines.push(`加入方式：点击上方直达链接，或登录后在「个人主页 → 凭合言葉加入」选择「${inviteScopeChoices[scope]}」输入合言葉`);
+  } else {
+    lines.push(`入口网址：${resolveInviteSiteUrl(options.siteUrl)}`);
+    lines.push(`加入方式：登录后在「个人主页 → 凭合言葉加入」选择「${inviteScopeChoices[scope]}」`);
+    lines.push(`合言葉：${sanitizedPassphrase}`);
+  }
   return lines.join('\n');
 }
 

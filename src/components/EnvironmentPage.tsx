@@ -30,7 +30,14 @@ import type { TeamEditorTabId } from '../lib/team-editor-flow.ts';
 import { readEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
 import { authorizeWorkspaceSelection, eventRoleLabels, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken } from '../lib/member-operations.ts';
-import type { EventMapLocation } from '../lib/event-maps.ts';
+import { defaultEventMap, loadEventMaps, type EventMapLocation } from '../lib/event-maps.ts';
+import {
+  clearPendingCleanRoute,
+  consumePendingCleanRoute,
+  savePendingCleanRoute,
+  type CleanRoute,
+} from '../lib/clean-routes.ts';
+import { setLocale } from '../i18n/index.ts';
 import { carryActivityHallSelections } from '../lib/activity-locations.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
@@ -57,7 +64,7 @@ import TeamRoutePermissions from './TeamRoutePermissions.tsx';
 import TeamMembersPageHeader from './TeamMembersPageHeader.tsx';
 import { EventDayAccessManager, EventDayReminders, EventDayRoster } from './EventDayAccess.tsx';
 import EventMaps from './EventMaps.tsx';
-import InvitationJoin from './InvitationJoin.tsx';
+import InvitationJoin, { DirectJoinCard } from './InvitationJoin.tsx';
 import LoginPage from './LoginPage.tsx';
 import TeamEventAccessPanel, { ActivityPassphraseSettings } from './AccessPassphrases.tsx';
 import {
@@ -66,6 +73,8 @@ import {
   formatAuthRestoreError,
   formatWorkspaceReadError,
   isAbortError,
+  resolveCleanRouteTarget,
+  type JoinedScopedAccess,
 } from '../lib/access-passphrases.ts';
 import { loadTeamMembers, type TeamMember } from '../lib/team-members.ts';
 import {
@@ -128,6 +137,7 @@ type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; ta
 
 export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
   onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false,
+  cleanRoute = null, onClearCleanRoute,
   workspaceLocation, onOpenWorkspace, teamMapsTeamId, onOpenTeamMaps, onProfile }: {
   client?: SupabaseClient;
   navigationError?: string;
@@ -138,6 +148,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   lastFieldMap: EventMapLocation | null;
   mapWorkspace: boolean;
   managementOnly?: boolean;
+  cleanRoute?: CleanRoute | null;
+  onClearCleanRoute?: () => void;
   onMapWorkspaceChange: (open: boolean) => void;
   taskManagement?: TaskManagementLocation;
   onTaskManagement: (location: TaskManagementLocation) => void;
@@ -149,8 +161,15 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   onProfile: () => void;
 }) {
   const appearance = useAppearance();
-  const [authReturn] = useState(readAuthReturn);
+  const [authReturn] = useState(() => (
+    typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/join/')
+      ? { present: false, declined: false }
+      : readAuthReturn()
+  ));
   const pendingAuthReturn = useRef(authReturn.present);
+  const onClearCleanRouteRef = useRef(onClearCleanRoute);
+  onClearCleanRouteRef.current = onClearCleanRoute;
+  const resolvedCleanWorkspaceRef = useRef<string | null>(null);
   const [client] = useState(() => providedClient ?? getSupabaseClient());
   const accessSettingsDraftCache = useRef(createAccessSettingsDraftCache());
   const [user, setUser] = useState<User | null>(null);
@@ -428,6 +447,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         if (cloudConfig.status === 'configured') {
           try { clearPendingInviteToken(window.sessionStorage, cloudConfig.projectRef); } catch { /* Clear the visible invitation even if storage is unavailable. */ }
         }
+        try { clearPendingCleanRoute(window.sessionStorage); } catch { /* Clear pending clean route on explicit sign-out. */ }
+        onClearCleanRouteRef.current?.();
         setInviteToken(null);
         setInviteNotice('');
         if (setupUserId.current && cloudConfig.status === 'configured') {
@@ -887,13 +908,158 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     </Suspense></RouteErrorBoundary>;
   }
 
+  useEffect(() => {
+    if (cleanRoute?.lang) setLocale(cleanRoute.lang);
+  }, [cleanRoute?.lang]);
+
+  const prepareAuthRedirect = useCallback(() => {
+    if (!cleanRoute) return;
+    try { savePendingCleanRoute(window.sessionStorage, cleanRoute); } catch { /* Best-effort save before OAuth/signup redirect. */ }
+  }, [cleanRoute]);
+
+  const openFieldForEvent = useCallback(async (
+    activeClient: SupabaseClient,
+    teamId: string,
+    eventId: string,
+    preferredDay?: string | null,
+  ) => {
+    const controller = new AbortController();
+    try {
+      const maps = await withFieldRequestDeadline(
+        controller.signal,
+        signal => loadEventMaps(activeClient, teamId, eventId, signal, false, { includeOrder: true }),
+      );
+      if (!mounted.current) return;
+      const dayMatch = preferredDay ? maps.find(item => item.event_day === preferredDay) : undefined;
+      const chosen = dayMatch ?? defaultEventMap(maps);
+      if (chosen) {
+        onEventField({ teamId, eventId, mapId: chosen.id });
+        return;
+      }
+      setMessage('已进入活动，当前尚未发布展厅地图，请先在活动页查看地图。');
+      onOpenWorkspace({ teamId, eventId });
+    } catch {
+      if (!mounted.current) return;
+      onOpenWorkspace({ teamId, eventId });
+    }
+  }, [onEventField, onOpenWorkspace]);
+
+  useEffect(() => {
+    if (!cleanRoute || cleanRoute.kind !== 'workspace' || !user || !client || loading || readError) return;
+    const key = `${user.id}:${cleanRoute.teamKey}:${cleanRoute.eventKey ?? ''}:${cleanRoute.openField ? 'field' : 'ws'}`;
+    if (resolvedCleanWorkspaceRef.current === key) return;
+    resolvedCleanWorkspaceRef.current = key;
+    const controller = new AbortController();
+    const targetRoute = cleanRoute;
+    try { consumePendingCleanRoute(window.sessionStorage); } catch { /* Ignore storage unavailability. */ }
+
+    void resolveCleanRouteTarget(client, user.id, {
+      teamKey: targetRoute.teamKey,
+      eventKey: targetRoute.eventKey,
+      dayKey: null,
+    }, controller.signal).catch(() => {
+      const matchedTeam = teams.find(t => t.id === targetRoute.teamKey || t.slug === targetRoute.teamKey);
+      if (!matchedTeam) return { found: false as const };
+      if (!targetRoute.eventKey) {
+        return {
+          found: true as const,
+          scope: 'team' as const,
+          teamId: matchedTeam.id,
+          teamSlug: matchedTeam.slug ?? null,
+          teamName: matchedTeam.name,
+          eventId: null,
+          eventSlug: null,
+          eventName: null,
+          eventDay: null,
+          dayIndex: null,
+        };
+      }
+      const matchedEvent = events.find(e => e.team_id === matchedTeam.id && (e.id === targetRoute.eventKey || e.slug === targetRoute.eventKey));
+      if (!matchedEvent) return { found: false as const };
+      return {
+        found: true as const,
+        scope: 'event' as const,
+        teamId: matchedTeam.id,
+        teamSlug: matchedTeam.slug ?? null,
+        teamName: matchedTeam.name,
+        eventId: matchedEvent.id,
+        eventSlug: matchedEvent.slug ?? null,
+        eventName: matchedEvent.name,
+        eventDay: null,
+        dayIndex: null,
+      };
+    }).then(async resolved => {
+      if (controller.signal.aborted || verifiedUserId.current !== user.id) return;
+      onClearCleanRouteRef.current?.();
+      if (!resolved.found) {
+        setSelectionMessage('当前账号无法访问该路径，或该链接已失效。');
+        return;
+      }
+      const nextSelection: WorkspaceSelection = { teamId: resolved.teamId, eventId: resolved.eventId };
+      retainedSelection.current = { userId: user.id, value: nextSelection };
+      if (cloudConfig.status === 'configured') {
+        try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, nextSelection); } catch { /* Ignore storage error. */ }
+      }
+      if (targetRoute.openField && resolved.eventId) {
+        await openFieldForEvent(client, resolved.teamId, resolved.eventId, resolved.eventDay);
+        return;
+      }
+      onOpenWorkspace(nextSelection);
+    });
+    return () => controller.abort();
+  }, [cleanRoute, user, client, loading, readError, teams, events, openFieldForEvent, onOpenWorkspace]);
+
+  function dismissCleanJoin() {
+    try { clearPendingCleanRoute(window.sessionStorage); } catch { /* Ignore storage unavailability. */ }
+    onClearCleanRoute?.();
+  }
+
+  async function handleDirectJoined(result: JoinedScopedAccess, options: { redirect?: 'field' }) {
+    if (!user || verifiedUserId.current !== user.id) return;
+    try { clearPendingCleanRoute(window.sessionStorage); } catch { /* Ignore storage unavailability. */ }
+    onClearCleanRoute?.();
+    const value: WorkspaceSelection = { teamId: result.teamId, eventId: result.eventId };
+    retainedSelection.current = { userId: user.id, value };
+    setSelectionMessage('');
+    if (cloudConfig.status === 'configured') {
+      try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
+      catch { setSelectionMessage('加入成功，本次选择有效；下次打开页面时请重新选择。'); }
+    }
+    setMessage(result.eventName ? `已加入${result.eventName}。` : `已加入${result.teamName}。`);
+    setReload(v => v + 1);
+    if (options.redirect === 'field' && result.eventId && client) {
+      await openFieldForEvent(client, result.teamId, result.eventId, result.eventDay);
+      return;
+    }
+    if (result.eventId) {
+      joinedEventDestination.current = { userId: user.id, teamId: result.teamId, eventId: result.eventId };
+      onOpenWorkspace(value);
+    } else {
+      joinedTeamDestination.current = { userId: user.id, teamId: result.teamId };
+      onOpenWorkspace(value);
+    }
+  }
+
   const invitation = <>
     {inviteNotice && <p className="environment-error" role="alert">{inviteNotice}</p>}
+    {cleanRoute?.kind === 'join' && (
+      <DirectJoinCard
+        key={`direct-join:${user?.id ?? 'signed-out'}:${cleanRoute.scope}:${cleanRoute.teamKey}:${cleanRoute.eventKey ?? ''}:${cleanRoute.dayKey ?? ''}`}
+        client={client}
+        userId={user?.id ?? null}
+        route={cleanRoute}
+        defaultDisplayName={user ? accountDisplayName(user) : undefined}
+        onJoined={handleDirectJoined}
+        onDismiss={dismissCleanJoin}
+        onBusyChange={onJoinBusy}
+      />
+    )}
     {client && cloudConfig.status === 'configured' && <InvitationJoin key={user?.id ?? 'signed-out'} client={client} projectRef={cloudConfig.projectRef} userId={user?.id ?? null} token={inviteToken} onJoined={joinedActivity} onDismiss={dismissInvitation} onBusyChange={onJoinBusy} />}
   </>;
   if (!user && (!loading || !setupUserId.current)) {
     return <LoginPage client={client} loading={loading} restoreError={error} notice={message}
-      invitation={invitation} onRetry={() => setReload(value => value + 1)} onDemo={onDemo} />;
+      invitation={invitation} onRetry={() => setReload(value => value + 1)} onDemo={onDemo}
+      onBeforeAuthRedirect={prepareAuthRedirect} />;
   }
 
   const userFormalTeams = formalTeams(teams);
@@ -1719,6 +1885,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               setTeams(current => current.map(row => (row.id === saved.teamId && row.membershipKind !== 'event_guest' ? {
                 ...row,
                 name: saved.teamName,
+                ...(saved.slug !== undefined ? { slug: saved.slug } : {}),
                 shortCode: saved.shortCode,
                 summary: saved.summary,
                 palette: saved.palette,

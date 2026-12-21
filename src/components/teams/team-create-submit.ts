@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { updateTeamSlug } from '../../lib/access-passphrases.ts';
 import { createStandaloneTeam } from '../../lib/activity-lifecycle.ts';
+import { inspectSlugInput, normalizeSlugInput } from '../../lib/clean-routes.ts';
 import { canClearRejectedEventAttempt } from '../../lib/event-attempt.ts';
 import { operationId } from '../../lib/id.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
@@ -7,15 +9,61 @@ import {
   clearTeamAttempt, readTeamAttempt, sameTeamCreateInput, saveTeamAttempt, type TeamCreateAttempt,
 } from '../../lib/team-attempt.ts';
 import {
-  describeTeamEditorError, draftFromTeamProfile, executeTeamCreateWithProfile, toSaveTeamProfileInput, type TeamEditorDraft,
+  describeTeamEditorError, draftFromTeamProfile, executeTeamCreateWithProfile,
+  isTeamProfileFieldsDirty, isTeamSlugDirty, toSaveTeamProfileInput, type TeamEditorDraft,
 } from '../../lib/team-editor-flow.ts';
-import { saveTeamProfile, validateTeamProfileDraft } from '../../lib/team-profile.ts';
+import { saveTeamProfile, validateTeamProfileDraft, type TeamProfile } from '../../lib/team-profile.ts';
 
 /** Placeholder id used only to validate a create-mode profile draft before the team exists. */
 const VALIDATION_TEAM_ID = '00000000-0000-4000-8000-000000000000';
 
+export function isTeamSlugDraftValid(slug: string): boolean {
+  const status = inspectSlugInput(slug).status;
+  return status === 'empty' || status === 'valid';
+}
+
 export function isCreateProfileDraftValid(draft: TeamEditorDraft): boolean {
-  return validateTeamProfileDraft(toSaveTeamProfileInput(draft, VALIDATION_TEAM_ID, 0, false)).ok;
+  return isTeamSlugDraftValid(draft.slug)
+    && validateTeamProfileDraft(toSaveTeamProfileInput(draft, VALIDATION_TEAM_ID, 0, false)).ok;
+}
+
+export type TeamEditSaveOutcome =
+  | { ok: true; profile: TeamProfile }
+  | { ok: false; profile?: TeamProfile; error: unknown; stage: 'profile' | 'slug' };
+
+export async function submitTeamEdit(options: {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  profile: TeamProfile;
+  draft: TeamEditorDraft;
+  baseline: TeamEditorDraft;
+  signal: AbortSignal;
+}): Promise<TeamEditSaveOutcome> {
+  const { client, userId, teamId, draft, baseline, signal } = options;
+  let current = options.profile;
+  const profileDirty = isTeamProfileFieldsDirty(draft, baseline);
+  const slugDirty = isTeamSlugDirty(draft, baseline);
+
+  if (profileDirty) {
+    try {
+      const input = toSaveTeamProfileInput(draft, teamId, current.revision, draft.name.trim() !== current.teamName);
+      const saved = await saveTeamProfile(client, userId, input, signal);
+      current = { ...saved.profile, ...(saved.profile.slug !== undefined ? {} : current.slug !== undefined ? { slug: current.slug } : {}) };
+    } catch (error) {
+      return { ok: false, error, stage: 'profile' };
+    }
+  }
+  if (slugDirty) {
+    try {
+      const nextSlug = normalizeSlugInput(draft.slug) || null;
+      const updated = await updateTeamSlug(client, userId, teamId, nextSlug, signal);
+      current = { ...current, slug: updated.slug };
+    } catch (error) {
+      return { ok: false, ...(profileDirty ? { profile: current } : {}), error, stage: 'slug' };
+    }
+  }
+  return { ok: true, profile: current };
 }
 
 /** Reads the unverified team-create attempt persisted in sessionStorage (same key as the legacy panel). */
@@ -107,17 +155,33 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
     };
   }
   const done = { kind: 'done' as const, teamId: result.teamId, duplicate: result.duplicate, profileSaved: result.profileSaved };
-  if (!bannerFile) return done;
-  // Rebase on the saved profile (remote paths, next revision) so icon / gallery files are not uploaded twice.
-  const saved = result.profile;
-  const base = saved ? draftFromTeamProfile(saved) : core;
-  try {
-    await saveTeamProfile(client, userId, toSaveTeamProfileInput(
-      { ...base, bannerFile, bannerPath: null, bannerCrop: draft.bannerCrop }, result.teamId, saved ? saved.revision : 0, false,
-    ), signal);
-    return { ...done, profileSaved: true };
-  } catch (cause) {
-    const reason = describeTeamEditorError(cause, '网络中断').replace(/[。.\s]+$/u, '');
-    return { ...done, bannerError: `团队已创建，横幅保存失败（${reason}），可稍后在「编辑团队 · 双比例横幅」中重试。` };
+  const followUpErrors: string[] = [];
+  const requestedSlug = normalizeSlugInput(draft.slug);
+  if (requestedSlug) {
+    try {
+      await updateTeamSlug(client, userId, result.teamId, requestedSlug, signal);
+    } catch (cause) {
+      const reason = describeTeamEditorError(cause, '短路径暂未保存').replace(/[。.\s]+$/u, '');
+      followUpErrors.push(`短路径设置失败（${reason}），可稍后在「编辑团队 · 基本资料」中修改`);
+    }
   }
+  let profileSaved = result.profileSaved;
+  if (bannerFile) {
+    // Rebase on the saved profile (remote paths, next revision) so icon / gallery files are not uploaded twice.
+    const saved = result.profile;
+    const base = saved ? draftFromTeamProfile(saved) : core;
+    try {
+      await saveTeamProfile(client, userId, toSaveTeamProfileInput(
+        { ...base, bannerFile, bannerPath: null, bannerCrop: draft.bannerCrop }, result.teamId, saved ? saved.revision : 0, false,
+      ), signal);
+      profileSaved = true;
+    } catch (cause) {
+      const reason = describeTeamEditorError(cause, '网络中断').replace(/[。.\s]+$/u, '');
+      followUpErrors.push(`横幅保存失败（${reason}），可稍后在「编辑团队 · 双比例横幅」中重试`);
+    }
+  }
+  if (followUpErrors.length > 0) {
+    return { ...done, profileSaved, bannerError: `团队已创建，但${followUpErrors.join('；')}。` };
+  }
+  return { ...done, profileSaved };
 }
