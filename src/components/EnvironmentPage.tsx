@@ -1232,6 +1232,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             client={client}
             userId={user.id}
             teamId={team.id}
+            teamName={team.name}
             eventId={activity.id}
             eventName={activity.name}
             leaveGuard={taskLeaveGuard}

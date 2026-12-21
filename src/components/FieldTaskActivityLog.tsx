@@ -10,8 +10,9 @@ import {
 } from '../lib/field-task-activity-log.ts';
 import {
   activityFilterOptions, classifyActivityEntry, formatJstTimeParts, formatLoadedCount, formatRemovedPurchaseAudit,
-  formatTaskLocation, getActivityActionLabel, getActorInitial, getTaskMetaBadges, getTaskResultTone, groupEntriesByJstDate,
-  summarizeEntryTasks, type ActivityCategory, type TaskMetaBadgeKey,
+  formatTaskLocation, getActivityActionLabel, getActorInitial, getTaskMetaBadges, getTaskResultTone,
+  groupBatchActivityEntries, groupEntriesByJstDate, summarizeEntryTasks,
+  type ActivityCategory, type ActivityTimelineItem, type TaskMetaBadgeKey,
 } from '../lib/field-task-activity-log-view.ts';
 import './field-task-activity-log.css';
 
@@ -43,7 +44,7 @@ function categoryIcon(category: ActivityCategory, kind: TaskActivityKind): Lucid
   return (category === 'field' && fieldKindIcons[kind]) || categoryIcons[category];
 }
 
-function TaskActivityTaskRow({ task, onTask }: { task: TaskActivitySubject; onTask?: (taskId: string) => void }) {
+function TaskActivityTaskRow({ task, actionBadge, onTask }: { task: TaskActivitySubject; actionBadge?: string; onTask?: (taskId: string) => void }) {
   const title = task.taskLabel?.trim() || '任务';
   const taskId = task.taskId;
   const location = formatTaskLocation(task);
@@ -57,6 +58,7 @@ function TaskActivityTaskRow({ task, onTask }: { task: TaskActivitySubject; onTa
         <span className="fal-task-text">{title}</span>
         <ArrowUpRight size={13} aria-hidden="true" className="fal-task-link-icon" />
       </button> : <strong className="fal-task-name">{title}</strong>}
+      {actionBadge && <span className="fal-meta" data-tone="neutral">{actionBadge}</span>}
       {result && <span className="fal-result" data-tone={result.tone}>{result.label}</span>}
     </div>
     {(location.display || badges.length > 0) && <div className="fal-task-meta">
@@ -122,6 +124,53 @@ function TaskActivityTimelineEntry({ entry, onTask }: { entry: TaskActivityEntry
         {expanded
           ? <><ChevronUp size={14} aria-hidden="true" />收起明细</>
           : <><ChevronDown size={14} aria-hidden="true" />展开其余 {summary.hiddenLoadedCount} 项（共 {entry.tasks.length} 项）</>}
+      </button>}
+      {summary.unloadedCount > 0 && <p className="fal-batch-more">
+        <Layers size={13} aria-hidden="true" />另有 {summary.unloadedCount} 项未展开明细
+      </p>}
+    </div>
+  </li>;
+}
+
+function TaskActivityBatchEntry({ batch, onTask }: { batch: Extract<ActivityTimelineItem, { kind: 'batch' }>; onTask?: (taskId: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const time = formatJstTimeParts(batch.occurredAt);
+  const summary = summarizeEntryTasks({ tasks: batch.tasks, taskCount: batch.totalTaskCount }, expanded, 2, 2);
+  const parts: string[] = [];
+  if (batch.addedCount > 0) parts.push(`新增 ${batch.addedCount}`);
+  if (batch.updatedCount > 0) parts.push(`更新 ${batch.updatedCount}`);
+  if (batch.removedCount > 0) parts.push(`移除 ${batch.removedCount}`);
+  const summaryText = parts.length ? parts.join(' · ') : `共 ${batch.totalTaskCount} 项`;
+  const hasRemoval = batch.removedCount > 0;
+  const pureRemoval = hasRemoval && batch.addedCount === 0 && batch.updatedCount === 0;
+  const tone = pureRemoval ? 'danger' : hasRemoval ? 'warn' : 'accent';
+  return <li className="fal-entry" data-category={pureRemoval ? 'removed' : 'demand'} data-destructive={hasRemoval || undefined}>
+    <span className="fal-rail" aria-hidden="true">
+      <span className="fal-node" data-tone={tone} aria-hidden="true" />
+    </span>
+    <time className="fal-time" dateTime={batch.occurredAt} title={time.fullText}>{time.timeText}</time>
+    <div className="fal-card">
+      <div className="fal-head">
+        <span className="fal-avatar" aria-hidden="true">{getActorInitial(batch.actorName)}</span>
+        <p className="fal-who">
+          <strong className="fal-actor">{batch.actorName}</strong>
+          <span className="fal-action">{pureRemoval ? `批量删除任务（${summaryText}）` : `批量导入／变更（${summaryText}）`}</span>
+        </p>
+        <span className="fal-badge" data-tone={tone}>
+          {pureRemoval ? <Trash2 size={12} aria-hidden="true" /> : <Layers size={12} aria-hidden="true" />}批量 {batch.totalTaskCount} 项
+        </span>
+      </div>
+      {summary.visibleTasks.length > 0 && <ul id={listId} className="fal-tasks">
+        {summary.visibleTasks.map((task, index) =>
+          <TaskActivityTaskRow key={`${task.taskId ?? task.taskLabel ?? '任务'}:${index}`} task={task}
+            actionBadge={task.actionLabel} onTask={onTask} />)}
+      </ul>}
+      {summary.isCollapsible && <button type="button" className="fal-toggle" aria-expanded={expanded} aria-controls={listId}
+        onClick={() => setExpanded(value => !value)}>
+        {expanded
+          ? <><ChevronUp size={14} aria-hidden="true" />收起批量明细</>
+          : <><ChevronDown size={14} aria-hidden="true" />展开其余 {summary.hiddenLoadedCount} 项明细（共 {batch.tasks.length} 项）</>}
       </button>}
       {summary.unloadedCount > 0 && <p className="fal-batch-more">
         <Layers size={13} aria-hidden="true" />另有 {summary.unloadedCount} 项未展开明细
@@ -251,7 +300,10 @@ function TaskActivityLogContent({ assignmentEnabled = true, client, userId, team
             <span className="fal-day-count">{group.entries.length} 条</span>
           </div>
           <ol className="fal-entries">
-            {group.entries.map(entry => <TaskActivityTimelineEntry entry={entry} key={entry.revision} onTask={onTask} />)}
+            {groupBatchActivityEntries(group.entries).map(item =>
+              item.kind === 'batch'
+                ? <TaskActivityBatchEntry batch={item} key={item.key} onTask={onTask} />
+                : <TaskActivityTimelineEntry entry={item.entry} key={item.entry.revision} onTask={onTask} />)}
           </ol>
         </div>;
       })}

@@ -346,6 +346,112 @@ export function summarizeEntryTasks<T>(entry: { tasks: readonly T[]; taskCount: 
 }
 
 /* --------------------------------------------------------------------------
+   Batch burst folding (consecutive same-actor import / bulk writes)
+   -------------------------------------------------------------------------- */
+
+const BATCH_FOLDABLE_COMMANDS: ReadonlySet<string> = new Set([
+  'commit_demand_import',
+  'task_entry_add',
+  'task_booth_edit',
+  'field_task_remove',
+]);
+
+export const DEFAULT_BATCH_FOLD_WINDOW_MS = 20_000;
+
+export type ActivityTimelineItem =
+  | { kind: 'single'; entry: TaskActivityEntry }
+  | {
+      kind: 'batch';
+      key: string;
+      occurredAt: string;
+      actorName: string;
+      entries: readonly TaskActivityEntry[];
+      tasks: readonly (TaskActivitySubject & { actionLabel: string; command: string })[];
+      totalTaskCount: number;
+      addedCount: number;
+      updatedCount: number;
+      removedCount: number;
+    };
+
+/**
+ * Folds consecutive same-actor batch demand/removal writes occurring within `windowMs`
+ * (e.g., an Excel batch import/sync) into one collapsible timeline card with per-item detail.
+ */
+export function groupBatchActivityEntries(
+  entries: readonly TaskActivityEntry[],
+  windowMs = DEFAULT_BATCH_FOLD_WINDOW_MS,
+): ActivityTimelineItem[] {
+  const result: ActivityTimelineItem[] = [];
+  let i = 0;
+  while (i < entries.length) {
+    const first = entries[i];
+    if (!BATCH_FOLDABLE_COMMANDS.has(first.command)) {
+      result.push({ kind: 'single', entry: first });
+      i += 1;
+      continue;
+    }
+
+    const firstEpoch = Date.parse(first.occurredAt);
+    const firstDateKey = formatJstTimeParts(first.occurredAt).dateKey;
+    const run: TaskActivityEntry[] = [first];
+    let prevEpoch = firstEpoch;
+    let j = i + 1;
+
+    while (j < entries.length) {
+      const next = entries[j];
+      if (!BATCH_FOLDABLE_COMMANDS.has(next.command) || next.actorName !== first.actorName) break;
+      const nextEpoch = Date.parse(next.occurredAt);
+      const nextDateKey = formatJstTimeParts(next.occurredAt).dateKey;
+      if (nextDateKey !== firstDateKey) break;
+      if (Number.isFinite(prevEpoch) && Number.isFinite(nextEpoch) && Math.abs(prevEpoch - nextEpoch) > windowMs) break;
+      run.push(next);
+      prevEpoch = nextEpoch;
+      j += 1;
+    }
+
+    if (run.length < 2) {
+      result.push({ kind: 'single', entry: first });
+      i += 1;
+      continue;
+    }
+
+    let addedCount = 0;
+    let updatedCount = 0;
+    let removedCount = 0;
+    let totalTaskCount = 0;
+    const mergedTasks: (TaskActivitySubject & { actionLabel: string; command: string })[] = [];
+
+    for (const item of run) {
+      const count = isCount(item.taskCount) ? Math.max(Math.floor(item.taskCount), item.tasks.length) : item.tasks.length;
+      totalTaskCount += count;
+      if (item.command === 'task_entry_add' || item.command === 'commit_demand_import') addedCount += count;
+      else if (item.command === 'field_task_remove') removedCount += count;
+      else updatedCount += count;
+
+      const actionLabel = getActivityActionLabel(item);
+      for (const task of item.tasks) {
+        mergedTasks.push({ ...task, actionLabel, command: item.command });
+      }
+    }
+
+    result.push({
+      kind: 'batch',
+      key: `batch:${run[0].revision}:${run[run.length - 1].revision}`,
+      occurredAt: run[0].occurredAt,
+      actorName: first.actorName,
+      entries: run,
+      tasks: mergedTasks,
+      totalTaskCount,
+      addedCount,
+      updatedCount,
+      removedCount,
+    });
+    i = j;
+  }
+  return result;
+}
+
+/* --------------------------------------------------------------------------
    Actor avatar
    -------------------------------------------------------------------------- */
 

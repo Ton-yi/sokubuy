@@ -2083,6 +2083,13 @@ export function createRehearsalSupabaseClient(options?: {
         return { data: clone(receipt), error: null };
       }
 
+      case 'get_event_days': {
+        return {
+          data: { days: [...meta.eventDays], revision: String(state.revision) },
+          error: null,
+        };
+      }
+
       case 'get_event_day_roster': {
         return {
           data: meta.roster.map(m => ({
@@ -3352,6 +3359,12 @@ export function createRehearsalSupabaseClient(options?: {
         }
         const source = state.tasks.find(t => t.eventBoothId === command.boothId);
         bumpFieldData('task_booth_edit');
+        if (updatedTaskIds.length) {
+          appendActivity('task_booth_edit', 'location', updatedTaskIds.map(id => {
+            const edited = state.tasks.find(t => t.taskId === id);
+            return { taskId: id, taskLabel: edited?.itemName || '纯摊位任务', boothCode: edited?.boothCode, eventDay: edited?.eventDay ?? undefined };
+          }));
+        }
         return finishBoothWrite({ revision: String(state.revision), taskIds: updatedTaskIds,
           ...(source && syncBoothDays(source, command.syncBoothToEventDays)) });
       }
@@ -3375,9 +3388,13 @@ export function createRehearsalSupabaseClient(options?: {
         if (!command) return { data: null, error: { code: '22023', message: 'Missing location command.' } };
         const ids = new Set(command.items.map(i => i.taskId));
         if (command.type === 'remove' || command.type === 'relocate' || command.boothCode) retainBoothMetadata(ids);
+        const removedSnapshots = command.type === 'remove'
+          ? state.tasks.filter(t => ids.has(t.taskId)).map(t => ({ taskId: t.taskId, taskLabel: t.itemName || '纯摊位任务', boothCode: t.boothCode, eventDay: t.eventDay ?? undefined }))
+          : [];
         if (command.type === 'remove') {
           state.tasks = state.tasks.filter(t => !ids.has(t.taskId));
           state.taskStates = state.taskStates.filter(s => !ids.has(s.taskId));
+          if (removedSnapshots.length) appendActivity('field_task_remove', 'removed', removedSnapshots);
         } else {
           if (command.product?.itemName !== undefined && !command.product.itemName.trim()
             && state.eventPreferences?.requireTaskProducts !== false

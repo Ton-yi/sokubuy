@@ -4,8 +4,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeft, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck, Link2, Lock,
-  Plus, ReceiptText, RotateCw, Sparkles, TriangleAlert, UserRound, X,
+  ArrowLeft, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck,
+  FileSpreadsheet, FileUp, Link2, Lock, Plus, ReceiptText, RotateCw, Sparkles, TriangleAlert, UserRound, X,
 } from 'lucide-react';
 import { createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges } from '../lib/booth-management.ts';
 import { taskBoothPhoto } from '../lib/field-task-images.ts';
@@ -65,10 +65,12 @@ import './task-management.css';
 import './task-management-mobile.css';
 
 const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
+const ExcelIoModals = lazy(() => import('./excel-io/ExcelIoModals.tsx'));
 
 export type TaskManagementLeaveGuard = (label: string, proceed: () => void) => void;
 type Props = TaskManagementScope & {
   eventName: string;
+  teamName?: string;
   leaveGuard?: Ref<TaskManagementLeaveGuard>;
   onBack?: () => void;
   controlledPage?: TaskManagementSubPage;
@@ -81,7 +83,7 @@ type Props = TaskManagementScope & {
 };
 
 function ManagementWorkspace({
-  client, teamId, eventId, userId, eventName, onBack, leaveGuard,
+  client, teamId, eventId, userId, eventName, teamName, onBack, leaveGuard,
   controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, embedded = false,
 }: Props) {
   const scope = { client, teamId, eventId, userId };
@@ -138,6 +140,7 @@ function ManagementWorkspace({
   const liveEntryTargetRef = useRef<EntryTarget>({});
   const handleEntryTargetChange = useCallback((target: EntryTarget) => { liveEntryTargetRef.current = target; }, []);
   const [itemEditorKey, setItemEditorKey] = useState(0);
+  const [excelModal, setExcelModal] = useState<'export' | 'import' | null>(null);
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
   const callbacks = useRef({ onPageChange, onDayChange, onDaysLoaded });
@@ -607,6 +610,7 @@ function ManagementWorkspace({
       const hasOpenOverlay = Boolean(
         deleteIds
         || quickConfirmOpen
+        || excelModal
         || document.querySelector('dialog[open], [role="dialog"][data-open], [role="alertdialog"]'),
       );
       if (!shouldTriggerAddTaskHotkey({
@@ -628,7 +632,7 @@ function ManagementWorkspace({
     }
     window.addEventListener('keydown', handleHotkey);
     return () => window.removeEventListener('keydown', handleHotkey);
-  }, [authorized, page, isMobile, canAdd, deleteIds, quickConfirmOpen]);
+  }, [authorized, page, isMobile, canAdd, deleteIds, quickConfirmOpen, excelModal]);
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (renderedEditor === 'add' && catalog) {
@@ -834,6 +838,15 @@ function ManagementWorkspace({
           {onOpenPortalLinks && <Button variant="secondary" size="sm" scene={viewport.scene} aria-label="客户分享" title="客户分享" onClick={requestOpenPortalLinks}>
             <Link2 size={15} aria-hidden="true" /><span>客户分享</span>
           </Button>}
+          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-excel-btn"
+            aria-label="Excel 导出与模板" title="Excel 空白模板与筛选导出" onClick={() => setExcelModal('export')}>
+            <FileSpreadsheet size={15} aria-hidden="true" /><span>Excel 导出</span>
+          </Button>
+          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-excel-btn"
+            aria-label="Excel 导入" title={writable ? '导入 Excel（.xlsx / .zip）并预检冲突' : '当前无法写入任务'}
+            disabled={!writable || !catalog} onClick={() => setExcelModal('import')}>
+            <FileUp size={15} aria-hidden="true" /><span>Excel 导入</span>
+          </Button>
           <Button variant={review ? 'tonal' : 'secondary'} size="sm" scene={viewport.scene} disabled={!review && !tasks.length}
             onClick={toggleReview} aria-pressed={Boolean(review)} title={review ? '退出核对，保留进度' : '进入核对模式'}>
             <ClipboardCheck size={15} aria-hidden="true" />
@@ -1111,6 +1124,40 @@ function ManagementWorkspace({
         }}
         onConfirm={handleQuickConfirmApply}
       />
+    )}
+    {authorized && excelModal && (
+      <RouteErrorBoundary variant="panel" resetKey={`excel-${excelModal}`}>
+        <Suspense fallback={null}>
+          <ExcelIoModals
+            modal={excelModal}
+            onClose={() => setExcelModal(null)}
+            scene={viewport.scene}
+            isMobile={isMobile}
+            scope={scope}
+            eventName={eventName}
+            teamName={teamName}
+            days={days}
+            allTasks={tasks}
+            filteredTasks={displayed}
+            hasActiveFilters={list.hasActiveFilters}
+            catalog={catalog}
+            assignmentEnabled={assignmentEnabled}
+            requireTaskProducts={requireTaskProducts}
+            priorityMode={priorityMode}
+            lockedDays={lockedDates}
+            baselineRevision={data.snapshot.revision}
+            onImportCommitted={async result => {
+              const parts: string[] = [];
+              if (result.addedCount > 0) parts.push(`新增 ${result.addedCount} 项`);
+              if (result.updatedCount > 0) parts.push(`更新 ${result.updatedCount} 项`);
+              if (result.deletedCount > 0) parts.push(`移除 ${result.deletedCount} 项`);
+              if (parts.length) setNotice(`Excel 导入已完成：${parts.join('，')}。`);
+              setMetadataAttempt(value => value + 1);
+              await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
+            }}
+          />
+        </Suspense>
+      </RouteErrorBoundary>
     )}
   </section>;
 }
