@@ -1,6 +1,6 @@
 import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
 import { isConflictCode } from './conflict-code.ts';
-import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
+import { decodeEventPriorityMode, decodeResolvedPriorityDisplayStyle, type EventPriorityMode, type ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   cloneDualAspectBannerCrop,
@@ -90,7 +90,7 @@ export type ResolvedCleanRouteTarget =
 export type UpdateTeamSlugResult = { teamId: string; slug: string | null };
 export type UpdateEventSlugResult = { teamId: string; eventId: string; slug: string | null };
 export type AccessTeamSpace = Partial<TeamProfileSummary> & { id: string; name: string; slug?: string | null; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
-export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; slug?: string | null; teamSlug?: string | null; role: EventRole; teamRole: TeamRole;
+export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: EventPriorityMode; priorityDisplayStyle?: ResolvedPriorityDisplayStyle; id: string; teamId: string; name: string; teamName: string; slug?: string | null; teamSlug?: string | null; role: EventRole; teamRole: TeamRole;
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null;
@@ -581,7 +581,9 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
       ...(row.venueNames !== undefined ? { venueNames: [...(row.venueNames as string[])] } : {}),
       ...(row.hallCount !== undefined ? { hallCount: row.hallCount as number } : {}),
       ...(row.taskCount !== undefined ? { taskCount: row.taskCount as number } : {}),
-      ...readEventPreferences(row), priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status,
+      ...readEventPreferences(row), priorityMode: decodeEventPriorityMode(row.priorityMode),
+      ...(row.priorityDisplayStyle !== undefined ? { priorityDisplayStyle: decodeResolvedPriorityDisplayStyle(row.priorityDisplayStyle) } : {}),
+      status: row.status,
       ...(row.storedStatus !== undefined ? { storedStatus: row.storedStatus as string } : {}),
       startsAt: row.startsAt as string | null,
       ...(row.effectiveStartsAt !== undefined ? { effectiveStartsAt: row.effectiveStartsAt as string | null } : {}),

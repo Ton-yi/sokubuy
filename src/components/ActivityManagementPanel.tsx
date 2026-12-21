@@ -47,10 +47,11 @@ import {
 import {
   EVENT_PRIORITY_MODE_DESCRIPTIONS,
   EVENT_PRIORITY_MODE_LABELS,
-  PRIORITY_SHORT_LABELS,
   allowedPrioritiesForEventMode,
+  resolvePriorityDisplayTier,
   type DemandPriority,
   type EventPriorityMode,
+  type ResolvedPriorityDisplayStyle,
 } from '../domain/priority.ts';
 // Import from the focused sub-modules (not the `customer-portal.ts` barrel) so this panel's chunk
 // never statically pulls in the anonymous portal, media and chat runtime.
@@ -90,6 +91,8 @@ import {
 } from '../lib/event-banner.ts';
 import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../lib/event-official-url.ts';
 import { EventBannerArt, EventBannerEditor } from './EventBannerCropDialog.tsx';
+import EventSlugField from './EventSlugField.tsx';
+import { EventPriorityStyleSelector } from './PriorityStyleManager.tsx';
 import './activity-management.css';
 
 const FIELD_MODES: readonly CustomerPortalFieldMode[] = ['hidden', 'optional', 'required'];
@@ -110,12 +113,15 @@ export interface ActivitySettingsPanelProps {
   event: Partial<EventPreferences> & {
     id: string;
     name: string;
+    slug?: string | null;
+    teamSlug?: string | null;
     status: string;
     storedStatus?: ActivityStatus;
     startsAt: string | null;
     effectiveStartsAt?: string | null;
     effectiveEndsAt?: string | null;
     priorityMode?: EventPriorityMode;
+    priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
     canManage: boolean;
     canManageLifecycle?: boolean;
     recordCounts?: ActivityRecordCounts;
@@ -137,6 +143,7 @@ export interface ActivityManagementModalProps {
   client: SupabaseClient;
   userId: string;
   teamId: string;
+  teamSlug?: string | null | undefined;
   event: TeamActivityEntry | null;
   /** Signed URL of the event banner, when one is stored and already signed. */
   bannerUrl?: string | null | undefined;
@@ -572,6 +579,31 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
           <p className="activity-panel-help">{EVENT_PRIORITY_MODE_DESCRIPTIONS[priorityMode]}</p>
         </div>
       </div>
+
+      <EventSlugField
+        client={client}
+        userId={userId}
+        teamId={teamId}
+        eventId={event.id}
+        slug={event.slug}
+        teamSlug={event.teamSlug}
+        disabled={controlsDisabled}
+        onSaved={() => (onPartialUpdated ?? onUpdated)()}
+        onBusyChange={onBusy}
+      />
+
+      {event.canManage && (
+        <EventPriorityStyleSelector
+          client={client}
+          userId={userId}
+          teamId={teamId}
+          eventId={event.id}
+          priorityMode={priorityMode}
+          value={event.priorityDisplayStyle}
+          disabled={disabled || saving}
+          onUpdated={() => (onPartialUpdated ?? onUpdated)()}
+        />
+      )}
 
       <EventPreferenceSwitches preferences={preferences} disabled={disabled || saving || !event.canManage}
         onToggle={key => void togglePreference(key)} />
@@ -1098,7 +1130,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
             <div className="activity-flat-head">
               <span className="activity-row-text">
                 <strong className="activity-flat-title" id={`${baseId}-g3`}>客户端表单字段与优先级控权</strong>
-                <small>{summarizePortalPriority(priorityMode, policy)}</small>
+                <small>{summarizePortalPriority(priorityMode, policy, event.priorityDisplayStyle)}</small>
               </span>
               <label className="activity-switch-inline">
                 <span>展开自定义字段</span>
@@ -1138,7 +1170,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
                         return (
                           <button type="button" key={tier} className="activity-priority-pill" aria-pressed={active}
                             onClick={() => togglePriorityTier(tier)}>
-                            {PRIORITY_SHORT_LABELS[tier]}
+                            {resolvePriorityDisplayTier(tier, priorityMode, event.priorityDisplayStyle).label}
                           </button>
                         );
                       })}
@@ -1347,6 +1379,7 @@ type ActivityManagementTabsProps = {
   client: SupabaseClient;
   userId: string;
   teamId: string;
+  teamSlug?: string | null | undefined;
   event: TeamActivityEntry;
   bannerUrl?: string | null | undefined;
   disabled?: boolean;
@@ -1361,10 +1394,12 @@ type ActivityManagementTabsProps = {
   className?: string;
 };
 
-function toSectionEvent(event: TeamActivityEntry): ActivitySettingsPanelProps['event'] {
+function toSectionEvent(event: TeamActivityEntry, teamSlug?: string | null): ActivitySettingsPanelProps['event'] {
   return {
     id: event.id,
     name: event.name,
+    ...(event.slug !== undefined ? { slug: event.slug } : {}),
+    ...(teamSlug !== undefined ? { teamSlug } : {}),
     status: event.status,
     ...(event.storedStatus !== undefined ? { storedStatus: event.storedStatus } : {}),
     startsAt: event.startsAt,
@@ -1372,6 +1407,7 @@ function toSectionEvent(event: TeamActivityEntry): ActivitySettingsPanelProps['e
     ...(event.effectiveEndsAt !== undefined ? { effectiveEndsAt: event.effectiveEndsAt } : {}),
     ...readEventPreferences(event),
     ...(event.priorityMode !== undefined ? { priorityMode: event.priorityMode } : {}),
+    ...(event.priorityDisplayStyle !== undefined ? { priorityDisplayStyle: event.priorityDisplayStyle } : {}),
     canManage: event.canManage,
     ...(event.canManageLifecycle !== undefined ? { canManageLifecycle: event.canManageLifecycle } : {}),
     ...(event.recordCounts !== undefined ? { recordCounts: event.recordCounts } : {}),
@@ -1387,7 +1423,7 @@ function toSectionEvent(event: TeamActivityEntry): ActivitySettingsPanelProps['e
  * reset the selected tab when the activity changes.
  */
 export function ActivityManagementTabs({
-  client, userId, teamId, event, bannerUrl, disabled = false,
+  client, userId, teamId, teamSlug, event, bannerUrl, disabled = false,
   onUpdated, onBannerChanged, onDeleted, onEnterEvent, onOpenPortalLinks, onBusyChange, className,
 }: ActivityManagementTabsProps) {
   const [tab, setTab] = useState<ActivityModalTab>('overview');
@@ -1395,7 +1431,7 @@ export function ActivityManagementTabs({
   const notifyBusy = (busy: boolean) => { onBusyChange?.(busy); };
   const canManage = event.canManage;
   const canManageLifecycle = event.canManageLifecycle ?? event.canManage;
-  const sectionEvent = toSectionEvent(event);
+  const sectionEvent = toSectionEvent(event, teamSlug);
 
   return (
     // All panels stay mounted (keepMounted) so schedule / sharing data loads once, and the
@@ -1499,7 +1535,7 @@ export function ActivityManagementPane({ onEnterEvent, enterLabel = '进入活�
 }
 
 export function ActivityManagementModal({
-  open, onOpenChange, client, userId, teamId, event, bannerUrl, disabled = false,
+  open, onOpenChange, client, userId, teamId, teamSlug, event, bannerUrl, disabled = false,
   onUpdated, onBannerChanged, onDeleted, onOpenEvent, onBusyChange,
 }: ActivityManagementModalProps) {
   const openEvent = event && onOpenEvent ? () => onOpenEvent(event.id) : undefined;
@@ -1531,7 +1567,7 @@ export function ActivityManagementModal({
                 </div>
               </div>
             </DialogCompactHeader>
-            <ActivityManagementTabs key={event.id} client={client} userId={userId} teamId={teamId} event={event}
+            <ActivityManagementTabs key={event.id} client={client} userId={userId} teamId={teamId} teamSlug={teamSlug} event={event}
               bannerUrl={bannerUrl} disabled={disabled}
               onUpdated={onUpdated} onBannerChanged={onBannerChanged} onDeleted={onDeleted}
               onEnterEvent={openEvent} onOpenPortalLinks={openEvent} onBusyChange={onBusyChange} />

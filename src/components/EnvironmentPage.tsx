@@ -133,6 +133,7 @@ const PersonalEventsDirectory = lazy(() => import('./directory/PersonalEventsDir
 // D2 team create / edit drawer (profile, gallery, dual-ratio banner and the shared passphrase draft cache).
 const TeamEditorDrawer = lazy(() => import('./teams/TeamEditorDrawer.tsx'));
 const FieldChatRoomManagerModal = lazy(() => import('./FieldChatRoomManagerModal.tsx'));
+const TeamPriorityStyleManager = lazy(() => import('./PriorityStyleManager.tsx').then(m => ({ default: m.TeamPriorityStyleManager })));
 type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; tab?: TeamEditorTabId | undefined };
 
 export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
@@ -1436,6 +1437,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             teamName={team.name}
             eventId={activity.id}
             eventName={activity.name}
+            priorityDisplayStyle={activity.priorityDisplayStyle}
             leaveGuard={taskLeaveGuard}
             embedded
             controlledPage={taskManagement.tab ?? 'tasks'}
@@ -1734,6 +1736,21 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       {teamPage && teamSection === 'members' && canCreateEvent && <TeamRoutePermissions key={`route-perms:${user.id}:${selectedTeam.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id}
         disabled={busy && !routePermsBusy} onAccessChange={refreshWorkspace} onBusyChange={onRoutePermsBusy} />}
+      {teamPage && teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
+        <RouteErrorBoundary variant="panel" resetKey={`priority-styles:${user.id}:${selectedTeam.id}`}>
+          <Suspense fallback={<p className="environment-loading" role="status">正在载入优先级样式库…</p>}>
+            <TeamPriorityStyleManager
+              key={`priority-styles:${user.id}:${selectedTeam.id}`}
+              client={client}
+              userId={user.id}
+              teamId={selectedTeam.id}
+              canManage={canCreateEvent}
+              disabled={busy}
+              onStylesChanged={refreshWorkspace}
+            />
+          </Suspense>
+        </RouteErrorBoundary>
+      )}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'members' && <ActivityPassphraseSettings key={`event-access:${user.id}:${selectedEvent.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name}
         disabled={busy && !accessBusy} draftCache={accessSettingsDraftCache.current} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
@@ -1745,6 +1762,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             scope={{ client, teamId: selectedTeam.id, eventId: selectedEvent.id, userId: user.id }}
             eventName={selectedEvent.name}
             eventPriorityMode={selectedEvent.priorityMode ?? 'three_tier'}
+            eventPriorityDisplayStyle={selectedEvent.priorityDisplayStyle}
             eventStatus={selectedEvent.status}
             onOpenTasks={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' })}
             onOpenReconciliation={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'reconciliation' })}
@@ -1762,6 +1780,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             event={{
               id: selectedEvent.id,
               name: selectedEvent.name,
+              ...(selectedEvent.slug !== undefined ? { slug: selectedEvent.slug } : {}),
+              teamSlug: selectedTeam.slug ?? selectedEvent.teamSlug ?? null,
               status: selectedEvent.status,
               storedStatus: isActivityStatus(selectedEvent.storedStatus) ? selectedEvent.storedStatus : undefined,
               startsAt: selectedEvent.starts_at,
@@ -1769,6 +1789,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               effectiveEndsAt: selectedEvent.effectiveEndsAt,
               ...readEventPreferences(selectedEvent),
               priorityMode: selectedEvent.priorityMode ?? 'three_tier',
+              ...(selectedEvent.priorityDisplayStyle !== undefined ? { priorityDisplayStyle: selectedEvent.priorityDisplayStyle } : {}),
               ...(selectedEvent.bannerPath !== undefined ? { bannerPath: selectedEvent.bannerPath } : {}),
               ...(selectedEvent.bannerCrop !== undefined ? { bannerCrop: selectedEvent.bannerCrop } : {}),
               ...(selectedEvent.officialUrl !== undefined ? { officialUrl: selectedEvent.officialUrl } : {}),
