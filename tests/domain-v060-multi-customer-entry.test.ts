@@ -754,4 +754,43 @@ describe('Wave 10 UI Components — OKLCH Hygiene & SSR Verification', () => {
     assert.doesNotMatch(panelHtml, /mc-focus-bar/);
     assert.doesNotMatch(panelHtml, /mc-booth-summary/);
   });
+
+  test('classifyTaskEntryCatalogImpact inspects all multi-customer names and items', () => {
+    const catalog = {
+      canAdd: true,
+      days: ['2026-12-30'],
+      customers: ['张三'],
+      halls: [{
+        id: 'h1', day: '2026-12-30', name: '东1', venueName: '展馆', canAdd: true,
+        booths: [{
+          id: 'b1', code: 'A-01', prefix: 'A', number: 1, suffix: '',
+          hasIndependentTasks: true,
+          existingProducts: [{ name: '新刊', referenceUnitPriceMinor: 1000 }],
+        }],
+      }],
+    };
+    const newCustomerDraft: TaskEntryDraft = {
+      boothId: 'b1',
+      customerName: '张三',
+      priority: 'normal',
+      items: [],
+      customers: [
+        { customerName: '张三', priority: 'normal', items: [{ name: '新刊', quantity: 1, referenceUnitPriceMinor: 1000, maxUnitPriceMinor: null, productImages: [] }] },
+        { customerName: '全新客户', priority: 'high', items: [{ name: '新刊', quantity: 1, referenceUnitPriceMinor: 1000, maxUnitPriceMinor: null, productImages: [] }] },
+      ],
+    };
+    assert.deepEqual(classifyTaskEntryCatalogImpact(newCustomerDraft, catalog), { catalogAffected: true, markCatalogStale: false });
+
+    const newPresetDraft: TaskEntryDraft = {
+      boothId: 'b1',
+      customerName: '张三',
+      priority: 'normal',
+      items: [],
+      customers: [
+        { customerName: '张三', priority: 'normal', items: [{ name: '新刊', quantity: 1, referenceUnitPriceMinor: 1000, maxUnitPriceMinor: null, productImages: [] }] },
+        { customerName: '张三', priority: 'high', items: [{ name: '限定立牌', quantity: 1, referenceUnitPriceMinor: 1500, maxUnitPriceMinor: null, productImages: [] }] },
+      ],
+    };
+    assert.deepEqual(classifyTaskEntryCatalogImpact(newPresetDraft, catalog), { catalogAffected: false, markCatalogStale: true });
+  });
 });

@@ -110,10 +110,16 @@ export function classifyTaskEntryCatalogImpact(
   }
 
   const knownCustomers = normalizedNameSet(catalog.customers);
-  const customerName = draft.customerName.trim();
-  if (customerName && !knownCustomers.has(customerName)) {
+  const draftCustomerNames = draft.customers && draft.customers.length > 0
+    ? draft.customers.map(customer => customer.customerName.trim()).filter(Boolean)
+    : [draft.customerName.trim()].filter(Boolean);
+  if (draftCustomerNames.some(name => !knownCustomers.has(name))) {
     return { catalogAffected: true, markCatalogStale: false };
   }
+
+  const allDraftItems = draft.customers && draft.customers.length > 0
+    ? draft.customers.flatMap(customer => customer.items)
+    : draft.items;
 
   const matchedBooth = catalogLookupIndex(catalog).byId.get(draft.boothId)?.booth;
   if (!matchedBooth) {
@@ -125,7 +131,7 @@ export function classifyTaskEntryCatalogImpact(
       return { catalogAffected: true, markCatalogStale: false };
     }
     const existingProducts = matchedBooth.joinedBooth.existingProducts ?? [];
-    const hasNewPreset = draft.items.some(item => !existingProducts.some(existing => samePreset(existing, item)));
+    const hasNewPreset = allDraftItems.some(item => !existingProducts.some(existing => samePreset(existing, item)));
     return { catalogAffected: false, markCatalogStale: hasNewPreset };
   }
 
@@ -134,7 +140,7 @@ export function classifyTaskEntryCatalogImpact(
   }
 
   const existingProducts = matchedBooth.existingProducts ?? [];
-  const hasNewPreset = draft.items.some(item => !existingProducts.some(existing => samePreset(existing, item)));
+  const hasNewPreset = allDraftItems.some(item => !existingProducts.some(existing => samePreset(existing, item)));
   return { catalogAffected: false, markCatalogStale: hasNewPreset };
 }
 
