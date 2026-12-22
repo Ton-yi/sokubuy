@@ -79,6 +79,9 @@ export default function TeamCustomerPresetsManager({
       if (controller.signal.aborted) return;
       setSnapshot(next);
       setConflict(false);
+      setEditingId(null);
+      setEditValue('');
+      setConfirmDeleteId(null);
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (!keepFeedback) {
@@ -184,7 +187,7 @@ export default function TeamCustomerPresetsManager({
     const ok = await persist([...toDrafts(basePresets), { displayName: check.value }], `已添加「${check.value}」。`);
     if (ok) {
       setAddValue('');
-      addInputRef.current?.focus();
+      requestAnimationFrame(() => addInputRef.current?.focus());
     }
   }
 
@@ -291,7 +294,7 @@ export default function TeamCustomerPresetsManager({
           maxLength={200}
           autoComplete="off"
           enterKeyHint="done"
-          disabled={disabled || atLimit}
+          disabled={disabled || saving || atLimit}
           onChange={event => setAddValue(event.currentTarget.value)}
           onKeyDown={event => {
             if (!isEnterCommit(event)) return;
@@ -350,8 +353,9 @@ export default function TeamCustomerPresetsManager({
                     aria-label={`修改「${name}」的名称`}
                     onChange={event => setEditValue(event.currentTarget.value)}
                     onKeyDown={event => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                       if (event.key === 'Escape') { event.preventDefault(); cancelEdit(); return; }
-                      if (!isEnterCommit(event)) return;
+                      if (event.key !== 'Enter') return;
                       event.preventDefault();
                       void commitEdit(item);
                     }}

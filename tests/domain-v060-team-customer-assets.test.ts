@@ -210,12 +210,34 @@ test('rehearsal client simulates team customer presets RPCs and exposes teamCust
   assert.equal(initial.revision, 0);
   assert.deepEqual(initial.presets, []);
 
+  const saveOp = '00000000-0000-4000-8000-00000000c001';
   const saved = await saveTeamCustomerPresets(sandbox.client, scope, {
+    operationId: saveOp,
     expectedRevision: 0,
     presets: [{ displayName: '常客 Alpha' }, { displayName: '常客 Beta' }],
   });
   assert.equal(saved.revision, 1);
   assert.deepEqual(saved.presets.map(p => p.displayName), ['常客 Alpha', '常客 Beta']);
+
+  // Idempotent replay with same operationId returns cached snapshot rather than PT409
+  const replayed = await saveTeamCustomerPresets(sandbox.client, scope, {
+    operationId: saveOp,
+    expectedRevision: 0,
+    presets: [{ displayName: '常客 Alpha' }, { displayName: '常客 Beta' }],
+  });
+  assert.deepEqual(replayed, saved);
+
+  // Duplicate preset ID in payload must be rejected with 22023
+  const dupIdRes = await sandbox.client.rpc('save_team_customer_presets', {
+    p_team_id: sandbox.teamId,
+    p_operation_id: '00000000-0000-4000-8000-00000000c002',
+    p_expected_revision: 1,
+    p_presets: [
+      { id: saved.presets[0]!.id, displayName: '常客 Alpha' },
+      { id: saved.presets[0]!.id, displayName: '常客 Gamma' },
+    ],
+  });
+  assert.equal(dupIdRes.error?.code, '22023');
 
   await assert.rejects(
     () => saveTeamCustomerPresets(sandbox.client, scope, {

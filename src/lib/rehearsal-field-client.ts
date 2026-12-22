@@ -3946,9 +3946,6 @@ export function createRehearsalSupabaseClient(options?: {
           return { data: null, error: { code: '42501', message: 'Only team owners and admins can manage customer presets.' } };
         }
         const current = state.customerPresets ?? { revision: 0, presets: [] };
-        if (typeof args.p_expected_revision !== 'number' || args.p_expected_revision !== current.revision) {
-          return { data: null, error: { code: 'PT409', message: 'Team customer presets changed. Refresh before saving.' } };
-        }
         const rawPresets = Array.isArray(args.p_presets)
           ? (args.p_presets as { id?: string; displayName?: string }[])
           : null;
@@ -3958,8 +3955,28 @@ export function createRehearsalSupabaseClient(options?: {
         if (rawPresets.length > 200) {
           return { data: null, error: { code: '23514', message: 'A team can have up to 200 customer presets.' } };
         }
+        const opId = typeof args.p_operation_id === 'string' ? args.p_operation_id : '';
+        const opKey = opId ? `save_team_customer_presets:${opId}` : '';
+        const payloadSig = JSON.stringify({
+          expectedRevision: args.p_expected_revision,
+          presets: rawPresets.map(item => ({
+            id: typeof item?.id === 'string' ? item.id : null,
+            displayName: typeof item?.displayName === 'string' ? item.displayName.trim() : null,
+          })),
+        });
+        if (opKey && Object.hasOwn(state.appliedOps, opKey)) {
+          const cached = state.appliedOps[opKey] as { sig?: string; response?: unknown };
+          if (cached?.sig !== payloadSig) {
+            return { data: null, error: { code: '23505', message: 'This operation identifier has already been used.' } };
+          }
+          return { data: clone(cached.response), error: null };
+        }
+        if (typeof args.p_expected_revision !== 'number' || args.p_expected_revision !== current.revision) {
+          return { data: null, error: { code: 'PT409', message: 'Team customer presets changed. Refresh before saving.' } };
+        }
         const byId = new Map(current.presets.map(item => [item.id, item]));
-        const seen = new Set<string>();
+        const seenNames = new Set<string>();
+        const seenIds = new Set<string>();
         const now = new Date().toISOString();
         const nextPresets: { id: string; displayName: string; sortOrder: number; createdAt: string; updatedAt: string }[] = [];
         for (let idx = 0; idx < rawPresets.length; idx++) {
@@ -3968,11 +3985,17 @@ export function createRehearsalSupabaseClient(options?: {
           if (!trimmed || trimmed.length > 200 || /[\u0000-\u001F\u007F-\u009F]/u.test(trimmed)) {
             return { data: null, error: { code: '22023', message: 'Invalid customer preset name.' } };
           }
+          if (item.id !== undefined && item.id !== null) {
+            if (typeof item.id !== 'string' || seenIds.has(item.id.toLowerCase())) {
+              return { data: null, error: { code: '22023', message: 'Duplicate customer preset ID.' } };
+            }
+            seenIds.add(item.id.toLowerCase());
+          }
           const key = trimmed.toLowerCase();
-          if (seen.has(key)) {
+          if (seenNames.has(key)) {
             return { data: null, error: { code: '23505', message: 'Duplicate customer preset name in list.' } };
           }
-          seen.add(key);
+          seenNames.add(key);
           const existing = item.id ? byId.get(item.id) : undefined;
           nextPresets.push({
             id: existing?.id ?? generateUuid(),
@@ -3983,16 +4006,15 @@ export function createRehearsalSupabaseClient(options?: {
           });
         }
         state.customerPresets = { revision: current.revision + 1, presets: nextPresets };
-        persist();
-        return {
-          data: {
-            teamId: meta.teamId,
-            revision: state.customerPresets.revision,
-            canManage: true,
-            presets: clone(state.customerPresets.presets),
-          },
-          error: null,
+        const response = {
+          teamId: meta.teamId,
+          revision: state.customerPresets.revision,
+          canManage: true,
+          presets: clone(state.customerPresets.presets),
         };
+        if (opKey) state.appliedOps[opKey] = { sig: payloadSig, response: clone(response) };
+        persist();
+        return { data: response, error: null };
       }
 
       case 'field_push_browser': {

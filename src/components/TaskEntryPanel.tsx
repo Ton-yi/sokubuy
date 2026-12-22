@@ -211,14 +211,19 @@ export default function TaskEntryPanel({
   }
 
   // 开窗时一次性决定默认客户，并同时作为未保存比较基准，避免未编辑直接关闭时误触保护提示。
-  const [initialResolvedCustomer] = useState(() => resolveInitialEntryCustomer({
-    filterCustomer: initialCustomer,
-    lastSelectedCustomer,
-    rankedCustomers: sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer, catalog.teamCustomers),
-  }));
+  // 当外部指定了 customerId 锚定时，严格保留其原始拼写，避免大小写归一化替换导致保存触发 PT409。
+  const initialPinnedId = initialCustomerId && initialCustomer?.trim() ? initialCustomerId : undefined;
+  const [initialResolvedCustomer] = useState(() => (
+    initialPinnedId && initialCustomer?.trim()
+      ? initialCustomer.trim()
+      : resolveInitialEntryCustomer({
+        filterCustomer: initialCustomer,
+        lastSelectedCustomer,
+        rankedCustomers: sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer, catalog.teamCustomers),
+      })
+  ));
   const [chipAnchorCustomer] = useState(lastSelectedCustomer);
   const [baselineCustomer, setBaselineCustomer] = useState(initialResolvedCustomer);
-  const initialPinnedId = initialCustomerId && initialCustomer?.trim() ? initialCustomerId : undefined;
   const [entryState, setEntryState] = useState<MultiCustomerEntryState>(() => createInitialEntryState({
     customerName: initialResolvedCustomer,
     customerId: initialPinnedId,
