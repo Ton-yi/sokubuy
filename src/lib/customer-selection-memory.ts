@@ -86,19 +86,30 @@ export function syncRenamedCustomerSelectionMemory(
 /**
  * Smart customer candidate sorting:
  * 1. Pin `lastSelected` first (when non-empty).
- * 2. Sort remaining candidates by descending event task frequency, then natural name order.
- * 3. Strictly deduplicate by normalized customer name key (never repeat the pinned top entry).
+ * 2. Sort remaining candidates by descending event task frequency.
+ * 3. For equal frequency, preserve team global preset order (`teamPresetOrder`) ahead of unordered names,
+ *    then fall back to natural name order.
+ * 4. Strictly deduplicate by normalized customer name key (never repeat the pinned top entry).
  */
 export function sortCustomerCandidates(
   candidates: readonly string[],
   taskCountsByCustomer: ReadonlyMap<string, number>,
   lastSelected?: string | null,
+  teamPresetOrder?: readonly string[],
 ): string[] {
   const counts = new Map<string, number>();
   for (const [rawName, count] of taskCountsByCustomer) {
     const key = customerNameKey(rawName);
     if (!key) continue;
     counts.set(key, (counts.get(key) ?? 0) + count);
+  }
+
+  const teamRank = new Map<string, number>();
+  if (teamPresetOrder) {
+    for (let i = 0; i < teamPresetOrder.length; i++) {
+      const key = customerNameKey(teamPresetOrder[i]);
+      if (key && !teamRank.has(key)) teamRank.set(key, i);
+    }
   }
 
   const uniqueByKey = new Map<string, string>();
@@ -118,6 +129,11 @@ export function sortCustomerCandidates(
     .sort(([keyA, nameA], [keyB, nameB]) => {
       const diff = (counts.get(keyB) ?? 0) - (counts.get(keyA) ?? 0);
       if (diff !== 0) return diff;
+      const rankA = teamRank.get(keyA);
+      const rankB = teamRank.get(keyB);
+      if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+      if (rankA !== undefined) return -1;
+      if (rankB !== undefined) return 1;
       return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: 'base' });
     })
     .map(([, name]) => name);

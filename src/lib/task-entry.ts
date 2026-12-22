@@ -72,6 +72,7 @@ export type TaskEntryCatalog = {
   days: (string | null)[];
   halls: TaskEntryHall[];
   customers: string[];
+  teamCustomers?: string[];
   canAdd: boolean;
 };
 
@@ -233,6 +234,7 @@ export async function loadTaskEntryBoothMeta(scope: TaskManagementScope, boothId
 
 function checkCatalog(data: TaskEntryCatalog | SparseTaskEntryCatalog) {
   if (!Array.isArray(data?.days) || !Array.isArray(data.halls) || !Array.isArray(data.customers)
+    || (data.teamCustomers !== undefined && (!Array.isArray(data.teamCustomers) || !data.teamCustomers.every(item => typeof item === 'string')))
     || typeof data.canAdd !== 'boolean') throw new Error('暂时无法读取活动摊位和客户。');
 }
 

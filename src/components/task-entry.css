@@ -589,8 +589,36 @@ button.task-info-strip:focus-visible,
 }
 
 .task-entry-options li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   cursor: pointer;
   color: var(--ui-ink);
+}
+
+.task-entry-option-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-entry-option-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.task-entry-option-tag[data-tone='team'] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
 }
 
 .task-entry-options li:hover,

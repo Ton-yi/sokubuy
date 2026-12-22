@@ -107,8 +107,12 @@ begin
 
   perform pg_temp.task_entry_test_actor(v_owner);
   v_catalog:=public.task_entry_catalog(v_team,v_event);
-  if v_catalog->>'canAdd' is distinct from 'true' or not (v_catalog->'customers' ? 'Imported customer')
-    or not (v_catalog->'customers' ? 'Unrelated customer') or jsonb_array_length(v_catalog->'halls')<>3
+  if v_catalog->>'canAdd' is distinct from 'true'
+    or (to_regclass('public.team_customer_presets') is null
+      and (not (v_catalog->'customers' ? 'Imported customer') or not (v_catalog->'customers' ? 'Unrelated customer')))
+    or (to_regclass('public.team_customer_presets') is not null
+      and ((v_catalog->'customers' ? 'Imported customer') or (v_catalog->'customers' ? 'Unrelated customer')))
+    or jsonb_array_length(v_catalog->'halls')<>3
     or not (v_catalog->'halls' @> jsonb_build_array(jsonb_build_object('id',v_empty_hall,'booths','[]'::jsonb)))
     or not (v_catalog->'halls' @> jsonb_build_array(jsonb_build_object('id',v_hall,'day',v_day,'booths',
       jsonb_build_array(jsonb_build_object('id',v_booth,'code','F-08','prefix','F','number',8,'suffix',''))))) then
