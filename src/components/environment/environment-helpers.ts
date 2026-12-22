@@ -1,24 +1,31 @@
 import type { TeamCreateInput } from '../../lib/team-attempt.ts';
-import { teamRoleLabels, type TeamRow } from '../../lib/workspace-selection.ts';
+import type { TeamRow } from '../../lib/workspace-selection.ts';
+import { getLocale, type SupportedLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator, workspaceTeamRoleLabel } from '../../i18n/workspace.ts';
 
 export const foregroundRefreshInterval = 15_000;
 
-export const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
+export const workspaceTeamLabel = (team: TeamRow, locale: SupportedLocale = getLocale()) =>
+  team.membershipKind === 'event_guest'
+    ? getWorkspaceTranslator(locale)('roleEventGuestOnly')
+    : workspaceTeamRoleLabel(team.role, locale);
 
 export const emptyTeamCreateInput: TeamCreateInput = { teamName: '', displayName: '' };
 
-export function activityLocationError(code: string) {
-  if (code === '23503') return '有会场或展厅已变更，请重新读取目录后选择。';
-  if (code === '23505') return '该名称已存在。请选择目录中的会场或展厅，或使用其他名称。';
+export function activityLocationError(code: string, locale: SupportedLocale = getLocale()) {
+  const t = getWorkspaceTranslator(locale);
+  if (code === '23503') return t('helperLocChanged');
+  if (code === '23505') return t('helperLocDuplicate');
   return undefined;
 }
 
-export function activityCreationPassphraseError(error: { code: string; message: string }) {
+export function activityCreationPassphraseError(error: { code: string; message: string }, locale: SupportedLocale = getLocale()) {
+  const t = getWorkspaceTranslator(locale);
   if (error.code === '23505' && error.message === 'The passphrase is already in use for this joining type. Choose another.') {
-    return '该合言葉已被其他活动使用。请换一个后重试。';
+    return t('helperPassphraseConflict');
   }
   if (error.code === '22023' && error.message === 'The activity creation operation was already used with different content.') {
-    return '此次输入与上次提交不同。请重新输入原合言葉，或留空核对是否已创建。';
+    return t('helperPassphraseMismatch');
   }
   return undefined;
 }

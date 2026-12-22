@@ -25,17 +25,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
-  EVENT_PRIORITY_MODE_DESCRIPTIONS,
-  PRIORITY_SHORT_LABELS,
+  STANDARD_PRIORITY_DISPLAY_LABELS,
   allowedPrioritiesForEventMode,
   type DemandPriority,
   type EventPriorityMode,
 } from '../domain/priority.ts';
 import {
-  ACTIVITY_STATUS_DESCRIPTIONS,
-  activityStatusLabel,
   activityStatusTone,
-  formatTokyoDateTime,
   type ActivityInitialPortalDefaults,
 } from '../lib/activity-lifecycle.ts';
 import {
@@ -50,14 +46,12 @@ import {
   removeWizardScheduleDay,
   summarizeActivityLocations,
   summarizeActivityMembers,
-  summarizeActivityPortalDefaults,
   summarizeActivitySchedule,
   type ActivityCreateStepId,
   type ResolvedSummaryHall,
 } from '../lib/activity-create-wizard.ts';
 import {
   expiryDaysToState,
-  summarizePortalPriority,
   tryResolveExpiryDays,
   type ExpiryDaysChoice,
 } from '../lib/customer-portal-settings.ts';
@@ -75,7 +69,20 @@ import type { DualAspectBannerCrop } from '../lib/dual-aspect-crop.ts';
 import { isValidEventOfficialUrl } from '../lib/event-official-url.ts';
 import type { MapCatalog } from '../lib/map-management.ts';
 import type { TeamMember } from '../lib/team-members.ts';
-import { eventRoleLabels, initialEventRole, type TeamRole } from '../lib/workspace-selection.ts';
+import { initialEventRole, type TeamRole } from '../lib/workspace-selection.ts';
+import {
+  useWorkspaceMessages,
+  workspaceActivityStatusDesc,
+  workspaceActivityStatusLabel,
+  workspaceCreateStepMeta,
+  workspaceEventRoleLabel,
+  workspaceFormatTokyoDateTime,
+  workspacePriorityModeDesc,
+  workspaceSummarizePortalDefaults,
+  workspaceSummarizePortalPriority,
+  type WorkspaceMessageKey,
+  type WorkspaceTranslator,
+} from '../i18n/workspace.ts';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
 import { ActivityCreationPassphraseField } from './AccessPassphrases.tsx';
 import { ActivitySwitch, ActivitySwitchRow } from './ActivityManagementPanel.tsx';
@@ -163,38 +170,97 @@ const STEP_ICONS: Record<ActivityCreateStepId, LucideIcon> = {
 };
 
 /** Step-specific helper line under each step title (the header already shows the step description). */
-const STEP_HINTS: Record<ActivityCreateStepId, string> = {
-  basics: '名称为必填；横幅可拖入、粘贴到名称输入框，或点击框内的图片按钮添加。',
-  schedule: '日期按先后排列；开闭场时间决定自动流转的时刻（日本时间）。',
-  locations: '至少选择 1 个展厅；多日活动可切换日期分别调整。',
-  portal: '均可保留默认值，活动建立后仍可在活动设置的「分享规则」中修改。',
-  members: '未勾选成员时仅创建者本人加入；合言葉可留空，之后在活动页开启。',
-  review: '核对无误后提交；任一卡片可点「修改」返回对应步骤。',
+const STEP_HINT_KEYS: Record<ActivityCreateStepId, WorkspaceMessageKey> = {
+  basics: 'actStepBasicsHint',
+  schedule: 'actStepScheduleHint',
+  locations: 'actStepLocationsHint',
+  portal: 'actStepPortalHint',
+  members: 'actStepMembersHint',
+  review: 'actStepReviewHint',
 };
 
-const STATUS_OPTIONS: readonly {
+const STATUS_OPTION_SPECS: readonly {
   value: InitialEventStatus;
-  title: string;
-  badge: string;
+  titleKey: WorkspaceMessageKey;
+  badgeKey: WorkspaceMessageKey;
   tone: 'info' | 'ok';
-  description: string;
 }[] = [
-  { value: 'draft', title: '草稿', badge: '筹备草稿', tone: 'info', description: ACTIVITY_STATUS_DESCRIPTIONS.draft },
-  { value: 'prepared', title: '准备中', badge: '筹备就绪', tone: 'ok', description: ACTIVITY_STATUS_DESCRIPTIONS.prepared },
+  { value: 'draft', titleKey: 'statusDraft', badgeKey: 'actInitBadgeDraft', tone: 'info' },
+  { value: 'prepared', titleKey: 'statusPrepared', badgeKey: 'actInitBadgePrepared', tone: 'ok' },
 ];
 
 const FIELD_MODES: readonly CustomerPortalFieldMode[] = ['hidden', 'optional', 'required'];
-const FIELD_MODE_LABELS: Record<CustomerPortalFieldMode, string> = {
-  hidden: '隐藏',
-  optional: '选填',
-  required: '必填',
+const FIELD_MODE_KEYS: Record<CustomerPortalFieldMode, WorkspaceMessageKey> = {
+  hidden: 'actFieldModeHidden',
+  optional: 'actFieldModeOptional',
+  required: 'actFieldModeRequired',
 };
-const CONFIG_FIELD_LABELS: Record<'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'note' | 'priority', string> = {
-  referenceUnitPriceMinor: '参考单价',
-  maxUnitPriceMinor: '单价上限',
-  note: '订单备注',
-  priority: '优先级',
+const CONFIG_FIELD_KEYS: Record<'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'note' | 'priority', WorkspaceMessageKey> = {
+  referenceUnitPriceMinor: 'actFieldRefPrice',
+  maxUnitPriceMinor: 'actFieldMaxPrice',
+  note: 'actFieldOrderNote',
+  priority: 'actFieldPriority',
 };
+
+const WIZARD_ISSUE_KEY_MAP: Readonly<Record<string, WorkspaceMessageKey>> = {
+  '请核对活动合言葉格式。': 'actValPassphraseFormat',
+  '请填写活动名称。': 'actValNameRequired',
+  '请填写 1–200 字的活动名称，不含控制字符。': 'actValNameLength',
+  '官方网址请填写以 http:// 或 https:// 开头的有效网址（不含空格与账号密码，最多 1000 字符）。': 'actValUrlInvalid',
+  '请为每个举办日选择日期。': 'actValDateRequired',
+  '请按先后顺序填写有效且不重复的举办日期。': 'actValDatesOrder',
+  '请填写完整的开始和结束时间，或全部留空。': 'actValHoursInvalid',
+  '请填写不同的开始和结束时间，或将两个时间都留空。': 'actValHoursInvalid',
+  '请先在「举办日程」填写有效的举办日期。': 'actValNeedValidDatesForLoc',
+  '请至少选择一个举办展厅并补全新增名称。': 'actValNeedHall',
+  '自定义默认链接有效期请填写 1–365 之间的整数天数。': 'actValExpiryInvalid',
+  '正在读取团队成员名单，请稍候或点击刷新名单。': 'actValRosterLoading',
+};
+
+const TOO_MANY_MEMBERS_RE = /^初始参会成员一次最多勾选 (\d+) 位（当前已选 (\d+) 位，请减少 (\d+) 位）。$/u;
+
+function localizeWizardIssue(message: string, t: WorkspaceTranslator): string {
+  const mappedKey = WIZARD_ISSUE_KEY_MAP[message];
+  if (mappedKey) return t(mappedKey);
+  const match = TOO_MANY_MEMBERS_RE.exec(message);
+  if (match) {
+    return t('actValTooManyMembers', { max: match[1], count: match[2], excess: match[3] });
+  }
+  return message;
+}
+
+function localizeSummaryHall(
+  hall: ResolvedSummaryHall,
+  locations: ActivityLocationsInput,
+  catalog: MapCatalog | undefined,
+  t: WorkspaceTranslator,
+): ResolvedSummaryHall {
+  const draftHall = locations.newHalls.find(item => item.id.toLowerCase() === hall.id);
+  if (draftHall) {
+    const venueId = draftHall.venueId.toLowerCase();
+    const newVenue = locations.newVenues.find(item => item.id.toLowerCase() === venueId);
+    const existingVenue = catalog?.venues.find(item => item.id.toLowerCase() === venueId);
+    return {
+      ...hall,
+      hallName: draftHall.name.trim() || t('locUnnamedHall'),
+      venueName: (newVenue ? newVenue.name.trim() || t('locUnnamedVenue') : existingVenue?.name) ?? t('locUnnamedVenue'),
+    };
+  }
+  const existingHall = catalog?.halls.find(item => item.id.toLowerCase() === hall.id);
+  if (existingHall) {
+    const existingVenue = catalog?.venues.find(item => item.id.toLowerCase() === existingHall.venue_id.toLowerCase());
+    return {
+      ...hall,
+      hallName: existingHall.name,
+      venueName: existingVenue?.name ?? t('locUnnamedVenue'),
+    };
+  }
+  return {
+    ...hall,
+    hallName: t('locSelectedTitle'),
+    venueName: t('locCatalogueTitle'),
+  };
+}
 
 function isStepId(value: unknown): value is ActivityCreateStepId {
   return typeof value === 'string' && (ACTIVITY_CREATE_STEPS as readonly string[]).includes(value);
@@ -211,7 +277,8 @@ function formatFileSize(bytes: number): string {
 // ---------- Small building blocks ----------
 
 function StepIntro({ step, aside }: { step: ActivityCreateStepId; aside?: ReactNode }) {
-  const meta = activityCreateStepMeta(step);
+  const { t, locale } = useWorkspaceMessages();
+  const meta = workspaceCreateStepMeta(step, locale);
   const Icon = STEP_ICONS[step];
   return (
     <div className="activity-create-step-intro">
@@ -222,7 +289,7 @@ function StepIntro({ step, aside }: { step: ActivityCreateStepId; aside?: ReactN
           <h3>{meta.label}</h3>
           {aside && <div className="activity-create-step-intro-aside">{aside}</div>}
         </div>
-        <p>{STEP_HINTS[step]}</p>
+        <p>{t(STEP_HINT_KEYS[step])}</p>
       </div>
     </div>
   );
@@ -251,6 +318,7 @@ function ReviewCard({ title, icon: Icon, hasIssue, editable, wide, onEdit, child
   onEdit: () => void;
   children: ReactNode;
 }) {
+  const { t } = useWorkspaceMessages();
   const titleId = useId();
   return (
     <section className="activity-review-card" aria-labelledby={titleId}
@@ -258,11 +326,11 @@ function ReviewCard({ title, icon: Icon, hasIssue, editable, wide, onEdit, child
       <header className="activity-review-card-head">
         <span className="activity-review-card-icon" aria-hidden="true"><Icon size={14} /></span>
         <h4 id={titleId}>{title}</h4>
-        {hasIssue && <span className="activity-pill" data-tone="danger">待补填</span>}
+        {hasIssue && <span className="activity-pill" data-tone="danger">{t('actReviewPendingBadge')}</span>}
         {editable && (
           <Button variant="ghost" size="sm" scene="crisp" className="activity-review-edit"
-            aria-label={`修改${title}`} onClick={onEdit}>
-            <Pencil size={12} aria-hidden="true" />修改
+            aria-label={t('actReviewEditAria', { title })} onClick={onEdit}>
+            <Pencil size={12} aria-hidden="true" />{t('actReviewEditBtn')}
           </Button>
         )}
       </header>
@@ -272,12 +340,13 @@ function ReviewCard({ title, icon: Icon, hasIssue, editable, wide, onEdit, child
 }
 
 function HallTags({ halls }: { halls: readonly ResolvedSummaryHall[] }) {
+  const { t } = useWorkspaceMessages();
   return (
     <ul className="activity-review-halls">
       {halls.map(hall => (
         <li key={hall.id} className="activity-review-hall">
           <span>{hall.venueName} · {hall.hallName}</span>
-          {hall.isNew && <span className="activity-review-new">新建</span>}
+          {hall.isNew && <span className="activity-review-new">{t('actReviewNewTag')}</span>}
         </li>
       ))}
     </ul>
@@ -304,6 +373,7 @@ function ActivityNameWithBanner({
   onBannerFileChange?: ((file: File | null) => void) | undefined;
   onBannerCropChange?: ((crop: DualAspectBannerCrop | null) => void) | undefined;
 }) {
+  const { t } = useWorkspaceMessages();
   const uploadEnabled = Boolean(onBannerFileChange);
   const picker = useEventBannerPicker({
     disabled: disabled || !uploadEnabled,
@@ -311,26 +381,26 @@ function ActivityNameWithBanner({
     onDualCropped: onBannerCropChange
       ? ({ file, crop }) => { onBannerFileChange?.(file); onBannerCropChange(crop); }
       : undefined,
-    previewTitle: value.trim() || '活动横幅',
+    previewTitle: value.trim() || t('actBannerPreviewFallback'),
   });
   const resetPicker = picker.reset;
   useEffect(() => { if (!bannerFile) resetPicker(); }, [bannerFile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="activity-panel-field activity-create-name-field">
-      <label htmlFor="activity-create-name">活动名称</label>
+      <label htmlFor="activity-create-name">{t('actNameLabel')}</label>
       <div className="activity-name-upload" data-dragging={picker.dragging || undefined}
         {...(uploadEnabled ? { onPaste: picker.onPaste, ...picker.dropHandlers } : {})}>
         <input id="activity-create-name" type="text" required maxLength={200}
-          placeholder="例如：冬季同人即卖会 2026"
+          placeholder={t('actNamePlaceholder')}
           value={value} disabled={disabled}
           aria-invalid={invalid || undefined}
           onChange={event => onChange(event.currentTarget.value)} />
         {uploadEnabled && (
           <button type="button" className="activity-name-upload-btn" data-active={bannerFile ? '' : undefined}
             disabled={disabled || picker.decoding}
-            aria-label={bannerFile ? '更换活动横幅图片' : '添加活动横幅图片（16:9 ＋ 9:16，可拖入或粘贴）'}
-            title="添加活动横幅（可拖入或粘贴图片）"
+            aria-label={bannerFile ? t('actBannerReplaceAria') : t('actBannerAddAria')}
+            title={t('actBannerAddTitle')}
             onClick={picker.openPicker}>
             <ImagePlus size={16} aria-hidden="true" />
           </button>
@@ -339,21 +409,23 @@ function ActivityNameWithBanner({
       {picker.error && <p className="activity-panel-alert" role="alert">{picker.error}</p>}
       {bannerFile && previewUrl && (
         <div className="activity-banner-staged">
-          <EventBannerArt eventId={teamId || 'draft'} name={value || '活动'} url={previewUrl} crop={bannerCrop}
+          <EventBannerArt eventId={teamId || 'draft'} name={value || t('bannerFallbackEventName')} url={previewUrl} crop={bannerCrop}
             size="thumb" className="activity-banner-staged-thumb" />
           <span className="activity-banner-staged-text">
-            <strong>活动横幅已就绪</strong>
-            <small className="ui-num">{bannerCrop ? '16:9 ＋ 9:16' : '16:9'} · {formatFileSize(bannerFile.size)} · 建立活动后自动上传</small>
+            <strong>{t('actBannerReadyTitle')}</strong>
+            <small className="ui-num">
+              {t('actBannerReadyMeta', { aspect: bannerCrop ? '16:9 ＋ 9:16' : '16:9', size: formatFileSize(bannerFile.size) })}
+            </small>
           </span>
           <span className="activity-banner-staged-actions">
             {picker.hasSource && (
               <Button variant="ghost" size="sm" scene="crisp" disabled={disabled} onClick={picker.reopenCrop}>
-                <Crop size={13} aria-hidden="true" />重新裁切
+                <Crop size={13} aria-hidden="true" />{t('teamRecropBtn')}
               </Button>
             )}
             <Button variant="ghost" size="sm" scene="crisp" disabled={disabled}
               onClick={() => { onBannerFileChange?.(null); onBannerCropChange?.(null); picker.reset(); }}>
-              <Trash2 size={13} aria-hidden="true" />移除
+              <Trash2 size={13} aria-hidden="true" />{t('commonRemove')}
             </Button>
           </span>
         </div>
@@ -370,6 +442,7 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled, onExpir
   disabled: boolean;
   onExpiryInvalidChange?: ((invalid: boolean) => void) | undefined;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const initialExpiry = expiryDaysToState(value.defaultExpiryDays);
   const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>(initialExpiry.choice);
   const [customDaysText, setCustomDaysText] = useState<string>(initialExpiry.customDays);
@@ -417,73 +490,74 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled, onExpir
     onChange({ ...value, fieldPolicy: { ...policy, ...patch } });
   };
   const togglePriorityTier = (tier: DemandPriority) => {
-    const base = currentAllowed.filter(t => allowedTiers.includes(t));
-    const nextSet = base.includes(tier) ? base.filter(t => t !== tier) : [...base, tier];
+    const base = currentAllowed.filter(item => allowedTiers.includes(item));
+    const nextSet = base.includes(tier) ? base.filter(item => item !== tier) : [...base, tier];
     if (nextSet.length === 0) return;
-    const ordered = allowedTiers.filter(t => nextSet.includes(t));
+    const ordered = allowedTiers.filter(item => nextSet.includes(item));
     setPolicy({ allowedPriorities: ordered });
   };
   const configurableFields = ['referenceUnitPriceMinor', 'maxUnitPriceMinor', 'note', 'priority'] as const;
   const policyBodyId = `${baseId}-policy`;
+  const priorityLabels = STANDARD_PRIORITY_DISPLAY_LABELS[locale];
   return (
     // Each group is its own fieldset so the disclosure switch (outside any fieldset) stays usable
     // for reviewing settings even while editing is disabled.
-    <div className="activity-portal-form" role="group" aria-label="默认客户分享与活动期实时直通规则">
+    <div className="activity-portal-form" role="group" aria-label={t('actPortalGroupAria')}>
       <fieldset disabled={disabled} className="activity-flat-section" aria-labelledby={`${baseId}-g1`}>
-        <h4 className="activity-flat-title" id={`${baseId}-g1`}>访问权限与有效期</h4>
+        <h4 className="activity-flat-title" id={`${baseId}-g1`}>{t('actPortalGroupAccessExpiry')}</h4>
         <div className="activity-inline-row">
           <span className="activity-row-text">
-            <strong id={`${baseId}-access`}>默认访问权限</strong>
-            <small>新建客户分享链接时默认采用的权限。</small>
+            <strong id={`${baseId}-access`}>{t('actPortalDefaultAccess')}</strong>
+            <small>{t('actPortalDefaultAccessHelp')}</small>
           </span>
           <SegmentedControl<'editable' | 'read_only'> scene="crisp" size="sm" value={value.defaultAccessMode}
             aria-labelledby={`${baseId}-access`}
             onValueChange={mode => onChange({ ...value, defaultAccessMode: mode })} disabled={disabled}>
-            <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
-            <SegmentedControlItem value="read_only">仅查看清单</SegmentedControlItem>
+            <SegmentedControlItem value="editable">{t('actPortalAccessEditable')}</SegmentedControlItem>
+            <SegmentedControlItem value="read_only">{t('actPortalAccessReadOnly')}</SegmentedControlItem>
           </SegmentedControl>
         </div>
         <div className="activity-inline-row">
           <span className="activity-row-text">
-            <strong id={`${baseId}-expiry`}>默认链接有效期</strong>
-            <small>新建客户分享链接时默认采用的有效期。</small>
+            <strong id={`${baseId}-expiry`}>{t('actPortalDefaultExpiry')}</strong>
+            <small>{t('actPortalDefaultExpiryHelp')}</small>
           </span>
           <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
             aria-labelledby={`${baseId}-expiry`}
             onValueChange={handleChoiceChange} disabled={disabled}>
-            <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
-            <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
-            <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
-            <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
+            <SegmentedControlItem value="7d">{t('actPortalExpiry7d')}</SegmentedControlItem>
+            <SegmentedControlItem value="30d">{t('actPortalExpiry30d')}</SegmentedControlItem>
+            <SegmentedControlItem value="none">{t('actPortalExpiryNone')}</SegmentedControlItem>
+            <SegmentedControlItem value="custom">{t('actPortalExpiryCustom')}</SegmentedControlItem>
           </SegmentedControl>
         </div>
         {expiryChoice === 'custom' && (
           <div className="activity-inline-subrow">
-            <label htmlFor={`${baseId}-custom-days`}>自定义有效期天数</label>
+            <label htmlFor={`${baseId}-custom-days`}>{t('actPortalCustomDaysLabel')}</label>
             <div className="activity-input-suffix">
               <input id={`${baseId}-custom-days`} type="text" inputMode="numeric"
                 className="activity-panel-input ui-num"
                 value={customDaysText} disabled={disabled} placeholder="1–365"
                 aria-invalid={customDaysInvalid || undefined}
                 onChange={event => handleCustomDaysChange(event.currentTarget.value)} />
-              <span aria-hidden="true">天</span>
+              <span aria-hidden="true">{t('actPortalDaysUnit')}</span>
             </div>
             {customDaysInvalid && (
-              <small className="activity-panel-help" role="alert">请输入 1–365 之间的整数天数（未生效前沿用上一个有效值）。</small>
+              <small className="activity-panel-help" role="alert">{t('actPortalCustomDaysAlert')}</small>
             )}
           </div>
         )}
       </fieldset>
 
       <fieldset disabled={disabled} className="activity-flat-section" aria-labelledby={`${baseId}-g2`}>
-        <h4 className="activity-flat-title" id={`${baseId}-g2`}>活动期同步与截单控制</h4>
+        <h4 className="activity-flat-title" id={`${baseId}-g2`}>{t('actPortalGroupSyncCutoff')}</h4>
         <div className="activity-policy-rows">
-          <ActivitySwitchRow title="活动期实时直通"
-            description="开启后，客户在活动进行中提交的修改会实时同步至现场摊位清单。"
+          <ActivitySwitchRow title={t('actPortalRealtimeTitle')}
+            description={t('actPortalRealtimeDesc')}
             checked={value.allowRealtimeImport} disabled={disabled}
             onCheckedChange={checked => onChange({ ...value, allowRealtimeImport: checked })} />
-          <ActivitySwitchRow title="整场截单锁定"
-            description="开启后立即锁定全部客户分享链接，禁止客户新增或修改需求。"
+          <ActivitySwitchRow title={t('actPortalCutoffTitle')}
+            description={t('actPortalCutoffDesc')}
             checked={value.cutoffLocked} disabled={disabled}
             onCheckedChange={checked => onChange({ ...value, cutoffLocked: checked })} />
         </div>
@@ -492,11 +566,11 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled, onExpir
       <div className="activity-flat-section">
         <div className="activity-flat-head">
           <span className="activity-row-text">
-            <strong className="activity-flat-title" id={`${baseId}-g3`}>客户端表单字段与优先级控权</strong>
-            <small>{summarizePortalPriority(priorityMode, policy)}</small>
+            <strong className="activity-flat-title" id={`${baseId}-g3`}>{t('actPortalGroupFieldPolicy')}</strong>
+            <small>{workspaceSummarizePortalPriority(priorityMode, policy, null, locale)}</small>
           </span>
           <label className="activity-switch-inline">
-            <span>展开自定义字段</span>
+            <span>{t('actPortalExpandFields')}</span>
             <ActivitySwitch checked={policyExpanded} onCheckedChange={setPolicyExpanded}
               aria-controls={policyExpanded ? policyBodyId : undefined} />
           </label>
@@ -504,21 +578,21 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled, onExpir
         {policyExpanded && (
           <fieldset disabled={disabled} className="activity-policy-rows" id={policyBodyId}
             aria-labelledby={`${baseId}-g3`}>
-            <ActivitySwitchRow title="允许客户新增需求" checked={policy.allowAdd} disabled={disabled}
+            <ActivitySwitchRow title={t('actPortalAllowAdd')} checked={policy.allowAdd} disabled={disabled}
               onCheckedChange={checked => setPolicy({ allowAdd: checked })} />
-            <ActivitySwitchRow title="允许客户移除需求" checked={policy.allowRemove} disabled={disabled}
+            <ActivitySwitchRow title={t('actPortalAllowRemove')} checked={policy.allowRemove} disabled={disabled}
               onCheckedChange={checked => setPolicy({ allowRemove: checked })} />
             {configurableFields.map(field => (
               <div className="activity-policy-row" key={field} data-mode={policy[field]}>
                 <span className="activity-row-text">
-                  <strong id={`${baseId}-field-${field}`}>{CONFIG_FIELD_LABELS[field]}</strong>
+                  <strong id={`${baseId}-field-${field}`}>{t(CONFIG_FIELD_KEYS[field])}</strong>
                 </span>
                 <SegmentedControl<CustomerPortalFieldMode> scene="crisp" size="sm" value={policy[field]}
                   aria-labelledby={`${baseId}-field-${field}`}
                   onValueChange={mode => setPolicy({ [field]: mode } as Partial<CustomerPortalFieldPolicy>)}
                   disabled={disabled}>
                   {FIELD_MODES.map(mode => (
-                    <SegmentedControlItem key={mode} value={mode}>{FIELD_MODE_LABELS[mode]}</SegmentedControlItem>
+                    <SegmentedControlItem key={mode} value={mode}>{t(FIELD_MODE_KEYS[mode])}</SegmentedControlItem>
                   ))}
                 </SegmentedControl>
               </div>
@@ -526,7 +600,7 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled, onExpir
             {priorityMode !== 'off' && policy.priority !== 'hidden' && allowedTiers.length > 0 && (
               <div className="activity-policy-row">
                 <span className="activity-row-text">
-                  <strong id={`${baseId}-tiers`}>可选优先级（至少保留 1 档）</strong>
+                  <strong id={`${baseId}-tiers`}>{t('actPortalAllowedTiers')}</strong>
                 </span>
                 <div className="activity-priority-pills" role="group" aria-labelledby={`${baseId}-tiers`}>
                   {allowedTiers.map(tier => {
@@ -535,7 +609,7 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled, onExpir
                       <button type="button" key={tier} className="activity-priority-pill"
                         aria-pressed={active} disabled={disabled}
                         onClick={() => togglePriorityTier(tier)}>
-                        {PRIORITY_SHORT_LABELS[tier]}
+                        {priorityLabels[tier]}
                       </button>
                     );
                   })}
@@ -552,6 +626,7 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled, onExpir
 // ---------- Wizard ----------
 
 export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
+  const { t, locale } = useWorkspaceMessages();
   const {
     open, onOpenChange, teamName,
     client, userId, teamId,
@@ -700,26 +775,72 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
     () => summarizeActivitySchedule(dates, hours, initialStatus),
     [dates, hours, initialStatus],
   );
-  const locationsSummary = useMemo(
-    () => summarizeActivityLocations(dates, locations, catalog),
-    [dates, locations, catalog],
-  );
+  const locationsSummary = useMemo(() => {
+    const raw = summarizeActivityLocations(dates, locations, catalog);
+    return {
+      ...raw,
+      sharedHalls: raw.sharedHalls.map(hall => localizeSummaryHall(hall, locations, catalog, t)),
+      byDay: raw.byDay.map(day => ({
+        ...day,
+        halls: day.halls.map(hall => localizeSummaryHall(hall, locations, catalog, t)),
+      })),
+    };
+  }, [dates, locations, catalog, t]);
   const portalSummary = useMemo(
-    () => summarizeActivityPortalDefaults(priorityMode, portalDefaults),
-    [priorityMode, portalDefaults],
+    () => workspaceSummarizePortalDefaults(priorityMode, portalDefaults, locale),
+    [priorityMode, portalDefaults, locale],
   );
   const lockedMemberIds = pendingEvent?.input.memberIds;
-  const membersSummary = useMemo(() => summarizeActivityMembers({
-    memberIds: pendingEvent ? (lockedMemberIds ?? []) : memberIds,
-    rosterMembers: roster?.members,
-    passphrase,
-    pendingEvent,
-  }), [pendingEvent, lockedMemberIds, memberIds, roster, passphrase]);
+  const membersSummary = useMemo(() => {
+    const raw = summarizeActivityMembers({
+      memberIds: pendingEvent ? (lockedMemberIds ?? []) : memberIds,
+      rosterMembers: roster?.members,
+      passphrase,
+      pendingEvent,
+    });
+    let headline: string;
+    if (raw.selectedCount === 0) {
+      headline = t('actSumMembersCreatorOnly');
+    } else if (raw.selectedNames.length > 0) {
+      const preview = raw.selectedNames.slice(0, 4).join('、');
+      headline = raw.selectedNames.length < raw.selectedCount || raw.selectedNames.length > 4
+        ? t('actSumMembersPreviewMore', { preview, count: raw.selectedCount })
+        : t('actSumMembersPreviewAll', { preview, count: raw.selectedCount });
+    } else {
+      headline = t('actSumMembersSelectedCount', { count: raw.selectedCount });
+    }
+    let passphraseLabel: string;
+    if (pendingEvent) {
+      if (pendingEvent.input.configurePassphrase) {
+        passphraseLabel = passphrase.trim()
+          ? t('actSumPassphrasePendingRefilled')
+          : t('actSumPassphrasePendingBlank');
+      } else {
+        passphraseLabel = t('actSumPassphraseUnset');
+      }
+    } else if (passphrase.trim()) {
+      passphraseLabel = t('actSumPassphraseConfigured');
+    } else {
+      passphraseLabel = t('actSumPassphraseLater');
+    }
+    return { ...raw, headline, passphraseLabel };
+  }, [pendingEvent, lockedMemberIds, memberIds, roster, passphrase, t]);
 
-  const activeMeta = activityCreateStepMeta(activeStep);
+  const localizedStepIssues = useMemo(() => ({
+    basics: evaluation.stepIssues.basics.map(msg => localizeWizardIssue(msg, t)),
+    schedule: evaluation.stepIssues.schedule.map(msg => localizeWizardIssue(msg, t)),
+    locations: evaluation.stepIssues.locations.map(msg => localizeWizardIssue(msg, t)),
+    portal: evaluation.stepIssues.portal.map(msg => localizeWizardIssue(msg, t)),
+    members: evaluation.stepIssues.members.map(msg => localizeWizardIssue(msg, t)),
+  }), [evaluation.stepIssues, t]);
+
+  const activeMeta = { ...activityCreateStepMeta(activeStep), ...workspaceCreateStepMeta(activeStep, locale) };
   const prevStep = previousActivityCreateStep(activeStep);
   const statusMatchesPlan = scheduleSummary.effectiveStatus === initialStatus;
-  const effectiveStatusText = statusMatchesPlan ? '按计划执行' : `将变为「${scheduleSummary.effectiveStatusLabel}」`;
+  const effectiveStatusLabel = workspaceActivityStatusLabel(scheduleSummary.effectiveStatus, locale);
+  const effectiveStatusText = statusMatchesPlan
+    ? t('actStatusMatchesPlan')
+    : t('actStatusWillBecome', { label: effectiveStatusLabel });
 
   // ---------- Navigation ----------
 
@@ -840,10 +961,10 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
       onMemberIdsChange(memberIds.filter(value => value !== id));
     }
   };
-  const memberStepMessages = evaluation.stepIssues.members.filter(message => message !== roster?.error);
+  const memberStepMessages = localizedStepIssues.members.filter(message => message !== roster?.error);
 
   const issueGroups = EDITABLE_STEPS
-    .map(step => ({ step, messages: evaluation.stepIssues[step] }))
+    .map(step => ({ step, messages: localizedStepIssues[step] }))
     .filter(group => group.messages.length > 0);
   const canResetDraft = Boolean(!pendingEvent && hasDraft && onResetDraft);
 
@@ -852,43 +973,47 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
   return (
     <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal>
       <DialogContent size="xl" scene="crisp" scrollable fixedHeight showClose={!creating}
-        closeLabel={pendingEvent ? '稍后核对' : '暂存并关闭'}>
+        closeLabel={pendingEvent ? t('actCloseVerifyLater') : t('actCloseSaveDraft')}>
         <DialogCompactHeader className="activity-modal-compact-header activity-create-header"
           data-has-reset={canResetDraft ? '' : undefined}>
           <div className="activity-modal-header">
             {bannerPreviewUrl
-              ? <EventBannerArt eventId={teamId || 'draft'} name={eventName || '活动'} url={bannerPreviewUrl} crop={bannerCrop} size="mini" className="activity-modal-banner-thumb" />
+              ? <EventBannerArt eventId={teamId || 'draft'} name={eventName || t('bannerFallbackEventName')} url={bannerPreviewUrl} crop={bannerCrop} size="mini" className="activity-modal-banner-thumb" />
               : <div className="activity-modal-icon" aria-hidden="true"><CalendarPlus size={18} /></div>}
             <div className="activity-modal-head-text">
               <div className="activity-modal-head-top">
                 {teamName && <span className="activity-create-team">{teamName}</span>}
                 {pendingEvent
-                  ? <span className="activity-pill" data-tone="warn">待核对上次创建</span>
-                  : hasDraft && <span className="activity-pill" data-tone="info">草稿已暂存</span>}
-                <span className="activity-modal-head-meta ui-num">进度 {evaluation.completedEditableSteps}/5</span>
+                  ? <span className="activity-pill" data-tone="warn">{t('actPillPendingVerify')}</span>
+                  : hasDraft && <span className="activity-pill" data-tone="info">{t('actPillDraftSaved')}</span>}
+                <span className="activity-modal-head-meta ui-num">
+                  {t('actProgressMeta', { completed: evaluation.completedEditableSteps })}
+                </span>
               </div>
-              <DialogTitle className="activity-modal-head-title">{pendingEvent ? '核对上次活动创建' : '新建活动'}</DialogTitle>
+              <DialogTitle className="activity-modal-head-title">
+                {pendingEvent ? t('actTitleVerifyLast') : t('dirNewEvent')}
+              </DialogTitle>
               <DialogDescription className="activity-modal-head-desc">{activeMeta.description}</DialogDescription>
             </div>
           </div>
           {canResetDraft && (
             <div className="activity-create-head-actions" data-confirming={confirmReset ? '' : undefined}
-              role="group" aria-label="草稿操作">
+              role="group" aria-label={t('actDraftActionsAria')}>
               {confirmReset ? (
                 <>
                   <Button variant="ghost" size="sm" scene="crisp" className="activity-create-reset-confirm"
                     disabled={creating} onClick={confirmResetDraft}>
-                    <Trash2 size={12} aria-hidden="true" />确认清空
+                    <Trash2 size={12} aria-hidden="true" />{t('actConfirmClearDraft')}
                   </Button>
                   <Button variant="ghost" size="sm" scene="crisp" className="activity-create-reset-cancel"
                     onClick={() => setConfirmReset(false)}>
-                    保留
+                    {t('actKeepDraft')}
                   </Button>
                 </>
               ) : (
                 <button type="button" className="activity-create-icon-action"
                   disabled={busy || creating}
-                  aria-label="清空草稿" title="清空草稿"
+                  aria-label={t('actClearDraftLabel')} title={t('actClearDraftLabel')}
                   onClick={() => setConfirmReset(true)}>
                   <RotateCcw size={15} aria-hidden="true" />
                 </button>
@@ -903,9 +1028,10 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
           className="flex min-h-0 flex-1 flex-col">
           <DialogTabsBar className="activity-modal-tabs activity-create-tabs-bar">
             <div className="activity-modal-tabs-scroll">
-              <TabsList variant="underline" className="border-b-0 activity-create-tabs-list" aria-label="新建活动步骤">
+              <TabsList variant="underline" className="border-b-0 activity-create-tabs-list" aria-label={t('actStepsTabsAria')}>
                 {ACTIVITY_CREATE_STEP_METAS.map(step => {
                   const status = badgeStatus(step.id);
+                  const stepMeta = workspaceCreateStepMeta(step.id, locale);
                   return (
                     <TabsTrigger key={step.id} value={step.id} disabled={false} className="activity-create-step-tab">
                       <span className="activity-create-step-badge" data-status={status} aria-hidden="true">
@@ -913,9 +1039,9 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                           ? <Check size={11} strokeWidth={3} />
                           : <span className="ui-num">{step.index}</span>}
                       </span>
-                      <span className="activity-create-step-label">{step.shortLabel}</span>
-                      {status === 'complete' && <span className="activity-create-sr">（已完成）</span>}
-                      {(status === 'error' || status === 'warn') && <span className="activity-create-sr">（需处理）</span>}
+                      <span className="activity-create-step-label">{stepMeta.shortLabel}</span>
+                      {status === 'complete' && <span className="activity-create-sr">{t('actStepSrComplete')}</span>}
+                      {(status === 'error' || status === 'warn') && <span className="activity-create-sr">{t('actStepSrNeedsFix')}</span>}
                     </TabsTrigger>
                   );
                 })}
@@ -929,7 +1055,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
               <TabsContent keepMounted value="basics" className="mt-0">
                 <div className="activity-create-step">
                   <StepIntro step="basics" />
-                  {showIssues('basics') && <StepIssues messages={evaluation.stepIssues.basics} />}
+                  {showIssues('basics') && <StepIssues messages={localizedStepIssues.basics} />}
                   <ActivityNameWithBanner key={`banner-${resetSignal}`}
                     teamId={teamId}
                     value={eventName} onChange={onEventNameChange} disabled={editLocked}
@@ -939,7 +1065,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
 
                   {onOfficialUrlChange && (
                     <div className="activity-panel-field">
-                      <label htmlFor="activity-create-official-url">活动官方网址（选填）</label>
+                      <label htmlFor="activity-create-official-url">{t('actOfficialUrlLabel')}</label>
                       <input
                         id="activity-create-official-url"
                         type="url"
@@ -950,14 +1076,14 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                         aria-invalid={officialUrlInvalid || undefined}
                         onChange={event => onOfficialUrlChange(event.currentTarget.value)}
                       />
-                      <p className="activity-panel-help">仅支持 http:// 或 https:// 网址，建立后将在活动卡片与概览中提供一键直达入口。</p>
+                      <p className="activity-panel-help">{t('actOfficialUrlCreateHelp')}</p>
                     </div>
                   )}
 
                   <div className="activity-panel-field">
-                    <span className="activity-panel-label" id={`${priorityLabelId}-status`}>初始状态</span>
+                    <span className="activity-panel-label" id={`${priorityLabelId}-status`}>{t('actInitialStatusLabel')}</span>
                     <div className="activity-create-status-cards" role="group" aria-labelledby={`${priorityLabelId}-status`}>
-                      {STATUS_OPTIONS.map(option => {
+                      {STATUS_OPTION_SPECS.map(option => {
                         const selected = initialStatus === option.value;
                         return (
                           <button type="button" key={option.value} className="activity-create-status-card"
@@ -967,10 +1093,10 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                               <span className="activity-create-status-radio" aria-hidden="true">
                                 {selected && <Check size={11} strokeWidth={3} />}
                               </span>
-                              <strong>{option.title}</strong>
-                              <span className="activity-pill" data-tone={option.tone}>{option.badge}</span>
+                              <strong>{t(option.titleKey)}</strong>
+                              <span className="activity-pill" data-tone={option.tone}>{t(option.badgeKey)}</span>
                             </span>
-                            <small>{option.description}</small>
+                            <small>{workspaceActivityStatusDesc(option.value, locale)}</small>
                           </button>
                         );
                       })}
@@ -983,50 +1109,50 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
               <TabsContent keepMounted value="schedule" className="mt-0">
                 <div className="activity-create-step">
                   <StepIntro step="schedule" />
-                  {showIssues('schedule') && <StepIssues messages={evaluation.stepIssues.schedule} />}
+                  {showIssues('schedule') && <StepIssues messages={localizedStepIssues.schedule} />}
                   <div className="activity-create-toolbar">
                     <div className="activity-title-row-main">
-                      <h4 className="activity-create-block-title">举办日与起止时间</h4>
-                      <span className="activity-pill ui-num">共 {dates.length} 天</span>
+                      <h4 className="activity-create-block-title">{t('actScheduleBlockTitle')}</h4>
+                      <span className="activity-pill ui-num">{t('actScheduleTotalDays', { count: dates.length })}</span>
                     </div>
                     <div className="activity-title-row-actions">
                       <label className="activity-switch-inline">
-                        <span>指定开闭场时间</span>
+                        <span>{t('actScheduleToggleTimes')}</span>
                         <ActivitySwitch checked={timesEnabled} onCheckedChange={toggleTimes} disabled={editLocked}
                           aria-describedby={timesEnabled ? timesNoteId : undefined} />
                       </label>
                       <Button variant="secondary" size="sm" scene="crisp"
                         disabled={editLocked || dates.length >= maxEventDays}
                         onClick={addDay}>
-                        <Plus size={13} aria-hidden="true" />添加一天
+                        <Plus size={13} aria-hidden="true" />{t('actScheduleAddDay')}
                       </Button>
                     </div>
                   </div>
 
                   <p className="activity-create-flow-note">
                     <ArrowRight size={12} aria-hidden="true" />
-                    先确定举办日；下一步「会场与展厅」会按这里的日期分别选择展厅。
+                    {t('actScheduleTip')}
                   </p>
 
                   <div className="activity-schedule-list" data-times={timesEnabled ? 'on' : 'off'}>
                     {timesEnabled && (
                       <div className="activity-schedule-head" aria-hidden="true">
-                        <span>举办日</span>
-                        <span>日期（日本时间）</span>
-                        <span>开始时间</span>
-                        <span>结束时间</span>
+                        <span>{t('actScheduleColDay')}</span>
+                        <span>{t('actScheduleColDateJst')}</span>
+                        <span>{t('actScheduleColStart')}</span>
+                        <span>{t('actScheduleColEnd')}</span>
                         <span />
                       </div>
                     )}
                     {dates.map((date, index) => {
                       const dayHours = draftDayHours(hours, index);
                       const overnight = isDayHours(dayHours) && dayHours.closeTime < dayHours.openTime;
-                      const dayLabel = `第 ${index + 1} 天`;
+                      const dayLabel = t('shellDayNumbered', { number: index + 1 });
                       return (
                         <div className="activity-schedule-row" key={index} role="group" aria-label={dayLabel}>
                           <span className="activity-schedule-day ui-num">{dayLabel}</span>
                           <input type="date" className="activity-schedule-input activity-schedule-date ui-num" required
-                            aria-label={`${dayLabel}日期`}
+                            aria-label={t('actScheduleDateAria', { day: dayLabel })}
                             aria-invalid={(showIssues('schedule') && !date) || undefined}
                             min={dates[index - 1] || undefined} value={date} disabled={editLocked}
                             onInput={event => updateDate(index, event.currentTarget.value)}
@@ -1034,26 +1160,27 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                           {timesEnabled && (
                             <>
                               <div className="activity-schedule-cell activity-schedule-cell--open">
-                                <span className="activity-schedule-cell-label" aria-hidden="true">开始</span>
+                                <span className="activity-schedule-cell-label" aria-hidden="true">{t('actScheduleStartShort')}</span>
                                 <input type="time" className="activity-schedule-input ui-num"
-                                  aria-label={`${dayLabel}开始时间`}
+                                  aria-label={t('actScheduleStartAria', { day: dayLabel })}
                                   value={dayHours.openTime} disabled={editLocked}
                                   onInput={event => updateDayHours(index, { openTime: event.currentTarget.value })}
                                   onChange={event => updateDayHours(index, { openTime: event.currentTarget.value })} />
                               </div>
                               <div className="activity-schedule-cell activity-schedule-cell--close">
-                                <span className="activity-schedule-cell-label" aria-hidden="true">结束</span>
+                                <span className="activity-schedule-cell-label" aria-hidden="true">{t('actScheduleEndShort')}</span>
                                 <input type="time" className="activity-schedule-input ui-num"
-                                  aria-label={`${dayLabel}结束时间`}
+                                  aria-label={t('actScheduleEndAria', { day: dayLabel })}
                                   value={dayHours.closeTime} disabled={editLocked}
                                   onInput={event => updateDayHours(index, { closeTime: event.currentTarget.value })}
                                   onChange={event => updateDayHours(index, { closeTime: event.currentTarget.value })} />
-                                {overnight && <span className="activity-schedule-overnight">次日结束</span>}
+                                {overnight && <span className="activity-schedule-overnight">{t('actScheduleOvernight')}</span>}
                               </div>
                             </>
                           )}
                           <button type="button" className="activity-icon-button"
-                            aria-label={`移除${dayLabel}`} title={`移除${dayLabel}`}
+                            aria-label={t('actScheduleRemoveDayAria', { day: dayLabel })}
+                            title={t('actScheduleRemoveDayAria', { day: dayLabel })}
                             disabled={editLocked || dates.length <= 1}
                             onClick={() => removeDay(index)}>
                             <Trash2 size={14} aria-hidden="true" />
@@ -1063,27 +1190,27 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                     })}
                   </div>
                   {timesEnabled && (
-                    <p className="activity-panel-help" id={timesNoteId}>时间可留空，后续日期默认沿用第 1 天的时间。</p>
+                    <p className="activity-panel-help" id={timesNoteId}>{t('actScheduleTimesHelp')}</p>
                   )}
 
-                  <div className="activity-lifecycle-bar activity-create-lifecycle" role="group" aria-label="自动流转预览">
+                  <div className="activity-lifecycle-bar activity-create-lifecycle" role="group" aria-label={t('actLifecyclePreviewAria')}>
                     <div className="activity-create-lifecycle-head">
-                      <h4 className="activity-lifecycle-bar-title"><CalendarClock size={14} aria-hidden="true" />自动流转预览</h4>
+                      <h4 className="activity-lifecycle-bar-title"><CalendarClock size={14} aria-hidden="true" />{t('actLifecyclePreviewAria')}</h4>
                       <span className="activity-pill" data-tone={statusMatchesPlan ? 'ok' : 'warn'}>{effectiveStatusText}</span>
                     </div>
                     <div className="activity-lifecycle-cells">
                       <div className="activity-lifecycle-cell">
-                        <span>开始时间 (JST)</span>
-                        <strong className="ui-num">{formatTokyoDateTime(scheduleSummary.bounds.startsAt)}</strong>
-                        <small>→ 自动转为「活动进行中」</small>
+                        <span>{t('actLifecycleStartJst')}</span>
+                        <strong className="ui-num">{workspaceFormatTokyoDateTime(scheduleSummary.bounds.startsAt, locale)}</strong>
+                        <small>{t('actLifecycleAutoActive')}</small>
                       </div>
                       <div className="activity-lifecycle-cell">
-                        <span>结束时间 (JST)</span>
-                        <strong className="ui-num">{formatTokyoDateTime(scheduleSummary.bounds.endsAt)}</strong>
-                        <small>→ 自动转为「活动已结束」</small>
+                        <span>{t('actLifecycleEndJst')}</span>
+                        <strong className="ui-num">{workspaceFormatTokyoDateTime(scheduleSummary.bounds.endsAt, locale)}</strong>
+                        <small>{t('actLifecycleAutoClosed')}</small>
                       </div>
                     </div>
-                    <p className="activity-lifecycle-note">到达设定时间后自动流转；手动设为「结算中」或「已归档」时不会被覆盖。</p>
+                    <p className="activity-lifecycle-note">{t('actLifecycleAutoNote')}</p>
                   </div>
                 </div>
               </TabsContent>
@@ -1093,24 +1220,31 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                 <div className="activity-create-step">
                   <StepIntro step="locations" aside={(
                     <span className="activity-pill ui-num" data-tone={locationsSummary.totalUniqueHalls > 0 ? 'ok' : 'warn'}>
-                      {locationsSummary.totalUniqueHalls > 0 ? `已选 ${locationsSummary.totalUniqueHalls} 个展厅` : '至少选 1 个展厅'}
+                      {locationsSummary.totalUniqueHalls > 0
+                        ? t('actLocationsSelectedCount', { count: locationsSummary.totalUniqueHalls })
+                        : t('actLocationsNeedOne')}
                     </span>
                   )} />
-                  {showIssues('locations') && <StepIssues messages={evaluation.stepIssues.locations} />}
+                  {showIssues('locations') && <StepIssues messages={localizedStepIssues.locations} />}
                   {validEventDates(dates) && (
-                    <div className="activity-create-context" role="group" aria-label="已确定的举办日程">
+                    <div className="activity-create-context" role="group" aria-label={t('actLocationsContextAria')}>
                       {/* Title row keeps 「修改日程」 on the right of 「举办日程」 at every width. */}
                       <div className="activity-create-context-head">
                         <span className="activity-create-context-icon" aria-hidden="true"><CalendarClock size={14} /></span>
-                        <strong className="ui-num">举办日程 · 共 {scheduleSummary.dayCount} 天</strong>
+                        <strong className="ui-num">{t('actLocationsScheduleSummary', { count: scheduleSummary.dayCount })}</strong>
                         <Button variant="ghost" size="sm" scene="crisp" className="activity-create-context-edit"
                           onClick={() => goToStep('schedule')}>
-                          <Pencil size={12} aria-hidden="true" />修改日程
+                          <Pencil size={12} aria-hidden="true" />{t('actLocationsEditSchedule')}
                         </Button>
                       </div>
                       <ul className="activity-create-context-days">
                         {scheduleSummary.days.map(day => (
-                          <li key={day.dayNumber} className="ui-num">第 {day.dayNumber} 天 · {day.date}</li>
+                          <li key={day.dayNumber} className="ui-num">
+                            {t('actLocationsDayItem', {
+                              number: day.dayNumber,
+                              date: dates[day.dayNumber - 1]?.trim() || t('actReviewNoDateSelected'),
+                            })}
+                          </li>
                         ))}
                       </ul>
                     </div>
@@ -1118,9 +1252,9 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                   {!validEventDates(dates) && (
                     <div className="activity-create-inline-note" data-tone="warn">
                       <Info size={14} aria-hidden="true" />
-                      <p>请先在「举办日程」填写有效的举办日期，再按日选择会场与展厅。</p>
+                      <p>{t('actLocationsNeedDatesPrompt')}</p>
                       <Button variant="secondary" size="sm" scene="crisp" onClick={() => goToStep('schedule')}>
-                        前往填写日期
+                        {t('actLocationsGoFillDates')}
                       </Button>
                     </div>
                   )}
@@ -1129,7 +1263,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                     onChange={onLocationsChange} onCatalogLoaded={setCatalog} />
                   <p className="activity-create-hint">
                     <Info size={13} aria-hidden="true" />
-                    提示：地图模板可在活动建立后前往「活动地图」按展厅套用。
+                    {t('actLocationsMapTip')}
                   </p>
                 </div>
               </TabsContent>
@@ -1138,17 +1272,17 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
               <TabsContent keepMounted value="portal" className="mt-0">
                 <div className="activity-create-step">
                   <StepIntro step="portal" />
-                  {showIssues('portal') && <StepIssues messages={evaluation.stepIssues.portal} />}
+                  {showIssues('portal') && <StepIssues messages={localizedStepIssues.portal} />}
                   <div className="activity-panel-field">
-                    <span className="activity-panel-label" id={`${priorityLabelId}-priority`}>优先级分档模式</span>
+                    <span className="activity-panel-label" id={`${priorityLabelId}-priority`}>{t('actPriorityModeLabel')}</span>
                     <SegmentedControl<EventPriorityMode> scene="crisp" size="sm" value={priorityMode}
                       aria-labelledby={`${priorityLabelId}-priority`}
                       onValueChange={onPriorityModeChange} disabled={editLocked}>
-                      <SegmentedControlItem value="five_tier">5 档</SegmentedControlItem>
-                      <SegmentedControlItem value="three_tier">3 档</SegmentedControlItem>
-                      <SegmentedControlItem value="off">关闭优先级</SegmentedControlItem>
+                      <SegmentedControlItem value="five_tier">{t('actPriorityFiveTier')}</SegmentedControlItem>
+                      <SegmentedControlItem value="three_tier">{t('actPriorityThreeTier')}</SegmentedControlItem>
+                      <SegmentedControlItem value="off">{t('actPriorityOff')}</SegmentedControlItem>
                     </SegmentedControl>
-                    <p className="activity-panel-help">{EVENT_PRIORITY_MODE_DESCRIPTIONS[priorityMode]}</p>
+                    <p className="activity-panel-help">{workspacePriorityModeDesc(priorityMode, locale)}</p>
                   </div>
                   <div className="activity-create-divider" role="separator" />
                   <PortalDefaultsEditor key={`portal-${resetSignal}`} priorityMode={priorityMode} value={portalDefaults}
@@ -1162,48 +1296,52 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                 <div className="activity-create-step">
                   <StepIntro step="members" />
                   {showIssues('members') && memberStepMessages.length > 0 && <StepIssues messages={memberStepMessages} />}
-                  <section className="activity-create-block" aria-label="活动合言葉">
-                    <h4 className="activity-create-block-title"><KeyRound size={14} aria-hidden="true" />活动合言葉</h4>
+                  <section className="activity-create-block" aria-label={t('actEventPassphraseHeading')}>
+                    <h4 className="activity-create-block-title"><KeyRound size={14} aria-hidden="true" />{t('actEventPassphraseHeading')}</h4>
                     {passphraseClearedNotice && !pendingEvent && (
                       <div className="activity-create-inline-note" data-tone="warn" role="status">
                         <Info size={14} aria-hidden="true" />
-                        <p>上次暂存关闭已出于安全清空活动合言葉；如仍需启用，请重新输入。</p>
+                        <p>{t('actPassphraseClearedWarn')}</p>
                       </div>
                     )}
                     {configurePassphrase ? (
                       <ActivityCreationPassphraseField value={passphrase} pending={Boolean(pendingEvent)}
                         disabled={busy || creating} onChange={onPassphraseChange} />
                     ) : (
-                      <p className="activity-panel-help">上次创建未设置活动合言葉；重试保持一致，建立后可在活动页开启。</p>
+                      <p className="activity-panel-help">{t('actPassphraseRetryUnset')}</p>
                     )}
                   </section>
                   <div className="activity-create-divider" role="separator" />
-                  <section className="activity-create-block" aria-label="参会成员">
+                  <section className="activity-create-block" aria-label={t('actParticipantsAria')}>
                     {!pendingEvent ? (
                       <>
                         <div className="activity-member-toolbar">
                           <Users size={14} aria-hidden="true" />
-                          <span className="activity-panel-label" style={{ margin: 0 }}>团队成员（{members.length}）</span>
+                          <span className="activity-panel-label" style={{ margin: 0 }}>
+                            {t('actTeamMembersCount', { count: members.length })}
+                          </span>
                           {members.length > 1 && (
                             <>
                               <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating || allMembersChecked}
                                 onClick={() => onMemberIdsChange(members.slice(0, selectableCap).map(m => m.userId))}>
                                 <Check size={13} aria-hidden="true" />
-                                {members.length > MAX_INITIAL_EVENT_MEMBERS ? `勾选前 ${MAX_INITIAL_EVENT_MEMBERS} 位` : '全选'}
+                                {members.length > MAX_INITIAL_EVENT_MEMBERS
+                                  ? t('actSelectFirstMembers', { max: MAX_INITIAL_EVENT_MEMBERS })
+                                  : t('actSelectAllMembers')}
                               </Button>
                               <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating || memberIds.length === 0}
                                 onClick={() => onMemberIdsChange([])}>
-                                <X size={13} aria-hidden="true" />清空
+                                <X size={13} aria-hidden="true" />{t('commonClear')}
                               </Button>
                             </>
                           )}
                           <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating}
-                            onClick={onReloadRoster}>刷新名单</Button>
+                            onClick={onReloadRoster}>{t('actRefreshRoster')}</Button>
                         </div>
                         {roster?.error && <p className="activity-panel-alert" role="alert">{roster.error}</p>}
                         {members.length === 0 ? (
                           <p className="activity-panel-help">
-                            {roster?.members ? '当前团队暂无其他成员。活动创建后可再通过合言葉邀请加入。' : '正在读取团队成员名单…'}
+                            {roster?.members ? t('actNoOtherTeamMembers') : t('actLoadingTeamRoster')}
                           </p>
                         ) : (
                           <ul className="activity-member-list">
@@ -1214,7 +1352,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                                     disabled={busy || creating}
                                     onChange={event => toggleMember(member.userId, event.currentTarget.checked)} />
                                   <strong>{member.displayName}</strong>
-                                  <small>活动{eventRoleLabels[initialEventRole(member.role)]}</small>
+                                  <small>{t('roleEventPrefix', { role: workspaceEventRoleLabel(initialEventRole(member.role), locale) })}</small>
                                 </label>
                               </li>
                             ))}
@@ -1225,9 +1363,9 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                       <div className="activity-create-locked-card">
                         <Lock size={15} aria-hidden="true" />
                         <div>
-                          <strong className="ui-num">已锁定 {lockedMemberIds?.length ?? 0} 位初始成员</strong>
+                          <strong className="ui-num">{t('actLockedInitialMembers', { count: lockedMemberIds?.length ?? 0 })}</strong>
                           {membersSummary.selectedNames.length > 0 && <p>{membersSummary.selectedNames.join('、')}</p>}
-                          <small>为保证重试与上次创建一致，成员选择已锁定；活动建立后可在活动成员页调整。</small>
+                          <small>{t('actLockedMembersHelp')}</small>
                         </div>
                       </div>
                     )}
@@ -1242,33 +1380,33 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                   {pendingEvent && (
                     <div className="activity-panel-recovery activity-create-recovery" role="status">
                       <AlertTriangle size={15} aria-hidden="true" />
-                      <p>上次活动创建未确认完成。系统已锁定原操作编号与全部配置，请核对下方内容后点击「核对上次创建」，避免重复建立。</p>
+                      <p>{t('actPendingReviewBanner')}</p>
                     </div>
                   )}
                   {pendingEvent && pendingEvent.input.configurePassphrase === true && (
                     <div className="activity-create-focus-card">
                       <ActivityCreationPassphraseField value={passphrase} pending
                         disabled={busy || creating} onChange={onPassphraseChange} />
-                      {showIssues('members') && <StepIssues messages={evaluation.stepIssues.members} />}
+                      {showIssues('members') && <StepIssues messages={localizedStepIssues.members} />}
                     </div>
                   )}
                   {!pendingEvent && issueGroups.length > 0 && (
-                    <div className="activity-create-checklist" role="group" aria-label="尚需补填的内容">
+                    <div className="activity-create-checklist" role="group" aria-label={t('actChecklistAria')}>
                       <div className="activity-create-checklist-head">
                         <AlertTriangle size={14} aria-hidden="true" />
-                        <strong className="ui-num">还有 {evaluation.issues.length} 项需要处理</strong>
-                        <small>补齐后即可建立活动</small>
+                        <strong className="ui-num">{t('actChecklistHeading', { count: evaluation.issues.length })}</strong>
+                        <small>{t('actChecklistSub')}</small>
                       </div>
                       <ul>
                         {issueGroups.map(group => (
                           <li key={group.step} className="activity-create-checklist-row">
-                            <span className="activity-create-checklist-step">{activityCreateStepMeta(group.step).label}</span>
+                            <span className="activity-create-checklist-step">{workspaceCreateStepMeta(group.step, locale).label}</span>
                             <span className="activity-create-checklist-msgs">
                               {group.messages.map(message => <span key={message}>{message}</span>)}
                             </span>
                             <Button variant="ghost" size="sm" scene="crisp" className="activity-create-checklist-go"
                               onClick={() => { markAttempted(group.step); goToStep(group.step); }}>
-                              前往补填 →
+                              {t('actChecklistGoFix')}
                             </Button>
                           </li>
                         ))}
@@ -1278,23 +1416,27 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                   {!pendingEvent && issueGroups.length === 0 && (
                     <div className="activity-create-ready" role="status">
                       <Check size={14} strokeWidth={3} aria-hidden="true" />
-                      <p>配置已齐全，核对无误后点击「建立活动」。</p>
+                      <p>{t('actReviewReadyBanner')}</p>
                     </div>
                   )}
 
                   <div className="activity-review-grid">
-                    <ReviewCard title="基本信息" icon={Sparkles} editable={!pendingEvent}
+                    <ReviewCard title={t('actStepBasicsLabel')} icon={Sparkles} editable={!pendingEvent}
                       hasIssue={evaluation.stepIssues.basics.length > 0} onEdit={() => goToStep('basics')}>
                       <div className="activity-review-basics">
                         {bannerPreviewUrl && (
-                          <EventBannerArt eventId={teamId || 'draft'} name={eventName || '活动'} url={bannerPreviewUrl}
+                          <EventBannerArt eventId={teamId || 'draft'} name={eventName || t('bannerFallbackEventName')} url={bannerPreviewUrl}
                             crop={bannerCrop} size="thumb" className="activity-review-thumb" />
                         )}
                         <div className="activity-review-basics-text">
                           <strong className="activity-review-name" data-empty={eventName.trim() ? undefined : ''}>
-                            {eventName.trim() || '未填写'}
+                            {eventName.trim() || t('commonUnfilled')}
                           </strong>
-                          {bannerPreviewUrl && <small>已附带 {bannerCrop ? '16:9 ＋ 9:16 双比例' : '16:9'} 横幅（建立后自动上传）</small>}
+                          {bannerPreviewUrl && (
+                            <small>
+                              {t('actReviewBannerAttached', { aspect: bannerCrop ? t('actReviewBannerDual') : '16:9' })}
+                            </small>
+                          )}
                           {officialUrl.trim() && (
                             <small className="activity-review-url">
                               <Globe size={11} aria-hidden="true" />
@@ -1302,7 +1444,9 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                             </small>
                           )}
                           <div className="activity-review-pills">
-                            <span className="activity-pill">初始：{activityStatusLabel(initialStatus)}</span>
+                            <span className="activity-pill">
+                              {t('actReviewInitialStatus', { label: workspaceActivityStatusLabel(initialStatus, locale) })}
+                            </span>
                             <span className="activity-pill" data-tone={statusMatchesPlan ? 'ok' : activityStatusTone(scheduleSummary.effectiveStatus)}>
                               {effectiveStatusText}
                             </span>
@@ -1311,37 +1455,47 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                       </div>
                     </ReviewCard>
 
-                    <ReviewCard title="举办日程" icon={CalendarClock} editable={!pendingEvent}
+                    <ReviewCard title={t('actStepScheduleLabel')} icon={CalendarClock} editable={!pendingEvent}
                       hasIssue={evaluation.stepIssues.schedule.length > 0} onEdit={() => goToStep('schedule')}>
                       <div className="activity-review-pills">
-                        <span className="activity-pill ui-num">共 {scheduleSummary.dayCount} 天</span>
+                        <span className="activity-pill ui-num">{t('actScheduleTotalDays', { count: scheduleSummary.dayCount })}</span>
                         <span className="activity-pill" data-tone={scheduleSummary.hasCustomTimes ? 'info' : undefined}>
-                          {scheduleSummary.hasCustomTimes ? '已指定开闭场时间' : '全天'}
+                          {scheduleSummary.hasCustomTimes ? t('actReviewTimesCustom') : t('actReviewTimesAllDay')}
                         </span>
                       </div>
                       <ul className="activity-review-days" data-scroll={scheduleSummary.days.length > 6 ? '' : undefined}>
-                        {scheduleSummary.days.map(day => (
-                          <li key={day.dayNumber}>
-                            <span className="activity-review-day-no ui-num">第 {day.dayNumber} 天</span>
-                            <span className="ui-num">{day.date}</span>
-                            <span className="activity-review-day-time ui-num">{day.timeLabel}</span>
-                          </li>
-                        ))}
+                        {scheduleSummary.days.map(day => {
+                          const displayDate = dates[day.dayNumber - 1]?.trim() || t('actReviewNoDateSelected');
+                          const displayTime = day.timeLabel === '全天（未指定时段）'
+                            ? t('actReviewAllDayUnspecified')
+                            : day.overnight
+                              ? day.timeLabel.replace('次日 ', t('actReviewTimeOvernightPrefix'))
+                              : day.timeLabel;
+                          return (
+                            <li key={day.dayNumber}>
+                              <span className="activity-review-day-no ui-num">{t('shellDayNumbered', { number: day.dayNumber })}</span>
+                              <span className="ui-num">{displayDate}</span>
+                              <span className="activity-review-day-time ui-num">{displayTime}</span>
+                            </li>
+                          );
+                        })}
                       </ul>
                       <dl className="activity-review-defs">
-                        <div><dt>开始 (JST)</dt><dd className="ui-num">{formatTokyoDateTime(scheduleSummary.bounds.startsAt)}</dd></div>
-                        <div><dt>结束 (JST)</dt><dd className="ui-num">{formatTokyoDateTime(scheduleSummary.bounds.endsAt)}</dd></div>
+                        <div><dt>{t('actReviewStartJst')}</dt><dd className="ui-num">{workspaceFormatTokyoDateTime(scheduleSummary.bounds.startsAt, locale)}</dd></div>
+                        <div><dt>{t('actReviewEndJst')}</dt><dd className="ui-num">{workspaceFormatTokyoDateTime(scheduleSummary.bounds.endsAt, locale)}</dd></div>
                       </dl>
                     </ReviewCard>
 
-                    <ReviewCard title="会场与展厅" icon={MapPin} editable={!pendingEvent}
+                    <ReviewCard title={t('actStepLocationsLabel')} icon={MapPin} editable={!pendingEvent}
                       hasIssue={evaluation.stepIssues.locations.length > 0} onEdit={() => goToStep('locations')}>
                       {locationsSummary.totalUniqueHalls === 0 ? (
-                        <p className="activity-review-muted" data-tone="warn">尚未选择展厅（至少选择 1 个）</p>
+                        <p className="activity-review-muted" data-tone="warn">{t('actReviewNoHallsSelected')}</p>
                       ) : locationsSummary.allDaysSame ? (
                         <>
                           <p className="activity-review-caption ui-num">
-                            {dates.length > 1 ? `全部 ${dates.length} 天共用` : `共 ${locationsSummary.totalUniqueHalls} 个展厅`}
+                            {dates.length > 1
+                              ? t('actReviewAllDaysShared', { count: dates.length })
+                              : t('actReviewTotalHalls', { count: locationsSummary.totalUniqueHalls })}
                           </p>
                           <HallTags halls={locationsSummary.sharedHalls} />
                         </>
@@ -1349,35 +1503,38 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                         <ul className="activity-review-byday">
                           {locationsSummary.byDay.map(day => (
                             <li key={day.dayNumber}>
-                              <span className="activity-review-day-no ui-num">第 {day.dayNumber} 天</span>
+                              <span className="activity-review-day-no ui-num">{t('shellDayNumbered', { number: day.dayNumber })}</span>
                               {day.halls.length > 0
                                 ? <HallTags halls={day.halls} />
-                                : <span className="activity-review-muted" data-tone="warn">当日未选展厅</span>}
+                                : <span className="activity-review-muted" data-tone="warn">{t('actReviewDayNoHall')}</span>}
                             </li>
                           ))}
                         </ul>
                       )}
                       {(locationsSummary.newVenueCount > 0 || locationsSummary.newHallCount > 0) && (
                         <p className="activity-review-muted ui-num">
-                          含新建会场 {locationsSummary.newVenueCount} 个、展厅 {locationsSummary.newHallCount} 个，随活动一起保存。
+                          {t('actReviewNewLocationsNote', {
+                            venues: locationsSummary.newVenueCount,
+                            halls: locationsSummary.newHallCount,
+                          })}
                         </p>
                       )}
                     </ReviewCard>
 
-                    <ReviewCard title="门户与优先级" icon={Settings2} editable={!pendingEvent}
+                    <ReviewCard title={t('actStepPortalLabel')} icon={Settings2} editable={!pendingEvent}
                       hasIssue={evaluation.stepIssues.portal.length > 0} onEdit={() => goToStep('portal')}>
                       <dl className="activity-review-defs" data-layout="rows">
-                        <div><dt>优先级分档</dt><dd>{portalSummary.priorityModeLabel}</dd></div>
-                        <div><dt>默认访问权限</dt><dd>{portalSummary.accessModeLabel}</dd></div>
-                        <div><dt>默认有效期</dt><dd className="ui-num">{portalExpiryInvalid ? '自定义天数无效' : portalSummary.expiryLabel}</dd></div>
-                        <div><dt>活动期实时直通</dt><dd>{portalSummary.realtimeImportLabel}</dd></div>
-                        <div><dt>整场截单锁定</dt><dd>{portalSummary.cutoffLockedLabel}</dd></div>
-                        <div><dt>表单字段</dt><dd>{portalSummary.fieldPolicySummary}</dd></div>
-                        <div><dt>优先级控权</dt><dd>{portalSummary.priorityPolicySummary}</dd></div>
+                        <div><dt>{t('actReviewPriorityModeTerm')}</dt><dd>{portalSummary.priorityModeLabel}</dd></div>
+                        <div><dt>{t('actPortalDefaultAccess')}</dt><dd>{portalSummary.accessModeLabel}</dd></div>
+                        <div><dt>{t('actReviewDefaultExpiryTerm')}</dt><dd className="ui-num">{portalExpiryInvalid ? t('actReviewCustomDaysInvalid') : portalSummary.expiryLabel}</dd></div>
+                        <div><dt>{t('actPortalRealtimeTitle')}</dt><dd>{portalSummary.realtimeImportLabel}</dd></div>
+                        <div><dt>{t('actPortalCutoffTitle')}</dt><dd>{portalSummary.cutoffLockedLabel}</dd></div>
+                        <div><dt>{t('actReviewFieldPolicyTerm')}</dt><dd>{portalSummary.fieldPolicySummary}</dd></div>
+                        <div><dt>{t('actReviewPriorityPolicyTerm')}</dt><dd>{portalSummary.priorityPolicySummary}</dd></div>
                       </dl>
                     </ReviewCard>
 
-                    <ReviewCard title="成员与合言葉" icon={Users} editable={!pendingEvent} wide
+                    <ReviewCard title={t('actStepMembersLabel')} icon={Users} editable={!pendingEvent} wide
                       hasIssue={evaluation.stepIssues.members.length > 0} onEdit={() => goToStep('members')}>
                       <div className="activity-review-members">
                         <div className="activity-review-members-line">
@@ -1393,9 +1550,9 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                         {passphraseClearedNotice && !pendingEvent && (
                           <div className="activity-create-inline-note" data-tone="warn" role="status">
                             <Info size={14} aria-hidden="true" />
-                            <p>上次暂存关闭已出于安全清空活动合言葉；如仍需启用请重新填写。</p>
+                            <p>{t('actReviewPassphraseCleared')}</p>
                             <Button variant="secondary" size="sm" scene="crisp" onClick={() => goToStep('members')}>
-                              前往补填
+                              {t('actReviewGoRefill')}
                             </Button>
                           </div>
                         )}
@@ -1403,7 +1560,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                           <div className="activity-review-members-error" role="alert">
                             <span>{roster.error}</span>
                             <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating} onClick={onReloadRoster}>
-                              重新读取
+                              {t('commonReload')}
                             </Button>
                           </div>
                         )}
@@ -1427,42 +1584,42 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
           <div className="activity-create-footer-hint">
             {pendingEvent ? (
               <span className="activity-create-footer-lock">
-                <Lock size={12} aria-hidden="true" />已锁定原操作编号，重试不会重复建立
+                <Lock size={12} aria-hidden="true" />{t('actFooterLockedOpId')}
               </span>
             ) : (
-              <span className="ui-num">步骤 {activeMeta.index} / 6 · {activeMeta.label}</span>
+              <span className="ui-num">{t('actFooterStepCounter', { index: activeMeta.index, label: activeMeta.label })}</span>
             )}
           </div>
           <div className="activity-create-footer-actions">
             <Button variant="ghost" size="sm" scene="crisp" disabled={creating} onClick={() => handleOpenChange(false)}>
-              {pendingEvent ? '稍后核对' : '暂存关闭'}
+              {pendingEvent ? t('actCloseVerifyLater') : t('actCloseSaveDraftShort')}
             </Button>
             {activeStep !== 'review' ? (
               <>
                 {prevStep && (
                   <Button variant="secondary" size="sm" scene="crisp" disabled={creating} onClick={() => goToStep(prevStep)}>
-                    上一步
+                    {t('actFooterPrevStep')}
                   </Button>
                 )}
                 {pendingEvent && (
-                  <Button variant="tonal" size="sm" scene="crisp" onClick={() => goToStep('review')}>返回总览核对</Button>
+                  <Button variant="tonal" size="sm" scene="crisp" onClick={() => goToStep('review')}>{t('actFooterBackToReview')}</Button>
                 )}
                 <Button variant="primary" size="sm" scene="crisp" disabled={creating} onClick={handleNextStep}>
-                  下一步<ArrowRight size={13} aria-hidden="true" />
+                  {t('actFooterNextStep')}<ArrowRight size={13} aria-hidden="true" />
                 </Button>
               </>
             ) : (
               <>
                 {!pendingEvent && (
                   <Button variant="secondary" size="sm" scene="crisp" disabled={creating} onClick={() => goToStep('members')}>
-                    上一步
+                    {t('actFooterPrevStep')}
                   </Button>
                 )}
                 <Button className="activity-footer-primary" variant="primary" size="md" scene="crisp"
                   loading={creating}
                   disabled={busy || creating || !evaluation.canSubmit}
                   onClick={onSubmit}>
-                  {creating ? '正在创建…' : pendingEvent ? '核对上次创建' : '建立活动'}
+                  {creating ? t('commonCreating') : pendingEvent ? t('homeVerifyLastCreate') : t('actFooterCreateEvent')}
                 </Button>
               </>
             )}

@@ -7,6 +7,7 @@ import {
   deriveTeamBadgeTone, deriveTeamInitial, PERSONAL_HOME_RECENT_LIMIT, selectPersonalHomeRecentEvents,
 } from '../../lib/production-directory.ts';
 import type { EventRow, TeamRow } from '../../lib/workspace-selection.ts';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import { Button } from '../../ui/index.ts';
 import { DirectoryViewSwitch } from './DirectoryControls.tsx';
 import { DirectoryEventCard } from './DirectoryEventCard.tsx';
@@ -37,6 +38,7 @@ export function PersonalHomeRecentEvents({
   teams, events, viewMode, onViewModeChange, disabled = false, bannerUrls, folders = NO_FOLDERS, notesByEventId,
   onEvent, onOpenNote, onViewAllEvents,
 }: PersonalHomeRecentEventsProps) {
+  const { t } = useWorkspaceMessages();
   const headingId = useId();
   const slice = useMemo(() => selectPersonalHomeRecentEvents(events, PERSONAL_HOME_RECENT_LIMIT), [events]);
   const teamsById = useMemo(() => new Map(teams.map(team => [team.id, team])), [teams]);
@@ -66,7 +68,7 @@ export function PersonalHomeRecentEvents({
     };
   }), [slice.visible, teamsById, bannerUrls]);
 
-  const viewAllLabel = `查看全部 ${slice.totalCount} 场（含跨团队私有文件夹）`;
+  const viewAllLabel = t('personalHomeViewAll', { count: slice.totalCount });
   const openNote = onOpenNote
     ? (item: DirectoryCardItem, mode: 'preview' | 'edit') => {
       const event = eventsById.get(item.id);
@@ -80,10 +82,10 @@ export function PersonalHomeRecentEvents({
         <div className="dir-home-titles">
           <h2 id={headingId} className="dir-home-title">
             <CalendarDays size={18} aria-hidden="true" />
-            <span>最近加入的活动</span>
+            <span>{t('personalHomeRecentTitle')}</span>
             <span className="dir-home-badge dir-num">{`${slice.visible.length} / ${slice.totalCount}`}</span>
           </h2>
-          <p className="dir-home-caption">按加入顺序仅呈现最新 10 场大视图，保持个人主页清爽聚焦</p>
+          <p className="dir-home-caption">{t('personalHomeRecentCaption')}</p>
         </div>
         <div className="dir-home-actions">
           <DirectoryViewSwitch compact value={viewMode} onChange={onViewModeChange} disabled={disabled} />
@@ -115,13 +117,13 @@ export function PersonalHomeRecentEvents({
           ))}
         </div>
       ) : (
-        <p className="workspace-directory-empty">进入团队主页创建或加入活动后，会显示在这里。</p>
+        <p className="workspace-directory-empty">{t('personalHomeEmpty')}</p>
       )}
 
       {onViewAllEvents && slice.totalCount > 0 ? (
         <footer className="dir-home-foot">
           {slice.hasMore ? (
-            <p className="dir-home-hint dir-num">{`另有 ${slice.hiddenCount} 场更早加入的活动收于「全部活动与文件夹」`}</p>
+            <p className="dir-home-hint dir-num">{t('personalHomeHiddenHint', { count: slice.hiddenCount })}</p>
           ) : null}
           <Button variant="primary" scene="crisp" className="dir-home-all" disabled={disabled} onClick={onViewAllEvents}>
             <FolderTree size={16} aria-hidden="true" />

@@ -8,7 +8,10 @@ import {
   countTeamRoster, filterTeamRoster, isAccountId, loadTeamMembers, parseTeamMemberAttempt, teamRosterGroup, updateTeamMember,
   type TeamMemberAttempt, type TeamMemberChange, type TeamMemberRoster, type TeamRosterFilter,
 } from '../lib/team-members.ts';
-import { teamRoleLabels } from '../lib/workspace-selection.ts';
+import { getLocale } from '../i18n/index.ts';
+import {
+  getWorkspaceTranslator, useWorkspaceMessages, workspaceTeamRoleLabel, type WorkspaceMessageKey,
+} from '../i18n/workspace.ts';
 import { Button } from '../ui/index.ts';
 import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
 import { useMemberAvatarUrls } from './useMemberAvatars.ts';
@@ -23,8 +26,12 @@ interface Props {
   onAccessChange: () => void;
   onBusyChange?: (busy: boolean) => void;
 }
-const actionLabels = { set_role: '调整角色', remove: '移出团队', transfer_ownership: '交接拥有者' };
-const filterLabels: Record<TeamRosterFilter, string> = { all: '全部', owner: '拥有者', admin: '管理者', member: '一般者' };
+const actionLabelKeys: Record<TeamMemberAttempt['action'], WorkspaceMessageKey> = {
+  set_role: 'tmActionSetRole', remove: 'tmActionRemove', transfer_ownership: 'tmActionTransfer',
+};
+const filterLabelKeys: Record<TeamRosterFilter, WorkspaceMessageKey> = {
+  all: 'commonAll', owner: 'roleOwner', admin: 'roleAdmin', member: 'roleMember',
+};
 const inFlight = new Set<string>();
 
 function readPending(key: string) {
@@ -40,6 +47,8 @@ function savePending(key: string, attempt: TeamMemberAttempt | null) {
 }
 
 export default function TeamMembers({ client, projectRef, userId, teamId, disabled = false, onAccessChange, onBusyChange }: Props) {
+  const { t, locale } = useWorkspaceMessages();
+  const jaAria = (label: string): Record<string, string> => (locale !== 'zh-CN' ? { 'aria-label': label } : {});
   const key = `stallrun-team-member-attempt.v1:${projectRef}:${userId}:${teamId}`;
   const [roster, setRoster] = useState<TeamMemberRoster | null>(null);
   const [loading, setLoading] = useState(true);
@@ -70,7 +79,7 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
     } catch (cause) {
       if (ticket !== generation.current || request !== loadSequence.current) return;
       setRoster(null);
-      if (!keepFeedback) setError(cause instanceof Error ? cause.message : '团队成员暂时无法读取。');
+      if (!keepFeedback) setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('envErrRosterLoadFailed'));
       if (cause instanceof MemberRpcFailure && cause.code === '42501') callbacks.current.onAccessChange();
     } finally {
       if (ticket === generation.current && request === loadSequence.current) setLoading(false);
@@ -98,17 +107,18 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
       savePending(key, null);
       if (ticket !== generation.current) return;
       setPending(null); setRemovingId(null); setTransfer(null);
+      const tNow = getWorkspaceTranslator(getLocale());
       if (attempt.action === 'transfer_ownership') {
-        setMessage('团队拥有者已交接。');
+        setMessage(tNow('tmOwnerTransferred'));
       } else if (attempt.action === 'remove') {
-        setMessage('成员已移出团队。');
+        setMessage(tNow('tmMemberRemoved'));
       } else if (attempt.syncEventLead) {
         const synced = result.syncedEventCount ?? 0;
         setMessage(synced > 0
-          ? `团队成员角色已更新，并已同步升为 ${synced} 场已加入活动的管理者。`
-          : '团队成员角色已更新（暂无需要同步升级的已加入活动）。');
+          ? tNow('tmRoleUpdatedSynced', { count: synced })
+          : tNow('tmRoleUpdatedNoSync'));
       } else {
-        setMessage('团队成员角色已更新。');
+        setMessage(tNow('tmRoleUpdated'));
       }
       if (attempt.action === 'transfer_ownership' || attempt.targetUserId === userId) callbacks.current.onAccessChange();
       await refresh(ticket);
@@ -117,7 +127,7 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
         (canClearMemberAttempt(retry, cause.status, cause.code) || (!retry && isConflictCode(cause.code)));
       if (rejected) savePending(key, null);
       if (ticket !== generation.current) return;
-      setError(cause instanceof Error ? cause.message : '操作结果尚未确认，请核对上次操作。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('tmOpUncertainErr'));
       if (rejected) {
         setPending(null);
         if (isConflictCode(cause.code) || cause.code === '42501') {
@@ -160,63 +170,66 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
   const visibleMembers = useMemo(() => filterTeamRoster(roster?.members ?? [], query, filter), [roster, query, filter]);
   const filtered = Boolean(query.trim()) || filter !== 'all';
 
-  return <section id="team-roster" className="team-card team-members" aria-label="团队成员">
+  return <section id="team-roster" className="team-card team-members" aria-label={t('tmSectionHeading')}>
     <header className="team-card-heading">
       <div className="team-card-title">
         <span className="team-icon-badge" aria-hidden="true"><Users size={18} /></span>
         <div>
-          <h2>团队成员</h2>
-          <small>正式成员名册。点击成员可查看名片，拥有者与管理者可调整角色。</small>
+          <h2>{t('tmSectionHeading')}</h2>
+          <small>{t('tmSectionSubtitle')}</small>
         </div>
       </div>
       <Button variant="ghost" size="sm" scene="crisp" disabled={busy || loading} onClick={refreshRoster}>
-        <RefreshCw size={14} aria-hidden="true" />刷新</Button>
+        <RefreshCw size={14} aria-hidden="true" />{t('commonRefresh')}</Button>
     </header>
     {pending && <div className="team-pending" role="status">
       <AlertTriangle size={16} aria-hidden="true" />
       <div>
-        <strong>上次「{actionLabels[pending.action]}」等待核对</strong>
-        <p>可以重新核对原操作，或读取团队的当前成员名单。</p>
+        <strong>{t('tmPendingTitle', { action: t(actionLabelKeys[pending.action]) })}</strong>
+        <p>{t('tmPendingDesc')}</p>
         <div className="team-panel-actions">
           <Button variant="secondary" size="sm" scene="crisp" disabled={disabled || busy} onClick={() => void execute(pending, true)}>
-            {busy ? '正在核对…' : '核对上次操作'}</Button>
+            {busy ? t('tmVerifyingBtn') : t('tmVerifyLastOpBtn')}</Button>
           <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || busy || loading} onClick={() => {
             if (inFlight.has(key)) return;
             savePending(key, null); setPending(null);
             refreshRoster();
-          }}>按当前名单继续</Button>
+          }}>{t('tmContinueCurrentRoster')}</Button>
         </div>
       </div>
     </div>}
-    {loading && !roster && <p className="team-muted" role="status">正在读取团队成员…</p>}
+    {loading && !roster && <p className="team-muted" role="status">{t('tmLoadingRoster')}</p>}
     {roster && <>
-      <div className="team-summary" aria-label="成员角色分布">
-        <span className="team-summary-total"><strong>{counts.all}</strong>位成员</span>
+      <div className="team-summary" aria-label={t('tmRoleDistributionAria')}>
+        <span className="team-summary-total"><strong>{counts.all}</strong>{t('tmTotalMembersSuffix')}</span>
         {(['owner', 'admin', 'member'] as const).map(group => <span key={group} className="team-chip" data-role={group}>
-          {filterLabels[group]}<span className="team-chip-count">{counts[group]}</span>
+          {t(filterLabelKeys[group])}<span className="team-chip-count">{counts[group]}</span>
         </span>)}
       </div>
       {counts.all > 1 && <div className="team-toolbar">
         <label className="team-search">
           <Search size={15} aria-hidden="true" />
-          <input type="search" value={query} placeholder="搜索成员名称或账号 ID" aria-label="搜索团队成员"
+          <input type="search" value={query} placeholder={t('tmSearchPlaceholder')} aria-label={t('tmSearchAria')}
             autoComplete="off" spellCheck={false} maxLength={80} onChange={event => setQuery(event.target.value)} />
         </label>
-        <div className="team-filter" role="radiogroup" aria-label="按角色筛选">
-          {(Object.keys(filterLabels) as TeamRosterFilter[]).map(value => <label key={value} className="team-segment" data-checked={filter === value || undefined}>
+        <div className="team-filter" role="radiogroup" aria-label={t('tmFilterByRoleAria')}>
+          {(Object.keys(filterLabelKeys) as TeamRosterFilter[]).map(value => <label key={value} className="team-segment" data-checked={filter === value || undefined}>
             <input type="radio" name={`${uid}-filter`} value={value} checked={filter === value} onChange={() => setFilter(value)} />
-            {filterLabels[value]}
+            {t(filterLabelKeys[value])}
             {value !== 'all' && <span className="team-segment-count" aria-hidden="true">{counts[value]}</span>}
           </label>)}
         </div>
       </div>}
-      {filtered && <p className="team-muted" role="status" aria-live="polite">显示 {visibleMembers.length} / {counts.all} 位成员</p>}
+      {filtered && <p className="team-muted" role="status" aria-live="polite">{t('tmFilteredCount', { visible: visibleMembers.length, total: counts.all })}</p>}
       {visibleMembers.length ? <ul ref={rosterList} className="team-roster">{visibleMembers.map(member => {
         const removing = removingId === member.userId;
         const role = member.role === 'admin' ? 'admin' : 'member';
         const soleManager = role === 'admin' && managerCount === 1;
         const avatarUrl = avatarUrls.get(member.userId);
-        const roleLabel = `${member.formerOwner && member.role !== 'owner' ? '原拥有者 · ' : ''}${teamRoleLabels[member.role]}`;
+        const memberRoleName = workspaceTeamRoleLabel(member.role, locale);
+        const roleLabel = member.formerOwner && member.role !== 'owner'
+          ? t('roleFormerOwnerPrefix', { role: memberRoleName })
+          : memberRoleName;
         // The inline role switch already states the role, so editable rows drop the duplicate chip.
         const editable = roster.canManage && member.role !== 'owner';
         const saving = busy && pending?.targetUserId === member.userId;
@@ -228,6 +241,7 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
               type="button"
               className="team-member-identity"
               aria-label={`查看 ${member.displayName} 的成员名片`}
+              {...jaAria(t('tmViewCardAria', { name: member.displayName }))}
               onClick={() => setProfileTarget({
                 userId: member.userId,
                 displayName: member.displayName,
@@ -248,41 +262,45 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
               <span className="team-member-text">
                 <span className="team-member-name">{member.displayName}</span>
                 <span className="team-member-chips">
-                  {!editable && <span className="team-chip" data-role={teamRosterGroup(member)}>{teamRoleLabels[member.role]}</span>}
-                  {member.formerOwner && member.role !== 'owner' && <span className="team-chip" data-role="former">原拥有者</span>}
-                  {member.userId === userId && <span className="team-chip" data-role="self">本人</span>}
-                  <span className="team-member-hint" aria-hidden="true"><IdCard size={12} />查看名片</span>
+                  {!editable && <span className="team-chip" data-role={teamRosterGroup(member)}>{memberRoleName}</span>}
+                  {member.formerOwner && member.role !== 'owner' && <span className="team-chip" data-role="former">{t('roleFormerOwner')}</span>}
+                  {member.userId === userId && <span className="team-chip" data-role="self">{t('commonSelf')}</span>}
+                  <span className="team-member-hint" aria-hidden="true"><IdCard size={12} />{t('tmViewCardHint')}</span>
                 </span>
               </span>
             </button>
             {editable && (removing
               ? <div className="team-member-confirm" role="group" aria-label={`确认将 ${member.displayName} 移出团队`}
+                {...jaAria(t('tmConfirmRemoveAria', { name: member.displayName }))}
                 onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); cancelRemove(member.userId); } }}>
-                <span className="team-member-confirm-text"><UserMinus size={14} aria-hidden="true" />确认移出团队？</span>
+                <span className="team-member-confirm-text"><UserMinus size={14} aria-hidden="true" />{t('tmConfirmRemovePrompt')}</span>
                 <span className="team-member-confirm-actions">
                   <Button variant="danger" size="sm" shape="pill" scene="crisp" disabled={blocked} onClick={() => submit({ action: 'remove', targetUserId: member.userId })}>
-                    {saving ? '正在移出…' : '确认移出'}</Button>
-                  <Button variant="ghost" size="sm" shape="pill" scene="crisp" autoFocus disabled={busy} onClick={() => cancelRemove(member.userId)}>取消</Button>
+                    {saving ? t('tmRemovingBtn') : t('tmConfirmRemoveBtn')}</Button>
+                  <Button variant="ghost" size="sm" shape="pill" scene="crisp" autoFocus disabled={busy} onClick={() => cancelRemove(member.userId)}>{t('commonCancel')}</Button>
                 </span>
               </div>
               : <div className="team-member-controls">
-                <div className="team-role-inline" role="radiogroup" aria-label={`${member.displayName} 的团队角色`}>
+                <div className="team-role-inline" role="radiogroup" aria-label={`${member.displayName} 的团队角色`}
+                  {...jaAria(t('tmRoleGroupAria', { name: member.displayName }))}>
                   {(['admin', 'member'] as const).map(value => {
                     const locked = value === 'member' && soleManager;
                     return <label key={value} className="team-segment" data-checked={shownRole === value || undefined}
-                      title={locked ? '团队至少要保留一位拥有者或管理者' : value === 'admin' && role !== 'admin' ? '设为管理者，并同步升为已加入活动的管理者' : undefined}>
+                      title={locked ? t('tmLastManagerLockTitle') : value === 'admin' && role !== 'admin' ? t('tmPromoteAdminTitle') : undefined}>
                       <input type="radio" name={`${uid}-role-${member.userId}`} value={value} checked={shownRole === value} disabled={blocked || locked}
                         onChange={() => {
                           if (value === role) return;
                           setRemovingId(null); setTransfer(null); setError('');
                           submit({ action: 'set_role', targetUserId: member.userId, role: value, ...(value === 'admin' ? { syncEventLead: true } : {}) });
                         }} />
-                      {value === 'admin' ? '管理者' : '一般者'}
+                      {value === 'admin' ? t('roleAdmin') : t('roleMember')}
                     </label>;
                   })}
                 </div>
                 {role === 'member' && <button type="button" className="team-member-remove" disabled={blocked} data-remove-for={member.userId}
-                  aria-label={`将 ${member.displayName} 移出团队`} title="移出团队" onClick={() => {
+                  aria-label={`将 ${member.displayName} 移出团队`}
+                  {...jaAria(t('tmRemoveMemberAria', { name: member.displayName }))}
+                  title={t('tmActionRemove')} onClick={() => {
                     setTransfer(null); setError(''); setRemovingId(member.userId);
                   }}><UserMinus size={15} aria-hidden="true" /></button>}
               </div>)}
@@ -290,8 +308,8 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
         </li>;
       })}</ul> : <div className="team-empty" role="status">
         <Search size={18} aria-hidden="true" />
-        <p>没有符合条件的成员。</p>
-        {filtered && <Button variant="secondary" size="sm" scene="crisp" onClick={() => { setQuery(''); setFilter('all'); }}>清除筛选</Button>}
+        <p>{t('tmEmptyFiltered')}</p>
+        {filtered && <Button variant="secondary" size="sm" scene="crisp" onClick={() => { setQuery(''); setFilter('all'); }}>{t('tmClearFilterBtn')}</Button>}
       </div>}
       {roster.canTransferOwnership && <div className="team-transfer" data-open={transfer ? '' : undefined}>
         <button type="button" className="team-transfer-toggle" disabled={blocked} aria-expanded={Boolean(transfer)} aria-controls={`${uid}-transfer`} onClick={() => {
@@ -300,8 +318,8 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
         }}>
           <span className="team-icon-badge" aria-hidden="true"><ShieldCheck size={16} /></span>
           <span className="team-transfer-text">
-            <strong>交接拥有者</strong>
-            <small>将团队拥有者身份交给其他已注册账号，交接后你保留管理者权限。</small>
+            <strong>{t('tmTransferHeading')}</strong>
+            <small>{t('tmTransferSubtitle')}</small>
           </span>
           <ChevronDown className="team-transfer-chevron" size={18} aria-hidden="true" />
         </button>
@@ -310,23 +328,23 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
           if (validTransferTarget) submit({ action: 'transfer_ownership', targetUserId: transferTargetId,
             ...(transfer.choice === 'external' && transfer.displayName.trim() ? { displayName: transfer.displayName.trim() } : {}) });
         }}>
-          <label>接任账号<select value={transfer.choice} disabled={blocked} onChange={event => setTransfer({ ...transfer, choice: event.target.value })}>
-            <option value="">选择接任账号</option>
-            {transferOptions.map(member => <option key={member.userId} value={member.userId}>{member.displayName} · {teamRoleLabels[member.role]}</option>)}
-            <option value="external">输入其他已注册账号的 ID</option>
+          <label>{t('tmTransferTargetLabel')}<select value={transfer.choice} disabled={blocked} onChange={event => setTransfer({ ...transfer, choice: event.target.value })}>
+            <option value="">{t('tmTransferTargetPlaceholder')}</option>
+            {transferOptions.map(member => <option key={member.userId} value={member.userId}>{member.displayName} · {workspaceTeamRoleLabel(member.role, locale)}</option>)}
+            <option value="external">{t('tmTransferExternalOption')}</option>
           </select></label>
           {transfer.choice === 'external' && <>
-            <label>对方的账号 ID<input value={transfer.accountId} maxLength={40} autoComplete="off" spellCheck={false} disabled={blocked}
+            <label>{t('tmTransferAccountIdLabel')}<input value={transfer.accountId} maxLength={40} autoComplete="off" spellCheck={false} disabled={blocked}
               onChange={event => setTransfer({ ...transfer, accountId: event.target.value })} /></label>
-            <label>新成员显示名（可选）<input value={transfer.displayName} maxLength={80} disabled={blocked}
+            <label>{t('tmTransferDisplayNameLabel')}<input value={transfer.displayName} maxLength={80} disabled={blocked}
               onChange={event => setTransfer({ ...transfer, displayName: event.target.value })} /></label>
-            <p className="team-muted">对方可在登录后的账号区复制账号 ID。</p>
-            {transfer.accountId && !validTransferTarget && <p className="team-feedback" data-tone="warn">请填写另一位已注册用户的完整账号 ID。</p>}
+            <p className="team-muted">{t('tmTransferCopyIdHint')}</p>
+            {transfer.accountId && !validTransferTarget && <p className="team-feedback" data-tone="warn">{t('tmTransferInvalidIdWarn')}</p>}
           </>}
-          <p className="team-feedback" data-tone="warn">交接后，你将显示为「原拥有者」，并保留管理者权限。团队的交接权限归新拥有者。</p>
+          <p className="team-feedback" data-tone="warn">{t('tmTransferWarn')}</p>
           <div className="team-panel-actions">
-            <Button type="submit" variant="primary" size="sm" scene="crisp" disabled={blocked || !validTransferTarget}>确认交接</Button>
-            <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setTransfer(null)}>取消</Button>
+            <Button type="submit" variant="primary" size="sm" scene="crisp" disabled={blocked || !validTransferTarget}>{t('tmTransferConfirmBtn')}</Button>
+            <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setTransfer(null)}>{t('commonCancel')}</Button>
           </div>
         </form>}
       </div>}

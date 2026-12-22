@@ -13,9 +13,13 @@ import {
 import { isConflictCode } from '../../lib/conflict-code.ts';
 import { MemberRpcFailure } from '../../lib/member-operations.ts';
 import {
-  deriveTeamBadgeTone, deriveTeamInitial, formatDirectoryDateRange, resolveDirectoryPermissions,
+  deriveTeamBadgeTone, deriveTeamInitial, resolveDirectoryPermissions,
 } from '../../lib/production-directory.ts';
 import type { EventRow, TeamRow } from '../../lib/workspace-selection.ts';
+import { getLocale } from '../../i18n/index.ts';
+import {
+  getWorkspaceTranslator, useWorkspaceMessages, workspaceFormatDirectoryDateRange,
+} from '../../i18n/workspace.ts';
 import { Button } from '../../ui/index.ts';
 import { useEventBanners } from '../useEventBanners.ts';
 import { DirectoryBatchToolbar } from './DirectoryBatchToolbar.tsx';
@@ -45,6 +49,7 @@ export interface PersonalEventsDirectoryProps {
 export function PersonalEventsDirectory({
   client, userId, teams, events, disabled = false, onEvent, onBackHome, onBusyChange,
 }: PersonalEventsDirectoryProps) {
+  const { t, locale } = useWorkspaceMessages();
   const [folders, setFolders] = useState<PersonalActivityFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -76,7 +81,7 @@ export function PersonalEventsDirectory({
     void loadPersonalActivityFolders(client, userId, controller.signal)
       .then(snapshot => { if (!controller.signal.aborted) setFolders(snapshot.folders); })
       .catch(cause => {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '个人文件夹暂时无法读取，请重试。');
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('personalDirLoadErr'));
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => { controller.abort(); };
@@ -95,9 +100,9 @@ export function PersonalEventsDirectory({
       bannerUrl: event.bannerPath ? banners.get(event.bannerPath) : undefined,
       bannerCrop: event.bannerCrop, officialUrl: event.officialUrl,
       teamName: teamName || undefined, teamTone: deriveTeamBadgeTone(event.team_id),
-      teamInitial: deriveTeamInitial(teamName), openActionLabel: '进入活动', canMemo: true,
+      teamInitial: deriveTeamInitial(teamName), openActionLabel: t('dirOpenEvent'), canMemo: true,
     };
-  }), [events, teamsById, banners]);
+  }), [events, teamsById, banners, t]);
 
   const tree = useMemo(() => buildActivityFolderTree(folders, eventIds), [folders, eventIds]);
   const visibleEventIds = useMemo(
@@ -122,6 +127,7 @@ export function PersonalEventsDirectory({
   }, []);
 
   const handleSaveFolder = useCallback(async (input: FolderDialogSaveInput) => {
+    const tNow = getWorkspaceTranslator(getLocale());
     setMutationBusy(true); setError(''); setNotice('');
     try {
       if (input.mode === 'create') {
@@ -133,9 +139,9 @@ export function PersonalEventsDirectory({
         const assignedCount = input.assignEventIds?.length ?? 0;
         if (assignedCount > 0) {
           setSelectedIds(new Set()); setBatchMode(false);
-          setNotice(`已创建文件夹「${result.folder.name}」并归入 ${assignedCount} 场活动。`);
+          setNotice(tNow('personalDirCreatedAssigned', { name: result.folder.name, count: assignedCount }));
         } else {
-          setNotice(`已创建文件夹「${result.folder.name}」。`);
+          setNotice(tNow('personalDirCreated', { name: result.folder.name }));
         }
       } else if (input.folderId && input.expectedRevision) {
         const updated = await updatePersonalActivityFolder(client, userId, {
@@ -144,10 +150,10 @@ export function PersonalEventsDirectory({
           parentId: input.parentId ?? null, updateParent: input.updateParent === true,
         });
         setFolders(prev => upsertActivityFolder(prev, updated, undefined, { exclusive: false }));
-        setNotice(`已更新文件夹「${updated.name}」。`);
+        setNotice(tNow('personalDirUpdated', { name: updated.name }));
       }
     } catch (cause) {
-      handleRpcError(cause, '个人文件夹保存失败，请重试。');
+      handleRpcError(cause, tNow('personalDirSaveErr'));
       throw cause;
     } finally {
       setMutationBusy(false);
@@ -155,6 +161,7 @@ export function PersonalEventsDirectory({
   }, [client, userId, setMutationBusy, handleRpcError]);
 
   const handleDeleteFolder = useCallback(async (folder: ActivityFolder) => {
+    const tNow = getWorkspaceTranslator(getLocale());
     setMutationBusy(true); setError(''); setNotice('');
     try {
       const deleted = await deletePersonalActivityFolder(client, userId, {
@@ -162,10 +169,10 @@ export function PersonalEventsDirectory({
       });
       setFolders(prev => removeActivityFolder(prev, folder.id));
       setNotice(deleted.unfiledEventCount > 0
-        ? `已删除文件夹「${folder.name}」，${deleted.unfiledEventCount} 场活动已回到未分类。`
-        : `已删除文件夹「${folder.name}」。`);
+        ? tNow('personalDirDeletedUnfiled', { name: folder.name, count: deleted.unfiledEventCount })
+        : tNow('personalDirDeleted', { name: folder.name }));
     } catch (cause) {
-      handleRpcError(cause, '个人文件夹删除失败，请重试。');
+      handleRpcError(cause, tNow('personalDirDeleteErr'));
       throw cause;
     } finally {
       setMutationBusy(false);
@@ -179,6 +186,7 @@ export function PersonalEventsDirectory({
     exitBatch = false,
   ) => {
     if (ids.length === 0) return;
+    const tNow = getWorkspaceTranslator(getLocale());
     const expectedRevisions = buildExpectedFolderRevisions(folders, ids, folderIds, mode);
     const single = folderIds.length === 1 ? folders.find(f => f.id === folderIds[0]) ?? null : null;
     setMutationBusy(true); setError(''); setNotice('');
@@ -194,13 +202,13 @@ export function PersonalEventsDirectory({
       setFolders(prev => applyActivityFolderAssignmentItems(prev, result.items, result.updatedFolderRevisions));
       if (exitBatch) { setSelectedIds(new Set()); setBatchMode(false); }
       const count = result.eventIds.length;
-      if (mode === 'set' && result.folderIds.length === 0) setNotice(`已将 ${count} 场活动移出所有文件夹。`);
-      else if (mode === 'add' && single) setNotice(`已为 ${count} 场活动添加文件夹「${single.name}」。`);
-      else if (mode === 'remove' && single) setNotice(`已将 ${count} 场活动移出「${single.name}」。`);
-      else if (single) setNotice(`已将 ${count} 场活动归入「${single.name}」。`);
-      else setNotice(`已更新 ${count} 场活动的文件夹归属。`);
+      if (mode === 'set' && result.folderIds.length === 0) setNotice(tNow('personalDirMovedOutAll', { count }));
+      else if (mode === 'add' && single) setNotice(tNow('personalDirAddedFolder', { count, name: single.name }));
+      else if (mode === 'remove' && single) setNotice(tNow('personalDirRemovedFolder', { count, name: single.name }));
+      else if (single) setNotice(tNow('personalDirAssignedFolder', { count, name: single.name }));
+      else setNotice(tNow('personalDirUpdatedFolders', { count }));
     } catch (cause) {
-      handleRpcError(cause, '活动归类尚未确认保存，请重试。');
+      handleRpcError(cause, tNow('personalDirAssignErr'));
     } finally {
       setMutationBusy(false);
     }
@@ -217,10 +225,10 @@ export function PersonalEventsDirectory({
   const openNote = useCallback((item: DirectoryCardItem, mode: 'preview' | 'edit') => {
     notes.openNote({
       id: item.id, teamId: item.teamId, name: item.name,
-      subtitle: [item.teamName, formatDirectoryDateRange(item.startsAt, item.days)].filter(Boolean).join(' · '),
+      subtitle: [item.teamName, workspaceFormatDirectoryDateRange(item.startsAt, item.days, locale)].filter(Boolean).join(' · '),
       officialUrl: item.officialUrl ?? null,
     }, mode);
-  }, [notes]);
+  }, [notes, locale]);
 
   const batchToolbar = batchMode ? (
     <DirectoryBatchToolbar
@@ -245,27 +253,27 @@ export function PersonalEventsDirectory({
     : null;
 
   return (
-    <section className="workspace-directory dir-root dir-personal-page" aria-label="全部活动与文件夹">
+    <section className="workspace-directory dir-root dir-personal-page" aria-label={t('shellNavPersonalEvents')}>
       <header className="dir-personal-head">
         <div className="dir-personal-title">
           <Button variant="ghost" size="sm" scene="crisp" disabled={locked} onClick={onBackHome}>
-            <ArrowLeft size={14} aria-hidden="true" />返回个人主页
+            <ArrowLeft size={14} aria-hidden="true" />{t('personalDirBackHome')}
           </Button>
           <span className="dir-scope-badge" data-personal="true">
-            <Lock size={13} aria-hidden="true" /><span>跨团队私有文件夹</span>
+            <Lock size={13} aria-hidden="true" /><span>{t('personalDirPrivateScope')}</span>
           </span>
-          <span className="dir-personal-count dir-num">{items.length} 场活动</span>
+          <span className="dir-personal-count dir-num">{t('dirEventCount', { count: items.length })}</span>
         </div>
         <div className="dir-personal-actions">
           {items.length > 0 ? (
             <Button variant={batchMode ? 'tonal' : 'secondary'} size="sm" scene="crisp" disabled={locked}
               onClick={() => { setBatchMode(v => !v); setSelectedIds(new Set()); }}>
-              <CheckSquare size={14} aria-hidden="true" />{batchMode ? '退出批量' : '批量归类'}
+              <CheckSquare size={14} aria-hidden="true" />{batchMode ? t('dirExitBatch') : t('dirBatchClassify')}
             </Button>
           ) : null}
           <Button variant="ghost" size="sm" scene="crisp" disabled={loading || locked} onClick={() => setReload(n => n + 1)}>
             <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} aria-hidden="true" />
-            {loading ? '正在读取…' : '刷新'}
+            {loading ? t('commonLoading') : t('commonRefresh')}
           </Button>
           <DirectoryViewSwitch value={view} onChange={setView} disabled={locked} />
         </div>
@@ -274,13 +282,13 @@ export function PersonalEventsDirectory({
       {error ? (
         <div className="workspace-directory-error" role="alert">
           <span>{error}</span>
-          <Button variant="ghost" size="sm" scene="crisp" disabled={loading || locked} onClick={() => setReload(n => n + 1)}>重试</Button>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={loading || locked} onClick={() => setReload(n => n + 1)}>{t('commonRetry')}</Button>
         </div>
       ) : null}
       {notes.notesError ? (
         <div className="workspace-directory-error" role="alert">
           <span>{notes.notesError}</span>
-          <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>重试</Button>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>{t('commonRetry')}</Button>
         </div>
       ) : null}
       {notice ? <p className="workspace-directory-notice" role="status"><Check size={14} aria-hidden="true" />{notice}</p> : null}
@@ -296,8 +304,8 @@ export function PersonalEventsDirectory({
         onAssignFolder={(folderId, ids) => assignFoldersMulti([folderId], 'set', ids)}
         onUnassignFolder={ids => assignFoldersMulti([], 'set', ids)} onRequestFolder={setFolderRequest}
         folderDialogOpen={Boolean(folderRequest)}
-        emptyMessage={items.length === 0 ? '你尚未加入任何活动' : undefined}
-        emptyHint={items.length === 0 ? '进入团队主页创建或加入活动后，会汇集在这里。' : undefined}
+        emptyMessage={items.length === 0 ? t('personalDirEmptyTitle') : undefined}
+        emptyHint={items.length === 0 ? t('personalDirEmptyHint') : undefined}
         loading={loading && items.length === 0}
       />
 
@@ -315,7 +323,7 @@ export function PersonalEventsDirectory({
             onSaved={result => {
               if (!notes.noteTarget) return;
               notes.handleNoteSaved(notes.noteTarget.event.id, result);
-              setNotice(result.note ? `已保存「${notes.noteTarget.event.name}」的个人备注。` : `已清空「${notes.noteTarget.event.name}」的个人备注。`);
+              setNotice(result.note ? t('personalDirNoteSaved', { name: notes.noteTarget.event.name }) : t('personalDirNoteCleared', { name: notes.noteTarget.event.name }));
             }}
             onOpenChange={open => { if (!open) notes.closeNote(); }} />
         </Suspense>

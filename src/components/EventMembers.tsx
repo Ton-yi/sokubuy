@@ -4,7 +4,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { Check, ChevronDown, Copy, Link, Plus, RefreshCw, ShieldCheck, UserRound, Users, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { canClearMemberAttempt, clearMemberAttempt, createInvitationToken, formatInvitationLink, invokeMemberOperation, loadEventMembers, readMemberAttempt, saveMemberAttempt, type EventMember, type MemberAttempt, type MemberRole, type MemberRoster, type MemberStatus } from '../lib/member-operations.ts';
-import { eventRoleLabels as roleNames, isEventManager, teamRoleLabels } from '../lib/workspace-selection.ts';
+import { isEventManager } from '../lib/workspace-selection.ts';
+import { getLocale, type SupportedLocale } from '../i18n/index.ts';
+import {
+  getWorkspaceTranslator, useWorkspaceMessages, workspaceEventRoleLabel, workspaceTeamRoleLabel, type WorkspaceMessageKey,
+} from '../i18n/workspace.ts';
 import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
 import { useMemberAvatarUrls } from './useMemberAvatars.ts';
 import './event-members.css';
@@ -19,8 +23,14 @@ interface Props {
   onBusyChange?: (busy: boolean) => void;
 }
 type MemberEdit = { member: EventMember; role: MemberRole; status: MemberStatus };
-const inviteNames = { pending: '待接受', accepted: '已接受', revoked: '已撤销', expired: '已过期' };
-const dateLabel = (value: string) => new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }).format(new Date(value));
+const inviteNameKeys: Record<'pending' | 'accepted' | 'revoked' | 'expired', WorkspaceMessageKey> = {
+  pending: 'emInvitePending', accepted: 'emInviteAccepted', revoked: 'emInviteRevoked', expired: 'emInviteExpired',
+};
+const dateFormatByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
+  'zh-CN': new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }),
+  ja: new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }),
+};
+const dateLabel = (value: string, locale: SupportedLocale) => dateFormatByLocale[locale].format(new Date(value));
 // Both panels share the same saved operation. Do not discard it while its
 // request is still in flight, even if the panel that started it has unmounted.
 export const inFlightMemberAttempts = new Set<string>();
@@ -29,11 +39,13 @@ function codeOf(cause: unknown): string {
 }
 
 export function EndMemberRecovery({ disabled, onEnd }: { disabled: boolean; onEnd: () => void }) {
+  const { t } = useWorkspaceMessages();
   const [confirming, setConfirming] = useState(false);
-  return confirming ? <div className="members-end-recovery"><p>结束核对只会清除本机待核对的记录。可能已经成功的操作不会撤销，请先核对活动的当前状态。</p><div className="members-actions"><button type="button" className="secondary" disabled={disabled} onClick={onEnd}>确认结束核对</button><button type="button" className="text-button" disabled={disabled} onClick={() => setConfirming(false)}>继续保留</button></div></div> : <button type="button" className="text-button" disabled={disabled} onClick={() => setConfirming(true)}>结束核对</button>;
+  return confirming ? <div className="members-end-recovery"><p>{t('emEndRecoveryConfirmText')}</p><div className="members-actions"><button type="button" className="secondary" disabled={disabled} onClick={onEnd}>{t('emEndRecoveryConfirmBtn')}</button><button type="button" className="text-button" disabled={disabled} onClick={() => setConfirming(false)}>{t('emEndRecoveryKeepBtn')}</button></div></div> : <button type="button" className="text-button" disabled={disabled} onClick={() => setConfirming(true)}>{t('emEndRecoveryBtn')}</button>;
 }
 
 export default function EventMembers({ client, projectRef, userId, teamId, eventId, onAccessChange, onBusyChange }: Props) {
+  const { t, locale } = useWorkspaceMessages();
   const [roster, setRoster] = useState<MemberRoster | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -64,12 +76,13 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
       setRoster(next);
       if (!running.current) {
         try { setPending(readMemberAttempt(window.sessionStorage, projectRef, userId)); setBlocked(false); }
-        catch { setBlocked(true); setError('无法恢复上次成员操作。请恢复本站的会话存储后再试。'); }
+        catch { setBlocked(true); setError(getWorkspaceTranslator(getLocale())('emStorageRestoreErr')); }
       }
     } catch (cause) {
       if (generation.current !== ticket || request !== readTicket.current) return;
       setRoster(null);
-      setError(codeOf(cause) === '42501' ? '目前无法查看这场活动的成员，请刷新活动权限。' : '成员暂时无法读取，请稍后刷新。');
+      const tNow = getWorkspaceTranslator(getLocale());
+      setError(codeOf(cause) === '42501' ? tNow('emNoAccessErr') : tNow('emLoadErr'));
       if (codeOf(cause) === '42501') callbacks.current.onAccessChange();
     } finally {
       if (generation.current === ticket && request === readTicket.current) setLoading(false);
@@ -82,11 +95,11 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     setBusy(false); setRoster(null); setError(''); setMessage('');
     setCreatedLink(null); setInviteOpen(false); setEdit(null); setRevokeInvitationId(null); setCannotVerify(null);
     try { setPending(readMemberAttempt(window.sessionStorage, projectRef, userId)); setBlocked(false); }
-    catch { setBlocked(true); setError('无法恢复上次成员操作。请恢复本站的会话存储后再试，避免重复提交。'); }
+    catch { setBlocked(true); setError(getWorkspaceTranslator(getLocale())('emStorageRestoreDupErr')); }
     function restorePending() {
       if (running.current) return;
       try { setPending(readMemberAttempt(window.sessionStorage, projectRef, userId)); setBlocked(false); }
-      catch { setBlocked(true); setError('无法恢复上次成员操作。请恢复本站的会话存储后再试。'); }
+      catch { setBlocked(true); setError(getWorkspaceTranslator(getLocale())('emStorageRestoreErr')); }
     }
     window.addEventListener('stallrun-member-progress', restorePending);
     void refresh(ticket);
@@ -94,7 +107,7 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
   }, [client, projectRef, userId, teamId, eventId]);
 
   const otherEvent = pending && pending.kind !== 'accept_invitation' && (pending.input.teamId !== teamId || pending.input.eventId !== eventId);
-  const pendingLabel = pending?.kind === 'create_invitation' ? '生成邀请' : pending?.kind === 'revoke_invitation' ? '撤销邀请' : pending?.kind === 'update_member' ? '调整成员' : '接受邀请';
+  const pendingLabel = pending?.kind === 'create_invitation' ? t('emPendingCreateInvite') : pending?.kind === 'revoke_invitation' ? t('emPendingRevokeInvite') : pending?.kind === 'update_member' ? t('emPendingUpdateMember') : t('emPendingAcceptInvite');
   const activeManagerCount = roster?.members.filter(member => isEventManager(member.role) && member.status === 'active').length ?? 0;
   const removesLastManager = edit && isEventManager(edit.member.role) && edit.member.status === 'active' && activeManagerCount <= 1 && (!isEventManager(edit.role) || edit.status !== 'active');
   const controlsDisabled = busy || blocked || Boolean(pending);
@@ -106,13 +119,14 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     if (running.current || inFlightMemberAttempts.has(attempt.id) || blocked || attempt.userId !== userId || attempt.kind === 'accept_invitation') return;
     const ticket = generation.current;
     let replay = retry;
+    const tNow = getWorkspaceTranslator(getLocale());
     try {
       const previous = readMemberAttempt(window.sessionStorage, projectRef, userId);
-      if (previous && previous.id !== attempt.id) { setPending(previous); setError('请先核对上次成员操作的结果，再进行其他操作。'); return; }
+      if (previous && previous.id !== attempt.id) { setPending(previous); setError(tNow('emPendingFirstErr')); return; }
       replay ||= Boolean(previous);
       saveMemberAttempt(window.sessionStorage, projectRef, attempt);
     } catch {
-      setError('暂时无法保存操作进度。请允许本站使用会话存储后再试。'); return;
+      setError(tNow('emSaveProgressErr')); return;
     }
     running.current = true;
     inFlightMemberAttempts.add(attempt.id);
@@ -122,40 +136,41 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     try {
       const result = await invokeMemberOperation(client, attempt);
       if (ticket !== generation.current) return;
+      const tDone = getWorkspaceTranslator(getLocale());
       if (result.error) {
         if (canClearMemberAttempt(replay, result.status, result.error.code)) {
           clearMemberAttempt(window.sessionStorage, projectRef, attempt);
           setPending(null);
           window.dispatchEvent(new Event('stallrun-member-progress'));
-          setError(result.error.code === '42501' ? '当前权限不允许这项操作，请刷新后核对。' : '本次操作未完成，请刷新成员状态后再试。');
+          setError(result.error.code === '42501' ? tDone('emPermDeniedErr') : tDone('emOpFailedErr'));
         } else if (replay && (isConflictCode(result.error.code) || result.error.code === '42501')) {
           setCannotVerify(attempt.id);
-          setError('权限或成员状态已变化，暂时无法核对原操作。可以继续保留原操作，或核对现状后结束本机核对。');
-        } else setError('上次操作的结果仍待核对。请保留原操作重试；当前权限变化也不会重新生成一次操作。');
+          setError(tDone('emCannotVerifyErr'));
+        } else setError(tDone('emRetryKeepAttemptErr'));
         // A role change can reject this action while the activity remains readable.
         // Re-read the roster before deciding that the selected activity is lost.
         if (result.error.code === '42501') await refresh(ticket);
         return;
       }
-      if (!result.data) throw new Error('结果无法确认');
+      if (!result.data) throw new Error(tDone('emResultUnconfirmedErr'));
       try { clearMemberAttempt(window.sessionStorage, projectRef, attempt); setPending(null); window.dispatchEvent(new Event('stallrun-member-progress')); }
-      catch { setMessage('操作已完成，但浏览器暂时无法清除进度；可以再核对同一次操作。'); }
+      catch { setMessage(tDone('emOpDoneNoClearNotice')); }
       const data = result.data;
       if (attempt.kind === 'create_invitation' && 'expiresAt' in data && 'invitationId' in data) {
         setCreatedLink({ invitationId: data.invitationId, link: formatInvitationLink(attempt.input.token, window.location.href), expiresAt: data.expiresAt, role: attempt.input.role, teamId: attempt.input.teamId, eventId: attempt.input.eventId });
         setInviteOpen(false);
-        setMessage(data.duplicate ? '已核对原邀请。' : '邀请已生成，可复制给一位协作者。');
+        setMessage(data.duplicate ? tDone('emInviteVerifiedNotice') : tDone('emInviteCreatedNotice'));
       } else if (attempt.kind === 'revoke_invitation') {
         setRevokeInvitationId(null);
         setCreatedLink(current => current?.invitationId === attempt.input.invitationId ? null : current);
-        setMessage('邀请已撤销。');
+        setMessage(tDone('emInviteRevokedNotice'));
       } else if (attempt.kind === 'update_member') {
         setEdit(null);
-        setMessage(attempt.input.status === 'revoked' ? '已撤销这位成员的活动成员资格。' : attempt.input.expectedStatus === 'revoked' ? '已恢复这位成员的活动成员资格。' : '成员角色已更新。');
+        setMessage(attempt.input.status === 'revoked' ? tDone('emMemberRevokedNotice') : attempt.input.expectedStatus === 'revoked' ? tDone('emMemberRestoredNotice') : tDone('emMemberRoleUpdatedNotice'));
       }
       await refresh(ticket);
     } catch {
-      if (ticket === generation.current) setError('尚未确认操作结果。原内容已保留，请重试核对，避免重复提交。');
+      if (ticket === generation.current) setError(getWorkspaceTranslator(getLocale())('emUncertainRetryErr'));
     } finally {
       inFlightMemberAttempts.delete(attempt.id);
       window.dispatchEvent(new Event('stallrun-member-progress'));
@@ -169,7 +184,7 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     event.preventDefault();
     if (!roster?.canManage || controlsDisabled) return;
     try { void execute({ id: operationId(), userId, kind: 'create_invitation', input: { teamId, eventId, role: 'runner', token: createInvitationToken() } }); }
-    catch { setError('浏览器暂时无法安全生成邀请，请刷新后再试。'); }
+    catch { setError(t('emInviteGenErr')); }
   }
   function updateMember(event: React.FormEvent) {
     event.preventDefault();
@@ -178,25 +193,26 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
   }
   async function copyLink() {
     if (!createdLink) return;
-    if (linkUnavailable || Date.parse(createdLink.expiresAt) <= Date.now()) { setError('这条邀请已失效，请生成新的邀请。'); return; }
-    try { await navigator.clipboard.writeText(createdLink.link); setMessage('邀请链接已复制。'); }
-    catch { setError('无法自动复制，请选中邀请链接后手动复制。'); }
+    const tNow = getWorkspaceTranslator(getLocale());
+    if (linkUnavailable || Date.parse(createdLink.expiresAt) <= Date.now()) { setError(tNow('emInviteExpiredErr')); return; }
+    try { await navigator.clipboard.writeText(createdLink.link); setMessage(tNow('emInviteLinkCopied')); }
+    catch { setError(tNow('emInviteCopyErr')); }
   }
   function endRecovery() {
     if (!pending || pending.id !== cannotVerify || running.current || inFlightMemberAttempts.has(pending.id)) return;
     try {
       clearMemberAttempt(window.sessionStorage, projectRef, pending);
       setPending(readMemberAttempt(window.sessionStorage, projectRef, userId));
-      setCannotVerify(null); setError(''); setMessage('已结束本机核对，请查看活动的当前状态。');
+      setCannotVerify(null); setError(''); setMessage(t('emRecoveryEndedNotice'));
       window.dispatchEvent(new Event('stallrun-member-progress'));
       void refresh();
-    } catch { setError('暂时无法结束核对，请检查本站会话存储。'); }
+    } catch { setError(t('emEndRecoveryErr')); }
   }
 
-  return <section className="event-members" aria-label="活动成员与邀请">
-    <div className="members-heading"><div><span className="eyebrow">MEMBERS</span><h3><Users size={18} />活动成员</h3></div><button type="button" className="text-button" disabled={busy || loading} onClick={() => { setError(''); void refresh(); }}><RefreshCw size={14} />刷新</button></div>
-    {pending && <div className="members-pending" role="status"><strong>上次「{pendingLabel}」等待核对</strong><p>{pending.kind === 'accept_invitation' ? '请回到邀请入口，继续核对上次加入结果。' : otherEvent ? '这项操作属于另一场活动。重试会核对原活动，不会改为当前活动。' : '请先核对原操作，再进行其他成员操作。'}</p>{pending.kind !== 'accept_invitation' && <div className="members-actions"><button type="button" className="secondary" disabled={busy || inFlightMemberAttempts.has(pending.id)} onClick={() => execute(pending, true)}>{busy ? '正在核对…' : '重试原操作'}</button>{cannotVerify === pending.id && <EndMemberRecovery key={pending.id} disabled={busy || inFlightMemberAttempts.has(pending.id)} onEnd={endRecovery} />}</div>}</div>}
-    {loading ? <p className="members-subtle" role="status">正在读取成员…</p> : roster && <>
+  return <section className="event-members" aria-label={t('emSectionAria')}>
+    <div className="members-heading"><div><span className="eyebrow">MEMBERS</span><h3><Users size={18} />{t('emHeading')}</h3></div><button type="button" className="text-button" disabled={busy || loading} onClick={() => { setError(''); void refresh(); }}><RefreshCw size={14} />{t('commonRefresh')}</button></div>
+    {pending && <div className="members-pending" role="status"><strong>{t('tmPendingTitle', { action: pendingLabel })}</strong><p>{pending.kind === 'accept_invitation' ? t('emPendingAcceptHint') : otherEvent ? t('emPendingOtherEventHint') : t('emPendingSameEventHint')}</p>{pending.kind !== 'accept_invitation' && <div className="members-actions"><button type="button" className="secondary" disabled={busy || inFlightMemberAttempts.has(pending.id)} onClick={() => execute(pending, true)}>{busy ? t('tmVerifyingBtn') : t('emRetryOriginalOpBtn')}</button>{cannotVerify === pending.id && <EndMemberRecovery key={pending.id} disabled={busy || inFlightMemberAttempts.has(pending.id)} onEnd={endRecovery} />}</div>}</div>}
+    {loading ? <p className="members-subtle" role="status">{t('emLoadingMembers')}</p> : roster && <>
       <ul className="members-list">{roster.members.map(member => {
         const canEdit = roster.canManage && !member.teamRole && member.userId !== userId && (roster.canManageLeads || !isEventManager(member.role)) && (member.status === 'active' || roster.canManageLeads);
         const teamManagerRole = member.memberTeamRole === 'owner' || member.memberTeamRole === 'admin' ? member.memberTeamRole : undefined;
@@ -204,6 +220,7 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
         const upgradeRole: MemberRole = teamManagerRole === 'owner' ? 'owner' : 'lead';
         const avatarUrl = avatarUrls.get(member.userId);
         const canOpenCard = member.status === 'active' || Boolean(member.memberTeamRole);
+        const memberRoleName = workspaceEventRoleLabel(member.role, locale);
         const identityBody = <>
           <span className="member-avatar">
             {avatarUrl ? (
@@ -215,19 +232,19 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
             )}
           </span>
           <div>
-            <strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong>
-            <p>{roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}{teamManagerAsOrdinary && teamManagerRole && <span className="member-role-mismatch-badge">团队{teamRoleLabels[teamManagerRole]}（当前活动为一般者）</span>}</p>
+            <strong>{member.displayName}{member.userId === userId && <small>{t('commonYou')}</small>}</strong>
+            <p>{memberRoleName}{member.status === 'revoked' ? t('emRevokedTag') : ''}{teamManagerAsOrdinary && teamManagerRole && <span className="member-role-mismatch-badge">{t('emTeamManagerMismatch', { role: workspaceTeamRoleLabel(teamManagerRole, locale) })}</span>}</p>
           </div>
         </>;
         return <li key={member.userId}><div className="member-row">{canOpenCard ? (
           <button
             type="button"
             className="member-identity member-identity-trigger"
-            aria-label={`查看 ${member.displayName} 的成员名片`}
+            aria-label={t('tmViewCardAria', { name: member.displayName })}
             onClick={() => setProfileTarget({
               userId: member.userId,
               displayName: member.displayName,
-              roleLabel: roleNames[member.role],
+              roleLabel: memberRoleName,
               avatarUrl,
               teamId,
               eventId,
@@ -237,27 +254,27 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
           </button>
         ) : (
           <div className="member-identity">{identityBody}</div>
-        )}<div className="member-row-actions">{canEdit && roster.canManageLeads && teamManagerAsOrdinary && <button type="button" className="secondary member-quick-upgrade" disabled={controlsDisabled} onClick={() => void execute({ id: operationId(), userId, kind: 'update_member', input: { teamId, eventId, targetUserId: member.userId, expectedRole: member.role, expectedStatus: member.status, role: upgradeRole, status: 'active' } })}>升为活动{roleNames[upgradeRole]}</button>}{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div></div>
+        )}<div className="member-row-actions">{canEdit && roster.canManageLeads && teamManagerAsOrdinary && <button type="button" className="secondary member-quick-upgrade" disabled={controlsDisabled} onClick={() => void execute({ id: operationId(), userId, kind: 'update_member', input: { teamId, eventId, targetUserId: member.userId, expectedRole: member.role, expectedStatus: member.status, role: upgradeRole, status: 'active' } })}>{t('emQuickUpgradeBtn', { role: workspaceEventRoleLabel(upgradeRole, locale) })}</button>}{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? t('emRestoreMemberBtn') : t('emManageMemberBtn')}<ChevronDown size={14} /></button>}</div></div>
           {canEdit && edit?.member.userId === member.userId && <form className="member-edit" onSubmit={updateMember}>
-            {roster.canManageLeads && <label>活动角色<select aria-label={`调整 ${member.displayName} 的活动角色`} value={edit.role === 'viewer' ? 'runner' : edit.role} disabled={controlsDisabled || edit.status === 'revoked'} onChange={event => {
+            {roster.canManageLeads && <label>{t('emEventRoleLabel')}<select aria-label={t('emEventRoleSelectAria', { name: member.displayName })} value={edit.role === 'viewer' ? 'runner' : edit.role} disabled={controlsDisabled || edit.status === 'revoked'} onChange={event => {
               const role = event.target.value === 'owner' || event.target.value === 'lead' ? event.target.value : member.role === 'viewer' ? 'viewer' : 'runner';
               setEdit({ ...edit, role });
-            }}><option value="owner">{roleNames.owner}</option><option value="lead">{roleNames.lead}</option><option value="runner">{roleNames.runner}</option></select></label>}
-            {edit.status === 'revoked' && <p className="members-warning">确认撤销「{member.displayName}」的活动成员资格？对方仍可参与已有权限的其他活动。</p>}
-            {removesLastManager && <p className="members-warning">活动至少需要保留一位拥有者或管理者。</p>}
-            <div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled || Boolean(removesLastManager) || (edit.status === edit.member.status && edit.role === edit.member.role)}>{busy ? '正在保存…' : edit.status === 'revoked' ? '确认撤销成员' : member.status === 'revoked' ? '确认恢复成员' : '保存角色'}</button>{member.status === 'active' && edit.status === 'active' && <button type="button" className="text-button member-danger" disabled={controlsDisabled} onClick={() => setEdit({ ...edit, role: edit.member.role, status: 'revoked' })}>撤销成员资格</button>}<button type="button" className="text-button" disabled={busy} onClick={() => setEdit(null)}>取消</button></div>
+            }}><option value="owner">{workspaceEventRoleLabel('owner', locale)}</option><option value="lead">{workspaceEventRoleLabel('lead', locale)}</option><option value="runner">{workspaceEventRoleLabel('runner', locale)}</option></select></label>}
+            {edit.status === 'revoked' && <p className="members-warning">{t('emRevokeConfirmWarn', { name: member.displayName })}</p>}
+            {removesLastManager && <p className="members-warning">{t('emNeedOneManagerWarn')}</p>}
+            <div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled || Boolean(removesLastManager) || (edit.status === edit.member.status && edit.role === edit.member.role)}>{busy ? t('commonSaving') : edit.status === 'revoked' ? t('emConfirmRevokeBtn') : member.status === 'revoked' ? t('emConfirmRestoreBtn') : t('emSaveRoleBtn')}</button>{member.status === 'active' && edit.status === 'active' && <button type="button" className="text-button member-danger" disabled={controlsDisabled} onClick={() => setEdit({ ...edit, role: edit.member.role, status: 'revoked' })}>{t('emRevokeMembershipBtn')}</button>}<button type="button" className="text-button" disabled={busy} onClick={() => setEdit(null)}>{t('commonCancel')}</button></div>
           </form>}
         </li>;
       })}</ul>
-      {roster.members.length === 0 && <p className="members-subtle">当前没有可显示的活动成员。</p>}
+      {roster.members.length === 0 && <p className="members-subtle">{t('emEmptyMembers')}</p>}
       {roster.canManage && <div className="members-invites">
-        <div className="members-heading"><h4><Link size={16} />邀请协作者</h4><button type="button" className="secondary" disabled={controlsDisabled} aria-expanded={inviteOpen} onClick={() => { setInviteOpen(value => !value); setError(''); }}><Plus size={14} />生成邀请</button></div>
-        <p className="members-subtle">每条链接限一人使用，24 小时内有效。邀请授予活动权限，本站仍沿用现有访问范围。</p>
-        {inviteOpen && <form className="member-edit" onSubmit={createInvitation}><p>协作者将以一般者身份加入本场活动。</p><div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled}>{busy ? '正在生成…' : '生成单次邀请'}</button><button type="button" className="text-button" disabled={busy} onClick={() => setInviteOpen(false)}>收起</button></div></form>}
-        {createdLink && <div className="members-share"><div className="members-heading"><strong><Check size={15} />{linkUnavailable ? '邀请已失效' : '邀请已准备好'} · {roleNames[createdLink.role]}</strong><button type="button" className="text-button" aria-label="收起邀请链接" onClick={() => setCreatedLink(null)}><X size={15} /></button></div><label>邀请链接<input readOnly value={createdLink.link} onFocus={event => event.currentTarget.select()} /></label><div className="members-actions"><button type="button" className="secondary" disabled={linkUnavailable} onClick={copyLink}><Copy size={14} />复制链接</button><small>日本时间 {dateLabel(createdLink.expiresAt)} 前有效</small></div><p className="members-subtle">{linkUnavailable ? '这条邀请已被使用、撤销或过期，请生成新的邀请。' : createdLink.teamId !== teamId || createdLink.eventId !== eventId ? '这是上次原活动的邀请，请确认后自行分享。' : '请自行分享给协作者。离开页面后不再显示完整链接；如未保存，可撤销后重新生成。'}</p></div>}
-        {roster.invitations.length > 0 && <ul className="members-invitation-list">{roster.invitations.map(invitation => <li key={invitation.invitationId}><div className="member-row"><div><strong>{roleNames[invitation.role]}邀请</strong><p>{invitation.status === 'pending' && Date.parse(invitation.expiresAt) <= Date.now() ? '已过期' : inviteNames[invitation.status]} · {dateLabel(invitation.expiresAt)}</p></div>{invitation.status === 'pending' && <button type="button" className="text-button" disabled={controlsDisabled} onClick={() => setRevokeInvitationId(invitation.invitationId)}>撤销</button>}</div>{revokeInvitationId === invitation.invitationId && <div className="member-edit"><p>确认撤销这条邀请？尚未接受的人将无法通过它加入。</p><div className="members-actions"><button type="button" className="secondary" disabled={controlsDisabled} onClick={() => execute({ id: operationId(), userId, kind: 'revoke_invitation', input: { teamId, eventId, invitationId: invitation.invitationId } })}>确认撤销邀请</button><button type="button" className="text-button" disabled={busy} onClick={() => setRevokeInvitationId(null)}>取消</button></div></div>}</li>)}</ul>}
+        <div className="members-heading"><h4><Link size={16} />{t('emInviteHeading')}</h4><button type="button" className="secondary" disabled={controlsDisabled} aria-expanded={inviteOpen} onClick={() => { setInviteOpen(value => !value); setError(''); }}><Plus size={14} />{t('emGenerateInviteBtn')}</button></div>
+        <p className="members-subtle">{t('emInviteRulesNote')}</p>
+        {inviteOpen && <form className="member-edit" onSubmit={createInvitation}><p>{t('emInviteMemberJoinHint')}</p><div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled}>{busy ? t('emGeneratingInviteBtn') : t('emGenerateSingleInviteBtn')}</button><button type="button" className="text-button" disabled={busy} onClick={() => setInviteOpen(false)}>{t('commonCollapse')}</button></div></form>}
+        {createdLink && <div className="members-share"><div className="members-heading"><strong><Check size={15} />{linkUnavailable ? t('emInviteUnavailableTitle') : t('emInviteReadyTitle')} · {workspaceEventRoleLabel(createdLink.role, locale)}</strong><button type="button" className="text-button" aria-label={t('emCollapseInviteLinkAria')} onClick={() => setCreatedLink(null)}><X size={15} /></button></div><label>{t('emInviteLinkLabel')}<input readOnly value={createdLink.link} onFocus={event => event.currentTarget.select()} /></label><div className="members-actions"><button type="button" className="secondary" disabled={linkUnavailable} onClick={copyLink}><Copy size={14} />{t('emCopyLinkBtn')}</button><small>{t('emValidUntilJst', { time: dateLabel(createdLink.expiresAt, locale) })}</small></div><p className="members-subtle">{linkUnavailable ? t('emInviteUsedNote') : createdLink.teamId !== teamId || createdLink.eventId !== eventId ? t('emInviteOtherEventNote') : t('emInviteShareOnceNote')}</p></div>}
+        {roster.invitations.length > 0 && <ul className="members-invitation-list">{roster.invitations.map(invitation => <li key={invitation.invitationId}><div className="member-row"><div><strong>{t('emInviteRoleSuffix', { role: workspaceEventRoleLabel(invitation.role, locale) })}</strong><p>{invitation.status === 'pending' && Date.parse(invitation.expiresAt) <= Date.now() ? t('emInviteExpired') : t(inviteNameKeys[invitation.status])} · {dateLabel(invitation.expiresAt, locale)}</p></div>{invitation.status === 'pending' && <button type="button" className="text-button" disabled={controlsDisabled} onClick={() => setRevokeInvitationId(invitation.invitationId)}>{t('emRevokeBtn')}</button>}</div>{revokeInvitationId === invitation.invitationId && <div className="member-edit"><p>{t('emRevokeInviteConfirmText')}</p><div className="members-actions"><button type="button" className="secondary" disabled={controlsDisabled} onClick={() => execute({ id: operationId(), userId, kind: 'revoke_invitation', input: { teamId, eventId, invitationId: invitation.invitationId } })}>{t('emConfirmRevokeInviteBtn')}</button><button type="button" className="text-button" disabled={busy} onClick={() => setRevokeInvitationId(null)}>{t('commonCancel')}</button></div></div>}</li>)}</ul>}
       </div>}
-      {!roster.canManage && <p className="members-subtle"><ShieldCheck size={14} />成员邀请与权限调整由活动管理者处理。</p>}
+      {!roster.canManage && <p className="members-subtle"><ShieldCheck size={14} />{t('emManagerOnlyFooter')}</p>}
     </>}
     {error && <p className="environment-error" role="alert">{error}</p>}
     {message && <p className="environment-message" role="status">{message}</p>}

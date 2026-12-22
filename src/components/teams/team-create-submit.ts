@@ -12,6 +12,8 @@ import {
   describeTeamEditorError, draftFromTeamProfile, executeTeamCreateWithProfile,
   isTeamProfileFieldsDirty, isTeamSlugDirty, toSaveTeamProfileInput, type TeamEditorDraft,
 } from '../../lib/team-editor-flow.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import { saveTeamProfile, validateTeamProfileDraft, type TeamProfile } from '../../lib/team-profile.ts';
 
 /** Placeholder id used only to validate a create-mode profile draft before the team exists. */
@@ -101,23 +103,25 @@ export interface TeamCreateSubmitOptions {
  * optional revision-0 profile save. A failed profile save is retried without creating again.
  */
 export async function submitTeamCreate({ client, userId, draft, attempt: held, created, signal }: TeamCreateSubmitOptions): Promise<TeamCreateSubmitOutcome> {
+  const locale = getLocale();
+  const t = getWorkspaceTranslator(locale);
   const input = { teamName: draft.name.trim(), displayName: draft.displayName.trim() };
   let attempt = held;
   const replay = Boolean(held && held.userId === userId && sameTeamCreateInput(held.input, input));
   if (!created) {
-    if (!input.teamName || !input.displayName) return { kind: 'blocked', message: '请填写团队名称和你在团队内的显示名。' };
+    if (!input.teamName || !input.displayName) return { kind: 'blocked', message: t('teamCreateErrNeedFields') };
     if (cloudConfig.status !== 'configured' || typeof window === 'undefined') {
-      return { kind: 'blocked', message: '当前环境未连接云端，无法创建团队。' };
+      return { kind: 'blocked', message: t('teamSubmitNoCloudErr') };
     }
     attempt = replay && held ? held : { id: operationId(), userId, input };
     try {
       const persisted = readTeamAttempt(window.sessionStorage, cloudConfig.projectRef, userId);
       if (persisted && persisted.id !== attempt.id) {
-        return { kind: 'restored', attempt: persisted, message: '已恢复上次尚未核对的创建进度。请先核对上次内容，再决定是否另建团队。' };
+        return { kind: 'restored', attempt: persisted, message: t('teamCreateErrRestored') };
       }
       saveTeamAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
     } catch (cause) {
-      return { kind: 'blocked', message: describeTeamEditorError(cause, '浏览器暂时无法保存创建进度，请允许本站使用会话存储后重试。') };
+      return { kind: 'blocked', message: describeTeamEditorError(cause, t('teamCreateErrStorage')) };
     }
   }
 
@@ -130,7 +134,7 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
     existingTeamId: created?.teamId ?? null,
     existingDuplicate: created?.duplicate ?? false,
     createTeam: async id => {
-      if (!fixed) throw new Error('团队创建进度无效，请重新提交。');
+      if (!fixed) throw new Error(t('teamSubmitInvalidAttemptErr'));
       return createStandaloneTeam(client, userId, { operationId: id, teamName: fixed.input.teamName, displayName: fixed.input.displayName }, signal);
     },
     saveProfile: (teamId, revision) => saveTeamProfile(client, userId, toSaveTeamProfileInput(core, teamId, revision, false), signal),
@@ -142,16 +146,16 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
     const status = error && typeof error === 'object' ? Number(error.status ?? 0) : 0;
     if (fixed && canClearRejectedEventAttempt(replay, status, code)) {
       forgetAttempt(fixed);
-      return { kind: 'create_failed', attempt: null, message: describeTeamEditorError(result.error, '团队未能建立，请核对后重试。') };
+      return { kind: 'create_failed', attempt: null, message: describeTeamEditorError(result.error, t('teamSubmitCreateFailedErr')) };
     }
-    return { kind: 'create_failed', attempt: fixed, message: describeTeamEditorError(result.error, '连接中断，创建结果尚未确认。请重试上次内容以核对结果。') };
+    return { kind: 'create_failed', attempt: fixed, message: describeTeamEditorError(result.error, t('teamCreateErrNetwork')) };
   }
   // The team exists now: the create attempt is verified and can be released.
   if (fixed) forgetAttempt(fixed);
   if (!result.ok) {
     return {
       kind: 'profile_failed', attempt: null, teamId: result.teamId, duplicate: result.duplicate,
-      message: `团队已建立，但团队档案尚未保存：${describeTeamEditorError(result.error, '网络中断')}`,
+      message: t('teamSubmitProfileFailedMsg', { reason: describeTeamEditorError(result.error, t('teamSubmitNetworkShort')) }),
     };
   }
   const done = { kind: 'done' as const, teamId: result.teamId, duplicate: result.duplicate, profileSaved: result.profileSaved };
@@ -161,8 +165,8 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
     try {
       await updateTeamSlug(client, userId, result.teamId, requestedSlug, signal);
     } catch (cause) {
-      const reason = describeTeamEditorError(cause, '短路径暂未保存').replace(/[。.\s]+$/u, '');
-      followUpErrors.push(`短路径设置失败（${reason}），可稍后在「编辑团队 · 基本资料」中修改`);
+      const reason = describeTeamEditorError(cause, t('teamSubmitSlugFallback')).replace(/[。.\s]+$/u, '');
+      followUpErrors.push(t('teamSubmitSlugFollowUp', { reason }));
     }
   }
   let profileSaved = result.profileSaved;
@@ -176,12 +180,12 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
       ), signal);
       profileSaved = true;
     } catch (cause) {
-      const reason = describeTeamEditorError(cause, '网络中断').replace(/[。.\s]+$/u, '');
-      followUpErrors.push(`横幅保存失败（${reason}），可稍后在「编辑团队 · 双比例横幅」中重试`);
+      const reason = describeTeamEditorError(cause, t('teamSubmitNetworkShort')).replace(/[。.\s]+$/u, '');
+      followUpErrors.push(t('teamSubmitBannerFollowUp', { reason }));
     }
   }
   if (followUpErrors.length > 0) {
-    return { ...done, profileSaved, bannerError: `团队已创建，但${followUpErrors.join('；')}。` };
+    return { ...done, profileSaved, bannerError: t('teamSubmitFollowUpSummary', { errors: followUpErrors.join(locale === 'ja' ? '、' : '；') }) };
   }
   return { ...done, profileSaved };
 }

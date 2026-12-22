@@ -9,6 +9,8 @@ import {
   saveTeamRoutePermissions,
   type TeamRoutePermissions as TeamRoutePermissionsValue,
 } from '../lib/team-route-permissions.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import { Button } from '../ui/index.ts';
 import './team-members.css';
 
@@ -39,6 +41,7 @@ export default function TeamRoutePermissions({
   onAccessChange,
   onBusyChange,
 }: Props) {
+  const { t, locale } = useWorkspaceMessages();
   const scopeKey = `${userId}:${teamId}`;
   const [settings, setSettings] = useState<TeamRoutePermissionsValue | null>(null);
   const [loading, setLoading] = useState(true);
@@ -66,7 +69,7 @@ export default function TeamRoutePermissions({
       if (ticket !== generation.current || request !== loadSequence.current) return;
       setSettings(null);
       if (!keepFeedback) {
-        setError(cause instanceof Error ? cause.message : '团队路线权限设置暂时无法读取。');
+        setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('trpLoadErr'));
       }
       if (cause instanceof MemberRpcFailure && cause.code === '42501') {
         callbacks.current.onAccessChange();
@@ -132,10 +135,10 @@ export default function TeamRoutePermissions({
         membersCanManageRouteVisibility: saved.membersCanManageRouteVisibility,
         membersCanDeleteRoutes: saved.membersCanDeleteRoutes,
       });
-      setMessage('团队路线权限已更新。');
+      setMessage(getWorkspaceTranslator(getLocale())('trpUpdatedNotice'));
     } catch (cause) {
       if (ticket !== generation.current) return;
-      setError(cause instanceof Error ? cause.message : '团队路线权限尚未确认更新，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('trpSaveErr'));
       if (cause instanceof MemberRpcFailure && (isConflictCode(cause.code) || cause.code === '42501' || cause.code === '22023')) {
         retryAttempt.current = null;
         if (cause.code === '42501') callbacks.current.onAccessChange();
@@ -152,51 +155,49 @@ export default function TeamRoutePermissions({
   }
 
   const blocked = disabled || saving || loading;
-  const switches: {
-    key: SwitchKey;
-    title: string;
-    on: string;
-    off: string;
-    icon: typeof Eye;
-    checked: boolean;
-    next: (checked: boolean) => [boolean, boolean];
-  }[] = settings ? [
+  const switchSpecs = settings ? [
     {
-      key: 'visibility',
+      key: 'visibility' as const,
       title: '允许一般成员设置路线可见性',
-      on: '开启时，成员可将路线设为「他人可见」或「仅自己可见」。',
-      off: '关闭后，一般成员新建路线固定为共享且不可切换可见性。',
+      titleKey: 'trpVisibilityTitle' as const,
+      on: t('trpVisibilityOn'),
+      off: t('trpVisibilityOff'),
       icon: Eye,
       checked: settings.membersCanManageRouteVisibility,
-      next: checked => [checked, settings.membersCanDeleteRoutes],
+      next: (checked: boolean): [boolean, boolean] => [checked, settings.membersCanDeleteRoutes],
     },
     {
-      key: 'delete',
+      key: 'delete' as const,
       title: '允许一般成员删除路线',
-      on: '开启时，当日有访问权限的成员均可删除可见路线。',
-      off: '关闭后，仅团队拥有者与管理者可删除路线。',
+      titleKey: 'trpDeleteTitle' as const,
+      on: t('trpDeleteOn'),
+      off: t('trpDeleteOff'),
       icon: Trash2,
       checked: settings.membersCanDeleteRoutes,
-      next: checked => [settings.membersCanManageRouteVisibility, checked],
+      next: (checked: boolean): [boolean, boolean] => [settings.membersCanManageRouteVisibility, checked],
     },
   ] : [];
+  const switches = switchSpecs.map(spec => ({
+    ...spec,
+    title: locale !== 'zh-CN' ? t(spec.titleKey) : spec.title,
+  }));
 
-  return <section id="team-route-permissions" className="team-card team-route-permissions" aria-label="团队路线权限">
+  return <section id="team-route-permissions" className="team-card team-route-permissions" aria-label={t('trpSectionHeading')}>
     <header className="team-card-heading">
       <div className="team-card-title">
         <span className="team-icon-badge" aria-hidden="true"><Route size={18} /></span>
         <div>
-          <h2>团队路线权限</h2>
-          <small>控制团队旗下活动现场中，一般成员（非团队拥有者／管理者）对跑摊路线的可见性与删除权限。</small>
+          <h2>{t('trpSectionHeading')}</h2>
+          <small>{t('trpSectionSubtitle')}</small>
         </div>
       </div>
       <Button variant="ghost" size="sm" scene="crisp" disabled={saving || loading} onClick={() => {
         setError('');
         setMessage('');
         void refresh();
-      }}><RefreshCw size={14} aria-hidden="true" />刷新</Button>
+      }}><RefreshCw size={14} aria-hidden="true" />{t('commonRefresh')}</Button>
     </header>
-    {loading && !settings && <p className="team-muted" role="status">正在读取团队路线权限…</p>}
+    {loading && !settings && <p className="team-muted" role="status">{t('trpLoading')}</p>}
     {settings && <div className="team-switch-list">
       {switches.map(item => {
         const Icon = item.icon;
@@ -207,7 +208,7 @@ export default function TeamRoutePermissions({
               <Icon size={15} aria-hidden="true" />
               <strong>{item.title}</strong>
               <span className="team-chip" data-role={item.checked ? 'admin' : 'member'} aria-hidden="true">
-                {rowSaving ? '正在保存…' : item.checked ? '已开启' : '已关闭'}
+                {rowSaving ? t('commonSaving') : item.checked ? t('commonEnabled') : t('commonDisabled')}
               </span>
             </span>
             <small>{item.on}{item.off}</small>

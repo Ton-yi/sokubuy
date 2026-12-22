@@ -17,6 +17,8 @@ import {
   loadTeamActivityFolders,
   updateTeamActivityFolder,
 } from '../../lib/activity-folders.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import { isConflictCode } from '../../lib/conflict-code.ts';
 import { MemberRpcFailure } from '../../lib/member-operations.ts';
 
@@ -76,7 +78,7 @@ export function useTeamFoldersState({
       })
       .catch(cause => {
         if (controller.signal.aborted || ticket !== generation.current) return;
-        setFolderError(cause instanceof Error ? cause.message : '团队文件夹暂时无法读取。');
+        setFolderError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('teamFoldersLoadErr'));
       });
     return () => {
       controller.abort();
@@ -101,6 +103,7 @@ export function useTeamFoldersState({
     icon: ActivityFolderIcon;
     assignEventIds?: readonly string[];
   }) => {
+    const tNow = getWorkspaceTranslator(getLocale());
     setFolderBusy(true);
     setFolderError('');
     busyCb.current?.(true);
@@ -110,12 +113,12 @@ export function useTeamFoldersState({
       const count = input.assignEventIds?.length ?? 0;
       noticeCb.current?.(
         count > 0
-          ? `已创建文件夹「${result.folder.name}」并归入 ${count} 场活动。`
-          : `已创建文件夹「${result.folder.name}」。`,
+          ? tNow('personalDirCreatedAssigned', { name: result.folder.name, count })
+          : tNow('personalDirCreated', { name: result.folder.name }),
       );
       return result.folder;
     } catch (cause) {
-      handleFailure(cause, '团队文件夹创建失败，请重试。');
+      handleFailure(cause, tNow('teamFoldersCreateErr'));
       throw cause;
     } finally {
       setFolderBusy(false);
@@ -130,16 +133,17 @@ export function useTeamFoldersState({
     colorTone: ActivityFolderTone;
     icon: ActivityFolderIcon;
   }) => {
+    const tNow = getWorkspaceTranslator(getLocale());
     setFolderBusy(true);
     setFolderError('');
     busyCb.current?.(true);
     try {
       const updated = await updateTeamActivityFolder(client, userId, { teamId, ...input });
       setFolders(prev => upsertActivityFolder(prev, updated, undefined, { exclusive: false }));
-      noticeCb.current?.(`已更新文件夹「${updated.name}」。`);
+      noticeCb.current?.(tNow('personalDirUpdated', { name: updated.name }));
       return updated;
     } catch (cause) {
-      handleFailure(cause, '团队文件夹更新失败，请重试。');
+      handleFailure(cause, tNow('teamFoldersUpdateErr'));
       throw cause;
     } finally {
       setFolderBusy(false);
@@ -148,6 +152,7 @@ export function useTeamFoldersState({
   }, [client, userId, teamId, handleFailure]);
 
   const removeFolder = useCallback(async (folder: TeamActivityFolder) => {
+    const tNow = getWorkspaceTranslator(getLocale());
     setFolderBusy(true);
     setFolderError('');
     busyCb.current?.(true);
@@ -160,11 +165,11 @@ export function useTeamFoldersState({
       setFolders(prev => removeActivityFolder(prev, folder.id));
       noticeCb.current?.(
         deleted.unfiledEventCount > 0
-          ? `已删除文件夹「${folder.name}」，${deleted.unfiledEventCount} 场活动已回到未分类。`
-          : `已删除文件夹「${folder.name}」。`,
+          ? tNow('personalDirDeletedUnfiled', { name: folder.name, count: deleted.unfiledEventCount })
+          : tNow('personalDirDeleted', { name: folder.name }),
       );
     } catch (cause) {
-      handleFailure(cause, '团队文件夹删除失败，请重试。');
+      handleFailure(cause, tNow('teamFoldersDeleteErr'));
       throw cause;
     } finally {
       setFolderBusy(false);
@@ -178,6 +183,7 @@ export function useTeamFoldersState({
     eventIds: readonly string[],
   ): Promise<boolean> => {
     if (eventIds.length === 0) return false;
+    const tNow = getWorkspaceTranslator(getLocale());
     const expectedRevisions = buildExpectedFolderRevisions(folders, eventIds, folderIds, mode);
     const singleFolder = folderIds.length === 1 ? folders.find(f => f.id === folderIds[0]) ?? null : null;
     setFolderBusy(true);
@@ -196,19 +202,19 @@ export function useTeamFoldersState({
       setFolders(prev => applyActivityFolderAssignmentItems(prev, result.items, result.updatedFolderRevisions));
       const count = result.eventIds.length;
       if (mode === 'set' && result.folderIds.length === 0) {
-        noticeCb.current?.(`已将 ${count} 场活动移出所有文件夹。`);
+        noticeCb.current?.(tNow('personalDirMovedOutAll', { count }));
       } else if (mode === 'add' && singleFolder) {
-        noticeCb.current?.(`已为 ${count} 场活动添加文件夹「${singleFolder.name}」。`);
+        noticeCb.current?.(tNow('personalDirAddedFolder', { count, name: singleFolder.name }));
       } else if (mode === 'remove' && singleFolder) {
-        noticeCb.current?.(`已将 ${count} 场活动移出「${singleFolder.name}」。`);
+        noticeCb.current?.(tNow('personalDirRemovedFolder', { count, name: singleFolder.name }));
       } else if (singleFolder) {
-        noticeCb.current?.(`已将 ${count} 场活动归入「${singleFolder.name}」。`);
+        noticeCb.current?.(tNow('personalDirAssignedFolder', { count, name: singleFolder.name }));
       } else {
-        noticeCb.current?.(`已更新 ${count} 场活动的文件夹归属。`);
+        noticeCb.current?.(tNow('personalDirUpdatedFolders', { count }));
       }
       return true;
     } catch (cause) {
-      handleFailure(cause, '活动归类尚未确认保存，请重试。');
+      handleFailure(cause, tNow('personalDirAssignErr'));
       return false;
     } finally {
       setFolderBusy(false);

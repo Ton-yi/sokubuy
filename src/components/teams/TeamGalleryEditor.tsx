@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, GripVertical, ImageIcon, ImagePlus, Trash2 } fro
 import { classifyDrag, galleryRemaining, planImageIntake } from '../../lib/image-drop-routing.ts';
 import type { TeamGalleryEditorItem } from '../../lib/team-editor-flow.ts';
 import { TEAM_GALLERY_CAPTION_MAX, TEAM_GALLERY_MAX_ITEMS } from '../../lib/team-profile.ts';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import ImageUpload from '../ImageUpload.tsx';
 import { useObjectUrls } from './useObjectUrls.ts';
 import { useRegisteredPasteHandler, type PasteHandlerRegistrar } from './useTeamPasteRegistration.ts';
@@ -23,13 +24,12 @@ function localId(): string {
 
 /** Only formats the save pipeline can store; filtered before the slot cap on every intake path. */
 const acceptsStorable = (mime: string) => STORABLE_TYPES.has(mime);
-const FORMAT_HINT = '（仅限 JPG、PNG、WebP）';
 
 /** Shared by the uploader, grid drops and drawer pastes so all report the same counts. */
-function planGalleryIntake(files: readonly File[], count: number) {
+function planGalleryIntake(files: readonly File[], count: number, formatHint: string) {
   return planImageIntake(files, {
     remaining: galleryRemaining(count, TEAM_GALLERY_MAX_ITEMS), multiple: true, capacity: TEAM_GALLERY_MAX_ITEMS,
-    acceptsType: acceptsStorable, formatHint: FORMAT_HINT,
+    acceptsType: acceptsStorable, formatHint,
   });
 }
 
@@ -54,6 +54,8 @@ export interface TeamGalleryEditorProps {
 export function TeamGalleryEditor({
   items, assetUrls, disabled = false, onChange, registerPasteHandler, onViewerOpenChange,
 }: TeamGalleryEditorProps) {
+  const { t } = useWorkspaceMessages();
+  const formatHint = t('teamGalleryFormatHint');
   const chooserRef = useRef<HTMLInputElement | null>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -68,12 +70,12 @@ export function TeamGalleryEditor({
   const full = remaining <= 0;
   const dragIndex = dragId === null ? -1 : items.findIndex(item => item.id === dragId);
   const urlOf = (item: TeamGalleryEditorItem) => item.kind === 'remote' ? assetUrls?.get(item.path) : previews.get(item.id);
-  const labelOf = (item: TeamGalleryEditorItem, index: number) => item.caption || `展示图 ${index + 1}`;
+  const labelOf = (item: TeamGalleryEditorItem, index: number) => item.caption || t('teamGalleryItemLabel', { index: index + 1 });
 
   /** Appends what fits and returns the notice explaining anything left out. */
   function admit(files: readonly File[]): string {
     if (disabled) return '';
-    const { accepted, notice: next } = planGalleryIntake(files, items.length);
+    const { accepted, notice: next } = planGalleryIntake(files, items.length, formatHint);
     if (accepted.length) onChange([...items, ...accepted.map(file => ({ id: localId(), kind: 'local' as const, file, caption: '' }))]);
     return next;
   }
@@ -188,14 +190,13 @@ export function TeamGalleryEditor({
         </span>
       </div>
       <ImageUpload key={uploadEpoch} multiple compact className="team-gallery-upload" accept={ACCEPT}
-        maxFiles={remaining} capacity={TEAM_GALLERY_MAX_ITEMS} acceptsType={acceptsStorable} formatHint={FORMAT_HINT}
+        maxFiles={remaining} capacity={TEAM_GALLERY_MAX_ITEMS} acceptsType={acceptsStorable} formatHint={formatHint}
         disabled={disabled} chooserRef={chooserRef}
-        dropLabel={`将图片拖到这里，或点击批量选图（还可加 ${remaining} 张）`}
+        dropLabel={t('teamGalleryDropLabel', { remaining })}
         onNotice={() => setNotice('')} onFiles={files => { setNotice(admit(files)); }} />
       <p className="team-field-hint">
-        {full ? `已放满 ${TEAM_GALLERY_MAX_ITEMS} 张，移除部分图片后才能继续添加。`
-          : `最多 ${TEAM_GALLERY_MAX_ITEMS} 张，可多选、拖入九宫格或粘贴；拖动缩略图或用左右按钮调整顺序，点击缩略图查看大图。`}
-        图片在点击「保存」时才统一压缩上传。
+        {full ? t('teamGalleryFullHint', { max: TEAM_GALLERY_MAX_ITEMS }) : t('teamGalleryUsageHint', { max: TEAM_GALLERY_MAX_ITEMS })}
+        {t('teamGalleryUploadOnSave')}
       </p>
       {notice ? <p className="team-notice" data-tone="info" role="status">{notice}</p> : null}
 
@@ -211,30 +212,32 @@ export function TeamGalleryEditor({
               data-local={item.kind === 'local' ? 'true' : 'false'} data-drop={dropSide}
               onDragOver={event => cellDragOver(event, index)} onDrop={event => cellDrop(event, index)}>
               <div className="team-gallery-thumb" role="button" tabIndex={0} draggable={!disabled}
-                aria-label={`查看第 ${index + 1} 张大图${item.caption ? `：${item.caption}` : ''}`}
+                aria-label={item.caption
+                  ? t('teamGalleryViewLargeCaptionAria', { index: index + 1, caption: item.caption })
+                  : t('teamGalleryViewLargeAria', { index: index + 1 })}
                 onClick={event => openViewer(item.id, event.currentTarget)} onKeyDown={event => thumbKeyDown(event, item.id)}
                 onDragStart={event => dragStart(event, item.id)} onDragEnd={resetDrag}>
                 {url ? <img src={url} alt="" draggable={false} />
                   : <span className="team-wall-pending"><ImageIcon size={18} aria-hidden="true" /></span>}
                 <span className="team-gallery-index ui-num" aria-hidden="true"><GripVertical size={11} />{index + 1}</span>
-                {item.kind === 'local' ? <span className="team-gallery-new">待上传</span> : null}
+                {item.kind === 'local' ? <span className="team-gallery-new">{t('teamGalleryPendingTag')}</span> : null}
               </div>
               <div className="team-gallery-tools">
-                <button type="button" className="team-icon-btn" aria-label={`将第 ${index + 1} 张前移`}
+                <button type="button" className="team-icon-btn" aria-label={t('teamGalleryMovePrevAria', { index: index + 1 })}
                   disabled={disabled || index === 0} onClick={event => { event.stopPropagation(); move(index, index - 1); }}>
                   <ArrowLeft size={13} aria-hidden="true" />
                 </button>
-                <button type="button" className="team-icon-btn" aria-label={`将第 ${index + 1} 张后移`}
+                <button type="button" className="team-icon-btn" aria-label={t('teamGalleryMoveNextAria', { index: index + 1 })}
                   disabled={disabled || index === lastIndex} onClick={event => { event.stopPropagation(); move(index, index + 1); }}>
                   <ArrowRight size={13} aria-hidden="true" />
                 </button>
-                <button type="button" className="team-icon-btn" data-tone="danger" aria-label={`移除第 ${index + 1} 张`}
+                <button type="button" className="team-icon-btn" data-tone="danger" aria-label={t('teamGalleryRemoveAria', { index: index + 1 })}
                   disabled={disabled} onClick={event => { event.stopPropagation(); remove(item.id); }}>
                   <Trash2 size={13} aria-hidden="true" />
                 </button>
               </div>
               <input className="team-gallery-caption" value={item.caption} maxLength={TEAM_GALLERY_CAPTION_MAX}
-                placeholder="说明（可选）" aria-label={`第 ${index + 1} 张说明`} disabled={disabled}
+                placeholder={t('teamGalleryCaptionPlaceholder')} aria-label={t('teamGalleryCaptionAria', { index: index + 1 })} disabled={disabled}
                 onChange={event => caption(item.id, event.currentTarget.value)} />
             </li>
           );
@@ -245,8 +248,8 @@ export function TeamGalleryEditor({
             onDragOver={event => cellDragOver(event, lastIndex)} onDrop={event => cellDrop(event, lastIndex)}>
             <button type="button" className="team-gallery-add" disabled={disabled} onClick={() => chooserRef.current?.click()}>
               <ImagePlus size={20} aria-hidden="true" />
-              <span>添加图片</span>
-              <small className="ui-num">还可加 {remaining} 张</small>
+              <span>{t('teamGalleryAddImages')}</span>
+              <small className="ui-num">{t('teamGalleryRemainingCount', { remaining })}</small>
             </button>
           </li>
         ) : null}

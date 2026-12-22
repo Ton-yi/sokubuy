@@ -3,10 +3,11 @@ import {
   CalendarClock, Check, ChevronDown, FolderMinus, FolderPlus, FunnelX, LayoutGrid, Loader2, Rows3, Search, SearchX, X,
 } from 'lucide-react';
 import type { ActivityFolderTreeNode } from '../../lib/activity-folder-domain.ts';
-import { activityStatusLabel, type ActivityStatus } from '../../lib/activity-lifecycle.ts';
+import type { ActivityStatus } from '../../lib/activity-lifecycle.ts';
+import type { DirectoryView } from '../../lib/directory-view-prefs.ts';
 import {
-  DIRECTORY_VIEW_LABELS, DIRECTORY_VIEW_SHORT_LABELS, type DirectoryView,
-} from '../../lib/directory-view-prefs.ts';
+  useWorkspaceMessages, workspaceActivityStatusLabel, workspaceDirectoryViewLabel, workspaceDirectoryViewShortLabel,
+} from '../../i18n/workspace.ts';
 import {
   collectDirectoryMonthsForYear, collectDirectoryYears, countActiveDirectoryFilters, DIRECTORY_STATUS_ORDER,
   EMPTY_DIRECTORY_FILTER, reconcileDirectoryDateFilter, type DirectoryFilterableItem, type DirectoryFilterState,
@@ -25,8 +26,6 @@ interface DatedFilterProps extends FilterProps {
   events: readonly DatedItem[];
 }
 
-const yearLabel = (year: number) => `${year}年`;
-const monthLabel = (month: number) => `${month}月`;
 const parseNumber = (raw: string) => (raw ? Number.parseInt(raw, 10) : null);
 
 function toggleStatus(list: readonly ActivityStatus[], status: ActivityStatus): ActivityStatus[] {
@@ -44,18 +43,19 @@ export function DirectoryViewSwitch({ value, onChange, compact = false, disabled
   compact?: boolean;
   disabled?: boolean;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const items: { view: DirectoryView; icon: ReactNode }[] = [
     { view: 'grid', icon: <LayoutGrid size={15} aria-hidden="true" /> },
     { view: 'list', icon: <Rows3 size={15} aria-hidden="true" /> },
   ];
   return (
-    <div className="dir-seg dir-view-toggle" role="group" aria-label="切换活动视图">
+    <div className="dir-seg dir-view-toggle" role="group" aria-label={t('dirViewToggleAria')}>
       {items.map(item => (
         <button key={item.view} type="button" aria-pressed={value === item.view} disabled={disabled}
-          aria-label={compact ? DIRECTORY_VIEW_LABELS[item.view] : undefined} title={DIRECTORY_VIEW_LABELS[item.view]}
+          aria-label={compact ? workspaceDirectoryViewLabel(item.view, locale) : undefined} title={workspaceDirectoryViewLabel(item.view, locale)}
           onClick={() => onChange(item.view)}>
           {item.icon}
-          {compact ? null : <span>{DIRECTORY_VIEW_SHORT_LABELS[item.view]}</span>}
+          {compact ? null : <span>{workspaceDirectoryViewShortLabel(item.view, locale)}</span>}
         </button>
       ))}
     </div>
@@ -69,28 +69,31 @@ export function DirectoryTimelineToggle({ on, onToggle, compact = false, disable
   compact?: boolean;
   disabled?: boolean;
 }) {
-  const stateLabel = on ? '时间轴已开启：按年月分组显示' : '时间轴已关闭：平铺显示全部活动';
+  const { t } = useWorkspaceMessages();
+  const stateLabel = on ? t('dirTimelineOnTitle') : t('dirTimelineOffTitle');
   return (
     <button type="button" className={compact ? 'dir-icon-btn dir-micon' : 'dir-btn dir-q-timeline'} aria-pressed={on}
-      aria-label={compact ? '时间轴' : undefined} title={stateLabel} disabled={disabled} onClick={onToggle}>
+      aria-label={compact ? t('dirTimelineLabel') : undefined} title={stateLabel} disabled={disabled} onClick={onToggle}>
       <CalendarClock size={compact ? 18 : 15} aria-hidden="true" />
-      {compact ? null : <span>时间轴</span>}
+      {compact ? null : <span>{t('dirTimelineLabel')}</span>}
     </button>
   );
 }
 
-export function DirectorySearchField({ value, onChange, className, placeholder = '搜索活动名或会场…', inputRef }: {
+export function DirectorySearchField({ value, onChange, className, placeholder, inputRef }: {
   value: string;
   onChange: (next: string) => void;
   className?: string;
   placeholder?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
 }) {
+  const { t } = useWorkspaceMessages();
+  const resolvedPlaceholder = placeholder ?? t('dirSearchPlaceholder');
   return (
     <label className={['dir-search', className].filter(Boolean).join(' ')}>
       <Search size={15} aria-hidden="true" />
-      <span className="dir-visually-hidden">{placeholder}</span>
-      <input ref={inputRef} className="dir-input" type="search" value={value} placeholder={placeholder}
+      <span className="dir-visually-hidden">{resolvedPlaceholder}</span>
+      <input ref={inputRef} className="dir-input" type="search" value={value} placeholder={resolvedPlaceholder}
         autoComplete="off" onChange={event => onChange(event.target.value)} />
     </label>
   );
@@ -106,6 +109,7 @@ export function DirectoryStatusDropdown({ value, onChange, disabled = false }: {
   onChange: (next: ActivityStatus[]) => void;
   disabled?: boolean;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -156,7 +160,7 @@ export function DirectoryStatusDropdown({ value, onChange, disabled = false }: {
       <button ref={triggerRef} type="button" className="dir-btn dir-status-dd-trigger" aria-expanded={open}
         aria-controls={open ? menuId : undefined} disabled={disabled}
         onClick={() => { if (pinned) close(); else setPinned(true); }}>
-        <span>活动状态</span>
+        <span>{t('dirStatusFilterLabel')}</span>
         {selected.length > 0 ? (
           <span className="dir-status-dd-dots" aria-hidden="true">
             {selected.slice(0, 3).map(status => <span key={status} className="dir-dot" data-status={status} />)}
@@ -166,14 +170,14 @@ export function DirectoryStatusDropdown({ value, onChange, disabled = false }: {
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open ? (
-        <div id={menuId} className="dir-status-dd-menu" role="group" aria-label="活动状态">
+        <div id={menuId} className="dir-status-dd-menu" role="group" aria-label={t('dirStatusFilterLabel')}>
           {DIRECTORY_STATUS_ORDER.map(status => {
             const on = value.includes(status);
             return (
               <button key={status} type="button" className="dir-status-dd-opt" aria-pressed={on}
                 onClick={() => onChange(toggleStatus(value, status))}>
                 <span className="dir-dot" data-status={status} aria-hidden="true" />
-                <span>{activityStatusLabel(status)}</span>
+                <span>{workspaceActivityStatusLabel(status, locale)}</span>
                 {on ? <Check size={14} aria-hidden="true" /> : null}
               </button>
             );
@@ -188,32 +192,33 @@ export function DirectoryStatusDropdown({ value, onChange, disabled = false }: {
 export function DirectoryQuickFilterBar({ events, filter, onChange, searchRef }: DatedFilterProps & {
   searchRef?: RefObject<HTMLInputElement | null>;
 }) {
+  const { t } = useWorkspaceMessages();
   const years = collectDirectoryYears(events);
   const months = collectDirectoryMonthsForYear(events, filter.year);
   const activeCount = countActiveDirectoryFilters(filter);
   const setDate = (year: number | null, month: number | null) => onChange(setDateFilter(events, filter, year, month));
 
   return (
-    <div className="dir-quick" role="group" aria-label="年月／状态">
+    <div className="dir-quick" role="group" aria-label={t('dirQuickFilterAria')}>
       <div className="dir-q-searchwrap">
         <DirectorySearchField className="dir-q-search" value={filter.query} inputRef={searchRef}
           onChange={query => onChange({ ...filter, query })} />
         <button type="button" className="dir-icon-btn dir-q-clear" disabled={activeCount === 0}
-          data-active={activeCount > 0 ? 'true' : 'false'} aria-label="清空筛选" title="清空筛选"
+          data-active={activeCount > 0 ? 'true' : 'false'} aria-label={t('dirClearFilters')} title={t('dirClearFilters')}
           onClick={() => onChange({ ...EMPTY_DIRECTORY_FILTER, folderId: filter.folderId })}>
           <FunnelX size={16} aria-hidden="true" />
         </button>
       </div>
-      <select className="dir-input dir-q-select" aria-label="年份"
+      <select className="dir-input dir-q-select" aria-label={t('dirYearAria')}
         value={filter.year === null ? '' : String(filter.year)} onChange={event => setDate(parseNumber(event.target.value), null)}>
-        <option value="">全部年份</option>
-        {years.map(year => <option key={year} value={year}>{yearLabel(year)}</option>)}
+        <option value="">{t('dirAllYears')}</option>
+        {years.map(year => <option key={year} value={year}>{t('dirYearLabel', { year })}</option>)}
       </select>
-      <select className="dir-input dir-q-select" aria-label="月份"
-        title={filter.year === null ? '先选择年份后展开对应月份' : undefined} disabled={filter.year === null}
+      <select className="dir-input dir-q-select" aria-label={t('dirMonthAria')}
+        title={filter.year === null ? t('dirMonthNeedYearHint') : undefined} disabled={filter.year === null}
         value={filter.month === null ? '' : String(filter.month)} onChange={event => setDate(filter.year, parseNumber(event.target.value))}>
-        <option value="">全部月份</option>
-        {months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}
+        <option value="">{t('dirAllMonths')}</option>
+        {months.map(month => <option key={month} value={month}>{t('dirMonthLabel', { month })}</option>)}
       </select>
       <DirectoryStatusDropdown value={filter.statuses} onChange={statuses => onChange({ ...filter, statuses })} />
     </div>
@@ -222,6 +227,7 @@ export function DirectoryQuickFilterBar({ events, filter, onChange, searchRef }:
 
 /** Mobile drawer: year → month progressive chips, multi-status chips and optional keyword search. */
 export function DirectoryFilterFields({ events, filter, onChange, showSearch = false }: DatedFilterProps & { showSearch?: boolean }) {
+  const { t, locale } = useWorkspaceMessages();
   const years = collectDirectoryYears(events);
   const months = collectDirectoryMonthsForYear(events, filter.year);
   const setDate = (year: number | null, month: number | null) => onChange(setDateFilter(events, filter, year, month));
@@ -229,42 +235,42 @@ export function DirectoryFilterFields({ events, filter, onChange, showSearch = f
   return (
     <div className="dir-ff">
       <div className="dir-ff-row">
-        <span className="dir-label">年份</span>
+        <span className="dir-label">{t('dirYearAria')}</span>
         <div className="dir-chips">
-          <button type="button" className="dir-chip" aria-pressed={filter.year === null} onClick={() => setDate(null, null)}>全部年份</button>
+          <button type="button" className="dir-chip" aria-pressed={filter.year === null} onClick={() => setDate(null, null)}>{t('dirAllYears')}</button>
           {years.map(year => (
             <button key={year} type="button" className="dir-chip" aria-pressed={filter.year === year}
               onClick={() => setDate(filter.year === year ? null : year, null)}>
-              {yearLabel(year)}
+              {t('dirYearLabel', { year })}
             </button>
           ))}
         </div>
       </div>
       <div className="dir-ff-row" data-state={filter.year === null ? 'locked' : 'open'}>
-        <span className="dir-label">月份</span>
+        <span className="dir-label">{t('dirMonthAria')}</span>
         {filter.year === null ? (
-          <p className="dir-ff-hint">先选择年份后展开对应月份</p>
+          <p className="dir-ff-hint">{t('dirMonthNeedYearHint')}</p>
         ) : (
           <div className="dir-chips dir-ff-reveal" key={filter.year}>
             <button type="button" className="dir-chip" aria-pressed={filter.month === null}
-              onClick={() => setDate(filter.year, null)}>全部月份</button>
+              onClick={() => setDate(filter.year, null)}>{t('dirAllMonths')}</button>
             {months.map(month => (
               <button key={month} type="button" className="dir-chip" aria-pressed={filter.month === month}
                 onClick={() => setDate(filter.year, filter.month === month ? null : month)}>
-                {monthLabel(month)}
+                {t('dirMonthLabel', { month })}
               </button>
             ))}
           </div>
         )}
       </div>
       <div className="dir-ff-row">
-        <span className="dir-label">活动状态</span>
+        <span className="dir-label">{t('dirStatusFilterLabel')}</span>
         <div className="dir-chips">
           {DIRECTORY_STATUS_ORDER.map(status => (
             <button key={status} type="button" className="dir-chip" aria-pressed={filter.statuses.includes(status)}
               onClick={() => onChange({ ...filter, statuses: toggleStatus(filter.statuses, status) })}>
               <span className="dir-dot" data-status={status} aria-hidden="true" />
-              {activityStatusLabel(status)}
+              {workspaceActivityStatusLabel(status, locale)}
             </button>
           ))}
         </div>
@@ -276,20 +282,21 @@ export function DirectoryFilterFields({ events, filter, onChange, showSearch = f
 
 /** Collapsed summary: each active condition is a removable tag. */
 export function DirectoryActiveFilterTags({ filter, onChange }: FilterProps) {
+  const { t, locale } = useWorkspaceMessages();
   const tags: { key: string; label: string; next: DirectoryFilterState }[] = [];
-  if (filter.year !== null) tags.push({ key: 'year', label: yearLabel(filter.year), next: { ...filter, year: null, month: null } });
-  if (filter.month !== null) tags.push({ key: 'month', label: monthLabel(filter.month), next: { ...filter, month: null } });
+  if (filter.year !== null) tags.push({ key: 'year', label: t('dirYearLabel', { year: filter.year }), next: { ...filter, year: null, month: null } });
+  if (filter.month !== null) tags.push({ key: 'month', label: t('dirMonthLabel', { month: filter.month }), next: { ...filter, month: null } });
   for (const status of filter.statuses) {
-    tags.push({ key: status, label: activityStatusLabel(status), next: { ...filter, statuses: filter.statuses.filter(item => item !== status) } });
+    tags.push({ key: status, label: workspaceActivityStatusLabel(status, locale), next: { ...filter, statuses: filter.statuses.filter(item => item !== status) } });
   }
   const query = filter.query.trim();
-  if (query) tags.push({ key: 'query', label: `「${query}」`, next: { ...filter, query: '' } });
+  if (query) tags.push({ key: 'query', label: t('dirQueryTag', { query }), next: { ...filter, query: '' } });
   if (tags.length === 0) return null;
 
   return (
-    <div className="dir-tags" role="group" aria-label={`已选 ${tags.length} 项`}>
+    <div className="dir-tags" role="group" aria-label={t('dirSelectedTagsAria', { count: tags.length })}>
       {tags.map(tag => (
-        <button key={tag.key} type="button" className="dir-tag" aria-label={`移除筛选条件：${tag.label}`} onClick={() => onChange(tag.next)}>
+        <button key={tag.key} type="button" className="dir-tag" aria-label={t('dirRemoveFilterAria', { label: tag.label })} onClick={() => onChange(tag.next)}>
           <span>{tag.label}</span>
           <X size={13} aria-hidden="true" />
         </button>
@@ -297,7 +304,7 @@ export function DirectoryActiveFilterTags({ filter, onChange }: FilterProps) {
       {tags.length > 1 ? (
         <button type="button" className="dir-btn dir-btn--ghost"
           onClick={() => onChange({ ...EMPTY_DIRECTORY_FILTER, folderId: filter.folderId })}>
-          清空筛选
+          {t('dirClearFilters')}
         </button>
       ) : null}
     </div>
@@ -318,13 +325,14 @@ export interface DirectoryFolderMenuItemsProps {
 
 /** Folder options for a Base UI menu, shared by the card folder menu and the batch folder menu. */
 export function DirectoryFolderMenuItems({
-  tree, onPick, currentFolderId = null, onCreate, onUnfile, label = '归入文件夹', disabled = false,
+  tree, onPick, currentFolderId = null, onCreate, onUnfile, label, disabled = false,
 }: DirectoryFolderMenuItemsProps) {
+  const { t } = useWorkspaceMessages();
   return (
     <>
       <MenuGroup>
-        <MenuGroupLabel>{label}</MenuGroupLabel>
-        {tree.length === 0 ? <MenuItem disabled>还没有文件夹</MenuItem> : null}
+        <MenuGroupLabel>{label ?? t('dirAssignFolder')}</MenuGroupLabel>
+        {tree.length === 0 ? <MenuItem disabled>{t('dirNoFoldersYet')}</MenuItem> : null}
         {tree.map(node => {
           const current = node.folder.id === currentFolderId;
           return (
@@ -342,7 +350,7 @@ export function DirectoryFolderMenuItems({
       {onUnfile && currentFolderId ? (
         <MenuItem disabled={disabled} onClick={onUnfile}>
           <FolderMinus size={15} aria-hidden="true" />
-          <span>移出文件夹</span>
+          <span>{t('dirUnassignFolder')}</span>
         </MenuItem>
       ) : null}
       {onCreate ? (
@@ -350,7 +358,7 @@ export function DirectoryFolderMenuItems({
           <MenuSeparator />
           <MenuItem disabled={disabled} onClick={onCreate}>
             <FolderPlus size={15} aria-hidden="true" />
-            <span>新建文件夹</span>
+            <span>{t('dirCreateFolder')}</span>
           </MenuItem>
         </>
       ) : null}
@@ -358,24 +366,22 @@ export function DirectoryFolderMenuItems({
   );
 }
 
-export function DirectoryEmptyState({
-  title = '此条件下暂无匹配活动',
-  hint = '可调整筛选条件，或从其他目录将活动归入此文件夹。',
-  loading = false,
-}: { title?: string; hint?: string; loading?: boolean }) {
+export function DirectoryEmptyState({ title, hint, loading = false }: { title?: string; hint?: string; loading?: boolean }) {
+  const { t } = useWorkspaceMessages();
   if (loading) {
     return (
       <div className="dir-empty" role="status" data-loading="true">
         <Loader2 size={22} className="dir-spin" aria-hidden="true" />
-        <strong>正在载入活动…</strong>
+        <strong>{t('dirLoadingEvents')}</strong>
       </div>
     );
   }
+  const resolvedHint = hint === undefined ? t('dirEmptyDefaultHint') : hint;
   return (
     <div className="dir-empty" role="note">
       <SearchX size={22} aria-hidden="true" />
-      <strong>{title}</strong>
-      {hint ? <span>{hint}</span> : null}
+      <strong>{title ?? t('dirEmptyDefaultTitle')}</strong>
+      {resolvedHint ? <span>{resolvedHint}</span> : null}
     </div>
   );
 }

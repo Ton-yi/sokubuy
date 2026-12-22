@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { FolderInput, FolderPlus, Inbox, Layers, PencilLine, Trash2 } from 'lucide-react';
 import type { ActivityFolder, ActivityFolderSelection, ActivityFolderTreeNode } from '../../lib/activity-folder-domain.ts';
-import { formatDirectoryDateRange } from '../../lib/production-directory.ts';
+import { useWorkspaceMessages, workspaceFormatDirectoryDateRange } from '../../i18n/workspace.ts';
 import { EventBannerArt } from '../EventBannerCropDialog.tsx';
 import type { DirectoryCardItem, DirectoryFolderRequest } from './directory-types.ts';
 import { FolderIcon } from './FolderIcon.tsx';
@@ -37,6 +37,7 @@ interface TreeRowInput {
 export function DirectoryFolderTree({
   tree, selected, onSelect, actions = 'hover', canWriteFolders, allCount, unfiledCount, disabled = false, onRequestFolder,
 }: DirectoryFolderTreeProps) {
+  const { t } = useWorkspaceMessages();
   // Read-only viewers never get edit / delete / create affordances, whatever `actions` asks for.
   const effectiveActions = canWriteFolders ? actions : 'none';
   const showRowActions = effectiveActions !== 'none' && Boolean(onRequestFolder);
@@ -62,8 +63,8 @@ export function DirectoryFolderTree({
             <button
               type="button"
               className="dir-icon-btn"
-              aria-label={`编辑文件夹 · ${folder.name}`}
-              title="编辑文件夹"
+              aria-label={t('dirEditFolderAria', { name: folder.name })}
+              title={t('dirEditFolderTitle')}
               disabled={disabled}
               onClick={event => { event.stopPropagation(); onRequestFolder?.({ mode: 'edit', folder }); }}
             >
@@ -72,8 +73,8 @@ export function DirectoryFolderTree({
             <button
               type="button"
               className="dir-icon-btn dir-tree-danger"
-              aria-label={`删除文件夹 · ${folder.name}`}
-              title="删除文件夹"
+              aria-label={t('dirDeleteFolderAria', { name: folder.name })}
+              title={t('dirDeleteFolderTitle')}
               disabled={disabled}
               onClick={event => { event.stopPropagation(); onRequestFolder?.({ mode: 'delete', folder }); }}
             >
@@ -86,9 +87,9 @@ export function DirectoryFolderTree({
   };
 
   return (
-    <nav className="dir-tree" data-actions={canWriteFolders ? actions : 'none'} aria-label="文件夹导航">
+    <nav className="dir-tree" data-actions={canWriteFolders ? actions : 'none'} aria-label={t('dirFolderTreeAria')}>
       <ul>
-        {row({ key: '__all__', selection: null, icon: <Layers size={16} aria-hidden="true" />, label: '全部活动', count: allCount, depth: 0 })}
+        {row({ key: '__all__', selection: null, icon: <Layers size={16} aria-hidden="true" />, label: t('dirAllEvents'), count: allCount, depth: 0 })}
         {tree.map(node => row({
           key: node.folder.id,
           selection: node.folder.id,
@@ -99,7 +100,7 @@ export function DirectoryFolderTree({
           folder: node.folder,
         }))}
         {row({
-          key: '__unfiled__', selection: '__unfiled__', icon: <Inbox size={16} aria-hidden="true" />, label: '未分类',
+          key: '__unfiled__', selection: '__unfiled__', icon: <Inbox size={16} aria-hidden="true" />, label: t('dirUnfiled'),
           count: unfiledCount, depth: 0,
         })}
       </ul>
@@ -111,7 +112,7 @@ export function DirectoryFolderTree({
           onClick={event => { event.stopPropagation(); onRequestFolder({ mode: 'create', parentId: null }); }}
         >
           <FolderPlus size={16} aria-hidden="true" />
-          <span>新建文件夹</span>
+          <span>{t('dirCreateFolder')}</span>
         </button>
       ) : null}
     </nav>
@@ -131,16 +132,17 @@ export interface DirectoryOrganizePanelProps {
  * Mount only when the viewer can write folders in this scope.
  */
 export function DirectoryOrganizePanel({ currentFolder, unfiled, busy = false, onAssign }: DirectoryOrganizePanelProps) {
+  const { t, locale } = useWorkspaceMessages();
   return (
-    <section className="dir-organize" aria-label="整理区：未分类活动">
-      <h3 className="dir-label">整理区：未分类活动</h3>
+    <section className="dir-organize" aria-label={t('dirOrganizeHeading')}>
+      <h3 className="dir-label">{t('dirOrganizeHeading')}</h3>
       <p className="dir-organize-hint">
         {currentFolder
-          ? `点「归入」即可把未分类活动一键收进「${currentFolder.name}」`
-          : '先在上方选择一个具体文件夹，再从这里一键归入未分类活动'}
+          ? t('dirOrganizeHintFolder', { name: currentFolder.name })
+          : t('dirOrganizeHintPick')}
       </p>
       {unfiled.length === 0 ? (
-        <p className="dir-organize-empty">没有未分类活动，目录已整理完毕</p>
+        <p className="dir-organize-empty">{t('dirOrganizeEmpty')}</p>
       ) : (
         <ul className="dir-org-list">
           {unfiled.map(event => (
@@ -150,17 +152,17 @@ export function DirectoryOrganizePanel({ currentFolder, unfiled, busy = false, o
               </span>
               <span className="dir-org-text">
                 <strong>{event.name}</strong>
-                <span className="dir-num">{formatDirectoryDateRange(event.startsAt, event.days)}</span>
+                <span className="dir-num">{workspaceFormatDirectoryDateRange(event.startsAt, event.days, locale)}</span>
               </span>
               <button
                 type="button"
                 className="dir-btn dir-btn--tonal"
                 disabled={!currentFolder || busy}
-                aria-label={currentFolder ? `将「${event.name}」归入「${currentFolder.name}」` : undefined}
+                aria-label={currentFolder ? t('dirOrganizeAssignAria', { event: event.name, folder: currentFolder.name }) : undefined}
                 onClick={() => { if (currentFolder) void onAssign(currentFolder.id, [event.id]); }}
               >
                 <FolderInput size={15} aria-hidden="true" />
-                <span>归入</span>
+                <span>{t('dirOrganizeAssignBtn')}</span>
               </button>
             </li>
           ))}

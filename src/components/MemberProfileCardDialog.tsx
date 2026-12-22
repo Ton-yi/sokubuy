@@ -15,6 +15,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/index.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import './member-profile-card.css';
@@ -43,6 +45,7 @@ export default function MemberProfileCardDialog({
   onClose,
   scene = 'crisp',
 }: MemberProfileCardDialogProps) {
+  const { t } = useWorkspaceMessages();
   const [card, setCard] = useState<MemberProfileCard | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -110,7 +113,7 @@ export default function MemberProfileCardDialog({
     }).catch(cause => {
       if (controller.signal.aborted) return;
       setLoading(false);
-      setError(cause instanceof Error ? cause.message : '成员名片暂时无法读取，请稍后重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('memberCardLoadErr'));
     });
 
     return () => {
@@ -119,7 +122,7 @@ export default function MemberProfileCardDialog({
     };
   }, [client, viewerUserId, target?.userId, target?.teamId, target?.eventId, target?.avatarUrl, retryTick]);
 
-  const displayName = card?.displayName || target?.displayName || '成员';
+  const displayName = card?.displayName || target?.displayName || t('memberCardFallbackName');
   const rawAvatarUrl = target?.avatarUrl || loadedAvatarUrl || card?.fallbackAvatarUrl || undefined;
   const avatarUrl = rawAvatarUrl && rawAvatarUrl !== failedAvatarUrl ? rawAvatarUrl : undefined;
   const isSelf = target?.userId === viewerUserId;
@@ -127,12 +130,15 @@ export default function MemberProfileCardDialog({
   const hasBioText = Boolean(card?.bio.trim());
   const hasBioContent = hasBioText || bioImages.length > 0;
 
-  const viewerEntries = useMemo<ImageViewerEntry[]>(() => bioImages.map((path, index) => ({
-    id: path,
-    label: `${displayName} 的简介图片 ${index + 1}`,
-    alt: `${displayName} 的简介图片 ${index + 1}`,
-    url: bioImageUrls.get(path),
-  })), [bioImages, bioImageUrls, displayName]);
+  const viewerEntries = useMemo<ImageViewerEntry[]>(() => bioImages.map((path, index) => {
+    const label = t('memberCardBioImageLabel', { name: displayName, index: index + 1 });
+    return {
+      id: path,
+      label,
+      alt: label,
+      url: bioImageUrls.get(path),
+    };
+  }), [bioImages, bioImageUrls, displayName, t]);
 
   return (
     <>
@@ -146,7 +152,7 @@ export default function MemberProfileCardDialog({
           size="sm"
           scene={scene}
           className="member-profile-card-dialog"
-          closeLabel="关闭成员名片"
+          closeLabel={t('memberCardCloseAria')}
         >
           <DialogHeader className="member-profile-card-header">
             <div className="member-profile-card-identity">
@@ -167,7 +173,7 @@ export default function MemberProfileCardDialog({
               <div className="member-profile-card-meta">
                 <DialogTitle className="member-profile-card-name">
                   <span>{displayName}</span>
-                  {isSelf && <span className="member-profile-card-self">你</span>}
+                  {isSelf && <span className="member-profile-card-self">{t('commonYou')}</span>}
                 </DialogTitle>
                 {target?.roleLabel && (
                   <span className="member-profile-card-role">{target.roleLabel}</span>
@@ -178,7 +184,7 @@ export default function MemberProfileCardDialog({
 
           <DialogBody className="member-profile-card-body">
             {loading && (
-              <p className="member-profile-card-status" role="status">正在读取个人简介…</p>
+              <p className="member-profile-card-status" role="status">{t('memberCardLoadingBio')}</p>
             )}
             {!loading && error && (
               <div className="member-profile-card-error" role="alert">
@@ -190,14 +196,14 @@ export default function MemberProfileCardDialog({
                   scene={scene}
                   onClick={() => setRetryTick(tick => tick + 1)}
                 >
-                  <RefreshCw size={13} aria-hidden="true" />重试
+                  <RefreshCw size={13} aria-hidden="true" />{t('commonRetry')}
                 </Button>
               </div>
             )}
             {!loading && !error && card && (
               hasBioContent ? (
                 <div className="member-profile-card-bio">
-                  <span className="member-profile-card-section-label">个人简介</span>
+                  <span className="member-profile-card-section-label">{t('memberCardBioSection')}</span>
                   {hasBioText && (
                     <SafeMarkdown
                       content={card.bio}
@@ -210,7 +216,7 @@ export default function MemberProfileCardDialog({
                     <div
                       className="member-profile-card-gallery"
                       role="list"
-                      aria-label="简介附图"
+                      aria-label={t('memberCardBioImagesAria')}
                       data-count={Math.min(bioImages.length, 3)}
                     >
                       {bioImages.map((path, index) => {
@@ -221,14 +227,14 @@ export default function MemberProfileCardDialog({
                             type="button"
                             role="listitem"
                             className="member-profile-card-thumb"
-                            aria-label={`放大查看简介图片 ${index + 1}`}
+                            aria-label={t('memberCardZoomBioAria', { index: index + 1 })}
                             disabled={!url}
                             onClick={() => setViewerImageId(path)}
                           >
                             {url ? (
                               <img
                                 src={url}
-                                alt={`${displayName} 的简介图片 ${index + 1}`}
+                                alt={t('memberCardBioImageLabel', { name: displayName, index: index + 1 })}
                                 loading="lazy"
                                 decoding="async"
                                 referrerPolicy="no-referrer"
@@ -243,7 +249,7 @@ export default function MemberProfileCardDialog({
                   )}
                 </div>
               ) : (
-                <p className="member-profile-card-empty">对方还没有填写个人简介。</p>
+                <p className="member-profile-card-empty">{t('memberCardEmptyBio')}</p>
               )
             )}
           </DialogBody>

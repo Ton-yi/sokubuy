@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Building2, Plus, RefreshCw } from 'lucide-react';
+import { getLocale, type SupportedLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages, workspaceActivityStatusShortLabel } from '../i18n/workspace.ts';
 import { operationId } from '../lib/id.ts';
 import type { Venue, VenueHistoryEvent, VenueInput } from '../lib/venues.ts';
 import './venue-management.css';
@@ -20,12 +22,13 @@ interface Props {
 
 type History = { status: 'loading' | 'error' } | { status: 'ready'; events: VenueHistoryEvent[] };
 const emptyInput = { name: '', address: '', description: '' };
-const eventLabels: Record<string, string> = {
-  draft: '准备中', prepared: '已准备', active: '进行中', settling: '核对中', closed: '已结束', archived: '已归档',
+const eventDateByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
+  'zh-CN': new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' }),
+  ja: new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' }),
 };
-const eventDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' });
 
 function VenueHistory({ venueId, loadHistory, historyRevision }: Pick<Props, 'loadHistory' | 'historyRevision'> & { venueId: string }) {
+  const { t, locale } = useWorkspaceMessages();
   const [history, setHistory] = useState<History>({ status: 'loading' });
   const [refresh, setRefresh] = useState(0);
 
@@ -40,25 +43,26 @@ function VenueHistory({ venueId, loadHistory, historyRevision }: Pick<Props, 'lo
   }, [loadHistory, refresh, venueId, historyRevision]);
 
   return <div className="venue-history">
-    <h3>活动履历</h3>
-    {history.status === 'loading' && <p className="venue-muted" role="status">正在读取活动履历…</p>}
+    <h3>{t('venueHistoryTitle')}</h3>
+    {history.status === 'loading' && <p className="venue-muted" role="status">{t('venueHistoryLoading')}</p>}
     {history.status === 'error' && <div>
-      <p className="venue-muted" role="alert">活动履历暂时无法读取。</p>
+      <p className="venue-muted" role="alert">{t('venueHistoryLoadErr')}</p>
       <button className="text-button" type="button" onClick={() => {
         setHistory({ status: 'loading' });
         setRefresh(value => value + 1);
-      }}><RefreshCw size={14} />重试读取履历</button>
+      }}><RefreshCw size={14} />{t('venueHistoryRetry')}</button>
     </div>}
     {history.status === 'ready' && (history.events.length ? <ul className="venue-history-list">
       {history.events.map(event => <li key={event.id}>
         <strong>{event.name}</strong>
-        <span>{event.starts_at && <><time dateTime={event.starts_at}>{eventDate.format(new Date(event.starts_at))}</time> · </>}{eventLabels[event.status] ?? event.status}</span>
+        <span>{event.starts_at && <><time dateTime={event.starts_at}>{eventDateByLocale[locale].format(new Date(event.starts_at))}</time> · </>}{workspaceActivityStatusShortLabel(event.status, locale)}</span>
       </li>)}
-    </ul> : <p className="venue-muted">暂无关联活动。活动使用这个会场的地图后，会出现在这里。</p>)}
+    </ul> : <p className="venue-muted">{t('venueHistoryEmpty')}</p>)}
   </div>;
 }
 
 export default function VenueManagement({ teamName, canCreate, venues, loadError, onRetry, onCreate, loadHistory, historyRevision, disabled, onBusyChange, onOpenChange }: Props) {
+  const { t } = useWorkspaceMessages();
   const formId = useId();
   const headingId = useId();
   const [selectedId, setSelectedId] = useState('');
@@ -115,9 +119,9 @@ export default function VenueManagement({ teamName, canCreate, venues, loadError
       setInput(emptyInput);
       setOpen(false);
       onOpenChange(false);
-      setNotice(`已创建「${venue.name}」。可以到下方的地图模板选择这个会场并添加展厅。`);
+      setNotice(getWorkspaceTranslator(getLocale())('venueCreatedNotice', { name: venue.name }));
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : '会场创建结果暂未确认，请重试保存。');
+      setSaveError(error instanceof Error ? error.message : getWorkspaceTranslator(getLocale())('venueCreateErr'));
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -128,47 +132,47 @@ export default function VenueManagement({ teamName, canCreate, venues, loadError
   return <section className="panel venue-management" aria-labelledby={headingId}>
     <div className="venue-management-heading">
       <div>
-        <h2 id={headingId}><Building2 size={20} />会场管理</h2>
-        <p className="venue-muted">「{teamName}」的会场资料与活动履历。</p>
+        <h2 id={headingId}><Building2 size={20} />{t('venueHeading')}</h2>
+        <p className="venue-muted">{t('venueTeamSubtitle', { teamName })}</p>
       </div>
       {canCreate && <button ref={createButton} className="primary" type="button" aria-expanded={open} aria-controls={formId} disabled={createBlocked} onClick={toggleForm}>
-        {!open && <Plus size={16} />}{open ? '收起表单' : '创建会场'}
+        {!open && <Plus size={16} />}{open ? t('venueCollapseForm') : t('venueCreateBtn')}
       </button>}
     </div>
-    {open && canCreate && <form id={formId} className="venue-form" aria-label="创建会场" onSubmit={event => void saveVenue(event)}>
+    {open && canCreate && <form id={formId} className="venue-form" aria-label={t('venueCreateBtn')} onSubmit={event => void saveVenue(event)}>
       <div className="venue-form-row">
-        <label>会场名称（必填）<input autoFocus required maxLength={200} placeholder="例如，东京国际展示场" value={input.name} disabled={blocked} onChange={event => setInput({ ...input, name: event.currentTarget.value })} /></label>
-        <label>地点<input maxLength={300} placeholder="城市、地址或交通位置" value={input.address} disabled={blocked} onChange={event => setInput({ ...input, address: event.currentTarget.value })} /></label>
+        <label>{t('venueNameRequired')}<input autoFocus required maxLength={200} placeholder={t('venueNamePlaceholder')} value={input.name} disabled={blocked} onChange={event => setInput({ ...input, name: event.currentTarget.value })} /></label>
+        <label>{t('venueAddressLabel')}<input maxLength={300} placeholder={t('venueAddressPlaceholder')} value={input.address} disabled={blocked} onChange={event => setInput({ ...input, address: event.currentTarget.value })} /></label>
       </div>
-      <label>简介<textarea rows={3} maxLength={2000} placeholder="会场说明或到场提示" value={input.description} disabled={blocked} onChange={event => setInput({ ...input, description: event.currentTarget.value })} /></label>
+      <label>{t('venueDescLabel')}<textarea rows={3} maxLength={2000} placeholder={t('venueDescPlaceholder')} value={input.description} disabled={blocked} onChange={event => setInput({ ...input, description: event.currentTarget.value })} /></label>
       {saveError && <p className="environment-error" role="alert">{saveError}</p>}
       <div className="environment-form-actions">
-        <button className="primary" type="submit" disabled={createBlocked || !input.name.trim()}>{submitting ? '正在保存…' : '保存会场'}</button>
-        <button className="text-button" type="button" disabled={submitting} onClick={toggleForm}>取消</button>
+        <button className="primary" type="submit" disabled={createBlocked || !input.name.trim()}>{submitting ? t('commonSaving') : t('venueSaveBtn')}</button>
+        <button className="text-button" type="button" disabled={submitting} onClick={toggleForm}>{t('commonCancel')}</button>
       </div>
     </form>}
     {notice && <p className="environment-message" role="status">{notice}</p>}
     {loadError && <div className="venue-read-error">
       <p className="environment-error" role="alert">{loadError}</p>
-      <button className="text-button" type="button" disabled={blocked} onClick={onRetry}><RefreshCw size={14} />重试读取会场</button>
+      <button className="text-button" type="button" disabled={blocked} onClick={onRetry}><RefreshCw size={14} />{t('venueRetryLoad')}</button>
     </div>}
     {selected ? <>
-      <label className="venue-list-picker">查看会场<select value={selected.id} onChange={event => setSelectedId(event.currentTarget.value)}>
+      <label className="venue-list-picker">{t('venuePickerLabel')}<select value={selected.id} onChange={event => setSelectedId(event.currentTarget.value)}>
         {venues?.map(venue => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
       </select></label>
       <div className="venue-details">
         <div>
           <h3>{selected.name}</h3>
           <dl>
-            <dt>地点</dt><dd>{selected.address ?? '未填写'}</dd>
-            <dt>简介</dt><dd className="venue-description">{selected.description ?? '未填写'}</dd>
+            <dt>{t('venueAddressLabel')}</dt><dd>{selected.address ?? t('commonUnfilled')}</dd>
+            <dt>{t('venueDescLabel')}</dt><dd className="venue-description">{selected.description ?? t('commonUnfilled')}</dd>
           </dl>
         </div>
         <VenueHistory key={selected.id} venueId={selected.id} loadHistory={loadHistory} historyRevision={historyRevision} />
       </div>
     </> : !loadError && (venues ? <div className="venue-empty">
-      <p>这个团队还没有会场。</p>
-      {!canCreate && <p className="venue-muted">团队拥有者或管理员可以创建会场。</p>}
-    </div> : <p className="venue-muted venue-loading" role="status">正在读取会场…</p>)}
+      <p>{t('venueEmptyTeam')}</p>
+      {!canCreate && <p className="venue-muted">{t('venueManagerOnlyHint')}</p>}
+    </div> : <p className="venue-muted venue-loading" role="status">{t('venueLoading')}</p>)}
   </section>;
 }

@@ -3,6 +3,8 @@ import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
 import {
   inspectEventDayCodeInput, inspectPassphraseInput, PASSPHRASE_MAX_BYTES, EVENT_DAY_CODE_LENGTH,
 } from '../lib/access-passphrase-ux.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages, type WorkspaceMessageKey } from '../i18n/workspace.ts';
 import './access-passphrase-controls.css';
 
 /** Public entry of the current deployment (origin + `/`), used for invite texts. */
@@ -45,7 +47,7 @@ export function useCopyFeedback(durationMs = 2000) {
       return true;
     } catch {
       if (!mounted.current) return false;
-      setCopiedKey(null); setCopyError('复制失败，请长按或选中内容后手动复制。');
+      setCopiedKey(null); setCopyError(getWorkspaceTranslator(getLocale())('accessCopyFailed'));
       return false;
     }
   }, [durationMs]);
@@ -61,41 +63,44 @@ function MeterRow({ tone, text, count, id }: { tone: MeterTone; text: string; co
   </div>;
 }
 
-const passphraseHints: Record<ReturnType<typeof inspectPassphraseInput>['status'], [MeterTone, string]> = {
-  empty: ['neutral', '至少 6 字节，区分大小写'],
-  too_short: ['neutral', '至少 6 字节，区分大小写'],
-  valid: ['ok', '长度符合要求'],
-  too_long_chars: ['danger', '最多 64 个字符'],
-  too_long_bytes: ['danger', '超过 128 字节上限'],
-  invalid_control: ['danger', '不能包含换行或控制字符'],
+const passphraseHints: Record<ReturnType<typeof inspectPassphraseInput>['status'], [MeterTone, WorkspaceMessageKey]> = {
+  empty: ['neutral', 'accessMeterMinBytes'],
+  too_short: ['neutral', 'accessMeterMinBytes'],
+  valid: ['ok', 'accessMeterValid'],
+  too_long_chars: ['danger', 'accessMeterMaxChars'],
+  too_long_bytes: ['danger', 'accessMeterMaxBytes'],
+  invalid_control: ['danger', 'accessMeterInvalidControl'],
 };
 
 export function PassphraseMeter({ value, id }: { value: string; id?: string }) {
+  const { t } = useWorkspaceMessages();
   const result = inspectPassphraseInput(value);
-  const [tone, text] = passphraseHints[result.status];
-  return <MeterRow id={id} tone={tone} text={text} count={`${result.bytes} / ${PASSPHRASE_MAX_BYTES} 字节`} />;
+  const [tone, key] = passphraseHints[result.status];
+  return <MeterRow id={id} tone={tone} text={t(key)} count={t('accessMeterByteCount', { bytes: result.bytes, max: PASSPHRASE_MAX_BYTES })} />;
 }
 
-const dayCodeHints: Record<ReturnType<typeof inspectEventDayCodeInput>['status'], [MeterTone, string]> = {
-  empty: ['neutral', '32 位十六进制单日合言葉'],
-  incomplete: ['neutral', '32 位十六进制单日合言葉'],
-  valid: ['ok', '格式有效'],
-  invalid_chars: ['danger', '只能包含数字 0–9 与字母 a–f'],
-  too_long: ['danger', '超过 32 位'],
+const dayCodeHints: Record<ReturnType<typeof inspectEventDayCodeInput>['status'], [MeterTone, WorkspaceMessageKey]> = {
+  empty: ['neutral', 'accessDayCodeHint'],
+  incomplete: ['neutral', 'accessDayCodeHint'],
+  valid: ['ok', 'accessDayCodeValid'],
+  invalid_chars: ['danger', 'accessDayCodeInvalidChars'],
+  too_long: ['danger', 'accessDayCodeTooLong'],
 };
 
 export function EventDayCodeMeter({ value, id }: { value: string; id?: string }) {
+  const { t } = useWorkspaceMessages();
   const result = inspectEventDayCodeInput(value);
-  const [tone, text] = dayCodeHints[result.status];
-  return <MeterRow id={id} tone={tone} text={text} count={`${result.length} / ${EVENT_DAY_CODE_LENGTH} 位`} />;
+  const [tone, key] = dayCodeHints[result.status];
+  return <MeterRow id={id} tone={tone} text={t(key)} count={t('accessDayCodeLength', { length: result.length, max: EVENT_DAY_CODE_LENGTH })} />;
 }
 
 /** Compact byte badge for inline use (e.g. activity creation field). */
 export function PassphraseByteBadge({ value }: { value: string }) {
+  const { t } = useWorkspaceMessages();
   const result = inspectPassphraseInput(value);
   if (result.status === 'empty') return null;
   const tone = result.status === 'valid' ? 'ok' : result.status === 'too_short' ? 'warn' : 'danger';
-  return <span className="access-byte-badge" data-tone={tone}>{result.bytes} / {PASSPHRASE_MAX_BYTES} 字节</span>;
+  return <span className="access-byte-badge" data-tone={tone}>{t('accessMeterByteCount', { bytes: result.bytes, max: PASSPHRASE_MAX_BYTES })}</span>;
 }
 
 /** Input wrapper with trailing inline actions (clear / paste …). */
@@ -103,9 +108,11 @@ export function InputShell({ children, trailing }: { children: ReactNode; traili
   return <div className="access-input-shell">{children}{trailing && <div className="access-input-trailing">{trailing}</div>}</div>;
 }
 
-export function ClearInputButton({ visible, disabled, onClear, label = '清空' }: { visible: boolean; disabled?: boolean; onClear: () => void; label?: string }) {
+export function ClearInputButton({ visible, disabled, onClear, label }: { visible: boolean; disabled?: boolean; onClear: () => void; label?: string }) {
+  const { t } = useWorkspaceMessages();
   if (!visible) return null;
-  return <button type="button" className="access-inline-action" aria-label={label} title={label} disabled={disabled} onClick={onClear}>
+  const resolvedLabel = label ?? t('commonClear');
+  return <button type="button" className="access-inline-action" aria-label={resolvedLabel} title={resolvedLabel} disabled={disabled} onClick={onClear}>
     <X size={14} aria-hidden="true" />
   </button>;
 }
