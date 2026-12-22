@@ -119,7 +119,7 @@ function AppearancePopover({ anchor, onClose }: { anchor: RefObject<HTMLButtonEl
           fullWidth size="sm" scene="expressive">
           {MODE_ORDER.map(option =>
             <SegmentedControlItem key={option} value={option} aria-label={modeLabels[option]}>
-              {option === 'system' && locale === 'ja' ? '自動' : modeLabels[option]}
+              {option === 'system' && locale === 'ja' ? '自動' : option === 'system' && locale === 'en' ? 'Auto' : modeLabels[option]}
             </SegmentedControlItem>)}
         </SegmentedControl>
       </div>

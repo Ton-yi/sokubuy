@@ -59,10 +59,23 @@ const APPEARANCE_THEME_JA: Record<AppearanceTheme, { readonly label: string; rea
   indigo: { label: '藍', note: '藍染めの落ち着いた職人の藍' },
 };
 
+const APPEARANCE_THEME_EN: Record<AppearanceTheme, { readonly label: string; readonly note: string }> = {
+  pine: { label: 'Pine', note: 'Default · pine green matched to the app icon' },
+  sky: { label: 'Sky', note: 'Crisp, bright modern sky blue' },
+  terracotta: { label: 'Terracotta', note: 'Warm ceramic & handmade paper earth tone' },
+  indigo: { label: 'Indigo', note: 'Calm traditional dyed indigo' },
+};
+
 const APPEARANCE_MODE_JA: Record<AppearanceMode, { readonly label: string; readonly shortLabel: string }> = {
   light: { label: 'ライト', shortLabel: 'ライト' },
   dark: { label: 'ダーク', shortLabel: 'ダーク' },
   system: { label: '端末に合わせる', shortLabel: '自動' },
+};
+
+const APPEARANCE_MODE_EN: Record<AppearanceMode, { readonly label: string; readonly shortLabel: string }> = {
+  light: { label: 'Light', shortLabel: 'Light' },
+  dark: { label: 'Dark', shortLabel: 'Dark' },
+  system: { label: 'System', shortLabel: 'Auto' },
 };
 
 const APPEARANCE_SCENE_JA: Record<AppearanceScene, { readonly label: string; readonly context: string }> = {
@@ -70,22 +83,73 @@ const APPEARANCE_SCENE_JA: Record<AppearanceScene, { readonly label: string; rea
   expressive: { label: 'ソフト＆表現', context: 'スマホ現場標準' },
 };
 
+const APPEARANCE_SCENE_EN: Record<AppearanceScene, { readonly label: string; readonly context: string }> = {
+  crisp: { label: 'Crisp', context: 'Desktop workspace default' },
+  expressive: { label: 'Expressive', context: 'Mobile field default' },
+};
+
 function getThemeCopy(theme: AppearanceTheme, locale: SupportedLocale) {
-  return locale === 'ja' ? APPEARANCE_THEME_JA[theme] : APPEARANCE_THEME_META[theme];
+  if (locale === 'ja') return APPEARANCE_THEME_JA[theme];
+  if (locale === 'en') return APPEARANCE_THEME_EN[theme];
+  return APPEARANCE_THEME_META[theme];
 }
 
 function getModeCopy(mode: AppearanceMode, locale: SupportedLocale) {
-  return locale === 'ja' ? APPEARANCE_MODE_JA[mode] : APPEARANCE_MODE_META[mode];
+  if (locale === 'ja') return APPEARANCE_MODE_JA[mode];
+  if (locale === 'en') return APPEARANCE_MODE_EN[mode];
+  return APPEARANCE_MODE_META[mode];
 }
 
 function getSceneCopy(scene: AppearanceScene, locale: SupportedLocale) {
   const base = APPEARANCE_SCENE_META[scene];
-  if (locale !== 'ja') {
-    return { label: base.label, title: `${base.context}：风格 ${base.code}（${base.english}）` };
+  if (locale === 'ja') {
+    const ja = APPEARANCE_SCENE_JA[scene];
+    return { label: ja.label, title: `${ja.context}：スタイル ${base.code}（${base.english}）` };
   }
-  const ja = APPEARANCE_SCENE_JA[scene];
-  return { label: ja.label, title: `${ja.context}：スタイル ${base.code}（${base.english}）` };
+  if (locale === 'en') {
+    const en = APPEARANCE_SCENE_EN[scene];
+    return { label: en.label, title: `${en.context}: Style ${base.code} (${base.english})` };
+  }
+  return { label: base.label, title: `${base.context}：风格 ${base.code}（${base.english}）` };
 }
+
+const APPEARANCE_UI_COPY: Readonly<Record<SupportedLocale, {
+  heading: string;
+  themeLabel: string;
+  modeLabel: string;
+  systemNow: (resolved: 'light' | 'dark') => string;
+  localOnlyNote: string;
+  panelAria: string;
+  triggerAria: (themeLabel: string, modeLabel: string) => string;
+}>> = {
+  'zh-CN': {
+    heading: '外观偏好',
+    themeLabel: '动态主题色',
+    modeLabel: '色彩模式',
+    systemNow: resolved => `系统（当前${resolved === 'dark' ? '深色' : '浅色'}）`,
+    localOnlyNote: '仅保存在本机浏览器，不影响团队成员与云端记录。',
+    panelAria: '外观偏好设置',
+    triggerAria: (t, m) => `外观偏好：${t} · ${m}`,
+  },
+  ja: {
+    heading: '外観設定',
+    themeLabel: 'テーマカラー',
+    modeLabel: 'カラーモード',
+    systemNow: resolved => `端末に合わせる（現在：${resolved === 'dark' ? 'ダーク' : 'ライト'}）`,
+    localOnlyNote: 'この端末のブラウザにのみ保存され、チームメンバーやクラウドの記録には影響しません。',
+    panelAria: '外観設定',
+    triggerAria: (t, m) => `外観設定：${t} · ${m}`,
+  },
+  en: {
+    heading: 'Appearance',
+    themeLabel: 'Theme Color',
+    modeLabel: 'Color Mode',
+    systemNow: resolved => `System (${resolved === 'dark' ? 'Dark' : 'Light'})`,
+    localOnlyNote: 'Saved in this browser only. Does not affect teammates or cloud records.',
+    panelAria: 'Appearance settings',
+    triggerAria: (t, m) => `Appearance: ${t} · ${m}`,
+  },
+};
 
 function AppearanceControls({
   sceneOverride,
@@ -95,7 +159,7 @@ function AppearanceControls({
   showSceneInfo: boolean;
 }) {
   const { locale } = useLocale();
-  const isJa = locale === 'ja';
+  const ui = APPEARANCE_UI_COPY[locale];
   const { theme, mode, resolvedMode, scene, setTheme, setMode } = useAppearance();
   const activeScene = sceneOverride ?? scene;
   const sceneCopy = getSceneCopy(activeScene, locale);
@@ -105,7 +169,7 @@ function AppearanceControls({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
           <Palette size={14} className="text-accent" aria-hidden="true" />
-          <span>{isJa ? '外観設定' : '外观偏好'}</span>
+          <span>{ui.heading}</span>
         </div>
         {showSceneInfo && (
           <span
@@ -119,9 +183,9 @@ function AppearanceControls({
 
       {/* 4 Dynamic OKLCH Themes (Base UI RadioGroup for full keyboard roving tabindex) */}
       <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-medium text-ink-muted">{isJa ? 'テーマカラー' : '动态主题色'}</span>
+        <span className="text-[11px] font-medium text-ink-muted">{ui.themeLabel}</span>
         <RadioGroup<AppearanceTheme>
-          aria-label={isJa ? 'テーマカラー' : '动态主题色'}
+          aria-label={ui.themeLabel}
           value={theme}
           onValueChange={next => {
             if (isAppearanceTheme(next)) setTheme(next);
@@ -134,7 +198,7 @@ function AppearanceControls({
               <Radio.Root<AppearanceTheme>
                 key={option}
                 value={option}
-                aria-label={`${meta.label}（${meta.note}）`}
+                aria-label={`${meta.label} (${meta.note})`}
                 className={cn(
                   'flex cursor-pointer select-none items-center gap-2 rounded-ui-sm border px-2.5 py-2 text-left text-xs outline-none',
                   'transition-[background-color,border-color,color,transform] duration-[var(--ui-dur-fast)] ease-ui-snappy',
@@ -157,17 +221,15 @@ function AppearanceControls({
       {/* Light / Dark / System Mode */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="font-medium text-ink-muted">{isJa ? 'カラーモード' : '色彩模式'}</span>
+          <span className="font-medium text-ink-muted">{ui.modeLabel}</span>
           <span className="text-ink-subtle">
             {mode === 'system'
-              ? (isJa
-                ? `端末に合わせる（現在：${resolvedMode === 'dark' ? 'ダーク' : 'ライト'}）`
-                : `系统（当前${resolvedMode === 'dark' ? '深色' : '浅色'}）`)
+              ? ui.systemNow(resolvedMode)
               : getModeCopy(mode, locale).label}
           </span>
         </div>
         <SegmentedControl<AppearanceMode>
-          aria-label={isJa ? 'カラーモード' : '色彩模式'}
+          aria-label={ui.modeLabel}
           value={mode}
           onValueChange={setMode}
           size="sm"
@@ -184,9 +246,7 @@ function AppearanceControls({
       </div>
 
       <p className="text-[11px] leading-relaxed text-ink-subtle">
-        {isJa
-          ? 'この端末のブラウザにのみ保存され、チームメンバーやクラウドの記録には影響しません。'
-          : '仅保存在本机浏览器，不影响团队成员与云端记录。'}
+        {ui.localOnlyNote}
       </p>
     </div>
   );
@@ -202,7 +262,7 @@ export function AppearanceSwitcher({
   className,
 }: AppearanceSwitcherProps) {
   const { locale } = useLocale();
-  const isJa = locale === 'ja';
+  const ui = APPEARANCE_UI_COPY[locale];
   const { theme, mode } = useAppearance();
   const themeMeta = getThemeCopy(theme, locale);
   const modeMeta = getModeCopy(mode, locale);
@@ -212,7 +272,7 @@ export function AppearanceSwitcher({
       <section
         data-ui-root=""
         data-ui-scene={scene}
-        aria-label={isJa ? '外観設定' : '外观偏好设置'}
+        aria-label={ui.panelAria}
         className={cn('ui-card p-4 text-ink', className)}
       >
         <AppearanceControls sceneOverride={scene} showSceneInfo={showSceneInfo} />
@@ -228,7 +288,7 @@ export function AppearanceSwitcher({
             variant="secondary"
             size={compact ? 'icon' : 'sm'}
             scene={scene}
-            aria-label={isJa ? `外観設定：${themeMeta.label} · ${modeMeta.label}` : `外观偏好：${themeMeta.label} · ${modeMeta.label}`}
+            aria-label={ui.triggerAria(themeMeta.label, modeMeta.label)}
             className={cn(compact ? 'size-8' : 'gap-2 pr-2', className)}
           />
         }

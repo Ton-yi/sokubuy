@@ -8,10 +8,13 @@ import type { PurchaseFilter } from '../lib/field-task-search.ts';
 import type { FieldTodoPrioritySort } from '../lib/field-todo-sort.ts';
 import { fieldCoreZh } from './field-core-zh.ts';
 import { fieldCoreJa } from './field-core-ja.ts';
+import { fieldCoreEn } from './field-core-en.ts';
 import { fieldPanelsZh } from './field-panels-zh.ts';
 import { fieldPanelsJa } from './field-panels-ja.ts';
+import { fieldPanelsEn } from './field-panels-en.ts';
 import { fieldSettingsZh } from './field-settings-zh.ts';
 import { fieldSettingsJa } from './field-settings-ja.ts';
+import { fieldSettingsEn } from './field-settings-en.ts';
 
 export {
   formatFieldDeferralSummary,
@@ -39,7 +42,13 @@ export const fieldJa: Record<FieldMessageKey, string> = {
   ...fieldSettingsJa,
 };
 
-const translateField = createScopedTranslator(fieldZh, { ja: fieldJa });
+export const fieldEn: Record<FieldMessageKey, string> = {
+  ...fieldCoreEn,
+  ...fieldPanelsEn,
+  ...fieldSettingsEn,
+};
+
+const translateField = createScopedTranslator(fieldZh, { ja: fieldJa, en: fieldEn });
 
 export function getFieldTranslator(locale: SupportedLocale) {
   return translateField(locale);
@@ -54,6 +63,7 @@ export function useFieldMessages() {
 const tokyoDateByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', weekday: 'short' }),
   ja: new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', weekday: 'short' }),
+  en: new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', weekday: 'short' }),
 };
 
 export function fieldFormatTokyoDate(date: Date, locale: SupportedLocale): string {

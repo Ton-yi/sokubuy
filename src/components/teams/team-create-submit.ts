@@ -185,7 +185,7 @@ export async function submitTeamCreate({ client, userId, draft, attempt: held, c
     }
   }
   if (followUpErrors.length > 0) {
-    return { ...done, profileSaved, bannerError: t('teamSubmitFollowUpSummary', { errors: followUpErrors.join(locale === 'ja' ? '、' : '；') }) };
+    return { ...done, profileSaved, bannerError: t('teamSubmitFollowUpSummary', { errors: followUpErrors.join(locale === 'ja' ? '、' : locale === 'en' ? '; ' : '；') }) };
   }
   return { ...done, profileSaved };
 }

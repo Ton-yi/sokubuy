@@ -6,13 +6,16 @@ export type LanguageSwitcherProps = { compact?: boolean; className?: string };
 
 type LanguageOption = {
   readonly locale: SupportedLocale;
-  /** Always shown in its own language so either audience can find it. */
+  /** Always shown in its own language so any audience can find it. */
   readonly label: string;
+  /** Shorter label used in compact narrow-bar mode to prevent 360px overflow. */
+  readonly compactLabel: string;
 };
 
 const LANGUAGE_OPTIONS: readonly LanguageOption[] = [
-  { locale: 'zh-CN', label: '中文' },
-  { locale: 'ja', label: '日本語' },
+  { locale: 'zh-CN', label: '简体中文', compactLabel: '中文' },
+  { locale: 'ja', label: '日本語', compactLabel: '日本語' },
+  { locale: 'en', label: 'English', compactLabel: 'EN' },
 ];
 
 /**
@@ -23,11 +26,13 @@ const LANGUAGE_OPTIONS: readonly LanguageOption[] = [
 const GROUP_LABEL: Readonly<Record<SupportedLocale, string>> = {
   'zh-CN': '界面语言',
   ja: '表示言語',
+  en: 'Interface language',
 };
 
 const GLOSSARY_LINK_LABEL: Readonly<Record<SupportedLocale, string>> = {
   'zh-CN': '打开翻译术语对照页',
   ja: '翻訳用語集を開く',
+  en: 'Open translation glossary',
 };
 
 export function LanguageSwitcher({ compact = false, className }: LanguageSwitcherProps) {
@@ -54,19 +59,22 @@ export function LanguageSwitcher({ compact = false, className }: LanguageSwitche
       </a>
       {LANGUAGE_OPTIONS.map(option => {
         const active = option.locale === locale;
+        const displayLabel = compact ? option.compactLabel : option.label;
         return (
           <button
             key={option.locale}
             type="button"
             lang={option.locale}
             className="language-switcher__option"
+            aria-label={option.label}
+            title={option.label}
             aria-pressed={active}
             onClick={() => {
               // setLocale persists to localStorage and syncs <html lang> + ?lang=.
               if (!active) setLocale(option.locale);
             }}
           >
-            {option.label}
+            {displayLabel}
           </button>
         );
       })}

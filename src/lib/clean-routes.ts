@@ -72,7 +72,7 @@ export function inspectSlugInput(raw?: string | null): SlugInspection {
   return { normalized, status: 'valid' };
 }
 
-export type CleanRouteLocale = 'zh-CN' | 'ja';
+export type CleanRouteLocale = 'zh-CN' | 'ja' | 'en';
 export type CleanRouteRedirect = 'field';
 
 export type CleanJoinRoute = {
@@ -101,6 +101,7 @@ function parseCleanLocale(raw: string | null): CleanRouteLocale | undefined {
   if (!raw) return undefined;
   const tag = raw.trim().replace(/_/g, '-').toLowerCase();
   if (tag === 'ja' || tag.startsWith('ja-')) return 'ja';
+  if (tag === 'en' || tag.startsWith('en-')) return 'en';
   if (tag === 'zh' || tag.startsWith('zh-')) return 'zh-CN';
   return undefined;
 }
@@ -229,7 +230,7 @@ export function buildDirectJoinPath(options: DirectJoinPathOptions): string {
   }
 
   const params: string[] = [];
-  if (options.lang === 'ja' || options.lang === 'zh-CN') {
+  if (options.lang === 'ja' || options.lang === 'en' || options.lang === 'zh-CN') {
     params.push(`lang=${encodeURIComponent(options.lang)}`);
   }
   if (options.redirect === 'field') {
@@ -274,7 +275,7 @@ export function buildCleanWorkspacePath(options: CleanWorkspacePathOptions): str
     path = `${path}/${eventKey}`;
     if (options.field) path = `${path}/field`;
   }
-  if (options.lang === 'ja' || options.lang === 'zh-CN') {
+  if (options.lang === 'ja' || options.lang === 'en' || options.lang === 'zh-CN') {
     return `${path}?lang=${encodeURIComponent(options.lang)}`;
   }
   return path;

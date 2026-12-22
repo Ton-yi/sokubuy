@@ -65,6 +65,7 @@ export const statusLabels = Object.fromEntries(purchaseFilters) as Record<Purcha
 const dateFormatByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Tokyo' }),
   ja: new Intl.DateTimeFormat('ja-JP', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Tokyo' }),
+  en: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Tokyo' }),
 };
 export const nameSort = new Intl.Collator('zh-Hans', { numeric: true });
 export const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });

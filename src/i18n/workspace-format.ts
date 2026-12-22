@@ -24,12 +24,16 @@ import type { TeamActivityEntry, TeamDirectoryActivityStatus } from '../lib/work
 const tokyoDateByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' }),
   ja: new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' }),
+  en: new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'short', day: 'numeric' }),
 };
 const tokyoDateTimeByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }),
   ja: new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  }),
+  en: new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }),
 };
@@ -196,7 +200,7 @@ export function workspaceFormatDirectoryDateRange(startsAt: string | null, days:
 }
 
 export function workspaceFormatTokyoDateTime(iso: string | null | undefined, locale: SupportedLocale): string {
-  const unset = locale === 'ja' ? getWorkspaceTranslator(locale)('commonNotSetDate') : '未设定';
+  const unset = locale === 'zh-CN' ? '未设定' : getWorkspaceTranslator(locale)('commonNotSetDate');
   if (!iso) return unset;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? tokyoDateTimeByLocale[locale].format(new Date(ms)) : unset;

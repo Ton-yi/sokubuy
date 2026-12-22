@@ -1,4 +1,4 @@
-/* LanguageSwitcher · 中文 / 日本語 capsule — `--ui-*` OKLCH tokens only, no literal colors. */
+/* LanguageSwitcher · 简体中文 / 日本語 / English capsule — `--ui-*` OKLCH tokens only, no literal colors. */
 .language-switcher {
   display: inline-flex;
   align-items: center;
@@ -87,6 +87,10 @@
   font-family: 'Inter', 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', var(--ui-font-sans);
 }
 
+.language-switcher__option:lang(en) {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', var(--ui-font-sans);
+}
+
 .language-switcher__option:hover:not([aria-pressed='true']) {
   color: var(--ui-ink);
   background: var(--ui-accent-soft);
@@ -118,9 +122,16 @@
 
 .language-switcher--compact .language-switcher__option {
   min-height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 7px;
+  font-size: 11.5px;
   letter-spacing: 0;
+}
+
+@media (max-width: 420px) {
+  .language-switcher:not(.language-switcher--compact) .language-switcher__option {
+    padding: 0 8px;
+    font-size: 12px;
+  }
 }
 
 @media (pointer: coarse) {

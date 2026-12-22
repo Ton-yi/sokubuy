@@ -1336,7 +1336,7 @@ function formatOverviewDate(value: string | null | undefined, locale: SupportedL
   if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) return value.replaceAll('-', '/');
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return t('commonNotSetDate');
-  return new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'zh-CN', {
+  return new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : locale === 'en' ? 'en-US' : 'zh-CN', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric',
   }).format(date);
 }

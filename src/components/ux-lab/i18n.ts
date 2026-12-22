@@ -45,5 +45,9 @@ export function formatLocalizedDateRange(
   const fmtStart = startDate.replaceAll('-', '/');
   if (days <= 1 || startDate === endDate) return fmtStart;
   const endMd = endDate.slice(5).replace('-', '/');
-  return locale === 'ja' ? `${fmtStart}–${endMd}（${days}日間）` : `${fmtStart}–${endMd} · ${days} 天`;
+  return locale === 'ja'
+    ? `${fmtStart}–${endMd}（${days}日間）`
+    : locale === 'en'
+      ? `${fmtStart}–${endMd} · ${days} days`
+      : `${fmtStart}–${endMd} · ${days} 天`;
 }

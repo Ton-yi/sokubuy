@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
-export const SUPPORTED_LOCALES = ['zh-CN', 'ja'] as const;
+export const SUPPORTED_LOCALES = ['zh-CN', 'ja', 'en'] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
-export const RESERVED_LOCALES = ['zh-TW', 'en'] as const;
+export const RESERVED_LOCALES = ['zh-TW'] as const;
 export type ReservedLocale = (typeof RESERVED_LOCALES)[number];
 
 export type AppLocale = SupportedLocale | ReservedLocale;
@@ -27,6 +27,7 @@ export function normalizeLocale(raw: unknown): SupportedLocale | null {
   const tag = raw.trim().replace(/_/g, '-').toLowerCase();
   if (!tag) return null;
   if (tag === 'ja' || tag.startsWith('ja-')) return 'ja';
+  if (tag === 'en' || tag.startsWith('en-')) return 'en';
   if (tag === 'zh' || tag.startsWith('zh-')) return 'zh-CN';
   return null;
 }

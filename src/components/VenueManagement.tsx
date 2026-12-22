@@ -25,6 +25,7 @@ const emptyInput = { name: '', address: '', description: '' };
 const eventDateByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' }),
   ja: new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' }),
+  en: new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' }),
 };
 
 function VenueHistory({ venueId, loadHistory, historyRevision }: Pick<Props, 'loadHistory' | 'historyRevision'> & { venueId: string }) {

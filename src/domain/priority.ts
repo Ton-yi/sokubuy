@@ -61,7 +61,7 @@ export const PRIORITY_DISPLAY_TONES = [
   'danger', 'warn', 'neutral', 'info', 'muted', 'accent', 'pine', 'sky', 'terracotta', 'indigo',
 ] as const;
 export type PriorityDisplayTone = typeof PRIORITY_DISPLAY_TONES[number];
-export type PriorityDisplayLocale = 'zh-CN' | 'ja';
+export type PriorityDisplayLocale = 'zh-CN' | 'ja' | 'en';
 
 export type PriorityDisplayTierConfig = {
   label: string;
@@ -110,6 +110,7 @@ export const DEFAULT_PRIORITY_TIER_TONES: Readonly<Record<DemandPriority, Priori
 export const STANDARD_PRIORITY_DISPLAY_LABELS: Readonly<Record<PriorityDisplayLocale, Readonly<Record<DemandPriority, string>>>> = Object.freeze({
   'zh-CN': Object.freeze({ must: '必得', high: '高', normal: '普通', low: '低', casual: '随缘' }),
   ja: Object.freeze({ must: '必須', high: '高', normal: '普通', low: '低', casual: '任意' }),
+  en: Object.freeze({ must: 'Must', high: 'High', normal: 'Normal', low: 'Low', casual: 'Optional' }),
 });
 
 export const PRIORITY_DISPLAY_PRESET_LABELS: Readonly<Record<PriorityDisplayLocale, Readonly<Record<PriorityDisplayPreset, string>>>> = Object.freeze({
@@ -126,6 +127,13 @@ export const PRIORITY_DISPLAY_PRESET_LABELS: Readonly<Record<PriorityDisplayLoca
     numeric_desc: '数字降順（5 / 3 が最高）',
     stars: '星評価（★）',
     custom: 'チームカスタム',
+  }),
+  en: Object.freeze({
+    standard: 'Standard Labels',
+    numeric_asc: 'Numbers Asc (1 highest)',
+    numeric_desc: 'Numbers Desc (5 / 3 highest)',
+    stars: 'Stars (★)',
+    custom: 'Team Custom',
   }),
 });
 
@@ -153,6 +161,18 @@ export const PRIORITY_DISPLAY_TONE_LABELS: Readonly<Record<PriorityDisplayLocale
     sky: '空色',
     terracotta: 'テラコッタ',
     indigo: '藍色',
+  }),
+  en: Object.freeze({
+    danger: 'Vermilion',
+    warn: 'Amber',
+    neutral: 'Neutral',
+    info: 'Sky Blue',
+    muted: 'Muted',
+    accent: 'Accent',
+    pine: 'Pine',
+    sky: 'Sky',
+    terracotta: 'Terracotta',
+    indigo: 'Indigo',
   }),
 });
 
@@ -355,7 +375,7 @@ export function resolvePriorityDisplayTier(
   style?: ResolvedPriorityDisplayStyle | null,
   locale: PriorityDisplayLocale = 'zh-CN',
 ): PriorityDisplayTierConfig {
-  const safeLocale: PriorityDisplayLocale = locale === 'ja' ? 'ja' : 'zh-CN';
+  const safeLocale: PriorityDisplayLocale = locale === 'ja' ? 'ja' : locale === 'en' ? 'en' : 'zh-CN';
   const preset = style && isPriorityDisplayPreset(style.preset) ? style.preset : 'standard';
 
   if (preset === 'custom') {
@@ -409,11 +429,12 @@ export function resolvePriorityLabel(
   },
 ): string {
   const mode = options?.mode ?? DEFAULT_EVENT_PRIORITY_MODE;
-  const locale: PriorityDisplayLocale = options?.locale === 'ja' ? 'ja' : 'zh-CN';
+  const locale: PriorityDisplayLocale = options?.locale === 'ja' ? 'ja' : options?.locale === 'en' ? 'en' : 'zh-CN';
   const variant = options?.variant ?? 'short';
   const normalized = normalizeResolvedPriorityDisplayStyle(options?.style);
   if (normalized.preset === 'standard') {
     if (locale === 'ja') return STANDARD_PRIORITY_DISPLAY_LABELS.ja[tier];
+    if (locale === 'en') return STANDARD_PRIORITY_DISPLAY_LABELS.en[tier];
     if (variant === 'verbose') return PRIORITY_VERBOSE_LABELS[tier];
     if (variant === 'label') return PRIORITY_LABELS[tier];
     return PRIORITY_SHORT_LABELS[tier];

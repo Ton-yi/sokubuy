@@ -10,6 +10,6 @@ export function fieldInteger(raw: string, limit = Number.MAX_SAFE_INTEGER) {
 }
 
 export function fieldMoney(amount: number | null | undefined, locale: SupportedLocale = getLocale()) {
-  if (amount == null) return locale === 'ja' ? '価格未入力' : '待补价';
+  if (amount == null) return locale === 'ja' ? '価格未入力' : locale === 'en' ? 'Price TBD' : '待补价';
   return yen.format(amount);
 }

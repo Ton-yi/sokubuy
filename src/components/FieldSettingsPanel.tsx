@@ -144,7 +144,7 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
           label={t('settingsLanguageLabel')}
           value={locale}
           options={SUPPORTED_LOCALES}
-          labels={{ 'zh-CN': t('settingsLanguageZhCN'), ja: t('settingsLanguageJa') }}
+          labels={{ 'zh-CN': t('settingsLanguageZhCN'), ja: t('settingsLanguageJa'), en: 'English' }}
           onChange={next => setLocale(next)}
           hint={t('settingsLanguageHint')}
         />

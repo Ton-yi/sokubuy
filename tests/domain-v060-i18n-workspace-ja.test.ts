@@ -472,7 +472,7 @@ test('LanguageSwitcher exposes clickable #glossary button without bundling gloss
 
   assert.deepEqual(
     GLOSSARY_LANGUAGES.map((l: { code: string; active: boolean }) => [l.code, l.active]),
-    [['zh-CN', true], ['ja', true], ['zh-TW', false], ['en', false]],
+    [['zh-CN', true], ['ja', true], ['zh-TW', false], ['en', true]],
   );
   assert.ok(DOUJIN_GLOSSARY.every((e: { usageNoteJa?: string }) => Boolean(e.usageNoteJa?.trim())),
     'every glossary entry should provide usageNoteJa for Japanese readers');

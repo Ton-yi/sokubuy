@@ -49,7 +49,7 @@ function syncHash(tab: UxLabTab, teamId: string | null, locale: string) {
     const queryIndex = hash.indexOf('?');
     const keepLang = queryIndex >= 0 && new URLSearchParams(hash.slice(queryIndex + 1)).has('lang');
     // `scheme` is no longer written: D1 has a single finalized layout.
-    const lang = keepLang && (locale === 'ja' || locale === 'zh-CN') ? locale : undefined;
+    const lang = keepLang && (locale === 'ja' || locale === 'en' || locale === 'zh-CN') ? locale : undefined;
     const next = formatUxLabHash({ tab, teamId, lang });
     if (next !== hash) {
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${next}`);

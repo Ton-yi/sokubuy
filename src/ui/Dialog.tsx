@@ -48,7 +48,7 @@ export function DialogContent({
   ...props
 }: DialogContentProps) {
   const { locale } = useLocale();
-  const resolvedCloseLabel = closeLabel ?? (locale === 'ja' ? '閉じる' : '关闭');
+  const resolvedCloseLabel = closeLabel ?? (locale === 'ja' ? '閉じる' : locale === 'en' ? 'Close' : '关闭');
   return (
     <BaseDialog.Portal>
       <BaseDialog.Backdrop

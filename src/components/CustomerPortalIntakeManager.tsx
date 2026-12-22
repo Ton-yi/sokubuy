@@ -76,10 +76,20 @@ const dateTimeFormatJa = new Intl.DateTimeFormat('ja-JP', {
   hourCycle: 'h23',
 });
 
+const dateTimeFormatEn = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Tokyo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 function formatTimestamp(iso: string | null | undefined, locale: SupportedLocale = 'zh-CN'): string {
   if (!iso) return getTasksTranslator(locale)('cpiUnset');
   const parsed = Date.parse(iso);
-  const formatter = locale === 'ja' ? dateTimeFormatJa : dateTimeFormat;
+  const formatter = locale === 'ja' ? dateTimeFormatJa : locale === 'en' ? dateTimeFormatEn : dateTimeFormat;
   return Number.isNaN(parsed) ? iso : `${formatter.format(new Date(parsed))} JST`;
 }
 

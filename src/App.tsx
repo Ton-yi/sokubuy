@@ -72,13 +72,13 @@ function taskManagementHash(location: TaskManagementLocation) {
   return formatTaskManagementHash(location);
 }
 const navigation = [
-  { id: 'overview' as Page, label: { 'zh-CN': '项目概览', ja: '概要' }, icon: LayoutDashboard },
-  { id: 'model' as Page, label: { 'zh-CN': '底层模型', ja: 'データモデル' }, icon: Boxes },
-  { id: 'maps' as Page, label: { 'zh-CN': '地图与模板', ja: 'マップとテンプレート' }, icon: MapPin },
-  { id: 'import' as Page, label: { 'zh-CN': '需求导入', ja: '依頼の取り込み' }, icon: FileInput },
-  { id: 'lab' as Page, label: { 'zh-CN': '规则演练', ja: 'ルール検証' }, icon: FlaskConical },
-  { id: 'environment' as Page, label: { 'zh-CN': '账号与环境', ja: 'アカウントと環境' }, icon: Settings2 },
-  { id: 'roadmap' as Page, label: { 'zh-CN': '开发路线', ja: '開発ロードマップ' }, icon: Route },
+  { id: 'overview' as Page, label: { 'zh-CN': '项目概览', ja: '概要', en: 'Overview' }, icon: LayoutDashboard },
+  { id: 'model' as Page, label: { 'zh-CN': '底层模型', ja: 'データモデル', en: 'Data Model' }, icon: Boxes },
+  { id: 'maps' as Page, label: { 'zh-CN': '地图与模板', ja: 'マップとテンプレート', en: 'Maps & Templates' }, icon: MapPin },
+  { id: 'import' as Page, label: { 'zh-CN': '需求导入', ja: '依頼の取り込み', en: 'Import' }, icon: FileInput },
+  { id: 'lab' as Page, label: { 'zh-CN': '规则演练', ja: 'ルール検証', en: 'Rule Lab' }, icon: FlaskConical },
+  { id: 'environment' as Page, label: { 'zh-CN': '账号与环境', ja: 'アカウントと環境', en: 'Workspace' }, icon: Settings2 },
+  { id: 'roadmap' as Page, label: { 'zh-CN': '开发路线', ja: '開発ロードマップ', en: 'Roadmap' }, icon: Route },
 ];
 
 const shellCopy: Record<SupportedLocale, {
@@ -129,6 +129,27 @@ const shellCopy: Record<SupportedLocale, {
     lockTeamMaps: '現在の操作を完了してから、チームのマップ管理を開いてください。',
     lockField: 'マップの編集またはクラウド処理が完了していません。完了してから現場へ移動してください。',
     lockTasks: 'マップの編集またはクラウド処理が完了していません。完了してからタスク管理を開いてください。',
+  },
+  en: {
+    brandAria: 'Sokubuy Profile',
+    ctaTitle: 'Try Field Mode',
+    ctaSubtitle: 'Mobile To-Do, map & purchase log',
+    navSection: 'System & Sandbox',
+    workspaceFallback: 'Workspace',
+    loadingShowcase: 'Opening overview…',
+    loadingWorkspace: 'Opening workspace…',
+    loadingPortal: 'Opening client request list…',
+    loadingIntake: 'Opening public intake…',
+    loadingField: 'Opening field view…',
+    loadingRehearsalTasks: 'Opening rehearsal task manager…',
+    loadingFixture: 'Opening test rehearsal…',
+    loadingImport: 'Opening demand import…',
+    loadingLab: 'Opening rule lab…',
+    lockPageSwitch: 'Finish the current map edit or cloud operation before switching pages.',
+    lockWorkspaceSwitch: 'Finish the current operation before switching teams or events.',
+    lockTeamMaps: 'Finish the current operation before opening team map templates.',
+    lockField: 'Finish the current map edit or cloud operation before entering field view.',
+    lockTasks: 'Finish the current map edit or cloud operation before opening task management.',
   },
 };
 
@@ -350,7 +371,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   if (page === 'ux-lab') {
     const uxLabState = parseUxLabHash(typeof window === 'undefined' ? '#ux-lab' : window.location.hash);
     return guarded(<RouteErrorBoundary resetKey="ux-lab">
-      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? 'UX プロトタイプを開いています…' : '正在打开 UX 原型实验台…'}</div>}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? 'UX プロトタイプを開いています…' : locale === 'en' ? 'Opening UX Lab…' : '正在打开 UX 原型实验台…'}</div>}>
         <UxLabPage
           initialTab={uxLabState.tab}
           initialScheme={uxLabState.scheme}
@@ -370,7 +391,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
 
   if (page === 'glossary') {
     return guarded(<RouteErrorBoundary resetKey="glossary">
-      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? '翻訳用語集を開いています…' : '正在打开翻译术语对照页…'}</div>}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? '翻訳用語集を開いています…' : locale === 'en' ? 'Opening translation glossary…' : '正在打开翻译术语对照页…'}</div>}>
         <TranslationGlossaryPage onBack={() => {
           if (typeof window !== 'undefined' && window.history.length > 1) window.history.back();
           else navigate('environment');

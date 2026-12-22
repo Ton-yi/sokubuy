@@ -251,7 +251,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
         <label><input type="radio" name={`${prefixList}-target`} checked={prefix === null} onChange={() => setPrefix(null)} />{t('grpKeepOwnPrefix')}</label>
         {prefixChoices.map(target => {
           const sources = currentPrefixes.filter(source => source !== target);
-          const mapping = sources.length ? sources.map(source => `${source} ⇒ ${target}`).join(locale === 'ja' ? '、' : '，') : t('grpKeepTargetPrefix', { target });
+          const mapping = sources.length ? sources.map(source => `${source} ⇒ ${target}`).join(locale === 'ja' ? '、' : locale === 'en' ? ', ' : '，') : t('grpKeepTargetPrefix', { target });
           return <label key={target}><input type="radio" name={`${prefixList}-target`} checked={prefix !== null && normalizeMapPrefix(prefix) === target}
             onChange={() => setPrefix(target)} />{mapping}</label>;
         })}

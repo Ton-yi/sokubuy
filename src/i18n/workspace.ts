@@ -1,6 +1,7 @@
 export {
   workspaceZh,
   workspaceJa,
+  workspaceEn,
   getWorkspaceTranslator,
   useWorkspaceMessages,
   type WorkspaceMessages,
