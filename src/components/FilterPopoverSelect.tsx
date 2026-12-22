@@ -29,6 +29,7 @@ import {
   type GroupedMultiFilterTriggerSummary,
 } from '../lib/task-management-filters.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/index.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './filter-popover-select.css';
 
 export type FilterPopoverIcon = 'user' | 'users' | 'building' | 'status' | 'priority' | 'calendar';
@@ -105,6 +106,7 @@ const NO_GROUPS: readonly FilterPopoverGroup[] = [];
 const NO_FILTERED_GROUPS: readonly FilteredPopoverGroup[] = [];
 
 export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
+  const { locale, t } = useTasksMessages();
   const {
     id,
     allLabel,
@@ -114,10 +116,10 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
     scene = 'crisp',
     ariaLabelPrefix,
     searchable = true,
-    searchPlaceholder = '搜索…',
-    searchAriaLabel = '搜索选项',
+    searchPlaceholder = t('filterPopSearchPlaceholder'),
+    searchAriaLabel = t('filterPopSearchLabel'),
     listboxLabel,
-    emptySearchText = '没有匹配项',
+    emptySearchText = t('filterPopEmpty'),
     clearLabel,
     className,
   } = props;
@@ -168,12 +170,14 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
       // Grouped: one hall, or one fully-selected venue collapsed into a single unit
       // (badge carries that venue's summed count).
       badgeCount = isGrouped ? summary.badgeCount : optionMap.get(selectedValues[0])?.count;
-    } else multiSuffix = summary.countSuffix;
+    } else multiSuffix = locale === 'zh-CN' ? summary.countSuffix : t('filterPopMultiSummary', { count: summary.selectedCount });
   } else {
     triggerLabel = isAll ? allLabel : (singleSelectedOption?.label ?? singleValue ?? '');
     badgeCount = isAll ? totalCount : singleSelectedOption?.count;
   }
-  const triggerAriaText = summary ? summary.fullText : triggerLabel;
+  const triggerAriaText = summary
+    ? (locale === 'zh-CN' ? summary.fullText : multiSuffix ? `${triggerLabel} ${multiSuffix}` : triggerLabel)
+    : triggerLabel;
   const selectedCount = selectedValues.length;
 
   const filtered = useMemo(() => filterComparisonCustomerOptions(options, query), [options, query]);
@@ -359,7 +363,7 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
             <button
               type="button"
               className="filter-popover-search-clear"
-              aria-label="清除搜索"
+              aria-label={t('filterPopClearSearch')}
               onClick={() => { setQuery(''); searchRef.current?.focus(); }}
             >
               <X size={12} aria-hidden="true" />
@@ -411,10 +415,10 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
             const totalInGroup = entry.optionValues.length;
             const selectedInGroup = entry.optionValues.filter(value => selectedSet.has(value)).length;
             const groupAriaLabel = checkState === 'checked'
-              ? `${group.label}（已全选）`
+              ? t('filterPopGroupAllSelected', { label: group.label })
               : checkState === 'indeterminate'
-                ? `${group.label}（已选 ${selectedInGroup}/${totalInGroup} 项）`
-                : `${group.label}（未选，点击全选 ${totalInGroup} 项）`;
+                ? t('filterPopGroupPartialSelected', { label: group.label, selected: selectedInGroup, total: totalInGroup })
+                : t('filterPopGroupNoneSelected', { label: group.label, total: totalInGroup });
             return <div
               key={`__group__:${group.id}`}
               id={`${listboxId}-${index}`}
@@ -540,8 +544,10 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
             aria-live="polite"
           >
             {selectedCount > 0
-              ? <>已选 <span className="ui-num">{selectedCount}</span> 项</>
-              : '可多选，勾选自动叠加'}
+              ? (locale === 'zh-CN'
+                ? <>已选 <span className="ui-num">{selectedCount}</span> 项</>
+                : t('filterPopSelectedCount', { count: selectedCount }))
+              : t('filterPopMultiHint')}
           </span>
           <div className="filter-popover-footer__actions">
             {selectedCount > 0 && (
@@ -550,7 +556,7 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
                 className="filter-popover-footer__button filter-popover-footer__button--ghost"
                 onClick={clearSelection}
               >
-                {clearLabel ?? '清空已选'}
+                {clearLabel ?? t('filterPopClearSelected')}
               </button>
             )}
             <button
@@ -558,7 +564,7 @@ export default function FilterPopoverSelect(props: FilterPopoverSelectProps) {
               className="filter-popover-footer__button filter-popover-footer__button--done"
               onClick={() => setOpen(false)}
             >
-              完成
+              {t('commonDone')}
             </button>
           </div>
         </div>

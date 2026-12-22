@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { alignFieldClock, type FieldTimeStep } from '../lib/field-preferences.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-preferences.css';
 
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
@@ -99,10 +100,11 @@ export function FieldTimeWheel({ value, step, onChange, disabled, compact = fals
   disabled?: boolean;
   compact?: boolean;
 }) {
+  const { t } = useFieldDeepMessages();
   const [hour, minute] = alignFieldClock(value, step).split(':');
   const minutes = Array.from({ length: 60 / step }, (_, index) => String(index * step).padStart(2, '0'));
-  return <div className="field-time-wheels" role="group" aria-label="滞后时间">
-    <Wheel items={hours} index={Number(hour)} compact={compact} label="小时" onChange={index => onChange(`${hours[index]}:${minute}`)} disabled={disabled} />
-    <Wheel items={minutes} index={Number(minute) / step} compact={compact} label="分钟" onChange={index => onChange(`${hour}:${minutes[index]}`)} disabled={disabled} />
+  return <div className="field-time-wheels" role="group" aria-label={t('timeWheelGroupAria')}>
+    <Wheel items={hours} index={Number(hour)} compact={compact} label={t('timeWheelHourLabel')} onChange={index => onChange(`${hours[index]}:${minute}`)} disabled={disabled} />
+    <Wheel items={minutes} index={Number(minute) / step} compact={compact} label={t('timeWheelMinuteLabel')} onChange={index => onChange(`${hour}:${minutes[index]}`)} disabled={disabled} />
   </div>;
 }

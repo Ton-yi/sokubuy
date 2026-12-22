@@ -28,6 +28,7 @@ import {
   type DecodedAvatarSource,
 } from '../lib/avatar-crop.ts';
 import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/index.ts';
+import { useWorkspaceMessages, type WorkspaceMessageKey } from '../i18n/workspace.ts';
 import './avatar-crop-dialog.css';
 
 export type AvatarCropPanelProps = {
@@ -44,11 +45,11 @@ export type AvatarCropPanelProps = {
 };
 
 const CORNERS: readonly AvatarCropCorner[] = ['nw', 'ne', 'sw', 'se'] as const;
-const CORNER_LABELS: Record<AvatarCropCorner, string> = {
-  nw: '调整左上角',
-  ne: '调整右上角',
-  sw: '调整左下角',
-  se: '调整右下角',
+const CORNER_LABEL_KEYS: Record<AvatarCropCorner, WorkspaceMessageKey> = {
+  nw: 'cropCornerNw',
+  ne: 'cropCornerNe',
+  sw: 'cropCornerSw',
+  se: 'cropCornerSe',
 };
 
 const DRAW_THRESHOLD_CSS = 4;
@@ -91,11 +92,16 @@ export function AvatarCropPanel({
   onCancel,
   onBusyChange,
   showHeader = true,
-  confirmLabel = '确认裁切',
-  cancelLabel = '取消',
-  title = '裁切头像',
-  description = '在原图上拖动框选 1:1 正方形头像区域，拖动选框移动或拉动四角调整大小。',
+  confirmLabel,
+  cancelLabel,
+  title,
+  description,
 }: AvatarCropPanelProps) {
+  const { t } = useWorkspaceMessages();
+  const resolvedConfirmLabel = confirmLabel ?? t('avatarCropConfirm');
+  const resolvedCancelLabel = cancelLabel ?? t('commonCancel');
+  const resolvedTitle = title ?? t('avatarCropTitle');
+  const resolvedDescription = description ?? t('avatarCropDesc');
   const headingId = useId();
   const descriptionId = useId();
   const imageSize = useMemo<AvatarImageSize>(
@@ -324,7 +330,7 @@ export function AvatarCropPanel({
   async function handleConfirm() {
     if (busy) return;
     if (!hasValidSelection || !selection) {
-      setError('请在原图上框选 1:1 头像区域后再确认。');
+      setError(t('avatarCropNeedSelection'));
       return;
     }
     setBusy(true);
@@ -339,7 +345,7 @@ export function AvatarCropPanel({
       onConfirm(file, clamped);
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : '裁切失败，请重试。');
+        setError(cause instanceof Error ? cause.message : t('avatarCropFailed'));
       }
     } finally {
       if (abortRef.current === controller) {
@@ -354,8 +360,8 @@ export function AvatarCropPanel({
     ? avatarCropBoxStyle(imageSize, selection) as CSSProperties
     : undefined;
   const statusText = hasValidSelection && selection
-    ? `已框选 ${formatSizePx(selection.size)}`
-    : '在原图上拖动框选 1:1 正方形头像区域';
+    ? t('avatarCropSelectedSize', { size: formatSizePx(selection.size) })
+    : t('avatarCropDragPrompt');
   return (
     <section
       className="avatar-crop-panel"
@@ -365,8 +371,8 @@ export function AvatarCropPanel({
     >
       {showHeader && (
         <header className="avatar-crop-panel-header">
-          <h2 id={headingId} className="avatar-crop-panel-title">{title}</h2>
-          <p id={descriptionId} className="avatar-crop-panel-description">{description}</p>
+          <h2 id={headingId} className="avatar-crop-panel-title">{resolvedTitle}</h2>
+          <p id={descriptionId} className="avatar-crop-panel-description">{resolvedDescription}</p>
         </header>
       )}
 
@@ -384,7 +390,7 @@ export function AvatarCropPanel({
           onKeyDown={handleKeyDown}
           tabIndex={0}
           role="group"
-          aria-label="头像裁切舞台，拖动或按 Enter 创建 1:1 选区"
+          aria-label={t('avatarCropStageAria')}
         >
           <img
             ref={imageRef}
@@ -408,7 +414,7 @@ export function AvatarCropPanel({
                 style={boxStyle}
                 role="application"
                 tabIndex={0}
-                aria-label="1:1 头像选区，方向键移动，加减键缩放，Delete 清除选区"
+                aria-label={t('avatarCropSelectionAria')}
               >
                 <div className="avatar-crop-circle-guide" aria-hidden="true" />
                 <div className="avatar-crop-grid" data-interacting={interacting || undefined} aria-hidden="true">
@@ -419,7 +425,7 @@ export function AvatarCropPanel({
                     key={corner}
                     type="button"
                     tabIndex={-1}
-                    aria-label={CORNER_LABELS[corner]}
+                    aria-label={t(CORNER_LABEL_KEYS[corner])}
                     className={`avatar-crop-handle avatar-crop-handle--${corner}`}
                     data-crop-handle={corner}
                   />
@@ -431,17 +437,17 @@ export function AvatarCropPanel({
         {!selection && (
           <div className="avatar-crop-hint" aria-hidden="true">
             <Crop size={14} aria-hidden="true" />
-            <span>在原图上拖动框选 1:1 正方形头像区域</span>
+            <span>{t('avatarCropDragPrompt')}</span>
           </div>
         )}
       </div>
 
-      <div className="avatar-crop-toolbar" role="toolbar" aria-label="裁切工具列">
+      <div className="avatar-crop-toolbar" role="toolbar" aria-label={t('avatarCropToolbarAria')}>
         <div className="avatar-crop-status" aria-live="polite">
           {hasValidSelection && selection ? (
             <>
               <span className="avatar-crop-size-badge ui-num">{formatSizePx(selection.size)}</span>
-              <span className="avatar-crop-status-hint">拖动选框移动，拉动四角调整大小</span>
+              <span className="avatar-crop-status-hint">{t('avatarCropStatusHint')}</span>
             </>
           ) : (
             <span className="avatar-crop-status-hint">{statusText}</span>
@@ -454,9 +460,9 @@ export function AvatarCropPanel({
           scene="crisp"
           disabled={busy || !selection}
           onClick={clearSelection}
-          aria-label="清除选区"
+          aria-label={t('avatarCropClearSelection')}
         >
-          <Trash2 size={14} aria-hidden="true" />清除选区
+          <Trash2 size={14} aria-hidden="true" />{t('avatarCropClearSelection')}
         </Button>
       </div>
 
@@ -471,7 +477,7 @@ export function AvatarCropPanel({
           disabled={busy}
           onClick={onCancel}
         >
-          {cancelLabel}
+          {resolvedCancelLabel}
         </Button>
         <Button
           type="button"
@@ -482,7 +488,7 @@ export function AvatarCropPanel({
           disabled={busy || !hasValidSelection}
           onClick={() => void handleConfirm()}
         >
-          {busy ? '正在裁切…' : confirmLabel}
+          {busy ? t('avatarCropBusy') : resolvedConfirmLabel}
         </Button>
       </div>
 
@@ -499,6 +505,7 @@ export type AvatarCropDialogProps = {
 };
 
 export default function AvatarCropDialog({ open, source, initialState, onOpenChange, onConfirm }: AvatarCropDialogProps) {
+  const { t } = useWorkspaceMessages();
   const [exporting, setExporting] = useState(false);
 
   const handleOpenChange = (next: boolean) => {
@@ -513,13 +520,13 @@ export default function AvatarCropDialog({ open, source, initialState, onOpenCha
 
   return (
     <Dialog open={open && !!source} onOpenChange={handleOpenChange} disablePointerDismissal>
-      <DialogContent size="md" scene="crisp" showClose={!exporting} closeLabel="取消裁切" className="avatar-crop-dialog">
+      <DialogContent size="md" scene="crisp" showClose={!exporting} closeLabel={t('avatarCropCloseAria')} className="avatar-crop-dialog">
         {source && (
           <>
             <DialogHeader>
-              <DialogTitle>裁切头像</DialogTitle>
+              <DialogTitle>{t('avatarCropTitle')}</DialogTitle>
               <DialogDescription>
-                在原图上拖动框选 1:1 正方形头像区域，拖动选框移动或拉动四角调整大小。
+                {t('avatarCropDesc')}
               </DialogDescription>
             </DialogHeader>
             <DialogBody>

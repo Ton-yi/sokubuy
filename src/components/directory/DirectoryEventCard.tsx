@@ -3,11 +3,15 @@ import { Check, ChevronDown, FolderInput, Globe, PencilLine, Settings2, Shield, 
 import {
   summarizeActivityFolderBadge, type ActivityFolder, type ActivityFolderAssignMode, type ActivityFolderTreeNode,
 } from '../../lib/activity-folder-domain.ts';
-import { activityStatusLabel } from '../../lib/activity-lifecycle.ts';
+import {
+  useWorkspaceMessages,
+  workspaceActivityStatusLabel,
+  workspaceFormatDirectoryDateRange as formatDirectoryDateRange,
+} from '../../i18n/workspace.ts';
 import type { DirectoryView } from '../../lib/directory-view-prefs.ts';
 import { normalizeEventOfficialUrl } from '../../lib/event-official-url.ts';
 import { resolvePersonalNoteAction, type PersonalEventNote } from '../../lib/personal-event-note-domain.ts';
-import { formatDirectoryDateRange, formatDirectoryJoinedDate } from '../../lib/production-directory.ts';
+import { formatDirectoryJoinedDate } from '../../lib/production-directory.ts';
 import { Button } from '../../ui/index.ts';
 import { EventBannerArt } from '../EventBannerCropDialog.tsx';
 import type { DirectoryCardItem, DirectoryFolderRequest, DirectoryScope } from './directory-types.ts';
@@ -40,7 +44,8 @@ export interface DirectoryEventCardProps {
 
 /** Marks cards that batch deletion will skip (protected lifecycle state). */
 export function ShieldPill() {
-  return <span className="dir-shield-pill"><Shield size={11} aria-hidden="true" />批删保护</span>;
+  const { t } = useWorkspaceMessages();
+  return <span className="dir-shield-pill"><Shield size={11} aria-hidden="true" />{t('dirShieldPill')}</span>;
 }
 
 interface MediaActionsProps {
@@ -55,6 +60,7 @@ interface MediaActionsProps {
  * safe URL opens directly in a new tab (with a small pencil to edit it); otherwise it previews or starts a note.
  */
 function MediaActions({ item, note, disabled, onOpenNote }: MediaActionsProps) {
+  const { t } = useWorkspaceMessages();
   const safeUrl = item.officialUrl ? normalizeEventOfficialUrl(item.officialUrl) : null;
   const showMemo = Boolean(onOpenNote) && item.canMemo !== false;
   if (!safeUrl && !showMemo) return null;
@@ -65,17 +71,17 @@ function MediaActions({ item, note, disabled, onOpenNote }: MediaActionsProps) {
     memo = noteAction.kind === 'direct_link' ? (
       <>
         <a href={noteAction.href} target="_blank" rel="noopener noreferrer" className="dir-media-icon-btn dir-media-memo"
-          data-note-kind="direct_link" aria-label="打开备注链接" title={`打开备注链接 · ${noteAction.href}`}>
+          data-note-kind="direct_link" aria-label={t('dirOpenNoteLink')} title={t('dirOpenNoteLinkTitle', { href: noteAction.href })}>
           <StickyNote size={14} aria-hidden="true" />
         </a>
-        <button type="button" className="dir-media-icon-btn dir-media-memo-edit" aria-label="编辑链接备注" title="编辑链接备注"
+        <button type="button" className="dir-media-icon-btn dir-media-memo-edit" aria-label={t('dirEditLinkNote')} title={t('dirEditLinkNote')}
           disabled={disabled} onClick={() => onOpenNote(item, 'edit')}>
           <PencilLine size={12} aria-hidden="true" />
         </button>
       </>
     ) : (
       <button type="button" className="dir-media-icon-btn dir-media-memo" data-note-kind={noteAction.hasContent ? 'view' : 'add'}
-        aria-label={noteAction.hasContent ? '查看备注' : '添加备注'} title={noteAction.hasContent ? '备注' : '添加备注'}
+        aria-label={noteAction.hasContent ? t('dirViewNote') : t('dirAddNote')} title={noteAction.hasContent ? t('dirNoteShort') : t('dirAddNote')}
         disabled={disabled} onClick={() => onOpenNote(item, noteAction.hasContent ? 'preview' : 'edit')}>
         <StickyNote size={14} aria-hidden="true" />
       </button>
@@ -86,17 +92,13 @@ function MediaActions({ item, note, disabled, onOpenNote }: MediaActionsProps) {
     <div className="dir-media-actions">
       {safeUrl ? (
         <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="dir-media-icon-btn dir-media-official"
-          aria-label={`打开「${item.name}」官方网址`} title={`活动官方链接 · ${safeUrl}`}>
+          aria-label={t('dirOpenOfficialUrlAria', { name: item.name })} title={t('dirOfficialUrlTitle', { url: safeUrl })}>
           <Globe size={14} aria-hidden="true" />
         </a>
       ) : null}
       {memo}
     </div>
   );
-}
-
-function countText(value: number | null | undefined, unit: string): string | null {
-  return typeof value === 'number' && Number.isFinite(value) ? `${value} ${unit}` : null;
 }
 
 /**
@@ -108,16 +110,17 @@ export function DirectoryEventCard({
   selectable, note = null, onToggleSelect, onOpen, onJoin, onManage, onDelete, onOpenNote,
   onAssignFolders, onAssignFolder, onUnassignFolder, onRequestFolder,
 }: DirectoryEventCardProps) {
+  const { t, locale } = useWorkspaceMessages();
   const isList = viewMode === 'list';
   const badge = summarizeActivityFolderBadge(folders, item.id);
-  const dateText = formatDirectoryDateRange(item.startsAt, item.days);
+  const dateText = formatDirectoryDateRange(item.startsAt, item.days, locale);
   const venueText = item.venueNames.join('、');
-  const statusText = activityStatusLabel(item.status);
+  const statusText = workspaceActivityStatusLabel(item.status, locale);
   const joinedText = scope === 'personal' ? formatDirectoryJoinedDate(item.joinedAt) : null;
   const metaParts = [
-    countText(item.hallCount, '个展厅'),
-    countText(item.taskCount, '项任务'),
-    joinedText ? `加入于 ${joinedText}` : null,
+    typeof item.hallCount === 'number' && Number.isFinite(item.hallCount) ? t('dirCountHalls', { count: item.hallCount }) : null,
+    typeof item.taskCount === 'number' && Number.isFinite(item.taskCount) ? t('dirCountTasks', { count: item.taskCount }) : null,
+    joinedText ? t('dirJoinedAt', { date: joinedText }) : null,
   ].filter((part): part is string => Boolean(part));
   const unselectable = batchMode && selectable === false;
 
@@ -131,10 +134,10 @@ export function DirectoryEventCard({
   );
 
   const folderLabel = !badge
-    ? '归入文件夹'
+    ? t('dirAssignFolder')
     : badge.extraCount > 0
-      ? `已归属 ${badge.folders.length} 个文件夹：${badge.tooltip}`
-      : `文件夹：${badge.primary.name}`;
+      ? t('dirAssignedMultipleFolders', { count: badge.folders.length, tooltip: badge.tooltip })
+      : t('dirAssignedSingleFolder', { name: badge.primary.name });
   const folderTag = badge ? (
     <span className="dir-folder-tag" data-tone={badge.primary.colorTone} title={folderLabel}>
       <FolderIcon icon={badge.primary.icon} tone={badge.primary.colorTone} size={14} />
@@ -166,7 +169,7 @@ export function DirectoryEventCard({
           {badge
             ? <FolderIcon icon={badge.primary.icon} tone={badge.primary.colorTone} size={14} />
             : <FolderInput size={14} aria-hidden="true" />}
-          <span className="dir-folder-trigger-name">{badge ? badge.primary.name : '归入文件夹'}</span>
+          <span className="dir-folder-trigger-name">{badge ? badge.primary.name : t('dirAssignFolder')}</span>
           {badge && badge.extraCount > 0 ? <b className="dir-folder-extra dir-num">{`+${badge.extraCount}`}</b> : null}
           <ChevronDown size={13} aria-hidden="true" />
         </>
@@ -188,16 +191,16 @@ export function DirectoryEventCard({
       {!batchMode && item.joinable && onJoin ? (
         <Button variant="primary" size="sm" scene="crisp" className="dir-card-join" loading={Boolean(item.joining)}
           disabled={disabled} onClick={() => onJoin(item)}>
-          {item.joinActionLabel ?? '加入活动'}
+          {item.joinActionLabel ?? t('dirJoinEventBtn')}
         </Button>
       ) : null}
       {!batchMode && item.manageable ? (
         <>
-          <button type="button" className="dir-card-tool-btn" aria-label={`管理设置 ${item.name}`} title="管理设置"
+          <button type="button" className="dir-card-tool-btn" aria-label={t('dirManageSettingsAria', { name: item.name })} title={t('dirManageSettingsTitle')}
             disabled={disabled} onClick={() => onManage?.(item)}>
             <Settings2 size={14} aria-hidden="true" />
           </button>
-          <button type="button" className="dir-card-tool-btn" data-tone="danger" aria-label={`删除 ${item.name}`} title="删除"
+          <button type="button" className="dir-card-tool-btn" data-tone="danger" aria-label={t('dirDeleteEventAria', { name: item.name })} title={t('commonDelete')}
             disabled={disabled} onClick={() => onDelete?.(item)}>
             <Trash2 size={14} aria-hidden="true" />
           </button>
@@ -222,14 +225,14 @@ export function DirectoryEventCard({
     hitLayer = (
       <>
         <span className="dir-check" aria-hidden="true">{selected ? <Check size={14} strokeWidth={3} /> : null}</span>
-        <button type="button" className="dir-select-hit" aria-pressed={selected} aria-label={`选择「${item.name}」`}
+        <button type="button" className="dir-select-hit" aria-pressed={selected} aria-label={t('dirSelectEventAria', { name: item.name })}
           disabled={disabled} onClick={() => onToggleSelect?.(item.id)} />
       </>
     );
   } else if (!batchMode) {
     hitLayer = (
       <button type="button" className="dir-card-hit" disabled={disabled}
-        aria-label={`${item.name}：${item.openActionLabel ?? '进入活动'}`} onClick={() => onOpen(item)} />
+        aria-label={t('dirCardOpenAria', { name: item.name, action: item.openActionLabel ?? t('dirOpenEvent') })} onClick={() => onOpen(item)} />
     );
   }
 

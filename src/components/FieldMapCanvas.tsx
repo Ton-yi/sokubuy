@@ -27,6 +27,7 @@ import {
 import { MIN_READABLE_PRIORITY_LABEL_PX, type LabelViewportBounds } from '../lib/map-label-culling.ts';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export interface FieldMapBackground { url?: string; width: number; height: number; opacity: number }
 
@@ -90,6 +91,7 @@ const OUTLINE_LOD_ACTIVE_FILL = 'rgba(37, 99, 235, 0.12)';
 const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, height, joinedByHalf, published, tone,
   requestCount, requestLabel, open, managed, cameraControlled, highlight, routeCodes, currentRouteCode,
   hasBackground = false, pixelsPerUnit = 0 }: BoothTargetsProps) {
+  const { t } = useFieldDeepMessages();
   const outlineEnabled = Boolean(published && !managed && hasBackground && pixelsPerUnit > 0);
 
   function clickBooth(event: MouseEvent<SVGGElement>, code: string) {
@@ -148,7 +150,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, h
           className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`}
           {...(interactive ? {
             role: 'button', tabIndex: 0,
-            'aria-label': `${code}${joined ? '，合摊' : ''}，${requestLabel?.(code, count) ?? `${count} 项需求`}`,
+            'aria-label': `${code}${joined ? t('mapCanvasJoinedAria') : ''}，${requestLabel?.(code, count) ?? t('mapCanvasDemandCount', { count })}`,
             onClick: event => clickBooth(event, code),
             onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } },
           } : { pointerEvents: 'none', 'aria-hidden': true })}>
@@ -163,6 +165,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, h
 
 export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, labelScale, published, background, tone, requestCount,
   requestLabel, joinedBooths, open, managed = false, cameraControlled = false, highlight, route, backgroundOpacity, showPrefixOverride, viewportBounds, activeCodes }: Props) {
+  const { t } = useFieldDeepMessages();
   const [failedUrl, setFailedUrl] = useState<string>();
   const canvas = useMemo(() => fieldMapCanvasSize(background), [background]);
   const { width, height } = canvas;
@@ -239,17 +242,17 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
     [live, visibleUnits, joinedByHalf]);
 
   return <>
-    {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
+    {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">{t('mapCanvasBgUnavailable')}</p>}
     <svg ref={svgRef} className={`field-map${published ? ' field-map-published' : ''}${cameraControlled ? ' field-map-managed' : ''}`} viewBox={`0 0 ${width} ${height}`}
-      style={cameraControlled ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label={route ? '路线地图' : '点击摊位查看需求'}>
+      style={cameraControlled ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label={route ? t('mapCanvasRouteAria') : t('mapCanvasDefaultAria')}>
       {published ? <>
         <rect width={width} height={height} className="field-published-canvas" />
         {imageUrl && failedUrl !== imageUrl && <image href={imageUrl} width={width} height={height} preserveAspectRatio="none"
           opacity={effectiveBgOpacity} onError={() => setFailedUrl(imageUrl)} />}
       </> : <>
         <rect className="field-hall" x="35" y="55" width="930" height="880" rx="24" />
-        <text className="field-map-caption" x="80" y="130">东展厅 / EAST HALL</text>
-        <path className="field-aisle" d="M80 510H920" /><text className="field-aisle-label" x="500" y="540" textAnchor="middle">通道</text>
+        <text className="field-map-caption" x="80" y="130">{t('mapCanvasEastHall')}</text>
+        <path className="field-aisle" d="M80 510H920" /><text className="field-aisle-label" x="500" y="540" textAnchor="middle">{t('mapCanvasAisle')}</text>
       </>}
       <FieldBoothTargets map={map} units={visibleUnits} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
         requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} cameraControlled={cameraControlled} highlight={highlight}
@@ -294,7 +297,7 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
         pixelsPerUnit={pixelsPerUnit} viewportBounds={viewportBounds} priorityCodes={partition.sparse || (live && hasBackground) ? partition.activeCodes : undefined}
         renderedCodes={renderedCodes} minPriorityReadablePx={live && hasBackground ? MIN_READABLE_PRIORITY_LABEL_PX : 0}
         className="field-map-labels" />}
-      {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">入口</text>}
+      {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">{t('mapCanvasEntrance')}</text>}
     </svg>
   </>;
 });

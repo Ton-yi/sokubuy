@@ -6,6 +6,7 @@ import {
   isProductQuickPresetActive,
 } from '../lib/team-product-quick-presets.ts';
 import type { ProductQuickPresetBarProps } from './product-quick-preset-types.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './product-quick-presets.css';
 
 const keepInputFocus = (event: MouseEvent<HTMLButtonElement>) => {
@@ -25,9 +26,16 @@ export function ProductQuickPresetBar({
   className,
   ariaLabel,
 }: ProductQuickPresetBarProps) {
+  const { locale, t } = useTasksMessages();
   if (presets.length === 0 && !canManage) return null;
   const showGear = Boolean(canManage && onOpenManage);
   if (presets.length === 0 && !showGear) return null;
+
+  const describeAction = (active: boolean, mode: 'overwrite' | 'prefix' | 'suffix', text: string) => {
+    if (mode === 'overwrite') return t(active ? 'pqpActionClearOverwrite' : 'pqpActionApplyOverwrite', { text });
+    if (mode === 'prefix') return t(active ? 'pqpActionRemovePrefix' : 'pqpActionApplyPrefix', { text });
+    return t(active ? 'pqpActionRemoveSuffix' : 'pqpActionApplySuffix', { text });
+  };
 
   return (
     <div
@@ -35,7 +43,7 @@ export function ProductQuickPresetBar({
       data-scene={scene}
       data-compact={compact || undefined}
       role="group"
-      aria-label={ariaLabel ?? '商品名快捷输入'}
+      aria-label={ariaLabel ?? t('pqpBarAria')}
     >
       {presets.length > 0 && (
         <div className="pq-preset-bar__list">
@@ -50,7 +58,7 @@ export function ProductQuickPresetBar({
                 data-active={active || undefined}
                 aria-pressed={active}
                 disabled={disabled}
-                title={describeProductQuickPresetAction(value, preset)}
+                title={locale === 'zh-CN' ? describeProductQuickPresetAction(value, preset) : describeAction(active, preset.applyMode, preset.fillText)}
                 onMouseDown={keepInputFocus}
                 onClick={() => onChange(applyProductQuickPreset(value, preset, maxLength))}
               >
@@ -72,21 +80,21 @@ export function ProductQuickPresetBar({
             type="button"
             className="pq-preset-gear"
             data-variant="pill"
-            aria-label="管理商品名快捷词条"
-            title="管理团队商品名快捷词条"
+            aria-label={t('pqpManageAria')}
+            title={t('pqpManageTitle')}
             onMouseDown={keepInputFocus}
             onClick={onOpenManage}
           >
             <Settings size={12} aria-hidden="true" />
-            <span>快捷词条</span>
+            <span>{t('pqpQuickPresetBtn')}</span>
           </button>
         ) : (
           <button
             type="button"
             className="pq-preset-gear"
             data-variant="icon"
-            aria-label="管理商品名快捷词条"
-            title="管理团队商品名快捷词条"
+            aria-label={t('pqpManageAria')}
+            title={t('pqpManageTitle')}
             onMouseDown={keepInputFocus}
             onClick={onOpenManage}
           >

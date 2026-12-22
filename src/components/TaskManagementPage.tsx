@@ -59,10 +59,11 @@ import TweetAiConfirmModal from './TweetAiConfirmModal.tsx';
 import TaskManagementGroups, { collectDesktopCollapsibleGroups } from './TaskManagementGroups.tsx';
 import { TaskManagementMobileList, TaskManagementMobileSheet } from './TaskManagementMobileShell.tsx';
 import {
-  detailTabLabels, subPageLabels, noDay, getLocalStorage, statusLabels, yen, dayLabel, AssignmentEditor,
+  getDetailTabLabel, getSubPageLabel, noDay, getLocalStorage, statusLabels, yen, dayLabel, AssignmentEditor,
   TaskSelectionCheck, DetailHeader, TaskReviewSummary, type TaskManagementSubPage, type DetailTab, type Editor,
   type EntryTarget, type EntryContext,
 } from './task-management/TaskManagementViews.tsx';
+import { tasksPurchaseStatusLabel, useTasksMessages } from '../i18n/tasks.ts';
 import { describeDeleteTask, describeDeleteSelection, deleteConfirmLabel, useTaskDeletion, useTaskEditorActions } from './task-management/taskEdits.ts';
 import { useTaskListFilters } from './task-management/useTaskListFilters.tsx';
 import { useTaskAiEntry, useTaskEditorGuard } from './task-management/taskEditorTransitions.ts';
@@ -95,6 +96,8 @@ function ManagementWorkspace({
   client, teamId, eventId, userId, eventName, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard,
   controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, embedded = false,
 }: Props) {
+  const { locale, t } = useTasksMessages();
+  const tRef = useRef(t); tRef.current = t;
   const scope = { client, teamId, eventId, userId };
   const [viewport, setViewport] = useState(() => resolveTaskManagementViewport(typeof window === 'undefined' ? 1180 : window.innerWidth));
   const isMobile = viewport.mode === 'mobile';
@@ -202,7 +205,7 @@ function ManagementWorkspace({
           setData(undefined);
           setDenied(true);
         }
-        setError(cause instanceof Error ? cause.message : '任务暂时无法读取。');
+        setError(cause instanceof Error ? cause.message : tRef.current('tmLoadError'));
         return undefined;
       } finally {
         if (tasksLifetimeRef.current === controller) tasksLifetimeRef.current = undefined;
@@ -224,7 +227,7 @@ function ManagementWorkspace({
         setCatalogError('');
       } catch (cause) {
         if (signal.aborted) return;
-        setCatalogError(cause instanceof Error ? cause.message : '暂时无法读取活动摊位和客户。');
+        setCatalogError(cause instanceof Error ? cause.message : tRef.current('tmCatalogLoadError'));
         throw cause;
       } finally {
         if (catalogLifetimeRef.current === controller) catalogLifetimeRef.current = undefined;
@@ -256,7 +259,7 @@ function ManagementWorkspace({
       })
       .catch(cause => {
         if (!controller.signal.aborted && catalogRef.current?.days === baseCatalog.days) {
-          setCatalogError(cause instanceof Error ? cause.message : '暂时无法读取当天摊位字典。');
+          setCatalogError(cause instanceof Error ? cause.message : tRef.current('tmDayBoothLoadError'));
         }
       })
       .finally(() => {
@@ -407,10 +410,10 @@ function ManagementWorkspace({
   }
 
   function resetReview() {
-    if (!window.confirm(`重置本活动的个人核对进度？目前已确认 ${confirmed} / ${tasks.length} 项，所有核对标记都将清空。`)) return;
+    if (!window.confirm(t('tmResetReviewConfirm', { confirmed, total: tasks.length }))) return;
     saveReview(startTaskManagementReview());
     setReviewFilter('all');
-    setNotice('本活动全部任务已标记为未确认。');
+    setNotice(t('tmResetReviewNotice'));
   }
 
   function confirmTasks(items: ManagedTask[], checked: boolean) {
@@ -497,7 +500,7 @@ function ManagementWorkspace({
 
   function requestOpenTask(id: string) {
     const target = tasks.find(task => task.row.taskId === id);
-    const label = target ? [target.row.boothCode, target.row.itemName].filter(Boolean).join(' · ') : '任务详情';
+    const label = target ? [target.row.boothCode, target.row.itemName].filter(Boolean).join(' · ') : t('tmDetailTitle');
     const isSameTarget = page === 'tasks' && renderedEditor === 'task' && detailTab === 'edit' && current?.row.taskId === id;
     if (isSameTarget) {
       // 打开预选首项时钉住 activeId；再次点同一任务时保留编辑中的表单。
@@ -512,7 +515,7 @@ function ManagementWorkspace({
   function requestOpenBooth(task: ManagedTask) {
     const boothId = taskBoothGroup(task.row);
     showDetail();
-    guardSwitch(`摊位 ${task.row.boothCode || '未匹配摊位'}`, renderedEditor === 'booth' && editingBooth === boothId,
+    guardSwitch(t('tmBoothTitle', { code: task.row.boothCode || t('commonUnmatchedBooth') }), renderedEditor === 'booth' && editingBooth === boothId,
       () => openBoothEditor(task));
   }
 
@@ -523,14 +526,14 @@ function ManagementWorkspace({
     const live = liveEntryTargetRef.current;
     const same = !aiPrefill && renderedEditor === 'add' && live.day === target.day && live.hallId === target.hallId
       && live.boothId === target.boothId && live.joinedBoothCode === target.joinedBoothCode;
-    const label = booth ? `为 ${joinedBoothCode ?? booth.code} 添加客户需求`
-      : location ? `在 ${[location.venueName, location.name].filter(Boolean).join(' · ') || '展厅'} 添加任务` : '添加任务';
+    const label = booth ? t('tmAddCustomerForBooth', { code: joinedBoothCode ?? booth.code })
+      : location ? t('tmAddTaskInHall', { hall: [location.venueName, location.name].filter(Boolean).join(' · ') || t('tmHallFallback') }) : t('tmAddTask');
     guardSwitch(label, same, () => openEntry(target));
   }
 
   function requestOpenBatch() {
     showDetail();
-    guardSwitch('批量改日', renderedEditor === 'batch', () => {
+    guardSwitch(t('tmBatchMoveDay'), renderedEditor === 'batch', () => {
       setEditor('batch');
       setNotice('');
     });
@@ -551,7 +554,7 @@ function ManagementWorkspace({
   } : desktopAiBoothContext;
 
   function requestCloseMobileSheet() {
-    guardSwitch('任务列表', false, 'close');
+    guardSwitch(t('tmTaskList'), false, 'close');
   }
 
   function requestCloseEditor() {
@@ -563,22 +566,22 @@ function ManagementWorkspace({
       setEditor('task');
       return;
     }
-    guardSwitch('任务详情', false, () => setEditor('task'));
+    guardSwitch(t('tmDetailTitle'), false, () => setEditor('task'));
   }
 
   function requestDetailTab(next: DetailTab) {
-    guardSwitch(`${detailTabLabels[next]}分页`, next === detailTab, () => setDetailTab(next));
+    guardSwitch(t('tmDetailTabPage', { label: getDetailTabLabel(next, locale) }), next === detailTab, () => setDetailTab(next));
   }
 
   function requestPage(next: TaskManagementSubPage) {
-    guardSwitch(subPageLabels[next], next === page, () => {
+    guardSwitch(getSubPageLabel(next, locale), next === page, () => {
       if (next === 'reconciliation') openReconciliation();
       else setPage(next);
     });
   }
 
   function requestReconciliation(taskId: string) {
-    guardSwitch(subPageLabels.reconciliation, false, () => openReconciliation(taskId));
+    guardSwitch(getSubPageLabel('reconciliation', locale), false, () => openReconciliation(taskId));
   }
 
   function requestOpenPortalLinks() {
@@ -594,7 +597,7 @@ function ManagementWorkspace({
       const next = controlledPage;
       callbacks.current.onPageChange('tasks');
       setPendingSwitch({
-        label: subPageLabels[next],
+        label: getSubPageLabel(next, locale),
         run: () => {
           if (next === 'reconciliation') openReconciliation();
           else setPage(next);
@@ -645,7 +648,7 @@ function ManagementWorkspace({
     return () => window.removeEventListener('keydown', handleHotkey);
   }, [authorized, page, isMobile, canAdd, deleteIds, quickConfirmOpen, excelModal]);
 
-  let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
+  let detail: ReactNode = <p className="task-management-empty">{t('tmSelectTaskPrompt')}</p>;
   if (renderedEditor === 'add' && catalog) {
     detail = <TaskEntryPanel aiBoothNoteEnabled={aiBoothNoteEnabled} requireTaskProducts={requireTaskProducts} priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
       getExtraBoothProducts={getExtraBoothProducts}
@@ -667,11 +670,11 @@ function ManagementWorkspace({
             <Sparkles size={15} />
           </span>
           <div>
-            <h2>AI 追加功能</h2>
-            <p className="task-management-muted">粘贴推文链接、正文或品书截图，识别后在确认弹窗核对并填入表单。</p>
+            <h2>{t('tmAiAppendTitle')}</h2>
+            <p className="task-management-muted">{t('tmAiAppendHint')}</p>
           </div>
         </div>
-        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label="关闭 AI 追加功能" title="关闭" onClick={requestCloseEditor}>
+        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label={t('tmAiAppendCloseAria')} title={t('commonClose')} onClick={requestCloseEditor}>
           <X size={15} aria-hidden="true" />
         </Button>
       </header>}
@@ -685,7 +688,7 @@ function ManagementWorkspace({
         confirmInModal
         hideHeader
         defaultExpanded
-        confirmLabel="确认并填入表单"
+        confirmLabel={t('tmAiConfirmFill')}
         handoffSeed={aiHandoffSeed}
         scene="crisp"
         compact
@@ -711,16 +714,16 @@ function ManagementWorkspace({
       onAiAddDemands={canAdd && boothWritable && location && booth
         ? payload => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined, payload) : undefined}
       onAiApplied={clearQuickBarAndDraft} />
-      : <p className="task-management-empty">此摊位没有可编辑的任务。</p>;
+      : <p className="task-management-empty">{t('tmBoothNoEditableTasks')}</p>;
   } else if (renderedEditor === 'batch' && selectedTasks.length && canMoveSelection) {
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));
     detail = <div className="task-management-batch-panel">
       <header className="task-management-batch-header">
         <div>
-          <h2>批量改日</h2>
-          <p className="task-management-muted ui-num">已选择 {selectedTasks.length} 项任务</p>
+          <h2>{t('tmBatchMoveDay')}</h2>
+          <p className="task-management-muted ui-num">{t('tmBatchMoveSelectedCount', { count: selectedTasks.length })}</p>
         </div>
-        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label="关闭批量改日" onClick={requestCloseEditor}>
+        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label={t('tmBatchMoveCloseAria')} onClick={requestCloseEditor}>
           <X size={15} aria-hidden="true" />
         </Button>
       </header>
@@ -738,12 +741,12 @@ function ManagementWorkspace({
       <div className="task-management-detail-subbar">
         <span className="task-management-customer-chip">
           <UserRound size={12} aria-hidden="true" />
-          <span>{row.customerName || '未指定客户'}</span>
+          <span>{row.customerName || t('commonUnspecifiedCustomer')}</span>
         </span>
         <Button variant="ghost" size="sm" scene="crisp" className="task-management-reconciliation-link"
           onClick={() => requestReconciliation(row.taskId)}>
           <ReceiptText size={13} aria-hidden="true" />
-          <span>在对照中查看</span>
+          <span>{t('tmViewInReconciliation')}</span>
           <ChevronRight size={13} aria-hidden="true" />
         </Button>
       </div>
@@ -753,29 +756,29 @@ function ManagementWorkspace({
         onValueChange={next => requestDetailTab(next as DetailTab)}
         className="task-management-detail-tabs-root"
       >
-        <TabsList variant="underline" aria-label="任务详情" className="w-full">
-          <TabsTrigger value="edit">编辑</TabsTrigger>
-          <TabsTrigger value="comments">评论</TabsTrigger>
-          <TabsTrigger value="history">变更记录</TabsTrigger>
+        <TabsList variant="underline" aria-label={t('tmDetailTitle')} className="w-full">
+          <TabsTrigger value="edit">{t('tmDetailTabEdit')}</TabsTrigger>
+          <TabsTrigger value="comments">{t('tmDetailTabComments')}</TabsTrigger>
+          <TabsTrigger value="history">{t('tmDetailTabActivity')}</TabsTrigger>
         </TabsList>
       </Tabs>
       {detailTab === 'edit' && <div className="task-management-detail-body">
         <ManagedTaskEditor requireTaskProducts={requireTaskProducts} priorityMode={priorityMode} key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
           boothTasks={boothTasks} revision={data!.snapshot.revision} onDelete={() => requestDelete([current])}
-          lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days)}
+          lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days, locale)}
           onEnsureDayLoaded={ensureCatalogDayLoaded}
           onSaved={savedItem} onRefresh={refreshTaskEditor} onDirtyChange={handleItemDirtyChange} />
         {row.boothCustomerNote && <div className="task-management-booth-note">
-          <h3>同摊客户备注</h3>
+          <h3>{t('tmBoothCustomerNoteLabel')}</h3>
           <p className="task-management-task-note">{row.boothCustomerNote}</p>
         </div>}
-        {boothPhoto && <section className="task-management-booth-note" aria-label="摊位图">
-          <h3>摊位图</h3>
-          <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />
+        {boothPhoto && <section className="task-management-booth-note" /* aria-label="摊位图" */ aria-label={t('tmBoothPhotoLabel')}>
+          <h3>{t('tmBoothPhotoLabel')}</h3>
+          <FieldDemandGallery {...scope} images={[boothPhoto]} label={t('tmBoothPhotoLabel')} />
         </section>}
         {assignmentEnabled && <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay])} scope={scope} task={current}
           members={rosters.get(row.eventDay ?? null)} writable={writable}
-          onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} onDirtyChange={handleAssignmentDirtyChange} />}
+          onSaved={() => saved(t('tmAssignmentSaved'))} onRefresh={refreshAll} onDirtyChange={handleAssignmentDirtyChange} />}
       </div>}
       {detailTab === 'comments' && <FieldTaskComments assignmentEnabled={assignmentEnabled} {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages}
         onDirtyChange={handleCommentDirtyChange} />}
@@ -786,21 +789,21 @@ function ManagementWorkspace({
   const guardBanner = pendingSwitch && activeEditorDirty && <div ref={guardRef} className="task-management-unsaved-guard" role="alertdialog"
     aria-live="polite" aria-labelledby={guardTitleId} aria-describedby={guardDescriptionId} tabIndex={-1}>
     <div className="task-management-unsaved-guard-text">
-      <strong id={guardTitleId}>当前编辑有尚未保存的修改</strong>
-      <p id={guardDescriptionId}>切换到「{pendingSwitch.label}」会放弃未保存的内容。</p>
+      <strong id={guardTitleId}>{t('tmUnsavedTitle')}</strong>
+      <p id={guardDescriptionId}>{t('tmUnsavedBody', { target: pendingSwitch.label === '客户分享' ? t('tmCustomerShare') : pendingSwitch.label })}</p>
     </div>
     <div className="task-management-unsaved-guard-actions">
-      <Button variant="secondary" size="sm" scene={viewport.scene} onClick={() => commitSwitch(pendingSwitch.run)}>放弃修改并切换</Button>
-      <Button variant="ghost" size="sm" scene={viewport.scene} onClick={() => setPendingSwitch(undefined)}>留在当前编辑</Button>
+      <Button variant="secondary" size="sm" scene={viewport.scene} onClick={() => commitSwitch(pendingSwitch.run)}>{t('tmDiscardAndSwitch')}</Button>
+      <Button variant="ghost" size="sm" scene={viewport.scene} onClick={() => setPendingSwitch(undefined)}>{t('tmStayEditing')}</Button>
     </div>
   </div>;
   const emptyList = <div className="task-management-empty">
-    <p>{tasks.length ? (commentSearch.loading ? '正在搜索…' : '没有匹配的任务。') : '本活动还没有任务。'}</p>
-    {tasks.length > 0 && !commentSearch.loading && <Button variant="tonal" size="sm" scene={viewport.scene} onClick={clearFilters}>清除筛选</Button>}
+    <p>{tasks.length ? (commentSearch.loading ? t('tmSearching') : t('tmNoMatchingTasks')) : t('tmNoEventTasks')}</p>
+    {tasks.length > 0 && !commentSearch.loading && <Button variant="tonal" size="sm" scene={viewport.scene} onClick={clearFilters}>{t('tmClearFilters')}</Button>}
   </div>;
-  const moveDisabledTitle = anySelectedLocked ? '已选择受结算保护的任务，请到「对照」调整。'
-    : selectedTasks.length > 100 ? '每次最多调整 100 项任务。' : !writable ? '当前无法修改任务。'
-      : !canMoveSelection ? '没有可移动到的活动日。' : undefined;
+  const moveDisabledTitle = anySelectedLocked ? t('tmProtectedMoveHint')
+    : selectedTasks.length > 100 ? t('tmMaxBatchMoveHint') : !writable ? t('tmCannotEditNow')
+      : !canMoveSelection ? t('tmNoTargetDayHint') : undefined;
   function clearSelection() {
     setSelected(new Set());
     if (editor === 'batch') setEditor('task');
@@ -809,67 +812,65 @@ function ManagementWorkspace({
   function handleListViewModeChange(next: TaskManagementListViewMode) {
     if (next === listViewMode) return;
     const apply = () => { if (next === 'products') clearSelection(); setListViewMode(next); writeTaskListViewMode(getLocalStorage(), next); };
-    if (next === 'products' && renderedEditor === 'batch' && activeEditorDirty) guardSwitch('按商品汇总', false, apply);
+    if (next === 'products' && renderedEditor === 'batch' && activeEditorDirty) guardSwitch(t('tmProductSummaryTitle'), false, apply);
     else apply();
   }
 
   return <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
     <section className="task-management" data-adaptive-mode={viewport.mode} data-ui-scene={viewport.scene}
-    data-ui-root={isMobile ? '' : undefined} aria-label="任务管理工作区"
+    data-ui-root={isMobile ? '' : undefined} aria-label={t('tmWorkspaceAria')}
     onFocusCapture={event => { if (!isMobile && editorHost?.contains(event.target)) setMobileSheetOpen(true); }}>
     <header className="task-management-header">
       <div className="task-management-header-lead">
         {!embedded && onBack && <Button variant="ghost" size="sm" scene="crisp" className="task-management-back" onClick={onBack}>
-          <ArrowLeft size={15} aria-hidden="true" />返回活动
+          <ArrowLeft size={15} aria-hidden="true" />{t('tmBackToEvent')}
         </Button>}
         <p className="task-management-eyebrow">{eventName}</p>
-        <h1>{page === 'tasks' ? '任务管理' : page === 'reconciliation' ? '对照与结算' : '操作日志'}</h1>
+        <h1>{t(page === 'tasks' ? 'tmHeadingManage' : page === 'reconciliation' ? 'tmHeadingReconcile' : 'tmHeadingActivity')}</h1>
         <p className="task-management-subtitle">
           {page === 'tasks'
-            ? (assignmentEnabled ? '按活动日、展厅与摊位统一维护商品需求、指派分工与个人逐项核对。' : '按活动日、展厅与摊位统一维护商品需求与个人逐项核对。')
-            : page === 'reconciliation'
-              ? '原始需求、现场购买收据与正式结算版本三层分离，金额采用等宽数字对齐。'
-              : '查看本活动任务编辑与现场购买的变更轨迹。'}
+            ? t(assignmentEnabled ? 'tmSubtitleWithAssign' : 'tmSubtitleNoAssign')
+            : t(page === 'reconciliation' ? 'tmSubtitleReconcile' : 'tmSubtitleActivity')}
         </p>
       </div>
       <div className="task-management-header-controls">
         <div className="task-management-nav-row">
           <SegmentedControl<TaskManagementSubPage>
             fullWidth={isMobile}
-            aria-label="任务管理导航"
+            aria-label={t('tmNavAria')}
             value={page}
             onValueChange={requestPage}
             size="sm"
             scene={viewport.scene}
           >
-            <SegmentedControlItem value="tasks">任务管理</SegmentedControlItem>
-            {authorized && <SegmentedControlItem value="reconciliation">对照</SegmentedControlItem>}
-            <SegmentedControlItem value="log">操作日志</SegmentedControlItem>
+            <SegmentedControlItem value="tasks">{t('tmTabManage')}</SegmentedControlItem>
+            {authorized && <SegmentedControlItem value="reconciliation">{t('tmTabReconcile')}</SegmentedControlItem>}
+            <SegmentedControlItem value="log">{t('tmTabActivity')}</SegmentedControlItem>
           </SegmentedControl>
           <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-refresh"
-            aria-label={refreshing ? '正在刷新' : '刷新'} title={refreshing ? '正在刷新…' : '刷新'}
+            aria-label={t(refreshing ? 'tmRefreshingAria' : 'commonRefresh')} title={t(refreshing ? 'tmRefreshingTitle' : 'commonRefresh')}
             aria-busy={refreshing || undefined} disabled={refreshing} onClick={refreshAll}>
             <RotateCw size={14} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
-            <span>{refreshing ? '刷新中' : '刷新'}</span>
+            <span>{t(refreshing ? 'commonRefreshing' : 'commonRefresh')}</span>
           </Button>
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
-          {onOpenPortalLinks && <Button variant="secondary" size="sm" scene={viewport.scene} aria-label="客户分享" title="客户分享" onClick={requestOpenPortalLinks}>
-            <Link2 size={15} aria-hidden="true" /><span>客户分享</span>
+          {onOpenPortalLinks && <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-portal-btn" aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
+            <Link2 size={15} aria-hidden="true" /><span>{t('tmCustomerShare')}</span>
           </Button>}
           <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-excel-btn"
-            aria-label="Excel 导出与模板" title="Excel 空白模板与筛选导出" onClick={() => setExcelModal('export')}>
-            <FileSpreadsheet size={15} aria-hidden="true" /><span>Excel 导出</span>
+            aria-label={t('tmExcelExportAria')} title={t('tmExcelExportTitle')} onClick={() => setExcelModal('export')}>
+            <FileSpreadsheet size={15} aria-hidden="true" /><span>{t('tmExcelExportBtn')}</span>
           </Button>
           <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-excel-btn"
-            aria-label="Excel 导入" title={writable ? '导入 Excel（.xlsx / .zip）并预检冲突' : '当前无法写入任务'}
+            aria-label={t('tmExcelImportAria')} title={t(writable ? 'tmExcelImportTitle' : 'tmCannotWriteTasks')}
             disabled={!writable || !catalog} onClick={() => setExcelModal('import')}>
-            <FileUp size={15} aria-hidden="true" /><span>Excel 导入</span>
+            <FileUp size={15} aria-hidden="true" /><span>{t('tmExcelImportBtn')}</span>
           </Button>
           <Button variant={review ? 'tonal' : 'secondary'} size="sm" scene={viewport.scene} disabled={!review && !tasks.length}
-            onClick={toggleReview} aria-pressed={Boolean(review)} title={review ? '退出核对，保留进度' : '进入核对模式'}>
+            onClick={toggleReview} aria-pressed={Boolean(review)} title={t(review ? 'tmReviewExitTitle' : 'tmReviewEnterTitle')}>
             <ClipboardCheck size={15} aria-hidden="true" />
-            {isMobile ? '核对' : '逐项核对'}
+            {t(isMobile ? 'tmReviewActiveBtn' : 'tmReviewEnterBtn')}
           </Button>
           {!isMobile && canAdd && <TaskAiQuickBar
             client={client}
@@ -883,25 +884,25 @@ function ManagementWorkspace({
             onScrapeFallback={handleQuickScrapeFallback}
             onReopenDraft={() => setQuickConfirmOpen(true)}
           />}
-          {!isMobile && <Button variant="primary" size="sm" scene="crisp" title="添加任务 (N)" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
-            <Plus size={15} aria-hidden="true" />添加任务
+          {!isMobile && <Button variant="primary" size="sm" scene="crisp" title={t('tmAddTaskHotkey')} disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
+            <Plus size={15} aria-hidden="true" />{t('tmAddTask')}
           </Button>}
         </div>}
         {((page === 'reconciliation' && !isMobile) || (isMobile && page === 'log')) && authorized && onOpenPortalLinks && <div className="task-management-heading-actions">
-          <Button variant="secondary" size="sm" scene={viewport.scene} aria-label="客户分享" title="客户分享" onClick={requestOpenPortalLinks}>
-            <Link2 size={15} aria-hidden="true" /><span>客户分享</span>
+          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-portal-btn" aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
+            <Link2 size={15} aria-hidden="true" /><span>{t('tmCustomerShare')}</span>
           </Button>
         </div>}
       </div>
     </header>
     {error && <div className="task-management-inline-error" role="alert">
       <span>{error}</span>
-      {!denied && <Button variant="ghost" size="sm" scene="crisp" onClick={refreshAll}>重试</Button>}
+      {!denied && <Button variant="ghost" size="sm" scene="crisp" onClick={refreshAll}>{t('commonRetry')}</Button>}
     </div>}
-    {!authorized && loading && <p className="task-management-empty" role="status">正在读取任务…</p>}
+    {!authorized && loading && <p className="task-management-empty" role="status">{t('tmLoadingTasks')}</p>}
     {authorized && reconciliationOpened && <div hidden={page !== 'reconciliation'} inert={page !== 'reconciliation'}>
       <RouteErrorBoundary variant="panel" resetKey={`${teamId}:${eventId}:${day}`}>
-        <Suspense fallback={<p className="task-management-empty" role="status">正在打开对照…</p>}>
+        <Suspense fallback={<p className="task-management-empty" role="status">{t('tmOpeningReconcile')}</p>}>
           <DesktopReconciliation assignmentEnabled={assignmentEnabled} memberNames={memberNames} scope={scope} tasks={tasks} days={days} day={day || 'all'} halls={halls}
             active={page === 'reconciliation'} refreshKey={metadataAttempt}
             onDayChange={value => setDay(value === 'all' ? '' : value)}
@@ -924,74 +925,74 @@ function ManagementWorkspace({
         resetReview={resetReview} persistenceError={persistenceError} />
       {filterControls}
       {calendarError && <div className="task-management-inline-error" role="status">
-        <span>活动日暂时无法完整读取。</span>
-        <Button variant="ghost" size="sm" scene="crisp" onClick={refreshAll}>重试</Button>
+        <span>{t('tmEventDaysIncomplete')}</span>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={refreshAll}>{t('commonRetry')}</Button>
       </div>}
       {catalogError && <div className="task-management-inline-error" role="status">
         <span>{catalogError}</span>
-        <Button variant="ghost" size="sm" scene="crisp" onClick={() => { void coordinator.refreshCatalog().catch(() => {}); }}>重试</Button>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={() => { void coordinator.refreshCatalog().catch(() => {}); }}>{t('commonRetry')}</Button>
       </div>}
       {commentSearch.error && <div className="task-management-inline-error" role="status">
-        <span>评论搜索暂时不可用。</span>
-        <Button variant="ghost" size="sm" scene="crisp" onClick={commentSearch.retry}>重试</Button>
+        <span>{t('tmCommentSearchUnavailable')}</span>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={commentSearch.retry}>{t('commonRetry')}</Button>
       </div>}
       <div className="task-management-meta" data-view-mode={listViewMode}>
         <div className="task-management-meta-count" aria-live="polite">
           {listViewMode === 'products' && productSummaryStats
-            ? <><strong className="ui-num">{productSummaryStats.productCount} 种商品</strong><span className="ui-num">{displayed.length} 项任务 · 共需 {productSummaryStats.totalRequested} 件</span></>
-            : <><strong className="ui-num">{displayed.length} 项任务</strong><span className="ui-num">本活动共 {tasks.length} 项</span></>}
-          {commentSearch.loading && <span className="task-management-searching-pill">正在搜索评论…</span>}
+            ? <><strong className="ui-num">{t('tmCountSummaryProducts', { products: productSummaryStats.productCount })}</strong><span className="ui-num">{t('tmCountSummaryTasksPieces', { tasks: displayed.length, pieces: productSummaryStats.totalRequested })}</span></>
+            : <><strong className="ui-num">{t('tmCountSummaryTasks', { count: displayed.length })}</strong><span className="ui-num">{t('tmCountSummaryEventTotal', { count: tasks.length })}</span></>}
+          {commentSearch.loading && <span className="task-management-searching-pill">{t('tmSearchingComments')}</span>}
         </div>
         <TaskListViewModeToggle value={listViewMode} onChange={handleListViewModeChange} isMobile={isMobile} scene={viewport.scene} />
         <div className="task-management-meta-actions">
           {isMobile && listViewMode === 'tasks' && <label className="tm-select-all"><TaskSelectionCheck checked={!!displayed.length && numberSelectedInFilter === displayed.length}
             indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length} disabled={!displayed.length}
-            onChange={checked => selectTasks(displayed, checked)} />全选筛选结果</label>}
+            onChange={checked => selectTasks(displayed, checked)} />{t('tmSelectAllFiltered')}</label>}
           {!isMobile && listViewMode === 'tasks' && !!selectedTasks.length && <div className="task-management-selection-bar">
-            <span className="ui-num">已选 <strong>{selectedTasks.length}</strong> 项</span>
+            <span className="ui-num">{t('tmSelectedCount', { count: selectedTasks.length })}</span>
             <Button variant="tonal" size="sm" scene="crisp" disabled={!writable || !canMoveSelection}
               title={moveDisabledTitle}
               onClick={requestOpenBatch}>
-              <CalendarDays size={14} aria-hidden="true" />批量改日
+              <CalendarDays size={14} aria-hidden="true" />{t('tmBatchMoveDay')}
             </Button>
-            <Button variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>批量删除</Button>
-            <Button variant="ghost" size="sm" scene="crisp" onClick={clearSelection}>清除选择</Button>
+            <Button variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>{t('tmBatchDelete')}</Button>
+            <Button variant="ghost" size="sm" scene="crisp" onClick={clearSelection}>{t('tmClearSelection')}</Button>
           </div>}
           {globalCollapse.total > 0 && <button type="button" className="task-management-collapse-toggle"
             aria-pressed={globalCollapse.allCollapsed}
-            aria-label={globalCollapse.allCollapsed ? '全部展开当前分组' : '全部收起当前分组'}
-            title={globalCollapse.allCollapsed ? '全部展开' : '全部收起'}
+            aria-label={t(globalCollapse.allCollapsed ? 'tmExpandAllAria' : 'tmCollapseAllAria')}
+            title={t(globalCollapse.allCollapsed ? 'tmExpandAll' : 'tmCollapseAll')}
             onClick={handleToggleGlobalCollapse}>
             {globalCollapse.allCollapsed
               ? <ChevronsUpDown size={14} aria-hidden="true" />
               : <ChevronsDownUp size={14} aria-hidden="true" />}
-            <span>{globalCollapse.allCollapsed ? '全部展开' : '全部收起'}</span>
+            <span>{t(globalCollapse.allCollapsed ? 'tmExpandAll' : 'tmCollapseAll')}</span>
           </button>}
         </div>
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
       <div className="task-management-grid">
         {listViewMode === 'products' ? <TaskProductSummaryView days={productSummaryGroups} scope={scope} priorityMode={priorityMode}
-          isMobile={isMobile} dayLabel={value => dayLabel(value, days)} lockedDays={lockedDates} activeTaskId={activeTaskId} activeBoothId={activeBoothId}
+          isMobile={isMobile} dayLabel={value => dayLabel(value, days, locale)} lockedDays={lockedDates} activeTaskId={activeTaskId} activeBoothId={activeBoothId}
           collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} onSelectTask={requestOpenTask} onSelectBooth={requestOpenBooth}
           onQuickAddBooth={canAdd ? requestOpenEntry : undefined} onAddHall={canAdd ? requestOpenEntry : undefined} empty={emptyList} />
           : isMobile ? <TaskManagementMobileList assignmentEnabled={assignmentEnabled} priorityMode={priorityMode} tasks={displayed} halls={visibleHalls} showEmptyHalls={showEmptyHalls}
-          dayLabel={value => dayLabel(value, days)} lockedDays={lockedDates} selected={selected} memberNames={memberNames}
+          dayLabel={value => dayLabel(value, days, locale)} lockedDays={lockedDates} selected={selected} memberNames={memberNames}
           review={review} activeTaskId={activeTaskId} activeBoothId={activeBoothId} empty={emptyList}
           onTask={requestOpenTask} onBooth={requestOpenBooth} onAdd={canAdd ? requestOpenEntry : undefined}
           onSelect={selectTasks} onConfirm={confirmTasks}
           collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} /> : <div className="task-management-surface task-management-table-wrap">
           <div className="task-management-table-scroll">
-            {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
+            {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label={t('tmTableAria')} className="task-management-table">
               <thead><tr>
                 <th scope="col"><TaskSelectionCheck checked={displayed.length > 0 && numberSelectedInFilter === displayed.length}
                   indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length}
                   disabled={!displayed.length} onChange={checked => selectTasks(displayed, checked)} /></th>
-                <th scope="col">商品</th><th scope="col">状态</th>{assignmentEnabled && <th scope="col">指派</th>}
-                {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
+                <th scope="col">{t('tmColProduct')}</th><th scope="col">{t('tmColStatus')}</th>{assignmentEnabled && <th scope="col">{t('tmColAssign')}</th>}
+                {review && <th scope="col">{t('tmColConfirm')}</th>}<th scope="col"><span className="task-management-sr">{t('tmColActions')}</span></th>
               </tr></thead>
               <TaskManagementGroups groups={desktopGroups} priorityMode={priorityMode} tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review)) - Number(!assignmentEnabled)}
-                dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={halls}
+                dayLabel={value => dayLabel(value, days, locale)} selectedDay={day} selectedHall={halls}
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}
                 showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
                 collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups}
@@ -1002,28 +1003,29 @@ function ManagementWorkspace({
                 const assignees = state.assigneeIds ?? [];
                 const taskStatus = managedTaskStatus(task);
                 const isCurrent = activeTaskId === row.taskId;
+                const itemLabel = row.itemName.trim() || t('commonPureBoothTask');
                 return <tr key={row.taskId} className="task-management-task-row" data-current={isCurrent || undefined}
                   data-last-item={meta.isLastInCustomer || undefined} data-flat-row={meta.hideCustomerRow || undefined}
                   onClick={event => {
                     if (isInteractiveRowTarget(event.target)) return;
                     requestOpenTask(row.taskId);
                   }}>
-                  <td data-stop-row><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + (row.itemName.trim() || '纯摊位任务')}
+                  <td data-stop-row><input type="checkbox" aria-label={t('tmSelectRowAria', { name: `${row.boothCode} · ${itemLabel}` })}
                     checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
                   <td><button type="button" className="task-management-item-trigger" aria-current={isCurrent ? 'true' : undefined}
                     onClick={() => requestOpenTask(row.taskId)}>
-                    <strong className="task-management-item">{row.itemName.trim() || '纯摊位任务'}</strong>
+                    <strong className="task-management-item">{itemLabel}</strong>
                     <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small>
                   </button></td>
-                  <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
+                  <td><span className="task-management-status" data-status={taskStatus}>{locale === 'zh-CN' ? statusLabels[taskStatus] : tasksPurchaseStatusLabel(taskStatus, locale)}</span></td>
                   {assignmentEnabled && <td>{assignees.length ? <div className="task-management-assignees">
-                    {assignees.map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
-                  </div> : <span className="task-management-muted">未指派</span>}</td>}
+                    {assignees.map(id => <span key={id}>{memberNames.get(id) ?? t('commonMember')}</span>)}
+                  </div> : <span className="task-management-muted">{t('commonUnassigned')}</span>}</td>}
                   {review && <td data-stop-row><label className="task-management-confirm" data-stop-row>
                     <input type="checkbox" checked={isTaskManagementConfirmed(review, state)}
-                      aria-label={'确认 ' + row.boothCode + ' · ' + (row.itemName.trim() || '纯摊位任务')}
+                      aria-label={t('tmConfirmRowAria', { name: `${row.boothCode} · ${itemLabel}` })}
                       onChange={event => confirmTasks([task], event.currentTarget.checked)} />
-                    <span>{isTaskManagementConfirmed(review, state) ? '已确认' : '未确认'}</span>
+                    <span>{t(isTaskManagementConfirmed(review, state) ? 'tmConfirmed' : 'tmUnconfirmed')}</span>
                   </label></td>}
                   <td><span className="task-management-row-chevron" aria-hidden="true"><ChevronRight size={15} /></span></td>
                 </tr>;
@@ -1037,39 +1039,38 @@ function ManagementWorkspace({
           onClose={requestCloseMobileSheet}>
           <div className="task-management tm-sheet-detail" ref={mountEditor} />
         </TaskManagementMobileSheet> : <aside ref={mountEditor}
-          className="task-management-surface task-management-detail" aria-label="当前任务详情" />}
+          className="task-management-surface task-management-detail" aria-label={t('tmCurrentDetailAria')} />}
         {editorHost && (!isMobile || mobileSheetOpen) && createPortal(<>{guardBanner}{detail}</>, editorHost, discardedDrafts)}
       </div>
       {isMobile && <footer className="tm-thumb-bar" data-selected={selectedTasks.length > 0 || undefined}>
         {selectedTasks.length ? <>
-          <strong className="ui-num">已选 {selectedTasks.length} 项</strong>
+          <strong className="ui-num">{t('tmSelectedCount', { count: selectedTasks.length })}</strong>
           <Button scene="expressive" variant="tonal" disabled={!writable || !canMoveSelection} title={moveDisabledTitle}
-            onClick={requestOpenBatch}><CalendarDays size={16} />批量改日</Button>
-          <Button scene="expressive" variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>批量删除</Button>
-          <Button scene="expressive" variant="ghost" onClick={clearSelection}>清除</Button>
+            onClick={requestOpenBatch}><CalendarDays size={16} />{t('tmBatchMoveDay')}</Button>
+          <Button scene="expressive" variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>{t('tmBatchDelete')}</Button>
+          <Button scene="expressive" variant="ghost" onClick={clearSelection}>{t('commonClear')}</Button>
         </> : <>
-          <span aria-live="polite" className="ui-num">{displayed.length}/{tasks.length} 项 · 已记录 {summary.recorded}</span>
-          {canAdd && <Button scene="expressive" variant="primary" onClick={() => requestOpenEntry()}><Plus size={17} />添加任务</Button>}
+          <span aria-live="polite" className="ui-num">{t('tmMobileFooterSummary', { count: `${displayed.length}/${tasks.length}`, recorded: summary.recorded })}</span>
+          {canAdd && <Button scene="expressive" variant="primary" onClick={() => requestOpenEntry()}><Plus size={17} />{t('tmAddTask')}</Button>}
         </>}
       </footer>}
     </>}
     <Dialog open={!!deleteIds} onOpenChange={open => { if (!open) closeDeleteDialog(); }}>
       <DialogContent scene={viewport.scene} showClose={!deleting} size={requiresTransactedConfirmation ? 'lg' : 'md'}>
-        <DialogTitle>{requiresTransactedConfirmation ? '确认删除含购买记录的任务' : '删除任务'}</DialogTitle>
-        <DialogDescription>{describeDeleteSelection(deleteTargets.length, settlementLockedTasks.length, transactedDeletableTasks.length)}</DialogDescription>
+        <DialogTitle>{t(requiresTransactedConfirmation ? 'tmDeleteTitleTransacted' : 'tmDeleteTitlePlain')}</DialogTitle>
+        <DialogDescription>{describeDeleteSelection(deleteTargets.length, settlementLockedTasks.length, transactedDeletableTasks.length, locale)}</DialogDescription>
         <DialogBody>
           <div className="tm-delete-body">
             {deleteTargets.length === 1 && !settlementLockedTasks.length && !requiresTransactedConfirmation
-              && <p>{describeDeleteTask(deleteTargets[0])}</p>}
+              && <p>{describeDeleteTask(deleteTargets[0], locale)}</p>}
             {settlementLockedTasks.length > 0 && <section className="tm-delete-section tm-delete-locked-box" aria-labelledby={`${deleteHandlingName}-locked`}>
               <h3 className="tm-delete-section-title" id={`${deleteHandlingName}-locked`}>
                 <Lock size={14} aria-hidden="true" />
-                <span>受结算保护，不会删除</span>
-                <span className="tm-delete-count ui-num">{settlementLockedTasks.length} 项</span>
+                <span>{t('tmDeleteProtectedHeading', { count: settlementLockedTasks.length })}</span>
               </h3>
               <ul className="task-management-delete-list tm-delete-scroll tm-delete-locked-list" tabIndex={0} aria-labelledby={`${deleteHandlingName}-locked`}>
                 {settlementLockedTasks.map(({ task, reason }) => <li key={task.row.taskId} className="tm-delete-locked-item">
-                  <span className="tm-delete-locked-task">{describeDeleteTask(task)}</span>
+                  <span className="tm-delete-locked-task">{describeDeleteTask(task, locale)}</span>
                   <span className="tm-delete-reason">{reason}</span>
                 </li>)}
               </ul>
@@ -1077,16 +1078,15 @@ function ManagementWorkspace({
             {transactedDeletableTasks.length > 0 && <section className="tm-delete-section tm-delete-transacted-box" aria-labelledby={`${deleteHandlingName}-transacted`}>
               <h3 className="tm-delete-section-title" id={`${deleteHandlingName}-transacted`}>
                 <TriangleAlert size={14} aria-hidden="true" />
-                <span>已有购买记录或执行结果</span>
-                <span className="tm-delete-count ui-num">{transactedDeletableTasks.length} 项</span>
+                <span>{t('tmDeleteTransactedHeading', { count: transactedDeletableTasks.length })}</span>
               </h3>
               <ul className="tm-delete-scroll tm-delete-transacted-list" tabIndex={0} aria-labelledby={`${deleteHandlingName}-transacted`}>
                 {transactedDeletableTasks.map(task => {
                   const summary = summarizeTransactedDeleteTask(task);
                   return <li key={summary.taskId} className="tm-delete-transacted-item">
-                    <span className="tm-delete-booth ui-mono">{summary.boothCode || '未匹配'}</span>
+                    <span className="tm-delete-booth ui-mono">{summary.boothCode || t('commonUnmatched')}</span>
                     <span className="tm-delete-transacted-main">
-                      <strong className="tm-delete-item-name">{summary.itemName || '纯摊位任务'}</strong>
+                      <strong className="tm-delete-item-name">{summary.itemName || t('commonPureBoothTask')}</strong>
                       <span className="tm-delete-customer">{summary.customerName}</span>
                     </span>
                     <span className="tm-delete-transacted-detail ui-mono ui-num" data-status={summary.statusLabel}>{summary.detailText}</span>
@@ -1095,38 +1095,36 @@ function ManagementWorkspace({
               </ul>
             </section>}
             {requiresTransactedConfirmation && <fieldset className="tm-delete-handling-group" disabled={deleting}>
-              <legend className="tm-delete-handling-legend">选择原购买记录的处理方式</legend>
+              {/* 连同购买记录一并作废移除 / 删除此客户需求，但将已购商品保留为该摊位「未分配商品（待分配）」 */}
+              <legend className="tm-delete-handling-legend">{t('tmDeletePolicyHeading')}</legend>
               <label className="tm-delete-handling-option" data-value="void" data-checked={deletePurchaseHandling === 'void' || undefined}>
                 <input type="radio" name={deleteHandlingName} value="void" className="tm-delete-handling-radio"
                   checked={deletePurchaseHandling === 'void'} onChange={() => setDeletePurchaseHandling('void')} />
                 <span className="tm-delete-handling-text">
-                  <strong>连同购买记录一并作废移除</strong>
-                  <span>对照与结算不再计入该笔购买金额，操作日志完整保留作废前的购买快照。</span>
+                  <strong>{t('tmDeleteVoidTitle')}</strong>
+                  <span>{t('tmDeleteVoidDesc')}</span>
                 </span>
               </label>
               <label className="tm-delete-handling-option" data-value="to_unallocated" data-checked={deletePurchaseHandling === 'to_unallocated' || undefined}>
                 <input type="radio" name={deleteHandlingName} value="to_unallocated" className="tm-delete-handling-radio"
                   checked={deletePurchaseHandling === 'to_unallocated'} onChange={() => setDeletePurchaseHandling('to_unallocated')} />
                 <span className="tm-delete-handling-text">
-                  <strong>删除此客户需求，但将已购商品保留为该摊位「未分配商品（待分配）」</strong>
-                  <span>适合现场确实已付款购入、仅取消原客户需求的情况；实购数量为 0 或仅标记完成无实购商品的任务会自动按作废归档，不产生 0 件未分配项。</span>
+                  <strong>{t('tmDeleteUnassignTitle')}</strong>
+                  <span>{t('tmDeleteUnassignDesc')}</span>
                 </span>
               </label>
             </fieldset>}
-            {boothDraftBlocksDelete ? <p>此摊位还有未保存的修改。请取消删除，先保存或放弃摊位修改，再删除任务。</p>
-              : activeEditorDirty && <p>删除正在编辑的任务会放弃该任务尚未保存的修改。</p>}
+            {boothDraftBlocksDelete ? <p>{t('tmDeleteBoothDirtyWarn')}</p>
+              : activeEditorDirty && <p>{t('tmDeleteEditingWarn')}</p>}
             {deleteError && <p role="alert" className="task-management-inline-error">{deleteError}</p>}
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button disabled={deleting} onClick={closeDeleteDialog}>取消</Button>
+          <Button disabled={deleting} onClick={closeDeleteDialog}>{t('commonCancel')}</Button>
           <Button variant="danger" disabled={!writable || !allDeletable.length || boothDraftBlocksDelete} loading={deleting} onClick={confirmDelete}>
             {deleteConfirmLabel({
-              count: allDeletable.length,
-              plainCount: deletable.length,
-              partial: canDeletePartial,
-              transacted: requiresTransactedConfirmation,
-              handling: deletePurchaseHandling,
+              count: allDeletable.length, plainCount: deletable.length, partial: canDeletePartial,
+              transacted: requiresTransactedConfirmation, handling: deletePurchaseHandling, locale,
             })}
           </Button>
         </DialogFooter>
@@ -1140,7 +1138,7 @@ function ManagementWorkspace({
         seed={quickConfirmSeed}
         boothContext={memberAiContext}
         allowCatalogImageUpload={canAdd && (quickCapabilities?.allowCatalogImageUpload ?? true)}
-        confirmLabel="确认并填入表单"
+        confirmLabel={t('tmAiConfirmFill')}
         scene="crisp"
         disabled={!canAdd}
         onDiscard={() => {
@@ -1174,10 +1172,10 @@ function ManagementWorkspace({
             baselineRevision={data.snapshot.revision}
             onImportCommitted={async result => {
               const parts: string[] = [];
-              if (result.addedCount > 0) parts.push(`新增 ${result.addedCount} 项`);
-              if (result.updatedCount > 0) parts.push(`更新 ${result.updatedCount} 项`);
-              if (result.deletedCount > 0) parts.push(`移除 ${result.deletedCount} 项`);
-              if (parts.length) setNotice(`Excel 导入已完成：${parts.join('，')}。`);
+              if (result.addedCount > 0) parts.push(t('tmExcelImportedAdded', { count: result.addedCount }));
+              if (result.updatedCount > 0) parts.push(t('tmExcelImportedUpdated', { count: result.updatedCount }));
+              if (result.deletedCount > 0) parts.push(t('tmExcelImportedDeleted', { count: result.deletedCount }));
+              if (parts.length) setNotice(t('tmExcelImportedSummary', { parts: parts.join(locale === 'ja' ? '、' : '，') }));
               setMetadataAttempt(value => value + 1);
               await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
             }}

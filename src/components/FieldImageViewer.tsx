@@ -21,6 +21,7 @@ import ViewerZoomBadge from './image-viewer/ViewerZoomBadge.tsx';
 import { useViewerChromeVisibility } from './image-viewer/useViewerChromeVisibility.ts';
 import { useViewerCopy } from './image-viewer/useViewerCopy.ts';
 import { useViewerFirstRunHint } from './image-viewer/useViewerFirstRunHint.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-image-viewer.css';
 import './image-viewer/image-viewer.css';
 
@@ -67,6 +68,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   loadImage?: ImageLoader;
   onRetry?: () => void;
 }) {
+  const { locale, t } = useFieldDeepMessages();
   const [selectedId, setSelectedId] = useState(initialImageId);
   const [failedLoads, setFailedLoads] = useState<ReadonlySet<string>>(() => new Set());
   const [dimensions, setDimensions] = useState<{ key: string; width: number; height: number }>();
@@ -294,7 +296,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   }
 
   return createPortal(<dialog className="field-image-viewer" ref={viewportRef} tabIndex={-1} data-no-swipe aria-modal="true"
-    aria-label="图片阅览器" data-empty-dragging={emptyDragging || undefined} data-zoomed={zoomed || undefined}
+    aria-label="图片阅览器" {...(locale === 'zh-CN' ? {} : { 'aria-label': t('viewerDialogAria') })} data-empty-dragging={emptyDragging || undefined} data-zoomed={zoomed || undefined}
     data-thumbs={thumbs || undefined} style={viewerStyle} {...chrome.rootHandlers}
     onClick={event => event.stopPropagation()} onKeyDown={keyDown} onCancel={event => {
       event.preventDefault();
@@ -320,12 +322,12 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
             const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
             if (width && height) setDimensions({ key: selectedKey, width, height });
           }} />}
-        {viewing && !selectedFailed && !measured && <p className="field-image-viewer__stage-status" role="status">正在读取图片…</p>}
+        {viewing && !selectedFailed && !measured && <p className="field-image-viewer__stage-status" role="status">{t('viewerLoadingStatus')}</p>}
         {!selected && <p className="field-image-viewer__stage-status field-image-viewer__stage-status--empty"
-          style={emptyStatusStyle} role="status">没有可查看的图片。</p>}
+          style={emptyStatusStyle} role="status">{t('viewerEmptyStatus')}</p>}
       </div>
       {selectedFailed && <div className="field-image-viewer__stage-status field-image-viewer__failure" role="alert">
-        <span>图片暂时无法打开。</span><button type="button" onClick={reloadImages}>重试</button>
+        <span>{t('viewerFailedStatus')}</span><button type="button" onClick={reloadImages}>{t('viewerRetryBtn')}</button>
       </div>}
       <ViewerChrome visible={chrome.state.visible} compact={chrome.state.zooming} input={input} title={selected?.label ?? ''}
         index={index} total={entries.length} zoomRatio={zoomRatio} canTransform={canTransform} helpOpen={helpOpen}

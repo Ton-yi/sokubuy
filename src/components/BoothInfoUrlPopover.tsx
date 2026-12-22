@@ -6,6 +6,7 @@ import {
 import { Button } from '../ui/Button.tsx';
 import { cn } from '../ui/cn.ts';
 import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from '../ui/Popover.tsx';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './booth-info-url-popover.css';
 
 export type BoothInfoUrlPopoverProps = {
@@ -40,13 +41,20 @@ export default function BoothInfoUrlPopover({
   align = 'end',
   side = 'bottom',
   className,
-  title = '摊位资讯链接',
-  placeholder = 'https://x.com/… 或任意网页链接',
-  ariaLabel = '绑定摊位资讯链接',
-  boundAriaLabelPrefix = '摊位资讯链接',
-  toastText = '已收纳链接',
-  inputSrLabel = '摊位资讯链接 URL',
+  title,
+  placeholder,
+  ariaLabel,
+  boundAriaLabelPrefix,
+  toastText,
+  inputSrLabel,
 }: BoothInfoUrlPopoverProps) {
+  const { t } = useTasksMessages();
+  const resolvedTitle = title ?? t('burlTitle');
+  const resolvedPlaceholder = placeholder ?? t('burlPlaceholder');
+  const resolvedAriaLabel = ariaLabel ?? t('burlBindAria');
+  const resolvedBoundPrefix = boundAriaLabelPrefix ?? t('burlTitle');
+  const resolvedToastText = toastText ?? t('burlCaptured');
+  const resolvedInputSrLabel = inputSrLabel ?? t('burlUrlAria');
   const inputId = useId();
   const errorId = useId();
   const parsed = useMemo(() => parseBoothInfoUrl(value), [value]);
@@ -92,7 +100,7 @@ export default function BoothInfoUrlPopover({
     }
     const normalized = normalizeBoothInfoUrl(trimmed);
     if (!normalized) {
-      setError('请输入有效的 http:// 或 https:// 链接（不支持含凭据或脚本协议）。');
+      setError(t('burlInvalidUrl'));
       return;
     }
     setError('');
@@ -110,7 +118,7 @@ export default function BoothInfoUrlPopover({
 
   return (
     <span className={cn('booth-url-control', className)}>
-      {announcement && <span className="booth-url-toast" aria-hidden="true">{toastText}</span>}
+      {announcement && <span className="booth-url-toast" aria-hidden="true">{resolvedToastText}</span>}
       <span className="booth-url-sr" role="status" aria-live="polite">{announcement ?? ''}</span>
       <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
@@ -122,8 +130,8 @@ export default function BoothInfoUrlPopover({
               data-bound={bound ? 'true' : undefined}
               data-pulse={pulsing ? 'true' : undefined}
               disabled={triggerDisabled}
-              aria-label={bound ? `${boundAriaLabelPrefix}：${parsed!.host}` : ariaLabel}
-              title={bound ? parsed!.host : ariaLabel}
+              aria-label={bound ? `${resolvedBoundPrefix}：${parsed!.host}` : resolvedAriaLabel}
+              title={bound ? parsed!.host : resolvedAriaLabel}
             >
               <Link2 size={13} aria-hidden="true" />
               {bound && <span className="booth-url-dot" aria-hidden="true" />}
@@ -133,7 +141,7 @@ export default function BoothInfoUrlPopover({
         <PopoverContent scene="crisp" side={side} align={align} className="booth-url-popover">
           <header className="booth-url-popover-head">
             <div className="booth-url-popover-title-wrap">
-              <PopoverTitle>{title}</PopoverTitle>
+              <PopoverTitle>{resolvedTitle}</PopoverTitle>
               {previewParsed && (
                 <span
                   className="booth-url-source-badge"
@@ -146,7 +154,7 @@ export default function BoothInfoUrlPopover({
             </div>
             <PopoverClose
               render={
-                <button type="button" className="booth-url-close" aria-label="关闭链接面板">
+                <button type="button" className="booth-url-close" aria-label={t('burlClosePanel')}>
                   <X size={14} aria-hidden="true" />
                 </button>
               }
@@ -180,19 +188,19 @@ export default function BoothInfoUrlPopover({
                   }}
                 >
                   <ExternalLink size={13} aria-hidden="true" />
-                  打开
+                  {t('commonOpen')}
                 </Button>
               </footer>
             </>
           ) : (
             <>
               <label className="booth-url-input" htmlFor={inputId}>
-                <span className="booth-url-sr">{inputSrLabel}</span>
+                <span className="booth-url-sr">{resolvedInputSrLabel}</span>
                 <input
                   id={inputId}
                   type="url"
                   inputMode="url"
-                  placeholder={placeholder}
+                  placeholder={resolvedPlaceholder}
                   value={draft}
                   autoComplete="off"
                   spellCheck={false}
@@ -229,7 +237,7 @@ export default function BoothInfoUrlPopover({
                   }}
                 >
                   <ExternalLink size={13} aria-hidden="true" />
-                  打开
+                  {t('commonOpen')}
                 </Button>
                 <Button
                   type="button"
@@ -239,10 +247,10 @@ export default function BoothInfoUrlPopover({
                   disabled={!bound && !draft.trim()}
                   onClick={clear}
                 >
-                  清除
+                  {t('commonClear')}
                 </Button>
                 <Button type="button" variant="primary" size="sm" scene="crisp" onClick={commit}>
-                  完成
+                  {t('commonDone')}
                 </Button>
               </footer>
             </>

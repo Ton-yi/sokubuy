@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AvatarCropState, DecodedAvatarSource } from '../../lib/avatar-crop.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import { describeTeamEditorError } from '../../lib/team-editor-flow.ts';
 
 const AVATAR_SOURCE_MAX_BYTES = 25 * 1024 * 1024;
@@ -43,7 +45,8 @@ export function useAvatarCropIntake(currentIcon: File | null, onCommit: (file: F
   async function open(file: File, initial?: AvatarCropState) {
     // A crop dialog is already open: routed pastes must not swap its source.
     if (pendingRef.current) return;
-    if (file.size > AVATAR_SOURCE_MAX_BYTES) { setError('图片超过 25 MB，请先压缩或更换图片。'); return; }
+    const t = getWorkspaceTranslator(getLocale());
+    if (file.size > AVATAR_SOURCE_MAX_BYTES) { setError(t('bannerErrTooLarge')); return; }
     const id = ++ticket.current;
     setDecoding(true); setError('');
     try {
@@ -54,7 +57,7 @@ export function useAvatarCropIntake(currentIcon: File | null, onCommit: (file: F
       pendingRef.current = next;
       setPending(next);
     } catch (cause) {
-      if (id === ticket.current) setError(describeTeamEditorError(cause, '无法读取这张图片，请换一张重试。'));
+      if (id === ticket.current) setError(describeTeamEditorError(cause, t('teamAvatarReadErr')));
     } finally {
       if (id === ticket.current) setDecoding(false);
     }

@@ -1,4 +1,5 @@
 import { fieldListDragVelocity, fieldListReleaseVelocity } from '../lib/field-list-pull.ts';
+import { getLocale } from '../i18n/index.ts';
 import { mapSheetDestination, mapSheetDismissOpacity, mapSheetExpandProgress, mapSheetFreeClamp, mapSheetFreeCloseHeight, mapSheetFreeRelease, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle, type MapSheetDestination, type MapSheetLevel, type MapSheetSettleMode, type MapSheetStops } from '../lib/field-map-sheet-motion.ts';
 
 export type MapSheetOptions = {
@@ -19,7 +20,12 @@ export type MapSheetOptions = {
 
 /** Accessible label of the grip button for the current resting level. */
 export function mapSheetExpandLabel(current: MapSheetLevel, isFree: boolean) {
-  if (isFree) return current === 'high' ? '收至半展开' : '展开至全屏';
+  const isJa = getLocale() === 'ja';
+  if (isFree) {
+    if (isJa) return current === 'high' ? '半分の高さに戻す' : '全画面に広げる';
+    return current === 'high' ? '收至半展开' : '展开至全屏';
+  }
+  if (isJa) return current === 'high' ? '中段に戻す' : '1段上に広げる';
   return current === 'high' ? '收至中档' : '向上展开一档';
 }
 type Point = { y: number; at: number };

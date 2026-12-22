@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Plus, Search, X } from 'lucide-react';
 import { observeSoftKeyboardDismiss } from '../lib/field-search-keyboard.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-task-search.css';
 
 type QueryProps = { query: string; onQuery: (value: string) => void };
@@ -14,8 +15,11 @@ type SearchBoxProps = QueryProps & {
   results?: () => ReactNode;
 };
 
-export function FieldSearchBox({ query, onQuery, compact, inputRef, label = '搜索摊位号、社团、商品或评论',
-  placeholder = '摊位、社团、商品、评论', maxLength = 300, onSubmit, results }: SearchBoxProps) {
+export function FieldSearchBox({ query, onQuery, compact, inputRef, label,
+  placeholder, maxLength = 300, onSubmit, results }: SearchBoxProps) {
+  const { t } = useFieldDeepMessages();
+  const resolvedLabel = label ?? t('taskSearchDefaultLabel');
+  const resolvedPlaceholder = placeholder ?? t('taskSearchDefaultPlaceholder');
   const container = useRef<HTMLDivElement>(null);
   const localPointer = useRef(false);
   const [expanded, setExpanded] = useState(false);
@@ -71,18 +75,18 @@ export function FieldSearchBox({ query, onQuery, compact, inputRef, label = '搜
       event.stopPropagation();
       collapse();
     }}>
-    <form className="field-task-search-form" role="search" aria-label={label} onSubmit={event => {
+    <form className="field-task-search-form" role="search" aria-label={resolvedLabel} onSubmit={event => {
       event.preventDefault();
       if (onSubmit) onSubmit();
       else if (compact) collapse();
     }}>
       <label className="field-search"><Search size={17} aria-hidden="true" />
-        <input ref={inputRef} type="search" data-field-park-nav="" aria-label={label} placeholder={placeholder} value={query} maxLength={maxLength}
+        <input ref={inputRef} type="search" data-field-park-nav="" aria-label={resolvedLabel} placeholder={resolvedPlaceholder} value={query} maxLength={maxLength}
           enterKeyHint={compact && !onSubmit ? 'done' : 'search'}
           onChange={event => onQuery(event.target.value)} />
       </label>
-      {onSubmit && (!compact || expanded) && <button type="submit" disabled={!query.trim()}><Plus size={15} aria-hidden="true" />追加</button>}
-      {compact && expanded && <button type="button" aria-label="清空并收起搜索" onClick={() => {
+      {onSubmit && (!compact || expanded) && <button type="submit" disabled={!query.trim()}><Plus size={15} aria-hidden="true" />{t('taskSearchAppend')}</button>}
+      {compact && expanded && <button type="button" aria-label={t('taskSearchClearCollapse')} onClick={() => {
         onQuery('');
         collapse();
       }}><X size={18} aria-hidden="true" /></button>}

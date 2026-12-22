@@ -11,7 +11,6 @@ import { RadioGroup } from '@base-ui/react/radio-group';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
 import {
   defaultFieldPreferences,
-  FIELD_ACTION_LABELS,
   FIELD_BODY_ACTIONS,
   FIELD_CHECKBOX_ACTIONS,
   FIELD_IMAGE_ACTIONS,
@@ -19,7 +18,6 @@ import {
   FIELD_TASK_CONTROLS,
   FIELD_TASK_DENSITIES,
   FIELD_TASK_DENSITY_HEIGHTS,
-  FIELD_TASK_DENSITY_LABELS,
   FIELD_THUMBNAILS,
   type FieldAction,
   type FieldImageAction,
@@ -28,6 +26,18 @@ import {
   type FieldTaskDensity,
   type FieldTaskPreferences,
 } from '../lib/field-preferences.ts';
+import { fieldTaskDensityLabels, getFieldTranslator } from '../i18n/field.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import {
+  fieldDeepActionLabels,
+  fieldDeepCompactSwipeLabels,
+  fieldDeepDensityLayoutDescs,
+  fieldDeepImageActionLabels,
+  fieldDeepPresetCopy,
+  fieldDeepPresetDisplayLabel,
+  fieldDeepSideLabels,
+} from '../i18n/field-deep-helpers.ts';
+import { fieldDeepEffectiveSwipeLabel } from '../i18n/field-deep-format.ts';
 import {
   closePreviewSwipe,
   createPreviewSwipeState,
@@ -47,7 +57,6 @@ import { taskCardSwipeIntent, taskCardSwipeSettleMs, taskCardSwipeVelocity, type
 import {
   cloneFieldTaskPreferences,
   detectFieldTaskPreset,
-  effectiveSwipePreviewLabel,
   FIELD_TASK_PRESET_NAME_MAX,
   FIELD_TASK_PRESETS,
   isEffectiveSwipeActive,
@@ -64,18 +73,11 @@ import {
   bodyActionGroups,
   checkboxActionGroups,
   ChoiceSelect,
-  compactSwipeActionLabels,
-  controlLabels,
-  gestureNames,
   imageActionGroups,
-  imageActionLabels,
   PillToggle,
   ResetFooter,
   SegmentedRow,
-  sideLabels,
   swipeActionIcons,
-  swipeModeLabels,
-  thumbnailLabels,
   ViewCurrentImageHint,
   type ChoiceGroup,
   type FieldCheckboxAction,
@@ -83,22 +85,22 @@ import {
 } from './FieldSettingsPrimitives.tsx';
 
 type TaskRegion = 'layout' | 'checkbox' | 'image' | 'body' | 'swipe';
-
-const regionLabels: Record<TaskRegion, string> = {
-  layout: '布局', checkbox: '勾选框', image: '缩略图', body: '主体', swipe: '滑动',
-};
 const thumbnailIcons = { map: MapPin, booth: Store, catalog: BookOpen } as const;
-const swipeSideNames: Record<FieldSide, string> = { left: '左滑', right: '右滑' };
-const densityLayouts: Record<FieldTaskDensity, string> = {
-  standard: '三行：标题、商品、合计',
-  medium: '三行收紧，缩略图缩小',
-  compact: '两行：标题＋商品与合计',
-  minimal: '单行：摊位、社团与合计，隐藏商品明细',
-};
 
 type SlotFeedback = { kind: 'saved' | 'reset'; key: number };
 
 export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettingsProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const tf = getFieldTranslator(locale);
+  const actionLabels = fieldDeepActionLabels(locale);
+  const regionLabels: Record<TaskRegion, string> = {
+    layout: t('setCardRegionLayout'), checkbox: t('setCardRegionCheckbox'), image: t('setCardRegionImage'),
+    body: t('setCardRegionBody'), swipe: t('setCardRegionSwipe'),
+  };
+  const localizedCheckboxGroups: readonly ChoiceGroup<FieldCheckboxAction>[] = [
+    { label: t('setGroupPurchase'), choices: checkboxActionGroups[0].choices },
+    { label: t('setGroupImageOther'), choices: checkboxActionGroups[1].choices },
+  ];
   const [list, setList] = useState<'normal' | 'deferred'>('normal');
   const task = preferences[list];
   const [region, setRegion] = useState<TaskRegion>('layout');
@@ -205,10 +207,12 @@ export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettings
   function resetTask() { applyTask(defaults); }
 
   const activePreset = detectFieldTaskPreset(task, slots);
-  const activePresetLabel = slots.find(slot => slot.id === activePreset)?.label;
+  const activeSlot = slots.find(slot => slot.id === activePreset);
+  const activePresetLabel = activeSlot ? fieldDeepPresetDisplayLabel(locale, activeSlot) : undefined;
+  const selectedSlotDisplayLabel = fieldDeepPresetDisplayLabel(locale, selectedSlot);
   const slotStatus = feedback && slotInSync
-    ? { tone: 'accent' as const, text: feedback.kind === 'saved' ? '已覆盖保存' : '已恢复预设' }
-    : slotInSync ? { tone: undefined, text: '已同步' } : { tone: 'warning' as const, text: '有未保存修改' };
+    ? { tone: 'accent' as const, text: feedback.kind === 'saved' ? t('setCardSlotSaved') : t('setCardSlotReset') }
+    : slotInSync ? { tone: undefined, text: t('setCardSlotSynced') } : { tone: 'warning' as const, text: t('setCardSlotUnsaved') };
   const tabIdPrefix = useId();
   const tablistRef = useRef<HTMLDivElement>(null);
 
@@ -227,77 +231,80 @@ export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettings
 
   return <div className="field-settings-subpage field-settings-task-subpage">
     <div className="field-settings-list-toggle">
-      <SegmentedControl<'normal' | 'deferred'> aria-label="任务列表" value={list} onValueChange={changeList} fullWidth size="sm" scene="expressive">
-        <SegmentedControlItem value="normal">待办</SegmentedControlItem>
-        <SegmentedControlItem value="deferred">滞后</SegmentedControlItem>
+      <SegmentedControl<'normal' | 'deferred'> aria-label={t('setCardListAria')} value={list} onValueChange={changeList} fullWidth size="sm" scene="expressive">
+        <SegmentedControlItem value="normal">{tf('navTasks')}</SegmentedControlItem>
+        <SegmentedControlItem value="deferred">{tf('navDeferred')}</SegmentedControlItem>
       </SegmentedControl>
     </div>
 
     <div className="field-settings-presets">
       <div className="field-settings-group-head">
-        <span className="field-settings-label" aria-hidden="true">快捷方案</span>
+        <span className="field-settings-label" aria-hidden="true">{t('setCardQuickPresets')}</span>
         <span className="field-settings-status-pill" data-tone={activePresetLabel ? 'accent' : undefined} aria-live="polite">
           {activePresetLabel
             ? <><Check size={12} strokeWidth={2.75} aria-hidden="true" />{activePresetLabel}</>
-            : '自定义'}
+            : t('setCardCustomBadge')}
         </span>
       </div>
-      <div className="field-settings-preset-strip" role="group" aria-label="一键方案">
+      <div className="field-settings-preset-strip" role="group" aria-label={t('setCardOneTapGroupAria')}>
         {slots.map(slot => {
           const matched = activePreset === slot.id;
+          const presetCopy = fieldDeepPresetCopy(locale, slot.id);
+          const displayLabel = fieldDeepPresetDisplayLabel(locale, slot);
+          const displayCaption = slot.customized ? slot.caption : presetCopy.caption;
           return <button key={slot.id} type="button" className="field-settings-preset" aria-pressed={matched}
             data-selected={selectedSlotId === slot.id ? '' : undefined}
             data-customized={slot.customized ? '' : undefined}
-            aria-label={`${slot.label}${slot.customized ? '（自订）' : ''}：${slot.caption}`}
+            aria-label={`${displayLabel}${slot.customized ? t('setCardSlotCustomizedSuffix') : ''}：${displayCaption}`}
             onClick={() => selectSlot(slot)}>
             <span className="field-settings-preset-mark" aria-hidden="true">
               {matched && <Check size={11} strokeWidth={3} />}
             </span>
             <strong>
-              {slot.label}
-              {slot.customized && <span className="field-settings-preset-custom-dot" title="已自订" aria-hidden="true">自订</span>}
+              {displayLabel}
+              {slot.customized && <span className="field-settings-preset-custom-dot" title={t('setCardSlotCustomizedTitle')} aria-hidden="true">{t('setCardSlotCustomizedShort')}</span>}
             </strong>
-            <small>{slot.caption}</small>
+            <small>{displayCaption}</small>
           </button>;
         })}
       </div>
-      <div className="field-settings-slot-bar" role="group" aria-label={`槽位管理：${selectedSlot.label}`}>
+      <div className="field-settings-slot-bar" role="group" aria-label={t('setCardSlotBarAria', { label: selectedSlotDisplayLabel })}>
         {renaming
           ? <div className="field-settings-slot-rename">
             <input ref={renameInputRef} type="text" className="field-settings-slot-input"
-              aria-label="槽位名称" maxLength={FIELD_TASK_PRESET_NAME_MAX} value={renameDraft}
-              placeholder={FIELD_TASK_PRESETS.find(preset => preset.id === selectedSlot.id)?.label}
+              aria-label={t('setCardSlotNameAria')} maxLength={FIELD_TASK_PRESET_NAME_MAX} value={renameDraft}
+              placeholder={fieldDeepPresetCopy(locale, selectedSlot.id).label}
               onChange={event => setRenameDraft(event.currentTarget.value)}
               onKeyDown={handleRenameKeyDown} />
             <button type="button" className="secondary field-settings-slot-action" data-tone="accent"
-              aria-label="确定改名" onClick={commitRename}>
-              <Check size={15} strokeWidth={2.5} aria-hidden="true" /><span>确定</span>
+              aria-label={t('setCardSlotRenameOkAria')} onClick={commitRename}>
+              <Check size={15} strokeWidth={2.5} aria-hidden="true" /><span>{t('setCardSlotRenameOk')}</span>
             </button>
             <button type="button" className="secondary field-settings-slot-action"
-              aria-label="取消改名" onClick={() => setRenaming(false)}>
-              <X size={15} strokeWidth={2.5} aria-hidden="true" /><span>取消</span>
+              aria-label={t('setCardSlotRenameCancelAria')} onClick={() => setRenaming(false)}>
+              <X size={15} strokeWidth={2.5} aria-hidden="true" /><span>{tf('cancelAction')}</span>
             </button>
           </div>
           : <>
             <div className="field-settings-slot-head">
-              <span className="field-settings-slot-name">槽位：<strong>{selectedSlot.label}</strong></span>
+              <span className="field-settings-slot-name">{t('setCardSlotPrefix')}<strong>{selectedSlotDisplayLabel}</strong></span>
               <span className="field-settings-status-pill" data-tone={slotStatus.tone} role="status" aria-live="polite">
                 {slotStatus.text}
               </span>
             </div>
             <div className="field-settings-slot-actions">
               <button type="button" className="secondary field-settings-slot-action" disabled={slotInSync}
-                title={slotInSync ? '当前设置已与此槽位一致' : `将当前设置覆盖保存到「${selectedSlot.label}」`}
+                title={slotInSync ? t('setCardSlotSyncTitle') : t('setCardSlotOverwriteTitle', { label: selectedSlotDisplayLabel })}
                 onClick={overwriteSlot}>
-                <Save size={15} strokeWidth={2.25} aria-hidden="true" /><span>覆盖保存</span>
+                <Save size={15} strokeWidth={2.25} aria-hidden="true" /><span>{t('setCardSlotOverwriteBtn')}</span>
               </button>
               <button type="button" className="secondary field-settings-slot-action"
-                title={`重命名「${selectedSlot.label}」`} onClick={startRename}>
-                <Pencil size={15} strokeWidth={2.25} aria-hidden="true" /><span>改名</span>
+                title={t('setCardSlotRenameTitle', { label: selectedSlotDisplayLabel })} onClick={startRename}>
+                <Pencil size={15} strokeWidth={2.25} aria-hidden="true" /><span>{t('setCardSlotRenameBtn')}</span>
               </button>
               <button type="button" className="secondary field-settings-slot-action" disabled={!canRestoreSlot}
-                title="恢复出厂名称与配置并应用到当前列表" onClick={restoreSlot}>
-                <RotateCcw size={15} strokeWidth={2.25} aria-hidden="true" /><span>恢复预设</span>
+                title={t('setCardSlotRestoreTitle')} onClick={restoreSlot}>
+                <RotateCcw size={15} strokeWidth={2.25} aria-hidden="true" /><span>{t('setCardSlotRestoreBtn')}</span>
               </button>
             </div>
           </>}
@@ -307,7 +314,7 @@ export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettings
     <TaskCardPreview task={task} list={list} deferral={preferences.deferral} region={region} onRegion={setRegion}
       onThumbnailChange={thumbnail => applyTask({ ...task, thumbnail })} />
 
-    <div ref={tablistRef} className="field-settings-chip-tabs" role="tablist" aria-label="卡片区域">
+    <div ref={tablistRef} className="field-settings-chip-tabs" role="tablist" aria-label={t('setCardRegionsAria')}>
       {regions.map((id, index) => <button key={id} id={`${tabIdPrefix}-tab-${id}`} type="button" role="tab"
         aria-selected={region === id} aria-controls={`${tabIdPrefix}-panel`}
         tabIndex={region === id ? 0 : -1}
@@ -321,7 +328,7 @@ export function TaskCardSubpage({ preferences, onChange, userId }: FieldSettings
       <div className="field-settings-card-body">
         {region === 'layout' && <TaskLayoutRegion task={task} onChange={applyTask} />}
         {region === 'checkbox' && <TaskGestureRegion<FieldCheckboxAction> task={task} field="checkbox"
-          options={FIELD_CHECKBOX_ACTIONS} labels={FIELD_ACTION_LABELS} groups={checkboxActionGroups} onChange={applyTask} />}
+          options={FIELD_CHECKBOX_ACTIONS} labels={actionLabels} groups={localizedCheckboxGroups} onChange={applyTask} />}
         {region === 'image' && <TaskImageRegion task={task} onChange={applyTask} />}
         {region === 'body' && <TaskBodyRegion task={task} onChange={applyTask} />}
         {region === 'swipe' && <TaskSwipeRegion task={task} onChange={applyTask} deferralEnabled={preferences.deferral.enabled} />}
@@ -342,17 +349,6 @@ function shiftPreviewClock(value: string, minutes: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function previewFeedbackText(feedback: PreviewSwipeFeedback, deferTime: string): string {
-  if (feedback.kind === 'defer') return `预览：已触发滞后时间（${deferTime}）`;
-  const action = feedback.action ? FIELD_ACTION_LABELS[feedback.action] : '无操作';
-  return `${swipeSideNames[feedback.side]}触发：${action}`;
-}
-
-/**
- * Settings preview of one task card. Region buttons select the editor below; the card face can be
- * dragged left / right exactly like the live card (rightward drag reveals the `right` rail on the
- * card's left edge, leftward drag reveals the `left` rail on its right edge).
- */
 function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailChange }: {
   task: FieldTaskPreferences;
   list: 'normal' | 'deferred';
@@ -361,6 +357,18 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
   onRegion: (r: TaskRegion) => void;
   onThumbnailChange: (thumbnail: FieldTaskPreferences['thumbnail']) => void;
 }) {
+  const { locale, t } = useFieldDeepMessages();
+  const actionLabels = fieldDeepActionLabels(locale);
+  const compactLabels = fieldDeepCompactSwipeLabels(locale);
+  const swipeSideNames: Record<FieldSide, string> = { left: t('cardDirLeftShort'), right: t('cardDirRightShort') };
+  const thumbLabels = { map: t('cardImgMap'), booth: t('cardImgBooth'), catalog: t('cardImgCatalog') };
+  const regionLabels: Record<TaskRegion, string> = {
+    layout: t('setCardRegionLayout'), checkbox: t('setCardRegionCheckbox'), image: t('setCardRegionImage'),
+    body: t('setCardRegionBody'), swipe: t('setCardRegionSwipe'),
+  };
+  const previewFeedbackText = (feedback: PreviewSwipeFeedback, time: string) => feedback.kind === 'defer'
+    ? t('setCardPreviewDeferFeedback', { time })
+    : t('setCardPreviewSwipeFeedback', { side: swipeSideNames[feedback.side], action: feedback.action ? actionLabels[feedback.action] : t('enumActionNone') });
   const deferralEnabled = deferral.enabled;
   const config = task.swipe;
   const showCheckbox = task.controls === 'both' || task.controls === 'checkbox';
@@ -643,7 +651,7 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
     if (!result.cycled) return;
     onThumbnailChange(result.nextThumbnail);
     setThumbPulse(count => count + 1);
-    announce(`已切换默认缩略图：${thumbnailLabels[result.nextThumbnail]}`);
+    announce(t('setCardPreviewThumbCycled', { label: thumbLabels[result.nextThumbnail] }));
   }
 
   function handleSwipeSummary(side: FieldSide) {
@@ -658,8 +666,8 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
   const thumb = showThumb && <PreviewThumb active={region === 'image'} thumbnail={task.thumbnail} pulse={thumbPulse}
     onClick={handleThumbClick} />;
   const helper = region === 'image' && showThumb
-    ? <><Repeat2 size={13} aria-hidden="true" />再点缩略图可循环切换默认图片</>
-    : <><Pointer size={13} aria-hidden="true" />点选区域或左右滑动卡片试用</>;
+    ? <><Repeat2 size={13} aria-hidden="true" />{t('setCardPreviewHelperCycle')}</>
+    : <><Pointer size={13} aria-hidden="true" />{t('setCardPreviewHelperTry')}</>;
 
   function renderRail(side: FieldSide) {
     if (!isPreviewSwipeSideEnabled(config, side, deferralEnabled)) return null;
@@ -670,39 +678,39 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
     const armed = swipe.armed && swipe.activeSide === side;
     const width = previewSwipeRailWidth(config, side, swipe.cardWidth, deferralEnabled);
     return <div key={side} className="field-settings-preview-rail" role="group"
-      aria-label={`${swipeSideNames[side]}动作预览`}
+      aria-label={t('setCardPreviewRailAria', { side: swipeSideNames[side] })}
       data-side={side} data-anchor={side === 'right' ? 'start' : 'end'} data-mode={mode}
       data-direct={direct || undefined} data-armed={armed || undefined}
       data-revealed={revealed || undefined} data-open={open || undefined}
       inert={!open || undefined} style={{ width }}>
       {mode === 'defer'
         ? <div className="field-settings-preview-rail-defer">
-          <span className="field-settings-preview-rail-time" aria-label={`滞后到 ${deferTime}`}>
+          <span className="field-settings-preview-rail-time" aria-label={t('setCardPreviewDeferTimeAria', { time: deferTime })}>
             <Clock size={13} aria-hidden="true" /><strong>{deferTime}</strong>
           </span>
           <button type="button" className="field-settings-preview-rail-step"
-            aria-label={`再延后 ${deferral.timeStep} 分钟`} onClick={() => setDeferSteps(count => count + 1)}>
-            +{deferral.timeStep}分
+            aria-label={t('setCardPreviewExtendAria', { step: deferral.timeStep })} onClick={() => setDeferSteps(count => count + 1)}>
+            {t('setCardPreviewExtendBtn', { step: deferral.timeStep })}
           </button>
           <button type="button" className="field-settings-preview-rail-confirm"
-            aria-label={`预览：滞后到 ${deferTime}`} title="确认滞后" onClick={() => runDefer(side)}>
+            aria-label={t('setCardPreviewConfirmDeferAria', { time: deferTime })} title={t('setCardPreviewConfirmDeferTitle')} onClick={() => runDefer(side)}>
             <Check size={15} strokeWidth={2.75} aria-hidden="true" />
           </button>
         </div>
         : previewSwipeActionsFor(config, side).map(action => {
           const Icon = swipeActionIcons[action] ?? Pencil;
           return <button key={action} type="button" className="field-settings-preview-rail-action"
-            aria-label={`预览${swipeSideNames[side]}：${FIELD_ACTION_LABELS[action]}`} title={FIELD_ACTION_LABELS[action]}
+            aria-label={t('setCardPreviewRailActionAria', { side: swipeSideNames[side], action: actionLabels[action] })} title={actionLabels[action]}
             onClick={() => runRailAction(side, action)}>
             <Icon size={17} aria-hidden="true" />
-            <span>{compactSwipeActionLabels[action] ?? FIELD_ACTION_LABELS[action]}</span>
-            {direct && <small className="field-settings-preview-rail-release">松手触发</small>}
+            <span>{compactLabels[action] ?? actionLabels[action]}</span>
+            {direct && <small className="field-settings-preview-rail-release">{t('setCardPreviewReleaseTrigger')}</small>}
           </button>;
         })}
     </div>;
   }
 
-  return <div className="field-settings-card-preview" role="group" aria-label="任务卡片预览">
+  return <div className="field-settings-card-preview" role="group" aria-label={t('setCardPreviewGroupAria')}>
     <div className="field-settings-preview-bar">
       <span className="field-settings-preview-helper" aria-live="polite" data-notice={notice ? notice.tone : undefined}>
         {notice
@@ -711,7 +719,7 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
           </span>
           : helper}
       </span>
-      <span className="field-settings-status-pill" data-tone="accent">正在编辑：{regionLabels[region]}</span>
+      <span className="field-settings-status-pill" data-tone="accent">{t('setCardPreviewEditingBadge', { region: regionLabels[region] })}</span>
     </div>
 
     <div ref={stageRef} className="field-settings-preview-stage" data-no-swipe=""
@@ -740,14 +748,14 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
         {task.checkSide === 'left' && checkbox}
         {task.imageSide === 'left' && thumb}
         <button type="button" className="field-settings-preview-body" aria-pressed={region === 'body'}
-          aria-label="卡片主体" onClick={() => onRegion('body')}>
+          aria-label={t('setCardPreviewBodyAria')} onClick={() => onRegion('body')}>
           <span className="field-settings-preview-title">
             <span className="field-settings-preview-code">东A-12a</span>
-            <strong>样本社团</strong>
-            <span className="field-settings-preview-shortage">少货</span>
+            <strong>{t('setCardPreviewSampleCircle')}</strong>
+            <span className="field-settings-preview-shortage">{t('cardShortagePartial')}</span>
           </span>
-          <span className="field-settings-preview-items">新刊套装 ×2 · 徽章 ×1</span>
-          <span className="field-settings-preview-total"><small>合计</small>¥2,500</span>
+          <span className="field-settings-preview-items">{t('setCardPreviewSampleItems')}</span>
+          <span className="field-settings-preview-total"><small>{t('cardTotalLabel')}</small>¥2,500</span>
         </button>
         {task.imageSide === 'right' && thumb}
         {task.showMoreActions && <span className="field-settings-preview-more" aria-hidden="true"><MoreHorizontal size={16} /></span>}
@@ -757,7 +765,7 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
 
     <div className="field-settings-preview-swipes">
       {(['left', 'right'] as const).map(side => {
-        const label = effectiveSwipePreviewLabel(task.swipe[side], deferralEnabled);
+        const label = fieldDeepEffectiveSwipeLabel(task.swipe[side], deferralEnabled, locale);
         return <button key={side} type="button" className={`field-settings-preview-swipe ${side}`}
           aria-pressed={region === 'swipe'} aria-label={`${swipeSideNames[side]}：${label}`}
           data-inactive={!isEffectiveSwipeActive(task.swipe[side], deferralEnabled) || undefined}
@@ -772,8 +780,9 @@ function TaskCardPreview({ task, list, deferral, region, onRegion, onThumbnailCh
 }
 
 function PreviewCheckbox({ active, onClick, side }: { active: boolean; onClick: () => void; side: FieldSide }) {
+  const { locale, t } = useFieldDeepMessages();
   return <button type="button" className="field-settings-preview-check" data-side={side}
-    aria-pressed={active} aria-label={`勾选框（${sideLabels[side]}）`} onClick={onClick}>
+    aria-pressed={active} aria-label={t('setCardPreviewCheckAria', { side: fieldDeepSideLabels(locale)[side] })} onClick={onClick}>
     <span />
   </button>;
 }
@@ -781,12 +790,14 @@ function PreviewCheckbox({ active, onClick, side }: { active: boolean; onClick: 
 function PreviewThumb({ active, onClick, thumbnail, pulse }: {
   active: boolean; onClick: () => void; thumbnail: FieldTaskPreferences['thumbnail']; pulse: number;
 }) {
+  const { t } = useFieldDeepMessages();
   const Icon = thumbnailIcons[thumbnail];
-  const label = thumbnailLabels[thumbnail];
+  const thumbLabels = { map: t('cardImgMap'), booth: t('cardImgBooth'), catalog: t('cardImgCatalog') };
+  const label = thumbLabels[thumbnail];
   return <button type="button" className="field-settings-preview-thumb" data-thumbnail={thumbnail} aria-pressed={active}
     data-cyclable={active || undefined}
-    aria-label={active ? `缩略图：${label}（再次点击切换默认缩略图）` : `缩略图：${label}`}
-    title={active ? '再次点击切换默认缩略图' : undefined}
+    aria-label={active ? t('setCardPreviewThumbCycleAria', { label }) : t('setCardPreviewThumbAria', { label })}
+    title={active ? t('setCardPreviewThumbCycleTitle') : undefined}
     onClick={onClick}>
     {/* Re-keyed after each cycle so the pulse animation replays without remounting the button. */}
     <span key={pulse} className="field-settings-preview-thumb-face" data-pulse={pulse > 0 ? '' : undefined}>
@@ -798,17 +809,24 @@ function PreviewThumb({ active, onClick, thumbnail, pulse }: {
 }
 
 function TaskLayoutRegion({ task, onChange }: { task: FieldTaskPreferences; onChange: (next: FieldTaskPreferences) => void }) {
+  const { locale, t } = useFieldDeepMessages();
+  const densityLabels = fieldTaskDensityLabels(locale);
+  const densityDescs = fieldDeepDensityLayoutDescs(locale);
+  const controlLabels = {
+    both: t('setControlsBoth'), checkbox: t('setControlsCheckbox'), image: t('setControlsImage'), none: t('setControlsNone'),
+  };
+  const sideLabels = fieldDeepSideLabels(locale);
+  const thumbLabels = { map: t('cardImgMap'), booth: t('cardImgBooth'), catalog: t('cardImgCatalog') };
   const controlsLabelId = useId();
   const showCheckbox = task.controls === 'both' || task.controls === 'checkbox';
   const showThumb = task.controls === 'both' || task.controls === 'image';
   return <>
-    <SegmentedRow<FieldTaskDensity> label="卡片高度" value={task.density}
-      options={FIELD_TASK_DENSITIES} labels={FIELD_TASK_DENSITY_LABELS}
+    <SegmentedRow<FieldTaskDensity> label={t('setCardHeightLabel')} value={task.density}
+      options={FIELD_TASK_DENSITIES} labels={densityLabels}
       onChange={density => onChange({ ...task, density })}
-      hint={<>最低 {FIELD_TASK_DENSITY_HEIGHTS[task.density]}px · {densityLayouts[task.density]}。
-        有滞后、待同步等标记时卡片自动增高，文字不裁切；待办与滞后列表可分别设置。</>} />
+      hint={t('setCardHeightHint', { height: FIELD_TASK_DENSITY_HEIGHTS[task.density], layout: densityDescs[task.density] })} />
     <div className="field-settings-segmented-row">
-      <span id={controlsLabelId} className="field-settings-label">卡片显示</span>
+      <span id={controlsLabelId} className="field-settings-label">{t('setCardControlsLabel')}</span>
       <RadioGroup<FieldTaskPreferences['controls']>
         aria-labelledby={controlsLabelId}
         value={task.controls}
@@ -823,17 +841,17 @@ function TaskLayoutRegion({ task, onChange }: { task: FieldTaskPreferences; onCh
         </Radio.Root>)}
       </RadioGroup>
     </div>
-    <PillToggle label="显示更多操作按钮（⋯）" checked={task.showMoreActions}
+    <PillToggle label={t('setCardShowMoreLabel')} checked={task.showMoreActions}
       onChange={showMoreActions => onChange({ ...task, showMoreActions })} />
-    {showCheckbox && <SegmentedRow<FieldSide> label="勾选框位置" value={task.checkSide}
+    {showCheckbox && <SegmentedRow<FieldSide> label={t('setCardCheckSideLabel')} value={task.checkSide}
       options={['left', 'right']} labels={sideLabels}
       onChange={checkSide => onChange({ ...task, checkSide })} />}
     {showThumb && <>
-      <SegmentedRow<FieldSide> label="缩略图位置" value={task.imageSide}
+      <SegmentedRow<FieldSide> label={t('setCardImageSideLabel')} value={task.imageSide}
         options={['left', 'right']} labels={sideLabels}
         onChange={imageSide => onChange({ ...task, imageSide })} />
-      <SegmentedRow<FieldTaskPreferences['thumbnail']> label="默认缩略图" value={task.thumbnail}
-        options={FIELD_THUMBNAILS} labels={thumbnailLabels}
+      <SegmentedRow<FieldTaskPreferences['thumbnail']> label={t('setCardDefaultThumbLabel')} value={task.thumbnail}
+        options={FIELD_THUMBNAILS} labels={thumbLabels}
         onChange={thumbnail => onChange({ ...task, thumbnail })} />
     </>}
   </>;
@@ -851,6 +869,8 @@ function TaskGestureRegion<Action extends string>({ task, field, options, labels
   groups?: readonly ChoiceGroup<Action>[];
   onChange: (next: FieldTaskPreferences) => void;
 }) {
+  const { t } = useFieldDeepMessages();
+  const gestureNames = { single: t('setGestureSingle'), double: t('setGestureDouble'), hold: t('setGestureHold') };
   const usesCurrentImage = gestureKeys.some(gesture => task[field][gesture] === VIEW_CURRENT_IMAGE);
   return <>
     <div className="field-settings-choice-grid">
@@ -865,35 +885,52 @@ function TaskGestureRegion<Action extends string>({ task, field, options, labels
 }
 
 function TaskImageRegion({ task, onChange }: { task: FieldTaskPreferences; onChange: (next: FieldTaskPreferences) => void }) {
+  const { locale, t } = useFieldDeepMessages();
+  const thumbLabels = { map: t('cardImgMap'), booth: t('cardImgBooth'), catalog: t('cardImgCatalog') };
+  const gestureNames = { single: t('setGestureSingle'), double: t('setGestureDouble'), hold: t('setGestureHold') };
+  const imageLabels = fieldDeepImageActionLabels(locale);
+  const localizedImageGroups: readonly ChoiceGroup<FieldImageAction>[] = [
+    { label: t('setGroupViewImage'), choices: imageActionGroups[0].choices },
+    { label: t('setGroupOther'), choices: imageActionGroups[1].choices },
+    { label: t('setGroupPurchase'), choices: imageActionGroups[2].choices },
+  ];
   const usesCurrentImage = gestureKeys.some(gesture => task.image[gesture] === VIEW_CURRENT_IMAGE);
   return <>
-    <SegmentedRow<FieldTaskPreferences['thumbnail']> label="默认缩略图" value={task.thumbnail}
-      options={FIELD_THUMBNAILS} labels={thumbnailLabels}
+    <SegmentedRow<FieldTaskPreferences['thumbnail']> label={t('setCardDefaultThumbLabel')} value={task.thumbnail}
+      options={FIELD_THUMBNAILS} labels={thumbLabels}
       onChange={thumbnail => onChange({ ...task, thumbnail })}
-      hint="与「布局」中的设置同步；也可再点上方预览的缩略图循环切换。" />
+      hint={t('setCardImageThumbSyncHint')} />
     <div className="field-settings-choice-grid">
       {gestureKeys.map(gesture => <ChoiceSelect<FieldImageAction>
         key={gesture} label={gestureNames[gesture]} value={task.image[gesture]}
-        options={FIELD_IMAGE_ACTIONS} labels={imageActionLabels} groups={imageActionGroups}
+        options={FIELD_IMAGE_ACTIONS} labels={imageLabels} groups={localizedImageGroups}
         onChange={action => onChange({ ...task, image: { ...task.image, [gesture]: action } })} />)}
     </div>
     <ViewCurrentImageHint active={usesCurrentImage}>
-      「查看当前图片」按卡片当前实际显示的缩略图自动打开品书图、摊位图或地图定位；「查看缩略图」保持原有行为。
+      {t('setCardImageRegionHint')}
     </ViewCurrentImageHint>
   </>;
 }
 
 function TaskBodyRegion({ task, onChange }: { task: FieldTaskPreferences; onChange: (next: FieldTaskPreferences) => void }) {
+  const { locale, t } = useFieldDeepMessages();
+  const gestureNames = { single: t('setGestureSingle'), double: t('setGestureDouble'), hold: t('setGestureHold') };
+  const actionLabels = fieldDeepActionLabels(locale);
+  const localizedBodyGroups: readonly ChoiceGroup<FieldTaskPreferences['body']['double']>[] = [
+    { label: t('setGroupViewImage'), choices: bodyActionGroups[0].choices },
+    { label: t('setGroupOther'), choices: bodyActionGroups[1].choices },
+    { label: t('setGroupPurchase'), choices: bodyActionGroups[2].choices },
+  ];
   const usesCurrentImage = task.body.double === VIEW_CURRENT_IMAGE || task.body.hold === VIEW_CURRENT_IMAGE;
   return <>
     <div className="field-settings-choice-grid">
       <div className="field-settings-choice field-settings-choice-fixed">
         <span className="field-settings-choice-label">{gestureNames.single}</span>
-        <span className="field-settings-choice-static">打开任务详情</span>
+        <span className="field-settings-choice-static">{t('setMapSingleOpenDetail')}</span>
       </div>
       {(['double', 'hold'] as const).map(gesture => <ChoiceSelect<FieldTaskPreferences['body']['double']>
         key={gesture} label={gestureNames[gesture]} value={task.body[gesture]}
-        options={FIELD_BODY_ACTIONS} labels={FIELD_ACTION_LABELS} groups={bodyActionGroups}
+        options={FIELD_BODY_ACTIONS} labels={actionLabels} groups={localizedBodyGroups}
         onChange={action => onChange({ ...task, body: { ...task.body, [gesture]: action } })} />)}
     </div>
     <ViewCurrentImageHint active={usesCurrentImage} />
@@ -903,6 +940,10 @@ function TaskBodyRegion({ task, onChange }: { task: FieldTaskPreferences; onChan
 function TaskSwipeRegion({ task, onChange, deferralEnabled }: {
   task: FieldTaskPreferences; onChange: (next: FieldTaskPreferences) => void; deferralEnabled: boolean;
 }) {
+  const { locale, t } = useFieldDeepMessages();
+  const swipeSideNames: Record<FieldSide, string> = { left: t('cardDirLeftShort'), right: t('cardDirRightShort') };
+  const swipeModeLabels = { icons: t('setSwipeModeIcons'), defer: t('setSwipeModeDefer'), none: t('setSwipeModeNone') };
+  const actionLabels = fieldDeepActionLabels(locale);
   function changeMode(side: FieldSide, mode: FieldTaskPreferences['swipe'][FieldSide]['mode']) {
     const other: FieldSide = side === 'left' ? 'right' : 'left';
     const swipe = { ...task.swipe, [side]: { ...task.swipe[side], mode } };
@@ -925,23 +966,23 @@ function TaskSwipeRegion({ task, onChange, deferralEnabled }: {
         <div className="field-settings-swipe-head">
           <strong className="field-settings-swipe-badge">
             {side === 'left'
-              ? <><ArrowLeft size={14} aria-hidden="true" />左滑操作</>
-              : <>右滑操作<ArrowRight size={14} aria-hidden="true" /></>}
+              ? <><ArrowLeft size={14} aria-hidden="true" />{t('setCardSwipeLeftTitle')}</>
+              : <>{t('setCardSwipeRightTitle')}<ArrowRight size={14} aria-hidden="true" /></>}
           </strong>
           <span className="field-settings-status-pill" data-tone={isEffectiveSwipeActive(swipe, deferralEnabled) ? 'accent' : undefined}>
-            {effectiveSwipePreviewLabel(swipe, deferralEnabled)}
+            {fieldDeepEffectiveSwipeLabel(swipe, deferralEnabled, locale)}
           </span>
         </div>
-        <SegmentedRow<typeof swipe.mode> label="滑动后显示" value={swipe.mode}
+        <SegmentedRow<typeof swipe.mode> label={t('setCardSwipeShowLabel')} value={swipe.mode}
           options={modeOptions as readonly typeof swipe.mode[]} labels={swipeModeLabels}
           onChange={mode => changeMode(side, mode)} />
         {swipe.mode === 'icons' && <>
           <div className="field-settings-group-head">
-            <span className="field-settings-label">快捷操作<small>按选取顺序显示</small></span>
-            <span className="field-settings-status-pill" data-tone={count > 0 ? 'accent' : undefined}>已选 {count}/3</span>
+            <span className="field-settings-label">{t('setSwipeModeIcons')}<small>{t('setCardSwipeOrderNote')}</small></span>
+            <span className="field-settings-status-pill" data-tone={count > 0 ? 'accent' : undefined}>{t('setCardSwipeSelectedCount', { count })}</span>
           </div>
           <div className="field-settings-chip-grid field-settings-shortcut-grid" role="group"
-            aria-label={`${swipeSideNames[side]}快捷操作（已选 ${count}/3，按选取顺序显示）`}>
+            aria-label={t('setCardSwipeShortcutsAria', { side: swipeSideNames[side], count })}>
             {FIELD_SHORTCUT_ACTIONS.map(action => {
               const order = swipe.actions.indexOf(action);
               const selected = order >= 0;
@@ -951,18 +992,18 @@ function TaskSwipeRegion({ task, onChange, deferralEnabled }: {
                 <span className="field-settings-chip-badge" data-empty={selected ? undefined : ''} aria-hidden="true">
                   {selected ? order + 1 : null}
                 </span>
-                {FIELD_ACTION_LABELS[action]}
+                {actionLabels[action]}
               </button>;
             })}
           </div>
           <p className="field-settings-tip" data-active={count === 1 ? '' : undefined}>
             <Lightbulb size={15} aria-hidden="true" />
-            <span>提示：若单侧仅保留 1 个快捷操作，滑动松手后将直接执行该操作，无需额外点击按钮。</span>
+            <span>{t('setCardSwipeSingleTip')}</span>
           </p>
           <ViewCurrentImageHint active={swipe.actions.includes(VIEW_CURRENT_IMAGE)} />
         </>}
         {swipe.mode === 'defer' && <p className="field-settings-hint">
-          {deferralEnabled ? '提醒和购买勾选框可在「滞后设置」中调整。' : '启用滞后后，此滑动方向将显示时间轮。'}
+          {deferralEnabled ? t('setCardSwipeDeferEnabledHint') : t('setCardSwipeDeferDisabledHint')}
         </p>}
       </div>;
     })}

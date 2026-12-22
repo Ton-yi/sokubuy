@@ -6,6 +6,7 @@ import {
   formatBoothProductReferencePrice,
   normalizeProductName,
 } from '../lib/booth-product-catalog.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './booth-product-combobox.css';
 
 export type BoothProductNameComboboxProps = {
@@ -74,6 +75,7 @@ export default function BoothProductNameCombobox({
   onDragLeave,
   onDrop,
 }: BoothProductNameComboboxProps) {
+  const { t } = useTasksMessages();
   const reactId = useId();
   const baseId = id ?? reactId;
   const listId = `${baseId}-list`;
@@ -218,7 +220,7 @@ export default function BoothProductNameCombobox({
               type="button"
               className="booth-product-combo__arrow"
               tabIndex={-1}
-              aria-label="显示现有商品"
+              aria-label={t('bpncShowExisting')}
               disabled={disabled}
               onMouseDown={event => event.preventDefault()}
               onPointerDown={event => event.preventDefault()}
@@ -241,7 +243,7 @@ export default function BoothProductNameCombobox({
       )}
       {expanded && (
         <div className="booth-product-combo__popup">
-          <ul id={listId} role="listbox" aria-label="现有商品选项">
+          <ul id={listId} role="listbox" aria-label={t('bpncExistingOptions')}>
             {choices.map((option, index) => {
               const isExact = normalizedValue !== '' && option.key === normalizedValue;
               const prices = option.referencePrices;
@@ -262,11 +264,11 @@ export default function BoothProductNameCombobox({
                 } else if (option.priceConflict) {
                   priceNode = (
                     <span className="booth-product-combo__price" data-tone="conflict">
-                      多个参考价
+                      {t('bpncMultiRefPrice')}
                     </span>
                   );
                 } else {
-                  priceNode = <span className="booth-product-combo__price-empty">未填价</span>;
+                  priceNode = <span className="booth-product-combo__price-empty">{t('bpncNoPrice')}</span>;
                 }
               }
               return (
@@ -290,7 +292,7 @@ export default function BoothProductNameCombobox({
           </ul>
           {showNewValueHint && (
             <p id={statusId} role="status" className="booth-product-combo__hint">
-              {`将作为新商品「${trimmed}」录入`}
+              {t('bpncWillCreateNew', { name: trimmed })}
             </p>
           )}
         </div>

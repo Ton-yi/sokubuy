@@ -1,0 +1,74 @@
+/**
+ * Domain D 地图管理、模板库、草稿工作台、模板编辑器与底图库双语目录入口。
+ * 不得静态引入 glossary.ts。
+ */
+import { createScopedTranslator, useLocale, type SupportedLocale } from './index.ts';
+import { mapsManageZh } from './maps-manage-zh.ts';
+import { mapsManageJa } from './maps-manage-ja.ts';
+import { mapsLibraryZh } from './maps-library-zh.ts';
+import { mapsLibraryJa } from './maps-library-ja.ts';
+import { mapsWorkbenchZh } from './maps-workbench-zh.ts';
+import { mapsWorkbenchJa } from './maps-workbench-ja.ts';
+import { mapsEditorZh } from './maps-editor-zh.ts';
+import { mapsEditorJa } from './maps-editor-ja.ts';
+import { mapsToolsZh } from './maps-tools-zh.ts';
+import { mapsToolsJa } from './maps-tools-ja.ts';
+import { mapsDialogsZh } from './maps-dialogs-zh.ts';
+import { mapsDialogsJa } from './maps-dialogs-ja.ts';
+
+export {
+  mapsActivityApplyActionLabel,
+  mapsActivityCopyApplyLabel,
+  mapsActivityDraftLabel,
+  mapsActivityIndependentLabel,
+  mapsActivityUnsyncedLabel,
+  mapsCellShapeLabel,
+  mapsConfirmApplyLabel,
+  mapsConfirmCopyApplyLabel,
+  mapsDescribeExitDialog,
+  mapsEventDayLabel,
+  mapsFormatCoverageLabel,
+  mapsFormatDateTime,
+  mapsFormatImageIntakeNotice,
+  mapsFormatMultiDayConflicts,
+  mapsFormatSavedTimestamp,
+  mapsLiveMapLabel,
+  mapsLocalizeExitIssue,
+  mapsRemovalGuardReason,
+  mapsRemovalPrompt,
+  mapsTeamTemplateLabel,
+  type MapsTranslator,
+} from './maps-format.ts';
+
+export const mapsZh = {
+  ...mapsManageZh,
+  ...mapsLibraryZh,
+  ...mapsWorkbenchZh,
+  ...mapsEditorZh,
+  ...mapsToolsZh,
+  ...mapsDialogsZh,
+} as const;
+
+export type MapsMessages = typeof mapsZh;
+export type MapsMessageKey = keyof MapsMessages;
+
+export const mapsJa: Record<MapsMessageKey, string> = {
+  ...mapsManageJa,
+  ...mapsLibraryJa,
+  ...mapsWorkbenchJa,
+  ...mapsEditorJa,
+  ...mapsToolsJa,
+  ...mapsDialogsJa,
+};
+
+const translateMaps = createScopedTranslator(mapsZh, { ja: mapsJa });
+
+export function getMapsTranslator(locale: SupportedLocale) {
+  return translateMaps(locale);
+}
+
+export function useMapsMessages() {
+  const { locale, setLocale } = useLocale();
+  const t = translateMaps(locale);
+  return { locale, setLocale, t };
+}

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ImgHTMLAttribut
 import { DirectImageFallback, fetchFieldImageBlob, fieldExternalImageAge, fieldImageBytes, fieldImageResourceKey, fieldPrivateImageAge, openFieldImageBlob, type FieldImageResource } from '../lib/field-image-bytes.ts';
 import { FIELD_MEDIA_LOCAL_URL_PREFIX } from '../lib/field-image-gallery.ts';
 import { signFieldMediaPaths } from '../lib/field-media-cache.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getFieldDeepTranslator } from '../i18n/field-deep.ts';
 
 function isLocalPlaceholderUrl(url?: string): boolean {
   return Boolean(url && url.startsWith(FIELD_MEDIA_LOCAL_URL_PREFIX));
@@ -66,11 +68,11 @@ export default function FieldCachedImage({ src, resource, onError, onResolvedMed
             if (bucket && path) {
               const grants = await signFieldMediaPaths(scope, bucket, [path], active);
               const granted = grants.get(path);
-              if (!granted) throw new Error('当前账号无法查看图片。');
+              if (!granted) throw new Error(getFieldDeepTranslator(getLocale())('cachedImageNoAccess'));
               downloadUrl = granted;
               directUrl = granted;
             }
-            if (!downloadUrl) throw new Error('图片地址不可用。');
+            if (!downloadUrl) throw new Error(getFieldDeepTranslator(getLocale())('cachedImageNoUrl'));
             active.throwIfAborted();
             try { return await fetchFieldImageBlob(downloadUrl, active, !path); }
             catch (error) { active.throwIfAborted(); throw new DirectImageFallback(downloadUrl, String(error)); }

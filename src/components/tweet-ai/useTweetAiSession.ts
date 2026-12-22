@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import {
   fetchTweetAiCapabilities, readPreferredTweetAiModel, rememberTweetAiModel, resolveTweetAiModel, subscribeTweetAiModel,
   type TweetAiAuthScope, type TweetAiCapabilities,
@@ -13,6 +14,9 @@ import {
 } from './autofill-model.ts';
 
 export function useTweetAiSession(options: PanelOptions) {
+  const { t } = useTasksMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const {
     client, scope, capabilitiesOverride, parseOverride, initialTweetUrl, autoOpenKey, disabled,
     defaultExpanded, expandedProp, onExpandedChange, onDraftStateChange, hideHeader, handoffSeed,
@@ -265,7 +269,7 @@ export function useTweetAiSession(options: PanelOptions) {
       })
       .catch(error => {
         if (!active || isAbortError(error)) return;
-        setCapabilitiesError(formatErrorMessage(error, '暂时无法加载 AI 填单配置，请稍后重试。'));
+        setCapabilitiesError(formatErrorMessage(error, tRef.current('aiConfigLoadFailed')));
       })
       .finally(() => {
         if (active) setLoadingCapabilities(false);
@@ -357,11 +361,11 @@ export function useTweetAiSession(options: PanelOptions) {
     setManualImages(prev => {
       const remaining = Math.max(0, MAX_MANUAL_IMAGES - prev.length);
       if (remaining === 0) {
-        setManualImageWarning(`最多可添加 ${MAX_MANUAL_IMAGES} 张品书截图`);
+        setManualImageWarning(t('aiMaxManualImagesNotice', { max: MAX_MANUAL_IMAGES }));
         return prev;
       }
       const accepted = valid.slice(0, remaining);
-      setManualImageWarning(valid.length > remaining ? `已达到上限，最多保留 ${MAX_MANUAL_IMAGES} 张品书截图` : null);
+      setManualImageWarning(valid.length > remaining ? t('aiMaxManualImagesReached', { max: MAX_MANUAL_IMAGES }) : null);
       const created: LocalManualImage[] = accepted.map(file => ({
         id: nextImageIdRef.current++,
         file,
@@ -369,7 +373,7 @@ export function useTweetAiSession(options: PanelOptions) {
       }));
       return [...prev, ...created];
     });
-  }, [trackObjectUrl]);
+  }, [trackObjectUrl, t]);
 
   const removeManualImage = useCallback((id: number) => {
     setManualImageWarning(null);

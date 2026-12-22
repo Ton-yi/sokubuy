@@ -2,6 +2,7 @@ import { useRef, useState, type ClipboardEvent, type RefObject } from 'react';
 import { Upload } from 'lucide-react';
 import { classifyDrag, extractClipboardImageFiles, planImageIntake } from '../lib/image-drop-routing.ts';
 import { precompressUploadImage, type UploadImageOptions } from '../lib/upload-image.ts';
+import { mapsFormatImageIntakeNotice, useMapsMessages } from '../i18n/maps.ts';
 import './image-upload.css';
 
 type BaseProps = {
@@ -53,11 +54,14 @@ export default function ImageUpload({
   accept = 'image/*',
   disabled = false,
   chooserRef,
-  dropLabel = '将图片拖到这里，或点击上传',
-  pastePlaceholder = '点击此处，粘贴剪贴板图片',
+  dropLabel,
+  pastePlaceholder,
   className,
   precompress,
 }: ImageUploadProps) {
+  const { locale, t } = useMapsMessages();
+  const resolvedDropLabel = dropLabel ?? t('uploadDropLabel');
+  const resolvedPastePlaceholder = pastePlaceholder ?? t('uploadPastePlaceholder');
   const fallbackChooser = useRef<HTMLInputElement | null>(null);
   const chooser = chooserRef ?? fallbackChooser;
   const inFlight = useRef(false);
@@ -70,16 +74,18 @@ export default function ImageUpload({
 
   async function pick(files: File[]) {
     if (disabled || inFlight.current) return;
-    const plan = planImageIntake(files, { remaining: maxFiles ?? Number.POSITIVE_INFINITY, multiple, capacity, acceptsType, formatHint });
-    onNotice?.(plan.notice);
-    if (!plan.accepted.length) { setNotice(''); setError(plan.notice); return; }
+    const intakeOptions = { remaining: maxFiles ?? Number.POSITIVE_INFINITY, multiple, capacity, acceptsType, formatHint };
+    const plan = planImageIntake(files, intakeOptions);
+    const formattedNotice = mapsFormatImageIntakeNotice(t, locale, files, plan, intakeOptions);
+    onNotice?.(formattedNotice);
+    if (!plan.accepted.length) { setNotice(''); setError(formattedNotice); return; }
     if (precompress) for (const file of plan.accepted) void precompressUploadImage(file, precompress);
     inFlight.current = true;
     setPending(true);
     setError('');
-    setNotice(plan.notice);
+    setNotice(formattedNotice);
     try { await (onFiles ? onFiles(plan.accepted) : onFile?.(plan.accepted[0])); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法读取图片，请重试。'); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('uploadReadError')); }
     finally { inFlight.current = false; setPending(false); }
   }
 
@@ -106,7 +112,7 @@ export default function ImageUpload({
     <button type="button" className="image-upload-drop" data-dragging={dragging && !blocked || undefined} data-full={full || undefined}
       disabled={blocked} onClick={() => chooser.current?.click()}>
       <Upload size={compact ? 18 : 22} aria-hidden="true" />
-      <span>{pending ? '正在读取图片…' : full ? '已达图片上限' : dropLabel}</span>
+      <span>{pending ? t('uploadReading') : full ? t('uploadFull') : resolvedDropLabel}</span>
     </button>
     <input type="file" accept={accept} ref={chooser} hidden disabled={blocked} multiple={multiple || undefined} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? []);
@@ -115,7 +121,7 @@ export default function ImageUpload({
     }} />
     <div className="image-upload-paste">
       <input type="text" value="" onChange={() => {}} onPaste={paste} disabled={blocked} autoComplete="off" inputMode="none"
-        aria-label="粘贴剪贴板图片" placeholder={pastePlaceholder} />
+        aria-label={t('uploadPasteAria')} placeholder={resolvedPastePlaceholder} />
       <span aria-hidden="true">⌘ / Ctrl + V</span>
     </div>
     {error && <p className="image-upload-error" role="alert">{error}</p>}

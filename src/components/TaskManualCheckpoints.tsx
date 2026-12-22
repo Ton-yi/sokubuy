@@ -14,6 +14,7 @@ import { defaultTaskCheckpointStore, type TaskCheckpointStore } from '../lib/tas
 import TaskManualCheckpointsDiff, {
   CheckpointCard, ErrorNote, creatorLabel, downloadCheckpoint,
 } from './TaskManualCheckpointsDiff.tsx';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './field-task-activity-log.css';
 
 export type TaskManualCheckpointsProps = TaskActivityScope & {
@@ -42,6 +43,9 @@ function CheckpointsContent({
   client, userId, teamId, eventId, eventDay, refreshKey, onTask, canManage,
   store = defaultTaskCheckpointStore, initialCheckpoints, initialCurrentTasks,
 }: TaskManualCheckpointsProps) {
+  const { locale, t } = useTasksMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [checkpoints, setCheckpoints] = useState<readonly TaskManualCheckpoint[]>(initialCheckpoints ?? []);
   const [currentTasks, setCurrentTasks] = useState<readonly CheckpointTaskSnapshot[] | null>(initialCurrentTasks ?? null);
   const [selectedId, setSelectedId] = useState<string | null>(initialCheckpoints?.[0]?.checkpointId ?? null);
@@ -104,7 +108,7 @@ function CheckpointsContent({
     setLiveError('');
     void readLive(signal)
       .catch((reason: unknown) => {
-        if (!signal.aborted) setLiveError(errorText(reason, '实时任务暂时无法读取。'));
+        if (!signal.aborted) setLiveError(errorText(reason, tRef.current('cpLiveLoadError')));
       })
       .finally(() => {
         if (!signal.aborted) setLoading(false);
@@ -130,7 +134,7 @@ function CheckpointsContent({
           ? id : rows[0]?.checkpointId ?? null));
       })
       .catch(() => {
-        if (current && seq === listSequence.current) setActionError('本机检查点暂时无法读取，请刷新重试。');
+        if (current && seq === listSequence.current) setActionError(tRef.current('cpLocalLoadError'));
       });
     return () => { current = false; };
   }, [store, userId, teamId, eventId, permissionKnown, effectiveCanManage, refresh, refreshKey]);
@@ -152,7 +156,7 @@ function CheckpointsContent({
     try {
       // Read again so the snapshot holds the tasks as of now, not as of the last refresh.
       const live = await readLive(controller.signal);
-      if (!(canManage ?? live.manager)) throw new Error('当前账号没有保存检查点的权限。');
+      if (!(canManage ?? live.manager)) throw new Error(t('cpNoSavePerm'));
       const saved = await store.save(
         { userId, teamId, eventId },
         createTaskCheckpoint({ teamId, eventId, createdBy: userId, note, tasks: live.tasks }),
@@ -162,9 +166,9 @@ function CheckpointsContent({
       setCheckpoints(rows => [saved, ...rows.filter(row => row.checkpointId !== saved.checkpointId)]);
       setSelectedId(saved.checkpointId);
       setNote('');
-      setFeedback(`检查点已保存，共 ${saved.taskCount} 项任务。`);
+      setFeedback(t('cpSavedToast', { count: saved.taskCount }));
     } catch (reason) {
-      if (!controller.signal.aborted) setActionError(`检查点未保存：${errorText(reason, '请稍后重试。')}`);
+      if (!controller.signal.aborted) setActionError(t('cpSaveFailedPrefix', { reason: errorText(reason, t('cpRetryLater')) }));
     } finally {
       if (!controller.signal.aborted) setSaving(false);
     }
@@ -178,7 +182,7 @@ function CheckpointsContent({
       const removed = await store.remove({ userId, teamId, eventId }, checkpointId);
       setConfirmingId(null);
       if (!removed) {
-        setActionError('未找到该本机检查点，可能已被删除。');
+        setActionError(t('cpNotFoundOnDelete'));
         return;
       }
       listSequence.current += 1;
@@ -189,13 +193,13 @@ function CheckpointsContent({
         return remaining;
       });
       setSelectedId(id => (id === checkpointId ? fallbackId : id));
-      setFeedback('已从本机删除这份检查点，活动任务不受影响。');
+      setFeedback(t('cpDeletedToast'));
       queueMicrotask(() => {
         const target = fallbackId && fallbackId !== IMPORTED_SELECTION ? deleteButtons.current.get(fallbackId) : null;
         (target ?? importBtn.current)?.focus();
       });
     } catch {
-      setActionError('检查点未能删除，请重试。');
+      setActionError(t('cpDeleteFailed'));
     } finally {
       setDeletingId(null);
     }
@@ -215,7 +219,7 @@ function CheckpointsContent({
       setImported({ checkpoint: result.checkpoint, crossEventWarning: result.crossEventWarning, fileName: file.name });
       setSelectedId(IMPORTED_SELECTION);
     } catch {
-      setActionError(`${file.name}：文件无法读取，请重新选择。`);
+      setActionError(t('cpFileReadError', { file: file.name }));
     } finally {
       input.value = '';
     }
@@ -232,38 +236,38 @@ function CheckpointsContent({
   const readClock = readAt ? formatJstTimeParts(readAt).timeText : '';
   const hasRail = effectiveCanManage || checkpoints.length > 0 || imported !== null;
 
-  return <section className="field-activity-log fcp" aria-label="手动检查点" aria-busy={loading || saving}>
+  return <section className="field-activity-log fcp" aria-label={t('falTabCheckpoints')} aria-busy={loading || saving}>
     <div className="fcp-notice" role="note">
-      <span className="fcp-tag" data-tone="info"><Lock size={12} aria-hidden="true" />只读快照</span>
-      <p className="fcp-notice-text">仅用于只读核对，不会回滚或覆盖活动任务</p>
+      <span className="fcp-tag" data-tone="info"><Lock size={12} aria-hidden="true" />{t('cpReadonlySnapshotBadge')}</span>
+      <p className="fcp-notice-text">{t('cpReadonlyHint')}</p>
     </div>
 
     <div className="fcp-toolbar">
       <p className="fcp-live" role="status">
         {loading
-          ? <><LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />正在读取实时任务…</>
+          ? <><LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />{t('cpLoadingLiveTasks')}</>
           : <><Clock3 size={14} aria-hidden="true" />
-            {currentTasks ? `实时任务 ${currentTasks.length} 项${readClock ? ` · ${readClock}（JST）` : ''}` : '实时任务尚未读取'}</>}
+            {currentTasks ? t('cpLiveTaskMeta', { count: currentTasks.length, clock: readClock ? t('cpLiveClockSuffix', { clock: readClock }) : '' }) : t('cpLiveNotLoaded')}</>}
       </p>
       <div className="fcp-toolbar-actions">
         <input ref={fileInput} type="file" accept="application/json,.json" className="fcp-file" hidden tabIndex={-1}
-          aria-label="选择检查点 JSON 文件" onChange={event => void importFile(event)} />
+          aria-label={t('cpPickJsonFileAria')} onChange={event => void importFile(event)} />
         <button ref={importBtn} type="button" className="fcp-btn" onClick={() => fileInput.current?.click()}>
-          <Upload size={14} aria-hidden="true" />导入 JSON 比对
+          <Upload size={14} aria-hidden="true" />{t('cpImportJsonBtn')}
         </button>
         <button type="button" className="fcp-btn" disabled={loading || saving} onClick={() => setRefresh(value => value + 1)}>
-          <RotateCw size={14} aria-hidden="true" className={loading ? 'fal-spinner' : undefined} />刷新实时状态
+          <RotateCw size={14} aria-hidden="true" className={loading ? 'fal-spinner' : undefined} />{t('cpRefreshLiveBtn')}
         </button>
       </div>
     </div>
 
-    {liveError && <ErrorNote text={currentTasks && readClock ? `${liveError}（下方仍为 ${readClock} 读取的任务）` : liveError}>
+    {liveError && <ErrorNote text={currentTasks && readClock ? t('cpLiveErrorWithStale', { error: liveError, clock: readClock }) : liveError}>
       <button type="button" className="fal-retry" onClick={() => setRefresh(value => value + 1)}>
-        <RotateCw size={13} aria-hidden="true" />重试
+        <RotateCw size={13} aria-hidden="true" />{t('commonRetry')}
       </button>
     </ErrorNote>}
     {actionError && <ErrorNote text={actionError}>
-      <button type="button" className="fal-retry" onClick={() => setActionError('')}><X size={13} aria-hidden="true" />关闭</button>
+      <button type="button" className="fal-retry" onClick={() => setActionError('')}><X size={13} aria-hidden="true" />{t('commonClose')}</button>
     </ErrorNote>}
     {feedback && <p className="fcp-callout" role="status" data-tone="ok">
       <Check size={14} aria-hidden="true" className="fcp-callout-icon" /><span>{feedback}</span>
@@ -272,44 +276,44 @@ function CheckpointsContent({
     <div className="fcp-layout" data-single={!hasRail || undefined}>
       {hasRail && <div className="fcp-rail">
         {effectiveCanManage && <form className="fcp-save" onSubmit={event => void saveCheckpoint(event)}>
-          <label className="fcp-save-label" htmlFor={noteInputId}>检查点备注<span>可留空</span></label>
+          <label className="fcp-save-label" htmlFor={noteInputId}>{t('cpNoteLabel')}<span>{t('commonOptionalBlank')}</span></label>
           <input id={noteInputId} type="text" className="fcp-input" value={note} maxLength={MAX_CHECKPOINT_NOTE_LENGTH}
-            placeholder="如：截单锁定前、1日目出发前" autoComplete="off" disabled={saving} onChange={event => setNote(event.target.value)} />
+            placeholder={t('cpNotePlaceholder')} autoComplete="off" disabled={saving} onChange={event => setNote(event.target.value)} />
           <button type="submit" className="fcp-btn fcp-btn--primary" disabled={saving || loading}>
             {saving ? <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" /> : <Bookmark size={14} aria-hidden="true" />}
-            保存当前检查点
+            {t('cpSaveCurrentBtn')}
           </button>
         </form>}
         <div className="fcp-rail-head">
-          <span className="fcp-rail-title">本机检查点</span>
+          <span className="fcp-rail-title">{t('cpLocalListHeading')}</span>
           <span className="fcp-rail-count">{checkpoints.length}</span>
-          <span className="fcp-rail-hint">仅存于此浏览器</span>
+          <span className="fcp-rail-hint">{t('cpBrowserOnlyHint')}</span>
         </div>
-        {(imported || checkpoints.length > 0) && <ul className="fcp-list" aria-label="检查点列表">
+        {(imported || checkpoints.length > 0) && <ul className="fcp-list" aria-label={t('cpListAria')}>
           {imported && <CheckpointCard checkpoint={imported.checkpoint} active={selectedId === IMPORTED_SELECTION}
-            badge="外部导入 · 临时只读" warning={imported.crossEventWarning}
-            meta={`${imported.checkpoint.taskCount} 项任务 · ${imported.fileName}`} onSelect={() => setSelectedId(IMPORTED_SELECTION)}>
-            <button type="button" className="fcp-link" onClick={clearImport}><X size={13} aria-hidden="true" />清除导入</button>
+            badge={t('cpImportedBadge')} warning={imported.crossEventWarning}
+            meta={t('cpImportedMeta', { count: imported.checkpoint.taskCount, file: imported.fileName })} onSelect={() => setSelectedId(IMPORTED_SELECTION)}>
+            <button type="button" className="fcp-link" onClick={clearImport}><X size={13} aria-hidden="true" />{t('cpClearImported')}</button>
           </CheckpointCard>}
           {checkpoints.map(checkpoint => {
             const id = checkpoint.checkpointId;
             return <CheckpointCard key={id} checkpoint={checkpoint} active={selectedId === id}
-              meta={`${checkpoint.taskCount} 项任务 · ${creatorLabel(checkpoint.createdBy, userId)}`} onSelect={() => setSelectedId(id)}>
+              meta={t('cpCardMeta', { count: checkpoint.taskCount, creator: creatorLabel(checkpoint.createdBy, userId, locale) })} onSelect={() => setSelectedId(id)}>
               {effectiveCanManage && confirmingId === id ? <>
-                <span className="fcp-confirm-text">仅删除本机这一份</span>
+                <span className="fcp-confirm-text">{t('cpDeleteLocalOnlyHint')}</span>
                 <button type="button" className="fcp-link" data-tone="danger" disabled={deletingId === id}
-                  onClick={() => void deleteCheckpoint(id)}>确认删除</button>
+                  onClick={() => void deleteCheckpoint(id)}>{t('commonConfirmDelete')}</button>
                 <button type="button" className="fcp-link" autoFocus disabled={deletingId === id} onClick={() => {
                   setConfirmingId(null);
                   queueMicrotask(() => deleteButtons.current.get(id)?.focus());
-                }}>取消</button>
+                }}>{t('commonCancel')}</button>
               </> : <>
                 <button type="button" className="fcp-link" onClick={() => downloadCheckpoint(checkpoint)}>
-                  <Download size={13} aria-hidden="true" />导出 JSON
+                  <Download size={13} aria-hidden="true" />{t('cpExportJsonBtn')}
                 </button>
                 {effectiveCanManage && <button ref={el => { if (el) deleteButtons.current.set(id, el); else deleteButtons.current.delete(id); }}
                   type="button" className="fcp-link fcp-link--end" disabled={Boolean(deletingId)} onClick={() => setConfirmingId(id)}>
-                  <Trash2 size={13} aria-hidden="true" />删除
+                  <Trash2 size={13} aria-hidden="true" />{t('commonDelete')}
                 </button>}
               </>}
             </CheckpointCard>;
@@ -324,8 +328,8 @@ function CheckpointsContent({
           <span className="fal-empty-icon" aria-hidden="true">{baseline && loading
             ? <LoaderCircle size={20} className="fal-spinner" /> : <Inbox size={20} />}</span>
           <p className="fal-empty-text">{baseline
-            ? loading ? '读取实时任务后显示比对结果。' : '实时任务尚未读取，暂时无法比对。'
-            : effectiveCanManage ? '尚无检查点。保存一份后，可随时核对之后的任务变动。' : '尚无检查点。可导入已有的检查点 JSON 进行比对。'}</p>
+            ? loading ? t('cpWaitingLiveForDiff') : t('cpLiveUnavailableForDiff')
+            : effectiveCanManage ? t('cpEmptyManageHint') : t('cpEmptyViewerHint')}</p>
         </div>}
       </div>
     </div>

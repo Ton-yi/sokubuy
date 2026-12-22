@@ -12,6 +12,7 @@ import {
   type AppearanceTheme,
 } from '../lib/appearance.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
+import { useLocale, type SupportedLocale } from '../i18n/index.ts';
 import { Button } from './Button.tsx';
 import { cn } from './cn.ts';
 import { Popover, PopoverContent, PopoverTrigger } from './Popover.tsx';
@@ -51,6 +52,41 @@ function SwatchDot({ theme, size = 'sm' }: { theme: AppearanceTheme; size?: 'sm'
   );
 }
 
+const APPEARANCE_THEME_JA: Record<AppearanceTheme, { readonly label: string; readonly note: string }> = {
+  pine: { label: '松葉', note: '標準 · アイコンの松葉色に合わせた緑' },
+  sky: { label: '空色', note: '爽やかで現代的な和の青' },
+  terracotta: { label: 'テラコッタ', note: '備前焼と和紙の温かみのある色' },
+  indigo: { label: '藍', note: '藍染めの落ち着いた職人の藍' },
+};
+
+const APPEARANCE_MODE_JA: Record<AppearanceMode, { readonly label: string; readonly shortLabel: string }> = {
+  light: { label: 'ライト', shortLabel: 'ライト' },
+  dark: { label: 'ダーク', shortLabel: 'ダーク' },
+  system: { label: '端末に合わせる', shortLabel: '自動' },
+};
+
+const APPEARANCE_SCENE_JA: Record<AppearanceScene, { readonly label: string; readonly context: string }> = {
+  crisp: { label: 'クリア＆精密', context: 'ワークスペース標準' },
+  expressive: { label: 'ソフト＆表現', context: 'スマホ現場標準' },
+};
+
+function getThemeCopy(theme: AppearanceTheme, locale: SupportedLocale) {
+  return locale === 'ja' ? APPEARANCE_THEME_JA[theme] : APPEARANCE_THEME_META[theme];
+}
+
+function getModeCopy(mode: AppearanceMode, locale: SupportedLocale) {
+  return locale === 'ja' ? APPEARANCE_MODE_JA[mode] : APPEARANCE_MODE_META[mode];
+}
+
+function getSceneCopy(scene: AppearanceScene, locale: SupportedLocale) {
+  const base = APPEARANCE_SCENE_META[scene];
+  if (locale !== 'ja') {
+    return { label: base.label, title: `${base.context}：风格 ${base.code}（${base.english}）` };
+  }
+  const ja = APPEARANCE_SCENE_JA[scene];
+  return { label: ja.label, title: `${ja.context}：スタイル ${base.code}（${base.english}）` };
+}
+
 function AppearanceControls({
   sceneOverride,
   showSceneInfo,
@@ -58,32 +94,34 @@ function AppearanceControls({
   sceneOverride?: AppearanceScene;
   showSceneInfo: boolean;
 }) {
+  const { locale } = useLocale();
+  const isJa = locale === 'ja';
   const { theme, mode, resolvedMode, scene, setTheme, setMode } = useAppearance();
   const activeScene = sceneOverride ?? scene;
-  const sceneMeta = APPEARANCE_SCENE_META[activeScene];
+  const sceneCopy = getSceneCopy(activeScene, locale);
 
   return (
     <div className="flex flex-col gap-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
           <Palette size={14} className="text-accent" aria-hidden="true" />
-          <span>外观偏好</span>
+          <span>{isJa ? '外観設定' : '外观偏好'}</span>
         </div>
         {showSceneInfo && (
           <span
             className="inline-flex items-center gap-1 rounded-ui-pill bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-fg"
-            title={`${sceneMeta.context}：风格 ${sceneMeta.code}（${sceneMeta.english}）`}
+            title={sceneCopy.title}
           >
-            {sceneMeta.label}
+            {sceneCopy.label}
           </span>
         )}
       </div>
 
       {/* 4 Dynamic OKLCH Themes (Base UI RadioGroup for full keyboard roving tabindex) */}
       <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-medium text-ink-muted">动态主题色</span>
+        <span className="text-[11px] font-medium text-ink-muted">{isJa ? 'テーマカラー' : '动态主题色'}</span>
         <RadioGroup<AppearanceTheme>
-          aria-label="动态主题色"
+          aria-label={isJa ? 'テーマカラー' : '动态主题色'}
           value={theme}
           onValueChange={next => {
             if (isAppearanceTheme(next)) setTheme(next);
@@ -91,7 +129,7 @@ function AppearanceControls({
           className="grid grid-cols-2 gap-1.5"
         >
           {APPEARANCE_THEMES.map(option => {
-            const meta = APPEARANCE_THEME_META[option];
+            const meta = getThemeCopy(option, locale);
             return (
               <Radio.Root<AppearanceTheme>
                 key={option}
@@ -119,15 +157,17 @@ function AppearanceControls({
       {/* Light / Dark / System Mode */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="font-medium text-ink-muted">色彩模式</span>
+          <span className="font-medium text-ink-muted">{isJa ? 'カラーモード' : '色彩模式'}</span>
           <span className="text-ink-subtle">
             {mode === 'system'
-              ? `系统（当前${resolvedMode === 'dark' ? '深色' : '浅色'}）`
-              : APPEARANCE_MODE_META[mode].label}
+              ? (isJa
+                ? `端末に合わせる（現在：${resolvedMode === 'dark' ? 'ダーク' : 'ライト'}）`
+                : `系统（当前${resolvedMode === 'dark' ? '深色' : '浅色'}）`)
+              : getModeCopy(mode, locale).label}
           </span>
         </div>
         <SegmentedControl<AppearanceMode>
-          aria-label="色彩模式"
+          aria-label={isJa ? 'カラーモード' : '色彩模式'}
           value={mode}
           onValueChange={setMode}
           size="sm"
@@ -135,16 +175,18 @@ function AppearanceControls({
           scene={sceneOverride}
         >
           {(['light', 'dark', 'system'] as const).map(option => (
-            <SegmentedControlItem key={option} value={option}>
+            <SegmentedControlItem key={option} value={option} aria-label={getModeCopy(option, locale).label}>
               <ModeIcon mode={option} />
-              <span>{APPEARANCE_MODE_META[option].shortLabel}</span>
+              <span>{getModeCopy(option, locale).shortLabel}</span>
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
       </div>
 
       <p className="text-[11px] leading-relaxed text-ink-subtle">
-        仅保存在本机浏览器，不影响团队成员与云端记录。
+        {isJa
+          ? 'この端末のブラウザにのみ保存され、チームメンバーやクラウドの記録には影響しません。'
+          : '仅保存在本机浏览器，不影响团队成员与云端记录。'}
       </p>
     </div>
   );
@@ -159,16 +201,18 @@ export function AppearanceSwitcher({
   align = 'end',
   className,
 }: AppearanceSwitcherProps) {
+  const { locale } = useLocale();
+  const isJa = locale === 'ja';
   const { theme, mode } = useAppearance();
-  const themeMeta = APPEARANCE_THEME_META[theme];
-  const modeMeta = APPEARANCE_MODE_META[mode];
+  const themeMeta = getThemeCopy(theme, locale);
+  const modeMeta = getModeCopy(mode, locale);
 
   if (variant === 'panel') {
     return (
       <section
         data-ui-root=""
         data-ui-scene={scene}
-        aria-label="外观偏好设置"
+        aria-label={isJa ? '外観設定' : '外观偏好设置'}
         className={cn('ui-card p-4 text-ink', className)}
       >
         <AppearanceControls sceneOverride={scene} showSceneInfo={showSceneInfo} />
@@ -184,7 +228,7 @@ export function AppearanceSwitcher({
             variant="secondary"
             size={compact ? 'icon' : 'sm'}
             scene={scene}
-            aria-label={`外观偏好：${themeMeta.label} · ${modeMeta.label}`}
+            aria-label={isJa ? `外観設定：${themeMeta.label} · ${modeMeta.label}` : `外观偏好：${themeMeta.label} · ${modeMeta.label}`}
             className={cn(compact ? 'size-8' : 'gap-2 pr-2', className)}
           />
         }

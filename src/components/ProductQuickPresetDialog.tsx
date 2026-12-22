@@ -21,9 +21,6 @@ import {
   PRODUCT_QUICK_PRESET_MAX_COUNT,
   PRODUCT_QUICK_PRESET_MAX_FILL_LENGTH,
   PRODUCT_QUICK_PRESET_MAX_SHORT_BYTES,
-  PRODUCT_QUICK_PRESET_MODE_HINTS,
-  PRODUCT_QUICK_PRESET_MODE_LABELS,
-  PRODUCT_QUICK_PRESET_MODE_SHORT_LABELS,
   PRODUCT_QUICK_PRESET_MODES,
   TeamProductQuickPresetAccessError,
   TeamProductQuickPresetConflictError,
@@ -51,6 +48,7 @@ import {
   SegmentedControlItem,
 } from '../ui/index.ts';
 import type { ProductQuickPresetDialogProps, ProductQuickPresetScene } from './product-quick-preset-types.ts';
+import { tasksPresetModeLabels, useTasksMessages } from '../i18n/tasks.ts';
 import './product-quick-presets.css';
 
 type Mode = ProductQuickPresetApplyMode;
@@ -76,8 +74,6 @@ type EditorDraft = PresetFields & {
 type DropTarget = { key: string; position: 'before' | 'after' };
 
 type PresetSource = { presets: readonly ProductQuickPreset[]; revision: number };
-
-const DEFAULT_SAMPLE_NAME = '新刊套装';
 
 let rowKeySeq = 0;
 function nextRowKey(): string {
@@ -124,16 +120,18 @@ function applyEditorToRows(rows: readonly DraftRow[], editor: EditorDraft, field
 const EDGE_SPACE_RE = /^(\s*)([\s\S]*?)(\s*)$/u;
 
 function SpaceCue({ count }: { count: number }) {
+  const { t } = useTasksMessages();
   return (
-    <span className="pq-space-cue" role="img" aria-label={`${count} 个空格`} title="空格">
+    <span className="pq-space-cue" role="img" aria-label={t('pqpSpacesCount', { count })} title={t('pqpSpaceSingle')}>
       {'␣'.repeat(count)}
     </span>
   );
 }
 
 /** Renders text with leading / trailing whitespace made visible. */
-function VisibleText({ text, emptyLabel = '（空）' }: { text: string; emptyLabel?: string }) {
-  if (!text) return <span className="pq-text-empty">{emptyLabel}</span>;
+function VisibleText({ text, emptyLabel }: { text: string; emptyLabel?: string }) {
+  const { t } = useTasksMessages();
+  if (!text) return <span className="pq-text-empty">{emptyLabel ?? t('commonEmpty')}</span>;
   const match = EDGE_SPACE_RE.exec(text);
   const lead = match?.[1] ?? '';
   const core = match?.[2] ?? text;
@@ -188,14 +186,16 @@ function PresetEditor({
   shortInputRef,
   fillInputRef,
 }: PresetEditorProps) {
+  const { locale, t } = useTasksMessages();
+  const modeLabels = useMemo(() => tasksPresetModeLabels(locale), [locale]);
   const shortCheck = validateProductQuickPresetShortLabel(draft.shortLabel);
   const fillCheck = validateProductQuickPresetFillText(draft.fillText, draft.applyMode);
   const shortError = !shortCheck.ok && (draft.showErrors || draft.shortLabel.length > 0) ? shortCheck.error : null;
   const fillError = !fillCheck.ok && (draft.showErrors || draft.fillText.length > 0) ? fillCheck.error : null;
   const fillLength = [...draft.fillText].length;
   const shortBadge = shortCheck.ok && shortCheck.isSingleEmoji
-    ? '单 Emoji ✓'
-    : `${shortCheck.bytes}/${PRODUCT_QUICK_PRESET_MAX_SHORT_BYTES} 字节`;
+    ? t('pqpSingleEmojiOk')
+    : t('pqpByteMeter', { bytes: shortCheck.bytes, max: PRODUCT_QUICK_PRESET_MAX_SHORT_BYTES });
   const shortBadgeState = shortError ? 'error' : shortCheck.ok ? 'ok' : 'idle';
   const effectiveFill = fillCheck.ok ? fillCheck.value : '';
   const preview = effectiveFill
@@ -245,11 +245,11 @@ function PresetEditor({
       <div className="pq-editor__head">
         <span className="pq-editor__title" id={ids.title}>
           <Sparkles size={14} aria-hidden="true" />
-          {draft.isNew ? '新增词条' : '编辑词条'}
+          {draft.isNew ? t('pqpAddPresetTitle') : t('pqpEditPresetTitle')}
         </span>
         <span className="pq-editor__pill-preview" aria-hidden="true">
           <PresetPill
-            shortLabel={pillLabel || '标签'}
+            shortLabel={pillLabel || t('pqpLabelPreviewFallback')}
             applyMode={draft.applyMode}
             placeholder={!pillLabel}
           />
@@ -259,7 +259,7 @@ function PresetEditor({
       <div className="pq-editor__grid">
         <div className="pq-field" data-invalid={shortError ? '' : undefined}>
           <div className="pq-field__label-row">
-            <label className="pq-field__label" htmlFor={ids.short}>按钮短标签</label>
+            <label className="pq-field__label" htmlFor={ids.short}>{t('pqpShortLabelField')}</label>
             <span className="pq-field__badge" data-state={shortBadgeState} aria-live="polite">
               {shortBadge}
             </span>
@@ -274,20 +274,20 @@ function PresetEditor({
             autoComplete="off"
             spellCheck={false}
             enterKeyHint="done"
-            placeholder="如 新作、特典、🎁"
+            placeholder={t('pqpShortLabelPlaceholder')}
             disabled={disabled}
             aria-invalid={shortError ? true : undefined}
             aria-describedby={ids.shortHelp}
             onChange={event => onPatch({ shortLabel: event.target.value })}
           />
           <p className="pq-field__help" id={ids.shortHelp} data-error={shortError ? '' : undefined}>
-            {shortError ?? '限 6 字节：最多 2 个汉字、6 个半角字符或 1 个 Emoji。'}
+            {shortError ?? t('pqpShortLabelHint')}
           </p>
         </div>
 
         <div className="pq-field" data-invalid={fillError ? '' : undefined}>
           <div className="pq-field__label-row">
-            <label className="pq-field__label" htmlFor={ids.fill}>填入文本</label>
+            <label className="pq-field__label" htmlFor={ids.fill}>{t('pqpFillTextField')}</label>
             <span
               className="pq-field__badge"
               data-state={fillLength > PRODUCT_QUICK_PRESET_MAX_FILL_LENGTH ? 'error' : 'idle'}
@@ -305,7 +305,7 @@ function PresetEditor({
             autoComplete="off"
             spellCheck={false}
             enterKeyHint="done"
-            placeholder={isAffixMode ? (draft.applyMode === 'prefix' ? '如「新刊 」' : '如「 特典付」') : '如 新作'}
+            placeholder={isAffixMode ? (draft.applyMode === 'prefix' ? t('pqpFillPrefixPlaceholder') : t('pqpFillSuffixPlaceholder')) : t('pqpFillOverwritePlaceholder')}
             disabled={disabled}
             aria-invalid={fillError ? true : undefined}
             aria-describedby={ids.fillHelp}
@@ -315,16 +315,16 @@ function PresetEditor({
             {fillError ?? (
               isAffixMode
                 ? hasEdgeSpace
-                  ? <>已保留首尾空格：<span className="pq-inline-sample"><VisibleText text={fillCheck.ok ? fillCheck.value : ''} /></span></>
-                  : '前缀／后缀可保留首尾空格，如「新刊 」或「 特典付」。'
-                : '覆写模式会自动去除首尾空格。'
+                  ? <>{t('pqpKeptSpacesPrefix')}<span className="pq-inline-sample"><VisibleText text={fillCheck.ok ? fillCheck.value : ''} /></span></>
+                  : t('pqpSpaceHintAffix')
+                : t('pqpSpaceHintOverwrite')
             )}
           </p>
         </div>
       </div>
 
       <div className="pq-field">
-        <span className="pq-field__label" id={ids.mode}>点击行为</span>
+        <span className="pq-field__label" id={ids.mode}>{t('pqpApplyModeField')}</span>
         <SegmentedControl<Mode>
           value={draft.applyMode}
           onValueChange={value => {
@@ -339,20 +339,20 @@ function PresetEditor({
         >
           {PRODUCT_QUICK_PRESET_MODES.map(mode => (
             <SegmentedControlItem key={mode} value={mode}>
-              {PRODUCT_QUICK_PRESET_MODE_LABELS[mode]}
+              {modeLabels.full[mode]}
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
         <p className="pq-field__help" id={ids.modeHint}>
-          {PRODUCT_QUICK_PRESET_MODE_HINTS[draft.applyMode]}
+          {modeLabels.hint[draft.applyMode]}
         </p>
       </div>
 
       <div className="pq-preset-preview">
         <div className="pq-preset-preview__head">
-          <span className="pq-preset-preview__title">即时行为预览</span>
+          <span className="pq-preset-preview__title">{t('pqpLivePreviewHeading')}</span>
           <label className="pq-preset-preview__sample" htmlFor={ids.sample}>
-            <span>示例商品名</span>
+            <span>{t('pqpSampleFieldLabel')}</span>
             <input
               id={ids.sample}
               className="pq-input pq-input--sample"
@@ -360,42 +360,42 @@ function PresetEditor({
               value={sampleName}
               autoComplete="off"
               spellCheck={false}
-              placeholder="留空即从空白开始"
+              placeholder={t('pqpSamplePlaceholder')}
               disabled={disabled}
               onChange={event => onSampleChange(event.target.value)}
             />
           </label>
         </div>
         {preview ? (
-          <ol className="pq-preview-steps" aria-label="点击效果预览">
+          <ol className="pq-preview-steps" aria-label={t('pqpPreviewResultAria')}>
             <li className="pq-preview-step">
-              <span className="pq-preview-step__label">当前</span>
+              <span className="pq-preview-step__label">{t('pqpPreviewCurrent')}</span>
               <span className="pq-preview-step__value"><VisibleText text={preview.before} /></span>
             </li>
             <li className="pq-preview-step__arrow" aria-hidden="true"><ChevronRight size={14} /></li>
             <li className="pq-preview-step" data-emphasis="">
-              <span className="pq-preview-step__label">点击 1 次</span>
+              <span className="pq-preview-step__label">{t('pqpPreviewFirstClick')}</span>
               <span className="pq-preview-step__value"><VisibleText text={preview.after} /></span>
             </li>
             <li className="pq-preview-step__arrow" aria-hidden="true"><ChevronRight size={14} /></li>
             <li className="pq-preview-step">
-              <span className="pq-preview-step__label">再点撤销</span>
+              <span className="pq-preview-step__label">{t('pqpPreviewSecondClick')}</span>
               <span className="pq-preview-step__value"><VisibleText text={preview.toggledBack} /></span>
             </li>
           </ol>
         ) : (
-          <p className="pq-preset-preview__placeholder">填写有效的填入文本后显示点击效果。</p>
+          <p className="pq-preset-preview__placeholder">{t('pqpPreviewEnterValid')}</p>
         )}
       </div>
 
       <div className="pq-editor__actions">
         <Button type="button" variant="ghost" size="sm" scene={scene} disabled={disabled} onClick={onCancel}>
           <X size={14} aria-hidden="true" />
-          取消
+          {t('commonCancel')}
         </Button>
         <Button type="button" variant="primary" size="sm" scene={scene} disabled={disabled} onClick={onSubmit}>
           <Check size={14} aria-hidden="true" />
-          {draft.isNew ? '添加' : '确定'}
+          {draft.isNew ? t('commonAdd') : t('commonConfirm')}
         </Button>
       </div>
     </div>
@@ -411,10 +411,13 @@ export function ProductQuickPresetDialog({
   onReload,
   scene = 'crisp',
 }: ProductQuickPresetDialogProps) {
+  const { locale, t } = useTasksMessages();
+  const modeLabels = useMemo(() => tasksPresetModeLabels(locale), [locale]);
   const [base, setBase] = useState<PresetSource>(() => ({ presets, revision }));
   const [rows, setRows] = useState<DraftRow[]>(() => rowsFromPresets(presets));
   const [editor, setEditor] = useState<EditorDraft | null>(null);
-  const [sampleName, setSampleName] = useState(DEFAULT_SAMPLE_NAME);
+  const [sampleName, setSampleName] = useState<string | null>(null);
+  const effectiveSampleName = sampleName ?? t('pqpSampleProductName');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -495,7 +498,7 @@ export function ProductQuickPresetDialog({
       return null;
     }
     if (editor.isNew && rows.length >= PRODUCT_QUICK_PRESET_MAX_COUNT) {
-      setSaveError(`最多可设置 ${PRODUCT_QUICK_PRESET_MAX_COUNT} 条快捷词条。`);
+      setSaveError(t('pqpMaxCountError', { max: PRODUCT_QUICK_PRESET_MAX_COUNT }));
       return null;
     }
     const next = applyEditorToRows(rows, editor, {
@@ -505,7 +508,9 @@ export function ProductQuickPresetDialog({
     });
     setRows(next);
     setEditor(null);
-    setAnnouncement(editor.isNew ? `已添加「${checked.shortLabel}」` : `已更新「${checked.shortLabel}」`);
+    setAnnouncement(editor.isNew
+      ? t('pqpAddedToast', { label: checked.shortLabel })
+      : t('pqpUpdatedToast', { label: checked.shortLabel }));
     return next;
   };
 
@@ -538,7 +543,7 @@ export function ProductQuickPresetDialog({
     if (saving) return;
     setRows(current => current.filter(item => item._key !== row._key));
     if (editor?.key === row._key) setEditor(null);
-    setAnnouncement(`已删除「${row.shortLabel}」，保存后生效`);
+    setAnnouncement(t('pqpDeletedToast', { label: row.shortLabel }));
   };
 
   const moveRow = (index: number, delta: -1 | 1) => {
@@ -546,7 +551,7 @@ export function ProductQuickPresetDialog({
     if (saving || target < 0 || target >= rows.length) return;
     const moved = rows[index];
     setRows(reorderPresetList(rows, index, target));
-    if (moved) setAnnouncement(`「${moved.shortLabel}」已移至第 ${target + 1} 位`);
+    if (moved) setAnnouncement(t('pqpMovedToast', { label: moved.shortLabel, pos: target + 1 }));
   };
 
   const restoreDefaults = () => {
@@ -558,20 +563,20 @@ export function ProductQuickPresetDialog({
       fillText: preset.fillText,
       applyMode: preset.applyMode,
     })));
-    setAnnouncement('已恢复默认词条「新作」，保存后生效');
+    setAnnouncement(t('pqpRestoredDefaultToast'));
   };
 
   const discardChanges = () => {
     if (saving) return;
     resetFrom(base);
-    setAnnouncement('已撤销本次修改');
+    setAnnouncement(t('pqpRevertedChangesToast'));
   };
 
   const loadLatest = () => {
     if (saving) return;
     resetFrom(latest);
     setReloaded(null);
-    setAnnouncement('已载入最新词条');
+    setAnnouncement(t('pqpLoadedLatestToast'));
   };
 
   const handleReload = async () => {
@@ -584,10 +589,10 @@ export function ProductQuickPresetDialog({
         setReloaded({ presets: snapshot.presets, revision: snapshot.revision });
         setConflict(false);
       } else {
-        setSaveError('暂时无法刷新最新词条，请稍后重试。');
+        setSaveError(t('pqpRefreshFailedError'));
       }
     } catch (error) {
-      setSaveError(error instanceof Error && error.message ? error.message : '暂时无法刷新最新词条，请稍后重试。');
+      setSaveError(error instanceof Error && error.message ? error.message : t('pqpRefreshFailedError'));
     } finally {
       setReloading(false);
     }
@@ -633,7 +638,7 @@ export function ProductQuickPresetDialog({
     if (to === from) return;
     const moved = rows[from];
     setRows(reorderPresetList(rows, from, to));
-    if (moved) setAnnouncement(`「${moved.shortLabel}」已移至第 ${to + 1} 位`);
+    if (moved) setAnnouncement(t('pqpMovedToast', { label: moved.shortLabel, pos: to + 1 }));
   };
 
   const handleDragEnd = () => {
@@ -647,18 +652,18 @@ export function ProductQuickPresetDialog({
     setSaveError(null);
     const settled = settleEditor();
     if (!settled) {
-      setSaveError('正在编辑的词条尚未通过校验，请修正或取消编辑后再保存。');
+      setSaveError(t('pqpDraftInvalidSaveError'));
       return;
     }
     if (settled.length > PRODUCT_QUICK_PRESET_MAX_COUNT) {
-      setSaveError(`最多可设置 ${PRODUCT_QUICK_PRESET_MAX_COUNT} 条快捷词条。`);
+      setSaveError(t('pqpMaxCountError', { max: PRODUCT_QUICK_PRESET_MAX_COUNT }));
       return;
     }
     const drafts: ProductQuickPresetDraft[] = [];
     for (const [index, row] of settled.entries()) {
       const checked = validateProductQuickPresetDraft(row);
       if (!checked.ok) {
-        setSaveError(`第 ${index + 1} 条「${row.shortLabel}」：${checked.error}`);
+        setSaveError(t('pqpRowErrorPrefix', { index: index + 1, label: row.shortLabel, error: checked.error }));
         return;
       }
       const fields = { shortLabel: checked.shortLabel, fillText: checked.fillText, applyMode: checked.applyMode };
@@ -690,7 +695,7 @@ export function ProductQuickPresetDialog({
       } else if (error instanceof TeamProductQuickPresetAccessError) {
         setSaveError(error.message);
       } else {
-        setSaveError(error instanceof Error && error.message ? error.message : '保存失败，请稍后重试。');
+        setSaveError(error instanceof Error && error.message ? error.message : t('pqpSaveFailedError'));
       }
     }
   };
@@ -708,7 +713,7 @@ export function ProductQuickPresetDialog({
       idBase={`${idBase}-${draft.key}`}
       scene={scene}
       disabled={saving}
-      sampleName={sampleName}
+      sampleName={effectiveSampleName}
       onSampleChange={setSampleName}
       onPatch={patchEditor}
       onSubmit={() => {
@@ -733,12 +738,12 @@ export function ProductQuickPresetDialog({
         scene={scene}
         className="pq-preset-dialog"
         backdropClassName="pq-preset-dialog__backdrop"
-        closeLabel="关闭快捷词条管理"
+        closeLabel={t('pqpCloseDialogAria')}
       >
         <DialogHeader className="pq-preset-dialog__header">
-          <DialogTitle>管理快捷词条</DialogTitle>
+          <DialogTitle>{t('pqpDialogTitle')}</DialogTitle>
           <DialogDescription>
-            团队共享的商品名快捷按钮，录单与现场追加时点击即可填入。修改保存后对全团队生效。
+            {t('pqpDialogDesc')}
           </DialogDescription>
         </DialogHeader>
 
@@ -747,11 +752,11 @@ export function ProductQuickPresetDialog({
             <div className="pq-banner" data-tone="danger" role="alert">
               <AlertTriangle size={16} aria-hidden="true" className="pq-banner__icon" />
               <div className="pq-banner__text">
-                <strong>快捷词条已被其他管理员更新</strong>
+                <strong>{t('pqpConflictTitle')}</strong>
                 <span>
                   {onReload
-                    ? '刷新后可选择载入最新版，或保留当前修改再保存（将覆盖对方的更新）。'
-                    : '请关闭后重新打开以获取最新词条。'}
+                    ? t('pqpConflictWithRefresh')
+                    : t('pqpConflictReopen')}
                 </span>
               </div>
               {onReload && (
@@ -765,7 +770,7 @@ export function ProductQuickPresetDialog({
                   onClick={() => void handleReload()}
                 >
                   <RefreshCw size={14} aria-hidden="true" />
-                  刷新最新词条
+                  {t('pqpRefreshLatestBtn')}
                 </Button>
               )}
             </div>
@@ -775,12 +780,12 @@ export function ProductQuickPresetDialog({
             <div className="pq-banner" data-tone="warn" role="status">
               <AlertTriangle size={16} aria-hidden="true" className="pq-banner__icon" />
               <div className="pq-banner__text">
-                <strong>团队词条已有新版本</strong>
-                <span>当前修改基于旧版本。可载入最新版（放弃本次修改），或继续编辑后保存覆盖。</span>
+                <strong>{t('pqpNewVersionTitle')}</strong>
+                <span>{t('pqpNewVersionDesc')}</span>
               </div>
               <Button type="button" variant="secondary" size="sm" scene={scene} onClick={loadLatest}>
                 <RotateCcw size={14} aria-hidden="true" />
-                载入最新版
+                {t('pqpLoadLatestBtn')}
               </Button>
             </div>
           )}
@@ -794,21 +799,21 @@ export function ProductQuickPresetDialog({
 
           {rows.length === 0 && !creating ? (
             <div className="pq-empty">
-              <p className="pq-empty__title">当前无快捷词条，录单时将隐藏快捷按钮列</p>
-              <p className="pq-empty__hint">管理者仍可通过录单处的「快捷词条」入口重新添加。</p>
+              <p className="pq-empty__title">{t('pqpEmptyTitle')}</p>
+              <p className="pq-empty__hint">{t('pqpEmptyDesc')}</p>
               <div className="pq-empty__actions">
                 <Button type="button" variant="secondary" size="sm" scene={scene} disabled={saving} onClick={restoreDefaults}>
                   <RotateCcw size={14} aria-hidden="true" />
-                  恢复默认「新作」
+                  {t('pqpRestoreDefaultBtn')}
                 </Button>
                 <Button type="button" variant="tonal" size="sm" scene={scene} disabled={saving} onClick={startCreate}>
                   <Plus size={14} aria-hidden="true" />
-                  新增词条
+                  {t('pqpAddPresetTitle')}
                 </Button>
               </div>
             </div>
           ) : (
-            <ul className="pq-list" aria-label="快捷词条列表（可拖动或用上下按钮排序）">
+            <ul className="pq-list" aria-label={t('pqpListAria')}>
               {rows.map((row, index) => {
                 const editing = editor?.key === row._key;
                 const dragging = dragKey === row._key;
@@ -828,7 +833,7 @@ export function ProductQuickPresetDialog({
                   >
                     {editing && editor ? renderEditor(editor) : (
                       <div className="pq-row__main">
-                        <span className="pq-row__grip" aria-hidden="true" title="拖动排序">
+                        <span className="pq-row__grip" aria-hidden="true" title={t('pqpDragReorderTitle')}>
                           <GripVertical size={14} />
                         </span>
                         <span className="pq-row__index" aria-hidden="true">{index + 1}</span>
@@ -836,7 +841,7 @@ export function ProductQuickPresetDialog({
                           <PresetPill shortLabel={row.shortLabel} applyMode={row.applyMode} />
                         </span>
                         <span className="pq-mode-badge" data-mode={row.applyMode}>
-                          {PRODUCT_QUICK_PRESET_MODE_SHORT_LABELS[row.applyMode]}
+                          {modeLabels.short[row.applyMode]}
                         </span>
                         <span className="pq-row__fill" title={row.fillText}>
                           <VisibleText text={row.fillText} />
@@ -845,8 +850,8 @@ export function ProductQuickPresetDialog({
                           <button
                             type="button"
                             className="pq-icon-btn"
-                            aria-label={`上移「${row.shortLabel}」`}
-                            title="上移"
+                            aria-label={t('pqpMoveUpAria', { label: row.shortLabel })}
+                            title={t('pqpMoveUpTitle')}
                             disabled={saving || index === 0}
                             onClick={() => moveRow(index, -1)}
                           >
@@ -855,8 +860,8 @@ export function ProductQuickPresetDialog({
                           <button
                             type="button"
                             className="pq-icon-btn"
-                            aria-label={`下移「${row.shortLabel}」`}
-                            title="下移"
+                            aria-label={t('pqpMoveDownAria', { label: row.shortLabel })}
+                            title={t('pqpMoveDownTitle')}
                             disabled={saving || index === rows.length - 1}
                             onClick={() => moveRow(index, 1)}
                           >
@@ -865,8 +870,8 @@ export function ProductQuickPresetDialog({
                           <button
                             type="button"
                             className="pq-icon-btn"
-                            aria-label={`编辑「${row.shortLabel}」`}
-                            title="编辑"
+                            aria-label={t('pqpEditRowAria', { label: row.shortLabel })}
+                            title={t('commonEdit')}
                             disabled={saving}
                             onClick={() => startEdit(row)}
                           >
@@ -876,8 +881,8 @@ export function ProductQuickPresetDialog({
                             type="button"
                             className="pq-icon-btn"
                             data-tone="danger"
-                            aria-label={`删除「${row.shortLabel}」`}
-                            title="删除"
+                            aria-label={t('pqpDeleteRowAria', { label: row.shortLabel })}
+                            title={t('commonDelete')}
                             disabled={saving}
                             onClick={() => deleteRow(row)}
                           >
@@ -905,12 +910,12 @@ export function ProductQuickPresetDialog({
                 onClick={startCreate}
               >
                 <Plus size={14} aria-hidden="true" />
-                新增词条
+                {t('pqpAddPresetTitle')}
               </Button>
               <span className="pq-list-footer__count" data-limit={atLimit || undefined}>
                 {atLimit
-                  ? `已达上限 ${PRODUCT_QUICK_PRESET_MAX_COUNT} 条`
-                  : `${rows.length}/${PRODUCT_QUICK_PRESET_MAX_COUNT} 条`}
+                  ? t('pqpCountAtLimit', { max: PRODUCT_QUICK_PRESET_MAX_COUNT })
+                  : t('pqpCountMeter', { count: rows.length, max: PRODUCT_QUICK_PRESET_MAX_COUNT })}
               </span>
             </div>
           )}
@@ -920,12 +925,12 @@ export function ProductQuickPresetDialog({
 
         <DialogStickyFooter className="pq-preset-dialog__footer">
           <span className="pq-preset-dialog__status" data-dirty={hasChanges || undefined}>
-            {hasChanges ? '有未保存的修改' : '尚无修改'}
+            {hasChanges ? t('pqpDirtyState') : t('pqpCleanState')}
           </span>
           {isDirty && (
             <Button type="button" variant="ghost" size="sm" scene={scene} disabled={saving} onClick={discardChanges}>
               <RotateCcw size={14} aria-hidden="true" />
-              撤销修改
+              {t('pqpRevertBtn')}
             </Button>
           )}
           <Button
@@ -936,7 +941,7 @@ export function ProductQuickPresetDialog({
             disabled={saving}
             onClick={() => onOpenChange(false)}
           >
-            取消
+            {t('commonCancel')}
           </Button>
           <Button
             type="button"
@@ -947,7 +952,7 @@ export function ProductQuickPresetDialog({
             disabled={saving || !hasChanges || saveBlockedByConflict}
             onClick={() => void handleSave()}
           >
-            保存修改
+            {t('pqpSaveChangesBtn')}
           </Button>
         </DialogStickyFooter>
       </DialogContent>

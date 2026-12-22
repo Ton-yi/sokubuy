@@ -17,6 +17,8 @@ import { canClearRejectedEventAttempt } from '../../lib/event-attempt.ts';
 import { saveWorkspaceSelection, type WorkspaceSelection } from '../../lib/workspace-selection.ts';
 import { activityLocationArguments } from '../../lib/activity-locations.ts';
 import { mapRequestBearer } from '../../lib/map-request-auth.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import { activityCreationPassphraseError, emptyTeamCreateInput } from './environment-helpers.ts';
 
 type Ref<T> = { current: T };
@@ -89,8 +91,9 @@ export function createTeamCreationActions({
 }: TeamCreationContext) {
   async function createTeam(retry?: TeamCreateAttempt) {
     if (!client || !user || busy || mutation.current) return;
+    const t = getWorkspaceTranslator(getLocale());
     if (uncertainTeamAttempt && !retry) {
-      setTeamCreateError('请先核对上次提交的结果，再创建其他团队。');
+      setTeamCreateError(t('teamCreateErrPendingFirst'));
       return;
     }
     const input: TeamCreateInput = retry?.input ?? {
@@ -98,7 +101,7 @@ export function createTeamCreationActions({
       displayName: teamCreateInput.displayName.trim(),
     };
     if (!input.teamName || !input.displayName) {
-      setTeamCreateError('请填写团队名称和你在团队内的显示名。');
+      setTeamCreateError(t('teamCreateErrNeedFields'));
       return;
     }
     const previous = teamCreateAttempt.current;
@@ -112,12 +115,12 @@ export function createTeamCreationActions({
         teamCreateAttempt.current = persisted;
         setUncertainTeamAttempt(persisted);
         setTeamCreateInput(persisted.input);
-        setTeamCreateError('已恢复上次尚未核对的创建进度。请先核对上次内容，再决定是否另建团队。');
+        setTeamCreateError(t('teamCreateErrRestored'));
         return;
       }
       saveTeamAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
     } catch (cause) {
-      setTeamCreateError(cause instanceof Error ? cause.message : '浏览器暂时无法保存创建进度，请允许本站使用会话存储后重试。');
+      setTeamCreateError(cause instanceof Error ? cause.message : t('teamCreateErrStorage'));
       return;
     }
     teamCreateAttempt.current = attempt;
@@ -135,9 +138,9 @@ export function createTeamCreationActions({
       if (!mounted.current || verifiedUserId.current !== attempt.userId || authVersion.current !== authTicket) return;
       try {
         clearTeamAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
-        setTeamCreateMessage(created.duplicate ? '已找到上次建立的团队。' : '团队已建立，进入团队后即可创建活动。');
+        setTeamCreateMessage(created.duplicate ? t('teamCreateMsgDuplicate') : t('teamCreateMsgCreated'));
       } catch {
-        setTeamCreateMessage('团队已建立。浏览器暂时无法清除创建进度，下次进入时可再核对同一次操作。');
+        setTeamCreateMessage(t('teamCreateMsgNoClear'));
       }
       teamCreateAttempt.current = null;
       setUncertainTeamAttempt(null);
@@ -145,7 +148,7 @@ export function createTeamCreationActions({
       setTeamCreateOpen(false);
       retainedSelection.current = { userId: attempt.userId, value: { teamId: created.teamId, eventId: null } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, attempt.userId, retainedSelection.current.value); }
-      catch { setSelectionMessage('已选中新团队，但浏览器未能保存选择，下次打开页面时请重新选择。'); }
+      catch { setSelectionMessage(t('envMsgTeamSelectedNoSave')); }
       reloadWorkspace();
       onOpenWorkspace({ teamId: created.teamId, eventId: null });
     } catch (cause) {
@@ -159,7 +162,7 @@ export function createTeamCreationActions({
         } else {
           setUncertainTeamAttempt(attempt);
         }
-        setTeamCreateError(cause instanceof Error ? cause.message : '连接中断，创建结果尚未确认。请重试上次内容以核对结果。');
+        setTeamCreateError(cause instanceof Error ? cause.message : t('teamCreateErrNetwork'));
       }
     } finally {
       mutation.current = false;
@@ -170,6 +173,7 @@ export function createTeamCreationActions({
   async function recoverLegacyWorkspace(attempt: LegacyWorkspaceAttempt) {
     if (!client || !user || busy || mutation.current || cloudConfig.status !== 'configured') return;
     if (attempt.userId !== user.id) return;
+    const t = getWorkspaceTranslator(getLocale());
     let passphrase: string | null = null;
     if (attempt.input.configurePassphrase && legacyRecoveryPassphrase.trim()) {
       passphrase = legacyRecoveryPassphrase.trim();
@@ -186,7 +190,7 @@ export function createTeamCreationActions({
           clearLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
           setLegacyWorkspaceAttempt(null);
           setLegacyRecoveryPassphrase('');
-          setTeamCreateMessage('上次旧版创建对应的活动已被删除，已清理待恢复记录。');
+          setTeamCreateMessage(t('legacyMsgDeleted'));
           return;
         }
         if (canClearRejectedEventAttempt(true, result.status, result.error.code)) {
@@ -195,12 +199,12 @@ export function createTeamCreationActions({
           setLegacyRecoveryPassphrase('');
         }
         const passphraseError = attempt.input.configurePassphrase ? activityCreationPassphraseError(result.error) : undefined;
-        setLegacyRecoveryError(passphraseError ?? '暂未能确认旧版创建结果，请稍后重试或查看已有团队列表。');
+        setLegacyRecoveryError(passphraseError ?? t('legacyErrUnconfirmedList'));
         return;
       }
       const value = result.data as { teamId?: unknown; eventId?: unknown; duplicate?: unknown } | null;
       if (!value || typeof value.teamId !== 'string' || typeof value.eventId !== 'string' || typeof value.duplicate !== 'boolean') {
-        setLegacyRecoveryError('暂未能确认旧版创建结果，请稍后重试。');
+        setLegacyRecoveryError(t('legacyErrUnconfirmed'));
         return;
       }
       if (attempt.input.priorityMode && attempt.input.priorityMode !== 'three_tier') {
@@ -208,7 +212,7 @@ export function createTeamCreationActions({
           await updateEventPriorityMode(client, { teamId: value.teamId, eventId: value.eventId, userId: attempt.userId }, attempt.input.priorityMode, new AbortController().signal, attempt.id);
         } catch {
           if (mounted.current && verifiedUserId.current === attempt.userId && authVersion.current === authTicket) {
-            setLegacyRecoveryError('旧版团队与活动已核对完成，但优先级模式尚未确认，可点击核对以重试。');
+            setLegacyRecoveryError(t('legacyErrPriorityUnconfirmed'));
           }
           return;
         }
@@ -217,15 +221,15 @@ export function createTeamCreationActions({
       clearLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
       setLegacyWorkspaceAttempt(null);
       setLegacyRecoveryPassphrase('');
-      setTeamCreateMessage(value.duplicate ? '已核对并恢复升级前的团队与活动。' : '已补齐完成升级前的团队与活动创建。');
+      setTeamCreateMessage(value.duplicate ? t('legacyMsgRestored') : t('legacyMsgCompleted'));
       retainedSelection.current = { userId: attempt.userId, value: { teamId: value.teamId, eventId: value.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, attempt.userId, retainedSelection.current.value); }
-      catch { setSelectionMessage('已选中恢复的活动，但浏览器未能保存选择。'); }
+      catch { setSelectionMessage(t('legacyMsgSelectNoSave')); }
       reloadWorkspace();
       onOpenWorkspace({ teamId: value.teamId, eventId: value.eventId });
     } catch {
       if (mounted.current && verifiedUserId.current === attempt.userId && authVersion.current === authTicket) {
-        setLegacyRecoveryError('网络波动，暂未能核对旧版创建结果，请重试。');
+        setLegacyRecoveryError(t('legacyErrNetwork'));
       }
     } finally {
       mutation.current = false;

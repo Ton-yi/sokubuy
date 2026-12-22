@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { useAiCrossDayBooth } from './useAiCrossDayBooth.ts';
 import { normalizeBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import type { TweetAiBoothMatch, TweetAiCropBox } from '../../lib/tweet-ai-autofill.ts';
@@ -12,6 +13,7 @@ import type { TweetAiSession } from './useTweetAiSession.ts';
 import type { TweetAiRecognition } from './useTweetAiRecognition.ts';
 
 export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSession, runCropForProduct: TweetAiRecognition['runCropForProduct']) {
+  const { locale, t } = useTasksMessages();
   const {
     boothContext, mode, allowCatalogImageUpload, catalogUploadDisabledReason, hideReferencePrice,
     hideBoothNotice, disabled, onApply,
@@ -319,19 +321,19 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
         const trimmedName = row.name.trim();
         if (!trimmedName && !options.requireTaskProducts && selectedProductRows.length === 1) continue;
         if (!trimmedName) {
-          setApplyError(`请为第 ${idx + 1} 项已勾选商品填写商品名称，或取消勾选空白行。`);
+          setApplyError(t('aiCheckedRowNameRequired', { index: idx + 1 }));
           return;
         }
-        const parsedQty = parseQuantityInputStrict(row.quantityText);
+        const parsedQty = parseQuantityInputStrict(row.quantityText, locale);
         if (!parsedQty.ok) {
-          setApplyError(`第 ${idx + 1} 项商品「${trimmedName}」：${parsedQty.error}`);
+          setApplyError(t('aiProductRowFieldError', { index: idx + 1, name: trimmedName, error: parsedQty.error }));
           return;
         }
         let parsedPriceMinor: number | null = null;
         if (!hideReferencePrice) {
-          const parsedPrice = parsePriceMinorInputStrict(row.priceText);
+          const parsedPrice = parsePriceMinorInputStrict(row.priceText, locale);
           if (!parsedPrice.ok) {
-            setApplyError(`第 ${idx + 1} 项商品「${trimmedName}」：${parsedPrice.error}`);
+            setApplyError(t('aiProductRowFieldError', { index: idx + 1, name: trimmedName, error: parsedPrice.error }));
             return;
           }
           parsedPriceMinor = parsedPrice.value;
@@ -350,7 +352,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     const trimmedUrl = draftBoothInfoUrl.trim();
     const normalizedBoothUrl = trimmedUrl ? normalizeBoothInfoUrl(trimmedUrl) : null;
     if (trimmedUrl && !normalizedBoothUrl) {
-      setApplyError('摊位信息链接格式无效，请修正或清空后再带入。');
+      setApplyError(t('aiInvalidBoothUrl'));
       return;
     }
 
@@ -382,7 +384,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
       await onApply(payload);
       setExpandedState(false);
     } catch (error) {
-      setApplyError(formatErrorMessage(error, '带入表单失败，请稍后重试。'));
+      setApplyError(formatErrorMessage(error, t('aiApplyFormFailed')));
     } finally {
       setApplying(false);
     }

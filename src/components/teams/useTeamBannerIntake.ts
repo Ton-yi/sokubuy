@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import { decodeEventBannerSource, type DecodedEventBannerSource } from '../../lib/event-banner.ts';
 import { describeTeamEditorError } from '../../lib/team-editor-flow.ts';
 
@@ -31,8 +33,9 @@ export function useTeamBannerIntake(): TeamBannerIntake {
   }, []);
 
   async function pick(file: File) {
-    if (!BANNER_TYPES.has(file.type)) { setError('请选择 JPG、PNG 或 WebP 格式的图片。'); return; }
-    if (file.size > BANNER_SOURCE_MAX_BYTES) { setError('图片超过 25 MB，请先压缩或更换图片。'); return; }
+    const t = getWorkspaceTranslator(getLocale());
+    if (!BANNER_TYPES.has(file.type)) { setError(t('bannerErrType')); return; }
+    if (file.size > BANNER_SOURCE_MAX_BYTES) { setError(t('bannerErrTooLarge')); return; }
     const id = ++ticket.current;
     setDecoding(true); setError('');
     try {
@@ -40,7 +43,7 @@ export function useTeamBannerIntake(): TeamBannerIntake {
       if (id !== ticket.current) { source.release(); return; }
       setCrop({ mode: 'new', source });
     } catch (cause) {
-      if (id === ticket.current) setError(describeTeamEditorError(cause, '无法读取所选图片。'));
+      if (id === ticket.current) setError(describeTeamEditorError(cause, t('bannerErrRead')));
     } finally {
       if (id === ticket.current) setDecoding(false);
     }

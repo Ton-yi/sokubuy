@@ -7,6 +7,7 @@ import {
   type ActivityFolderAssignMode,
   type ActivityFolderTreeNode,
 } from '../../lib/activity-folder-domain.ts';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/index.ts';
 import { FolderIcon } from './FolderIcon.tsx';
 import './folder-multi-assign.css';
@@ -49,6 +50,7 @@ export function FolderMultiAssignMenu({
   onAssignFolders,
   onCreateFolder,
 }: FolderMultiAssignMenuProps) {
+  const { t, locale } = useWorkspaceMessages();
   const [open, setOpen] = useState(false);
   const isBatch = targetEventIds.length > 1;
   const targets = useMemo(() => [...targetEventIds], [targetEventIds]);
@@ -58,10 +60,10 @@ export function FolderMultiAssignMenu({
   );
 
   const counterLabel = !isBatch
-    ? `已选 ${summary.maxAssignedFolders} / ${maxFoldersPerEvent}`
+    ? t('folderMultiCountSingle', { count: summary.maxAssignedFolders, max: maxFoldersPerEvent })
     : summary.minAssignedFolders === summary.maxAssignedFolders
-      ? `已选 ${summary.maxAssignedFolders} / ${maxFoldersPerEvent}`
-      : `已选 ${summary.minAssignedFolders}–${summary.maxAssignedFolders} / ${maxFoldersPerEvent}`;
+      ? t('folderMultiCountSingle', { count: summary.maxAssignedFolders, max: maxFoldersPerEvent })
+      : t('folderMultiCountRange', { min: summary.minAssignedFolders, maxAssigned: summary.maxAssignedFolders, max: maxFoldersPerEvent });
   const atCap = summary.maxAssignedFolders >= maxFoldersPerEvent;
   const noTargets = targets.length === 0;
 
@@ -105,14 +107,14 @@ export function FolderMultiAssignMenu({
       <PopoverContent align={align} sideOffset={6} scene="crisp" className="dir-multi-pop">
         <div className="dir-multi-head">
           <div className="dir-multi-head-top">
-            <span className="dir-multi-title">{isBatch ? `批量归入文件夹（${targets.length} 场）` : '归入文件夹'}</span>
+            <span className="dir-multi-title">{isBatch ? t('folderMultiBatchTitle', { count: targets.length }) : t('dirAssignFolder')}</span>
             <span className="dir-multi-counter dir-num" data-at-cap={atCap ? 'true' : 'false'}>{counterLabel}</span>
           </div>
-          <p className="dir-multi-hint">{`勾选可多选归属（最多 ${maxFoldersPerEvent} 个），点名称一键仅归入该文件夹`}</p>
+          <p className="dir-multi-hint">{t('folderMultiHint', { max: maxFoldersPerEvent })}</p>
         </div>
 
-        <div className="dir-multi-list" role="group" aria-label="文件夹多选列表">
-          {tree.length === 0 ? <p className="dir-multi-empty">还没有文件夹</p> : null}
+        <div className="dir-multi-list" role="group" aria-label={t('folderMultiListAria')}>
+          {tree.length === 0 ? <p className="dir-multi-empty">{t('dirNoFoldersYet')}</p> : null}
           {tree.map(node => {
             const state = summary.statesByFolderId[node.folder.id] ?? {
               folderId: node.folder.id,
@@ -126,10 +128,10 @@ export function FolderMultiAssignMenu({
               : state.checkState === 'indeterminate' ? 'mixed' : false;
             const checkDisabled = disabled || noTargets || state.blockedByCap;
             const checkLabel = state.checkState === 'checked'
-              ? `取消归属「${node.folder.name}」`
+              ? t('folderMultiUncheckAria', { name: node.folder.name })
               : state.blockedByCap
-                ? `已达 ${maxFoldersPerEvent} 个上限，无法再勾选「${node.folder.name}」`
-                : `勾选归属「${node.folder.name}」`;
+                ? t('folderMultiCapReachedAria', { max: maxFoldersPerEvent, name: node.folder.name })
+                : t('folderMultiCheckAria', { name: node.folder.name });
 
             return (
               <div
@@ -158,13 +160,15 @@ export function FolderMultiAssignMenu({
                   className="dir-multi-pick"
                   style={{ paddingInlineStart: `${4 + Math.min(node.depth * 14, 70)}px` }}
                   disabled={disabled || noTargets}
-                  title={`仅归入「${node.folder.name}」（替换现有文件夹）`}
+                  title={t('folderMultiReplaceTitle', { name: node.folder.name })}
                   onClick={() => handleQuickSingleAssign(node.folder.id)}
                 >
                   <FolderIcon icon={node.folder.icon} tone={node.folder.colorTone} size={15} />
                   <span className="dir-multi-name">{node.folder.name}</span>
                   {state.blockedByCap ? (
-                    <span className="dir-multi-cap">{`已达 ${maxFoldersPerEvent} 个上限`}</span>
+                    <span className="dir-multi-cap">
+                      {locale !== 'zh-CN' ? t('folderMultiCapTag', { max: maxFoldersPerEvent }) : `已达 ${maxFoldersPerEvent} 个上限`}
+                    </span>
                   ) : state.checkState === 'indeterminate' ? (
                     <span className="dir-multi-partial dir-num">{`${state.assignedCount}/${state.totalCount}`}</span>
                   ) : null}
@@ -185,7 +189,7 @@ export function FolderMultiAssignMenu({
                 onClick={handleClearAll}
               >
                 <FolderMinus size={15} aria-hidden="true" />
-                <span>移出所有文件夹（退回未分类）</span>
+                <span>{locale !== 'zh-CN' ? t('folderMultiUnassignAll') : '移出所有文件夹（退回未分类）'}</span>
               </button>
             ) : null}
             {onCreateFolder ? (
@@ -196,7 +200,7 @@ export function FolderMultiAssignMenu({
                 onClick={handleCreate}
               >
                 <FolderPlus size={15} aria-hidden="true" />
-                <span>新建文件夹</span>
+                <span>{t('dirCreateFolder')}</span>
               </button>
             ) : null}
           </div>

@@ -11,6 +11,7 @@ import { INLINE_DELETE_CONFIRM_TIMEOUT_MS } from '../lib/inline-confirm.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
 import { FieldGalleryThumbnail } from './FieldPhotoGallery.tsx';
 import { useInlineConfirm } from './useInlineConfirm.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-task-location.css';
 
 type Props = FieldTaskLocationScope & {
@@ -33,13 +34,16 @@ type ImageSelection = { value: string; file?: File; label: string };
 export function LocationBoothInput({ initialCode, code, onChange, disabled }: {
   initialCode: string; code: string; onChange: (value: string) => void; disabled: boolean;
 }) {
-  return <label>摊位号<input value={code} onChange={event => onChange(event.target.value)}
+  const { t } = useFieldDeepMessages();
+  return <label>{t('locBoothCodeLabel')}<input value={code} onChange={event => onChange(event.target.value)}
     maxLength={Math.max(160, initialCode.length)} pattern={code === initialCode ? undefined : '.{1,80}'}
-    title="摊位号最多 80 个字符" required disabled={disabled} /></label>;
+    title={t('locBoothCodeTitle')} required disabled={disabled} /></label>;
 }
 
-export function FieldDemandGallery({ images, client, teamId, eventId, userId, label = '图片', empty }:
+export function FieldDemandGallery({ images, client, teamId, eventId, userId, label, empty }:
   FieldTaskLocationScope & { images: readonly FieldDemandImage[]; label?: string; empty?: string }) {
+  const { t } = useFieldDeepMessages();
+  const resolvedLabel = label ?? t('locDemandGalleryDefaultLabel');
   const imageKey = JSON.stringify(images);
   const scope = useMemo(() => ({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const source = useMemo(() => ({ scope, imageKey }), [scope, imageKey]);
@@ -56,13 +60,13 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId, la
     void signDemandImages(source.scope, current, request.signal).then(images => {
       if (!request.signal.aborted) setResult({ source, images });
     }).catch(cause => {
-      if (!request.signal.aborted) setResult({ source, error: cause instanceof Error ? cause.message : '图片暂时无法打开。' });
+      if (!request.signal.aborted) setResult({ source, error: cause instanceof Error ? cause.message : t('locDemandGalleryOpenError') });
     });
     return () => request.abort();
-  }, [source]);
-  if (!images.length) return <p className="field-shared-empty">{empty ?? `这项任务还没有${label}。`}</p>;
-  const kind = label === '品书图' ? 'catalog' : label === '摊位图' ? 'booth' : 'product';
-  const entries = images.map((image, index): FieldImageGalleryEntry => ({ id: String(index), kind, label: `${label} ${index + 1}`, image }));
+  }, [source, t]);
+  if (!images.length) return <p className="field-shared-empty">{empty ?? t('locDemandGalleryEmpty', { label: resolvedLabel })}</p>;
+  const kind = resolvedLabel === '品书图' || resolvedLabel === t('photoCatCatalog') ? 'catalog' : resolvedLabel === '摊位图' || resolvedLabel === t('photoCatBooth') ? 'booth' : 'product';
+  const entries = images.map((image, index): FieldImageGalleryEntry => ({ id: String(index), kind, label: `${resolvedLabel} ${index + 1}`, image }));
   const signedUrls = new Map(resolved?.flatMap(image => image.path ? [[image.path, image.url] as const] : []));
   const thumbnails = entries.flatMap(entry => {
     const url = entry.image.path ? signedUrls.get(entry.image.path) : entry.image.url;
@@ -70,9 +74,9 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId, la
   });
   return <>
     {error && <p role="alert" className="field-error">{error}</p>}
-    {!resolved && !error && <p role="status">正在读取{label}…</p>}
-    {resolved?.length === 0 && <p className="field-shared-empty">暂时无法打开这组{label}。</p>}
-    {thumbnails.length > 0 && <div className="live-field-gallery" role="group" aria-label={label}>{thumbnails.map(({ entry, url }) => <FieldGalleryThumbnail
+    {!resolved && !error && <p role="status">{t('locDemandGalleryLoading', { label: resolvedLabel })}</p>}
+    {resolved?.length === 0 && <p className="field-shared-empty">{t('locDemandGalleryGroupFailed', { label: resolvedLabel })}</p>}
+    {thumbnails.length > 0 && <div className="live-field-gallery" role="group" aria-label={resolvedLabel}>{thumbnails.map(({ entry, url }) => <FieldGalleryThumbnail
       key={entry.id} url={url} resource={{ scope, bucket: 'stallrun-demand-images', path: entry.image.path }} label={entry.image.alt || entry.label} onClick={event => {
         setOpening({ source, id: entry.id, trigger: event.currentTarget });
       }} />)}</div>}
@@ -83,12 +87,13 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId, la
 
 export default function FieldTaskLocationEditor({ items, sourceDay, dates, boothCode, images, allowRemove, removeBlockedReason, lockLocation, lockedDates, saveDisabled,
   client, teamId, eventId, userId, onSaved, onCancel, onDirtyChange }: Props) {
+  const { locale, t } = useFieldDeepMessages();
   const scope = { client, teamId, eventId, userId };
   const [initialItems] = useState(items);
   const [day, setDay] = useState(sourceDay ?? '');
   const [code, setCode] = useState(boothCode ?? '');
   const [pictures, setPictures] = useState<ImageSelection[]>(() => (images ?? []).map((image, index) => ({
-    value: image.path ?? image.url, label: image.alt || `商品图 ${index + 1}`,
+    value: image.path ?? image.url, label: image.alt || `${t('boothProductImageLabel')} ${index + 1}`,
   })));
   const [picturesChanged, setPicturesChanged] = useState(false);
   const [hdImages, setHdImages] = useState(false);
@@ -119,14 +124,14 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   function choose(files: FileList | null) {
     if (!files?.length) return;
     try {
-      if (pictures.length + files.length > 10) throw new Error('每项商品最多保留 10 张商品图。');
+      if (pictures.length + files.length > 10) throw new Error(t('locImgLimitError'));
       Array.from(files).forEach(checkDemandImageInput);
       Array.from(files).forEach(file => { void precompressDemandImage(file, { profile: 'default', hd: hdImages }); });
       const additions = [...files].map(file => ({ file, value: operationId(), label: file.name }));
       setPictures(previous => [...previous, ...additions]);
       setPicturesChanged(true);
       setError('');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '无法添加这张图片。'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('locImgAddError')); }
   }
 
   async function submit(type: FieldTaskLocationCommand['type']) {
@@ -162,7 +167,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
       await withFieldRequestDeadline(lifetime.signal, signal => saveTaskLocation(scope, command, id, signal));
       if (!lifetime.signal.aborted) onSaved(type);
     } catch (cause) {
-      if (!lifetime.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存。');
+      if (!lifetime.signal.aborted) setError(cause instanceof Error ? cause.message : t('locSaveError'));
     } finally {
       request.current = undefined;
       if (!lifetime.signal.aborted) setBusy(false);
@@ -175,22 +180,22 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   }
 
   return <form className="live-field-form field-task-location-editor" onSubmit={save}>
-    {items.length > 1 && <p className="field-notice">将调整 {items.length} 项任务。</p>}
-    {!withinLimit && <p role="alert" className="field-error">每次最多调整 100 项任务。</p>}
-    {lockLocation && <p className="field-notice">此任务的摊位与日期受结算保护。需要调整时请到「对照」。</p>}
+    {items.length > 1 && <p className="field-notice">{t('locAdjustCountNotice', { count: items.length })}</p>}
+    {!withinLimit && <p role="alert" className="field-error">{t('locMaxLimitError')}</p>}
+    {lockLocation && <p className="field-notice">{t('locLockedNotice')}</p>}
     {!lockLocation && boothCode !== undefined && <LocationBoothInput initialCode={boothCode} code={code}
       onChange={setCode} disabled={busy || stale} />}
-    {!lockLocation && dates.some(date => date !== sourceDay) && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}
+    {!lockLocation && dates.some(date => date !== sourceDay) && <label>{t('locEventDayLabel')}<select value={day} onChange={event => setDay(event.target.value)}
       disabled={busy || stale}>
-      {sourceDay === null && <option value="">未指定日期</option>}
+      {sourceDay === null && <option value="">{t('locUndatedOption')}</option>}
       {dates.map((date, index) => <option key={date} value={date} disabled={date !== sourceDay && lockedDates?.includes(date)}>
-        第 {index + 1} 天 · {date}{date !== sourceDay && lockedDates?.includes(date) ? ' · 已结算' : ''}</option>)}
+        {t('roomMgrDaySpaced', { index: index + 1, day: date })}{date !== sourceDay && lockedDates?.includes(date) ? t('locDaySettledSuffix') : ''}</option>)}
     </select></label>}
-    {images && <section className="field-task-location-pictures" aria-label="商品图">
-      <strong>商品图</strong>
-      <FieldDemandGallery {...scope} images={images} label="商品图" />
+    {images && <section className="field-task-location-pictures" aria-label={t('boothProductImageLabel')}>
+      <strong>{t('boothProductImageLabel')}</strong>
+      <FieldDemandGallery {...scope} images={images} label={t('boothProductImageLabel')} />
       {pictures.length > 0 && <ul>{pictures.map((picture, index) => <li key={picture.value + index}>
-        <span>{picture.label}</span><button type="button" className="field-icon-button" aria-label={`移除 ${picture.label}`}
+        <span>{picture.label}</span><button type="button" className="field-icon-button" aria-label={t('locRemoveItemAria', { label: picture.label })}
           disabled={busy || stale} onClick={() => {
             setPictures(previous => previous.filter((_, current) => current !== index));
             setPicturesChanged(true);
@@ -202,25 +207,25 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
           setHdImages(hd);
           setPictures(current => current.map(image => image.file ? { ...image, value: operationId() } : image));
         }} />}
-      <label className="secondary field-task-location-file"><ImagePlus size={16} />上传商品图
+      <label className="secondary field-task-location-file"><ImagePlus size={16} />{t('prodImgUpload')}
         <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={busy || stale}
           onChange={event => { choose(event.target.files); event.target.value = ''; }} />
       </label>
     </section>}
-    {stale && <p className="field-notice" role="status">任务有更新。若上次保存结果未知，可重试原提交。</p>}
+    {stale && <p className="field-notice" role="status">{t('locStaleNotice')}</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     {allowRemove && !lockLocation && removeBlockedReason && <p className="field-notice" role="status">{removeBlockedReason}</p>}
     <div className="live-field-detail-actions">
       <button type="submit" className="field-primary" disabled={saveDisabled || busy || !changed || targetLocked || !withinLimit || (stale && !attempt.current)}>
-        {busy ? '正在保存…' : '保存调整'}</button>
-      <button type="button" className="secondary" disabled={busy} onClick={onCancel}>返回</button>
+        {busy ? t('prodImgSaving') : t('locSaveBtn')}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={onCancel}>{t('prodImgBackBtn')}</button>
       {allowRemove && !lockLocation && <button
         ref={deleteButtonRef}
         type="button"
         className="text-button field-task-location-delete"
         data-confirm-delete={deleteConfirm.armed ? 'true' : undefined}
         disabled={deleteDisabled}
-        title={removeBlockedReason || (deleteConfirm.armed ? `再次点击确认删除这个摊位的 ${items.length} 项任务` : undefined)}
+        title={removeBlockedReason || (deleteConfirm.armed ? t('locDeleteArmTitle', { count: items.length }) : undefined)}
         onBlur={deleteConfirm.disarm}
         onKeyDown={event => {
           if (event.key === 'Escape' && deleteConfirm.armed) {
@@ -230,7 +235,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
           }
         }}
         onClick={deleteConfirm.press}
-      >{deleteConfirm.armed ? '确认删除' : '删除摊位'}</button>}
+      >{deleteConfirm.armed ? (locale === 'zh-CN' ? '确认删除' : t('locConfirmDelete')) : t('locDeleteBooth')}</button>}
     </div>
   </form>;
 }

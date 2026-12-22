@@ -14,6 +14,7 @@ import {
   type SaveToTeamLibraryMode,
 } from '../lib/map-library-decouple.ts';
 import { operationId } from '../lib/id.ts';
+import { mapsFormatSavedTimestamp, useMapsMessages } from '../i18n/maps.ts';
 import { LazyMapGeometryPreview } from './MapGeometryPreview.tsx';
 import './team-library-save-mode.css';
 
@@ -61,20 +62,6 @@ function sourceImageRef(source: SaveActivityMapToLibrarySource): MapBackgroundSo
   return undefined;
 }
 
-function formatSavedAt(saved?: string): string {
-  if (!saved) return '已保存';
-  const ms = Date.parse(saved);
-  if (!Number.isFinite(ms)) return '已保存';
-  try {
-    const date = new Date(ms);
-    const d = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-    const t = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
-    return `${d.replace(/-/g, '/')} ${t}`;
-  } catch {
-    return '已保存';
-  }
-}
-
 type SubPanel = null | 'create' | 'overwrite';
 
 type ReviewTone = 'write' | 'warn' | 'copy' | 'image' | 'plain' | 'safe';
@@ -102,6 +89,7 @@ const REVIEW_ARM_DELAY_MS = 400;
 
 export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanelProps) {
   const { source, teamTemplates, variant, disabled, onSubmit, onRefreshTemplates, onLoadDraftFile, onSubmittingChange, onClose } = props;
+  const { t, locale } = useMapsMessages();
 
   const titleId = useId();
   const subTitleId = useId();
@@ -113,8 +101,8 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
     ? draftBoothCount(source.draft)
     : source.boothCount;
   const boothCountText = source.kind === 'activity_draft'
-    ? `${sourceBoothCount ?? 0} 个摊位`
-    : (typeof sourceBoothCount === 'number' ? `${sourceBoothCount} 个摊位` : '现场地图快照');
+    ? t('mgmtBoothCount', { count: sourceBoothCount ?? 0 })
+    : (typeof sourceBoothCount === 'number' ? t('mgmtBoothCount', { count: sourceBoothCount }) : t('saveLibLiveSnapshot'));
 
   const sameHallTemplates = useMemo(
     () => sameHallTeamLibraryTemplates(teamTemplates, source.hall.id),
@@ -287,7 +275,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
       overwriteConfirmed: mode === 'overwrite_existing' ? overwriteConfirmed : true,
     });
     if (!validation.valid) {
-      setError(new Error(validation.reason ?? '请核对输入后再保存。'));
+      setError(new Error(validation.reason ?? t('saveLibValidateInput')));
       return;
     }
 
@@ -351,7 +339,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
     if (submitting || disabled) return;
     const validation = mode === 'create_new' ? createValidation : overwriteValidation;
     if (!validation.valid) {
-      setError(new Error(validation.reason ?? '请核对输入后再继续。'));
+      setError(new Error(validation.reason ?? t('saveLibValidateContinue')));
       return;
     }
     setError(undefined);
@@ -380,16 +368,16 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
   }
 
   const backgroundPill = hasBackground
-    ? <span className="save-library-pill is-info"><ImageIcon size={13} aria-hidden="true" />含底图 · 底图将同步归档至该展厅底图库</span>
-    : <span className="save-library-pill is-muted">空白底图</span>;
+    ? <span className="save-library-pill is-info"><ImageIcon size={13} aria-hidden="true" />{t('saveLibBgWithArchive')}</span>
+    : <span className="save-library-pill is-muted">{t('saveLibBgBlank')}</span>;
 
   const sourceTypeBadge = source.kind === 'activity_draft'
-    ? `活动独立模板 · 修订 ${source.draft.revision}`
-    : '现场生效地图';
+    ? t('saveLibSourceDraftBadge', { revision: source.draft.revision })
+    : t('saveLibSourceLiveBadge');
 
   const instructionText = sameHallTemplates.length > 0
-    ? '点选下方既有模板卡片可覆盖更新，或点击右上角「新建模板」另存为新模板。'
-    : '该展厅在团队模板库中暂无既有模板，请点击右上角「新建模板」另存为新模板。';
+    ? t('saveLibInstructionWithExisting')
+    : t('saveLibInstructionEmpty');
 
   const showSearch = sameHallTemplates.length >= 6;
 
@@ -399,7 +387,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
         <span className="save-library-step-dot is-on" />
         <span className={`save-library-step-dot${step === 2 ? ' is-on' : ''}`} />
       </span>
-      <span>{`第 ${step} 步 / 共 2 步 · ${label}`}</span>
+      <span>{t('saveLibStepIndicator', { step, label })}</span>
     </p>
   );
 
@@ -411,8 +399,8 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
           <RefreshCw size={14} aria-hidden="true" className="save-library-spin" />
           <span>
             {progress === 'bridging_image'
-              ? '正在同步底图至团队展厅底图库…'
-              : (mode === 'create_new' ? '正在回存至团队模板库…' : '正在覆盖回存至团队模板库…')}
+              ? t('saveLibProgressBridging')
+              : (mode === 'create_new' ? t('saveLibProgressCreate') : t('saveLibProgressOverwrite'))}
           </span>
         </p>
       ) : null}
@@ -431,7 +419,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
               disabled={submitting || disabled}
             >
               <RefreshCw size={13} aria-hidden="true" />
-              <span>刷新模板列表</span>
+              <span>{t('saveLibRefreshList')}</span>
             </button>
           ) : null}
         </div>
@@ -445,6 +433,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
     const trimmedName = (isOverwrite ? overwriteName : createName).trim();
     const valid = isOverwrite ? overwriteValidation.valid : createValidation.valid;
     const renamed = Boolean(target && trimmedName !== target.file.name.trim());
+    const copyMeta = `${sourceTypeBadge}${source.dayLabel ? ` · ${source.dayLabel}` : ''} · ${boothCountText}`;
     return (
       <form
         key="review"
@@ -457,17 +446,17 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
       >
         <header className="save-library-subdialog-header">
           <div>
-            {renderStepIndicator(2, '二次确认')}
+            {renderStepIndicator(2, t('saveLibStep2Label'))}
             <h4 id={subTitleId} ref={reviewHeadingRef} tabIndex={-1} className="save-library-subdialog-title">
               {isOverwrite ? <Upload size={16} aria-hidden="true" /> : <FilePlus2 size={16} aria-hidden="true" />}
-              <span>{isOverwrite ? '确认覆盖更新团队模板' : '确认回存至团队模板库'}</span>
+              <span>{isOverwrite ? t('saveLibReviewOverwriteTitle') : t('saveLibReviewCreateTitle')}</span>
             </h4>
-            <p className="save-library-subdialog-subtitle">请逐项核对本次回存将执行的操作，确认无误后再执行。</p>
+            <p className="save-library-subdialog-subtitle">{t('saveLibReviewSubtitle')}</p>
           </div>
           <button
             type="button"
             className="save-library-icon-btn"
-            aria-label="关闭"
+            aria-label={t('saveLibClose')}
             onClick={closeSubPanel}
             disabled={submitting || disabled}
           >
@@ -476,57 +465,57 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
         </header>
 
         <div className="save-library-review-scroll">
-          <ul className="save-library-review-list" aria-label="本次回存说明">
+          <ul className="save-library-review-list" aria-label={t('saveLibReviewListAria')}>
             {target ? (
-              <ReviewItem tone="warn" icon={<Upload size={15} />} label="写入目标 · 模板库变更">
+              <ReviewItem tone="warn" icon={<Upload size={15} />} label={t('saveLibReviewTargetLabel')}>
                 <p className="save-library-review-text">
-                  将团队「{locationText}」既有模板「{target.file.name}」<strong>升级覆盖为新修订</strong>。
+                  {t('saveLibReviewOverwritePrefix', { location: locationText, targetName: target.file.name })}<strong>{t('saveLibReviewOverwriteEmphasis')}</strong>{t('saveLibReviewOverwriteSuffix')}
                 </p>
                 <div className="save-library-review-facts">
                   <span className="save-library-rev-arrow">
-                    修订 {target.revision} <span aria-hidden="true">→</span> 修订 {target.revision + 1}
+                    {t('mgmtRevision', { revision: target.revision })} <span aria-hidden="true">→</span> {t('mgmtRevision', { revision: target.revision + 1 })}
                   </span>
                   <span className="save-library-review-chip">
-                    {renamed ? `原名「${target.file.name}」 → 新名「${trimmedName}」` : `保存名称「${trimmedName}」`}
+                    {renamed ? t('saveLibReviewRenamed', { oldName: target.file.name, newName: trimmedName }) : t('saveLibReviewKeptName', { name: trimmedName })}
                   </span>
                 </div>
                 <p className="save-library-review-text is-muted">
-                  修订 {target.revision} 及更早历史版本仍保留于版本记录中，可追溯。
+                  {t('saveLibReviewHistoryKept', { revision: target.revision })}
                 </p>
               </ReviewItem>
             ) : (
-              <ReviewItem tone="write" icon={<FilePlus2 size={15} />} label="写入目标 · 模板库变更">
+              <ReviewItem tone="write" icon={<FilePlus2 size={15} />} label={t('saveLibReviewTargetLabel')}>
                 <p className="save-library-review-text">
-                  在团队「{locationText}」模板库<strong>新增 1 份独立团队模板</strong>「{trimmedName}」（初始版本：<strong>修订 1</strong>），团队成员后续可在其他活动或日程复制套用。
+                  {t('saveLibReviewCreatePrefix', { location: locationText })}<strong>{t('saveLibReviewCreateEmphasis')}</strong>{t('saveLibReviewCreateMid', { name: trimmedName })}<strong>{t('saveLibReviewCreateRev1')}</strong>{t('saveLibReviewCreateSuffix')}
                 </p>
               </ReviewItem>
             )}
 
-            <ReviewItem tone="copy" icon={<Copy size={15} />} label="同步内容 · 将复制什么">
+            <ReviewItem tone="copy" icon={<Copy size={15} />} label={t('saveLibReviewCopyLabel')}>
               <p className="save-library-review-text">
-                从当前活动来源「{sourceName}」（{sourceTypeBadge}{source.dayLabel ? ` · ${source.dayLabel}` : ''} · {boothCountText}）完整复制当前摊位布局、编号规则与画布参数。
+                {t('saveLibReviewCopyBody', { sourceName, meta: copyMeta })}
               </p>
             </ReviewItem>
 
-            <ReviewItem tone={hasBackground ? 'image' : 'plain'} icon={<ImageIcon size={15} />} label="底图处理">
+            <ReviewItem tone={hasBackground ? 'image' : 'plain'} icon={<ImageIcon size={15} />} label={t('saveLibReviewBgLabel')}>
               {hasBackground ? (
                 <p className="save-library-review-text">
-                  <strong>同步归档／复用当前底图</strong>至团队「{locationText}」展厅底图库，后续套用该模板可直接加载底图。
+                  <strong>{t('saveLibReviewBgWithEmphasis')}</strong>{t('saveLibReviewBgWithSuffix', { location: locationText })}
                 </p>
               ) : (
                 <p className="save-library-review-text">
-                  以<strong>空白底图</strong>保存，不会改动团队展厅现有底图库。
+                  {t('saveLibReviewBgBlankPrefix')}<strong>{t('saveLibBgBlank')}</strong>{t('saveLibReviewBgBlankSuffix')}
                 </p>
               )}
             </ReviewItem>
 
-            <ReviewItem tone="safe" icon={<ShieldCheck size={15} />} label="不会影响的范围">
+            <ReviewItem tone="safe" icon={<ShieldCheck size={15} />} label={t('saveLibReviewSafeLabel')}>
               <ul className="save-library-review-sublist">
                 <li>
-                  <strong>不改动当前活动</strong>：本活动的现场地图、任务清单、摊位指派与实购／结算记录均保持不变。
+                  <strong>{t('saveLibReviewSafeCurrentLead')}</strong>{t('saveLibReviewSafeCurrentBody')}
                 </li>
                 <li>
-                  <strong>不自动覆盖其他活动</strong>：团队其他已创建或进行中的活动仍保留各自独立地图副本，不会被自动推送或替换。
+                  <strong>{t('saveLibReviewSafeOtherLead')}</strong>{t('saveLibReviewSafeOtherBody')}
                 </li>
               </ul>
             </ReviewItem>
@@ -543,7 +532,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             disabled={submitting || disabled}
           >
             <ArrowLeft size={14} aria-hidden="true" />
-            <span>返回修改</span>
+            <span>{t('saveLibBackToEdit')}</span>
           </button>
           <button
             type="submit"
@@ -553,17 +542,17 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             {submitting ? (
               <>
                 <RefreshCw size={14} aria-hidden="true" className="save-library-spin" />
-                <span>{isOverwrite ? '正在覆盖回存…' : '正在回存…'}</span>
+                <span>{isOverwrite ? t('saveLibSubmittingOverwrite') : t('saveLibSubmittingCreate')}</span>
               </>
             ) : isOverwrite ? (
               <>
                 <Upload size={15} aria-hidden="true" />
-                <span>确认覆盖并回存</span>
+                <span>{t('saveLibConfirmOverwrite')}</span>
               </>
             ) : (
               <>
                 <CheckCircle2 size={15} aria-hidden="true" />
-                <span>确认执行回存</span>
+                <span>{t('saveLibConfirmCreate')}</span>
               </>
             )}
           </button>
@@ -580,11 +569,11 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             <Layers3 size={13} aria-hidden="true" /> {locationText}
           </p>
           <div className="save-library-title-row">
-            <h3 id={titleId} className="save-library-title">团队模板库</h3>
-            <span className="save-library-count" aria-label={`本展厅团队模板 ${sameHallTemplates.length} 份`}>
+            <h3 id={titleId} className="save-library-title">{t('tabsAll')}</h3>
+            <span className="save-library-count" aria-label={t('saveLibCountAria', { count: sameHallTemplates.length })}>
               {sameHallTemplates.length}
             </span>
-            <span className="save-library-mode-badge">保存模式</span>
+            <span className="save-library-mode-badge">{t('saveLibModeBadge')}</span>
           </div>
         </div>
         <div className="save-library-header-actions">
@@ -595,24 +584,24 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             disabled={submitting || disabled}
           >
             <X size={15} aria-hidden="true" />
-            <span>退出保存模式</span>
+            <span>{t('saveLibExitMode')}</span>
           </button>
           <button
             type="button"
             className="save-library-btn is-primary"
-            aria-label="新建模板（另存为新模板）"
+            aria-label={t('saveLibNewTemplateAria')}
             onClick={openCreatePanel}
             disabled={submitting || disabled}
           >
             <FilePlus2 size={15} aria-hidden="true" />
-            <span>新建模板</span>
+            <span>{t('saveLibNewTemplate')}</span>
           </button>
         </div>
       </header>
 
-      <section className="save-library-source-banner" aria-label="当前回存来源">
+      <section className="save-library-source-banner" aria-label={t('saveLibSourceBannerAria')}>
         <div className="save-library-source-top">
-          <p className="save-library-source-eyebrow">正在回存</p>
+          <p className="save-library-source-eyebrow">{t('saveLibSourceEyebrow')}</p>
           <strong className="save-library-source-name">{sourceName}</strong>
           <span className="save-library-source-type">{sourceTypeBadge}</span>
           {backgroundPill}
@@ -636,8 +625,8 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             type="text"
             value={searchQuery}
             onChange={event => setSearchQuery(event.target.value)}
-            placeholder="搜索本展厅团队模板…"
-            aria-label="搜索本展厅团队模板"
+            placeholder={t('saveLibSearchPlaceholder')}
+            aria-label={t('saveLibSearchAria')}
             disabled={submitting || disabled}
           />
           {searchQuery ? (
@@ -645,7 +634,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
               type="button"
               className="save-library-search-clear"
               onClick={() => setSearchQuery('')}
-              aria-label="清除搜索"
+              aria-label={t('saveLibClearSearch')}
             >
               <X size={13} aria-hidden="true" />
             </button>
@@ -657,8 +646,8 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
         {sameHallTemplates.length === 0 ? (
           <div className="save-library-empty">
             <MapIcon size={28} aria-hidden="true" />
-            <strong>该展厅在团队模板库中暂无既有模板</strong>
-            <p>可直接点击「新建模板」，将当前活动地图另存为该展厅的首份团队模板。</p>
+            <strong>{t('saveLibEmptyTitle')}</strong>
+            <p>{t('saveLibEmptyBody')}</p>
             <button
               type="button"
               className="save-library-btn is-primary"
@@ -666,21 +655,21 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
               disabled={submitting || disabled}
             >
               <Plus size={15} aria-hidden="true" />
-              <span>新建模板（另存为新模板）</span>
+              <span>{t('saveLibNewTemplateAria')}</span>
             </button>
           </div>
         ) : filteredTemplates.length === 0 ? (
           <div className="save-library-empty is-filter">
             <Search size={24} aria-hidden="true" />
-            <strong>未找到匹配的团队模板</strong>
-            <p>请调整关键词，或清除搜索查看全部模板。</p>
+            <strong>{t('saveLibFilterEmptyTitle')}</strong>
+            <p>{t('saveLibFilterEmptyBody')}</p>
             <button
               type="button"
               className="save-library-btn is-secondary"
               onClick={() => setSearchQuery('')}
             >
               <X size={14} aria-hidden="true" />
-              <span>清除搜索</span>
+              <span>{t('saveLibClearSearch')}</span>
             </button>
           </div>
         ) : (
@@ -702,21 +691,21 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                     <div className="save-library-card-body">
                       <div className="save-library-card-head">
                         <strong className="save-library-card-name" title={template.file.name}>{template.file.name}</strong>
-                        <span className="save-library-rev-pill">修订 {template.revision}</span>
+                        <span className="save-library-rev-pill">{t('mgmtRevision', { revision: template.revision })}</span>
                       </div>
                       <p className="save-library-card-meta">
-                        {draftBoothCount(template)} 个摊位 · {formatSavedAt(template.savedAt)}
+                        {t('mgmtBoothCount', { count: draftBoothCount(template) })} · {mapsFormatSavedTimestamp(template.savedAt, locale, t('saveLibSavedFallback'))}
                       </p>
                     </div>
                     <div className="save-library-card-cta">
                       {isSelected ? (
                         <>
                           <Check size={14} aria-hidden="true" />
-                          <span>已选为覆盖目标</span>
+                          <span>{t('saveLibCardSelected')}</span>
                         </>
                       ) : (
                         <>
-                          <span>选择以覆盖更新</span>
+                          <span>{t('saveLibCardSelectToOverwrite')}</span>
                           <Upload size={13} aria-hidden="true" />
                         </>
                       )}
@@ -749,17 +738,17 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
       >
         <header className="save-library-subdialog-header">
           <div>
-            {renderStepIndicator(1, '填写名称')}
+            {renderStepIndicator(1, t('saveLibStep1CreateLabel'))}
             <h4 id={subTitleId} className="save-library-subdialog-title">
               <FilePlus2 size={16} aria-hidden="true" />
-              <span>新建团队模板</span>
+              <span>{t('saveLibCreateDialogTitle')}</span>
             </h4>
-            <p className="save-library-subdialog-subtitle">另存为新模板 · {locationText}</p>
+            <p className="save-library-subdialog-subtitle">{t('saveLibCreateDialogSubtitle', { location: locationText })}</p>
           </div>
           <button
             type="button"
             className="save-library-icon-btn"
-            aria-label="关闭"
+            aria-label={t('saveLibClose')}
             onClick={closeSubPanel}
             disabled={submitting || disabled}
           >
@@ -769,11 +758,11 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
 
         <div className="save-library-summary">
           <div className="save-library-summary-row">
-            <span className="save-library-summary-label">目标展厅</span>
+            <span className="save-library-summary-label">{t('saveLibTargetHall')}</span>
             <span className="save-library-summary-value">{locationText}</span>
           </div>
           <div className="save-library-summary-row">
-            <span className="save-library-summary-label">来源地图</span>
+            <span className="save-library-summary-label">{t('saveLibSourceMap')}</span>
             <span className="save-library-summary-value">
               <span className="save-library-summary-name">{sourceName}</span>
               {backgroundPill}
@@ -782,7 +771,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
         </div>
 
         <label className="save-library-field">
-          <span className="save-library-field-label">新模板名称</span>
+          <span className="save-library-field-label">{t('saveLibNewTemplateName')}</span>
           <input
             ref={createNameInputRef}
             type="text"
@@ -797,7 +786,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
         </label>
 
         <p className="save-library-note">
-          新建后将在团队「{locationText}」模板库生成独立模板（修订 1），与本活动地图互不影响。下一步将逐项列出本次回存的内容，确认后才会执行。
+          {t('saveLibCreateNote', { location: locationText })}
         </p>
 
         {renderStatus('create_new')}
@@ -809,7 +798,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             onClick={closeSubPanel}
             disabled={submitting || disabled}
           >
-            取消
+            {t('bgLibCancel')}
           </button>
           <button
             type="submit"
@@ -819,11 +808,11 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             {submitting ? (
               <>
                 <RefreshCw size={14} aria-hidden="true" className="save-library-spin" />
-                <span>正在回存…</span>
+                <span>{t('saveLibSubmittingCreate')}</span>
               </>
             ) : (
               <>
-                <span>下一步：核对回存说明</span>
+                <span>{t('saveLibNextReviewCreate')}</span>
                 <ArrowRight size={14} aria-hidden="true" />
               </>
             )}
@@ -847,13 +836,13 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             <div>
               <h4 id={subTitleId} className="save-library-subdialog-title">
                 <AlertTriangle size={16} aria-hidden="true" />
-                <span>模板已不存在</span>
+                <span>{t('saveLibMissingTitle')}</span>
               </h4>
             </div>
             <button
               type="button"
               className="save-library-icon-btn"
-              aria-label="关闭"
+              aria-label={t('saveLibClose')}
               onClick={closeSubPanel}
               disabled={submitting || disabled}
             >
@@ -861,7 +850,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             </button>
           </header>
           <p className="save-library-notice">
-            原选定的团队模板已不存在，请返回重新选择目标模板或新建模板。
+            {t('saveLibMissingBody')}
           </p>
           <footer className="save-library-subdialog-footer">
             <button
@@ -870,7 +859,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
               onClick={closeSubPanel}
             >
               <ArrowLeft size={14} aria-hidden="true" />
-              <span>返回模板列表</span>
+              <span>{t('saveLibBackToList')}</span>
             </button>
           </footer>
         </div>
@@ -885,17 +874,17 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
         >
           <header className="save-library-subdialog-header">
             <div>
-              {renderStepIndicator(1, '核对目标')}
+              {renderStepIndicator(1, t('saveLibStep1OverwriteLabel'))}
               <h4 id={subTitleId} className="save-library-subdialog-title">
                 <Upload size={16} aria-hidden="true" />
-                <span>覆盖更新既有模板</span>
+                <span>{t('saveLibOverwriteDialogTitle')}</span>
               </h4>
               <p className="save-library-subdialog-subtitle">{locationText}</p>
             </div>
             <button
               type="button"
               className="save-library-icon-btn"
-              aria-label="关闭"
+              aria-label={t('saveLibClose')}
               onClick={closeSubPanel}
               disabled={submitting || disabled}
             >
@@ -919,8 +908,8 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                       overwriteNameInputRef.current?.focus();
                     }}
                     disabled={submitting || disabled}
-                    title="点击将原模板名填入下方输入框"
-                    aria-label={`点击将原模板名「${selectedTarget.file.name}」填入下方保存后的模板名称`}
+                    title={t('saveLibFillOriginalTitle')}
+                    aria-label={t('saveLibFillOriginalAria', { name: selectedTarget.file.name })}
                   >
                     <span className="save-library-target-name" title={selectedTarget.file.name}>
                       {selectedTarget.file.name}
@@ -929,12 +918,12 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                       {alreadyFilled ? (
                         <>
                           <Check size={12} aria-hidden="true" />
-                          <span>已填入</span>
+                          <span>{t('saveLibFilled')}</span>
                         </>
                       ) : (
                         <>
                           <CornerDownLeft size={12} aria-hidden="true" />
-                          <span>点击填入</span>
+                          <span>{t('saveLibClickToFill')}</span>
                         </>
                       )}
                     </span>
@@ -942,20 +931,20 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                 );
               })()}
               <span className="save-library-rev-arrow">
-                修订 {selectedTarget.revision} <span aria-hidden="true">→</span> 修订 {selectedTarget.revision + 1}
+                {t('mgmtRevision', { revision: selectedTarget.revision })} <span aria-hidden="true">→</span> {t('mgmtRevision', { revision: selectedTarget.revision + 1 })}
               </span>
               <p className="save-library-target-meta">
-                {draftBoothCount(selectedTarget)} 个摊位 · {formatSavedAt(selectedTarget.savedAt)}
+                {t('mgmtBoothCount', { count: draftBoothCount(selectedTarget) })} · {mapsFormatSavedTimestamp(selectedTarget.savedAt, locale, t('saveLibSavedFallback'))}
               </p>
               <p className="save-library-target-source">
-                来源：{sourceName}
+                {t('saveLibSourcePrefix', { name: sourceName })}
               </p>
               <div className="save-library-target-pill-row">{backgroundPill}</div>
             </div>
           </div>
 
           <label className="save-library-field">
-            <span className="save-library-field-label">保存后的模板名称</span>
+            <span className="save-library-field-label">{t('saveLibSavedTemplateName')}</span>
             <input
               ref={overwriteNameInputRef}
               type="text"
@@ -968,14 +957,14 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             />
           </label>
 
-          <div className="save-library-warning" role="group" aria-label="覆盖确认">
+          <div className="save-library-warning" role="group" aria-label={t('saveLibOverwriteConfirmAria')}>
             <div className="save-library-warning-head">
               <AlertTriangle size={16} aria-hidden="true" />
               <strong>
-                将覆盖既有团队模板「{selectedTarget.file.name}」（修订 {selectedTarget.revision} → {selectedTarget.revision + 1}）
+                {t('saveLibOverwriteWarnTitle', { name: selectedTarget.file.name, from: selectedTarget.revision, to: selectedTarget.revision + 1 })}
               </strong>
             </div>
-            <p>原历史版本仍保留在版本记录中，且不会影响其他已套用活动。</p>
+            <p>{t('saveLibOverwriteWarnNote')}</p>
             <label className="save-library-confirm">
               <input
                 type="checkbox"
@@ -983,7 +972,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                 disabled={submitting || disabled}
                 onChange={event => setOverwriteConfirmed(event.target.checked)}
               />
-              <span>确认覆盖团队模板「{selectedTarget.file.name}」</span>
+              <span>{t('saveLibOverwriteCheckbox', { name: selectedTarget.file.name })}</span>
             </label>
           </div>
 
@@ -997,7 +986,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
               disabled={submitting || disabled}
             >
               <ArrowLeft size={14} aria-hidden="true" />
-              <span>返回重选</span>
+              <span>{t('saveLibBackToRepick')}</span>
             </button>
             <button
               type="submit"
@@ -1007,11 +996,11 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
               {submitting ? (
                 <>
                   <RefreshCw size={14} aria-hidden="true" className="save-library-spin" />
-                  <span>正在覆盖回存…</span>
+                  <span>{t('saveLibSubmittingOverwrite')}</span>
                 </>
               ) : (
                 <>
-                  <span>下一步：核对覆盖说明</span>
+                  <span>{t('saveLibNextReviewOverwrite')}</span>
                   <ArrowRight size={14} aria-hidden="true" />
                 </>
               )}

@@ -1,4 +1,6 @@
 import type { EventPriorityMode } from '../../domain/priority.ts';
+import type { SupportedLocale } from '../../i18n/index.ts';
+import { getTasksTranslator, type TasksMessageKey } from '../../i18n/tasks.ts';
 import { type CustomerPortalLinkSummary, type CustomerPortalCustomerRow, type CustomerPortalNoticeConfig, type CustomerPortalEventSettings, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, type CustomerPortalAccessMode, type CustomerPortalFieldMode, type CustomerPortalConfigurableFieldKey, type CustomerPortalLinksResponse, buildCustomerPortalUrl, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError, type CustomerPortalFieldPolicy, cloneCustomerPortalFieldPolicy, type CustomerPortalNoticeInput, type CustomerPortalAuditEvent, type CustomerPortalChatPermission, type CustomerPortalChatRoomOption } from '../../lib/customer-portal.ts';
 import type { ExpiryDaysChoice } from '../../lib/customer-portal-settings.ts';
 import { summarizeBoothMetadataDetails } from '../../lib/portal-ai-policy-editor.ts';
@@ -84,33 +86,43 @@ export const DEFAULT_EVENT_SETTINGS: CustomerPortalEventSettings = {
   updatedAt: null,
 };
 
+const TERMINAL_MANAGER_MESSAGE_KEYS: readonly TasksMessageKey[] = [
+  'cpmErrDuplicateCustomer',
+  'cpmErrLinkConflict',
+  'cpmErrOpIdUsed',
+  'cpmErrCheckInput',
+  'cpmErrInvalidIds',
+  'cpmErrInvalidOpId',
+  'cpmErrInvalidAccessMode',
+  'cpmErrInvalidCustomerId',
+  'cpmErrInvalidCustomerName',
+  'cpmErrNeedCustomerChoice',
+  'cpmErrInvalidExpiry',
+  'cpmErrInvalidRotateId',
+  'cpmErrInvalidRotateVer',
+  'cpmErrInvalidUpdateParams',
+  'cpmErrInvalidRevokeParams',
+  'cpmErrWalkinUnsupported',
+];
+
 export const TERMINAL_MANAGER_MESSAGES = new Set([
-  '已存在同名客户，请从现有客户列表中选择。',
-  '该客户已有生效中的分享链接，或此操作编号已使用，请刷新后核对或选择轮换链接。',
-  '此操作编号已保存过其他内容，请刷新后核对。',
-  '请核对客户信息、权限模式及有效期设置（有效期须晚于当前时间）。',
-  '团队、活动或账号编号无效。',
-  '操作编号无效，请重试。',
-  '请选择有效的分享链接权限模式。',
-  '客户编号无效。',
-  '请填写 1–200 个字符的客户名称，且不要包含控制字符。',
-  '请选择已有客户或输入新客户名称。',
-  '请填写有效的链接过期时间。',
-  '待轮换的分享链接编号无效，请刷新后重试。',
-  '待轮换的分享链接版本号无效，请刷新后重试。',
-  '分享链接更新参数无效，请刷新后重试。',
-  '分享链接撤销参数无效，请刷新后重试。',
-  '现场临时追加记录不支持生成或修改客户分享链接。',
+  ...TERMINAL_MANAGER_MESSAGE_KEYS.map(key => getTasksTranslator('zh-CN')(key)),
+  ...TERMINAL_MANAGER_MESSAGE_KEYS.map(key => getTasksTranslator('ja')(key)),
 ]);
 
-export const eventStatusLabels: Record<string, string> = {
-  draft: '准备中',
-  prepared: '已准备',
-  active: '进行中',
-  settling: '核对中',
-  closed: '已结束',
-  archived: '已归档',
-};
+export function getEventStatusLabels(locale: SupportedLocale = 'zh-CN'): Record<string, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    draft: t('cpmEventStatusDraft'),
+    prepared: t('cpmEventStatusPrepared'),
+    active: t('cpmEventStatusActive'),
+    settling: t('cpmEventStatusSettling'),
+    closed: t('cpmEventStatusClosed'),
+    archived: t('cpmEventStatusArchived'),
+  };
+}
+
+export const eventStatusLabels: Record<string, string> = getEventStatusLabels('zh-CN');
 
 export const timeFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Tokyo',
@@ -122,52 +134,97 @@ export const timeFormat = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-export const accessLabels: Record<CustomerPortalAccessMode, string> = {
-  read_only: '只读查看',
-  editable: '可编辑需求',
-};
+const timeFormatJa = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
-export const accessDescriptions: Record<CustomerPortalAccessMode, string> = {
-  read_only: '客户只能查看需求与现场进度，不能修改。',
-  editable: '客户可按字段规则新增、修改或撤回尚未执行的需求；社团名与摊位资料仍由团队维护。',
-};
+export function getAccessLabels(locale: SupportedLocale = 'zh-CN'): Record<CustomerPortalAccessMode, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    read_only: t('cpmAccessReadonly'),
+    editable: t('cpmAccessEditable'),
+  };
+}
 
-export const expiryLabels: Record<Expiry, string> = {
-  '7d': '7 天',
-  '30d': '30 天',
-  none: '不设期限',
-  custom: '自定义',
-};
+export const accessLabels: Record<CustomerPortalAccessMode, string> = getAccessLabels('zh-CN');
 
-export const expiryDaysLabels: Record<ExpiryDaysChoice, string> = {
-  '7d': '7 天',
-  '30d': '30 天',
-  none: '不设期限',
-  custom: '自定义天数',
-};
+export function getAccessDescriptions(locale: SupportedLocale = 'zh-CN'): Record<CustomerPortalAccessMode, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    read_only: t('cpmAccessReadonlyHint'),
+    editable: t('cpmAccessEditableHint'),
+  };
+}
 
-export const fieldModeLabels: Record<CustomerPortalFieldMode, string> = {
-  hidden: '关闭',
-  optional: '选填',
-  required: '必填',
-};
+export const accessDescriptions: Record<CustomerPortalAccessMode, string> = getAccessDescriptions('zh-CN');
 
-export const CONFIGURABLE_FIELDS: readonly {
+export function getExpiryLabels(locale: SupportedLocale = 'zh-CN'): Record<Expiry, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    '7d': t('cpmExpiry7d'),
+    '30d': t('cpmExpiry30d'),
+    none: t('cpmExpiryNone'),
+    custom: t('cpmExpiryCustom'),
+  };
+}
+
+export const expiryLabels: Record<Expiry, string> = getExpiryLabels('zh-CN');
+
+export function getExpiryDaysLabels(locale: SupportedLocale = 'zh-CN'): Record<ExpiryDaysChoice, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    '7d': t('cpmExpiry7d'),
+    '30d': t('cpmExpiry30d'),
+    none: t('cpmExpiryNone'),
+    custom: t('cpmExpiryCustomDays'),
+  };
+}
+
+export const expiryDaysLabels: Record<ExpiryDaysChoice, string> = getExpiryDaysLabels('zh-CN');
+
+export function getFieldModeLabels(locale: SupportedLocale = 'zh-CN'): Record<CustomerPortalFieldMode, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    hidden: t('cpmFieldModeOff'),
+    optional: t('cpmFieldModeOptional'),
+    required: t('cpmFieldModeRequired'),
+  };
+}
+
+export const fieldModeLabels: Record<CustomerPortalFieldMode, string> = getFieldModeLabels('zh-CN');
+
+export function getConfigurableFields(locale: SupportedLocale = 'zh-CN'): readonly {
   key: CustomerPortalConfigurableFieldKey;
   label: string;
   description: string;
-}[] = [
-  { key: 'referenceUnitPriceMinor', label: '参考单价', description: '客户填写商品预估单价' },
-  { key: 'maxUnitPriceMinor', label: '单价上限', description: '客户可接受的最高买入单价' },
-  { key: 'priority', label: '优先级', description: '高／普通／低购买优先级' },
-  { key: 'note', label: '备注', description: '商品补充说明或规格要求' },
-];
+}[] {
+  const t = getTasksTranslator(locale);
+  return [
+    { key: 'referenceUnitPriceMinor', label: t('commonReferenceUnitPrice'), description: t('cpmFieldRefPriceHint') },
+    { key: 'maxUnitPriceMinor', label: t('commonMaxUnitPrice'), description: t('cpmFieldMaxPriceHint') },
+    { key: 'priority', label: t('tmFiltPriorityLabel'), description: t('cpmFieldPriority3Hint') },
+    { key: 'note', label: t('cpmFieldNoteLabel'), description: t('cpmFieldNoteHint') },
+  ];
+}
 
-export const PRIORITY_FIELD_DESCRIPTIONS: Record<EventPriorityMode, string> = {
-  five_tier: '必得／高／普通／低／随缘购买优先级',
-  three_tier: '高／普通／低购买优先级',
-  off: '当前活动已关闭优先级',
-};
+export const CONFIGURABLE_FIELDS = getConfigurableFields('zh-CN');
+
+export function getPriorityFieldDescriptions(locale: SupportedLocale = 'zh-CN'): Record<EventPriorityMode, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    five_tier: t('cpmFieldPriority5Hint'),
+    three_tier: t('cpmFieldPriority3Hint'),
+    off: t('cpmFieldPriorityOffHint'),
+  };
+}
+
+export const PRIORITY_FIELD_DESCRIPTIONS: Record<EventPriorityMode, string> = getPriorityFieldDescriptions('zh-CN');
 
 export function readPortalLinkToken(link: CustomerPortalLinkSummary): string | null {
   const candidate = (link as CustomerPortalLinkSummary & { token?: string | null }).token;
@@ -251,10 +308,11 @@ export function isTerminalManagerRejection(cause: unknown): boolean {
   return cause instanceof Error && TERMINAL_MANAGER_MESSAGES.has(cause.message);
 }
 
-export function formatTime(value: string | null | undefined): string {
+export function formatTime(value: string | null | undefined, locale: SupportedLocale = 'zh-CN'): string {
   if (!value) return '—';
   const parsed = new Date(value);
-  return Number.isFinite(parsed.getTime()) ? timeFormat.format(parsed) : '—';
+  const formatter = locale === 'ja' ? timeFormatJa : timeFormat;
+  return Number.isFinite(parsed.getTime()) ? formatter.format(parsed) : '—';
 }
 
 export function isFuture(value: string | null | undefined): boolean {
@@ -268,12 +326,13 @@ export function isExpiringWithinDays(value: string | null | undefined, windowMs 
   return Number.isFinite(target) && target > now && target <= now + windowMs;
 }
 
-export function resolveExpiry(choice: Expiry, custom: string): string | null {
+export function resolveExpiry(choice: Expiry, custom: string, locale: SupportedLocale = 'zh-CN'): string | null {
   if (choice === 'none') return null;
   if (choice === 'custom') {
+    const t = getTasksTranslator(locale);
     const parsed = new Date(custom);
-    if (!custom || !Number.isFinite(parsed.getTime())) throw new Error('请选择有效的到期时间。');
-    if (parsed.getTime() <= Date.now() + 60_000) throw new Error('到期时间须晚于当前时间。');
+    if (!custom || !Number.isFinite(parsed.getTime())) throw new Error(t('cpmChooseValidExpiryError'));
+    if (parsed.getTime() <= Date.now() + 60_000) throw new Error(t('cpmExpiryFutureError'));
     return parsed.toISOString();
   }
   return new Date(Date.now() + (choice === '7d' ? 7 : 30) * DAY_MS).toISOString();
@@ -303,23 +362,26 @@ export function normalizeNoticeInput(notice: CustomerPortalNoticeInput): Custome
   };
 }
 
-export function validateNoticeInput(notice: CustomerPortalNoticeInput): string | null {
+export function validateNoticeInput(notice: CustomerPortalNoticeInput, locale: SupportedLocale = 'zh-CN'): string | null {
   if (!notice.enabled) return null;
+  const t = getTasksTranslator(locale);
   const title = notice.title.trim();
   const body = notice.body.trim();
-  if (!title) return '开启告知说明时，请填写告知标题。';
-  if ([...title].length > 120) return '告知标题最多 120 个字符。';
-  if (!body && !notice.images?.length) return '请填写告知正文或添加附图。';
-  if ([...body].length > 4000) return '告知正文最多 4000 个字符。';
+  if (!title) return t('cpmNoticeTitleRequired');
+  if ([...title].length > 120) return t('cpmNoticeTitleMaxLen');
+  if (!body && !notice.images?.length) return t('cpmNoticeBodyRequired');
+  if ([...body].length > 4000) return t('cpmNoticeBodyMaxLen');
   return null;
 }
 
 export function summarizeNoticeShort(
   notice: CustomerPortalNoticeConfig | CustomerPortalNoticeInput | null | undefined,
+  locale: SupportedLocale = 'zh-CN',
 ): string {
-  if (!notice || !notice.enabled) return '未开启告知';
+  const t = getTasksTranslator(locale);
+  if (!notice || !notice.enabled) return t('cpmNoticeOffSummary');
   const title = notice.title.trim();
-  return title ? `已开启（${title}）` : '已开启告知';
+  return title ? t('cpmNoticeOnWithTitle', { title }) : t('cpmNoticeOnGeneric');
 }
 
 export function errorMessage(cause: unknown, fallback: string): string {
@@ -394,7 +456,9 @@ export function matchesPortalRow(row: PortalListRow, rawQuery: string): boolean 
   return false;
 }
 
-export function eventDetailSummary(event: CustomerPortalAuditEvent): string {
+export function eventDetailSummary(event: CustomerPortalAuditEvent, locale: SupportedLocale = 'zh-CN'): string {
+  const t = getTasksTranslator(locale);
+  const localizedAccessLabels = getAccessLabels(locale);
   const parts: string[] = [];
   const { taskIds, taskCount, accessMode } = event.details;
   const count = Array.isArray(taskIds)
@@ -402,26 +466,36 @@ export function eventDetailSummary(event: CustomerPortalAuditEvent): string {
     : typeof taskCount === 'number' && Number.isSafeInteger(taskCount) && taskCount >= 0
       ? taskCount
       : null;
-  if (count !== null && count >= 0) parts.push(`${count} 项`);
-  if (accessMode === 'read_only' || accessMode === 'editable') parts.push(accessLabels[accessMode]);
+  if (count !== null && count >= 0) parts.push(`${count} ${t('commonItemsUnit')}`);
+  if (accessMode === 'read_only' || accessMode === 'editable') parts.push(localizedAccessLabels[accessMode]);
   const metadataSummary = summarizeBoothMetadataDetails(event.details, event.eventKind);
   if (metadataSummary) parts.push(metadataSummary);
   return parts.join(' · ');
 }
 
-export const chatPermissionLabels: Record<CustomerPortalChatPermission, string> = {
-  none: '禁止',
-  read: '仅查看',
-  write: '可发言',
-};
+export function getChatPermissionLabels(locale: SupportedLocale = 'zh-CN'): Record<CustomerPortalChatPermission, string> {
+  const t = getTasksTranslator(locale);
+  return {
+    none: t('cprPermNone'),
+    read: t('cprPermRead'),
+    write: t('cprPermWrite'),
+  };
+}
 
-export const chatRoomKindLabels: Record<CustomerPortalChatRoomOption['kind'], string> = {
-  main: '主聊天室',
-  day: '活动日',
-  venue: '场馆聊天室',
-  custom: '展厅 / 自定义聊天室',
-};
+export const chatPermissionLabels: Record<CustomerPortalChatPermission, string> = getChatPermissionLabels('zh-CN');
 
-export function displayCustomerName(name: string | null | undefined): string {
-  return name?.trim() || '未命名客户';
+export function getChatRoomKindLabels(locale: SupportedLocale = 'zh-CN'): Record<CustomerPortalChatRoomOption['kind'], string> {
+  const t = getTasksTranslator(locale);
+  return {
+    main: t('cpmRoomMain'),
+    day: t('cpmRoomDay'),
+    venue: t('cpmRoomVenue'),
+    custom: t('cpmRoomCustom'),
+  };
+}
+
+export const chatRoomKindLabels: Record<CustomerPortalChatRoomOption['kind'], string> = getChatRoomKindLabels('zh-CN');
+
+export function displayCustomerName(name: string | null | undefined, locale: SupportedLocale = 'zh-CN'): string {
+  return name?.trim() || getTasksTranslator(locale)('cpmUnnamedCustomer');
 }

@@ -10,15 +10,14 @@ import {
   setAccessPassphraseSlot,
   type AccessPassphraseSlot,
 } from '../lib/access-passphrases.ts';
-import {
-  buildPassphraseInviteText,
-  generateReadablePassphrase,
-  passphraseJoinRoleLabels,
-  passphraseRoleDescription,
-  resolveDefaultJoinDisplayName,
-} from '../lib/access-passphrase-ux.ts';
+import { generateReadablePassphrase, resolveDefaultJoinDisplayName } from '../lib/access-passphrase-ux.ts';
 import { buildDirectJoinUrl } from '../lib/clean-routes.ts';
 import { operationId } from '../lib/id.ts';
+import { getLocale } from '../i18n/index.ts';
+import {
+  getWorkspaceTranslator, useWorkspaceMessages, workspaceBuildPassphraseInviteText, workspaceEventRoleLabel,
+  workspacePassphraseRoleDesc, workspacePassphraseRoleLabel, type WorkspaceTranslator,
+} from '../i18n/workspace.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import { ClearInputButton, currentSiteUrl, InputShell, PassphraseMeter, useCopyFeedback } from './access-passphrase-controls.tsx';
 import {
@@ -28,7 +27,6 @@ import {
 } from '../lib/event-day-access.ts';
 import { fieldTokyoDateTime } from '../lib/field-deferrals.ts';
 import type { EventMember } from '../lib/member-operations.ts';
-import { eventRoleLabels } from '../lib/workspace-selection.ts';
 import './event-day-access.css';
 
 type Account = { client: SupabaseClient; userId: string };
@@ -37,17 +35,18 @@ type Dates = Context & { days: readonly string[] };
 type Viewer = Dates & { activeDay?: string | null; visibleDays?: readonly string[] };
 type DayJoinRole = 'member' | 'guest';
 const DAY_ROLES: readonly DayJoinRole[] = ['member', 'guest'];
-const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : '操作暂时无法确认，请重试。';
+const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('dayAccessOpErr');
 
-function dayLabel(days: readonly string[], day: string) {
+function dayLabel(days: readonly string[], day: string, t: WorkspaceTranslator) {
   const index = days.indexOf(day);
-  return index < 0 ? day : `第 ${index + 1} 天 · ${day}`;
+  return index < 0 ? day : t('actLocationsDayItem', { number: index + 1, date: day });
 }
 
 /** Standalone single-day join form, kept for compatibility. Uses unified scoped passphrase join (custom + legacy 32-hex). */
 export function JoinEventDay({ client, userId, onJoined, defaultDisplayName }: Account & {
   onJoined: (joined: EventDayJoin) => void | Promise<void>; defaultDisplayName?: string;
 }) {
+  const { t } = useWorkspaceMessages();
   const [code, setCode] = useState('');
   const [nameDraft, setNameDraft] = useState('');
   const [nameEdited, setNameEdited] = useState(false);
@@ -78,9 +77,10 @@ export function JoinEventDay({ client, userId, onJoined, defaultDisplayName }: A
       }, controller.signal);
       if (controller.signal.aborted) return;
       if (!result.ok) {
+        const tNow = getWorkspaceTranslator(getLocale());
         setError(result.reason === 'rate_limited'
-          ? '尝试次数较多，请稍后再试。'
-          : '这个单日合言葉已失效，或当前账号无法加入。');
+          ? tNow('joinRateLimited')
+          : tNow('dayAccessCodeInvalid'));
         return;
       }
       setCode('');
@@ -98,13 +98,13 @@ export function JoinEventDay({ client, userId, onJoined, defaultDisplayName }: A
   return <section className="panel day-access-panel" aria-labelledby={heading}>
     <div className="day-access-heading"><div className="day-access-titles">
       <span className="day-access-badge" aria-hidden="true"><CalendarDays size={18} /></span>
-      <h3 id={heading}>加入活动单日</h3>
+      <h3 id={heading}>{t('dayAccessJoinHeading')}</h3>
     </div></div>
     <form className="day-access-form" onSubmit={submit}>
-      <label className="day-access-input">单日合言葉<input className="day-access-mono" autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={128}
+      <label className="day-access-input">{t('joinScopeDayLabel')}<input className="day-access-mono" autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={128}
         value={code} onChange={event => setCode(event.target.value)} required disabled={busy} /></label>
-      <label className="day-access-input">显示名<input maxLength={80} value={name} onChange={event => setName(event.target.value)} required disabled={busy} /></label>
-      <Button type="submit" variant="primary" scene="crisp" disabled={busy}>{busy ? '正在加入…' : '加入这一天'}</Button>
+      <label className="day-access-input">{t('dayAccessDisplayNameLabel')}<input maxLength={80} value={name} onChange={event => setName(event.target.value)} required disabled={busy} /></label>
+      <Button type="submit" variant="primary" scene="crisp" disabled={busy}>{busy ? t('dirJoining') : t('joinScopeDaySubmit')}</Button>
     </form>
     {error && <p role="alert" className="day-access-error">{error}</p>}
   </section>;
@@ -117,6 +117,7 @@ function MemberGrantEditor({ member, days, busy, onVisibility, onMembership }: {
   onVisibility: (allDays: boolean, visibleDays: string[]) => void;
   onMembership: (day: string, active: boolean) => void;
 }) {
+  const { t } = useWorkspaceMessages();
   const [allDays, setAllDays] = useState(member.allDays);
   const [visibleDays, setVisibleDays] = useState(member.visibleDays);
   const extras = days.filter(day => !member.days.includes(day));
@@ -128,14 +129,15 @@ function MemberGrantEditor({ member, days, busy, onVisibility, onMembership }: {
       <span className="day-access-avatar" aria-hidden="true">{initial}</span>
       <h4>{member.displayName}</h4>
     </header>
-    <ul className="day-access-chips" aria-label={`${member.displayName} 的单日权限`}>
+    <ul className="day-access-chips" aria-label={t('dayAccessMemberChipsAria', { name: member.displayName })}>
       {days.filter(day => member.days.includes(day) || member.revokedDays.includes(day)).map(day => {
         const active = member.days.includes(day);
+        const formattedDay = dayLabel(days, day, t);
         return <li key={day} className="day-access-chip" data-active={active || undefined}>
-          <span className="day-access-chip-label">{dayLabel(days, day)}<em>{active ? '有效' : '已移除'}</em></span>
+          <span className="day-access-chip-label">{formattedDay}<em>{active ? t('dayAccessStatusValid') : t('dayAccessStatusRemoved')}</em></span>
           <button type="button" className="day-access-chip-action" disabled={busy} onClick={() => onMembership(day, !active)}
-            aria-label={`${active ? '移除' : '恢复'}${dayLabel(days, day)}的单日权限`}>
-            {active ? <><UserMinus size={13} aria-hidden="true" />移除</> : <><RotateCcw size={13} aria-hidden="true" />恢复</>}
+            aria-label={t('dayAccessToggleAria', { action: active ? t('commonRemove') : t('dayAccessRestoreBtn'), day: formattedDay })}>
+            {active ? <><UserMinus size={13} aria-hidden="true" />{t('commonRemove')}</> : <><RotateCcw size={13} aria-hidden="true" />{t('dayAccessRestoreBtn')}</>}
           </button>
         </li>;
       })}
@@ -145,18 +147,18 @@ function MemberGrantEditor({ member, days, busy, onVisibility, onMembership }: {
       onVisibility(allDays, extras.filter(day => visibleDays.includes(day)));
     }}>
       <fieldset disabled={busy}>
-        <legend>额外可见的名册与滞后提醒</legend>
+        <legend>{t('dayAccessExtraVisibilityLegend')}</legend>
         <div className="day-access-pills">
           <label className="day-access-pill"><input type="checkbox" checked={allDays} onChange={event => setAllDays(event.target.checked)} />
-            <span><Check size={12} aria-hidden="true" />整个活动</span></label>
+            <span><Check size={12} aria-hidden="true" />{t('dayAccessWholeEventOption')}</span></label>
           {!allDays && extras.map(day => <label className="day-access-pill" key={day}>
             <input type="checkbox" checked={visibleDays.includes(day)} onChange={event => {
               setVisibleDays(event.target.checked ? [...visibleDays, day] : visibleDays.filter(value => value !== day));
-            }} /><span><Check size={12} aria-hidden="true" />{dayLabel(days, day)}</span>
+            }} /><span><Check size={12} aria-hidden="true" />{dayLabel(days, day, t)}</span>
           </label>)}
         </div>
       </fieldset>
-      <Button type="submit" variant="tonal" size="sm" scene="crisp" disabled={busy || !changed}>保存可见范围</Button>
+      <Button type="submit" variant="tonal" size="sm" scene="crisp" disabled={busy || !changed}>{t('dayAccessSaveVisibilityBtn')}</Button>
     </form>}
   </article>;
 }
@@ -179,17 +181,19 @@ function DayInviteRow({
   onSaveSlot: (role: DayJoinRole, slot: AccessPassphraseSlot, enabled: boolean, passphrase: string | null) => Promise<boolean>;
   onDisableLegacy: () => void;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const [activeRole, setActiveRole] = useState<DayJoinRole>('member');
   const [inputs, setInputs] = useState<Record<DayJoinRole, string>>({ member: '', guest: '' });
   const [localError, setLocalError] = useState('');
   const inputId = useId(), meterId = useId(), roleLabelId = useId();
-  const label = dayLabel(days, day);
+  const label = dayLabel(days, day, t);
   const dayIndex = days.indexOf(day) + 1;
   const dayKey = dayIndex > 0 ? String(dayIndex) : day;
   const activeSlot = slots[activeRole];
   const draftPhrase = inputs[activeRole];
   const enabledRoles = DAY_ROLES.filter(role => slots[role]?.enabled);
   const livePassphrase = activeSlot?.enabled ? activeSlot.passphrase : null;
+  const activeRoleLabel = workspacePassphraseRoleLabel(activeRole, locale);
 
   const directJoinUrl = livePassphrase && activeSlot
     ? buildDirectJoinUrl({
@@ -202,15 +206,15 @@ function DayInviteRow({
     })
     : '';
   const inviteText = livePassphrase
-    ? buildPassphraseInviteText({
+    ? workspaceBuildPassphraseInviteText({
       scope: 'day',
       passphrase: livePassphrase,
       targetName: eventName,
       dayLabel: label,
-      joinRoleLabel: passphraseJoinRoleLabels[activeRole],
+      joinRoleLabel: activeRoleLabel,
       directJoinUrl,
       siteUrl: currentSiteUrl(),
-    })
+    }, locale)
     : '';
 
   const linkKey = `link:${day}:${activeRole}`, codeKey = `code:${day}:${activeRole}`, inviteKey = `invite:${day}:${activeRole}`;
@@ -222,7 +226,7 @@ function DayInviteRow({
     setLocalError('');
     const candidate = draftPhrase.trim() ? draftPhrase : (!activeSlot.enabled ? generateReadablePassphrase() : '');
     if (!candidate) {
-      setLocalError('请输入新的合言葉，或点「随机生成」后保存。');
+      setLocalError(t('dayAccessNeedPassphraseInput'));
       return;
     }
     let normalized: string;
@@ -253,14 +257,14 @@ function DayInviteRow({
       <div className="day-invite-badges">
         {enabledRoles.length > 0
           ? enabledRoles.map(role => (
-            <span key={role} className="day-access-status" data-tone="ok">{passphraseJoinRoleLabels[role]} · 已启用</span>
+            <span key={role} className="day-access-status" data-tone="ok">{t('accessRoleEnabledPill', { role: workspacePassphraseRoleLabel(role, locale) })}</span>
           ))
-          : <span className="day-access-status" data-tone="muted">未启用</span>}
+          : <span className="day-access-status" data-tone="muted">{t('commonInactive')}</span>}
       </div>
     </div>
 
     <div className="day-role-switcher">
-      <span id={roleLabelId} className="day-role-switcher-label">单日加入角色</span>
+      <span id={roleLabelId} className="day-role-switcher-label">{t('dayAccessRoleSwitcherLabel')}</span>
       <SegmentedControl<DayJoinRole>
         scene="crisp"
         size="sm"
@@ -271,27 +275,27 @@ function DayInviteRow({
       >
         {DAY_ROLES.map(role => (
           <SegmentedControlItem key={role} value={role}>
-            <span>{passphraseJoinRoleLabels[role]}</span>
-            {slots[role]?.enabled && <span className="day-slot-dot" aria-label="已启用" />}
+            <span>{workspacePassphraseRoleLabel(role, locale)}</span>
+            {slots[role]?.enabled && <span className="day-slot-dot" aria-label={t('commonActive')} />}
           </SegmentedControlItem>
         ))}
       </SegmentedControl>
-      <p className="day-access-muted">{passphraseRoleDescription('day', activeRole)}</p>
+      <p className="day-access-muted">{workspacePassphraseRoleDesc('day', activeRole, locale)}</p>
     </div>
 
     {livePassphrase && <div className="day-invite-code">
-      <code className="day-access-code" tabIndex={0} aria-label={`${label}的${passphraseJoinRoleLabels[activeRole]}单日合言葉`}>{livePassphrase}</code>
-      <code className="day-access-link" tabIndex={0} aria-label={`${label}的${passphraseJoinRoleLabels[activeRole]}直达加入链接`}>{directJoinUrl}</code>
+      <code className="day-access-code" tabIndex={0} aria-label={t('dayAccessCodeAria', { day: label, role: activeRoleLabel })}>{livePassphrase}</code>
+      <code className="day-access-link" tabIndex={0} aria-label={t('dayAccessLinkAria', { day: label, role: activeRoleLabel })}>{directJoinUrl}</code>
       <div className="day-invite-copy">
         <Button variant="primary" size="sm" scene="crisp" onClick={() => onCopy(linkKey, directJoinUrl)}>
           {copiedKey === linkKey ? <Check size={14} aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}
-          {copiedKey === linkKey ? '已复制直达链接' : '复制直达链接'}</Button>
+          {copiedKey === linkKey ? t('accessCopiedDirectLink') : t('accessCopyDirectLink')}</Button>
         <Button variant="tonal" size="sm" scene="crisp" onClick={() => onCopy(codeKey, livePassphrase)}>
           {copiedKey === codeKey ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-          {copiedKey === codeKey ? '已复制' : '复制合言葉'}</Button>
+          {copiedKey === codeKey ? t('commonCopied') : t('accessCopyPassphrase')}</Button>
         <Button variant="secondary" size="sm" scene="crisp" onClick={() => onCopy(inviteKey, inviteText)}>
           {copiedKey === inviteKey ? <Check size={14} aria-hidden="true" /> : <ClipboardList size={14} aria-hidden="true" />}
-          {copiedKey === inviteKey ? '已复制邀请文案' : '复制邀请文案'}</Button>
+          {copiedKey === inviteKey ? t('accessCopiedInviteText') : t('accessCopyInviteTextShort')}</Button>
       </div>
     </div>}
 
@@ -299,18 +303,18 @@ function DayInviteRow({
       <div className="day-slot-field-head">
         <label htmlFor={inputId}>
           {activeSlot.enabled
-            ? `更换「${passphraseJoinRoleLabels[activeRole]}」单日合言葉`
-            : `设置「${passphraseJoinRoleLabels[activeRole]}」单日合言葉`}
+            ? t('dayAccessReplaceDayPassphrase', { role: activeRoleLabel })
+            : t('dayAccessSetDayPassphrase', { role: activeRoleLabel })}
         </label>
         <Button variant="ghost" size="sm" scene="crisp" disabled={busy}
           onClick={() => { setInputs(current => ({ ...current, [activeRole]: generateReadablePassphrase() })); setLocalError(''); }}>
-          <Dices size={13} aria-hidden="true" />随机生成</Button>
+          <Dices size={13} aria-hidden="true" />{t('accessRandomGenerate')}</Button>
       </div>
       <InputShell trailing={<ClearInputButton visible={Boolean(draftPhrase)} disabled={busy}
-        onClear={() => { setInputs(current => ({ ...current, [activeRole]: '' })); setLocalError(''); }} label="清空合言葉" />}>
+        onClear={() => { setInputs(current => ({ ...current, [activeRole]: '' })); setLocalError(''); }} label={t('accessClearPassphraseAria')} />}>
         <input id={inputId} className="access-mono-input" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={128}
           value={draftPhrase} disabled={busy} aria-describedby={meterId}
-          placeholder={activeSlot.enabled ? '输入新合言葉或点「随机生成」更换' : '留空点启用将自动随机生成'}
+          placeholder={activeSlot.enabled ? t('dayAccessReplacePlaceholder') : t('dayAccessAutoGenPlaceholder')}
           onChange={event => { const next = event.currentTarget.value; setInputs(current => ({ ...current, [activeRole]: next })); setLocalError(''); }} />
       </InputShell>
       {draftPhrase && <PassphraseMeter id={meterId} value={draftPhrase} />}
@@ -319,31 +323,32 @@ function DayInviteRow({
         <Button type="submit" variant={activeSlot.enabled ? 'secondary' : 'tonal'} size="sm" scene="crisp"
           disabled={busy || (activeSlot.enabled && !draftPhrase.trim())}>
           {activeSlot.enabled
-            ? <><RefreshCw size={13} aria-hidden="true" />更换「{passphraseJoinRoleLabels[activeRole]}」合言葉</>
-            : <><KeyRound size={13} aria-hidden="true" />启用「{passphraseJoinRoleLabels[activeRole]}」合言葉</>}</Button>
+            ? <><RefreshCw size={13} aria-hidden="true" />{t('dayAccessReplaceRoleBtn', { role: activeRoleLabel })}</>
+            : <><KeyRound size={13} aria-hidden="true" />{t('dayAccessEnableRoleBtn', { role: activeRoleLabel })}</>}</Button>
         {activeSlot.enabled && <Button variant="ghost" size="sm" scene="crisp" className="day-access-danger-ghost" disabled={busy}
           onClick={() => { void handleDisable(); }}>
-          <Ban size={13} aria-hidden="true" />停用</Button>}
+          <Ban size={13} aria-hidden="true" />{t('dayAccessDisableBtn')}</Button>}
       </div>
     </form>}
 
     {legacyCode && <div className="day-legacy-bar">
       <div className="day-legacy-text">
-        <span className="day-access-muted">旧版 32 位单日码仍在生效（以一般者加入）：</span>
+        <span className="day-access-muted">{t('dayAccessLegacyActiveNote')}</span>
         <code className="day-legacy-code">{legacyCode}</code>
       </div>
       <div className="day-access-actions">
         <Button variant="ghost" size="sm" scene="crisp" onClick={() => onCopy(legacyKey, legacyCode)}>
           {copiedKey === legacyKey ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          {copiedKey === legacyKey ? '已复制' : '复制旧码'}</Button>
+          {copiedKey === legacyKey ? t('commonCopied') : t('dayAccessCopyLegacyBtn')}</Button>
         <Button variant="ghost" size="sm" scene="crisp" className="day-access-danger-ghost" disabled={busy} onClick={onDisableLegacy}>
-          <Ban size={13} aria-hidden="true" />停用旧码</Button>
+          <Ban size={13} aria-hidden="true" />{t('dayAccessDisableLegacyBtn')}</Button>
       </div>
     </div>}
   </li>;
 }
 
 export function EventDayAccessManager({ client, userId, teamId, eventId, days, onAccessChange, eventName }: Dates & { onAccessChange?: () => void; eventName?: string }) {
+  const { t } = useWorkspaceMessages();
   const [settings, setSettings] = useState<EventDayAccessSettings>();
   const [slotsByDay, setSlotsByDay] = useState<Record<string, DaySlotsByRole>>({});
   const [slotError, setSlotError] = useState('');
@@ -396,9 +401,10 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
       }
       setSlotsByDay(mapped);
       if (failedCount > 0) {
+        const tNow = getWorkspaceTranslator(getLocale());
         setSlotError(failedCount === dayList.length
-          ? `分角色单日合言葉暂时无法读取（旧版 32 位单日合言葉与成员可见范围仍可正常管理）：${firstFailure}`
-          : `部分日期的分角色合言葉未能读取：${firstFailure}`);
+          ? tNow('dayAccessScopedLoadAllErr', { detail: firstFailure })
+          : tNow('dayAccessScopedLoadPartialErr', { detail: firstFailure }));
       }
     }).catch(cause => {
       if (!controller.signal.aborted) setError(errorMessage(cause));
@@ -458,9 +464,13 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
         ...current,
         [day]: { ...(current[day] ?? {}), [role]: updated },
       }));
+      const loc = getLocale();
+      const tNow = getWorkspaceTranslator(loc);
+      const roleName = workspacePassphraseRoleLabel(role, loc);
+      const formattedDay = dayLabel(days, day, tNow);
       setMessage(enabled
-        ? `${dayLabel(days, day)}「${passphraseJoinRoleLabels[role]}」单日合言葉已保存。`
-        : `已停用 ${dayLabel(days, day)}「${passphraseJoinRoleLabels[role]}」单日合言葉。`);
+        ? tNow('dayAccessSavedDayRole', { day: formattedDay, role: roleName })
+        : tNow('dayAccessDisabledDayRole', { day: formattedDay, role: roleName }));
       onAccessChange?.();
       return true;
     } catch (cause) {
@@ -479,20 +489,20 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
       <div className="day-access-titles">
         <span className="day-access-badge" aria-hidden="true"><CalendarDays size={18} /></span>
         <div>
-          <h3 id={heading}>单日合言葉与可见范围</h3>
-          <p className="day-access-subtitle">按活动日分别为「一般者」与「访客」设置自定义合言葉与直达链接，仅开放对应日期现场权限</p>
+          <h3 id={heading}>{t('dayAccessManagerHeading')}</h3>
+          <p className="day-access-subtitle">{t('dayAccessManagerSubtitle')}</p>
         </div>
       </div>
       <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setReload(value => value + 1)}>
-        <RefreshCw size={14} aria-hidden="true" />重新读取</Button>
+        <RefreshCw size={14} aria-hidden="true" />{t('commonReload')}</Button>
     </div>
     {error && <p role="alert" className="day-access-error">{error}</p>}
     {slotError && <p role="status" className="day-access-muted">{slotError}</p>}
     {copyError && <p role="alert" className="day-access-error">{copyError}</p>}
     {message && <p role="status" className="day-access-message">{message}</p>}
-    {!settings && busy && <p role="status" className="day-access-muted">正在读取单日权限…</p>}
+    {!settings && busy && <p role="status" className="day-access-muted">{t('dayAccessLoading')}</p>}
     {settings && <>
-      {days.length === 0 && <p className="day-access-muted">设置活动日期后即可启用单日合言葉。</p>}
+      {days.length === 0 && <p className="day-access-muted">{t('dayAccessNeedEventDays')}</p>}
       <ul className="day-invite-list">
         {days.map(day => <DayInviteRow
           key={day}
@@ -507,18 +517,18 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
           copiedKey={copiedKey}
           onCopy={(key, text) => void copy(key, text)}
           onSaveSlot={(role, slot, enabled, passphrase) => saveDaySlot(day, role, slot, enabled, passphrase)}
-          onDisableLegacy={() => void mutate(signal => updateEventDayInvite(context, day, false, signal), '旧版单日码已停用。')}
+          onDisableLegacy={() => void mutate(signal => updateEventDayInvite(context, day, false, signal), t('dayAccessLegacyDisabledNotice'))}
         />)}
       </ul>
-      {!!settings.members.length && <h4 className="day-access-section-title"><Users size={15} aria-hidden="true" />按日加入的成员</h4>}
+      {!!settings.members.length && <h4 className="day-access-section-title"><Users size={15} aria-hidden="true" />{t('dayAccessMembersHeading')}</h4>}
       {!!settings.members.length && <div className="day-access-members">{settings.members.map(member => <MemberGrantEditor
         key={JSON.stringify([member.userId, member.days, member.revokedDays, member.allDays, member.visibleDays])}
         member={member} days={days} busy={busy}
         onVisibility={(allDays, selected) => void mutate(
-          signal => updateEventDayVisibility(context, member, allDays, selected, signal), '可见范围已保存。',
+          signal => updateEventDayVisibility(context, member, allDays, selected, signal), t('dayAccessVisibilitySaved'),
         )}
         onMembership={(day, active) => void mutate(
-          signal => updateEventDayMembership(context, member, day, active, signal), active ? '单日权限已恢复。' : '单日权限已移除。',
+          signal => updateEventDayMembership(context, member, day, active, signal), active ? t('dayAccessMemberRestored') : t('dayAccessMemberRemoved'),
         )}
       />)}</div>}
     </>}
@@ -551,13 +561,15 @@ function useVisibleDay({ client, userId, teamId, eventId, days, activeDay, visib
 }
 
 function VisibleDayPicker({ days, dates, value, select }: { days: readonly string[]; dates: readonly string[]; value: string | null; select: (day: string) => void }) {
+  const { t } = useWorkspaceMessages();
   if (dates.length === 0) return null;
-  return <label className="day-access-date">活动日期<select value={value ?? ''} onChange={event => select(event.target.value)}>
-    {dates.map(day => <option key={day} value={day}>{dayLabel(days, day)}</option>)}
+  return <label className="day-access-date">{t('dayAccessDatePickerLabel')}<select value={value ?? ''} onChange={event => select(event.target.value)}>
+    {dates.map(day => <option key={day} value={day}>{dayLabel(days, day, t)}</option>)}
   </select></label>;
 }
 
 export function EventDayRoster(props: Viewer) {
+  const { t, locale } = useWorkspaceMessages();
   const { client, userId, teamId, eventId, days } = props;
   const selection = useVisibleDay(props);
   const { value, dates, undated } = selection;
@@ -589,16 +601,17 @@ export function EventDayRoster(props: Viewer) {
   const error = selection.error || (loadError?.key === key ? loadError.text : '');
   const rows = allowed && roster?.key === key ? roster.rows : undefined;
   return <section className="panel day-access-panel" aria-labelledby={heading}>
-    <h3 id={heading}><Users size={18} aria-hidden="true" />活动日名册</h3>
+    <h3 id={heading}><Users size={18} aria-hidden="true" />{t('dayAccessRosterHeading')}</h3>
     {dates && <VisibleDayPicker days={days} dates={dates} value={value} select={selection.select} />}
-    {error ? <p role="alert" className="day-access-error">{error}</p> : !dates || (allowed && !rows) ? <p role="status">正在读取名册…</p>
-      : !rows?.length ? <p>当前日期没有可见成员。</p>
+    {error ? <p role="alert" className="day-access-error">{error}</p> : !dates || (allowed && !rows) ? <p role="status">{t('dayAccessLoadingRoster')}</p>
+      : !rows?.length ? <p>{t('dayAccessNoVisibleMembers')}</p>
       : <ul className="day-access-list">{rows.map(member => <li key={member.userId}><strong>{member.displayName}</strong>
-        <span>{eventRoleLabels[member.role]}</span></li>)}</ul>}
+        <span>{workspaceEventRoleLabel(member.role, locale)}</span></li>)}</ul>}
   </section>;
 }
 
 export function EventDayReminders(props: Viewer) {
+  const { t } = useWorkspaceMessages();
   const { client, userId, teamId, eventId, days } = props;
   const selection = useVisibleDay(props);
   const { value, dates, undated } = selection;
@@ -630,12 +643,12 @@ export function EventDayReminders(props: Viewer) {
   const error = selection.error || (loadError?.key === key ? loadError.text : '');
   const rows = allowed && snapshot?.key === key ? snapshot.rows.filter(row => row.eventDay === value) : undefined;
   return <section className="panel day-access-panel" aria-labelledby={heading}>
-    <h3 id={heading}><Bell size={18} aria-hidden="true" />活动日滞后提醒</h3>
+    <h3 id={heading}><Bell size={18} aria-hidden="true" />{t('dayAccessDeferralsHeading')}</h3>
     {dates && <VisibleDayPicker days={days} dates={dates} value={value} select={selection.select} />}
-    {error ? <p role="alert" className="day-access-error">{error}</p> : !dates || (allowed && !rows) ? <p role="status">正在读取提醒…</p>
-      : !rows?.length ? <p>当前日期没有滞后提醒。</p>
+    {error ? <p role="alert" className="day-access-error">{error}</p> : !dates || (allowed && !rows) ? <p role="status">{t('dayAccessLoadingDeferrals')}</p>
+      : !rows?.length ? <p>{t('dayAccessNoDeferrals')}</p>
       : <ul className="day-access-list">{rows.map(row => <li key={row.deferralId ?? row.taskId}>
-        <div><strong>{row.boothCode} · {row.deferralKind === 'signing' ? '签名滞后' : row.itemName}</strong><span>{row.signingNote || row.audienceLabel}</span></div>
+        <div><strong>{row.boothCode} · {row.deferralKind === 'signing' ? t('dayAccessSigningDeferral') : row.itemName}</strong><span>{row.signingNote || row.audienceLabel}</span></div>
         <time dateTime={row.dueAt}>{fieldTokyoDateTime(row.dueAt).time}</time>
       </li>)}</ul>}
   </section>;

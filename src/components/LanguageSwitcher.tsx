@@ -25,6 +25,11 @@ const GROUP_LABEL: Readonly<Record<SupportedLocale, string>> = {
   ja: '表示言語',
 };
 
+const GLOSSARY_LINK_LABEL: Readonly<Record<SupportedLocale, string>> = {
+  'zh-CN': '打开翻译术语对照页',
+  ja: '翻訳用語集を開く',
+};
+
 export function LanguageSwitcher({ compact = false, className }: LanguageSwitcherProps) {
   const { locale, setLocale } = useLocale();
   const rootClassName = ['language-switcher', compact ? 'language-switcher--compact' : '', className ?? '']
@@ -33,13 +38,20 @@ export function LanguageSwitcher({ compact = false, className }: LanguageSwitche
 
   return (
     <div role="group" aria-label={GROUP_LABEL[locale]} className={rootClassName}>
-      <Languages
-        className="language-switcher__icon"
-        size={compact ? 13 : 15}
-        strokeWidth={1.75}
-        aria-hidden="true"
-        focusable="false"
-      />
+      <a
+        href="#glossary"
+        className="language-switcher__glossary"
+        aria-label={GLOSSARY_LINK_LABEL[locale]}
+        title={GLOSSARY_LINK_LABEL[locale]}
+      >
+        <Languages
+          className="language-switcher__icon"
+          size={compact ? 13 : 15}
+          strokeWidth={1.75}
+          aria-hidden="true"
+          focusable="false"
+        />
+      </a>
       {LANGUAGE_OPTIONS.map(option => {
         const active = option.locale === locale;
         return (

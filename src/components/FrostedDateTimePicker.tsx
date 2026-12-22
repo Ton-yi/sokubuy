@@ -24,7 +24,7 @@ import {
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '../ui/Popover.tsx';
 import { cn } from '../ui/cn.ts';
 import {
-  CALENDAR_WEEKDAY_LABELS,
+  getCalendarWeekdayLabels,
   CUSTOM_EXPIRY_DAYS_MAX,
   CUSTOM_EXPIRY_DAYS_MIN,
   FOLLOW_MOTHER_OFFSET_MAX,
@@ -62,16 +62,17 @@ import {
   type ChildLinkExpiryValue,
   type EventDayHighlight,
 } from '../lib/frosted-datetime-model.ts';
+import { type getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
 import './frosted-datetime-picker.css';
 
 /** Keeps the frosted popover above dialogs (`z-[100]`/`z-[101]`) and the default popover layer (`z-[110]`). */
 const FROSTED_POSITIONER_CLASS = 'z-[140] outline-none';
 
-const EVENT_DAY_LABELS: Record<Exclude<EventDayHighlight, 'none'>, string> = {
-  single: '活动日',
-  start: '活动开始',
-  end: '活动结束',
-  in_range: '活动期间',
+const EVENT_DAY_LABEL_KEYS: Record<Exclude<EventDayHighlight, 'none'>, 'dtpEventDay' | 'dtpEventStart' | 'dtpEventEnd' | 'dtpEventSpan'> = {
+  single: 'dtpEventDay',
+  start: 'dtpEventStart',
+  end: 'dtpEventEnd',
+  in_range: 'dtpEventSpan',
 };
 
 const DAY_GRID_KEY_DELTAS: Readonly<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
@@ -81,8 +82,8 @@ function shortDateLabel(dateKey: string): string {
   return parts ? `${parts.month}/${parts.day}` : dateKey;
 }
 
-function fullDateLabel(cell: CalendarDayCell): string {
-  return `${cell.year}年${cell.month}月${cell.day}日`;
+function fullDateLabel(cell: CalendarDayCell, t: ReturnType<typeof getTasksTranslator>): string {
+  return t('dtpFullDate', { year: cell.year, month: cell.month, day: cell.day });
 }
 
 // ===========================================================================
@@ -118,6 +119,7 @@ function FrostedDateTimePanel({
   idPrefix,
   footer,
 }: FrostedDateTimePanelProps) {
+  const { locale, t } = useTasksMessages();
   const selected = parseIsoToLocalParts(value);
   const selectedKey = selected ? toLocalDateKey(value) : null;
   const selectedMonthKey = selected ? `${selected.year}-${selected.month}` : null;
@@ -243,18 +245,18 @@ function FrostedDateTimePanel({
     <div className="fdt-panel" data-has-value={selected ? 'true' : undefined}>
       <div className="fdt-head">
         <div className="fdt-readout" aria-live="polite">
-          <span className="fdt-readout-label">{summaryLabel ?? '已选'}</span>
+          <span className="fdt-readout-label">{summaryLabel ?? t('dtpSelectedPrefix')}</span>
           <span className="fdt-readout-value" data-empty={selected ? undefined : 'true'}>
-            {formatFrostedDateTimeLabel(value, emptySummary ?? '尚未选择日期时间')}
+            {formatFrostedDateTimeLabel(value, emptySummary ?? t('dtpNotSelected'))}
           </span>
         </div>
-        <div className="fdt-nudge" role="group" aria-label="快速调整日期">
+        <div className="fdt-nudge" role="group" aria-label={t('dtpQuickAdjust')}>
           <button type="button" className="fdt-chip" onClick={() => nudge(-1)}>
             <ChevronLeft aria-hidden="true" />
-            上一天
+            {t('dtpPrevDay')}
           </button>
           <button type="button" className="fdt-chip" onClick={() => nudge(1)}>
-            下一天
+            {t('dtpNextDay')}
             <ChevronRight aria-hidden="true" />
           </button>
           {eventJumpKey && (
@@ -262,17 +264,17 @@ function FrostedDateTimePanel({
               type="button"
               className="fdt-chip fdt-chip--event"
               onClick={jumpToEvent}
-              title={`选择 ${shortDateLabel(eventJumpKey)}，保留当前时间`}
+              title={t('dtpJumpKeepTime', { date: shortDateLabel(eventJumpKey) })}
             >
               <Flag aria-hidden="true" />
-              {bounds.kind === 'single' ? '活动日' : '活动结束日'}
+              {bounds.kind === 'single' ? t('dtpEventDay') : t('dtpEventEndDay')}
             </button>
           )}
           <span className="fdt-nudge-spacer" />
           {onClear && selected && (
             <button type="button" className="fdt-chip fdt-chip--ghost" onClick={onClear}>
               <X aria-hidden="true" />
-              {clearLabel ?? '清除'}
+              {clearLabel ?? t('commonClear')}
             </button>
           )}
         </div>
@@ -281,18 +283,18 @@ function FrostedDateTimePanel({
       <div className="fdt-body">
         <div className="fdt-cal">
           <div className="fdt-month-nav">
-            <button type="button" className="fdt-icon-btn" onClick={() => moveMonth(-1)} aria-label="上个月">
+            <button type="button" className="fdt-icon-btn" onClick={() => moveMonth(-1)} aria-label={t('dtpPrevMonth')}>
               <ChevronLeft aria-hidden="true" />
             </button>
             <span className="fdt-month-label" id={`${idPrefix}-month`} aria-live="polite">
               {monthLabel}
             </span>
-            <button type="button" className="fdt-icon-btn" onClick={() => moveMonth(1)} aria-label="下个月">
+            <button type="button" className="fdt-icon-btn" onClick={() => moveMonth(1)} aria-label={t('dtpNextMonth')}>
               <ChevronRight aria-hidden="true" />
             </button>
           </div>
           <div className="fdt-weekdays" aria-hidden="true">
-            {CALENDAR_WEEKDAY_LABELS.map(label => (
+            {getCalendarWeekdayLabels(locale).map(label => (
               <span key={label}>{label}</span>
             ))}
           </div>
@@ -307,7 +309,7 @@ function FrostedDateTimePanel({
               const highlight = getEventDayHighlight(cell.dateKey, eventStartDate, eventEndDate);
               const isSelected = cell.dateKey === selectedKey;
               const tabbable = selectedVisible ? isSelected : todayVisible ? cell.isToday : index === 0;
-              const markerLabel = highlight === 'none' ? '' : ` ${EVENT_DAY_LABELS[highlight]}`;
+              const markerLabel = highlight === 'none' ? '' : ` ${t(EVENT_DAY_LABEL_KEYS[highlight])}`;
               return (
                 <button
                   key={cell.dateKey}
@@ -322,8 +324,8 @@ function FrostedDateTimePanel({
                   tabIndex={tabbable ? 0 : -1}
                   aria-pressed={isSelected}
                   aria-current={cell.isToday ? 'date' : undefined}
-                  aria-label={`${fullDateLabel(cell)}${cell.isToday ? ' 今天' : ''}${markerLabel}`}
-                  title={highlight === 'none' || highlight === 'in_range' ? undefined : EVENT_DAY_LABELS[highlight]}
+                  aria-label={`${fullDateLabel(cell, t)}${cell.isToday ? t('dtpTodaySuffix') : ''}${markerLabel}`}
+                  title={highlight === 'none' || highlight === 'in_range' ? undefined : t(EVENT_DAY_LABEL_KEYS[highlight])}
                   onClick={() => pickDate(cell)}
                 >
                   <span className="fdt-day-num">{cell.day}</span>
@@ -335,23 +337,23 @@ function FrostedDateTimePanel({
             })}
           </div>
           {bounds.kind !== 'none' && (
-            <div className="fdt-legend" aria-label="活动日期">
+            <div className="fdt-legend" aria-label={t('dtpEventDatesLegend')}>
               {bounds.kind === 'single' ? (
                 <span className="fdt-legend-pill" data-kind="single">
                   <span className="fdt-legend-dot" aria-hidden="true" />
-                  活动日
+                  {t('dtpEventDay')}
                   <span className="fdt-legend-date">{shortDateLabel(bounds.dateKey)}</span>
                 </span>
               ) : (
                 <>
                   <span className="fdt-legend-pill" data-kind="start">
                     <span className="fdt-legend-dot" aria-hidden="true" />
-                    活动开始
+                    {t('dtpEventStart')}
                     <span className="fdt-legend-date">{shortDateLabel(bounds.startKey)}</span>
                   </span>
                   <span className="fdt-legend-pill" data-kind="end">
                     <span className="fdt-legend-dot" aria-hidden="true" />
-                    活动结束
+                    {t('dtpEventEnd')}
                     <span className="fdt-legend-date">{shortDateLabel(bounds.endKey)}</span>
                   </span>
                 </>
@@ -362,8 +364,8 @@ function FrostedDateTimePanel({
 
         <div className="fdt-time">
           <div className="fdt-time-head" id={`${idPrefix}-time`}>
-            时间
-            <small>30 分钟</small>
+            {t('dtpTimeLabel')}
+            <small>{t('dtpTimeStep')}</small>
           </div>
           <div
             ref={railRef}
@@ -435,10 +437,11 @@ export function FrostedDateTimePicker({
   ariaLabel,
   className,
 }: FrostedDateTimePickerProps) {
+  const { t } = useTasksMessages();
   const [open, setOpen] = useState(false);
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const hasValue = isValidIsoDateTime(value);
-  const display = hasValue ? formatFrostedDateTimeLabel(value) : (placeholder ?? '选择日期与时间');
+  const display = hasValue ? formatFrostedDateTimeLabel(value) : (placeholder ?? t('dtpChooseDateTime'));
 
   return (
     <Popover open={open} onOpenChange={nextOpen => setOpen(nextOpen)}>
@@ -458,7 +461,7 @@ export function FrostedDateTimePicker({
         className="fdt-popup"
         align="start"
         sideOffset={8}
-        aria-label={ariaLabel ?? '选择日期与时间'}
+        aria-label={ariaLabel ?? t('dtpChooseDateTime')}
       >
         <FrostedDateTimePanel
           value={hasValue ? value : null}
@@ -469,7 +472,7 @@ export function FrostedDateTimePicker({
           onClear={clearable ? () => onChange(null) : undefined}
           clearLabel={clearLabel}
           idPrefix={`fdt-${id ?? autoId}`}
-          footer={<PopoverClose className="fdt-done">完成</PopoverClose>}
+          footer={<PopoverClose className="fdt-done">{t('commonDone')}</PopoverClose>}
         />
       </PopoverContent>
     </Popover>
@@ -491,6 +494,7 @@ type DayStepperProps = {
 };
 
 function DayStepper({ id, value, min, max, onCommit, disabled = false, ariaLabel }: DayStepperProps) {
+  const { t } = useTasksMessages();
   const [draft, setDraft] = useState(String(value));
   const [syncedValue, setSyncedValue] = useState(value);
   if (syncedValue !== value) {
@@ -510,7 +514,7 @@ function DayStepper({ id, value, min, max, onCommit, disabled = false, ariaLabel
       <button
         type="button"
         className="fdt-stepper-btn"
-        aria-label="减少 1 天"
+        aria-label={t('dtpDecrementDay')}
         disabled={disabled || value <= min}
         onClick={() => commit(value - 1)}
       >
@@ -551,12 +555,12 @@ function DayStepper({ id, value, min, max, onCommit, disabled = false, ariaLabel
             }
           }}
         />
-        <span className="fdt-stepper-unit" aria-hidden="true">天</span>
+        <span className="fdt-stepper-unit" aria-hidden="true">{t('commonDayUnit')}</span>
       </label>
       <button
         type="button"
         className="fdt-stepper-btn"
-        aria-label="增加 1 天"
+        aria-label={t('dtpIncrementDay')}
         disabled={disabled || value >= max}
         onClick={() => commit(value + 1)}
       >
@@ -584,20 +588,20 @@ export type ChildLinkExpiryTabsProps = {
 
 type ExpiryTabKey = 'follow' | 'custom';
 
-const FOLLOW_OFFSET_PRESETS: readonly { value: number; label: string }[] = [
-  { value: -3, label: '-3天' },
-  { value: -1, label: '-1天' },
-  { value: 0, label: '同步' },
-  { value: 1, label: '+1天' },
-  { value: 7, label: '+7天' },
-];
+const FOLLOW_OFFSET_PRESETS = [
+  { value: -3, labelKey: 'dtpOffsetMinus3' },
+  { value: -1, labelKey: 'dtpOffsetMinus1' },
+  { value: 0, labelKey: 'dtpOffsetSync' },
+  { value: 1, labelKey: 'dtpOffsetPlus1' },
+  { value: 7, labelKey: 'dtpOffsetPlus7' },
+] as const;
 
-const CUSTOM_DAY_PRESETS: readonly { value: number; label: string }[] = [
-  { value: 0, label: '长期有效 (0)' },
-  { value: 7, label: '7天' },
-  { value: 14, label: '14天' },
-  { value: 30, label: '30天' },
-];
+const CUSTOM_DAY_PRESETS = [
+  { value: 0, labelKey: 'dtpForeverZero' },
+  { value: 7, labelKey: 'dtpDays7' },
+  { value: 14, labelKey: 'dtpDays14' },
+  { value: 30, labelKey: 'dtpDays30' },
+] as const;
 
 /** Window in which a pointer/key press on a tab counts as the cause of an `onOpenChange` call. */
 const TRIGGER_INTENT_WINDOW_MS = 1200;
@@ -620,6 +624,7 @@ export function ChildLinkExpiryTabs({
   idPrefix,
   className,
 }: ChildLinkExpiryTabsProps) {
+  const { locale, t } = useTasksMessages();
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const prefix = idPrefix ?? `fdt-cle-${autoId}`;
   const [openTab, setOpenTab] = useState<ExpiryTabKey | null>(null);
@@ -687,7 +692,7 @@ export function ChildLinkExpiryTabs({
     <div
       className={cn('fdt-tabs', className)}
       role="tablist"
-      aria-label="子链接有效期"
+      aria-label={t('dtpChildExpiryAria')}
       data-active-index={isCustom ? '1' : '0'}
       data-disabled={disabled ? 'true' : undefined}
     >
@@ -704,7 +709,7 @@ export function ChildLinkExpiryTabs({
           {...intentHandlers('follow')}
         >
           <Link2 className="fdt-tab-icon" aria-hidden="true" />
-          <span className="fdt-tab-text">{getFollowMotherTabLabel(value)}</span>
+          <span className="fdt-tab-text">{getFollowMotherTabLabel(value, locale)}</span>
           <ChevronDown className="fdt-tab-chevron" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent
@@ -736,7 +741,7 @@ export function ChildLinkExpiryTabs({
           {...intentHandlers('custom')}
         >
           <CalendarClock className="fdt-tab-icon" aria-hidden="true" />
-          <span className="fdt-tab-text">{getCustomExpiryTabLabel(value)}</span>
+          <span className="fdt-tab-text">{getCustomExpiryTabLabel(value, locale)}</span>
           <ChevronDown className="fdt-tab-chevron" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent
@@ -775,6 +780,7 @@ type FollowMotherOffsetPanelProps = {
 };
 
 function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, disabled }: FollowMotherOffsetPanelProps) {
+  const { locale, t } = useTasksMessages();
   const offset = value.mode === 'follow_mother' ? clampFollowMotherOffset(value.offsetDays) : 0;
   const followValue: ChildLinkExpiryValue = { mode: 'follow_mother', offsetDays: offset };
   const resolved = resolveEffectiveChildExpiry(followValue, motherExpiresAt);
@@ -786,10 +792,10 @@ function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, dis
     <div className="fdt-section">
       <div className="fdt-section-head">
         <h3 className="fdt-section-title" id={`${prefix}-follow-title`}>
-          跟随母链接
-          <span className="fdt-section-badge">{getFollowMotherTabLabel(followValue)}</span>
+          {t('dtpFollowMother')}
+          <span className="fdt-section-badge">{getFollowMotherTabLabel(followValue, locale)}</span>
         </h3>
-        <p className="fdt-section-desc">子链接以母链接的到期时间为基准，可提前或延后若干天。</p>
+        <p className="fdt-section-desc">{t('dtpFollowMotherHint')}</p>
       </div>
 
       <div className="fdt-stepper-row">
@@ -800,14 +806,14 @@ function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, dis
           max={FOLLOW_MOTHER_OFFSET_MAX}
           onCommit={commit}
           disabled={disabled}
-          ariaLabel="相对母链接的偏移天数（负数为提前）"
+          ariaLabel={t('dtpOffsetAria')}
         />
         <span className="fdt-direction" data-direction={direction} aria-live="polite">
-          {describeFollowMotherOffset(offset)}
+          {describeFollowMotherOffset(offset, locale)}
         </span>
       </div>
 
-      <div className="fdt-pills" role="group" aria-label="常用偏移">
+      <div className="fdt-pills" role="group" aria-label={t('dtpCommonOffsets')}>
         {FOLLOW_OFFSET_PRESETS.map(preset => (
           <button
             key={preset.value}
@@ -818,7 +824,7 @@ function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, dis
             disabled={disabled}
             onClick={() => commit(preset.value)}
           >
-            {preset.label}
+            {t(preset.labelKey)}
           </button>
         ))}
       </div>
@@ -827,23 +833,23 @@ function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, dis
         <div className="fdt-notice" role="status">
           <Info aria-hidden="true" />
           <div>
-            母链接为长期有效，子链接将自动归为长期有效
+            {t('dtpMotherForeverNote')}
             {resolved.degradedBecauseMotherLongTerm && (
-              <small>当前偏移（{describeFollowMotherOffset(offset)}）在母链接设置到期时间后才会生效。</small>
+              <small>{t('dtpOffsetInactiveNote', { offset: describeFollowMotherOffset(offset, locale) })}</small>
             )}
           </div>
         </div>
       ) : (
         <dl className="fdt-preview" aria-live="polite">
-          <dt>母链接到期</dt>
-          <dd>{formatFrostedDateTimeLabel(motherExpiresAt)}</dd>
-          <dt>子链接到期</dt>
-          <dd data-emphasis="true">{formatFrostedDateTimeLabel(resolved.expiresAt, '长期有效')}</dd>
+          <dt>{t('dtpMotherExpiresLabel')}</dt>
+          <dd>{formatFrostedDateTimeLabel(motherExpiresAt, t('dtpNotSelected'))}</dd>
+          <dt>{t('dtpChildExpiresLabel')}</dt>
+          <dd data-emphasis="true">{formatFrostedDateTimeLabel(resolved.expiresAt, t('dtpForever'))}</dd>
         </dl>
       )}
 
       <div className="fdt-footer">
-        <PopoverClose className="fdt-done">完成</PopoverClose>
+        <PopoverClose className="fdt-done">{t('commonDone')}</PopoverClose>
       </div>
     </div>
   );
@@ -874,6 +880,7 @@ function CustomExpiryPanel({
   prefix,
   disabled,
 }: CustomExpiryPanelProps) {
+  const { t } = useTasksMessages();
   const days = value.mode === 'custom' ? clampCustomExpiryDays(value.days) : 0;
   const exactAt = value.mode === 'custom' ? value.exactAt : null;
   const dimmed = exactAt !== null;
@@ -893,10 +900,10 @@ function CustomExpiryPanel({
         <div className="fdt-days-controls">
           <div className="fdt-section-head">
             <h3 className="fdt-section-title" id={`${prefix}-custom-title`}>
-              有效天数
-              <span className="fdt-section-badge">{days > 0 ? `领取后 ${days} 天` : '长期有效'}</span>
+              {t('dtpValidDaysTitle')}
+              <span className="fdt-section-badge">{days > 0 ? t('dtpDaysAfterClaim', { days }) : t('dtpForever')}</span>
             </h3>
-            <p className="fdt-section-desc">0 为长期有效；1–365 为领取后的有效天数。</p>
+            <p className="fdt-section-desc">{t('dtpValidDaysHint')}</p>
           </div>
           <div className="fdt-stepper-row">
             <DayStepper
@@ -906,10 +913,10 @@ function CustomExpiryPanel({
               max={CUSTOM_EXPIRY_DAYS_MAX}
               onCommit={commitDays}
               disabled={daysDisabled}
-              ariaLabel="领取后有效天数（0 为长期有效）"
+              ariaLabel={t('dtpValidDaysAria')}
             />
           </div>
-          <div className="fdt-pills" role="group" aria-label="常用有效天数">
+          <div className="fdt-pills" role="group" aria-label={t('dtpCommonValidDays')}>
             {CUSTOM_DAY_PRESETS.map(preset => (
               <button
                 key={preset.value}
@@ -920,7 +927,7 @@ function CustomExpiryPanel({
                 disabled={daysDisabled}
                 onClick={() => commitDays(preset.value)}
               >
-                {preset.label}
+                {t(preset.labelKey)}
               </button>
             ))}
           </div>
@@ -928,17 +935,17 @@ function CustomExpiryPanel({
         {dimmed && (
           <p className="fdt-dim-hint" role="status">
             <RotateCcw aria-hidden="true" />
-            <span>已选具体日期时间；再次点击标签重置回天数有效</span>
+            <span>{t('dtpExactPickedHint')}</span>
             {!disabled && (
               <button type="button" className="fdt-inline-reset" onClick={resetToDays}>
-                重置
+                {t('commonReset')}
               </button>
             )}
           </p>
         )}
       </section>
 
-      <div className="fdt-divider" role="separator">或指定具体到期时间</div>
+      <div className="fdt-divider" role="separator">{t('dtpOrExactTime')}</div>
 
       <FrostedDateTimePanel
         value={exactAt}
@@ -947,11 +954,11 @@ function CustomExpiryPanel({
         eventStartDate={eventStartDate}
         eventEndDate={eventEndDate}
         onClear={disabled ? undefined : resetToDays}
-        clearLabel="取消具体时间"
-        summaryLabel="到期时间"
-        emptySummary="未指定（按上方天数）"
+        clearLabel={t('dtpClearExactTime')}
+        summaryLabel={t('dtpExpiryTimeLabel')}
+        emptySummary={t('dtpExactUnsetPlaceholder')}
         idPrefix={`${prefix}-exact`}
-        footer={<PopoverClose className="fdt-done">完成</PopoverClose>}
+        footer={<PopoverClose className="fdt-done">{t('commonDone')}</PopoverClose>}
       />
     </div>
   );

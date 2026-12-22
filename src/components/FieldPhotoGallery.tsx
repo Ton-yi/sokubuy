@@ -13,6 +13,8 @@ import {
   buildTaskDemandGalleryEntries, buildUnifiedTaskImages, resolveUnifiedTaskImages, shouldRenderUnifiedTaskGallery,
 } from '../lib/field-task-images.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { fieldDeepTaskImageCategoryLabel } from '../i18n/field-deep-format.ts';
 import './field-image-gallery.css';
 
 export default function FieldPhotoGallery({ client, teamId, eventId, userId, taskId }: {
@@ -22,6 +24,7 @@ export default function FieldPhotoGallery({ client, teamId, eventId, userId, tas
   userId: string;
   taskId: string;
 }) {
+  const { t } = useFieldDeepMessages();
   const scope = useMemo(() => ({ client, teamId, eventId, userId, taskId }), [client, teamId, eventId, userId, taskId]);
   const [result, setResult] = useState<{ scope: typeof scope; photos: FieldPhoto[]; error?: string }>();
   const [attempt, setAttempt] = useState(0);
@@ -32,15 +35,15 @@ export default function FieldPhotoGallery({ client, teamId, eventId, userId, tas
     void loadFieldPhotos(scope.client, scope, request.signal).then(photos => {
       if (!request.signal.aborted) setResult({ scope, photos });
     }).catch(cause => {
-      if (!request.signal.aborted) setResult({ scope, photos: [], error: cause instanceof Error ? cause.message : '暂时无法读取实拍图。' });
+      if (!request.signal.aborted) setResult({ scope, photos: [], error: cause instanceof Error ? cause.message : t('photoLoadError') });
     });
     return () => request.abort();
-  }, [scope, attempt]);
+  }, [scope, attempt, t]);
 
-  if (!current) return <p role="status">正在读取照片…</p>;
+  if (!current) return <p role="status">{t('photoLoading')}</p>;
   return <>
     {current.error && <p className="field-error" role="alert">{current.error}</p>}
-    <FieldImageGallery images={current.photos} label="实拍图" empty={current.error ? null : undefined}
+    <FieldImageGallery images={current.photos} label={t('boothMediaPhoto')} empty={current.error ? null : undefined}
       onRetry={() => setAttempt(previous => previous + 1)} />
   </>;
 }
@@ -48,16 +51,19 @@ export default function FieldPhotoGallery({ client, teamId, eventId, userId, tas
 export function FieldGalleryThumbnail({ url, label, onClick, resource }: {
   url: string; resource?: FieldImageResource; label: string; onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
-  return <button type="button" className="field-gallery-thumbnail" aria-label={`查看${label}`} data-no-swipe onClick={onClick}>
+  const { t } = useFieldDeepMessages();
+  return <button type="button" className="field-gallery-thumbnail" aria-label={t('boothViewLabel', { label })} data-no-swipe onClick={onClick}>
     <FieldCachedImage resource={resource} src={url} alt="" draggable={false} loading="lazy" referrerPolicy="no-referrer" />
   </button>;
 }
 
 export function FieldImageGallery({ images, label, className = 'live-field-gallery', textButtons = false, onRetry,
-  empty = '这项任务还没有此类图片。' }: {
+  empty }: {
   images: readonly { id?: string; url: string; alt?: string; resource?: FieldImageResource }[]; label: string; className?: string;
   textButtons?: boolean; empty?: string | null; onRetry?: () => void;
 }) {
+  const { t } = useFieldDeepMessages();
+  const resolvedEmpty = empty === undefined ? t('photoGalleryEmpty') : empty;
   const [opening, setOpening] = useState<{ entries: ImageViewerEntry[]; id: string; trigger: HTMLButtonElement }>();
   const entries = images.map(({ id, url, alt, resource }, index) => ({ resource, id: id ?? String(index), label: `${label} ${index + 1}`, alt, url }));
   const viewerEntries = onRetry ? opening?.entries.map(entry => {
@@ -68,9 +74,9 @@ export function FieldImageGallery({ images, label, className = 'live-field-galle
     {entries.length ? <div className={className} role="group" aria-label={label}>{entries.map(entry => {
       const open: MouseEventHandler<HTMLButtonElement> = event => setOpening({ entries, id: entry.id, trigger: event.currentTarget });
       return textButtons
-        ? <button key={entry.id} className="text-button" type="button" data-no-swipe onClick={open}>{entry.alt || `查看${entry.label}`}</button>
+        ? <button key={entry.id} className="text-button" type="button" data-no-swipe onClick={open}>{entry.alt || t('boothViewLabel', { label: entry.label })}</button>
         : <FieldGalleryThumbnail key={entry.id} url={entry.url} resource={entry.resource} label={entry.alt || entry.label} onClick={open} />;
-    })}</div> : empty && <p className="field-shared-empty">{empty}</p>}
+    })}</div> : resolvedEmpty && <p className="field-shared-empty">{resolvedEmpty}</p>}
     {opening && viewerEntries && <FieldImageViewer entries={viewerEntries} initialImageId={opening.id}
       onRetry={onRetry} onClose={() => setOpening(undefined)} restoreTo={opening.trigger} />}
   </>;
@@ -95,6 +101,7 @@ export function UnifiedTaskImageGallery({ scope, taskId, task, className }: {
   task?: CloudDemandTask;
   className?: string;
 }) {
+  const { locale, t } = useFieldDeepMessages();
   const { client, teamId, eventId, userId } = scope;
   const demandEntries = useMemo(() => buildTaskDemandGalleryEntries(task), [task]);
   const signedDemand = useFieldImageSource(scope, demandEntries);
@@ -124,20 +131,27 @@ export function UnifiedTaskImageGallery({ scope, taskId, task, className }: {
       }, cause => {
         if (!request.signal.aborted) {
           setFieldResult({ client, key, attempt, photos: [],
-            error: cause instanceof Error && cause.message ? cause.message : '暂时无法读取现场图。' });
+            error: cause instanceof Error && cause.message ? cause.message : t('photoUnifiedLoadError') });
         }
       });
     return () => request.abort();
-  }, [client, teamId, eventId, userId, taskId, scopeKey, fieldAttempt]);
+  }, [client, teamId, eventId, userId, taskId, scopeKey, fieldAttempt, t]);
 
   const resolved = useMemo(
     () => resolveUnifiedTaskImages(buildUnifiedTaskImages(task, fieldPhotos ?? []), signedDemand.images),
     [task, fieldPhotos, signedDemand.images],
   );
-  const viewerEntries = useMemo(() => resolved.map((item): ImageViewerEntry => ({
+  const localizedResolved = useMemo(() => locale === 'zh-CN' ? resolved : resolved.map(item => {
+    const categoryLabel = fieldDeepTaskImageCategoryLabel(item.category, locale);
+    const viewerLabel = item.viewerLabel.startsWith(item.categoryLabel)
+      ? categoryLabel + item.viewerLabel.slice(item.categoryLabel.length)
+      : item.viewerLabel;
+    return { ...item, categoryLabel, viewerLabel };
+  }), [resolved, locale]);
+  const viewerEntries = useMemo(() => localizedResolved.map((item): ImageViewerEntry => ({
     id: item.id, label: item.viewerLabel, alt: item.alt, url: item.url,
     loading: item.loading, failed: item.failed, resource: item.resource,
-  })), [resolved]);
+  })), [localizedResolved]);
 
   const [opening, setOpening] = useState<{ taskId: string; id: string; trigger: HTMLButtonElement }>();
   const activeOpening = opening?.taskId === taskId ? opening : undefined;
@@ -158,15 +172,15 @@ export function UnifiedTaskImageGallery({ scope, taskId, task, className }: {
 
   if (!shouldRenderUnifiedTaskGallery({ items: resolved, error: photoError })) return null;
 
-  return <section className={'desktop-ledger-media' + (className ? ` ${className}` : '')} aria-label="相关图片">
-    {resolved.length > 0 && <div className="desktop-ledger-media-grid" role="group" aria-label="任务相关图片">
-      {resolved.map(item => {
+  return <section className={'desktop-ledger-media' + (className ? ` ${className}` : '')} aria-label={t('photoUnifiedSectionAria')}>
+    {localizedResolved.length > 0 && <div className="desktop-ledger-media-grid" role="group" aria-label={t('photoUnifiedGridAria')}>
+      {localizedResolved.map(item => {
         const thumbKey = `${scopeKey}\0${item.id}\0${item.url ?? ''}\0${retryNonce}`;
         const thumbBroken = brokenThumbs.has(thumbKey);
         const ready = Boolean(item.url && !item.failed && !thumbBroken);
         const pending = !ready && !thumbBroken && item.loading && !item.url;
         return <button key={item.id} type="button" className="desktop-ledger-media-tile" data-category={item.category}
-          aria-label={`查看${item.viewerLabel}`} data-no-swipe
+          aria-label={t('boothViewLabel', { label: item.viewerLabel })} data-no-swipe
           onClick={event => setOpening({ taskId, id: item.id, trigger: event.currentTarget })}>
           <span className="desktop-ledger-media-thumb">
             {ready
@@ -183,7 +197,7 @@ export function UnifiedTaskImageGallery({ scope, taskId, task, className }: {
     </div>}
     {photoError && <div className="desktop-ledger-media-error" role="alert">
       <span>{photoError}</span>
-      <button type="button" disabled={retryingField} onClick={handleRetry}>{retryingField ? '正在重试…' : '重试'}</button>
+      <button type="button" disabled={retryingField} onClick={handleRetry}>{retryingField ? t('photoUnifiedRetrying') : t('boothRetryBtn')}</button>
     </div>}
     {activeOpening && <FieldImageViewer entries={viewerEntries} initialImageId={activeOpening.id}
       restoreTo={activeOpening.trigger} onRetry={handleRetry} onClose={() => setOpening(undefined)} />}

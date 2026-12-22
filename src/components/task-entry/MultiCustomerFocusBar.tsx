@@ -1,6 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { CustomerSlotSummary } from '../../lib/task-entry-multi-customer.ts';
+import { type getTasksTranslator, useTasksMessages } from '../../i18n/tasks.ts';
 
 export type MultiCustomerFocusBarProps = {
   summaries: readonly CustomerSlotSummary[];
@@ -16,11 +17,11 @@ export type MultiCustomerFocusBarProps = {
 
 const yen = (minor: number) => `¥${minor.toLocaleString('ja-JP')}`;
 
-function describeSlotMeta(s: CustomerSlotSummary): string {
-  if (s.isProductless) return '纯摊位 · 0项';
-  const total = s.totalOverflow ? '超范围' : s.knownTotalMinor === null ? '待补价' : yen(s.knownTotalMinor);
-  const pending = s.hasPendingPrice && s.knownTotalMinor !== null ? ' · 含待补价' : '';
-  return `${s.selectedItemCount}项 · ${s.totalPieces}件 · ${total}${pending}`;
+function describeSlotMeta(s: CustomerSlotSummary, t: ReturnType<typeof getTasksTranslator>): string {
+  if (s.isProductless) return t('teMcPureBoothZero');
+  const total = s.totalOverflow ? t('teMcOverflowShort') : s.knownTotalMinor === null ? t('commonPendingPrice') : yen(s.knownTotalMinor);
+  const pending = s.hasPendingPrice && s.knownTotalMinor !== null ? t('teMcPendingPriceSuffix') : '';
+  return t('teMcFocusMeta', { items: s.selectedItemCount, pieces: s.totalPieces, total, pending });
 }
 
 /** 多客户录入顶部的聚焦切换条：横向滚动的客户页签 + 右侧固定的「再加一位客户」。 */
@@ -35,6 +36,7 @@ export function MultiCustomerFocusBar({
   onAddCustomer,
   onRemoveCustomer,
 }: MultiCustomerFocusBarProps) {
+  const { t } = useTasksMessages();
   const scrollerRef = useRef<HTMLDivElement>(null);
 
   // 聚焦客户变化时，把对应页签平滑滚入可视区（只横向滚动，不牵动外层抽屉）。
@@ -80,7 +82,7 @@ export function MultiCustomerFocusBar({
     focusTabAt(next);
   };
 
-  const addLabel = '再加一位客户';
+  const addLabel = t('teMcAddAnotherCustomer');
 
   return (
     <div className="mc-focus-bar" data-sheet={inSheet ? '' : undefined} data-disabled={disabled ? '' : undefined}>
@@ -88,13 +90,13 @@ export function MultiCustomerFocusBar({
         ref={scrollerRef}
         className="mc-focus-bar__tabs"
         role="tablist"
-        aria-label="本摊客户"
+        aria-label={t('teMcBoothCustomersAria')}
         aria-orientation="horizontal"
         onKeyDown={handleKeyDown}
       >
         {summaries.map(s => {
           const active = s.customerId === focusedCustomerId;
-          const meta = describeSlotMeta(s);
+          const meta = describeSlotMeta(s, t);
           return (
             <div
               key={s.customerId}
@@ -123,8 +125,8 @@ export function MultiCustomerFocusBar({
                 <button
                   type="button"
                   className="mc-focus-tab__remove"
-                  aria-label={`移除 ${s.displayName}`}
-                  title={`移除 ${s.displayName}`}
+                  aria-label={t('teMcRemoveCustomer', { name: s.displayName })}
+                  title={t('teMcRemoveCustomer', { name: s.displayName })}
                   disabled={disabled}
                   onClick={() => onRemoveCustomer(s.customerId)}
                 >

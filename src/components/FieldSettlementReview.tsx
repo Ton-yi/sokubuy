@@ -33,22 +33,85 @@ import {
   loadReconciliation, ReconciliationError, saveReconciliation,
   type LedgerMetric, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
+import { useTasksMessages, tasksGroupModeLabel } from '../i18n/tasks.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
 import './booth-info-url-popover.css';
 import './field-settlement.css';
 
 const boothKey = (line: ReconciliationLine) => JSON.stringify([line.eventDay, line.venueName, line.hallName, line.boothCode]);
-const boothLocation = (line: ReconciliationLine) => [
-  line.dayNumber ? '第 ' + line.dayNumber + ' 天' : null, line.eventDay, line.venueName, line.hallName,
-].filter(Boolean).join(' · ') || '未定位活动日或场馆';
+const boothLocation = (line: ReconciliationLine, t: ReturnType<typeof useTasksMessages>['t']) => [
+  line.dayNumber ? t('commonDayNumbered', { index: line.dayNumber }) : null, line.eventDay, line.venueName, line.hallName,
+].filter(Boolean).join(' · ') || t('fsrUnlocatedDayOrVenue');
+
+function localizedResultLabel(
+  status: NonNullable<ReconciliationLine['resultStatus']>,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useTasksMessages>['t'],
+) {
+  if (locale === 'zh-CN') return ledgerResultLabels[status];
+  if (status === 'purchased') return t('commonStatusPurchased');
+  if (status === 'partial') return t('commonStatusPartial');
+  if (status === 'unavailable') return t('commonStatusUnavailable');
+  return t('fsrResultCancelShort');
+}
+
+function localizedLedgerStatus(
+  status: string,
+  t: ReturnType<typeof useTasksMessages>['t'],
+) {
+  switch (status) {
+    case '正式账目': return t('dlaFormalLedger');
+    case '补正待确认': return t('fsrStatusCorrectionPending');
+    case '待分配': return t('commonPendingAllocation');
+    case '未分配': return t('commonUnallocated');
+    case '待补价': return t('commonPendingPrice');
+    case '已确认': return t('fsrStatusConfirmed');
+    case '待核对': return t('enumLedgerStatusPendingVerify');
+    case '待记录': return t('enumLedgerStatusPendingRecord');
+    default: return status;
+  }
+}
+
+function localizedDiffLabel(
+  value: ComparisonDiffFilter,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useTasksMessages>['t'],
+) {
+  if (locale === 'zh-CN') return comparisonDiffLabels[value];
+  if (value === 'all') return t('enumDiffAll');
+  if (value === 'diff-only') return t('enumDiffDifferent');
+  return t('enumDiffSame');
+}
+
+function localizedGroupAnomaly(
+  group: ReconciliationGroup<RecItem>,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useTasksMessages>['t'],
+): string | null {
+  if (locale === 'zh-CN') return group.primaryAnomalyLabel;
+  const kind = group.anomalies[0];
+  if (!kind) return null;
+  switch (kind) {
+    case 'pending_allocation': return `${t('enumLedgerStatusPendingAllocation')} ${group.pendingAllocationCount}`;
+    case 'pending_correction': return `${t('enumLedgerStatusPendingCorrection')} ${group.pendingCorrectionCount}`;
+    case 'pending_price': return `${t('enumLedgerStatusPendingPrice')} ${group.pendingPriceCount}`;
+    case 'pending_review': return `${t('enumLedgerStatusPendingVerify')} ${group.pendingReviewCount}`;
+    case 'shortage': return `${t('commonStatusPartial')} ${group.shortageCount}`;
+    case 'overbuy': return `${t('enumDiffDifferent')} ${group.overbuyCount}`;
+    case 'diff': return `${t('enumDiffDifferent')} ${group.diffCount}`;
+    case 'unrecorded': return `${t('enumLedgerStatusPendingRecord')} ${group.unrecordedCount}`;
+  }
+}
 
 /** Quick jump to a booth's information link. Same smart X-app handling as the booth detail header. */
 export function BoothInfoLink({ url, label, className }: { url?: string | null; label?: string | null; className?: string }) {
+  const { t } = useTasksMessages();
   const href = normalizeBoothInfoUrl(url);
   if (!href) return null;
   let host = '';
   try { host = new URL(href).hostname; } catch { /* The normalized URL is always parseable. */ }
   return <button type="button" className={'booth-url-trigger booth-info-jump' + (className ? ' ' + className : '')} data-bound="true"
-    data-no-swipe data-no-long-press aria-label={'打开摊位资讯链接' + (label ? '：' + label : '')} title={host || undefined}
+    data-no-swipe data-no-long-press aria-label={t('tmGroupOpenUrlTitle') + (label ? '：' + label : '')} title={host || undefined}
     onPointerDown={event => event.stopPropagation()}
     onClick={event => {
       event.preventDefault();
@@ -71,39 +134,42 @@ export function ComparisonFilterControls({ filters, options, onChange, density =
   hideHall?: boolean;
   trailing?: ReactNode;
 }) {
+  const { locale, t } = useTasksMessages();
   const clean = isComparisonFiltersClean(filters);
   const customerKeys = normalizeComparisonKeys(filters.customer);
   const hallKeys = normalizeComparisonKeys(filters.hall);
   const customerSelectValue = customerKeys[0] ?? COMPARISON_ALL;
   const hallSelectValue = hallKeys[0] ?? COMPARISON_ALL;
   const diffs: ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
-  return <div className="field-comp-filter-rail" role="toolbar" aria-label="对照筛选" data-density={density}>
+  return <div className="field-comp-filter-rail" role="toolbar" aria-label={t('fsrFilterAria')} data-density={density}>
     <div className="field-comp-filter-rail__row">
       {customerControl !== undefined ? customerControl : <label className="field-comp-select-chip" data-active={customerKeys.length > 0 || undefined}>
         <User size={14} aria-hidden="true" />
-        <select aria-label="按客户筛选" value={customerSelectValue} onChange={event => onChange({ ...filters, customer: event.target.value })}>
-          <option value={COMPARISON_ALL}>全部客户</option>
-          {options.customers.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        <select aria-label={t('tmFiltCustomerAria')} value={customerSelectValue} onChange={event => onChange({ ...filters, customer: event.target.value })}>
+          <option value={COMPARISON_ALL}>{t('tmFiltAllCustomers')}</option>
+          {options.customers.map(option => <option key={option.value} value={option.value}>
+            {locale !== 'zh-CN' && option.value === 'none' ? t('commonUnspecifiedCustomer') : option.label}
+          </option>)}
         </select>
       </label>}
       {!hideHall && <label className="field-comp-select-chip" data-active={hallKeys.length > 0 || undefined}>
         <Building2 size={14} aria-hidden="true" />
-        <select aria-label="按展厅筛选" value={hallSelectValue} onChange={event => onChange({ ...filters, hall: event.target.value })}>
-          <option value={COMPARISON_ALL}>全部展厅</option>
+        <select aria-label={t('fsrHallFilterAria')} value={hallSelectValue} onChange={event => onChange({ ...filters, hall: event.target.value })}>
+          <option value={COMPARISON_ALL}>{t('tmFiltAllHalls')}</option>
           {options.halls.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
         {hallHint && <small className="field-comp-select-chip__hint">{hallHint}</small>}
       </label>}
-      <div className="field-comp-diff-seg" role="group" aria-label="与原需求的差异">
+      <div className="field-comp-diff-seg" role="group" aria-label={t('recDiffAria')}>
         {diffs.map(value => <button type="button" key={value} aria-pressed={filters.diff === value}
           data-active={filters.diff === value} data-tone={value === 'diff-only' ? 'warn' : value === 'identical' ? 'ok' : undefined}
-          onClick={() => onChange({ ...filters, diff: value })}>{comparisonDiffLabels[value]}</button>)}
+          onClick={() => onChange({ ...filters, diff: value })}>{localizedDiffLabel(value, locale, t)}</button>)}
       </div>
       {!clean && <button type="button" className="field-comp-filter-rail__reset"
-        onClick={() => onChange(DEFAULT_COMPARISON_FILTERS)}><RotateCcw size={13} aria-hidden="true" /> 重置</button>}
+        onClick={() => onChange(DEFAULT_COMPARISON_FILTERS)}><RotateCcw size={13} aria-hidden="true" /> {t('commonReset')}</button>}
       {trailing}
     </div>
-    {filters.diff !== 'all' && <p className="field-comp-filter-rail__hint">尚未记录的项目不算有差异，也不算完全一致，只在「全部」中显示。</p>}
+    {filters.diff !== 'all' && <p className="field-comp-filter-rail__hint">{t('recUnrecordedDiffNote')}</p>}
   </div>;
 }
 
@@ -122,6 +188,7 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
   requirePricedConfirmation?: boolean;
   showBoothName?: boolean;
 }) {
+  const { locale, t } = useTasksMessages();
   const [editing, setEditing] = useState(false);
   const target = useRef<HTMLElement>(null);
   const proposal = line.proposal;
@@ -134,12 +201,12 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
   const recorded = line.resultStatus !== null && line.quantity !== null;
   const unitPriceText = line.quantity !== null && line.quantity > 0
     ? line.boothPricing
-      ? line.unitPriceMinor !== null ? '分摊单价 ' + ledgerMoney(line.unitPriceMinor) : null
-      : '单价 ' + ledgerMoney(line.unitPriceMinor)
+      ? line.unitPriceMinor !== null ? t('fsrSplitUnitPricePrefix') + ledgerMoney(line.unitPriceMinor) : null
+      : t('fsrUnitPricePrefix') + ledgerMoney(line.unitPriceMinor)
     : null;
   const correction = line.correctionMinor === null ? null : BigInt(line.correctionMinor);
   const correctionSign = correction === null ? undefined : correction > 0n ? 'pos' : correction < 0n ? 'neg' : 'zero';
-  const correctionText = correction === null ? '—' : correction === 0n ? `${ledgerMoney(0n)}（无差异）` : formatSignedYenDelta(correction);
+  const correctionText = correction === null ? '—' : correction === 0n ? t('fsrZeroDiff', { amount: ledgerMoney(0n) }) : formatSignedYenDelta(correction);
   const showOriginal = frozen && line.originalActualMinor !== undefined && (line.originalActualMinor !== line.actualMinor ||
     line.originalQuantity !== line.quantity || line.originalResultStatus !== line.resultStatus);
 
@@ -149,41 +216,41 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
 
   return <article ref={target} className="field-ledger-task" data-focused={focused || undefined}>
     {!hideTitle && <div className="field-ledger-task-title">
-      <div><strong>{line.itemName.trim() || '纯摊位任务'}</strong>{line.customerName && <small>{line.customerName}</small>}
+      <div><strong>{line.itemName.trim() || t('commonPureBoothTask')}</strong>{line.customerName && <small>{line.customerName}</small>}
         {showBoothName && line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}</div>
-      <span>{frozen ? '正式账目' : ledgerStatus(line)}</span>
+      <span>{frozen ? t('dlaFormalLedger') : localizedLedgerStatus(ledgerStatus(line), t)}</span>
     </div>}
-    <section className="field-ledger-compare" aria-label="原需计划与实际结果对比">
+    <section className="field-ledger-compare" aria-label={t('fsrCompareAria')}>
       <div className="field-ledger-compare__cols">
         <div className="field-ledger-compare__col" data-side="plan">
-          <span className="field-ledger-compare__label">{line.boothExpenseId ? '原摊位费用' : '原需计划'}</span>
+          <span className="field-ledger-compare__label">{line.boothExpenseId ? t('fsrOriginalBoothFee') : t('fsrOriginalPlan')}</span>
           {line.boothExpenseId ? <>
             <strong className="field-ledger-compare__amount">{ledgerMoney(line.originalReceiptAmountMinor ?? null)}</strong>
-            <small className="field-ledger-compare__sub">无实购商品</small>
+            <small className="field-ledger-compare__sub">{t('fsrNoPurchasedGoods')}</small>
           </> : line.unallocatedItemId ? <>
             <strong className="field-ledger-compare__amount" data-empty="">—</strong>
-            <small className="field-ledger-compare__sub">未分配项 · 无原需求</small>
+            <small className="field-ledger-compare__sub">{t('fsrUnallocatedNoOriginal')}</small>
           </> : <>
             <strong className="field-ledger-compare__amount">{ledgerMoney(line.plannedMinor)}</strong>
             <small className="field-ledger-compare__sub">
               <span>{line.quantityRequested}{unit}</span>
-              <span>参考 {ledgerMoney(line.referencePriceMinor)}</span>
+              <span>{t('fsrRefPrefix')} {ledgerMoney(line.referencePriceMinor)}</span>
             </small>
           </>}
         </div>
         <div className="field-ledger-compare__col" data-side="actual" data-pending={!line.boothExpenseId && !recorded ? '' : undefined}>
-          <span className="field-ledger-compare__label">{line.boothExpenseId ? '核对金额' : line.unallocatedItemId ? '实购记录'
-            : line.boothPricing ? '本需求分摊' : '实际结果'}</span>
+          <span className="field-ledger-compare__label">{line.boothExpenseId ? t('dlaVerifiedAmount') : line.unallocatedItemId ? t('fsrActualRecordHeading')
+            : line.boothPricing ? t('dlaSplitForThisDemand') : t('fsrActualResultHeading')}</span>
           {line.boothExpenseId ? <strong className="field-ledger-compare__amount">{ledgerMoney(line.actualMinor)}</strong>
             : recorded ? <>
               <strong className="field-ledger-compare__amount">{ledgerMoney(line.actualMinor)}</strong>
               <small className="field-ledger-compare__sub">
-                <span>{line.quantity}{unit} · {ledgerResultLabels[line.resultStatus!]}</span>
+                <span>{line.quantity}{unit} · {localizedResultLabel(line.resultStatus!, locale, t)}</span>
                 {unitPriceText && <span>{unitPriceText}</span>}
               </small>
             </> : <>
               <strong className="field-ledger-compare__amount" data-empty="">—</strong>
-              <small className="field-ledger-compare__sub">{line.boothPricing?.pendingAllocation ? '待分配' : '尚未记录'}</small>
+              <small className="field-ledger-compare__sub">{line.boothPricing?.pendingAllocation ? t('commonPendingAllocation') : t('dlaNotRecordedYet')}</small>
             </>}
         </div>
       </div>
@@ -192,38 +259,38 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
         <div><dt>{paidLabel(line.boothPricing.amountSource)}</dt><dd>{ledgerMoney(line.boothPricing.receiptAmountMinor)}</dd></div>
       </dl>}
       {showOriginal && <p className="field-ledger-original">
-        <span className="field-ledger-original__label">原购买记录</span>
+        <span className="field-ledger-original__label">{t('fsrOriginalPurchaseHeading')}</span>
         <span className="field-ledger-original__value">{line.originalQuantity ?? '—'}{line.originalQuantity != null && unit}
-          {line.originalResultStatus && <> · {ledgerResultLabels[line.originalResultStatus]}</>}
+          {line.originalResultStatus && <> · {localizedResultLabel(line.originalResultStatus, locale, t)}</>}
           {' · '}{ledgerMoney(line.originalActualMinor ?? null)}</span>
       </p>}
       <div className="field-ledger-compare__delta" data-sign={correctionSign}>
-        <span>差额 / 补正</span>
+        <span>{t('fsrDiffOrCorrectionHeading')}</span>
         <strong>{correctionText}</strong>
       </div>
     </section>
     <div className="field-ledger-meta">
       <span className="field-ledger-meta__people">
-        <span><small>购买人</small>{line.buyerName || '—'}</span>
+        <span><small>{t('fsrBuyerLabel')}</small>{line.buyerName || '—'}</span>
         <span aria-hidden="true">·</span>
-        <span><small>录入人</small>{line.recorderName || '—'}</span>
+        <span><small>{t('dlaRecorderLabel')}</small>{line.recorderName || '—'}</span>
       </span>
       {onEdit && !line.boothExpenseId && !line.unallocatedItemId && <button type="button" className="text-button field-ledger-meta__edit"
-        disabled={busy} onClick={onEdit}><Pencil size={14} aria-hidden="true" />编辑摊位号与商品图</button>}
+        disabled={busy} onClick={onEdit}><Pencil size={14} aria-hidden="true" />{t('fsrEditBoothAndImages')}</button>}
     </div>
     {line.note && <div className="field-ledger-note-card">
-      <span className="field-ledger-card-label">备注</span>
+      <span className="field-ledger-card-label">{t('fsrNoteLabel')}</span>
       <p className="field-ledger-note">{line.note}</p>
     </div>}
     {proposal && <div className="field-ledger-proposal">
-      <strong className="field-ledger-proposal__title">{proposal.actorName} 提出的补正</strong>
+      <strong className="field-ledger-proposal__title">{proposal.actorName}{locale === 'ja' ? '' : ' '}{t('dlaProposedCorrectionHeading')}</strong>
       <dl className="field-ledger-proposal__facts">
         {!line.boothExpenseId && <>
-          <div><dt>数量</dt><dd>{proposal.quantity}{unit}</dd></div>
-          <div><dt>状态</dt><dd>{ledgerResultLabels[proposal.resultStatus]}</dd></div>
-          {proposal.quantity > 0 && <div><dt>单价</dt><dd>{ledgerMoney(proposal.unitPriceMinor)}</dd></div>}
+          <div><dt>{t('fsrQtyLabel')}</dt><dd>{proposal.quantity}{unit}</dd></div>
+          <div><dt>{t('fsrStatusLabel')}</dt><dd>{localizedResultLabel(proposal.resultStatus, locale, t)}</dd></div>
+          {proposal.quantity > 0 && <div><dt>{t('dlaUnitPrice')}</dt><dd>{ledgerMoney(proposal.unitPriceMinor)}</dd></div>}
         </>}
-        <div><dt>金额</dt><dd>{ledgerMoney(proposal.amountMinor)}</dd></div>
+        <div><dt>{t('dlaAmountLabel')}</dt><dd>{ledgerMoney(proposal.amountMinor)}</dd></div>
       </dl>
       {proposal.note && <p className="field-ledger-note">{proposal.note}</p>}
     </div>}
@@ -233,10 +300,10 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
       onCancel={() => setEditing(false)} onSave={async command => { if (await onSave(command)) setEditing(false); }} />
       : (showCorrection || canConfirm) && <div className="field-ledger-actions" data-layout={showCorrection && canConfirm ? 'split' : 'single'}>
         {showCorrection && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>
-          {proposal ? '修改补正' : '提出补正'}
+          {proposal ? t('dlaEditCorrection') : t('dlaProposeCorrection')}
         </button>}
         {canConfirm && <button type="button" className="field-primary" disabled={busy}
-          onClick={() => void onSave({ ...commandBase, type: 'confirm' })}>{proposal ? '确认补正' : '确认记录'}</button>}
+          onClick={() => void onSave({ ...commandBase, type: 'confirm' })}>{proposal ? t('recMobConfirmCorrection') : t('recMobConfirmRecord')}</button>}
       </div>)}
     {formalAction && <FrozenLedgerTaskActions key={formalAction.versionId} {...formalAction} />}
   </article>;
@@ -249,6 +316,7 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
   onCancel: () => void;
   onSave: (command: ReconciliationCommand) => Promise<void>;
 }) {
+  const { t } = useTasksMessages();
   const initial = line.proposal ?? line;
   const [original] = useState(base);
   const [quantity, setQuantity] = useState(String(initial.quantity ?? ''));
@@ -267,7 +335,7 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
     const unitPriceMinor = price.trim() ? fieldInteger(price) : null;
     if (count === null || (price.trim() && unitPriceMinor === null)
       || (unitPriceMinor !== null && !Number.isSafeInteger(count * unitPriceMinor))) {
-      setError('请填写有效的实际数量和日元单价。价格未知时可以留空。');
+      setError(t('dlaInvalidQtyOrPrice'));
       return;
     }
     setError('');
@@ -277,22 +345,22 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
 
   return <form className="live-field-form field-ledger-editor" onSubmit={submit}>
     <div className="field-entry-grid">
-      {!line.boothExpenseId && <label>实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)}
+      {!line.boothExpenseId && <label>{t('dlaActualQtyLabel')}<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)}
         disabled={busy || changed} required /></label>}
-      <label>{line.boothExpenseId ? '摊位费用（日元）' : line.boothPricing ? '分摊单价（日元）' : '实际单价（日元）'}<input inputMode="numeric" placeholder="未知可留空" value={price}
+      <label>{line.boothExpenseId ? t('dlaBoothFeeYen') : line.boothPricing ? t('dlaSplitUnitPriceYen') : t('dlaActualUnitPriceYen')}<input inputMode="numeric" placeholder={t('dlaUnknownOptional')} value={price}
         onChange={event => setPrice(event.target.value)} disabled={busy || changed} /></label>
     </div>
     {resultStatus && <label className="live-field-inline"><input type="checkbox" checked={markPartial}
-      onChange={event => setMarkPartial(event.target.checked)} disabled={busy || changed} />标记为少货</label>}
+      onChange={event => setMarkPartial(event.target.checked)} disabled={busy || changed} />{t('dlaMarkAsPartial')}</label>}
     {count === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
-      onChange={event => setCancelled(event.target.checked)} disabled={busy || changed} />取消这项购买</label>}
-    <label>补正说明<textarea value={note} onChange={event => setNote(event.target.value)} rows={2}
+      onChange={event => setCancelled(event.target.checked)} disabled={busy || changed} />{t('dlaCancelThisPurchase')}</label>}
+    <label>{t('dlaCorrectionNoteLabel')}<textarea value={note} onChange={event => setNote(event.target.value)} rows={2}
       maxLength={2000} disabled={busy || changed} /></label>
-    {changed && <p className="field-notice" role="status">账目已更新。关闭编辑后重新核对最新记录。</p>}
+    {changed && <p className="field-notice" role="status">{t('dlaLedgerUpdatedHint')}</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <div className="field-ledger-actions" data-layout="split">
-      <button type="button" className="secondary" onClick={onCancel} disabled={busy}>关闭编辑</button>
-      <button type="submit" className="field-primary" disabled={busy || changed}>{busy ? '正在保存…' : '提交补正'}</button>
+      <button type="button" className="secondary" onClick={onCancel} disabled={busy}>{t('dlaCloseEdit')}</button>
+      <button type="submit" className="field-primary" disabled={busy || changed}>{busy ? t('commonSaving') : t('dlaSubmitCorrection')}</button>
     </div>
   </form>;
 }
@@ -327,9 +395,8 @@ export default function FieldSettlementReview(props: ReviewProps) {
     {...props} />;
 }
 
-const settlementScopeLabels = { day: '当日结算', event: '整场汇总' } as const;
-
 function LedgerScope(props: ReviewProps) {
+  const { t } = useTasksMessages();
   const [pickedDay, setPickedDay] = useState<string | null>();
   const [scopeChoice, setScopeChoice] = useState<'day' | 'event'>();
   const [busy, setBusy] = useState(false);
@@ -351,8 +418,9 @@ function LedgerScope(props: ReviewProps) {
     onOpenDay={setPickedDay} onBackToSummary={eventSummary && !summarizing ? () => setPickedDay(undefined) : undefined} />;
   if (!switchable) return review;
   const current = scope === 'event' ? 'event' : 'day';
+  const settlementScopeLabels = { day: t('fsrDaySettlementTab'), event: t('fsrEventSummaryTab') } as const;
   return <>
-    <div className="field-rec-scope-switch" role="group" aria-label="结算范围">
+    <div className="field-rec-scope-switch" role="group" aria-label={t('fsrSettlementScopeAria')}>
       {(['day', 'event'] as const).map(value => <button type="button" key={value} aria-pressed={current === value}
         data-active={current === value || undefined} disabled={busy && current !== value}
         onClick={() => {
@@ -372,6 +440,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
   onOpenDay: (day: string | null) => void;
   onBackToSummary?: () => void;
 }) {
+  const { locale, t } = useTasksMessages();
   const [report, setReport] = useState<ReconciliationReport>();
   const [formal, setFormal] = useState<FormalReport>();
   const [formalError, setFormalError] = useState('');
@@ -428,10 +497,10 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
           setFormal(undefined);
           setReport(undefined);
         }
-        setFormalError(cause instanceof Error ? cause.message : '正式结算暂时无法读取。');
+        setFormalError(cause instanceof Error ? cause.message : t('fsrFormalLoadError'));
       }).finally(() => { if (!request.signal.aborted) setFormalLoading(false); });
     return () => request.abort();
-  }, [client, userId, teamId, eventId, eventDay, versionId, revision, attempt, summarizing]);
+  }, [client, userId, teamId, eventId, eventDay, versionId, revision, attempt, summarizing, t]);
 
   useEffect(() => {
     if (summarizing || frozen) return;
@@ -444,11 +513,11 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
     }).catch(cause => {
       if (!request.signal.aborted) {
         if (cause instanceof ReconciliationError && cause.reload) setReport(undefined);
-        setReadError(cause instanceof Error ? cause.message : '账目暂时无法读取。');
+        setReadError(cause instanceof Error ? cause.message : t('fsrLedgerLoadError'));
       }
     });
     return () => request.abort();
-  }, [client, userId, teamId, eventId, eventDay, revision, attempt, summarizing, frozen]);
+  }, [client, userId, teamId, eventId, eventDay, revision, attempt, summarizing, frozen, t]);
 
   const shownLines = useMemo(() => visibleReport && lineFilter ? visibleReport.lines.filter(lineFilter) : visibleReport?.lines ?? [],
     [visibleReport, lineFilter]);
@@ -484,12 +553,12 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       if (request.signal.aborted) return false;
       retry.current = undefined;
       setFeedback({ taskId: command.taskId, revision: nextRevision,
-        notice: command.type === 'propose' ? '补正已提交，等待确认。' : '记录已确认。' });
+        notice: command.type === 'propose' ? t('fsrCorrectionSubmitted') : t('fsrRecordConfirmed') });
       setAttempt(value => value + 1);
       return true;
     } catch (cause) {
       if (request.signal.aborted) return false;
-      setFeedback({ taskId: command.taskId, error: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
+      setFeedback({ taskId: command.taskId, error: cause instanceof Error ? cause.message : t('fsrLedgerSaveError') });
       if (cause instanceof ReconciliationError && cause.reload) {
         retry.current = undefined;
         setAttempt(value => value + 1);
@@ -516,14 +585,14 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       if (request.signal.aborted) return false;
       formalRetry.current = undefined;
       if (command.type === 'freeze' || command.type === 'approve') setVersionId(null);
-      setFormalFeedback({ revision: receipt.revision, text: command.type === 'freeze' ? '当日账目已结算。' : command.type === 'approve'
-        ? '已批准，新的正式版本已生成。' : command.type === 'reject' ? '已驳回申请。' : '更正申请已提交。' });
+      setFormalFeedback({ revision: receipt.revision, text: command.type === 'freeze' ? t('fsrDaySettledToast') : command.type === 'approve'
+        ? t('fsrCorrectionApprovedToast') : command.type === 'reject' ? t('fsrCorrectionRejectedToast') : t('fsrCorrectionRequestedToast') });
       setAttempt(value => value + 1);
       onRevision?.();
       return true;
     } catch (cause) {
       if (request.signal.aborted) return false;
-      setFormalFeedback({ text: cause instanceof Error ? cause.message : '结算操作暂时无法完成。', error: true,
+      setFormalFeedback({ text: cause instanceof Error ? cause.message : t('fsrSettlementOpError'), error: true,
         taskId: 'taskId' in command ? command.taskId : undefined });
       if (cause instanceof FormalSettlementError && cause.reload) {
         formalRetry.current = undefined;
@@ -546,11 +615,11 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       }} />}
     {formalError && <div className="field-ledger-toolbar">
       <p className="field-error" role="alert">{formalError}</p>
-      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取正式结算</button>
+      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>{t('fsrRetryLoadFormal')}</button>
     </div>}
-    {!formal && formalLoading && <p role="status">正在读取正式结算…</p>}
+    {!formal && formalLoading && <p role="status">{t('fsrLoadingFormal')}</p>}
     {!formal && onBackToSummary && <button type="button" className="text-button field-formal-back" onClick={onBackToSummary}>
-      <ArrowLeft size={16} aria-hidden />返回结算汇总</button>}
+      <ArrowLeft size={16} aria-hidden />{t('fsrBackToSummary')}</button>}
     {formal && <FieldFormalSettlement report={formal} day={eventDay} selectedVersion={versionId} summarizing={showingSummary}
       busy={busy || Boolean(formalError)} loading={formalLoading}
       canFreeze={report?.revision === formal.revision && !readError && !allocationsPending}
@@ -558,32 +627,35 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       onOpenDay={onOpenDay} onBackToSummary={onBackToSummary} onSelectVersion={setVersionId} onSubmit={submitFormal} />}
     {!showingSummary && !frozen && readError && <div className="field-ledger-toolbar">
       <p className="field-error" role="alert">{readError}</p>
-      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取</button>
+      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>{t('fsrRetryLoad')}</button>
     </div>}
-    {!showingSummary && !frozen && !report && !readError && <p role="status">正在读取结算明细…</p>}
+    {!showingSummary && !frozen && !report && !readError && <p role="status">{t('fsrLoadingDetail')}</p>}
     {!showingSummary && visibleReport && <>
-      <div className="field-ledger-metrics" aria-label="按金额查看摊位">
+      <div className="field-ledger-metrics" aria-label={t('fsrViewBoothsByAmountAria')}>
         {ledgerMetrics.map(([key, label]) => {
           const summary = ledgerTotal(shownLines, key);
+          const metricLabel = locale === 'zh-CN'
+            ? label
+            : key === 'plannedMinor' ? t('tmvPlannedBudget') : key === 'correctionMinor' ? t('dlaCorrectionAmount') : t('dlaActualPaidLabel');
           return <button type="button" key={key} aria-pressed={metric === key} onClick={() => setMetric(key)}>
-            <span>{label}</span><strong>{ledgerMoney(summary.amount)}</strong>
-            {summary.unknown > 0 && <small>{summary.unknown} 项金额待定</small>}
+            <span>{metricLabel}</span><strong>{ledgerMoney(summary.amount)}</strong>
+            {summary.unknown > 0 && <small>{t('fsrUnknownAmountCount', { count: summary.unknown })}</small>}
           </button>;
         })}
       </div>
-      <p className="field-ledger-caption">计划金额按需求数量乘以参考单价计算。补正金额为实际金额与计划金额之差。</p>
+      <p className="field-ledger-caption">{t('fsrFormulaHint')}</p>
       <div className="field-ledger-toolbar">
-        <span>{shownLines.length} 项{lineFilter && visibleReport.lines.length !== shownLines.length && ' / 全部 ' + visibleReport.lines.length + ' 项'}{incomplete > 0 && ' · ' + incomplete + ' 项待核对'}</span>
+        <span>{t('recCountItems', { items: shownLines.length })}{lineFilter && visibleReport.lines.length !== shownLines.length && t('fsrTotalOfAllSuffix', { total: visibleReport.lines.length })}{incomplete > 0 && ' · ' + t('fsrPendingVerifySuffix', { count: incomplete })}</span>
         <button type="button" className="secondary" disabled={(!visibleReport.lines.length && !frozenVersion) || busy || (!frozen && !!readError)}
           onClick={() => exportReconciliation(visibleReport, eventId, eventDay, frozenVersion)}><Download size={16} aria-hidden />
-          {frozenVersion ? `导出 V${frozenVersion.version} CSV` : '导出对照草稿 CSV'}</button>
+          {frozenVersion ? t('dlaExportFrozenCsv', { version: frozenVersion.version }) : t('dlaExportDraftCsv')}</button>
       </div>
       {shownLines.length > 0 && <label className="field-search"><Search size={17} aria-hidden />
-        <input aria-label="搜索账目" placeholder="搜索摊位、社团、商品或成员" value={query} onChange={event => setQuery(event.target.value)} />
+        <input aria-label={t('recSearchLedgerAria')} placeholder={t('fsrSearchPlaceholder')} value={query} onChange={event => setQuery(event.target.value)} />
       </label>}
-      {focusTaskId && !focusedLine && <p className="field-notice" role="status">这项任务不在当前账目范围内。</p>}
-      {!groups.length && <p className="field-shared-empty">{query.trim() ? '没有符合条件的账目。' :
-        metric === 'correctionMinor' && shownLines.length ? '目前没有已知金额有差异的摊位。' : '还没有可查看的任务。'}</p>}
+      {focusTaskId && !focusedLine && <p className="field-notice" role="status">{t('fsrTaskOutOfScope')}</p>}
+      {!groups.length && <p className="field-shared-empty">{query.trim() ? t('fsrNoMatchingLedger') :
+        metric === 'correctionMinor' && shownLines.length ? t('fsrNoDiffBooths') : t('fsrNoViewableTasks')}</p>}
       {groups.map(([key, lines]) => {
         const group = ledgerTotal(lines, metric);
         const first = lines[0];
@@ -598,16 +670,16 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
           <button type="button" className="field-ledger-booth-trigger" aria-expanded={opened} onClick={() => setExpanded(opened ? null : key)}>
             <span><strong>{first.boothCode}</strong>
               {boothName && <small className="field-ledger-circle-name">{boothName}</small>}
-              <small>{boothLocation(first)}</small></span>
-            <span><strong>{ledgerMoney(group.amount)}</strong><small>{group.unknown > 0 && group.unknown + ' 项待定'}</small></span>
+              <small>{boothLocation(first, t)}</small></span>
+            <span><strong>{ledgerMoney(group.amount)}</strong><small>{group.unknown > 0 && t('fsrPendingShortSuffix', { count: group.unknown }).trim()}</small></span>
             <ChevronDown size={18} aria-hidden />
           </button>
           <BoothInfoLink url={infoUrl} label={boothName ?? first.boothCode} />
           </div>
           {opened && <div className="field-ledger-booth-body">
-            {buyers.size > 1 && <p className="field-ledger-caption">购买人 · {[...buyers.values()].join('、')}</p>}
+            {buyers.size > 1 && <p className="field-ledger-caption">{t('fsrBuyerDotPrefix')} {[...buyers.values()].join('、')}</p>}
             {draftWritable && onEditBooth && taskIds.length > 0 && <button type="button" className="secondary" disabled={busy || !!readError || formalLoading}
-              onClick={() => onEditBooth(taskIds)}>移动或删除这个摊位</button>}
+              onClick={() => onEditBooth(taskIds)}>{t('fsrMoveOrDeleteBooth')}</button>}
             {lines.map(line => <LedgerTask key={line.requestId} line={line} focused={line.taskId === focusTaskId} busy={busy || !!readError || formalLoading}
               showBoothName={!sharedName}
               feedback={!frozen && feedback && feedback.taskId === line.taskId ? feedback : undefined} onSave={draftWritable ? save : undefined}
@@ -671,17 +743,17 @@ const safeInteger = (value: number | null | undefined): value is number => typeo
 function recStatus(input: {
   frozen: boolean; line?: ReconciliationLine; pendingAllocation: boolean; unallocated: boolean; pendingPrice: boolean;
   recorded: boolean; provisional?: FieldTaskState['provisional'];
-}): RecStatus {
-  if (input.frozen) return { label: '正式账目', tone: 'neutral' };
-  if (input.line?.proposal) return { label: '补正待确认', tone: 'warn' };
-  if (input.pendingAllocation) return { label: '待分配', tone: 'warn' };
-  if (input.unallocated) return { label: '未分配', tone: 'warn' };
-  if (input.pendingPrice) return { label: '待补价', tone: 'warn' };
-  if (input.line?.recorderId) return { label: '已确认', tone: 'ok' };
-  if (input.recorded || input.line?.purchaseId) return { label: '待核对', tone: 'accent' };
-  if (input.provisional === 'partial') return { label: '暂记少货', tone: 'muted' };
-  if (input.provisional === 'unavailable') return { label: '暂记无货', tone: 'muted' };
-  return { label: '待记录', tone: 'muted' };
+}, t: ReturnType<typeof useTasksMessages>['t']): RecStatus {
+  if (input.frozen) return { label: t('dlaFormalLedger'), tone: 'neutral' };
+  if (input.line?.proposal) return { label: t('fsrStatusCorrectionPending'), tone: 'warn' };
+  if (input.pendingAllocation) return { label: t('commonPendingAllocation'), tone: 'warn' };
+  if (input.unallocated) return { label: t('commonUnallocated'), tone: 'warn' };
+  if (input.pendingPrice) return { label: t('commonPendingPrice'), tone: 'warn' };
+  if (input.line?.recorderId) return { label: t('fsrStatusConfirmed'), tone: 'ok' };
+  if (input.recorded || input.line?.purchaseId) return { label: t('enumLedgerStatusPendingVerify'), tone: 'accent' };
+  if (input.provisional === 'partial') return { label: t('fsrStatusProvisionalPartial'), tone: 'muted' };
+  if (input.provisional === 'unavailable') return { label: t('fsrStatusProvisionalUnavailable'), tone: 'muted' };
+  return { label: t('enumLedgerStatusPendingRecord'), tone: 'muted' };
 }
 
 function lineConfirmable(line: ReconciliationLine | undefined, frozen: boolean, canWrite: boolean): line is ReconciliationLine {
@@ -700,7 +772,6 @@ const anomalyTones: Record<ReconciliationAnomalyKind, RecTone> = {
   pending_allocation: 'warn', pending_correction: 'warn', pending_price: 'warn', pending_review: 'accent',
   shortage: 'warn', overbuy: 'accent', diff: 'warn', unrecorded: 'muted',
 };
-const resultShortLabels: Partial<Record<string, string>> = { partial: '少货', unavailable: '无货', cancelled: '取消' };
 
 function RecDelta({ value }: { value: bigint | null }) {
   if (value === null || value === 0n) return null;
@@ -708,13 +779,21 @@ function RecDelta({ value }: { value: bigint | null }) {
 }
 
 function RecQuantity({ item }: { item: RecItem }) {
+  const { locale, t } = useTasksMessages();
   if (item.unallocated) {
-    return <span className="field-rec-qty" data-diff="extra">实购 <b className="ui-mono">{item.quantityActual ?? '—'}</b>{item.unitLabel}</span>;
+    return <span className="field-rec-qty" data-diff="extra">{t('fsrActualBoughtLabel')} <b className="ui-mono">{item.quantityActual ?? '—'}</b>{item.unitLabel}</span>;
   }
   const kind = reconciliationQuantityDiffKind(item.quantityRequested, item.quantityActual);
-  const actual = item.quantityActual === null ? item.pendingAllocation ? '待分配' : '待录' : String(item.quantityActual);
-  const result = item.resultStatus ? resultShortLabels[item.resultStatus] : undefined;
-  return <span className="field-rec-qty" data-diff={kind} aria-label={`原需 ${item.quantityRequested ?? '—'}，实买 ${actual}${result ? '，' + result : ''}`}>
+  const actual = item.quantityActual === null ? item.pendingAllocation ? t('commonPendingAllocation') : t('recMobPendingRecordShort') : String(item.quantityActual);
+  const result = item.resultStatus === 'partial'
+    ? t('commonStatusPartial')
+    : item.resultStatus === 'unavailable'
+      ? t('commonStatusUnavailable')
+      : item.resultStatus === 'cancelled'
+        ? t('fsrResultCancelShort')
+        : undefined;
+  const resultSuffix = result ? `${locale === 'ja' ? '、' : '，'}${result}` : '';
+  return <span className="field-rec-qty" data-diff={kind} aria-label={t('fsrOriginalVsActualWithResult', { req: item.quantityRequested ?? '—', actual, resultSuffix })}>
     <b className="ui-mono">{item.quantityRequested ?? '—'}</b><span aria-hidden="true">→</span>
     <b className={item.quantityActual === null ? undefined : 'ui-mono'}>{actual}</b>{result && <small>{result}</small>}
   </span>;
@@ -731,15 +810,17 @@ function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onCo
   onConfirm: (line: ReconciliationLine) => void;
   onDismissError: () => void;
 }) {
-  const customer = item.unallocated ? '未分配' : item.customerName?.trim() || '未指定客户';
-  const action = item.line?.proposal ? '确认补正' : '确认记录';
+  const { t } = useTasksMessages();
+  const customer = item.unallocated ? t('commonUnallocated') : item.customerName?.trim() || t('commonUnspecifiedCustomer');
+  const action = item.line?.proposal ? t('recMobConfirmCorrection') : t('recMobConfirmRecord');
+  const itemLabel = item.itemName.trim() || t('commonPureBoothTask');
   return <div className="field-rec-row" role="listitem" ref={focusRef} tabIndex={focusRef ? -1 : undefined}
     data-chat-focused={item.focused || undefined} data-out-of-scope={item.outOfScope || undefined} data-tone={item.status.tone}>
     <button type="button" className="field-rec-row__main" onClick={event => onOpen(item.target, event.currentTarget)}
-      aria-label={`${item.boothCode} ${item.itemName.trim() || '纯摊位任务'}，${customer}，${item.status.label}`}>
+      aria-label={t('recMobLineAria', { booth: item.boothCode, item: itemLabel, customer, status: item.status.label })}>
       <span className="field-rec-row__line">
         {mode === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{item.boothCode || '—'}</span>}
-        <strong className="field-rec-row__name">{item.itemName.trim() || '纯摊位任务'}</strong>
+        <strong className="field-rec-row__name">{itemLabel}</strong>
         {mode === 'booth' && <span className="field-rec-chip" data-tone={item.unallocated || !item.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
         <span className="field-rec-status" data-tone={item.status.tone}>{item.status.label}</span>
       </span>
@@ -752,16 +833,16 @@ function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onCo
     {mode === 'customer' && item.boothInfoUrl && <BoothInfoLink url={item.boothInfoUrl} label={item.boothName ?? item.boothCode}
       className="field-rec-row__link" />}
     {item.confirmable && item.line && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
-      aria-busy={confirming || undefined} aria-label={`${action}：${item.boothCode} ${item.itemName.trim() || '纯摊位任务'}`}
+      aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: item.boothCode, item: itemLabel })}
       onClick={event => {
         event.stopPropagation();
         if (item.line) onConfirm(item.line);
-      }}>{confirming ? '…' : '确认'}</button>}
+      }}>{confirming ? '…' : t('recMobConfirmShort')}</button>}
     {error && <p className="field-rec-row__error" role="alert">
       <span>{error}</span>
       {item.confirmable && item.line && <button type="button" className="field-rec-link" disabled={blocked}
-        onClick={() => { if (item.line) onConfirm(item.line); }}>重试</button>}
-      <button type="button" className="field-rec-icon-button" aria-label="关闭提示" onClick={onDismissError}><X size={14} aria-hidden="true" /></button>
+        onClick={() => { if (item.line) onConfirm(item.line); }}>{t('commonRetry')}</button>}
+      <button type="button" className="field-rec-icon-button" aria-label={t('recMobCloseNoticeAria')} onClick={onDismissError}><X size={14} aria-hidden="true" /></button>
     </p>}
   </div>;
 }
@@ -822,6 +903,7 @@ function ScopedMobileReconciliationPanel({
   comparisonFocus, comparisonFocusId, comparisonFocusTarget, onClearComparisonFocus, commentSearchLoading, commentSearchError,
   onChangeFilters, onOpenShare, onOpenSettlement, onOpenAllocation, onOpenItem, onRevision,
 }: MobileReconciliationPanelProps) {
+  const { locale, t } = useTasksMessages();
   const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
   const reportKey = JSON.stringify([userId, teamId, eventId, eventDay]);
   const [loadedReport, setLoadedReport] = useState<{ key: string; report: ReconciliationReport }>();
@@ -857,10 +939,10 @@ function ScopedMobileReconciliationPanel({
     }).catch(cause => {
       if (request.signal.aborted) return;
       if (cause instanceof ReconciliationError && cause.reload) setLoadedReport(undefined);
-      setReadError(cause instanceof Error ? cause.message : '账目暂时无法读取。');
+      setReadError(cause instanceof Error ? cause.message : t('fsrLedgerLoadError'));
     });
     return () => request.abort();
-  }, [active, frozen, client, userId, teamId, eventId, eventDay, reportKey, revision, syncTick]);
+  }, [active, frozen, client, userId, teamId, eventId, eventDay, reportKey, revision, syncTick, t]);
 
   const lookup = useMemo(() => {
     const byTask = new Map<string, ReconciliationLine>();
@@ -927,7 +1009,7 @@ function ScopedMobileReconciliationPanel({
       deltaMinor: !pendingAllocation && plannedMinor !== null && safeInteger(actualMinor) ? BigInt(actualMinor) - plannedMinor : null,
       pendingAllocation: Boolean(pendingAllocation),
       status: recStatus({ frozen, line, pendingAllocation: Boolean(pendingAllocation), unallocated: false, pendingPrice, recorded,
-        provisional: state?.provisional }),
+        provisional: state?.provisional }, t),
       line,
       confirmable: lineConfirmable(line, frozen, canWrite),
       focused: Boolean(comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId),
@@ -961,7 +1043,7 @@ function ScopedMobileReconciliationPanel({
       actualMinor: unallocated.amountMinor,
       deltaMinor: null,
       pendingAllocation: false,
-      status: recStatus({ frozen, line, pendingAllocation: false, unallocated: true, pendingPrice, recorded: true }),
+      status: recStatus({ frozen, line, pendingAllocation: false, unallocated: true, pendingPrice, recorded: true }, t),
       line,
       confirmable: lineConfirmable(line, frozen, canWrite),
       focused: false,
@@ -991,7 +1073,10 @@ function ScopedMobileReconciliationPanel({
   for (const item of comparisonUnallocatedAll) countHall(comparisonVenueForHall(item.hallName), item.hallName);
   const hallSources = [...hallCounts].map(([key, entry]) => ({ key, ...entry }));
   const showHallFilter = shouldShowHallFilter({ hallKeys: hallSources.map(source => source.key), selectedHalls: hallKeys });
-  const hallFilterGroups = showHallFilter ? buildVenueHallFilterGroups(hallSources, { selectedHalls: hallKeys }) : [];
+  const hallFilterGroups = showHallFilter ? buildVenueHallFilterGroups(hallSources, { selectedHalls: hallKeys, unlocatedLabel: t('commonUnlocatedHall') }) : [];
+  const localizedCustomerOptions = locale === 'zh-CN'
+    ? comparisonOptions.customers
+    : comparisonOptions.customers.map(option => option.value === 'none' ? { ...option, label: t('commonUnspecifiedCustomer') } : option);
 
   const headline = comparisonScoped && comparisonScope
     ? { amount: comparisonScope.known, remaining: comparisonScope.remaining, pendingPrice: comparisonScope.pendingPrice }
@@ -1003,8 +1088,10 @@ function ScopedMobileReconciliationPanel({
   const total = comparisonScope?.total ?? 0;
   const clean = isComparisonFiltersClean(comparisonFilters);
   const diffs: ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
-  const metrics: [string, number | undefined][] = [
-    ['待记录', headline?.remaining], ['待补价', headline?.pendingPrice], ['有差异', comparisonScope ? diffCount : undefined],
+  const metrics: [string, string, number | undefined][] = [
+    ['pending', t('enumLedgerStatusPendingRecord'), headline?.remaining],
+    ['price', t('commonPendingPrice'), headline?.pendingPrice],
+    ['diff', t('enumDiffDifferent'), comparisonScope ? diffCount : undefined],
   ];
   const blocked = Boolean(confirming);
 
@@ -1035,7 +1122,7 @@ function ScopedMobileReconciliationPanel({
       onRevision?.();
     } catch (cause) {
       if (request.signal.aborted) return;
-      setConfirmError({ key: itemKey, message: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
+      setConfirmError({ key: itemKey, message: cause instanceof Error ? cause.message : t('fsrLedgerSaveError') });
       if (cause instanceof ReconciliationError && cause.reload) {
         retry.current = undefined;
         setSyncTick(value => value + 1);
@@ -1067,68 +1154,69 @@ function ScopedMobileReconciliationPanel({
         <div className="field-rec-topbar__summary" role="status" aria-live="polite">
           <div className="field-rec-topbar__total">
             <strong className="field-rec-topbar__amount ui-mono">{headline ? ledgerMoney(headline.amount) : '—'}</strong>
-            <span className="field-rec-topbar__tag">{dayName ?? (eventDay ? '当日' : '购买对照')}</span>
+            <span className="field-rec-topbar__tag">{dayName ?? (eventDay ? t('fsrDayScopeShort') : t('recPurchaseReconcileTitle'))}</span>
             {comparisonScope && <span className="field-rec-topbar__tag" data-scoped={comparisonScoped || undefined}>
-              {comparisonScoped ? `筛选后 ${total} 项` : `共 ${total} 项`}</span>}
-            {comparisonScoped && <small className="field-rec-topbar__hint">不含摊位费</small>}
+              {comparisonScoped ? t('fsrFilteredTotal', { total }) : t('fsrAllTotal', { total })}</span>}
+            {comparisonScoped && <small className="field-rec-topbar__hint">{t('fsrExclBoothFee')}</small>}
           </div>
           <div className="field-rec-metrics">
-            {metrics.map(([label, value]) => <span key={label} className="field-rec-metric"
-              data-tone={value ? label === '有差异' ? 'warn' : label === '待补价' ? 'warn' : 'accent' : 'idle'}>
+            {metrics.map(([key, label, value]) => <span key={key} className="field-rec-metric"
+              data-tone={value ? key === 'diff' ? 'warn' : key === 'price' ? 'warn' : 'accent' : 'idle'}>
               {label} <b className="ui-mono">{value ?? '—'}</b></span>)}
           </div>
         </div>
         <div className="field-rec-topbar__actions">
           <button type="button" className="field-rec-action" disabled={!loaded || !total}
-            onClick={() => onOpenShare()}><ImageDown size={16} aria-hidden="true" />长图</button>
+            onClick={() => onOpenShare()}><ImageDown size={16} aria-hidden="true" />{t('recMobLongImageShort')}</button>
           <button type="button" className="field-rec-action field-rec-action--primary" disabled={!hasProgress}
-            onClick={event => onOpenSettlement(event.currentTarget)}><ReceiptText size={16} aria-hidden="true" />结算</button>
+            onClick={event => onOpenSettlement(event.currentTarget)}><ReceiptText size={16} aria-hidden="true" />{t('fsrSettlementShort')}</button>
         </div>
       </div>
       {!frozen && pendingInfo.receiptCount > 0 && <button type="button" className="field-rec-alloc-strip"
         onClick={event => onOpenAllocation(event.currentTarget)}>
         <TriangleAlert size={16} aria-hidden="true" />
-        <span className="field-rec-alloc-strip__text">有 <b className="ui-mono">{pendingInfo.receiptCount}</b> 笔少买/整摊商品待分配</span>
-        <span className="field-rec-alloc-strip__go">去分配<ChevronRight size={16} aria-hidden="true" /></span>
+        <span className="field-rec-alloc-strip__text">{t('recMobPendingAllocBanner', { count: pendingInfo.receiptCount })}</span>
+        <span className="field-rec-alloc-strip__go">{t('recMobGoAllocate')}<ChevronRight size={16} aria-hidden="true" /></span>
       </button>}
-      <div className="field-rec-filter-bar" role="toolbar" aria-label="对照分组与筛选">
-        <div className="field-rec-seg" role="group" aria-label="分组方式">
-          {reconciliationGroupByOptions.map(([value, label]) => <button type="button" key={value} aria-pressed={groupBy === value}
-            data-active={groupBy === value || undefined} onClick={() => setGroupBy(value)}>{label}</button>)}
+      <div className="field-rec-filter-bar" role="toolbar" aria-label={t('recMobGroupFilterAria')}>
+        <div className="field-rec-seg" role="group" aria-label={t('recGroupModeAria')}>
+          {reconciliationGroupByOptions.map(([value]) => <button type="button" key={value} aria-pressed={groupBy === value}
+            data-active={groupBy === value || undefined} onClick={() => setGroupBy(value)}>{tasksGroupModeLabel(value, locale)}</button>)}
         </div>
-        <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="user" allLabel="全部客户"
-          ariaLabelPrefix="按客户筛选" listboxLabel="按客户筛选" searchPlaceholder="搜索客户…"
-          options={comparisonOptions.customers} values={customerKeys}
+        <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="user" allLabel={t('tmFiltAllCustomers')}
+          ariaLabelPrefix={t('tmFiltCustomerAria')} listboxLabel={t('tmFiltCustomerAria')} searchPlaceholder={t('tmFiltCustomerSearchPlaceholder')}
+          options={localizedCustomerOptions} values={customerKeys}
           onChange={values => onChangeFilters({ ...comparisonFilters, customer: values.length ? values : COMPARISON_ALL })} />
-        {showHallFilter && <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="building" allLabel="全部展厅"
-          ariaLabelPrefix="按展厅筛选" listboxLabel="按会场与展厅筛选" searchPlaceholder="搜索会场或展厅…"
+        {showHallFilter && <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="building" allLabel={t('tmFiltAllHalls')}
+          ariaLabelPrefix={t('fsrHallFilterAria')} listboxLabel={t('fsrHallVenueFilterAria')} searchPlaceholder={t('tmFiltHallSearchPlaceholder')}
           groups={hallFilterGroups} values={hallKeys}
           onChange={values => onChangeFilters({ ...comparisonFilters, hall: values.length ? values : COMPARISON_ALL })} />}
-        <div className="field-rec-seg field-rec-seg--diff" role="group" aria-label="与原需求的差异">
+        <div className="field-rec-seg field-rec-seg--diff" role="group" aria-label={t('recDiffAria')}>
           {diffs.map(value => <button type="button" key={value} aria-pressed={comparisonFilters.diff === value}
             data-active={comparisonFilters.diff === value || undefined}
             data-tone={value === 'diff-only' ? 'warn' : value === 'identical' ? 'ok' : undefined}
-            onClick={() => onChangeFilters({ ...comparisonFilters, diff: value })}>{comparisonDiffLabels[value]}</button>)}
+            onClick={() => onChangeFilters({ ...comparisonFilters, diff: value })}>{localizedDiffLabel(value, locale, t)}</button>)}
         </div>
         {!clean && <button type="button" className="field-rec-reset" onClick={() => onChangeFilters(DEFAULT_COMPARISON_FILTERS)}>
-          <RotateCcw size={13} aria-hidden="true" />重置</button>}
+          <RotateCcw size={13} aria-hidden="true" />{t('commonReset')}</button>}
       </div>
-      {comparisonFilters.diff !== 'all' && <p className="field-rec-filter-hint">未记录项仅在「全部」中显示</p>}
+      {comparisonFilters.diff !== 'all' && <p className="field-rec-filter-hint">{t('recMobUnrecordedNoteShort')}</p>}
     </div>
     {commentSearchError}
     {readError && !frozen && <p className="field-rec-sync-note" role="status">
-      <span>核对状态暂时无法同步：{readError}</span>
-      <button type="button" className="field-rec-link" onClick={() => setSyncTick(value => value + 1)}>重试</button>
+      <span>{t('fsrSyncFailedPrefix')}{readError}</span>
+      <button type="button" className="field-rec-link" onClick={() => setSyncTick(value => value + 1)}>{t('commonRetry')}</button>
     </p>}
     <div className="field-list-motion field-rec-list" data-list-content="differences">
       {comparisonFocus && !comparisonFocusId && <div className="live-field-booth-empty-focus" ref={claimFocus(true) ? comparisonFocusTarget : undefined}
         tabIndex={-1}>
-        <p role="status">摊位 {comparisonFocus.code} 暂无购买对照。</p>
-        <button type="button" className="text-button" onClick={onClearComparisonFocus}>取消定位</button>
+        <p role="status">{t('fsrBoothNoReconcile', { code: comparisonFocus.code })}</p>
+        <button type="button" className="text-button" onClick={onClearComparisonFocus}>{t('fsrCancelLocate')}</button>
       </div>}
       {!groups.length && loaded && !comparisonFocus && <p className="field-empty" role="status">
-        {commentSearchLoading ? '正在搜索评论…' : '没有符合条件的对照记录'}</p>}
+        {commentSearchLoading ? t('tmSearchingComments') : t('fsrNoMatchingRecords')}</p>}
       {groups.map(group => {
+        const anomalyLabel = localizedGroupAnomaly(group, locale, t);
         if (groupBy === 'booth') {
           const focusedCard = claimFocus(group.items.some(item => item.focused));
           const label = group.boothName ? `${group.title} · ${group.boothName}` : group.title;
@@ -1144,29 +1232,30 @@ function ScopedMobileReconciliationPanel({
               </div>
               <div className="field-rec-card__sum">
                 <strong className="ui-mono">{ledgerMoney(group.actualMinor)}</strong>
-                {group.primaryAnomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
-                  {group.primaryAnomalyLabel}</span>}
+                {anomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
+                  {anomalyLabel}</span>}
               </div>
             </div>
             {renderRows(group, false)}
           </div>;
         }
         const customerKey = group.customerKey ?? group.key;
-        return <div key={group.key} className="field-rec-card" data-group-by="customer" role="group" aria-label={group.title}>
+        const customerTitle = group.customerName ?? t('commonUnspecifiedCustomer');
+        return <div key={group.key} className="field-rec-card" data-group-by="customer" role="group" aria-label={customerTitle}>
           <div className="field-rec-card__head">
             <div className="field-rec-card__id">
-              <strong className="field-rec-card__customer">{group.title}</strong>
-              <span className="field-rec-count ui-mono">{group.itemCount} 项</span>
-              {group.primaryAnomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
-                {group.primaryAnomalyLabel}</span>}
+              <strong className="field-rec-card__customer">{customerTitle}</strong>
+              <span className="field-rec-count ui-mono">{t('recCountItems', { items: group.itemCount })}</span>
+              {anomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
+                {anomalyLabel}</span>}
             </div>
             <div className="field-rec-card__sum">
               <strong className="ui-mono">{ledgerMoney(group.actualMinor)}</strong>
               <RecDelta value={group.deltaMinor} />
               <button type="button" className="field-rec-share" disabled={!loaded}
-                aria-label={`生成 ${group.title} 的购买对照长图`}
-                onClick={() => onOpenShare({ customerKey, customerLabel: group.title })}>
-                <ImageDown size={15} aria-hidden="true" />长图</button>
+                aria-label={t('fsrGenerateGroupLongImageAria', { title: customerTitle })}
+                onClick={() => onOpenShare({ customerKey, customerLabel: customerTitle })}>
+                <ImageDown size={15} aria-hidden="true" />{t('recMobLongImageShort')}</button>
             </div>
           </div>
           {renderRows(group, true)}
@@ -1198,14 +1287,20 @@ export type FieldSingleReconciliationDrawerProps = {
   mediaScope?: FieldTaskLocationScope;
 };
 
-function catalogGalleryEntries(images: readonly FieldDemandImage[]): FieldImageGalleryEntry[] {
+function catalogGalleryEntries(
+  images: readonly FieldDemandImage[],
+  locale: SupportedLocale,
+  t: ReturnType<typeof useTasksMessages>['t'],
+): FieldImageGalleryEntry[] {
   const bySource = new Map<string, FieldDemandImage>();
   for (const image of images) {
     const source = image.path ? `path:${image.path}` : image.url ? `url:${image.url}` : '';
     if (source && !bySource.has(source)) bySource.set(source, image);
   }
   return [...bySource].map(([source, image], index): FieldImageGalleryEntry => ({
-    id: `catalog:${source}`, kind: 'catalog', label: `品书图 ${index + 1}`, image,
+    id: `catalog:${source}`, kind: 'catalog',
+    label: locale === 'zh-CN' ? `品书图 ${index + 1}` : `${t('fsrCatalogShort')} ${index + 1}`,
+    image,
   }));
 }
 
@@ -1220,10 +1315,11 @@ const statusTones: Record<string, RecTone> = {
 
 function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskId, unallocatedItemId, revision, eventDays,
   onRevision, onBusyChange, onEditTask, onOpenAllocation, catalogImages, mediaScope }: FieldSingleReconciliationDrawerProps) {
+  const { locale, t } = useTasksMessages();
   // 父层每次渲染都会生成新数组；以内容为键保持条目稳定，避免重复签名。
   const catalogKey = JSON.stringify((catalogImages ?? []).map(image => [image.path ?? null, image.url, image.alt]));
   const catalogEntries = useMemo(() => catalogGalleryEntries((JSON.parse(catalogKey) as [string | null, string, string][])
-    .map(([path, url, alt]): FieldDemandImage => path ? { path, url, alt } : { url, alt })), [catalogKey]);
+    .map(([path, url, alt]): FieldDemandImage => path ? { path, url, alt } : { url, alt }), locale, t), [catalogKey, locale, t]);
   const signed = useFieldImageSource(mediaScope ?? { client, teamId, eventId, userId }, catalogEntries);
   const [catalogOpener, setCatalogOpener] = useState<HTMLElement>();
   const catalogCover = signed.images[0];
@@ -1279,10 +1375,10 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
           setFormal(undefined);
           setReport(undefined);
         }
-        setFormalError(cause instanceof Error ? cause.message : '正式结算暂时无法读取。');
+        setFormalError(cause instanceof Error ? cause.message : t('fsrFormalLoadError'));
       }).finally(() => { if (!request.signal.aborted) setFormalLoading(false); });
     return () => request.abort();
-  }, [client, userId, teamId, eventId, eventDay, revision, attempt]);
+  }, [client, userId, teamId, eventId, eventDay, revision, attempt, t]);
 
   useEffect(() => {
     if (frozen) return;
@@ -1295,10 +1391,10 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
     }).catch(cause => {
       if (request.signal.aborted) return;
       if (cause instanceof ReconciliationError && cause.reload) setReport(undefined);
-      setReadError(cause instanceof Error ? cause.message : '账目暂时无法读取。');
+      setReadError(cause instanceof Error ? cause.message : t('fsrLedgerLoadError'));
     });
     return () => request.abort();
-  }, [client, userId, teamId, eventId, eventDay, revision, attempt, frozen]);
+  }, [client, userId, teamId, eventId, eventDay, revision, attempt, frozen, t]);
 
   async function save(command: ReconciliationCommand) {
     if (write.current || busy || readError || !draftWritable || formalLoading) return false;
@@ -1313,13 +1409,13 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
       const nextRevision = await saveReconciliation(scope, command, operation, request.signal);
       if (request.signal.aborted) return false;
       retry.current = undefined;
-      setFeedback({ revision: nextRevision, notice: command.type === 'propose' ? '补正已提交，等待确认。' : '记录已确认。' });
+      setFeedback({ revision: nextRevision, notice: command.type === 'propose' ? t('fsrCorrectionSubmitted') : t('fsrRecordConfirmed') });
       setAttempt(value => value + 1);
       onRevision?.();
       return true;
     } catch (cause) {
       if (request.signal.aborted) return false;
-      setFeedback({ error: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
+      setFeedback({ error: cause instanceof Error ? cause.message : t('fsrLedgerSaveError') });
       if (cause instanceof ReconciliationError && cause.reload) {
         retry.current = undefined;
         setAttempt(value => value + 1);
@@ -1344,14 +1440,14 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
       const receipt = await withFieldRequestDeadline(request.signal, signal => submitFormalSettlement(scope, command, id, signal));
       if (request.signal.aborted) return false;
       formalRetry.current = undefined;
-      setFormalFeedback({ revision: receipt.revision, text: command.type === 'approve' ? '已批准，新的正式版本已生成。'
-        : command.type === 'reject' ? '已驳回申请。' : command.type === 'freeze' ? '当日账目已结算。' : '更正申请已提交。' });
+      setFormalFeedback({ revision: receipt.revision, text: command.type === 'approve' ? t('fsrCorrectionApprovedToast')
+        : command.type === 'reject' ? t('fsrCorrectionRejectedToast') : command.type === 'freeze' ? t('fsrDaySettledToast') : t('fsrCorrectionRequestedToast') });
       setAttempt(value => value + 1);
       onRevision?.();
       return true;
     } catch (cause) {
       if (request.signal.aborted) return false;
-      setFormalFeedback({ text: cause instanceof Error ? cause.message : '结算操作暂时无法完成。', error: true });
+      setFormalFeedback({ text: cause instanceof Error ? cause.message : t('fsrSettlementOpError'), error: true });
       if (cause instanceof FormalSettlementError && cause.reload) {
         formalRetry.current = undefined;
         setAttempt(value => value + 1);
@@ -1364,52 +1460,53 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
   }
 
   const resolving = (formalLoading && !formal) || (!frozen && !report && !readError);
-  const status = line ? frozen ? '正式账目' : line.unallocatedItemId ? '未分配' : ledgerStatus(line) : '';
+  const statusKey = line ? frozen ? '正式账目' : line.unallocatedItemId ? '未分配' : ledgerStatus(line) : '';
+  const statusLabel = statusKey ? localizedLedgerStatus(statusKey, t) : '';
   const location = line ? [line.venueName, line.hallName].filter(Boolean).join(' · ') : '';
-  const customer = line ? line.unallocatedItemId ? '未分配' : line.customerName?.trim() || '未指定客户' : '';
+  const customer = line ? line.unallocatedItemId ? t('commonUnallocated') : line.customerName?.trim() || t('commonUnspecifiedCustomer') : '';
   const blocked = busy || formalLoading || (!frozen && Boolean(readError));
 
   return <div className="live-field-form field-ledger field-rec-single" data-variant="sheet" data-field-sheet-keyboard-first="">
     {formalError && <div className="field-ledger-toolbar">
       <p className="field-error" role="alert">{formalError}</p>
-      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取</button>
+      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>{t('fsrRetryLoad')}</button>
     </div>}
     {!frozen && readError && <div className="field-ledger-toolbar">
       <p className="field-error" role="alert">{readError}</p>
-      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取</button>
+      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>{t('fsrRetryLoad')}</button>
     </div>}
     {formalFeedback && !formalFeedback.error && <p className="field-notice" role="status">{formalFeedback.text}</p>}
-    {!line && resolving && <p className="field-rec-drawer-note" role="status">正在读取这条账目…</p>}
+    {!line && resolving && <p className="field-rec-drawer-note" role="status">{t('fsrLoadingLine')}</p>}
     {!line && !resolving && !formalError && !(readError && !frozen) && <p className="field-rec-drawer-note" role="status">
-      这项账目不在当前活动日范围内，可能已被移动、删除或尚未同步。</p>}
+      {t('fsrLineNotInDayScope')}</p>}
     {line && <>
       <header className="field-rec-single__head" data-catalog={catalogEntries.length ? '' : undefined}>
         <div className="field-rec-single__booth">
-          <strong className="ui-mono">{line.boothCode || '未定位摊位'}</strong>
+          <strong className="ui-mono">{line.boothCode || t('commonUnlocatedBooth')}</strong>
           <BoothInfoLink url={resolveBoothInfoUrl(line)} label={line.boothName ?? line.boothCode} />
           {line.boothName && <span className="field-rec-single__circle">{line.boothName}</span>}
         </div>
         {catalogEntries.length > 0 && <button type="button" className="field-rec-single__catalog-btn" data-no-swipe=""
-          aria-label={`查看品书图（共 ${catalogEntries.length} 张）`} onClick={event => setCatalogOpener(event.currentTarget)}>
+          aria-label={t('fsrViewCatalogImagesAria', { count: catalogEntries.length })} onClick={event => setCatalogOpener(event.currentTarget)}>
           <span className="field-rec-single__catalog-thumb" aria-hidden="true">
             {catalogCover?.url
               ? <FieldCachedImage resource={catalogCover.resource} src={catalogCover.url} alt="" draggable={false} loading="eager" referrerPolicy="no-referrer" />
               : <ImageIcon size={14} />}
           </span>
-          <span className="field-rec-single__catalog-text" aria-hidden="true">品书<b className="ui-mono">{catalogEntries.length}</b></span>
+          <span className="field-rec-single__catalog-text" aria-hidden="true">{t('fsrCatalogShort')}<b className="ui-mono">{catalogEntries.length}</b></span>
         </button>}
         {location && <small className="field-rec-single__loc">{location}</small>}
         <div className="field-rec-single__item">
-          <strong>{line.itemName.trim() || '纯摊位任务'}</strong>
+          <strong>{line.itemName.trim() || t('commonPureBoothTask')}</strong>
           <span className="field-rec-chip" data-tone={line.unallocatedItemId || !line.customerName?.trim() ? 'warn' : undefined}>{customer}</span>
-          <span className="field-rec-status" data-tone={statusTones[status] ?? 'muted'}>{status}</span>
+          <span className="field-rec-status" data-tone={statusTones[statusKey] ?? 'muted'}>{statusLabel}</span>
         </div>
       </header>
       {!frozen && line.boothPricing?.pendingAllocation && onOpenAllocation && <button type="button" className="field-rec-alloc-strip"
         onClick={event => onOpenAllocation(event.currentTarget)}>
         <TriangleAlert size={16} aria-hidden="true" />
-        <span className="field-rec-alloc-strip__text">这笔整摊商品尚未分配到客户</span>
-        <span className="field-rec-alloc-strip__go">去分配这笔整摊商品<ChevronRight size={16} aria-hidden="true" /></span>
+        <span className="field-rec-alloc-strip__text">{t('fsrUnallocatedBoothWarn')}</span>
+        <span className="field-rec-alloc-strip__go">{t('fsrAllocateBoothBtn')}<ChevronRight size={16} aria-hidden="true" /></span>
       </button>}
       <LedgerTask hideTitle line={line} focused={false} busy={blocked} feedback={frozen ? undefined : feedback}
         onSave={draftWritable ? save : undefined}
@@ -1436,15 +1533,16 @@ export type FieldAllocationDrawerProps = {
 };
 
 export function FieldAllocationDrawer({ client, userId, teamId, eventId, day, revision, onSaved }: FieldAllocationDrawerProps) {
+  const { t } = useTasksMessages();
   const [pending, setPending] = useState<boolean>();
   return <div className="field-rec-alloc-drawer" data-pending={pending === undefined ? 'loading' : String(pending)}>
     <FieldBoothAllocationPanel client={client} teamId={teamId} eventId={eventId} userId={userId} day={day} revision={revision}
       onPendingChange={setPending} onSaved={onSaved} />
-    {pending === undefined && <p className="field-rec-drawer-note" role="status">正在读取待分配商品…</p>}
+    {pending === undefined && <p className="field-rec-drawer-note" role="status">{t('recModLoadingPendingAlloc')}</p>}
     {pending === false && <div className="field-rec-empty-receipt" role="status">
       <CircleCheck size={22} aria-hidden="true" />
-      <strong>当前暂无待分配商品</strong>
-      <small>整摊与少买商品都已分配到客户，可以返回对照继续核对。</small>
+      <strong>{t('fsrNoPendingAllocTitle')}</strong>
+      <small>{t('fsrNoPendingAllocDesc')}</small>
     </div>}
   </div>;
 }

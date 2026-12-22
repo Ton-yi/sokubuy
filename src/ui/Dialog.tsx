@@ -2,6 +2,7 @@ import type { ComponentPropsWithoutRef, ReactNode } from 'react';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
+import { useLocale } from '../i18n/index.ts';
 import { cn, mergeBaseClassName } from './cn.ts';
 
 export const Dialog = BaseDialog.Root;
@@ -40,12 +41,14 @@ export function DialogContent({
   backdropClassName,
   size = 'md',
   showClose = true,
-  closeLabel = '关闭',
+  closeLabel,
   scene,
   scrollable = false,
   fixedHeight = false,
   ...props
 }: DialogContentProps) {
+  const { locale } = useLocale();
+  const resolvedCloseLabel = closeLabel ?? (locale === 'ja' ? '閉じる' : '关闭');
   return (
     <BaseDialog.Portal>
       <BaseDialog.Backdrop
@@ -81,7 +84,7 @@ export function DialogContent({
         >
           {showClose && (
             <BaseDialog.Close
-              aria-label={closeLabel}
+              aria-label={resolvedCloseLabel}
               className={cn(
                 'absolute z-[2] inline-flex size-8 cursor-pointer items-center justify-center rounded-ui-xs',
                 'text-ink-muted transition-[background-color,color,transform] duration-[var(--ui-dur-fast)] ease-ui-snappy',

@@ -7,6 +7,7 @@ import {
   type SafeMarkdownInline,
 } from '../lib/safe-markdown.ts';
 import { SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
+import { useLocale } from '../i18n/index.ts';
 import './safe-markdown.css';
 
 /**
@@ -139,8 +140,11 @@ export function MarkdownModeToggle({
   className,
   scene = 'crisp',
 }: MarkdownModeToggleProps) {
+  const { locale } = useLocale();
+  const isJa = locale === 'ja';
+  const defaultHint = isJa ? '太字 **text**・見出し・箇条書き・リンクに対応' : SAFE_MARKDOWN_SYNTAX_HINT;
   const hintText =
-    hint === true ? SAFE_MARKDOWN_SYNTAX_HINT :typeof hint === 'string' && hint.trim() ? hint : '';
+    hint === true ? defaultHint : typeof hint === 'string' && hint.trim() ? hint : '';
 
   return (
     <div className={joinClassNames('safe-markdown-toggle', className)}>
@@ -150,16 +154,16 @@ export function MarkdownModeToggle({
         size="sm"
         scene={scene}
         disabled={disabled}
-        aria-label="切换编辑与预览模式"
+        aria-label={isJa ? '編集とプレビューの切り替え' : '切换编辑与预览模式'}
       >
         <SegmentedControlItem<MarkdownEditorMode> value="edit">
           <span className="safe-markdown-toggle__label">
-            <Pencil size={12} aria-hidden="true" />编辑
+            <Pencil size={12} aria-hidden="true" />{isJa ? '編集' : '编辑'}
           </span>
         </SegmentedControlItem>
         <SegmentedControlItem<MarkdownEditorMode> value="preview">
           <span className="safe-markdown-toggle__label">
-            <Eye size={12} aria-hidden="true" />预览
+            <Eye size={12} aria-hidden="true" />{isJa ? 'プレビュー' : '预览'}
           </span>
         </SegmentedControlItem>
       </SegmentedControl>

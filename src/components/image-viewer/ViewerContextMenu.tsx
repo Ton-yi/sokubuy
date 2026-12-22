@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject 
 import { Copy, Download, HelpCircle, Link2 } from 'lucide-react';
 import { clampImageContextMenuPosition } from '../../lib/field-image-clipboard.ts';
 import type { ViewerInput } from '../../lib/image-viewer-chrome.ts';
+import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 
 /** `x`/`y`: pointer or anchor-button right/top in frame-local coordinates; `input` freezes the layout on open. */
 export type ViewerMenu = { imageId: string; x: number; y: number; anchor?: 'pointer' | 'button'; input?: ViewerInput };
@@ -50,6 +51,7 @@ export default function ViewerContextMenu({
   menu, menuRef, input = 'mouse', canCopyImage, canSaveImage = canCopyImage, canCopyUrl,
   onCopyImage, onSaveImage, onCopyUrl, onOpenHelp, onDismiss,
 }: Props) {
+  const { t } = useFieldDeepMessages();
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
   const touch = (menu.input ?? input) === 'touch';
@@ -99,23 +101,23 @@ export default function ViewerContextMenu({
     next?.focus({ preventScroll: true });
   }
 
-  return <div ref={menuRef} className="field-image-viewer__context-menu" role="menu" aria-label="图片操作" tabIndex={-1}
+  return <div ref={menuRef} className="field-image-viewer__context-menu" role="menu" aria-label={t('viewerMenuAria')} tabIndex={-1}
     onKeyDown={keyDown} onContextMenu={event => event.preventDefault()}>
     {touch ? <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
       disabled={!canSaveImage} onClick={onSaveImage}>
-      <Download size={16} strokeWidth={1.9} aria-hidden="true" /><span>保存到手机相册</span>
+      <Download size={16} strokeWidth={1.9} aria-hidden="true" /><span>{t('viewerMenuSaveAlbum')}</span>
     </button> : <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
       disabled={!canCopyImage} onClick={onCopyImage}>
-      <Copy size={16} strokeWidth={1.9} aria-hidden="true" /><span>复制图片</span>
+      <Copy size={16} strokeWidth={1.9} aria-hidden="true" /><span>{t('viewerMenuCopyImage')}</span>
     </button>}
     <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item"
       disabled={!canCopyUrl} onClick={onCopyUrl}>
-      <Link2 size={16} strokeWidth={1.9} aria-hidden="true" /><span>复制图片 URL</span>
+      <Link2 size={16} strokeWidth={1.9} aria-hidden="true" /><span>{t('viewerMenuCopyUrl')}</span>
     </button>
     {touch && <>
       <div className="field-image-viewer__menu-separator" role="separator" />
       <button type="button" role="menuitem" tabIndex={-1} className="field-image-viewer__menu-item" onClick={onOpenHelp}>
-        <HelpCircle size={16} strokeWidth={1.9} aria-hidden="true" /><span>操作说明</span>
+        <HelpCircle size={16} strokeWidth={1.9} aria-hidden="true" /><span>{t('viewerHelpLabel')}</span>
       </button>
     </>}
   </div>;

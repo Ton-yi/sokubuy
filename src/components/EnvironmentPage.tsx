@@ -28,7 +28,7 @@ import {
 import { isActivityStatus } from '../lib/activity-lifecycle.ts';
 import type { TeamEditorTabId } from '../lib/team-editor-flow.ts';
 import { readEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
-import { authorizeWorkspaceSelection, eventRoleLabels, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
+import { authorizeWorkspaceSelection, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken } from '../lib/member-operations.ts';
 import { defaultEventMap, loadEventMaps, type EventMapLocation } from '../lib/event-maps.ts';
 import {
@@ -37,7 +37,8 @@ import {
   savePendingCleanRoute,
   type CleanRoute,
 } from '../lib/clean-routes.ts';
-import { setLocale } from '../i18n/index.ts';
+import { getLocale, setLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages, workspaceEventRoleLabel } from '../i18n/workspace.ts';
 import { carryActivityHallSelections } from '../lib/activity-locations.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
@@ -162,6 +163,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   onOpenTeamMaps: (teamId: string) => void;
   onProfile: () => void;
 }) {
+  const { locale, t } = useWorkspaceMessages();
   const appearance = useAppearance();
   const [authReturn] = useState(() => (
     typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/join/')
@@ -287,12 +289,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       try {
         candidate = retainedSelection.current?.userId === userId ? retainedSelection.current.value
           : readWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId);
-      } catch { setSelectionMessage('无法恢复上次选择，你仍可以在本页重新选择。'); }
+      } catch { setSelectionMessage(getWorkspaceTranslator(getLocale())('envErrRestoreSelection')); }
       const authorized = authorizeWorkspaceSelection(candidate, workspace.teams, workspace.events);
       retainedSelection.current = { userId, value: authorized };
       setSelection(previous => previous?.teamId === authorized?.teamId && previous?.eventId === authorized?.eventId ? previous : authorized);
       if (candidate && (!authorized || candidate.eventId !== authorized.eventId)) {
-        setSelectionMessage('上次选择已无法访问，请重新选择活动。');
+        setSelectionMessage(getWorkspaceTranslator(getLocale())('envErrSelectionLost'));
         try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, authorized); }
         catch { /* The unauthorized choice stays cleared in memory. */ }
       }
@@ -335,7 +337,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         }
         if (result.error) {
           if (wasAuthReturn) {
-            setError(authReturn.declined ? '登录已取消，可以重新选择登录方式。' : '验证未完成，请在发起登录的浏览器或应用中重新登录。');
+            setError(getWorkspaceTranslator(getLocale())(authReturn.declined ? 'envErrLoginCancelled' : 'envErrAuthIncomplete'));
           } else if (result.error.name !== 'AuthSessionMissingError') {
             console.error('[sokubuy] Failed to verify auth session:', describeAccessReadFailure(result.error));
             setError(formatAuthRestoreError(result.error));
@@ -375,10 +377,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               const legacyPending = readLegacyWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, confirmed.id);
               if (legacyPending) {
                 setLegacyWorkspaceAttempt(legacyPending);
-                setLegacyRecoveryError('检测到升级前尚未确认结果的旧版创建进度。请先核对上次提交，避免重复建立团队。');
+                setLegacyRecoveryError(getWorkspaceTranslator(getLocale())('envErrLegacyPending'));
               }
             } catch {
-              setLegacyRecoveryError('检测到旧版创建进度但暂时无法解析，请先查看已有团队列表。');
+              setLegacyRecoveryError(getWorkspaceTranslator(getLocale())('envErrLegacyUnreadable'));
             }
             try {
               const pending = readTeamAttempt(window.sessionStorage, cloudConfig.projectRef, confirmed.id);
@@ -387,10 +389,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 setUncertainTeamAttempt(pending);
                 setTeamCreateInput(pending.input);
                 setTeamCreateOpen(true);
-                setTeamCreateError('已恢复上次尚未核对的团队创建进度。请重试上次内容，核对团队是否已建立。');
+                setTeamCreateError(getWorkspaceTranslator(getLocale())('envErrTeamAttemptRestored'));
               }
             } catch {
-              setTeamCreateError('暂时无法恢复浏览器中的创建进度。请先查看已有团队，并允许本站使用会话存储后重试。');
+              setTeamCreateError(getWorkspaceTranslator(getLocale())('envErrTeamStorageUnavailable'));
             }
             try {
               const pending = readEventAttempt(window.sessionStorage, cloudConfig.projectRef, confirmed.id);
@@ -398,7 +400,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               setPendingEventMinimized(false);
               if (pending) { setEventName(pending.input.eventName); setEventOpen(true); }
             } catch {
-              setEventError('暂时无法恢复活动创建进度。为避免重复创建，请恢复本站会话存储后再试。');
+              setEventError(getWorkspaceTranslator(getLocale())('envErrEventStorageUnavailable'));
             }
           }
         }
@@ -590,10 +592,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     try {
       const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
       if (!mounted.current) return;
-      if (signOutError) setError('暂时无法退出，请稍后重试。');
-      else setMessage('已退出这个浏览器的云账号。');
+      if (signOutError) setError(t('envErrSignOutFailed'));
+      else setMessage(t('envMsgSignedOut'));
     } catch {
-      if (mounted.current) setError('暂时无法退出，请稍后重试。');
+      if (mounted.current) setError(t('envErrSignOutFailed'));
     } finally {
       if (mounted.current) setSubmitting(false);
     }
@@ -635,7 +637,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     retainedSelection.current = { userId: user.id, value: { teamId: result.teamId, eventId: null } };
     if (cloudConfig.status === 'configured') {
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, retainedSelection.current.value); }
-      catch { setSelectionMessage('已选中新团队，但浏览器未能保存选择，下次打开页面时请重新选择。'); }
+      catch { setSelectionMessage(t('envMsgTeamSelectedNoSave')); }
     }
     setTeamProfileReload(value => value + 1);
     refreshWorkspace();
@@ -804,7 +806,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       setEventRoster({ key: rosterKey, members });
       setEventMemberIds(ids => ids.filter(id => members.some(member => member.userId === id)));
     }).catch(cause => {
-      if (active) setEventRoster({ key: rosterKey, error: cause instanceof Error ? cause.message : '团队成员暂时无法读取。' });
+      if (active) setEventRoster({ key: rosterKey, error: cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('envErrRosterLoadFailed') });
     });
     return () => { active = false; };
   }, [createModalOpen, teamPage, client, accessUserId, accessTeamId, rosterKey, rosterReload, pendingEvent]);
@@ -823,7 +825,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setSelectionMessage('');
     if (!user || cloudConfig.status !== 'configured') return;
     try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, authorized); }
-    catch { setSelectionMessage('本次选择有效，但浏览器暂时无法保存，下次进入时请重新选择。'); }
+    catch { setSelectionMessage(t('envMsgSelectionNoSave')); }
   }
 
   const createEvent = createActivityCreationAction({
@@ -838,7 +840,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setInviteNotice('');
     if (cloudConfig.status === 'configured') {
       try { clearPendingInviteToken(window.sessionStorage, cloudConfig.projectRef, inviteToken ?? undefined); }
-      catch { setInviteNotice('页面已收起邀请；浏览器暂时无法清除保存的邀请进度。'); }
+      catch { setInviteNotice(t('envMsgInviteDismissNoClear')); }
     }
     setInviteToken(null);
     if (window.location.hash.startsWith('#join=')) window.history.replaceState(null, '', window.location.pathname + window.location.search + '#environment');
@@ -850,9 +852,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     const value = { teamId, eventId };
     retainedSelection.current = { userId, value };
     try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, value); }
-    catch { setSelectionMessage('已加入活动，本次选择有效；下次打开页面时请重新选择。'); }
+    catch { setSelectionMessage(t('envMsgJoinedEventNoSave')); }
     if (inviteToken === acceptedToken) dismissInvitation();
-    setMessage('已加入活动，正在读取团队和成员。');
+    setMessage(t('envMsgJoinedEventLoadingRoster'));
     setReload(value => value + 1);
   }
 
@@ -865,8 +867,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     retainedSelection.current = { userId: user.id, value };
     setSelectionMessage('');
     try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
-    catch { setSelectionMessage('加入成功，本次选择有效；下次打开页面时请重新选择。'); }
-    setMessage(joined.eventId ? '已加入活动。' : '已加入团队。');
+    catch { setSelectionMessage(t('envMsgJoinedNoSave')); }
+    setMessage(joined.eventId ? t('envMsgJoinedEvent') : t('envMsgJoinedTeam'));
     setReload(value => value + 1);
   }
 
@@ -879,7 +881,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       setSelection(value);
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, value); } catch { /* Reauthorize before any restored selection is shown. */ }
     }
-    setSelectionMessage('活动成员权限已变化，请重新选择有权访问的活动。');
+    setSelectionMessage(t('envMsgEventAccessChanged'));
     setReload(value => value + 1);
   }
 
@@ -888,8 +890,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     const value = { teamId: selectedTeam.id, eventId };
     retainedSelection.current = { userId: user.id, value };
     try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
-    catch { setSelectionMessage('已选中测试活动，浏览器暂时无法记住选择。'); }
-    setMessage('云端测试活动和两张展厅地图已就绪，可从团队的活动列表进入。');
+    catch { setSelectionMessage(t('envMsgTestEventNoSave')); }
+    setMessage(t('envMsgTestEventReady'));
     setReload(value => value + 1);
   }
 
@@ -897,7 +899,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     if (!client || !user || !selectedTeam || cloudConfig.status !== 'configured' ||
       (selectedTeam.membershipKind === 'event_guest' && !canManageEvent)) return null;
     const mapAccessKey = `${selectedTeam.membershipKind}:${selectedTeam.role}:${selectedEvent?.role}`;
-    return <RouteErrorBoundary variant="panel" resetKey={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`}><Suspense fallback={<p className="environment-loading" role="status">正在打开地图工作区…</p>}>
+    return <RouteErrorBoundary variant="panel" resetKey={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`}><Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingMapWorkspace')}</p>}>
       <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
         activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={teamMapsDisabled}
         mapWorkspace={mapWorkspace} onMapWorkspaceChange={open => {
@@ -938,11 +940,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         onEventField({ teamId, eventId, mapId: chosen.id });
         return;
       }
+      const tr = getWorkspaceTranslator(getLocale());
       if (preferredDay) {
         setDaySelectionForEvent(eventId, preferredDay);
-        setMessage(`已进入活动（${preferredDay}），该活动日尚未发布展厅地图，请先在活动页查看地图。`);
+        setMessage(tr('envMsgEnteredEventDayUnmapped', { day: preferredDay }));
       } else {
-        setMessage('已进入活动，当前尚未发布展厅地图，请先在活动页查看地图。');
+        setMessage(tr('envMsgEnteredEventUnmapped'));
       }
       onOpenWorkspace({ teamId, eventId });
     } catch {
@@ -1002,7 +1005,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       try { consumePendingCleanRoute(window.sessionStorage); } catch { /* Ignore storage unavailability. */ }
       onClearCleanRouteRef.current?.();
       if (!resolved.found) {
-        setSelectionMessage('当前账号无法访问该路径，或该链接已失效。');
+        setSelectionMessage(getWorkspaceTranslator(getLocale())('envErrCleanRouteUnavailable'));
         return;
       }
       const nextSelection: WorkspaceSelection = { teamId: resolved.teamId, eventId: resolved.eventId };
@@ -1039,9 +1042,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setSelectionMessage('');
     if (cloudConfig.status === 'configured') {
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
-      catch { setSelectionMessage('加入成功，本次选择有效；下次打开页面时请重新选择。'); }
+      catch { setSelectionMessage(t('envMsgJoinedNoSave')); }
     }
-    setMessage(result.eventName ? `已加入${result.eventName}。` : `已加入${result.teamName}。`);
+    setMessage(t('envMsgJoinedNamed', { name: result.eventName ?? result.teamName }));
     setReload(v => v + 1);
     if (options.redirect === 'field' && result.eventId && client) {
       await openFieldForEvent(client, result.teamId, result.eventId, result.eventDay);
@@ -1169,13 +1172,13 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     }
   }
 
-  const userDisplayName = user ? accountDisplayName(user) || user.email || '我的账号' : '正在确认…';
+  const userDisplayName = user ? accountDisplayName(user) || user.email || t('envMyAccountFallback') : t('envCheckingAccount');
   const userInitial = [...userDisplayName][0] ?? 'ソ';
   const userSubtitle = selectedEvent?.role
-    ? `活动${eventRoleLabels[selectedEvent.role]}`
+    ? t('roleEventPrefix', { role: workspaceEventRoleLabel(selectedEvent.role, locale) })
     : selectedTeam
-      ? workspaceTeamLabel(selectedTeam)
-      : '个人账号';
+      ? workspaceTeamLabel(selectedTeam, locale)
+      : t('envPersonalAccountSubtitle');
 
   function viewAllDirectory(target: 'personal' | 'team') {
     if (!canSwitchSection) return;
@@ -1195,12 +1198,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   const { groups: contextGroups, footerAction: contextFooterAction } = buildContextGroups({
     activeScope, teams, events, userFormalTeams, selectedTeam, selectedEvent, selectedEvents, onOpenWorkspace,
-    onViewAllDirectory: viewAllDirectory,
+    onViewAllDirectory: viewAllDirectory, locale,
   });
-  const { eyebrow: contextEyebrow, title: contextTitle } = resolveContextHeading({ managementOnly, activeScope, selectedTeam, selectedEvent, userDisplayName });
+  const { eyebrow: contextEyebrow, title: contextTitle } = resolveContextHeading({ managementOnly, activeScope, selectedTeam, selectedEvent, userDisplayName, locale });
   const primaryCta = buildFieldEntryCta({
     managementOnly, activeScope, selectedTeam, selectedEvent, shellMaps: activeShellMaps, fieldEntry,
-    fieldDayNumber: effectiveFieldDayNumber, busy, onEventField, onOpenMaps: () => openEventSection('maps'),
+    fieldDayNumber: effectiveFieldDayNumber, busy, onEventField, onOpenMaps: () => openEventSection('maps'), locale,
   });
 
   // Primary navigation list per scope (aligned with Draft PR #7 parallel 1-level nav).
@@ -1215,13 +1218,13 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     );
     const activeTaskTab = taskManagement?.tab ?? 'tasks';
     navigation = {
-      sectionLabel: '活动导航',
+      sectionLabel: t('shellNavSectionEvent'),
       items: [
         ...(canManageEvent
           ? [
             {
               id: 'event-tasks',
-              label: '任务管理',
+              label: locale === 'zh-CN' ? '任务管理' : t('shellNavTasks'),
               icon: ListTodo,
               active: Boolean(taskManagement) && (activeTaskTab === 'tasks' || activeTaskTab === 'log'),
               disabled: !canSwitchSection,
@@ -1234,7 +1237,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           : []),
         {
           id: 'event-chat-rooms',
-          label: '聊天室',
+          label: locale === 'zh-CN' ? '聊天室' : t('shellNavChat'),
           icon: MessageCircle,
           active: chatRoomsModalOpen,
           disabled: !canSwitchSection || !client || !user || cloudConfig.status !== 'configured',
@@ -1244,7 +1247,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           ? [
             {
               id: 'event-reconciliation',
-              label: '对照结算',
+              label: t('shellNavSettlement'),
               icon: ReceiptText,
               active: Boolean(taskManagement) && activeTaskTab === 'reconciliation',
               disabled: !canSwitchSection,
@@ -1256,6 +1259,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             {
               id: 'event-portal',
               label: '客户分享',
+              ...(locale !== 'zh-CN' ? { label: t('shellNavPortal') } : {}),
               icon: Link2,
               active: !taskManagement && eventSection === 'portal',
               disabled: !canSwitchSection,
@@ -1265,18 +1269,18 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           : []),
         {
           id: 'event-maps',
-          label: '活动地图',
+          label: t('shellNavEventMaps'),
           icon: MapPin,
-          badge: activeShellMaps?.status === 'ready' && fieldEntry.dayMapCount > 0 ? `${fieldEntry.dayMapCount}张` : undefined,
+          badge: activeShellMaps?.status === 'ready' && fieldEntry.dayMapCount > 0 ? t('shellNavMapCountBadge', { count: fieldEntry.dayMapCount }) : undefined,
           active: !taskManagement && eventSection === 'maps',
           disabled: !canSwitchSection,
           onSelect: () => openEventSection('maps'),
         },
         {
           id: 'event-import',
-          label: canManageEvent ? '需求导入' : '当天待办',
+          label: canManageEvent ? t('shellNavDemandImport') : t('shellNavDayTodo'),
           icon: FileInput,
-          badge: demandDraft ? '草稿' : undefined,
+          badge: demandDraft ? t('shellNavDraftBadge') : undefined,
           badgeTone: demandDraft ? 'warn' : undefined,
           active: !taskManagement && eventSection === 'import',
           disabled: !canSwitchSection,
@@ -1286,7 +1290,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           ? [
             {
               id: 'event-members',
-              label: dayScope && !dayScope.full && !canManageEvent ? '名册与提醒' : '成员权限',
+              label: dayScope && !dayScope.full && !canManageEvent ? t('shellNavRosterAndReminders') : t('shellNavMemberPermissions'),
               icon: Users,
               active: !taskManagement && eventSection === 'members',
               disabled: !canSwitchSection,
@@ -1296,9 +1300,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           : []),
         {
           id: 'event-schedule',
-          label: '日程与设置',
+          label: t('shellNavScheduleAndSettings'),
           icon: CalendarDays,
-          badge: numberedEventDays.length > 0 ? `${numberedEventDays.length}日` : undefined,
+          badge: numberedEventDays.length > 0 ? t('shellNavDayCountBadge', { count: numberedEventDays.length }) : undefined,
           active: !taskManagement && eventSection === 'schedule',
           disabled: !canSwitchSection,
           onSelect: () => openEventSection('schedule'),
@@ -1309,14 +1313,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     navigation = buildScopeNavigation({
       managementOnly, activeScope, selectedTeam, selectedEvents, events, teamMapsTeamId, teamSection, personalSection,
       appearanceTheme: appearance.theme, canSwitchSection, onProfile, onOpenWorkspace, openTeamSection, setPersonalSection,
-      onDemo, onNavigateOverview,
+      onDemo, onNavigateOverview, locale,
     });
   }
   const { sectionLabel: navSectionLabel, items: navItems, secondaryLabel: secondaryNavLabel, secondaryItems: secondaryNavItems } = navigation;
 
   // Topbar breadcrumbs and the global multi-day linked switcher (event scope)
   const showingSuperAdmin = Boolean(superAdminOpen && isPlatformSuperAdmin && client && user && !loading);
-  const activeNavLabel = navItems.find(item => item.active)?.label ?? '工作区';
+  const activeNavLabel = navItems.find(item => item.active)?.label ?? t('shellNavFallbackActive');
   const leaveSuperAdminToProfile = () => {
     setSuperAdminOpen(false);
     setPersonalSection('home');
@@ -1324,12 +1328,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   };
   const breadcrumbs = buildBreadcrumbs({
     showingSuperAdmin, managementOnly, activeScope, selectedTeam, selectedEvent, taskManagement: Boolean(taskManagement), eventSection,
-    activeNavLabel, onLeaveSuperAdmin: leaveSuperAdminToProfile, onProfile, onOpenWorkspace, onOpenEventMaps: () => openEventSection('maps'),
+    activeNavLabel, onLeaveSuperAdmin: leaveSuperAdminToProfile, onProfile, onOpenWorkspace, onOpenEventMaps: () => openEventSection('maps'), locale,
   });
   const topbarDays = buildTopbarDays({
     showingSuperAdmin, managementOnly, hasSelectedEvent: Boolean(selectedEvent), activeScope, taskManagement: Boolean(taskManagement),
     eventSection, numberedDays: numberedEventDays, taskDayFilter: activeTaskDayFilter, activeEventDay, busy,
-    calendarDisabled: Boolean(activeCalendarSummary?.disabled), undated: Boolean(activeCalendarSummary?.undated), onSelectDay: handleSelectEventDay,
+    calendarDisabled: Boolean(activeCalendarSummary?.disabled), undated: Boolean(activeCalendarSummary?.undated), onSelectDay: handleSelectEventDay, locale,
   });
 
   const closeSuperAdmin = () => setSuperAdminOpen(false);
@@ -1342,14 +1346,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const bottomNavItem: WorkspaceShellNavItem | undefined = isPlatformSuperAdmin && user && !loading
     ? {
       id: 'platform-super-admin',
-      label: '平台超管',
+      label: t('shellNavSuperAdmin'),
       icon: ShieldCheck,
       active: showingSuperAdmin,
       disabled: !canSwitchSection,
       onSelect: () => {
         if (!canSwitchSection) return;
         const open = () => setSuperAdminOpen(true);
-        if (taskLeaveGuard.current) taskLeaveGuard.current('平台超管', open);
+        if (taskLeaveGuard.current) taskLeaveGuard.current(t('shellNavSuperAdmin'), open);
         else open();
       },
     }
@@ -1359,7 +1363,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     return (
       <WorkspaceShell
         brandHref="#environment"
-        brandAriaLabel="ソクバイ个人档案"
+        brandAriaLabel={t('shellBrandAriaProfile')}
         onBrandClick={leaveSuperAdminToProfile}
         navigationLocked={busy || anyAccessDraft}
         scope={
@@ -1376,7 +1380,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           eyebrow: contextEyebrow,
           title: contextTitle,
           groups: shellContextGroups,
-          emptyLabel: '加入或创建团队与活动后可在此快速切换',
+          emptyLabel: t('shellContextEmptyHint'),
           footerAction: contextFooterAction,
         }}
         primaryCta={showingSuperAdmin ? undefined : primaryCta}
@@ -1423,7 +1427,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   if (showingSuperAdmin && client && user) {
     return renderInShell(
       <RouteErrorBoundary variant="panel" resetKey={`super-admin:${user.id}`}>
-        <Suspense fallback={<p className="environment-loading" role="status">正在打开平台超管控制台…</p>}>
+        <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingSuperAdmin')}</p>}>
           <PlatformSuperAdminPanel
             key={`super-admin:${user.id}`}
             client={client}
@@ -1443,7 +1447,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     if (client && user && !loading && !readError && allowed) {
       return renderInShell(
         <RouteErrorBoundary variant="panel" resetKey={`tasks:${user.id}:${team.id}:${activity.id}:${taskManagement.tab ?? 'tasks'}`}>
-        <Suspense fallback={<p className="environment-loading" role="status">正在打开任务管理…</p>}>
+        <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingTasks')}</p>}>
           <TaskManagementPage
             key={`${user.id}:${team.id}:${activity.id}`}
             client={client}
@@ -1472,29 +1476,29 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       );
     }
     return renderInShell(<section className="panel">
-      <h1>任务管理</h1>
-      {loading ? <p role="status">正在确认活动权限…</p>
-        : <p role="alert">{readError || '当前账号无法管理这场活动。'}</p>}
-      {readError && <button type="button" className="secondary" onClick={() => setReload(value => value + 1)}>重试</button>}
-      <button type="button" className="text-button" onClick={onCloseTaskManagement}>返回活动工作区</button>
+      <h1>{t('shellNavTasks')}</h1>
+      {loading ? <p role="status">{t('envCheckingEventAccess')}</p>
+        : <p role="alert">{readError || t('envErrCannotManageEvent')}</p>}
+      {readError && <button type="button" className="secondary" onClick={() => setReload(value => value + 1)}>{t('commonRetry')}</button>}
+      <button type="button" className="text-button" onClick={onCloseTaskManagement}>{t('envBackToEventWorkspace')}</button>
     </section>);
   }
 
   if (teamMapsTeamId) {
     return renderInShell(<div className="environment-page">
-      {loading ? <p className="environment-loading" role="status">正在确认团队权限…</p>
+      {loading ? <p className="environment-loading" role="status">{t('envCheckingTeamAccess')}</p>
         : readError ? <section className="panel">
           <p className="environment-error" role="alert">{readError}</p>
-          <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button>
+          <button type="button" className="secondary" onClick={refreshWorkspace}>{t('commonReload')}</button>
         </section>
         : selectedTeam && client && user && cloudConfig.status === 'configured' ? teamMaps()
-        : <p className="environment-error" role="alert">当前账号无法进入此团队的地图管理。</p>}
+        : <p className="environment-error" role="alert">{t('envErrCannotOpenTeamMaps')}</p>}
     </div>);
   }
 
   return renderInShell(<div className={`environment-page${managementOnly ? ' environment-page--management' : ''}`}>
     {mapWorkspace && !loading && !selectedTeam && <p className="environment-message" role="status">
-      请选择一个团队后进入地图编辑器。 <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>返回地图与模板</button>
+      {t('envSelectTeamBeforeMapEditor')} <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>{t('envBackToMapsAndTemplates')}</button>
     </p>}
     {managementOnly && <ManagementWorkspaceHeader busy={busy} loading={loading} teams={teams} selectedTeamId={selection?.teamId}
       selectedTeam={selectedTeam} selectedEvent={selectedEvent} selectedEvents={selectedEvents} readError={readError} error={error}
@@ -1506,16 +1510,16 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       {message && <p className="environment-message" role="status">{message}</p>}
       {selectionMessage && <p className="environment-message" role="status">{selectionMessage}</p>}
       {eventMessage && <p className="environment-message" role="status">{eventMessage}</p>}
-      {loading || !user ? <p className="environment-loading" role="status">正在确认账号与活动权限…</p>
+      {loading || !user ? <p className="environment-loading" role="status">{t('envCheckingAccountAndEvent')}</p>
         : readError && !profilePage ? <section className="panel"><p className="environment-error" role="alert">{readError}</p>
-          <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button></section>
+          <button type="button" className="secondary" onClick={refreshWorkspace}>{t('commonReload')}</button></section>
         : profilePage && client ? (
           personalSection === 'appearance' ? <AppearancePreferencesView appearance={appearance} />
           : personalSection === 'events' ? (
             readError ? <section className="panel"><p className="environment-error" role="alert">{readError}</p>
-              <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button></section>
+              <button type="button" className="secondary" onClick={refreshWorkspace}>{t('commonReload')}</button></section>
             : <RouteErrorBoundary variant="panel" resetKey={`personal-events:${user.id}`}>
-              <Suspense fallback={<p className="environment-loading" role="status">正在打开全部活动与文件夹…</p>}>
+              <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingPersonalEvents')}</p>}>
                 <PersonalEventsDirectory
                   key={`personal-events:${user.id}`}
                   client={client}
@@ -1556,10 +1560,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 />
                 <div className="ws-profile-actions-bar">
                   <Button variant="ghost" size="sm" scene="crisp" disabled={busy || anyAccessDraft} onClick={refreshWorkspace}>
-                    <RefreshCw size={14} aria-hidden="true" />刷新
+                    <RefreshCw size={14} aria-hidden="true" />{t('commonRefresh')}
                   </Button>
                   <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={signOut}>
-                    <LogOut size={14} aria-hidden="true" />退出登录
+                    <LogOut size={14} aria-hidden="true" />{t('envSignOut')}
                   </Button>
                 </div>
               </div>
@@ -1572,9 +1576,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               onViewAllEvents={() => setPersonalSection('events')}
               onTeam={teamId => onOpenWorkspace({ teamId, eventId: null })}
               onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} />}
-            {pendingEvent && <p className="environment-message" role="status">「{pendingEvent.input.eventName}」的创建结果待核对。
+            {pendingEvent && <p className="environment-message" role="status">{t('envPendingEventInline', { name: pendingEvent.input.eventName })}
               <button type="button" className="text-button" disabled={busy}
-                onClick={() => onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null })}>返回原团队</button>
+                onClick={() => onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null })}>{t('envBackToOriginalTeam')}</button>
             </p>}
             {legacyWorkspaceAttempt && legacyWorkspaceAttempt.userId === user.id && (
               <LegacyWorkspaceRecoveryPanel attempt={legacyWorkspaceAttempt} passphrase={legacyRecoveryPassphrase}
@@ -1598,19 +1602,19 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           teamSection === 'events' ? <>
             {pendingEvent && pendingEventForSelectedTeam && pendingEventMinimized && (
               <div className="activity-panel-recovery activity-pending-banner" role="status">
-                <span>「{pendingEvent.input.eventName}」的创建结果尚未确认。为避免重复创建，请继续核对上次操作。</span>
+                <span>{t('envPendingEventBanner', { name: pendingEvent.input.eventName })}</span>
                 <Button variant="secondary" size="sm" scene="crisp" disabled={busy}
                   onClick={() => setPendingEventMinimized(false)}>
-                  继续核对上次创建
+                  {t('envContinueVerifyCreate')}
                 </Button>
               </div>
             )}
             {pendingEvent && !pendingEventForSelectedTeam && (
               <div className="activity-panel-recovery activity-pending-banner" role="status">
-                <span>其他团队的活动「{pendingEvent.input.eventName}」创建结果待核对。</span>
+                <span>{t('envPendingOtherTeamEvent', { name: pendingEvent.input.eventName })}</span>
                 <Button variant="secondary" size="sm" scene="crisp" disabled={busy}
                   onClick={() => onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null })}>
-                  返回原团队核对
+                  {t('envBackToOriginalTeamVerify')}
                 </Button>
               </div>
             )}
@@ -1738,7 +1742,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         ) : previewEventId && selectedTeam && client ? <ActivityJoinPreview key={`${user.id}:${selectedTeam.id}:${previewEventId}`}
           client={client} userId={user.id} teamId={selectedTeam.id} eventId={previewEventId} disabled={busy && !directoryBusy}
           onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy} />
-          : <section className="panel"><h1>{teamPage ? '团队' : '活动'}</h1><p role="alert">当前账号无法进入此页面。</p></section>}
+          : <section className="panel"><h1>{teamPage ? t('shellScopeTeam') : t('shellScopeEvent')}</h1><p role="alert">{t('envErrCannotEnterPage')}</p></section>}
     </>}
     {!managementOnly && !loading && !readError && user && client && selectedEvent && dayScope && !dayScope.full && selectedTeam?.membershipKind === 'member' &&
       <ActivityJoinPreview key={`day:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} userId={user.id}
@@ -1753,7 +1757,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         disabled={busy && !routePermsBusy} onAccessChange={refreshWorkspace} onBusyChange={onRoutePermsBusy} />}
       {teamPage && teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
         <RouteErrorBoundary variant="panel" resetKey={`customer-presets:${user.id}:${selectedTeam.id}`}>
-          <Suspense fallback={<p className="environment-loading" role="status">正在载入常用客户名…</p>}>
+          <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingCustomerPresets')}</p>}>
             <TeamCustomerPresetsManager
               key={`customer-presets:${user.id}:${selectedTeam.id}`}
               client={client}
@@ -1767,7 +1771,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       )}
       {teamPage && teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
         <RouteErrorBoundary variant="panel" resetKey={`priority-styles:${user.id}:${selectedTeam.id}`}>
-          <Suspense fallback={<p className="environment-loading" role="status">正在载入优先级样式库…</p>}>
+          <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingPriorityStyles')}</p>}>
             <TeamPriorityStyleManager
               key={`priority-styles:${user.id}:${selectedTeam.id}`}
               client={client}
@@ -1786,7 +1790,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         disabled={busy && !accessBusy} draftCache={accessSettingsDraftCache.current} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'portal' && (
         <RouteErrorBoundary variant="panel" resetKey={`portal:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}>
-        <Suspense fallback={<p className="environment-loading" role="status">正在打开客户分享…</p>}>
+        <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingPortal')}</p>}>
           <CustomerPortalLinksPage
             key={`portal:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}
             scope={{ client, teamId: selectedTeam.id, eventId: selectedEvent.id, userId: user.id }}
@@ -1801,7 +1805,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         </RouteErrorBoundary>
       )}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'schedule' && (
-        <section className="panel" aria-label="活动设置与生命周期">
+        <section className="panel" aria-label={t('envEventSettingsAria')}>
           <ActivitySettingsPanel
             key={[user.id, selectedEvent.id].join('/')}
             client={client}
@@ -1830,7 +1834,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             showScheduleEditor={false}
             onUpdated={refreshWorkspace}
             onDeleted={() => {
-              setEventMessage('活动已删除。');
+              setEventMessage(t('envMsgEventDeleted'));
               refreshWorkspace();
               onOpenWorkspace({ teamId: selectedTeam.id, eventId: null });
             }}
@@ -1863,7 +1867,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               {!managementOnly && (eventSection === 'import' || demandDraft) && (
                 <div hidden={eventSection !== 'import'} inert={eventSection !== 'import'}>
                   <RouteErrorBoundary variant="panel" resetKey={`demand:${user.id}:${selectedEvent.id}`}>
-                  <Suspense fallback={<p className="environment-loading" role="status">正在打开需求导入…</p>}>
+                  <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingDemandImport')}</p>}>
                     <CloudDemandImport key={`demand:${user.id}:${selectedEvent.id}`} client={client} userId={user.id}
                       teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
                       canManage={canManageEvent && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
@@ -1882,18 +1886,18 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         </div>
       ) : selectedEvent ? (
         !managementOnly && canManageEvent && eventSection === 'portal' ? null : <div className="panel environment-activity-calendar">
-          {scopeRead?.key === scopeKey ? <><p role="alert">暂时无法核对活动日权限。</p>
-            <button type="button" className="text-button" onClick={() => { setScopeRead(undefined); refreshDayScope(); }}>重新读取</button></>
-            : <p role="status">正在读取活动日权限…</p>}
+          {scopeRead?.key === scopeKey ? <><p role="alert">{t('envErrDayScopeRead')}</p>
+            <button type="button" className="text-button" onClick={() => { setScopeRead(undefined); refreshDayScope(); }}>{t('commonReload')}</button></>
+            : <p role="status">{t('envLoadingDayScope')}</p>}
         </div>
       ) : managementOnly && teamMaps()}
       {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
       {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && dayScope.days.length > 0 && canManageEvent &&
         <EventDayAccessManager key={`day-access:${user.id}:${selectedEvent.id}`} client={client} userId={user.id} teamId={selectedTeam.id}
           eventId={selectedEvent.id} eventName={selectedEvent.name} days={dayScope.days} onAccessChange={refreshDayScope} />}
-      {teamPage && teamSection === 'events' && canCreateEvent && <details className="panel environment-practice"><summary>云端演练工具</summary>
+      {teamPage && teamSection === 'events' && canCreateEvent && <details className="panel environment-practice"><summary>{t('envCloudRehearsalTools')}</summary>
         <RouteErrorBoundary variant="panel" resetKey={`fixture:${user.id}:${selectedTeam.id}`}>
-        <Suspense fallback={<p className="environment-loading" role="status">正在载入演练工具…</p>}>
+        <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingRehearsalTools')}</p>}>
           <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
             userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
             onReady={openCloudFixture} onBusyChange={onFixtureBusy} />

@@ -2,12 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { BookmarkPlus, Check, ChevronDown, Grid2X2, Trash2, X } from 'lucide-react';
 import type { SplitNumbering } from '../domain/types.ts';
-import { cellShapeLabel } from '../domain/map-batch.ts';
 import { compareMapPrefixes, normalizeMapPrefix } from '../domain/map-order.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import { operationId } from '../lib/id.ts';
 import { deleteMapDrawPreset, loadMapDrawPresets, saveMapDrawPreset, validDrawPreset, type DrawPreset, type SavedDrawPreset } from '../lib/map-draw-presets.ts';
 export { validDrawPreset, type DrawPreset } from '../lib/map-draw-presets.ts';
+import { mapsCellShapeLabel, useMapsMessages } from '../i18n/maps.ts';
 import './map-draw-preset.css';
 
 type SavedPreset = SavedDrawPreset;
@@ -39,6 +39,7 @@ function readProfiles(): SavedPreset[] {
 }
 
 export default function MapDrawPreset({ value, splitNumbering, onChange, prefixes = [], client, userId, onOpenMatrix }: Props) {
+  const { t } = useMapsMessages();
   const listId = useId();
   const prefixField = useRef<HTMLDivElement>(null);
   const prefixInput = useRef<HTMLInputElement>(null);
@@ -96,7 +97,7 @@ export default function MapDrawPreset({ value, splitNumbering, onChange, prefixe
       setProfileState({ scope, rows: readProfiles(), status: 'ready' });
     } else if (!scope.client || !scope.userId) {
       setProfileState({ scope, rows: [], status: 'error' });
-      setStorageError('登录状态尚未就绪，请重新读取预设。');
+      setStorageError(t('drawAuthNotReadyError'));
     } else {
       setProfileState({ scope, rows: [], status: 'loading' });
       void loadMapDrawPresets(scope.client, scope.userId, request.signal).then(rows => {
@@ -105,7 +106,7 @@ export default function MapDrawPreset({ value, splitNumbering, onChange, prefixe
       }).catch(error => {
         if (request.signal.aborted || currentScope.current !== scope) return;
         setProfileState({ scope, rows: [], status: 'error' });
-        setStorageError(error instanceof Error ? error.message : '暂时无法读取云端预设。');
+        setStorageError(error instanceof Error ? error.message : t('drawCloudLoadError'));
       });
     }
     return () => request.abort();
@@ -127,19 +128,19 @@ export default function MapDrawPreset({ value, splitNumbering, onChange, prefixe
     try {
       window.localStorage.setItem(profilesKey, JSON.stringify(next));
       setProfileState({ scope, rows: next, status: 'ready' }); setStorageError(''); return true;
-    } catch { setStorageError('预设尚未保存，当前浏览器无法存储偏好，请重试。'); return false; }
+    } catch { setStorageError(t('drawLocalSaveError')); return false; }
   }
 
   async function saveProfile() {
     if (!valid || !name.trim() || !ready || busy) return;
     const title = name.trim();
     const previous = profiles.find(profile => profile.name === title);
-    if (!previous && profiles.length >= 20) { setStorageError('最多保存 20 个预设，请先删除不需要的预设。'); return; }
+    if (!previous && profiles.length >= 20) { setStorageError(t('drawMaxPresetsError')); return; }
     const attempt = previous ?? (saveAttempt.current?.name === title ? saveAttempt.current : { id: operationId(), name: title });
     saveAttempt.current = { id: attempt.id, name: title };
     const profile: SavedPreset = { id: attempt.id, name: title, value: { ...value } };
     if (!scope.cloud) {
-      if (saveLocalProfiles([profile, ...profiles.filter(row => row.id !== profile.id)])) { setName(''); setNaming(false); setNotice('已保存到此浏览器。'); saveAttempt.current = null; }
+      if (saveLocalProfiles([profile, ...profiles.filter(row => row.id !== profile.id)])) { setName(''); setNaming(false); setNotice(t('drawSavedLocalNotice')); saveAttempt.current = null; }
       return;
     }
     if (!scope.client || !scope.userId) return;
@@ -149,16 +150,16 @@ export default function MapDrawPreset({ value, splitNumbering, onChange, prefixe
       const saved = await saveMapDrawPreset(scope.client, scope.userId, profile, request.signal);
       if (!mounted.current || request.signal.aborted || currentScope.current !== scope) return;
       setProfileState(current => ({ scope, status: 'ready', rows: [saved, ...current.rows.filter(row => row.id !== saved.id)] }));
-      setName(''); setNaming(false); setNotice('已保存到云端。'); saveAttempt.current = null;
+      setName(''); setNaming(false); setNotice(t('drawSavedCloudNotice')); saveAttempt.current = null;
     } catch (error) {
       if (!mounted.current || request.signal.aborted || currentScope.current !== scope) return;
-      setStorageError(error instanceof Error ? error.message : '云端保存尚未确认，请重试。');
+      setStorageError(error instanceof Error ? error.message : t('drawSaveCloudError'));
     } finally { if (mounted.current && currentScope.current === scope && !request.signal.aborted) setBusy(false); }
   }
 
   async function deleteProfile(profile: SavedPreset) {
     if (!ready || busy) return;
-    if (!scope.cloud) { if (saveLocalProfiles(profiles.filter(row => row.id !== profile.id))) setNotice('已删除预设。'); return; }
+    if (!scope.cloud) { if (saveLocalProfiles(profiles.filter(row => row.id !== profile.id))) setNotice(t('drawDeletedLocalNotice')); return; }
     if (!scope.client || !scope.userId) return;
     const request = new AbortController(); mutation.current = request;
     setBusy(true); setStorageError(''); setNotice('');
@@ -166,21 +167,21 @@ export default function MapDrawPreset({ value, splitNumbering, onChange, prefixe
       await deleteMapDrawPreset(scope.client, scope.userId, profile.id, request.signal);
       if (!mounted.current || request.signal.aborted || currentScope.current !== scope) return;
       setProfileState(current => ({ ...current, rows: current.rows.filter(row => row.id !== profile.id) }));
-      setNotice('已从云端删除。');
+      setNotice(t('drawDeletedCloudNotice'));
     } catch (error) {
       if (!mounted.current || request.signal.aborted || currentScope.current !== scope) return;
-      setStorageError(error instanceof Error ? error.message : '云端删除尚未确认，请重试。');
+      setStorageError(error instanceof Error ? error.message : t('drawDeleteCloudError'));
     } finally { if (mounted.current && currentScope.current === scope && !request.signal.aborted) setBusy(false); }
   }
 
   return <div className="map-draw-preset">
-    <header><strong>绘制摊位预设</strong><kbd>D</kbd></header>
-    <p>首次点击选择绘制工具，再次点击添加一格；拖动画布可自定大小。</p>
+    <header><strong>{t('drawHeading')}</strong><kbd>D</kbd></header>
+    <p>{t('drawIntro')}</p>
     <div ref={prefixField} className="map-draw-prefix" data-map-ws-escape-local={prefixOpen ? '' : undefined}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPrefixOpen(false); }}>
-      <label htmlFor={`${listId}-input`}>摊位编号前缀</label>
+      <label htmlFor={`${listId}-input`}>{t('batchPrefixLabel')}</label>
       <div className="map-draw-prefix-control">
-        <input id={`${listId}-input`} ref={prefixInput} role="combobox" aria-label="绘制编号前缀" aria-autocomplete="none"
+        <input id={`${listId}-input`} ref={prefixInput} role="combobox" aria-label={t('drawPrefixInputAria')} aria-autocomplete="none"
           aria-expanded={prefixOpen} aria-controls={`${listId}-options`} aria-activedescendant={prefixOpen && activePrefix >= 0 ? `${listId}-option-${activePrefix}` : undefined}
           autoComplete="off" value={value.prefix} maxLength={40} onClick={showPrefixes}
           onChange={event => { onChange({ ...value, prefix: event.currentTarget.value }); setActivePrefix(-1); }}
@@ -200,50 +201,50 @@ export default function MapDrawPreset({ value, splitNumbering, onChange, prefixe
               event.preventDefault(); event.stopPropagation(); setPrefixOpen(false);
             } else if (event.key === 'Tab') setPrefixOpen(false);
           }} />
-        <button type="button" className="map-draw-prefix-toggle" aria-label="显示全部摊位编号前缀" aria-expanded={prefixOpen}
-          aria-controls={`${listId}-options`} title="选择当前地图已有前缀，也可直接输入新前缀"
+        <button type="button" className="map-draw-prefix-toggle" aria-label={t('drawShowAllPrefixesAria')} aria-expanded={prefixOpen}
+          aria-controls={`${listId}-options`} title={t('drawShowAllPrefixesTitle')}
           onPointerDown={event => event.preventDefault()} onClick={() => { if (prefixOpen) setPrefixOpen(false); else { showPrefixes(); prefixInput.current?.focus({ preventScroll: true }); } }}><ChevronDown size={14} /></button>
       </div>
       {prefixOpen && <div className="map-draw-prefix-popover">
-        <div id={`${listId}-options`} className="map-draw-prefix-options" role="listbox" aria-label="当前地图已有摊位编号前缀">
+        <div id={`${listId}-options`} className="map-draw-prefix-options" role="listbox" aria-label={t('drawExistingPrefixesAria')}>
           {prefixOptions.length ? prefixOptions.map((prefix, index) => <button key={prefix} id={`${listId}-option-${index}`} type="button" role="option"
             tabIndex={-1} aria-selected={canonicalPrefix === prefix} data-active={index === activePrefix || undefined}
             onPointerDown={event => event.preventDefault()} onPointerMove={() => setActivePrefix(index)} onClick={() => choosePrefix(prefix)}>
             <span>{prefix}</span>{canonicalPrefix === prefix && <Check size={13} />}
-          </button>) : <p className="map-draw-prefix-empty">当前地图还没有编号前缀。</p>}
+          </button>) : <p className="map-draw-prefix-empty">{t('drawNoPrefixesEmpty')}</p>}
         </div>
-        <small>可选择已有前缀，也可直接输入新前缀。</small>
+        <small>{t('drawPrefixHint')}</small>
       </div>}
     </div>
-    <div className="map-draw-preset-shape"><span>格子类型</span><SplitTypePicker splitNumbering={splitNumbering} label="绘制格子类型" value={value.shape} onChange={shape => {
+    <div className="map-draw-preset-shape"><span>{t('batchCellShapeLabel')}</span><SplitTypePicker splitNumbering={splitNumbering} label={t('drawShapePickerAria')} value={value.shape} onChange={shape => {
       if (shape) onChange({ ...value, shape });
     }} /></div>
     <div className="map-draw-preset-size">
-      {(['width', 'height'] as const).map(key => <label key={key}>{key === 'width' ? '宽度（%）' : '高度（%）'}<input type="number" min="0.1" max="100" step="0.1"
-        aria-label={`绘制${key === 'width' ? '宽度' : '高度'}（%）`} value={dimensions[key]} onChange={event => changeDimension(key, event.currentTarget.value)}
+      {(['width', 'height'] as const).map(key => <label key={key}>{key === 'width' ? t('drawWidthLabel') : t('drawHeightLabel')}<input type="number" min="0.1" max="100" step="0.1"
+        aria-label={key === 'width' ? t('drawWidthAria') : t('drawHeightAria')} value={dimensions[key]} onChange={event => changeDimension(key, event.currentTarget.value)}
         onBlur={() => setDimensions(current => ({ ...current, [key]: String(Number((value[key] * 100).toFixed(1))) }))} /></label>)}
     </div>
-    <small>宽高相对于整张底图；最小调整为 0.1%。</small>
-    {onOpenMatrix && <button type="button" className="map-draw-preset-matrix" data-map-ws-close-popup onClick={onOpenMatrix}><Grid2X2 size={14} />矩阵与蛇形生成</button>}
-    {!valid && <p role="alert" className="map-draw-preset-error">请输入有效前缀及 0.1–100% 的宽高。前缀支持英文字母、平假名、片假名、汉字和韩文。</p>}
+    <small>{t('drawSizeHint')}</small>
+    {onOpenMatrix && <button type="button" className="map-draw-preset-matrix" data-map-ws-close-popup onClick={onOpenMatrix}><Grid2X2 size={14} />{t('drawOpenMatrixButton')}</button>}
+    {!valid && <p role="alert" className="map-draw-preset-error">{t('drawInvalidAlert')}</p>}
     <div className="map-draw-preset-profiles">
-      <strong>我的预设{scope.cloud ? ' · 云端' : ' · 此浏览器'}</strong>
-      {!ready && profileState.status !== 'error' && <p role="status">正在读取预设…</p>}
+      <strong>{scope.cloud ? t('drawMyPresetsCloud') : t('drawMyPresetsLocal')}</strong>
+      {!ready && profileState.status !== 'error' && <p role="status">{t('drawLoadingPresets')}</p>}
       {profiles.length ? <ul>{profiles.map(profile => <li key={profile.id}>
-        <button type="button" className="map-draw-preset-use" onClick={() => onChange({ ...profile.value })} title={`${profile.value.prefix} · ${cellShapeLabel(profile.value.shape, splitNumbering)}`}>
+        <button type="button" className="map-draw-preset-use" onClick={() => onChange({ ...profile.value })} title={`${profile.value.prefix} · ${mapsCellShapeLabel(t, profile.value.shape, splitNumbering)}`}>
           <span>{profile.name}</span><small>{profile.value.prefix} · {Number((profile.value.width * 100).toFixed(1))}% × {Number((profile.value.height * 100).toFixed(1))}%</small>
         </button>
-        <button type="button" className="map-draw-preset-delete" aria-label={`删除预设 ${profile.name}`} title="删除预设" disabled={busy || !ready} onClick={() => void deleteProfile(profile)}><Trash2 size={14} /></button>
-      </li>)}</ul> : ready ? <p>尚未保存预设。</p> : null}
-      {naming ? <form aria-label="输入预设名称" data-map-ws-escape-local onSubmit={event => { event.preventDefault(); void saveProfile(); }}
+        <button type="button" className="map-draw-preset-delete" aria-label={t('drawDeletePresetAria', { name: profile.name })} title={t('drawDeletePresetTitle')} disabled={busy || !ready} onClick={() => void deleteProfile(profile)}><Trash2 size={14} /></button>
+      </li>)}</ul> : ready ? <p>{t('drawNoPresetsEmpty')}</p> : null}
+      {naming ? <form aria-label={t('drawNameFormAria')} data-map-ws-escape-local onSubmit={event => { event.preventDefault(); void saveProfile(); }}
         onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.preventDefault(); event.stopPropagation(); setNaming(false); setName(''); saveAttempt.current = null; } }}>
-        <input autoFocus aria-label="预设名称" placeholder="输入名称，回车保存" value={name} maxLength={40} disabled={busy || !ready} onChange={event => setName(event.currentTarget.value)} />
-        <button type="submit" disabled={!valid || !name.trim() || busy || !ready} aria-label="确认保存绘制预设" title="保存预设；同名预设将更新"><BookmarkPlus size={16} /></button>
-        <button type="button" disabled={busy} aria-label="取消保存预设" onClick={() => { setNaming(false); setName(''); saveAttempt.current = null; }}><X size={14} /></button>
-      </form> : <button type="button" disabled={!valid || !ready || busy} aria-label="保存绘制预设" onClick={() => { setNaming(true); setNotice(''); }}><BookmarkPlus size={14} /> 保存预设</button>}
-      {busy && <p role="status">正在同步云端预设…</p>}
+        <input autoFocus aria-label={t('drawNameInputAria')} placeholder={t('drawNamePlaceholder')} value={name} maxLength={40} disabled={busy || !ready} onChange={event => setName(event.currentTarget.value)} />
+        <button type="submit" disabled={!valid || !name.trim() || busy || !ready} aria-label={t('drawConfirmSaveAria')} title={t('drawConfirmSaveTitle')}><BookmarkPlus size={16} /></button>
+        <button type="button" disabled={busy} aria-label={t('drawCancelSaveAria')} onClick={() => { setNaming(false); setName(''); saveAttempt.current = null; }}><X size={14} /></button>
+      </form> : <button type="button" disabled={!valid || !ready || busy} aria-label={t('drawSavePresetAria')} onClick={() => { setNaming(true); setNotice(''); }}><BookmarkPlus size={14} /> {t('drawSavePresetButton')}</button>}
+      {busy && <p role="status">{t('drawSyncingCloud')}</p>}
       {notice && <p role="status">{notice}</p>}
-      {storageError && <div><p role="alert" className="map-draw-preset-error">{storageError}</p><button type="button" disabled={busy} onClick={() => setLoadAttempt(attempt => attempt + 1)}>重新读取预设</button></div>}
+      {storageError && <div><p role="alert" className="map-draw-preset-error">{storageError}</p><button type="button" disabled={busy} onClick={() => setLoadAttempt(attempt => attempt + 1)}>{t('drawReloadPresets')}</button></div>}
     </div>
   </div>;
 }

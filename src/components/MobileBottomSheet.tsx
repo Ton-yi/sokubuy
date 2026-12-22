@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
 import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './mobile-bottom-sheet.css';
 
 type Props = {
@@ -72,6 +73,7 @@ export function MobileBottomSheet(props: Props) {
 
 function MobileBottomSheetBody({ title, scene = 'expressive', onClose, beforeClose, children,
   closeLabel, hideTitle = false, headerAction, className }: Props) {
+  const { t } = useTasksMessages();
   const sheet = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -150,7 +152,7 @@ function MobileBottomSheetBody({ title, scene = 'expressive', onClose, beforeClo
         <div ref={guardSheetHeaderControls} className="field-sheet-grip mobile-sheet-grip" data-field-sheet-grip="">
           <div className="field-sheet-handle mobile-sheet-handle" aria-hidden="true" />
           <header className="mobile-sheet-header">
-            <button type="button" className="mobile-sheet-close" aria-label={closeLabel ?? `关闭${title}`}
+            <button type="button" className="mobile-sheet-close" aria-label={closeLabel ?? t('sheetCloseTitle', { title })}
               data-no-swipe="" onClick={requestClose}>
               <X size={18} aria-hidden="true" />
             </button>

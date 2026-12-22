@@ -1,12 +1,13 @@
 import { useId } from 'react';
 import type { EventPreferences } from '../lib/event-preferences.ts';
+import { useWorkspaceMessages, type WorkspaceMessageKey } from '../i18n/workspace.ts';
 import './activity-management.css';
 
-const preferenceSwitches: ReadonlyArray<[keyof EventPreferences, string, string]> = [
-  ['assignmentEnabled', '开启指派', '在任务、现场待办和对照中显示指派成员。'],
-  ['aiBoothNoteEnabled', 'AI 识别后填入摊位备注', '在 AI 确认面板中默认勾选摊位备注，每次识别都可单独调整。'],
-  ['mapBoothHyphenated', '地图摊位添加分隔符', '关闭时显示 A01，开启时显示 A-01。此设置与各天活动地图的编号格式双向同步。'],
-  ['requireTaskProducts', '添加任务必填购买商品', '关闭后，添加任务、AI 确认与编辑摊位时可以不填商品名，直接创建纯摊位任务。'],
+const preferenceSwitches: ReadonlyArray<[keyof EventPreferences, WorkspaceMessageKey, WorkspaceMessageKey]> = [
+  ['assignmentEnabled', 'prefAssignmentLabel', 'prefAssignmentHelp'],
+  ['aiBoothNoteEnabled', 'prefAiBoothNoteLabel', 'prefAiBoothNoteHelp'],
+  ['mapBoothHyphenated', 'prefMapHyphenLabel', 'prefMapHyphenHelp'],
+  ['requireTaskProducts', 'prefRequireProductsLabel', 'prefRequireProductsHelp'],
 ];
 
 export function EventPreferenceSwitches({ preferences, disabled, onToggle }: {
@@ -14,15 +15,18 @@ export function EventPreferenceSwitches({ preferences, disabled, onToggle }: {
   disabled: boolean;
   onToggle: (key: keyof EventPreferences) => void;
 }) {
+  const { t } = useWorkspaceMessages();
   const id = useId();
   return <fieldset className="activity-preferences">
-    <legend>活动首选项</legend>
-    {preferenceSwitches.map(([key, label, help]) =>
-      <button type="button" key={key} role="switch" className="activity-preference-switch"
+    <legend>{t('prefLegend')}</legend>
+    {preferenceSwitches.map(([key, labelKey, helpKey]) => {
+      const label = t(labelKey);
+      return <button type="button" key={key} role="switch" className="activity-preference-switch"
         aria-label={label} aria-checked={preferences[key]} disabled={disabled}
         aria-describedby={`${id}-${key}`} onClick={() => onToggle(key)}>
-        <span className="activity-row-text"><strong>{label}</strong><small id={`${id}-${key}`}>{help}</small></span>
+        <span className="activity-row-text"><strong>{label}</strong><small id={`${id}-${key}`}>{t(helpKey)}</small></span>
         <span className="activity-switch-track" aria-hidden="true" />
-      </button>)}
+      </button>;
+    })}
   </fieldset>;
 }

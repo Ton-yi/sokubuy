@@ -50,6 +50,8 @@ import {
   upsertTeamPriorityDisplayStyle,
   type UpdateEventPriorityDisplayStyleInput,
 } from '../lib/priority-display-style.ts';
+import { getLocale, type SupportedLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages, type WorkspaceMessageKey } from '../i18n/workspace.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
@@ -63,20 +65,17 @@ type PreviewMode = 'five_tier' | 'three_tier';
 type Notice = { tone: 'ok' | 'info'; text: string };
 type SaveError = { kind: 'conflict' | 'limit' | 'access' | 'generic'; message: string };
 
-const TIER_ANCHOR_LABELS = STANDARD_PRIORITY_DISPLAY_LABELS['zh-CN'];
-const TONE_LABELS = PRIORITY_DISPLAY_TONE_LABELS['zh-CN'];
-const PRESET_LABELS = PRIORITY_DISPLAY_PRESET_LABELS['zh-CN'];
 const FIVE_TIERS: readonly DemandPriority[] = FIVE_TIER_PRIORITIES;
 const THREE_TIERS: readonly DemandPriority[] = THREE_TIER_PRIORITIES;
 const THREE_TIER_SET: ReadonlySet<DemandPriority> = new Set(THREE_TIERS);
 /** Placeholder id so an unsaved draft still passes custom-style normalization in previews. */
 const DRAFT_PREVIEW_STYLE_ID = '00000000-0000-4000-8000-000000000000';
 
-const PRESET_DESCRIPTIONS: Readonly<Record<BuiltInPriorityDisplayPreset, string>> = {
-  standard: '以必得、高、普通等文字标示档位',
-  numeric_asc: '数字越小越优先，适合排序清单',
-  numeric_desc: '数字越大越优先，与评分习惯一致',
-  stars: '星数越多越优先，一眼可辨',
+const PRESET_DESC_KEYS: Readonly<Record<BuiltInPriorityDisplayPreset, WorkspaceMessageKey>> = {
+  standard: 'prioBuiltInDescStandard',
+  numeric_asc: 'prioBuiltInDescNumAsc',
+  numeric_desc: 'prioBuiltInDescNumDesc',
+  stars: 'prioBuiltInDescStars',
 };
 
 function codePointCount(value: string): number {
@@ -151,35 +150,47 @@ function tiersOf(spec: Record<DemandPriority, readonly [string, PriorityDisplayT
   };
 }
 
-const STARTERS: readonly Starter[] = [
-  { id: 'standard', title: '标准中文', name: '标准中文', tiers: createDefaultCustomPriorityTiers('zh-CN') },
-  {
-    id: 'letter',
-    title: 'S/A/B/C/D',
-    name: '字母评级',
-    tiers: tiersOf({
-      must: ['S', 'danger'], high: ['A', 'warn'], normal: ['B', 'neutral'], low: ['C', 'info'], casual: ['D', 'muted'],
-    }),
-  },
-  {
-    id: 'p-level',
-    title: 'P0–P4',
-    name: 'P0–P4 分级',
-    tiers: tiersOf({
-      must: ['P0', 'danger'], high: ['P1', 'terracotta'], normal: ['P2', 'neutral'], low: ['P3', 'sky'], casual: ['P4', 'muted'],
-    }),
-  },
-  {
-    id: 'emoji',
-    title: '冲锋表情',
-    name: '冲锋表情',
-    tiers: tiersOf({
-      must: ['🔥必得', 'danger'], high: ['⚡高', 'warn'], normal: ['📌普通', 'accent'], low: ['🌱低', 'pine'], casual: ['🍀随缘', 'muted'],
-    }),
-  },
-];
+function buildStarters(locale: SupportedLocale): readonly Starter[] {
+  const t = getWorkspaceTranslator(locale);
+  const stdTitle = t('prioTplStandardTitle');
+  const emojiTitle = t('prioTplEmojiTitle');
+  return [
+    { id: 'standard', title: stdTitle, name: stdTitle, tiers: createDefaultCustomPriorityTiers(locale) },
+    {
+      id: 'letter',
+      title: 'S/A/B/C/D',
+      name: t('prioTplLetterName'),
+      tiers: tiersOf({
+        must: ['S', 'danger'], high: ['A', 'warn'], normal: ['B', 'neutral'], low: ['C', 'info'], casual: ['D', 'muted'],
+      }),
+    },
+    {
+      id: 'p-level',
+      title: 'P0–P4',
+      name: t('prioTplP0P4Name'),
+      tiers: tiersOf({
+        must: ['P0', 'danger'], high: ['P1', 'terracotta'], normal: ['P2', 'neutral'], low: ['P3', 'sky'], casual: ['P4', 'muted'],
+      }),
+    },
+    {
+      id: 'emoji',
+      title: emojiTitle,
+      name: emojiTitle,
+      tiers: tiersOf({
+        must: [t('prioTplEmojiMust'), 'danger'],
+        high: [t('prioTplEmojiHigh'), 'warn'],
+        normal: [t('prioTplEmojiNormal'), 'accent'],
+        low: [t('prioTplEmojiLow'), 'pine'],
+        casual: [t('prioTplEmojiCasual'), 'muted'],
+      }),
+    },
+  ];
+}
 
-const STARTER_NAMES: ReadonlySet<string> = new Set(STARTERS.map(starter => starter.name));
+const STARTER_NAMES: ReadonlySet<string> = new Set([
+  ...buildStarters('zh-CN').map(starter => starter.name),
+  ...buildStarters('ja').map(starter => starter.name),
+]);
 
 /* --------------------------------------------------------------------------
  * Studio (create / edit panel)
@@ -203,17 +214,18 @@ function draftFromStyle(style: TeamPriorityDisplayStyle): StudioDraft {
   };
 }
 
-function draftToPreviewStyle(draft: StudioDraft): ResolvedPriorityDisplayStyle {
+function draftToPreviewStyle(draft: StudioDraft, locale: SupportedLocale): ResolvedPriorityDisplayStyle {
   const nameCheck = validatePriorityDisplayStyleName(draft.name);
+  const anchorLabels = STANDARD_PRIORITY_DISPLAY_LABELS[locale];
   const tiers = {} as PriorityDisplayTiers;
   for (const tier of FIVE_TIERS) {
     const check = validatePriorityDisplayTierLabel(draft.tiers[tier].label);
-    tiers[tier] = { label: check.ok ? check.value : TIER_ANCHOR_LABELS[tier], tone: draft.tiers[tier].tone };
+    tiers[tier] = { label: check.ok ? check.value : anchorLabels[tier], tone: draft.tiers[tier].tone };
   }
   return {
     preset: 'custom',
     styleId: draft.styleId ?? DRAFT_PREVIEW_STYLE_ID,
-    styleName: nameCheck.ok ? nameCheck.value : '预览样式',
+    styleName: nameCheck.ok ? nameCheck.value : getWorkspaceTranslator(locale)('prioPreviewFallbackName'),
     tiers,
   };
 }
@@ -253,10 +265,14 @@ function PriorityStyleStudio({
   onCancel,
   onReload,
 }: StudioProps) {
+  const { t, locale } = useWorkspaceMessages();
   const [previewMode, setPreviewMode] = useState<PreviewMode>('five_tier');
   const [previewValue, setPreviewValue] = useState<DemandPriority>('high');
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const previewStyle = useMemo(() => draftToPreviewStyle(draft), [draft]);
+  const previewStyle = useMemo(() => draftToPreviewStyle(draft, locale), [draft, locale]);
+  const starters = useMemo(() => buildStarters(locale), [locale]);
+  const anchorLabels = STANDARD_PRIORITY_DISPLAY_LABELS[locale];
+  const toneLabels = PRIORITY_DISPLAY_TONE_LABELS[locale];
   const isEdit = draft.styleId !== null;
   const titleId = `${idBase}-studio-title`;
   const nameId = nameFieldId(idBase);
@@ -320,10 +336,10 @@ function PriorityStyleStudio({
       <div className="priority-style-mgr__studio-head">
         <div className="priority-style-mgr__studio-heading">
           <h4 id={titleId} className="priority-style-mgr__studio-title">
-            {isEdit ? '编辑样式' : '新建样式'}
+            {isEdit ? t('prioEditStyleTitle') : t('prioCreateStyleTitle')}
           </h4>
           <p className="priority-style-mgr__studio-sub">
-            设定 5 个档位的短标签与配色；活动使用 3 档时只显示高、普通、低。
+            {t('prioEditorHelp')}
           </p>
         </div>
         <Button
@@ -331,7 +347,7 @@ function PriorityStyleStudio({
           variant="ghost"
           scene={scene}
           className="priority-style-mgr__icon-btn"
-          aria-label={isEdit ? '取消编辑' : '取消新建'}
+          aria-label={isEdit ? t('prioCancelEditAria') : t('prioCancelCreateAria')}
           disabled={saving}
           onClick={onCancel}
         >
@@ -344,10 +360,10 @@ function PriorityStyleStudio({
           <div className="priority-style-mgr__starters" role="group" aria-labelledby={`${idBase}-starters`}>
             <span id={`${idBase}-starters`} className="priority-style-mgr__starters-label">
               <Sparkles size={13} aria-hidden="true" />
-              快速套用
+              {t('prioQuickApply')}
             </span>
             <div className="priority-style-mgr__starter-list">
-              {STARTERS.map(starter => (
+              {starters.map(starter => (
                 <button
                   key={starter.id}
                   type="button"
@@ -369,7 +385,7 @@ function PriorityStyleStudio({
 
         <div className="priority-style-mgr__field">
           <div className="priority-style-mgr__field-row">
-            <label htmlFor={nameId} className="priority-style-mgr__field-label">样式名称</label>
+            <label htmlFor={nameId} className="priority-style-mgr__field-label">{t('prioStyleNameLabel')}</label>
             <span
               className="priority-style-mgr__counter"
               data-over={nameLength > PRIORITY_DISPLAY_STYLE_NAME_MAX_LENGTH || undefined}
@@ -385,7 +401,7 @@ function PriorityStyleStudio({
             type="text"
             autoComplete="off"
             enterKeyHint="done"
-            placeholder="例如：本社常用分级"
+            placeholder={t('prioStyleNamePlaceholder')}
             value={draft.name}
             aria-invalid={showNameError || undefined}
             aria-describedby={showNameError ? nameErrorId : undefined}
@@ -399,35 +415,35 @@ function PriorityStyleStudio({
           )}
         </div>
 
-        <div className="priority-style-mgr__matrix" role="group" aria-label="档位标签与配色">
+        <div className="priority-style-mgr__matrix" role="group" aria-label={t('prioMatrixAria')}>
           <div className="priority-style-mgr__matrix-head" aria-hidden="true">
-            <span>档位</span>
-            <span>显示标签</span>
-            <span>配色</span>
+            <span>{t('prioColTier')}</span>
+            <span>{t('prioColLabel')}</span>
+            <span>{t('prioColTone')}</span>
           </div>
           {(() => {
             const duplicateTiers = new Set(findDuplicatePriorityTierLabels(draft.tiers));
             return FIVE_TIERS.map(tier => {
             const config = draft.tiers[tier];
-            const anchor = TIER_ANCHOR_LABELS[tier];
+            const anchor = anchorLabels[tier];
             const inThree = THREE_TIER_SET.has(tier);
             const inputId = labelFieldId(idBase, tier);
             const errorId = `${inputId}-error`;
             const check = validatePriorityDisplayTierLabel(config.label);
             const isDuplicate = check.ok && duplicateTiers.has(tier);
-            const errorMessage = !check.ok
+            const errorText = !check.ok
               ? check.error
               : isDuplicate
-                ? '与其他档位标签重复（忽略大小写与全半角），请区分以便导出/导入准确识别。'
+                ? t('prioDuplicateTierErr')
                 : '';
             const length = codePointCount(config.label);
-            const showError = Boolean(errorMessage) && (attempted || config.label.trim() !== '');
+            const showError = Boolean(errorText) && (attempted || config.label.trim() !== '');
             return (
               <div key={tier} className="priority-style-mgr__tier-row" data-tier={tier}>
                 <div className="priority-style-mgr__anchor">
                   <span className="priority-style-mgr__anchor-name">{anchor}</span>
                   <span className="priority-style-mgr__anchor-scope" data-scope={inThree ? 'three' : 'five'}>
-                    {inThree ? '3 档可见' : '仅 5 档'}
+                    {inThree ? t('prioThreeTierVisible') : t('prioFiveTierOnly')}
                   </span>
                 </div>
                 <div className="priority-style-mgr__tier-input">
@@ -440,7 +456,7 @@ function PriorityStyleStudio({
                       enterKeyHint="done"
                       value={config.label}
                       placeholder={anchor}
-                      aria-label={`「${anchor}」档显示标签`}
+                      aria-label={t('prioTierLabelInputAria', { anchor })}
                       aria-invalid={showError || undefined}
                       aria-describedby={showError ? errorId : undefined}
                       onChange={event => setTierLabel(tier, event.target.value)}
@@ -453,11 +469,11 @@ function PriorityStyleStudio({
                       {length} / {PRIORITY_DISPLAY_TIER_LABEL_MAX_LENGTH}
                     </span>
                   </div>
-                  {showError && errorMessage && (
-                    <p id={errorId} className="priority-style-mgr__field-error">{errorMessage}</p>
+                  {showError && errorText && (
+                    <p id={errorId} className="priority-style-mgr__field-error">{errorText}</p>
                   )}
                 </div>
-                <div className="priority-style-mgr__swatches" role="group" aria-label={`「${anchor}」档配色`}>
+                <div className="priority-style-mgr__swatches" role="group" aria-label={t('prioTierToneGroupAria', { anchor })}>
                   {PRIORITY_DISPLAY_TONES.map(tone => {
                     const pressed = config.tone === tone;
                     return (
@@ -467,8 +483,8 @@ function PriorityStyleStudio({
                         className="priority-style-mgr__swatch"
                         data-swatch-tone={tone}
                         aria-pressed={pressed}
-                        aria-label={TONE_LABELS[tone]}
-                        title={TONE_LABELS[tone]}
+                        aria-label={toneLabels[tone]}
+                        title={toneLabels[tone]}
                         onClick={() => setTierTone(tier, tone)}
                       >
                         {pressed && <Check size={12} strokeWidth={3} aria-hidden="true" />}
@@ -486,35 +502,35 @@ function PriorityStyleStudio({
       <section className="priority-style-mgr__preview" aria-labelledby={`${idBase}-preview-title`}>
         <h5 id={`${idBase}-preview-title`} className="priority-style-mgr__preview-title">
           <Eye size={14} aria-hidden="true" />
-          实时预览
+          {t('prioLivePreview')}
         </h5>
         <div className="priority-style-mgr__preview-row">
-          <span className="priority-style-mgr__preview-tag">5 档</span>
-          <PillStrip style={previewStyle} mode="five_tier" label="5 档样式预览" />
+          <span className="priority-style-mgr__preview-tag">{t('actPriorityFiveTier')}</span>
+          <PillStrip style={previewStyle} mode="five_tier" label={t('prioFivePreviewAria')} />
         </div>
         <div className="priority-style-mgr__preview-row">
-          <span className="priority-style-mgr__preview-tag">3 档</span>
-          <PillStrip style={previewStyle} mode="three_tier" label="3 档样式预览" />
+          <span className="priority-style-mgr__preview-tag">{t('actPriorityThreeTier')}</span>
+          <PillStrip style={previewStyle} mode="three_tier" label={t('prioThreePreviewAria')} />
         </div>
         <div className="priority-style-mgr__preview-picker">
           <div className="priority-style-mgr__preview-picker-head">
-            <span className="priority-style-mgr__preview-caption">任务选择器（可点选试用）</span>
+            <span className="priority-style-mgr__preview-caption">{t('prioPickerCaption')}</span>
             <SegmentedControl<PreviewMode>
               size="sm"
               scene={scene}
               value={previewMode}
               onValueChange={setPreviewMode}
-              aria-label="预览档位数"
+              aria-label={t('prioPreviewModeAria')}
             >
-              <SegmentedControlItem value="five_tier">5 档预览</SegmentedControlItem>
-              <SegmentedControlItem value="three_tier">3 档预览</SegmentedControlItem>
+              <SegmentedControlItem value="five_tier">{t('prioFivePreviewTab')}</SegmentedControlItem>
+              <SegmentedControlItem value="three_tier">{t('prioThreePreviewTab')}</SegmentedControlItem>
             </SegmentedControl>
           </div>
           <PriorityDisplayStyleProvider mode={previewMode} style={previewStyle}>
             <TaskPriorityPicker
               mode={previewMode}
               value={coercePreviewValue(previewMode, previewValue)}
-              label="优先级"
+              label={t('actFieldPriority')}
               onChange={setPreviewValue}
             />
           </PriorityDisplayStyleProvider>
@@ -528,17 +544,17 @@ function PriorityStyleStudio({
           {saveError.kind === 'conflict' && (
             <Button size="sm" variant="secondary" scene={scene} loading={reloading} onClick={onReload}>
               {!reloading && <RotateCw size={13} aria-hidden="true" />}
-              重新加载
+              {t('prioReloadBtn')}
             </Button>
           )}
         </div>
       )}
 
       <div className="priority-style-mgr__studio-foot">
-        <Button variant="ghost" scene={scene} disabled={saving} onClick={onCancel}>取消</Button>
+        <Button variant="ghost" scene={scene} disabled={saving} onClick={onCancel}>{t('commonCancel')}</Button>
         <Button variant="primary" scene={scene} loading={saving} onClick={onSave}>
           {!saving && <Check size={14} aria-hidden="true" />}
-          {isEdit ? '保存修改' : '保存样式'}
+          {isEdit ? t('prioSaveChangesBtn') : t('prioSaveStyleBtn')}
         </Button>
       </div>
     </div>
@@ -570,6 +586,7 @@ export function TeamPriorityStyleManager({
   scene,
   onStylesChanged,
 }: TeamPriorityStyleManagerProps): ReactElement {
+  const { t, locale } = useWorkspaceMessages();
   const idBase = useId();
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [refreshing, setRefreshing] = useState(false);
@@ -632,25 +649,26 @@ export function TeamPriorityStyleManager({
         const pending = conflictReloadRef.current;
         conflictReloadRef.current = null;
         if (!pending) return;
+        const msg = getWorkspaceTranslator(getLocale());
         const pendingId = pending.styleId;
         if (!pendingId) {
-          setNotice({ tone: 'info', text: '已重新载入团队样式列表，可再次保存。' });
+          setNotice({ tone: 'info', text: msg('prioReloadedListNotice') });
           return;
         }
         const latest = snapshot.styles.find(style => sameId(style.id, pendingId));
         if (latest) {
           setDraft(draftFromStyle(latest));
           setAttempted(false);
-          setNotice({ tone: 'info', text: `已载入「${latest.name}」的最新版本，请确认后重新修改并保存。` });
+          setNotice({ tone: 'info', text: msg('prioReloadedLatestNotice', { name: latest.name }) });
         } else {
           setDraft(null);
-          setNotice({ tone: 'info', text: '该样式已被其他管理者删除，编辑已关闭。' });
+          setNotice({ tone: 'info', text: msg('prioDeletedByOtherNotice') });
         }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         conflictReloadRef.current = null;
-        setLoadError(errorMessage(error, '暂时无法读取团队优先级样式，请稍后重试。'));
+        setLoadError(errorMessage(error, getWorkspaceTranslator(getLocale())('prioLoadErr')));
         setStatus('error');
         setRefreshing(false);
       });
@@ -686,7 +704,7 @@ export function TeamPriorityStyleManager({
       styleId: null,
       revision: null,
       name: '',
-      tiers: createDefaultCustomPriorityTiers('zh-CN'),
+      tiers: createDefaultCustomPriorityTiers(locale),
       starterId: 'standard',
     });
     setAttempted(false);
@@ -771,21 +789,25 @@ export function TeamPriorityStyleManager({
       setStyles(next);
       setDraft(null);
       setAttempted(false);
+      const msg = getWorkspaceTranslator(getLocale());
       setNotice({
         tone: 'ok',
-        text: existed ? `已保存「${saved.name}」的修改。` : `已新建样式「${saved.name}」，可在各活动中选用。`,
+        text: existed
+          ? msg('prioSavedUpdatedNotice', { name: saved.name })
+          : msg('prioSavedCreatedNotice', { name: saved.name }),
       });
       onStylesChangedRef.current?.(next);
     } catch (error) {
       if (controller.signal.aborted) return;
+      const msg = getWorkspaceTranslator(getLocale());
       if (error instanceof PriorityDisplayStyleConflictError) {
-        setSaveError({ kind: 'conflict', message: '该样式已被其他管理者修改。请重新加载最新版本后再保存。' });
+        setSaveError({ kind: 'conflict', message: msg('prioConflictErr') });
       } else if (error instanceof PriorityDisplayStyleLimitError) {
         setSaveError({ kind: 'limit', message: error.message });
       } else if (error instanceof PriorityDisplayStyleAccessError) {
         setSaveError({ kind: 'access', message: error.message });
       } else {
-        setSaveError({ kind: 'generic', message: errorMessage(error, '保存团队优先级样式失败，请稍后重试。') });
+        setSaveError({ kind: 'generic', message: errorMessage(error, msg('prioSaveErr')) });
       }
     } finally {
       endMutation(controller);
@@ -817,16 +839,17 @@ export function TeamPriorityStyleManager({
       const next = styles.filter(item => !sameId(item.id, result.deletedId));
       setStyles(next);
       setArmedDeleteId(null);
+      const msg = getWorkspaceTranslator(getLocale());
       setNotice({
         tone: 'ok',
         text: result.resetEventCount > 0
-          ? `已删除「${style.name}」，${result.resetEventCount} 个活动已恢复为标准文字样式。`
-          : `已删除「${style.name}」。`,
+          ? msg('prioDeletedWithResetNotice', { name: style.name, count: result.resetEventCount })
+          : msg('prioDeletedNotice', { name: style.name }),
       });
       onStylesChangedRef.current?.(next);
     } catch (error) {
       if (controller.signal.aborted) return;
-      setDeleteError({ id: style.id, message: errorMessage(error, '删除团队优先级样式失败，请刷新核对。') });
+      setDeleteError({ id: style.id, message: errorMessage(error, getWorkspaceTranslator(getLocale())('prioDeleteErr')) });
     } finally {
       endMutation(controller);
       if (!controller.signal.aborted) setDeletingId(null);
@@ -866,11 +889,11 @@ export function TeamPriorityStyleManager({
                 variant="ghost"
                 scene={scene}
                 disabled={actionsLocked}
-                aria-label={`编辑「${style.name}」`}
+                aria-label={t('prioEditNamedAria', { name: style.name })}
                 onClick={() => openEdit(style)}
               >
                 <Pencil size={14} aria-hidden="true" />
-                <span className="priority-style-mgr__btn-text">编辑</span>
+                <span className="priority-style-mgr__btn-text">{t('commonEdit')}</span>
               </Button>
               <Button
                 size="sm"
@@ -878,7 +901,7 @@ export function TeamPriorityStyleManager({
                 scene={scene}
                 className="priority-style-mgr__danger-ghost"
                 disabled={actionsLocked}
-                aria-label={`删除「${style.name}」`}
+                aria-label={t('prioDeleteNamedAria', { name: style.name })}
                 onClick={() => armDelete(style.id)}
               >
                 <Trash2 size={14} aria-hidden="true" />
@@ -886,12 +909,12 @@ export function TeamPriorityStyleManager({
             </div>
           )}
         </div>
-        <PillStrip style={toResolvedStyle(style)} mode="five_tier" label={`「${style.name}」5 档预览`} />
+        <PillStrip style={toResolvedStyle(style)} mode="five_tier" label={t('prioNamedFivePreviewAria', { name: style.name })} />
         {armed && (
           <div
             className="priority-style-mgr__confirm"
             role="group"
-            aria-label={`确认删除「${style.name}」`}
+            aria-label={t('prioConfirmDeleteNamedAria', { name: style.name })}
             onKeyDown={event => {
               if (event.key === 'Escape') {
                 event.preventDefault();
@@ -901,18 +924,18 @@ export function TeamPriorityStyleManager({
           >
             <p className="priority-style-mgr__confirm-text">
               <AlertTriangle size={14} aria-hidden="true" />
-              <span>删除后，正在使用此样式的活动将自动恢复为标准文字样式。</span>
+              <span>{t('prioDeleteResetWarn')}</span>
             </p>
             {deleteError && sameId(deleteError.id, style.id) && (
               <p className="priority-style-mgr__inline-error" role="alert">{deleteError.message}</p>
             )}
             <div className="priority-style-mgr__confirm-actions">
               <Button size="sm" variant="ghost" scene={scene} disabled={deleting} autoFocus onClick={cancelDelete}>
-                取消
+                {t('commonCancel')}
               </Button>
               <Button size="sm" variant="danger" scene={scene} loading={deleting} onClick={() => void confirmDelete(style)}>
                 {!deleting && <Trash2 size={13} aria-hidden="true" />}
-                确认删除
+                {t('commonConfirmDelete')}
               </Button>
             </div>
           </div>
@@ -937,8 +960,8 @@ export function TeamPriorityStyleManager({
             <Palette size={16} />
           </span>
           <div className="priority-style-mgr__heading">
-            <h3 id={titleId} className="priority-style-mgr__title">优先级展示样式库</h3>
-            <p className="priority-style-mgr__subtitle">团队共享的档位文字与配色，各活动可直接选用。</p>
+            <h3 id={titleId} className="priority-style-mgr__title">{t('prioLibraryTitle')}</h3>
+            <p className="priority-style-mgr__subtitle">{t('prioLibrarySubtitle')}</p>
           </div>
         </div>
         {showLibrary && (
@@ -946,7 +969,7 @@ export function TeamPriorityStyleManager({
             <span
               className="priority-style-mgr__count"
               data-full={atLimit || undefined}
-              aria-label={`已建立 ${styles.length} 套，上限 ${MAX_TEAM_PRIORITY_DISPLAY_STYLES} 套`}
+              aria-label={t('prioLibraryCountAria', { count: styles.length, max: MAX_TEAM_PRIORITY_DISPLAY_STYLES })}
             >
               {styles.length} / {MAX_TEAM_PRIORITY_DISPLAY_STYLES}
             </span>
@@ -955,7 +978,7 @@ export function TeamPriorityStyleManager({
               variant="ghost"
               scene={scene}
               className="priority-style-mgr__icon-btn"
-              aria-label="刷新样式列表"
+              aria-label={t('prioRefreshListAria')}
               disabled={refreshing || busy}
               onClick={reload}
             >
@@ -970,7 +993,7 @@ export function TeamPriorityStyleManager({
                 onClick={openCreate}
               >
                 <Plus size={14} aria-hidden="true" />
-                新建样式
+                {t('prioCreateStyleTitle')}
               </Button>
             )}
           </div>
@@ -985,7 +1008,7 @@ export function TeamPriorityStyleManager({
             <button
               type="button"
               className="priority-style-mgr__notice-close"
-              aria-label="关闭提示"
+              aria-label={t('prioDismissNoticeAria')}
               onClick={() => setNotice(null)}
             >
               <X size={13} aria-hidden="true" />
@@ -995,7 +1018,7 @@ export function TeamPriorityStyleManager({
       </div>
 
       {status === 'loading' && (
-        <div className="priority-style-mgr__skeleton" role="status" aria-label="正在读取团队样式">
+        <div className="priority-style-mgr__skeleton" role="status" aria-label={t('prioLoadingTeamStylesAria')}>
           <span className="priority-style-mgr__skeleton-row" />
           <span className="priority-style-mgr__skeleton-row" />
         </div>
@@ -1007,7 +1030,7 @@ export function TeamPriorityStyleManager({
           <p className="priority-style-mgr__banner-text">{loadError}</p>
           <Button size="sm" variant="secondary" scene={scene} loading={refreshing} onClick={reload}>
             {!refreshing && <RotateCw size={13} aria-hidden="true" />}
-            重试
+            {t('commonRetry')}
           </Button>
         </div>
       )}
@@ -1016,7 +1039,7 @@ export function TeamPriorityStyleManager({
         <div className="priority-style-mgr__banner" data-tone="info" role="note">
           <Palette size={15} aria-hidden="true" />
           <p className="priority-style-mgr__banner-text">
-            当前数据库尚未升级团队优先级样式功能，迁移应用后即可在此建立样式。活动仍可使用内置预设。
+            {t('prioUnsupportedSchema')}
           </p>
         </div>
       )}
@@ -1026,8 +1049,8 @@ export function TeamPriorityStyleManager({
           <Lock size={13} aria-hidden="true" />
           <span>
             {roleAllowsManage
-              ? '当前暂不可编辑样式，下方为当前团队可用样式预览。'
-              : '仅团队拥有者与管理者可新建或编辑样式，下方为当前团队可用样式预览。'}
+              ? t('prioReadonlyDisabledNote')
+              : t('prioReadonlyRoleNote')}
           </span>
         </p>
       )}
@@ -1035,7 +1058,7 @@ export function TeamPriorityStyleManager({
       {showLibrary && effectiveCanManage && atLimit && draft === null && (
         <p className="priority-style-mgr__hint" data-tone="warn">
           <AlertTriangle size={13} aria-hidden="true" />
-          <span>已达 {MAX_TEAM_PRIORITY_DISPLAY_STYLES} 套上限，请删除不再使用的样式后再新建。</span>
+          <span>{t('prioLimitReachedNote', { max: MAX_TEAM_PRIORITY_DISPLAY_STYLES })}</span>
         </p>
       )}
 
@@ -1044,23 +1067,23 @@ export function TeamPriorityStyleManager({
           <span className="priority-style-mgr__empty-icon" aria-hidden="true">
             <Sparkles size={20} />
           </span>
-          <p className="priority-style-mgr__empty-title">还没有团队自定义样式</p>
+          <p className="priority-style-mgr__empty-title">{t('prioEmptyTitle')}</p>
           <p className="priority-style-mgr__empty-text">
             {effectiveCanManage
-              ? '建立一套档位文字与配色，活动即可直接选用，导出表格也会同步呈现。'
-              : '团队拥有者或管理者建立样式后，会显示在这里。'}
+              ? t('prioEmptyEditableDesc')
+              : t('prioEmptyReadonlyDesc')}
           </p>
           {effectiveCanManage && (
             <Button variant="primary" scene={scene} onClick={openCreate}>
               <Plus size={14} aria-hidden="true" />
-              新建第一套样式
+              {t('prioCreateFirstBtn')}
             </Button>
           )}
         </div>
       )}
 
       {showLibrary && (styles.length > 0 || draft !== null) && (
-        <ul className="priority-style-mgr__list" aria-label="团队样式">
+        <ul className="priority-style-mgr__list" aria-label={t('prioTeamStylesListAria')}>
           {studioAtTop && <li className="priority-style-mgr__list-item">{studio}</li>}
           {styles.map(style => (
             <li key={style.id} className="priority-style-mgr__list-item">
@@ -1115,6 +1138,8 @@ export function EventPriorityStyleSelector({
   scene,
   onUpdated,
 }: EventPriorityStyleSelectorProps): ReactElement {
+  const { t, locale } = useWorkspaceMessages();
+  const presetLabels = PRIORITY_DISPLAY_PRESET_LABELS[locale];
   const idBase = useId();
   const normalizedValue = useMemo(() => normalizeResolvedPriorityDisplayStyle(value), [value]);
   const valueKey = resolvedStyleKey(normalizedValue);
@@ -1169,7 +1194,7 @@ export function EventPriorityStyleSelector({
       })
       .catch((loadFailure: unknown) => {
         if (controller.signal.aborted) return;
-        setLoadError(errorMessage(loadFailure, '暂时无法读取团队优先级样式，请稍后重试。'));
+        setLoadError(errorMessage(loadFailure, getWorkspaceTranslator(getLocale())('prioLoadErr')));
         setLoadStatus('error');
       });
     return () => controller.abort();
@@ -1190,13 +1215,13 @@ export function EventPriorityStyleSelector({
     if (selected.preset === 'custom' && selected.styleId && !list.some(option => option.key === activeKey)) {
       list.unshift({
         key: activeKey,
-        name: selected.styleName ?? PRESET_LABELS.custom,
+        name: selected.styleName ?? presetLabels.custom,
         style: selected,
         styleId: selected.styleId,
       });
     }
     return list;
-  }, [styles, selected, activeKey]);
+  }, [styles, selected, activeKey, presetLabels]);
 
   async function choose(key: string, input: UpdateEventPriorityDisplayStyleInput) {
     if (key === activeKey || locked) return;
@@ -1217,15 +1242,19 @@ export function EventPriorityStyleSelector({
       const next = normalizeResolvedPriorityDisplayStyle(result.priorityDisplayStyle);
       setSelected(next);
       onUpdatedRef.current?.(result.priorityDisplayStyle);
+      const activeLocale = getLocale();
+      const msg = getWorkspaceTranslator(activeLocale);
       if (input.preset === 'custom' && next.preset !== 'custom') {
-        setNotice('所选样式已不可用，活动已恢复为标准文字样式。');
+        setNotice(msg('prioFallbackToStandardNotice'));
       } else {
-        const name = next.preset === 'custom' && next.styleName ? next.styleName : PRESET_LABELS[next.preset];
-        setNotice(`已切换为「${name}」，界面与导出表格将按此样式呈现。`);
+        const name = next.preset === 'custom' && next.styleName
+          ? next.styleName
+          : PRIORITY_DISPLAY_PRESET_LABELS[activeLocale][next.preset];
+        setNotice(msg('prioSwitchedStyleNotice', { name }));
       }
     } catch (failure) {
       if (controller.signal.aborted) return;
-      setError(errorMessage(failure, '活动优先级展示样式保存失败，请稍后重试。'));
+      setError(errorMessage(failure, getWorkspaceTranslator(getLocale())('prioEventStyleSaveErr')));
     } finally {
       if (mutationRef.current === controller) mutationRef.current = null;
       if (!controller.signal.aborted) setPendingKey(null);
@@ -1283,8 +1312,8 @@ export function EventPriorityStyleSelector({
             <Palette size={16} />
           </span>
           <div className="priority-style-mgr__heading">
-            <h3 id={titleId} className="priority-style-mgr__title">优先级展示样式</h3>
-            <p className="priority-style-mgr__subtitle">选择本活动界面与导出表格中优先级的呈现方式。</p>
+            <h3 id={titleId} className="priority-style-mgr__title">{t('prioSelectorTitle')}</h3>
+            <p className="priority-style-mgr__subtitle">{t('prioSelectorSubtitle')}</p>
           </div>
         </div>
       </header>
@@ -1292,17 +1321,17 @@ export function EventPriorityStyleSelector({
       {isOff && (
         <p className="priority-style-mgr__hint" data-tone="info" role="note">
           <Eye size={13} aria-hidden="true" />
-          <span>当前活动已关闭优先级，切换为 3 档或 5 档后界面与导出表格将按所选样式呈现。</span>
+          <span>{t('prioSelectorOffNote')}</span>
         </p>
       )}
 
       <div className="priority-style-sel__section" role="group" aria-labelledby={builtInId}>
-        <h4 id={builtInId} className="priority-style-sel__section-title">内置预设</h4>
+        <h4 id={builtInId} className="priority-style-sel__section-title">{t('prioBuiltInHeading')}</h4>
         <div className="priority-style-sel__grid">
           {BUILT_IN_PRIORITY_DISPLAY_PRESETS.map(preset => renderOption(
             preset,
-            PRESET_LABELS[preset],
-            PRESET_DESCRIPTIONS[preset],
+            presetLabels[preset],
+            t(PRESET_DESC_KEYS[preset]),
             { preset, styleId: null, styleName: null, tiers: null },
             { preset, styleId: null },
           ))}
@@ -1312,21 +1341,21 @@ export function EventPriorityStyleSelector({
       {showCustomSection && (
         <div className="priority-style-sel__section" role="group" aria-labelledby={customId}>
           <h4 id={customId} className="priority-style-sel__section-title">
-            团队自定义
+            {t('prioTeamCustomHeading')}
             {loadStatus === 'loading' && <Spinner />}
           </h4>
           {loadStatus === 'error' && (
             <div className="priority-style-mgr__banner" data-tone="warn" role="alert">
               <AlertTriangle size={15} aria-hidden="true" />
-              <p className="priority-style-mgr__banner-text">{loadError} 内置预设仍可正常选用。</p>
+              <p className="priority-style-mgr__banner-text">{t('prioLoadErrWithBuiltIn', { error: loadError })}</p>
               <Button size="sm" variant="secondary" scene={scene} onClick={() => setReloadKey(key => key + 1)}>
                 <RotateCw size={13} aria-hidden="true" />
-                重试
+                {t('commonRetry')}
               </Button>
             </div>
           )}
           {loadStatus === 'ready' && customOptions.length === 0 && (
-            <p className="priority-style-sel__empty">暂无团队自定义样式，可在团队设置中创建复用资产。</p>
+            <p className="priority-style-sel__empty">{t('prioNoTeamCustomStyles')}</p>
           )}
           {customOptions.length > 0 && (
             <div className="priority-style-sel__grid">
@@ -1357,7 +1386,7 @@ export function EventPriorityStyleSelector({
             <button
               type="button"
               className="priority-style-mgr__notice-close"
-              aria-label="关闭提示"
+              aria-label={t('prioDismissNoticeAria')}
               onClick={() => setNotice(null)}
             >
               <X size={13} aria-hidden="true" />
@@ -1370,13 +1399,13 @@ export function EventPriorityStyleSelector({
         <div className="priority-style-sel__preview">
           <span className="priority-style-mgr__preview-title">
             <Eye size={14} aria-hidden="true" />
-            实时预览 · {priorityMode === 'five_tier' ? '5 档' : '3 档'}
+            {t('prioLivePreviewMode', { mode: priorityMode === 'five_tier' ? t('actPriorityFiveTier') : t('actPriorityThreeTier') })}
           </span>
           <PriorityDisplayStyleProvider mode={priorityMode} style={selected}>
             <TaskPriorityPicker
               mode={priorityMode}
               value={coercePreviewValue(priorityMode, previewValue)}
-              label="任务选择器（可点选试用）"
+              label={t('prioPickerCaption')}
               onChange={setPreviewValue}
             />
           </PriorityDisplayStyleProvider>

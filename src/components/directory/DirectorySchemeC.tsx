@@ -12,6 +12,7 @@ import {
   buildDirectoryTimelineProjection, countActiveDirectoryFilters, EMPTY_DIRECTORY_FILTER, filterDirectoryEvents,
   type DirectoryFilterState,
 } from '../../lib/production-directory.ts';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import {
   Button, Dialog, DialogCompactHeader, DialogContent, DialogScrollBody, DialogStickyFooter, DialogTitle,
 } from '../../ui/index.ts';
@@ -71,6 +72,7 @@ export function DirectorySchemeC({
   onManageEvent, onDeleteEvent, onOpenNote, onAssignFolders, onAssignFolder, onUnassignFolder, onRequestFolder, folderDialogOpen = false,
   emptyMessage, emptyHint, loading = false,
 }: DirectorySchemeCProps) {
+  const { t } = useWorkspaceMessages();
   const [selection, setSelection] = useState<ActivityFolderSelection>(null);
   const [filter, setFilter] = useState<DirectoryFilterState>(EMPTY_DIRECTORY_FILTER);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -141,8 +143,8 @@ export function DirectorySchemeC({
   const toggleTimeline = () => onTimelineChange(!timelineMode);
 
   const selectionLabel = validSelection === null
-    ? '全部活动'
-    : validSelection === '__unfiled__' ? '未分类' : currentFolder?.name ?? '全部活动';
+    ? t('dirAllEvents')
+    : validSelection === '__unfiled__' ? t('dirUnfiled') : currentFolder?.name ?? t('dirAllEvents');
   const selectionIcon = validSelection === null
     ? <Layers size={17} aria-hidden="true" />
     : validSelection === '__unfiled__'
@@ -207,13 +209,13 @@ export function DirectorySchemeC({
     results = (
       <div className="dir-timeline">
         {projection.groups.map(group => {
-          const heading = group.year === null ? '日期待定' : `${group.year}年 ${group.month ?? ''}月`;
+          const heading = group.year === null ? t('commonUndated') : t('dirYearMonthHeading', { year: group.year, month: group.month ?? '' });
           return (
             <section key={group.key} className="dir-timeline-group" aria-label={heading}>
               <h3 className="dir-timeline-eyebrow">
                 <span className="dir-timeline-dot" aria-hidden="true" />
                 <span className="dir-num">{heading}</span>
-                <span className="dir-timeline-count dir-num">{`${group.events.length} 场`}</span>
+                <span className="dir-timeline-count dir-num">{t('dirTimelineCount', { count: group.events.length })}</span>
               </h3>
               {renderCollection(group.events)}
             </section>
@@ -252,12 +254,12 @@ export function DirectorySchemeC({
                 <DirectorySearchField value={filter.query} onChange={setQuery} inputRef={searchInputRef} />
               </div>
               {filter.query.length > 0 ? (
-                <button type="button" className="dir-icon-btn dir-micon" aria-label="清空搜索" title="清空搜索"
+                <button type="button" className="dir-icon-btn dir-micon" aria-label={t('dirClearSearch')} title={t('dirClearSearch')}
                   onClick={() => { setQuery(''); setMobileSearchOpen(false); }}>
                   <SearchX size={18} aria-hidden="true" />
                 </button>
               ) : null}
-              <button type="button" className="dir-icon-btn dir-micon" aria-label="收起搜索" title="收起搜索"
+              <button type="button" className="dir-icon-btn dir-micon" aria-label={t('dirCollapseSearch')} title={t('dirCollapseSearch')}
                 onClick={() => setMobileSearchOpen(false)}>
                 <X size={18} aria-hidden="true" />
               </button>
@@ -269,7 +271,7 @@ export function DirectorySchemeC({
                   onClick={() => setDrawerOpen(true)}>
                   {selectionIcon}
                   <span className="dir-c-picker-text">
-                    <small>当前文件夹</small>
+                    <small>{t('dirCurrentFolderLabel')}</small>
                     <strong>{selectionLabel}</strong>
                   </span>
                   <ChevronsUpDown size={15} aria-hidden="true" />
@@ -277,13 +279,13 @@ export function DirectorySchemeC({
               ) : null}
               <DirectoryTimelineToggle compact on={timelineMode} onToggle={toggleTimeline} />
               <button ref={searchButtonRef} type="button" className="dir-icon-btn dir-micon" aria-expanded={false}
-                data-has-query={filter.query.trim() ? 'true' : 'false'} aria-label="搜索活动" title="搜索活动"
+                data-has-query={filter.query.trim() ? 'true' : 'false'} aria-label={t('dirSearchEvents')} title={t('dirSearchEvents')}
                 onClick={() => setMobileSearchOpen(true)}>
                 <Search size={18} aria-hidden="true" />
               </button>
               <button type="button" className="dir-btn dir-c-mfilter" aria-haspopup="dialog" onClick={() => setFilterOpen(true)}>
                 <CalendarRange size={15} aria-hidden="true" />
-                <span className="dir-c-mfilter-label">年月／状态</span>
+                <span className="dir-c-mfilter-label">{t('dirQuickFilterAria')}</span>
                 {drawerCount > 0 ? <span className="dir-count">{drawerCount}</span> : null}
               </button>
             </>
@@ -293,16 +295,16 @@ export function DirectorySchemeC({
 
         <div className="dir-c-head">
           <h3 className="dir-c-title">{selectionIcon}<span>{selectionLabel}</span></h3>
-          <span className="dir-c-count dir-num">{`共 ${filtered.length} 场活动`}</span>
+          <span className="dir-c-count dir-num">{t('dirTotalEventsCount', { count: filtered.length })}</span>
           <span className="dir-c-head-actions">
             {currentFolder && canWriteFolders && onRequestFolder ? (
               <>
-                <button type="button" className="dir-icon-btn" aria-label={`编辑文件夹 · ${currentFolder.name}`} title="编辑文件夹"
+                <button type="button" className="dir-icon-btn" aria-label={t('dirEditFolderAria', { name: currentFolder.name })} title={t('dirEditFolderTitle')}
                   disabled={disabled} onClick={() => onRequestFolder({ mode: 'edit', folder: currentFolder })}>
                   <PencilLine size={15} aria-hidden="true" />
                 </button>
-                <button type="button" className="dir-icon-btn dir-tree-danger" aria-label={`删除文件夹 · ${currentFolder.name}`}
-                  title="删除文件夹" disabled={disabled} onClick={() => onRequestFolder({ mode: 'delete', folder: currentFolder })}>
+                <button type="button" className="dir-icon-btn dir-tree-danger" aria-label={t('dirDeleteFolderAria', { name: currentFolder.name })}
+                  title={t('dirDeleteFolderTitle')} disabled={disabled} onClick={() => onRequestFolder({ mode: 'delete', folder: currentFolder })}>
                   <Trash2 size={15} aria-hidden="true" />
                 </button>
               </>
@@ -320,16 +322,16 @@ export function DirectorySchemeC({
 
       <Dialog open={filterOpen} onOpenChange={open => setFilterOpen(open)}>
         <DialogContent size="md" scene="crisp" scrollable className="dir-mobile-sheet">
-          <DialogCompactHeader><DialogTitle>年月／状态</DialogTitle></DialogCompactHeader>
+          <DialogCompactHeader><DialogTitle>{t('dirQuickFilterAria')}</DialogTitle></DialogCompactHeader>
           <DialogScrollBody>
             <DirectoryFilterFields events={items} filter={filter} onChange={setFilter} showSearch={false} />
           </DialogScrollBody>
           <DialogStickyFooter>
             <Button variant="ghost" scene="crisp" disabled={drawerCount === 0}
               onClick={() => setFilter(prev => ({ ...EMPTY_DIRECTORY_FILTER, query: prev.query, folderId: prev.folderId }))}>
-              清空筛选
+              {t('dirClearFilters')}
             </Button>
-            <Button variant="primary" scene="crisp" onClick={() => setFilterOpen(false)}>完成</Button>
+            <Button variant="primary" scene="crisp" onClick={() => setFilterOpen(false)}>{t('commonDone')}</Button>
           </DialogStickyFooter>
         </DialogContent>
       </Dialog>
@@ -338,7 +340,7 @@ export function DirectorySchemeC({
         <Dialog open={drawerOpen} onOpenChange={handleDrawerOpenChange} disablePointerDismissal={overlay.topLayer === 'folder-dialog'}>
           <DialogContent size="md" scene="crisp" scrollable className="dir-mobile-sheet dir-sheet" backdropClassName="dir-sheet-backdrop">
             <div ref={drawerHandleRef} className="dir-sheet-handle" data-nav-dialog-grabber="" aria-hidden="true"><span /></div>
-            <DialogCompactHeader><DialogTitle>选择与整理文件夹</DialogTitle></DialogCompactHeader>
+            <DialogCompactHeader><DialogTitle>{t('dirFolderDrawerTitle')}</DialogTitle></DialogCompactHeader>
             <DialogScrollBody className="dir-sheet-body">
               {/* Create / edit / delete keep this drawer open underneath the stacked FolderDialog. */}
               <DirectoryFolderTree tree={tree} selected={validSelection} onSelect={tapDrawerFolder} actions="always"
@@ -353,7 +355,7 @@ export function DirectorySchemeC({
                 onClick={() => setDrawerOpen(false)}>
                 {selectionIcon}
                 <span>{selectionLabel}</span>
-                <span className="dir-num">{`· ${filtered.length} 场`}</span>
+                <span className="dir-num">{t('dirDrawerCountSuffix', { count: filtered.length })}</span>
               </Button>
             </DialogStickyFooter>
           </DialogContent>

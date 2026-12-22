@@ -22,10 +22,36 @@
   }
 }
 
+.language-switcher__glossary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--ui-ink-muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.language-switcher__glossary:hover {
+  color: var(--ui-ink);
+  background: var(--ui-accent-soft);
+}
+
+.language-switcher__glossary:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px var(--ui-accent-ring);
+}
+
 .language-switcher__icon {
   flex: none;
-  margin-inline: 6px 2px;
-  color: var(--ui-ink-muted);
+  color: currentColor;
 }
 
 .language-switcher__option {
@@ -85,7 +111,10 @@
   padding: 2px;
 }
 
-.language-switcher--compact .language-switcher__icon { margin-inline: 5px 1px; }
+.language-switcher--compact .language-switcher__glossary {
+  width: 24px;
+  height: 24px;
+}
 
 .language-switcher--compact .language-switcher__option {
   min-height: 24px;
@@ -95,6 +124,8 @@
 }
 
 @media (pointer: coarse) {
+  .language-switcher__glossary { width: 32px; height: 32px; }
+  .language-switcher--compact .language-switcher__glossary { width: 28px; height: 28px; }
   .language-switcher__option { min-height: 32px; }
   .language-switcher--compact .language-switcher__option { min-height: 28px; }
 }

@@ -7,11 +7,10 @@ import {
   isChunkLoadError,
   shouldShowReturnWorkspace,
 } from '../lib/chunk-load-recovery.ts';
+import { useWorkspaceMessages } from '../i18n/workspace.ts';
 import './route-error-boundary.css';
 
 export type RouteErrorBoundaryVariant = 'page' | 'panel';
-
-const ROUTE_ERROR_TITLE = '检测到新版本或界面加载异常';
 
 export type RouteErrorFallbackProps = {
   error?: unknown;
@@ -42,17 +41,18 @@ export function RouteErrorFallback({
   onReload,
   onReturnWorkspace,
 }: RouteErrorFallbackProps) {
+  const { t } = useWorkspaceMessages();
   const titleId = useId();
   const chunkError = isChunkLoadError(error);
-  const scope = variant === 'panel' ? '这一模块' : '当前页面';
+  const scope = t(variant === 'panel' ? 'routeErrScopePanel' : 'routeErrScopePage');
   const Heading = variant === 'page' ? 'h1' : 'h2';
   const BadgeIcon = chunkError ? RefreshCw : AlertTriangle;
   const detail = chunkError ? '' : errorDetail(error).slice(0, 300);
 
   let description: string;
-  if (reloading) description = '正在自动重新加载到最新版本，请稍候…';
-  else if (chunkError) description = `应用刚刚完成更新，${scope}仍在使用旧版本的界面资源，部分内容未能载入。重新加载页面即可切换到最新版本，云端已保存的数据不受影响。`;
-  else description = `${scope}在显示时遇到异常，已暂停这部分界面以免影响其他操作。重新加载页面通常即可恢复，云端已保存的数据不受影响。`;
+  if (reloading) description = t('routeErrReloading');
+  else if (chunkError) description = t('routeErrChunkDesc', { scope });
+  else description = t('routeErrGenericDesc', { scope });
 
   return (
     <div
@@ -67,21 +67,21 @@ export function RouteErrorFallback({
           <BadgeIcon className="reb-badge-icon" strokeWidth={2} />
         </span>
         <div className="reb-body">
-          <Heading id={titleId} className="reb-title">{ROUTE_ERROR_TITLE}</Heading>
+          <Heading id={titleId} className="reb-title">{t('routeErrTitle')}</Heading>
           <p className="reb-description">{description}</p>
-          {chunkError && !reloading && <p className="reb-hint">若多次重新加载仍无法打开，请检查网络连接后再试。</p>}
+          {chunkError && !reloading && <p className="reb-hint">{t('routeErrChunkHint')}</p>}
           {detail && <details className="reb-detail">
-            <summary>技术详情</summary>
+            <summary>{t('routeErrTechDetails')}</summary>
             <code>{detail}</code>
           </details>}
           <div className="reb-actions">
             <Button variant="primary" onClick={onReload} disabled={reloading} loading={reloading}>
               {!reloading && <RefreshCw aria-hidden="true" className="reb-button-icon" />}
-              重新加载页面
+              {t('routeErrReloadPage')}
             </Button>
             {showReturnWorkspace && <Button variant="secondary" onClick={onReturnWorkspace} disabled={reloading}>
               <Home aria-hidden="true" className="reb-button-icon" />
-              返回工作区
+              {t('routeErrBackWorkspace')}
             </Button>}
           </div>
         </div>

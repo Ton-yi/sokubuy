@@ -30,12 +30,13 @@ const RuleLab = lazy(() => import('./components/RuleLab.tsx'));
 const ImportLab = lazy(() => import('./components/ImportLab.tsx'));
 const UxLabPage = lazy(() => import('./components/ux-lab/UxLabPage.tsx'));
 const RehearsalTaskManagementPage = lazy(() => import('./components/RehearsalTaskManagementPage.tsx'));
+const TranslationGlossaryPage = lazy(() => import('./components/TranslationGlossaryPage.tsx'));
 
 function RouteFallback({ label }: { label: string }) {
   return <div role="status" style={{ padding: 24 }}>{label}</div>;
 }
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'rehearsal-tasks' | 'portal' | 'intake' | 'ux-lab';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'rehearsal-tasks' | 'portal' | 'intake' | 'ux-lab' | 'glossary';
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 function teamMapsLocation(hash: string): string | undefined {
@@ -83,6 +84,9 @@ const navigation = [
 const shellCopy: Record<SupportedLocale, {
   brandAria: string; ctaTitle: string; ctaSubtitle: string; navSection: string;
   workspaceFallback: string; loadingShowcase: string; loadingWorkspace: string;
+  loadingPortal: string; loadingIntake: string; loadingField: string;
+  loadingRehearsalTasks: string; loadingFixture: string; loadingImport: string; loadingLab: string;
+  lockPageSwitch: string; lockWorkspaceSwitch: string; lockTeamMaps: string; lockField: string; lockTasks: string;
 }> = {
   'zh-CN': {
     brandAria: 'ソクバイ个人档案',
@@ -92,15 +96,39 @@ const shellCopy: Record<SupportedLocale, {
     workspaceFallback: '工作区',
     loadingShowcase: '正在打开系统介绍…',
     loadingWorkspace: '正在打开工作区…',
+    loadingPortal: '正在打开客户需求清单…',
+    loadingIntake: '正在打开公开招单入口…',
+    loadingField: '正在打开现场界面…',
+    loadingRehearsalTasks: '正在打开本机演练任务管理…',
+    loadingFixture: '正在打开测试演练…',
+    loadingImport: '正在打开需求导入…',
+    loadingLab: '正在打开规则演练…',
+    lockPageSwitch: '当前地图编辑或云端操作尚未完成，请完成后再切换页面。',
+    lockWorkspaceSwitch: '请先完成当前操作，再切换团队或活动。',
+    lockTeamMaps: '请先完成当前操作，再进入团队地图管理。',
+    lockField: '当前地图编辑或云端操作尚未完成，请完成后再进入现场。',
+    lockTasks: '当前地图编辑或云端操作尚未完成，请完成后再进入任务管理。',
   },
   ja: {
     brandAria: 'ソクバイ プロフィール',
-    ctaTitle: '現地モードを体験',
+    ctaTitle: '現場モードを体験',
     ctaSubtitle: 'スマホ向け ToDo・マップ・購入記録',
     navSection: 'システムと体験',
     workspaceFallback: 'ワークスペース',
     loadingShowcase: 'システム紹介を開いています…',
     loadingWorkspace: 'ワークスペースを開いています…',
+    loadingPortal: '依頼リストを開いています…',
+    loadingIntake: '依頼受付ページを開いています…',
+    loadingField: '現場画面を開いています…',
+    loadingRehearsalTasks: 'リハーサル用タスク管理を開いています…',
+    loadingFixture: 'テストリハーサルを開いています…',
+    loadingImport: '依頼の取り込みを開いています…',
+    loadingLab: 'ルール検証を開いています…',
+    lockPageSwitch: 'マップの編集またはクラウド処理が完了していません。完了してからページを切り替えてください。',
+    lockWorkspaceSwitch: '現在の操作を完了してから、チームやイベントを切り替えてください。',
+    lockTeamMaps: '現在の操作を完了してから、チームのマップ管理を開いてください。',
+    lockField: 'マップの編集またはクラウド処理が完了していません。完了してから現場へ移動してください。',
+    lockTasks: 'マップの編集またはクラウド処理が完了していません。完了してからタスク管理を開いてください。',
   },
 };
 
@@ -120,6 +148,7 @@ function pageFromHash(cleanRoute?: CleanRoute | null): Page {
   if (baseHash === '#rehearsal-tasks') return 'rehearsal-tasks';
   if (taskManagementLocation(hash)) return 'task-management';
   if (baseHash === '#fixture') return 'fixture';
+  if (baseHash === '#glossary') return 'glossary';
   if (baseHash === '#map-editor') return 'map-editor';
   return navigation.find(item => `#${item.id}` === baseHash)?.id ?? 'environment';
 }
@@ -166,7 +195,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
           : page === 'task-management' && taskLocation ? taskManagementHash(taskLocation)
             : page === 'environment' || page === 'maps' || page === 'team-maps' ? viewHash : `#${page}`;
         window.history.replaceState(page === 'map-editor' ? { mapEditorOrigin: viewHash } : null, '', previousHash);
-        setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。');
+        setNavigationError(shellCopy[locale].lockPageSwitch);
         return;
       }
       setNavigationError('');
@@ -194,35 +223,35 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('popstate', onPopState);
     };
-  }, [mapDraftLocked, page, fieldLocation, taskLocation, viewHash]);
+  }, [locale, mapDraftLocked, page, fieldLocation, taskLocation, viewHash]);
   function navigate(next: Page, ref?: string) {
-    if (mapDraftLocked && (next !== page || (next === 'environment' && workspaceLocation))) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。'); return; }
+    if (mapDraftLocked && (next !== page || (next === 'environment' && workspaceLocation))) { setNavigationError(shellCopy[locale].lockPageSwitch); return; }
     setNavigationError('');
     setSelectedRef(ref);
     clearCleanPathname();
     window.location.hash = next;
   }
   function openWorkspace(location: WorkspaceSelection) {
-    if (mapDraftLocked) { setNavigationError('请先完成当前操作，再切换团队或活动。'); return; }
+    if (mapDraftLocked) { setNavigationError(shellCopy[locale].lockWorkspaceSwitch); return; }
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = workspaceHash(location);
   }
   function openTeamMaps(teamId: string) {
-    if (mapDraftLocked) { setNavigationError('请先完成当前操作，再进入团队地图管理。'); return; }
+    if (mapDraftLocked) { setNavigationError(shellCopy[locale].lockTeamMaps); return; }
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = teamMapsHash(teamId);
   }
   function openEventField(location: EventMapLocation) {
-    if (mapDraftLocked) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入现场。'); return; }
+    if (mapDraftLocked) { setNavigationError(shellCopy[locale].lockField); return; }
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = formatFieldReminderLocation(location);
   }
   function openTaskManagement(location: TaskManagementLocation) {
     if (mapDraftLocked) {
-      setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入任务管理。');
+      setNavigationError(shellCopy[locale].lockTasks);
       return;
     }
     setNavigationError('');
@@ -306,14 +335,14 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   const guarded = (node: ReactNode) => <RouteErrorBoundary resetKey={page}>{node}<FieldThumbnailHoverPreview /></RouteErrorBoundary>;
   if (page === 'portal') {
     return guarded(<RouteErrorBoundary resetKey={portalHash} showReturnWorkspace={false}>
-      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开客户需求清单…</div>}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingPortal}</div>}>
         <CustomerPortalPage key={portalHash} hash={portalHash} />
       </Suspense>
     </RouteErrorBoundary>);
   }
   if (page === 'intake') {
     return guarded(<RouteErrorBoundary resetKey={portalHash} showReturnWorkspace={false}>
-      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开公开招单入口…</div>}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingIntake}</div>}>
         <CustomerPortalIntakePage key={portalHash} hash={portalHash} />
       </Suspense>
     </RouteErrorBoundary>);
@@ -333,8 +362,19 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
 
   if (page === 'rehearsal-tasks') {
     return guarded(<RouteErrorBoundary resetKey="rehearsal-tasks">
-      <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开本机演练任务管理…</div>}>
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingRehearsalTasks}</div>}>
         <RehearsalTaskManagementPage onBack={() => navigate('environment')} />
+      </Suspense>
+    </RouteErrorBoundary>);
+  }
+
+  if (page === 'glossary') {
+    return guarded(<RouteErrorBoundary resetKey="glossary">
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? '翻訳用語集を開いています…' : '正在打开翻译术语对照页…'}</div>}>
+        <TranslationGlossaryPage onBack={() => {
+          if (typeof window !== 'undefined' && window.history.length > 1) window.history.back();
+          else navigate('environment');
+        }} />
       </Suspense>
     </RouteErrorBoundary>);
   }
@@ -346,24 +386,24 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   const retainWorkspace = workspaceVisible || taskManagementVisible || (page === 'field' && Boolean(fieldLocation));
   let content: ReactNode;
   if (page === 'fixture') content = <RouteErrorBoundary resetKey="fixture">
-    <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
+    <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingFixture}</div>}>
       <FixtureFieldPage onBack={() => navigate('environment')} />
     </Suspense>
   </RouteErrorBoundary>;
   else if (page === 'field') content = <RouteErrorBoundary resetKey={fieldLocation ? `${fieldLocation.teamId}:${fieldLocation.eventId}:${fieldLocation.mapId}` : 'field'}>
-    <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}>
+    <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingField}</div>}>
       {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId })} />
         : <FieldPage onBack={() => navigate('environment')} />}
     </Suspense>
   </RouteErrorBoundary>;
   else if (page === 'overview' || page === 'model') content = frame(showcase(page));
   else if (page === 'import') content = frame(<RouteErrorBoundary variant="panel" resetKey="import">
-    <Suspense fallback={<RouteFallback label="正在打开需求导入…" />}>
+    <Suspense fallback={<RouteFallback label={shellCopy[locale].loadingImport} />}>
       <ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />
     </Suspense>
   </RouteErrorBoundary>);
   else if (page === 'lab') content = frame(<RouteErrorBoundary variant="panel" resetKey="lab">
-    <Suspense fallback={<RouteFallback label="正在打开规则演练…" />}>
+    <Suspense fallback={<RouteFallback label={shellCopy[locale].loadingLab} />}>
       <RuleLab selectedRef={selectedRef} />
     </Suspense>
   </RouteErrorBoundary>);
@@ -371,7 +411,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   return guarded(<>
     {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
       <RouteErrorBoundary resetKey={viewHash}>
-      <Suspense fallback={<RouteFallback label="正在打开工作区…" />}>
+      <Suspense fallback={<RouteFallback label={shellCopy[locale].loadingWorkspace} />}>
       <EnvironmentPage client={workspaceClient} navigationError={navigationError} onDemo={() => navigate('field')}
         onNavigateOverview={() => navigate('overview')}
         cleanRoute={cleanRoute} onClearCleanRoute={() => { setCleanRoute(null); clearCleanPathname(); }}

@@ -1,5 +1,6 @@
 import { useMemo, useEffect, type Dispatch, type SetStateAction, useRef, useState } from 'react';
 import { ImagePlus, Bell } from 'lucide-react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { createCustomerPortalNoticeImageDraft, deleteCustomerPortalNoticeImages, type CustomerPortalNoticeInput, CUSTOMER_PORTAL_MAX_NOTICE_IMAGES, uploadCustomerPortalNoticeImage } from '../../lib/customer-portal.ts';
 import { type MarkdownEditorMode, MarkdownModeToggle, SafeMarkdown } from '../SafeMarkdown.tsx';
 import { PortalNoticeImages } from '../PortalNoticeImages.tsx';
@@ -37,6 +38,7 @@ export function NoticeEditor({
   compact?: boolean;
   disabled?: boolean;
 }) {
+  const { t } = useTasksMessages();
   const images = value.images ?? [];
   const picker = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -49,7 +51,7 @@ export function NoticeEditor({
     if (!files.length || disabled || request.current) return;
     const remaining = CUSTOMER_PORTAL_MAX_NOTICE_IMAGES - images.length;
     if (files.length > remaining) {
-      setUploadError(`最多可附 ${CUSTOMER_PORTAL_MAX_NOTICE_IMAGES} 张图片，本次还可添加 ${remaining} 张。`);
+      setUploadError(t('cpnMaxImagesError', { max: CUSTOMER_PORTAL_MAX_NOTICE_IMAGES, remaining }));
       return;
     }
     const controller = new AbortController();
@@ -59,7 +61,7 @@ export function NoticeEditor({
     const errors: string[] = [];
     try {
       for (const file of files) {
-        setUploadName(file.name || '告知附图');
+        setUploadName(file.name || t('cpnNoticeImageAlt'));
         try {
           const path = await uploadCustomerPortalNoticeImage(scope, file, controller.signal);
           if (controller.signal.aborted) {
@@ -70,7 +72,7 @@ export function NoticeEditor({
           onChange(previous => ({ ...previous, images: [...(previous.images ?? []), path] }));
         } catch (cause) {
           if (controller.signal.aborted) return;
-          errors.push(`${file.name}：${errorMessage(cause, '上传失败。')}`);
+          errors.push(t('cpnUploadFailedPrefix', { file: file.name, error: errorMessage(cause, t('cpnUploadFailedDefault')) }));
         }
       }
       setUploadError(errors.join(' ｜ '));
@@ -82,15 +84,15 @@ export function NoticeEditor({
       }
     }
   }
-  const versionTag = typeof version === 'number' && version > 0 ? `第 v${version} 版` : null;
+  const versionTag = typeof version === 'number' && version > 0 ? t('cpnVersionBadge', { version }) : null;
 
   return (
     <div className="portal-page__notice-editor" data-compact={compact || undefined}>
       <label className="portal-page__switch-inline" htmlFor={`${idPrefix}-notice-enabled`}
         data-checked={value.enabled || undefined}>
         <span className="portal-page__switch-text">
-          <strong>客户打开链接时弹出告知说明</strong>
-          <small>适合说明截单时间、结算规则、限购或联络方式，客户确认阅读后可随时在顶栏重看。</small>
+          <strong>{t('cpnToggleTitle')}</strong>
+          <small>{t('cpnToggleDesc')}</small>
         </span>
         <span className="portal-page__switch-inline-end">
           {versionTag && (
@@ -115,31 +117,31 @@ export function NoticeEditor({
         <div className="portal-page__notice-fields">
           <div className="portal-page__field">
             <div className="portal-page__field-label-row">
-              <label htmlFor={`${idPrefix}-notice-title`}>告知标题</label>
+              <label htmlFor={`${idPrefix}-notice-title`}>{t('cpnTitleLabel')}</label>
               <span className="portal-page__char-count ui-num">{[...value.title].length} / 120</span>
             </div>
             <input
               id={`${idPrefix}-notice-title`}
               value={value.title}
               disabled={disabled}
-              placeholder="例如：填写前请先确认以下事项"
+              placeholder={t('cpnTitlePlaceholder')}
               onChange={event => onChange({ ...value, title: event.currentTarget.value })}
             />
           </div>
 
           <div className="portal-page__field">
             <div className="portal-page__field-label-row portal-page__notice-body-head">
-              <label htmlFor={`${idPrefix}-notice-body`}>告知正文</label>
+              <label htmlFor={`${idPrefix}-notice-body`}>{t('cpnBodyLabel')}</label>
               <MarkdownModeToggle mode={bodyMode} onModeChange={setBodyMode} disabled={disabled} hint />
               <span className="portal-page__char-count ui-num">{[...value.body].length} / 4000</span>
             </div>
             {bodyMode === 'edit' ? (
               <div className="portal-page__notice-textarea-wrap" {...imageInputEvents(handleFiles, disabled || Boolean(uploadName))}>
                 <textarea id={`${idPrefix}-notice-body`} value={value.body} disabled={disabled}
-                  placeholder="可填写截单时间、结算规则、限购或联络方式；粘贴或拖入的图片会加入告知附图"
+                  placeholder={t('cpnBodyPlaceholder')}
                   onChange={event => onChange({ ...value, body: event.currentTarget.value })} />
-                <button type="button" className="portal-page__notice-upload" aria-label="上传告知附图"
-                  title="上传告知附图（支持点击选择、粘贴或拖入）"
+                <button type="button" className="portal-page__notice-upload" aria-label={t('cpnUploadBtnAria')}
+                  title={t('cpnUploadBtnTitle')}
                   disabled={disabled || images.length >= CUSTOMER_PORTAL_MAX_NOTICE_IMAGES}
                   onClick={() => picker.current?.click()}><ImagePlus size={15} /></button>
                 <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
@@ -151,37 +153,37 @@ export function NoticeEditor({
               </div>
             ) : (
               <div className="portal-page__notice-md-preview" tabIndex={0}
-                aria-label="告知正文 Markdown 预览">
+                aria-label={t('cpnMarkdownPreviewAria')}>
                 <SafeMarkdown content={value.body} compact headingOffset={2}
-                  emptyFallback={<span className="safe-markdown__empty">暂无告知正文内容</span>} />
+                  emptyFallback={<span className="safe-markdown__empty">{t('cpnNoBodyPreview')}</span>} />
               </div>
             )}
-            <small className="portal-page__hint">已附 {images.length} / {CUSTOMER_PORTAL_MAX_NOTICE_IMAGES} 张</small>
+            <small className="portal-page__hint">{t('cpnAttachedImagesCount', { count: images.length, max: CUSTOMER_PORTAL_MAX_NOTICE_IMAGES })}</small>
             <PortalNoticeImages client={scope.client} images={images} disabled={disabled}
               onRemove={path => {
                 const remaining = images.filter(image => image !== path);
                 uploads.retain(remaining);
                 onChange({ ...value, images: remaining });
               }} />
-            {uploadName && <span className="portal-page__upload-chip" role="status">正在上传 {uploadName}…</span>}
+            {uploadName && <span className="portal-page__upload-chip" role="status">{t('cpnUploadingStatus', { count: `${uploadName}…` })}</span>}
             {uploadError && <small className="portal-page__error" role="alert">{uploadError}</small>}
           </div>
 
           <small className="portal-page__hint">
-            修改告知内容并保存后，已阅读过的客户再次打开链接时会重新看到新版说明。
+            {t('cpnVersionUpdateHint')}
           </small>
 
           {hasPreview && (
-            <div className="portal-page__notice-preview" aria-label="客户弹窗实时预览">
+            <div className="portal-page__notice-preview" aria-label={t('cpnLivePreviewAria')}>
               <div className="portal-page__notice-preview-head">
                 <span>
                   <Bell size={13} aria-hidden="true" />
-                  客户弹窗预览
+                  {t('cpnLivePreviewTitle')}
                 </span>
                 {versionTag && <span className="ui-num">{versionTag}</span>}
               </div>
               <strong className="portal-page__notice-preview-title">
-                {value.title.trim() || '（未填写标题）'}
+                {value.title.trim() || t('cpnUntitledNotice')}
               </strong>
               {value.body.trim() && (
                 <SafeMarkdown content={value.body.trim()} compact headingOffset={2} className="portal-page__notice-preview-body" />

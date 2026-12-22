@@ -6,6 +6,7 @@ import { observeSoftKeyboardDismiss } from '../lib/field-search-keyboard.ts';
 import {
   buildFieldTempEntryBooths, computeMobileBoothDockMetrics, resolveFieldTempBoothSearch, type FieldTempBoothOption,
 } from '../lib/field-temp-booth-picker.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export type FieldTempBoothPickerProps = {
   id?: string; hallName: string; units: readonly BoothUnit[]; joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
@@ -42,7 +43,7 @@ function fixedContainingBlockTop(element: HTMLElement): number {
 export default function FieldTempBoothPicker({
   id, hallName, units, joinedBooths, numbering, boothMetaIndex, value, disabled, required, onChange,
 }: FieldTempBoothPickerProps) {
-  const autoId = useId();
+  const { locale, t } = useFieldDeepMessages(), autoId = useId();
   const inputId = id ?? `${autoId}-booth`;
   const listId = `${autoId}-booth-list`;
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -108,8 +109,8 @@ export default function FieldTempBoothPicker({
   }, [value, setDraft]);
 
   useEffect(() => {
-    inputRef.current?.setCustomValidity(invalidText ? '请选择有效的摊位号' : required && !selected ? '请选择摊位' : '');
-  }, [invalidText, required, selected]);
+    inputRef.current?.setCustomValidity(invalidText ? t('tempPickerInvalidCode') : required && !selected ? t('tempPickerRequired') : '');
+  }, [invalidText, required, selected, t]);
 
   const emit = (boothId: string, option?: FieldTempBoothOption) => {
     if (boothId === emittedRef.current) return;
@@ -281,8 +282,8 @@ export default function FieldTempBoothPicker({
     <div ref={wrapperRef} className="field-temp-booth-picker" data-dock-phase={dockPhase} data-field-park-nav=""
       style={dockActive ? { minHeight: placeholderHeight } : undefined}>
       <div className="field-temp-booth-picker__label">
-        <label htmlFor={inputId}>摊位 · {hallName}</label>
-        {selected?.isJoined && <span className="field-temp-booth-picker__tag">合摊</span>}
+        <label htmlFor={inputId}>{t('tempPickerBoothHall', { hall: hallName })}</label>
+        {selected?.isJoined && <span className="field-temp-booth-picker__tag">{t('tempPickerJoinedTag')}</span>}
         {selected?.boothName && <span className="field-temp-booth-picker__pill" title={selected.boothName}>{selected.boothName}</span>}
       </div>
       <div ref={stageRef} className="field-temp-booth-picker__stage" data-dock-phase={dockPhase} inert={closing} {...dockAttrs}
@@ -294,7 +295,7 @@ export default function FieldTempBoothPicker({
               aria-autocomplete="list" aria-expanded={showList} aria-controls={listId}
               aria-activedescendant={showList && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
               aria-required={required || undefined} aria-invalid={invalidText || undefined}
-              required={required} disabled={disabled} value={displayValue} placeholder="输入摊位号或社团名"
+              required={required} disabled={disabled} value={displayValue} placeholder={t('tempPickerPlaceholder')}
               autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
               onFocus={event => { event.currentTarget.select(); beginSession(); setListOpen(true); openDock(); }}
               onPointerDown={() => {
@@ -312,7 +313,7 @@ export default function FieldTempBoothPicker({
               onBlur={onBlur}
             />
             {showClear && (
-              <button type="button" className="field-temp-booth-picker__clear" aria-label={docked ? '收起摊位搜索' : '清除所选摊位'}
+              <button type="button" className="field-temp-booth-picker__clear" aria-label={docked ? t('tempPickerCollapseAria') : t('tempPickerClearAria')}
                 onMouseDown={event => event.preventDefault()} onClick={onClear}>
                 <X size={16} aria-hidden="true" />
               </button>
@@ -320,9 +321,9 @@ export default function FieldTempBoothPicker({
           </div>
           {showList && (
             <div className="field-temp-booth-picker__popup">
-              {result?.hint && <p className="field-temp-booth-picker__hint" role="status">{result.hint}</p>}
-              <ul id={listId} className="field-temp-booth-picker__list" role="listbox" aria-label={`${hallName} 摊位候选`} inert={closing}>
-                {options.length === 0 && <li className="field-temp-booth-picker__empty" role="presentation">没有匹配的摊位</li>}
+              {result?.hint && <p className="field-temp-booth-picker__hint" role="status">{locale === 'zh-CN' ? result.hint : t('tempPickerUnjoinedHint')}</p>}
+              <ul id={listId} className="field-temp-booth-picker__list" role="listbox" aria-label={t('tempPickerListAria', { hall: hallName })} inert={closing}>
+                {options.length === 0 && <li className="field-temp-booth-picker__empty" role="presentation">{t('tempPickerEmpty')}</li>}
                 {options.map((option, index) => (
                   <li
                     key={option.id} id={`${listId}-${index}`} role="option" aria-selected={option.id === value}
@@ -333,7 +334,7 @@ export default function FieldTempBoothPicker({
                     onClick={() => commit(option)}
                   >
                     <span className="field-temp-booth-picker__code">{option.code}</span>
-                    {option.isJoined && <span className="field-temp-booth-picker__tag">合摊</span>}
+                    {option.isJoined && <span className="field-temp-booth-picker__tag">{t('tempPickerJoinedTag')}</span>}
                     <span className="field-temp-booth-picker__name">{option.boothName ?? ''}</span>
                     {option.id === value && <Check className="field-temp-booth-picker__check" size={15} aria-hidden="true" />}
                   </li>

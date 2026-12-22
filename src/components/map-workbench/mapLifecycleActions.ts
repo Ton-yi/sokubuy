@@ -22,6 +22,8 @@ import {
 import { updateAppliedActivityMapTemplates } from '../../lib/activity-map-template-selection.ts';
 import { operationId } from '../../lib/id.ts';
 import type { Edit, MapDraftDirectory, MapOperations } from './useMapDraftDirectory.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getMapsTranslator } from '../../i18n/maps.ts';
 
 export type ApplyTemplateWithPreferencesInput = {
   template: CloudMapDraft;
@@ -90,7 +92,7 @@ export function createMapLifecycleActions({
     },
   ): Promise<UnapplyActivityMapResult> {
     if (!activityCloudScope || !capabilities?.canEditActivity || dirty) {
-      throw new Error('当前无法取消套用活动地图。');
+      throw new Error(getMapsTranslator(getLocale())('wbCannotUnapplyError'));
     }
     const normalizedDays = eventDays.length ? eventDays : [activityDay];
     const dayKey = [...normalizedDays].map(day => day ?? '').sort().join(',');
@@ -136,9 +138,10 @@ export function createMapLifecycleActions({
       }
       setLoadAttempt(value => value + 1);
       if (eventId) onMapApplied(eventId, '');
+      const t = getMapsTranslator(getLocale());
       notify(result.unmappedTaskCount > 0
-        ? `已取消套用「${hall.name}」的活动地图，并保留 ${result.unmappedTaskCount} 项待办任务为未映射状态。`
-        : `已取消套用「${hall.name}」的活动地图，展厅已退回未配图状态。`);
+        ? t('wbUnappliedWithTasksNotice', { hallName: hall.name, count: result.unmappedTaskCount })
+        : t('wbUnappliedCleanNotice', { hallName: hall.name }));
       return result;
     });
   }
@@ -149,7 +152,7 @@ export function createMapLifecycleActions({
     venueId?: string | null;
   }): Promise<void> {
     if (!activityCloudScope || !capabilities?.canEditActivity || dirty) {
-      throw new Error('当前无法调整活动会场或展厅顺序。');
+      throw new Error(getMapsTranslator(getLocale())('wbCannotReorderError'));
     }
     if (!input.orderedIds.length) return;
     const prevVenues = explicitActivityVenues;
@@ -208,7 +211,8 @@ export function createMapLifecycleActions({
         }, signal);
         setOrderRevision(result.orderRevision);
         if (eventId) onMapApplied(eventId, '');
-        notify(input.kind === 'venue' ? '已保存活动会场顺序。' : '已保存活动展厅顺序。');
+        const t = getMapsTranslator(getLocale());
+        notify(input.kind === 'venue' ? t('wbSavedVenueOrderNotice') : t('wbSavedHallOrderNotice'));
       });
     } catch (cause) {
       setExplicitActivityVenues(prevVenues);
@@ -224,12 +228,13 @@ export function createMapLifecycleActions({
     input: ApplyTemplateWithPreferencesInput,
   ): Promise<ApplyTemplateWithPreferencesResult> {
     const { template, hall, targetDays, uniformName, uniformHyphenated, perDayOverrides, assignUnassignedToHall } = input;
+    const t = getMapsTranslator(getLocale());
     if (dirty || !activityCloudScope || !eventId || !canApplyActivity || ('localOnly' in template && template.localOnly)) {
-      throw new Error('请先保存并归档地图模板，再套用到本活动。');
+      throw new Error(t('wbApplySaveArchiveError'));
     }
-    if (!draftCellCount(template)) throw new Error('请先在地图模板中添加摊位。');
-    if (!targetDays.length) throw new Error('请至少选择一个举办日。');
-    if (!uniformName.trim()) throw new Error('请填写活动地图显示名称。');
+    if (!draftCellCount(template)) throw new Error(t('wbApplyAddBoothsError'));
+    if (!targetDays.length) throw new Error(t('wbSelectOneDayError'));
+    if (!uniformName.trim()) throw new Error(t('wbFillMapNameError'));
 
     const datedTargets: NumberedEventDay[] = targetDays
       .filter((day): day is NumberedEventDay => typeof day.date === 'string' && day.date.length > 0);
@@ -314,8 +319,8 @@ export function createMapLifecycleActions({
       if (lastPublishedMapId) onMapApplied(eventId, lastPublishedMapId);
       const count = applied.results.length;
       notify(count === 1
-        ? `已将「${applied.results[0].mapName}」套用到「${hall.name}」。`
-        : `已按所设名称与摊位格式套用到「${hall.name}」的 ${count} 个举办日。`);
+        ? t('wbAppliedOneDayPrefsNotice', { mapName: applied.results[0].mapName, hallName: hall.name })
+        : t('wbAppliedMultiDayPrefsNotice', { hallName: hall.name, count }));
       return readyTemplate !== template
         ? { ok: true as const, applied, preparedTemplate: readyTemplate }
         : { ok: true as const, applied };

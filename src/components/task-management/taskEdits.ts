@@ -15,6 +15,8 @@ import { buildTaskRemoveCommand, chunkLocationItems, classifyTasksForDeletion } 
 import { operationId } from '../../lib/id.ts';
 import { noDay, type TaskManagementSubPage, type DetailTab, type EntryTarget, type EntryContext } from './TaskManagementViews.tsx';
 import type { TaskManagementList } from './useTaskListFilters.tsx';
+import type { SupportedLocale } from '../../i18n/index.ts';
+import { getTasksTranslator, useTasksMessages } from '../../i18n/tasks.ts';
 
 type TaskEditorActionsOptions = {
   list: Pick<TaskManagementList,
@@ -46,6 +48,7 @@ export function useTaskEditorActions({
   coordinator, liveEntryTargetRef, setEntryContext, setActiveId, setDetailTab, setPage,
   setReconciliationFocusKey, setReconciliationOpened, setItemEditorKey, setSelected
 }: TaskEditorActionsOptions) {
+  const { t } = useTasksMessages();
   const {
     editingBoothTasks, halls, visibleHalls, day, tasks, customers, clearFilters, setDay, setHalls
   } = list;
@@ -65,7 +68,7 @@ export function useTaskEditorActions({
 
   async function saveBooth(draft: BoothManagementDraft, signal: AbortSignal) {
     const row = editingBoothTasks[0]?.row;
-    if (!row || row.eventBoothId !== draft.boothId || row.boothIsMapped === false) throw new Error('此摊位的位置已变更。');
+    if (!row || row.eventBoothId !== draft.boothId || row.boothIsMapped === false) throw new Error(t('tmEditBoothMovedNotice'));
     let savedRevision: string | undefined;
     let syncMessage = '';
     try {
@@ -79,7 +82,7 @@ export function useTaskEditorActions({
     if (signal.aborted) return;
     const syncBoothMetadata = !!draft.syncBoothToEventDays?.length;
     await coordinator.afterSave({ catalogAffected: syncBoothMetadata, syncBoothMetadata, revision: savedRevision }).catch(() => {});
-    if (!signal.aborted) setNotice('摊位资料已保存。' + syncMessage);
+    if (!signal.aborted) setNotice(t('tmEditBoothSavedNotice') + syncMessage);
   }
 
   function entryTarget(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string): EntryTarget {
@@ -118,8 +121,8 @@ export function useTaskEditorActions({
     setActiveId(taskIds[0]);
     setDetailTab('edit');
     const summaryNotice = draft.customers && draft.customers.length > 1
-      ? `已为 ${draft.customers.length} 位客户添加 ${taskIds.length} 项任务。`
-      : `已添加 ${taskIds.length} 项商品。`;
+      ? t('tmEditMultiCustomerAdded', { customers: draft.customers.length, tasks: taskIds.length })
+      : t('tmEditItemsAdded', { count: taskIds.length });
     setNotice(summaryNotice + syncMessage);
     const syncBoothMetadata = !!draft.syncBoothToEventDays?.length;
     await coordinator.afterSave({ catalogAffected: syncBoothMetadata, syncBoothMetadata }).catch(() => {});
@@ -170,14 +173,14 @@ export function useTaskEditorActions({
     await coordinator.afterSave(meta ?? { catalogAffected: false }).catch(() => {});
     if (signal.aborted) return;
     setItemEditorKey(key => key + 1);
-    setNotice('商品资料已保存。');
+    setNotice(t('tmEditProductSavedNotice'));
   }
 
   function changedBatch() {
     setMobileSheetOpen(false);
     setSelected(new Set());
     setEditor('task');
-    void saved('批量改日已保存。');
+    void saved(t('tmEditBatchMoveSaved'));
   }
   return {
     showDetail, openTask, openBoothEditor, entryTarget, openEntry, openReconciliation, saveEntry, saveBooth,
@@ -187,32 +190,36 @@ export function useTaskEditorActions({
 
 export type TaskEditorActions = ReturnType<typeof useTaskEditorActions>;
 
-export function describeDeleteTask({ row }: ManagedTask) {
-  return `${row.customerName || '未指定客户'} · ${row.boothCode || '未匹配'} · ${row.itemName} × ${row.quantityRequested}`;
+export function describeDeleteTask({ row }: ManagedTask, locale: SupportedLocale = 'zh-CN') {
+  const t = getTasksTranslator(locale);
+  return `${row.customerName || t('commonUnspecifiedCustomer')} · ${row.boothCode || t('commonUnmatched')} · ${row.itemName} × ${row.quantityRequested}`;
 }
 
-export function describeDeleteSelection(total: number, locked: number, transacted: number) {
-  if (!total) return '所选任务已不在当前清单中。';
-  if (!locked && !transacted) return `确认删除选中的 ${total} 项任务？此操作不可撤销。`;
-  const parts = [`已选择 ${total} 项任务`];
-  if (locked) parts.push(`其中 ${locked} 项受结算保护，不会删除`);
-  if (transacted) parts.push(`${transacted} 项已有购买记录或执行结果，需选择原购买记录的处理方式`);
-  return `${parts.join('，')}。删除后不可撤销。`;
+export function describeDeleteSelection(total: number, locked: number, transacted: number, locale: SupportedLocale = 'zh-CN') {
+  const t = getTasksTranslator(locale);
+  if (!total) return t('tmEditDeleteNotInList');
+  if (!locked && !transacted) return t('tmEditDeleteConfirmPlain', { total });
+  const parts = [t('tmEditDeleteSelectedPart', { total })];
+  if (locked) parts.push(t('tmEditDeleteLockedPart', { locked }));
+  if (transacted) parts.push(t('tmEditDeleteTransactedPart', { transacted }));
+  return t('tmEditDeleteSummaryIrreversible', { parts: parts.join(locale === 'ja' ? '、' : '，') });
 }
 
-export function deleteConfirmLabel({ count, plainCount, partial, transacted, handling }: {
+export function deleteConfirmLabel({ count, plainCount, partial, transacted, handling, locale = 'zh-CN' }: {
   count: number;
   plainCount: number;
   partial: boolean;
   transacted: boolean;
   handling: PurchaseDeletionHandling;
+  locale?: SupportedLocale;
 }) {
-  if (!count) return '没有可删除的任务';
-  if (!transacted) return partial ? `仅删除未受结算保护的 ${count} 项任务` : `删除选中的 ${count} 项任务`;
-  const action = handling === 'to_unallocated' ? '实购转为未分配' : '作废购买记录';
-  if (partial) return `仅删除未受结算保护的 ${count} 项（${action}）`;
-  if (!plainCount) return `删除 ${count} 项已购任务并${action}`;
-  return `删除 ${count} 项任务并${action}`;
+  const t = getTasksTranslator(locale);
+  if (!count) return t('tmEditDeleteNoneDeletable');
+  if (!transacted) return t(partial ? 'tmEditDeleteUnlockedOnly' : 'tmEditDeleteSelected', { count });
+  const action = t(handling === 'to_unallocated' ? 'tmEditDeleteActionUnassign' : 'tmEditDeleteActionVoid');
+  if (partial) return t('tmEditDeleteUnlockedWithAction', { count, action });
+  if (!plainCount) return t('tmEditDeleteTransactedWithAction', { count, action });
+  return t('tmEditDeleteTasksWithAction', { count, action });
 }
 
 type TaskDeletionOptions = {
@@ -236,6 +243,7 @@ export function useTaskDeletion({
   tasks, lockedDates, writable, boothDraftBlocksDelete, scope, setSelected, editor, editingBoothTasks,
   setEditor, current, setActiveId, setMobileSheetOpen, setNotice, coordinator
 }: TaskDeletionOptions) {
+  const { t } = useTasksMessages();
   const [deleteIds, setDeleteIds] = useState<ReadonlySet<string>>();
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -293,19 +301,19 @@ export function useTaskDeletion({
         setMobileSheetOpen(false);
       }
       setNotice(hadTransacted && handling === 'to_unallocated'
-        ? `已删除 ${removed} 项任务，对应实购商品已转为摊位未分配商品。`
+        ? t('tmEditDeletedUnassigned', { removed })
         : hadTransacted
-          ? `已删除 ${removed} 项任务（相关购买记录已作废并保留操作日志）。`
-          : `已删除 ${removed} 项任务。`);
+          ? t('tmEditDeletedVoided', { removed })
+          : t('tmEditDeletedPlain', { removed }));
     } catch (cause) {
       if (request.signal.aborted) return;
-      const message = cause instanceof Error ? cause.message : '暂时无法确认删除结果。';
+      const message = cause instanceof Error ? cause.message : t('tmEditDeleteConfirmError');
       if (removed) {
         const done = new Set(targets.slice(0, removed).map(task => task.row.taskId));
         setDeleteIds(previous => previous && new Set([...previous].filter(id => !done.has(id))));
         setSelected(previous => new Set([...previous].filter(id => !done.has(id))));
       }
-      setDeleteError(`${removed ? `已删除 ${removed} 项。 ` : ''}${message}`);
+      setDeleteError(`${removed ? t('tmEditDeletePartialPrefix', { removed }) : ''}${message}`);
     } finally {
       if (!request.signal.aborted) {
         if (removed > 0) {

@@ -1,9 +1,12 @@
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { ArrowLeft, Check, ChevronDown, History, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
-import { fieldEventDayLabel, groupFieldEventMaps } from '../lib/field-event-menu.ts';
+import { groupFieldEventMaps } from '../lib/field-event-menu.ts';
 import type { FieldDayMenuSummary, FieldProgressTone } from '../lib/field-menu-progress.ts';
 import type { FieldSavedRoute } from '../lib/field-route-library.ts';
+import { fieldFormatEventDayLabel } from '../i18n/field.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { fieldDeepFormatDayProgressText } from '../i18n/field-deep-format.ts';
 import './field-event-menu.css';
 
 type Props = {
@@ -60,15 +63,22 @@ const EMPTY_MAPS: readonly EventMapRow[] = [];
 export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, daySummaries, onSelectDay, onMapChange,
   onDayWithoutMap, maps = EMPTY_MAPS, selectedMapId, selectedDay, eventDays, selectableDays, eventName, venueName,
   hallName, dayHoursLabel, disabled, children, triggerHeading }: Props) {
+  const { locale, t } = useFieldDeepMessages();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const closeMenu = useRef(onOpenChange);
   closeMenu.current = onOpenChange;
   // Chronological day groups (no selected-first reordering) for the fallback list and first-map lookup.
   const mapDays = useMemo(() => groupFieldEventMaps(maps, undefined, selectableDays ?? []), [maps, selectableDays]);
-  const days = useMemo<readonly DayItem[]>(() => daySummaries ?? mapDays.map(({ date }) => ({
-    date, label: fieldEventDayLabel(date, eventDays), selected: date === (selectedDay ?? null),
-  })), [daySummaries, mapDays, eventDays, selectedDay]);
+  const days = useMemo<readonly DayItem[]>(() => (daySummaries
+    ? daySummaries.map(summary => ({
+      ...summary,
+      label: locale === 'zh-CN' ? summary.label : fieldFormatEventDayLabel(summary.date, eventDays, locale),
+      progressText: fieldDeepFormatDayProgressText(summary, locale),
+    }))
+    : mapDays.map(({ date }) => ({
+      date, label: fieldFormatEventDayLabel(date, eventDays, locale), selected: date === (selectedDay ?? null),
+    }))), [daySummaries, mapDays, eventDays, selectedDay, locale]);
   const current = maps.find(map => map.id === selectedMapId);
   const venue = venueName ?? current?.hall?.venue?.name;
   const hall = hallName ?? current?.hall?.name;
@@ -101,8 +111,8 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, dayS
     if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onOpenChange(false);
   }}>
     <button type="button" className="field-icon-button field-event-menu__trigger" ref={trigger}
-      aria-label={open ? '退出跑摊面板' : '展开活动信息'} aria-expanded={open ? undefined : false} aria-controls={id}
-      aria-description={triggerHeading && !open ? [eventName, selectedDay && fieldEventDayLabel(selectedDay, eventDays)].filter(Boolean).join(' · ') : undefined}
+      aria-label={open ? t('eventMenuExitFieldAria') : t('eventMenuExpandAria')} aria-expanded={open ? undefined : false} aria-controls={id}
+      aria-description={triggerHeading && !open ? [eventName, selectedDay && fieldFormatEventDayLabel(selectedDay, eventDays, locale)].filter(Boolean).join(' · ') : undefined}
       onClick={() => open ? onBack() : onOpenChange(true)}>
       <span className="field-event-menu__arrow">{open ? <ArrowLeft size={21} /> : <ChevronDown size={21} />}</span>
       {triggerHeading && !open && triggerHeading}
@@ -111,13 +121,13 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, dayS
       <div className="field-event-menu__dismiss" aria-hidden="true" onClick={close} />
       <section id={id} className="field-event-menu__panel" aria-labelledby={`${id}-title`}>
         <header className="field-event-menu__header">
-          <h2 id={`${id}-title`}>{eventName?.trim() || '活动信息'}</h2>
-          <button type="button" className="field-icon-button" aria-label="收起活动信息" onClick={close}><X size={18} /></button>
+          <h2 id={`${id}-title`}>{eventName?.trim() || t('eventMenuDefaultTitle')}</h2>
+          <button type="button" className="field-icon-button" aria-label={t('eventMenuCollapseAria')} onClick={close}><X size={18} /></button>
         </header>
         <div className="field-event-menu__body">
           <div className="field-event-menu__details">
-            <span>{fieldEventDayLabel(selectedDay, eventDays)}
-              {selectedDay && dayHoursLabel && <small> {dayHoursLabel}（日本时间）</small>}</span>
+            <span>{fieldFormatEventDayLabel(selectedDay, eventDays, locale)}
+              {selectedDay && dayHoursLabel && <small>{t('eventMenuHoursJst', { hours: dayHoursLabel })}</small>}</span>
             {venue && <span className="field-event-menu__place"><span aria-hidden="true">·</span> {venue}</span>}
             {hall && <span className="field-event-menu__place"><span aria-hidden="true">·</span> <strong>{hall}</strong></span>}
           </div>
@@ -125,10 +135,10 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, dayS
             if (!trigger.current) return;
             onOpenChange(false);
             onLog(trigger.current);
-          }}><History size={16} />查看操作记录</button>
+          }}><History size={16} />{t('eventMenuActivityLogBtn')}</button>
           {children}
-          {days.length > 0 && <div className="field-event-menu__choices" aria-label="切换举办日期">
-            <h3>切换举办日期</h3>
+          {days.length > 0 && <div className="field-event-menu__choices" aria-label={t('eventMenuSwitchDayTitle')}>
+            <h3>{t('eventMenuSwitchDayTitle')}</h3>
             <ul className="field-event-menu__days">{days.map(day => <li key={day.date ?? 'undated'}>
               <button type="button" className="field-event-menu__option field-event-menu__day-option"
                 aria-current={day.selected ? 'true' : undefined} disabled={disabled}

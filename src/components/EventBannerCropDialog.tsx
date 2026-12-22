@@ -40,6 +40,7 @@ import {
   type EventBannerImageSize,
 } from '../lib/event-banner.ts';
 import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/index.ts';
+import { useWorkspaceMessages, type WorkspaceMessageKey } from '../i18n/workspace.ts';
 import './event-banner-crop.css';
 
 const DualAspectBannerCropDialog = lazy(() => import('./directory/DualAspectBannerCropDialog.tsx'));
@@ -98,8 +99,8 @@ export function EventBannerArt({ eventId, name, url, crop, size = 'card', ratio 
 // ---------- 16:9 crop panel ----------
 
 const CORNERS: readonly EventBannerCropCorner[] = ['nw', 'ne', 'sw', 'se'];
-const CORNER_LABELS: Record<EventBannerCropCorner, string> = {
-  nw: '调整左上角', ne: '调整右上角', sw: '调整左下角', se: '调整右下角',
+const CORNER_LABEL_KEYS: Record<EventBannerCropCorner, WorkspaceMessageKey> = {
+  nw: 'cropCornerNw', ne: 'cropCornerNe', sw: 'cropCornerSw', se: 'cropCornerSe',
 };
 
 type Gesture = {
@@ -132,7 +133,9 @@ export interface EventBannerCropPanelProps {
   confirmLabel?: string;
 }
 
-export function EventBannerCropPanel({ source, initialState, onConfirm, onCancel, onBusyChange, confirmLabel = '确认裁切' }: EventBannerCropPanelProps) {
+export function EventBannerCropPanel({ source, initialState, onConfirm, onCancel, onBusyChange, confirmLabel }: EventBannerCropPanelProps) {
+  const { t } = useWorkspaceMessages();
+  const resolvedConfirmLabel = confirmLabel ?? t('avatarCropConfirm');
   const imageSize = useMemo<EventBannerImageSize>(() => ({ width: source.width, height: source.height }), [source.width, source.height]);
   const initial = useCallback(
     () => (initialState ? clampBannerCrop(imageSize, initialState) : createCenteredBannerCrop(imageSize)),
@@ -275,7 +278,7 @@ export function EventBannerCropPanel({ source, initialState, onConfirm, onCancel
       if (controller.signal.aborted) return;
       onConfirm(file, state);
     } catch (cause) {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '裁切失败，请重试。');
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('avatarCropFailed'));
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = undefined;
@@ -301,7 +304,7 @@ export function EventBannerCropPanel({ source, initialState, onConfirm, onCancel
           onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd} onLostPointerCapture={handlePointerEnd}
           onKeyDown={handleKeyDown} tabIndex={0} role="group"
-          aria-label="16:9 横幅裁切区：拖动选框移动，拉动四角缩放；方向键移动，加减键缩放，0 键复位">
+          aria-label={t('bannerCropStageAria')}>
           <img ref={imageRef} className="event-banner-crop-image" src={source.url} width={source.width} height={source.height}
             alt="" draggable={false} />
           <div className="event-banner-crop-scrim" aria-hidden="true">
@@ -310,7 +313,7 @@ export function EventBannerCropPanel({ source, initialState, onConfirm, onCancel
           <div className="event-banner-crop-box" data-crop-box="" data-interacting={interacting || undefined} style={boxStyle} aria-hidden="true">
             <div className="event-banner-crop-grid" aria-hidden="true"><span /><span /><span /><span /></div>
             {CORNERS.map(corner => (
-              <button key={corner} type="button" tabIndex={-1} aria-label={CORNER_LABELS[corner]}
+              <button key={corner} type="button" tabIndex={-1} aria-label={t(CORNER_LABEL_KEYS[corner])}
                 className={`event-banner-crop-handle event-banner-crop-handle--${corner}`} data-crop-handle={corner} />
             ))}
           </div>
@@ -319,29 +322,29 @@ export function EventBannerCropPanel({ source, initialState, onConfirm, onCancel
 
       <div className="event-banner-crop-toolbar">
         <div className="event-banner-crop-zoom">
-          <button type="button" className="event-banner-crop-icon-btn" aria-label="缩小" disabled={busy || zoom <= 1.001}
+          <button type="button" className="event-banner-crop-icon-btn" aria-label={t('bannerCropZoomOut')} disabled={busy || zoom <= 1.001}
             onClick={() => zoomTo(zoom / 1.15)}><ZoomOut size={15} aria-hidden="true" /></button>
-          <input type="range" className="event-banner-crop-range" aria-label="缩放比例"
+          <input type="range" className="event-banner-crop-range" aria-label={t('bannerCropZoomRange')}
             min={1} max={Math.max(1.01, maxZoom)} step={0.01} value={zoom} disabled={busy || maxZoom <= 1.001}
             onChange={event => zoomTo(Number(event.currentTarget.value))} />
-          <button type="button" className="event-banner-crop-icon-btn" aria-label="放大" disabled={busy || zoom >= maxZoom - 0.001}
+          <button type="button" className="event-banner-crop-icon-btn" aria-label={t('bannerCropZoomIn')} disabled={busy || zoom >= maxZoom - 0.001}
             onClick={() => zoomTo(zoom * 1.15)}><ZoomIn size={15} aria-hidden="true" /></button>
           <Button type="button" variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setCrop(createCenteredBannerCrop(imageSize))}>
-            <RotateCcw size={13} aria-hidden="true" />复位
+            <RotateCcw size={13} aria-hidden="true" />{t('commonReset')}
           </Button>
         </div>
         <div className="event-banner-crop-preview-wrap">
           <span className="event-banner-crop-preview" style={previewStyle} aria-hidden="true" />
-          <span className="event-banner-crop-meta ui-num">输出 {EVENT_BANNER_OUTPUT_WIDTH} × {EVENT_BANNER_OUTPUT_HEIGHT}</span>
+          <span className="event-banner-crop-meta ui-num">{t('bannerCropOutputMeta', { width: EVENT_BANNER_OUTPUT_WIDTH, height: EVENT_BANNER_OUTPUT_HEIGHT })}</span>
         </div>
       </div>
 
       {error && <p className="event-banner-crop-error" role="alert">{error}</p>}
 
       <div className="event-banner-crop-actions">
-        <Button type="button" variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={onCancel}>取消</Button>
+        <Button type="button" variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={onCancel}>{t('commonCancel')}</Button>
         <Button type="button" variant="primary" size="sm" scene="crisp" loading={busy} disabled={busy} onClick={() => void confirm()}>
-          {busy ? '正在裁切…' : confirmLabel}
+          {busy ? t('avatarCropBusy') : resolvedConfirmLabel}
         </Button>
       </div>
     </section>
@@ -358,6 +361,7 @@ export interface EventBannerCropDialogProps {
 }
 
 export default function EventBannerCropDialog({ open, source, initialState, onOpenChange, onConfirm, confirmLabel }: EventBannerCropDialogProps) {
+  const { t } = useWorkspaceMessages();
   const [exporting, setExporting] = useState(false);
   const handleOpenChange = (next: boolean) => {
     if (!next && exporting) return;
@@ -365,12 +369,12 @@ export default function EventBannerCropDialog({ open, source, initialState, onOp
   };
   return (
     <Dialog open={open && Boolean(source)} onOpenChange={handleOpenChange} disablePointerDismissal>
-      <DialogContent size="lg" scene="crisp" showClose={!exporting} closeLabel="取消裁切" className="event-banner-crop-dialog">
+      <DialogContent size="lg" scene="crisp" showClose={!exporting} closeLabel={t('avatarCropCloseAria')} className="event-banner-crop-dialog">
         {source && (
           <>
             <DialogHeader>
-              <DialogTitle>裁切活动横幅（16:9）</DialogTitle>
-              <DialogDescription>拖动选框选择展示区域，拉动四角或使用滑杆缩放。横幅会显示在团队活动卡片与详情顶部。</DialogDescription>
+              <DialogTitle>{t('bannerCropDialogTitle')}</DialogTitle>
+              <DialogDescription>{t('bannerCropDialogDesc')}</DialogDescription>
             </DialogHeader>
             <DialogBody>
               <EventBannerCropPanel source={source} initialState={initialState}
@@ -426,6 +430,7 @@ export function useEventBannerPicker({ disabled = false, onCropped, onDualCroppe
   onDualCropped?: (result: { file: File; crop: DualAspectBannerCrop }) => void;
   previewTitle?: string;
 }): EventBannerPicker {
+  const { t } = useWorkspaceMessages();
   const inputRef = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<DecodedEventBannerSource | null>(null);
   const [cropState, setCropState] = useState<EventBannerCropState | undefined>();
@@ -457,8 +462,8 @@ export function useEventBannerPicker({ disabled = false, onCropped, onDualCroppe
   }
 
   async function acceptFile(file: File) {
-    if (!acceptsBannerType(file.type)) { setError('请选择 JPG、PNG 或 WebP 格式的图片。'); return; }
-    if (file.size > SOURCE_MAX_BYTES) { setError('图片超过 25 MB，请先压缩或更换图片。'); return; }
+    if (!acceptsBannerType(file.type)) { setError(t('bannerErrType')); return; }
+    if (file.size > SOURCE_MAX_BYTES) { setError(t('bannerErrTooLarge')); return; }
     const ticket = ++decodeTicket.current;
     setDecoding(true); setError('');
     try {
@@ -469,7 +474,7 @@ export function useEventBannerPicker({ disabled = false, onCropped, onDualCroppe
       setDualCropState(undefined);
       setCropOpen(true);
     } catch (cause) {
-      if (ticket === decodeTicket.current) setError(cause instanceof Error ? cause.message : '无法读取所选图片。');
+      if (ticket === decodeTicket.current) setError(cause instanceof Error ? cause.message : t('bannerErrRead'));
     } finally {
       if (ticket === decodeTicket.current) setDecoding(false);
     }
@@ -478,7 +483,7 @@ export function useEventBannerPicker({ disabled = false, onCropped, onDualCroppe
   function acceptFiles(files: readonly File[]) {
     if (blocked) return;
     const image = files.find(file => file.type.startsWith('image/'));
-    if (!image) { setError('请选择、拖入或粘贴一张图片。'); return; }
+    if (!image) { setError(t('bannerErrPickOne')); return; }
     void acceptFile(image);
   }
 
@@ -586,29 +591,30 @@ export function EventBannerEditor({
   eventId, eventName, url, bannerPath, crop, hasBanner, disabled = false, working = null,
   onCropped, onDualCropped, onRecrop, onRemove,
 }: EventBannerEditorProps) {
+  const { t } = useWorkspaceMessages();
   const busy = Boolean(working);
   const [recropOpen, setRecropOpen] = useState(false);
   const picker = useEventBannerPicker({
     disabled: disabled || busy,
     onCropped,
     onDualCropped,
-    previewTitle: eventName || '活动',
+    previewTitle: eventName || t('bannerFallbackEventName'),
   });
   const blocked = disabled || busy || picker.decoding;
   const statusText = working === 'upload'
-    ? '正在上传横幅…'
+    ? t('bannerStatusUploading')
     : working === 'recrop'
-      ? '正在保存双比例裁切…'
+      ? t('bannerStatusSavingCrop')
       : working === 'remove'
-        ? '正在移除横幅…'
+        ? t('bannerStatusRemoving')
         : picker.decoding
-          ? '正在读取图片…'
+          ? t('bannerStatusReading')
           : '';
   return (
     <div className="event-banner-editor">
       <div className="event-banner-editor-card"
         role="button" tabIndex={blocked ? -1 : 0} aria-disabled={blocked || undefined}
-        aria-label={hasBanner ? '更换活动横幅：点击选择，或拖入、粘贴图片' : '上传活动横幅：点击选择，或拖入、粘贴图片'}
+        aria-label={hasBanner ? t('bannerPickerAriaReplace') : t('bannerPickerAriaUpload')}
         data-dragging={picker.dragging || undefined} data-busy={busy || picker.decoding || undefined}
         onClick={() => picker.openPicker()}
         onKeyDown={event => {
@@ -616,13 +622,13 @@ export function EventBannerEditor({
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); picker.openPicker(); }
         }}
         onPaste={picker.onPaste} {...picker.dropHandlers}>
-        <EventBannerArt eventId={eventId} name={eventName || '活动'} url={url} crop={crop} size="hero" />
+        <EventBannerArt eventId={eventId} name={eventName || t('bannerFallbackEventName')} url={url} crop={crop} size="hero" />
         <span className="event-banner-editor-hint" aria-hidden="true">
-          <ImagePlus size={13} aria-hidden="true" />点击、拖入或粘贴图片 · 16:9 / 9:16
+          <ImagePlus size={13} aria-hidden="true" />{t('bannerPickerHint')}
         </span>
         {(picker.dragging || statusText) && (
           <span className="event-banner-editor-overlay" role={statusText ? 'status' : undefined}>
-            {statusText ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" />{statusText}</> : <><ImagePlus size={18} aria-hidden="true" />松开即可上传横幅</>}
+            {statusText ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" />{statusText}</> : <><ImagePlus size={18} aria-hidden="true" />{t('bannerPickerDropRelease')}</>}
           </span>
         )}
         <span className="event-banner-editor-actions" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
@@ -630,19 +636,19 @@ export function EventBannerEditor({
             <>
               {url && onRecrop && (
                 <button type="button" className="event-banner-chip" disabled={blocked} onClick={() => setRecropOpen(true)}>
-                  <Crop size={12} aria-hidden="true" />调整裁切
+                  <Crop size={12} aria-hidden="true" />{t('bannerAdjustCrop')}
                 </button>
               )}
               <button type="button" className="event-banner-chip" disabled={blocked} onClick={() => picker.openPicker()}>
-                <RefreshCw size={12} aria-hidden="true" />更换
+                <RefreshCw size={12} aria-hidden="true" />{t('bannerReplace')}
               </button>
               <button type="button" className="event-banner-chip" data-tone="danger" disabled={blocked} onClick={onRemove}>
-                <Trash2 size={12} aria-hidden="true" />移除
+                <Trash2 size={12} aria-hidden="true" />{t('commonRemove')}
               </button>
             </>
           ) : (
             <button type="button" className="event-banner-chip" data-tone="primary" disabled={blocked} onClick={() => picker.openPicker()}>
-              <ImagePlus size={12} aria-hidden="true" />上传横幅
+              <ImagePlus size={12} aria-hidden="true" />{t('bannerUpload')}
             </button>
           )}
         </span>
@@ -656,8 +662,8 @@ export function EventBannerEditor({
             existingUrl={url}
             bannerKey={bannerPath ?? eventId}
             initialCrop={crop}
-            previewTitle={eventName || '活动'}
-            confirmLabel="保存双比例裁切"
+            previewTitle={eventName || t('bannerFallbackEventName')}
+            confirmLabel={t('bannerSaveDualCrop')}
             onOpenChange={setRecropOpen}
             onConfirmRecrop={nextCrop => onRecrop(nextCrop)}
           />

@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent, type ReactElement } from 'react';
 import { EyeOff, Sparkles } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
 import type { TweetAiModelId, TweetAiModelOption } from '../lib/tweet-ai-autofill.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './tweet-ai-autofill.css';
 
 export type TweetAiModelChipsProps = {
@@ -23,6 +24,7 @@ export function TweetAiModelChips({
   scene,
   compact = false,
 }: TweetAiModelChipsProps): ReactElement | null {
+  const { t } = useTasksMessages();
   const chipRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   if (models.length === 0) return null;
@@ -61,7 +63,7 @@ export function TweetAiModelChips({
         <div
           className="tweet-ai-model-chips"
           role="group"
-          aria-label="选择 AI 解析模型"
+          aria-label={t('aiModelSelectAria')}
           data-no-swipe=""
         >
           {models.map((model, index) => {
@@ -87,7 +89,7 @@ export function TweetAiModelChips({
       ) : (
         <span
           className="tweet-ai-model-locked"
-          title={`当前自动使用 ${activeModel.label}`}
+          title={t('aiModelAutoTitle', { label: activeModel.label })}
         >
           <Sparkles size={13} aria-hidden="true" />
           <span>{activeModel.label}</span>
@@ -97,10 +99,10 @@ export function TweetAiModelChips({
       {!visionSupported && (
         <span
           className="tweet-ai-vision-disabled"
-          title={allowVision === false ? '当前规则未开放图片视觉识别' : '当前所选模型仅支持文字识别'}
+          title={t(allowVision === false ? 'aiModelVisionDisabledRule' : 'aiModelTextOnlyTitle')}
         >
           <EyeOff size={13} aria-hidden="true" />
-          <span>仅文字识别</span>
+          <span>{t('aiModelTextOnlyBadge')}</span>
         </span>
       )}
     </div>

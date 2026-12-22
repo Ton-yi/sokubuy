@@ -1,3 +1,5 @@
+import { getLocale, type SupportedLocale } from '../i18n/index.ts';
+
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 
 export function fieldInteger(raw: string, limit = Number.MAX_SAFE_INTEGER) {
@@ -7,6 +9,7 @@ export function fieldInteger(raw: string, limit = Number.MAX_SAFE_INTEGER) {
   return Number.isSafeInteger(value) && value <= limit ? value : null;
 }
 
-export function fieldMoney(amount: number | null | undefined) {
-  return amount == null ? '待补价' : yen.format(amount);
+export function fieldMoney(amount: number | null | undefined, locale: SupportedLocale = getLocale()) {
+  if (amount == null) return locale === 'ja' ? '価格未入力' : '待补价';
+  return yen.format(amount);
 }

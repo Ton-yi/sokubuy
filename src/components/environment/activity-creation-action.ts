@@ -28,6 +28,8 @@ import { activityLocationArguments, normalizeActivityLocations, type ActivityLoc
 import { mapRequestBearer } from '../../lib/map-request-auth.ts';
 import { normalizeAccessPassphrase } from '../../lib/access-passphrases.ts';
 import type { TeamMember } from '../../lib/team-members.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import { activityCreationPassphraseError, activityLocationError } from './environment-helpers.ts';
 
 type Ref<T> = { current: T };
@@ -99,6 +101,7 @@ export function createActivityCreationAction({
 }: ActivityCreationContext) {
   return async function createEvent(retry?: EventAttempt) {
     if (!client || !user || cloudConfig.status !== 'configured' || busy || mutation.current) return;
+    const t = getWorkspaceTranslator(getLocale());
     const userId = user.id;
     const authTicket = authVersion.current;
     let attempt: EventAttempt;
@@ -111,22 +114,22 @@ export function createActivityCreationAction({
         setEventName(persisted.input.eventName);
         setEventPassphrase('');
         setEventOpen(true);
-        setEventError('上次创建结果尚未确认，请重试上次内容。');
+        setEventError(t('actCreateErrPending'));
         return;
       }
-      if (retry && persisted && persisted.id !== retry.id) throw new Error('活动创建进度有变化，请刷新后重试。');
+      if (retry && persisted && persisted.id !== retry.id) throw new Error(t('actCreateErrChanged'));
       if (!retry && (!selectedTeam || !canCreateEvent || !eventName.trim())) {
-        setEventError('请选择你管理的团队并填写活动名称。'); return;
+        setEventError(t('actCreateErrNeedTeamAndName')); return;
       }
-      if (!retry && !validEventDates(eventDates)) { setEventError('请按先后顺序填写有效且不同的日期。'); return; }
-      if (!retry && !roster?.members) { setEventError('请先读取团队成员名单。'); return; }
+      if (!retry && !validEventDates(eventDates)) { setEventError(t('actCreateErrInvalidDates')); return; }
+      if (!retry && !roster?.members) { setEventError(t('actCreateErrNeedRoster')); return; }
       if ((!retry || retry.input.configurePassphrase) && eventPassphrase.trim()) passphrase = normalizeAccessPassphrase(eventPassphrase);
       const trimmedOfficialUrl = eventOfficialUrl.trim();
       let normalizedOfficialUrl: string | undefined;
       if (!retry && trimmedOfficialUrl) {
         const checkedUrl = normalizeEventOfficialUrl(trimmedOfficialUrl);
         if (!checkedUrl) {
-          setEventError('请填写有效的活动官方网址（以 http:// 或 https:// 开头，不含空格与账号密码）。');
+          setEventError(t('actCreateErrInvalidUrl'));
           return;
         }
         normalizedOfficialUrl = checkedUrl;
@@ -142,7 +145,7 @@ export function createActivityCreationAction({
       if (attempt.userId !== userId) return;
       saveEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
     } catch (cause) {
-      setEventError(cause instanceof Error ? cause.message : '浏览器暂时无法保存创建进度，请稍后重试。');
+      setEventError(cause instanceof Error ? cause.message : t('actCreateErrSaveProgress'));
       return;
     }
     mutation.current = true;
@@ -162,29 +165,29 @@ export function createActivityCreationAction({
           clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
           setPendingEvent(null);
           if (isConflictCode(result.error.code)) {
-            setEventError('团队成员已有变化。请核对重新读取的名单后提交。');
+            setEventError(t('actCreateErrRosterChanged'));
             reloadRoster();
           } else {
-            setEventError(passphraseError ?? (result.error.code === '42501' ? '你目前没有权限在这个团队新建活动，请刷新后核对。'
-              : ['PGRST202', '42883'].includes(result.error.code) ? '活动创建暂时不可用，请稍后重试。'
-                : activityLocationError(result.error.code) ?? '活动未建立，请检查名称、举办日期、所选展厅和成员后重试。'));
+            setEventError(passphraseError ?? (result.error.code === '42501' ? t('actCreateErrNoPerm')
+              : ['PGRST202', '42883'].includes(result.error.code) ? t('actCreateErrRpcUnavailable')
+                : activityLocationError(result.error.code) ?? t('actCreateErrNotCreated')));
           }
-        } else setEventError(passphraseError ?? (result.error.code === '42501' ? '你目前无权核对这次创建。原操作已保留，请确认团队权限后再重试。' : '尚未收到明确的创建结果。请重试上次内容，避免重复建立。'));
+        } else setEventError(passphraseError ?? (result.error.code === '42501' ? t('actCreateErrNoVerifyPerm') : t('actCreateErrUncertain')));
         return;
       }
       const value = result.data;
       if (attempt.input.configurePassphrase && passphrase === null && value === null) {
-        setEventError('暂时没有查到上次的创建记录。请填写合言葉，使用同一次创建操作重试。');
+        setEventError(t('actCreateErrPassphraseNeeded'));
         return;
       }
       if (!value || value.teamId !== attempt.input.teamId || typeof value.eventId !== 'string' || !value.eventId || typeof value.duplicate !== 'boolean') {
-        setEventError('创建结果尚未确认，请重试上次内容。'); return;
+        setEventError(t('actCreateErrUnconfirmed')); return;
       }
       if (attempt.input.priorityMode && attempt.input.priorityMode !== 'three_tier') {
         try {
           await updateEventPriorityMode(client, { teamId: value.teamId, eventId: value.eventId, userId }, attempt.input.priorityMode, new AbortController().signal, attempt.id);
         } catch {
-          if (current()) setEventError('活动已建立。优先级模式尚未确认，可核对上次创建以重试。');
+          if (current()) setEventError(t('actCreateErrPriorityUnconfirmed'));
           return;
         }
         if (!current()) return;
@@ -198,7 +201,7 @@ export function createActivityCreationAction({
             initialStatus: 'prepared',
           });
         } catch {
-          if (current()) setEventError('活动已建立。初始状态尚未确认，可核对上次创建以重试，或稍后在活动设置中调整。');
+          if (current()) setEventError(t('actCreateErrStatusUnconfirmed'));
           return;
         }
         if (!current()) return;
@@ -222,7 +225,7 @@ export function createActivityCreationAction({
             new AbortController().signal,
           );
         } catch {
-          if (current()) setEventError('活动已建立。默认客户分享规则尚未确认，可核对上次创建以重试，或稍后在活动设置中保存。');
+          if (current()) setEventError(t('actCreateErrPortalUnconfirmed'));
           return;
         }
         if (!current()) return;
@@ -232,7 +235,7 @@ export function createActivityCreationAction({
         try {
           await setEventOfficialUrl(client, userId, value.teamId, value.eventId, attempt.input.officialUrl, AbortSignal.timeout(30_000));
         } catch {
-          extraNotice += '官方网址尚未保存成功，可稍后在「活动管理 → 基本信息」补填。';
+          extraNotice += t('actCreateWarnUrlFailed');
         }
         if (!current()) return;
       }
@@ -247,26 +250,26 @@ export function createActivityCreationAction({
             await uploadAndSaveEventBanner(client, userId, value.teamId, value.eventId, newEventBannerFile, AbortSignal.timeout(60_000));
           }
         } catch {
-          extraNotice += '横幅图片尚未上传成功，可稍后在「活动管理 → 基本信息」补传。';
+          extraNotice += t('actCreateWarnBannerFailed');
         }
         if (!current()) return;
       }
       // Resets name, officialUrl, passphrase, initial status, priority mode, portal defaults, banner, dates, hours and halls.
       clearDraftFields();
       try { clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt); }
-      catch { setEventMessage('活动已建立；浏览器暂时无法清除进度，下次进入可核对同一次操作。'); }
+      catch { setEventMessage(t('actCreateMsgNoClear')); }
       setPendingEvent(null);
       setPendingEventMinimized(false);
       setEventOpen(false);
       setEventMemberIds([]);
-      setEventMessage(`${value.duplicate ? '已找到上次建立的活动。' : '活动已建立。'}${extraNotice}`);
+      setEventMessage(`${value.duplicate ? t('actCreateMsgFoundDuplicate') : t('actCreateMsgCreated')}${extraNotice}`);
       retainedSelection.current = { userId, value: { teamId: value.teamId, eventId: value.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, retainedSelection.current.value); }
-      catch { setSelectionMessage('已选中新活动，但浏览器未能保存选择，下次打开页面时请重新选择。'); }
+      catch { setSelectionMessage(t('actCreateMsgSelectNoSave')); }
       reloadWorkspace();
       onOpenWorkspace({ teamId: value.teamId, eventId: value.eventId });
     } catch {
-      if (current()) setEventError('连接中断，创建结果尚未确认。请重试上次内容。');
+      if (current()) setEventError(t('actCreateErrNetwork'));
     } finally {
       mutation.current = false;
       if (mounted.current) setEventCreating(false);

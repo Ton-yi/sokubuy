@@ -1,4 +1,5 @@
 import { useCallback, type KeyboardEvent } from 'react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import {
   TweetAiAutofillError, decodeFetchedTweetImageToFile, parseTweetAiAutofill,
   type TweetAiCropBox, type TweetAiParseInput,
@@ -14,6 +15,7 @@ import {
 import type { TweetAiSession } from './useTweetAiSession.ts';
 
 export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSession) {
+  const { locale, t } = useTasksMessages();
   const { client, parseOverride, boothContext, mode, disabled, confirmInModal } = options;
   const { scopeRef } = session.controls;
   const {
@@ -76,23 +78,23 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
   const handleParse = async () => {
     if (disabled || parsing) return;
     if (!effectiveCapabilities) {
-      setParseError('正在加载 AI 配置，请稍后再试。');
+      setParseError(t('aiLoadingConfigRetry'));
       return;
     }
     if (!effectiveCapabilities.enabled) {
-      setParseError(mapDenyReasonMessage(effectiveCapabilities.denyReason));
+      setParseError(mapDenyReasonMessage(effectiveCapabilities.denyReason, locale));
       return;
     }
     const activeModel = effectiveCapabilities.models.find(m => m.id === selectedModelId)
       ?? effectiveCapabilities.models[0];
     if (!activeModel) {
-      setParseError('当前没有可用的 AI 解析模型。');
+      setParseError(t('aiNoAvailableModels'));
       return;
     }
 
     const trimmedUrl = tweetUrlInput.trim();
     if (trimmedUrl && !detectedTweetUrl) {
-      setParseError('请输入有效的公开链接（支持 X / Twitter 推文、Booth、Melonbooks、Pixiv、Circle.ms、网页或图片直连，不支持内网地址）。');
+      setParseError(t('aiInvalidPublicUrl'));
       return;
     }
 
@@ -108,18 +110,16 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
     const requestTweetUrl = useFallbackManualOnly ? undefined : detectedTweetUrl?.canonicalUrl;
 
     if (useFallbackManualOnly && !trimmedManualText && manualImages.length === 0) {
-      setParseError('请先粘贴正文文字或上传／粘贴品书截图，再使用补充内容重新解析。');
+      setParseError(t('aiNeedManualContent'));
       return;
     }
     if (!requestTweetUrl && !trimmedManualText && !trimmedPurchaseNote && manualImages.length === 0) {
-      setParseError('请输入推文或网页链接、粘贴文字内容，或上传至少一张品书截图。');
+      setParseError(t('aiNeedAnyInput'));
       return;
     }
     if (!requestTweetUrl && !trimmedManualText && !trimmedPurchaseNote && manualImages.length > 0 && !effectiveVision) {
       setParseError(
-        !effectiveCapabilities.allowVision
-          ? '当前权限仅支持文字识别，请输入推文链接或粘贴文字内容。'
-          : '当前所选模型仅支持文字识别，请切换支持识图的模型或粘贴文字内容。',
+        t(!effectiveCapabilities.allowVision ? 'aiPermTextOnlyError' : 'aiModelTextOnlyError'),
       );
       return;
     }
@@ -153,7 +153,7 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
         ? await parseOverride(parseInput, parseController.signal)
         : await (async () => {
             if (!client || !scopeRef.current) {
-              throw new TweetAiAutofillError('unavailable', 503, '未连接云端服务，暂不可使用 AI 解析。');
+              throw new TweetAiAutofillError('unavailable', 503, t('aiCloudNotConnected'));
             }
             return parseTweetAiAutofill(client, scopeRef.current, parseInput, parseController.signal);
           })();
@@ -203,7 +203,7 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
           file,
           previewUrl: trackObjectUrl(file),
           origin: 'manual',
-          label: file.name ? `上传图 ${i + 1}` : `品书图 ${i + 1}`,
+          label: file.name ? t('aiUploadedImageIndexed', { index: i + 1 }) : t('aiCatalogImageIndexed', { index: i + 1 }),
           removed: false,
         });
       }
@@ -211,10 +211,10 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
         try {
           const decodedFile = decodeFetchedTweetImageToFile(fetched, 'tweet-catalog');
           const fetchedLabelPrefix = result.scrapeSourceTier === 'generic_web'
-            ? '网页图'
+            ? t('aiSourceWebImage')
             : result.scrapeSourceTier === 'direct_image'
-              ? '直连图'
-              : '推文图';
+              ? t('aiSourceDirectImage')
+              : t('aiSourceTweetImage');
           mergedSourceImages.push({
             index: fetched.index,
             file: decodedFile,
@@ -311,7 +311,7 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
       }
     } catch (error) {
       if (isAbortError(error) || parseController.signal.aborted) return;
-      setParseError(formatErrorMessage(error, 'AI 解析失败，请稍后重试。'));
+      setParseError(formatErrorMessage(error, t('aiParseFailedRetry')));
     } finally {
       if (activeParseAbortRef.current === parseController) {
         activeParseAbortRef.current = null;

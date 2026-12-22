@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EventPriorityMode, ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 import { useLocale } from '../../i18n/index.ts';
+import { getTasksTranslator } from '../../i18n/tasks.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import { resolveBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import { mergeBoothExistingProducts } from '../../lib/booth-product-catalog.ts';
@@ -125,6 +126,10 @@ export default function ExcelIoModals({
   baselineRevision,
   onImportCommitted,
 }: ExcelIoModalsProps) {
+  const { locale: uiLocale } = useLocale();
+  const t = getTasksTranslator(uiLocale);
+  const tRef = useRef(t);
+  tRef.current = t;
   const { style: contextPriorityDisplayStyle } = usePriorityDisplayStyle();
   const resolvedPriorityDisplayStyle = priorityDisplayStyle ?? contextPriorityDisplayStyle;
   const [fullCatalog, setFullCatalog] = useState<TaskEntryCatalog | undefined>(catalog);
@@ -179,7 +184,7 @@ export default function ExcelIoModals({
         if (!controller.signal.aborted) setFullCatalog(hydrated);
       } catch (cause) {
         if (!controller.signal.aborted && modal === 'import') {
-          setCatalogHydrationError(cause instanceof Error ? cause.message : '部分活动日的摊位字典未能加载，请刷新后重试。');
+          setCatalogHydrationError(cause instanceof Error ? cause.message : tRef.current('xlModDayBoothLoadError'));
         }
       } finally {
         if (!controller.signal.aborted) setCatalogHydrating(false);
@@ -322,7 +327,6 @@ export default function ExcelIoModals({
   }, [effectiveCatalog, allTasks, scope.eventId, eventName, teamName, days, assignmentEnabled, requireTaskProducts, priorityMode, resolvedPriorityDisplayStyle, lockedDays, baselineRevision]);
 
   const constraints = useMemo(() => resolveExcelColumnConstraints(context), [context]);
-  const { locale: uiLocale } = useLocale();
 
   // --- Export state ---
   const [exportMode, setExportMode] = useState<ExcelExportMode>(() => (filteredTasks.length > 0 ? 'tasks' : 'template'));
@@ -396,7 +400,7 @@ export default function ExcelIoModals({
       });
       triggerBrowserDownload(bundle.bytes, bundle.fileName, bundle.mimeType);
     } catch (cause) {
-      setExportError(cause instanceof Error ? cause.message : '生成 Excel 文件失败，请稍后重试。');
+      setExportError(cause instanceof Error ? cause.message : tRef.current('xlModExportError'));
     } finally {
       setExporting(false);
     }
@@ -464,7 +468,7 @@ export default function ExcelIoModals({
       setParsedBatch(batch);
     } catch (cause) {
       setParsedBatch(null);
-      setParseError(cause instanceof Error ? cause.message : '无法解析所选 Excel 文件，请检查格式。');
+      setParseError(cause instanceof Error ? cause.message : tRef.current('xlModParseError'));
     } finally {
       setParsing(false);
     }
@@ -499,7 +503,7 @@ export default function ExcelIoModals({
     for (const hall of effectiveCatalog.halls) {
       if (hall.canAdd === false) continue;
       if (lockedDays?.includes(hall.day)) continue;
-      const dayText = hall.day ? formatEventDayToExcelLabel(hall.day, days) : '未定日期';
+      const dayText = hall.day ? formatEventDayToExcelLabel(hall.day, days) : t('xlModUndated');
       for (const booth of hall.booths) {
         options.push({
           boothId: booth.id,
@@ -511,7 +515,7 @@ export default function ExcelIoModals({
       }
     }
     return options;
-  }, [effectiveCatalog, days, lockedDays]);
+  }, [effectiveCatalog, days, lockedDays, t]);
 
   const manualOverrideKeys = useMemo<ReadonlySet<string>>(
     () => new Set(manualBoothOverrides.keys()),
@@ -568,7 +572,7 @@ export default function ExcelIoModals({
       });
       if (controller.signal.aborted) return;
       if (result.addedCount > 0 || result.updatedCount > 0 || result.deletedCount > 0) {
-        setProgress({ completedSteps: 1, totalSteps: 1, phase: 'done', label: '正在刷新活动任务列表…' });
+        setProgress({ completedSteps: 1, totalSteps: 1, phase: 'done', label: tRef.current('xlModRefreshingTasks') });
         await onImportCommitted(result);
       }
       if (!controller.signal.aborted) {
@@ -576,7 +580,7 @@ export default function ExcelIoModals({
       }
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setParseError(cause instanceof Error ? cause.message : '执行导入时发生错误，请刷新核对后重试。');
+        setParseError(cause instanceof Error ? cause.message : tRef.current('xlModCommitError'));
       }
     } finally {
       if (commitAbortRef.current === controller) commitAbortRef.current = null;

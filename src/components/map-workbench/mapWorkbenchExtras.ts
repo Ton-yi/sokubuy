@@ -14,7 +14,7 @@ import {
 } from '../../lib/map-management.ts';
 import { ensureActivityMapTemplate } from '../../lib/map-library-decouple.ts';
 import {
-  executeMultiDayTeamTemplateApply, formatMultiDayConflicts, loadMultiDayBoothConflicts,
+  executeMultiDayTeamTemplateApply, loadMultiDayBoothConflicts,
   syncActivityDraftAcrossDays, type MultiDayActivitySyncResult, type MultiDayConflict,
   type MultiDayTeamApplyResult, type NumberedEventDay,
 } from '../../lib/map-multiday.ts';
@@ -26,6 +26,8 @@ import { updateAppliedActivityMapTemplates } from '../../lib/activity-map-templa
 import type { ActivityDayContext } from '../ActivityCalendar.tsx';
 import type { TemplateLocation } from '../TemplateVenuePicker.tsx';
 import type { Edit, MapDraftDirectory, MapOperations } from './useMapDraftDirectory.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getMapsTranslator, mapsFormatMultiDayConflicts } from '../../i18n/maps.ts';
 
 type MapWorkbenchExtrasOptions = {
   directory: Pick<
@@ -71,13 +73,14 @@ export function createMapWorkbenchExtraActions({
       : current);
   }
 
+  const t = () => getMapsTranslator(getLocale());
   async function assignManagedTemplateHall(template: CloudMapDraft, targetLocation: TemplateLocation): Promise<CloudMapDraft> {
     if (!capabilities?.canEditTemplates || dirty || template.eventId) {
-      throw new Error('当前无法修改该模板的归属展厅。');
+      throw new Error(t()('wbCannotAssignHallError'));
     }
     const hall = halls.find(row => row.id === targetLocation.hallId);
     const venue = venues.find(row => row.id === (hall?.venue_id ?? targetLocation.venueId));
-    if (!hall || !venue) throw new Error('所选会场或展厅已变更，请重新读取后再试。');
+    if (!hall || !venue) throw new Error(t()('wbLocationChangedRetryError'));
     return managementMutation(async signal => {
       const full = await ensureFullCloudDraft(template, signal);
       // Any template with a non-empty hallId (including deleted/orphaned halls) must use reassignMapTemplateHall.
@@ -93,8 +96,8 @@ export function createMapWorkbenchExtraActions({
         ? { ...current, revision: saved.revision, location: saved.location, hallId: saved.hallId, venueId: saved.venueId, savedAt: saved.savedAt }
         : current);
       notify(alreadyAssigned
-        ? `已将「${saved.file.name}」更改至「${venue.name} · ${hall.name}」。`
-        : `已将「${saved.file.name}」分配到「${venue.name} · ${hall.name}」。`);
+        ? t()('wbReassignedHallNotice', { name: saved.file.name, venue: venue.name, hall: hall.name })
+        : t()('wbAssignedHallNotice', { name: saved.file.name, venue: venue.name, hall: hall.name }));
       return saved;
     });
   }
@@ -105,7 +108,7 @@ export function createMapWorkbenchExtraActions({
     titleOverride?: string,
     attemptKey?: string,
   ): Promise<CloudMapDraft> {
-    if (!capabilities?.canEditTemplates) throw new Error('当前账号无权保存团队地图模板。');
+    if (!capabilities?.canEditTemplates) throw new Error(t()('wbNoSaveTeamTemplatePermError'));
     const keyBase = attemptKey || `import:${titleOverride ?? imported.template.name}:${targetLocation?.hallId ?? 'none'}:${imported.template.cells.length}`;
     const draftId = stableManagementOperation(`${keyBase}:id`);
     const opId = stableManagementOperation(`${keyBase}:op`);
@@ -120,8 +123,10 @@ export function createMapWorkbenchExtraActions({
       managementAttempts.current.delete(`${keyBase}:id`);
       managementAttempts.current.delete(`${keyBase}:op`);
       upsertTeamTemplate(saved);
-      const dest = saved.location ? `「${saved.location.venueName} · ${saved.location.hallName}」` : '「未分配模板」';
-      notify(`已将导入的模板「${saved.file.name}」直接保存到${dest}。`);
+      const dest = saved.location
+        ? t()('wbDestLocation', { venue: saved.location.venueName, hall: saved.location.hallName })
+        : t()('wbDestUnassigned');
+      notify(t()('wbSavedImportNotice', { name: saved.file.name, dest }));
       return saved;
     });
   }
@@ -133,10 +138,10 @@ export function createMapWorkbenchExtraActions({
   ): Promise<CloudMapDraft> {
     if (template.hallId === hall.id) return template;
     if (!capabilities?.canEditTemplates) {
-      throw new Error('需要团队模板编辑权限才能将未分配或其他展厅模板归入此展厅。');
+      throw new Error(t()('wbPrepareCrossHallPermError'));
     }
     const venue = venues.find(row => row.id === hall.venue_id);
-    if (!venue) throw new Error('展厅所属会场已变化，请重新读取。');
+    if (!venue) throw new Error(t()('wbHallParentVenueChangedError'));
     return managementMutation(async signal => {
       const full = await ensureFullCloudDraft(template, signal);
       const key = `prepare-activity-tpl:${full.id}:${full.revision}:${hall.id}:${options?.assignUnassignedToHall ?? true}`;
@@ -199,11 +204,11 @@ export function createMapWorkbenchExtraActions({
     options?: { assignUnassignedToHall?: boolean },
   ): Promise<MultiDayTeamApplyResult> {
     if (dirty || !activityCloudScope || !eventId || !canApplyActivity || ('localOnly' in template && template.localOnly)) {
-      throw new Error('请先保存并归档地图模板，再套用到本活动。');
+      throw new Error(t()('wbApplySaveArchiveError'));
     }
-    if (!draftCellCount(template)) throw new Error('请先在地图模板中添加摊位。');
-    if (template.eventId) throw new Error('多日一键套用仅适用于团队模板库模板。');
-    if (!targetDays.length) throw new Error('请至少选择一个举办日。');
+    if (!draftCellCount(template)) throw new Error(t()('wbApplyAddBoothsError'));
+    if (template.eventId) throw new Error(t()('wbMultiDayTeamOnlyError'));
+    if (!targetDays.length) throw new Error(t()('wbSelectOneDayError'));
 
     // Read-only preflight BEFORE mutating an unassigned/other-hall template so conflicts leave zero side effects.
     if (template.hallId !== hall.id) {
@@ -265,7 +270,7 @@ export function createMapWorkbenchExtraActions({
         }
         if (lastPublishedMapId) onMapApplied(eventId, lastPublishedMapId);
         const count = result.appliedDays.length + result.replacedDays.length;
-        notify(`已将「${readyTemplate.file.name}」套用到「${hall.name}」的 ${count} 个举办日。`);
+        notify(t()('wbAppliedMultiDayNotice', { name: readyTemplate.file.name, hallName: hall.name, count }));
         return result;
       } finally {
         if (mutated) setLoadAttempt(value => value + 1);
@@ -280,10 +285,10 @@ export function createMapWorkbenchExtraActions({
     sourceDayOverride?: string | null,
   ): Promise<MultiDayActivitySyncResult> {
     if (dirty || !activityCloudScope || !eventId || !canApplyActivity) {
-      throw new Error('请先保存当前地图，再同步更新其他举办日。');
+      throw new Error(t()('wbSaveBeforeSyncDaysError'));
     }
-    if (!draftCellCount(sourceDraft)) throw new Error('请先在地图中添加摊位。');
-    if (!targetDays.length) throw new Error('请至少选择一个目标举办日。');
+    if (!draftCellCount(sourceDraft)) throw new Error(t()('wbAddBoothsFirstError'));
+    if (!targetDays.length) throw new Error(t()('wbSelectTargetDayError'));
 
     const hallPublishedMaps = activityMaps.filter(row => row.hall?.id === hall.id);
     const sourceDay = sourceDayOverride !== undefined ? sourceDayOverride : activityDay;
@@ -344,7 +349,7 @@ export function createMapWorkbenchExtraActions({
                 legacyBackground,
               }, signal);
               managementAttempts.current.delete(ensureKey);
-              if (!ensured.draft) throw new Error(`无法读取 ${day} 的活动独立副本，请刷新重试。`);
+              if (!ensured.draft) throw new Error(t()('wbReadDayCopyError', { day }));
               updateConfiguration(ensured);
               targetDraft = ensured.draft;
             }
@@ -395,8 +400,8 @@ export function createMapWorkbenchExtraActions({
               showDraft(restored);
             } catch (cause) {
               warnings.push(cause instanceof CloudMapDraftConflict
-                ? `${day} 的草稿已有新版本，已保留最新修改。`
-                : `${day} 的草稿还原结果尚未确认，请重新读取版本记录。`);
+                ? t()('wbRestoreConflictWarn', { day })
+                : t()('wbRestoreUnconfirmedWarn', { day }));
             }
           }
           if (warnings.length) throw new Error([formatSyncConflictNotice(result), ...warnings].join('\n'));
@@ -404,7 +409,7 @@ export function createMapWorkbenchExtraActions({
         }
         if (lastPublishedMapId) onMapApplied(eventId, lastPublishedMapId);
         const count = result.updatedDays.length;
-        notify(`已将「${fullSource.file.name}」同步更新至「${hall.name}」的 ${count} 个举办日。`);
+        notify(t()('wbSyncedMultiDayNotice', { name: fullSource.file.name, hallName: hall.name, count }));
         return result;
       } finally {
         if (mutated) setLoadAttempt(value => value + 1);
@@ -413,7 +418,7 @@ export function createMapWorkbenchExtraActions({
   }
 
   function formatSyncConflictNotice(result: { ok: false; conflicts: readonly MultiDayConflict[] }) {
-    return `以下举办日存在无法匹配的既有任务摊位，已中止本次多日更新：\n${formatMultiDayConflicts(result.conflicts)}`;
+    return t()('wbMultiDayConflictHeader', { details: mapsFormatMultiDayConflicts(t(), result.conflicts) });
   }
 
   // Expose finishApplication/activityDayContext usage cleanly for type completeness.

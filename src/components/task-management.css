@@ -22,20 +22,20 @@
   color: var(--ui-ink);
 }
 
-/* Unified Workspace Page Header */
+/* Unified Workspace Page Header: Row 1 pairs title with mode switcher; Row 2 gives action toolbar + AI quick bar full width cleanly. */
 .task-management-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: 12px 18px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--ui-border-hairline);
 }
 
 .task-management-header-lead {
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
-  flex: 1 1 280px;
 }
 
 .task-management-back {
@@ -66,17 +66,13 @@
 }
 
 .task-management-header-controls {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
+  display: contents;
 }
 
-.task-management-nav-row,
-.task-management-heading-actions {
+.task-management-nav-row {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -84,6 +80,22 @@
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+}
+
+.task-management-heading-actions {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-management-heading-actions > .task-ai-quick-bar {
+  margin-inline-start: auto;
 }
 
 /* 4-Card KPI Summary Strip */
@@ -1381,12 +1393,13 @@
 
 @media (min-width: 860px) and (max-width: 1179px) {
   .task-management-header {
-    align-items: center;
-    gap: 8px 14px;
+    align-items: start;
+    gap: 10px 14px;
   }
 
-  .task-management-header-lead { flex: 1 1 220px; }
-  .task-management-header-controls { flex: 0 1 auto; }
+  .task-management-heading-actions > .task-ai-quick-bar {
+    margin-inline-start: 0;
+  }
 
   .task-management-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

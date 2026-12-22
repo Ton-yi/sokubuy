@@ -1,4 +1,4 @@
-import { deferralKindLabels, deferralKinds, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
+import { deferralKinds, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowUp, BookmarkCheck, Clock, Eye, GripVertical, ListOrdered, LoaderCircle, Lock, PanelBottom, Plus,
@@ -10,13 +10,15 @@ import {
   defaultFieldPreferences,
   DEFAULT_FIELD_REMINDER,
   FIELD_REMINDER_MINUTES,
-  FIELD_TAB_LABELS,
   resolveVisibleFieldTab,
   setFieldTabVisibility,
   type FieldPreferencesValue,
   type FieldTab,
   type FieldTimeStep,
 } from '../lib/field-preferences.ts';
+import { fieldTabLabels } from '../i18n/field.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { fieldDeepDeferralKindLongLabels, fieldDeepTimeStepLabels } from '../i18n/field-deep-helpers.ts';
 import FieldMarkCommandSettings, { clearRetainedMarkCommandDrafts } from './FieldMarkCommandSettings.tsx';
 import { FieldTimeWheel, Wheel } from './FieldPreferences.tsx';
 import { DetailOrderSetting } from './FieldDetailSections.tsx';
@@ -27,7 +29,6 @@ import {
   ResetFooter,
   SectionCard,
   SegmentedRow,
-  timeStepLabels,
   type FieldSettingsProps,
   type SettingsExitKind,
 } from './FieldSettingsPrimitives.tsx';
@@ -37,6 +38,9 @@ const rowIcon = { size: 17, strokeWidth: 2 } as const;
 const REMINDER_MAX = 240;
 
 export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const tabLabels = fieldTabLabels(locale);
+  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
   const dualEnabled = preferences.deferral.enabled && preferences.deferral.dualEnabled;
   const defaults = useMemo(() => defaultFieldPreferences(), []);
   const isDefault = preferences.deferral.longPressKind === defaults.deferral.longPressKind && JSON.stringify([preferences.nav, preferences.rotate, preferences.shake])
@@ -54,52 +58,53 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
     });
   }
   return <div className="field-settings-subpage">
-    <SectionCard title="底部菜单" icon={<PanelBottom {...sectionIcon} />}>
-      <p className="field-settings-hint">拖动左侧手柄调整顺序，右侧开关控制该选项卡是否显示（至少保留 1 个可见主分页）。</p>
+    <SectionCard title={t('setNavCardTitle')} icon={<PanelBottom {...sectionIcon} />}>
+      <p className="field-settings-hint">{t('setNavHint')}</p>
       <FieldReorderList<{ tab: FieldTab; visible: boolean }>
         items={preferences.nav}
-        ariaLabel="底部菜单"
+        ariaLabel={t('setNavCardTitle')}
         getKey={item => item.tab}
-        getLabel={item => FIELD_TAB_LABELS[item.tab]}
+        getLabel={item => tabLabels[item.tab]}
         onReorder={setNav}
         renderRow={(item, _index, { gripProps, moveUp, moveDown, isFirst, isLast }) => {
           const isLastVisible = item.visible && !canHideFieldTab(preferences.nav, item.tab);
+          const tabLabel = tabLabels[item.tab];
           return <>
             <button {...gripProps} className="field-reorder-grip">
               <GripVertical size={16} aria-hidden="true" />
             </button>
             <span className="field-reorder-label">
-              {FIELD_TAB_LABELS[item.tab]}
-              {isLastVisible && <span className="field-settings-required-badge" title="至少需保留 1 个可见主分页">
-                <Lock size={10} strokeWidth={2.5} aria-hidden="true" />至少保留1项
+              {tabLabel}
+              {isLastVisible && <span className="field-settings-required-badge" title={t('setNavMinOneTitle')}>
+                <Lock size={10} strokeWidth={2.5} aria-hidden="true" />{t('setNavMinOneBadge')}
               </span>}
             </span>
             <label className="field-reorder-visibility">
-              <input type="checkbox" role="switch" aria-label={'显示' + FIELD_TAB_LABELS[item.tab]}
+              <input type="checkbox" role="switch" aria-label={t('detailOrderShowAria', { label: tabLabel })}
                 checked={item.visible} disabled={isLastVisible}
                 onChange={event => {
                   const visible = event.currentTarget.checked;
                   setNav(setFieldTabVisibility(preferences.nav, item.tab, visible));
                 }} />
             </label>
-            <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[item.tab]}上移`}
+            <button type="button" className="field-icon-button" aria-label={t('detailOrderMoveUpAria', { label: tabLabel })}
               disabled={isFirst} onClick={moveUp}><ArrowUp size={16} /></button>
-            <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[item.tab]}下移`}
+            <button type="button" className="field-icon-button" aria-label={t('detailOrderMoveDownAria', { label: tabLabel })}
               disabled={isLast} onClick={moveDown}><ArrowDown size={16} /></button>
           </>;
         }}
       />
-      {dualEnabled && <SegmentedRow label="长按「待办」进入" value={preferences.deferral.longPressKind}
-        options={deferralKinds} labels={deferralKindLabels}
+      {dualEnabled && <SegmentedRow label={t('setNavLongPressTasksLabel')} value={preferences.deferral.longPressKind}
+        options={deferralKinds} labels={kindLabels}
         onChange={longPressKind => onChange(v => ({ ...v, deferral: { ...v.deferral, longPressKind } }))} />}
       {visibleCount === 1 && <p className="field-settings-hint" role="status">
-        当前仅剩 1 个可见主分页，需先开启其他选项卡后才可隐藏此项。
+        {t('setNavOnlyOneLeftHint')}
       </p>}
     </SectionCard>
-    <SectionCard title="设备操作" icon={<Smartphone {...sectionIcon} />}>
-      <PillToggle label="旋转设备时切换地图和待办" icon={<RotateCw {...rowIcon} />} checked={preferences.rotate}
+    <SectionCard title={t('setDeviceCardTitle')} icon={<Smartphone {...sectionIcon} />}>
+      <PillToggle label={t('setDeviceRotateLabel')} icon={<RotateCw {...rowIcon} />} checked={preferences.rotate}
         onChange={rotate => onChange(v => ({ ...v, rotate }))} />
-      <PillToggle label="启用摇动设备" description="摇动快捷操作待设置。" icon={<Vibrate {...rowIcon} />}
+      <PillToggle label={t('setDeviceShakeLabel')} description={t('setDeviceShakeDesc')} icon={<Vibrate {...rowIcon} />}
         checked={preferences.shake}
         onChange={shake => onChange(v => ({ ...v, shake }))} />
     </SectionCard>
@@ -108,18 +113,19 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
 }
 
 export function DetailOrderSubpage({ preferences, onChange, navigation }: FieldSettingsProps) {
+  const { t } = useFieldDeepMessages();
   const defaults = useMemo(() => defaultFieldPreferences(), []);
   const [previewOpen, setPreviewOpen] = useState(false);
   const previewOpenerRef = useRef<HTMLButtonElement | null>(null);
   const isDefault = JSON.stringify([preferences.detailOrder, preferences.hiddenDetailSections])
     === JSON.stringify([defaults.detailOrder, defaults.hiddenDetailSections]);
   return <div className="field-settings-subpage">
-    <SectionCard title="任务详情区块顺序" icon={<ListOrdered {...sectionIcon} />}
+    <SectionCard title={t('setDetailOrderTitle')} icon={<ListOrdered {...sectionIcon} />}
       badge={<button ref={previewOpenerRef} type="button" className="field-settings-preview-trigger"
         aria-haspopup="dialog" aria-expanded={previewOpen} onClick={() => setPreviewOpen(true)}>
-        <Eye size={14} strokeWidth={2.25} aria-hidden="true" />简易预览
+        <Eye size={14} strokeWidth={2.25} aria-hidden="true" />{t('setDetailOrderPreviewBtn')}
       </button>}>
-      <p className="field-settings-hint">拖动左侧手柄调整顺序，右侧开关控制该区块是否显示。</p>
+      <p className="field-settings-hint">{t('setDetailOrderHint')}</p>
       <DetailOrderSetting value={preferences.detailOrder} hidden={preferences.hiddenDetailSections}
         onChange={detailOrder => onChange(v => ({ ...v, detailOrder }))}
         onVisibilityChange={(id, visible) => onChange(v => ({ ...v,
@@ -134,6 +140,10 @@ export function DetailOrderSubpage({ preferences, onChange, navigation }: FieldS
 }
 
 export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const tabLabels = fieldTabLabels(locale);
+  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
+  const stepLabels = fieldDeepTimeStepLabels(locale);
   const defaults = useMemo(() => defaultFieldPreferences().deferral, []);
   const { deferral } = preferences;
   const visibleTabs = preferences.nav.filter(row => row.visible).map(row => row.tab);
@@ -162,44 +172,44 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
   }
 
   return <div className="field-settings-subpage">
-    <SectionCard title="滞后提醒" icon={<Clock {...sectionIcon} />}
+    <SectionCard title="滞后提醒" displayTitle={t('setDeferralCardTitle')} icon={<Clock {...sectionIcon} />}
       badge={<span className="field-settings-status-pill" data-tone={deferral.enabled ? 'accent' : undefined}>
-        {deferral.enabled ? '已启用' : '已关闭'}
+        {deferral.enabled ? t('setStatusEnabled') : t('setStatusDisabled')}
       </span>}>
-      <PillToggle label="启用滞后" checked={deferral.enabled} onChange={enabled => update({ enabled })} />
+      <PillToggle label={t('setDeferralEnableLabel')} checked={deferral.enabled} onChange={enabled => update({ enabled })} />
       {deferral.enabled && <>
         <PillToggle
-          label="双滞后模式（一般 ＋ 签名）"
-          description="开启后可分别设置一般提醒与签名提醒；关闭时仍会自动接收队友发给自己的签名提醒。"
+          label={t('setDeferralDualLabel')}
+          description={t('setDeferralDualDesc')}
           checked={deferral.dualEnabled}
           onChange={dualEnabled => update({ dualEnabled })}
         />
-        <p className="field-settings-hint">也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。</p>
+        <p className="field-settings-hint">{locale === 'zh-CN' ? '也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。' : t('setDeferralLongPressHint')}</p>
         {deferralKinds.filter(kind => kind === 'general' || deferral.dualEnabled).map(kind =>
-          <SegmentedRow<FieldDeferralIcon> key={kind} label={deferralKindLabels[kind] + '图标'} value={deferral.icons[kind]}
-            options={['clock', 'pen']} labels={{ clock: '时钟', pen: '签名笔' }}
+          <SegmentedRow<FieldDeferralIcon> key={kind} label={t('setDeferralIconLabel', { kind: kindLabels[kind] })} value={deferral.icons[kind]}
+            options={['clock', 'pen']} labels={{ clock: t('setDeferralIconClock'), pen: t('setDeferralIconPen') }}
             onChange={icon => onChange(v => ({ ...v, deferral: { ...v.deferral, icons: { ...v.deferral.icons, [kind]: icon } } }))} />)}
         <SegmentedRow<FieldTab>
-          label="打开与退出滞后列表的按钮"
+          label={t('setDeferralTriggerTabLabel')}
           value={effectiveTriggerTab}
           options={visibleTabs}
-          labels={FIELD_TAB_LABELS}
+          labels={tabLabels}
           onChange={tab => update({ trigger: { tab, gesture: tab === 'map' ? 'hold' : deferral.trigger.gesture } })}
         />
         <SegmentedRow<'double' | 'hold'>
-          label="打开与退出方式"
+          label={t('setDeferralTriggerGestureLabel')}
           value={effectiveTriggerGesture}
           options={effectiveTriggerTab === 'map' ? ['hold'] : ['hold', 'double']}
-          labels={{ hold: '长按', double: '双击' }}
+          labels={{ hold: t('setDeferralGestureHold'), double: t('setDeferralGestureDouble') }}
           disabled={effectiveTriggerTab === 'map'}
           onChange={gesture => update({ trigger: { tab: effectiveTriggerTab, gesture } })}
         />
-        {effectiveTriggerTab === 'map' && <p className="field-settings-hint">地图标签页仅支持长按触发。</p>}
+        {effectiveTriggerTab === 'map' && <p className="field-settings-hint">{t('setDeferralMapHoldOnlyHint')}</p>}
         <SegmentedRow<string>
-          label="时间刻度"
+          label={t('setDeferralTimeStepLabel')}
           value={String(deferral.timeStep)}
           options={['5', '10', '15']}
-          labels={{ 5: timeStepLabels[5], 10: timeStepLabels[10], 15: timeStepLabels[15] }}
+          labels={{ 5: stepLabels[5], 10: stepLabels[10], 15: stepLabels[15] }}
           onChange={value => {
             const next = Number(value) as FieldTimeStep;
             update({ timeStep: next, defaultTime: alignFieldClock(deferral.defaultTime, next) });
@@ -208,26 +218,26 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
         <div className="field-settings-wheel-card">
           <div className="field-settings-wheel-col">
             <div className="field-settings-wheel-head">
-              <span className="field-settings-label">默认时间</span>
+              <span className="field-settings-label">{t('setDeferralDefaultTimeLabel')}</span>
               <span className="field-settings-status-pill" data-tone="accent">{deferral.defaultTime}</span>
             </div>
             <FieldTimeWheel value={deferral.defaultTime} step={deferral.timeStep} onChange={defaultTime => update({ defaultTime })} />
           </div>
           <div className="field-settings-wheel-col" data-single-wheel="">
             <div className="field-settings-wheel-head">
-              <span className="field-settings-label" aria-hidden="true">提前提醒</span>
+              <span className="field-settings-label" aria-hidden="true">{t('setDeferralLeadLabel')}</span>
               <span className="field-settings-status-pill">
-                {deferral.leadMinutes === 0 ? '准时' : `${deferral.leadMinutes} 分钟`}
+                {deferral.leadMinutes === 0 ? t('setDeferralLeadOnTime') : t('setDeferralStepMinutes', { minutes: deferral.leadMinutes })}
               </span>
             </div>
-            <Wheel label="提前提醒" items={FIELD_REMINDER_MINUTES.map(minute => minute === 0 ? '准时' : `${minute} 分钟`)}
+            <Wheel label={t('setDeferralLeadLabel')} items={FIELD_REMINDER_MINUTES.map(minute => minute === 0 ? t('setDeferralLeadOnTime') : t('setDeferralStepMinutes', { minutes: minute }))}
               index={FIELD_REMINDER_MINUTES.findIndex(minute => minute === deferral.leadMinutes)}
               onChange={index => update({ leadMinutes: FIELD_REMINDER_MINUTES[index] })} />
           </div>
         </div>
         <label className="field-settings-choice field-settings-reminder">
           <span className="field-settings-reminder-head">
-            <span>提醒文案</span>
+            <span>{t('setDeferralTemplateLabel')}</span>
             <small className="field-settings-reminder-count"
               data-near-limit={deferral.reminderTemplate.length >= REMINDER_MAX - 20 || undefined}>
               {deferral.reminderTemplate.length}/{REMINDER_MAX}
@@ -236,8 +246,8 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
           <textarea rows={2} maxLength={REMINDER_MAX} value={deferral.reminderTemplate}
             onChange={event => update({ reminderTemplate: event.currentTarget.value })} />
         </label>
-        <div className="field-settings-variables" role="group" aria-label="插入提醒变量">
-          {([['{booth}', '摊位'], ['{time}', '滞后时间'], ['{lead}', '提前分钟数']] as const).map(([variable, label]) =>
+        <div className="field-settings-variables" role="group" aria-label={t('setDeferralInsertVarAria')}>
+          {([['{booth}', t('setDeferralVarBooth')], ['{time}', t('setDeferralVarTime')], ['{lead}', t('setDeferralVarLead')]] as const).map(([variable, label]) =>
             <button type="button" key={variable} className="field-settings-variable"
               disabled={deferral.reminderTemplate.length + variable.length > REMINDER_MAX}
               onClick={() => update({ reminderTemplate: deferral.reminderTemplate + variable })}>
@@ -253,6 +263,7 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
 }
 
 export function MarkCommandsSubpage({ markCommands, markDraftScopeKey, onMarkDirtyChange, onMarkSavingChange, markExitGuardRef }: FieldSettingsProps) {
+  const { t } = useFieldDeepMessages();
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingNotice, setSavingNotice] = useState(false);
@@ -346,21 +357,21 @@ export function MarkCommandsSubpage({ markCommands, markDraftScopeKey, onMarkDir
   return <div ref={subpageRef} className="field-settings-subpage field-settings-mark-subpage">
     {savingNotice && saving && <div ref={warningRef} tabIndex={-1} className="field-settings-warning field-settings-warning-info" role="status">
       <LoaderCircle className="field-settings-warning-icon field-settings-warning-spin" size={18} aria-hidden="true" />
-      <span>正在保存快捷指令，请稍候完成后再离开…</span>
+      <span>{t('setMarkSavingNotice')}</span>
     </div>}
     {!saving && pendingExit && <div ref={warningRef} tabIndex={-1} className="field-settings-warning" role="alert">
       <TriangleAlert className="field-settings-warning-icon" size={18} aria-hidden="true" />
-      <span>{pendingExit.kind === 'back' ? '有未保存的指令修改，确定放弃并返回？'
-        : pendingExit.kind === 'close' ? '有未保存的指令修改，确定放弃并关闭？'
-        : '有未保存的指令修改，确定放弃并离开？'}</span>
+      <span>{pendingExit.kind === 'back' ? t('setMarkDiscardBackMsg')
+        : pendingExit.kind === 'close' ? t('setMarkDiscardCloseMsg')
+        : t('setMarkDiscardLeaveMsg')}</span>
       <div className="field-settings-warning-actions">
-        <button ref={continueButtonRef} type="button" className="secondary field-settings-warning-continue" onClick={continueEditing}>继续编辑</button>
+        <button ref={continueButtonRef} type="button" className="secondary field-settings-warning-continue" onClick={continueEditing}>{t('setMarkContinueEditBtn')}</button>
         <button type="button" className="field-settings-warning-discard" onClick={confirmDiscard}>
-          {pendingExit.kind === 'back' ? '放弃并返回' : pendingExit.kind === 'close' ? '放弃并关闭' : '放弃并离开'}
+          {pendingExit.kind === 'back' ? t('setMarkDiscardBackBtn') : pendingExit.kind === 'close' ? t('setMarkDiscardCloseBtn') : t('setMarkDiscardLeaveBtn')}
         </button>
       </div>
     </div>}
-    <SectionCard title="标记快捷指令" icon={<BookmarkCheck {...sectionIcon} />}>
+    <SectionCard title={t('markCmdSummaryTitle')} icon={<BookmarkCheck {...sectionIcon} />}>
       <FieldMarkCommandSettings controller={markCommands} embedded draftScopeKey={markDraftScopeKey}
         onDirtyChange={setDirty} onSavingChange={setSaving} />
     </SectionCard>

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import {
   loadMyPersonalEventNotes,
   type PersonalEventNote,
@@ -138,7 +140,7 @@ export function usePersonalNotesState({
       .catch(cause => {
         if (controller.signal.aborted) return;
         lastFailedOpenRef.current = { event, initialMode };
-        setNotesError(cause instanceof Error ? cause.message : '暂时无法载入个人备注，请稍后重试。');
+        setNotesError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('personalNotesLoadErr'));
       })
       .finally(() => {
         if (openControllerRef.current === controller) {

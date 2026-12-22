@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, ImagePlus, Link2, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { Button } from '../../ui/index.ts';
 import { TweetAiModelChips } from '../TweetAiModelChips.tsx';
 import { MAX_MANUAL_IMAGES, MANUAL_IMAGE_ACCEPT, type PanelOptions } from './autofill-model.ts';
@@ -10,6 +11,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
   session: TweetAiSession;
   recognition: TweetAiRecognition;
 }) {
+  const { t } = useTasksMessages();
   const { mode, scene, compact, disabled } = options;
   const {
     urlInputId, noteInputId, manualTextId, urlInputRef, manualFileInputRef,
@@ -29,11 +31,11 @@ export function TweetAiInputCard({ options, session, recognition }: {
     <div className="tweet-ai-input-card">
       <div className="tweet-ai-field">
         <div className="tweet-ai-field-head">
-          <label htmlFor={urlInputId}>推文 / 品书网页 / 图片直连</label>
+          <label htmlFor={urlInputId}>{t('aiInputUrlLabel')}</label>
           {detectedTweetUrl && (
             <span className="tweet-ai-url-ok">
               <CheckCircle2 size={12} aria-hidden="true" />
-              <span>{detectedTweetUrl.kind === 'tweet' ? '已识别推文' : '已识别网页链接'}</span>
+              <span>{t(detectedTweetUrl.kind === 'tweet' ? 'aiDetectedTweetBadge' : 'aiDetectedWebBadge')}</span>
             </span>
           )}
         </div>
@@ -47,7 +49,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
               className="tweet-ai-url-input"
               value={tweetUrlInput}
               disabled={disabled || parsing}
-              placeholder="粘贴 X 推文、Booth / Melonbooks / Pixiv / Circle.ms 网页或图片直连，或 Ctrl+V 粘贴品书图"
+              placeholder={t('aiInputUrlPlaceholder')}
               onChange={event => handleTweetUrlChange(event.currentTarget.value)}
               onKeyDown={handleUrlInputKeyDown}
             />
@@ -56,7 +58,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
                 <button
                   type="button"
                   className="tweet-ai-input-clear"
-                  aria-label="清空推文链接"
+                  aria-label={t('aiClearUrlAria')}
                   onClick={() => handleTweetUrlChange('')}
                 >
                   <X size={13} aria-hidden="true" />
@@ -65,8 +67,8 @@ export function TweetAiInputCard({ options, session, recognition }: {
               <button
                 type="button"
                 className="tweet-ai-url-upload-btn"
-                aria-label="上传品书图片"
-                title="上传品书图片（最多 4 张）"
+                aria-label={t('aiUploadCatalogAria')}
+                title={t('aiUploadCatalogMultiTitle')}
                 disabled={disabled || parsing || manualImages.length >= MAX_MANUAL_IMAGES}
                 onClick={() => manualFileInputRef.current?.click()}
               >
@@ -83,12 +85,8 @@ export function TweetAiInputCard({ options, session, recognition }: {
             type="button"
             className="tweet-ai-manual-plus-btn"
             data-open={manualSectionOpen ? '' : undefined}
-            aria-label={manualSectionOpen
-              ? '收起粘贴推文文字与品书截图'
-              : '粘贴推文文字 / 上传品书截图（最多 4 张）'}
-            title={manualSectionOpen
-              ? '收起手动推文文字与品书截图'
-              : '粘贴推文文字 / 上传品书截图（最多 4 张）'}
+            aria-label={t(manualSectionOpen ? 'aiToggleManualCollapse' : 'aiToggleManualExpand')}
+            title={t(manualSectionOpen ? 'aiToggleManualCollapseTitle' : 'aiToggleManualExpand')}
             aria-expanded={manualSectionOpen}
             disabled={disabled || parsing}
             onClick={() => setManualSectionOpen(prev => !prev)}
@@ -104,8 +102,8 @@ export function TweetAiInputCard({ options, session, recognition }: {
       {mode !== 'booth_metadata_only' && (
         <div className="tweet-ai-field">
           <div className="tweet-ai-field-head">
-            <label htmlFor={noteInputId}>购买附文（可选）</label>
-            <span className="tweet-ai-field-meta">自动勾选对应商品与数量，不写入共享缓存</span>
+            <label htmlFor={noteInputId}>{t('aiBuyerNoteLabel')}</label>
+            <span className="tweet-ai-field-meta">{t('aiBuyerNoteHint')}</span>
           </div>
           <input
             id={noteInputId}
@@ -113,7 +111,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
             value={userPurchaseNote}
             maxLength={2000}
             disabled={disabled || parsing}
-            placeholder="例：想买 800 日元钥匙扣 2 个、右下角新刊套装 1 份"
+            placeholder={t('aiBuyerNotePlaceholder')}
             onChange={event => {
               setUserPurchaseNote(event.currentTarget.value);
               setParseError(null);
@@ -146,13 +144,13 @@ export function TweetAiInputCard({ options, session, recognition }: {
         <div className="tweet-ai-url-image-preview">
           <ul className="tweet-ai-image-strip">
             {manualImages.map((item, idx) => (
-              <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || `品书图 ${idx + 1}`}>
-                <img src={item.previewUrl} alt={item.file.name || `上传图 ${idx + 1}`} />
-                <span className="tweet-ai-image-badge">图 {idx + 1}</span>
+              <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || t('aiCatalogImageIndexed', { index: idx + 1 })}>
+                <img src={item.previewUrl} alt={item.file.name || t('aiUploadedImageIndexed', { index: idx + 1 })} />
+                <span className="tweet-ai-image-badge">{t('aiCropImageShort', { index: idx + 1 })}</span>
                 <button
                   type="button"
                   className="tweet-ai-image-remove"
-                  aria-label={`移除上传图 ${idx + 1}`}
+                  aria-label={t('aiRemoveUploadAria', { index: idx + 1 })}
                   disabled={disabled || parsing}
                   onClick={() => removeManualImage(item.id)}
                 >
@@ -199,7 +197,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
           }}
         >
           <div className="tweet-ai-field">
-            <label htmlFor={manualTextId}>粘贴推文文字（锁推／无链接时可用）</label>
+            <label htmlFor={manualTextId}>{t('aiManualTextLabel')}</label>
             <div
               className="tweet-ai-manual-text-input"
               data-drag-over={manualDragOver ? '' : undefined}
@@ -218,7 +216,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
                 value={manualText}
                 maxLength={8000}
                 disabled={disabled || parsing}
-                placeholder={`粘贴推文正文、日/展厅/摊位号与商品价格列表，或直接粘贴／拖入品书图（最多 ${MAX_MANUAL_IMAGES} 张）`}
+                placeholder={t('aiManualTextPlaceholder', { max: MAX_MANUAL_IMAGES })}
                 onChange={event => {
                   setManualText(event.currentTarget.value);
                   setParseError(null);
@@ -228,8 +226,8 @@ export function TweetAiInputCard({ options, session, recognition }: {
                 type="button"
                 className="tweet-ai-manual-upload-btn"
                 disabled={disabled || parsing || manualImages.length >= MAX_MANUAL_IMAGES}
-                title={`上传品书图片（${manualImages.length}/${MAX_MANUAL_IMAGES}）`}
-                aria-label={`上传品书图片（${manualImages.length}/${MAX_MANUAL_IMAGES}）`}
+                title={t('aiUploadCatalogCounter', { count: manualImages.length, max: MAX_MANUAL_IMAGES })}
+                aria-label={t('aiUploadCatalogCounter', { count: manualImages.length, max: MAX_MANUAL_IMAGES })}
                 onClick={() => manualFileInputRef.current?.click()}
               >
                 <ImagePlus size={15} aria-hidden="true" />
@@ -245,13 +243,13 @@ export function TweetAiInputCard({ options, session, recognition }: {
               {manualImages.length > 0 && (
                 <ul className="tweet-ai-image-strip">
                   {manualImages.map((item, idx) => (
-                    <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || `品书图 ${idx + 1}`}>
-                      <img src={item.previewUrl} alt={item.file.name || `上传图 ${idx + 1}`} />
-                      <span className="tweet-ai-image-badge">图 {idx + 1}</span>
+                    <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || t('aiCatalogImageIndexed', { index: idx + 1 })}>
+                      <img src={item.previewUrl} alt={item.file.name || t('aiUploadedImageIndexed', { index: idx + 1 })} />
+                      <span className="tweet-ai-image-badge">{t('aiCropImageShort', { index: idx + 1 })}</span>
                       <button
                         type="button"
                         className="tweet-ai-image-remove"
-                        aria-label={`移除上传图 ${idx + 1}`}
+                        aria-label={t('aiRemoveUploadAria', { index: idx + 1 })}
                         disabled={disabled || parsing}
                         onClick={() => removeManualImage(item.id)}
                       >
@@ -290,7 +288,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
               scene={scene}
               onClick={handleCancelParse}
             >
-              取消
+              {t('commonCancel')}
             </Button>
           )}
           <Button
@@ -304,12 +302,12 @@ export function TweetAiInputCard({ options, session, recognition }: {
             {!parsing && ((parseMeta || confirmModalSeed) ? <RefreshCw size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />)}
             <span>
               {parsing
-                ? '正在识别…'
+                ? t('aiRecognizingBtn')
                 : scrapeFallbackActive
-                  ? '用粘贴内容重新解析'
+                  ? t('aiReparseManualBtn')
                   : (parseMeta || confirmModalSeed)
-                    ? '重新识别'
-                    : '开始识别'}
+                    ? t('aiReRecognizeBtn')
+                    : t('aiStartRecognizeBtn')}
             </span>
           </Button>
         </div>

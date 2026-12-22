@@ -14,6 +14,7 @@ import { useTweetAiRecognition } from './tweet-ai/useTweetAiRecognition.ts';
 import { useTweetAiConfirmation } from './tweet-ai/useTweetAiConfirmation.ts';
 import { TweetAiInputCard } from './tweet-ai/TweetAiInputCard.tsx';
 import { TweetAiInlineConfirmation } from './tweet-ai/TweetAiInlineConfirmation.tsx';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './tweet-ai-autofill.css';
 
 export function TweetAiHeaderTrigger({
@@ -24,6 +25,7 @@ export function TweetAiHeaderTrigger({
   className,
   onClick,
 }: TweetAiHeaderTriggerProps): ReactElement {
+  const { t } = useTasksMessages();
   const isExpressive = scene === 'expressive';
   const composedClassName = `tweet-ai-header-trigger${className ? ` ${className}` : ''}`;
   return (
@@ -35,8 +37,8 @@ export function TweetAiHeaderTrigger({
       data-expanded={expanded ? '' : undefined}
       data-has-draft={hasDraft && !expanded ? '' : undefined}
       data-no-swipe=""
-      aria-label="AI 推文与品书填单"
-      title={expanded ? '收起 AI 推文与品书填单' : 'AI 推文与品书填单'}
+      aria-label={t('aiPanelTitle')}
+      title={t(expanded ? 'aiPanelCollapseTitle' : 'aiPanelTitle')}
       aria-expanded={expanded}
       aria-pressed={expanded}
       disabled={disabled}
@@ -58,6 +60,7 @@ export function TweetUrlQuickTrigger({
   onTrigger,
   onDismiss,
 }: TweetUrlQuickTriggerProps): ReactElement | null {
+  const { t } = useTasksMessages();
   const detected = useMemo(() => detectPublicAutofillUrlInText(tweetUrl), [tweetUrl]);
   if (!detected) return null;
 
@@ -75,14 +78,14 @@ export function TweetUrlQuickTrigger({
         onClick={() => onTrigger(detected.canonicalUrl)}
       >
         <Sparkles size={14} aria-hidden="true" />
-        <span>{detected.kind === 'tweet' ? '解析推文与品书填单' : '解析网页品书填单'}</span>
+        <span>{t(detected.kind === 'tweet' ? 'aiBannerParseTweet' : 'aiBannerParseWeb')}</span>
       </button>
       {onDismiss && (
         <button
           type="button"
           className="tweet-ai-quick-trigger-dismiss"
-          aria-label="忽略链接识别提示"
-          title="忽略"
+          aria-label={t('aiBannerIgnoreAria')}
+          title={t('aiBannerIgnore')}
           disabled={disabled}
           onClick={onDismiss}
         >
@@ -94,6 +97,7 @@ export function TweetUrlQuickTrigger({
 }
 
 export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: TweetAiAutofillPanelProps): ReactElement | null {
+  const { locale, t } = useTasksMessages();
   const options = resolvePanelOptions({ ...props, confirmInModal });
   const session = useTweetAiSession(options);
   const recognition = useTweetAiRecognition(options, session);
@@ -167,7 +171,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
     return null;
   }
 
-  const quotaText = formatQuotaText(activeQuota);
+  const quotaText = formatQuotaText(activeQuota, locale);
   const pasteHandlers = imageInputEvents(addManualImageFiles, disabled || parsing);
 
   const bodyVisible = expanded || hideHeader;
@@ -176,7 +180,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
     <section
       ref={panelRef}
       className={`tweet-ai-panel${bodyVisible ? ' tweet-ai-panel--expanded' : ' tweet-ai-panel--collapsed'}${hideHeader ? ' tweet-ai-panel--frameless' : ''}`}
-      aria-label="AI 推文与品书识别填单"
+      aria-label={t('aiPanelRegionAria')}
       data-ui-root=""
       data-ui-scene={scene}
       data-compact={compact ? '' : undefined}
@@ -196,17 +200,17 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
           </span>
           <span className="tweet-ai-panel-heading-text">
             <span className="tweet-ai-panel-title-row">
-              <strong>AI 推文与品书填单</strong>
+              <strong>{t('aiPanelTitle')}</strong>
               {quotaText && expanded && (
                 <span className="tweet-ai-quota-pill ui-num">{quotaText}</span>
               )}
               {hasDraft && !expanded && (
-                <span className="tweet-ai-ready-pill">已有识别草稿</span>
+                <span className="tweet-ai-ready-pill">{t('aiHasDraftBadge')}</span>
               )}
             </span>
             {!expanded && (
               <span className="tweet-ai-panel-subtitle">
-                粘贴推文、Booth / Melonbooks / Pixiv / Circle.ms 网页或图片直连与截图，自动识别摊位与商品清单
+                {t('aiPanelSubtitle')}
               </span>
             )}
           </span>
@@ -219,8 +223,8 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
           <button
             type="button"
             className="tweet-ai-icon-btn"
-            aria-label="关闭 AI 填单面板"
-            title="关闭"
+            aria-label={t('aiClosePanelAria')}
+            title={t('commonClose')}
             onClick={() => {
               setExpandedState(false);
               onClose();
@@ -237,7 +241,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
           {loadingCapabilities && !effectiveCapabilities && (
             <div className="tweet-ai-status-banner tweet-ai-status-banner--info" role="status">
               <span className="tweet-ai-spinner" aria-hidden="true" />
-              <span>正在检查 AI 解析可用模型与配额…</span>
+              <span>{t('aiLoadingConfig')}</span>
             </div>
           )}
 
@@ -254,7 +258,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
                   setCapabilitiesRetryCount(count => count + 1);
                 }}
               >
-                重试
+                {t('commonRetry')}
               </button>
             </div>
           )}
@@ -262,7 +266,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
           {effectiveCapabilities && !effectiveCapabilities.enabled && (
             <div className="tweet-ai-status-banner tweet-ai-status-banner--warn" role="status">
               <Info size={15} aria-hidden="true" />
-              <span>{mapDenyReasonMessage(effectiveCapabilities.denyReason)}</span>
+              <span>{mapDenyReasonMessage(effectiveCapabilities.denyReason, locale)}</span>
             </div>
           )}
 
@@ -276,7 +280,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
                     <CheckCircle2 size={14} />
                   </span>
                   <span className="tweet-ai-draft-reopen-text">
-                    已识别完成 · 草稿已保留，重新打开无需再次消耗额度
+                    {t('aiDraftReadyBanner')}
                   </span>
                   <div className="tweet-ai-draft-reopen-actions">
                     <Button
@@ -286,7 +290,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
                       disabled={disabled}
                       onClick={() => setConfirmModalOpen(true)}
                     >
-                      查看识别草稿
+                      {t('aiViewDraftBtn')}
                     </Button>
                     <button
                       type="button"
@@ -297,7 +301,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
                         setConfirmModalSeed(null);
                       }}
                     >
-                      清空草稿
+                      {t('aiClearDraftBtn')}
                     </button>
                   </div>
                 </div>

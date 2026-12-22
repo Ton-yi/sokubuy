@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { useMobileSheetHost } from './MobileBottomSheet.tsx';
 import { Check, Plus } from 'lucide-react';
 import { normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
-import { BOOTH_URL_INVALID_MESSAGE, evaluateBoothUrlDraft } from '../lib/task-booth-shared.ts';
+import { evaluateBoothUrlDraft } from '../lib/task-booth-shared.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
@@ -83,6 +83,7 @@ import { MultiCustomerBoothSummary } from './task-entry/MultiCustomerBoothSummar
 import { MultiCustomerFocusBar } from './task-entry/MultiCustomerFocusBar.tsx';
 import { MultiCustomerProductCard } from './task-entry/MultiCustomerProductCard.tsx';
 import { TaskEntryHeader } from './task-entry/TaskEntryHeader.tsx';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './task-entry.css';
 
 type Props = {
@@ -124,10 +125,10 @@ type SubmitTarget = 'close' | TaskEntryContinueMode;
 
 const maxImages = 10;
 const savedBannerMs = 4000;
-const continueButtons: readonly { mode: TaskEntryContinueMode; label: string; hint: string }[] = [
-  { mode: 'same_booth', label: '同摊继续', hint: '添加后保留摊位，换下一位客户' },
-  { mode: 'same_customer', label: '同客继续', hint: '添加后保留客户，换下一个摊位' },
-];
+const continueButtons = [
+  { mode: 'same_booth', labelKey: 'teKeepBooth', hintKey: 'teKeepBoothHint' },
+  { mode: 'same_customer', labelKey: 'teKeepCustomer', hintKey: 'teKeepCustomerHint' },
+] as const satisfies readonly { mode: TaskEntryContinueMode; labelKey: 'teKeepBooth' | 'teKeepCustomer'; hintKey: 'teKeepBoothHint' | 'teKeepCustomerHint' }[];
 
 function detectMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -154,6 +155,7 @@ export default function TaskEntryPanel({
   initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, initialCustomer, initialCustomerId, entrySource,
   initialAiPrefill, lockedDays, onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied, onEnsureDayLoaded,
 }: Props) {
+  const { t } = useTasksMessages();
   const initialLocation = initialBoothId ? catalogLookupIndex(catalog).byId.get(initialBoothId) : undefined;
   const firstHall = initialLocation?.hall ?? catalog.halls.find(hall => hall.id === initialHallId
     && (initialDay === undefined || hall.day === initialDay));
@@ -353,10 +355,10 @@ export default function TaskEntryPanel({
       if (!showSourceTag) return { key: name, label: name };
       const source = classifyCustomerCandidateSource(name, teamCustomerKeys, normalizedEventCounts);
       return source === 'event'
-        ? { key: name, label: name, tag: '本活动', tagTone: 'event' as const }
-        : { key: name, label: name, tag: '团队常用', tagTone: 'team' as const };
+        ? { key: name, label: name, tag: t('teCustomerGroupEvent'), tagTone: 'event' as const }
+        : { key: name, label: name, tag: t('teCustomerGroupTeam'), tagTone: 'team' as const };
     });
-  }, [customers, teamCustomerKeys, normalizedEventCounts]);
+  }, [customers, teamCustomerKeys, normalizedEventCounts, t]);
   const quickCustomers = useMemo(() => {
     const chipPool = sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), chipAnchorCustomer, catalog.teamCustomers);
     const filteredPool = multiCustomer ? filterAvailableCustomerCandidates(chipPool, entryState.customers, focusedCustomer.id) : chipPool;
@@ -379,7 +381,7 @@ export default function TaskEntryPanel({
   const supportsBoothInfoUrl = Boolean(booth && Object.hasOwn(booth, 'boothInfoUrl'));
   const currentBoothInfoUrl = boothUrlDraft ? (boothUrlDraft.invalid ? null : boothUrlDraft.value) : existingBoothInfoUrl;
   const currentBoothUrlRaw = boothUrlDraft ? boothUrlDraft.raw : (existingBoothInfoUrl ?? '');
-  const currentBoothUrlError = boothUrlDraft?.invalid ? BOOTH_URL_INVALID_MESSAGE : null;
+  const currentBoothUrlError = boothUrlDraft?.invalid ? t('burlInvalidUrl') : null;
   const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && !boothUrlDraft.invalid && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
@@ -505,20 +507,20 @@ export default function TaskEntryPanel({
       targetCatalogUploadCount = resolved.existingCatalogUploadCount;
       targetSupportsUrl = resolved.supportsBoothInfoUrl;
     } else if (resolved.lockedDayBlocked) {
-      notices.push('AI 识别到的活动日已结算，未能自动切换日期，请手动选择可用日期与摊位。');
+      notices.push(t('teAiDaySettledWarn'));
     } else if (resolved.hallId) {
       setDay(resolved.day);
       setHallId(resolved.hallId);
       boothField.reset(resolved.boothCode ?? '');
-      if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，未在当前地图中匹配，请手动核对摊位号。`);
+      if (payload.boothCode) notices.push(t('teAiBoothUnmatchedMap', { code: payload.boothCode }));
     } else if (resolved.day !== null && catalog.days.includes(resolved.day)) {
       setDay(resolved.day);
       const availableHalls = catalog.halls.filter(current => current.day === resolved.day);
       setHallId(availableHalls.length === 1 ? availableHalls[0].id : '');
       boothField.reset();
-      if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动选择展厅与摊位。`);
+      if (payload.boothCode) notices.push(t('teAiBoothSelectHall', { code: payload.boothCode }));
     } else {
-      if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，未在可用展厅地图中匹配，请手动核对位置。`);
+      if (payload.boothCode) notices.push(t('teAiBoothUnmatchedHalls', { code: payload.boothCode }));
       if (booth && !boothLocationError && boothNoteKey) {
         targetKey = boothNoteKey;
         targetExistingName = existingBoothName;
@@ -599,14 +601,14 @@ export default function TaskEntryPanel({
         }
       }
       if (truncatedCount > 0) {
-        notices.push(`单次最多录入 ${MAX_SHARED_PRODUCTS} 项商品，已带入前 ${nextState.products.length} 项。`);
+        notices.push(t('teAiMaxProductsTrimmed', { max: MAX_SHARED_PRODUCTS, count: nextState.products.length }));
       }
       const targetFocusId = nextState.focusedCustomerId;
       const mergedNote = mergePurchaseLimitsIntoOrderNote(getFocusedCustomer(nextState).orderNote, payload.products);
       setEntryState(updateCustomerSlot(nextState, targetFocusId, { orderNote: mergedNote }));
     }
 
-    setAiNotice(notices.length ? notices.join(' ') : '已将 AI 识别结果填入表单草稿，请核对后点击「添加任务」。');
+    setAiNotice(notices.length ? notices.join(' ') : t('teAiFilledDraftNotice'));
   }
 
   useEffect(() => {
@@ -633,7 +635,7 @@ export default function TaskEntryPanel({
 
   function triggerUrlFeedback() {
     setUrlPulseKey(previous => previous + 1);
-    setUrlAnnouncement('已自动识别并收纳摊位链接');
+    setUrlAnnouncement(t('teBoothUrlAutoCaptured'));
     if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
     urlToastTimer.current = window.setTimeout(() => { setUrlAnnouncement(''); urlToastTimer.current = undefined; }, 3200);
   }
@@ -748,11 +750,11 @@ export default function TaskEntryPanel({
   ) {
     if (!files.length || request.current) return;
     if (existing + current.length + files.length > maxImages) {
-      setError(`每处最多可保存 ${maxImages} 张图片。`);
+      setError(t('teMaxImagesLimit', { max: maxImages }));
       return;
     }
     try { files.forEach(checkDemandImageInput); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '请选择有效的图片文件。'); return; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('teInvalidImageFile')); return; }
     files.forEach(file => { void precompressDemandImage(file, precompress); });
     setError('');
     update([...current, ...files.map(file => ({ id: allocateId(), file }))]);
@@ -784,13 +786,13 @@ export default function TaskEntryPanel({
     if (keepOpen) setLastContinueMode(mode);
     setError('');
     setAiNotice('');
-    if (!booth || !boothNoteKey) { setError('请选择所选展厅地图上的摊位。'); return; }
-    if (nameChangeUnconfirmed) { setError('请先确认更新社团名。'); return; }
+    if (!booth || !boothNoteKey) { setError(t('teSelectBoothRequired')); return; }
+    if (nameChangeUnconfirmed) { setError(t('teConfirmCircleRenameRequired')); return; }
     if (currentBoothUrlError) { setUrlExpanded(true); setError(currentBoothUrlError); return; }
-    if (!multiCustomer && !customer.trim()) { setError('请填写客户名。'); return; }
-    if (noteConflict) { setError('摊位资料有更新，请核对后继续。'); return; }
+    if (!multiCustomer && !customer.trim()) { setError(t('teCustomerNameRequired')); return; }
+    if (noteConflict) { setError(t('teBoothUpdatedCheck')); return; }
     if (boothUploadCount + (boothDraft?.catalogImages.length ?? 0) > maxImages) {
-      setError(`品书图最多可保存 ${maxImages} 张，请移除多余的待上传图片。`);
+      setError(t('teCatalogImagesOverLimit', { max: maxImages }));
       return;
     }
     const savedBoothCode = joinedMatch?.code ?? booth.code;
@@ -819,7 +821,7 @@ export default function TaskEntryPanel({
         const built = buildMultiCustomerDraftCustomers(entryState, { requireTaskProducts, priorityMode });
         savedCustomer = focusedCustomer.customerName.trim() || built.customers[0]!.customerName;
         savedPinnedId = activePinnedCustomerId;
-        bannerText = `${savedBoothCode} · ${built.customers.length} 位客户 · ${built.totalTaskCount} 条任务`;
+        bannerText = t('teSavedMultiSummary', { code: savedBoothCode, customers: built.customers.length, tasks: built.totalTaskCount });
         payloadDraft = {
           ...sharedBoothFields,
           customerName: pickCatalogImpactCustomerName(built.customers, catalog.customers),
@@ -832,18 +834,22 @@ export default function TaskEntryPanel({
         savedPinnedId = activePinnedCustomerId;
         const items: TaskEntryDraft['items'] = enteredProducts.map((product, index) => {
           const name = product.name.trim();
-          if (!name) throw new Error(`请填写第 ${index + 1} 项商品的名称。`);
+          if (!name) throw new Error(t('teProductNameRequiredAt', { index: index + 1 }));
           return {
-            name, referenceUnitPriceMinor: taskEntryAmount(product.price, `第 ${index + 1} 项商品的参考单价`, 0),
-            quantity: taskEntryAmount(product.quantity, `第 ${index + 1} 项商品的需求数量`, 1, 1_000_000)!,
-            maxUnitPriceMinor: taskEntryAmount(product.cap, `第 ${index + 1} 项商品的单价上限`, 0),
+            name, referenceUnitPriceMinor: taskEntryAmount(product.price, t('teProductRefPriceField', { index: index + 1 }), 0),
+            quantity: taskEntryAmount(product.quantity, t('teProductQtyField', { index: index + 1 }), 1, 1_000_000)!,
+            maxUnitPriceMinor: taskEntryAmount(product.cap, t('teProductMaxPriceField', { index: index + 1 }), 0),
             productImagesHd: product.productImagesHd, productImages: product.productImages.map(image => image.file),
           };
         });
         if (productless) {
           items.push({ name: '', quantity: 1, referenceUnitPriceMinor: null, maxUnitPriceMinor: null, productImages: [] });
         }
-        bannerText = `${savedBoothCode} · ${savedCustomer} · ${productless ? '纯摊位任务' : items.length + ' 项商品'}`;
+        bannerText = t('teSavedSingleSummary', {
+          code: savedBoothCode,
+          customer: savedCustomer,
+          detail: productless ? t('commonPureBoothTask') : t('teSavedItemsCount', { count: items.length }),
+        });
         payloadDraft = {
           ...sharedBoothFields,
           ...(savedPinnedId ? { customerId: savedPinnedId } : {}),
@@ -903,7 +909,7 @@ export default function TaskEntryPanel({
       const focusTarget = resolvePostContinueFocus(mode);
       requestAnimationFrame(() => (focusTarget === 'booth' ? boothInputRef : customerInputRef).current?.focus());
     } catch (cause) {
-      if (!lifetime.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存任务。');
+      if (!lifetime.signal.aborted) setError(cause instanceof Error ? cause.message : t('teSaveTaskError'));
     } finally {
       request.current = undefined;
       if (!lifetime.signal.aborted) { setBusy(false); setSubmittingTarget(null); }
@@ -965,8 +971,8 @@ export default function TaskEntryPanel({
     <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={busy || !catalog.canAdd}
       scene={mobileSheet.scene} onClick={() => setAiExpanded(prev => !prev)} />
   );
-  const submitLabel = busy && submittingTarget === 'close' ? '正在添加…'
-    : multiCustomer ? `添加 ${entryState.customers.length} 位客户任务` : '添加任务';
+  const submitLabel = busy && submittingTarget === 'close' ? t('teAddingTasks')
+    : multiCustomer ? t('teAddMultiCustomerBtn', { count: entryState.customers.length }) : t('tmAddTask');
 
   return <div className="task-entry-shell">
     {mobileSheet.actionSlot && createPortal(aiTrigger, mobileSheet.actionSlot)}
@@ -980,7 +986,7 @@ export default function TaskEntryPanel({
         client={scope?.client ?? null} scope={aiScope} initialTweetUrl={aiInitialUrl} autoOpenKey={aiAutoOpenKey}
         expanded={aiExpanded} onExpandedChange={setAiExpanded} hideCollapsedBar onDraftStateChange={setAiHasDraft}
         boothContext={aiBoothContext} allowCatalogImageUpload={catalog.canAdd}
-        confirmInModal={!mobileSheet.inSheet} confirmLabel={!mobileSheet.inSheet ? '确认并填入表单' : undefined}
+        confirmInModal={!mobileSheet.inSheet} confirmLabel={!mobileSheet.inSheet ? t('tmAiConfirmFill') : undefined}
         scene={mobileSheet.scene} compact disabled={busy || !catalog.canAdd}
         onApply={payload => { applyAiPayload(payload); onAiApplied?.(); }}
       />
@@ -989,20 +995,20 @@ export default function TaskEntryPanel({
     <form ref={form} className="task-entry" noValidate onSubmit={submit} onKeyDown={handleFormKeyDown}>
       {/* Use <div> instead of <fieldset> so Chromium's LayoutNGFieldset never collapses nested inline-size containers on DOM updates. */}
       <div className="task-entry-fields" aria-disabled={fieldsDisabled || undefined}>
-        {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
+        {locked && <p className="task-entry-hint" role="status">{t('teDaySettledHint')}</p>}
         {singleHall
-          ? <div className="task-entry-single-hall-bar" title={`展厅：${singleHallLabel}`}>
-            <span className="task-entry-single-hall-bar__label">展厅</span>
+          ? <div className="task-entry-single-hall-bar" title={t('teSingleHallAria', { label: singleHallLabel })}>
+            <span className="task-entry-single-hall-bar__label">{t('teHallLabel')}</span>
             <span className="task-entry-single-hall-bar__value">{singleHallLabel}</span>
           </div>
-          : <label className="task-entry-hall-field">展厅<select ref={hallSelectRef} value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={fieldsDisabled || !halls.length || locked}>
-            <option value="">{halls.length ? '选择展厅' : '暂无已套用地图'}</option>
+          : <label className="task-entry-hall-field">{t('teHallLabel')}<select ref={hallSelectRef} value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={fieldsDisabled || !halls.length || locked}>
+            <option value="">{halls.length ? t('teSelectHall') : t('teNoAppliedMap')}</option>
             {halls.map(current => <option key={current.id} value={current.id}>{current.venueName ? `${current.venueName} · ${current.name}` : current.name}</option>)}
           </select></label>}
         <BoothCircleLinkField
           boothValid={boothValid}
           boothSlot={<TaskBoothInput field={boothField} inputRef={boothInputRef} disabled={fieldsDisabled || !hall || locked}
-            placeholder={hall?.boothsLoaded === false ? '正在加载当天摊位列表…' : undefined} hideCircleNamePreview hideNameConfirm
+            placeholder={hall?.boothsLoaded === false ? t('teLoadingDayBooths') : undefined} hideCircleNamePreview hideNameConfirm
             onChange={() => { setPendingAiCircleName(null); setError(''); }} />}
           circleId={circleId} circleNameValue={boothField.circleNameValue} existingBoothName={existingBoothName ?? null}
           boothName={boothName} nameChangeUnconfirmed={nameChangeUnconfirmed} boothNameError={boothNameError}
@@ -1023,12 +1029,12 @@ export default function TaskEntryPanel({
           onUse={applyCandidate} />}
         <BoothSharedNoteDrawer
           scope={scope?.client ? { client: scope.client, teamId: scope.teamId, eventId: scope.eventId, userId: scope.userId } : null}
-          boothValid={boothValid} unselectedHint="选摊位后可查看或补充同摊备注与品书图" editable={boothValid && !unavailable}
+          boothValid={boothValid} unselectedHint={t('tePickBoothForNoteHint')} editable={boothValid && !unavailable}
           canRemoveExisting={key => existingCatalogImagePaths.includes(key)}
           onRemoveExistingImage={key => updateBoothDraft({ existingCatalogImagePaths: existingCatalogImagePaths.filter(path => path !== key) })}
           disabled={busy || !catalog.canAdd || locked} noteId={notesId} noteText={boothNoteText}
           onNoteTextChange={text => updateBoothDraft({ text })}
-          existingImages={[...catalogImages, ...existingCatalogImagePaths.map(path => ({ path, url: '', alt: '已引用品书图' }))]}
+          existingImages={[...catalogImages, ...existingCatalogImagePaths.map(path => ({ path, url: '', alt: t('teReferencedCatalogImage') }))]}
           pendingImages={pendingCatalogImages} onAddImages={addCatalogImages}
           onRemovePendingImage={id => updateBoothDraft({ catalogImages: boothDraft?.catalogImages.filter(image => image.id !== id) ?? [] })}
           catalogImagesHd={boothDraft?.catalogImagesHd ?? true}
@@ -1039,11 +1045,11 @@ export default function TaskEntryPanel({
           }}
           expanded={boothNoteExpanded} onExpandedChange={setBoothNoteExpanded} lockExpanded={noteConflict}
           conflictSlot={noteConflict ? <div className="task-entry-note-conflict" role="status">
-            <strong>摊位资料有更新</strong>
-            <p>{boothNote?.text || '当前共享备注为空。'}</p>
+            <strong>{t('teBoothUpdatedTitle')}</strong>
+            <p>{boothNote?.text || t('teSharedNoteEmpty')}</p>
             <div>
-              <button type="button" className="secondary" onClick={() => reconcileNote(true)}>保留我的备注</button>
-              <button type="button" className="secondary" onClick={() => reconcileNote(false)}>采用最新备注</button>
+              <button type="button" className="secondary" onClick={() => reconcileNote(true)}>{t('teKeepMyNote')}</button>
+              <button type="button" className="secondary" onClick={() => reconcileNote(false)}>{t('teAdoptLatestNote')}</button>
             </div>
           </div> : null}
           scene={mobileSheet.scene}
@@ -1064,37 +1070,37 @@ export default function TaskEntryPanel({
           <div className="task-demand-pair-scope">
             <div className="task-demand-pair" data-priority-mode={priorityMode}>
               <TaskEntryCombobox
-                label="客户"
+                label={t('teCustomerLabel')}
                 labelEnd={!multiCustomer ? (
                   <button
                     type="button"
                     className="task-entry-customer-add-btn"
-                    aria-label="添加客户"
-                    title="同摊添加多位客户"
+                    aria-label={t('teAddCustomerBtn')}
+                    title={t('teAddMultiCustomerTitle')}
                     disabled={fieldsDisabled || locked || entryState.customers.length >= MAX_MULTI_CUSTOMERS}
                     onClick={handleAddCustomer}
                   >
                     <Plus size={12} aria-hidden="true" />
-                    <span>添加客户</span>
+                    <span>{t('teAddCustomerBtn')}</span>
                   </button>
                 ) : undefined}
                 value={customer}
                 maxLength={activePinnedCustomerId ? 218 : 200}
-                placeholder="输入或选择客户名"
+                placeholder={t('teCustomerInputPlaceholder')}
                 disabled={fieldsDisabled || locked}
                 inputRef={customerInputRef}
                 suggestions={customerSuggestionOptions}
-                emptyText="输入客户名可新增"
-                newValueHint={customer.trim() && !activePinnedCustomerId && !rankedCustomers.some(name => customerNameKey(name) === customerNameKey(customer)) ? `保存时添加「${customer.trim()}」（仅本活动）` : undefined}
+                emptyText={t('teCustomerInputHint')}
+                newValueHint={customer.trim() && !activePinnedCustomerId && !rankedCustomers.some(name => customerNameKey(name) === customerNameKey(customer)) ? t('teCustomerNewOnSave', { name: customer.trim() }) : undefined}
                 onChange={setFocusedCustomerName}
                 onChoose={option => { setFocusedCustomerName(option.label); rememberCustomer(option.label); }}
               />
-              {quickCustomers.length > 0 && !customerSearching && <div className="task-entry-customer-chips task-demand-pair__full" role="group" aria-label="常用客户">
+              {quickCustomers.length > 0 && !customerSearching && <div className="task-entry-customer-chips task-demand-pair__full" role="group" aria-label={t('teCommonCustomersAria')}>
                 {quickCustomers.map(name => {
                   const selected = customerNameKey(name) === customerKey;
                   const isTeamPreset = teamCustomerKeys.has(customerNameKey(name));
                   const chipTitle = teamCustomerKeys.size > 0
-                    ? `${name}（${isTeamPreset ? '团队常用客户' : '本活动客户'}）`
+                    ? t('teCustomerOptionAria', { name, source: isTeamPreset ? t('teCustomerSourceTeam') : t('teCustomerSourceEvent') })
                     : name;
                   return <button key={name} type="button" className="task-entry-customer-chip" data-selected={selected ? '' : undefined}
                     data-source={isTeamPreset ? 'team' : undefined}
@@ -1114,8 +1120,8 @@ export default function TaskEntryPanel({
           </div>
         </div>
         <div className="task-entry-products">
-          {productless && <p className="field-notice">纯摊位任务 · 可直接保存，也可以填写商品明细。</p>}
-          {focusedCustomerProductless && <p className="field-notice">当前客户未勾选商品 · 将保存为纯摊位任务，或勾选上方商品。</p>}
+          {productless && <p className="field-notice">{t('tePureBoothHint')}</p>}
+          {focusedCustomerProductless && <p className="field-notice">{t('teUncheckedPureBoothHint')}</p>}
           {products.map((product, index) => {
             const sel = focusedCustomer.selections[product.id];
             const checked = !multiCustomer || Boolean(sel?.checked);
@@ -1171,32 +1177,32 @@ export default function TaskEntryPanel({
           <div className="task-entry-products-footer">
             <button type="button" className="task-entry-add-product" disabled={fieldsDisabled || products.length >= MAX_SHARED_PRODUCTS} onClick={addProduct}>
               <Plus size={15} aria-hidden="true" />
-              <span>再加一项商品</span>
+              <span>{t('teAddAnotherProduct')}</span>
             </button>
             {showProductSummary && <p className="task-entry-products-summary">
-              共 <span className="ui-mono">{productSummary.itemCount}</span> 项 · {productSummary.totalOverflow
-                ? '参考合计超出显示范围'
-                : <>参考合计 <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
+              {t('teSummaryCountPrefix', { count: productSummary.itemCount })} {productSummary.totalOverflow
+                ? t('teRefTotalOverflow')
+                : <>{t('teRefTotalLabel')} <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
               {productSummary.unknownPriceCount > 0 && <span className="task-entry-products-summary-pending">
-                （<span className="ui-mono">{productSummary.unknownPriceCount}</span> 项待定）
+                {t('teRefTotalUnknownSuffix', { count: productSummary.unknownPriceCount })}
               </span>}
             </p>}
           </div>
         </div>
         <div className="task-entry-note" {...orderNoteEvents}>
           <label htmlFor={orderNotesId}>
-            {multiCustomer && focusedCustomerSummary ? `客户订单备注（${focusedCustomerSummary.displayName}）` : '客户订单备注'}
+            {multiCustomer && focusedCustomerSummary ? t('teCustomerOrderNoteFor', { name: focusedCustomerSummary.displayName }) : t('teCustomerOrderNote')}
           </label>
           <div className="task-entry-note-input" data-drag-over={orderNoteDrag ? '' : undefined}>
             <textarea id={orderNotesId} rows={2} maxLength={2000} value={orderNote} disabled={fieldsDisabled}
-              placeholder="粘贴或拖入的图片会加入订单备注图"
+              placeholder={t('teOrderNotePlaceholder')}
               onChange={event => {
                 const nextOrderNote = event.currentTarget.value;
                 setEntryState(prev => updateCustomerSlot(prev, focusedCustomer.id, { orderNote: nextOrderNote }));
               }} />
-            <ImagePicker label="上传订单备注图" disabled={fieldsDisabled} onFiles={addOrderPictures} />
+            <ImagePicker label={t('teUploadOrderNoteImage')} disabled={fieldsDisabled} onFiles={addOrderPictures} />
           </div>
-          <DraftImages images={orderPictures} label="待上传订单备注图" disabled={fieldsDisabled}
+          <DraftImages images={orderPictures} label={t('tePendingOrderNoteImagesAria')} disabled={fieldsDisabled}
             onRemove={id => setEntryState(prev => updateCustomerSlot(prev, focusedCustomer.id, { orderPictures: prev.customers.find(c => c.id === focusedCustomer.id)?.orderPictures.filter(image => image.id !== id) ?? [] }))}>
             <ImageHdToggle scene={mobileSheet.scene} pressed={orderNoteImagesHd} onPressedChange={nextHd => {
               for (const image of orderPictures) void precompressDemandImage(image.file, { profile: 'default', hd: nextHd });
@@ -1220,12 +1226,14 @@ export default function TaskEntryPanel({
         <div className="task-entry-saved-banner" role="status" aria-live="polite" data-visible={savedBanner ? '' : undefined}>
           {savedBanner && <>
             <Check size={14} aria-hidden="true" />
-            <span className="task-entry-saved-banner__text">已添加：{savedBanner.text}</span>
-            <span className="task-entry-saved-banner__badge">本次第 <span className="ui-mono">{savedBanner.count}</span> 笔</span>
+            <span className="task-entry-saved-banner__text">{t('teAddedPrefix')}{savedBanner.text}</span>
+            <span className="task-entry-saved-banner__badge">{t('teSessionBatchCount', { count: savedBanner.count })}</span>
           </>}
         </div>
         <div className="task-entry-actions-continue">
-          {continueButtons.map(({ mode, label, hint }) => {
+          {continueButtons.map(({ mode, labelKey, hintKey }) => {
+            const label = t(labelKey);
+            const hint = t(hintKey);
             const preferred = lastContinueMode === mode;
             const submitting = busy && submittingTarget === mode;
             return <button key={mode} type="button" className="task-entry-continue-btn"

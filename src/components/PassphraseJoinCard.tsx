@@ -11,22 +11,25 @@ import {
 } from '../lib/access-passphrases.ts';
 import { joinEventDay } from '../lib/event-day-access.ts';
 import {
-  watchJoinDeadline, inspectEventDayCodeInput, inspectPassphraseInput, isJoinDraftDirty, passphraseJoinRoleLabels, resolveDefaultJoinDisplayName,
+  watchJoinDeadline, inspectEventDayCodeInput, inspectPassphraseInput, isJoinDraftDirty, resolveDefaultJoinDisplayName,
 } from '../lib/access-passphrase-ux.ts';
 import type { WorkspaceSelection } from '../lib/workspace-selection.ts';
+import { getLocale } from '../i18n/index.ts';
+import {
+  getWorkspaceTranslator, useWorkspaceMessages, workspacePassphraseRoleLabel, type WorkspaceMessageKey,
+} from '../i18n/workspace.ts';
 import { Button, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '../ui/index.ts';
 import { ClearInputButton, InputShell, PassphraseMeter } from './access-passphrase-controls.tsx';
 import './passphrase-join.css';
 
 export type JoinScope = 'team' | 'event' | 'day';
 
-const scopeCopy: Record<JoinScope, { tab: string; label: string; placeholder: string; submit: string; explain: string }> = {
-  team: { tab: '团队', label: '团队合言葉', placeholder: '输入管理者提供的团队合言葉', submit: '加入团队',
-    explain: '加入后成为正式团队成员，可浏览团队活动目录并自主选择参与场次；角色由团队合言葉设置决定。' },
-  event: { tab: '整场活动', label: '活动合言葉', placeholder: '输入管理者提供的活动合言葉', submit: '加入整场活动',
-    explain: '仅加入本场活动（不自动加入所属团队），可参与整场活动日程；角色由活动合言葉设置决定。' },
-  day: { tab: '活动单日', label: '单日合言葉', placeholder: '输入单日合言葉（兼容旧版 32 位码）', submit: '加入这一天',
-    explain: '凭单日合言葉仅加入指定活动日，仅可访问该日现场任务及获授权的名册与滞后提醒；角色由单日合言葉决定。' },
+const scopeKeys: Record<JoinScope, {
+  tab: WorkspaceMessageKey; label: WorkspaceMessageKey; placeholder: WorkspaceMessageKey; submit: WorkspaceMessageKey; explain: WorkspaceMessageKey;
+}> = {
+  team: { tab: 'joinScopeTeamTab', label: 'joinScopeTeamLabel', placeholder: 'joinScopeTeamPlaceholder', submit: 'joinScopeTeamSubmit', explain: 'joinScopeTeamExplain' },
+  event: { tab: 'joinScopeEventTab', label: 'joinScopeEventLabel', placeholder: 'joinScopeEventPlaceholder', submit: 'joinScopeEventSubmit', explain: 'joinScopeEventExplain' },
+  day: { tab: 'joinScopeDayTab', label: 'joinScopeDayLabel', placeholder: 'joinScopeDayPlaceholder', submit: 'joinScopeDaySubmit', explain: 'joinScopeDayExplain' },
 };
 const scopeIcons = { team: Users, event: CalendarRange, day: CalendarDays } as const;
 const errorText = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback;
@@ -42,6 +45,7 @@ export type PassphraseJoinCardProps = {
 };
 
 export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayName, onJoined, onBusyChange, onDraftChange }: PassphraseJoinCardProps) {
+  const { t } = useWorkspaceMessages();
   const [scope, setScope] = useState<JoinScope>('team');
   const [activityMenuOpen, setActivityMenuOpen] = useState(false);
   const [passphrase, setPassphrase] = useState('');
@@ -62,7 +66,7 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
   const counting = retryCountdown > 0;
   const rateLocked = counting;
   const inputValid = inspectPassphraseInput(passphrase).status === 'valid';
-  const copy = scopeCopy[scope], ScopeIcon = scopeIcons[scope];
+  const copy = scopeKeys[scope], ScopeIcon = scopeIcons[scope];
 
   useEffect(() => { callbacks.current.onBusyChange(busy); }, [busy]);
   useEffect(() => { callbacks.current.onDraftChange(dirty); }, [dirty]);
@@ -86,29 +90,31 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
 
   async function paste() {
     resetFeedback();
+    const tNow = getWorkspaceTranslator(getLocale());
     try {
       if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) throw new Error('unavailable');
       const text = (await navigator.clipboard.readText()).trim();
-      if (!text) { setError('剪贴板中没有可用的文字。'); return; }
+      if (!text) { setError(tNow('joinClipboardEmpty')); return; }
       setPassphrase(text); previousJoin.current = undefined;
-    } catch { setError('无法读取剪贴板，请长按输入框手动粘贴。'); }
+    } catch { setError(tNow('joinClipboardDenied')); }
   }
 
   async function finishJoined(ticket: number, signal: AbortSignal, selection: WorkspaceSelection, success: string) {
     setPassphrase(''); setNameDraft(''); setNameEdited(false); previousJoin.current = undefined; setMessage(success);
     try { await callbacks.current.onJoined(selection); }
-    catch { if (ticket === generation.current && !signal.aborted) setError('加入已成功，当前工作区暂时未刷新。请重新读取参与清单。'); }
+    catch { if (ticket === generation.current && !signal.aborted) setError(getWorkspaceTranslator(getLocale())('joinRefreshWorkspaceErr')); }
   }
 
   async function join(event: FormEvent) {
     event.preventDefault();
     if (disabled || busy || running.current || rateLocked) return;
     const selectedScope = scope;
+    const tNow = getWorkspaceTranslator(getLocale());
     let name: string, secret: string;
     try {
       name = normalizeAccessDisplayName(displayName);
       secret = normalizeAccessPassphrase(passphrase);
-    } catch (cause) { setError(errorText(cause, '请核对输入。')); return; }
+    } catch (cause) { setError(errorText(cause, tNow('joinCheckInputErr'))); return; }
     const ticket = generation.current, request = new AbortController();
     mutation.current?.abort(); mutation.current = request; running.current = true; setJoining(true); resetFeedback();
     try {
@@ -132,11 +138,11 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
         if (selectedScope === 'day') {
           const dayCode = inspectEventDayCodeInput(passphrase);
           if (dayCode.status !== 'valid') {
-            throw new Error('云端暂未启用自定义单日合言葉，请输入 32 位旧版单日合言葉或联系管理员同步迁移。');
+            throw new Error(tNow('joinDayCustomUnsupported'));
           }
           const joined = await joinEventDay(client, userId, dayCode.normalized, name, request.signal);
           if (ticket !== generation.current || request.signal.aborted) return;
-          await finishJoined(ticket, request.signal, { teamId: joined.teamId, eventId: joined.eventId }, `已加入活动单日（${joined.day}）。`);
+          await finishJoined(ticket, request.signal, { teamId: joined.teamId, eventId: joined.eventId }, tNow('joinDaySuccessLegacy', { day: joined.day }));
           return;
         }
         const legacy = await joinByPassphrase(client, userId, {
@@ -151,14 +157,14 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
           if (legacy.reason === 'rate_limited' && legacy.retryAfterSeconds) {
             setRetryUntilMs(Date.now() + legacy.retryAfterSeconds * 1000);
             setRetryCountdown(legacy.retryAfterSeconds);
-          } else setError(legacy.reason === 'rate_limited' ? '尝试次数较多，请稍后再试。' : '暂时无法通过该合言葉加入。请核对内容，或联系管理者。');
+          } else setError(legacy.reason === 'rate_limited' ? tNow('joinRateLimited') : tNow('joinPassphraseFailed'));
           return;
         }
         await finishJoined(
           ticket,
           request.signal,
           { teamId: legacy.teamId, eventId: legacy.eventId },
-          `${legacy.duplicate ? '已确认参与' : '已加入'}${legacy.eventName ?? legacy.teamName}${legacy.membershipKind === 'event_guest' ? '（仅此活动）' : ''}。`,
+          `${legacy.duplicate ? tNow('joinConfirmedVerb') : tNow('joinJoinedVerb')}${legacy.eventName ?? legacy.teamName}${legacy.membershipKind === 'event_guest' ? tNow('joinEventGuestTag') : ''}。`,
         );
         return;
       }
@@ -168,16 +174,24 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
         if (result.reason === 'rate_limited' && result.retryAfterSeconds) {
           setRetryUntilMs(Date.now() + result.retryAfterSeconds * 1000);
           setRetryCountdown(result.retryAfterSeconds);
-        } else setError(result.reason === 'rate_limited' ? '尝试次数较多，请稍后再试。' : '暂时无法通过该合言葉加入。请核对内容，或联系管理者。');
+        } else setError(result.reason === 'rate_limited' ? tNow('joinRateLimited') : tNow('joinPassphraseFailed'));
         return;
       }
-      const roleNote = passphraseJoinRoleLabels[result.joinRole];
+      const loc = getLocale();
+      const tDone = getWorkspaceTranslator(loc);
+      const roleNote = workspacePassphraseRoleLabel(result.joinRole, loc);
+      const verb = result.duplicate ? tDone('joinConfirmedVerb') : tDone('joinJoinedVerb');
       const successText = result.scope === 'day'
-        ? `${result.duplicate ? '已确认参与' : '已加入'}${result.eventName ?? ''} 单日（${result.eventDay} · ${roleNote}）。`
-        : `${result.duplicate ? '已确认参与' : '已加入'}${result.eventName ?? result.teamName}（${roleNote}${result.membershipKind === 'event_guest' ? ' · 仅此活动' : ''}）。`;
+        ? tDone('joinDaySuccessScoped', { verb, eventName: result.eventName ?? '', day: result.eventDay ?? '', role: roleNote })
+        : tDone('joinScopedSuccess', {
+          verb,
+          targetName: result.eventName ?? result.teamName ?? '',
+          role: roleNote,
+          guestMeta: result.membershipKind === 'event_guest' ? tDone('joinEventGuestMeta') : '',
+        });
       await finishJoined(ticket, request.signal, { teamId: result.teamId, eventId: result.eventId }, successText);
     } catch (cause) {
-      if (ticket === generation.current && !request.signal.aborted) setError(errorText(cause, '加入结果尚未确认，请保留输入重试。'));
+      if (ticket === generation.current && !request.signal.aborted) setError(errorText(cause, getWorkspaceTranslator(getLocale())('joinUncertainErr')));
     } finally {
       if (ticket === generation.current && !request.signal.aborted) { running.current = false; setJoining(false); }
       if (mutation.current === request) mutation.current = null;
@@ -197,10 +211,10 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
   return <section className="access-panel join-card" aria-labelledby={headingId}>
     <header className="join-card-header">
       <span className="access-icon-badge join-card-icon" aria-hidden="true"><KeyRound size={18} /></span>
-      <h2 id={headingId} className="join-card-heading">凭合言葉加入</h2>
-      <div className="join-scope-tabs" role="group" aria-label="加入范围">
+      <h2 id={headingId} className="join-card-heading">{t('joinCardHeading')}</h2>
+      <div className="join-scope-tabs" role="group" aria-label={t('joinScopeAria')}>
         <button type="button" className="join-scope-tab" aria-pressed={scope === 'team'} data-active={scope === 'team' || undefined}
-          disabled={locked} onClick={() => selectScope('team')}>团队</button>
+          disabled={locked} onClick={() => selectScope('team')}>{t('joinScopeTeamTab')}</button>
         <div className="join-scope-activity" data-active={isActivityScope || undefined} data-open={activityMenuOpen || undefined}>
           <Menu open={activityMenuOpen} onOpenChange={setActivityMenuOpen}>
             <button type="button" className="join-scope-tab join-scope-activity-main" aria-pressed={isActivityScope}
@@ -211,9 +225,9 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
                 if (menuWasOpenOnDown.current) { menuWasOpenOnDown.current = false; setActivityMenuOpen(false); return; }
                 setActivityMenuOpen(true);
               }}>
-              {scope === 'day' ? '活动 · 单日' : '活动'}
+              {scope === 'day' ? t('joinActivityDayChip') : t('shellScopeEvent')}
             </button>
-            <MenuTrigger className="join-scope-activity-caret" disabled={locked} aria-label="选择整场活动或活动单日">
+            <MenuTrigger className="join-scope-activity-caret" disabled={locked} aria-label={t('joinActivityMenuAria')}>
               <ChevronDown size={13} className="join-scope-caret-icon" aria-hidden="true" />
             </MenuTrigger>
             <MenuContent align="end" sideOffset={6} scene="crisp" className="join-scope-menu">
@@ -223,8 +237,8 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
                   <span className="join-scope-menu-row">
                     <CalendarRange size={15} aria-hidden="true" />
                     <span className="join-scope-menu-text">
-                      <strong>整场活动</strong>
-                      <small>默认 · 参与整场活动日程</small>
+                      <strong>{t('joinScopeEventTab')}</strong>
+                      <small>{t('joinEventMenuSub')}</small>
                     </span>
                   </span>
                 </MenuRadioItem>
@@ -232,8 +246,8 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
                   <span className="join-scope-menu-row">
                     <CalendarDays size={15} aria-hidden="true" />
                     <span className="join-scope-menu-text">
-                      <strong>活动单日</strong>
-                      <small>凭单日合言葉加入指定日（兼容旧版 32 位码）</small>
+                      <strong>{t('joinScopeDayTab')}</strong>
+                      <small>{t('joinDayMenuSub')}</small>
                     </span>
                   </span>
                 </MenuRadioItem>
@@ -242,49 +256,49 @@ export function PassphraseJoinCard({ client, userId, disabled, defaultDisplayNam
           </Menu>
         </div>
       </div>
-      <p className="join-card-subtitle">输入管理者分享的合言葉，加入团队、整场活动或指定活动日。</p>
+      <p className="join-card-subtitle">{t('joinCardSubtitle')}</p>
     </header>
     <form className="join-card-form" onSubmit={join} noValidate>
       <p className="join-scope-explainer" data-scope={scope} id={explainId}>
-        <ScopeIcon size={16} aria-hidden="true" /><span>{copy.explain}</span>
+        <ScopeIcon size={16} aria-hidden="true" /><span>{t(copy.explain)}</span>
       </p>
 
       <div className="join-field">
         <div className="join-field-label">
-          <label htmlFor={nameId}>加入时使用的显示名</label>
+          <label htmlFor={nameId}>{t('joinDisplayNameLabel')}</label>
           {resolvedDefault && (nameEdited && displayName.normalize('NFKC').trim() !== resolvedDefault
             ? <button type="button" className="join-ghost-link" disabled={locked} onClick={() => { setNameEdited(false); setNameDraft(''); resetFeedback(); }}>
-              <RotateCcw size={12} aria-hidden="true" />恢复账号名</button>
-            : <span className="join-status-tag"><UserRound size={12} aria-hidden="true" />已自动带入账号名</span>)}
+              <RotateCcw size={12} aria-hidden="true" />{t('joinRestoreAccountName')}</button>
+            : <span className="join-status-tag"><UserRound size={12} aria-hidden="true" />{t('joinAutoFilledNameTag')}</span>)}
         </div>
         <InputShell>
           <input id={nameId} autoComplete="nickname" maxLength={160} value={displayName} disabled={locked}
-            placeholder="成员看到的名字" onChange={event => { setNameDraft(event.currentTarget.value); setNameEdited(true); }} />
+            placeholder={t('joinDisplayNamePlaceholder')} onChange={event => { setNameDraft(event.currentTarget.value); setNameEdited(true); }} />
         </InputShell>
       </div>
 
       <div className="join-field">
-        <div className="join-field-label"><label htmlFor={codeId}>{copy.label}</label></div>
+        <div className="join-field-label"><label htmlFor={codeId}>{t(copy.label)}</label></div>
         <InputShell trailing={<>
-          <ClearInputButton visible={Boolean(passphrase)} disabled={locked} onClear={clearPassphrase} label="清空合言葉" />
+          <ClearInputButton visible={Boolean(passphrase)} disabled={locked} onClear={clearPassphrase} label={t('accessClearPassphraseAria')} />
           <button type="button" className="access-inline-action access-inline-action-text" disabled={locked} onClick={() => void paste()}>
-            <ClipboardPaste size={14} aria-hidden="true" /><span>粘贴</span></button>
+            <ClipboardPaste size={14} aria-hidden="true" /><span>{t('joinPasteBtn')}</span></button>
         </>}>
           <input id={codeId} className="access-mono-input" type="text"
             autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={128}
-            value={passphrase} disabled={locked} placeholder={copy.placeholder} aria-describedby={`${meterId} ${explainId}`}
+            value={passphrase} disabled={locked} placeholder={t(copy.placeholder)} aria-describedby={`${meterId} ${explainId}`}
             onChange={event => { setPassphrase(event.currentTarget.value); if (error) setError(''); }} />
         </InputShell>
         <PassphraseMeter id={meterId} value={passphrase} />
       </div>
 
       {rateLocked && <p className="join-countdown" role="status"><Timer size={15} aria-hidden="true" />
-        尝试次数较多，请 <strong>{retryCountdown}</strong> 秒后再试</p>}
+        {t('joinRateLimitCountdown', { seconds: retryCountdown })}</p>}
 
       <div className="join-card-actions">
         <Button type="submit" variant="primary" size="lg" scene="crisp" className="join-submit" loading={joining}
           disabled={locked || rateLocked || !inputValid || !displayName.trim()}>
-          {!joining && <LogIn size={16} aria-hidden="true" />}{joining ? '正在加入…' : rateLocked ? `${retryCountdown} 秒后可重试` : copy.submit}
+          {!joining && <LogIn size={16} aria-hidden="true" />}{joining ? t('dirJoining') : rateLocked ? t('joinRetryAfterSeconds', { seconds: retryCountdown }) : t(copy.submit)}
         </Button>
       </div>
     </form>

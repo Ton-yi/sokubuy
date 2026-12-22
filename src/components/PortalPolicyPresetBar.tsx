@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Pencil, RotateCw, Save, Trash2, X } from 'lucide-react';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import {
   CustomerPortalConflictError, deleteCustomerPortalProfile, sameCustomerPortalFieldPolicy, sameCustomerPortalNotice,
   sameCustomerPortalChatPermissions, type CustomerPortalChatPermissionGrant, type CustomerPortalAccessMode,
@@ -112,6 +113,7 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   onRefresh: () => void;
   onBusyChange: (busy: boolean) => void;
 }) {
+  const { t } = useTasksMessages();
   // Strict tab isolation: only profiles of the current scope are selectable or counted.
   // Pre-v0.5.0 databases carry no scope column, so every legacy profile stays visible in every tab.
   const scopedProfiles = supportsPortalV050Controls && scopeKind ? filterProfilesByScope(profiles, scopeKind) : profiles;
@@ -212,27 +214,27 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
     }
     const title = (action === 'update' ? profile?.name ?? '' : name).trim();
     if (action !== 'delete' && (!title || [...title].length > 80)) {
-      setError('请输入 1 至 80 个字符的设定档名称。');
+      setError(t('ppbNameLengthError'));
       return;
     }
     if (action !== 'create' && isCrossEventProfile(profile)) {
-      setError('其他活动的设定档不能在此修改，请另存为本活动设定档。');
+      setError(t('ppbRemoteReadonlyError'));
       return;
     }
     const writing = action === 'create' || action === 'update';
     const validDays = (days: number | null | undefined): days is number =>
       days != null && Number.isInteger(days) && days >= 1 && days <= 365;
     if (writing && resolvedExpiryMode === 'days' && !validDays(defaultExpiryDays)) {
-      setError('设定档有效期须为 1 至 365 天。');
+      setError(t('ppbExpiryDaysRangeError'));
       return;
     }
     if (writing && resolvedExpiryMode === undefined && defaultExpiryDays != null && !validDays(defaultExpiryDays)) {
-      setError('设定档有效期须为 1 至 365 天，或选择不设期限。');
+      setError(t('ppbExpiryDaysOrForeverError'));
       return;
     }
     if (writing && resolvedExpiryMode === 'exact_datetime'
       && !(typeof expiryExactAt === 'string' && expiryExactAt && !Number.isNaN(Date.parse(expiryExactAt)))) {
-      setError('请先选择有效的截止日期与时间。');
+      setError(t('ppbExactExpiryInvalidError'));
       return;
     }
     const renaming = action === 'rename' && profile;
@@ -302,13 +304,20 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
         if (controller.signal.aborted) return;
         onChange(profile.profileId, null);
         onTrack(null);
-        setMessage(`已删除设定档「${profile.name}」`);
+        setMessage(t('ppbDeletedNotice', { name: profile.name }));
       } else {
         const saved = await saveCustomerPortalProfile(scope, input, attempt.current.id, controller.signal);
         if (controller.signal.aborted) return;
         onChange(saved.profileId, saved);
         onTrack(saved);
-        setMessage(`已${action === 'create' ? '新增' : action === 'rename' ? '重命名' : '更新'}设定档「${saved.name}」`);
+        setMessage(t('ppbSavedNotice', {
+          action: action === 'create'
+            ? t('ppbSavedActionCreate')
+            : action === 'rename'
+              ? t('ppbSavedActionRename')
+              : t('ppbSavedActionUpdate'),
+          name: saved.name,
+        }));
       }
       setDrawer(null);
       attempt.current = null;
@@ -318,7 +327,7 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
         onRefresh();
         setDrawer(null);
       }
-      setError(cause instanceof Error ? cause.message : '暂时无法保存设定档。');
+      setError(cause instanceof Error ? cause.message : t('ppbSaveError'));
     } finally {
       request.current = null;
       if (!controller.signal.aborted) onBusyChange(false);
@@ -332,75 +341,75 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   }
   const statusChip = (() => {
     if (changed && base) return <span className="portal-page__preset-chip" data-tone="dirty">
-      {selectedIsCrossEvent ? `与跨活动「${base.name}」有差异` : `与「${base.name}」有差异`}
+      {selectedIsCrossEvent ? t('ppbDiffRemote', { name: base.name }) : t('ppbDiffLocal', { name: base.name })}
     </span>;
     if (base) return <span className="portal-page__preset-chip" data-tone="synced">
-      {selectedIsCrossEvent ? `已套用跨活动「${base.name}」` : `已套用「${base.name}」`}
+      {selectedIsCrossEvent ? t('ppbAppliedRemote', { name: base.name }) : t('ppbAppliedLocal', { name: base.name })}
     </span>;
-    if (mode === 'inherit') return <span className="portal-page__preset-chip">沿用活动默认规则</span>;
-    if (mode === 'custom') return <span className="portal-page__preset-chip">自定义规则（未关联设定档）</span>;
+    if (mode === 'inherit') return <span className="portal-page__preset-chip">{t('ppbUsingEventDefault')}</span>;
+    if (mode === 'custom') return <span className="portal-page__preset-chip">{t('ppbCustomUnlinked')}</span>;
     return null;
   })();
 
   return <div className="portal-page__preset">
     <div className="portal-page__preset-head">
-      <strong>规则设定档</strong>
+      <strong>{t('ppbHeading')}</strong>
       {statusChip}
     </div>
     <div className="portal-page__preset-bar">
-      <select aria-label="规则设定档来源" disabled={disabled}
+      <select aria-label={t('ppbSelectAria')} disabled={disabled}
         value={selected ? 'profile:' + selected.profileId : fallback}
         onChange={event => {
           const choice = event.currentTarget.value;
           select(scopedProfiles.find(profile => 'profile:' + profile.profileId === choice) ?? null, choice === '__inherit__');
         }}>
-        {mode === 'event' ? <option value="">选择活动设定档套用…</option> : <option value="__inherit__">沿用活动默认</option>}
+        {mode === 'event' ? <option value="">{t('ppbOptChoosePreset')}</option> : <option value="__inherit__">{t('ppbOptUseEventDefault')}</option>}
         {(currentEventProfiles.length > 0 || crossEventProfiles.length === 0) && (
-          <optgroup label={crossEventProfiles.length > 0 ? '本活动设定档' : '套用活动设定档'}>
+          <optgroup label={crossEventProfiles.length > 0 ? t('ppbOptGroupLocal') : t('ppbOptGroupApply')}>
             {currentEventProfiles.map(p => <option key={p.profileId} value={'profile:' + p.profileId}>{p.name}</option>)}
           </optgroup>
         )}
-        {crossEventProfiles.length > 0 && <optgroup label="团队其他活动设定档">
+        {crossEventProfiles.length > 0 && <optgroup label={t('ppbOptGroupRemote')}>
           {crossEventProfiles.map(p => <option key={p.profileId} value={'profile:' + p.profileId}>
-            {`${p.name}（${p.sourceEventName || '跨活动'}）`}
+            {t('ppbRemotePresetOption', { name: p.name, event: p.sourceEventName || t('ppbRemoteEventFallback') })}
           </option>)}
         </optgroup>}
-        {mode !== 'event' && <option value="__custom__">自定义规则</option>}
+        {mode !== 'event' && <option value="__custom__">{t('ppbOptCustom')}</option>}
       </select>
       <div className="portal-page__preset-actions">
         {changed && base && !selectedIsCrossEvent && (
           <button type="button" className="portal-page__preset-text-btn" data-tone="primary"
-            title={saveDisabledReason ?? `将当前设定覆盖更新「${base.name}」`} disabled={saveDisabled}
+            title={saveDisabledReason ?? t('ppbOverwriteTitle', { name: base.name })} disabled={saveDisabled}
             onClick={() => void save('update', base)}>
-            <Save size={13} aria-hidden="true" />更新当前设定档
+            <Save size={13} aria-hidden="true" />{t('ppbUpdateCurrentBtn')}
           </button>
         )}
         {canCreate && (
           <button type="button" className="portal-page__preset-text-btn"
             title={saveDisabledReason ?? (selectedIsCrossEvent
-              ? '以当前设定复制为本活动的新设定档' : '以当前设定另存为新设定档')} disabled={saveDisabled}
+              ? t('ppbSaveAsLocalTitle') : t('ppbSaveAsNewTitle'))} disabled={saveDisabled}
             onClick={() => toggle('create')}>
-            <BookmarkPlus size={13} aria-hidden="true" />{selectedIsCrossEvent ? '另存为本活动设定档' : '另存为…'}
+            <BookmarkPlus size={13} aria-hidden="true" />{selectedIsCrossEvent ? t('ppbSaveAsLocalBtn') : t('ppbSaveAsBtn')}
           </button>
         )}
-        {base && !selectedIsCrossEvent && iconBtn('重命名所选设定档', Pencil, () => toggle('rename'))}
-        {base && !selectedIsCrossEvent && iconBtn('删除所选设定档', Trash2, () => toggle('delete'))}
+        {base && !selectedIsCrossEvent && iconBtn(t('ppbRenameTitle'), Pencil, () => toggle('rename'))}
+        {base && !selectedIsCrossEvent && iconBtn(t('ppbDeleteTitle'), Trash2, () => toggle('delete'))}
       </div>
     </div>
     {saveDisabledReason && <small className="portal-page__preset-note">{saveDisabledReason}</small>}
     {needsReload && <div className="portal-page__preset-notice" role="status">
-      <span>{base ? `「${selected?.name}」已有新版本可套用` : '载入当前版本后可编辑设定档'}</span>
+      <span>{base ? t('ppbNewerVersionAvailable', { name: selected?.name ?? '' }) : t('ppbLoadToEditHint')}</span>
       <button type="button" className="portal-page__preset-text-btn"
         disabled={disabled} onClick={() => select(selected, false)}>
-        <RotateCw size={13} aria-hidden="true" />套用最新版
+        <RotateCw size={13} aria-hidden="true" />{t('ppbApplyLatestBtn')}
       </button>
     </div>}
     {drawer && <div className="portal-page__preset-drawer">
       {drawer.action === 'delete' ? <>
-        <span>删除设定档「{drawer.profile?.name}」？</span>
-        <button type="button" disabled={disabled} onClick={() => void save('delete', drawer.profile)}>确认删除</button>
+        <span>{t('ppbDeleteConfirmPrompt', { name: drawer.profile?.name ?? '' })}</span>
+        <button type="button" disabled={disabled} onClick={() => void save('delete', drawer.profile)}>{t('commonConfirmDelete')}</button>
       </> : <>
-        <input autoFocus aria-label="设定档名称" placeholder={drawer.action === 'create' ? '输入设定档名称…' : '新名称'}
+        <input autoFocus aria-label={t('ppbNameInputAria')} placeholder={drawer.action === 'create' ? t('ppbNamePlaceholder') : t('ppbNewNamePlaceholder')}
           disabled={disabled} value={name} onChange={e => setName(e.currentTarget.value)}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return;
@@ -409,14 +418,14 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
               void save(drawer.action, drawer.action === 'create' ? undefined : drawer.profile);
             }
           }} />
-        <button type="button" className="portal-page__preset-icon" title="保存设定档名称"
-          aria-label="保存设定档名称" disabled={disabled || !name.trim()}
+        <button type="button" className="portal-page__preset-icon" title={t('ppbSaveNameAria')}
+          aria-label={t('ppbSaveNameAria')} disabled={disabled || !name.trim()}
           onClick={() => void save(drawer.action, drawer.action === 'create' ? undefined : drawer.profile)}>
           <Check size={14} aria-hidden="true" />
         </button>
       </>}
-      <button type="button" className="portal-page__preset-icon" title="取消"
-        aria-label="取消" disabled={disabled}
+      <button type="button" className="portal-page__preset-icon" title={t('commonCancel')}
+        aria-label={t('commonCancel')} disabled={disabled}
         onClick={() => { setDrawer(null); setError(''); }}>
         <X size={14} aria-hidden="true" />
       </button>

@@ -5,6 +5,8 @@ import { resolveTeamUiPermissions, type TeamEditorTabId } from '../../lib/team-e
 import { loadTeamProfile, TEAM_GALLERY_MAX_ITEMS, type TeamProfile } from '../../lib/team-profile.ts';
 import { useTeamAssets } from '../../lib/useTeamAssets.ts';
 import type { TeamRow } from '../../lib/workspace-selection.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages } from '../../i18n/workspace.ts';
 import { Button } from '../../ui/index.ts';
 import { SafeMarkdown } from '../SafeMarkdown.tsx';
 import { TeamArtwork, TeamAvatar, TeamCodeTag, TeamRoleBadge, TeamStatsRow } from './TeamBrandVisuals.tsx';
@@ -34,12 +36,13 @@ export default function TeamProfileShowcase(props: TeamProfileShowcaseProps) {
 }
 
 function GuestTeamHeader({ team }: { team: TeamRow }) {
+  const { t } = useWorkspaceMessages();
   return (
     <header className="team-guest" data-team-guest-isolated="true">
       <TeamAvatar name={team.name} palette="pine" size="md" />
       <div className="team-guest-text">
         <h1>{team.name}</h1>
-        <p>你以活动访客身份参与该团队的活动，团队主页资料仅对正式成员开放。</p>
+        <p>{t('teamShowcaseGuestIsolated')}</p>
       </div>
     </header>
   );
@@ -74,6 +77,7 @@ function writeCollapsed(value: boolean) {
 function FormalTeamShowcase({
   team, profile: providedProfile, assetUrls, client, userId, reloadToken = 0, disabled = false, onEdit, onOpenMaps, onProfileLoaded,
 }: TeamProfileShowcaseProps) {
+  const { t } = useWorkspaceMessages();
   const [loaded, setLoaded] = useState<{ scope: string; profile: TeamProfile }>();
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -95,7 +99,7 @@ function FormalTeamShowcase({
       setLoaded({ scope, profile: next });
       loadedCallback.current?.(next);
     }).catch(cause => {
-      if (!controller.signal.aborted) setLoadError(cause instanceof Error ? cause.message : '团队档案暂时无法读取。');
+      if (!controller.signal.aborted) setLoadError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('teamEditorLoadErr'));
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [shouldLoad, client, userId, team.id, scope, reloadToken, retry]);
@@ -134,29 +138,30 @@ function FormalTeamShowcase({
   const editButton = canEdit ? (
     <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} data-team-profile-edit=""
       onClick={() => onEdit?.('basic')}>
-      <Pencil size={13} aria-hidden="true" />编辑团队
+      <Pencil size={13} aria-hidden="true" />{t('teamsEditTeamBtn')}
     </Button>
   ) : null;
   const mapsButton = onOpenMaps ? (
     <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} onClick={onOpenMaps}>
-      <MapIcon size={14} aria-hidden="true" />团队地图管理
+      <MapIcon size={14} aria-hidden="true" />{t('teamShowcaseManageMaps')}
     </Button>
   ) : null;
   const toggleButton = (
     <Button variant="ghost" size="sm" scene="crisp" className="team-hero-toggle" aria-expanded={!collapsed}
       onClick={toggleCollapsed}>
       {collapsed ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
-      {collapsed ? '展开团队主页' : '收起'}
+      {collapsed ? t('teamShowcaseExpandHome') : t('commonCollapse')}
     </Button>
   );
 
   const viewerEntries = gallery.map((item, index) => ({
-    id: item.path, label: item.caption || `展示图 ${index + 1}`, alt: item.caption || `${name} 展示图 ${index + 1}`,
+    id: item.path, label: item.caption || t('teamGalleryItemLabel', { index: index + 1 }),
+    alt: item.caption || t('teamShowcaseGalleryAlt', { name, index: index + 1 }),
     url: urlOf(item.path), loading: !urlOf(item.path),
   }));
 
   return (
-    <section className="team-showcase" aria-label={`${name} 团队主页`}>
+    <section className="team-showcase" aria-label={t('teamShowcaseAria', { name })}>
       <header className="team-hero" data-palette={palette} data-collapsed={collapsed ? 'true' : 'false'}>
         {collapsed ? (
           <div className="team-hero-bar">
@@ -171,14 +176,14 @@ function FormalTeamShowcase({
         ) : <>
           <div className="team-hero-media">
             <TeamArtwork palette={palette} motif={motif} code={shortCode} crop={bannerCrop}
-              imageUrl={bannerPath ? urlOf(bannerPath) : undefined} label={`${name} 团队横幅`} />
-            {edit ? <EditShortcut tab="banner" placement="banner" text="编辑横幅" label="编辑横幅" disabled={disabled} onEdit={edit} /> : null}
+              imageUrl={bannerPath ? urlOf(bannerPath) : undefined} label={t('teamShowcaseBannerLabel', { name })} />
+            {edit ? <EditShortcut tab="banner" placement="banner" text={t('teamShowcaseEditBanner')} label={t('teamShowcaseEditBanner')} disabled={disabled} onEdit={edit} /> : null}
             {toggleButton}
           </div>
           <div className="team-hero-body">
             <TeamAvatar name={name} palette={palette} iconInitial={iconInitial} imageUrl={urlOf(iconPath)} size="xl"
               className="team-hero-icon" />
-            {edit ? <EditShortcut tab="basic" placement="avatar" label="编辑头像与基本资料" disabled={disabled} onEdit={edit} /> : null}
+            {edit ? <EditShortcut tab="basic" placement="avatar" label={t('teamShowcaseEditAvatarBasic')} disabled={disabled} onEdit={edit} /> : null}
             <div className="team-hero-head">
               <h1 className="team-hero-title">{name}</h1>
               <TeamRoleBadge role={role} />
@@ -198,31 +203,31 @@ function FormalTeamShowcase({
         <p className="team-notice" data-tone="error" role="alert">
           <span>{loadError}</span>
           <Button variant="ghost" size="sm" scene="crisp" disabled={loading} onClick={() => setRetry(v => v + 1)}>
-            <RefreshCw size={13} aria-hidden="true" />重试
+            <RefreshCw size={13} aria-hidden="true" />{t('commonRetry')}
           </Button>
         </p>
       ) : null}
 
       {!collapsed ? (
         <div className="team-detail">
-          <section className="team-panel" aria-label="团队介绍">
+          <section className="team-panel" aria-label={t('teamShowcaseBioHeading')}>
             <div className="team-panel-head">
-              <h2 className="team-panel-title"><BookOpen size={15} aria-hidden="true" />团队介绍</h2>
-              {edit ? <EditShortcut tab="bio" placement="panel" text="编辑介绍" label="编辑介绍" disabled={disabled} onEdit={edit} /> : null}
+              <h2 className="team-panel-title"><BookOpen size={15} aria-hidden="true" />{t('teamShowcaseBioHeading')}</h2>
+              {edit ? <EditShortcut tab="bio" placement="panel" text={t('teamShowcaseEditBio')} label={t('teamShowcaseEditBio')} disabled={disabled} onEdit={edit} /> : null}
             </div>
             {profile ? (
               <SafeMarkdown content={profile.bioMarkdown} headingOffset={2}
-                emptyFallback={<p className="team-placeholder">{canEdit ? '还没有团队介绍，可在「编辑团队」中补充集合方式与分工说明。' : '团队尚未填写介绍。'}</p>} />
-            ) : <p className="team-placeholder">{loading ? '正在读取团队介绍…' : '团队介绍暂未读取。'}</p>}
+                emptyFallback={<p className="team-placeholder">{canEdit ? t('teamShowcaseBioEmptyEditable') : t('teamShowcaseBioEmptyReadonly')}</p>} />
+            ) : <p className="team-placeholder">{loading ? t('teamShowcaseBioLoading') : t('teamShowcaseBioNotLoaded')}</p>}
           </section>
-          <section className="team-panel" aria-label="展示图墙">
+          <section className="team-panel" aria-label={t('teamShowcaseGalleryHeading')}>
             <div className="team-panel-head">
               <h2 className="team-panel-title">
-                <Images size={15} aria-hidden="true" />展示图墙
+                <Images size={15} aria-hidden="true" />{t('teamShowcaseGalleryHeading')}
                 <span className="ui-num">{`${gallery.length} / ${TEAM_GALLERY_MAX_ITEMS}`}</span>
               </h2>
               {edit && gallery.length ? (
-                <EditShortcut tab="gallery" placement="panel" text="管理图墙" label="管理图墙" disabled={disabled} onEdit={edit} />
+                <EditShortcut tab="gallery" placement="panel" text={t('teamShowcaseManageGallery')} label={t('teamShowcaseManageGallery')} disabled={disabled} onEdit={edit} />
               ) : null}
             </div>
             {gallery.length ? (
@@ -232,7 +237,9 @@ function FormalTeamShowcase({
                   return (
                     <li key={item.path}>
                       <button type="button" className="team-wall-item" title={item.caption || undefined}
-                        aria-label={`查看展示图 ${index + 1}${item.caption ? `：${item.caption}` : ''}`}
+                        aria-label={item.caption
+                          ? t('teamShowcaseViewGalleryCaptionAria', { index: index + 1, caption: item.caption })
+                          : t('teamShowcaseViewGalleryAria', { index: index + 1 })}
                         onClick={event => { restoreRef.current = event.currentTarget; setViewerId(item.path); }}>
                         {url ? <img src={url} alt="" loading="lazy" draggable={false} />
                           : <span className="team-wall-pending"><ImageIcon size={18} aria-hidden="true" /></span>}
@@ -243,9 +250,9 @@ function FormalTeamShowcase({
               </ul>
             ) : (
               <p className="team-placeholder team-gallery-empty" data-team-gallery-wall="">
-                <span>{profile ? (canEdit ? '还没有展示图，最多可放 9 张。' : '团队尚未添加展示图。') : loading ? '正在读取展示图…' : '展示图暂未读取。'}</span>
+                <span>{profile ? (canEdit ? t('teamShowcaseGalleryEmptyEditable') : t('teamShowcaseGalleryEmptyReadonly')) : loading ? t('teamShowcaseGalleryLoading') : t('teamShowcaseGalleryNotLoaded')}</span>
                 {edit && profile ? (
-                  <EditShortcut tab="gallery" placement="cta" text="添加展示图" label="添加展示图" disabled={disabled} onEdit={edit} />
+                  <EditShortcut tab="gallery" placement="cta" text={t('teamShowcaseAddGallery')} label={t('teamShowcaseAddGallery')} disabled={disabled} onEdit={edit} />
                 ) : null}
               </p>
             )}

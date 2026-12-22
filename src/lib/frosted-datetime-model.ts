@@ -325,6 +325,11 @@ export type CalendarDayCell = {
 
 /** Monday-first weekday headings. */
 export const CALENDAR_WEEKDAY_LABELS: readonly string[] = Object.freeze(['一', '二', '三', '四', '五', '六', '日']);
+export const CALENDAR_WEEKDAY_LABELS_JA: readonly string[] = Object.freeze(['月', '火', '水', '木', '金', '土', '日']);
+
+export function getCalendarWeekdayLabels(locale: 'zh-CN' | 'ja' = 'zh-CN'): readonly string[] {
+  return locale === 'ja' ? CALENDAR_WEEKDAY_LABELS_JA : CALENDAR_WEEKDAY_LABELS;
+}
 
 /**
  * 42 cells (6 rows × 7 columns), Monday-first. `month` is 1-based; values
@@ -444,25 +449,36 @@ export function selectCustomExactDateTime(current: ChildLinkExpiryValue, exactAt
   };
 }
 
-export function getFollowMotherTabLabel(value: ChildLinkExpiryValue): string {
+export function getFollowMotherTabLabel(value: ChildLinkExpiryValue, locale: 'zh-CN' | 'ja' = 'zh-CN'): string {
   if (value.mode === 'follow_mother') {
     const offset = clampFollowMotherOffset(value.offsetDays);
+    if (locale === 'ja') {
+      if (offset < 0) return `親リンクの ${Math.abs(offset)}日前`;
+      if (offset > 0) return `親リンクの ${offset}日後`;
+      return '親リンクに連動';
+    }
     if (offset < 0) return `母链接前 ${Math.abs(offset)} 天`;
     if (offset > 0) return `母链接后 ${offset} 天`;
   }
-  return '跟随母链接';
+  return locale === 'ja' ? '親リンクに連動' : '跟随母链接';
 }
 
-export function getCustomExpiryTabLabel(value: ChildLinkExpiryValue): string {
-  if (value.mode !== 'custom') return '自定日期时间';
+export function getCustomExpiryTabLabel(value: ChildLinkExpiryValue, locale: 'zh-CN' | 'ja' = 'zh-CN'): string {
+  if (value.mode !== 'custom') return locale === 'ja' ? '日時を指定' : '自定日期时间';
   if (value.exactAt) return formatFrostedDateTimeLabel(value.exactAt);
   const days = clampCustomExpiryDays(value.days);
+  if (locale === 'ja') return days > 0 ? `発行後 ${days}日間` : '指定（無期限）';
   return days > 0 ? `领取后 ${days} 天` : '自定（长期有效）';
 }
 
 /** Direction hint for the follow-mother stepper. */
-export function describeFollowMotherOffset(offsetDays: number): string {
+export function describeFollowMotherOffset(offsetDays: number, locale: 'zh-CN' | 'ja' = 'zh-CN'): string {
   const offset = clampFollowMotherOffset(offsetDays);
+  if (locale === 'ja') {
+    if (offset < 0) return `${Math.abs(offset)}日前`;
+    if (offset > 0) return `${offset}日後`;
+    return '親リンクと同時';
+  }
   if (offset < 0) return `提前 ${Math.abs(offset)} 天`;
   if (offset > 0) return `延后 ${offset} 天`;
   return '与母链接同步';

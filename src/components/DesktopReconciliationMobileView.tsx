@@ -10,6 +10,8 @@ import {
   formatSignedYenDelta, reconciliationGroupByOptions, reconciliationLineDelta, reconciliationQuantityDiffKind,
   type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupBy,
 } from '../lib/reconciliation-grouped-view.ts';
+import { useTasksMessages, tasksGroupModeLabel, tasksLedgerStatusLabel, tasksPurchaseStatusLabel, tasksQueueKindLabel } from '../i18n/tasks.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
 import { BoothInfoLink } from './FieldSettlementReview.tsx';
 import FilterPopoverSelect, { type FilterPopoverGroup, type FilterPopoverOption } from './FilterPopoverSelect.tsx';
 import ReconciliationCustomerSelect, { type ReconciliationCustomerOption } from './ReconciliationCustomerSelect.tsx';
@@ -24,8 +26,26 @@ const anomalyTones: Record<ReconciliationAnomalyKind, Tone> = {
   shortage: 'warn', overbuy: 'accent', diff: 'warn', unrecorded: 'muted',
 };
 const diffFilters: readonly ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
-const purchaseOptions: FilterPopoverOption[] = desktopPurchaseStatusFilters
-  .filter(([key]) => key !== 'all').map(([value, label]) => ({ value, label }));
+
+function localizeMobileAnomaly(
+  group: ReconciliationGroup<ReconciliationLine>,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useTasksMessages>['t'],
+): string | null {
+  if (locale === 'zh-CN') return group.primaryAnomalyLabel;
+  const kind = group.anomalies[0];
+  if (!kind) return null;
+  switch (kind) {
+    case 'pending_allocation': return `${t('enumLedgerStatusPendingAllocation')} ${group.pendingAllocationCount}`;
+    case 'pending_correction': return `${t('enumLedgerStatusPendingCorrection')} ${group.pendingCorrectionCount}`;
+    case 'pending_price': return `${t('enumLedgerStatusPendingPrice')} ${group.pendingPriceCount}`;
+    case 'pending_review': return `${t('enumLedgerStatusPendingVerify')} ${group.pendingReviewCount}`;
+    case 'shortage': return `${t('commonStatusPartial')} ${group.shortageCount}`;
+    case 'overbuy': return `${t('enumDiffDifferent')} ${group.overbuyCount}`;
+    case 'diff': return `${t('enumDiffDifferent')} ${group.diffCount}`;
+    case 'unrecorded': return `${t('enumLedgerStatusPendingRecord')} ${group.unrecordedCount}`;
+  }
+}
 
 export type DesktopReconciliationMobileViewProps = {
   loaded: boolean;
@@ -88,19 +108,20 @@ function Delta({ value }: { value: bigint | null }) {
 }
 
 function Quantity({ line }: { line: ReconciliationLine }) {
-  if (line.boothExpenseId) return <span className="field-rec-qty" data-diff="pending">摊位费</span>;
+  const { t } = useTasksMessages();
+  if (line.boothExpenseId) return <span className="field-rec-qty" data-diff="pending">{t('recBoothFeeTag')}</span>;
   const actual = line.proposal ? line.proposal.quantity : line.quantity;
   if (line.unallocatedItemId) {
-    return <span className="field-rec-qty" data-diff="extra">未分配 · 实购 <b className="ui-mono">{actual ?? '—'}</b></span>;
+    return <span className="field-rec-qty" data-diff="extra">{t('recMobUnallocatedActual', { qty: actual ?? '—' })}</span>;
   }
   if (line.boothPricing?.pendingAllocation) {
-    return <span className="field-rec-qty" data-diff="shortage">待分配 · 原需 <b className="ui-mono">{line.quantityRequested}</b></span>;
+    return <span className="field-rec-qty" data-diff="shortage">{t('recMobPendingAllocOriginal', { qty: line.quantityRequested })}</span>;
   }
   const kind = reconciliationQuantityDiffKind(line.quantityRequested, actual);
-  return <span className="field-rec-qty" data-diff={kind} aria-label={`原需 ${line.quantityRequested}，实买 ${actual ?? '待录'}`}>
+  return <span className="field-rec-qty" data-diff={kind} aria-label={t('recMobOriginalVsActual', { req: line.quantityRequested, actual: actual ?? t('recMobPendingRecordShort') })}>
     <b className="ui-mono">{line.quantityRequested}</b><span aria-hidden="true">→</span>
-    <b className={actual === null ? undefined : 'ui-mono'}>{actual ?? '待录'}</b>
-    {(line.proposal?.resultStatus ?? line.resultStatus) === 'partial' && <small>少货</small>}
+    <b className={actual === null ? undefined : 'ui-mono'}>{actual ?? t('recMobPendingRecordShort')}</b>
+    {(line.proposal?.resultStatus ?? line.resultStatus) === 'partial' && <small>{t('commonStatusPartial')}</small>}
   </span>;
 }
 
@@ -109,18 +130,21 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
   confirming: boolean; blocked: boolean; open: boolean; error?: string;
   onOpen: () => void; onConfirm: () => void; onDismissError: () => void;
 }) {
-  const customer = line.unallocatedItemId ? '未分配' : line.boothExpenseId ? '摊位费用' : line.customerName?.trim() || '未指定客户';
+  const { locale, t } = useTasksMessages();
+  const statusLabel = tasksLedgerStatusLabel(status, locale);
+  const customer = line.unallocatedItemId ? t('commonUnallocated') : line.boothExpenseId ? t('recBoothFeeItem') : line.customerName?.trim() || t('commonUnspecifiedCustomer');
   const delta = reconciliationLineDelta(line.plannedMinor, line.actualMinor, line.correctionMinor);
-  const action = line.proposal ? '确认补正' : '确认记录';
+  const action = line.proposal ? t('recMobConfirmCorrection') : t('recMobConfirmRecord');
+  const itemLabel = line.itemName.trim() || t('commonPureBoothTask');
   return <div className="field-rec-row mobile-recon-row" role="listitem" data-tone={statusTones[status]} data-open={open || undefined}>
     <button type="button" className="field-rec-row__main" aria-haspopup="dialog"
-      aria-label={`${line.boothCode || '未定位摊位'} ${line.itemName.trim() || '纯摊位任务'}，${customer}，${status}`} onClick={onOpen}>
+      aria-label={t('recMobLineAria', { booth: line.boothCode || t('commonUnlocatedBooth'), item: itemLabel, customer, status: statusLabel })} onClick={onOpen}>
       <span className="field-rec-row__line">
         {groupBy === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{line.boothCode || '—'}</span>}
-        <strong className="field-rec-row__name">{line.itemName.trim() || '纯摊位任务'}</strong>
+        <strong className="field-rec-row__name">{itemLabel}</strong>
         {groupBy === 'booth' && <span className="field-rec-chip"
           data-tone={line.unallocatedItemId || !line.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
-        <span className="field-rec-status" data-tone={statusTones[status]}>{status}</span>
+        <span className="field-rec-status" data-tone={statusTones[status]}>{statusLabel}</span>
       </span>
       <span className="field-rec-row__line field-rec-row__line--figures">
         <Quantity line={line} />
@@ -132,39 +156,45 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
     {groupBy === 'customer' && line.boothInfoUrl && <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode}
       className="field-rec-row__link" />}
     {confirmable && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
-      aria-busy={confirming || undefined} aria-label={`${action}：${line.boothCode} ${line.itemName.trim() || '纯摊位任务'}`}
-      onClick={event => { event.stopPropagation(); onConfirm(); }}>{confirming ? '…' : '确认'}</button>}
+      aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: line.boothCode, item: itemLabel })}
+      onClick={event => { event.stopPropagation(); onConfirm(); }}>{confirming ? '…' : t('recMobConfirmShort')}</button>}
     {error && <p className="field-rec-row__error" role="alert">
       <span>{error}</span>
-      {confirmable && <button type="button" className="field-rec-link" disabled={blocked} onClick={onConfirm}>重试</button>}
-      <button type="button" className="field-rec-icon-button" aria-label="关闭提示" onClick={onDismissError}><X size={14} aria-hidden="true" /></button>
+      {confirmable && <button type="button" className="field-rec-link" disabled={blocked} onClick={onConfirm}>{t('commonRetry')}</button>}
+      <button type="button" className="field-rec-icon-button" aria-label={t('recMobCloseNoticeAria')} onClick={onDismissError}><X size={14} aria-hidden="true" /></button>
     </p>}
   </div>;
 }
 
 /** Phone layout of the management comparison page: the live field card language plus the management-only entries. */
 export default function DesktopReconciliationMobileView(props: DesktopReconciliationMobileViewProps) {
+  const { locale, t } = useTasksMessages();
   const searchRef = useRef<HTMLInputElement>(null);
   const { groups, groupBy, metrics, loaded } = props;
+  const purchaseOptions: FilterPopoverOption[] = desktopPurchaseStatusFilters
+    .filter(([key]) => key !== 'all').map(([value]) => ({ value, label: tasksPurchaseStatusLabel(value, locale) }));
+  const diffLabelFor = (value: ComparisonDiffFilter) => locale === 'zh-CN'
+    ? comparisonDiffLabels[value]
+    : value === 'all' ? t('enumDiffAll') : value === 'diff-only' ? t('enumDiffDifferent') : t('enumDiffSame');
   const metricPills: { key: string; label: string; value: number; tone: Tone; active: boolean; onClick: () => void }[] = [
-    { key: 'missing', label: '待记录', value: metrics.unrecorded, tone: 'accent', active: props.kind === 'missing',
+    { key: 'missing', label: t('enumQueueMissing'), value: metrics.unrecorded, tone: 'accent', active: props.kind === 'missing',
       onClick: () => props.onQueue(props.kind === 'missing' ? 'all' : 'missing') },
-    { key: 'price', label: '待补价', value: metrics.pendingPrice, tone: 'warn', active: props.kind === 'price',
+    { key: 'price', label: t('enumQueuePrice'), value: metrics.pendingPrice, tone: 'warn', active: props.kind === 'price',
       onClick: () => props.onQueue(props.kind === 'price' ? 'all' : 'price') },
-    { key: 'diff', label: '有差异', value: metrics.diff, tone: 'warn', active: props.diff === 'diff-only',
+    { key: 'diff', label: t('enumDiffDifferent'), value: metrics.diff, tone: 'warn', active: props.diff === 'diff-only',
       onClick: () => props.onDiff(props.diff === 'diff-only' ? 'all' : 'diff-only') },
   ];
 
   return <div className="field-rec mobile-recon" data-group-by={groupBy}>
     <div className="field-rec-head">
-      <section className="mobile-recon-summary" aria-label="对照概览">
+      <section className="mobile-recon-summary" aria-label={t('recMobOverviewAria')}>
         <div className="mobile-recon-summary__total" role="status" aria-live="polite">
-          <span className="mobile-recon-summary__eyebrow">实付合计</span>
+          <span className="mobile-recon-summary__eyebrow">{t('recMobActualTotal')}</span>
           <strong className="mobile-recon-summary__amount ui-mono">{loaded ? ledgerMoney(props.actualMinor) : '—'}</strong>
           <span className="field-rec-topbar__tag">{props.scopeLabel}</span>
           <span className="field-rec-topbar__tag" data-scoped="">{props.countLabel}</span>
         </div>
-        <div className="mobile-recon-metrics" role="group" aria-label="快速筛选">
+        <div className="mobile-recon-metrics" role="group" aria-label={t('recMobQuickFilterAria')}>
           {metricPills.map(pill => <button type="button" key={pill.key} className="field-rec-metric mobile-recon-metric"
             data-tone={pill.value ? pill.tone : 'idle'} aria-pressed={pill.active} data-active={pill.active || undefined}
             disabled={!loaded} onClick={pill.onClick}>
@@ -173,12 +203,12 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
         </div>
         <div className="mobile-recon-actions" data-portal={props.onOpenPortalLinks ? '' : undefined}>
           <button type="button" className="field-rec-action" disabled={!props.canShare} aria-haspopup="dialog"
-            onClick={props.onShareVisible}><ImageDown size={16} aria-hidden="true" />长图</button>
+            onClick={props.onShareVisible}><ImageDown size={16} aria-hidden="true" />{t('recMobLongImageShort')}</button>
           {props.onOpenPortalLinks && <button type="button" className="field-rec-action" aria-haspopup="dialog"
-            onClick={props.onOpenPortalLinks}><Link2 size={16} aria-hidden="true" />核对链接</button>}
+            onClick={props.onOpenPortalLinks}><Link2 size={16} aria-hidden="true" />{t('recMobPortalLinksBtn')}</button>}
           <button type="button" className="field-rec-action field-rec-action--primary mobile-recon-settle" aria-haspopup="dialog"
             onClick={props.onOpenSettlement}>
-            <ReceiptText size={16} aria-hidden="true" /><span>按日结算</span>
+            <ReceiptText size={16} aria-hidden="true" /><span>{t('recSettleByDayBtn')}</span>
             {props.settlementBadge && <span className="mobile-recon-settle__badge ui-num" data-frozen={props.settlementBadgeFrozen || undefined}>
               {props.settlementBadgeFrozen && <LockKeyhole size={11} aria-hidden="true" />}{props.settlementBadge}
             </span>}
@@ -188,60 +218,60 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
       {props.onOpenAllocation && props.pendingAllocationCount > 0 && <button type="button" className="field-rec-alloc-strip"
         aria-haspopup="dialog" onClick={props.onOpenAllocation}>
         <TriangleAlert size={16} aria-hidden="true" />
-        <span className="field-rec-alloc-strip__text">有 <b className="ui-mono">{props.pendingAllocationCount}</b> 笔少买/整摊商品待分配</span>
-        <span className="field-rec-alloc-strip__go">去分配<ChevronRight size={16} aria-hidden="true" /></span>
+        <span className="field-rec-alloc-strip__text">{t('recMobPendingAllocBanner', { count: props.pendingAllocationCount })}</span>
+        <span className="field-rec-alloc-strip__go">{t('recMobGoAllocate')}<ChevronRight size={16} aria-hidden="true" /></span>
       </button>}
       <div className="mobile-recon-search">
         <Search size={16} aria-hidden="true" />
-        <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、社团、商品或评论" value={props.query}
+        <input ref={searchRef} type="search" aria-label={t('recSearchLedgerAria')} placeholder={t('recSearchLedgerPlaceholder')} value={props.query}
           maxLength={180} enterKeyHint="search" onChange={event => props.onQueryChange(event.target.value)} />
-        {props.query && <button type="button" className="mobile-recon-search__clear" aria-label="清除搜索" onClick={() => {
+        {props.query && <button type="button" className="mobile-recon-search__clear" aria-label={t('filterPopClearSearch')} onClick={() => {
           props.onQueryChange('');
           searchRef.current?.focus();
         }}><X size={15} aria-hidden="true" /></button>}
       </div>
-      <div className="mobile-recon-queues" role="group" aria-label="待办队列">
-        {desktopQueueKinds.map(([key, label]) => <button type="button" key={key} data-kind={key} aria-pressed={key === props.kind}
+      <div className="mobile-recon-queues" role="group" aria-label={t('recTodoQueueAria')}>
+        {desktopQueueKinds.map(([key]) => <button type="button" key={key} data-kind={key} aria-pressed={key === props.kind}
           onClick={() => props.onQueue(key)}>
-          <span>{label}</span><b className="ui-mono">{loaded ? props.queueCounts.get(key) ?? 0 : '—'}</b>
+          <span>{tasksQueueKindLabel(key, locale)}</span><b className="ui-mono">{loaded ? props.queueCounts.get(key) ?? 0 : '—'}</b>
         </button>)}
       </div>
-      <div className="field-rec-filter-bar" role="toolbar" aria-label="对照分组与筛选">
-        <div className="field-rec-seg" role="group" aria-label="分组方式">
-          {reconciliationGroupByOptions.map(([value, label]) => <button type="button" key={value} aria-pressed={groupBy === value}
-            data-active={groupBy === value || undefined} onClick={() => props.onGroupBy(value)}>{label}</button>)}
+      <div className="field-rec-filter-bar" role="toolbar" aria-label={t('recMobGroupFilterAria')}>
+        <div className="field-rec-seg" role="group" aria-label={t('recGroupModeAria')}>
+          {reconciliationGroupByOptions.map(([value]) => <button type="button" key={value} aria-pressed={groupBy === value}
+            data-active={groupBy === value || undefined} onClick={() => props.onGroupBy(value)}>{tasksGroupModeLabel(value, locale)}</button>)}
         </div>
-        {props.dayFilter && <FilterPopoverSelect variant="chip" scene="expressive" icon="calendar" allLabel="全部活动日"
+        {props.dayFilter && <FilterPopoverSelect variant="chip" scene="expressive" icon="calendar" allLabel={t('recAllEventDays')}
           value={props.dayFilter.value} allValue={props.dayFilter.allValue} options={props.dayFilter.options}
-          ariaLabelPrefix="按活动日筛选" listboxLabel="活动日列表" onChange={props.dayFilter.onChange} />}
-        {props.hallFilter && <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="building" allLabel="全部展厅"
+          ariaLabelPrefix={t('recDayFilterAria')} listboxLabel={t('recDayListLabel')} onChange={props.dayFilter.onChange} />}
+        {props.hallFilter && <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="building" allLabel={t('tmFiltAllHalls')}
           values={props.hallFilter.values} groups={props.hallFilter.groups} totalCount={props.hallFilter.totalCount}
-          ariaLabelPrefix="按会场或展厅筛选" listboxLabel="会场与展厅列表" searchPlaceholder="搜索会场或展厅…"
+          ariaLabelPrefix={t('tmFiltHallAria')} listboxLabel={t('tmFiltHallListLabel')} searchPlaceholder={t('tmFiltHallSearchPlaceholder')}
           onChange={props.hallFilter.onChange} />}
         {props.memberFilter}
         <ReconciliationCustomerSelect values={props.customerFilter.values} options={props.customerFilter.options}
           totalCount={props.customerFilter.totalCount} onChange={props.customerFilter.onChange} />
-        <div className="field-rec-seg field-rec-seg--diff" role="group" aria-label="与原需求的差异">
+        <div className="field-rec-seg field-rec-seg--diff" role="group" aria-label={t('recDiffAria')}>
           {diffFilters.map(value => <button type="button" key={value} aria-pressed={props.diff === value}
             data-active={props.diff === value || undefined}
             data-tone={value === 'diff-only' ? 'warn' : value === 'identical' ? 'ok' : undefined}
-            onClick={() => props.onDiff(value)}>{comparisonDiffLabels[value]}</button>)}
+            onClick={() => props.onDiff(value)}>{diffLabelFor(value)}</button>)}
         </div>
-        <FilterPopoverSelect variant="chip" scene="expressive" icon="status" allLabel="全部状态" value={props.purchaseStatus}
-          allValue="all" options={purchaseOptions} ariaLabelPrefix="按购买状态筛选" listboxLabel="购买状态列表"
+        <FilterPopoverSelect variant="chip" scene="expressive" icon="status" allLabel={t('commonStatusAll')} value={props.purchaseStatus}
+          allValue="all" options={purchaseOptions} ariaLabelPrefix={t('tmFiltStatusAria')} listboxLabel={t('tmFiltStatusListLabel')}
           onChange={value => props.onPurchaseStatus(value as DesktopPurchaseStatusFilter)} />
         {props.filtersDirty && <button type="button" className="field-rec-reset" onClick={props.onResetFilters}>
-          <RotateCcw size={13} aria-hidden="true" />重置</button>}
+          <RotateCcw size={13} aria-hidden="true" />{t('commonReset')}</button>}
       </div>
-      {props.diff !== 'all' && <p className="field-rec-filter-hint">未记录项仅在「全部」中显示</p>}
+      {props.diff !== 'all' && <p className="field-rec-filter-hint">{t('recMobUnrecordedNoteShort')}</p>}
     </div>
     {props.error && <p className="field-rec-sync-note" role="alert">
       <span>{props.error}</span>
-      <button type="button" className="field-rec-link" onClick={props.onRetry}>重试</button>
+      <button type="button" className="field-rec-link" onClick={props.onRetry}>{t('commonRetry')}</button>
     </p>}
     {props.commentSearchError && <p className="field-rec-sync-note" role="status">
-      <span>评论搜索暂不可用。</span>
-      <button type="button" className="field-rec-link" onClick={props.onRetryCommentSearch}>重试</button>
+      <span>{t('recCommentSearchUnavailable')}</span>
+      <button type="button" className="field-rec-link" onClick={props.onRetryCommentSearch}>{t('commonRetry')}</button>
     </p>}
     {props.feedback && <p className={props.feedback.error ? 'task-management-inline-error' : 'task-management-success'}
       role={props.feedback.error ? 'alert' : 'status'}>{props.feedback.text}</p>}
@@ -251,20 +281,28 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
         {props.emptyAction && <button type="button" className="field-rec-share" onClick={props.emptyAction.onClick}>{props.emptyAction.label}</button>}
       </div>}
       {groups.map(group => {
-        const anomaly = group.primaryAnomalyLabel && group.anomalies[0]
-          ? <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>{group.primaryAnomalyLabel}</span> : null;
-        const label = groupBy === 'booth' ? `摊位 ${group.title}${group.boothName ? ' · ' + group.boothName : ''}` : `客户 ${group.title}`;
+        const anomalyLabel = localizeMobileAnomaly(group, locale, t);
+        const anomaly = anomalyLabel && group.anomalies[0]
+          ? <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>{anomalyLabel}</span> : null;
+        const groupTitle = groupBy === 'customer' ? (group.customerName ?? t('commonUnspecifiedCustomer')) : group.title;
+        const label = groupBy === 'booth'
+          ? t('recBoothGroupAria', { title: group.title, suffix: group.boothName ? ' · ' + group.boothName : '' })
+          : t('recCustomerGroupAria', { title: groupTitle });
+        const boothLoc = locale === 'zh-CN'
+          ? (group.locationLabel ?? group.hallName)
+          : ([group.dayNumber ? t('commonDayNumbered', { index: group.dayNumber }) : null, group.venueName?.trim() || null, group.hallName?.trim() || null]
+            .filter(Boolean).join(' · ') || group.hallName);
         return <section key={group.key} className="field-rec-card" data-group-by={groupBy} aria-label={label}
           data-anomaly={group.hasAnomaly || undefined}>
           <div className="field-rec-card__head">
             {groupBy === 'booth' ? <div className="field-rec-card__id">
-              <strong className="field-rec-card__code ui-mono">{group.boothCode ?? '未定位摊位'}</strong>
+              <strong className="field-rec-card__code ui-mono">{group.boothCode ?? t('commonUnlocatedBooth')}</strong>
               <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} className="field-rec-card__link" />
               {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
-              {(group.locationLabel ?? group.hallName) && <span className="field-rec-card__hall">{group.locationLabel ?? group.hallName}</span>}
+              {boothLoc && <span className="field-rec-card__hall">{boothLoc}</span>}
             </div> : <div className="field-rec-card__id">
-              <strong className="field-rec-card__customer">{group.title}</strong>
-              <span className="field-rec-count ui-mono">{group.itemCount} 项</span>
+              <strong className="field-rec-card__customer">{groupTitle}</strong>
+              <span className="field-rec-count ui-mono">{t('recCountItems', { items: group.itemCount })}</span>
               {anomaly}
             </div>}
             <div className="field-rec-card__sum">
@@ -272,8 +310,8 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
               <Delta value={group.deltaMinor} />
               {groupBy === 'booth' && anomaly}
               {groupBy === 'customer' && <button type="button" className="field-rec-share" disabled={!loaded || !group.items.length}
-                aria-label={`生成 ${group.title} 的总结长图`} onClick={() => props.onShareGroup(group.key)}>
-                <ImageDown size={15} aria-hidden="true" />长图</button>}
+                aria-label={t('recGenerateLongImageAria', { title: groupTitle })} onClick={() => props.onShareGroup(group.key)}>
+                <ImageDown size={15} aria-hidden="true" />{t('recMobLongImageShort')}</button>}
             </div>
           </div>
           <div className="field-rec-card__rows" role="list">

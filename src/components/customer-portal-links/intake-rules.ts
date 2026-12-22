@@ -1,3 +1,5 @@
+import type { SupportedLocale } from '../../i18n/index.ts';
+import { getTasksTranslator } from '../../i18n/tasks.ts';
 import type { CustomerPortalAccessMode, CustomerPortalFieldPolicy, CustomerPortalNoticeInput, CustomerPortalTypedIntakeLinkSummary, CustomerPortalProfile, CustomerPortalChatRoomOption, CustomerPortalEventSettings } from '../../lib/customer-portal.ts';
 import type { CustomerPortalIntakeLinkPayloadInput } from '../../lib/customer-portal-intake.ts';
 import { resolveProfileExactDateTimeForEvent, sanitizeCrossEventNoticeImages } from '../../lib/customer-portal-settings.ts';
@@ -212,9 +214,11 @@ export function buildIntakeSubmitPayload(
     supportsPortalV050Controls?: boolean;
   },
   nowMs: number = Date.now(),
+  locale: SupportedLocale = 'zh-CN',
 ): { ok: true; payload: CustomerPortalIntakeLinkPayloadInput } | { ok: false; error: string } {
+  const t = getTasksTranslator(locale);
   const label = rules.label.trim();
-  if ([...label].length > 120) return { ok: false, error: '母链接备注名称最多 120 个字符。' };
+  if ([...label].length > 120) return { ok: false, error: t('cpinLabelMaxLenError') };
 
   const checked = validateIntakeDefaultsInput(rules.intakeDefaults);
   if (!checked.ok) return { ok: false, error: checked.error };
@@ -222,7 +226,7 @@ export function buildIntakeSubmitPayload(
   let expiresAt: string | null = null;
   if (rules.expiresAtIso !== null) {
     if (!isValidIsoDateTime(rules.expiresAtIso) || Date.parse(rules.expiresAtIso) <= nowMs) {
-      return { ok: false, error: '母链接停止领取时间须晚于当前时间。' };
+      return { ok: false, error: t('cpinMotherExpiryPastError') };
     }
     expiresAt = new Date(rules.expiresAtIso).toISOString();
   }
@@ -232,23 +236,23 @@ export function buildIntakeSubmitPayload(
   const childDb = toChildExpiryDbFields(rules.childExpiry);
   if (!preservesUntilEventEnd) {
     if (childDb.childExpiryExactAt !== null && Date.parse(childDb.childExpiryExactAt) <= nowMs) {
-      return { ok: false, error: '子链接自定义截止时间须晚于当前时间。' };
+      return { ok: false, error: t('cpinChildExpiryPastError') };
     }
     if (childDb.childExpiryMode === 'follow_mother' && expiresAt !== null
       && Date.parse(expiresAt) + childDb.childExpiryOffsetDays * DAY_MS <= nowMs) {
-      return { ok: false, error: '派生子链接偏移后的到期时间已早于当前时间，请调小提前天数或延后母链接停止领取时间。' };
+      return { ok: false, error: t('cpinChildOffsetPastError') };
     }
   }
   if (!supportsV050) {
     // Pre-v0.5.0 databases cannot store these options; reject instead of silently downgrading them.
     if (!preservesUntilEventEnd && childDb.childExpiryMode === 'follow_mother' && childDb.childExpiryOffsetDays !== 0) {
-      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持子链接前后天数偏移，请将偏移调回 0 天。' };
+      return { ok: false, error: t('cpinDbNoOffsetError') };
     }
     if (!preservesUntilEventEnd && childDb.childExpiryMode === 'custom' && childDb.childExpiryExactAt !== null) {
-      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持为派生子链接指定具体日期时间，请改用天数或长期有效。' };
+      return { ok: false, error: t('cpinDbNoExactError') };
     }
     if (rules.showTeamName || !rules.showEventName) {
-      return { ok: false, error: '当前数据库尚未升级至 v0.5.0，暂不支持修改公开招单页名称显隐开关，请保持默认设置。' };
+      return { ok: false, error: t('cpinDbNoNameToggleError') };
     }
   }
   type ChildExpiryFields = Pick<CustomerPortalIntakeLinkPayloadInput,
@@ -283,7 +287,7 @@ export function buildIntakeSubmitPayload(
 
   const normalizedNotice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : rules.notice;
   if (rules.noticeMode === 'custom') {
-    const noticeErr = validateNoticeInput(normalizedNotice);
+    const noticeErr = validateNoticeInput(normalizedNotice, locale);
     if (noticeErr) return { ok: false, error: noticeErr };
   }
 

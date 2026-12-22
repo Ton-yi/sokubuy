@@ -6,6 +6,7 @@ import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
+import { useMapsMessages } from '../i18n/maps.ts';
 
 const countBooths = (file: MapTemplateFile) => file.cells.reduce((count, cell) => count + (cell.split === 'double' ? 2 : 1), 0);
 const COMPACT_PATH_THRESHOLD = 200;
@@ -73,6 +74,7 @@ function schedulePreviewFetch<T>(run: () => Promise<T>, signal: AbortSignal): Pr
 
 /** Renders the saved geometry, including actual a/b split directions. No preview data is synthesized. */
 export const MapGeometryPreview = memo(function MapGeometryPreview({ file, large = false }: { file: MapTemplateFile; large?: boolean }) {
+  const { t } = useMapsMessages();
   const shapes = useMemo(() => file.cells.flatMap((cell, index) => {
     try { return generateBoothUnits([cell], file.numbering).map(unit => ({ unit, key: `${index}:${unit.id}` })); }
     catch { return [{ unit: { id: cell.id, cellId: cell.id, prefix: cell.prefix, number: cell.number, suffix: '', code: '', hitArea: cell.geometry }, key: `${index}:raw` }]; }
@@ -107,7 +109,7 @@ export const MapGeometryPreview = memo(function MapGeometryPreview({ file, large
     cell.labelStyle ? [[cell.id, cell.labelStyle] as const] : [])) : undefined, [large, file.cells]);
 
   return <div className={`map-management-geometry${large ? ' is-large' : ''}`}>
-    <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" aria-label={`${file.name}，${countBooths(file)} 个摊位`} role="img">
+    <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" aria-label={t('geoSvgAria', { name: file.name, booths: countBooths(file) })} role="img">
       <rect className="map-management-canvas" width={width} height={height} />
       {useSinglePath ? <path className="map-management-booth" d={compactPath} /> : shapes.map(({ unit, key }) => {
         const area = unit.hitArea;
@@ -119,7 +121,7 @@ export const MapGeometryPreview = memo(function MapGeometryPreview({ file, large
         cellLabelStyles={cellLabelStyles} zoom={mapEditorFraming} pixelsPerUnit={mapFitScale(svgSize, canvas)}
         viewportBounds={{ minX: 0, minY: 0, maxX: width, maxY: height }} />}
     </svg>
-    {!file.cells.length && <span>空白地图 · 尚未添加摊位</span>}
+    {!file.cells.length && <span>{t('geoBlankEmpty')}</span>}
   </div>;
 });
 
@@ -136,6 +138,7 @@ export const LazyMapGeometryPreview = memo(function LazyMapGeometryPreview({
   large?: boolean;
   onLoadDraftFile?: (draft: CloudMapDraft, signal: AbortSignal) => Promise<CloudMapDraft>;
 }) {
+  const { t } = useMapsMessages();
   const hostRef = useRef<HTMLDivElement>(null);
   const needsLoad = Boolean(draft.fileSummaryOnly && draftCellCount(draft) > 0 && onLoadDraftFile);
   const [visible, setVisible] = useState(large);
@@ -186,9 +189,9 @@ export const LazyMapGeometryPreview = memo(function LazyMapGeometryPreview({
   const canvas = fieldMapCanvasSize(draft.file.background);
   const booths = draftBoothCount(draft);
   return <div ref={hostRef} className={`map-management-geometry${large ? ' is-large' : ''}`}>
-    <svg viewBox={`0 0 ${canvas.width} ${canvas.height}`} preserveAspectRatio="xMidYMid meet" aria-label={`${draft.file.name}，${booths} 个摊位`} role="img">
+    <svg viewBox={`0 0 ${canvas.width} ${canvas.height}`} preserveAspectRatio="xMidYMid meet" aria-label={t('geoSvgAria', { name: draft.file.name, booths })} role="img">
       <rect className="map-management-canvas" width={canvas.width} height={canvas.height} />
     </svg>
-    <span>{failed === draftKey ? `${booths} 个摊位（预览暂不可用）` : large ? `正在载入 ${booths} 个摊位预览…` : `${booths} 个摊位`}</span>
+    <span>{failed === draftKey ? t('geoPreviewUnavailable', { booths }) : large ? t('geoLoadingLarge', { booths }) : t('mgmtBoothCount', { count: booths })}</span>
   </div>;
 });

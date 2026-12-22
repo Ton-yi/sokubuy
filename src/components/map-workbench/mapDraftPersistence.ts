@@ -16,6 +16,8 @@ import {
   autosaveKey, autosaveInterval, boothSyncDelay, draftAutosaveKey, newEdit, type MapWorkbenchDialog,
   type Target, type Draft, type Edit, type SaveReason, type MapDraftDirectory, type MapOperations,
 } from './useMapDraftDirectory.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getMapsTranslator } from '../../i18n/maps.ts';
 
 type MapDraftPersistenceOptions = {
   directory: Pick<MapDraftDirectory,
@@ -79,14 +81,16 @@ export function useMapDraftPersistence({
   }, [dirty, editingCell]);
 
   function toggleAutoSave() {
+    const t = getMapsTranslator(getLocale());
     const enabled = !autoSave;
     setAutoSave(enabled);
     try { window.localStorage.setItem(autosaveKey, enabled ? 'on' : 'off'); } catch { /* This session still honors the toggle. */ }
-    notify(enabled ? '已开启自动保存，摊位改动会自动同步。' : '已关闭云端自动保存。');
+    notify(enabled ? t('wbAutoSaveOnNotice') : t('wbAutoSaveOffNotice'));
   }
 
   /** Saves the current edit. Resolves with the saved draft, or `undefined` when nothing was saved (skipped, conflict or failure). */
   async function persist(reason: SaveReason = 'manual'): Promise<Draft | undefined> {
+    const t = getMapsTranslator(getLocale());
     if ((mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates) || !edit || edit.fileSummaryOnly || fileValidationError || busy || editingCell || dialog === 'exit' || !drafts || saveInFlight.current) return;
     if (!edit.dirty && !edit.localOnly) return;
     if (reason !== 'manual' && (dialog || autosaveBlockedFor.current === draftAutosaveKey(edit) || !edit.dirty)) return;
@@ -108,7 +112,7 @@ export function useMapDraftPersistence({
         setEdit(current => current?.id === edit.id
           ? { ...current, location: undefined, hallId: undefined, venueId: undefined }
           : current);
-        setError('所选会场或展厅已失效或不属于当前团队，请重新选择会场与展厅后保存。');
+        setError(t('wbSaveLocationInvalidError'));
         return;
       }
       if (syncedForSave.status === 'renamed' && syncedForSave.edit.location) {
@@ -164,7 +168,7 @@ export function useMapDraftPersistence({
           imageHash: current.imageHash === edit.imageHash ? saved.imageHash : current.imageHash,
           dirty: changed, liveDirty: changed && current.liveDirty };
       });
-      if (reason === 'manual') notify(target === 'activity' ? `版本 ${saved.revision} 已保存到本活动。` : `版本 ${saved.revision} 已保存到团队模板库。`);
+      if (reason === 'manual') notify(target === 'activity' ? t('wbSavedToActivityNotice', { revision: saved.revision }) : t('wbSavedToLibraryNotice', { revision: saved.revision }));
       return saved;
     } catch (cause) {
       if (!currentRequest()) return;
@@ -197,7 +201,7 @@ export function useMapDraftPersistence({
         }
       }
       if (live) failedLiveFile.current = edit.file;
-      setError(cause instanceof Error ? cause.message : '草稿暂时无法保存到云端，编辑内容仍在当前页面。');
+      setError(cause instanceof Error ? cause.message : t('wbSaveCloudFallbackError'));
     } finally {
       if (currentRequest()) {
         saveInFlight.current = false;
@@ -253,21 +257,23 @@ export function createMapVersionActions({
   } = directory;
   function duplicate() {
     if (mode !== 'template' || !edit || locked || imageUnavailable) return;
+    const t = getMapsTranslator(getLocale());
     const name = [...edit.file.name].slice(0, 194).join('');
     const synced = resolveImportedTemplateLocation(edit.location, activeDirectory);
-    const created = newEdit({ ...edit.file, name: `${name}（副本）` }, synced.location ?? undefined, edit.image);
+    const created = newEdit({ ...edit.file, name: t('wbCopySuffix', { name }) }, synced.location ?? undefined, edit.image);
     autosaveBlockedFor.current = synced.status === 'cleared' ? draftAutosaveKey(created) : null;
     setLocation(synced.location);
     setEdit(created);
     notify(synced.status === 'cleared'
-      ? '已复制当前模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
-      : '已复制当前模板和底图，请保存副本。');
+      ? t('wbDuplicateClearedNotice')
+      : t('wbDuplicateNotice'));
     setError('');
   }
 
   async function showVersions() {
     const selectedScope = cloudScopes[mode];
     if (!saved || busy || syncing || editingCell || !selectedScope) return;
+    const t = getMapsTranslator(getLocale());
     versionRequest.current?.abort();
     const request = new AbortController();
     versionRequest.current = request;
@@ -283,11 +289,12 @@ export function createMapVersionActions({
       ...(cloud.status === 'fulfilled' ? cloud.value : []),
       ...(local.status === 'fulfilled' ? local.value.map(row => ({ ...row, localOnly: true as const })) : []),
     ]);
-    if (cloud.status === 'rejected') setVersionError('暂时无法读取云端版本记录。');
+    if (cloud.status === 'rejected') setVersionError(t('wbVersionsLoadError'));
   }
 
   function restoreVersion(version: Draft) {
     if (!edit || locked || version.id !== edit.id || (Boolean(version.localOnly) === Boolean(edit.localOnly) && version.revision >= edit.revision)) return;
+    const t = getMapsTranslator(getLocale());
     resetHistory();
     const savedLocation = drafts?.[mode].find(draft => draft.id === edit.id)?.location;
     const syncedEdit = syncEditableDraftLocation({ ...edit, location: version.location }, activeDirectory, savedLocation);
@@ -300,8 +307,8 @@ export function createMapVersionActions({
     setLocation(reconcileTemplateLocation(restoredLocation ?? null, activeDirectory).location);
     setDialog(null);
     notify(syncedEdit.status === 'cleared'
-      ? `已载入版本 ${version.revision}，原会场或展厅已失效，请重新选择会场与展厅后保存。`
-      : `已载入版本 ${version.revision}。保存后将建立新版本。`);
+      ? t('wbRestoreClearedNotice', { revision: version.revision })
+      : t('wbRestoreNotice', { revision: version.revision }));
     setError('');
     fitCanvas();
   }

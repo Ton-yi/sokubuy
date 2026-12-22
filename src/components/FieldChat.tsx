@@ -59,6 +59,9 @@ import {
   createOptimisticSendEntry, markOptimisticSendFailed, markOptimisticSendRetrying, reconcileOptimisticSendEntries,
   type OptimisticSendEntry,
 } from '../lib/field-chat-send-state.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getFieldDeepTranslator, useFieldDeepMessages, type FieldDeepTranslator } from '../i18n/field-deep.ts';
+import { fieldDeepChatBoothStatusLabels } from '../i18n/field-deep-helpers.ts';
 import './field-chat.css';
 
 const FieldChatRoomManagerModal = lazy(() => import('./FieldChatRoomManagerModal.tsx'));
@@ -67,13 +70,13 @@ function isCrossDayChatRoom(room: FieldChatRoom): boolean {
   return room.kind === 'main' || (room.kind === 'custom' && room.eventDay === null);
 }
 
-function formatChatRoomMenuMeta(room: FieldChatRoom): string | null {
-  if (room.kind === 'main') return '主聊天室 · 全活动';
-  if (room.kind === 'day') return room.eventDay ? `当天 · ${room.eventDay}` : '当天';
-  if (room.kind === 'venue') return room.eventDay ? `场馆 · ${room.eventDay}` : '场馆';
+function formatChatRoomMenuMeta(room: FieldChatRoom, t: FieldDeepTranslator): string | null {
+  if (room.kind === 'main') return t('chatRoomMetaMain');
+  if (room.kind === 'day') return room.eventDay ? t('chatRoomMetaDayWithDate', { date: room.eventDay }) : t('chatRoomMetaDay');
+  if (room.kind === 'venue') return room.eventDay ? t('chatRoomMetaVenueWithDate', { date: room.eventDay }) : t('chatRoomMetaVenue');
   const parts: string[] = [];
   if (room.hallName && room.hallName !== room.label) parts.push(room.hallName);
-  parts.push(room.eventDay ? room.eventDay : '全活动共用');
+  parts.push(room.eventDay ? room.eventDay : t('chatRoomMetaEventWide'));
   return parts.join(' · ');
 }
 
@@ -136,12 +139,6 @@ export type FieldChatProps = FieldChatScope & {
   onBoothMessages?: (messages: readonly FieldChatMessage[], eventDay?: string | null) => void;
 };
 
-const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
-const chatAttachMenuActions: readonly UnifiedComposerAttachCommand[] = [
-  { id: 'hd', label: '高清原图', icon: 'hd', picker: 'hd' },
-  { id: 'camera', label: '拍照', icon: 'camera', picker: 'camera' },
-  { id: 'album', label: '相册选图', icon: 'album', picker: 'album' },
-];
 const emptyBooths: readonly FieldChatBooth[] = [];
 const emptyComposer: ChatComposer = { text: '', picks: [] };
 const boothChoiceStep = 50;
@@ -151,8 +148,6 @@ const enterHoldMs = 700;
 /** A reconnect can deliver a backlog; only the newest few rows rise. */
 const enterBurstLimit = 6;
 const sendDeadlineMs = 45_000;
-const unconfirmedSend = '发送结果未确认，请重试同一条消息。';
-const restoreBlockedHint = '清空输入框后可恢复此草稿';
 /**
  * Unresolved text sends outlive a room view: switching rooms, a requested-message jump or a day change
  * remounts ChatRoom, and the rows must come back as recoverable instead of silently disappearing.
@@ -164,20 +159,20 @@ function chatOptimisticKey(teamId: string, eventId: string, userId: string, room
 }
 /** A send whose request was cut off has an unknown outcome; it waits as a failed row for the same-operation retry. */
 function settleUnconfirmedSends(entries: readonly OptimisticSendEntry[]) {
+  const unconfirmedText = getFieldDeepTranslator(getLocale())('chatUnconfirmedSend');
   let next = [...entries];
   for (const entry of entries) {
-    if (entry.status === 'sending') next = markOptimisticSendFailed(next, entry.operationId, unconfirmedSend);
+    if (entry.status === 'sending') next = markOptimisticSendFailed(next, entry.operationId, unconfirmedText);
   }
   return next;
 }
-const boothStatuses: Record<FieldChatBooth['status'], string> = {
-  pending: '待采购', partial: '部分完成', complete: '已完成', unavailable: '无货或取消', empty: '暂无任务',
-};
 
 function ChatBoothLink({ booth, text, onOpen, onMarkOpen, attachment = false }: {
   booth: FieldChatBooth; text: string; onOpen: NonNullable<FieldChatProps['onBoothOpen']>;
   onMarkOpen?: () => void; attachment?: boolean;
 }) {
+  const { locale } = useFieldDeepMessages();
+  const boothStatuses = fieldDeepChatBoothStatusLabels(locale);
   const gesture = useFieldGesture({
     scope: fieldChatBoothKey(booth),
     onSingle: target => onMarkOpen ? onMarkOpen() : onOpen(booth, 'single', target),
@@ -194,8 +189,9 @@ function ChatBoothLink({ booth, text, onOpen, onMarkOpen, attachment = false }: 
 function ChatHallLink({ label, target, onOpen }: {
   label: string; target?: FieldMarkTarget; onOpen?: FieldChatProps['onMarkOpen'];
 }) {
+  const { t } = useFieldDeepMessages();
   return target && onOpen
-    ? <button type="button" className="field-chat-hall-link" aria-label={`定位展厅 ${label}`}
+    ? <button type="button" className="field-chat-hall-link" aria-label={t('chatLocateHallAria', { label })}
       onClick={() => onOpen(target)}>{label}</button>
     : <span className="field-chat-hall-link">{label}</span>;
 }
@@ -203,14 +199,16 @@ function ChatHallLink({ label, target, onOpen }: {
 function ChatDialog({ open, title, blocked = false, onClose, children }: {
   open: boolean; title: string; blocked?: boolean; onClose: () => void; children: ReactNode;
 }) {
+  const { t } = useFieldDeepMessages();
   if (!open) return null;
   return <FieldNavDialog className="field-chat-dialog" title={title} onDismiss={() => { if (!blocked) onClose(); }}>
-    <header><h2>{title}</h2><button type="button" className="field-icon-button" aria-label={`关闭${title}`} disabled={blocked} onClick={onClose}><X size={20} /></button></header>
+    <header><h2>{title}</h2><button type="button" className="field-icon-button" aria-label={t('chatCloseDialogAria', { title })} disabled={blocked} onClick={onClose}><X size={20} /></button></header>
     {children}
   </FieldNavDialog>;
 }
 
 export default function FieldChat(props: FieldChatProps) {
+  const { t } = useFieldDeepMessages();
   const imageOutbox = useFieldChatImageOutbox(props.client, props, cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local');
   const failures = imageOutbox.entries.filter(job => job.state === 'failed');
   const count = failures.length;
@@ -224,7 +222,7 @@ export default function FieldChat(props: FieldChatProps) {
     notifyFailure.current?.(failureRoom && failedOperation ? { count, roomId: failureRoom, operationId: failedOperation, eventDay: failedDay } : null);
   }, [count, failureRoom, failedOperation, failedDay]);
   if (props.eventDay === undefined) {
-    return <section className="field-chat" hidden={props.active === false} aria-label="活动聊天"><p>正在读取活动日期…</p></section>;
+    return <section className="field-chat" hidden={props.active === false} aria-label={t('chatSectionAria')}><p>{t('chatLoadingEventDay')}</p></section>;
   }
   return <RoomSelection key={`${props.teamId}:${props.eventId}:${props.userId}:${props.eventDay}`} {...props} imageOutbox={imageOutbox} eventDay={props.eventDay} />;
 }
@@ -232,6 +230,9 @@ export default function FieldChat(props: FieldChatProps) {
 type ChatDayProps = FieldChatProps & { eventDay: string | null; imageOutbox: ChatImageOutbox };
 
 function RoomSelection(props: ChatDayProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const {
     client, teamId, eventId, userId, eventDay, activeHallId = null, autoFollowMapChatRoom = true,
     onAutoFollowMapChatRoomChange, requestedRoomId, onRequestedRoomConsumed, requestedMessage, active = true,
@@ -388,7 +389,7 @@ function RoomSelection(props: ChatDayProps) {
       } catch (cause) {
         if (session.signal.aborted || version !== catalogVersion.current) return;
         if (cause instanceof FieldChatError && cause.denied) setCatalog(undefined);
-        setError(cause instanceof Error ? cause.message : '暂时无法读取聊天室。');
+        setError(cause instanceof Error ? cause.message : tRef.current('chatLoadRoomsError'));
       } finally { loading = false; }
     }
     const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
@@ -482,7 +483,7 @@ function RoomSelection(props: ChatDayProps) {
     const signal = controller.current?.signal;
     try { await operation(signal); }
     catch (cause) {
-      if (!signal?.aborted) setManagementError(cause instanceof Error ? cause.message : '操作暂时无法完成。');
+      if (!signal?.aborted) setManagementError(cause instanceof Error ? cause.message : tRef.current('chatOpFailedError'));
     } finally {
       if (!signal?.aborted) setBusy(false);
     }
@@ -503,18 +504,21 @@ function RoomSelection(props: ChatDayProps) {
     setCatalog(previous => previous && { ...previous, rooms: previous.rooms.map(item => item.id === next.id ? next : item) });
   }
 
-  const dialogTitle = managerPanel === 'edit' ? (editRoom?.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室')
-    : managerPanel === 'venue' ? '新增场馆聊天室'
-    : managerPanel === 'main' ? '主聊天室与跨日权限'
-    : '聊天室管理';
+  const autoFollowLabel = locale === 'zh-CN' ? '自动跟随当前地图切换聊天室' : t('chatAutoFollowMap');
+  const mainRoomGrantsLabel = locale === 'zh-CN' ? '主聊天室与跨日权限' : t('chatMainRoomGrants');
+  const retryLabel = locale === 'zh-CN' ? '重试' : t('chatRetryBtn');
+  const dialogTitle = managerPanel === 'edit' ? (editRoom?.kind === 'day' ? t('chatEditDayRoom') : t('chatEditVenueRoom'))
+    : managerPanel === 'venue' ? t('chatAddVenueRoom')
+    : managerPanel === 'main' ? mainRoomGrantsLabel
+    : t('chatRoomManageTitle');
   const roomControls = <div className="field-chat-room-controls">
     <Menu>
       <MenuTrigger
         render={<button ref={roomTriggerRef} type="button" className="field-chat-room-trigger"
-          aria-label={room ? `聊天室：${room.label}` : '聊天室'}
+          aria-label={room ? t('chatRoomTriggerAria', { label: room.label }) : t('chatRoomFallback')}
           disabled={sending || managementBlocked} />}
       >
-        <span>{room?.label ?? '聊天室'}</span>
+        <span>{room?.label ?? t('chatRoomFallback')}</span>
         <ChevronDown size={15} aria-hidden="true" />
       </MenuTrigger>
       <MenuContent scene="expressive" align="start" className="field-chat-room-menu">
@@ -527,7 +531,7 @@ function RoomSelection(props: ChatDayProps) {
           setManagerOpen(false);
         }}>
           {catalog?.rooms.map(item => {
-            const meta = formatChatRoomMenuMeta(item);
+            const meta = formatChatRoomMenuMeta(item, t);
             return (
               <MenuRadioItem key={item.id} value={item.id} closeOnClick={true}>
                 <span className="flex flex-col gap-0.5 min-w-0">
@@ -545,23 +549,23 @@ function RoomSelection(props: ChatDayProps) {
           disabled={sending || managementBlocked || !onAutoFollowMapChatRoomChange}
           onCheckedChange={checked => onAutoFollowMapChatRoomChange?.(checked)}
         >
-          自动跟随当前地图切换聊天室
+          {autoFollowLabel}
         </MenuCheckboxItem>
         {catalog?.canManage && <>
           <MenuSeparator />
           <MenuGroup>
-            <MenuGroupLabel>聊天室管理</MenuGroupLabel>
+            <MenuGroupLabel>{t('chatRoomManageTitle')}</MenuGroupLabel>
             <MenuItem disabled={managementBlocked} onClick={() => setRoomManagerModalOpen(true)}>
-              管理活动聊天室…
+              {t('chatManageEventRooms')}
             </MenuItem>
             {editRoom && <MenuItem disabled={managementBlocked} onClick={() => openManagement('edit')}>
-              {editRoom.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室'}
+              {editRoom.kind === 'day' ? t('chatEditDayRoom') : t('chatEditVenueRoom')}
             </MenuItem>}
             {newVenues.length > 0 && <MenuItem disabled={managementBlocked} onClick={() => openManagement('venue')}>
-              新增场馆聊天室
+              {t('chatAddVenueRoom')}
             </MenuItem>}
             <MenuItem disabled={managementBlocked} onClick={() => openManagement('main')}>
-              主聊天室与跨日权限
+              {mainRoomGrantsLabel}
             </MenuItem>
           </MenuGroup>
         </>}
@@ -592,21 +596,21 @@ function RoomSelection(props: ChatDayProps) {
         setCatalog(previous => previous && { ...previous, rooms: [...previous.rooms.filter(item => item.id !== id), created] });
         setRoomId(id);
         setManagerPanel(undefined);
-        setManagementNotice('场馆聊天室已创建。');
+        setManagementNotice(tRef.current('chatVenueCreatedNotice'));
         try {
           const nextCatalog = await loadFieldChatRooms(client, scope, eventDay, signal);
           if (!signal?.aborted) { catalogVersion.current++; setCatalog(nextCatalog); }
         } catch (cause) {
           if (signal?.aborted) return;
           if (cause instanceof FieldChatError && cause.denied) setCatalog(undefined);
-          setManagementNotice('场馆聊天室已创建，列表待刷新。');
-          setManagementError(cause instanceof Error ? cause.message : '暂时无法刷新聊天室列表。');
+          setManagementNotice(tRef.current('chatVenueCreatedRefreshNotice'));
+          setManagementError(cause instanceof Error ? cause.message : tRef.current('chatRefreshRoomsError'));
         }
       });
     }} />}
-    {catalog?.canManage && managerPanel === 'main' && <div className="field-chat-main-grants" aria-label="按日加入成员的主聊天室与跨日权限">
-      <p className="field-chat-main-grants-hint">勾选后，该单日成员可同时访问主聊天室及全活动跨日聊天室。</p>
-      {grants?.length === 0 && <p>目前没有按日加入的成员。</p>}
+    {catalog?.canManage && managerPanel === 'main' && <div className="field-chat-main-grants" aria-label={t('chatMainGrantsAria')}>
+      <p className="field-chat-main-grants-hint">{t('chatMainGrantsHint')}</p>
+      {grants?.length === 0 && <p>{t('chatNoSingleDayMembers')}</p>}
       {grants?.map(member => <label key={member.userId}>
         <input type="checkbox" checked={member.granted} disabled={managementBlocked} onChange={event => {
           const granted = event.target.checked;
@@ -623,9 +627,9 @@ function RoomSelection(props: ChatDayProps) {
           if (signal?.aborted) return;
           catalogVersion.current++;
           setCatalog(nextCatalog);
-          setManagementNotice('聊天室列表已更新。');
+          setManagementNotice(tRef.current('chatRoomsUpdatedNotice'));
         });
-      }}>刷新聊天室</button>
+      }}>{t('chatRefreshRoomsBtn')}</button>
     </>}
     </ChatDialog>
     {roomManagerModalOpen && active && catalog?.canManage && (
@@ -643,9 +647,9 @@ function RoomSelection(props: ChatDayProps) {
     )}
   </div>;
 
-  if (!room) return <section className="field-chat" hidden={!active} aria-label="活动聊天">
-    <p role="status">{error || (catalog ? '当天聊天室暂时无法打开。' : '正在读取聊天室…')}</p>
-    {(error || catalog) && <button type="button" className="text-button" onClick={() => refresh.current()}>重试</button>}
+  if (!room) return <section className="field-chat" hidden={!active} aria-label={t('chatSectionAria')}>
+    <p role="status">{error || (catalog ? t('chatDayRoomUnavailable') : t('chatLoadingRooms'))}</p>
+    {(error || catalog) && <button type="button" className="text-button" onClick={() => refresh.current()}>{retryLabel}</button>}
   </section>;
   const reference = props.sharedTask;
   const waitsForRoom = reference?.referenceKind === 'booth' && reference.eventDay !== undefined && reference.eventDay !== eventDay;
@@ -674,6 +678,18 @@ function ChatRoom({
   onSendingChange: (sending: boolean) => void;
   onDraftChange: (hasDraft: boolean) => void;
 }) {
+  const { locale, t } = useFieldDeepMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const allMembers = useMemo<Mention>(() => ({ kind: 'all', id: 'all', label: t('chatMentionAll') }), [t]);
+  const chatAttachMenuActions = useMemo<readonly UnifiedComposerAttachCommand[]>(() => [
+    { id: 'hd', label: t('chatAttachHd'), icon: 'hd', picker: 'hd' },
+    { id: 'camera', label: t('chatAttachCamera'), icon: 'camera', picker: 'camera' },
+    { id: 'album', label: t('chatAttachAlbum'), icon: 'album', picker: 'album' },
+  ], [t]);
+  const unconfirmedSendText = t('chatUnconfirmedSend');
+  const restoreBlockedText = t('chatRestoreBlockedHint');
+  const retryLabel = locale === 'zh-CN' ? '重试' : t('chatRetryBtn');
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
   const loadAttachment = useCallback((path: string, signal: AbortSignal) =>
     downloadFieldChatImage(client, scope, path, signal), [client, scope]);
@@ -1235,18 +1251,18 @@ function ChatRoom({
     } else {
       async function openMessage(target: FieldChatMessageTarget) {
         try {
-          if (!/^[1-9]\d*$/.test(target.sequence)) throw new Error('无法定位这条消息。');
+          if (!/^[1-9]\d*$/.test(target.sequence)) throw new Error(tRef.current('chatJumpInvalidError'));
           const after = (BigInt(target.sequence) - 1n).toString();
           const rows = await loadFieldChat(client, scope, { after }, controller.signal);
           if (controller.signal.aborted) return;
           if (!rows.some(message => message.id === target.id && message.sequence === target.sequence)) {
-            throw new Error('这条消息已无法读取。');
+            throw new Error(tRef.current('chatJumpUnreadableError'));
           }
           setArchive(latestMessages.current.some(message => message.id === target.id)
             ? undefined : { messages: rows, older: true });
           setJump(target);
         } catch (cause) {
-          if (!controller.signal.aborted) setJumpError(cause instanceof Error ? cause.message : '暂时无法打开这条消息。');
+          if (!controller.signal.aborted) setJumpError(cause instanceof Error ? cause.message : tRef.current('chatJumpOpenError'));
         }
       }
       void openMessage(requestedMessage);
@@ -1390,7 +1406,7 @@ function ChatRoom({
       if (roster.status === 'fulfilled') setMentions(roster.value.filter(member => member.userId !== userId));
       if (eligibleHalls.status === 'fulfilled') setHalls(eligibleHalls.value);
       if (roster.status === 'fulfilled' && eligibleHalls.status === 'fulfilled') optionsCheckedAt.current = Date.now();
-      else setMentionError('提及选项暂时无法读取。');
+      else setMentionError(tRef.current('chatMentionLoadError'));
     }).finally(() => { optionsLoading.current = false; });
   }
   function findQuery(text: string, cursor: number) {
@@ -1512,9 +1528,9 @@ function ChatRoom({
   function attachFiles(picked: readonly File[], meta?: UnifiedComposerAttachMeta) {
     if (!picked.length || editorDisabled) return;
     const next = [...files, ...picked];
-    if (next.length > 3) { setError('每条消息最多发送 3 张图片。'); return; }
+    if (next.length > 3) { setError(t('chatMaxImagesError')); return; }
     try { next.forEach(checkFieldChatImageInput); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '无法读取所选图片。'); return; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('chatReadImageError')); return; }
     setError('');
     // An explicit 高清原图 pick turns HD on; a plain album pick into an empty draft clears a stale toggle.
     if (meta?.hd === true) setHdImages(true);
@@ -1577,16 +1593,16 @@ function ChatRoom({
       // Staged by the composer; otherwise its tray was full or editing is blocked.
       if (event.isDefaultPrevented()) return;
       event.preventDefault();
-      if (canDropImage(event) && files.length >= 3) setError('每条消息最多发送 3 张图片。');
+      if (canDropImage(event) && files.length >= 3) setError(t('chatMaxImagesError'));
       return;
     }
     event.preventDefault();
     if (!canDropImage(event)) return;
-    if (composing.current) { setError('完成正在输入的内容后，再拖入图片。'); return; }
+    if (composing.current) { setError(t('chatComposingDropError')); return; }
     try {
       const droppedImages = readFieldChatDroppedImages(event.dataTransfer);
       void executeSend({ source: 'drop', input: { ...scope, operationId: operationId(), body: '', files: droppedImages } });
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法读取图片。'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('chatReadImageTempError')); }
   }
 
   async function loadOlder() {
@@ -1604,7 +1620,7 @@ function ChatRoom({
         merge(rows);
       }
     } catch (cause) {
-      if (!current?.signal.aborted) setError(cause instanceof Error ? cause.message : '较早的消息无法读取。');
+      if (!current?.signal.aborted) setError(cause instanceof Error ? cause.message : tRef.current('chatLoadOlderError'));
     } finally {
       if (!current?.signal.aborted) setLoadingOlder(false);
     }
@@ -1619,7 +1635,7 @@ function ChatRoom({
     const targets = selected.filter(item => activeMentionRanges.some(range => range.label === item.label));
     const storedBody = serializeFieldChatBoothBody(body, composer.picks);
     if (storedBody.trim().length > 3000) {
-      setError('带摊位引用的消息超过长度限制，请缩短后发送。');
+      setError(t('chatBoothRefTooLongError'));
       return;
     }
     if (!storedBody.trim() && !task && !mark && !files.length) return;
@@ -1708,7 +1724,7 @@ function ChatRoom({
         setOptimisticEntries(entries => reconcileOptimisticSendEntries(entries, new Set([id])));
         return;
       }
-      if (!current || current.signal.aborted) throw new Error(unconfirmedSend);
+      if (!current || current.signal.aborted) throw new Error(tRef.current('chatUnconfirmedSend'));
       current.signal.addEventListener('abort', cancel, { once: true });
       confirmWaiters.current.set(id, () => { confirmedBySync = true; request.abort(); });
       // The deadline helper races the request against `request.signal`, so a confirmation settles this await at once.
@@ -1740,7 +1756,7 @@ function ChatRoom({
         }
       } else {
         setOptimisticEntries(entries => markOptimisticSendFailed(entries, id,
-          !aborted && cause instanceof Error && cause.message ? cause.message : unconfirmedSend));
+          !aborted && cause instanceof Error && cause.message ? cause.message : tRef.current('chatUnconfirmedSend')));
       }
       if (!aborted) refresh.current();
     } finally {
@@ -1797,7 +1813,7 @@ function ChatRoom({
         if (!current?.signal.aborted) {
           // If local storage is unavailable, a dropped file stays retryable in this room.
           if (!fromComposer) setPending(attempt);
-          setError(cause instanceof Error ? cause.message : '本机未能保存图片草稿，请重试。');
+          setError(cause instanceof Error ? cause.message : tRef.current('chatSaveImageDraftError'));
         }
       } finally {
         requestSending.current = false;
@@ -1818,7 +1834,7 @@ function ChatRoom({
       kind: 'hall' as const, id: hall.id, venueName: hall.venueName,
       label: labelCounts.get(hall.name) === 1 ? hall.name : `${hall.name}（${hall.venueName}）`,
     })), ...mentions.map(member => ({ kind: 'user' as const, id: member.userId, label: member.displayName }))];
-  }, [halls, mentions]);
+  }, [allMembers, halls, mentions]);
   const search = query?.kind === 'mention' ? query.text.toLowerCase() : undefined;
   const matching = search === undefined ? [] : options.filter(item => item.label.toLowerCase().includes(search) ||
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
@@ -1842,7 +1858,7 @@ function ChatRoom({
     // Stable per-File ids keep thumbnails from re-popping when an earlier image is removed.
     id: files.indexOf(file) === index ? stagedFileKey(file) : `${stagedFileKey(file)}:${index}`,
     previewUrl: filePreviews.get(file),
-    label: file.name || `图片 ${index + 1}`,
+    label: file.name || t('chatImageLabel', { index: index + 1 }),
     state: stagingImages ? 'uploading' : 'ready',
     hd: hdImages,
     onRemove: () => {
@@ -1874,8 +1890,8 @@ function ChatRoom({
       const message = messages[index];
       if (message.authorKind !== 'customer_portal' && message.authorId === userId) return message.authorName;
     }
-    return '我';
-  }, [messages, userId]);
+    return t('chatOwnSelfName');
+  }, [messages, userId, t]);
 
   const renderedMessages = useMemo(() => visibleMessages.map((message, index) => {
     const isCustomer = message.authorKind === 'customer_portal';
@@ -1944,10 +1960,10 @@ function ChatRoom({
         }} />
         : <span className="field-chat-avatar-space" aria-hidden="true" />}
       <FieldMessageBubble author={message.authorName}
-        authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label="外部客户身份">[客户]</span> : undefined}
+        authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label={t('chatCustomerBadgeAria')}>{t('chatCustomerBadgeText')}</span> : undefined}
         onAuthorClick={openAuthorProfile} hideMeta={sameMinuteContinuation}
         dateTime={message.createdAt} timeLabel={timeLabel}>
-        {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
+        {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />{t('chatRescueRequest')}</strong>}
         {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
           const key = `${mark.mapId}/${mark.boothId ?? ''}`;
           const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
@@ -1966,13 +1982,13 @@ function ChatRoom({
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           onTaskOpenRef.current(message.taskId!, message.referenceKind);
-        }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
-        {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
-        {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label="聊天图片"
+        }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? t('chatOpenBooth') : t('chatOpenTask'))}</a>}
+        {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />{t('chatTaskRestricted')}</span>}
+        {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label={t('chatImageAttachmentLabel')}
           active={active} loadImage={loadAttachment} />}
       </FieldMessageBubble>
     </article>;
-  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment, messageNow, trailingOwnSend, enteringIds]);
+  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment, messageNow, trailingOwnSend, enteringIds, t]);
 
   // Optimistic rows share the message array and key (key === operation id === server id), so React keeps
   // the same node when the server row replaces one: the bubble eases from muted to confirmed in place.
@@ -1995,50 +2011,50 @@ function ChatRoom({
         ? <FieldChatAvatar url={avatarUrls.get(userId)} authorName={ownAuthorName} />
         : <span className="field-chat-avatar-space" aria-hidden="true" />}
       <FieldMessageBubble author={ownAuthorName} hideMeta={compactMeta} dateTime={entry.createdAt} timeLabel={sendTimeLabel}>
-        {payload?.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
+        {payload?.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />{t('chatRescueRequest')}</strong>}
         {payload?.markLabel && <span className="field-chat-task field-chat-mark"><MapPin size={16} aria-hidden="true" />{payload.markLabel}</span>}
         {payload && payload.mentionLabels.length > 0 && <div className="field-chat-tags">
           {payload.mentionLabels.map((label, tagIndex) => <span key={`${tagIndex}:${label}`}>@{label}</span>)}</div>}
         {entry.body && <p>{entry.body}</p>}
         {payload?.taskLabel && <span className="field-chat-task"><Link2 size={16} aria-hidden="true" />{payload.taskLabel}</span>}
         {failed && <div className="field-chat-send-failure">
-          <span role="alert">{entry.errorMessage || unconfirmedSend}</span>
+          <span role="alert">{entry.errorMessage || unconfirmedSendText}</span>
           <span className="field-chat-send-actions">
             {payload?.rejected
               // A refused payload cannot be replayed; it goes back to the composer for editing instead.
               ? payload.draft && <button type="button" className="field-chat-send-retry" disabled={editorDisabled || !composerIdleNow}
-                title={composerIdleNow ? '恢复到输入框修改后再发送' : restoreBlockedHint}
-                onClick={() => restoreRejectedSend(entry.operationId)}>恢复</button>
+                title={composerIdleNow ? t('chatRestoreToComposerTitle') : restoreBlockedText}
+                onClick={() => restoreRejectedSend(entry.operationId)}>{t('chatRestoreBtn')}</button>
               : <button type="button" className="field-chat-send-retry" onClick={() => retryOptimisticSend(entry.operationId)}>
-                <RefreshCw size={13} aria-hidden="true" />重试</button>}
-            <button type="button" className="field-chat-send-dismiss" onClick={() => discardOptimisticSend(entry.operationId)}>放弃</button>
+                <RefreshCw size={13} aria-hidden="true" />{retryLabel}</button>}
+            <button type="button" className="field-chat-send-dismiss" onClick={() => discardOptimisticSend(entry.operationId)}>{t('chatDiscardBtn')}</button>
           </span>
-          {payload?.rejected && payload.draft && !composerIdleNow && <small className="field-chat-send-hint">{restoreBlockedHint}</small>}
+          {payload?.rejected && payload.draft && !composerIdleNow && <small className="field-chat-send-hint">{restoreBlockedText}</small>}
         </div>}
       </FieldMessageBubble>
       <span className="field-chat-send-status" data-send-state={entry.status}>
         {failed ? <TriangleAlert size={15} aria-hidden="true" /> : <span className="field-chat-send-spinner" aria-hidden="true" />}
-        <span className="field-chat-sr-only">{failed ? '发送失败' : '发送中'}</span>
+        <span className="field-chat-sr-only">{failed ? t('chatSendFailedSr') : t('chatSendingSr')}</span>
       </span>
     </article>;
   });
   const transcriptRows = optimisticRows.length ? [...renderedMessages, ...optimisticRows] : renderedMessages;
   const queuedJobs = roomJobs.filter(job => job.id !== restoredId && !messageIds.has(job.id));
 
-  return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-field-park-nav="" data-no-swipe
+  return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label={t('chatSectionAria')} data-field-park-nav="" data-no-swipe
     onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>
-    {active && draggingImage && !editorDisabled && <div className="field-chat-image-drop" aria-hidden="true"><span>松手发送图片</span></div>}
+    {active && draggingImage && !editorDisabled && <div className="field-chat-image-drop" aria-hidden="true"><span>{t('chatDropToSendImage')}</span></div>}
     <header className="field-chat-heading" data-status={status}
       data-quiet={status === 'connected' && !archive ? 'true' : undefined}>
-      <h2>活动聊天</h2>
-      <span role="status">{status === 'loading' ? '正在读取…' : status === 'connected' ? '已连接' :
-        status === 'refreshing' ? '定时同步' : status === 'denied' ? '无法访问' : '等待重新连接'}</span>
-      {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>刷新</button>}
+      <h2>{t('chatSectionAria')}</h2>
+      <span role="status">{status === 'loading' ? t('chatStatusLoading') : status === 'connected' ? t('chatStatusConnected') :
+        status === 'refreshing' ? t('chatStatusRefreshing') : status === 'denied' ? t('chatStatusDenied') : t('chatStatusReconnecting')}</span>
+      {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>{t('chatRefreshBtn')}</button>}
       {archive && <button type="button" className="text-button" onClick={() => {
         followEnd.current = true;
         setArchive(undefined);
         setHighlightedMessage(undefined);
-      }}>返回最新消息</button>}
+      }}>{t('chatBackToLatestBtn')}</button>}
     </header>
     <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off"
       onTouchStart={() => { touchingTranscript.current = true; }}
@@ -2067,29 +2083,29 @@ function ChatRoom({
         followEnd.current = fieldChatAtEnd(log);
       }}>
       <div className="field-list-motion field-chat-message-list" data-list-content="chat">
-      {unavailableMessageRoom && <div role="status">当前日期下无法打开标记所在的聊天室。
-        <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>关闭</button></div>}
+      {unavailableMessageRoom && <div role="status">{t('chatUnavailableMarkRoom')}
+        <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>{t('chatCloseBtn')}</button></div>}
       {requestedMessage && jumpError && <div role="status">{jumpError}
-        <button type="button" className="text-button" onClick={() => setJumpAttempt(value => value + 1)}>重试</button>
-        <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>关闭</button></div>}
-      {(archive?.older ?? older) && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
-      {!visibleMessages.length && !optimisticEntries.length && !queuedJobs.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
-        status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}
+        <button type="button" className="text-button" onClick={() => setJumpAttempt(value => value + 1)}>{retryLabel}</button>
+        <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>{t('chatCloseBtn')}</button></div>}
+      {(archive?.older ?? older) && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? t('chatStatusLoading') : t('chatLoadOlderBtn')}</button>}
+      {!visibleMessages.length && !optimisticEntries.length && !queuedJobs.length && <p className="field-chat-empty">{status === 'loading' ? t('chatEmptyLoading') :
+        status === 'denied' ? t('chatEmptyDenied') : status === 'offline' ? t('chatEmptyOffline') : t('chatEmptyNone')}</p>}
       {transcriptRows}
       {queuedJobs.map(job => {
         const failed = job.state === 'failed';
         const entering = enteringIds.has(job.id);
         // Same row geometry as an own message: avatar gutter right, card centre, send status left.
         return <article key={job.id} className={`field-chat-image-queued${entering ? ' field-chat-message--enter' : ''}`}
-          data-send-state={failed ? 'failed' : 'sending'} data-enter={entering || undefined} aria-label="待发送图片消息">
+          data-send-state={failed ? 'failed' : 'sending'} data-enter={entering || undefined} aria-label={t('chatQueuedImageAria')}>
           <span className="field-chat-avatar-space" aria-hidden="true" />
           <div className="field-chat-image-queued-card">
             <div className="field-chat-image-queued-title"><ImagePlus size={16} aria-hidden="true" /><span>{job.draft?.composer.text || job.input.body || job.input.files?.map(file => file.name).join('、')}</span></div>
-            <small role="status">{failed ? job.error : job.owner ? '正在发送图片…' : '等待发送图片…'}</small>
+            <small role="status">{failed ? job.error : job.owner ? t('chatSendingImage') : t('chatWaitingImage')}</small>
             {failed && <div className="field-chat-image-recovery">
-              <button type="button" onClick={() => void imageOutbox.change(job.id, 'retry').catch(cause => setError(cause.message))}>重试发送</button>
-              {job.editable && <button type="button" disabled={editorDisabled || !!(body.trim() || task || mark || files.length)} onClick={() => restoreImageDraft(job)}>恢复到输入框</button>}
-              <button type="button" onClick={() => void imageOutbox.change(job.id, 'discard').catch(cause => setError(cause.message))}>移除草稿</button>
+              <button type="button" onClick={() => void imageOutbox.change(job.id, 'retry').catch(cause => setError(cause.message))}>{t('chatRetrySendBtn')}</button>
+              {job.editable && <button type="button" disabled={editorDisabled || !!(body.trim() || task || mark || files.length)} onClick={() => restoreImageDraft(job)}>{t('chatRestoreDraftBtn')}</button>}
+              <button type="button" onClick={() => void imageOutbox.change(job.id, 'discard').catch(cause => setError(cause.message))}>{t('chatRemoveDraftBtn')}</button>
             </div>}
           </div>
           <span className="field-chat-send-status" data-send-state={failed ? 'failed' : 'sending'} aria-hidden="true">
@@ -2105,12 +2121,12 @@ function ChatRoom({
       formDataAttrs={{ 'data-can-send': canSend || undefined }}
       value={body} onChange={(_, event) => editBody(event)}
       onSend={() => submitDraft(true)}
-      placeholder="输入消息" ariaLabel="消息内容" maxLength={3000} maxTextareaHeight={112}
+      placeholder={t('chatInputPlaceholder')} ariaLabel={t('chatInputAria')} maxLength={3000} maxTextareaHeight={112}
       disabled={pending !== undefined} readOnly={stagingImages}
       sending={stagingImages} canSendOverride={canSend && !stagingImages}
-      sendLabel={pending ? '重试发送' : '发送'}
+      sendLabel={pending ? t('chatRetrySendBtn') : t('chatSendBtn')}
       pendingImages={pendingImages} maxImages={3}
-      onAttachFiles={attachFiles} attachMenuActions={chatAttachMenuActions} attachAccept={fieldChatImageInputTypes} attachLabel="添加图片" attachDisabled={editorDisabled}
+      onAttachFiles={attachFiles} attachMenuActions={chatAttachMenuActions} attachAccept={fieldChatImageInputTypes} attachLabel={t('chatAttachBtn')} attachDisabled={editorDisabled}
       onPasteCustom={event => {
         if (editorDisabled || files.length < 3) return;
         const pasted = extractClipboardImageFiles(event.clipboardData);
@@ -2118,7 +2134,7 @@ function ChatRoom({
         event.preventDefault();
         attachFiles(pasted);
       }}
-      onMentionTrigger={addAt} mentionDisabled={editorDisabled} mentionLabel="提及成员或展厅"
+      onMentionTrigger={addAt} mentionDisabled={editorDisabled} mentionLabel={t('chatMentionBtn')}
       keepFocusOnActions
       onKeyDown={composeKey}
       onCompositionStart={() => { composing.current = true; }}
@@ -2142,32 +2158,32 @@ function ChatRoom({
         anchorRef={composeRef} attachmentsRef={attachmentsRef} boothsEnabled
         mentionItems={matching.map(item => ({
           key: `${item.kind}:${item.id}`, label: item.label,
-          hint: item.kind === 'hall' ? (item.venueName ? `展厅 · ${item.venueName}` : '展厅') : undefined,
+          hint: item.kind === 'hall' ? (item.venueName ? t('chatHallWithVenueHint', { venue: item.venueName }) : t('chatHallHint')) : undefined,
           onSelect: () => insertMention(item),
         }))}
         mentionError={mentionError} onRetryMentions={refreshMentionOptions}
         booths={boothChoices} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
         hasMoreBooths={hasMoreBooths} onLoadMore={() => setBoothLimit(boothLimit + boothChoiceStep)}
         ignoreOutsideSelector=".field-chat-avatar" onRequestClose={() => setQuery(undefined)} />}
-      topSlot={hasComposerChips ? <div ref={attachmentsRef} className="field-chat-attachments" aria-label="消息附件与提示">
+      topSlot={hasComposerChips ? <div ref={attachmentsRef} className="field-chat-attachments" aria-label={t('chatAttachmentsAria')}>
       {restoredId && <button type="button" className="field-chat-compose-chip"
-        onClick={() => { finishSend('composer'); setRestoredId(undefined); }}>返回原草稿<X size={14} /></button>}
+        onClick={() => { finishSend('composer'); setRestoredId(undefined); }}>{t('chatReturnOrigDraft')}<X size={14} /></button>}
       {pending?.source === 'drop' && <button type="button" className="field-chat-compose-chip" onClick={() => { setPending(undefined); setError(''); }}>
-        放弃本次拖入的图片<X size={14} /></button>}
+        {t('chatDiscardDroppedImages')}<X size={14} /></button>}
       {error && <button type="button" className="field-chat-compose-error" title={error} onClick={() => setErrorOpen(true)}><TriangleAlert size={16} /><span role="alert">{error}</span></button>}
       {attachmentMark && <div className={attachmentMark.boothId === null ? 'field-chat-compose-hall' : 'field-chat-compose-chip'}>
         {attachmentMark.boothId === null ? <span className="field-chat-hall-link">{attachmentMark.hallName}</span>
           : <><MapPin size={16} aria-hidden="true" /><span>{fieldMarkLabel(attachmentMark)}</span></>}
-        <button type="button" className="field-icon-button" aria-label="移除标记" disabled={editorDisabled} onClick={() => setMark(undefined)}><X size={16} /></button>
+        <button type="button" className="field-icon-button" aria-label={t('chatRemoveMarkAria')} disabled={editorDisabled} onClick={() => setMark(undefined)}><X size={16} /></button>
       </div>}
-      {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />救援请求 · @全体成员
-        <button type="button" className="field-icon-button" aria-label="切换为普通消息" disabled={editorDisabled} onClick={() => setKind('message')}><X size={16} /></button>
+      {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />{t('chatRescueChipText')}
+        <button type="button" className="field-icon-button" aria-label={t('chatSwitchToNormalAria')} disabled={editorDisabled} onClick={() => setKind('message')}><X size={16} /></button>
       </div>}
       {task && <div className="field-chat-compose-chip"><Link2 size={16} /><span>{task.label}</span><button type="button" className="field-icon-button"
-        aria-label={task.referenceKind === 'booth' ? '移除摊位引用' : '移除任务链接'} disabled={editorDisabled} onClick={() => setTask(null)}><X size={16} /></button></div>}
+        aria-label={task.referenceKind === 'booth' ? t('chatRemoveBoothRefAria') : t('chatRemoveTaskLinkAria')} disabled={editorDisabled} onClick={() => setTask(null)}><X size={16} /></button></div>}
       </div> : undefined}
     />}
-    <ChatDialog open={active && Boolean(error) && errorOpen} title="发送提示" onClose={() => setErrorOpen(false)}><p>{error}</p></ChatDialog>
+    <ChatDialog open={active && Boolean(error) && errorOpen} title={t('chatErrorDialogTitle')} onClose={() => setErrorOpen(false)}><p>{error}</p></ChatDialog>
     <MemberProfileCardDialog
       client={client}
       viewerUserId={userId}

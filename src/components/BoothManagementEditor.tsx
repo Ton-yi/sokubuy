@@ -10,7 +10,6 @@ import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { classifyTasksForDeletion, customerGroupKey, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { catalogDemandImageOptions, checkDemandImageInput, precompressDemandImage } from '../lib/field-task-location.ts';
-import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { evaluateBoothUrlDraft } from '../lib/task-booth-shared.ts';
 import { managedTaskStatus, type ManagedTask, type TaskManagementScope } from '../lib/task-management.ts';
 import { computeBoothEditorMetadataUpdate, detectPublicAutofillUrlFromInput } from '../lib/tweet-ai-entry-adapters.ts';
@@ -28,6 +27,8 @@ import TweetAiAutofillPanel, {
 } from './TweetAiAutofillPanel.tsx';
 import { CrossDayBoothSyncControls, reusablePaths, useCrossDayBooths } from './CrossDayBoothSyncControls.tsx';
 import type { CrossDayBoothCandidate, TaskEntryHall } from '../lib/task-entry.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
+import { getTasksTranslator, tasksPurchaseStatusLabel, useTasksMessages } from '../i18n/tasks.ts';
 import './booth-management-editor.css';
 
 type Props = {
@@ -73,7 +74,6 @@ type Snapshot = { signature: string; tasks: readonly ManagedTask[]; groups: Cust
 type Editing = { base: Snapshot; values: Values };
 type ChangesResult = { draft?: BoothManagementDraft; invalid?: string; invalidTaskId?: string; invalidCustomerGroupId?: string; invalidBoothUrl?: boolean };
 
-const statusLabels = Object.fromEntries(purchaseFilters) as Record<PurchaseFilter, string>;
 const yenFormatter = new Intl.NumberFormat('ja-JP');
 const maxCatalogImages = 10;
 const catalogImageKey = (image: FieldDemandImage) => image.path || image.url;
@@ -115,12 +115,19 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   };
 }
 
-function evaluateChanges({ base, values }: Editing, revision: string, priorityMode: EventPriorityMode, requireTaskProducts: boolean): ChangesResult {
+function evaluateChanges(
+  { base, values }: Editing,
+  revision: string,
+  priorityMode: EventPriorityMode,
+  requireTaskProducts: boolean,
+  locale: SupportedLocale,
+): ChangesResult {
+  const t = getTasksTranslator(locale);
   const before = base.values;
   const draft: BoothManagementDraft = { boothId: base.tasks[0].row.eventBoothId, expectedEventRevision: revision };
   try {
     if (values.boothName !== before.boothName) {
-      if ([...values.boothName].length > 200) throw new Error('社团名最多 200 个字符。');
+      if ([...values.boothName].length > 200) throw new Error(t('bmeCircleMaxLen'));
       draft.boothName = values.boothName.trim() ? values.boothName : null;
     }
     const nextUrl = values.boothInfoUrl.trim();
@@ -129,21 +136,21 @@ function evaluateChanges({ base, values }: Editing, revision: string, priorityMo
       if (!nextUrl) draft.boothInfoUrl = null;
       else {
         const normalized = normalizeBoothInfoUrl(nextUrl);
-        if (!normalized) return { invalid: '请输入有效的 http:// 或 https:// 摊位资讯链接。', invalidBoothUrl: true };
+        if (!normalized) return { invalid: t('bmeInvalidUrl'), invalidBoothUrl: true };
         draft.boothInfoUrl = normalized;
       }
     }
     if (values.boothNote !== before.boothNote) draft.boothNote = { text: values.boothNote };
     if (!sameManagementPictures(values.catalogImages, before.catalogImages)) {
       if (values.catalogImages.filter(countsTowardCatalogLimit).length > maxCatalogImages) {
-        return { invalid: `品书图最多 ${maxCatalogImages} 张，请移除多余的图片。` };
+        return { invalid: t('bmeMaxCatalogImages', { max: maxCatalogImages }) };
       }
       draft.catalogImages = values.catalogImages;
       // createBoothManagementWriter 会在发送 RPC 前剥离此字段并用于压缩配置。
       draft.catalogImagesHd = values.catalogImagesHd ?? true;
     }
   } catch (cause) {
-    return { invalid: cause instanceof Error ? cause.message : '请核对摊位资料。' };
+    return { invalid: cause instanceof Error ? cause.message : t('bmeCheckBoothData') };
   }
   const groupsByKey = new Map(base.groups.map(group => [group.id, group]));
   const items: BoothManagementItem[] = [];
@@ -156,13 +163,13 @@ function evaluateChanges({ base, values }: Editing, revision: string, priorityMo
     const previousCustomer = before.customers[customerKey];
     let patch: BoothManagementItem;
     try {
-      patch = { taskId: row.taskId, version: state.version, ...managedProductChanges(row, original, item, requireTaskProducts) };
+      patch = { taskId: row.taskId, version: state.version, ...managedProductChanges(row, original, item, requireTaskProducts, locale) };
     } catch (cause) {
-      return { invalid: cause instanceof Error ? cause.message : '请核对任务资料。', invalidTaskId: row.taskId };
+      return { invalid: cause instanceof Error ? cause.message : t('bmeCheckTaskData'), invalidTaskId: row.taskId };
     }
     if (customer.customerName.trim() !== previousCustomer.customerName.trim()) {
       if (!customer.customerName.trim()) {
-        return { invalid: '请输入客户名。', invalidCustomerGroupId: customerKey };
+        return { invalid: t('bmeEnterCustomerName'), invalidCustomerGroupId: customerKey };
       }
       patch.customerName = customer.customerName.trim();
     }
@@ -182,7 +189,7 @@ function evaluateChanges({ base, values }: Editing, revision: string, priorityMo
     }
     if (Object.keys(patch).length > 2) items.push(patch);
   }
-  if (items.length > 200) return { invalid: '一次最多修改 200 项需求，请分次保存。' };
+  if (items.length > 200) return { invalid: t('bmeMaxDemandsPerSave') };
   if (items.length) draft.items = items;
   if (values.syncBoothToEventDays?.length) draft.syncBoothToEventDays = values.syncBoothToEventDays;
   const hasBoothChange = draft.boothName !== undefined || draft.boothInfoUrl !== undefined || draft.boothNote || draft.catalogImages || draft.items || draft.syncBoothToEventDays;
@@ -225,38 +232,40 @@ function ItemEditor({ requireTaskProducts, scope, task, item, writable, dirty, e
   onDelete: () => void;
   navigationDisabled: boolean;
 }) {
+  const { locale, t } = useTasksMessages();
   const { row, state } = task;
   const locked = managedProductLocked(task);
   const noteDisabled = !writable || !!state.settlementFrozen;
   const taskStatus = managedTaskStatus(task);
   const bodyId = `booth-edit-item-body-${row.taskId}`;
-  const displayName = item.itemName.trim() || '纯摊位任务';
+  const displayName = item.itemName.trim() || t('commonPureBoothTask');
   return <fieldset className="booth-edit-item" data-task-id={row.taskId}>
     <div className="booth-edit-item-bar">
       <button type="button" className="booth-edit-item-summary" aria-expanded={expanded} aria-controls={bodyId} onClick={onToggle}>
         <ChevronRight size={14} className="booth-edit-item-chevron" aria-hidden="true" />
         <strong className="booth-edit-item-name">{displayName}</strong>
         <span className="booth-edit-item-price ui-mono">{formatPriceLine(item)}</span>
-        <span className="task-management-status booth-edit-item-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span>
-        {dirty && <span className="booth-edit-item-dirty" title="有未保存修改" aria-label="有未保存修改" />}
-        {locked && <span className="booth-edit-item-lock" title="需求资料已锁定"><Lock size={13} aria-hidden="true" /></span>}
+        <span className="task-management-status booth-edit-item-status" data-status={taskStatus}>{tasksPurchaseStatusLabel(taskStatus, locale)}</span>
+        {dirty && <span className="booth-edit-item-dirty" title={t('bmeUnsavedChanges')} aria-label={t('bmeUnsavedChanges')} />}
+        {locked && <span className="booth-edit-item-lock" title={t('bmeDemandLocked')}><Lock size={13} aria-hidden="true" /></span>}
       </button>
       <button type="button" className="booth-edit-item-jump" disabled={navigationDisabled}
-        aria-label={`打开 ${displayName} 任务详情`} title="任务详情" onClick={() => onOpenTask(row.taskId)}>
+        aria-label={t('bmeOpenTaskDetailAria', { name: displayName })} title={t('tmDetailTitle')} onClick={() => onOpenTask(row.taskId)}>
         <ArrowUpRight size={14} aria-hidden="true" />
-        <span className="booth-edit-item-jump-label">详情</span>
+        <span className="booth-edit-item-jump-label">{t('bmeDetailShort')}</span>
       </button>
     </div>
     {expanded && <div className="booth-edit-item-body" id={bodyId}>
-      {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? '结算保护中' : '已有购买结果'}，需求资料已锁定。</p>}
+      {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? t('bmeLockReasonSettlement') : t('bmeLockReasonPurchased')}{t('bmeLockSuffix')}</p>}
       <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} existingProducts={existingProducts} onChange={onChange} />
-      {classifyTasksForDeletion([task], lockedDays).canDeleteAll && <Button variant="danger" size="sm" disabled={navigationDisabled} onClick={onDelete}>删除此需求…</Button>}
+      {classifyTasksForDeletion([task], lockedDays).canDeleteAll && <Button variant="danger" size="sm" disabled={navigationDisabled} onClick={onDelete}>{t('bmeDeleteDemand')}</Button>}
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </div>}
   </fieldset>;
 }
 
 export default function BoothManagementEditor({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, requireTaskProducts = true, scope, tasks, halls, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
+  const { locale, t } = useTasksMessages();
   const circleInputId = useId();
   const notesId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
@@ -300,7 +309,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
 
   function triggerUrlFeedback() {
     setUrlPulseKey(previous => previous + 1);
-    setUrlAnnouncement('已自动识别并收纳摊位链接');
+    setUrlAnnouncement(t('teBoothUrlAutoCaptured'));
     if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
     urlToastTimer.current = window.setTimeout(() => {
       setUrlAnnouncement('');
@@ -323,7 +332,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   let invalidCustomerGroupId: string | undefined;
   let invalidBoothUrl = false;
   if (editing) {
-    const result = evaluateChanges({ ...editing, values: { ...values, syncBoothToEventDays } }, revision, priorityMode, requireTaskProducts);
+    const result = evaluateChanges({ ...editing, values: { ...values, syncBoothToEventDays } }, revision, priorityMode, requireTaskProducts, locale);
     draft = result.draft;
     invalid = result.invalid ?? '';
     invalidTaskId = result.invalidTaskId;
@@ -433,20 +442,20 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         attempted.current = undefined;
         setConflict(true);
       }
-      setError(cause instanceof Error ? cause.message : '暂时无法保存摊位。');
+      setError(cause instanceof Error ? cause.message : t('bmeSaveBoothError'));
     } finally {
       request.current = undefined;
       if (!lifetime.signal.aborted) setBusy(false);
     }
   }
 
-  if (!first) return <p className="task-management-empty">此摊位已没有任务。</p>;
+  if (!first) return <p className="task-management-empty">{t('bmeNoTasksLeft')}</p>;
   const boothPhoto = taskBoothPhoto(first);
   const inputsDisabled = !canEdit || busy || stale || conflict;
   const supportsBoothInfoUrl = Object.hasOwn(first, 'boothInfoUrl');
   const urlEditable = !inputsDisabled && supportsBoothInfoUrl;
   const navigationDisabled = busy;
-  const lockedLocationLabel = [first.boothCode || '未匹配摊位', first.venueName, first.hallName].filter(Boolean).join(' · ');
+  const lockedLocationLabel = [first.boothCode || t('commonUnmatchedBooth'), first.venueName, first.hallName].filter(Boolean).join(' · ');
   const aiBoothContext: TweetAiBoothContext = {
     lockLocation: true,
     crossDay: { scope, halls, lockedDays, lockedTarget },
@@ -462,7 +471,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
 
   // ── 社团名＋摊位链接 ──
   const boothUrlEval = evaluateBoothUrlDraft(values.boothInfoUrl, base.values.boothInfoUrl);
-  const boothNameError = values.boothName && [...values.boothName].length > 200 ? '社团名最多 200 个字符。' : undefined;
+  const boothNameError = values.boothName && [...values.boothName].length > 200 ? t('bmeCircleMaxLen') : undefined;
 
   function writeBoothUrl(next: string) {
     if (!urlEditable) return;
@@ -475,7 +484,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   const savedCatalogImages = taskCatalogImages(first);
   const originalCatalogImages = [...savedCatalogImages, ...values.catalogImages.flatMap(value =>
     typeof value === 'string' && !savedCatalogImages.some(i => managementImageValue(i) === value)
-      ? [{ path: value, url: '', alt: '已引用品书图' }] : [])];
+      ? [{ path: value, url: '', alt: t('teReferencedCatalogImage') }] : [])];
   const existingCatalogImages = originalCatalogImages.filter(image => values.catalogImages.includes(managementImageValue(image)));
   const pendingCatalogImages: PendingCatalogImage[] = values.catalogImages
     .filter((image): image is File => typeof image !== 'string')
@@ -495,12 +504,12 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     const accepted: File[] = [];
     let problem = '';
     for (const file of files) {
-      if (accepted.length >= room) { problem = `品书图最多 ${maxCatalogImages} 张。`; break; }
+      if (accepted.length >= room) { problem = t('mteMaxCatalogImages', { max: maxCatalogImages }); break; }
       try {
         checkDemandImageInput(file);
         accepted.push(file);
       } catch (cause) {
-        problem = cause instanceof Error ? cause.message : '无法使用此图片。';
+        problem = cause instanceof Error ? cause.message : t('teImgUnusable');
       }
     }
     setCatalogError(problem);
@@ -604,11 +613,11 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       return;
     }
     if (changed) {
-      setAiNotice('已将 AI 识别的摊位资料填入草稿，请核对后点击「保存摊位修改」。');
+      setAiNotice(t('bmeAiDraftFilled'));
     } else if (payload.products.length > 0 && !onAiAddDemands) {
-      setAiNotice('已核对摊位资料；当前状态暂不支持从此摊位直接追加新需求。');
+      setAiNotice(t('bmeAiCannotAppend'));
     } else {
-      setAiNotice('当前摊位资料已完整，无需覆盖修改。');
+      setAiNotice(t('bmeAiAlreadyComplete'));
     }
     onAiApplied?.();
   }
@@ -621,16 +630,16 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     {mobileSheet.actionSlot && createPortal(aiTrigger, mobileSheet.actionSlot)}
     <header className="booth-edit-header">
       <div>
-        {!mobileSheet.inSheet && <h2>编辑摊位</h2>}
-        <p className="booth-edit-location-title"><strong>{first.boothCode || '未匹配摊位'}</strong>
+        {!mobileSheet.inSheet && <h2>{t('bmeEditBoothHeading')}</h2>}
+        <p className="booth-edit-location-title"><strong>{first.boothCode || t('commonUnmatchedBooth')}</strong>
           {values.boothName && <span className="task-management-circle-name">{values.boothName}</span>}
-          {first.joinedBoothIds && <span className="task-entry-joined-tag">合摊</span>}
+          {first.joinedBoothIds && <span className="task-entry-joined-tag">{t('commonJoinedBooth')}</span>}
         </p>
         <p className="booth-edit-hint">{[first.eventDay, first.venueName, first.hallName].filter(Boolean).join(' · ')}</p>
       </div>
       {!mobileSheet.inSheet && <div className="booth-edit-header-actions">
         {aiTrigger}
-        <button type="button" className="task-entry-icon" disabled={busy} aria-label="关闭摊位编辑" onClick={() => {
+        <button type="button" className="task-entry-icon" disabled={busy} aria-label={t('bmeCloseEditAria')} onClick={() => {
           if (onDirtyChange) onClose();
           else if (dirty) setConfirmClose(true);
           else onClose();
@@ -663,10 +672,10 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       <div className="booth-edit-ai-handoff" role="status">
         <p>
           {!pendingAiDemands.payload.products.length
-            ? '未选择商品，可将摊位资料带入「添加任务」创建纯摊位任务。'
+            ? t('bmeAiPendingNoProducts')
             : pendingAiDemands.metadataSaved
-            ? `摊位资料已保存，可将已确认的 ${pendingAiDemands.payload.products.length} 项商品直接带入「添加任务」。`
-            : `已带入摊位资料草稿；另确认了 ${pendingAiDemands.payload.products.length} 项商品，可先保存修改后再带入「添加任务」。`}
+            ? t('bmeAiPendingSavedProducts', { count: pendingAiDemands.payload.products.length })
+            : t('bmeAiPendingDraftProducts', { count: pendingAiDemands.payload.products.length })}
         </p>
         <div className="booth-edit-ai-handoff-actions">
           <Button
@@ -682,12 +691,12 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
             }}
           >
             <Plus size={13} aria-hidden="true" />
-            {pendingAiDemands.metadataSaved ? '带入商品添加需求' : '直接去添加任务'}
+            {pendingAiDemands.metadataSaved ? t('bmeBringProductsToAdd') : t('bmeGoAddTask')}
           </Button>
           <button
             type="button"
             className="task-entry-icon"
-            aria-label="收起待带入商品提示"
+            aria-label={t('bmeDismissPendingAi')}
             onClick={() => setPendingAiDemands(null)}
           >
             <X size={14} aria-hidden="true" />
@@ -695,14 +704,14 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         </div>
       </div>
     )}
-    <form className="booth-edit" aria-label="编辑摊位" onSubmit={submit}>
+    <form className="booth-edit" aria-label={t('bmeEditBoothHeading')} onSubmit={submit}>
     {confirmClose && !onDirtyChange && <div className="task-management-inline-error" role="status">
-      <p>摊位修改尚未保存。</p>
-      <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={onClose}>放弃修改并关闭</Button>
-      <Button variant="ghost" size="sm" scene="crisp" onClick={() => setConfirmClose(false)}>继续编辑</Button>
+      <p>{t('bmeUnsavedNotice')}</p>
+      <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={onClose}>{t('bmeDiscardAndClose')}</Button>
+      <Button variant="ghost" size="sm" scene="crisp" onClick={() => setConfirmClose(false)}>{t('bmeContinueEditing')}</Button>
     </div>}
 
-    <section className="booth-edit-info" aria-label="摊位资料">
+    <section className="booth-edit-info" aria-label={t('bmeBoothInfoSection')}>
       {/* 社团名（全宽）＋右上链接胶囊，下方平滑展开链接框 */}
       <BoothCircleLinkField
         circleId={circleInputId}
@@ -716,7 +725,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         supportsBoothInfoUrl={supportsBoothInfoUrl}
         urlValue={boothUrlEval.valid ? boothUrlEval.value : null}
         urlRawInput={values.boothInfoUrl}
-        urlError={!boothUrlEval.valid ? boothUrlEval.error : null}
+        urlError={!boothUrlEval.valid ? t('burlInvalidUrl') : null}
         urlExpanded={urlExpanded}
         onUrlExpandedChange={setUrlExpanded}
         onUrlRawChange={writeBoothUrl}
@@ -780,16 +789,16 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         imageError={catalogError || undefined}
         scene={mobileSheet.scene}
       />
-      {boothPhoto && <section className="booth-edit-booth-photo" aria-label="摊位图">
-        <strong>摊位图</strong>
-        <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />
+      {boothPhoto && <section className="booth-edit-booth-photo" aria-label={t('tmBoothPhotoLabel')}>
+        <strong>{t('tmBoothPhotoLabel')}</strong>
+        <FieldDemandGallery {...scope} images={[boothPhoto]} label={t('tmBoothPhotoLabel')} />
       </section>}
     </section>
 
     <div className="booth-edit-demand-header">
-      <h3>客户需求</h3>
+      <h3>{t('bmeCustomerDemandsSection')}</h3>
       {onAddDemand && <Button variant="tonal" size="sm" scene={mobileSheet.scene} disabled={navigationDisabled} onClick={onAddDemand}>
-        <Plus size={14} aria-hidden="true" />为此摊位添加客户需求
+        <Plus size={14} aria-hidden="true" />{t('bmeAddCustomerDemand')}
       </Button>}
     </div>
     {base.groups.map(group => {
@@ -797,12 +806,12 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       const changeCustomer = (next: Partial<CustomerValues>) => update(previous => ({ ...previous,
         customers: { ...previous.customers, [group.id]: { ...previous.customers[group.id], ...next } },
       }));
-      return <section key={group.id} className="booth-edit-customer" data-customer-group={group.id} aria-label={customer.customerName || '客户需求'}>
+      return <section key={group.id} className="booth-edit-customer" data-customer-group={group.id} aria-label={customer.customerName || t('bmeCustomerDemandsSection')}>
         {/* 客户名＋优先级自适应同行 → 商品清单 → 订单备注，与添加／单项编辑面板同序 */}
         <div className="booth-edit-customer-fields">
           <div className="task-demand-pair-scope">
             <div className="task-demand-pair" data-priority-mode={priorityMode}>
-              <label><span className="task-demand-pair__label">客户名</span><input value={customer.customerName} maxLength={200} disabled={inputsDisabled || group.locked}
+              <label><span className="task-demand-pair__label">{t('bmeCustomerNameLabel')}</span><input value={customer.customerName} maxLength={200} disabled={inputsDisabled || group.locked}
                 onChange={event => changeCustomer({ customerName: event.target.value })} /></label>
               <TaskPriorityPicker mode={priorityMode} value={customer.priority}
                 originalValue={base.values.customers[group.id].priority}
@@ -831,27 +840,27 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       </section>;
     })}
 
-    {!canEdit && <p className="booth-edit-hint" role="status">此摊位当前无法修改。</p>}
+    {!canEdit && <p className="booth-edit-hint" role="status">{t('bmeCannotEditBooth')}</p>}
     {(stale || conflict) && <div className="task-management-inline-error" role="status">
-      <p>{stale && attempted.current ? '摊位已更新。可重试上次保存以确认结果。' : '摊位或任务已有更新，当前输入已保留。'}</p>
+      <p>{stale && attempted.current ? t('bmeUpdatedRetryHint') : t('bmeUpdatedKeepInputHint')}</p>
       {!stale && <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={() => {
         setConflict(false);
         setError('');
-      }}>按最新活动修订继续编辑</Button>}
+      }}>{t('bmeContinueOnLatestRev')}</Button>}
       <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={() => {
         setEditing(undefined);
         attempted.current = undefined;
         setConflict(false);
         setError('');
-      }}>放弃当前修改并载入最新资料</Button>
+      }}>{t('bmeDiscardAndLoadLatest')}</Button>
     </div>}
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
-    {saved && <p className="task-management-success" role="status">已保存摊位修改。</p>}
+    {saved && <p className="task-management-success" role="status">{t('bmeBoothSaved')}</p>}
     <footer className="booth-edit-actions" data-layout={mobileSheet.inSheet ? 'sheet' : 'desktop'}>
-      <Button variant="danger" size="sm" scene={mobileSheet.scene} disabled={busy || stale} onClick={() => onDelete(tasks)}>删除此摊位全部任务…</Button>
+      <Button variant="danger" size="sm" scene={mobileSheet.scene} disabled={busy || stale} onClick={() => onDelete(tasks)}>{t('bmeDeleteAllBoothTasks')}</Button>
       <Button type="submit" variant="primary" size="sm" scene={mobileSheet.scene} loading={busy}
         disabled={!canEdit || busy || conflict || (!dirty && !attempted.current) || (stale && !attempted.current)}>
-        {busy ? '正在保存…' : '保存摊位修改'}
+        {busy ? t('commonSaving') : t('bmeSaveBoothBtn')}
       </Button>
     </footer>
   </form>

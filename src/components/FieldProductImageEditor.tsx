@@ -11,6 +11,7 @@ import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, prec
 import { operationId } from '../lib/id.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-task-location.css';
 
 type Props = {
@@ -23,7 +24,7 @@ type Props = {
 };
 type Addition = { id: string; taskId: string; file: File; url: string };
 
-function snapshot(product: FieldBoothProductGroup, versions: Props['boothVersions']) {
+function snapshot(product: FieldBoothProductGroup, versions: Props['boothVersions'], productImgLabel: string) {
   const entries = new Map<string, FieldImageGalleryEntry>();
   const observed = { ...versions };
   const rows = product.rows.map(row => {
@@ -34,7 +35,7 @@ function snapshot(product: FieldBoothProductGroup, versions: Props['boothVersion
       const id = image.path || image.url;
       if (!id) continue;
       paths.add(id);
-      if (!entries.has(id)) entries.set(id, { id, kind: 'product', label: '商品图 ' + (entries.size + 1), image });
+      if (!entries.has(id)) entries.set(id, { id, kind: 'product', label: `${productImgLabel} ${entries.size + 1}`, image });
     }
     return { id: row.taskId, paths: [...paths] };
   }).sort((a,b) => a.id.localeCompare(b.id));
@@ -49,7 +50,8 @@ export default function FieldProductImageEditor(props: Props) {
 }
 
 function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, onCancel }: Props) {
-  const [initial] = useState(() => snapshot(product, boothVersions));
+  const { t } = useFieldDeepMessages();
+  const [initial] = useState(() => snapshot(product, boothVersions, t('boothProductImageLabel')));
   const signed = useFieldImageSource(scope, initial.entries);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   const [added, setAdded] = useState<Addition[]>([]);
@@ -83,7 +85,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
       Array.from(files).forEach(checkDemandImageInput);
       const selected = [...files].map(file => {
         const target = capacity.find(row => row.available > 0);
-        if (!target) throw new Error('此商品的图片已满，请先移除一张。');
+        if (!target) throw new Error(t('prodImgLimitError'));
         target.available--;
         return { taskId: target.id, file, id: operationId() };
       });
@@ -95,7 +97,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
       });
       setAdded(previous => [...previous, ...extra]);
       setError('');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '无法选择图片。'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('prodImgPickError')); }
   }
 
   function remove(id: string) {
@@ -135,47 +137,47 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
           p_product_key: [product.name, product.unitPriceMinor, product.unitLabel], p_versions: initial.versions, p_images: savedImages,
         }).setHeader('Authorization', bearer).abortSignal(signal);
         await mapRequestBearer(scope.client, scope.userId, signal);
-        if (error?.code === '42501') throw new Error('当前账号无法编辑该商品或读取图片。');
-        if (isConflictCode(error?.code)) throw new Error('摊位或商品已变化，请返回后重新打开。');
-        if (error?.code === '23514') throw new Error('该活动日已锁定商品图片。');
-        if (error || data?.operationId !== id || data.boothId !== initial.boothId) throw new Error('图片保存未确认，可重试本次修改。');
+        if (error?.code === '42501') throw new Error(t('prodImgNoAccess'));
+        if (isConflictCode(error?.code)) throw new Error(t('prodImgConflict'));
+        if (error?.code === '23514') throw new Error(t('prodImgDayLocked'));
+        if (error || data?.operationId !== id || data.boothId !== initial.boothId) throw new Error(t('prodImgSaveUnconfirmed'));
       });
       if (!request.signal.aborted) onSaved();
     } catch (cause) {
-      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '无法保存图片。');
+      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : t('prodImgSaveError'));
     } finally {
       lifetime.current = undefined;
       if (!request.signal.aborted) setBusy(false);
     }
   }
 
-  return <form className="live-field-form field-task-location-editor" aria-label={'编辑' + product.name + '的商品图'} onSubmit={save}>
-    <section className="field-task-location-pictures" aria-label="商品图">
-      <strong>{product.name} · 商品图</strong>
+  return <form className="live-field-form field-task-location-editor" aria-label={t('prodImgFormAria', { name: product.name })} onSubmit={save}>
+    <section className="field-task-location-pictures" aria-label={t('boothProductImageLabel')}>
+      <strong>{t('prodImgTitle', { name: product.name })}</strong>
       {entries.length ? <ul className="booth-product-image-list">{entries.map(entry => <li key={entry.id}>
-        <button type="button" className="booth-product-image-preview" aria-label={'查看' + entry.label}
+        <button type="button" className="booth-product-image-preview" aria-label={t('boothViewLabel', { label: entry.label })}
           onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
           {entry.url && <FieldCachedImage resource={entry.resource} src={entry.url} loading="lazy" referrerPolicy="no-referrer" alt="" />}<span>{entry.label}</span>
         </button>
         <button type="button" className="field-icon-button" disabled={disabled || busy || stale}
-          aria-label={'移除' + entry.label} onClick={() => remove(entry.id)}><Trash2 size={16} /></button>
-      </li>)}</ul> : <p className="field-shared-empty">尚无商品图。</p>}
+          aria-label={t('boothRemoveLabel', { label: entry.label })} onClick={() => remove(entry.id)}><Trash2 size={16} /></button>
+      </li>)}</ul> : <p className="field-shared-empty">{t('prodImgEmpty')}</p>}
       {added.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={disabled || busy || stale}
         onPressedChange={hd => {
           for (const image of added) void precompressDemandImage(image.file, { profile: 'default', hd });
           setHdImages(hd);
           setAdded(current => current.map(image => ({ ...image, id: operationId() })));
         }} />}
-      <label className="secondary field-task-location-file"><ImagePlus size={16} />上传商品图
+      <label className="secondary field-task-location-file"><ImagePlus size={16} />{t('prodImgUpload')}
         <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={disabled || busy || stale}
           onChange={event => { choose(event.target.files); event.target.value = ''; }} /></label>
     </section>
-    {stale && <p className="field-notice" role="status">摊位已更新，请返回后核对。上次未确认的提交可重试。</p>}
+    {stale && <p className="field-notice" role="status">{t('prodImgStaleNotice')}</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <div className="live-field-detail-actions"><button className="field-primary" type="submit"
       disabled={disabled || busy || !Object.keys(changes).length || (stale && attempt.current?.payload !== JSON.stringify(changes))}>
-      {busy ? '正在保存…' : '保存商品图'}</button>
-      <button className="secondary" type="button" disabled={busy} onClick={onCancel}>返回</button></div>
+      {busy ? t('prodImgSaving') : t('prodImgSaveBtn')}</button>
+      <button className="secondary" type="button" disabled={busy} onClick={onCancel}>{t('prodImgBackBtn')}</button></div>
     {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger}
       onRetry={signed.retry} onClose={() => setOpening(undefined)} />}
   </form>;

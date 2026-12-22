@@ -1,4 +1,5 @@
 import { type Dispatch, type SetStateAction, useId, useState } from 'react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { type CustomerPortalProfile, summarizePortalFieldPolicy, summarizePortalChatPermissions } from '../../lib/customer-portal.ts';
 import { PortalPolicyPresetBar } from '../PortalPolicyPresetBar.tsx';
 import { FrostedDateTimePicker, ChildLinkExpiryTabs } from '../FrostedDateTimePicker.tsx';
@@ -9,7 +10,7 @@ import { normalizeNoticeInput, toNoticeInput, summarizeNoticeShort } from './mod
 import { AccessControl, OverrideGroupHead } from './controls.tsx';
 import { policyForSubmit, FieldPolicyEditor } from './FieldPolicyEditor.tsx';
 import { useDraftNoticeImages, NoticeEditor } from './NoticeEditor.tsx';
-import { type LinkEditorProps, activeGrants, groupTitles, ModeControl, ChatRoomEditor } from './rule-model.tsx';
+import { type LinkEditorProps, activeGrants, getGroupTitles, ModeControl, ChatRoomEditor } from './rule-model.tsx';
 import { type IntakeFormRules, isIntakeFormPureInherit, applyProfileToIntakeFormRules, initialIntakeFormRules } from './intake-rules.ts';
 
 export function IntakeRuleEditor({
@@ -29,6 +30,8 @@ export function IntakeRuleEditor({
   onPresetBusyChange: (busy: boolean) => void;
   onUploadingChange: (busy: boolean) => void;
 }) {
+  const { locale, t } = useTasksMessages();
+  const groupTitles = getGroupTitles(locale);
   const id = useId();
   const { scope, eventSettings: defaults, chatRooms, supportsStage8fControls } = context;
   const [preset, setPreset] = useState<CustomerPortalProfile | null>(null);
@@ -60,8 +63,8 @@ export function IntakeRuleEditor({
     uploads.retain(next.notice.images);
     setAdaptedExpiryNote(adapted
       ? (context.eventEndsAt
-        ? '原跨活动设定档的具体截止时间已过，已自动适配为本活动结束时间。'
-        : '原跨活动设定档的具体截止时间已过，且本活动未设结束时间，暂调整为不设期限。')
+        ? t('cpinCrossEventAdaptedToEnd')
+        : t('cpinCrossEventAdaptedNoEnd'))
       : '');
     setRules(prev => applyProfileToIntakeFormRules(prev, profile, chatRooms, {
       currentEventId: scope.eventId,
@@ -92,13 +95,13 @@ export function IntakeRuleEditor({
       <div className="portal-page__rule-group" data-group="basic">
       <div className="portal-intake-top-row">
         <div className="portal-intake-field">
-          <label className="portal-intake-label" htmlFor={`${id}-intake-label`}>母链接备注名称（选填）</label>
+          <label className="portal-intake-label" htmlFor={`${id}-intake-label`}>{t('cpinMotherLabelField')}</label>
           <input
             id={`${id}-intake-label`}
             type="text"
             maxLength={120}
             disabled={busy}
-            placeholder="例如：Twitter 公开招单 / 亲友群专用"
+            placeholder={t('cpinMotherLabelPlaceholder')}
             className="portal-intake-input"
             value={rules.label}
             onChange={e => patch({ label: e.target.value })}
@@ -166,12 +169,12 @@ export function IntakeRuleEditor({
               value={rules.accessMode}
               onChange={accessMode => patch({ accessMode })}
               idPrefix={id}
-              label="派生子链接权限"
+              label={t('cpinChildAccessAria')}
               disabled={busy}
             />
             <div className="portal-intake-expiry-row">
             <div className="portal-page__field">
-              <span>母链接停止领取时间（选填）</span>
+              <span>{t('cpinMotherStopTimeLabel')}</span>
               <FrostedDateTimePicker
                 id={`${id}-intake-expires`}
                 value={rules.expiresAtIso}
@@ -179,16 +182,16 @@ export function IntakeRuleEditor({
                 defaultAnchorIso={context.eventEndsAt}
                 eventStartDate={context.eventStartDate}
                 eventEndDate={context.eventEndDate}
-                placeholder="长期开放（未设停止时间）"
+                placeholder={t('cpinMotherOpenForeverPlaceholder')}
                 clearable
-                clearLabel="设为长期开放"
-                ariaLabel="母链接停止领取时间"
+                clearLabel={t('cpinSetOpenForever')}
+                ariaLabel={t('cpinMotherStopTimeAria')}
                 disabled={busy}
               />
-              <small className="portal-page__hint">留空即母链接长期开放领取，直到手动停用或达到人数上限。</small>
+              <small className="portal-page__hint">{t('cpinMotherStopTimeHint')}</small>
             </div>
             <div className="portal-page__field">
-              <span id={`${id}-child-expiry`}>派生子链接有效期</span>
+              <span id={`${id}-child-expiry`}>{t('cpinChildExpiryLabel')}</span>
               <ChildLinkExpiryTabs
                 value={rules.childExpiry}
                 onChange={childExpiry => patch({ childExpiry, preservedChildExpiryMode: null })}
@@ -201,7 +204,10 @@ export function IntakeRuleEditor({
               />
               {rules.preservedChildExpiryMode === 'until_event_end' && (
                 <small className="portal-page__hint" role="status">
-                  当前沿用旧版「直到活动结束」；点选上方标签可切换为新有效期规则。
+                  {
+                    // 当前沿用旧版「直到活动结束」；点选上方标签可切换为新有效期规则。
+                    t('cpinLegacyUntilEventEndHint')
+                  }
                 </small>
               )}
             </div>
@@ -217,23 +223,23 @@ export function IntakeRuleEditor({
               <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
               <div className="portal-page__realtime-row">
                 <SegmentedControl<'inherit' | 'allow' | 'block'>
-                  aria-label="即时直通策略"
+                  aria-label={t('cpinRealtimePolicyAria')}
                   size="sm"
                   scene="crisp"
                   disabled={busy}
                   value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
                   onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}
                 >
-                  <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
-                  <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
-                  <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
+                  <SegmentedControlItem value="inherit">{t('cprFollowEventDefault')}</SegmentedControlItem>
+                  <SegmentedControlItem value="allow">{t('cpinAllowRealtimeOpt')}</SegmentedControlItem>
+                  <SegmentedControlItem value="block">{t('cpinPauseRealtimeOpt')}</SegmentedControlItem>
                 </SegmentedControl>
                 <label
                   className="portal-page__switch-inline"
                   data-checked={rules.cutoff || undefined}
                 >
                   <span className="portal-page__switch-text">
-                    <strong>派生子链接默认截单锁定</strong>
+                    <strong>{t('cpinChildDefaultCutoffLabel')}</strong>
                   </span>
                   <span className="portal-page__toggle">
                     <input
@@ -247,7 +253,7 @@ export function IntakeRuleEditor({
                 </label>
               </div>
               {defaults.cutoffLocked && (
-                <small className="portal-page__hint">活动已开启整场截单锁定，适用于全部链接。</small>
+                <small className="portal-page__hint">{t('cpinEventCutoffActiveHint')}</small>
               )}
             </section>
           )}
@@ -256,10 +262,10 @@ export function IntakeRuleEditor({
             <div className="portal-page__flat-section-head">
               <h3>{groupTitles.fields}</h3>
               <ModeControl
-                label="字段规则来源"
+                label={t('cpinFieldSourceAria')}
                 value={rules.policyMode}
                 onChange={policyMode => patch({ policyMode })}
-                customLabel="自定义"
+                customLabel={t('cprCustomShort')}
                 disabled={busy}
               />
             </div>
@@ -290,10 +296,10 @@ export function IntakeRuleEditor({
             <div className="portal-page__flat-section-head">
               <h3>{groupTitles.notice}</h3>
               <ModeControl
-                label="首次告知来源"
+                label={t('cpinNoticeSourceAria')}
                 value={rules.noticeMode}
                 onChange={noticeMode => patch({ noticeMode })}
-                customLabel="自定义"
+                customLabel={t('cprCustomShort')}
                 disabled={busy}
               />
             </div>
@@ -304,8 +310,8 @@ export function IntakeRuleEditor({
                 data-checked={defaults.notice.enabled || undefined}
               >
                 <span className="portal-page__switch-text">
-                  <strong>首次打开时弹出告知</strong>
-                  <small>{summarizeNoticeShort(defaults.notice)}（跟随活动默认，点击开关即改为自定义覆写）</small>
+                  <strong>{t('cpinNoticePopupLabel')}</strong>
+                  <small>{summarizeNoticeShort(defaults.notice, locale)}{t('cpinNoticeFollowDefaultNote')}</small>
                 </span>
                 <span className="portal-page__toggle">
                   <input
@@ -345,7 +351,7 @@ export function IntakeRuleEditor({
           </section>
 
           <section className="portal-page__flat-section portal-intake-display-section" data-override={overrideTone(displayCustom)}>
-            <div className="portal-page__flat-section-head"><h3>公开招单页显示信息</h3></div>
+            <div className="portal-page__flat-section-head"><h3>{t('cpinPageDisplayHeading')}</h3></div>
             <div className="portal-intake-display-toggles">
               <label
                 className="portal-page__switch-inline"
@@ -353,8 +359,11 @@ export function IntakeRuleEditor({
                 data-checked={rules.showTeamName || undefined}
               >
                 <span className="portal-page__switch-text">
-                  <strong>是否显示团队名称</strong>
-                  <small>开启后将在公开招单页标题上方展示团队名称</small>
+                  <strong>{
+                    // 是否显示团队名称
+                    t('cpinShowTeamNameTitle')
+                  }</strong>
+                  <small>{t('cpinShowTeamNameDesc')}</small>
                 </span>
                 <span className="portal-page__toggle">
                   <input
@@ -373,8 +382,11 @@ export function IntakeRuleEditor({
                 data-checked={rules.showEventName || undefined}
               >
                 <span className="portal-page__switch-text">
-                  <strong>是否显示活动名称</strong>
-                  <small>关闭后公开招单页将隐藏活动名称，仅展示母链接备注或默认标题</small>
+                  <strong>{
+                    // 是否显示活动名称
+                    t('cpinShowEventNameTitle')
+                  }</strong>
+                  <small>{t('cpinShowEventNameDesc')}</small>
                 </span>
                 <span className="portal-page__toggle">
                   <input
@@ -394,10 +406,10 @@ export function IntakeRuleEditor({
             <div className="portal-page__flat-section-head">
               <h3>{groupTitles.chat}</h3>
               <ModeControl
-                label="聊天室授权来源"
+                label={t('cpinChatSourceAria')}
                 value={rules.chatMode}
                 onChange={chatMode => patch({ chatMode })}
-                customLabel="自定义"
+                customLabel={t('cprCustomShort')}
                 disabled={busy || !supportsStage8fControls}
               />
             </div>

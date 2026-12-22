@@ -6,6 +6,8 @@ import {
   TweetAiAutofillError, type TweetAiQuotaSummary,
 } from '../../lib/tweet-ai-autofill.ts';
 import type { QuickBarScrapeHandoffSeed } from '../../lib/task-ai-quick-bar.ts';
+import type { SupportedLocale } from '../../i18n/index.ts';
+import { getTasksTranslator } from '../../i18n/tasks.ts';
 import type { TweetAiSourceImage } from '../TweetAiCropModal.tsx';
 
 export type TweetAiBoothContext = {
@@ -245,31 +247,40 @@ export const FALLBACK_OVERRIDE_CAPABILITIES: TweetAiCapabilities = Object.freeze
   },
 });
 
-export function formatShortDay(day: string | null, index: number): string {
-  if (!day) return '未指定日期';
+export function formatShortDay(
+  day: string | null,
+  index: number,
+  locale: SupportedLocale = 'zh-CN',
+): string {
+  const t = getTasksTranslator(locale);
+  if (!day) return t('commonUnspecifiedDay');
   const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(day);
   const short = match ? `${match[1]}/${match[2]}` : day;
-  return `第 ${index + 1} 天 · ${short}`;
+  return t('commonDayNumberedWithDate', { index: index + 1, date: short });
 }
 
-export function mapDenyReasonMessage(reason: string | null): string {
+export function mapDenyReasonMessage(
+  reason: string | null,
+  locale: SupportedLocale = 'zh-CN',
+): string {
+  const t = getTasksTranslator(locale);
   switch (reason) {
     case 'no_models_configured':
-      return '当前尚未配置可用的 AI 解析模型，请联系团队管理员。';
+      return t('aiReasonNoModel');
     case 'event_closed':
-      return '活动已结束或已归档，无法使用 AI 解析填单。';
+      return t('aiReasonEventClosed');
     case 'read_only':
-      return '当前分享链接为只读模式，无法使用 AI 解析填单。';
+      return t('aiReasonReadonly');
     case 'locked':
     case 'cutoff_locked':
-      return '当前活动或分享链接已锁定，暂不可使用 AI 解析填单。';
+      return t('aiReasonLocked');
     case 'policy_disabled':
     case 'ai_disabled':
     case 'team_ai_disabled':
     case 'allow_add_disabled':
-      return '当前活动或分享链接未开放 AI 解析填单功能。';
+      return t('aiReasonDisabled');
     default:
-      return '当前暂不可使用 AI 解析填单功能。';
+      return t('aiUnavailableNow');
   }
 }
 
@@ -278,29 +289,33 @@ const MAX_CONFIRMED_QUANTITY = 1_000_000;
 
 export function parsePriceMinorInputStrict(
   raw: string,
+  locale: SupportedLocale = 'zh-CN',
 ): { ok: true; value: number | null } | { ok: false; error: string } {
+  const t = getTasksTranslator(locale);
   const trimmed = raw.normalize('NFKC').trim();
   if (!trimmed) return { ok: true, value: null };
   if (!/^\d+$/.test(trimmed)) {
-    return { ok: false, error: '参考单价须为非负整数（或留空）。' };
+    return { ok: false, error: t('aiRefPriceNonNegInt') };
   }
   const value = Number(trimmed);
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CONFIRMED_PRICE_MINOR) {
-    return { ok: false, error: '参考单价超出允许范围。' };
+    return { ok: false, error: t('aiRefPriceOutOfRange') };
   }
   return { ok: true, value };
 }
 
 export function parseQuantityInputStrict(
   raw: string,
+  locale: SupportedLocale = 'zh-CN',
 ): { ok: true; value: number } | { ok: false; error: string } {
+  const t = getTasksTranslator(locale);
   const trimmed = raw.normalize('NFKC').trim();
   if (!trimmed || !/^\d+$/.test(trimmed)) {
-    return { ok: false, error: '需求数量须为正整数。' };
+    return { ok: false, error: t('aiQtyPosInt') };
   }
   const value = Number(trimmed);
   if (!Number.isSafeInteger(value) || value < 1 || value > MAX_CONFIRMED_QUANTITY) {
-    return { ok: false, error: `需求数量须为 1 至 ${MAX_CONFIRMED_QUANTITY} 的整数。` };
+    return { ok: false, error: t('aiQtyRangeError', { max: MAX_CONFIRMED_QUANTITY }) };
   }
   return { ok: true, value };
 }
@@ -318,12 +333,16 @@ export function formatErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export function formatQuotaText(quota: TweetAiQuotaSummary | null): string | null {
+export function formatQuotaText(
+  quota: TweetAiQuotaSummary | null,
+  locale: SupportedLocale = 'zh-CN',
+): string | null {
   if (!quota) return null;
+  const t = getTasksTranslator(locale);
   if (quota.totalLimit !== null && quota.totalUsed !== null) {
     const linkRemaining = Math.max(0, quota.totalLimit - quota.totalUsed);
     const effective = Math.min(linkRemaining, quota.remainingCalls);
-    return `剩余 ${effective} 次`;
+    return t('aiQuotaRemainingShort', { count: effective });
   }
-  return `本月剩余 ${quota.remainingCalls}/${quota.monthlyLimit}`;
+  return t('aiQuotaRemainingTitle', { remaining: quota.remainingCalls, limit: quota.monthlyLimit });
 }

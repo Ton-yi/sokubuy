@@ -2,11 +2,12 @@ import { type EventPriorityMode, type DemandPriority, FIVE_TIER_PRIORITIES, THRE
 import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 import { Fragment } from 'react';
 import { Sparkles, Check } from 'lucide-react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { type CustomerPortalFieldPolicy, cloneCustomerPortalFieldPolicy, type CustomerPortalAccessMode, type CustomerPortalFieldMode } from '../../lib/customer-portal.ts';
 import { derivePortalAiEditorState, setPortalAiAutofillEnabled, selectAllPortalAiModels, togglePortalAiModel, setPortalAiVisionAllowed, setPortalCatalogImageUploadAllowed } from '../../lib/portal-ai-policy-editor.ts';
 import { TWEET_AI_MODELS, TWEET_AI_MODEL_LABELS } from '../../lib/tweet-ai-autofill.ts';
 import { SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
-import { CONFIGURABLE_FIELDS, PRIORITY_FIELD_DESCRIPTIONS, fieldModeLabels } from './model.ts';
+import { getConfigurableFields, getPriorityFieldDescriptions, getFieldModeLabels } from './model.ts';
 
 export function policyForSubmit(
   policy: CustomerPortalFieldPolicy,
@@ -43,6 +44,10 @@ export function FieldPolicyEditor({
   eventPriorityMode: EventPriorityMode;
   supportsPriorityControls?: boolean;
 }) {
+  const { locale, t } = useTasksMessages();
+  const configurableFields = getConfigurableFields(locale);
+  const priorityFieldDescriptions = getPriorityFieldDescriptions(locale);
+  const fieldModeLabels = getFieldModeLabels(locale);
   const readOnly = accessMode === 'read_only';
   const priorityDisplay = usePriorityDisplayStyle();
   const priorityOff = eventPriorityMode === 'off';
@@ -88,15 +93,15 @@ export function FieldPolicyEditor({
     <div className="portal-page__policy-editor" data-compact={compact || undefined} data-readonly={readOnly || undefined}>
       <div className="portal-page__subblock-head">
         <div>
-          <strong>字段与操作规则</strong>
-          <p className="portal-page__hint">控制客户在可编辑模式下可执行的操作与表单可见／必填字段。</p>
+          <strong>{t('cpfHeading')}</strong>
+          <p className="portal-page__hint">{t('cpfSubtitle')}</p>
         </div>
-        <span className="portal-page__fixed-pill">商品名称、需求数量维持必填</span>
+        <span className="portal-page__fixed-pill">{t('cpfCoreRequiredBadge')}</span>
       </div>
 
       {readOnly && (
         <p className="portal-page__readonly-note" role="note">
-          当前权限为「只读查看」，以下规则会在切换为「可编辑需求」时生效，仍可预先配置。
+          {t('cpfReadonlyPreviewHint')}
         </p>
       )}
 
@@ -104,8 +109,8 @@ export function FieldPolicyEditor({
         <label className="portal-page__policy-row portal-page__policy-row--switch"
           data-checked={value.allowAdd || undefined}>
           <span className="portal-page__policy-row-text">
-            <strong>允许客户新增需求</strong>
-            <small>关闭后客户页面将隐藏新增入口，仅可查看或修改既有需求。</small>
+            <strong>{t('cpfAllowAddTitle')}</strong>
+            <small>{t('cpfAllowAddDesc')}</small>
           </span>
           <span className="portal-page__toggle">
             <input
@@ -121,8 +126,8 @@ export function FieldPolicyEditor({
         <label className="portal-page__policy-row portal-page__policy-row--switch"
           data-checked={value.allowRemove || undefined}>
           <span className="portal-page__policy-row-text">
-            <strong>允许客户撤回需求</strong>
-            <small>关闭后客户不能自行撤回需求，仍可修改尚未锁定的需求。</small>
+            <strong>{t('cpfAllowRemoveTitle')}</strong>
+            <small>{t('cpfAllowRemoveDesc')}</small>
           </span>
           <span className="portal-page__toggle">
             <input
@@ -143,11 +148,11 @@ export function FieldPolicyEditor({
             data-disabled-soft={showProductQuickPresetsDisabled || undefined}
           >
             <span className="portal-page__policy-row-text">
-              <strong>向客户显示商品名快捷输入按钮</strong>
+              <strong>{t('cpfShowQuickPresetsTitle')}</strong>
               <small>
                 {showProductQuickPresetsDisabled
-                  ? '当前数据库尚未升级此开关，待迁移生效后可保存调整（默认开启）。'
-                  : '开启后客户填单时可使用本团队配置的商品名快捷输入按钮（不包含管理设置入口）；关闭后仅显示普通输入框。'}
+                  ? t('cpfQuickPresetsUnsupportedDesc')
+                  : t('cpfQuickPresetsDesc')}
               </small>
             </span>
             <span className="portal-page__toggle">
@@ -163,12 +168,12 @@ export function FieldPolicyEditor({
           </label>
         )}
 
-        {CONFIGURABLE_FIELDS.map(field => {
+        {configurableFields.map(field => {
           if (field.key === 'priority' && priorityOff) return null;
           const mode = value[field.key];
           const labelId = `${idPrefix}-field-${field.key}`;
           const description =
-            field.key === 'priority' ? PRIORITY_FIELD_DESCRIPTIONS[eventPriorityMode] : field.description;
+            field.key === 'priority' ? priorityFieldDescriptions[eventPriorityMode] : field.description;
           const onModeChange = (nextMode: CustomerPortalFieldMode) => {
             if (field.key === 'priority') {
               handlePriorityModeChange(nextMode);
@@ -203,7 +208,7 @@ export function FieldPolicyEditor({
               {showPriorityTiers && (
                 <div className="portal-page__policy-row portal-page__policy-row--tiers" data-mode={mode}>
                   <div className="portal-page__priority-tiers-head">
-                    <span className="portal-page__priority-tiers-label">可用优先级档位</span>
+                    <span className="portal-page__priority-tiers-label">{t('cpfAllowedPrioritiesHeading')}</span>
                     {eventPriorityMode === 'five_tier' && (
                       <div className="portal-page__priority-quick">
                         <button
@@ -214,7 +219,7 @@ export function FieldPolicyEditor({
                           disabled={disabled}
                           onClick={() => applyAllowed(THREE_TIER_PRIORITIES)}
                         >
-                          3 档
+                          {t('cpfThreeTiersBtn')}
                         </button>
                         <button
                           type="button"
@@ -224,7 +229,7 @@ export function FieldPolicyEditor({
                           disabled={disabled}
                           onClick={() => applyAllowed(FIVE_TIER_PRIORITIES)}
                         >
-                          5 档
+                          {t('cpfFiveTiersBtn')}
                         </button>
                       </div>
                     )}
@@ -238,12 +243,12 @@ export function FieldPolicyEditor({
                           disabled={disabled}
                           onClick={() => applyAllowed(THREE_TIER_PRIORITIES)}
                         >
-                          3 档全开
+                          {t('cpfThreeTiersAllBtn')}
                         </button>
                       </div>
                     )}
                   </div>
-                  <div className="portal-page__priority-tiers" role="group" aria-label="可用优先级档位">
+                  <div className="portal-page__priority-tiers" role="group" aria-label={t('cpfAllowedPrioritiesHeading')}>
                     {tierSet.map(tier => {
                       const active = effectiveSet.has(tier);
                       const lockedActive = active && lastActive;
@@ -256,7 +261,7 @@ export function FieldPolicyEditor({
                           aria-pressed={active}
                           aria-disabled={lockedActive || undefined}
                           disabled={disabled}
-                          title={lockedActive ? '至少保留 1 个可用档位' : undefined}
+                          title={lockedActive ? t('cpfAtLeastOneTierHint') : undefined}
                           onClick={() => toggleTier(tier)}
                         >
                           {priorityDisplay.resolveLabel(tier, { mode: eventPriorityMode })}
@@ -265,7 +270,7 @@ export function FieldPolicyEditor({
                     })}
                   </div>
                   {lastActive && (
-                    <small className="portal-page__priority-tiers-hint">至少保留 1 个可用档位</small>
+                    <small className="portal-page__priority-tiers-hint">{t('cpfAtLeastOneTierHint')}</small>
                   )}
                 </div>
               )}
@@ -275,7 +280,7 @@ export function FieldPolicyEditor({
       </div>
 
       <small className="portal-page__hint">
-        设为「关闭」时客户表单隐藏该字段且服务端拒绝写入；设为「必填」时客户新增或编辑需求必须填写。
+        {t('cpfFieldModeLegend')}
       </small>
 
       <div className="portal-page__ai-section" data-add-disabled={aiState.inactiveBecauseAllowAddOff || undefined}>
@@ -283,10 +288,10 @@ export function FieldPolicyEditor({
           <div>
             <strong className="portal-page__ai-section-title">
               <Sparkles size={14} aria-hidden="true" />
-              <span>AI 识别填单与品书图补录</span>
+              <span>{t('cpfAiSectionHeading')}</span>
             </strong>
             <p className="portal-page__hint">
-              控制客户是否可通过 X 推文或品书图自动识别填单，以及是否允许为无图摊位补录品书原图。
+              {t('cpfAiSectionSubtitle')}
             </p>
           </div>
           <span
@@ -294,14 +299,14 @@ export function FieldPolicyEditor({
             data-state={aiState.aiAutofillEnabled ? 'on' : 'off'}
           >
             {aiState.aiAutofillEnabled
-              ? (aiState.allModelsSelected ? 'AI 已开启 · 全部模型' : `AI 已开启 · ${aiState.selectedModels.length} 个模型`)
-              : 'AI 已关闭'}
+              ? (aiState.allModelsSelected ? t('cpfAiBadgeAllModels') : t('cpfAiBadgeCountModels', { count: aiState.selectedModels.length }))
+              : t('cpfAiBadgeOff')}
           </span>
         </div>
 
         {aiState.inactiveBecauseAllowAddOff && (
           <p className="portal-page__readonly-note portal-page__ai-add-note" role="note">
-            当前已关闭「允许客户新增需求」，以下 AI 与品书图规则仅在开放新增后生效，仍可预先配置。
+            {t('cpfAiAddOffHint')}
           </p>
         )}
 
@@ -312,9 +317,9 @@ export function FieldPolicyEditor({
             data-checked={aiState.aiAutofillEnabled || undefined}
           >
             <span className="portal-page__policy-row-text">
-              <strong>允许客户使用 AI 识别填单</strong>
+              <strong>{t('cpfAiAllowToggleTitle')}</strong>
               <small>
-                开启后客户可粘贴 X 推文链接或品书图自动识别填单（受团队 AI 月度额度与实际配置密钥约束；若关闭「允许客户新增需求」或取消全部模型则自动停用）。
+                {t('cpfAiAllowToggleDesc')}
               </small>
             </span>
             <span className="portal-page__toggle">
@@ -335,7 +340,7 @@ export function FieldPolicyEditor({
           >
             <div className="portal-page__priority-tiers-head">
               <span className="portal-page__priority-tiers-label" id={`${idPrefix}-ai-models-label`}>
-                开放给客户的 AI 模型
+                {t('cpfAiModelsHeading')}
               </span>
               {!aiState.allModelsSelected && (
                 <div className="portal-page__priority-quick">
@@ -345,7 +350,7 @@ export function FieldPolicyEditor({
                     disabled={disabled}
                     onClick={() => onChange(selectAllPortalAiModels(value))}
                   >
-                    全选
+                    {t('aiSelectAll')}
                   </button>
                 </div>
               )}
@@ -377,11 +382,11 @@ export function FieldPolicyEditor({
 
             {aiState.noModelsSelected && (
               <p className="portal-page__ai-empty-warn" role="status">
-                未选择任何模型，等同关闭此链接的 AI 填单
+                {t('cpfAiNoModelSelectedWarn')}
               </p>
             )}
             <small className="portal-page__priority-tiers-hint">
-              实际向客户展示时仅显示团队已授权且已配置密钥的模型；仅 1 个可用时自动锁定免选。
+              {t('cpfAiModelsHint')}
             </small>
           </div>
 
@@ -392,8 +397,8 @@ export function FieldPolicyEditor({
             data-disabled-soft={aiState.visionControlDisabled || undefined}
           >
             <span className="portal-page__policy-row-text">
-              <strong>允许连同品书图视觉识别</strong>
-              <small>关闭后仅解析推文文字，不向 AI 传输品书图片。</small>
+              <strong>{t('cpfAiVisionToggleTitle')}</strong>
+              <small>{t('cpfAiVisionToggleDesc')}</small>
             </span>
             <span className="portal-page__toggle">
               <input
@@ -413,9 +418,9 @@ export function FieldPolicyEditor({
             data-checked={aiState.allowCatalogImageUpload || undefined}
           >
             <span className="portal-page__policy-row-text">
-              <strong>允许客户补空品书图</strong>
+              <strong>{t('cpfAiCatalogBackfillTitle')}</strong>
               <small>
-                开启后，当目标摊位尚无品书图（0 张）时，允许客户补传品书原图；已有品书图时自动跳过，绝不覆盖或重复追加。
+                {t('cpfAiCatalogBackfillDesc')}
               </small>
             </span>
             <span className="portal-page__toggle">

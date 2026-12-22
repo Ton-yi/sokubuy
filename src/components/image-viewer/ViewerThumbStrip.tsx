@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { FieldImageResource } from '../../lib/field-image-bytes.ts';
 import FieldCachedImage from '../FieldCachedImage.tsx';
+import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 
 type ThumbEntry = { id: string; label: string; url?: string; resource?: FieldImageResource };
 type Props = {
@@ -11,6 +12,7 @@ type Props = {
 
 /** Desktop thumbnail strip. One tab stop (the current image); arrow keys switch images through the viewer. */
 export default function ViewerThumbStrip({ entries, selectedIndex, onSelect }: Props) {
+  const { t } = useFieldDeepMessages();
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,12 +25,12 @@ export default function ViewerThumbStrip({ entries, selectedIndex, onSelect }: P
   }, [selectedIndex]);
 
   if (entries.length < 2) return null;
-  return <nav className="field-image-viewer__island field-image-viewer__thumbs" aria-label="图片缩略图" data-chrome-optional="">
+  return <nav className="field-image-viewer__island field-image-viewer__thumbs" aria-label={t('viewerThumbsAria')} data-chrome-optional="">
     <div ref={listRef} className="field-image-viewer__thumb-list">
       {entries.map((entry, index) => {
         const current = index === selectedIndex;
         return <button key={entry.id} type="button" className="field-image-viewer__thumb"
-          aria-label={`第 ${index + 1} 张：${entry.label}`} title={entry.label}
+          aria-label={t('viewerThumbItemAria', { index: index + 1, label: entry.label })} title={entry.label}
           aria-current={current ? 'true' : undefined} tabIndex={current ? 0 : -1} onClick={() => onSelect(index)}>
           {entry.url
             ? <FieldCachedImage src={entry.url} resource={entry.resource} alt="" loading="lazy" decoding="async"

@@ -22,6 +22,8 @@ import {
   historyLimit, editorSnapshot, blankBackground, newEdit, draftAutosaveKey, type MapWorkbenchDialog, type Edit,
   type EditHistory, type Target, type Drafts, type CreateMode, type MapOperations,
 } from './useMapDraftDirectory.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getMapsTranslator } from '../../i18n/maps.ts';
 
 type MapEditorCanvasOptions = {
   edit: Edit | null;
@@ -228,8 +230,9 @@ export function createMapFileActions({
   function newMap(target: Target, nextLocation: TemplateLocation | null, {
     title, image, libraryBackground, splitNumbering,
   }: { title?: string; image?: TemplateImage; libraryBackground?: HallMapBackground; splitNumbering?: SplitNumbering } = {}) {
+    const t = getMapsTranslator(getLocale());
     const resolvedLocation = resolveImportedTemplateLocation(nextLocation, activeDirectory).location;
-    const name = title?.trim() || (resolvedLocation ? `${resolvedLocation.hallName}摊位模板` : '未命名地图模板');
+    const name = title?.trim() || (resolvedLocation ? t('wbDefaultHallTemplateName', { hallName: resolvedLocation.hallName }) : t('wbUnnamedMapTemplate'));
     const imageMetadata = libraryBackground?.background ?? image;
     const background = imageMetadata ? { name: imageMetadata.name, width: imageMetadata.width, height: imageMetadata.height, opacity: 1 } : blankBackground;
     const format = target === 'activity' && !mapBoothHyphenated ? 'compact' : 'hyphenated';
@@ -241,7 +244,7 @@ export function createMapFileActions({
     setDialog(null);
     creationFromManager.current = false;
     setError('');
-    notify(libraryBackground ? '已选用底图库图片。' : image ? '已载入底图，可以开始配置摊位。' : '已添加空白底图，可以开始配置摊位。');
+    notify(libraryBackground ? t('wbNewMapLibraryBgNotice') : image ? t('wbNewMapImageNotice') : t('wbNewMapBlankNotice'));
     setTool('select');
     setMainMenuOpen(false);
     fitCanvas();
@@ -269,6 +272,7 @@ export function createMapFileActions({
 
   function openImportedInEditor(imported: { template: MapTemplateFile; image?: TemplateImage }, targetLocation: TemplateLocation | null) {
     if (!canImport || locked || (!workspaceOpen && entryDisabled)) return;
+    const t = getMapsTranslator(getLocale());
     if (importTarget === 'activity' && edit) {
       // The saved draft ID binds its day and hall. A revision-zero activity save uses the event's default day.
       autosaveBlockedFor.current = draftAutosaveKey(edit);
@@ -278,7 +282,7 @@ export function createMapFileActions({
       setLocation(edit.location ?? null);
       setTool('select');
       fitCanvas();
-      notify('已将文件载入当前活动草稿，核对内容并保存后将建立新版本。');
+      notify(t('wbImportedActivityDraftNotice'));
       return;
     }
     const synced = resolveImportedTemplateLocation(targetLocation, activeDirectory);
@@ -289,10 +293,10 @@ export function createMapFileActions({
     setEdit(created);
     if (synced.status === 'cleared') {
       notify(imported.image
-        ? '已导入模板和底图，原会场或展厅已失效，请重新选择会场与展厅后保存。'
-        : '已导入模板，原会场或展厅已失效，请重新选择会场与展厅后保存。');
+        ? t('wbImportedClearedImageNotice')
+        : t('wbImportedClearedNotice'));
     } else {
-      notify(imported.image ? '已导入模板和底图，可核对图上的摊位。' : '已导入模板，可继续编辑或选择底图。');
+      notify(imported.image ? t('wbImportedImageNotice') : t('wbImportedPlainNotice'));
     }
     setTool('select');
     fitCanvas();
@@ -303,6 +307,7 @@ export function createMapFileActions({
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file || !canImport || locked || (!workspaceOpen && entryDisabled)) return;
+    const t = getMapsTranslator(getLocale());
     setBusy(true);
     setError('');
     setNotice('');
@@ -316,12 +321,13 @@ export function createMapFileActions({
       } else {
         openImportedInEditor(effective, location);
       }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '模板暂时无法导入。'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('wbImportFailedError')); }
     finally { setBusy(false); }
   }
 
   async function attachImage(file: File, action: 'new-template' | 'replace') {
     if (busy || syncing || editingCell || (action === 'new-template' ? locked : !edit)) return;
+    const t = getMapsTranslator(getLocale());
     setBusy(true);
     setError('');
     setNotice('');
@@ -334,17 +340,18 @@ export function createMapFileActions({
       if (!edit) return;
       const background = { name: image.name, width: image.width, height: image.height, opacity: edit.file.background?.opacity ?? 1 };
       setEdit({ ...edit, file: { ...edit.file, background }, image, imageHash: undefined, imagePath: undefined, dirty: true });
-      notify(edit.file.cells.length ? '已更换底图并保留格子，请核对它们在新底图上的位置。' : '已载入底图，可以开始配置摊位。');
+      notify(edit.file.cells.length ? t('wbReplaceBgKeptCellsNotice') : t('wbNewMapImageNotice'));
       fitCanvas();
     } catch (cause) {
       if (action === 'new-template') throw cause;
-      setError(cause instanceof Error ? cause.message : '底图暂时无法读取。');
+      setError(cause instanceof Error ? cause.message : t('wbReadBgFailedError'));
     }
     finally { setBusy(false); }
   }
 
   async function exportFile(withImage: boolean) {
     if (!edit || busy || syncing || (withImage && !edit.image)) return;
+    const t = getMapsTranslator(getLocale());
     setBusy(true);
     setError('');
     try {
@@ -356,7 +363,7 @@ export function createMapFileActions({
       link.download = `${name}${withImage ? '.stallrun-map.zip' : '.stallrun-map.json'}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '模板暂时无法导出。'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('wbExportFailedError')); }
     finally { setBusy(false); }
   }
   return {

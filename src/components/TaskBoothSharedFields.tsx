@@ -28,6 +28,7 @@ import { signDemandImages, type FieldTaskLocationScope } from '../lib/field-task
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { summarizeCatalogMicroThumbs } from '../lib/task-booth-shared.ts';
 import { summarizeBoothNoteStrip } from '../lib/task-entry-ux.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './task-entry.css';
 import './booth-info-url-popover.css';
 import './task-booth-shared.css';
@@ -146,6 +147,7 @@ export function BoothCircleLinkField({
   boothValid = true,
   scene = 'crisp',
 }: BoothCircleLinkFieldProps) {
+  const { t } = useTasksMessages();
   const generatedId = useId();
   const resolvedCircleId = circleId ?? `${generatedId}-circle`;
   const urlPanelId = `${generatedId}-url-panel`;
@@ -253,14 +255,14 @@ export function BoothCircleLinkField({
   const urlActions = (
     <>
       {urlAnnouncement
-        ? <span key={urlPulseKey ?? 'toast'} className="booth-url-toast" aria-hidden="true">已收纳链接</span>
+        ? <span key={urlPulseKey ?? 'toast'} className="booth-url-toast" aria-hidden="true">{t('tbsCapturedUrl')}</span>
         : null}
       {parsedUrl
         ? (
           <button
             type="button"
             className="booth-url-trigger booth-link-open"
-            aria-label="打开摊位链接"
+            aria-label={t('tbsOpenBoothUrl')}
             title={parsedUrl.host}
             onClick={openExternal}
           >
@@ -278,15 +280,15 @@ export function BoothCircleLinkField({
         data-invalid={invalid || undefined}
         aria-expanded={urlOpen}
         aria-controls={urlPanelId}
-        aria-label={bound ? '编辑摊位链接' : '添加摊位链接'}
+        aria-label={bound ? t('tbsEditBoothUrl') : t('tbsAddBoothUrl')}
         title={supportsBoothInfoUrl
-          ? (bound ? `摊位链接 · ${parsedUrl?.host ?? ''}` : '添加摊位链接')
-          : (boothReady ? '迁移后可附摊位链接' : '选摊位后可附摊位链接')}
+          ? (bound ? t('tbsBoothUrlHostTitle', { host: parsedUrl?.host ?? '' }) : t('tbsAddBoothUrl'))
+          : (boothReady ? t('tbsAttachUrlAfterMove') : t('tbsAttachUrlAfterSelect'))}
         disabled={urlToggleDisabled}
         onClick={toggleUrl}
       >
         <Link2 size={12} aria-hidden="true" />
-        <span className="booth-link-pill__text">{bound ? '已附链接' : '链接'}</span>
+        <span className="booth-link-pill__text">{bound ? t('tbsHasLinkShort') : t('tbsLinkShort')}</span>
       </button>
     </>
   );
@@ -297,12 +299,12 @@ export function BoothCircleLinkField({
 
   const circleHeading = (
     <div className="task-entry-circle-heading">
-      <label htmlFor={compact ? undefined : resolvedCircleId}>社团名</label>
+      <label htmlFor={compact ? undefined : resolvedCircleId}>{t('tbsCircleName')}</label>
       <span className="task-entry-circle-heading-actions">
         {showCollapse
           ? (
             <button type="button" className="task-entry-collapse" onClick={onCircleNameCollapse}>
-              收起
+              {t('commonCollapse')}
             </button>
           )
           : null}
@@ -321,7 +323,7 @@ export function BoothCircleLinkField({
         value=""
         disabled
         autoComplete="off"
-        placeholder="选摊位后可填"
+        placeholder={t('tbsSelectBoothFirst')}
       />
     );
   } else if (compact) {
@@ -334,14 +336,14 @@ export function BoothCircleLinkField({
           disabled={circleDisabled}
           onClick={expandCircle}
         >
-          <span className="booth-shared-sr">社团名 </span>
+          <span className="booth-shared-sr">{t('tbsCircleName')} </span>
           <span className="booth-circle-compact-box__value">{existingBoothName}</span>
         </button>
         <button
           type="button"
           className="booth-circle-compact-box__edit"
-          aria-label="编辑社团名"
-          title="编辑社团名"
+          aria-label={t('tbsEditCircleName')}
+          title={t('tbsEditCircleName')}
           disabled={circleDisabled}
           onClick={event => { event.stopPropagation(); expandCircle(); }}
         >
@@ -360,7 +362,7 @@ export function BoothCircleLinkField({
         autoComplete="off"
         aria-invalid={boothNameError ? true : undefined}
         aria-describedby={boothNameError ? circleErrorId : undefined}
-        placeholder={supportsBoothInfoUrl ? '输入社团名，可直接粘贴摊位链接' : '输入社团名（迁移后可直接粘贴链接）'}
+        placeholder={supportsBoothInfoUrl ? t('tbsCirclePlaceholderNormal') : t('tbsCirclePlaceholderMove')}
         onChange={event => onCircleNameChange(event.currentTarget.value)}
         onPaste={handleCirclePaste}
       />
@@ -392,7 +394,7 @@ export function BoothCircleLinkField({
           disabled={circleDisabled}
           onClick={expandCircle}
         >
-          <span className="task-info-strip__label">社团名</span>
+          <span className="task-info-strip__label">{t('tbsCircleName')}</span>
           <span className="task-info-strip__value">{existingBoothName}</span>
         </button>
         <span className="task-info-strip__actions">
@@ -400,8 +402,8 @@ export function BoothCircleLinkField({
           <button
             type="button"
             className="booth-url-trigger"
-            aria-label="编辑社团名"
-            title="编辑社团名"
+            aria-label={t('tbsEditCircleName')}
+            title={t('tbsEditCircleName')}
             disabled={circleDisabled}
             onClick={event => { event.stopPropagation(); expandCircle(); }}
           >
@@ -457,10 +459,10 @@ export function BoothCircleLinkField({
                 inputMode="url"
                 autoComplete="off"
                 spellCheck={false}
-                aria-label="摊位链接"
+                aria-label={t('tbsBoothUrlLabel')}
                 aria-invalid={invalid || undefined}
                 aria-describedby={invalid ? urlErrorId : undefined}
-                placeholder="https://x.com/… 或任意摊位网页链接"
+                placeholder={t('tbsBoothUrlPlaceholder')}
                 value={urlRawInput}
                 readOnly={urlDisabled}
                 onChange={event => onUrlRawChange(event.currentTarget.value)}
@@ -471,8 +473,8 @@ export function BoothCircleLinkField({
                   <button
                     type="button"
                     className="booth-link-drawer__clear"
-                    aria-label="清空摊位链接"
-                    title="清空摊位链接"
+                    aria-label={t('tbsClearBoothUrl')}
+                    title={t('tbsClearBoothUrl')}
                     onClick={clearUrl}
                   >
                     <X size={13} aria-hidden="true" />
@@ -493,14 +495,14 @@ export function BoothCircleLinkField({
         ? <p id={circleErrorId} className="task-booth-circle__error" role="alert">{boothNameError}</p>
         : null}
       {showKeepHint
-        ? <p className="task-booth-circle__hint">留空将保留现有社团名「{existingBoothName}」。</p>
+        ? <p className="task-booth-circle__hint">{t('tbsBlankKeepsCirclePrefix', { name: existingBoothName ?? '' })}</p>
         : null}
       {showConfirm
         ? (
           <div className="task-entry-booth-name-confirm">
-            <span className="task-entry-booth-name-confirm__label">现有社团名</span>
+            <span className="task-entry-booth-name-confirm__label">{t('tbiExistingCircleName')}</span>
             <strong>{existingBoothName}</strong>
-            <button type="button" disabled={circleDisabled} onClick={onConfirmNameChange}>确认随任务更新</button>
+            <button type="button" disabled={circleDisabled} onClick={onConfirmNameChange}>{t('tbiConfirmCircleUpdate')}</button>
           </div>
         )
         : null}
@@ -575,6 +577,7 @@ function useCatalogImagePreviews(
   existingImages: readonly FieldDemandImage[],
   pendingImages: readonly PendingCatalogImage[],
 ) {
+  const { t } = useTasksMessages();
   const client = scope?.client ?? null;
   const teamId = scope?.teamId ?? '';
   const eventId = scope?.eventId ?? '';
@@ -647,7 +650,7 @@ function useCatalogImagePreviews(
     existingImages.forEach((image, index) => {
       const imageKey = image.path || image.url;
       const id = `existing:${index}:${imageKey}`;
-      const label = image.alt?.trim() || `品书图 ${index + 1}`;
+      const label = image.alt?.trim() || t('tbsCatalogImageIndexed', { index: index + 1 });
       let url: string | undefined;
       let loading = false;
       let failed = false;
@@ -671,13 +674,13 @@ function useCatalogImagePreviews(
     });
     pendingImages.forEach((pending, index) => {
       const id = `pending:${String(pending.id)}`;
-      const label = `待上传品书图 ${index + 1}`;
+      const label = t('tbsPendingCatalogImageIndexed', { index: index + 1 });
       const url = objectUrls.get(pending.file);
       const failed = Boolean(url && broken.has(`${id}\u0000${url}`));
       list.push({ id, label, alt: label, url, loading: !url, failed, origin: 'pending', pendingId: pending.id });
     });
     return list;
-  }, [activeScope, existingImages, pendingImages, current, settled, broken, objectUrls]);
+  }, [activeScope, existingImages, pendingImages, current, settled, broken, objectUrls, t]);
 
   const markBroken = useCallback((id: string, url: string | undefined) => {
     if (!url) return;
@@ -728,6 +731,7 @@ export function BoothSharedNoteDrawer({
   imageError,
   scene = 'crisp',
 }: BoothSharedNoteDrawerProps) {
+  const { t } = useTasksMessages();
   const generatedId = useId();
   const resolvedNoteId = noteId ?? `${generatedId}-note`;
   const drawerId = `${generatedId}-drawer`;
@@ -833,8 +837,8 @@ export function BoothSharedNoteDrawer({
   if (muted) {
     return (
       <div className="booth-shared booth-shared-strip" data-muted="" data-scene={scene}>
-        <span className="booth-shared-strip__label">摊位备注</span>
-        <span className="booth-shared-strip__hint">{unselectedHint ?? '选摊位后可查看或补充同摊备注与品书图'}</span>
+        <span className="booth-shared-strip__label">{t('tbsBoothNote')}</span>
+        <span className="booth-shared-strip__hint">{unselectedHint ?? t('tbsBoothNoteDisabledHint')}</span>
       </div>
     );
   }
@@ -842,8 +846,8 @@ export function BoothSharedNoteDrawer({
   if (!open) {
     const summaryText = strip.preview
       || (editable
-        ? (totalCount > 0 ? '点击补充摊位备注' : '暂无备注，点击补充或拖入品书图')
-        : (totalCount > 0 ? '无文字备注' : '暂无摊位备注'));
+        ? (totalCount > 0 ? t('tbsClickToAddNote') : t('tbsNoNoteClickHint'))
+        : (totalCount > 0 ? t('tbsNoTextNote') : t('tbsNoBoothNote')));
     return (
       <div
         className="booth-shared"
@@ -854,9 +858,9 @@ export function BoothSharedNoteDrawer({
         <div className="booth-shared-strip">
           <span className="booth-shared-strip__label">
             <span className="booth-shared-strip__label-text">
-              摊位备注<span className="booth-shared-strip__label-ext">与品书</span>
+              {t('tbsBoothNote')}<span className="booth-shared-strip__label-ext">{t('tbsAndCatalogSuffix')}</span>
             </span>
-            {totalCount === 0 ? <span className="booth-shared-strip__tag">同摊</span> : null}
+            {totalCount === 0 ? <span className="booth-shared-strip__tag">{t('tbsSameBoothBadge')}</span> : null}
           </span>
           {micro.visibleCount > 0
             ? (
@@ -868,7 +872,7 @@ export function BoothSharedNoteDrawer({
                     className="booth-shared-strip__thumb"
                     data-pending={entry.origin === 'pending' || undefined}
                     data-failed={(entry.failed && !entry.loading) || undefined}
-                    aria-label={`查看${entry.label}`}
+                    aria-label={t('tbsViewEntryAria', { label: entry.label })}
                     title={entry.label}
                     onClick={event => {
                       event.stopPropagation();
@@ -878,8 +882,8 @@ export function BoothSharedNoteDrawer({
                     {renderThumbContent(entry, 12)}
                   </button>
                 ))}
-                <span className="booth-shared-strip__count ui-mono" aria-label={`共 ${totalCount} 张品书图`}>
-                  {totalCount}图
+                <span className="booth-shared-strip__count ui-mono" aria-label={t('tbsTotalCatalogImages', { count: totalCount })}>
+                  {totalCount}{t('tbsImageCountSuffix')}
                 </span>
               </span>
             )
@@ -900,8 +904,8 @@ export function BoothSharedNoteDrawer({
             onClick={() => expand(true)}
           >
             {editable
-              ? <span>编辑<span className="booth-shared-strip__toggle-ext"> / 传品书</span></span>
-              : '展开'}
+              ? <span>{t('commonEdit')}<span className="booth-shared-strip__toggle-ext"> {t('tbsUploadCatalogShort')}</span></span>
+              : t('commonExpand')}
             <ChevronDown size={13} aria-hidden="true" />
           </button>
         </div>
@@ -924,7 +928,7 @@ export function BoothSharedNoteDrawer({
     >
       <div className="booth-shared-drawer__heading">
         <label htmlFor={resolvedNoteId}>
-          摊位备注与品书<span className="booth-shared-drawer__badge">同摊共享</span>
+          {t('tbsBoothNoteAndCatalog')}<span className="booth-shared-drawer__badge">{t('tbsSharedBadge')}</span>
         </label>
         {!lockExpanded
           ? (
@@ -936,7 +940,7 @@ export function BoothSharedNoteDrawer({
               onClick={() => onExpandedChange(false)}
             >
               <ChevronUp size={13} aria-hidden="true" />
-              收起
+              {t('commonCollapse')}
             </button>
           )
           : null}
@@ -954,7 +958,7 @@ export function BoothSharedNoteDrawer({
           maxLength={2000}
           value={noteText}
           disabled={disabled || !editable}
-          placeholder={editable ? '同摊任务共享，粘贴或拖入的图片会加入品书图' : undefined}
+          placeholder={editable ? t('tbsBoothNotePlaceholder') : undefined}
           onChange={event => onNoteTextChange(event.currentTarget.value)}
         />
         {!inputLocked
@@ -963,8 +967,8 @@ export function BoothSharedNoteDrawer({
               <button
                 type="button"
                 className="booth-shared-drawer__upload"
-                aria-label="上传品书图"
-                title="上传品书图"
+                aria-label={t('tbsUploadCatalogImage')}
+                title={t('tbsUploadCatalogImage')}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus size={16} aria-hidden="true" />
@@ -986,7 +990,7 @@ export function BoothSharedNoteDrawer({
 
       {existingImages.length > 0 || pendingImages.length > 0
         ? (
-          <ul className="booth-shared-drawer__thumbs" aria-label="品书图">
+          <ul className="booth-shared-drawer__thumbs" aria-label={t('tbsCatalogImageLabel')}>
             {entries.map(entry => {
               const pending = entry.origin === 'pending';
               const removable = pending ? editable && !disabled : canRemoveSaved
@@ -997,20 +1001,20 @@ export function BoothSharedNoteDrawer({
                     type="button"
                     className="booth-shared-drawer__thumb"
                     data-failed={(entry.failed && !entry.loading) || undefined}
-                    aria-label={`查看${entry.label}`}
+                    aria-label={t('tbsViewEntryAria', { label: entry.label })}
                     title={entry.label}
                     onClick={event => openViewer(entry.id, event.currentTarget)}
                   >
                     {renderThumbContent(entry, 16)}
                   </button>
-                  {pending ? <span className="booth-shared-drawer__pending-tag" aria-hidden="true">待传</span> : null}
+                  {pending ? <span className="booth-shared-drawer__pending-tag" aria-hidden="true">{t('tbsPendingUploadBadge')}</span> : null}
                   {removable
                     ? (
                       <button
                         type="button"
                         className="booth-shared-drawer__remove"
-                        aria-label={`移除${entry.label}`}
-                        title="移除"
+                        aria-label={t('tbsRemoveEntryAria', { label: entry.label })}
+                        title={t('commonRemove')}
                         onClick={() => {
                           if (entry.origin === 'pending') onRemovePendingImage(entry.pendingId);
                           else onRemoveExistingImage?.(entry.imageKey);

@@ -4,12 +4,10 @@ import { groupAppliedActivityMapTemplates, type AppliedActivityMapTemplate } fro
 import { preferredActivityTemplateTab, resolveActivityTemplateTab, type ActivityTemplateTab, type ManualActivityTemplateTab } from '../lib/activity-map-template-ux.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
+import { useMapsMessages } from '../i18n/maps.ts';
 import './activity-map-template-tabs.css';
 
-const tabs = [
-  { id: 'applied', label: '本活动地图模板' },
-  { id: 'all', label: '团队模板库' },
-] as const satisfies readonly { id: ActivityTemplateTab; label: string }[];
+const tabIds = ['applied', 'all'] as const satisfies readonly ActivityTemplateTab[];
 type Tab = ActivityTemplateTab;
 
 export type ActivityTemplateRenderContext = { tab: Tab; displayedUse?: AppliedActivityMapTemplate };
@@ -36,6 +34,7 @@ type Props = {
 
 export default function ActivityMapTemplateTabs({ hallId, currentDay, templates, appliedTemplates, loading, disabled, legacyLiveFallback, legacyFallbackCount,
   extraTemplatesSection, extraTemplatesCount = 0, onTabChange, renderTemplate }: Props) {
+  const { t } = useMapsMessages();
   const [manual, setManual] = useState<ManualActivityTemplateTab>();
   const id = useId();
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement>>>({});
@@ -76,20 +75,20 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
   }
 
   return <>
-    <div className="activity-map-template-tabs" role="tablist" aria-label="展厅地图模板">
-      {tabs.map(tab => <button key={tab.id} type="button" role="tab" id={`${id}-${tab.id}`}
-        ref={button => { if (button) buttons.current[tab.id] = button; }}
-        aria-controls={`${id}-panel`} aria-selected={tab.id === activeTab} tabIndex={tab.id === activeTab ? 0 : -1}
-        disabled={disabled} onKeyDown={event => moveTab(event, tab.id)} onClick={() => choose(tab.id)}>
-        <span>{tab.label}</span>
-        {!loading && <span className="activity-map-template-tab-count" data-empty={counts[tab.id] === 0 || undefined}
-          aria-label={`${counts[tab.id]} 份`}>{counts[tab.id]}</span>}
+    <div className="activity-map-template-tabs" role="tablist" aria-label={t('tabsAria')}>
+      {tabIds.map(tabId => <button key={tabId} type="button" role="tab" id={`${id}-${tabId}`}
+        ref={button => { if (button) buttons.current[tabId] = button; }}
+        aria-controls={`${id}-panel`} aria-selected={tabId === activeTab} tabIndex={tabId === activeTab ? 0 : -1}
+        disabled={disabled} onKeyDown={event => moveTab(event, tabId)} onClick={() => choose(tabId)}>
+        <span>{tabId === 'applied' ? t('tabsApplied') : t('tabsAll')}</span>
+        {!loading && <span className="activity-map-template-tab-count" data-empty={counts[tabId] === 0 || undefined}
+          aria-label={t('tabsCountAria', { count: counts[tabId] })}>{counts[tabId]}</span>}
       </button>)}
     </div>
     <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${activeTab}`} aria-busy={loading}>
       {activeTab === 'all' && !loading && allTemplates.length > 0 && <p className="activity-map-template-hint">
         <Info size={14} aria-hidden="true" />
-        <span>从团队模板库套用后将复制为本活动独立模板，后续修改互不影响。</span>
+        <span>{t('tabsCopyDetachHint')}</span>
       </p>}
       {showLegacyFallback ? legacyLiveFallback
         : shown.length ? <div className="map-management-template-grid">
@@ -99,14 +98,14 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
           }))}
         </div> : !loading && <div className="map-management-empty">
           <MapIcon size={28} aria-hidden="true" />
-          <strong>{activeTab === 'applied' ? '本活动还没有此展厅的独立地图模板' : '团队模板库中此展厅还没有地图模板'}</strong>
+          <strong>{activeTab === 'applied' ? t('tabsEmptyApplied') : t('tabsEmptyAll')}</strong>
           {activeTab === 'applied' && counts.all > 0 && <button type="button" className="map-management-link" disabled={disabled}
-            onClick={() => choose('all')}>从团队模板库复制套用（{counts.all}）</button>}
+            onClick={() => choose('all')}>{t('tabsCopyFromLibrary', { count: counts.all })}</button>}
           {activeTab === 'applied' && counts.all === 0 && extraTemplatesCount > 0 && extraTemplatesSection &&
             <button type="button" className="map-management-link" disabled={disabled}
-              onClick={() => choose('all')}>查看未分配或其他展厅模板（{extraTemplatesCount}）</button>}
+              onClick={() => choose('all')}>{t('tabsViewExtraTemplates', { count: extraTemplatesCount })}</button>}
           {activeTab === 'all' && extraTemplatesCount > 0 && extraTemplatesSection &&
-            <small className="activity-map-template-empty-note">可在下方「未分配或其他展厅模板」中挑选并套用到此展厅。</small>}
+            <small className="activity-map-template-empty-note">{t('tabsEmptyAllExtraNote')}</small>}
         </div>}
       {showExtras && <div className="activity-map-template-extras">{extraTemplatesSection}</div>}
     </div>

@@ -18,6 +18,7 @@ import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx'
 import FieldSheetSubpanel, { FieldSheetLayers } from './FieldSheetSubpanel.tsx';
 import { liftBoothProducts, type ProductLift } from './fieldBoothProductLift.ts';
 import { useBoothProductInputs, type SaveBoothProductField } from './useBoothProductInputs.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-booth-purchase-editor.css';
 
 export { boothRecordingRows };
@@ -51,25 +52,25 @@ type Props = {
   onSave: (draft: BoothPurchaseDraft, id: string, versions: Readonly<Record<string, string>>, closeEditor: () => void) => Promise<boolean>;
 };
 const emptyEdits: ReadonlyMap<string, BoothProductEdit> = new Map();
-const labels = { unavailable: '无货', partial: '少货', purchased: '买全' } as const;
-const symbols = { unavailable: '无', partial: '少', purchased: '全' } as const;
 const nextOutcome: Record<Outcome, Outcome> = { unavailable: 'partial', partial: 'purchased', purchased: 'unavailable' };
 
 function DraftPhotos({ images, remove }: { images: BoothPurchaseDraft['images']; remove?: (id: string) => void }) {
+  const { t } = useFieldDeepMessages();
   const [entries, setEntries] = useState<ImageViewerEntry[]>([]);
   const [opening, setOpening] = useState<{ id: string; trigger: HTMLButtonElement }>();
+  const notePhotoLabel = t('boothMediaNotePhoto');
   useEffect(() => {
     const next = images.map(({ file, id }, index) => ({
-      id, url: URL.createObjectURL(file), alt: file.name, label: '购买备注图 ' + (index + 1),
+      id, url: URL.createObjectURL(file), alt: file.name, label: `${notePhotoLabel} ${index + 1}`,
     }));
     setEntries(next);
     return () => next.forEach(entry => URL.revokeObjectURL(entry.url));
-  }, [images]);
-  return <div className="booth-purchase-photos" aria-label="购买备注附图">
+  }, [images, notePhotoLabel]);
+  return <div className="booth-purchase-photos" aria-label={t('boothDraftPhotosAria')}>
     {entries.map(item => <div key={item.id} className="booth-purchase-photo">
-      <button type="button" aria-label={'查看' + item.label} className="booth-purchase-preview"
+      <button type="button" aria-label={t('boothViewLabel', { label: item.label })} className="booth-purchase-preview"
         onClick={event => setOpening({ id: item.id, trigger: event.currentTarget })}><FieldCachedImage src={item.url} draggable={false} alt={item.alt ?? ''} /></button>
-      {remove && <button type="button" aria-label={'移除' + item.label} className="booth-purchase-remove" onClick={() => remove(item.id)}><X size={11} /></button>}
+      {remove && <button type="button" aria-label={t('boothRemoveLabel', { label: item.label })} className="booth-purchase-remove" onClick={() => remove(item.id)}><X size={11} /></button>}
     </div>)}
     {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger} onClose={() => setOpening(undefined)} />}
   </div>;
@@ -80,11 +81,14 @@ export default function FieldBoothPurchaseEditor(props: Props) {
 }
 
 function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, confirmTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, getProductEdits = () => emptyEdits, hasPendingEdit = () => false, productEditsReady = true, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
+  const { t } = useFieldDeepMessages();
+  const labels = { unavailable: t('boothOutcomeUnavailable'), partial: t('boothOutcomePartial'), purchased: t('boothOutcomePurchased') } as const;
+  const symbols = { unavailable: t('boothOutcomeSymbolUnavailable'), partial: t('boothOutcomeSymbolPartial'), purchased: t('boothOutcomeSymbolPurchased') } as const;
   const rows = useMemo(() => boothRecordingRows(group.rows, states), [group.rows, states]);
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const firstNamedProduct = products.find(product => product.name.trim());
   const productless = !firstNamedProduct;
-  const purchaseTitle = productless ? '摊位购买情况' : '商品购买情况';
+  const purchaseTitle = productless ? t('boothPurchaseTitleBooth') : t('boothPurchaseTitleProducts');
   const productsRef = useRef(products);
   productsRef.current = products;
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
@@ -148,7 +152,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
         if (migrated.input.pendingOutcome && !requestedOutcome) setPendingOutcome(migrated.input.pendingOutcome);
       }
     }).catch(() => {
-      if (alive) setStorageError('此设备暂时无法读取购买草稿。');
+      if (alive) setStorageError(t('boothDraftReadError'));
     }).finally(() => { if (alive) setReady(true); });
     return () => { alive = false; mounted.current = false; };
   }, [storageKey, restoredOperationId, restoring, requestedOutcome]);
@@ -165,7 +169,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
         storedId.current = next.id;
         if (mounted.current) setStorageError('');
       } catch (cause) {
-        if (mounted.current) setStorageError(cause instanceof Error && cause.message.includes('另一页面') ? cause.message : '最新输入未能保存在此设备，请在离开前确认购买记录。');
+        if (mounted.current) setStorageError(cause instanceof Error && cause.message.includes('另一页面') ? cause.message : t('boothDraftSaveError'));
       }
     });
     return next;
@@ -310,7 +314,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     const value = latest.current;
     let payload: BoothPurchaseDraft;
     try { payload = boothPurchaseSubmission(value, products, current.current?.legacyRetry); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '请核对购买记录。'); return; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('boothPurchaseCheckError')); return; }
     const existing = current.current;
     setError('');
     sending.current = true;
@@ -321,7 +325,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       await writes.current;
       const recorded = await onSave(payload, attempt.id, value.versions, closeEditor);
       if (!recorded) {
-        if (mounted.current) setError('保存未完成，请重试。');
+        if (mounted.current) setError(t('boothPurchaseSaveIncomplete'));
         return;
       }
       if (editor.current) closeEditor();
@@ -332,7 +336,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
         setDraft(undefined);
       }
     } catch (cause) {
-      if (mounted.current) setError(cause instanceof Error ? cause.message : '购买记录暂时无法保存，请重试。');
+      if (mounted.current) setError(cause instanceof Error ? cause.message : t('boothPurchaseSaveFailed'));
     } finally {
       sending.current = false;
       if (mounted.current) setSaving(false);
@@ -344,26 +348,28 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     event.currentTarget.value = '';
     if (!files.length || locked) return;
     try { files.forEach(validateUploadImageInput); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '无法附加所选图片。'); return; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('boothPhotoAttachFailed')); return; }
     const photos = files.map(file => ({ id: operationId(), file }));
     setFields({ images: [...latest.current.images, ...photos] });
   }
 
   const expected = summarizeFieldBoothTodos(rows).totalMinor;
-  const expectedLabel = (rows.length < group.rows.length ? '剩余预计' : '预计使用') + ' ' + fieldMoney(expected);
+  const expectedLabel = rows.length < group.rows.length
+    ? t('boothExpectedRemaining', { amount: fieldMoney(expected) })
+    : t('boothExpectedTotal', { amount: fieldMoney(expected) });
   const statusButton = <button type="button" className="booth-purchase-status" data-outcome={input.outcome} disabled={productsLocked}
-    aria-label={'购买状态 ' + labels[input.outcome] + '，点击切换至' + labels[nextOutcome[input.outcome]]}
+    aria-label={t('boothStatusToggleAria', { current: labels[input.outcome], next: labels[nextOutcome[input.outcome]] })}
     onMouseDown={event => event.preventDefault()} onClick={() => {
       initialFocus.current = undefined;
       applyOutcome(nextOutcome[input.outcome]);
     }}>{symbols[input.outcome]}</button>;
   const renderConfirmButton = (className: string) => <button type="button" className={className} data-no-swipe disabled={productsLocked || changed || !!pendingOutcome}
-    onMouseDown={event => event.preventDefault()} onClick={() => void confirm()}>{saving ? '保存中…' : '确认' + labels[input.outcome]}</button>;
+    onMouseDown={event => event.preventDefault()} onClick={() => void confirm()}>{saving ? t('boothSavingEllipsis') : t('boothConfirmOutcome', { outcome: labels[input.outcome] })}</button>;
   const confirmButton = renderConfirmButton('booth-purchase-confirm');
   const feedback = <>
     <FieldProductEditStatus status={productEditStatus} onRetry={retryProductEdits} />
-    {changed && <div className="field-notice" role="status">共享购买记录已有更新。
-      <button type="button" disabled={locked} onClick={() => setFields({ versions })}>核对后保留我的输入</button></div>}
+    {changed && <div className="field-notice" role="status">{t('boothSharedUpdated')}
+      <button type="button" disabled={locked} onClick={() => setFields({ versions })}>{t('boothKeepMyInput')}</button></div>}
     {(error || storageError) && <p className="field-error" role="alert">{error || storageError}</p>}
   </>;
   const productInputs = !productless && <FieldBoothPurchaseProducts products={products} input={input} scope={scope} disabled={productsLocked}
@@ -377,33 +383,33 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   // Keep the bottom-aligned detail sheet at its real return height behind the lifted goods.
   const showDetailSurroundings = !view || view === 'products';
 
-  return <div ref={entry} className="booth-purchase" aria-label="购买情况记录" data-summary-hidden={hideSummary || undefined}
+  return <div ref={entry} className="booth-purchase" aria-label={t('boothPurchaseAria')} data-summary-hidden={hideSummary || undefined}
     data-purchase-input-unsaved={draft ? true : undefined} data-field-sheet-pull>
     {!productless && estimateTarget && createPortal(expectedLabel, estimateTarget)}
     {confirmTarget && createPortal(renderConfirmButton('booth-purchase-confirm booth-purchase-route-confirm'), confirmTarget)}
     {showDetailSurroundings && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
     {!hideSummary && <div className="booth-purchase-summary">
       <div className="booth-purchase-headings">
-        <span>购买备注</span>
-        <span>实际使用</span>
+        <span>{t('boothPurchaseNoteHeading')}</span>
+        <span>{t('boothPurchaseActualHeading')}</span>
         {!productless && <span title={expectedLabel}>{expectedLabel}</span>}
       </div>
       <button type="button" data-field-purchase-note data-no-swipe className="booth-purchase-note-entry"
-        aria-label="购买备注" aria-describedby={summaryId + '-note'} aria-haspopup="dialog" disabled={waiting}
+        aria-label={t('boothPurchaseNoteHeading')} aria-describedby={summaryId + '-note'} aria-haspopup="dialog" disabled={waiting}
         onClick={event => startEditing('note', event.currentTarget)}>
-        <span id={summaryId + '-note'} data-placeholder={!input.note || undefined}>{input.note || '少货无货理由输入'}</span>
+        <span id={summaryId + '-note'} data-placeholder={!input.note || undefined}>{input.note || t('boothPurchaseNotePlaceholder')}</span>
       </button>
       <button type="button" data-field-price data-no-swipe className="booth-purchase-money booth-purchase-amount-entry"
-        aria-label="实际使用金额" aria-describedby={summaryId + '-amount'} aria-haspopup="dialog" disabled={locked}
+        aria-label={t('boothPurchaseAmountAria')} aria-describedby={summaryId + '-amount'} aria-haspopup="dialog" disabled={locked}
         onClick={event => startEditing('amount', event.currentTarget)}>
-        <span aria-hidden="true">¥</span><span id={summaryId + '-amount'} data-placeholder={!amountValue || undefined}>{amountValue || '输入金额'}</span>
+        <span aria-hidden="true">¥</span><span id={summaryId + '-amount'} data-placeholder={!amountValue || undefined}>{amountValue || t('boothPurchaseAmountPlaceholder')}</span>
       </button>
       {confirmButton}
     </div>}
     {!hideSummary && showDetailSurroundings && <>{photos}{feedback}</>}
     {view && <FieldSheetSubpanel scrollForm={view !== 'note'} onDismiss={closeEditor} returnFocus={returnFocus.current}>
       <section ref={editor} role="dialog" tabIndex={-1} aria-modal={sheetLayers?.navigation ? undefined : true} className="booth-purchase booth-purchase-dialog" data-view={view} data-field-park-nav={view !== 'note' || undefined}
-        aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
+        aria-label={view === 'note' ? t('boothEditNoteAria') : view === 'amount' ? t('boothEditAmountAria') : t('boothEditProductsAria')}
         onPointerDown={event => {
           if (event.pointerType !== 'touch' && event.button === 0) beginSwipe(event.target, event.clientX, event.clientY);
         }}
@@ -422,27 +428,27 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
           if (!event.touches.length && event.changedTouches.length === 1 &&
             endSwipe(event.changedTouches[0].clientX, event.changedTouches[0].clientY)) event.preventDefault();
         }}>
-        <header><strong>{view === 'note' ? '购买备注' : purchaseTitle}</strong>
+        <header><strong>{view === 'note' ? t('boothPurchaseNoteHeading') : purchaseTitle}</strong>
           {canEdit && <button type="button" className="booth-purchase-note-link" onClick={() => {
             if (!commitProduct()) return;
             const showNote = view !== 'note';
             flushSync(() => setView(showNote ? 'note' : 'amount'));
             (showNote ? note.current : amount.current)?.focus({ preventScroll: true });
-          }}>{view === 'note' ? purchaseTitle : '购买备注'}</button>}
-          <button type="button" onClick={closeEditor} aria-label="收起购买编辑" className="booth-purchase-close"><X size={21} /></button>
+          }}>{view === 'note' ? purchaseTitle : t('boothPurchaseNoteHeading')}</button>}
+          <button type="button" onClick={closeEditor} aria-label={t('boothCloseEditAria')} className="booth-purchase-close"><X size={21} /></button>
         </header>
-        {view === 'note' && <textarea ref={note} className="booth-purchase-note" aria-label="购买备注内容" maxLength={2000}
-          placeholder={canEdit ? '输入购买备注' : '暂无购买备注'} value={input.note} readOnly={!canEdit} disabled={waiting} onChange={event => setFields({ note: event.target.value })} />}
+        {view === 'note' && <textarea ref={note} className="booth-purchase-note" aria-label={t('boothNoteContentAria')} maxLength={2000}
+          placeholder={canEdit ? t('boothNoteInputPlaceholder') : t('boothNoteEmptyPlaceholder')} value={input.note} readOnly={!canEdit} disabled={waiting} onChange={event => setFields({ note: event.target.value })} />}
         <div className="booth-purchase-extras" data-field-editor-scroll={view === 'note' || undefined}>{view === 'note' ? <><FieldRecordedPurchasePhotos />{photos}</> : productInputs}{feedback}</div>
         <div className="booth-purchase-dock">
           {view === 'note' && canEdit && <div className="booth-purchase-tools">
-            <button type="button" disabled={locked} aria-label="从图库添加备注图片" onClick={() => gallery.current?.click()}><ImageIcon size={19} /></button>
-            <button type="button" disabled={locked} aria-label="拍摄备注图片" onClick={() => camera.current?.click()}><Camera size={19} /></button>
+            <button type="button" disabled={locked} aria-label={t('boothAddNotePhotoGalleryAria')} onClick={() => gallery.current?.click()}><ImageIcon size={19} /></button>
+            <button type="button" disabled={locked} aria-label={t('boothAddNotePhotoCameraAria')} onClick={() => camera.current?.click()}><Camera size={19} /></button>
           </div>}
-          {view !== 'note' && <span className="booth-purchase-pay-label">整摊实付</span>}
+          {view !== 'note' && <span className="booth-purchase-pay-label">{t('boothWholePaidLabel')}</span>}
           {statusButton}
-          <label className="booth-purchase-money"><span aria-hidden="true">¥</span><input ref={amount} aria-label="实际使用金额" title="整摊实付"
-            inputMode="numeric" autoComplete="off" enterKeyHint="done" value={amountValue} placeholder="输入金额" disabled={locked}
+          <label className="booth-purchase-money"><span aria-hidden="true">¥</span><input ref={amount} aria-label={t('boothPurchaseAmountAria')} title={t('boothWholePaidLabel')}
+            inputMode="numeric" autoComplete="off" enterKeyHint="done" value={amountValue} placeholder={t('boothPurchaseAmountPlaceholder')} disabled={locked}
             onChange={event => setFields({ amount: event.target.value, amountSource: 'manual' })} /></label>
           {confirmButton}
         </div>

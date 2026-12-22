@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ClipboardList, Cloud, FileJson, FileUp, MapPin, RefreshCw, ScanLine } from 'lucide-react';
+import type { SupportedLocale } from '../i18n/index.ts';
+import { getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
 import { normalizeBoothText } from '../domain/booths.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { loadBuiltInCloudDemandFile, readCloudDemandFile, type CloudDemandFile } from '../lib/cloud-demand-file.ts';
@@ -35,20 +37,37 @@ type Overrides = ReadonlyMap<string, CloudDemandMatch>;
 type Review = { result: CloudDemandPreview; overrides: Overrides };
 type ReadState = { rows: CloudDemandTask[]; error?: string };
 
-const statuses = { ready: '可导入', duplicate: '已导入', unmatched: '未匹配', ambiguous: '待确认', conflict: '内容冲突' };
-const taskStatuses = { assigned: '待处理', en_route: '前往中', queuing: '排队中', buying: '购买中', done: '已记录' };
+const STATUS_KEYS = {
+  ready: 'cdiStatusImportable',
+  duplicate: 'cdiStatusImported',
+  unmatched: 'cdiStatusUnmatched',
+  ambiguous: 'cdiStatusNeedsConfirm',
+  conflict: 'cdiStatusConflict',
+} as const;
+const TASK_STATUS_KEYS = {
+  assigned: 'cdiExecAssigned',
+  en_route: 'cdiExecEnRoute',
+  queuing: 'cdiExecQueuing',
+  buying: 'cdiExecBuying',
+  done: 'cdiExecDone',
+} as const;
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
 const locationSort = new Intl.Collator('ja-JP', { numeric: true });
-const budget = (amount: number | null) => amount === null ? '未设上限' : yen.format(amount);
-const locationLabel = ({ day, eventDay, venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>) =>
-  [day ? `第 ${day} 天` : undefined, eventDay, venueName, hallName, boothCode].filter(Boolean).join(' · ');
+const budget = (amount: number | null, locale: SupportedLocale = 'zh-CN') =>
+  amount === null ? getTasksTranslator(locale)('cdiNoPriceLimit') : yen.format(amount);
+const locationLabel = (
+  { day, eventDay, venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>,
+  locale: SupportedLocale = 'zh-CN',
+) =>
+  [day ? getTasksTranslator(locale)('commonDayNumbered', { index: day }) : undefined, eventDay, venueName, hallName, boothCode].filter(Boolean).join(' · ');
 const errorMessage = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback;
 
 export function DemandPreviewLocations({ row, selected }: { row: CloudDemandPreviewRow; selected?: CloudDemandMatch }) {
+  const { locale, t } = useTasksMessages();
   const match = selected ?? row.candidates?.find(candidate => candidate.eventBoothId === row.eventBoothId);
   return <>
-    <p>原始摊位 · {locationLabel(row)}</p>
-    {match && <p>{selected ? '手动选择' : '匹配摊位'} · {locationLabel({ ...match, day: row.day })}</p>}
+    <p>{t('cdiOriginalBoothPrefix')} {locationLabel(row, locale)}</p>
+    {match && <p>{t(selected ? 'cdiManualMatch' : 'cdiAutoMatch')} · {locationLabel({ ...match, day: row.day }, locale)}</p>}
   </>;
 }
 
@@ -61,6 +80,9 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
   dayNumber?: number | null;
   onChoose: (booth: CloudDemandMatch) => void;
 }) {
+  const { t } = useTasksMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const id = useId();
   const [maps, setMaps] = useState<EventMapRow[]>();
   const [selectedMap, setSelectedMap] = useState('');
@@ -75,7 +97,7 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
     void loadEventMaps(client, teamId, eventId, request.signal, false, { includeOrder: true }).then(rows => {
       if (!request.signal.aborted) setMaps(day === undefined ? rows : rows.filter(row => (row.event_day ?? null) === day));
     }).catch(() => {
-      if (!request.signal.aborted) setError('无法读取活动地图。');
+      if (!request.signal.aborted) setError(tRef.current('cdiMapsLoadError'));
     });
     return () => request.abort();
   }, [client, teamId, eventId, day, reload]);
@@ -86,7 +108,7 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
     void loadEventBooths(client, teamId, eventId, selectedMap, request.signal).then(rows => {
       if (!request.signal.aborted) setBooths(rows);
     }).catch(() => {
-      if (!request.signal.aborted) setError('无法读取该展厅的摊位。');
+      if (!request.signal.aborted) setError(tRef.current('cdiBoothsLoadError'));
     });
     return () => request.abort();
   }, [client, teamId, eventId, selectedMap, reload]);
@@ -98,27 +120,27 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
   return <div className="cloud-demand-picker">
     {error && <p className="cloud-demand-error" role="alert">{error} <button className="text-button" type="button" onClick={() => {
       setError(''); setReload(value => value + 1);
-    }}>重新读取</button></p>}
-    {!maps && !error && <p role="status">正在读取活动地图…</p>}
-    {maps?.length === 0 && <p>请先为这场活动的展厅套用地图。</p>}
-    {!!maps?.length && <label htmlFor={id + '-map'}>日期、会场和展厅
+    }}>{t('cdiReloadBtn')}</button></p>}
+    {!maps && !error && <p role="status">{t('cdiLoadingMaps')}</p>}
+    {maps?.length === 0 && <p>{t('cdiApplyMapFirst')}</p>}
+    {!!maps?.length && <label htmlFor={id + '-map'}>{t('cdiDayVenueHallLabel')}
       <select id={id + '-map'} value={selectedMap} onChange={event => {
         setSelectedMap(event.currentTarget.value); setBooths(undefined); setSelectedBooth(''); setQuery(''); setError('');
       }}>
-        <option value="">请选择展厅</option>
+        <option value="">{t('cdiSelectHallOption')}</option>
         {maps.map(row => <option key={row.id} value={row.id}>{mapLabel(row)}</option>)}
       </select>
     </label>}
-    {selectedMap && !booths && !error && <p role="status">正在读取摊位…</p>}
+    {selectedMap && !booths && !error && <p role="status">{t('cdiLoadingBooths')}</p>}
     {booths && <>
-      <label htmlFor={id + '-search'}>查找摊位编号
-        <input id={id + '-search'} type="search" placeholder="例如 A-07a" value={query} onChange={event => {
+      <label htmlFor={id + '-search'}>{t('cdiFindBoothCodeLabel')}
+        <input id={id + '-search'} type="search" placeholder={t('cdiFindBoothCodePlaceholder')} value={query} onChange={event => {
           setQuery(event.currentTarget.value); setSelectedBooth('');
         }} />
       </label>
-      <label htmlFor={id + '-booth'}>活动摊位
+      <label htmlFor={id + '-booth'}>{t('cdiEventBoothLabel')}
         <select id={id + '-booth'} value={selectedBooth} onChange={event => setSelectedBooth(event.currentTarget.value)}>
-          <option value="">{filtered?.length ? '请选择摊位' : '无符合条件的摊位'}</option>
+          <option value="">{t(filtered?.length ? 'cdiSelectBoothOption' : 'cdiNoMatchingBoothOption')}</option>
           {filtered?.map(row => <option key={row.id} value={row.id}>{row.code}</option>)}
         </select>
       </label>
@@ -127,7 +149,7 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
           eventBoothId: booth.id, day: dayNumber, eventDay: map.event_day,
           venueName: map.hall?.venue?.name ?? '', hallName: map.hall?.name ?? map.name, boothCode: booth.code,
         });
-      }}>使用此摊位</button>
+      }}>{t('cdiUseThisBoothBtn')}</button>
     </>}
   </div>;
 }
@@ -158,6 +180,7 @@ function SharedImageGroup({ images, label, scope }: { images: readonly FieldDema
 }
 
 function SharedDemandDetails({ row, scope }: { row: CloudDemandTask; scope?: FieldTaskLocationScope }) {
+  const { t } = useTasksMessages();
   const [open, setOpen] = useState(false);
   const boothUrl = resolveBoothInfoUrl(row);
   const boothPhoto = taskBoothPhoto(row);
@@ -165,14 +188,14 @@ function SharedDemandDetails({ row, scope }: { row: CloudDemandTask; scope?: Fie
   const productImages = taskProductImages(row);
   if (!(row.note || row.boothCustomerNote || row.importedOrderNote?.images.length || row.orderNoteImages?.length || catalogImages.length || productImages.length || boothPhoto || boothUrl)) return null;
   return <details className="cloud-demand-details" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>备注与参考资料</summary>
-    {row.note && <p>需求备注 · {row.note}</p>}
-    {row.boothCustomerNote && <p>该客户在本摊位的备注 · {row.boothCustomerNote}</p>}
+    <summary>{t('cdiNotesAndRefHeading')}</summary>
+    {row.note && <p>{t('cdiDemandNotePrefix')} {row.note}</p>}
+    {row.boothCustomerNote && <p>{t('cdiBoothCustomerNotePrefix')} {row.boothCustomerNote}</p>}
     {open && <>
-      <SharedImageGroup scope={scope} images={[...(row.importedOrderNote?.images ?? []), ...(row.orderNoteImages ?? [])]} label="订单备注图" />
-      <SharedImageGroup images={catalogImages} label="品书图" scope={scope} />
-      <SharedImageGroup images={productImages} label="商品图" scope={scope} />
-      {boothPhoto && <SharedImageGroup images={[boothPhoto]} label="摊位图" scope={scope} />}
+      <SharedImageGroup scope={scope} images={[...(row.importedOrderNote?.images ?? []), ...(row.orderNoteImages ?? [])]} label={t('mpfOrderNoteImagesLabel')} />
+      <SharedImageGroup images={catalogImages} label={t('tbsCatalogImageLabel')} scope={scope} />
+      <SharedImageGroup images={productImages} label={t('mpfProductImagesLabel')} scope={scope} />
+      {boothPhoto && <SharedImageGroup images={[boothPhoto]} label={t('tmBoothPhotoLabel')} scope={scope} />}
     </>}
     {boothUrl && <a
       href={boothUrl}
@@ -183,11 +206,12 @@ function SharedDemandDetails({ row, scope }: { row: CloudDemandTask; scope?: Fie
         event.preventDefault();
         openBoothInfoUrl(boothUrl);
       }}
-    >打开摊位链接 ↗</a>}
+    >{t('cdiOpenBoothUrlArrow')}</a>}
   </details>;
 }
 
 export function SharedDemandTasks({ rows, scope }: { rows: readonly CloudDemandTask[]; scope?: FieldTaskLocationScope }) {
+  const { locale, t } = useTasksMessages();
   const [mapId, setMapId] = useState('');
   const id = useId();
   const halls = useMemo(() => new Map(rows.map(row => [row.eventMapId, [row.eventDay, row.venueName, row.hallName].filter(Boolean).join(' · ')])), [rows]);
@@ -201,21 +225,21 @@ export function SharedDemandTasks({ rows, scope }: { rows: readonly CloudDemandT
     groups.set(row.eventMapId, group);
   }
   return <>
-    {halls.size > 1 && <label className="cloud-demand-hall-filter" htmlFor={id}>查看展厅
+    {halls.size > 1 && <label className="cloud-demand-hall-filter" htmlFor={id}>{t('cdiViewHallLabel')}
       <select id={id} value={currentHall} onChange={event => setMapId(event.currentTarget.value)}>
-        <option value="">全部展厅</option>
+        <option value="">{t('tmFiltAllHalls')}</option>
         {orderedHalls.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select>
     </label>}
     {orderedHalls.filter(([groupId]) => groups.has(groupId)).map(([groupId, name]) => {
       const items = groups.get(groupId)!.sort((left, right) => locationSort.compare(left.boothCode, right.boothCode) || locationSort.compare(left.customerName, right.customerName));
       return <section className="cloud-demand-hall" key={groupId} aria-label={name}>
-        <h4><MapPin size={14} aria-hidden="true" />{name} <small>{items.length} 项</small></h4>
+        <h4><MapPin size={14} aria-hidden="true" />{name} <small>{t('recCountItems', { items: items.length })}</small></h4>
         <ul className="cloud-demand-rows">
           {items.map(row => <li key={row.taskId} className="cloud-demand-row">
-            <div className="cloud-demand-row-head"><span>{row.boothCode} · {row.customerName} <code>{row.customerRef}</code></span><small>{taskStatuses[row.executionStatus]}</small></div>
+            <div className="cloud-demand-row-head"><span>{row.boothCode} · {row.customerName} <code>{row.customerRef}</code></span><small>{t(TASK_STATUS_KEYS[row.executionStatus])}</small></div>
             <strong>{row.itemName}</strong>
-            <p>数量 {row.quantityRequested} · 单价上限 {budget(row.maxUnitPriceMinor)}</p>
+            <p>{t('cdiQtyAndMaxPrice', { qty: row.quantityRequested, max: budget(row.maxUnitPriceMinor, locale) })}</p>
             <SharedDemandDetails row={row} scope={scope} />
           </li>)}
         </ul>
@@ -226,6 +250,9 @@ export function SharedDemandTasks({ rows, scope }: { rows: readonly CloudDemandT
 
 export default function CloudDemandImport({ client, teamId, eventId, userId, eventName, day, dayNumber, dayCount = 0,
   canManage, disabled, onBusyChange, onDraftChange }: Props) {
+  const { locale, t } = useTasksMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const heading = useId();
   const [draft, setDraft] = useState<Draft>();
   const [review, setReview] = useState<Review>();
@@ -263,7 +290,7 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
     void loadCloudDemandTasks(client, teamId, eventId, request.signal, userId).then(rows => {
       if (!request.signal.aborted) setTaskState({ rows });
     }).catch(cause => {
-      if (!request.signal.aborted) setTaskState({ rows: [], error: errorMessage(cause, '暂时无法读取共享待办。') });
+      if (!request.signal.aborted) setTaskState({ rows: [], error: errorMessage(cause, tRef.current('cdiLoadTodosError')) });
     }).finally(() => {
       if (!request.signal.aborted) setTaskLoading(false);
     });
@@ -297,7 +324,7 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
     setBusy(label); setError(''); setNotice('');
     try { await operation(request.signal); }
     catch (cause) {
-      if (!request.signal.aborted) setError(errorMessage(cause, '操作暂时无法完成，请重试。'));
+      if (!request.signal.aborted) setError(errorMessage(cause, t('cdiOpFailedRetry')));
     } finally {
       if (action.current === request) action.current = undefined;
       if (!request.signal.aborted) { setBusy(''); callbacks.current.onBusyChange?.(false); }
@@ -305,7 +332,7 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
   }
 
   async function readDraft(name: string, load: (signal: AbortSignal) => Promise<CloudDemandFile>) {
-    await run('正在读取清单…', async signal => {
+    await run(t('cdiReadingFile'), async signal => {
       const document = await load(signal);
       if (signal.aborted) return;
       setDraft({ name, document }); setReview(undefined); setOverrides(new Map()); setPicker(undefined); setAssignLegacyDay(false);
@@ -317,7 +344,7 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
     const selected = overrides;
     const document = needsLegacyDay ? { ...draft.document, booths: draft.document.booths.map(booth =>
       booth.day === undefined && booth.eventDay === undefined ? { ...booth, day: dayNumber } : booth) } : draft.document;
-    void run('正在核对摊位…', async signal => {
+    void run(t('cdiCheckingBooths'), async signal => {
       const result = await previewCloudDemand(client, teamId, eventId, document,
         Object.fromEntries([...selected].map(([ref, { eventBoothId, joinedBoothBId }]) =>
           [ref, joinedBoothBId ? { eventBoothId, joinedBoothBId } : eventBoothId])), signal);
@@ -328,11 +355,11 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
 
   function confirm() {
     if (!review?.result.canCommit || review.overrides !== overrides || !canManage) return;
-    void run('正在写入云端…', async signal => {
+    void run(t('cdiWritingCloud'), async signal => {
       const result = await commitCloudDemand(client, teamId, eventId, review.result.batchId, signal);
       if (signal.aborted) return;
       clearDraft();
-      setNotice(`已写入云端，新增 ${result.added} 项共享待办，跳过 ${result.duplicates} 条已导入需求。`);
+      setNotice(t('cdiImportedResultToast', { added: result.added, duplicates: result.duplicates }));
       refreshTasks();
     });
   }
@@ -347,102 +374,104 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
   const duplicateCount = rows.filter(row => row.status === 'duplicate').length;
   const choiceChanged = Boolean(review && review.overrides !== overrides);
   const visibleTasks = taskState?.rows.filter(row => day === undefined || (row.eventDay ?? null) === day) ?? [];
-  const dayLabel = dayNumber === undefined ? '' : ` · 第 ${dayNumber} 天${day ? `（${day}）` : ''}`;
+  const dayLabel = dayNumber === undefined
+    ? ''
+    : t('cdiDayMetaSuffix', { dayNumber, dateParen: day ? `（${day}）` : '' });
 
   return <section className="panel cloud-demand" aria-labelledby={heading}>
     <header className="cloud-demand-heading">
       <span className="eyebrow"><Cloud size={14} aria-hidden="true" /> CLOUD / V2</span>
-      <h2 id={heading}>{dayNumber === undefined ? '云端需求与共享待办' : '当日购买清单'}</h2>
+      <h2 id={heading}>{t(dayNumber === undefined ? 'cdiHeadingAll' : 'cdiHeadingDay')}</h2>
       <p>{eventName}{dayLabel}</p>
     </header>
     {canManage && <div className="cloud-demand-import">
-      <h3>导入 v2 清单</h3>
-      <p>在每个摊位填写 <code>day</code>，例如 <code>1</code> 代表活动第 1 天。预览会按当天已套用地图的摊位匹配。</p>
+      <h3>{t('cdiImportV2Heading')}</h3>
+      <p>{t('cdiImportV2DescBefore')} <code>day</code>{t('cdiImportV2DescMid')} <code>1</code> {t('cdiImportV2DescAfter')}</p>
       <div className="cloud-demand-actions">
         <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => {
           if (!fileInput.current) return;
           callbacks.current.onBusyChange?.(true);
           try { fileInput.current.click(); }
-          catch { callbacks.current.onBusyChange?.(false); setError('无法打开文件选择器，请重试。'); }
-        }}><FileUp size={15} aria-hidden="true" />选择 v2 JSON</button>
+          catch { callbacks.current.onBusyChange?.(false); setError(t('cdiFilePickerError')); }
+        }}><FileUp size={15} aria-hidden="true" />{t('cdiChooseV2Json')}</button>
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
           if (file) void readDraft(file.name, () => readCloudDemandFile(file));
           else callbacks.current.onBusyChange?.(false);
         }} />
-        <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => void readDraft(`東京ビッグサイト · v2 测试清单${dayLabel}`, async signal => {
+        <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => void readDraft(t('cdiSampleLabel', { dayLabel }), async signal => {
           const document = await loadBuiltInCloudDemandFile(signal);
           return !dayNumber || dayNumber === 1 ? document : { ...document, booths: document.booths.map(booth => ({ ...booth, day: dayNumber })),
             requests: document.requests.map(row => ({ ...row, externalRequestId: `${row.externalRequestId}/day-${dayNumber}` })) };
         })}>
-          <FileJson size={15} aria-hidden="true" />{dayNumber === undefined ? '加载 v2 测试清单' : `加载第 ${dayNumber} 天测试清单`}
+          <FileJson size={15} aria-hidden="true" />{dayNumber === undefined ? t('cdiLoadSampleAll') : t('cdiLoadSampleDay', { dayNumber })}
         </button>
       </div>
       {draft && <>
-        <p className="cloud-demand-source">{draft.name} · {draft.document.requests.length} 条需求</p>
+        <p className="cloud-demand-source">{draft.name} · {t('cdiDemandRowsCount', { count: draft.document.requests.length })}</p>
         {needsLegacyDay && (dayNumber === undefined
-          ? <p className="cloud-demand-error" role="alert">请先选择导入日期，或在文件中补齐各摊位的日序。</p>
+          ? <p className="cloud-demand-error" role="alert">{t('cdiNeedDayOrFileDay')}</p>
           : <label><input type="checkbox" checked={assignLegacyDay} disabled={controlsDisabled} onChange={event => {
             setAssignLegacyDay(event.currentTarget.checked); setReview(undefined); setOverrides(new Map()); setPicker(undefined);
-          }} />将旧清单中缺少日序的摊位补为第 {dayNumber} 天</label>)}
+          }} />{t('cdiFillMissingDayHint', { dayNumber })}</label>)}
         <div className="cloud-demand-actions">
           <button className="primary" type="button" disabled={controlsDisabled || (needsLegacyDay && !assignLegacyDay)} onClick={preview}><ScanLine size={15} aria-hidden="true" />
-            {choiceChanged ? '应用选择并重新预览' : review ? '重新预览' : '核对并预览'}
+            {t(choiceChanged ? 'cdiApplyAndRePreview' : review ? 'cdiRePreview' : 'cdiCheckAndPreview')}
           </button>
-          <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => { clearDraft(); setError(''); }}>清除当前清单</button>
+          <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => { clearDraft(); setError(''); }}>{t('cdiClearCurrentList')}</button>
         </div>
       </>}
       {busy && <p role="status" className="cloud-demand-feedback">{busy}</p>}
       {error && <p role="alert" className="cloud-demand-error">{error}</p>}
       {notice && <p role="status" className="cloud-demand-success">{notice}</p>}
       {review && <div className="cloud-demand-review">
-        <h3>摊位匹配预览</h3>
-        <p role="status">共 {rows.length} 条 · 可导入 {readyCount} · 已导入 {duplicateCount} · 待核对 {rows.length - readyCount - duplicateCount}</p>
-        <ol className="cloud-demand-rows" aria-label="逐行预览">
+        <h3>{t('cdiPreviewHeading')}</h3>
+        <p role="status">{t('cdiPreviewSummary', { total: rows.length, importable: readyCount, imported: duplicateCount, attention: rows.length - readyCount - duplicateCount })}</p>
+        <ol className="cloud-demand-rows" aria-label={t('cdiRowPreviewAria')}>
           {rows.map(row => {
             const selected = overrides.get(row.boothRef);
             const needsChoice = row.status === 'unmatched' || row.status === 'ambiguous';
             return <li key={row.externalRequestId} className="cloud-demand-row">
-              <div className="cloud-demand-row-head"><span>{row.customerName} · {row.externalRequestId}</span><small data-status={row.status}>{statuses[row.status]}</small></div>
+              <div className="cloud-demand-row-head"><span>{row.customerName} · {row.externalRequestId}</span><small data-status={row.status}>{t(STATUS_KEYS[row.status])}</small></div>
               <strong>{row.itemName}</strong>
-              <p>数量 {row.quantityRequested} · 单价上限 {budget(row.maxUnitPriceMinor)}</p>
+              <p>{t('cdiQtyAndMaxPrice', { qty: row.quantityRequested, max: budget(row.maxUnitPriceMinor, locale) })}</p>
               <DemandPreviewLocations row={row} selected={selected} />
-              {row.status === 'conflict' && <p className="cloud-demand-error">客户、需求或摊位资料与云端记录不同。请核对源清单。</p>}
+              {row.status === 'conflict' && <p className="cloud-demand-error">{t('cdiConflictHint')}</p>}
               {needsChoice && (row.candidates?.length ?? 0) > 0 && <div className="cloud-demand-candidates">
                 {row.candidates.map(candidate => <button key={candidate.eventBoothId} className="secondary" type="button" disabled={controlsDisabled} onClick={() => selectBooth(row.boothRef, { ...candidate, day: row.day })}>
-                  {locationLabel({ ...candidate, day: row.day })}
+                  {locationLabel({ ...candidate, day: row.day }, locale)}
                 </button>)}
               </div>}
               {(needsChoice || selected) && <div className="cloud-demand-actions">
                 <button className="text-button" type="button" disabled={controlsDisabled} aria-expanded={picker === row.externalRequestId}
-                  onClick={() => setPicker(value => value === row.externalRequestId ? undefined : row.externalRequestId)}>手动选择摊位</button>
+                  onClick={() => setPicker(value => value === row.externalRequestId ? undefined : row.externalRequestId)}>{t('cdiManualPickBooth')}</button>
                 {selected && <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => setOverrides(current => {
                   const next = new Map(current); next.delete(row.boothRef); return next;
-                })}>取消此手动选择</button>}
+                })}>{t('cdiCancelManualPick')}</button>}
               </div>}
               {!controlsDisabled && picker === row.externalRequestId && <BoothPicker client={client} teamId={teamId} eventId={eventId}
                 day={row.eventDay} dayNumber={row.day} onChoose={match => selectBooth(row.boothRef, match)} />}
             </li>;
           })}
         </ol>
-        {choiceChanged && <p>摊位选择已修改。应用选择并重新预览后可确认。</p>}
-        {rows.length > 0 && duplicateCount === rows.length && !choiceChanged && <p>这些需求均已导入。</p>}
+        {choiceChanged && <p>{t('cdiBoothSelectionDirtyHint')}</p>}
+        {rows.length > 0 && duplicateCount === rows.length && !choiceChanged && <p>{t('cdiAllAlreadyImported')}</p>}
         {readyCount > 0 && <button type="button" className="primary" disabled={controlsDisabled || !review.result.canCommit || choiceChanged} onClick={confirm}>
-          确认云端导入 {readyCount} 条
+          {t('cdiConfirmImportBtn', { count: readyCount })}
         </button>}
       </div>}
     </div>}
     <div className="cloud-demand-tasks">
       <div className="cloud-demand-tasks-heading">
-        <h3><ClipboardList size={17} aria-hidden="true" />{dayNumber === undefined ? '活动共享待办' : '当日共享待办'} {taskState && !taskState.error && <small>{visibleTasks.length} 项</small>}</h3>
-        <button type="button" className="secondary" disabled={taskLoading} onClick={refreshTasks}><RefreshCw size={14} aria-hidden="true" />刷新共享待办</button>
+        <h3><ClipboardList size={17} aria-hidden="true" />{t(dayNumber === undefined ? 'cdiSharedTodosAll' : 'cdiSharedTodosDay')} {taskState && !taskState.error && <small>{t('recCountItems', { items: visibleTasks.length })}</small>}</h3>
+        <button type="button" className="secondary" disabled={taskLoading} onClick={refreshTasks}><RefreshCw size={14} aria-hidden="true" />{t('cdiRefreshSharedTodos')}</button>
       </div>
-      {taskLoading && <p role="status">正在读取云端待办…</p>}
+      {taskLoading && <p role="status">{t('cdiLoadingCloudTodos')}</p>}
       {taskState?.error && <p role="alert" className="cloud-demand-error">{taskState.error}</p>}
       {taskState && !taskState.error && (visibleTasks.length > 0
         ? <SharedDemandTasks rows={visibleTasks} scope={{ client, teamId, eventId, userId }} />
-        : !taskLoading && <p>{dayNumber === undefined ? '本活动' : '当天'}还没有共享待办。</p>)}
+        : !taskLoading && <p>{t(dayNumber === undefined ? 'cdiNoTodosEvent' : 'cdiNoTodosDay')}</p>)}
     </div>
   </section>;
 }

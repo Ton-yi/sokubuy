@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import type { NumberingRule } from '../domain/types.ts';
 import { hallBoothIndex, splitTaskEntryBoothInput, taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
 import type { TaskEntryBooth } from '../lib/task-entry.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './task-entry.css';
 
 type Suggestion = { key: string; label: string; tag?: string; tagTone?: 'team' | 'event' };
@@ -32,6 +33,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
   /** 外部聚焦用：与内部输入框同步同一个节点。 */
   inputRef?: RefObject<HTMLInputElement | null>;
 }) {
+  const { t } = useTasksMessages();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const setInput = (node: HTMLInputElement | null) => {
@@ -93,7 +95,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
             setOpen(false);
           }
         }} />
-      {!hideOptions && <button type="button" className="task-entry-combo-arrow" tabIndex={-1} aria-label={`显示${label}列表`} disabled={disabled}
+      {!hideOptions && <button type="button" className="task-entry-combo-arrow" tabIndex={-1} aria-label={t('tbiShowListAria', { label })} disabled={disabled}
         onMouseDown={event => event.preventDefault()} onPointerDown={event => event.preventDefault()} onClick={() => {
           if (expanded) setOpen(false);
           else {
@@ -105,7 +107,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
     </div>
     {message && <p className="task-entry-booth-warning" id={`${id}-message`} role="status">{message}</p>}
     {expanded && <div className="task-entry-options">
-      <ul id={`${id}-list`} role="listbox" aria-label={`${label}选项`}>
+      <ul id={`${id}-list`} role="listbox" aria-label={t('tbiOptionsAria', { label })}>
         {choices.map((option, index) => <li key={option.key} id={`${id}-${index}`} role="option" aria-selected={index === active}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>
           <span className="task-entry-option-label">{option.label}</span>
@@ -119,6 +121,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
 
 export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}, numbering?: NumberingRule,
   current?: TaskEntryBooth) {
+  const { t } = useTasksMessages();
   const [enteredValue, setValue] = useState(initial.code);
   const [chosen, setChosen] = useState(() => initial.boothId ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
   const [customCircleName, setCustomCircleName] = useState<{ key: string; value: string }>();
@@ -148,13 +151,13 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   const occupiedHalves = joined ? [joined.left, joined.right].filter(half => half.hasIndependentTasks
     && half.id !== exceptions.ignoreIndependentBoothId) : [];
   let locationError: string | undefined;
-  if (joinedRequested && !joined) locationError = '同一个双格内需要有两个相邻半摊，请核对摊位号。';
-  else if (occupiedHalves.length) locationError = `${occupiedHalves.map(half => half.code).join('、')} 已有独立任务，无法合摊。`;
+  if (joinedRequested && !joined) locationError = t('tbiJoinedHalfRequired');
+  else if (occupiedHalves.length) locationError = t('tbiHalfOccupiedError', { codes: occupiedHalves.map(half => half.code).join('、') });
   else if (!joined && booth?.joinedBooth?.hasTasks && booth.joinedBooth.id !== exceptions.ignoreJoinedBoothId) {
-    locationError = `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。`;
+    locationError = t('tbiAlreadyJoinedError', { code: booth.code, joined: booth.joinedBooth.code });
   }
   const nameError = boothName !== undefined && [...boothName].length > maxBoothName
-    ? `社团名最多 ${maxBoothName} 个字符。` : undefined;
+    ? t('tbiCircleNameTooLong', { max: maxBoothName }) : undefined;
   const error = locationError ?? nameError;
 
   function change(next: string) {
@@ -210,7 +213,7 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   };
 }
 
-export function TaskBoothInput({ field, label = '摊位', placeholder = '例如 F-08 青空工房', disabled, required = true,
+export function TaskBoothInput({ field, label, placeholder, disabled, required = true,
   message, hideCircleNamePreview = false, hideNameConfirm = false, onChange, labelEnd, inputRef }: {
   field: ReturnType<typeof useTaskBoothInput>;
   label?: string;
@@ -225,21 +228,24 @@ export function TaskBoothInput({ field, label = '摊位', placeholder = '例如 
   hideNameConfirm?: boolean;
   onChange?: () => void;
 }) {
+  const { t } = useTasksMessages();
+  const resolvedLabel = label ?? t('tbiBoothLabel');
+  const resolvedPlaceholder = placeholder ?? t('tbiBoothPlaceholder');
   const displayedName = field.booth && !field.error ? field.boothName ?? field.existingBoothName : undefined;
   return <>
-    <TaskEntryCombobox label={label} value={field.value} maxLength={2 * (80 + maxBoothName) + 1} placeholder={placeholder}
+    <TaskEntryCombobox label={resolvedLabel} value={field.value} maxLength={2 * (80 + maxBoothName) + 1} placeholder={resolvedPlaceholder}
       disabled={disabled} required={required} inputRef={inputRef} labelEnd={<>
         {!hideCircleNamePreview && displayedName && <span className="task-entry-booth-name" title={displayedName}>{displayedName}</span>}
         {field.joined && !field.locationError && <span className="task-entry-joined-tag"
-          title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>合摊</span>}
+          title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>{t('commonJoinedBooth')}</span>}
         {labelEnd}
       </>} hideOptions={field.hideOptions} message={hideNameConfirm ? (field.locationError ?? message) : (field.error ?? message)}
-      suggestions={field.suggestions} emptyText="没有匹配的摊位"
+      suggestions={field.suggestions} emptyText={t('tbiNoMatchingBooths')}
       onChange={value => { field.change(value); onChange?.(); }} onChoose={option => { field.choose(option); onChange?.(); }}
       onConfirm={field.confirm} />
     {!hideNameConfirm && displayedName && field.nameChangeUnconfirmed && <div className="task-entry-booth-name-confirm">
-      <p><span>现有社团名</span><strong>{field.existingBoothName}</strong></p>
-      <button type="button" className="secondary" disabled={disabled} onClick={() => { field.confirmName(); onChange?.(); }}>确认随任务更新</button>
+      <p><span>{t('tbiExistingCircleName')}</span><strong>{field.existingBoothName}</strong></p>
+      <button type="button" className="secondary" disabled={disabled} onClick={() => { field.confirmName(); onChange?.(); }}>{t('tbiConfirmCircleUpdate')}</button>
     </div>}
   </>;
 }

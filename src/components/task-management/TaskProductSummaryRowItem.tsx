@@ -21,6 +21,7 @@ import type { AppearanceScene } from '../../lib/appearance.ts';
 import { SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
 import FieldCachedImage from '../FieldCachedImage.tsx';
 import { statusLabels } from './TaskManagementViews.tsx';
+import { tasksPurchaseStatusLabel, useTasksMessages } from '../../i18n/tasks.ts';
 import '../live-field-task-card.css';
 
 export function TaskListViewModeToggle({ value, onChange, isMobile, scene }: {
@@ -29,14 +30,15 @@ export function TaskListViewModeToggle({ value, onChange, isMobile, scene }: {
   isMobile: boolean;
   scene: AppearanceScene;
 }) {
+  const { t } = useTasksMessages();
   return (
     <div className="task-management-meta-view">
       <SegmentedControl<TaskManagementListViewMode>
-        fullWidth={isMobile} aria-label="列表视图切换" value={value} onValueChange={onChange}
+        fullWidth={isMobile} aria-label={t('tmProdViewSwitchAria')} value={value} onValueChange={onChange}
         size="sm" scene={scene} className="task-management-view-toggle"
       >
-        <SegmentedControlItem value="tasks">按任务明细</SegmentedControlItem>
-        <SegmentedControlItem value="products">按商品汇总</SegmentedControlItem>
+        <SegmentedControlItem value="tasks">{t('tmProdViewByTask')}</SegmentedControlItem>
+        <SegmentedControlItem value="products">{t('tmProdViewByProduct')}</SegmentedControlItem>
       </SegmentedControl>
     </div>
   );
@@ -77,6 +79,7 @@ function ProductThumbnail({
   scope: TaskManagementScope;
   onPreview: (product: TaskProductSummaryRow, trigger: HTMLButtonElement) => void;
 }) {
+  const { t } = useTasksMessages();
   const image = product.thumbnailImage;
   const imageKey = image ? (image.path || image.url || '') : '';
   const [failedKey, setFailedKey] = useState<string>('');
@@ -95,8 +98,8 @@ function ProductThumbnail({
     <button
       type="button"
       className="tm-product-thumb"
-      aria-label={`查看 ${product.displayName} 商品图${extraCount > 0 ? `（共 ${product.images.length} 张）` : ''}`}
-      title={image.alt || `查看 ${product.displayName} 商品图`}
+      aria-label={extraCount > 0 ? t('tmProdViewImageAria', { name: product.displayName, count: product.images.length }) : t('tmProdViewImageSingleAria', { name: product.displayName })}
+      title={image.alt || t('tmProdViewImageSingleAria', { name: product.displayName })}
       onClick={event => {
         event.stopPropagation();
         onPreview(product, event.currentTarget);
@@ -135,25 +138,28 @@ function CustomerAllocationPills({
   activeTaskId?: string;
   onSelectTask: (taskId: string) => void;
 }) {
+  const { locale, t } = useTasksMessages();
   const priorityDisplay = usePriorityDisplayStyle();
 
   return (
-    <div className="tm-product-allocations" role="group" aria-label="客户分配">
+    <div className="tm-product-allocations" role="group" aria-label={t('tmProdCustomerAllocAria')}>
       {allocations.map(allocation => {
         const isCurrent = activeTaskId === allocation.taskId;
-        const statusText = allocation.pendingAllocation ? '待分配' : statusLabels[allocation.status];
+        const statusText = allocation.pendingAllocation
+          ? t('commonPendingAllocation')
+          : (locale === 'zh-CN' ? statusLabels[allocation.status] : tasksPurchaseStatusLabel(allocation.status, locale));
         const qtyBadge = allocation.status === 'partial' && allocation.purchasedQuantity > 0
           ? `${allocation.purchasedQuantity}/${allocation.quantityRequested}`
           : `×${allocation.quantityRequested}`;
         const tooltipParts = [
           allocation.customerName,
-          `需 ${allocation.quantityRequested} ${unitLabel}`,
-          allocation.purchasedQuantity > 0 ? `已购 ${allocation.purchasedQuantity}` : statusText,
+          t('tmProdAllocRequested', { qty: allocation.quantityRequested, unit: unitLabel }),
+          allocation.purchasedQuantity > 0 ? t('tmProdAllocPurchased', { qty: allocation.purchasedQuantity }) : statusText,
         ];
         if (priorityMode !== 'off' && allocation.priority !== 'normal') {
-          tooltipParts.push(`优先级：${priorityDisplay.resolveLabel(allocation.priority, { mode: priorityMode, variant: 'label' })}`);
+          tooltipParts.push(t('tmProdAllocPriority', { label: priorityDisplay.resolveLabel(allocation.priority, { mode: priorityMode, variant: 'label' }) }));
         }
-        const tooltip = `${tooltipParts.join(' · ')}（点击查看/编辑任务）`;
+        const tooltip = t('tmProdAllocTooltip', { parts: tooltipParts.join(' · ') });
 
         return (
           <button
@@ -198,8 +204,41 @@ export function TaskProductSummaryRowItem({
   onSelectTask,
   onPreviewImages,
 }: RowProps) {
-  const priceDisplay = formatProductReferencePriceDisplay(product);
-  const progressLabel = formatProductProgressLabel(product);
+  const { locale, t } = useTasksMessages();
+  const rawPriceDisplay = formatProductReferencePriceDisplay(product);
+  const priceDisplay = locale === 'zh-CN'
+    ? rawPriceDisplay
+    : (() => {
+        const unpricedHint = product.unpricedCount > 0
+          ? t('teMcFooterUnknown', { count: product.unpricedCount })
+          : undefined;
+        if (product.priceConflict && product.referencePrices.length > 1) {
+          return {
+            ...rawPriceDisplay,
+            hint: unpricedHint ? `${t('tmProdPriceConflict')} · ${unpricedHint}` : t('tmProdPriceConflict'),
+          };
+        }
+        return {
+          ...rawPriceDisplay,
+          label: rawPriceDisplay.label === '¥0 無料'
+            ? t('tmProdFreePrice')
+            : rawPriceDisplay.label === '待补价'
+              ? t('tmProdPendingPriceLabel')
+              : rawPriceDisplay.label,
+          ...(unpricedHint ? { hint: unpricedHint } : {}),
+        };
+      })();
+  const unit = product.unitLabel || t('commonUnitPieces');
+  const progressLabel = locale === 'zh-CN'
+    ? formatProductProgressLabel(product)
+    : product.progressStatus === 'unavailable'
+      ? t('tmProdProgressSoldOut', { qty: product.totalRequested, unit })
+      : (product.hasPendingAllocation || product.unallocatedPurchased > 0)
+        ? t('tmProdProgressPendingAlloc', { qty: product.totalRequested, unit, boothQty: product.unallocatedPurchased })
+        : product.totalPurchased > 0
+          ? t('tmProdProgressPurchased', { purchased: product.totalPurchased, qty: product.totalRequested, unit })
+          : t('tmProdProgressRequestedOnly', { qty: product.totalRequested, unit });
+  const displayName = locale === 'zh-CN' ? product.displayName : (product.isProductless ? t('commonPureBoothTask') : product.displayName);
   const hasActiveTask = Boolean(activeTaskId && product.allocations.some(a => a.taskId === activeTaskId));
   const primaryTaskId = product.allocations[0]?.taskId;
 
@@ -211,7 +250,7 @@ export function TaskProductSummaryRowItem({
         data-productless={product.isProductless || undefined}
         onClick={() => { if (primaryTaskId) onSelectTask(primaryTaskId); }}
       >
-        <strong className="tm-product-name">{product.displayName}</strong>
+        <strong className="tm-product-name">{displayName}</strong>
       </button>
       <ProductPriorityBadge priority={product.highestPriority} mode={priorityMode} />
     </div>

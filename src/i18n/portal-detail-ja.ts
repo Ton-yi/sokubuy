@@ -27,7 +27,7 @@ export const portalDetailJa: Record<keyof PortalDetailMessages, string> = {
   compareNotRecordedHint: '購入結果はまだ記録されていません',
   sectionNote: '備考',
   sectionProductImages: '頒布物画像',
-  sectionCatalogImages: 'お品書き画像',
+  sectionCatalogImages: '品書き',
   sectionDemandImages: '添付画像',
   withdrawPromptTitle: 'この頒布物が不要になりましたか？',
   withdrawPromptDesc: '買い出し開始前の依頼は取り下げることができます。',
