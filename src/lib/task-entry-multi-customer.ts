@@ -308,10 +308,13 @@ export function buildMultiCustomerDraftCustomers(
   };
 }
 
-export function pickCatalogImpactCustomerName(
-  customers: readonly Pick<TaskEntryCustomerDraft, 'customerName'>[], knownCatalogCustomers: readonly string[],
-): string {
+export function pickCatalogImpactCustomerName(customers: readonly Pick<TaskEntryCustomerDraft, 'customerName'>[], knownCatalogCustomers: readonly string[]): string {
   const known = new Set(knownCatalogCustomers.map(name => name.trim()).filter(Boolean));
-  return customers.find(c => { const t = c.customerName.trim(); return Boolean(t) && !known.has(t); })?.customerName.trim()
-    ?? customers[0]?.customerName.trim() ?? '';
+  return customers.find(c => { const t = c.customerName.trim(); return Boolean(t) && !known.has(t); })?.customerName.trim() ?? customers[0]?.customerName.trim() ?? '';
+}
+const normalizedCustomerMatchKey = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+export function filterAvailableCustomerCandidates(candidates: readonly string[], customers: readonly Pick<EntryCustomerSlot, 'id' | 'customerName'>[], focusedCustomerId: number): string[] {
+  if (customers.length <= 1) return [...candidates];
+  const taken = new Set(customers.filter(s => s.id !== focusedCustomerId).map(s => normalizedCustomerMatchKey(s.customerName)).filter(Boolean));
+  return taken.size === 0 ? [...candidates] : candidates.filter(name => !taken.has(normalizedCustomerMatchKey(name)));
 }

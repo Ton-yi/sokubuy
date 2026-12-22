@@ -44,7 +44,7 @@ function DraftImagePreview({ image, disabled, onRemove, onOpen }: {
     const next = URL.createObjectURL(image.file);
     setUrl(next);
     return () => URL.revokeObjectURL(next);
-  }, [image]);
+  }, [image.file]);
   const name = image.file.name || '粘贴的图片';
   return <li title={name}>
     <button type="button" className="task-entry-image-thumb" aria-label={`查看图片 ${name}`} onClick={event => onOpen(event.currentTarget)}>

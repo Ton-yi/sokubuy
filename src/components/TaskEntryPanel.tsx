@@ -19,6 +19,7 @@ import {
   applyAiProductsToMultiCustomerState,
   buildMultiCustomerDraftCustomers,
   createInitialEntryState,
+  filterAvailableCustomerCandidates,
   getFocusedCustomer,
   getProductSelectedCustomerCount,
   isMultiCustomerMode,
@@ -321,11 +322,16 @@ export default function TaskEntryPanel({
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
   const rankedCustomers = useMemo(() => sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer),
     [catalog.customers, customerTaskCounts, lastSelectedCustomer]);
-  const customers = rankedCustomers.filter(name => name.normalize('NFKC').toLowerCase().includes(normalizedCustomer));
-  const quickCustomers = useMemo(() => selectQuickCustomerChips({
-    rankedCustomers: sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), chipAnchorCustomer),
-    max: 5,
-  }), [catalog.customers, customerTaskCounts, chipAnchorCustomer]);
+  const availableCustomers = useMemo(
+    () => (multiCustomer ? filterAvailableCustomerCandidates(rankedCustomers, entryState.customers, focusedCustomer.id) : rankedCustomers),
+    [rankedCustomers, multiCustomer, entryState.customers, focusedCustomer.id],
+  );
+  const customers = availableCustomers.filter(name => name.normalize('NFKC').toLowerCase().includes(normalizedCustomer));
+  const quickCustomers = useMemo(() => {
+    const chipPool = sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), chipAnchorCustomer);
+    const filteredPool = multiCustomer ? filterAvailableCustomerCandidates(chipPool, entryState.customers, focusedCustomer.id) : chipPool;
+    return selectQuickCustomerChips({ rankedCustomers: filteredPool, max: 5 });
+  }, [catalog.customers, customerTaskCounts, chipAnchorCustomer, multiCustomer, entryState.customers, focusedCustomer.id]);
   const customerKey = customerNameKey(customer);
   const pinnedForFocused = pinnedCustomers[focusedCustomer.id];
   const activePinnedCustomerId = pinnedForFocused && customer.trim() === pinnedForFocused.name ? pinnedForFocused.id : undefined;

@@ -24,6 +24,7 @@ export type MultiCustomerProductCardProps = {
   canRemove: boolean;
   capOpen: boolean;
   fieldsDisabled: boolean;
+  sharedFieldsDisabled?: boolean;
   productImagesDisabled: boolean;
   dragOver: boolean;
   boothExistingProducts: readonly BoothExistingProduct[];
@@ -62,6 +63,7 @@ export function MultiCustomerProductCard({
   canRemove,
   capOpen,
   fieldsDisabled,
+  sharedFieldsDisabled,
   productImagesDisabled,
   dragOver,
   boothExistingProducts,
@@ -94,6 +96,7 @@ export function MultiCustomerProductCard({
   }, [needsConfirm]);
 
   // 多客户下未勾选时，本客户的数量／上限不生效，暂不允许编辑。
+  const sharedDisabled = sharedFieldsDisabled ?? fieldsDisabled;
   const selectionDisabled = fieldsDisabled || (multiCustomer && !checked);
   const capLabel = !capOpen ? '设置单价上限' : cap.trim() ? '清除并收起单价上限' : '收起单价上限';
 
@@ -163,7 +166,7 @@ export function MultiCustomerProductCard({
             value={product.name}
             presets={quickPresets}
             onChange={name => onUpdateProduct({ name })}
-            disabled={fieldsDisabled}
+            disabled={sharedDisabled}
             canManage={canManagePresets}
             onOpenManage={canManagePresets ? onOpenManagePresets : undefined}
             scene={scene}
@@ -206,13 +209,13 @@ export function MultiCustomerProductCard({
         products={boothExistingProducts}
         placeholder="输入商品名，可粘贴或拖入商品图"
         maxLength={300}
-        disabled={fieldsDisabled}
+        disabled={sharedDisabled}
         onChange={name => onUpdateProduct({ name })}
         onSelectProduct={item => onUpdateProduct({
           name: item.name,
           ...(item.referenceUnitPriceMinor != null ? { price: String(item.referenceUnitPriceMinor) } : {}),
         })}
-        endAdornment={productImagesDisabled ? undefined
+        endAdornment={productImagesDisabled || sharedDisabled ? undefined
           : <InlineImageUpload label={`上传商品图 · 第 ${index + 1} 项`} onFiles={onAddProductImages} />}
         dragOver={dragOver}
         onPaste={productImageEvents.onPaste}
@@ -221,15 +224,15 @@ export function MultiCustomerProductCard({
         onDragLeave={productImageEvents.onDragLeave}
         onDrop={productImageEvents.onDrop}
       />
-      <DraftImages images={product.productImages} label="待上传商品图" disabled={fieldsDisabled} onRemove={onRemoveProductImage}>
-        <ImageHdToggle scene={scene} pressed={Boolean(product.productImagesHd)} disabled={fieldsDisabled}
+      <DraftImages images={product.productImages} label="待上传商品图" disabled={sharedDisabled} onRemove={onRemoveProductImage}>
+        <ImageHdToggle scene={scene} pressed={Boolean(product.productImagesHd)} disabled={sharedDisabled}
           onPressedChange={onToggleProductImagesHd} />
       </DraftImages>
       <div className="task-entry-pricing">
         <div className="task-entry-pricing-field">
           <label htmlFor={priceId}>参考单价（日元）</label>
           <span className="task-entry-price-input">
-            <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空" disabled={fieldsDisabled}
+            <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空" disabled={sharedDisabled}
               onChange={event => onUpdateProduct({ price: event.currentTarget.value })} />
             <button type="button" className="task-entry-cap-toggle" data-open={capOpen || undefined} disabled={selectionDisabled}
               aria-expanded={capOpen} aria-controls={capPanelId} aria-label={capLabel} title={capLabel}

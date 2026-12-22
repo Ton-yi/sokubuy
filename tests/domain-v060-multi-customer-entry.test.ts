@@ -12,6 +12,7 @@ import {
   applyAiProductsToMultiCustomerState,
   buildMultiCustomerDraftCustomers,
   createInitialEntryState,
+  filterAvailableCustomerCandidates,
   isMultiCustomerMode,
   removeCustomerSlot,
   removeSharedProduct,
@@ -25,6 +26,17 @@ import {
 } from '../src/lib/task-entry-multi-customer.ts';
 import { createTaskEntryWriter, type TaskEntryDraft } from '../src/lib/task-entry.ts';
 import { classifyTaskEntryCatalogImpact } from '../src/lib/task-catalog-throttle.ts';
+import {
+  appendManagedExtraCustomer,
+  appendManagedSharedProduct,
+  buildManagedTaskEntryDraft,
+  buildManagedTaskMultiCustomerState,
+  managedTaskSubmitLabel,
+  PRIMARY_CUSTOMER_SLOT_ID,
+  PRIMARY_PRODUCT_ID,
+  removeManagedExtraCustomer,
+  type ManagedAppendedProduct,
+} from '../src/lib/managed-task-multi-customer.ts';
 
 function makeAllocator(start = 1) {
   let seq = start;
@@ -619,6 +631,7 @@ describe('Wave 10 UI Components — OKLCH Hygiene & SSR Verification', () => {
       '../src/components/task-entry/MultiCustomerFocusBar.tsx',
       '../src/components/task-entry/MultiCustomerProductCard.tsx',
       '../src/components/task-entry/MultiCustomerBoothSummary.tsx',
+      '../src/components/task-entry/ManagedTaskExtraCustomerSection.tsx',
     ];
     for (const rel of files) {
       const content = readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -821,5 +834,161 @@ describe('Wave 10 UI Components — OKLCH Hygiene & SSR Verification', () => {
     assert.equal(built.customers[0]!.items.length, 0);
     assert.equal(built.customers[1]!.items.length, 0);
     assert.equal(built.totalTaskCount, 2);
+  });
+
+  test('filterAvailableCustomerCandidates excludes customer names already chosen in other multi-customer slots', () => {
+    const candidates = ['张三', '李四', '王五', 'Alice'];
+    const single = [{ id: 1, customerName: '张三' }];
+    assert.deepEqual(filterAvailableCustomerCandidates(candidates, single, 1), candidates);
+
+    const multi = [
+      { id: 1, customerName: ' 张三 ' },
+      { id: 2, customerName: '' },
+      { id: 3, customerName: 'ａｌｉｃｅ' },
+    ];
+    assert.deepEqual(filterAvailableCustomerCandidates(candidates, multi, 2), ['李四', '王五']);
+    assert.deepEqual(filterAvailableCustomerCandidates(candidates, multi, 1), ['张三', '李四', '王五']);
+  });
+
+  test('ManagedTaskEditor multi-customer mode copies existing task pool, decouples new products, strips server image paths, and builds atomic batch drafts', () => {
+    const alloc = makeAllocator(900);
+    const localFile = makePngFile(77);
+    const primaryProduct = {
+      itemName: '新刊画集',
+      referencePrice: '1500',
+      maxPrice: '2000',
+      quantity: '2',
+      productImages: ['existing/server/path.webp', localFile] as (string | File)[],
+      productImagesHd: false,
+    };
+    const initialAppended: ManagedAppendedProduct[] = [];
+    const baseState = buildManagedTaskMultiCustomerState({
+      primaryCustomerName: '张三',
+      primaryPriority: 'high',
+      primaryOrderNote: '张三私有备注',
+      primaryProduct,
+      appended: initialAppended,
+      extraCustomers: [],
+      focusedCustomerId: PRIMARY_CUSTOMER_SLOT_ID,
+    });
+
+    // Click + to add Customer 2 -> copies Product 0 quantity (2) and priority ('high'), clears orderNote & cap
+    const added1 = appendManagedExtraCustomer(baseState, alloc);
+    assert.equal(added1.extraCustomers.length, 1);
+    const c2Id = added1.focusedCustomerId;
+    const c2 = added1.extraCustomers[0]!;
+    assert.equal(c2.priority, 'high');
+    assert.equal(c2.orderNote, '');
+    assert.equal(c2.selections[PRIMARY_PRODUCT_ID]?.checked, true);
+    assert.equal(c2.selections[PRIMARY_PRODUCT_ID]?.quantity, '2');
+    assert.equal(c2.selections[PRIMARY_PRODUCT_ID]?.cap, '');
+
+    // Add a new shared product while focused on Customer 2 -> checked ONLY for Customer 2 (post-add decoupling)
+    const withNewProduct = appendManagedSharedProduct(initialAppended, added1.extraCustomers, c2Id, 1);
+    assert.equal(withNewProduct.appended[0]!.checkedForPrimary, false);
+    assert.equal(withNewProduct.extraCustomers[0]!.selections[1]?.checked, true);
+    withNewProduct.appended[0]!.itemName = '限定徽章';
+    withNewProduct.appended[0]!.referencePrice = '500';
+    withNewProduct.extraCustomers[0]!.customerName = '李四';
+
+    // Add Customer 3 from Customer 2 -> copies both Product 0 and appended Product 1
+    const state2 = buildManagedTaskMultiCustomerState({
+      primaryCustomerName: '张三',
+      primaryPriority: 'high',
+      primaryOrderNote: '张三私有备注',
+      primaryProduct,
+      appended: withNewProduct.appended,
+      extraCustomers: withNewProduct.extraCustomers,
+      focusedCustomerId: c2Id,
+    });
+    const added2 = appendManagedExtraCustomer(state2, alloc);
+    const c3 = added2.extraCustomers[1]!;
+    c3.customerName = '王五';
+    assert.equal(c3.selections[PRIMARY_PRODUCT_ID]?.checked, true);
+    assert.equal(c3.selections[1]?.checked, true);
+
+    // Exclude already-selected customers when focused on Customer 3
+    const state3 = buildManagedTaskMultiCustomerState({
+      primaryCustomerName: '张三',
+      primaryPriority: 'high',
+      primaryOrderNote: '张三私有备注',
+      primaryProduct,
+      appended: withNewProduct.appended,
+      extraCustomers: added2.extraCustomers,
+      focusedCustomerId: c3.id,
+    });
+    assert.deepEqual(
+      filterAvailableCustomerCandidates(['张三', '李四', '王五', '赵六'], state3.customers, c3.id),
+      ['王五', '赵六'],
+    );
+
+    // Build entry draft: 2 extra customers (primary had no checked appended item) -> atomic customers[2], strips server string path!
+    const draft = buildManagedTaskEntryDraft({
+      boothId: 'booth-1',
+      primaryCustomerName: '张三',
+      primaryPriority: 'high',
+      primaryProduct,
+      appended: withNewProduct.appended,
+      extraCustomers: added2.extraCustomers,
+      requireTaskProducts: true,
+      priorityMode: 'three_tier',
+    });
+    assert.ok(draft?.customers);
+    assert.equal(draft.customers.length, 2);
+    assert.equal(draft.customers[0]!.customerName, '李四');
+    assert.equal(draft.customers[0]!.items.length, 2);
+    assert.deepEqual(draft.customers[0]!.items[0]!.productImages, [localFile]);
+    assert.equal(draft.customers[1]!.customerName, '王五');
+    assert.deepEqual(draft.customers[1]!.items[0]!.productImages, [localFile]);
+
+    // Removing all extra customers cleans up extra-only unchecked appended products and returns to primary focus
+    const afterRemoveOne = removeManagedExtraCustomer(added2.extraCustomers, withNewProduct.appended, c3.id, c3.id);
+    assert.equal(afterRemoveOne.extraCustomers.length, 1);
+    assert.equal(afterRemoveOne.appended.length, 1);
+    const afterRemoveAll = removeManagedExtraCustomer(afterRemoveOne.extraCustomers, afterRemoveOne.appended, c2Id, c2Id);
+    assert.equal(afterRemoveAll.extraCustomers.length, 0);
+    assert.equal(afterRemoveAll.focusedCustomerId, PRIMARY_CUSTOMER_SLOT_ID);
+    assert.equal(afterRemoveAll.appended.length, 0);
+
+    assert.equal(managedTaskSubmitLabel(false, 0, 2), '添加 2 位客户');
+    assert.equal(managedTaskSubmitLabel(true, 0, 2), '保存并添加 2 位客户');
+  });
+
+  test('ManagedTaskEditor single productless extra customer synthesizes blank item and preserves orderNote through createTaskEntryWriter', async () => {
+    const f = createWriterFixture();
+    const noteImg = makePngFile(88);
+    const draft = buildManagedTaskEntryDraft({
+      boothId: f.boothId,
+      primaryCustomerName: '张三',
+      primaryPriority: 'normal',
+      primaryProduct: { itemName: '', referencePrice: '', maxPrice: '', quantity: '1', productImages: [] },
+      appended: [],
+      extraCustomers: [{
+        id: 2,
+        customerName: '李四',
+        priority: 'high',
+        orderNote: '纯摊位请帮忙看看现场限定',
+        orderPictures: [{ id: 1, file: noteImg }],
+        orderNoteImagesHd: false,
+        selections: { [PRIMARY_PRODUCT_ID]: { checked: false, quantity: '1', cap: '' } },
+      }],
+      requireTaskProducts: false,
+      priorityMode: 'three_tier',
+    });
+    assert.ok(draft);
+    assert.equal(draft.customers, undefined);
+    assert.equal(draft.items.length, 1);
+    assert.equal(draft.items[0]!.name, '');
+    assert.equal(draft.orderNote?.text, '纯摊位请帮忙看看现场限定');
+
+    const save = createTaskEntryWriter(f.scope);
+    const taskIds = await f.runWithMockFetch(() => save(draft, new AbortController().signal));
+    assert.equal(taskIds.length, 1);
+    assert.equal(f.getPutCount(), 1);
+    const cmd = f.rpcCalls[0]!.command as { items: Array<{ name: string; orderNote?: { text: string; images: string[] } }> };
+    assert.equal(cmd.items.length, 1);
+    assert.equal(cmd.items[0]!.name, '');
+    assert.equal(cmd.items[0]!.orderNote?.text, '纯摊位请帮忙看看现场限定');
+    assert.equal(cmd.items[0]!.orderNote?.images.length, 1);
   });
 });

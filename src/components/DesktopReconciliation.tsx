@@ -5,7 +5,7 @@ import {
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel } from '../lib/field-formal-settlement.ts';
 import {
-  desktopLedgerIsFrozen, desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue,
+  DEFAULT_DESKTOP_QUEUE_KIND, desktopLedgerIsFrozen, desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue,
   desktopLedgerPurchaseStatus, desktopLedgerStatus, desktopPurchaseStatusFilters, desktopPurchaseStatusLabel,
   desktopQueueKinds, type DesktopPurchaseStatusFilter, type DesktopQueueKind,
 } from '../lib/desktop-reconciliation.ts';
@@ -230,7 +230,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
   const [confirmFailed, setConfirmFailed] = useState<{ requestId: string; taskId: string } | null>(null);
   const handledFocusKey = useRef(0);
   const [query, setQuery] = useState('');
-  const [kind, setKind] = useState<DesktopQueueKind>('price');
+  const [kind, setKind] = useState<DesktopQueueKind>(DEFAULT_DESKTOP_QUEUE_KIND);
   const [purchaseStatus, setPurchaseStatus] = useState<DesktopPurchaseStatusFilter>('all');
   const [versionSelection, setVersionSelection] = useState<{ day: string | null; id: string | null }>();
   const [settlementOpen, setSettlementOpen] = useState(false);

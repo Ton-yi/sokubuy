@@ -8,6 +8,7 @@ export type MultiCustomerFocusBarProps = {
   disabled?: boolean;
   canAddMore: boolean;
   inSheet?: boolean;
+  unremovableCustomerId?: number;
   onSelectCustomer: (customerId: number) => void;
   onAddCustomer: () => void;
   onRemoveCustomer: (customerId: number) => void;
@@ -29,6 +30,7 @@ export function MultiCustomerFocusBar({
   disabled = false,
   canAddMore,
   inSheet = false,
+  unremovableCustomerId,
   onSelectCustomer,
   onAddCustomer,
   onRemoveCustomer,
@@ -117,16 +119,18 @@ export function MultiCustomerFocusBar({
                 </span>
                 <span className="mc-focus-tab__meta ui-num">{meta}</span>
               </button>
-              <button
-                type="button"
-                className="mc-focus-tab__remove"
-                aria-label={`移除 ${s.displayName}`}
-                title={`移除 ${s.displayName}`}
-                disabled={disabled}
-                onClick={() => onRemoveCustomer(s.customerId)}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
+              {s.customerId !== unremovableCustomerId && (
+                <button
+                  type="button"
+                  className="mc-focus-tab__remove"
+                  aria-label={`移除 ${s.displayName}`}
+                  title={`移除 ${s.displayName}`}
+                  disabled={disabled}
+                  onClick={() => onRemoveCustomer(s.customerId)}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
             </div>
           );
         })}
