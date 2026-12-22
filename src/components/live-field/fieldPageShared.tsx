@@ -27,6 +27,7 @@ import { boothRecordingRows, type BoothPurchaseEditorHandle } from '../FieldBoot
 import { useBoothProductEdits } from '../useBoothProductEdits.ts';
 import { initialBoothPurchaseInput, stepBoothProductQuantity } from '../../lib/field-booth-purchase-draft.ts';
 import { matchBoothReceiptProduct } from '../../lib/field-booth-purchase.ts';
+import { fieldTabLabels, useFieldMessages } from '../../i18n/field.ts';
 import { useFieldGesture } from '../useFieldGesture.ts';
 
 export type LiveFieldPageProps = {
@@ -135,14 +136,16 @@ export function NavigationButton({ tab, current, trigger, deferred, onSelect, on
   tab: FieldTab; current: boolean; trigger?: 'double' | 'hold'; deferred: boolean;
   onSelect: () => void; onDeferred: () => void; onHoldDeferred?: () => void; onNextMap?: () => void;
 }) {
-  const { icon: Icon, label } = nav[tab];
+  const { locale, t } = useFieldMessages();
+  const { icon: Icon } = nav[tab];
+  const label = fieldTabLabels(locale)[tab];
   const gestures = useFieldGesture({
     onSingle: onSelect,
     onDouble: onNextMap ?? (trigger === 'double' ? onDeferred : undefined),
     onHold: onHoldDeferred ?? (trigger === 'hold' ? onDeferred : undefined),
   });
-  return <button type="button" aria-current={current ? 'page' : undefined} title={onNextMap ? '双击切换地图模板' : undefined} {...gestures}>
-    <Icon size={21} /><span>{deferred && tab === 'tasks' ? '滞后' : label}</span>
+  return <button type="button" aria-current={current ? 'page' : undefined} title={onNextMap ? t('navDoubleTapNextMap') : undefined} {...gestures}>
+    <Icon size={21} /><span>{deferred && tab === 'tasks' ? t('navDeferred') : label}</span>
   </button>;
 }
 

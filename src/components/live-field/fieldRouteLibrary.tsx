@@ -10,6 +10,7 @@ import { duplicateFieldRouteDraft, resolveFieldRouteIntrinsicStyle, useFieldRout
 import { isAccountId } from '../../lib/team-members.ts';
 import { operationId } from '../../lib/id.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
+import { fieldFormatDayShort, getFieldTranslator } from '../../i18n/field.ts';
 import { type RouteVisit, type Sheet } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useBoothDirectory } from './boothDirectory.tsx';
@@ -31,7 +32,8 @@ export function useDayRoutes(
   model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'updates' | 'directory'>,
 ) {
   const { eventDays, eventDayHours, maps, activity, userId, mapsLoaded } = model.props;
-  const { markOpen, mapId, accessLost, teamId, eventId, setSheetStack } = model.session;
+  const { markOpen, mapId, accessLost, teamId, eventId, setSheetStack, locale } = model.session;
+  const t = getFieldTranslator(locale);
   const {
     routeVisitState, loadingRoute, routeDraftState, setLoadingRoute, setRouteVisit, setRouteStyleOpen,
     setRouteStyleNotice, setNotice, setRouteDraft, setEditingOriginalVisibility, setRouteError,
@@ -40,7 +42,7 @@ export function useDayRoutes(
   const { markHalls, chatBooths } = model.directory;
 
   const dayIndex = selectedDay ? eventDays?.indexOf(selectedDay) ?? -1 : -1;
-  const dayName = dayIndex >= 0 ? `第${dayIndex + 1}天` : undefined;
+  const dayName = dayIndex >= 0 ? fieldFormatDayShort(dayIndex, locale) : undefined;
   const dayHoursLabel = displayDayHours(eventDayHours?.find(hours => hours.date === selectedDay));
   const dayMaps = useMemo(() => selectedDay ? maps.filter(map => map.event_day === selectedDay) : maps, [selectedDay, maps]);
   const dayMarkHalls = useMemo(() => markHalls.filter(hall => hall.eventDay === selectedDay), [markHalls, selectedDay]);
@@ -85,7 +87,7 @@ export function useDayRoutes(
       setRouteVisit(current => current?.mode === 'live' && current.route.id === vanishedId ? undefined : current);
       setRouteStyleOpen(false);
       setRouteStyleNotice(undefined);
-      setNotice({ body: '当前路线已被其他成员删除或设为仅自己可见，已退出路线模式。' });
+      setNotice({ body: t('routeVanishedLive') });
     }
     if (routeDraftState?.id === vanishedId && !routeDraftState.isNew) {
       const detachedId = operationId();
@@ -96,12 +98,12 @@ export function useDayRoutes(
         ? { ...current, route: { ...current.route, id: detachedId, version: undefined } }
         : current);
       setEditingOriginalVisibility('shared');
-      setRouteError('原路线已被其他成员删除或设为仅自己可见；当前草稿已保留，点击「保存路线」可另存为新路线。');
+      setRouteError(t('routeVanishedDraftError'));
       if (!liveVanished) {
-        setNotice({ body: '原路线已被其他成员删除或设为仅自己可见，当前编辑内容可另存为新路线。' });
+        setNotice({ body: t('routeVanishedDraftNotice') });
       }
     }
-  }, [loadingRoute?.id, routeDraftState?.id, routeDraftState?.isNew, routeVisitState, userId]);
+  }, [loadingRoute?.id, routeDraftState?.id, routeDraftState?.isNew, routeVisitState, userId, t]);
   const handleCloudRouteAccessDenied = useCallback(() => {
     setSheetStack(stack => stack.map(entry => {
       if (entry.sheet.kind === 'booth' && entry.sheet.routeVisit) {
@@ -120,9 +122,9 @@ export function useDayRoutes(
     setRouteStyleNotice(undefined);
     setRouteError('');
     if (hadActiveRoute) {
-      setNotice({ body: '当前活动日的路线访问权限已变更，已退出路线模式。' });
+      setNotice({ body: t('routeAccessChanged') });
     }
-  }, [loadingRoute, routeDraftState, routeVisitState]);
+  }, [loadingRoute, routeDraftState, routeVisitState, t]);
   return {
     projectRef, dayMapIds, activeCloudRouteId, handleCloudRouteVanished, handleCloudRouteAccessDenied,
     cloudRoutesEnabled, localRouteLibrary, dayMaps, dayRows, markHallOptions, dayMarkHalls, dayName,
@@ -136,7 +138,8 @@ export function useRouteLibraryActions(
     'dayRoutes' | 'routeUpdates'>,
 ) {
   const { activity } = model.props;
-  const { mapId, dayWithoutMap, sheet, sheetStack, setSheetStack } = model.session;
+  const { mapId, dayWithoutMap, sheet, sheetStack, setSheetStack, locale } = model.session;
+  const t = getFieldTranslator(locale);
   const {
     routeDraftState, routeVisitState, loadingRoute, setNotice, setLoadingRoute, setRouteVisit,
     setRouteStyleOpen, setRouteStyleNotice, setRouteError, setEditingOriginalVisibility, setRouteDraft,
@@ -214,7 +217,7 @@ export function useRouteLibraryActions(
       }
       return entry;
     }));
-    setNotice({ body: '当前摊位已从共享路线移除，当前摊位详情已保留。' });
+    setNotice({ body: t('routeStopRemoved') });
   }, [routeVisit, sheetStack]);
   const routeGroups = useMemo(() => {
     const byMap = new Map<string, FieldBoothTodo[]>();
@@ -329,7 +332,7 @@ export function useRouteLibraryActions(
     selectFieldMap(id);
     setEditingOriginalVisibility(duplicated.visibility ?? 'shared');
     setRouteDraft(duplicated);
-    setNotice({ body: `已生成副本草稿「${duplicated.name}」，点击保存即可创建新路线。` });
+    setNotice({ body: t('routeDuplicatedNotice', { name: duplicated.name }) });
   }
 
   function changeRouteHall(id: string) {
@@ -348,7 +351,7 @@ export function useRouteLibraryActions(
 
   function addRouteStop(stop: FieldRouteStop) {
     if (routeDraft && routeDraft.stops.length >= 500) {
-      setRouteError('单条路线最多支持 500 个摊位。');
+      setRouteError(t('routeMaxStops'));
       return;
     }
     updateRouteDraft(current => current.mapId !== stop.mapId || current.stops.some(item => item.boothId === stop.boothId) || current.stops.length >= 500
@@ -357,21 +360,21 @@ export function useRouteLibraryActions(
 
   async function saveRouteDraft() {
     if (!routeDraft || cloudRoutes.saving) return;
-    if (!routeDraft.name.trim()) { setRouteError('请输入路线名。'); return; }
-    if (!routeDraft.stops.length) { setRouteError('至少追加一个摊位再保存。'); return; }
+    if (!routeDraft.name.trim()) { setRouteError(t('routeNameRequired')); return; }
+    if (!routeDraft.stops.length) { setRouteError(t('routeStopsRequired')); return; }
     if (routeDraft.stops.length > 500) {
-      setRouteError(`单条路线最多支持 500 个摊位，请先移除 ${routeDraft.stops.length - 500} 个摊位后再保存。`);
+      setRouteError(t('routeTooManyStops', { excess: routeDraft.stops.length - 500 }));
       return;
     }
     const desiredVisibility: 'shared' | 'private' = routeDraft.visibility ?? 'shared';
     if (routeDraft.isNew && !canManageRouteVisibility && desiredVisibility !== 'shared') {
       setRouteDraft(current => current ? { ...current, visibility: 'shared' } : current);
-      setRouteError('团队管理员已关闭私人路线权限，已切回「他人可见（共编）」；确认公开后请再次点击保存。');
+      setRouteError(t('routePrivateDisabled'));
       return;
     }
     if (!routeDraft.isNew && !canManageRouteVisibility && desiredVisibility !== editingOriginalVisibility) {
       setRouteDraft(current => current ? { ...current, visibility: editingOriginalVisibility } : current);
-      setRouteError('团队管理员已锁定路线可见性，已恢复原可见范围；请确认后重新保存。');
+      setRouteError(t('routeVisibilityLocked'));
       return;
     }
     const normalizedDraft: FieldRouteDraft = {
@@ -392,11 +395,11 @@ export function useRouteLibraryActions(
       setRouteDraft(undefined);
       setRouteVisit(undefined);
       setRouteError('');
-      setNotice({ body: normalizedDraft.isNew ? '路线已创建并同步' : '路线修改已保存' });
+      setNotice({ body: normalizedDraft.isNew ? t('routeCreatedNotice') : t('routeSavedNotice') });
       return;
     }
     if (!localRouteLibrary.save(normalizedDraft)) {
-      setRouteError('这条路线暂时无法保存在此设备。');
+      setRouteError(t('routeLocalSaveFailed'));
       return;
     }
     setRouteDraft(undefined);
@@ -406,7 +409,7 @@ export function useRouteLibraryActions(
 
   async function deleteEditingRoute() {
     if (!routeDraft || routeDraft.isNew || !canDeleteRoutes || cloudRoutes.saving) return;
-    const deletedName = routeDraft.name.trim() || '未命名路线';
+    const deletedName = routeDraft.name.trim() || t('routeUnnamed');
     if (useCloudRoutes) {
       const result = await cloudRoutes.deleteRoute(routeDraft.id, routeDraft.version);
       if (!mounted.current) return;
@@ -418,17 +421,17 @@ export function useRouteLibraryActions(
       setRouteDraft(undefined);
       setRouteVisit(undefined);
       setRouteError('');
-      setNotice({ body: `已删除路线「${deletedName}」` });
+      setNotice({ body: t('routeDeletedNotice', { name: deletedName }) });
       return;
     }
     if (!localRouteLibrary.remove(routeDraft.id)) {
-      setRouteError('这条路线暂时无法在此设备删除。');
+      setRouteError(t('routeLocalDeleteFailed'));
       return;
     }
     setRouteDraft(undefined);
     setRouteVisit(undefined);
     setRouteError('');
-    setNotice({ body: `已删除路线「${deletedName}」` });
+    setNotice({ body: t('routeDeletedNotice', { name: deletedName }) });
   }
   return {
     routeOwnsDetail, routeGroup, routeBoothCode, completeRouteTask, routeVisit, activeVisit, routeStop,

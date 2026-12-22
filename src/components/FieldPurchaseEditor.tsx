@@ -6,6 +6,7 @@ import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import { suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import type { FieldOperation, FieldTaskState } from '../lib/field-operations.ts';
 import type { PurchaseDraft, PurchaseDraftInput } from '../lib/field-purchase-recovery.ts';
+import { useFieldMessages } from '../i18n/field.ts';
 import { useAssigneeSelection } from './useAssigneeSelection.ts';
 import './field-task-assignment.css';
 
@@ -56,16 +57,17 @@ function PurchaseRecoveryStatus({ recovery, draft, storageFailed, busy }: {
   storageFailed: boolean;
   busy: boolean;
 }) {
+  const { t } = useFieldMessages();
   if (recovery?.pending) return <div className="field-notice" role="status">
-    {recovery.offline ? '购买记录已保存在此设备，联网后会自动同步。'
-      : busy ? '正在同步购买记录…'
-        : recovery.pendingError ? '购买记录已保存在此设备，稍后会自动重试。' : '购买记录即将同步…'}
+    {recovery.offline ? t('purchaseRecoveryOffline')
+      : busy ? t('purchaseRecoverySyncing')
+        : recovery.pendingError ? t('purchaseRecoveryRetryLater') : t('purchaseRecoverySoon')}
     {!busy && !recovery.offline && recovery.pendingError && <p>{recovery.pendingError}</p>}
-    {recovery.onRetry && !recovery.offline && !busy && <button type="button" onClick={recovery.onRetry}>重试同步</button>}
+    {recovery.onRetry && !recovery.offline && !busy && <button type="button" onClick={recovery.onRetry}>{t('purchaseRecoveryRetryBtn')}</button>}
   </div>;
-  if (storageFailed) return <p className="field-error" role="alert">最新输入暂时无法保存在此设备，请保持页面打开，联网后再提交。</p>;
+  if (storageFailed) return <p className="field-error" role="alert">{t('purchaseStorageFailed')}</p>;
   if (recovery?.rejected) return <p className="field-error" role="alert">{recovery.rejected}</p>;
-  return draft ? <p className="field-shared-empty" role="status">草稿已保存在此设备。</p> : null;
+  return draft ? <p className="field-shared-empty" role="status">{t('purchaseDraftSaved')}</p> : null;
 }
 
 export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy, preparingMark, confirmedVersion, recovery, onSave }: {
@@ -79,6 +81,7 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
   recovery?: PurchaseEditorRecovery;
   onSave: SavePurchase;
 }) {
+  const { t } = useFieldMessages();
   const actual = state.purchase;
   const { input, update, draft, storageFailed } = usePurchaseInput(() => ({
     version: state.version,
@@ -107,7 +110,7 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
     event.preventDefault();
     if (!canEdit || busy || pending || reviewNeeded) return;
     if (count === null || (price.trim() && unitPrice === null) || (unitPrice !== null && total === null)) {
-      setError('请填写有效的实际数量和日元单价。价格未知时可以留空。');
+      setError(t('purchaseValidationError'));
       return;
     }
     setError('');
@@ -119,25 +122,25 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
   return <form className="field-detail live-field-editor" onSubmit={submit} data-field-sheet-keyboard-first data-purchase-input-unsaved={storageFailed || undefined}>
     <fieldset disabled={!canEdit || pending || (busy && !preparingMark)}>
       <div className="field-entry-grid">
-        <label>实际数量<input inputMode="numeric" data-field-quantity value={quantity}
+        <label>{t('purchaseActualQty')}<input inputMode="numeric" data-field-quantity value={quantity}
           onChange={event => change({ quantity: event.target.value, cancelled: false })} required /></label>
-        <label>实际单价（日元）<div className="field-price"><span>¥</span><input inputMode="numeric" data-field-price
-          placeholder="可留空" value={price} onChange={event => change({ price: event.target.value })} /></div></label>
+        <label>{t('purchaseActualUnitPrice')}<div className="field-price"><span>¥</span><input inputMode="numeric" data-field-price
+          placeholder={t('purchasePricePlaceholder')} value={price} onChange={event => change({ price: event.target.value })} /></div></label>
       </div>
       {count === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
-        onChange={event => change({ cancelled: event.target.checked })} />取消这项购买</label>}
+        onChange={event => change({ cancelled: event.target.checked })} />{t('purchaseCancelItem')}</label>}
     </fieldset>
-    <div className="field-result-preview"><div><span>实际金额</span><strong>{count === null ? '—' : fieldMoney(total)}</strong></div></div>
+    <div className="field-result-preview"><div><span>{t('purchaseActualAmount')}</span><strong>{count === null ? '—' : fieldMoney(total)}</strong></div></div>
     <PurchaseRecoveryStatus recovery={recovery} draft={draft.current} storageFailed={storageFailed} busy={busy} />
     {!pending && reviewNeeded && <div className="field-notice" role="status">
-      当前共享结果为 {actual ? `${actual.quantity} · ${fieldMoney(actual.amountMinor)}` : '尚未记录'}。
+      {t('purchaseSharedResultNotice', { result: actual ? `${actual.quantity} · ${fieldMoney(actual.amountMinor)}` : t('purchaseNotRecorded') })}
       {canEdit && (!recovery?.rejected || recovery.onReview) && <button type="button" disabled={busy} onClick={() => {
         if (update({ ...input, version: state.version }, Boolean(recovery?.rejected))) recovery?.onReview?.();
-      }}>核对后保留我的输入</button>}
+      }}>{t('purchaseKeepMyInput')}</button>}
     </div>}
     {error && <p className="field-error" role="alert">{error}</p>}
     {canEdit && !pending && <button className="field-primary field-save-area" disabled={busy || reviewNeeded}>
-      {busy ? '正在保存…' : recovery?.offline ? '保存到待同步' : '保存现场记录'}
+      {busy ? t('purchaseSaving') : recovery?.offline ? t('purchaseSavePendingSync') : t('purchaseSaveRecord')}
     </button>}
   </form>;
 }
@@ -149,6 +152,7 @@ export function FieldPartialCompletion({ task, state, busy, recovery, onSave }: 
   recovery?: PurchaseEditorRecovery;
   onSave: SavePurchase;
 }) {
+  const { t } = useFieldMessages();
   const { input, update, draft, storageFailed } = usePurchaseInput(() => ({
     version: state.version, quantity: '', price: '', note: '', cancelled: false,
   }), recovery);
@@ -165,19 +169,19 @@ export function FieldPartialCompletion({ task, state, busy, recovery, onSave }: 
       unitPriceMinor: null, note: '', resultStatus: 'partial' }, draft.current);
   }
 
-  if (limit < 1) return <p className="field-notice">需求数量为 1。如果没买到，请记录为无货。</p>;
+  if (limit < 1) return <p className="field-notice">{t('partialQtyOneNotice')}</p>;
   return <form className="live-field-form" onSubmit={submit} data-purchase-input-unsaved={storageFailed || undefined}>
-    <label>实际买到的数量<input data-field-quantity inputMode="numeric" value={input.quantity}
+    <label>{t('partialActualQtyLabel')}<input data-field-quantity inputMode="numeric" value={input.quantity}
       onChange={event => update({ ...input, quantity: event.target.value })} disabled={busy || pending} required /></label>
-    <p className="field-shared-empty">数量可填 1 至 {limit}。单价留待补录。</p>
+    <p className="field-shared-empty">{t('partialQtyHint', { limit })}</p>
     <PurchaseRecoveryStatus recovery={recovery} draft={draft.current} storageFailed={storageFailed} busy={busy} />
-    {!pending && reviewNeeded && <div className="field-notice" role="status">请核对当前任务后继续录入。
+    {!pending && reviewNeeded && <div className="field-notice" role="status">{t('detailLocationUnavailable')}
       {state.executionStatus !== 'done' && (!recovery?.rejected || recovery.onReview) && <button type="button" disabled={busy} onClick={() => {
         if (update({ ...input, version: state.version }, Boolean(recovery?.rejected))) recovery?.onReview?.();
-      }}>核对后保留我的输入</button>}
+      }}>{t('purchaseKeepMyInput')}</button>}
     </div>}
     {!pending && <button type="submit" className="field-primary" disabled={busy || reviewNeeded || !actual || state.executionStatus === 'done'}>
-      {busy ? '正在保存…' : recovery?.offline ? '保存到待同步' : '少货并完成'}
+      {busy ? t('purchaseSaving') : recovery?.offline ? t('purchaseSavePendingSync') : t('partialCompleteBtn')}
     </button>}
   </form>;
 }
@@ -207,39 +211,40 @@ export function FieldTaskAssignment({ state, members, currentUserId, avatarUrls,
   busy: boolean;
   onSave: (command: Extract<FieldOperation, { type: 'assign' }>) => void;
 }) {
+  const { t } = useFieldMessages();
   const initial = state.assigneeIds ?? [];
   const { selected, changed, toggle, replace } = useAssigneeSelection(initial);
   const selfId = currentUserId && members.some(member => member.id === currentUserId) ? currentUserId : undefined;
   const onlySelf = selfId !== undefined && selected.size === 1 && selected.has(selfId);
   const offRoster = [...selected].filter(id => !members.some(member => member.id === id)).length;
   const hint = [
-    changed ? `${initial.length > 0 ? `原 ${initial.length} 人` : '原未指派'} · 待保存`
-      : members.length > 0 ? `当天成员 ${members.length} 人` : '',
-    offRoster > 0 ? `含 ${offRoster} 人不在当天名单` : '',
+    changed ? `${initial.length > 0 ? t('assignOrigCount', { count: initial.length }) : t('assignOrigUnassigned')} · ${t('assignPendingSave')}`
+      : members.length > 0 ? t('assignDayMembersCount', { count: members.length }) : '',
+    offRoster > 0 ? t('assignOffRosterCount', { count: offRoster }) : '',
   ].filter(Boolean).join(' · ');
-  const saveLabel = busy ? '正在保存…' : !changed ? '保存指派'
-    : selected.size > 0 ? `保存指派（${selected.size} 人）` : '保存指派（清空）';
+  const saveLabel = busy ? t('purchaseSaving') : !changed ? t('assignSaveBtn')
+    : selected.size > 0 ? t('assignSaveCountBtn', { count: selected.size }) : t('assignSaveClearBtn');
 
-  return <section className="field-assign-panel" aria-label="指派摊位" aria-busy={busy || undefined}>
+  return <section className="field-assign-panel" aria-label={t('assignPanelAria')} aria-busy={busy || undefined}>
     <header className="field-assign-head">
       <div className="field-assign-summary" aria-live="polite">
-        <strong>{selected.size > 0 ? `已选 ${selected.size} 人` : '未指派'}</strong>
+        <strong>{selected.size > 0 ? t('assignSelectedCount', { count: selected.size }) : t('assignUnassigned')}</strong>
         {hint && <small data-pending={changed || undefined}>{hint}</small>}
       </div>
       {(selfId || members.length > 0 || initial.length > 0 || selected.size > 0) && <div className="field-assign-quick-actions">
         {selfId && <button type="button" className="field-assign-quick" data-variant="self" data-active={onlySelf || undefined}
           disabled={busy || onlySelf} onClick={() => replace([selfId])}>
           {onlySelf ? <Check size={15} strokeWidth={2.75} aria-hidden="true" /> : <UserRoundCheck size={15} aria-hidden="true" />}
-          指派给自己
+          {t('assignToSelfBtn')}
         </button>}
         {(members.length > 0 || initial.length > 0 || selected.size > 0) && <button type="button" className="field-assign-quick" data-variant="clear"
           disabled={busy || selected.size === 0} onClick={() => replace([])}>
-          <Eraser size={15} aria-hidden="true" />清空指派
+          <Eraser size={15} aria-hidden="true" />{t('assignClearBtn')}
         </button>}
       </div>}
     </header>
     {members.length > 0
-      ? <ul className="field-assign-list" aria-label="当天成员">
+      ? <ul className="field-assign-list" aria-label={t('assignDayMembersAria')}>
         {members.map(member => {
           const checked = selected.has(member.id);
           const self = member.id === currentUserId;
@@ -250,14 +255,14 @@ export function FieldTaskAssignment({ state, members, currentUserId, avatarUrls,
               <FieldAssignAvatar name={member.name} url={member.avatarUrl ?? avatarUrls?.get(member.id)} />
               <span className="field-assign-member-label">
                 <span className="field-assign-member-name">{member.name}</span>
-                {self && <span className="field-assign-self">我</span>}
+                {self && <span className="field-assign-self">{t('assignSelfBadge')}</span>}
               </span>
               <span className="field-assign-check" aria-hidden="true"><Check size={15} strokeWidth={3} /></span>
             </label>
           </li>;
         })}
       </ul>
-      : <p className="field-assign-empty"><UsersRound size={18} aria-hidden="true" />暂时没有可选的当天成员。</p>}
+      : <p className="field-assign-empty"><UsersRound size={18} aria-hidden="true" />{t('assignEmptyMembers')}</p>}
     <button type="button" className="field-primary field-assign-save" disabled={busy || !changed} onClick={() =>
       onSave({ type: 'assign', taskId: state.taskId, version: state.version, assigneeIds: [...selected].sort() })}>
       {saveLabel}

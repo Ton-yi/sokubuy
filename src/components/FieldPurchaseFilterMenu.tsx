@@ -1,9 +1,15 @@
-import { deferralKindLabels, type FieldDeferralKind, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
+import type { FieldDeferralKind, FieldDeferralIcon } from '../lib/field-deferrals.ts';
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDownWideNarrow, ArrowUpDown, ArrowUpNarrowWide, Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, PenTool, Route, UserCheck, X } from 'lucide-react';
-import { purchaseFilters, type PurchaseFilter, type PurchaseStatusFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
+import { purchaseFilters, type PurchaseStatusFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
 import type { FieldTodoPrioritySort, FieldTodoSortRouteOption } from '../lib/field-todo-sort.ts';
 import { clearFieldPointerHeld, createFieldNavGestureGuard, subscribeFieldPointerHeld } from '../lib/field-nav-gesture-guard.ts';
+import {
+  fieldDeferralKindLabels,
+  fieldPrioritySortCopy,
+  fieldStatusChipLabels,
+  useFieldMessages,
+} from '../i18n/field.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
@@ -21,20 +27,6 @@ export type FieldPurchaseFilterSortProps = {
   onCyclePrioritySort?: () => void;
   /** Resets priority ordering to 'off' (used by 重置); falls back to cycling. */
   onClearPrioritySort?: () => void;
-};
-
-const prioritySortCopy: Record<FieldTodoPrioritySort, { value: string; sub?: string; aria: string }> = {
-  off: { value: '未启用', aria: '按优先级排序，未启用，点击切换为高到低' },
-  desc: {
-    value: '高 → 低',
-    sub: '必得／高优先排在前面，再点击切低 → 高',
-    aria: '按优先级排序，当前高到低，点击切换为低到高',
-  },
-  asc: {
-    value: '低 → 高',
-    sub: '低优先排在前面，再点击关闭',
-    aria: '按优先级排序，当前低到高，点击关闭',
-  },
 };
 
 function PrioritySortIcon({ mode }: { mode: FieldTodoPrioritySort }) {
@@ -65,15 +57,6 @@ export type FieldPurchaseFilterMenuProps = {
   children: (openMenu: () => void) => ReactNode;
 };
 
-const statusChipLabels: Record<PurchaseFilter, string> = {
-  all: '全部',
-  pending: '待处理',
-  purchased: '已买到',
-  partial: '少货',
-  unavailable: '无货',
-  cancelled: '已取消',
-};
-
 export default function FieldPurchaseFilterMenu({
   label,
   statusFilter,
@@ -86,6 +69,10 @@ export default function FieldPurchaseFilterMenu({
   onHold,
   children,
 }: FieldPurchaseFilterMenuProps) {
+  const { locale, t } = useFieldMessages();
+  const statusChipLabels = fieldStatusChipLabels(locale);
+  const prioritySortCopy = fieldPrioritySortCopy(locale);
+  const deferralLabels = fieldDeferralKindLabels(locale);
   const [open, setOpen] = useState(false);
   const [routePickerOpen, setRoutePickerOpen] = useState(false);
   const navGuard = useRef(createFieldNavGestureGuard());
@@ -113,12 +100,12 @@ export default function FieldPurchaseFilterMenu({
     + (sort?.activeRouteId ? 1 : 0);
   const hasActiveFilter = activeFilterCount > 0;
 
-  const dialogTitle = sort ? '筛选与排序' : label;
+  const dialogTitle = sort ? t('filterDialogTitle') : label;
   const dialogHint = isMultiDimension
-    ? (hasActiveFilter ? `已启用 ${activeFilterCount} 项 · 各维度可自由组合` : '各维度可自由组合')
+    ? (hasActiveFilter ? t('filterHintActive', { count: activeFilterCount }) : t('filterHintDefault'))
     : null;
   const deferredActive = deferred?.some(slot => slot.active) ?? false;
-  const triggerLabel = deferredActive ? `${dialogTitle}（正在查看滞后任务）` : dialogTitle;
+  const triggerLabel = deferredActive ? t('filterTriggerDeferredSuffix', { title: dialogTitle }) : dialogTitle;
 
   function closeMenu() {
     setOpen(false);
@@ -233,7 +220,7 @@ export default function FieldPurchaseFilterMenu({
       {open && (
         <FieldNavDialog
           className="live-field-task-nav__picker"
-          title={routePickerOpen ? '选择路线排序' : dialogTitle}
+          title={routePickerOpen ? t('filterRouteSortTitle') : dialogTitle}
           onDismiss={closeMenu}
         >
           {routePickerOpen && sort && hasRoutes ? (
@@ -242,17 +229,17 @@ export default function FieldPurchaseFilterMenu({
                 <button
                   type="button"
                   className="field-filter-dialog__back"
-                  aria-label="返回筛选与排序"
+                  aria-label={t('filterRouteSortBackAria')}
                   onClick={() => setRoutePickerOpen(false)}
                 >
                   <ChevronLeft size={17} aria-hidden="true" />
-                  <span>路线排序</span>
+                  <span>{t('filterRouteSort')}</span>
                 </button>
                 <div className="field-filter-dialog__actions">
                   <button
                     type="button"
                     className="field-filter-dialog__close"
-                    aria-label="关闭"
+                    aria-label={t('closeAction')}
                     onClick={closeMenu}
                   >
                     <X size={16} aria-hidden="true" />
@@ -260,7 +247,7 @@ export default function FieldPurchaseFilterMenu({
                 </div>
               </div>
 
-              <div className="field-filter-route-list" role="radiogroup" aria-label="选择排序路线">
+              <div className="field-filter-route-list" role="radiogroup" aria-label={t('filterRouteSortGroupAria')}>
                 <button
                   type="button"
                   role="radio"
@@ -272,8 +259,8 @@ export default function FieldPurchaseFilterMenu({
                   }}
                 >
                   <span className="field-filter-route-option__main">
-                    <span className="field-filter-route-option__name">不按路线排序</span>
-                    <span className="field-filter-route-option__sub">恢复默认展厅与摊位号顺序</span>
+                    <span className="field-filter-route-option__name">{t('filterRouteSortNone')}</span>
+                    <span className="field-filter-route-option__sub">{t('filterRouteSortNoneSub')}</span>
                   </span>
                   {sort.activeRouteId === null && (
                     <Check className="field-filter-route-option__check" size={16} aria-hidden="true" />
@@ -298,11 +285,11 @@ export default function FieldPurchaseFilterMenu({
                       <span className="field-filter-route-option__main">
                         <span className="field-filter-route-option__title-row">
                           <span className="field-filter-route-option__name">{route.name}</span>
-                          {isApplied && <span className="field-filter-badge">当前路线</span>}
+                          {isApplied && <span className="field-filter-badge">{t('filterRouteCurrentBadge')}</span>}
                         </span>
                       </span>
                       <span className="field-filter-route-option__meta">
-                        <span className="field-filter-route-option__count">{route.stopCount} 站</span>
+                        <span className="field-filter-route-option__count">{t('mapNavStopCount', { count: route.stopCount })}</span>
                         {selected && (
                           <Check className="field-filter-route-option__check" size={16} aria-hidden="true" />
                         )}
@@ -333,14 +320,18 @@ export default function FieldPurchaseFilterMenu({
                       className="field-filter-dialog__reset"
                       onClick={handleResetAll}
                     >
-                      重置
+                      {t('filterReset')}
                     </button>
                   )}
                   {deferred?.map(slot => {
                     const Icon = slot.icon === 'pen' ? PenTool : Clock;
                     return <button type="button" key={slot.kind} className="field-filter-deferred-entry"
                       data-deferral-kind={slot.kind} data-due={Boolean(slot.dueCount) || undefined} aria-pressed={slot.active}
-                      aria-label={deferralKindLabels[slot.kind] + '，共 ' + slot.count + ' 项，已到点 ' + (slot.dueCount ?? 0) + ' 项'}
+                      aria-label={t('filterDeferredSlotAria', {
+                        label: deferralLabels[slot.kind],
+                        count: slot.count,
+                        dueCount: slot.dueCount ?? 0,
+                      })}
                       onClick={() => { closeMenu(); slot.onToggle(); }}>
                       <Icon size={15} aria-hidden="true" /><span>{slot.count > 999 ? '999+' : slot.count}</span>
                     </button>;
@@ -348,7 +339,7 @@ export default function FieldPurchaseFilterMenu({
                   <button
                     type="button"
                     className="field-filter-dialog__close"
-                    aria-label="关闭"
+                    aria-label={t('closeAction')}
                     onClick={closeMenu}
                   >
                     <X size={16} aria-hidden="true" />
@@ -358,20 +349,20 @@ export default function FieldPurchaseFilterMenu({
 
               <div className="field-filter-section">
                 <div className="field-filter-section__head">
-                  <span className="field-filter-section__label">购买状态</span>
-                  <span className="field-filter-section__hint" aria-hidden="true">点选筛选 · 再点排除</span>
+                  <span className="field-filter-section__label">{t('filterStatusSection')}</span>
+                  <span className="field-filter-section__hint" aria-hidden="true">{t('filterStatusHint')}</span>
                 </div>
-                <div className="field-filter-status-grid" role="group" aria-label="购买状态">
+                <div className="field-filter-status-grid" role="group" aria-label={t('filterStatusSection')}>
                   {purchaseFilters.map(([value]) => {
                     const mode = value === 'all' ? (activeStatusCount === 0 ? 'include' : 'off') : statusFilter?.[value] ?? 'off';
-                    const label = statusChipLabels[value];
+                    const chipLabel = statusChipLabels[value];
                     const ariaLabel = value === 'all'
-                      ? label
+                      ? chipLabel
                       : mode === 'include'
-                        ? `${label}（已筛选，点击切换为排除）`
+                        ? t('filterStatusIncludedAria', { label: chipLabel })
                         : mode === 'exclude'
-                          ? `${label}（已排除，点击取消）`
-                          : label;
+                          ? t('filterStatusExcludedAria', { label: chipLabel })
+                          : chipLabel;
                     return (
                       <button
                         key={value}
@@ -383,7 +374,7 @@ export default function FieldPurchaseFilterMenu({
                         data-mode={mode}
                         onClick={() => value === 'all' ? onClearStatus() : onToggleStatus(value)}
                       >
-                        <span className="field-filter-chip__label">{label}</span>
+                        <span className="field-filter-chip__label">{chipLabel}</span>
                         {mode === 'include' && <Check className="field-filter-chip__check" size={13} aria-hidden="true" />}
                         {mode === 'exclude' && <Ban className="field-filter-chip__check field-filter-chip__check--exclude" size={13} aria-hidden="true" />}
                       </button>
@@ -394,7 +385,7 @@ export default function FieldPurchaseFilterMenu({
 
               {mine && (
                 <div className="field-filter-section field-filter-section--divided">
-                  <div className="field-filter-section__label">筛选范围</div>
+                  <div className="field-filter-section__label">{t('filterScopeSection')}</div>
                   <button
                     type="button"
                     role="switch"
@@ -405,7 +396,7 @@ export default function FieldPurchaseFilterMenu({
                     <span className="field-filter-row__lead">
                       <UserCheck className="field-filter-row__icon" size={15} aria-hidden="true" />
                       <span className="field-filter-row__text">
-                        <span className="field-filter-row__title">指派给我</span>
+                        <span className="field-filter-row__title">{t('filterAssignedToMe')}</span>
                       </span>
                     </span>
                     <span className="field-filter-switch" data-checked={mine.active || undefined} aria-hidden="true">
@@ -417,7 +408,7 @@ export default function FieldPurchaseFilterMenu({
 
               {sort && (
                 <div className="field-filter-section field-filter-section--divided">
-                  <div className="field-filter-section__label">排序方式</div>
+                  <div className="field-filter-section__label">{t('filterSortSection')}</div>
                   <div className="field-filter-rows">
                     <button
                       type="button"
@@ -428,9 +419,9 @@ export default function FieldPurchaseFilterMenu({
                     >
                       <span className="field-filter-row__lead">
                         <span className="field-filter-row__text">
-                          <span className="field-filter-row__title">区分完成与否</span>
+                          <span className="field-filter-row__title">{t('filterIncompleteFirst')}</span>
                           {sort.incompleteFirst && (
-                            <span className="field-filter-row__sub">未完成优先，已完成沉底</span>
+                            <span className="field-filter-row__sub">{t('filterIncompleteFirstSub')}</span>
                           )}
                         </span>
                       </span>
@@ -451,7 +442,7 @@ export default function FieldPurchaseFilterMenu({
                         <span className="field-filter-row__lead">
                           <PrioritySortIcon mode={prioritySort} />
                           <span className="field-filter-row__text">
-                            <span className="field-filter-row__title">按优先级排序</span>
+                            <span className="field-filter-row__title">{t('filterPrioritySort')}</span>
                             {prioritySortCopy[prioritySort].sub && (
                               <span key={prioritySort} className="field-filter-row__sub">{prioritySortCopy[prioritySort].sub}</span>
                             )}
@@ -478,14 +469,14 @@ export default function FieldPurchaseFilterMenu({
                           <Route className="field-filter-row__icon" size={15} aria-hidden="true" />
                           <span className="field-filter-row__text">
                             <span className="field-filter-row__title-line">
-                              <span className="field-filter-row__title">路线排序</span>
-                              {isFollowingAppliedRoute && <span className="field-filter-badge">当前路线</span>}
+                              <span className="field-filter-row__title">{t('filterRouteSort')}</span>
+                              {isFollowingAppliedRoute && <span className="field-filter-badge">{t('filterRouteCurrentBadge')}</span>}
                             </span>
                           </span>
                         </span>
                         <span className="field-filter-row__value" data-active={Boolean(activeRoute) || undefined}>
                           <span className="field-filter-row__value-text">
-                            {activeRoute ? activeRoute.name : '未启用'}
+                            {activeRoute ? activeRoute.name : t('filterPriorityOff')}
                           </span>
                           <ChevronRight size={15} aria-hidden="true" />
                         </span>

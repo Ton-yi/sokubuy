@@ -147,9 +147,15 @@ export function createScopedTranslator<C extends MessageCatalog>(
   baseZh: C,
   catalogs: Partial<Record<SupportedLocale, MessageOverrides<C>>>,
 ) {
+  const cache = new Map<SupportedLocale, (key: keyof C, params?: MessageParams) => string>();
   return (locale: SupportedLocale) => {
-    const overrides = locale === 'zh-CN' ? undefined : catalogs[locale];
-    return (key: keyof C, params?: MessageParams) => resolveMessage(baseZh, overrides, key, params);
+    let translator = cache.get(locale);
+    if (!translator) {
+      const overrides = locale === 'zh-CN' ? undefined : catalogs[locale];
+      translator = (key: keyof C, params?: MessageParams) => resolveMessage(baseZh, overrides, key, params);
+      cache.set(locale, translator);
+    }
+    return translator;
   };
 }
 

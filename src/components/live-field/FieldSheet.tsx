@@ -14,6 +14,7 @@ import { mapSheetExpandLabel } from '../fieldMapSheetDrag.ts';
 import { useFieldBackdropDismiss } from '../useFieldBackdropDismiss.ts';
 import { useFieldSheetDrag } from '../useFieldSheetDrag.ts';
 import { useFieldSheetEditorVisibility } from '../useFieldViewport.ts';
+import { useFieldMessages } from '../../i18n/field.ts';
 import '../field-page.css';
 
 export interface FieldActivity extends ActivityRehearsal {
@@ -43,13 +44,16 @@ type MapSheet = {
   onParkedChange?: (height: number | undefined) => void;
 };
 
-export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, headerAction, revealEditor = false, navigation, back, stacked = false }: {
+export function FieldSheet({ title, close, beforeClose, restoreTo, children, label, closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, headerAction, revealEditor = false, navigation, back, stacked = false }: {
   title: string; close: () => boolean | void; beforeClose?: () => boolean; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
   label?: string; closeLabel?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
   detailHeader?: FieldDetailHeaderOptions; headerAction?: ReactNode; revealEditor?: boolean; navigation?: RefObject<HTMLElement | null>;
   back?: { label?: string; onBack: () => void };
   stacked?: boolean;
 }) {
+  const { t } = useFieldMessages();
+  const resolvedLabel = label ?? t('sheetLabelBoothDetail');
+  const resolvedCloseLabel = closeLabel ?? t('sheetCloseAria', { label: resolvedLabel });
   const panel = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
@@ -312,18 +316,18 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
               else snap(activeLevel === 'high' ? 'middle' : activeLevel === 'middle' ? 'low' : 'closed');
             }}><span className="field-sheet-handle" /></button> : <div className="field-sheet-handle" />}
           {detailHeader ? <FieldDetailHeader {...detailHeader} anchorMenu={mapSheet?.level === 'low' || mapSheet?.level === 'middle'}
-            title={title} titleId={titleId} onClose={requestClose} closeLabel={closeLabel ?? ('关闭' + label)} />
+            title={title} titleId={titleId} onClose={requestClose} closeLabel={resolvedCloseLabel} />
             : <header data-has-back={back ? '' : undefined}>
               {back && <button type="button" data-no-swipe className="field-icon-button field-sheet-back"
-                aria-label={back.label ?? '返回上一级'} onClick={back.onBack}><ArrowLeft size={20} aria-hidden="true" /></button>}
-              <div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
+                aria-label={back.label ?? t('sheetBackAria')} onClick={back.onBack}><ArrowLeft size={20} aria-hidden="true" /></button>}
+              <div><small>{resolvedLabel} · {mapSheet && mapSheet.level !== 'high' ? t('sheetExpandUp') : t('sheetCollapseDown')}</small><h2 id={titleId}>{title}</h2></div>
               {headerAction ? (
                 <div className="field-sheet-head-actions" data-no-swipe>
                   {headerAction}
-                  <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={closeLabel ?? ('关闭' + label)}><X size={21} /></button>
+                  <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={resolvedCloseLabel}><X size={21} /></button>
                 </div>
               ) : (
-                <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={closeLabel ?? ('关闭' + label)}><X size={21} /></button>
+                <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={resolvedCloseLabel}><X size={21} /></button>
               )}
             </header>}
         </div>

@@ -11,6 +11,7 @@ import { toggleFieldSelection } from '../../lib/field-selection.ts';
 import { operationId } from '../../lib/id.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
 import { readBoothPurchaseDraft } from '../../lib/field-booth-purchase-draft.ts';
+import { getFieldTranslator } from '../../i18n/field.ts';
 import FieldDeferral from '../FieldDeferral.tsx';
 import { type PendingPhoto } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
@@ -35,8 +36,9 @@ export function useFieldPurchaseActions(
   const { client, userId } = model.props;
   const {
     eventId, setWriteError, sheet, setBusy, setPreparingMark, teamId, preferences, accessLost,
-    setPhotoRevision, setShowCombinedDemand, setSelected, armSelectionExit,
+    setPhotoRevision, setShowCombinedDemand, setSelected, armSelectionExit, locale,
   } = model.session;
+  const t = getFieldTranslator(locale);
   const { setLastTaskMark, setNotice, photoRequests, setFailedPhotos } = model.mapChat;
   const { write, retry, mounted, photoTask, camera } = model.viewportState;
   const { tasksById, states, pollerRef, canWrite } = model.updates;
@@ -55,12 +57,12 @@ export function useFieldPurchaseActions(
   async function save(command: FieldOperation, close = false, preparingEditor = false, draft?: PurchaseDraft) {
     if (write.current) return false;
     if ('taskId' in command && purchaseQueue.tasks.get(command.taskId)?.pending) {
-      setWriteError('这项任务已有一笔购买记录正在同步，请先查看原记录。');
+      setWriteError(t('errPurchaseAlreadySyncing'));
       return false;
     }
     const synced = 'taskId' in command ? syncedPurchases.get(command.taskId) : undefined;
     if ('taskId' in command && synced && BigInt(command.version) < BigInt(synced.version)) {
-      setWriteError('购买记录已同步，正在读取最新结果。');
+      setWriteError(t('errPurchaseAlreadySynced'));
       void refresh();
       return false;
     }
@@ -68,7 +70,7 @@ export function useFieldPurchaseActions(
     const id = retry.current?.key === key ? retry.current.id : operationId();
     if (command.type === 'record' && canSavePurchase(states.get(command.taskId))) {
       if (purchaseQueue.tasks.get(command.taskId)?.rejected) {
-        setWriteError('请先核对这项任务上次未同步的购买记录。');
+        setWriteError(t('errPurchaseCheckRejected'));
         return false;
       }
       try {
@@ -82,7 +84,7 @@ export function useFieldPurchaseActions(
         return true;
       } catch (cause) {
         if (!(cause instanceof FieldPurchaseStorageError) || !navigator.onLine) {
-          setWriteError(cause instanceof Error ? cause.message : '本机购买记录暂时无法保存。');
+          setWriteError(cause instanceof Error ? cause.message : t('errPurchaseLocalSaveFailed'));
           return false;
         }
         // Keep the existing online path available if local storage is blocked.
@@ -113,15 +115,15 @@ export function useFieldPurchaseActions(
       if (preparingEditor && command.type === 'mark') {
         if (sheet?.kind === 'task' && sheet.id === command.taskId) updateTopSheet(sheet, { ...sheet, confirmedVersion: receipt.taskVersion });
       }
-      setNotice({ body: command.type === 'assign' ? '指派已保存' : command.type === 'add' ? '已加入共享待办'
-        : command.type === 'finalize' ? '结算已确认' : command.type === 'mark' ? '任务标记已同步'
-          : '购买记录已同步',
+      setNotice({ body: command.type === 'assign' ? t('noticeAssignSaved') : command.type === 'add' ? t('noticeAddedToShared')
+        : command.type === 'finalize' ? t('noticeSettlementConfirmed') : command.type === 'mark' ? t('noticeTaskMarkSynced')
+          : t('noticePurchaseSynced'),
         signingTask: command.type === 'record' && command.quantity > 0 && preferences.deferral.enabled ? command.taskId : undefined });
       await refreshAfterMutation();
       return true;
     } catch (cause) {
       if (!request.signal.aborted && mounted.current) {
-        setWriteError(cause instanceof Error ? cause.message : '暂时无法保存，请重试。');
+        setWriteError(cause instanceof Error ? cause.message : t('errSaveFallback'));
         void refresh();
       }
       return false;
@@ -135,7 +137,7 @@ export function useFieldPurchaseActions(
   }
 
   function beginPhoto(id: string, options?: { directSwipe?: boolean }): boolean {
-    if (!canWrite) { setWriteError('当前账号或网络状态无法上传照片。'); return true; }
+    if (!canWrite) { setWriteError(t('photoUploadUnavailable')); return true; }
     photoTask.current = id;
     const triggered = triggerCameraInput(camera.current, {
       directSwipe: options?.directSwipe,
@@ -171,7 +173,7 @@ export function useFieldPurchaseActions(
       setPhotoRevision(previous => previous + 1);
     } catch (cause) {
       if (!request.signal.aborted && mounted.current) {
-        const reason = cause instanceof Error ? cause.message : '照片暂时无法上传。';
+        const reason = cause instanceof Error ? cause.message : t('photoUploadFailedFallback');
         setFailedPhotos(previous => [...previous, { photo, reason }]);
       }
     } finally { photoRequests.current.delete(photo.id); }
@@ -230,7 +232,8 @@ export function createDeferralPanel(
     'props' | 'session' | 'mapChat' | 'updates' | 'roster' | 'deferralUpdates' | 'sync' | 'draftReader'>,
 ) {
   const { maps, eventDayHours, userId } = model.props;
-  const { preferences, teamId, eventId, online } = model.session;
+  const { preferences, teamId, eventId, online, locale } = model.session;
+  const t = getFieldTranslator(locale);
   const { setReminders, setNotice } = model.mapChat;
   const { boothsById, states, boothQueue, pollerRef } = model.updates;
   const { members, venues } = model.roster;
@@ -279,7 +282,7 @@ export function createDeferralPanel(
         if (resolution === 'signed') await refresh();
         const taskIds = resolvedReminderTaskIds(resolution, membersOfBooth, slot.taskId ?? row.taskId);
         setReminders(queue => queue.filter(item => item.tab !== 'deferred' || (item.deferralKind ?? 'general') !== kind || !item.taskId || !taskIds.has(item.taskId)));
-        setNotice({ body: resolution === 'signed' ? '已完成摊位并结案滞后' : '已取消返摊提醒，任务留在待办' });
+        setNotice({ body: resolution === 'signed' ? t('noticeDeferralResolvedSigned') : t('noticeDeferralResolvedCancelled') });
       } : undefined} />;
   }
   return {

@@ -19,6 +19,7 @@ import { taskProductImages } from '../lib/field-task-images.ts';
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
+import { getFieldTranslator } from '../i18n/field.ts';
 import FieldMapViewport from './FieldMapViewport.tsx';
 import { FieldSheet } from './live-field/FieldSheet.tsx';
 import FieldSettingsPanel from './FieldSettingsPanel.tsx';
@@ -454,8 +455,9 @@ function createFieldSheetRenderer(
     sheetStack, preferences, mapId, online, setWriteError, visibleSheet, busy, navigation, batchBusy,
     settingsExitGuardRef, settleBusy, teamId, eventId, setPreferences, markCommands, settingsSubpage,
     setSettingsSubpage, setSelected, photoRevision, setBatchBusy, data, readError, dayWithoutMap,
-    preparingMark, setSettleBusy,
+    preparingMark, setSettleBusy, locale,
   } = model.session;
+  const t = getFieldTranslator(locale);
   const {
     activeBooth, setNotice, root, setActiveBooth, routeArrowStyle, setRouteArrowStyle, imagePreload,
     setLastTaskMark, commentImages,
@@ -594,7 +596,7 @@ function createFieldSheetRenderer(
       onRetry: purchaseQueue.retry,
       onReview: editable && taskRecovery?.rejected ? () => {
         try { purchaseQueue.journal.discardRejected(taskRecovery.rejected!); setWriteError(''); }
-        catch (cause) { setWriteError(cause instanceof Error ? cause.message : '暂时无法更新本机记录。'); }
+        catch (cause) { setWriteError(cause instanceof Error ? cause.message : t('syncUpdateLocalSimpleError')); }
       } : undefined,
     } : undefined;
     let header: FieldDetailHeaderOptions | undefined;
@@ -604,11 +606,11 @@ function createFieldSheetRenderer(
       const boothCircleName = members.find(row => row.boothName?.trim())?.boothName?.trim();
       const boothInfoUrl = members.map(row => resolveBoothInfoUrl(row)).find(Boolean) ?? null;
       const actions: FieldDetailHeaderOptions['actions'][number][] = [
-        { label: '分享到聊天', icon: Share2, onSelect: () => share(anchor, 'booth') },
+        { label: t('detailActionShareChat'), icon: Share2, onSelect: () => share(anchor, 'booth') },
       ];
       if (boothInfoUrl) {
-        actions.push({ label: '打开摊位链接', icon: ExternalLink, onSelect: () => {
-          if (!openBoothInfoUrl(boothInfoUrl)) setNotice({ body: '此摊位暂无资讯链接' });
+        actions.push({ label: t('detailActionOpenBoothLink'), icon: ExternalLink, onSelect: () => {
+          if (!openBoothInfoUrl(boothInfoUrl)) setNotice({ body: t('detailBoothNoInfoLink') });
         } });
       }
       if (compactMapDetail) {
@@ -628,29 +630,31 @@ function createFieldSheetRenderer(
           panel.scrollBy({ top: target.getBoundingClientRect().top - top - 6,
             behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
         });
-        actions.unshift({ label: '评论', icon: MessageCircle, onSelect: () => reveal('comments') });
+        actions.unshift({ label: t('detailActionComments'), icon: MessageCircle, onSelect: () => reveal('comments') });
         if (preferences.deferral.enabled && !previewDetail && deferrals.snapshot) {
-          actions.splice(1, 0, { label: '滞后', icon: Clock3, onSelect: () => reveal('deferral') });
+          actions.splice(1, 0, { label: t('detailActionDeferral'), icon: Clock3, onSelect: () => reveal('deferral') });
         }
       }
-      if (hidePurchaseSummary) actions.push({ label: '查看购买记录', icon: ClipboardList, onSelect: () => {
+      if (hidePurchaseSummary) actions.push({ label: t('detailActionViewPurchase'), icon: ClipboardList, onSelect: () => {
         updateTopSheet(detailSheet, { ...detailSheet, showPurchase: true });
         requestAnimationFrame(() => document.querySelector('.field-detail-sections .booth-purchase')?.scrollIntoView({ block: 'nearest' }));
       } });
-      if (anchor.boothIsMapped !== false && anchor.eventMapId) actions.push({ label: '地图定位', icon: MapPin, onSelect: target => locateTask(anchor, target) });
+      if (anchor.boothIsMapped !== false && anchor.eventMapId) actions.push({ label: t('detailActionLocateMap'), icon: MapPin, onSelect: target => locateTask(anchor, target) });
       if (canEdit) {
-        actions.push({ label: '编辑摊位与商品图', icon: Pencil, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'edit' }) },
-          { label: '拍照', icon: Camera, onSelect: () => beginPhoto(detailIds[0]) });
-        if (assignmentEnabled && canManageEvent) actions.push({ label: '指派', icon: Users, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'assign' }) });
+        actions.push({ label: t('detailActionEditBoothImages'), icon: Pencil, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'edit' }) },
+          { label: t('detailActionPhoto'), icon: Camera, onSelect: () => beginPhoto(detailIds[0]) });
+        if (assignmentEnabled && canManageEvent) actions.push({ label: t('detailActionAssign'), icon: Users, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'assign' }) });
         if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
-          actions.push({ label: '添加临时订单', icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' });} });
+          actions.push({ label: t('detailActionAddTempOrder'), icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' });} });
         }
         if (!compactMapDetail) {
           const quickRemove = inspectFieldBoothQuickRemove(members.map(row => states.get(row.taskId)));
           const viaTaskManagement = !quickRemove.allowed && (quickRemove.reason === 'transacted' || quickRemove.reason === 'pending_allocation');
+          const deleteCopy = locale === 'zh-CN'
+            ? { label: viaTaskManagement ? '删除该摊位（请到任务管理）' : '删除该摊位', confirmLabel: '确认删除' }
+            : { label: viaTaskManagement ? t('detailActionDeleteBoothViaTasks') : t('detailActionDeleteBooth'), confirmLabel: t('detailActionConfirmDelete') };
           actions.push({
-            label: viaTaskManagement ? '删除该摊位（请到任务管理）' : '删除该摊位',
-            confirmLabel: '确认删除',
+            ...deleteCopy,
             tone: 'danger',
             icon: Trash2,
             disabled: busy || !quickRemove.allowed,
@@ -673,7 +677,7 @@ function createFieldSheetRenderer(
         titleCircleName: boothCircleName,
         titleHref: boothInfoUrl,
         onOpenTitleLink: url => {
-          if (!openBoothInfoUrl(url)) setNotice({ body: '此摊位暂无资讯链接' });
+          if (!openBoothInfoUrl(url)) setNotice({ body: t('detailBoothNoInfoLink') });
         },
         onLocateBooth: canLocateOnMap ? () => locateDetailBooth(anchor) : undefined,
         actions };
@@ -695,19 +699,19 @@ function createFieldSheetRenderer(
           ? <span className="inline-flex" ref={guardSheetHeaderControls} data-no-swipe=""><FieldSettingsAppearanceTrigger /></span>
           : undefined}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
-      : sheet.kind === 'task' ? '任务详情'
+      : sheet.kind === 'task' ? t('sheetTitleTaskDetail')
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
-        : sheet.kind === 'mark' ? '标记'
-        : sheet.kind === 'booth-tools' ? sheet.view === 'edit' ? '编辑摊位与商品图' : sheet.view === 'product-images' ? '编辑商品图' : sheet.view === 'assign' ? '指派摊位' : '取消摊位任务'
-        : sheet.kind === 'legacy-purchase' ? '核对旧购买记录'
-        : sheet.kind === 'settings' ? '现场设置'
-        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
-          : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
-          : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图'
-          : sheet.kind === 'settle' ? (sheet.mode === 'single' ? '单条核对与补正' : sheet.mode === 'allocation' ? '待分配商品' : sheet.scope === 'event' ? '汇总结算' : selectedDay ? '当日结算' : '购买结算')
-          : '购买结算'}
+        : sheet.kind === 'mark' ? t('sheetTitleMark')
+        : sheet.kind === 'booth-tools' ? sheet.view === 'edit' ? t('sheetTitleEditBoothAndImages') : sheet.view === 'product-images' ? t('sheetTitleEditProductImages') : sheet.view === 'assign' ? t('sheetTitleAssignBooth') : t('sheetTitleCancelBoothTasks')
+        : sheet.kind === 'legacy-purchase' ? t('sheetTitleLegacyPurchase')
+        : sheet.kind === 'settings' ? t('sheetTitleSettings')
+        : sheet.kind === 'add' ? t('sheetTitleTempAdd') : sheet.kind === 'image' ? sheet.image === 'actual' ? t('sheetTitleActualPhotos') : t('sheetTitleProductImages')
+          : sheet.kind === 'log' ? t('sheetTitleActivityLog') : sheet.kind === 'status' ? t('sheetTitleFieldStatus') : sheet.kind === 'purchase-sync' ? syncLabel
+          : sheet.kind === 'location' ? sheet.mode === 'day' ? t('sheetTitleBatchDay') : sheet.mode === 'booth' ? t('sheetTitleEditBooth') : t('sheetTitleEditBoothAndImages')
+          : sheet.kind === 'settle' ? (sheet.mode === 'single' ? t('sheetTitleSingleReconcile') : sheet.mode === 'allocation' ? t('sheetTitlePendingAllocation') : sheet.scope === 'event' ? t('sheetTitleEventSettle') : selectedDay ? t('sheetTitleDaySettle') : t('sheetTitlePurchaseSettle'))
+          : t('sheetTitlePurchaseSettle')}
       beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeEntry(); }, 'close') ?? true : undefined}
-      close={() => (!fieldMarks.busy && !mapMarks.busy ? closeEntry() : false)} restoreTo={entry.opener} label="现场操作"
+      close={() => (!fieldMarks.busy && !mapMarks.busy ? closeEntry() : false)} restoreTo={entry.opener} label={t('sheetLabelOps')}
       mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: effectiveMapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
         productRows: detailGroup?.summary.products.length ?? 0,
         dragMode: preferences.map.sheetDragMode, parkedHeightRef: mapSheetParkedHeight,
@@ -722,44 +726,44 @@ function createFieldSheetRenderer(
         disabled={routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId)} onClick={() => {
           if (sheet.routePick) addRouteStop(sheet.routePick);
           closeEntry();
-        }}>{routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId) ? '已在路线中' : '追加到路线'}</button>}
+        }}>{routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId) ? t('detailInRouteAlready') : t('detailAddToRoute')}</button>}
       {sheet.kind === 'status' && <>
-        {!online && <p className="field-notice" role="status">网络已断开。已读取的任务仍可勾选完成、取消完成或记录购买结果，联网后会同步。</p>}
+        {!online && <p className="field-notice" role="status">{t('offlineStatusNotice')}</p>}
         {pageFeedback}
       </>}
-      {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label={syncLabel + '记录'}>
-        {failedCount > 0 && <p className="field-notice" role="status">记录已保存在此设备，可继续处理其他任务。</p>}
+      {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label={t('syncRecordAria', { label: syncLabel })}>
+        {failedCount > 0 && <p className="field-notice" role="status">{t('syncSavedOnDevice')}</p>}
         {completionEntries.length > 0 && <ul>{completionEntries.map(entry => {
           const group = boothsById.get(entry.groupId);
           return <li key={entry.id}>
-            <strong>{entry.rows[0].boothCode} · {entry.completed ? '标记完成' : '取消完成'}</strong>
-            <small>{entry.rejected ?? entry.error ?? (online ? '等待同步' : '待联网')}</small>
+            <strong>{entry.rows[0].boothCode} · {entry.completed ? t('syncMarkDone') : t('syncUndoDone')}</strong>
+            <small>{entry.rejected ?? entry.error ?? (online ? t('syncWaiting') : t('syncWaitingOnline'))}</small>
             {entry.rejected && <>
               {group && <button type="button" className="secondary" disabled={!canWrite || busy || batchBusy}
-                onClick={() => void setBoothCompletion(group, entry.completed, entry.id)}>按当前任务重新提交</button>}
+                onClick={() => void setBoothCompletion(group, entry.completed, entry.id)}>{t('syncResubmitCurrent')}</button>}
               <button type="button" className="text-button" onClick={() => void boothQueue.discardCompletion(entry.groupId, entry.id)
-                .catch(() => setWriteError('暂时无法更新本机记录，请重试。'))}>采用服务器状态</button>
+                .catch(() => setWriteError(t('syncUpdateLocalError')))}>{t('syncUseServerState')}</button>
             </>}
           </li>;
         })}</ul>}
         {boothEntries.length > 0 && <ul>{boothEntries.map(entry => <li key={entry.id}>
           <button className="text-button" onClick={() => openSheet({ kind: 'booth', code: entry.rows[0].boothCode, groupId: entry.groupId })}>{entry.rows[0].boothCode}</button>
-          <small>{entry.rejected ?? entry.error ?? (online ? '等待同步' : '待联网')}</small></li>)}</ul>}
+          <small>{entry.rejected ?? entry.error ?? (online ? t('syncWaiting') : t('syncWaitingOnline'))}</small></li>)}</ul>}
         {recoveryRows.length > 0 ? <ul>{recoveryRows.map(([taskId, item]) => {
           const row = rows.find(candidate => candidate.taskId === taskId);
           const draft = item.pending?.draft ?? item.draft;
-          const label = item.pending ? !online ? '待联网' : purchaseQueue.syncingTaskIds.has(taskId) ? '同步中'
-            : item.pending.error ? '待重试' : '等待发送' : item.rejected ? '需核对' : '草稿';
+          const label = item.pending ? !online ? t('syncWaitingOnline') : purchaseQueue.syncingTaskIds.has(taskId) ? t('syncInProgress')
+            : item.pending.error ? t('syncRetryNeeded') : t('syncWaitingSend') : item.rejected ? t('syncReviewNeeded') : t('syncDraft');
           return <li key={taskId}>
             {row ? <button type="button" className="text-button" onClick={() => openSheet({ kind: 'legacy-purchase', id: taskId })}>{row.boothCode} · {row.itemName}</button>
-              : <strong>购买记录</strong>}
+              : <strong>{t('syncPurchaseRecordFallback')}</strong>}
             <small>{label}</small>
-            {draft && <p>{row?.eventDay && `${row.eventDay} · `}数量 {draft.quantity || '—'} · 单价 {draft.price.trim() ? `¥${draft.price.trim()}` : '待补价'}</p>}
+            {draft && <p>{row?.eventDay && `${row.eventDay} · `}{t('syncDraftSummary', { quantity: draft.quantity || '—', price: draft.price.trim() ? `¥${draft.price.trim()}` : t('syncPricePending') })}</p>}
             {(item.pending?.error || item.rejected?.error) && <p>{item.pending?.error ?? item.rejected?.error}</p>}
             {draft?.note && <p>{draft.note}</p>}
           </li>;
-        })}</ul> : !allBoothEntries.length && <p className="field-shared-empty" role="status">暂无待同步记录。</p>}
-        {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { purchaseQueue.retry(); boothQueue.retry(); }}>立即同步</button>}
+        })}</ul> : !allBoothEntries.length && <p className="field-shared-empty" role="status">{t('syncEmpty')}</p>}
+        {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { purchaseQueue.retry(); boothQueue.retry(); }}>{t('syncNow')}</button>}
       </section>}
       {sheet.kind === 'settings' && <FieldSettingsPanel
         key={JSON.stringify([userId, teamId, eventId])}
@@ -785,7 +789,7 @@ function createFieldSheetRenderer(
             setLastTaskMark(previous => previous?.eventId === eventId && previous.mapId === mapId &&
               previous.code === focusedMarkBooth.code ? undefined : previous);
             closeEntry();
-          }}>取消我对 {focusedMarkBooth.code} 的标记</button>}
+          }}>{t('mapUnmarkMyBooth', { code: focusedMarkBooth.code })}</button>}
         <FieldTeamTools key={selectedDay ?? 'undated'} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={selectedDay} />
       </div>}
       {sheet.kind === 'log' && <FieldTaskActivityLog assignmentEnabled={assignmentEnabled} client={client} userId={userId} teamId={teamId} eventId={eventId}
@@ -803,10 +807,10 @@ function createFieldSheetRenderer(
           })()}
           onCancel={closeEntry} onSaved={type => {
             setSelected(null);
-            setNotice({ body: type === 'remove' ? '摊位已移出当前清单。' : '任务调整已保存。' });
+            setNotice({ body: type === 'remove' ? t('noticeBoothRemoved') : t('noticeTaskAdjustmentSaved') });
             finishBoothEdit(sheet, type === 'remove');
             void refreshAfterMutation();
-          }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
+          }} /> : <p className="field-notice" role="status">{t('detailLocationUnavailable')}</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
         {entryMapDetail && !hiddenDetailSections.includes('notes') && (effectiveMapSheetLevel === 'low' || effectiveMapSheetLevel === 'middle') && (
@@ -821,9 +825,9 @@ function createFieldSheetRenderer(
             onStepQuantity={canEditProducts && !detailAttempt && !busy && !batchBusy
               ? (key, delta) => stepInlineQuantity(detailGroup, key, delta) : undefined} />,
           purchase: <>
-            {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
-            {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
-            {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
+            {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>{t('detailCheckLegacyDraft')}</button>}
+            {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? t('detailAttemptRejectedPrefix', { reason: detailAttempt.rejected }) : t('detailAttemptSavedLocal')}</p>}
+            {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">{t('detailPendingAllocationNotice')}</p>}
             <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
               confirmTarget={showRouteSheetActions && routeVisit?.mode === 'live' ? routeConfirmTarget : null}
               getProductEdits={() => productEdits.forGroup(detailGroup, states)} hasPendingEdit={productEdits.hasPendingEdit}
@@ -849,7 +853,7 @@ function createFieldSheetRenderer(
                     if (routeOwnsEntrySheet && routeVisit?.mode === 'live') advanceRecordedVisit(routeVisit);
                     else closeEntry();
                   }
-                  setNotice({ body: '已记录摊位购买情况', signingTask: draft.outcome !== 'unavailable' && preferences.deferral.enabled ? detailIds[0] : undefined });
+                  setNotice({ body: t('noticeBoothPurchaseRecorded'), signingTask: draft.outcome !== 'unavailable' && preferences.deferral.enabled ? detailIds[0] : undefined });
                 }
                 return true;
               }} />
@@ -867,43 +871,43 @@ function createFieldSheetRenderer(
             {deferralPanel(detailGroup.task, true)}</FieldDeferralDisclosure>,
         }} />
       </FieldBoothDetailMedia>}
-      {sheet.kind === 'task' && !detailGroup && <p className="field-shared-empty">此摊位的任务暂时无法读取。</p>}
+      {sheet.kind === 'task' && !detailGroup && <p className="field-shared-empty">{t('detailTaskUnavailable')}</p>}
       {sheet.kind === 'booth' && !detailGroup && <div className="field-task-list">
-        <p className="field-shared-empty">{sheet.routeTarget && !routeBoothCode(sheet.routeTarget) ? '原摊位已不在这份地图。'
-          : data ? '此摊位没有共享需求。' : '正在读取共享需求…'}</p>
+        <p className="field-shared-empty">{sheet.routeTarget && !routeBoothCode(sheet.routeTarget) ? t('detailRouteBoothMissing')
+          : data ? t('detailBoothNoDemand') : t('detailBoothLoadingDemand')}</p>
         {!previewDetail && canWrite && !selectedDayFrozen && activity && (!sheet.routeTarget || routeBoothCode(sheet.routeTarget)) &&
           (!boothSheetEntry || boothSheetEntry.mapId === mapId) && <button className="secondary" onClick={() => {
           setActiveBooth({ mapId, code: sheet.code }); openSheet({ kind: 'add' });
-        }}>为此摊位添加临时订单</button>}
+        }}>{t('addTempOrderForBooth')}</button>}
       </div>}
       {sheet.kind === 'legacy-purchase' && task && taskState && (waitingForPurchaseRead
-        ? <p role="status">正在读取已同步的购买记录…</p>
+        ? <p role="status">{t('detailWaitingSyncedPurchase')}</p>
         : <FieldPurchaseEditor key={task.taskId} task={task} state={taskState} intent="detail" canEdit={purchaseEditable}
           busy={busy || purchaseSyncing} recovery={recovery} preparingMark={preparingMark}
           onSave={(command, draft) => void savePurchaseForRoute(command, draft)} />)}
       {sheet.kind === 'booth-tools' && toolGroup && <div className="live-field-form">
         {sheet.view === 'edit' && <>
-          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'location', mode: 'booth', ids: toolGroup.rows.map(row => row.taskId) })}>编辑整个摊位</button>
+          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'location', mode: 'booth', ids: toolGroup.rows.map(row => row.taskId) })}>{t('detailEditWholeBooth')}</button>
           {fieldBoothProductGroups(toolGroup.rows).map((product, _, products) => <button type="button" className="secondary" key={product.key}
             onClick={() => openSheet({ ...sheet, view: 'product-images', productKey: product.key })}>{product.name}{products.some(other => other.key !== product.key && other.name === product.name)
-              ? '（' + fieldMoney(product.unitPriceMinor) + '/' + product.unitLabel + '）' : ''} · 商品图</button>)}
+              ? '（' + fieldMoney(product.unitPriceMinor) + '/' + product.unitLabel + '）' : ''} · {t('sheetTitleProductImages')}</button>)}
         </>}
         {sheet.view === 'product-images' && fieldBoothProductGroups(toolGroup.rows).filter(product => product.key === sheet.productKey).map(product =>
           <FieldProductImageEditor key={product.key} scope={purchaseScope} product={product}
             boothVersions={Object.fromEntries(toolGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? '']))}
             disabled={!canWrite} onCancel={closeEntry}
-            onSaved={() => { void refreshAfterMutation(); finishBoothEdit(sheet); setNotice({ body: '商品图已保存' }); }} />)}
+            onSaved={() => { void refreshAfterMutation(); finishBoothEdit(sheet); setNotice({ body: t('noticeProductImagesSaved') }); }} />)}
         {assignmentEnabled && sheet.view === 'assign' && states.has(toolGroup.task.taskId) && <FieldTaskAssignment
           key={toolGroup.id} state={{ ...states.get(toolGroup.task.taskId)!, assigneeIds: [...new Set(toolGroup.rows.flatMap(row => states.get(row.taskId)?.assigneeIds ?? []))] }}
           members={assignmentMembers} currentUserId={userId} avatarUrls={assignmentAvatarUrls} busy={busy}
           onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
-        {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>确认取消 {toolGroup.task.boothCode} 尚未完成的任务</button>}
-        <button type="button" className="text-button" onClick={closeEntry}>返回摊位详情</button>
+        {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>{t('detailCancelIncompleteConfirm', { code: toolGroup.task.boothCode })}</button>}
+        <button type="button" className="text-button" onClick={closeEntry}>{t('detailBackToBooth')}</button>
       </div>}
       {sheet.kind === 'image' && task && sheet.image === 'actual' &&
         <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />}
       {sheet.kind === 'image' && task && sheet.image === 'product' &&
-        <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label="商品图" />}
+        <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label={t('sheetTitleProductImages')} />}
       {sheet.kind === 'add' && activity && <FieldTemporaryOrder
         aiBoothNoteEnabled={progress?.aiBoothNoteEnabled} requireTaskProducts={progress?.requireTaskProducts ?? true}
         key={userId}
@@ -960,7 +964,8 @@ function createFieldMapViewport(
     'routeLibrary' | 'routes' | 'chatActions' | 'mapActions' | 'teammatePresence'>,
 ) {
   const { activity, mapError, onRetryMap } = model.props;
-  const { dayWithoutMap, tab, preferences, busy, batchBusy, mapId } = model.session;
+  const { dayWithoutMap, tab, preferences, busy, batchBusy, mapId, locale } = model.session;
+  const t = getFieldTranslator(locale);
   const { mapSearch, activeBooth, mapFocus, mapResetRevision, setMapChromeHidden } = model.mapChat;
   const {
     mapControlsHidden, baseMapDetailOpen, mapAvailable, effectiveMapSheetLevel, mapSheetCoverHeight,
@@ -1007,7 +1012,7 @@ function createFieldMapViewport(
             requestCount={code => rowsByBooth.get(code)?.length ?? 0}
             requestLabel={(code, count) => {
               const booth = mapBoothEntry(code);
-              return [booth?.boothName, `${count} 项需求`].filter(Boolean).join('，');
+              return [booth?.boothName, t('mapBoothRequestCount', { count })].filter(Boolean).join('，');
             }}
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
@@ -1044,9 +1049,9 @@ function createFieldMapViewport(
             onBoothDouble={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.double, target)}
             onBoothHold={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.hold, target)} />
             : <div className="live-field-map-loading">
-              {dayWithoutMap ? <p role="status">这一天暂无可显示的地图。可从「待办」查看任务。</p>
-                : mapError ? <p role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>
-                  : <p role="status">正在读取地图…</p>}
+              {dayWithoutMap ? <p role="status">{t('mapDayWithoutMapNotice')}</p>
+                : mapError ? <p role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>{t('retryAction')}</button></p>
+                  : <p role="status">{t('mapLoadingText')}</p>}
             </div>;
   }
   return {
@@ -1096,17 +1101,18 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
   const draftReader = createBoothDraftReader(shared);
   const deferralPanelView = createDeferralPanel({ ...shared, draftReader });
   const boothActions = createBoothPurchaseActions({ ...shared, list, detailLocation, chatActions, mapActions, sharing, draftReader, deferralPanelView });
-  const { accessLost } = session;
+  const { accessLost, locale } = session;
+  const t = getFieldTranslator(locale);
   const { onBack } = props;
   const { refresh } = sync;
 
   if (accessLost) return <main className="main-content">
-    <section className="panel event-maps" aria-label="活动现场">
-      <h1>活动现场</h1>
-      <p role="alert">当前账号无法进入这场活动。</p>
+    <section className="panel event-maps" aria-label={t('eventLiveTitle')}>
+      <h1>{t('eventLiveTitle')}</h1>
+      <p role="alert">{t('accessLostMessage')}</p>
       <div className="map-draft-actions">
-        <button type="button" className="secondary" onClick={onBack}>返回活动工作区</button>
-        <button type="button" className="text-button" onClick={() => void refresh()}>重新读取权限</button>
+        <button type="button" className="secondary" onClick={onBack}>{t('accessLostBack')}</button>
+        <button type="button" className="text-button" onClick={() => void refresh()}>{t('accessLostRetry')}</button>
       </div>
     </section>
   </main>;

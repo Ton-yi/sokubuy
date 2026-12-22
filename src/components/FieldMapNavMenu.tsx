@@ -1,14 +1,20 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy, Map as MapIcon, Pencil, Plus, Route, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
-import { fieldEventDayLabel } from '../lib/field-event-menu.ts';
-import { formatLivePresenceAge, type LiveTeammateMapEntry } from '../lib/field-live-presence.ts';
+import type { LiveTeammateMapEntry } from '../lib/field-live-presence.ts';
 import {
   groupCurrentDayFieldMaps, type FieldMapProgressSummary, type FieldRouteProgressSummary,
 } from '../lib/field-menu-progress.ts';
 import type { FieldSavedRoute } from '../lib/field-route-library.ts';
 import { clearFieldPointerHeld, createFieldNavGestureGuard, subscribeFieldPointerHeld } from '../lib/field-nav-gesture-guard.ts';
 import { stackPresenceAvatars } from '../lib/field-teammate-presence.ts';
+import {
+  fieldFormatEventDayLabel,
+  fieldFormatMapProgressText,
+  fieldFormatPresenceAge,
+  fieldFormatRouteProgressText,
+  useFieldMessages,
+} from '../i18n/field.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
@@ -58,16 +64,15 @@ export type FieldMapNavMenuProps = {
   children: (openMenu: () => void, open: boolean) => ReactNode;
 };
 
-const TITLE = '选取地图与路线';
 /** At most four avatar slots; a larger group shows three avatars plus a `+N` chip. */
 const TEAMMATE_STACK_SLOTS = 4;
 /** Server renders (SSR checks) have no document to portal into, so the picker body renders inline there. */
 const CAN_PORTAL = typeof document !== 'undefined';
 
 /** Portals the picker as a navigation dialog in the browser; server renders keep the same body inline. */
-function PickerLayer({ onDismiss, children }: { onDismiss: () => void; children: ReactNode }) {
+function PickerLayer({ title, onDismiss, children }: { title: string; onDismiss: () => void; children: ReactNode }) {
   if (!CAN_PORTAL) return <>{children}</>;
-  return <FieldNavDialog className="live-field-task-nav__picker live-field-map-nav__picker" title={TITLE} onDismiss={onDismiss}>
+  return <FieldNavDialog className="live-field-task-nav__picker live-field-map-nav__picker" title={title} onDismiss={onDismiss}>
     {children}
   </FieldNavDialog>;
 }
@@ -85,8 +90,13 @@ function TeammateAvatar({ member }: { member: LiveTeammateMapEntry }) {
 function TeammateStackButton({ teammates, mapName, expanded, panelId, onToggle }: {
   teammates: readonly AgedTeammate[]; mapName: string; expanded: boolean; panelId: string; onToggle: () => void;
 }) {
+  const { t } = useFieldMessages();
   const stack = stackPresenceAvatars(teammates, TEAMMATE_STACK_SLOTS);
-  const label = `${mapName}：${stack.total} 名队友在此，${expanded ? '收起' : '展开'}队友位置`;
+  const label = t('mapNavTeammatesAria', {
+    mapName,
+    total: stack.total,
+    action: expanded ? t('mapNavTeammatesCollapse') : t('mapNavTeammatesExpand'),
+  });
   return <button type="button" className="field-map-nav-presence__stack"
     data-presence-overflow={stack.overflowCount > 0 ? stack.overflowCount : undefined}
     aria-expanded={expanded} aria-controls={panelId} aria-label={label} onClick={onToggle}>
@@ -101,13 +111,14 @@ function TeammateStackButton({ teammates, mapName, expanded, panelId, onToggle }
 function TeammateList({ id, teammates, mapName, hidden }: {
   id: string; teammates: readonly AgedTeammate[]; mapName: string; hidden: boolean;
 }) {
+  const { locale, t } = useFieldMessages();
   const ordered = [...teammates].sort((a, b) => a.secondsAgo - b.secondsAgo);
   return <div id={id} className="field-map-nav-presence__members" hidden={hidden}>
-    <ul aria-label={`${mapName} · 队友位置`}>{ordered.map(member => <li key={member.userId} className="field-map-nav-presence__member">
+    <ul aria-label={t('mapNavTeammatesListAria', { mapName })}>{ordered.map(member => <li key={member.userId} className="field-map-nav-presence__member">
       <TeammateAvatar member={member} />
       <span className="field-map-nav-presence__name">{member.displayName}</span>
-      <span className="field-map-nav-presence__booth">{member.boothCode ?? '当前展厅'}</span>
-      <span className="field-map-nav-presence__age">{formatLivePresenceAge(member.secondsAgo)}</span>
+      <span className="field-map-nav-presence__booth">{member.boothCode ?? t('mapNavCurrentHallFallback')}</span>
+      <span className="field-map-nav-presence__age">{fieldFormatPresenceAge(member.secondsAgo, locale)}</span>
     </li>)}</ul>
   </div>;
 }
@@ -122,6 +133,7 @@ export default function FieldMapNavMenu({
   mapProgress, routeProgress, routeError, onRouteRetry, onMapChange, onRouteSelect, onRouteAdd, onRouteEdit,
   onRouteDuplicate, onHold, onOpen, mapTeammates, nowMs, onPresenceRefresh, children,
 }: FieldMapNavMenuProps) {
+  const { locale, t } = useFieldMessages();
   const [open, setOpen] = useState(false);
   const [expandedMapId, setExpandedMapId] = useState<string | null>(null);
   const [pickerNowMs, setPickerNowMs] = useState(() => nowMs ?? Date.now());
@@ -157,7 +169,9 @@ export default function FieldMapNavMenu({
   }, [open, nowMs, mapTeammates]);
 
   const halls = useMemo(() => groupCurrentDayFieldMaps(maps, selectedDay), [maps, selectedDay]);
-  const dayLabel = fieldEventDayLabel(selectedDay, eventDays);
+  const title = t('mapNavTitle');
+  const defaultMapName = t('mapNavDefaultMapName');
+  const dayLabel = fieldFormatEventDayLabel(selectedDay, eventDays, locale);
   const routesByMap = useMemo(() => {
     const grouped = new Map<string, FieldSavedRoute[]>();
     for (const route of routes ?? []) {
@@ -171,10 +185,10 @@ export default function FieldMapNavMenu({
   const routeShown = Boolean(activeRoute || currentRouteId);
   const presenceNow = nowMs ?? pickerNowMs;
   const hint = activeRoute
-    ? `${activeRoute.practice ? '正在演练' : '正在执行'}路线 · ${activeRoute.name}`
+    ? t(activeRoute.practice ? 'mapNavHintPractice' : 'mapNavHintLive', { name: activeRoute.name })
     : current
-      ? `当前：${[current.hall?.name, current.name || '活动地图'].filter(Boolean).join(' · ')}`
-      : `${dayLabel} · 点选地图切换，点选路线开始导航`;
+      ? t('mapNavHintCurrent', { label: [current.hall?.name, current.name || defaultMapName].filter(Boolean).join(' · ') })
+      : t('mapNavHintDefault', { day: dayLabel });
 
   function closeMenu() {
     setOpen(false);
@@ -227,7 +241,7 @@ export default function FieldMapNavMenu({
   function routeOptions(mapId: string) {
     const mapRoutes = routesByMap.get(mapId);
     if (!onRouteSelect || !mapRoutes?.length) return null;
-    return <ul className="live-field-map-nav__routes" aria-label="已保存路线">{mapRoutes.map(route => {
+    return <ul className="live-field-map-nav__routes" aria-label={t('mapNavSavedRoutesAria')}>{mapRoutes.map(route => {
       const applied = route.id === currentRouteId && mapId === selectedMapId;
       const visibility = route.visibility ?? 'shared';
       const rp = routeProgress?.get(route.id);
@@ -237,17 +251,17 @@ export default function FieldMapNavMenu({
           onClick={() => { closeMenu(); onRouteSelect(route); }}>
           <Route size={15} aria-hidden="true" />
           <span className="live-field-map-nav__name">{route.name}</span>
-          <small className="live-field-map-nav__vis" data-visibility={visibility}>{visibility === 'private' ? '私人' : '共享'}</small>
-          <small className="live-field-map-nav__count" data-tone={rp?.tone}>{rp ? rp.progressText : `${route.stops.length} 站`}</small>
+          <small className="live-field-map-nav__vis" data-visibility={visibility}>{visibility === 'private' ? t('mapNavVisPrivate') : t('mapNavVisShared')}</small>
+          <small className="live-field-map-nav__count" data-tone={rp?.tone}>{rp ? fieldFormatRouteProgressText(rp, locale) : t('mapNavStopCount', { count: route.stops.length })}</small>
           {applied && <Check className="live-field-map-nav__check" size={16} aria-hidden="true" />}
         </button>
         {(onRouteDuplicate || onRouteEdit) && <span className="live-field-map-nav__route-actions">
-          {onRouteDuplicate && <button type="button" className="live-field-map-nav__icon" aria-label={`复制路线 ${route.name}`}
-            title="复制为新路线" disabled={disabled} onClick={() => { closeMenu(); onRouteDuplicate(route); }}>
+          {onRouteDuplicate && <button type="button" className="live-field-map-nav__icon" aria-label={t('mapNavCopyRouteAria', { name: route.name })}
+            title={t('mapNavCopyRouteTitle')} disabled={disabled} onClick={() => { closeMenu(); onRouteDuplicate(route); }}>
             <Copy size={15} aria-hidden="true" />
           </button>}
-          {onRouteEdit && <button type="button" className="live-field-map-nav__icon" aria-label={`编辑路线 ${route.name}`}
-            title="编辑路线" disabled={disabled} onClick={() => { closeMenu(); onRouteEdit(route); }}>
+          {onRouteEdit && <button type="button" className="live-field-map-nav__icon" aria-label={t('mapNavEditRouteAria', { name: route.name })}
+            title={t('mapNavEditRouteTitle')} disabled={disabled} onClick={() => { closeMenu(); onRouteEdit(route); }}>
             <Pencil size={15} aria-hidden="true" />
           </button>}
         </span>}
@@ -276,26 +290,26 @@ export default function FieldMapNavMenu({
   >
     {children(openMenu, open)}
     <span className="live-field-task-nav__filter" data-active={routeShown || undefined}>
-      <button type="button" className="live-field-task-nav__trigger" aria-label={TITLE} aria-haspopup="dialog" aria-expanded={open}
+      <button type="button" className="live-field-task-nav__trigger" aria-label={title} aria-haspopup="dialog" aria-expanded={open}
         {...triggerGestures}>
         <ChevronUp size={13} aria-hidden="true" />
         {routeShown && <span className="live-field-task-nav__dot" aria-hidden="true" />}
       </button>
     </span>
 
-    {open && <PickerLayer onDismiss={dismissFromDialog}>
+    {open && <PickerLayer title={title} onDismiss={dismissFromDialog}>
       <div className="field-filter-dialog field-filter-dialog--main live-field-map-nav">
         <div className="field-filter-dialog__head">
           <div className="field-filter-dialog__title-group">
-            <h2>{TITLE}</h2>
+            <h2>{title}</h2>
             <p className="field-filter-dialog__hint" data-active={routeShown || undefined} title={hint}>{hint}</p>
           </div>
           <div className="field-filter-dialog__actions">
             {onRouteAdd && <button type="button" className="field-filter-dialog__reset live-field-map-nav__add" disabled={disabled}
               onClick={() => { closeMenu(); onRouteAdd(); }}>
-              <Plus size={14} aria-hidden="true" />添加路线
+              <Plus size={14} aria-hidden="true" />{t('mapNavAddRoute')}
             </button>}
-            <button type="button" className="field-filter-dialog__close" aria-label="关闭" onClick={closeMenu}>
+            <button type="button" className="field-filter-dialog__close" aria-label={t('closeAction')} onClick={closeMenu}>
               <X size={16} aria-hidden="true" />
             </button>
           </div>
@@ -304,35 +318,35 @@ export default function FieldMapNavMenu({
         {activeRoute && <div className="live-field-map-nav__route-bar" data-practice={activeRoute.practice || undefined}>
           <span className="live-field-map-nav__route-bar-icon" aria-hidden="true"><Route size={16} /></span>
           <span className="live-field-map-nav__route-bar-text">
-            <small>{activeRoute.practice ? '正在演练' : '当前路线'}</small>
+            <small>{activeRoute.practice ? t('mapNavActivePractice') : t('mapNavActiveRoute')}</small>
             <strong>{activeRoute.name}</strong>
           </span>
           <button type="button" className="live-field-map-nav__stop" disabled={activeRoute.stopDisabled}
             onClick={() => { closeMenu(); activeRoute.onStop(); }}>
-            {activeRoute.practice ? '结束演练' : '结束路线'}
+            {activeRoute.practice ? t('mapNavStopPractice') : t('mapNavStopRoute')}
           </button>
         </div>}
 
         {routeError && <p className="live-field-map-nav__error" role="alert">
           <span>{routeError}</span>
-          {onRouteRetry && <button type="button" className="text-button" disabled={disabled} onClick={onRouteRetry}>重试</button>}
+          {onRouteRetry && <button type="button" className="text-button" disabled={disabled} onClick={onRouteRetry}>{t('retryAction')}</button>}
         </p>}
 
         {halls.length ? <section className="live-field-map-nav__day" aria-label={dayLabel}>
           <h3 className="field-filter-section__label">{dayLabel}</h3>
           {halls.map(group => <div key={group.key} className="live-field-map-nav__hall">
-            <h4>{group.name}{group.venueName && <small>{group.venueName}</small>}</h4>
+            <h4>{group.key === '' && group.name === '未指定展厅' ? t('hallUndated') : group.name}{group.venueName && <small>{group.venueName}</small>}</h4>
             <ul className="live-field-map-nav__list">{group.maps.map((map, index) => {
               const currentMap = map.id === selectedMapId && !currentRouteId;
               const mp = mapProgress?.get(map.id);
-              const mapName = map.name || '活动地图';
+              const mapName = map.name || defaultMapName;
               const option = <button type="button" className="live-field-map-nav__option" aria-current={currentMap ? 'true' : undefined}
                 disabled={disabled} onClick={() => { closeMenu(); if (!currentMap) onMapChange(map.id); }}>
                 <MapIcon size={16} aria-hidden="true" />
                 <span className="live-field-map-nav__name">{mapName}</span>
                 {group.maps.some(candidate => candidate.id !== map.id && candidate.name === map.name)
                   && <small className="live-field-map-nav__count">#{index + 1}</small>}
-                {mp && <small className="live-field-map-nav__progress" data-tone={mp.tone}>{mp.progressText}</small>}
+                {mp && <small className="live-field-map-nav__progress" data-tone={mp.tone}>{fieldFormatMapProgressText(mp, locale)}</small>}
                 {currentMap && <Check className="live-field-map-nav__check" size={16} aria-hidden="true" />}
               </button>;
               const members = mapTeammates?.get(map.id);
@@ -353,7 +367,7 @@ export default function FieldMapNavMenu({
             })}</ul>
           </div>)}
         </section> : <p className="live-field-map-nav__empty" role="status">
-          {maps.length ? '当前日期暂无已发布地图，可在左上角活动信息中切换日期。' : '当前活动暂无可切换的地图。'}
+          {maps.length ? t('mapNavEmptyDay') : t('mapNavEmptyEvent')}
         </p>}
       </div>
     </PickerLayer>}

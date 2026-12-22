@@ -6,6 +6,7 @@ import { moveFieldChromeScroll } from '../../lib/field-chrome.ts';
 import { fieldMarkLabel } from '../../lib/field-marks.ts';
 import { cyclePurchaseStatusFilter, purchaseStatusFilterSummary } from '../../lib/field-task-search.ts';
 import { cycleFieldTodoPrioritySort } from '../../lib/field-todo-sort.ts';
+import { fieldTabLabels, getFieldTranslator } from '../../i18n/field.ts';
 import { FieldMapHeaderSearch, FieldMapSearchBar, FieldMapSearchResults } from '../FieldMapSearch.tsx';
 import FieldTodoRows from '../FieldTodoRows.tsx';
 import { MobileReconciliationPanel } from '../FieldSettlementReview.tsx';
@@ -18,7 +19,7 @@ import FieldMentionToast from '../FieldMentionToast.tsx';
 import FieldRouteEditor from '../FieldRouteEditor.tsx';
 import FieldRouteArrowSettings from '../FieldRouteArrowSettings.tsx';
 import FieldEdgePullIndicator, { FieldListEdgePull } from '../FieldEdgePullIndicator.tsx';
-import { nav, tokyoDeferralTime, fieldEditableTarget, NavigationButton } from './fieldPageShared.tsx';
+import { tokyoDeferralTime, fieldEditableTarget, NavigationButton } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldMapChatState, useFieldSessionState, useFieldViewportState } from './fieldPageState.tsx';
 import type { createFieldMenus } from './fieldMenus.tsx';
@@ -70,8 +71,10 @@ export function renderFieldWorkspace(
     setWriteError, readError, dayWithoutMap, comparisonFilters, setComparisonShareTarget, mapId, navigation,
     batchBusy, purchaseFilter, setPurchaseFilter, assignedToMe, setAssignedToMe, todoIncompleteFirst,
     setTodoIncompleteFirst, todoPrioritySort, setTodoPrioritySort, setTodoRouteSort, comparisonShareTarget, appearanceTheme, settingsOpen,
-    guardSettingsExit, accessLost,
+    guardSettingsExit, accessLost, locale,
   } = model.session;
+  const t = getFieldTranslator(locale);
+  const tabLabels = fieldTabLabels(locale);
   const {
     root, routeStyleOpen, viewportBounds, eventMenuOpen, routeStyleNotice, mapSearch, mapQuery,
     setEventMenuOpen, setMapSearch, setMapQuery, loadingRoute, routeSearchTarget, routeFooterTarget,
@@ -169,10 +172,10 @@ export function renderFieldWorkspace(
         {listPanel && topbar}
         {listPanel && <FieldEdgePullIndicator edge="top" />}
         {tab !== 'map' && (tab === 'chat' ? pageStatus && <button type="button" className="live-field-status-bar" title={pageStatus}
-          onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · 查看详情</button>
+          onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · {t('statusViewDetails')}</button>
           : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>)}
         {tab !== 'map' && (queueHasAttention || (tab === 'tasks' && (recoveryRows.length > 0 || boothEntries.length > 0))) && purchaseSyncButton}
-        <section className="live-field-map-panel" aria-label="活动地图" hidden={tab !== 'map'}>
+        <section className="live-field-map-panel" aria-label={t('panelMapAria')} hidden={tab !== 'map'}>
           {renderMapViewport()}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
             <FieldMapHeaderSearch mapSearch={mapSearch}>{(mapSearchExpanded, setMapSearchExpanded) =>
@@ -203,7 +206,7 @@ export function renderFieldWorkspace(
               <div className="live-field-map-header-actions" inert={!routeDisplayed && mapSearch && mapSearchExpanded || undefined}
                 aria-hidden={!routeDisplayed && mapSearch && mapSearchExpanded || undefined}>
                 {!eventMenuOpen && !routeDraft && routeVisit?.mode !== 'practice' && !!markHallOptions.length &&
-                  <button type="button" className="field-icon-button" aria-label="标记" title="标记"
+                  <button type="button" className="field-icon-button" aria-label={t('mapMarkButtonAria')} title={t('mapMarkButtonAria')}
                     onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={20} aria-hidden="true" /></button>}
                 {settingsTrigger}
               </div>
@@ -213,28 +216,28 @@ export function renderFieldWorkspace(
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? syncLabel : pageStatus}</span></button>}
               {!routeVisit && (loadingRoute ? <div className="live-field-route-preview-actions">
-                <span role="status">正在准备路线…</span><button type="button" className="text-button" onClick={stopRoute}>取消</button>
+                <span role="status">{t('routePreparing')}</span><button type="button" className="text-button" onClick={stopRoute}>{t('cancelAction')}</button>
               </div> : routeDraft ? <div className="live-field-route-preview-actions">
-                <span>{routeDraft.stops.length} 站</span>
-                <button type="button" className="secondary" onClick={() => chooseTab('tasks')}>编辑顺序</button>
+                <span>{t('mapNavStopCount', { count: routeDraft.stops.length })}</span>
+                <button type="button" className="secondary" onClick={() => chooseTab('tasks')}>{t('routeEditOrder')}</button>
                 <button type="button" className="primary" disabled={!routeDraft.stops.length || activity?.map.id !== routeDraft.mapId}
-                  onClick={() => startRoute(routeDraft, 'practice')}>演练</button>
+                  onClick={() => startRoute(routeDraft, 'practice')}>{t('routePracticeBtn')}</button>
               </div> : null)}
-              {activity && mapError && <p className="field-error" role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>}
-              {activity && !mapError && backgroundError && <p className="field-background-note" role="status">{backgroundError} {onRetryBackground && <button type="button" className="text-button" onClick={onRetryBackground}>重试底图</button>}</p>}
-              {activity && !mapError && !backgroundError && backgroundLoading && <p className="field-background-note" role="status">正在加载底图…</p>}
+              {activity && mapError && <p className="field-error" role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>{t('retryAction')}</button></p>}
+              {activity && !mapError && backgroundError && <p className="field-background-note" role="status">{backgroundError} {onRetryBackground && <button type="button" className="text-button" onClick={onRetryBackground}>{t('mapBackgroundRetry')}</button>}</p>}
+              {activity && !mapError && !backgroundError && backgroundLoading && <p className="field-background-note" role="status">{t('mapBackgroundLoading')}</p>}
             </div>}
           </div>
           {tab === 'map' && mapSearch && <FieldMapSearchResults groups={mapGroups} emptyBooths={mapEmptyBooths} query={mapQuery}
             renderCard={group => card(group, true)} boothForGroup={boothForMapSearchGroup}
             filterContext={mapSearchFilterContext} hasRoute={mapSearchHasRoute}
             onOpenEmpty={openMapBooth} onClose={closeMapSearch}>
-            {selected && <div className="live-field-list-tools"><span>已选 {selectedBoothCount} 个摊位 · {selected.size} 项需求</span>
-              <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>}
+            {selected && <div className="live-field-list-tools"><span>{t('multiSelectSummary', { booths: selectedBoothCount, tasks: selected.size })}</span>
+              <button type="button" className="text-button" onClick={endSelection}>{t('multiSelectEnd')}</button></div>}
             {combinedDemand()}
           </FieldMapSearchResults>}
         </section>
-        <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={routeDraft ? '编辑路线' : inDeferred ? '滞后任务' : '待办任务'}>
+        <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={routeDraft ? t('panelEditRouteAria') : inDeferred ? t('panelDeferredAria') : t('panelTasksAria')}>
           {routeDraft ? <FieldRouteEditor draft={routeDraft} maps={dayMaps} groups={routeGroups.byMap.get(routeDraft.mapId) ?? []}
             scope={{ client, teamId, eventId, userId }} priorityMode={priorityMode} resolveBooth={resolveRouteBooth} searchTarget={routeSearchTarget} footerTarget={routeFooterTarget}
             onName={name => updateRouteDraft(current => ({ ...current, name }))} onMapChange={changeRouteHall}
@@ -254,24 +257,24 @@ export function renderFieldWorkspace(
             onTogglePersonalStyle={usePersonalStyle => updateRouteDraft(current => ({ ...current, usePersonalStyle }))}
             onDuplicate={!routeDraft.isNew ? () => duplicateRoute(routeDraft) : undefined}
             onDelete={!routeDraft.isNew && canDeleteRoutes ? () => void deleteEditingRoute() : undefined}
-            error={routeError || (!useCloudRoutes && localRouteLibrary.storageFailed ? '此设备暂时无法读取路线存储。' : undefined)} /> : <>
+            error={routeError || (!useCloudRoutes && localRouteLibrary.storageFailed ? t('routeStorageUnavailable') : undefined)} /> : <>
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
           {commentSearchError}
-          {selected && <div className="live-field-list-tools"><span>已选 {selectedBoothCount} 个摊位 · {selected.size} 项需求</span>
+          {selected && <div className="live-field-list-tools"><span>{t('multiSelectSummary', { booths: selectedBoothCount, tasks: selected.size })}</span>
             {!inDeferred && eventDays && eventDays.length > 1 && <button type="button" className="secondary"
               disabled={busy || !canWrite || !selected.size || [...selected].some(id => states.get(id)?.settlementFrozen
                 || states.get(id)?.settlementLocationLocked || !dayRows.some(row => row.taskId === id))}
-              onClick={event => openSheet({ kind: 'location', ids: [...selected], mode: 'day' }, event.currentTarget)}>批量改日</button>}
-            <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>}
+              onClick={event => openSheet({ kind: 'location', ids: [...selected], mode: 'day' }, event.currentTarget)}>{t('multiSelectBatchDay')}</button>}
+            <button type="button" className="text-button" onClick={endSelection}>{t('multiSelectEnd')}</button></div>}
           {combinedDemand()}
           <div className="field-list-motion" data-list-content="tasks">
           {todoFocus && !todoFocusId && <div className="live-field-booth-empty-focus" ref={todoFocusTarget} tabIndex={-1}>
-            <p role="status">{data ? `摊位 ${todoFocus.code} 暂无共享任务。` : `正在读取摊位 ${todoFocus.code} 的任务…`}</p>
-            <button type="button" className="text-button" onClick={() => setFocusedTodoBooth(undefined)}>取消定位</button>
+            <p role="status">{data ? t('boothFocusEmpty', { code: todoFocus.code }) : t('boothFocusLoading', { code: todoFocus.code })}</p>
+            <button type="button" className="text-button" onClick={() => setFocusedTodoBooth(undefined)}>{t('boothFocusClear')}</button>
           </div>}
           <FieldTodoRows groups={visibleBooths} renderCard={card} focusedId={todoFocusId} focusTarget={todoFocusTarget} />
-          {shownReminders.length > 0 && <section className="field-task-list live-field-reminders" aria-label="其他日期的返摊提醒">
-            <h3>其他日期的返摊提醒</h3>
+          {shownReminders.length > 0 && <section className="field-task-list live-field-reminders" aria-label={t('otherDayRemindersTitle')}>
+            <h3>{t('otherDayRemindersTitle')}</h3>
             {shownReminders.map(row => <article key={row.deferralId ?? row.taskId} data-field-reminder={row.taskId} className="field-difference-card">
               <strong>{row.boothCode} · {row.itemName}</strong>
               <span>{tokyoDeferralTime.format(new Date(row.dueAt))} · {row.audienceLabel}</span>
@@ -279,18 +282,18 @@ export function renderFieldWorkspace(
               {row.canEdit && row.boothId && <button className="text-button" disabled={!online} onClick={() => {
                 void deferrals.resolveBooth({ taskId: row.taskId, eventBoothId: row.boothId!, eventDay: row.eventDay }, 'cancelled', row.revision, undefined, row.deferralKind)
                   .then(() => pollerRef.current?.recordLocalMutation())
-                  .catch(cause => setWriteError(cause instanceof Error ? cause.message : '暂时无法取消返摊。'));
-              }}>取消返摊</button>}
+                  .catch(cause => setWriteError(cause instanceof Error ? cause.message : t('cancelRevisitError')));
+              }}>{t('cancelRevisitBtn')}</button>}
             </article>)}
           </section>}
-          {!visibleBooths.length && !shownReminders.length && !todoFocus && <p className="field-empty" role="status">{!data && !readError ? '正在读取共享任务…'
-            : commentSearch.loading ? '正在搜索评论…' : inDeferred && !searchTerms.length && purchaseFilterEmpty ? '没有滞后任务' : '没有符合条件的待办'}</p>}
+          {!visibleBooths.length && !shownReminders.length && !todoFocus && <p className="field-empty" role="status">{!data && !readError ? t('emptyLoadingTasks')
+            : commentSearch.loading ? t('emptySearchingComments') : inDeferred && !searchTerms.length && purchaseFilterEmpty ? t('emptyNoDeferred') : t('emptyNoMatchingTodos')}</p>}
           </div>
-          {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label="添加临时订单"
+          {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label={t('addTempOrderAria')}
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
           </>}
         </section>
-        <section hidden={tab !== 'differences'} className="field-differences" aria-label="购买对照">
+        <section hidden={tab !== 'differences'} className="field-differences" aria-label={t('panelDifferencesAria')}>
           <MobileReconciliationPanel
             active={tab === 'differences'}
             client={client}
@@ -332,7 +335,7 @@ export function renderFieldWorkspace(
           />
         </section>
         {listPanel && <FieldListEdgePull scroller={mainViewport} enabled={edgePullEnabled} onSearch={edgePullSearch} onRefresh={refresh} />}
-        <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
+        <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label={t('panelChatAria')}>
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
             eventDay={chatDay}
             activeHallId={dayWithoutMap ? null : (activeMap?.hall?.id ?? null)}
@@ -350,36 +353,24 @@ export function renderFieldWorkspace(
             onTaskOpen={(id, referenceKind) => openTask(id, undefined, referenceKind)} taskHref={(id, referenceKind) => {
               const row = tasksById.get(id);
               return row ? eventFieldHash({ teamId, eventId, mapId: row.eventMapId || mapId, taskId: id, taskReferenceKind: referenceKind }) : undefined;
-            }} active={tab === 'chat'} onMention={message => enqueueReminder({ id: message.id, body: message.body || '打开聊天查看消息',
+            }} active={tab === 'chat'} onMention={message => enqueueReminder({ id: message.id, body: message.body || t('chatMentionOpenFallback'),
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
       {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} hidden={coveredNavigation} />}
       {deferredReminder ? <div className="live-field-notice" role="status">
-        <button type="button" onClick={() => {
-          setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined);
-          showDeferred(false, deferredReminder.deferralKind ?? 'general');
-          dismissReminder(deferredReminder.id);
-        }}>{deferredReminder.body}</button>
-        <button type="button" className="text-button" onClick={() => dismissReminder(deferredReminder.id)}>关闭</button>
+        <button type="button" onClick={() => { setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined); showDeferred(false, deferredReminder.deferralKind ?? 'general'); dismissReminder(deferredReminder.id); }}>{deferredReminder.body}</button>
+        <button type="button" className="text-button" onClick={() => dismissReminder(deferredReminder.id)}>{t('closeAction')}</button>
       </div> : notice && <div className="live-field-notice" role="status">
         <span>{notice.body}</span>
-        {notice.signingTask && <button type="button" onClick={() => {
-          if (write.current || !notice.signingTask) return;
-          openSheet({ kind: 'task', id: notice.signingTask, intent: 'detail', showDeferral: true });
-          setNotice(undefined);
-        }}>安排返摊</button>}
-        <button type="button" className="text-button" onClick={() => setNotice(undefined)}>关闭</button>
+        {notice.signingTask && <button type="button" onClick={() => { if (write.current || !notice.signingTask) return; openSheet({ kind: 'task', id: notice.signingTask, intent: 'detail', showDeferral: true }); setNotice(undefined); }}>{t('arrangeRevisitBtn')}</button>}
+        <button type="button" className="text-button" onClick={() => setNotice(undefined)}>{t('closeAction')}</button>
       </div>}
       </div>
-      <nav ref={navigation} className="field-bottom-nav live-field-nav"
-        hidden={navHardHidden}
-        inert={baseMapDetailOpen || mapControlsHidden || navKeyboardParked}
-        aria-hidden={navKeyboardParked || undefined}
-        data-keyboard-parked={navKeyboardParked || undefined}
-        aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
-        onContextMenu={event => event.preventDefault()}
-        style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
+      <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={navHardHidden}
+        inert={baseMapDetailOpen || mapControlsHidden || navKeyboardParked} aria-hidden={navKeyboardParked || undefined}
+        data-keyboard-parked={navKeyboardParked || undefined} aria-label={t('navAria')} onFocusCapture={() => setChromeHidden(false)}
+        onContextMenu={event => event.preventDefault()} style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => {
           const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
           const selectTab = () => selectFromNavigation(item);
@@ -395,7 +386,7 @@ export function renderFieldWorkspace(
             onMapChange={changeMapFromMenu} onDayWithoutMap={showDayWithoutMap} onHold={trigger === 'hold' ? toggleDeferred : undefined}
             onOpen={() => { setEventMenuOpen(false); if (mapSearch) closeMapSearch(); setChromeHidden(false); }}>{(openMenu, menuOpen) => button(openMenu, menuOpen)}</FieldMapNavMenu>;
           if (!listPanel) return button();
-          const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
+          const menu = <FieldPurchaseFilterMenu key={item} label={t('filterTabPrefix', { label: tabLabels[item] })}
             statusFilter={purchaseFilter}
             nativeTap={trigger !== 'double'} onHold={holdTasks ?? (trigger === 'hold' ? toggleDeferred : undefined)}
             onToggleStatus={key => { clearListFocus(); setPurchaseFilter(current => cyclePurchaseStatusFilter(current, key)); }}
@@ -438,9 +429,9 @@ export function renderFieldWorkspace(
         })}
       </nav>
       {comparisonShareTarget && <ReconciliationShareSheet open={Boolean(comparisonShareTarget)} variant="mobile" onClose={() => setComparisonShareTarget(null)}
-        title={comparisonShareTarget.customerLabel ? `${comparisonShareTarget.customerLabel} · 购买对照长图` : undefined}
+        title={comparisonShareTarget.customerLabel ? t('reconcileShareTitle', { customer: comparisonShareTarget.customerLabel }) : undefined}
         input={{
-          eventName: activity?.eventName ?? '购买对照', dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme,
+          eventName: activity?.eventName ?? t('panelDifferencesAria'), dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme,
           scopeChips: comparisonScopeLabels(comparisonShareTarget.customerKey
             ? { ...comparisonFilters, customer: comparisonShareTarget.customerKey } : comparisonFilters, {
             purchase: purchaseStatusFilterSummary(purchaseFilter),
@@ -450,21 +441,21 @@ export function renderFieldWorkspace(
         }} />}
     </div>
     {markNotice ? <FieldMentionToast key={markNotice.id} body={fieldMarkLabel(markNotice)}
-      title={`${markNotice.actorName} 标记了${markNotice.boothId ? '摊位' : '展厅'}`}
-      persistent dismissLabel="关闭标记通知" more={fieldMarks.queue.length + taskNotifications.queue.length + mentions.length - 1}
+      title={t(markNotice.boothId ? 'toastMarkBoothTitle' : 'toastMarkHallTitle', { actor: markNotice.actorName })}
+      persistent dismissLabel={t('toastDismissMark')} more={fieldMarks.queue.length + taskNotifications.queue.length + mentions.length - 1}
       onOpen={() => {
         const proceed = () => openMarkNotice(markNotice);
         if (settingsOpen) guardSettingsExit(proceed, 'navigate');
         else proceed();
       }} onDismiss={() => fieldMarks.dismiss(markNotice)} />
       : taskNotification ? <FieldMentionToast key={taskNotification.id} manualDismiss={taskNotification.kind === 'mention'} persistent={taskNotification.kind === 'mention'} body={taskNotification.body} sender={taskNotification.actorName}
-      title={taskNotification.kind === 'assignment' ? '收到任务指派' : taskNotification.kind === 'progress' ? '指派任务有新进展' : undefined}
+      title={taskNotification.kind === 'assignment' ? t('toastAssignmentTitle') : taskNotification.kind === 'progress' ? t('toastProgressTitle') : undefined}
       more={taskNotifications.queue.length + mentions.length - 1}
       onOpen={() => {
         const proceed = () => {
           if (write.current) return;
           if (!rows.some(row => row.taskId === taskNotification.taskId)) {
-            void refresh().then(() => setNotice({ body: '请稍候，正在读取任务。' }));
+            void refresh().then(() => setNotice({ body: t('toastLoadingTaskNotice') }));
             return;
           }
           openTask(taskNotification.taskId, taskNotification.commentId ?? undefined);
@@ -485,8 +476,8 @@ export function renderFieldWorkspace(
         onDismiss={() => dismissReminder(mention.id)} />}
     {!markNotice && !taskNotification && !mention && offlineToast}
     {!sheet && !markNotice && !taskNotification && !mention && !offlineToast && imageFailureId && imageFailureId !== dismissedImageFailure &&
-      <FieldMentionToast key={imageFailureId} title="图片发送失败" body="查看并重试" more={0} icon={ImageOff}
-        persistent dismissLabel="关闭图片发送提醒" onDismiss={() => setDismissedImageFailure(imageFailureId)}
+      <FieldMentionToast key={imageFailureId} title={t('toastImageFailedTitle')} body={t('toastImageFailedBody')} more={0} icon={ImageOff}
+        persistent dismissLabel={t('toastDismissImageFailed')} onDismiss={() => setDismissedImageFailure(imageFailureId)}
         onOpen={() => {
           setDismissedImageFailure(imageFailureId);
           if (commentImageFailure) openFailedComment();

@@ -15,6 +15,7 @@ import { loadEventDayRoster } from '../../lib/event-day-access.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
 import { useBoothProductEdits } from '../useBoothProductEdits.ts';
 import { useFieldPurchaseQueue } from '../useFieldPurchaseQueue.ts';
+import { getFieldTranslator } from '../../i18n/field.ts';
 import { type Sheet } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldSessionState, useFieldMapChatState, useFieldViewportState } from './fieldPageState.tsx';
@@ -34,8 +35,11 @@ export function useFieldDataRefresh(
   const { userId, location, client } = model.props;
   const {
     deferred, preferences, tab, data, teamId, eventId, setData, setReadError, setAccessLost, setBatchBusy,
-    visibleSheet, setWriteError, accessLost, setOnline,
+    visibleSheet, setWriteError, accessLost, setOnline, locale,
   } = model.session;
+  const t = getFieldTranslator(locale);
+  const tRef = useRef(t);
+  tRef.current = t;
   const { reminderTask, setNotice } = model.mapChat;
   const { batchWriting, mounted, write } = model.viewportState;
   const { rows, pollerRef, handleAccessLost, readsStopRef, refreshDeferralsRef } = model.updates;
@@ -111,7 +115,7 @@ export function useFieldDataRefresh(
         return;
       }
       pollerRef.current?.invalidate();
-      setReadError('共享待办正在更新，请稍候或重试。');
+      setReadError(tRef.current('errRefreshUpdating'));
     } catch (cause) {
       if (signal.aborted) return;
       if (cause instanceof FieldReadAccessError || isAccessLostError(cause)) {
@@ -119,7 +123,7 @@ export function useFieldDataRefresh(
       } else {
         pollerRef.current?.invalidate();
       }
-      setReadError(cause instanceof Error ? cause.message : '共享任务暂时无法读取。');
+      setReadError(cause instanceof Error ? cause.message : tRef.current('errRefreshFailed'));
     }
   }), [client, teamId, eventId, userId, handleAccessLost]);
   const { refresh } = reads;
@@ -138,20 +142,20 @@ export function useFieldDataRefresh(
     opId: string,
     signal: AbortSignal,
   ): Promise<{ revision: string }> => {
-    if (!navigator.onLine) throw new Error('当前处于离线状态，无法添加到共享待办。');
+    if (!navigator.onLine) throw new Error(t('errOfflineCannotAdd'));
     const receipt = await withFieldRequestDeadline(signal, deadline =>
       executeFieldOperation(client, teamId, eventId, opId, command, { expectedUserId: userId, signal: deadline }));
     return { revision: receipt.revision };
-  }, [client, teamId, eventId, userId]);
+  }, [client, teamId, eventId, userId, t]);
 
   const finishTemporaryOrderBatch = useCallback(({ count, metadataWarning }: { count: number; metadataWarning?: string }) => {
     if (visibleSheet.current?.kind === 'add') popSheet(visibleSheet.current);
     setWriteError('');
     setNotice({
-      body: metadataWarning ?? (count > 1 ? `已批量加入 ${count} 项到共享待办` : '已加入共享待办'),
+      body: metadataWarning ?? (count > 1 ? t('noticeBatchAddedToShared', { count }) : t('noticeAddedToShared')),
     });
     void refreshAfterMutation();
-  }, [refreshAfterMutation]);
+  }, [refreshAfterMutation, t]);
 
   const productEdits = useBoothProductEdits(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
@@ -166,7 +170,7 @@ export function useFieldDataRefresh(
       const { taskId, quantity } = attempt.command;
       const version = receipt.taskVersion;
       if (version) setSyncedPurchases(previous => new Map(previous).set(taskId, { receiptId: attempt.id, version }));
-      setNotice({ body: '购买记录已同步', signingTask: quantity > 0 && preferences.deferral.enabled ? taskId : undefined });
+      setNotice({ body: t('noticePurchaseSynced'), signingTask: quantity > 0 && preferences.deferral.enabled ? taskId : undefined });
       void refresh();
     },
     onRejected() { void refreshAfterMutation(); },

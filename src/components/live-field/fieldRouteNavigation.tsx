@@ -9,6 +9,7 @@ import { firstLiveRouteIndex, formatRouteProgress, liveRouteNavigableIndices,
 import { isFieldRouteArrowStyleEqual, parseFieldRouteArrowStyle, resolveEffectiveFieldRouteStyle,
   type FieldRouteArrowStyle } from '../../lib/field-route-arrow-style.ts';
 import { resolveFieldRouteIntrinsicStyle, type FieldSavedRoute } from '../../lib/field-route-library.ts';
+import { getFieldTranslator } from '../../i18n/field.ts';
 import { type BoothSheet, type RouteVisit, fieldEditableTarget } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useRouteLibraryActions, useDayRoutes } from './fieldRouteLibrary.tsx';
@@ -40,8 +41,9 @@ export function useRouteNavigation(
   const { activity } = model.props;
   const {
     setTodoRouteSort, data, tab, busy, batchBusy, visibleSheet, sheet, navigationRevision,
-    originNavigationRevision, accessLost, setWriteError, mapId, setSettingsSubpage, preferences, baseEntry,
+    originNavigationRevision, accessLost, setWriteError, mapId, setSettingsSubpage, preferences, baseEntry, locale,
   } = model.session;
+  const t = getFieldTranslator(locale);
   const {
     setRouteVisit, setRouteDraft, setLoadingRoute, loadingRoute, root, setActiveBooth, eventMenuOpen,
     routeStyleOpen, routeArrowStyle, mapSearch, setRouteStyleOpen, setRouteStyleNotice, setEventMenuOpen,
@@ -174,7 +176,7 @@ export function useRouteNavigation(
       if (group && group.rows.some(row => !completeRouteTask(row))) {
         if (root.current?.querySelector('[data-purchase-input-unsaved]') ||
           group.rows.some(row => purchaseQueue.tasks.has(row.taskId) || states.get(row.taskId)?.provisional)) {
-          setWriteError('当前摊位有购买草稿或暂记，请先在详情里核对。');
+          setWriteError(t('routeCheckDraftFirst'));
           return;
         }
         if (!await quickBoothPurchase(group, 'purchased')) return;
@@ -308,12 +310,12 @@ export function useRouteNavigation(
       const ok = await cloudRoutes.togglePersonalStyle(routeDisplayed.id, usePersonalStyle);
       if (ok) pollerRef.current?.recordLocalMutation();
       if (mounted.current && !ok) {
-        setRouteStyleNotice('个人路线样式开关未能同步，请重试。');
+        setRouteStyleNotice(t('routePersonalStyleSyncFailed'));
       }
       return;
     }
     if (!localRouteLibrary.setUsePersonalStyle(routeDisplayed.id, usePersonalStyle)) {
-      setRouteStyleNotice('此设备暂时无法保存个人路线样式开关。');
+      setRouteStyleNotice(t('routePersonalStyleLocalFailed'));
     }
   }
 
@@ -411,11 +413,11 @@ export function useRouteNavigation(
       && activeBooth?.mapId === mapId
       && (!locateRouteCode || activeBooth.code === locateRouteCode),
   );
-  const routeNavigation = routeVisit && <div className="live-field-route-navigation" role="group" aria-label="切换路线摊位" data-no-swipe>
+  const routeNavigation = routeVisit && <div className="live-field-route-navigation" role="group" aria-label={t('routeNavAria')} data-no-swipe>
     <button type="button" className="secondary" disabled={busy || batchBusy || !canStepRoutePrev}
-      onClick={() => stepRoute(-1)}><ChevronLeft size={16} aria-hidden="true" />上一摊</button>
+      onClick={() => stepRoute(-1)}><ChevronLeft size={16} aria-hidden="true" />{t('routePrevBooth')}</button>
     <button type="button" className="secondary" disabled={busy || batchBusy || !canStepRouteNext}
-      onClick={() => stepRoute(1)}>下一摊<ChevronRight size={16} aria-hidden="true" /></button>
+      onClick={() => stepRoute(1)}>{t('routeNextBooth')}<ChevronRight size={16} aria-hidden="true" /></button>
   </div>;
   return {
     routeLiveOptions, showRouteStop, routeBoothSheet, activeRouteLiveOptions, routeNextStop, startRoute,

@@ -15,6 +15,7 @@ import { fieldTodoCandidates, isPurchaseStatusFilterEmpty, matchesBoothPurchaseF
   matchesFieldTask, matchesTaskSearch, matchesUnallocatedPurchaseFilter, taskSearchTerms } from '../../lib/field-task-search.ts';
 import { suggestedPurchasePrice } from '../FieldPurchaseEditor.tsx';
 import { useFieldTaskCommentSearch } from '../useFieldTaskCommentSearch.ts';
+import { getFieldTranslator } from '../../i18n/field.ts';
 import { comparisonReceiptProductKey, comparisonReceiptProduct } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldMapChatState, useFieldSessionState, useFieldViewportState } from './fieldPageState.tsx';
@@ -112,7 +113,8 @@ export function useFieldTaskSearch(
 export function useFieldComparison(
   model: Pick<FieldPageModels, 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'dayRoutes' | 'taskSearch'>,
 ) {
-  const { data, purchaseFilter, tab, comparisonFilters, setComparisonFilters } = model.session;
+  const { data, purchaseFilter, tab, comparisonFilters, setComparisonFilters, locale } = model.session;
+  const t = getFieldTranslator(locale);
   const { focusedComparisonBooth, setFocusedComparisonBooth } = model.mapChat;
   const { comparisonFocusTarget, chromeScroll, mainViewport } = model.viewportState;
   const { boothsById, selectedDay, displayedStates } = model.updates;
@@ -221,8 +223,8 @@ export function useFieldComparison(
       const owner = owners.get(receiptId);
       return {
         key: 'expense:' + receiptId, kind: 'expense', hallName: owner?.hallName ?? null, venueName: owner?.venueName ?? null,
-        boothCode: owner?.boothCode ?? '摊位费', boothName: owner?.boothName ?? null, boothInfoUrl: owner ? resolveBoothInfoUrl(owner) : null,
-        boothKey: owner ? comparisonBoothKey(owner) : 'expense:' + receiptId, itemName: '摊位费', unitLabel: null, customerName: null,
+        boothCode: owner?.boothCode ?? t('reconcileBoothFee'), boothName: owner?.boothName ?? null, boothInfoUrl: owner ? resolveBoothInfoUrl(owner) : null,
+        boothKey: owner ? comparisonBoothKey(owner) : 'expense:' + receiptId, itemName: t('reconcileBoothFee'), unitLabel: null, customerName: null,
         plannedQty: null, plannedUnitMinor: null, actualQty: null, actualUnitMinor: null, actualMinor: amount, result: null,
       };
     });
@@ -298,8 +300,9 @@ export function useFieldListSummary(
   const { maps, activity, eventDays } = model.props;
   const {
     todoRouteSort, todoIncompleteFirst, todoPrioritySort, teamId, eventId, mapId, tab, selected, openTaskSwipe,
-    setOpenTaskSwipe, preferences, online, sheet, writeError, showCombinedDemand, setShowCombinedDemand,
+    setOpenTaskSwipe, preferences, online, sheet, writeError, showCombinedDemand, setShowCombinedDemand, locale,
   } = model.session;
+  const t = getFieldTranslator(locale);
   const {
     loadingRoute, mapQuery, mapSearch, reminders, setReminders, notice, setNotice, failedPhotos,
   } = model.mapChat;
@@ -390,7 +393,7 @@ export function useFieldListSummary(
   const boothEntries = [...boothQueue.entries.values()];
   const completionEntries = [...boothQueue.completions.values()];
   const allBoothEntries = [...boothEntries, ...completionEntries];
-  const syncLabel = completionEntries.length ? '现场同步' : '购买同步';
+  const syncLabel = completionEntries.length ? t('syncLabelField') : t('syncLabelPurchase');
   const recoveryRows = [...purchaseQueue.tasks.entries()];
   const pendingCount = recoveryRows.filter(([, item]) => item.pending).length + allBoothEntries.filter(item => !item.rejected).length;
   const failedCount = recoveryRows.filter(([, item]) => item.pending && (!online || item.pending.error)).length + allBoothEntries.filter(item => !item.rejected && (!online || item.error)).length;
@@ -408,10 +411,10 @@ export function useFieldListSummary(
   const activeDate = selectedDay ? `${selectedDay}T12:00:00+09:00` : deferrals.snapshot?.startsAt ?? progress?.startsAt;
   const errors = writeError && <p role="alert" className="field-error">{writeError}</p>;
   const capture = failedPhotos.map(({ photo, reason }) => <div className="field-error" key={photo.id} role="alert">
-    {reason} <button type="button" className="text-button" disabled={!canWrite} onClick={() => void uploadPhoto(photo)}>重试上传这张照片</button>
+    {reason} <button type="button" className="text-button" disabled={!canWrite} onClick={() => void uploadPhoto(photo)}>{t('photoRetryUpload')}</button>
   </div>);
-  const commentSearchError = commentSearch.error && <p className="field-error" role="status">评论搜索暂不可用。 <button type="button"
-    className="text-button" onClick={commentSearch.retry}>重试</button></p>;
+  const commentSearchError = commentSearch.error && <p className="field-error" role="status">{t('commentSearchUnavailable')} <button type="button"
+    className="text-button" onClick={commentSearch.retry}>{t('retryAction')}</button></p>;
   const selectedItems = selected?.size ? rows.filter(row => selected.has(row.taskId)) : [];
   const selectedBoothCount = new Set(selectedItems.map(fieldBoothTodoKey)).size;
   const sameProductSelection = selectedItems.length > 1 && selectedItems.length === selected?.size
@@ -421,11 +424,11 @@ export function useFieldListSummary(
   function combinedDemand() {
     if (!sameProductSelection) return null;
     if (!showCombinedDemand) return <button type="button" className="text-button" onClick={() => setShowCombinedDemand(true)}>
-      按同一商品合计
+      {t('combineSameProductBtn')}
     </button>;
     const total = selectedItems.reduce((sum, row) => sum + row.quantityRequested, 0);
-    return <section className="live-field-combined-demand" aria-label="同一商品需求合计" aria-live="polite">
-      <h3>同一商品 · 合计需求 {total}</h3>
+    return <section className="live-field-combined-demand" aria-label={t('combineSameProductAria')} aria-live="polite">
+      <h3>{t('combineSameProductHeading', { total })}</h3>
       <p>{selectedItems[0].itemName} × {total}{selectedItems[0].unitLabel}</p>
     </section>;
   }
