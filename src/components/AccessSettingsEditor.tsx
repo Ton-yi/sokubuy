@@ -18,13 +18,13 @@ import {
   type AccessSlotDraft,
   type JoinRole,
 } from '../lib/access-passphrases.ts';
-import {
-  buildPassphraseInviteText,
-  generateReadablePassphrase,
-  passphraseJoinRoleLabels,
-  passphraseRoleDescription,
-} from '../lib/access-passphrase-ux.ts';
+import { generateReadablePassphrase } from '../lib/access-passphrase-ux.ts';
 import { buildDirectJoinUrl } from '../lib/clean-routes.ts';
+import { getLocale } from '../i18n/index.ts';
+import {
+  getWorkspaceTranslator, useWorkspaceMessages, workspaceBuildPassphraseInviteText,
+  workspacePassphraseRoleDesc, workspacePassphraseRoleLabel,
+} from '../i18n/workspace.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import {
   ClearInputButton, currentSiteUrl, InputShell, PassphraseByteBadge, PassphraseMeter, useCopyFeedback,
@@ -50,23 +50,23 @@ const TEAM_EVENT_ROLES: readonly JoinRole[] = ['member', 'admin', 'guest'];
 export function ActivityCreationPassphraseField({ value, pending, disabled, onChange }: {
   value: string; pending: boolean; disabled: boolean; onChange: (value: string) => void;
 }) {
+  const { t } = useWorkspaceMessages();
   const inputId = useId(), hintId = useId();
   return <div className="access-field access-create-field">
     <div className="access-field-head">
-      <label htmlFor={inputId}>活动合言葉（选填）</label>
+      <label htmlFor={inputId}>{t('accessFieldLabelOptional')}</label>
       {!pending && <Button variant="ghost" size="sm" scene="crisp" disabled={disabled} onClick={() => onChange(generateReadablePassphrase())}>
-        <Dices size={14} aria-hidden="true" />随机生成</Button>}
+        <Dices size={14} aria-hidden="true" />{t('accessRandomGenerate')}</Button>}
     </div>
     <InputShell trailing={<>
       <PassphraseByteBadge value={value} />
-      <ClearInputButton visible={Boolean(value) && !disabled} onClear={() => onChange('')} label="清空合言葉" />
+      <ClearInputButton visible={Boolean(value) && !disabled} onClear={() => onChange('')} label={t('accessClearPassphraseAria')} />
     </>}>
       <input id={inputId} className="access-mono-input" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={128}
         value={value} disabled={disabled} aria-describedby={hintId} onChange={event => onChange(event.currentTarget.value)}
-        placeholder={pending ? '留空仅核对创建结果' : '至少 6 字节'} />
+        placeholder={pending ? t('accessPlaceholderPending') : t('accessPlaceholderMinBytes')} />
     </InputShell>
-    <small id={hintId}>{pending ? '可重新输入合言葉后重试，也可以留空，查询上次是否已创建。'
-      : '通过此合言葉可成为本场活动的成员。创建后可在活动页按角色分别设置或停用。'}</small>
+    <small id={hintId}>{pending ? t('accessHintPending') : t('accessHintCreate')}</small>
   </div>;
 }
 
@@ -114,6 +114,7 @@ function shouldFallbackToLegacySettings(cause: unknown): boolean {
 export function AccessSettingsEditor({
   client, userId, teamId, eventId, name, teamSlug, eventSlug, disabled, draftCache, onBusyChange, onDraftChange, onSaved, embedded = false,
 }: SettingsEditorProps & { embedded?: boolean }) {
+  const { t, locale } = useWorkspaceMessages();
   const [activeRole, setActiveRole] = useState<JoinRole>('member');
   const [slots, setSlots] = useState<RoleMap<AccessPassphraseSlot>>({});
   const [latestSlots, setLatestSlots] = useState<RoleMap<AccessPassphraseSlot>>({});
@@ -128,7 +129,7 @@ export function AccessSettingsEditor({
   const headingId = useId(), inputId = useId(), meterId = useId(), roleLabelId = useId();
   const { copiedKey, copyError, copy } = useCopyFeedback();
   const scope = eventId ? 'event' : 'team';
-  const target = eventId ? '活动' : '团队';
+  const target = eventId ? t('shellScopeEvent') : t('shellScopeTeam');
 
   useEffect(() => {
     const ticket = ++generation.current, request = new AbortController();
@@ -197,11 +198,11 @@ export function AccessSettingsEditor({
         setActiveRole(firstEnabled ?? 'member');
       }
       if (hasStaleDraft) {
-        setMessage('部分角色设置已有新版本，未提交输入仍保留。请核对最新设置后再保存。');
+        setMessage(getWorkspaceTranslator(getLocale())('accessNewVersionNotice'));
       }
     }).catch(cause => {
       if (ticket === generation.current && !request.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : '加入设置暂时无法读取。');
+        setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('accessLoadErr'));
       }
     }).finally(() => {
       if (ticket === generation.current && !request.signal.aborted) setLoading(false);
@@ -252,16 +253,18 @@ export function AccessSettingsEditor({
     if (!activeSlot || running.current || disabled) return;
     const role = activeRole;
     const ticket = generation.current, request = new AbortController();
+    const loc = getLocale();
+    const tNow = getWorkspaceTranslator(loc);
     let normalized: string | null;
     try {
       normalized = activeDraft.enabled && activeDraft.passphrase.trim()
         ? normalizeAccessPassphrase(activeDraft.passphrase)
         : null;
       if (activeDraft.enabled && !activeSlot.enabled && !normalized) {
-        throw new Error(`首次启用或重新启用「${passphraseJoinRoleLabels[role]}」合言葉时，请设置新的合言葉。`);
+        throw new Error(tNow('accessNeedNewPassphraseErr', { role: workspacePassphraseRoleLabel(role, loc) }));
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '请填写有效的合言葉。');
+      setError(cause instanceof Error ? cause.message : tNow('accessInvalidPassphraseErr'));
       return;
     }
 
@@ -316,13 +319,15 @@ export function AccessSettingsEditor({
         [role]: current[role] && current[role]!.revision > next.revision ? current[role] : next,
       }));
       setDrafts(current => ({ ...current, [role]: { enabled: next.enabled, passphrase: '' } }));
+      const roleName = workspacePassphraseRoleLabel(role, getLocale());
+      const tDone = getWorkspaceTranslator(getLocale());
       setMessage(next.enabled
-        ? `「${passphraseJoinRoleLabels[role]}」合言葉已保存。`
-        : `已停用「${passphraseJoinRoleLabels[role]}」合言葉加入。`);
+        ? tDone('accessSavedRoleNotice', { role: roleName })
+        : tDone('accessDisabledRoleNotice', { role: roleName }));
       callbacks.current.onSaved?.();
     } catch (cause) {
       if (ticket === generation.current && !request.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : '保存结果尚未确认，请保留输入重试。');
+        setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('accessSaveUncertainErr'));
       }
     } finally {
       if (ticket === generation.current && !request.signal.aborted) {
@@ -344,37 +349,38 @@ export function AccessSettingsEditor({
       siteUrl: currentSiteUrl(),
     })
     : '';
+  const activeRoleLabel = workspacePassphraseRoleLabel(activeRole, locale);
   const inviteText = livePassphrase
-    ? buildPassphraseInviteText({
+    ? workspaceBuildPassphraseInviteText({
       scope,
       passphrase: livePassphrase,
       targetName: name,
-      joinRoleLabel: passphraseJoinRoleLabels[activeRole],
+      joinRoleLabel: activeRoleLabel,
       directJoinUrl,
       siteUrl: currentSiteUrl(),
-    })
+    }, locale)
     : '';
 
   return <section className={`access-settings-editor${embedded ? ' is-embedded' : ''}`} aria-labelledby={headingId}>
     <header className="access-editor-header">
       <div className="access-editor-titles">
-        <span className="access-eyebrow">{eventId ? '活动加入设置 · 分角色独立合言葉' : '团队加入设置 · 分角色独立合言葉'}</span>
+        <span className="access-eyebrow">{eventId ? t('accessEventEyebrow') : t('accessTeamEyebrow')}</span>
         <h3 id={headingId}>{name}</h3>
         <div className="access-editor-badges">
           {!loading && (enabledRoles.length > 0
             ? enabledRoles.map(role => (
-              <span key={role} className="access-pill" data-tone="ok">{passphraseJoinRoleLabels[role]} · 已启用</span>
+              <span key={role} className="access-pill" data-tone="ok">{t('accessRoleEnabledPill', { role: workspacePassphraseRoleLabel(role, locale) })}</span>
             ))
-            : <span className="access-pill" data-tone="muted">全部角色均未启用</span>)}
-          {anyChanged && <span className="access-pill" data-tone="warn">未保存</span>}
+            : <span className="access-pill" data-tone="muted">{t('accessAllRolesDisabledPill')}</span>)}
+          {anyChanged && <span className="access-pill" data-tone="warn">{t('commonUnsaved')}</span>}
         </div>
       </div>
-      <Button variant="ghost" size="icon" scene="crisp" aria-label="重新读取加入设置" title="重新读取" disabled={disabled || busy || loading}
+      <Button variant="ghost" size="icon" scene="crisp" aria-label={t('accessReloadSettingsAria')} title={t('commonReload')} disabled={disabled || busy || loading}
         onClick={() => setReload(value => value + 1)}><RefreshCw size={15} aria-hidden="true" /></Button>
     </header>
 
     <div className="access-role-switcher">
-      <span id={roleLabelId} className="access-role-switcher-label">选择要配置的角色槽位</span>
+      <span id={roleLabelId} className="access-role-switcher-label">{t('accessRoleSwitcherLabel')}</span>
       <SegmentedControl<JoinRole>
         scene="crisp"
         size="sm"
@@ -389,21 +395,21 @@ export function AccessSettingsEditor({
           const isRoleDirty = slotChanged(slots[role], drafts[role]);
           return (
             <SegmentedControlItem key={role} value={role}>
-              <span>{passphraseJoinRoleLabels[role]}</span>
-              {isRoleEnabled && <span className="access-slot-dot" aria-label="已启用" />}
-              {isRoleDirty && <span className="access-slot-dirty-dot" aria-label="未保存" />}
+              <span>{workspacePassphraseRoleLabel(role, locale)}</span>
+              {isRoleEnabled && <span className="access-slot-dot" aria-label={t('commonActive')} />}
+              {isRoleDirty && <span className="access-slot-dirty-dot" aria-label={t('commonUnsaved')} />}
             </SegmentedControlItem>
           );
         })}
       </SegmentedControl>
-      <p className="access-muted">{passphraseRoleDescription(scope, activeRole)}</p>
+      <p className="access-muted">{workspacePassphraseRoleDesc(scope, activeRole, locale)}</p>
     </div>
 
-    {loading ? <p className="access-muted" role="status">正在读取加入设置…</p> : <form onSubmit={save}>
+    {loading ? <p className="access-muted" role="status">{t('accessLoadingSettings')}</p> : <form onSubmit={save}>
       <label className="access-switch-row">
         <span className="access-switch-text">
-          <strong>允许通过此合言葉以「{passphraseJoinRoleLabels[activeRole]}」加入{target}</strong>
-          <small>不同角色各自持有独立合言葉与直达链接，互不覆盖；加入角色完全由合言葉决定。</small>
+          <strong>{t('accessAllowJoinHeading', { role: activeRoleLabel, target })}</strong>
+          <small>{t('accessAllowJoinSub')}</small>
         </span>
         <input type="checkbox" role="switch" className="access-switch-input" checked={activeDraft.enabled} disabled={locked}
           onChange={event => patchActiveDraft({ enabled: event.currentTarget.checked })} />
@@ -412,64 +418,64 @@ export function AccessSettingsEditor({
 
       {activeDraft.enabled && activeLatest?.enabled && (livePassphrase
         ? <div className="access-current-code">
-          <span className="access-current-label">当前生效合言葉（{passphraseJoinRoleLabels[activeRole]}）</span>
-          <code className="access-code-display" tabIndex={0} aria-label={`当前生效的${passphraseJoinRoleLabels[activeRole]}合言葉`}>{livePassphrase}</code>
+          <span className="access-current-label">{t('accessCurrentPassphraseLabel', { role: activeRoleLabel })}</span>
+          <code className="access-code-display" tabIndex={0} aria-label={t('accessCurrentPassphraseAria', { role: activeRoleLabel })}>{livePassphrase}</code>
           <div className="access-link-box">
-            <span className="access-current-label">一键直达链接（{passphraseJoinRoleLabels[activeRole]}专用）</span>
-            <span className="access-link-display" tabIndex={0} aria-label={`${passphraseJoinRoleLabels[activeRole]}直达加入链接`}>{directJoinUrl}</span>
+            <span className="access-current-label">{t('accessDirectLinkLabel', { role: activeRoleLabel })}</span>
+            <span className="access-link-display" tabIndex={0} aria-label={t('accessDirectLinkAria', { role: activeRoleLabel })}>{directJoinUrl}</span>
           </div>
           <div className="access-code-actions">
             <Button variant="primary" size="sm" scene="crisp" onClick={() => void copy(`link:${activeRole}`, directJoinUrl)}>
               {copiedKey === `link:${activeRole}` ? <Check size={14} aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}
-              {copiedKey === `link:${activeRole}` ? '已复制直达链接' : '复制直达链接'}</Button>
+              {copiedKey === `link:${activeRole}` ? t('accessCopiedDirectLink') : t('accessCopyDirectLink')}</Button>
             <Button variant="tonal" size="sm" scene="crisp" onClick={() => void copy(`passphrase:${activeRole}`, livePassphrase)}>
               {copiedKey === `passphrase:${activeRole}` ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-              {copiedKey === `passphrase:${activeRole}` ? '已复制' : '复制合言葉'}</Button>
+              {copiedKey === `passphrase:${activeRole}` ? t('commonCopied') : t('accessCopyPassphrase')}</Button>
             <Button variant="secondary" size="sm" scene="crisp" onClick={() => void copy(`invite:${activeRole}`, inviteText)}>
               {copiedKey === `invite:${activeRole}` ? <Check size={14} aria-hidden="true" /> : <ClipboardList size={14} aria-hidden="true" />}
-              {copiedKey === `invite:${activeRole}` ? '已复制邀请文案' : '复制完整邀请文案'}</Button>
+              {copiedKey === `invite:${activeRole}` ? t('accessCopiedInviteText') : t('accessCopyFullInviteText')}</Button>
           </div>
           {copyError && <p className="access-inline-error" role="alert">{copyError}</p>}
         </div>
         : <p className="access-callout" data-tone="info"><Info size={15} aria-hidden="true" />
-          <span>旧合言葉仍可使用。重新输入原合言葉或设置新的合言葉并保存后，即可在此查看直达链接并一键复制。</span></p>)}
+          <span>{t('accessLegacyStillWorks')}</span></p>)}
 
       {activeDraft.enabled && <div className="access-field">
         <div className="access-field-head">
-          <label htmlFor={inputId}>{activeSlot?.enabled ? `更换「${passphraseJoinRoleLabels[activeRole]}」合言葉` : `设置「${passphraseJoinRoleLabels[activeRole]}」合言葉`}</label>
+          <label htmlFor={inputId}>{activeSlot?.enabled ? t('accessReplaceRolePassphrase', { role: activeRoleLabel }) : t('accessSetRolePassphrase', { role: activeRoleLabel })}</label>
           <Button variant="ghost" size="sm" scene="crisp" disabled={locked}
             onClick={() => { patchActiveDraft({ passphrase: generateReadablePassphrase() }); setError(''); }}>
-            <Dices size={14} aria-hidden="true" />随机生成</Button>
+            <Dices size={14} aria-hidden="true" />{t('accessRandomGenerate')}</Button>
         </div>
-        <InputShell trailing={<ClearInputButton visible={Boolean(activeDraft.passphrase)} disabled={locked} onClear={() => patchActiveDraft({ passphrase: '' })} label="清空合言葉" />}>
+        <InputShell trailing={<ClearInputButton visible={Boolean(activeDraft.passphrase)} disabled={locked} onClear={() => patchActiveDraft({ passphrase: '' })} label={t('accessClearPassphraseAria')} />}>
           <input id={inputId} className="access-mono-input" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={128}
             value={activeDraft.passphrase} disabled={locked} aria-describedby={meterId}
             onChange={event => patchActiveDraft({ passphrase: event.currentTarget.value })}
-            placeholder={activeSlot?.enabled ? '留空保留当前合言葉' : '至少 6 字节'} />
+            placeholder={activeSlot?.enabled ? t('accessPlaceholderKeepCurrent') : t('accessPlaceholderMinBytes')} />
         </InputShell>
         <PassphraseMeter id={meterId} value={activeDraft.passphrase} />
-        <small>英文数字通常每字 1 字节，日文通常每字 3 字节；最多 64 字、128 字节。区分大小写，全角字符会规范化。</small>
+        <small>{t('accessEncodingHint')}</small>
       </div>}
 
       {newerSettings && activeLatest && <div className="access-banner-warn" role="status">
         <TriangleAlert size={16} aria-hidden="true" />
         <div>
-          <p>「{passphraseJoinRoleLabels[activeRole]}」槽位已有云端新版本 {activeLatest.revision}（当前{activeLatest.enabled ? '已开启' : '已停用'}）。你的输入仍以原版本校验，未自动覆盖。</p>
+          <p>{t('accessCloudNewVersionWarn', { role: activeRoleLabel, revision: activeLatest.revision, state: activeLatest.enabled ? t('commonEnabled') : t('accessCloudStateDisabled') })}</p>
           <Button variant="secondary" size="sm" scene="crisp" disabled={disabled || busy} onClick={() => {
             setSlots(current => ({ ...current, [activeRole]: activeLatest }));
             attempts.current[activeRole] = undefined;
             setError('');
-            setMessage('已保留输入，并按当前云端版本继续。请核对后保存。');
-          }}>核对后按当前版本继续</Button>
+            setMessage(t('accessContinueLatestNotice'));
+          }}>{t('accessContinueLatestBtn')}</Button>
         </div>
       </div>}
 
       <div className="access-editor-footer">
         <Button type="submit" variant="primary" scene="crisp" disabled={disabled || busy || !changed}>
           {busy ? <span className="access-spinner" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
-          {busy ? '正在保存…' : `保存「${passphraseJoinRoleLabels[activeRole]}」设置`}</Button>
+          {busy ? t('commonSaving') : t('accessSaveRoleBtn', { role: activeRoleLabel })}</Button>
         <Button variant="ghost" scene="crisp" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}>
-          <RefreshCw size={14} aria-hidden="true" />重新读取</Button>
+          <RefreshCw size={14} aria-hidden="true" />{t('commonReload')}</Button>
         {changed && <Button variant="ghost" scene="crisp" disabled={disabled || busy || !activeLatest} onClick={() => {
           if (!activeLatest) return;
           draftCache.removeSlot(userId, teamId, eventId, activeRole, null);
@@ -477,12 +483,12 @@ export function AccessSettingsEditor({
           setDrafts(current => ({ ...current, [activeRole]: { enabled: activeLatest.enabled, passphrase: '' } }));
           attempts.current[activeRole] = undefined;
           setError('');
-          setMessage('已放弃当前角色的未保存修改。');
-        }}><Undo2 size={14} aria-hidden="true" />放弃未保存修改</Button>}
+          setMessage(t('accessDiscardUnsavedNotice'));
+        }}><Undo2 size={14} aria-hidden="true" />{t('accessDiscardUnsavedBtn')}</Button>}
       </div>
     </form>}
     {error && <p className="access-error" role="alert">{error}</p>}
     {message && <p className="access-message" role="status">{message}</p>}
-    {!loading && !activeSlot && <Button variant="secondary" scene="crisp" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}>重试读取</Button>}
+    {!loading && !activeSlot && <Button variant="secondary" scene="crisp" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}>{t('teamEditorRetryRead')}</Button>}
   </section>;
 }

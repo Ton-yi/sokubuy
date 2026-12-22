@@ -8,6 +8,8 @@ import {
   normalizeSlugInput,
   SLUG_MAX_LENGTH,
 } from '../lib/clean-routes.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import { Button } from '../ui/index.ts';
 import { ClearInputButton, currentSiteUrl, InputShell, useCopyFeedback } from './access-passphrase-controls.tsx';
 
@@ -36,6 +38,7 @@ export function EventSlugField({
   onSaved,
   onBusyChange,
 }: EventSlugFieldProps) {
+  const { t } = useWorkspaceMessages();
   const baseline = normalizeSlugInput(slug);
   const [value, setValue] = useState(baseline);
   const [saving, setSaving] = useState(false);
@@ -81,11 +84,12 @@ export function EventSlugField({
       const result = await updateEventSlug(client, userId, teamId, eventId, nextSlug, controller.signal);
       if (controller.signal.aborted) return;
       setValue(result.slug ?? '');
-      setMessage(result.slug ? '活动短路径已保存。' : '已清除活动短路径。');
+      const tNow = getWorkspaceTranslator(getLocale());
+      setMessage(result.slug ? tNow('slugSaved') : tNow('slugCleared'));
       callbacks.current.onSaved?.(result.slug);
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : '活动短路径保存失败，请重试。');
+        setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('slugSaveErr'));
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -100,27 +104,27 @@ export function EventSlugField({
   let hintTone: 'muted' | 'ok' | 'danger' = 'muted';
   if (inspected.status === 'valid') {
     hintTone = 'ok';
-    hintText = `简洁网址预览：${previewUrl}`;
+    hintText = t('teamSlugPreview', { url: previewUrl });
   } else if (inspected.status === 'reserved') {
     hintTone = 'danger';
-    hintText = `「${inspected.normalized}」为系统保留路径，请更换其他名称。`;
+    hintText = t('teamSlugReservedErr', { slug: inspected.normalized });
   } else if (inspected.status === 'too_short' || inspected.status === 'too_long' || inspected.status === 'invalid_format') {
     hintTone = 'danger';
-    hintText = '需为 3–32 位小写字母、数字或连字符，且首尾不能为连字符。';
+    hintText = t('teamSlugFormatErr');
   } else if (baseline) {
-    hintText = '留空并保存后将清除当前短路径，改回使用默认活动编号访问。';
+    hintText = t('slugClearHint');
   } else {
-    hintText = `设置后可通过简洁网址直达本场活动，例如 ${buildCleanWorkspaceUrl({ teamKey, eventKey: 'c109-2026', siteUrl: currentSiteUrl() })}`;
+    hintText = t('slugDefaultHint', { exampleUrl: buildCleanWorkspaceUrl({ teamKey, eventKey: 'c109-2026', siteUrl: currentSiteUrl() }) });
   }
 
   return (
     <div className="activity-panel-field" data-event-slug-field="">
       <div className="access-field-head">
-        <label htmlFor={inputId}>活动短路径（选填）</label>
+        <label htmlFor={inputId}>{t('slugEventLabel')}</label>
         <span className="access-meter-count ui-num">{`${value.length} / ${SLUG_MAX_LENGTH}`}</span>
       </div>
       <InputShell trailing={
-        <ClearInputButton visible={Boolean(value)} disabled={locked} onClear={() => { setValue(''); setError(''); setMessage(''); }} label="清空活动短路径" />
+        <ClearInputButton visible={Boolean(value)} disabled={locked} onClear={() => { setValue(''); setError(''); setMessage(''); }} label={t('slugClearAria')} />
       }>
         <input
           id={inputId}
@@ -133,7 +137,7 @@ export function EventSlugField({
           maxLength={SLUG_MAX_LENGTH}
           value={value}
           disabled={locked}
-          placeholder="例如：c109-2026"
+          placeholder={t('slugEventPlaceholder')}
           aria-invalid={invalid || undefined}
           aria-describedby={hintId}
           onChange={event => {
@@ -156,25 +160,25 @@ export function EventSlugField({
       <div className="access-code-actions">
         <Button type="button" variant="secondary" size="sm" scene="crisp" loading={saving} disabled={locked || !dirty || invalid}
           onClick={() => { void save(); }}>
-          {!saving && <Save size={13} aria-hidden="true" />}{saving ? '正在保存…' : '保存短路径'}
+          {!saving && <Save size={13} aria-hidden="true" />}{saving ? t('commonSaving') : t('slugSaveBtn')}
         </Button>
         {dirty && (
           <Button type="button" variant="ghost" size="sm" scene="crisp" disabled={locked}
             onClick={() => { setValue(baseline); setError(''); setMessage(''); }}>
-            <Undo2 size={13} aria-hidden="true" />还原
+            <Undo2 size={13} aria-hidden="true" />{t('commonRestore')}
           </Button>
         )}
         {previewUrl && !dirty && (
           <Button type="button" variant="ghost" size="sm" scene="crisp" onClick={() => { void copy('event-slug-url', previewUrl); }}>
             {copiedKey === 'event-slug-url' ? <Check size={13} aria-hidden="true" /> : <Link2 size={13} aria-hidden="true" />}
-            {copiedKey === 'event-slug-url' ? '已复制网址' : '复制活动网址'}
+            {copiedKey === 'event-slug-url' ? t('slugCopiedEventUrl') : t('slugCopyEventUrl')}
           </Button>
         )}
         {previewUrl && !dirty && (
           <Button type="button" variant="ghost" size="sm" scene="crisp"
             onClick={() => { void copy('event-field-url', buildCleanWorkspaceUrl({ teamKey, eventKey: inspected.normalized, field: true, siteUrl: currentSiteUrl() })); }}>
             {copiedKey === 'event-field-url' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-            {copiedKey === 'event-field-url' ? '已复制现场网址' : '复制现场直达'}
+            {copiedKey === 'event-field-url' ? t('slugCopiedFieldUrl') : t('slugCopyFieldUrl')}
           </Button>
         )}
       </div>

@@ -12,6 +12,8 @@ import {
 import { loadTeamProfile, TEAM_BIO_MAX, validateTeamProfileDraft, type TeamProfile } from '../../lib/team-profile.ts';
 import { useTeamAssets } from '../../lib/useTeamAssets.ts';
 import type { TeamRow } from '../../lib/workspace-selection.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages, workspaceTeamEditorTabLabel } from '../../i18n/workspace.ts';
 import {
   Button, Dialog, DialogCompactHeader, DialogContent, DialogDescription, DialogScrollBody, DialogStickyFooter,
   DialogTabsBar, DialogTitle, Tabs, TabsContent, TabsList, TabsTrigger,
@@ -62,6 +64,7 @@ function TeamEditorSession({
   mode, client, userId, team, initialTab, defaultDisplayName = '', accessSettingsDraftCache, pendingAttempt,
   onOpenChange, onCreated, onSaved, onPassphraseSaved, onAccessDraftChange, onBusyChange,
 }: TeamEditorDrawerProps) {
+  const { t, locale } = useWorkspaceMessages();
   const permissions = team ? resolveTeamUiPermissions(team) : null;
   const tabs = useMemo(() => getTeamEditorTabs(mode).filter(tab => tab.id !== 'passphrase' || permissions?.canEditPassphrase),
     [mode, permissions?.canEditPassphrase]);
@@ -75,7 +78,7 @@ function TeamEditorSession({
   const [loading, setLoading] = useState(mode === 'edit');
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(attempt ? '已恢复上次尚未核对的团队创建进度。重试会核对上次提交，不会重复建立同名团队。' : '');
+  const [error, setError] = useState(attempt ? t('teamEditorRestoredAttemptErr') : '');
   const [notice, setNotice] = useState('');
   const [conflict, setConflict] = useState(false);
   const [created, setCreated] = useState<{ teamId: string; duplicate: boolean } | null>(null);
@@ -116,7 +119,7 @@ function TeamEditorSession({
       const base = draftFromTeamProfile(next);
       setConflict(false); setProfile(next); setBaseline(base); setDraft(base);
     }).catch(cause => {
-      if (!request.signal.aborted) setError(describeTeamEditorError(cause, '团队档案暂时无法读取。'));
+      if (!request.signal.aborted) setError(describeTeamEditorError(cause, getWorkspaceTranslator(getLocale())('teamEditorLoadErr')));
     }).finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
   }, [mode, client, userId, teamId, reload]);
@@ -159,14 +162,15 @@ function TeamEditorSession({
 
   async function saveEdit() {
     if (!team || !profile || saving) return;
-    if (!draft.name.trim()) { setError('请填写团队名称。'); setTab('basic'); return; }
-    if (!isTeamSlugDraftValid(draft.slug)) { setError('团队短路径需为 3–32 位小写字母、数字或连字符，且不能使用系统保留词。'); setTab('basic'); return; }
+    if (!draft.name.trim()) { setError(t('teamEditorNameRequiredErr')); setTab('basic'); return; }
+    if (!isTeamSlugDraftValid(draft.slug)) { setError(t('teamEditorSlugInvalidErr')); setTab('basic'); return; }
     const input = toSaveTeamProfileInput(draft, team.id, profile.revision, draft.name.trim() !== profile.teamName);
-    if (!validateTeamProfileDraft(input).ok) { setError('团队档案有字段超出限制，请核对后重试。'); return; }
+    if (!validateTeamProfileDraft(input).ok) { setError(t('teamEditorFieldLimitErr')); return; }
     setSaving(true); setError(''); setNotice(''); setConflict(false);
     try {
       const outcome = await submitTeamEdit({ client, userId, teamId: team.id, profile, draft, baseline, signal: controller.current.signal });
       if (controller.current.signal.aborted) return;
+      const tNow = getWorkspaceTranslator(getLocale());
       if (!outcome.ok) {
         if (outcome.profile) {
           const partialBase = draftFromTeamProfile(outcome.profile);
@@ -174,14 +178,14 @@ function TeamEditorSession({
         }
         setConflict(outcome.stage === 'profile' && isTeamProfileConflict(outcome.error));
         setError(outcome.stage === 'profile' && isTeamProfileConflict(outcome.error)
-          ? '团队档案已被其他成员更新。请重新读取最新档案后再修改。'
-          : describeTeamEditorError(outcome.error, outcome.stage === 'slug' ? '团队短路径尚未确认保存，请重试。' : '团队档案尚未确认保存，请重试。'));
+          ? tNow('teamEditorConflictErr')
+          : describeTeamEditorError(outcome.error, outcome.stage === 'slug' ? tNow('teamEditorSlugSaveErr') : tNow('teamEditorProfileSaveErr')));
         if (outcome.stage === 'slug') setTab('basic');
         return;
       }
       const base = draftFromTeamProfile(outcome.profile);
       setProfile(outcome.profile); setBaseline(base); setDraft(base);
-      setNotice('团队档案已保存。');
+      setNotice(tNow('teamEditorSavedNotice'));
       onSaved?.(outcome.profile);
     } finally {
       if (!controller.current.signal.aborted) setSaving(false);
@@ -190,7 +194,7 @@ function TeamEditorSession({
 
   async function saveCreate() {
     if (saving) return;
-    if (!isCreateProfileDraftValid(draft)) { setError('团队档案有字段超出限制，请核对后重试。'); return; }
+    if (!isCreateProfileDraftValid(draft)) { setError(t('teamEditorFieldLimitErr')); return; }
     setSaving(true); setError(''); setNotice('');
     try {
       const outcome = await submitTeamCreate({ client, userId, draft, attempt, created, signal: controller.current.signal });
@@ -234,29 +238,29 @@ function TeamEditorSession({
     handler(extractClipboardImageFiles(data));
   }
 
-  const title = mode === 'create' ? '创建团队' : `编辑团队 · ${profile?.teamName ?? team?.name ?? ''}`;
-  const primaryLabel = mode === 'edit' ? (saving ? '正在保存…' : '保存团队档案')
-    : finished ? '完成'
-      : created ? (saving ? '正在保存档案…' : '仅重试保存团队档案')
-        : saving ? '正在创建…' : attempt ? '核对上次创建' : '建立团队';
+  const title = mode === 'create' ? t('teamsCreateBtn') : t('teamEditorEditTitle', { name: profile?.teamName ?? team?.name ?? '' });
+  const primaryLabel = mode === 'edit' ? (saving ? t('commonSaving') : t('teamEditorSaveBtn'))
+    : finished ? t('commonDone')
+      : created ? (saving ? t('teamEditorSavingProfileBtn') : t('teamEditorRetryProfileBtn'))
+        : saving ? t('commonCreating') : attempt ? t('homeVerifyLastCreate') : t('homeSubmitCreateTeam');
 
   return (
     <Dialog open onOpenChange={next => { if (!next) requestClose(); }}>
-      <DialogContent size="xl" scrollable fixedHeight className="team-editor-popup" closeLabel="关闭团队编辑" onPaste={routePaste}>
+      <DialogContent size="xl" scrollable fixedHeight className="team-editor-popup" closeLabel={t('teamEditorCloseAria')} onPaste={routePaste}>
         <DialogCompactHeader className="team-editor-head">
           <DialogTitle className="team-editor-head-title">{title}</DialogTitle>
           <DialogDescription>
-            {mode === 'create' ? '先建立团队，再补充品牌档案；图片在点击保存时才统一上传。' : '修改会在保存后同步到团队主页与「我的团队」卡片。'}
+            {mode === 'create' ? t('teamEditorCreateSubtitle') : t('teamEditorEditSubtitle')}
           </DialogDescription>
         </DialogCompactHeader>
 
         <Tabs value={tab} onValueChange={next => { if (isTeamEditorTabId(next)) setTab(next); }} className="flex min-h-0 flex-1 flex-col">
           <DialogTabsBar hideScrollbar className="team-editor-tabs">
-            <TabsList variant="underline" className="border-b-0 flex-nowrap" aria-label="团队编辑分页">
+            <TabsList variant="underline" className="border-b-0 flex-nowrap" aria-label={t('teamEditorTabsAria')}>
               {tabs.map(item => (
                 <TabsTrigger key={item.id} value={item.id}>
-                  {item.label}
-                  {item.id === 'passphrase' && passphraseDirty ? <span className="team-editor-tab-dot" aria-label="有未保存的修改" /> : null}
+                  {workspaceTeamEditorTabLabel(item.id, locale)}
+                  {item.id === 'passphrase' && passphraseDirty ? <span className="team-editor-tab-dot" aria-label={t('teamEditorUnsavedDotAria')} /> : null}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -269,7 +273,7 @@ function TeamEditorSession({
               </p>
             ) : null}
             {notice ? <p className="team-notice" data-tone="ok" role="status" style={{ marginBottom: 12 }}><Check size={14} aria-hidden="true" />{notice}</p> : null}
-            {mode === 'edit' && loading ? <p className="team-placeholder">正在读取团队档案…</p> : null}
+            {mode === 'edit' && loading ? <p className="team-placeholder">{t('teamEditorLoadingProfile')}</p> : null}
 
             <TabsContent keepMounted value="basic" className="mt-0">
               <TeamBasicTab mode={mode} draft={draft} iconUrl={iconUrl} bannerUrl={bannerUrl} disabled={locked}
@@ -286,13 +290,13 @@ function TeamEditorSession({
                   </span>
                 </div>
                 {bioMode === 'edit' ? (
-                  <textarea className="team-input team-bio-input" value={draft.bioMarkdown} disabled={locked} aria-label="团队介绍（Markdown）"
-                    placeholder={'## 跑摊说明\n- 集合时间与地点\n- 分工与联络方式'}
+                  <textarea className="team-input team-bio-input" value={draft.bioMarkdown} disabled={locked} aria-label={t('teamEditorBioAria')}
+                    placeholder={t('teamEditorBioPlaceholder')}
                     onChange={event => patch({ bioMarkdown: [...event.currentTarget.value].slice(0, TEAM_BIO_MAX).join('') })} />
                 ) : (
                   <div className="team-bio-preview">
                     <SafeMarkdown content={draft.bioMarkdown} headingOffset={1}
-                      emptyFallback={<p className="team-placeholder">还没有团队介绍。</p>} />
+                      emptyFallback={<p className="team-placeholder">{t('teamEditorBioEmpty')}</p>} />
                   </div>
                 )}
               </div>
@@ -309,12 +313,12 @@ function TeamEditorSession({
             </TabsContent>
             {mode === 'edit' && team && permissions?.canEditPassphrase ? (
               <TabsContent keepMounted value="passphrase" className="mt-0">
-                <p className="team-passphrase-intro">团队合言葉用于正式成员加入团队，在本页单独保存；未保存的输入在切换分页或离开页面后仍会保留。</p>
+                <p className="team-passphrase-intro">{t('teamEditorPassphraseIntro')}</p>
                 <AccessSettingsEditor client={client} userId={userId} teamId={team.id} eventId={null}
                   name={profile?.teamName ?? team.name} teamSlug={profile?.slug ?? team.slug ?? null}
                   disabled={saving} draftCache={accessSettingsDraftCache} embedded
                   onBusyChange={setAccessBusy} onDraftChange={handlePassphraseDraft}
-                  onSaved={() => { setNotice('团队合言葉已保存。'); onPassphraseSaved?.(); }} />
+                  onSaved={() => { setNotice(t('teamEditorPassphraseSaved')); onPassphraseSaved?.(); }} />
               </TabsContent>
             ) : null}
           </DialogScrollBody>
@@ -322,28 +326,28 @@ function TeamEditorSession({
 
         <DialogStickyFooter>
           {confirmClose ? (
-            <div className="team-editor-confirm" role="group" aria-label="确认关闭团队编辑">
-              <span>{created ? '团队已建立，但团队档案尚未保存。关闭后可稍后在团队主页继续编辑。'
-                : `有未保存的修改（${[profileDirty && '团队档案', passphraseDirty && '团队合言葉'].filter(Boolean).join('、')}），关闭后将丢失。`}</span>
-              <Button variant="ghost" size="sm" scene="crisp" onClick={() => setConfirmClose(false)}>继续编辑</Button>
-              <Button variant="danger" size="sm" scene="crisp" onClick={discardAndClose}>{created ? '稍后再编辑' : '放弃修改并关闭'}</Button>
+            <div className="team-editor-confirm" role="group" aria-label={t('teamEditorConfirmCloseAria')}>
+              <span>{created ? t('teamEditorCloseCreatedWarn')
+                : t('teamEditorCloseDirtyWarn', { parts: [profileDirty && t('teamEditorDirtyProfilePart'), passphraseDirty && t('teamEditorDirtyPassphrasePart')].filter(Boolean).join('、') })}</span>
+              <Button variant="ghost" size="sm" scene="crisp" onClick={() => setConfirmClose(false)}>{t('teamEditorKeepEditing')}</Button>
+              <Button variant="danger" size="sm" scene="crisp" onClick={discardAndClose}>{created ? t('teamEditorEditLater') : t('teamEditorDiscardAndClose')}</Button>
             </div>
           ) : <>
             <span className="team-editor-footer-note">
-              {tab === 'passphrase' ? '合言葉使用上方的独立保存按钮。' : finished ? '团队已建立，横幅未保存'
-                : profileDirty ? '有未保存的修改' : mode === 'edit' ? '没有未保存的修改' : ''}
+              {tab === 'passphrase' ? t('teamEditorFooterPassphraseHint') : finished ? t('teamEditorFooterBannerUnsaved')
+                : profileDirty ? t('teamEditorFooterDirty') : mode === 'edit' ? t('teamEditorFooterClean') : ''}
             </span>
             {conflict || (mode === 'edit' && !loading && !profile) ? (
               <Button variant="secondary" size="sm" scene="crisp" disabled={saving || loading} onClick={() => setReload(v => v + 1)}>
-                <RefreshCw size={13} aria-hidden="true" />{conflict ? '重新读取最新档案' : '重试读取'}
+                <RefreshCw size={13} aria-hidden="true" />{conflict ? t('teamEditorReloadLatest') : t('teamEditorRetryRead')}
               </Button>
             ) : null}
             {created ? (
               <Button variant="ghost" size="sm" scene="crisp" disabled={saving} onClick={discardAndClose}>
-                <RotateCcw size={13} aria-hidden="true" />稍后再编辑
+                <RotateCcw size={13} aria-hidden="true" />{t('teamEditorEditLater')}
               </Button>
             ) : finished ? null : (
-              <Button variant="ghost" size="sm" scene="crisp" disabled={saving || decoding || accessBusy} onClick={requestClose}>取消</Button>
+              <Button variant="ghost" size="sm" scene="crisp" disabled={saving || decoding || accessBusy} onClick={requestClose}>{t('commonCancel')}</Button>
             )}
             <Button variant="primary" size="sm" scene="crisp" loading={saving}
               disabled={finished ? false : locked || decoding || (mode === 'edit' && (!profileDirty || conflict))}
@@ -358,7 +362,7 @@ function TeamEditorSession({
             <DualAspectBannerCropDialog open source={crop.mode === 'new' ? crop.source : null}
               existingUrl={crop.mode === 'recrop' ? bannerUrl : undefined}
               bannerKey={draft.bannerPath ?? 'local-draft'} initialCrop={crop.mode === 'recrop' ? draft.bannerCrop : null}
-              previewTitle={draft.name.trim() || '新团队'}
+              previewTitle={draft.name.trim() || t('teamNewFallbackName')}
               onOpenChange={next => { if (!next) bannerIntake.close(); }}
               onConfirmNew={result => { patch({ bannerFile: result.file, bannerPath: null, bannerCrop: result.crop }); bannerIntake.close(); }}
               onConfirmRecrop={next => { patch({ bannerCrop: next }); bannerIntake.close(); }} />

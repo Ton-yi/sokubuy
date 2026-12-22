@@ -49,10 +49,12 @@ import { imageInputEvents } from '../lib/image-input-events.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
 import { acceptsUploadImageType, validateUploadImageInput } from '../lib/upload-image.ts';
-import { SAFE_MARKDOWN_SYNTAX_HINT } from '../lib/safe-markdown.ts';
 import { Button } from '../ui/index.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import AvatarCropDialog from './AvatarCropDialog.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import LanguageSwitcher from './LanguageSwitcher.tsx';
 import { MarkdownModeToggle, SafeMarkdown, type MarkdownEditorMode } from './SafeMarkdown.tsx';
 import './personal-profile.css';
 
@@ -76,6 +78,7 @@ export default function PersonalProfile(props: PersonalProfileProps) {
 }
 
 function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange, onEditChange }: PersonalProfileProps) {
+  const { t } = useWorkspaceMessages();
   const name = accountDisplayName(user);
   const path = accountAvatarPath(user);
   const googleAvatarUrl = accountGoogleAvatarUrl(user);
@@ -231,7 +234,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         setAvatar(url);
       }).catch(cause => {
         if (!controller.signal.aborted) {
-          setAvatarError(cause instanceof Error ? cause.message : '头像暂时无法读取。');
+          setAvatarError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('profileAvatarLoadErr'));
         }
       });
     }
@@ -354,7 +357,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       setAvatarError('');
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setError(cause instanceof Error ? cause.message : '无法读取这张图片，请重试。');
+      setError(cause instanceof Error ? cause.message : t('profileImageReadErr'));
     } finally {
       if (decodeActive.current === controller) {
         decodeActive.current = undefined;
@@ -371,12 +374,12 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   function handleAvatarDropOrPasteFiles(files: File[]) {
     if (busy || decodingAvatar) return;
     if (files.length > 1) {
-      setError('请一次添加一张头像图片。');
+      setError(t('profileAvatarSingleOnly'));
       return;
     }
     const [chosen] = files;
     if (!chosen || !acceptsUploadImageType(chosen.type)) {
-      setError('请选择、拖入或粘贴图片。');
+      setError(t('profileImagePickHintErr'));
       return;
     }
     void handleChosenFile(chosen);
@@ -478,7 +481,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         return;
       } catch (cause) {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : '当前头像暂时无法载入裁切，请重试或选择新图片。');
+          setError(cause instanceof Error ? cause.message : t('profileAvatarCropLoadErr'));
         }
         return;
       } finally {
@@ -520,7 +523,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         setCropOpen(true);
       } catch {
         if (!controller.signal.aborted) {
-          setError('当前外部头像受跨域限制无法直接裁切，请点击「选择新图片」或拖入、粘贴本地图片。');
+          setError(t('profileAvatarCorsErr'));
         }
       } finally {
         if (decodeActive.current === controller) {
@@ -576,7 +579,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
     if (busy || !files.length) return;
     const remaining = ACCOUNT_BIO_MAX_IMAGES - draftBioItemsRef.current.length;
     if (remaining <= 0) {
-      setError(`个人简介最多可附带 ${ACCOUNT_BIO_MAX_IMAGES} 张图片。`);
+      setError(t('profileBioMaxImagesErr', { max: ACCOUNT_BIO_MAX_IMAGES }));
       return;
     }
     const nextItems: BioImageDraft[] = [];
@@ -591,7 +594,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           previewUrl: URL.createObjectURL(candidate),
         });
       } catch (cause) {
-        if (!firstError) firstError = cause instanceof Error ? cause.message : '请选择有效的图片文件。';
+        if (!firstError) firstError = cause instanceof Error ? cause.message : t('profileImageInvalidFile');
       }
     }
     if (nextItems.length) {
@@ -599,7 +602,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       setDraftBioItems(prev => [...prev, ...nextItems]);
     }
     if (files.length > remaining) {
-      setError(`简介附图已达上限（最多 ${ACCOUNT_BIO_MAX_IMAGES} 张），超出部分未添加。`);
+      setError(t('profileBioLimitReachedErr', { max: ACCOUNT_BIO_MAX_IMAGES }));
     } else if (firstError) {
       setError(firstError);
     } else {
@@ -620,9 +623,9 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   async function copyAccountId() {
     try {
       await navigator.clipboard.writeText(user.id);
-      setCopyNotice('已复制账号 ID。');
+      setCopyNotice(t('profileCopyIdSuccess'));
     } catch {
-      setCopyNotice('可选中或长按账号 ID 复制。');
+      setCopyNotice(t('profileCopyIdFallback'));
     }
   }
 
@@ -728,7 +731,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           setSavedProfile(baselineProfile);
         } catch {
           if (controller.signal.aborted) return;
-          throw new Error('暂时无法核对原有个人简介，请稍后重试。');
+          throw new Error(t('profileBioVerifyErr'));
         }
       }
       const effectiveBio = bioDirtyRef.current ? normalizedBio : (baselineProfile?.bio ?? '');
@@ -791,10 +794,10 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       attempt.current = undefined;
       sourceAttempt.current = undefined;
       clearAllCropSources();
-      setNotice('个人资料已保存。');
+      setNotice(t('profileSavedNotice'));
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : '暂时无法保存，请重试。');
+        setError(cause instanceof Error ? cause.message : t('profileSaveErr'));
       }
     } finally {
       if (active.current === controller) {
@@ -812,23 +815,24 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
 
   const bioInputHandlers = imageInputEvents(handleAddBioImages, busy);
 
-  const viewBioViewerEntries = useMemo<ImageViewerEntry[]>(() => savedBioImages.map((imgPath, index) => ({
-    id: imgPath,
-    label: `个人简介图片 ${index + 1}`,
-    alt: `个人简介图片 ${index + 1}`,
-    url: savedBioUrls.get(imgPath),
-  })), [savedBioImages, savedBioUrls]);
+  const viewBioViewerEntries = useMemo<ImageViewerEntry[]>(() => savedBioImages.map((imgPath, index) => {
+    const label = t('profileBioImageLabel', { index: index + 1 });
+    return { id: imgPath, label, alt: label, url: savedBioUrls.get(imgPath) };
+  }), [savedBioImages, savedBioUrls, t]);
 
-  const editBioViewerEntries = useMemo<ImageViewerEntry[]>(() => draftBioItems.map((item, index) => ({
-    id: item.id,
-    label: `简介附图 ${index + 1}`,
-    alt: `简介附图 ${index + 1}`,
-    url: item.kind === 'local' ? item.previewUrl : savedBioUrls.get(item.path),
-  })), [draftBioItems, savedBioUrls]);
+  const editBioViewerEntries = useMemo<ImageViewerEntry[]>(() => draftBioItems.map((item, index) => {
+    const label = t('profileBioDraftImageLabel', { index: index + 1 });
+    return {
+      id: item.id,
+      label,
+      alt: label,
+      url: item.kind === 'local' ? item.previewUrl : savedBioUrls.get(item.path),
+    };
+  }), [draftBioItems, savedBioUrls, t]);
 
   const activeViewerEntries = viewerState?.mode === 'edit' ? editBioViewerEntries : viewBioViewerEntries;
 
-  return <section className="personal-profile" aria-label="个人档案" aria-busy={busy || decodingAvatar}>
+  return <section className="personal-profile" aria-label={t('profileSectionAria')} aria-busy={busy || decodingAvatar}>
     <div className="personal-profile-identity">
       <div
         className="personal-profile-avatar"
@@ -841,8 +845,8 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
             className="personal-profile-avatar-trigger"
             data-dragging={avatarCircleDragging || undefined}
             disabled={busy || decodingAvatar}
-            aria-label={hasExistingOrStagedAvatar ? '点击重新裁切现有头像，或拖入图片更换头像' : '点击选择或拖入头像图片'}
-            title={hasExistingOrStagedAvatar ? '点击重新裁切头像，或拖入新图片上传' : '选择或拖入头像图片'}
+            aria-label={hasExistingOrStagedAvatar ? t('profileAvatarAriaExisting') : t('profileAvatarAriaEmpty')}
+            title={hasExistingOrStagedAvatar ? t('profileAvatarTitleExisting') : t('profileAvatarTitleEmpty')}
             onClick={() => void handleClickExistingAvatar()}
             onDragEnter={event => {
               if (!event.dataTransfer.types.includes('Files')) return;
@@ -869,9 +873,9 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
             {displayedAvatar ? (
               <img
                 src={displayedAvatar}
-                alt="我的头像"
+                alt={t('profileAvatarAlt')}
                 referrerPolicy="no-referrer"
-                onError={() => { setAvatarError('图片暂时无法显示，请选择其他图片。'); }}
+                onError={() => { setAvatarError(t('profileAvatarDisplayErr')); }}
               />
             ) : name ? (
               <span aria-hidden="true">{[...name][0]}</span>
@@ -891,9 +895,9 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         ) : displayedAvatar ? (
           <img
             src={displayedAvatar}
-            alt="我的头像"
+            alt={t('profileAvatarAlt')}
             referrerPolicy="no-referrer"
-            onError={() => { setAvatarError('图片暂时无法显示，请选择其他图片。'); }}
+            onError={() => { setAvatarError(t('profileAvatarDisplayErr')); }}
           />
         ) : name ? (
           <span aria-hidden="true">{[...name][0]}</span>
@@ -902,20 +906,20 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         )}
       </div>
       <div className="personal-profile-heading">
-        <span className="personal-profile-eyebrow">个人档案</span>
-        <h2>{name || '设置你的名称'}</h2>
+        <span className="personal-profile-eyebrow">{t('profileEyebrow')}</span>
+        <h2>{name || t('profileSetNameFallback')}</h2>
         {user.email && <p>{user.email}</p>}
       </div>
       {!editing && (
         <Button variant="secondary" size="sm" scene="crisp" className="personal-profile-edit" disabled={profileLoading} onClick={startEditing}>
-          <Pencil size={14} aria-hidden="true" />编辑资料
+          <Pencil size={14} aria-hidden="true" />{t('profileEditBtn')}
         </Button>
       )}
     </div>
 
     {!editing && !profileLoading && hasSavedBioContent && (
-      <div className="personal-profile-bio-view" aria-label="个人简介">
-        <span className="personal-profile-section-eyebrow">个人简介 · 仅团队与活动内部成员可见</span>
+      <div className="personal-profile-bio-view" aria-label={t('profileBioViewAria')}>
+        <span className="personal-profile-section-eyebrow">{t('profileBioVisibilityView')}</span>
         {savedProfile?.bio.trim() && (
           <SafeMarkdown
             content={savedProfile.bio}
@@ -928,7 +932,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           <div
             className="personal-profile-bio-gallery"
             role="list"
-            aria-label="个人简介附图"
+            aria-label={t('profileBioGalleryAria')}
             data-count={Math.min(savedBioImages.length, 3)}
           >
             {savedBioImages.map((imgPath, index) => {
@@ -939,12 +943,12 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                   type="button"
                   role="listitem"
                   className="personal-profile-bio-thumb"
-                  aria-label={`放大查看个人简介图片 ${index + 1}`}
+                  aria-label={t('profileBioZoomAria', { index: index + 1 })}
                   disabled={!url}
                   onClick={() => setViewerState({ mode: 'view', imageId: imgPath })}
                 >
                   {url ? (
-                    <img src={url} alt={`个人简介图片 ${index + 1}`} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+                    <img src={url} alt={t('profileBioImageLabel', { index: index + 1 })} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
                   ) : (
                     <span className="personal-profile-bio-thumb-placeholder" aria-hidden="true" />
                   )}
@@ -959,17 +963,22 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
     <details className="personal-profile-account-id">
       <summary>
         <KeyRound size={13} aria-hidden="true" />
-        <span>账号 ID</span>
+        <span>{t('profileAccountIdLabel')}</span>
         <ChevronDown size={13} className="personal-profile-chevron" aria-hidden="true" />
       </summary>
       <div className="personal-profile-account-id-body">
         <code className="ui-mono">{user.id}</code>
-        <Button variant="ghost" size="sm" scene="crisp" aria-label="复制账号 ID" onClick={() => void copyAccountId()}>
-          <Copy size={13} aria-hidden="true" />复制
+        <Button variant="ghost" size="sm" scene="crisp" aria-label={t('profileCopyAccountIdAria')} onClick={() => void copyAccountId()}>
+          <Copy size={13} aria-hidden="true" />{t('commonCopy')}
         </Button>
       </div>
       <p className="personal-profile-copy-notice" role="status">{copyNotice}</p>
     </details>
+
+    <div className="personal-profile-language-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+      <span className="personal-profile-field-label">{t('commonLanguageLabel')}</span>
+      <LanguageSwitcher compact />
+    </div>
 
     {editing && (
       <form className="personal-profile-form" onSubmit={event => void save(event)}>
@@ -1020,10 +1029,10 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
             autoComplete="off"
             inputMode="none"
             className="personal-profile-avatar-paste-input"
-            aria-label="头像上传区：支持拖拽或粘贴剪贴板图片"
+            aria-label={t('profileAvatarDropAria')}
           />
           <div className="personal-profile-avatar-controls-head">
-            <span className="personal-profile-field-label">头像</span>
+            <span className="personal-profile-field-label">{t('profileAvatarFieldLabel')}</span>
             <div className="personal-profile-avatar-toolbar">
               <Button
                 type="button"
@@ -1033,7 +1042,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                 disabled={busy || decodingAvatar}
                 onClick={() => pickFile.current?.click()}
               >
-                <Camera size={14} aria-hidden="true" />选择新图片
+                <Camera size={14} aria-hidden="true" />{t('profileChooseNewImage')}
               </Button>
               {hasExistingOrStagedAvatar && (
                 <Button
@@ -1044,7 +1053,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                   disabled={busy || decodingAvatar}
                   onClick={() => void handleClickExistingAvatar()}
                 >
-                  <Crop size={14} aria-hidden="true" />裁切当前头像
+                  <Crop size={14} aria-hidden="true" />{t('profileCropCurrentAvatar')}
                 </Button>
               )}
               {hasExistingOrStagedAvatar && (
@@ -1057,7 +1066,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                   disabled={busy || decodingAvatar}
                   onClick={handleRemoveAvatar}
                 >
-                  <Trash2 size={14} aria-hidden="true" />移除头像
+                  <Trash2 size={14} aria-hidden="true" />{t('profileRemoveAvatar')}
                 </Button>
               )}
             </div>
@@ -1065,7 +1074,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
 
           {removeAvatar ? (
             <div className="personal-profile-crop-row personal-profile-crop-row--removed">
-              <span>保存后将移除当前头像并恢复首字母圆徽。</span>
+              <span>{t('profileRemoveAvatarPending')}</span>
               <Button
                 type="button"
                 variant="ghost"
@@ -1074,12 +1083,12 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                 disabled={busy}
                 onClick={() => setRemoveAvatar(false)}
               >
-                <RotateCcw size={13} aria-hidden="true" />撤销移除
+                <RotateCcw size={13} aria-hidden="true" />{t('profileUndoRemove')}
               </Button>
             </div>
           ) : file ? (
             <div className="personal-profile-crop-row">
-              <span>已裁切 1:1 头像，点击上方头像可再次微调选框。</span>
+              <span>{t('profileCroppedReady')}</span>
               <Button
                 type="button"
                 variant="ghost"
@@ -1088,20 +1097,20 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                 disabled={busy || decodingAvatar}
                 onClick={clearCrop}
               >
-                <X size={14} aria-hidden="true" />取消更改
+                <X size={14} aria-hidden="true" />{t('profileCancelChange')}
               </Button>
             </div>
           ) : (
             <p className="personal-profile-avatar-hint">
               {hasExistingOrStagedAvatar
-                ? '点击上方头像可直接重新裁切 1:1 选框；可点击此处粘贴（Ctrl/⌘+V）或拖入新图片上传。'
-                : '可点击此处粘贴（Ctrl/⌘+V）、拖入或选择图片，经 1:1 裁切后自动压缩至 320 像素。'}
+                ? t('profileAvatarHintExisting')
+                : t('profileAvatarHintEmpty')}
             </p>
           )}
         </div>
 
         <label>
-          显示名称
+          {t('profileDisplayNameLabel')}
           <input
             autoComplete="nickname"
             value={draftName}
@@ -1109,7 +1118,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
             maxLength={160}
             disabled={busy}
             onChange={event => setDraftName(event.currentTarget.value)}
-            placeholder="填写你的名称"
+            placeholder={t('profileDisplayNamePlaceholder')}
           />
         </label>
 
@@ -1133,8 +1142,8 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           }}
         >
           <div className="personal-profile-bio-label-row">
-            <label htmlFor={bioInputId}>个人简介</label>
-            <span className="personal-profile-bio-visibility">仅本人及同团队／同活动内部成员可见</span>
+            <label htmlFor={bioInputId}>{t('profileBioLabel')}</label>
+            <span className="personal-profile-bio-visibility">{t('profileBioVisibilityEdit')}</span>
             <div className="personal-profile-bio-label-tools">
               <span
                 className="personal-profile-bio-counter"
@@ -1152,20 +1161,20 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
             </div>
           </div>
           {bioMode === 'edit' && (
-            <p className="personal-profile-bio-hint">{SAFE_MARKDOWN_SYNTAX_HINT}</p>
+            <p className="personal-profile-bio-hint">{t('commonMarkdownHint')}</p>
           )}
           {bioMode === 'preview' ? (
             <div
               className="personal-profile-bio-preview"
               role="region"
-              aria-label="个人简介预览"
+              aria-label={t('profileBioPreviewAria')}
               data-dragging={bioDragging || undefined}
             >
               <SafeMarkdown
                 content={draftBio}
                 compact
                 headingOffset={2}
-                emptyFallback={<span className="safe-markdown__empty">暂无可预览的个人简介内容</span>}
+                emptyFallback={<span className="safe-markdown__empty">{t('profileBioPreviewEmpty')}</span>}
               />
             </div>
           ) : (
@@ -1176,7 +1185,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                 maxLength={ACCOUNT_BIO_MAX_LENGTH}
                 value={draftBio}
                 disabled={busy}
-                placeholder="可填写跑摊习惯、常驻区域或联系说明（支持拖拽或粘贴图片）"
+                placeholder={t('profileBioPlaceholder')}
                 onChange={event => {
                   bioDirtyRef.current = true;
                   setDraftBio(event.currentTarget.value);
@@ -1185,8 +1194,8 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
               <button
                 type="button"
                 className="personal-profile-bio-upload"
-                aria-label="添加简介图片"
-                title={`添加简介图片（${draftBioItems.length}/${ACCOUNT_BIO_MAX_IMAGES}）`}
+                aria-label={t('profileBioAddImageAria')}
+                title={t('profileBioAddImageTitle', { count: draftBioItems.length, max: ACCOUNT_BIO_MAX_IMAGES })}
                 disabled={busy || draftBioItems.length >= ACCOUNT_BIO_MAX_IMAGES}
                 onClick={() => bioFileInput.current?.click()}
               >
@@ -1207,7 +1216,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
             </div>
           )}
           {draftBioItems.length > 0 && (
-            <div className="personal-profile-bio-thumbs" role="list" aria-label="已选简介附图">
+            <div className="personal-profile-bio-thumbs" role="list" aria-label={t('profileBioSelectedThumbsAria')}>
               {draftBioItems.map((item, index) => {
                 const url = item.kind === 'local' ? item.previewUrl : savedBioUrls.get(item.path);
                 return (
@@ -1215,12 +1224,12 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                     <button
                       type="button"
                       className="personal-profile-bio-thumb-preview"
-                      aria-label={`预览简介图片 ${index + 1}`}
+                      aria-label={t('profileBioPreviewThumbAria', { index: index + 1 })}
                       disabled={!url}
                       onClick={() => setViewerState({ mode: 'edit', imageId: item.id })}
                     >
                       {url ? (
-                        <img src={url} alt={`简介图片 ${index + 1}`} referrerPolicy="no-referrer" />
+                        <img src={url} alt={t('profileBioThumbAlt', { index: index + 1 })} referrerPolicy="no-referrer" />
                       ) : (
                         <span className="personal-profile-bio-thumb-placeholder" aria-hidden="true" />
                       )}
@@ -1228,7 +1237,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
                     <button
                       type="button"
                       className="personal-profile-bio-thumb-remove"
-                      aria-label={`移除简介图片 ${index + 1}`}
+                      aria-label={t('profileBioRemoveThumbAria', { index: index + 1 })}
                       disabled={busy}
                       onClick={() => handleRemoveBioImage(item.id)}
                     >
@@ -1251,10 +1260,10 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
             disabled={busy || decodingAvatar || cropOpen || !draftName.trim()}
           >
             {!busy && <Check size={14} aria-hidden="true" />}
-            {busy ? '正在保存…' : '保存资料'}
+            {busy ? t('commonSaving') : t('profileSaveBtn')}
           </Button>
           <Button type="button" variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={cancel}>
-            <X size={14} aria-hidden="true" />取消
+            <X size={14} aria-hidden="true" />{t('commonCancel')}
           </Button>
         </div>
       </form>
@@ -1284,7 +1293,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         <span>{avatarError}</span>
         {!file && !removeAvatar && (
           <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setAvatarRetry(value => value + 1)}>
-            重试
+            {t('commonRetry')}
           </Button>
         )}
       </div>

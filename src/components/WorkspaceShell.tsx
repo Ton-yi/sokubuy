@@ -46,6 +46,8 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '../ui/index.ts';
+import { useWorkspaceMessages } from '../i18n/workspace.ts';
+import LanguageSwitcher from './LanguageSwitcher.tsx';
 import './workspace-shell.css';
 
 export type WorkspaceShellNavItem = {
@@ -208,7 +210,7 @@ function useNarrowViewport(query = '(max-width: 640px)'): boolean {
 
 export default function WorkspaceShell({
   brandHref = '#environment',
-  brandAriaLabel = 'ソクバイ工作区首页',
+  brandAriaLabel,
   onBrandClick,
   navigationLocked = false,
   scope,
@@ -228,6 +230,8 @@ export default function WorkspaceShell({
   alertMessage,
   children,
 }: WorkspaceShellProps) {
+  const { t } = useWorkspaceMessages();
+  const resolvedBrandAriaLabel = brandAriaLabel ?? t('shellBrandAriaDefault');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
@@ -812,7 +816,7 @@ export default function WorkspaceShell({
         data-ui-root=""
         data-ui-scene="crisp"
         className="ws-sidebar"
-        aria-label="工作区上下文侧边栏"
+        aria-label={t('shellSidebarAria')}
         inert={drawerInert}
         aria-hidden={drawerInert || undefined}
       >
@@ -820,8 +824,8 @@ export default function WorkspaceShell({
           <a
             className="ws-brand-link"
             href={brandHref}
-            aria-label={brandAriaLabel}
-            title="ソクバイ · 即売会オーダーメイド"
+            aria-label={resolvedBrandAriaLabel}
+            title={t('shellBrandTitle')}
             onClick={event => {
               event.preventDefault();
               if (navigationLocked) return;
@@ -832,7 +836,7 @@ export default function WorkspaceShell({
             <img src="/icon.svg" alt="" />
             <div className="ws-brand-name">
               <strong>ソクバイ</strong>
-              <small>即売会オーダーメイド</small>
+              <small>{t('shellBrandFullName')}</small>
             </div>
           </a>
 
@@ -841,9 +845,9 @@ export default function WorkspaceShell({
             size="icon"
             scene="crisp"
             className="ws-collapse-btn size-8 text-ink-muted"
-            aria-label={sidebarCollapsed ? '展开侧边栏' : '收合侧边栏'}
+            aria-label={sidebarCollapsed ? t('shellExpandSidebar') : t('shellCollapseSidebar')}
             aria-expanded={!sidebarCollapsed}
-            title={sidebarCollapsed ? '展开侧边栏' : '收合侧边栏'}
+            title={sidebarCollapsed ? t('shellExpandSidebar') : t('shellCollapseSidebar')}
             onClick={toggleSidebarCollapsed}
           >
             {sidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
@@ -854,7 +858,7 @@ export default function WorkspaceShell({
             size="icon"
             scene="crisp"
             className="ws-mobile-close-btn size-8 text-ink-muted"
-            aria-label="关闭侧边导航"
+            aria-label={t('shellCloseNavAria')}
             onClick={closeMobileNav}
           >
             <X size={16} aria-hidden="true" />
@@ -865,7 +869,7 @@ export default function WorkspaceShell({
         {scope && (
           <div className="ws-scope-wrap w-full">
             <SegmentedControl<WorkspaceScope>
-              aria-label="切换个人、团队或活动上下文"
+              aria-label={t('shellScopeGroupAria')}
               value={scope.value}
               onValueChange={next => {
                 if (navigationLocked) return;
@@ -877,21 +881,21 @@ export default function WorkspaceShell({
               scene="crisp"
             >
               <SegmentedControlItem value="personal" disabled={navigationLocked}>
-                个人
+                {t('shellScopePersonal')}
               </SegmentedControlItem>
               <SegmentedControlItem
                 value="team"
                 disabled={navigationLocked || !scope.canTeam}
-                title={scope.canTeam ? '切换到团队工作区' : '当前账号暂无正式团队'}
+                title={scope.canTeam ? t('shellSwitchToTeam') : t('shellNoFormalTeam')}
               >
-                团队
+                {t('shellScopeTeam')}
               </SegmentedControlItem>
               <SegmentedControlItem
                 value="event"
                 disabled={navigationLocked || !scope.canEvent}
-                title={scope.canEvent ? '切换到活动工作区' : '当前账号暂无已加入的活动'}
+                title={scope.canEvent ? t('shellSwitchToEvent') : t('shellNoJoinedEvent')}
               >
-                活动
+                {t('shellScopeEvent')}
               </SegmentedControlItem>
             </SegmentedControl>
           </div>
@@ -907,7 +911,7 @@ export default function WorkspaceShell({
                     type="button"
                     className="ws-context-trigger"
                     disabled={navigationLocked}
-                    aria-label={`当前上下文：${context.title}，点击切换`}
+                    aria-label={t('shellContextAria', { title: context.title })}
                   />
                 }
               >
@@ -974,7 +978,7 @@ export default function WorkspaceShell({
                   ))
                 ) : (
                   <div className="px-2.5 py-3 text-xs text-ink-muted">
-                    {context.emptyLabel ?? '暂无可切换项目'}
+                    {context.emptyLabel ?? t('shellContextEmptyDefault')}
                   </div>
                 )}
                 {context.footerAction && (
@@ -1065,7 +1069,7 @@ export default function WorkspaceShell({
             {secondaryNavLabel && (
               <div className="ws-nav-section-label mt-1">{secondaryNavLabel}</div>
             )}
-            <nav className="ws-nav" aria-label={secondaryNavLabel ?? '扩展入口'}>
+            <nav className="ws-nav" aria-label={secondaryNavLabel ?? t('shellSecondaryNavFallback')}>
               {secondaryNavItems.map(item => {
                 const Icon = item.icon;
                 return (
@@ -1198,7 +1202,7 @@ export default function WorkspaceShell({
               size="icon"
               scene="crisp"
               className="ws-menu-btn size-8 text-ink"
-              aria-label="开启侧边导航菜单"
+              aria-label={t('shellOpenNavAria')}
               aria-expanded={mobileNavOpen}
               aria-controls="ws-sidebar"
               onClick={() => setMobileNavOpen(true)}
@@ -1206,7 +1210,7 @@ export default function WorkspaceShell({
               <MenuIcon size={18} aria-hidden="true" />
             </Button>
 
-            <nav className="ws-breadcrumb" aria-label="当前位置">
+            <nav className="ws-breadcrumb" aria-label={t('shellBreadcrumbAria')}>
               {breadcrumbs.map((crumb, index) => {
                 const isLast = index === breadcrumbs.length - 1;
                 return (
@@ -1259,7 +1263,7 @@ export default function WorkspaceShell({
                             type="button"
                             className="ws-day-dropdown-trigger ui-num"
                             disabled={navigationLocked}
-                            aria-label={`${days.label ?? '活动日程'}：当前 ${activeDayOption?.label ?? ''}，点击切换日程`}
+                            aria-label={t('shellDaysDropdownAria', { label: days.label ?? t('shellDaysFallbackLabel'), current: activeDayOption?.label ?? '' })}
                           />
                         }
                       >
@@ -1313,7 +1317,7 @@ export default function WorkspaceShell({
                     <div
                       className="ws-day-switcher"
                       role="group"
-                      aria-label={days.label ?? '全域活动日程切换'}
+                      aria-label={days.label ?? t('shellDaysSwitcherAria')}
                     >
                       {days.options.map(option => (
                         <button
@@ -1351,6 +1355,7 @@ export default function WorkspaceShell({
                 </Button>
               )}
               {topbarExtra}
+              <LanguageSwitcher compact />
               <AppearanceSwitcher
                 variant="popover"
                 compact={isNarrow}

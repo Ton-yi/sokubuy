@@ -25,9 +25,6 @@ import {
 } from '../ui/index.ts';
 import {
   ACTIVITY_STATUSES,
-  ACTIVITY_STATUS_DESCRIPTIONS,
-  ACTIVITY_STATUS_LABELS,
-  activityStatusLabel,
   activityStatusTone,
   batchArchiveTeamEvents,
   batchDeleteTeamEvents,
@@ -35,8 +32,6 @@ import {
   computeScheduleBounds,
   defaultActivityInitialPortalDefaults,
   deleteTeamEvent,
-  formatRecordCountsSummary,
-  formatTokyoDateTime,
   isActivityStatus,
   isManualProtectedStatus,
   updateEventManagement,
@@ -45,8 +40,6 @@ import {
   type ActivityStatus,
 } from '../lib/activity-lifecycle.ts';
 import {
-  EVENT_PRIORITY_MODE_DESCRIPTIONS,
-  EVENT_PRIORITY_MODE_LABELS,
   allowedPrioritiesForEventMode,
   resolvePriorityDisplayTier,
   type DemandPriority,
@@ -67,7 +60,6 @@ import type {
 import type { CustomerPortalIntakeDefaults } from '../lib/customer-portal-intake-model.ts';
 import {
   expiryDaysToState,
-  summarizePortalPriority,
   tryResolveExpiryDays,
   type ExpiryDaysChoice,
 } from '../lib/customer-portal-settings.ts';
@@ -90,20 +82,33 @@ import {
   uploadAndSaveEventBanner,
 } from '../lib/event-banner.ts';
 import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../lib/event-official-url.ts';
+import { getLocale, type SupportedLocale } from '../i18n/index.ts';
+import {
+  getWorkspaceTranslator,
+  useWorkspaceMessages,
+  workspaceActivityStatusDesc,
+  workspaceActivityStatusLabel,
+  workspaceFormatRecordCountsSummary,
+  workspaceFormatTokyoDateTime,
+  workspacePriorityModeDesc,
+  workspacePriorityModeLabel,
+  workspaceSummarizePortalPriority,
+  type WorkspaceMessageKey,
+} from '../i18n/workspace.ts';
 import { EventBannerArt, EventBannerEditor } from './EventBannerCropDialog.tsx';
 import EventSlugField from './EventSlugField.tsx';
 import { EventPriorityStyleSelector } from './PriorityStyleManager.tsx';
 import './activity-management.css';
 
 const FIELD_MODES: readonly CustomerPortalFieldMode[] = ['hidden', 'optional', 'required'];
-const FIELD_MODE_LABELS: Record<CustomerPortalFieldMode, string> = {
-  hidden: '隐藏', optional: '选填', required: '必填',
+const FIELD_MODE_KEYS: Record<CustomerPortalFieldMode, WorkspaceMessageKey> = {
+  hidden: 'actFieldModeHidden', optional: 'actFieldModeOptional', required: 'actFieldModeRequired',
 };
-const CONFIG_FIELD_LABELS: Record<'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'note' | 'priority', string> = {
-  referenceUnitPriceMinor: '参考单价',
-  maxUnitPriceMinor: '单价上限',
-  note: '订单备注',
-  priority: '优先级',
+const CONFIG_FIELD_KEYS: Record<'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'note' | 'priority', WorkspaceMessageKey> = {
+  referenceUnitPriceMinor: 'actFieldRefPrice',
+  maxUnitPriceMinor: 'actFieldMaxPrice',
+  note: 'actFieldOrderNote',
+  priority: 'actFieldPriority',
 };
 
 export interface ActivitySettingsPanelProps {
@@ -246,18 +251,19 @@ function LifecycleBar({ startLabel, endLabel, startsAt, endsAt, startCaption, en
   note?: ReactNode | undefined;
   title?: ReactNode | undefined;
 }) {
+  const { locale } = useWorkspaceMessages();
   return (
     <div className="activity-lifecycle-bar">
       {title && <h4 className="activity-lifecycle-bar-title">{title}</h4>}
       <div className="activity-lifecycle-cells">
         <div className="activity-lifecycle-cell">
           <span>{startLabel}</span>
-          <strong className="ui-num">{formatTokyoDateTime(startsAt ?? null)}</strong>
+          <strong className="ui-num">{workspaceFormatTokyoDateTime(startsAt ?? null, locale)}</strong>
           {startCaption && <small>{startCaption}</small>}
         </div>
         <div className="activity-lifecycle-cell">
           <span>{endLabel}</span>
-          <strong className="ui-num">{formatTokyoDateTime(endsAt ?? null)}</strong>
+          <strong className="ui-num">{workspaceFormatTokyoDateTime(endsAt ?? null, locale)}</strong>
           {endCaption && <small>{endCaption}</small>}
         </div>
       </div>
@@ -288,6 +294,7 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
   onChanged: () => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const { t } = useWorkspaceMessages();
   const [working, setWorking] = useState<'upload' | 'recrop' | 'remove' | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -335,14 +342,15 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
       await action(controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) {
+        const msg = getWorkspaceTranslator(getLocale());
         setError(
           cause instanceof Error
             ? cause.message
             : kind === 'upload'
-              ? '横幅上传未完成，请重试。'
+              ? msg('mgmtBannerUploadErr')
               : kind === 'recrop'
-                ? '横幅裁切保存未完成，请重试。'
-                : '横幅移除未完成，请重试。',
+                ? msg('mgmtBannerCropErr')
+                : msg('mgmtBannerRemoveErr'),
         );
       }
     } finally {
@@ -355,7 +363,7 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
     const result = await uploadAndSaveEventBanner(client, userId, teamId, event.id, file, signal);
     if (signal.aborted) return;
     setOverride({ kind: 'uploaded', path: result.bannerPath, url: URL.createObjectURL(file), crop: null });
-    setNotice('活动横幅已更新，团队活动目录会同步显示。');
+    setNotice(getWorkspaceTranslator(getLocale())('mgmtBannerUpdated'));
     onChanged();
   });
 
@@ -363,7 +371,7 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
     const result = await uploadAndSaveDualAspectEventBanner(client, userId, teamId, event.id, file, crop, signal);
     if (signal.aborted) return;
     setOverride({ kind: 'uploaded', path: result.bannerPath, url: URL.createObjectURL(file), crop: result.bannerCrop });
-    setNotice('活动双比例横幅已更新，桌面 16:9 与手机 9:16 均已同步。');
+    setNotice(getWorkspaceTranslator(getLocale())('mgmtDualBannerUpdated'));
     onChanged();
   });
 
@@ -378,7 +386,7 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
           : { kind: 'recropped', path: currentPath, crop: result.bannerCrop! }
       ));
     }
-    setNotice('双比例裁切已保存（无需重新上传图片）。');
+    setNotice(getWorkspaceTranslator(getLocale())('mgmtDualCropSaved'));
     onChanged();
   });
 
@@ -386,15 +394,15 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
     await setEventBanner(client, userId, teamId, event.id, null, signal);
     if (signal.aborted) return;
     setOverride({ kind: 'removed', previousPath: storedPath });
-    setNotice('已移除活动横幅，卡片将显示默认色块。');
+    setNotice(getWorkspaceTranslator(getLocale())('mgmtBannerRemoved'));
     onChanged();
   });
 
   return (
     <section className="activity-panel-section activity-banner-section" aria-labelledby={`${event.id}-banner`}>
       <div className="activity-panel-section-heading">
-        <h3 id={`${event.id}-banner`}><ImageIcon size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />活动展示横幅（16:9 ＋ 9:16）</h3>
-        <small>同一原图驱动桌面 16:9 卡片与手机 9:16 列表缩略图</small>
+        <h3 id={`${event.id}-banner`}><ImageIcon size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />{t('mgmtBannerHeading')}</h3>
+        <small>{t('mgmtBannerSubheading')}</small>
       </div>
       <EventBannerEditor eventId={event.id} eventName={event.name} url={displayUrl} bannerPath={currentPath} crop={displayCrop} hasBanner={hasBanner}
         disabled={disabled} working={working}
@@ -404,7 +412,7 @@ function BannerSection({ client, userId, teamId, event, bannerUrl, disabled, onC
         onRemove={() => void remove()} />
       {error && <p className="activity-panel-alert" role="alert">{error}</p>}
       {notice && !error && <p className="activity-panel-help" role="status">{notice}</p>}
-      <p className="activity-panel-help">支持 JPG、PNG、WebP；上传后可随时点击「调整裁切」分别微调 16:9 与 9:16 构图。</p>
+      <p className="activity-panel-help">{t('mgmtBannerHelp')}</p>
     </section>
   );
 }
@@ -420,6 +428,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
   onPartialUpdated?: (() => void) | undefined;
   onBusy: (busy: boolean) => void;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const initialStatus: ActivityStatus = isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft');
   const initialPriorityMode: EventPriorityMode = event.priorityMode ?? 'three_tier';
   const initialOfficialUrl = event.officialUrl ?? '';
@@ -470,10 +479,10 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
     setSaving(true); setError(''); setNotice(''); onBusy(true);
     try {
       setPreferences(await saveEventPreference(client, userId, teamId, event.id, key, next));
-      setNotice('活动首选项已保存。');
+      setNotice(getWorkspaceTranslator(getLocale())('mgmtPrefsSaved'));
       onUpdated();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '活动首选项未能保存。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('rehearsalPrefSaveErr'));
     } finally {
       setSaving(false); onBusy(false);
     }
@@ -516,13 +525,14 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
         setBaseline(prev => ({ ...prev, officialUrl: normalizedOfficialUrl ?? '' }));
       }
       preserveUrlDraftRef.current = false;
-      setNotice('活动基本与状态设置已保存。');
+      setNotice(getWorkspaceTranslator(getLocale())('mgmtBasicSaved'));
       onUpdated();
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : '暂时无法保存，请重试。';
+      const msg = getWorkspaceTranslator(getLocale());
+      const detail = cause instanceof Error ? cause.message : msg('profileSaveErr');
       if (savedCore) {
         preserveUrlDraftRef.current = true;
-        setError(`基本与状态已保存，但官方网址保存失败：${detail}。可直接修改或再次点击保存重试。`);
+        setError(msg('mgmtBasicSavedUrlFailed', { detail }));
         onPartialUpdated?.();
       } else {
         setError(detail);
@@ -535,24 +545,26 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
   return (
     <section className="activity-panel-section activity-basics" aria-labelledby={`${event.id}-basic`}>
       <div className="activity-panel-section-heading">
-        <h3 id={`${event.id}-basic`}><Settings2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />基本信息与六态生命周期流转</h3>
-        <span className="activity-pill" data-tone={activityStatusTone(effectiveStatus)}>当前：{activityStatusLabel(effectiveStatus)}</span>
+        <h3 id={`${event.id}-basic`}><Settings2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />{t('mgmtBasicHeading')}</h3>
+        <span className="activity-pill" data-tone={activityStatusTone(effectiveStatus)}>
+          {t('mgmtCurrentStatusPill', { status: workspaceActivityStatusLabel(effectiveStatus, locale) })}
+        </span>
       </div>
 
       <div className="activity-basics-top">
         <div className="activity-panel-field">
-          <label htmlFor={`${event.id}-name`}>活动名称</label>
+          <label htmlFor={`${event.id}-name`}>{t('actNameLabel')}</label>
           <input id={`${event.id}-name`} type="text" maxLength={200} required
             value={name} disabled={controlsDisabled}
             onChange={ev => setName(ev.currentTarget.value)} />
         </div>
         <div className="activity-panel-field">
           <label htmlFor={`${event.id}-official-url`}>
-            活动官方网址（选填）
+            {t('actOfficialUrlLabel')}
             {normalizedOfficialUrl && (
               <a href={normalizedOfficialUrl} target="_blank" rel="noopener noreferrer"
                 style={{ marginLeft: 8, fontWeight: 500, fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                <ExternalLink size={12} aria-hidden="true" />打开确认
+                <ExternalLink size={12} aria-hidden="true" />{t('mgmtOpenConfirmLink')}
               </a>
             )}
           </label>
@@ -562,27 +574,27 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
             aria-invalid={officialUrlInvalid || undefined}
             onChange={ev => setOfficialUrl(ev.currentTarget.value)} />
           {officialUrlInvalid ? (
-            <p className="activity-panel-alert" role="alert">请填写以 http:// 或 https:// 开头的有效网址（不含空格与账号密码）。</p>
+            <p className="activity-panel-alert" role="alert">{t('mgmtUrlInvalidAlert')}</p>
           ) : (
-            <p className="activity-panel-help">配置后，活动卡片角标可一键直达展会官网或主页面。</p>
+            <p className="activity-panel-help">{t('mgmtUrlCardHelp')}</p>
           )}
         </div>
         <div className="activity-panel-field">
-          <span className="activity-panel-label" id={`${event.id}-priority-label`}>优先级分档模式</span>
+          <span className="activity-panel-label" id={`${event.id}-priority-label`}>{t('actPriorityModeLabel')}</span>
           <SegmentedControl<EventPriorityMode> scene="crisp" size="sm" value={priorityMode}
             aria-labelledby={`${event.id}-priority-label`}
             onValueChange={setPriorityMode} disabled={controlsDisabled}>
-            <SegmentedControlItem value="five_tier">5 档</SegmentedControlItem>
-            <SegmentedControlItem value="three_tier">3 档</SegmentedControlItem>
-            <SegmentedControlItem value="off">关闭优先级</SegmentedControlItem>
+            <SegmentedControlItem value="five_tier">{t('actPriorityFiveTier')}</SegmentedControlItem>
+            <SegmentedControlItem value="three_tier">{t('actPriorityThreeTier')}</SegmentedControlItem>
+            <SegmentedControlItem value="off">{t('actPriorityOff')}</SegmentedControlItem>
           </SegmentedControl>
-          <p className="activity-panel-help">{EVENT_PRIORITY_MODE_DESCRIPTIONS[priorityMode]}</p>
+          <p className="activity-panel-help">{workspacePriorityModeDesc(priorityMode, locale)}</p>
         </div>
       </div>
 
       {hasChanges && (
         <p className="activity-panel-help" role="status">
-          上方基本与状态设置存在未保存修改，请先点击「保存基本与状态设置」后再调整短路径或优先级显示样式。
+          {t('mgmtUnsavedBasicBanner')}
         </p>
       )}
 
@@ -615,36 +627,42 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
         onToggle={key => void togglePreference(key)} />
 
       <div className="activity-basics-status">
-        <span className="activity-panel-label" id={`${event.id}-status-label`}>六态状态</span>
+        <span className="activity-panel-label" id={`${event.id}-status-label`}>{t('mgmtSixStateLabel')}</span>
         <ul className="activity-status-grid" aria-labelledby={`${event.id}-status-label`}>
-          {ACTIVITY_STATUSES.map(key => (
-            <li key={key}>
-              <button type="button" aria-pressed={status === key}
-                title={ACTIVITY_STATUS_DESCRIPTIONS[key]}
-                disabled={controlsDisabled}
-                onClick={() => setStatus(key)}>
-                <strong>{ACTIVITY_STATUS_LABELS[key]}</strong>
-                <small>{ACTIVITY_STATUS_DESCRIPTIONS[key]}</small>
-              </button>
-            </li>
-          ))}
+          {ACTIVITY_STATUSES.map(key => {
+            const desc = workspaceActivityStatusDesc(key, locale);
+            return (
+              <li key={key}>
+                <button type="button" aria-pressed={status === key}
+                  title={desc}
+                  disabled={controlsDisabled}
+                  onClick={() => setStatus(key)}>
+                  <strong>{workspaceActivityStatusLabel(key, locale)}</strong>
+                  <small>{desc}</small>
+                </button>
+              </li>
+            );
+          })}
         </ul>
         {divergent && (
           <p className="activity-panel-help">
-            存储状态为「{activityStatusLabel(storedStatus)}」，由时间规则推导为「{activityStatusLabel(effectiveStatus)}」。
+            {t('mgmtDerivedStatusNote', {
+              stored: workspaceActivityStatusLabel(storedStatus, locale),
+              effective: workspaceActivityStatusLabel(effectiveStatus, locale),
+            })}
           </p>
         )}
         {isManualProtectedStatus(status) && (
           <p className="activity-panel-help">
-            已选择手动保护状态「{ACTIVITY_STATUS_LABELS[status]}」，之后不会被时间规则自动覆写。
+            {t('mgmtManualProtectedNote', { status: workspaceActivityStatusLabel(status, locale) })}
           </p>
         )}
         {(event.effectiveStartsAt || event.effectiveEndsAt) && (
           <LifecycleBar
-            startLabel="开始" endLabel="结束"
+            startLabel={t('actScheduleStartShort')} endLabel={t('actScheduleEndShort')}
             startsAt={event.effectiveStartsAt} endsAt={event.effectiveEndsAt}
-            startCaption="→ 自动进入进行中" endCaption="→ 自动进入已结束"
-            note="「结算中」「已归档」为手动保护状态，不受时间规则覆写；「活动已结束」仍可在对照结算页正常记账与对账结算。" />
+            startCaption={t('mgmtAutoActiveShort')} endCaption={t('mgmtAutoClosedShort')}
+            note={t('mgmtLifecycleFullNote')} />
         )}
       </div>
 
@@ -655,7 +673,7 @@ function BasicAndStatusSection({ client, userId, teamId, event, disabled, onUpda
         <Button variant="primary" size="sm" scene="crisp" loading={saving}
           disabled={!canSave}
           onClick={() => void save()}>
-          <Save size={13} aria-hidden="true" />保存基本与状态设置
+          <Save size={13} aria-hidden="true" />{t('mgmtSaveBasicBtn')}
         </Button>
       </div>
     </section>
@@ -669,6 +687,7 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
   onUpdated: () => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const { t } = useWorkspaceMessages();
   const [calendar, setCalendar] = useState<EventDays>();
   const [dates, setDates] = useState<string[]>([]);
   const [hours, setHours] = useState<(DayHours | undefined)[]>([]);
@@ -701,7 +720,7 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
       })
       .catch(cause => {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : '暂时无法读取举办日程。');
+          setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtScheduleLoadErr'));
         }
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -776,10 +795,10 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
       const result = await saveEventSchedule(client, { teamId, eventId: event.id, userId, localScope: scope },
         calendar, dates, resolvedHours);
       setCalendar(result);
-      setNotice('举办日期与起止时间已保存并同步状态。');
+      setNotice(getWorkspaceTranslator(getLocale())('mgmtScheduleSaved'));
       onUpdated();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '保存失败，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtSaveFailedRetry'));
     } finally {
       setSaving(false); onBusy(false);
     }
@@ -789,32 +808,32 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
     <section className="activity-panel-section activity-schedule" aria-labelledby={`${event.id}-schedule`}>
       <div className="activity-panel-section-heading activity-title-row">
         <div className="activity-title-row-main">
-          <h3 id={`${event.id}-schedule`}><CalendarClock size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />举办日与起止时间</h3>
+          <h3 id={`${event.id}-schedule`}><CalendarClock size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />{t('actScheduleBlockTitle')}</h3>
           {!loading && calendar && (
             <>
-              <span className="activity-pill ui-num">共 {dates.length} 天</span>
-              <span className="activity-pill ui-num">版本 v{calendar.revision}</span>
+              <span className="activity-pill ui-num">{t('actScheduleTotalDays', { count: dates.length })}</span>
+              <span className="activity-pill ui-num">{t('mgmtVersionPill', { revision: calendar.revision })}</span>
             </>
           )}
         </div>
         <div className="activity-title-row-actions">
           <label className="activity-switch-inline">
-            <span>指定开闭场时间</span>
+            <span>{t('actScheduleToggleTimes')}</span>
             <ActivitySwitch checked={timesEnabled} onCheckedChange={toggleTimes} disabled={editDisabled}
               aria-describedby={timesEnabled ? timesNoteId : undefined} />
           </label>
           <Button variant="ghost" size="sm" scene="crisp" disabled={saving || loading}
-            onClick={() => setReload(value => value + 1)}>刷新</Button>
+            onClick={() => setReload(value => value + 1)}>{t('commonRefresh')}</Button>
           <Button variant="secondary" size="sm" scene="crisp"
             disabled={editDisabled || dates.length >= maxEventDays}
             onClick={addDay}>
-            <Plus size={13} aria-hidden="true" />添加一天
+            <Plus size={13} aria-hidden="true" />{t('actScheduleAddDay')}
           </Button>
         </div>
       </div>
 
       {loading ? (
-        <p className="activity-panel-help" role="status">正在读取举办日程…</p>
+        <p className="activity-panel-help" role="status">{t('mgmtScheduleLoading')}</p>
       ) : error && !calendar ? (
         <p className="activity-panel-alert" role="alert">{error}</p>
       ) : (
@@ -822,48 +841,49 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
           <div className="activity-schedule-list" data-times={timesEnabled ? 'on' : 'off'}>
             {timesEnabled && (
               <div className="activity-schedule-head" aria-hidden="true">
-                <span>举办日</span>
-                <span>日期（日本时间）</span>
-                <span>开始时间</span>
-                <span>结束时间</span>
+                <span>{t('actScheduleColDay')}</span>
+                <span>{t('actScheduleColDateJst')}</span>
+                <span>{t('actScheduleColStart')}</span>
+                <span>{t('actScheduleColEnd')}</span>
                 <span />
               </div>
             )}
             {dates.map((date, index) => {
               const dayHours = draftDayHours(hours, index);
               const overnight = isDayHours(dayHours) && dayHours.closeTime < dayHours.openTime;
-              const dayLabel = `第 ${index + 1} 天`;
+              const dayLabel = t('shellDayNumbered', { number: index + 1 });
               return (
                 <div className="activity-schedule-row" key={index} role="group" aria-label={dayLabel}>
                   <span className="activity-schedule-day ui-num">{dayLabel}</span>
                   <input type="date" className="activity-schedule-input activity-schedule-date ui-num" required
-                    aria-label={`${dayLabel}日期`}
+                    aria-label={t('actScheduleDateAria', { day: dayLabel })}
                     min={dates[index - 1] || undefined} value={date} disabled={editDisabled}
                     onInput={ev => updateDate(index, ev.currentTarget.value)}
                     onChange={ev => updateDate(index, ev.currentTarget.value)} />
                   {timesEnabled && (
                     <>
                       <div className="activity-schedule-cell activity-schedule-cell--open">
-                        <span className="activity-schedule-cell-label" aria-hidden="true">开始</span>
+                        <span className="activity-schedule-cell-label" aria-hidden="true">{t('actScheduleStartShort')}</span>
                         <input type="time" className="activity-schedule-input ui-num"
-                          aria-label={`${dayLabel}开始时间`}
+                          aria-label={t('actScheduleStartAria', { day: dayLabel })}
                           value={dayHours.openTime} disabled={editDisabled}
                           onInput={ev => updateDayHours(index, { openTime: ev.currentTarget.value })}
                           onChange={ev => updateDayHours(index, { openTime: ev.currentTarget.value })} />
                       </div>
                       <div className="activity-schedule-cell activity-schedule-cell--close">
-                        <span className="activity-schedule-cell-label" aria-hidden="true">结束</span>
+                        <span className="activity-schedule-cell-label" aria-hidden="true">{t('actScheduleEndShort')}</span>
                         <input type="time" className="activity-schedule-input ui-num"
-                          aria-label={`${dayLabel}结束时间`}
+                          aria-label={t('actScheduleEndAria', { day: dayLabel })}
                           value={dayHours.closeTime} disabled={editDisabled}
                           onInput={ev => updateDayHours(index, { closeTime: ev.currentTarget.value })}
                           onChange={ev => updateDayHours(index, { closeTime: ev.currentTarget.value })} />
-                        {overnight && <span className="activity-schedule-overnight">次日结束</span>}
+                        {overnight && <span className="activity-schedule-overnight">{t('actScheduleOvernight')}</span>}
                       </div>
                     </>
                   )}
                   <button type="button" className="activity-icon-button"
-                    aria-label={`移除${dayLabel}`} title={`移除${dayLabel}`}
+                    aria-label={t('actScheduleRemoveDayAria', { day: dayLabel })}
+                    title={t('actScheduleRemoveDayAria', { day: dayLabel })}
                     disabled={editDisabled || dates.length <= 1}
                     onClick={() => removeDay(index)}>
                     <Trash2 size={14} aria-hidden="true" />
@@ -873,13 +893,13 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
             })}
           </div>
           {timesEnabled && (
-            <p className="activity-panel-help" id={timesNoteId}>时间可留空，后续日期默认沿用第 1 天的时间。</p>
+            <p className="activity-panel-help" id={timesNoteId}>{t('actScheduleTimesHelp')}</p>
           )}
 
           <LifecycleBar
-            startLabel="开始时间 (JST)" endLabel="结束时间 (JST)"
+            startLabel={t('actLifecycleStartJst')} endLabel={t('actLifecycleEndJst')}
             startsAt={bounds.startsAt} endsAt={bounds.endsAt}
-            startCaption="→ 自动进入进行中" endCaption="→ 自动进入已结束" />
+            startCaption={t('mgmtAutoActiveShort')} endCaption={t('mgmtAutoClosedShort')} />
 
           {error && <p className="activity-panel-alert" role="alert">{error}</p>}
           {notice && <p className="activity-panel-help" role="status">{notice}</p>}
@@ -887,7 +907,7 @@ function ScheduleEditorSection({ client, userId, teamId, event, disabled, onUpda
             <Button variant="primary" size="sm" scene="crisp" loading={saving}
               disabled={disabled || saving || !calendar || dates.length === 0}
               onClick={() => void save()}>
-              <Save size={13} aria-hidden="true" />保存举办日程
+              <Save size={13} aria-hidden="true" />{t('mgmtSaveScheduleBtn')}
             </Button>
           </div>
         </>
@@ -916,6 +936,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
   onOpenPortalLinks?: () => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const [loaded, setLoaded] = useState<PortalSettingsLoaded>();
   const [draft, setDraft] = useState<ActivityInitialPortalDefaults>(defaultActivityInitialPortalDefaults);
   const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>('30d');
@@ -967,7 +988,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
       })
       .catch(cause => {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : '暂时无法读取默认分享设置。');
+          setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtPortalLoadErr'));
         }
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -978,7 +999,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
     if (!loaded || saving || disabled) return;
     const resolvedExpiry = tryResolveExpiryDays(expiryChoice, customDaysText);
     if (resolvedExpiry === 'invalid') {
-      setError('自定义有效期请填写 1–365 之间的整数天数。');
+      setError(getWorkspaceTranslator(getLocale())('mgmtPortalCustomDaysErr'));
       return;
     }
     setSaving(true); setError(''); setNotice(''); onBusy(true);
@@ -1005,10 +1026,10 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
         operationId(),
         new AbortController().signal,
       );
-      setNotice('默认客户分享规则已保存。');
+      setNotice(getWorkspaceTranslator(getLocale())('mgmtPortalSaved'));
       setReload(value => value + 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '保存失败，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtSaveFailedRetry'));
     } finally {
       setSaving(false); onBusy(false);
     }
@@ -1051,82 +1072,82 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
   return (
     <section className="activity-panel-section activity-portal-section" aria-labelledby={`${event.id}-portal`}>
       <div className="activity-panel-section-heading">
-        <h3 id={`${event.id}-portal`}><Share2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />默认客户分享与活动期实时直通规则</h3>
+        <h3 id={`${event.id}-portal`}><Share2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />{t('actPortalGroupAria')}</h3>
         {onOpenPortalLinks && (
           <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenPortalLinks}>
-            前往客户分享完整页<ExternalLink size={13} aria-hidden="true" />
+            {t('mgmtPortalFullPageBtn')}<ExternalLink size={13} aria-hidden="true" />
           </Button>
         )}
       </div>
       {loading ? (
-        <p className="activity-panel-help" role="status">正在读取默认分享设置…</p>
+        <p className="activity-panel-help" role="status">{t('mgmtPortalLoading')}</p>
       ) : !loaded ? (
         <>
-          <p className="activity-panel-alert" role="alert">{error || '暂时无法读取默认分享设置。'}</p>
+          <p className="activity-panel-alert" role="alert">{error || t('mgmtPortalLoadErr')}</p>
           <div>
-            <Button variant="secondary" size="sm" scene="crisp" onClick={() => setReload(v => v + 1)}>重试</Button>
+            <Button variant="secondary" size="sm" scene="crisp" onClick={() => setReload(v => v + 1)}>{t('commonRetry')}</Button>
           </div>
         </>
       ) : (
         // Each group is its own fieldset so the disclosure switch (outside any fieldset) stays usable
         // for reviewing settings even while editing is disabled.
-        <div className="activity-portal-form" role="group" aria-label="默认客户分享">
+        <div className="activity-portal-form" role="group" aria-label={t('mgmtPortalGroupAria')}>
           <fieldset disabled={fieldsDisabled} className="activity-flat-section" aria-labelledby={`${baseId}-g1`}>
-            <h4 className="activity-flat-title" id={`${baseId}-g1`}>访问权限与有效期</h4>
+            <h4 className="activity-flat-title" id={`${baseId}-g1`}>{t('actPortalGroupAccessExpiry')}</h4>
             <div className="activity-inline-row">
               <span className="activity-row-text">
-                <strong id={`${baseId}-access`}>默认访问权限</strong>
-                <small>新建客户分享链接时默认采用的权限。</small>
+                <strong id={`${baseId}-access`}>{t('actPortalDefaultAccess')}</strong>
+                <small>{t('actPortalDefaultAccessHelp')}</small>
               </span>
               <SegmentedControl<'editable' | 'read_only'> scene="crisp" size="sm"
                 aria-labelledby={`${baseId}-access`}
                 value={draft.defaultAccessMode}
                 onValueChange={mode => setDraft({ ...draft, defaultAccessMode: mode })}>
-                <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
-                <SegmentedControlItem value="read_only">仅查看清单</SegmentedControlItem>
+                <SegmentedControlItem value="editable">{t('actPortalAccessEditable')}</SegmentedControlItem>
+                <SegmentedControlItem value="read_only">{t('actPortalAccessReadOnly')}</SegmentedControlItem>
               </SegmentedControl>
             </div>
             <div className="activity-inline-row">
               <span className="activity-row-text">
-                <strong id={`${baseId}-expiry`}>默认链接有效期</strong>
-                <small>新建客户分享链接时默认采用的有效期。</small>
+                <strong id={`${baseId}-expiry`}>{t('actPortalDefaultExpiry')}</strong>
+                <small>{t('actPortalDefaultExpiryHelp')}</small>
               </span>
               <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
                 aria-labelledby={`${baseId}-expiry`}
                 onValueChange={handleChoiceChange}>
-                <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
-                <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
-                <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
-                <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
+                <SegmentedControlItem value="7d">{t('actPortalExpiry7d')}</SegmentedControlItem>
+                <SegmentedControlItem value="30d">{t('actPortalExpiry30d')}</SegmentedControlItem>
+                <SegmentedControlItem value="none">{t('actPortalExpiryNone')}</SegmentedControlItem>
+                <SegmentedControlItem value="custom">{t('actPortalExpiryCustom')}</SegmentedControlItem>
               </SegmentedControl>
             </div>
             {expiryChoice === 'custom' && (
               <div className="activity-inline-subrow">
-                <label htmlFor={`${baseId}-custom-days`}>自定义有效期天数</label>
+                <label htmlFor={`${baseId}-custom-days`}>{t('actPortalCustomDaysLabel')}</label>
                 <div className="activity-input-suffix">
                   <input id={`${baseId}-custom-days`} type="text" inputMode="numeric"
                     className="activity-panel-input ui-num"
                     value={customDaysText} placeholder="1–365"
                     aria-invalid={customDaysInvalid || undefined}
                     onChange={ev => handleCustomDaysChange(ev.currentTarget.value)} />
-                  <span aria-hidden="true">天</span>
+                  <span aria-hidden="true">{t('actPortalDaysUnit')}</span>
                 </div>
                 {customDaysInvalid && (
-                  <small className="activity-panel-help" role="alert">请输入 1–365 之间的整数天数（未生效前沿用上一个有效值）。</small>
+                  <small className="activity-panel-help" role="alert">{t('actPortalCustomDaysAlert')}</small>
                 )}
               </div>
             )}
           </fieldset>
 
           <fieldset disabled={fieldsDisabled} className="activity-flat-section" aria-labelledby={`${baseId}-g2`}>
-            <h4 className="activity-flat-title" id={`${baseId}-g2`}>活动期同步与截单控制</h4>
+            <h4 className="activity-flat-title" id={`${baseId}-g2`}>{t('actPortalGroupSyncCutoff')}</h4>
             <div className="activity-policy-rows">
-              <ActivitySwitchRow title="活动期实时直通"
-                description="开启后，客户在活动进行中提交的修改会实时同步至现场摊位清单。"
+              <ActivitySwitchRow title={t('actPortalRealtimeTitle')}
+                description={t('actPortalRealtimeDesc')}
                 checked={draft.allowRealtimeImport}
                 onCheckedChange={checked => setDraft({ ...draft, allowRealtimeImport: checked })} />
-              <ActivitySwitchRow title="整场截单锁定"
-                description="开启后立即锁定全部客户分享链接，禁止客户新增或修改需求。"
+              <ActivitySwitchRow title={t('actPortalCutoffTitle')}
+                description={t('actPortalCutoffDesc')}
                 checked={draft.cutoffLocked}
                 onCheckedChange={checked => setDraft({ ...draft, cutoffLocked: checked })} />
             </div>
@@ -1135,11 +1156,11 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
           <div className="activity-flat-section">
             <div className="activity-flat-head">
               <span className="activity-row-text">
-                <strong className="activity-flat-title" id={`${baseId}-g3`}>客户端表单字段与优先级控权</strong>
-                <small>{summarizePortalPriority(priorityMode, policy, event.priorityDisplayStyle)}</small>
+                <strong className="activity-flat-title" id={`${baseId}-g3`}>{t('actPortalGroupFieldPolicy')}</strong>
+                <small>{workspaceSummarizePortalPriority(priorityMode, policy, event.priorityDisplayStyle, locale)}</small>
               </span>
               <label className="activity-switch-inline">
-                <span>展开自定义字段</span>
+                <span>{t('actPortalExpandFields')}</span>
                 <ActivitySwitch checked={policyExpanded} onCheckedChange={setPolicyExpanded}
                   aria-controls={policyExpanded ? policyBodyId : undefined} />
               </label>
@@ -1147,20 +1168,20 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
             {policyExpanded && (
               <fieldset disabled={fieldsDisabled} className="activity-policy-rows" id={policyBodyId}
                 aria-labelledby={`${baseId}-g3`}>
-                <ActivitySwitchRow title="允许客户新增需求" checked={policy.allowAdd}
+                <ActivitySwitchRow title={t('actPortalAllowAdd')} checked={policy.allowAdd}
                   onCheckedChange={checked => setPolicy({ allowAdd: checked })} />
-                <ActivitySwitchRow title="允许客户移除需求" checked={policy.allowRemove}
+                <ActivitySwitchRow title={t('actPortalAllowRemove')} checked={policy.allowRemove}
                   onCheckedChange={checked => setPolicy({ allowRemove: checked })} />
                 {configurableFields.map(field => (
                   <div className="activity-policy-row" key={field} data-mode={policy[field]}>
                     <span className="activity-row-text">
-                      <strong id={`${baseId}-field-${field}`}>{CONFIG_FIELD_LABELS[field]}</strong>
+                      <strong id={`${baseId}-field-${field}`}>{t(CONFIG_FIELD_KEYS[field])}</strong>
                     </span>
                     <SegmentedControl<CustomerPortalFieldMode> scene="crisp" size="sm" value={policy[field]}
                       aria-labelledby={`${baseId}-field-${field}`}
                       onValueChange={mode => setPolicy({ [field]: mode } as Partial<CustomerPortalFieldPolicy>)}>
                       {FIELD_MODES.map(mode => (
-                        <SegmentedControlItem key={mode} value={mode}>{FIELD_MODE_LABELS[mode]}</SegmentedControlItem>
+                        <SegmentedControlItem key={mode} value={mode}>{t(FIELD_MODE_KEYS[mode])}</SegmentedControlItem>
                       ))}
                     </SegmentedControl>
                   </div>
@@ -1168,7 +1189,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
                 {priorityMode !== 'off' && policy.priority !== 'hidden' && allowedTiers.length > 0 && (
                   <div className="activity-policy-row">
                     <span className="activity-row-text">
-                      <strong id={`${baseId}-tiers`}>可选优先级（至少保留 1 档）</strong>
+                      <strong id={`${baseId}-tiers`}>{t('actPortalAllowedTiers')}</strong>
                     </span>
                     <div className="activity-priority-pills" role="group" aria-labelledby={`${baseId}-tiers`}>
                       {allowedTiers.map(tier => {
@@ -1176,7 +1197,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
                         return (
                           <button type="button" key={tier} className="activity-priority-pill" aria-pressed={active}
                             onClick={() => togglePriorityTier(tier)}>
-                            {resolvePriorityDisplayTier(tier, priorityMode, event.priorityDisplayStyle).label}
+                            {resolvePriorityDisplayTier(tier, priorityMode, event.priorityDisplayStyle, locale).label}
                           </button>
                         );
                       })}
@@ -1193,7 +1214,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
             <Button variant="primary" size="sm" scene="crisp" loading={saving}
               disabled={fieldsDisabled}
               onClick={() => void save()}>
-              <Save size={13} aria-hidden="true" />保存默认分享规则
+              <Save size={13} aria-hidden="true" />{t('mgmtSavePortalBtn')}
             </Button>
           </div>
         </div>
@@ -1210,6 +1231,7 @@ function DangerSection({ client, userId, teamId, event, disabled, onUpdated, onD
   onDeleted?: (eventId: string) => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [error, setError] = useState('');
@@ -1225,7 +1247,7 @@ function DangerSection({ client, userId, teamId, event, disabled, onUpdated, onD
       await batchArchiveTeamEvents(client, userId, teamId, [event.id]);
       onUpdated();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '归档失败，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtArchiveErr'));
     } finally {
       setArchiving(false); onBusy(false);
     }
@@ -1235,36 +1257,36 @@ function DangerSection({ client, userId, teamId, event, disabled, onUpdated, onD
     <section className="activity-panel-section activity-danger-section" aria-labelledby={`${event.id}-danger`}>
       <div className="activity-panel-section-heading">
         <h3 id={`${event.id}-danger`} style={{ color: 'var(--ui-danger-fg)' }}>
-          <Shield size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />归档与删除（危险操作区）
+          <Shield size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />{t('mgmtDangerHeading')}
         </h3>
-        <small>{formatRecordCountsSummary(event.recordCounts)}</small>
+        <small>{workspaceFormatRecordCountsSummary(event.recordCounts, locale)}</small>
       </div>
       {error && <p className="activity-panel-alert" role="alert">{error}</p>}
       <div className="activity-danger-rows">
         <div className="activity-danger-row">
           <span className="activity-row-text">
-            <strong><Archive size={14} aria-hidden="true" />归档此活动<span className="activity-pill" data-tone="ok">推荐</span></strong>
+            <strong><Archive size={14} aria-hidden="true" />{t('mgmtArchiveTitle')}<span className="activity-pill" data-tone="ok">{t('mgmtRecommendedBadge')}</span></strong>
             <small>
               {alreadyArchived
-                ? '此活动已处于「已归档」状态。'
-                : '归档后状态固定为「已归档」，不会被时间规则自动覆写，保留全部历史账目。'}
+                ? t('mgmtAlreadyArchived')
+                : t('mgmtArchiveDesc')}
             </small>
           </span>
           <Button variant="secondary" size="sm" scene="crisp"
             disabled={disabled || archiving || alreadyArchived}
             loading={archiving}
             onClick={() => void archive()}>
-            <Archive size={13} aria-hidden="true" />归档此活动
+            <Archive size={13} aria-hidden="true" />{t('mgmtArchiveTitle')}
           </Button>
         </div>
         <div className="activity-danger-row" data-tone="danger">
           <span className="activity-row-text">
-            <strong><Trash2 size={14} aria-hidden="true" />彻底删除活动</strong>
-            <small>删除会彻底移除活动。含任务、购买收据或结算记录的活动须输入完整活动名称二次确认，建议优先归档。</small>
+            <strong><Trash2 size={14} aria-hidden="true" />{t('mgmtDeleteTitle')}</strong>
+            <small>{t('mgmtDeleteDesc')}</small>
           </span>
           <Button variant="danger" size="sm" scene="crisp" disabled={disabled || archiving}
             onClick={() => setDeleteOpen(true)}>
-            <Trash2 size={13} aria-hidden="true" />删除此活动…
+            <Trash2 size={13} aria-hidden="true" />{t('mgmtDeleteBtnEllipsis')}
           </Button>
         </div>
       </div>
@@ -1283,10 +1305,11 @@ export function ActivitySettingsPanel({
   client, userId, teamId, event, disabled = false, showScheduleEditor = false,
   onUpdated, onDeleted, onOpenPortalLinks, onBusyChange,
 }: ActivitySettingsPanelProps) {
+  const { t } = useWorkspaceMessages();
   const notifyBusy = (busy: boolean) => { onBusyChange?.(busy); };
 
   return (
-    <div className="activity-panel" aria-label={`管理 ${event.name}`}>
+    <div className="activity-panel" aria-label={t('mgmtManageEventAria', { name: event.name })}>
       <BasicAndStatusSection client={client} userId={userId} teamId={teamId}
         event={event} disabled={disabled} onUpdated={onUpdated} onBusy={notifyBusy} />
       {showScheduleEditor && event.canManage && (
@@ -1307,58 +1330,70 @@ export function ActivitySettingsPanel({
 
 type ActivityModalTab = 'overview' | 'basics' | 'schedule' | 'sharing' | 'danger';
 
-function formatOverviewDate(value: string | null | undefined): string {
-  if (!value) return '未设日期';
+function formatOverviewDate(value: string | null | undefined, locale: SupportedLocale): string {
+  const t = getWorkspaceTranslator(locale);
+  if (!value) return t('commonNotSetDate');
   if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) return value.replaceAll('-', '/');
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '未设日期';
-  return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' }).format(date);
+  if (Number.isNaN(date.getTime())) return t('commonNotSetDate');
+  return new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'zh-CN', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric',
+  }).format(date);
 }
 
 function OverviewTab({ event, onOpenEvent }: { event: TeamActivityEntry; onOpenEvent?: (eventId: string) => void }) {
+  const { t, locale } = useWorkspaceMessages();
   const effectiveStatus = isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft');
   const storedStatus = event.storedStatus ?? effectiveStatus;
   const divergent = storedStatus !== effectiveStatus;
   const priorityMode = event.priorityMode ?? 'three_tier';
-  const priorityShort = priorityMode === 'five_tier' ? '5 档' : priorityMode === 'three_tier' ? '3 档' : '关闭';
+  const priorityShort = priorityMode === 'five_tier'
+    ? t('actPriorityFiveTier')
+    : priorityMode === 'three_tier'
+      ? t('actPriorityThreeTier')
+      : t('mgmtPriorityOffShort');
   const dayCount = event.days?.length ?? 0;
-  const firstDay = dayCount > 0 ? formatOverviewDate(event.days[0]) : formatOverviewDate(event.startsAt);
-  const lastDay = dayCount > 1 ? formatOverviewDate(event.days[dayCount - 1]) : null;
-  const scheduleHead = dayCount === 0 ? '未设日期' : lastDay ? `${firstDay} → ${lastDay}` : firstDay;
-  const scheduleSub = dayCount > 0 ? `共 ${dayCount} 天` : undefined;
+  const firstDay = dayCount > 0 ? formatOverviewDate(event.days[0], locale) : formatOverviewDate(event.startsAt, locale);
+  const lastDay = dayCount > 1 ? formatOverviewDate(event.days[dayCount - 1], locale) : null;
+  const scheduleHead = dayCount === 0 ? t('commonNotSetDate') : lastDay ? `${firstDay} → ${lastDay}` : firstDay;
+  const scheduleSub = dayCount > 0 ? t('actScheduleTotalDays', { count: dayCount }) : undefined;
   const rc = event.recordCounts;
-  const recordsHead = !rc ? '账目未读取' : !rc.hasRecords ? '空活动' : `任务 ${rc.tasks} · 购买 ${rc.purchases} · 结算 ${rc.settlements}`;
+  const recordsHead = !rc
+    ? t('mgmtRecordsUnread')
+    : !rc.hasRecords
+      ? t('mgmtRecordsEmpty')
+      : t('mgmtRecordsInline', { tasks: rc.tasks, purchases: rc.purchases, settlements: rc.settlements });
 
   return (
     <div className="activity-modal-overview">
       <div className="activity-modal-kpi-grid">
         <div className="activity-modal-kpi" data-tone="info">
-          <span className="activity-modal-kpi-label">活动状态</span>
-          <strong>{activityStatusLabel(effectiveStatus)}</strong>
-          {divergent && <small>存储：{activityStatusLabel(storedStatus)}</small>}
+          <span className="activity-modal-kpi-label">{t('mgmtKpiStatus')}</span>
+          <strong>{workspaceActivityStatusLabel(effectiveStatus, locale)}</strong>
+          {divergent && <small>{t('mgmtKpiStoredStatus', { status: workspaceActivityStatusLabel(storedStatus, locale) })}</small>}
         </div>
         <div className="activity-modal-kpi" data-tone="ok">
-          <span className="activity-modal-kpi-label">举办日程</span>
+          <span className="activity-modal-kpi-label">{t('mgmtKpiSchedule')}</span>
           <strong className="ui-num">{scheduleHead}</strong>
           {scheduleSub && <small>{scheduleSub}</small>}
         </div>
         <div className="activity-modal-kpi" data-tone="accent">
-          <span className="activity-modal-kpi-label">优先级分档</span>
+          <span className="activity-modal-kpi-label">{t('mgmtKpiPriority')}</span>
           <strong>{priorityShort}</strong>
-          <small>{EVENT_PRIORITY_MODE_LABELS[priorityMode]}</small>
+          <small>{workspacePriorityModeLabel(priorityMode, locale)}</small>
         </div>
         <div className="activity-modal-kpi" data-tone="warn">
-          <span className="activity-modal-kpi-label">账目与任务</span>
+          <span className="activity-modal-kpi-label">{t('mgmtKpiRecords')}</span>
           <strong>{recordsHead}</strong>
         </div>
       </div>
 
       <LifecycleBar
-        title={<><CalendarClock size={14} aria-hidden="true" />自动流转时间</>}
-        startLabel="开始" endLabel="结束"
+        title={<><CalendarClock size={14} aria-hidden="true" />{t('mgmtAutoTransitionTitle')}</>}
+        startLabel={t('actScheduleStartShort')} endLabel={t('actScheduleEndShort')}
         startsAt={event.effectiveStartsAt} endsAt={event.effectiveEndsAt}
-        startCaption="→ 自动进入进行中" endCaption="→ 自动进入已结束"
-        note="「结算中」「已归档」为手动保护状态，不受时间规则自动覆写。" />
+        startCaption={t('mgmtAutoActiveShort')} endCaption={t('mgmtAutoClosedShort')}
+        note={t('mgmtAutoTransitionNote')} />
 
       {event.officialUrl && normalizeEventOfficialUrl(event.officialUrl) && (
         <a className="activity-modal-overview-link" href={normalizeEventOfficialUrl(event.officialUrl)!}
@@ -1373,7 +1408,7 @@ function OverviewTab({ event, onOpenEvent }: { event: TeamActivityEntry; onOpenE
 
       {onOpenEvent && (
         <button type="button" className="activity-modal-overview-link" onClick={() => onOpenEvent(event.id)}>
-          <span>前往客户分享完整页</span>
+          <span>{t('mgmtPortalFullPageBtn')}</span>
           <ExternalLink size={14} aria-hidden="true" />
         </button>
       )}
@@ -1432,6 +1467,7 @@ export function ActivityManagementTabs({
   client, userId, teamId, teamSlug, event, bannerUrl, disabled = false,
   onUpdated, onBannerChanged, onDeleted, onEnterEvent, onOpenPortalLinks, onBusyChange, className,
 }: ActivityManagementTabsProps) {
+  const { t } = useWorkspaceMessages();
   const [tab, setTab] = useState<ActivityModalTab>('overview');
   useEffect(() => { setTab('overview'); }, [event.id]);
   const notifyBusy = (busy: boolean) => { onBusyChange?.(busy); };
@@ -1446,17 +1482,17 @@ export function ActivityManagementTabs({
       className={`flex min-h-0 flex-1 flex-col${className ? ` ${className}` : ''}`}>
       <DialogTabsBar className="activity-modal-tabs">
         <div className="activity-modal-tabs-scroll">
-          <TabsList variant="underline" className="border-b-0" aria-label="活动管理分页">
-            <TabsTrigger value="overview">概览</TabsTrigger>
-            <TabsTrigger value="basics">基本信息</TabsTrigger>
-            {canManage && <TabsTrigger value="schedule">举办日程</TabsTrigger>}
-            {canManage && <TabsTrigger value="sharing">分享规则</TabsTrigger>}
-            {canManageLifecycle && <TabsTrigger value="danger">归档与删除</TabsTrigger>}
+          <TabsList variant="underline" className="border-b-0" aria-label={t('mgmtTabsAria')}>
+            <TabsTrigger value="overview">{t('mgmtTabOverview')}</TabsTrigger>
+            <TabsTrigger value="basics">{t('mgmtTabBasics')}</TabsTrigger>
+            {canManage && <TabsTrigger value="schedule">{t('mgmtTabSchedule')}</TabsTrigger>}
+            {canManage && <TabsTrigger value="sharing">{t('mgmtTabSharing')}</TabsTrigger>}
+            {canManageLifecycle && <TabsTrigger value="danger">{t('mgmtTabDanger')}</TabsTrigger>}
           </TabsList>
         </div>
         {onEnterEvent && (
           <Button variant="secondary" size="sm" scene="crisp" className="activity-modal-enter-btn" onClick={onEnterEvent}>
-            <ArrowRight size={13} aria-hidden="true" />进入活动
+            <ArrowRight size={13} aria-hidden="true" />{t('dirOpenEvent')}
           </Button>
         )}
       </DialogTabsBar>
@@ -1498,12 +1534,15 @@ export function ActivityManagementTabs({
 }
 
 function ActivityHeadSummary({ event }: { event: TeamActivityEntry }) {
+  const { t, locale } = useWorkspaceMessages();
   return (
     <div className="activity-modal-head-top">
-      <span className="activity-pill" data-tone={activityStatusTone(event.status)}>{activityStatusLabel(event.status)}</span>
+      <span className="activity-pill" data-tone={activityStatusTone(event.status)}>
+        {workspaceActivityStatusLabel(event.status, locale)}
+      </span>
       <span className="activity-modal-head-meta">
-        {event.days?.length ? `${event.days.length} 天` : '日期待定'}
-        {event.priorityMode && ` · ${EVENT_PRIORITY_MODE_LABELS[event.priorityMode]}`}
+        {event.days?.length ? t('mgmtDaysBadge', { count: event.days.length }) : t('commonUndated')}
+        {event.priorityMode && ` · ${workspacePriorityModeLabel(event.priorityMode, locale)}`}
       </span>
     </div>
   );
@@ -1516,21 +1555,23 @@ export interface ActivityManagementPaneProps extends Omit<ActivityManagementTabs
 }
 
 /** Master-detail right column: 3:1 banner header + the shared tabbed management body. */
-export function ActivityManagementPane({ onEnterEvent, enterLabel = '进入活动', ...props }: ActivityManagementPaneProps) {
+export function ActivityManagementPane({ onEnterEvent, enterLabel, ...props }: ActivityManagementPaneProps) {
+  const { t, locale } = useWorkspaceMessages();
   const { event, bannerUrl } = props;
+  const resolvedEnterLabel = enterLabel ?? t('dirOpenEvent');
   return (
-    <section className="activity-pane" aria-label={`管理 ${event.name}`}>
+    <section className="activity-pane" aria-label={t('mgmtManageEventAria', { name: event.name })}>
       <header className="activity-pane-header">
         <EventBannerArt eventId={event.id} name={event.name} url={bannerUrl} crop={event.bannerCrop} size="hero" ratio="strip" className="activity-pane-banner" />
         <div className="activity-pane-head">
           <div className="activity-modal-head-text">
             <ActivityHeadSummary event={event} />
             <h2 className="activity-pane-title">{event.name}</h2>
-            <p className="activity-modal-head-desc">{formatRecordCountsSummary(event.recordCounts)}</p>
+            <p className="activity-modal-head-desc">{workspaceFormatRecordCountsSummary(event.recordCounts, locale)}</p>
           </div>
           {onEnterEvent && (
             <Button variant="primary" size="sm" scene="crisp" className="activity-pane-enter" onClick={onEnterEvent}>
-              {enterLabel}<ArrowRight size={13} aria-hidden="true" />
+              {resolvedEnterLabel}<ArrowRight size={13} aria-hidden="true" />
             </Button>
           )}
         </div>
@@ -1544,6 +1585,7 @@ export function ActivityManagementModal({
   open, onOpenChange, client, userId, teamId, teamSlug, event, bannerUrl, disabled = false,
   onUpdated, onBannerChanged, onDeleted, onOpenEvent, onBusyChange,
 }: ActivityManagementModalProps) {
+  const { t, locale } = useWorkspaceMessages();
   const openEvent = event && onOpenEvent ? () => onOpenEvent(event.id) : undefined;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1551,10 +1593,10 @@ export function ActivityManagementModal({
         {!event ? (
           <>
             <DialogCompactHeader>
-              <DialogTitle>活动设置</DialogTitle>
+              <DialogTitle>{t('mgmtSettingsDialogTitle')}</DialogTitle>
             </DialogCompactHeader>
             <DialogScrollBody hideScrollbar className="activity-modal-scroll">
-              <p className="activity-panel-help">请先选择一场活动。</p>
+              <p className="activity-panel-help">{t('mgmtSelectEventFirst')}</p>
             </DialogScrollBody>
           </>
         ) : (
@@ -1568,7 +1610,7 @@ export function ActivityManagementModal({
                   <ActivityHeadSummary event={event} />
                   <DialogTitle className="activity-modal-head-title">{event.name}</DialogTitle>
                   <DialogDescription className="activity-modal-head-desc">
-                    {formatRecordCountsSummary(event.recordCounts)}
+                    {workspaceFormatRecordCountsSummary(event.recordCounts, locale)}
                   </DialogDescription>
                 </div>
               </div>
@@ -1589,6 +1631,7 @@ export function ActivityManagementModal({
 export function ActivityDeleteDialog({
   open, onOpenChange, client, userId, teamId, target, onDeleted, onArchived, onBusyChange,
 }: ActivityDeleteDialogProps) {
+  const { t, locale } = useWorkspaceMessages();
   const [confirmInput, setConfirmInput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1604,10 +1647,10 @@ export function ActivityDeleteDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent size="sm" scene="crisp">
           <DialogHeader>
-            <DialogTitle>删除活动</DialogTitle>
+            <DialogTitle>{t('mgmtDeleteDialogTitle')}</DialogTitle>
           </DialogHeader>
           <DialogBody>
-            <p className="activity-panel-help">请先选择一场活动。</p>
+            <p className="activity-panel-help">{t('mgmtSelectEventFirst')}</p>
           </DialogBody>
         </DialogContent>
       </Dialog>
@@ -1623,7 +1666,7 @@ export function ActivityDeleteDialog({
       await deleteTeamEvent(client, userId, teamId, target.id, force ? confirmInput.trim() : undefined);
       onDeleted(target.id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '删除失败，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtDeleteErr'));
     } finally {
       setBusy(false); onBusyChange?.(false);
     }
@@ -1636,7 +1679,7 @@ export function ActivityDeleteDialog({
       await batchArchiveTeamEvents(client, userId, teamId, [target.id]);
       onArchived?.(target.id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '归档失败，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtArchiveErr'));
     } finally {
       setBusy(false); onBusyChange?.(false);
     }
@@ -1646,7 +1689,7 @@ export function ActivityDeleteDialog({
     <Dialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}>
       <DialogContent size="md" scene="crisp">
         <DialogHeader>
-          <DialogTitle>{isProtected ? '确认删除活动' : '确认删除空活动'}</DialogTitle>
+          <DialogTitle>{isProtected ? t('mgmtConfirmDeleteProtected') : t('mgmtConfirmDeleteEmpty')}</DialogTitle>
           <DialogDescription>{target.name}</DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -1654,17 +1697,17 @@ export function ActivityDeleteDialog({
             <>
               <div className="activity-delete-callout" role="alert">
                 <strong><AlertTriangle size={14} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                  {target.recordCounts ? '此活动包含历史账目' : '尚未获取账目统计，按受保护活动处理'}
+                  {target.recordCounts ? t('mgmtDeleteHasRecords') : t('mgmtDeleteRecordsUnknown')}
                 </strong>
-                <span>{formatRecordCountsSummary(target.recordCounts)}</span>
-                <span>为避免误删历史账目，强烈建议改为「归档」保留只读历史。</span>
+                <span>{workspaceFormatRecordCountsSummary(target.recordCounts, locale)}</span>
+                <span>{t('mgmtDeleteArchiveSuggest')}</span>
               </div>
               <p className="activity-panel-help" style={{ marginTop: 10 }}>
-                如仍需彻底删除，请输入完整活动名称
-                「<strong>{target.name}</strong>」以解锁强制彻底删除。
+                {t('mgmtDeleteTypeNamePrefix')}
+                「<strong>{target.name}</strong>」{t('mgmtDeleteTypeNameSuffix')}
               </p>
               <div className="activity-panel-field" style={{ marginTop: 8 }}>
-                <label htmlFor={inputId}>二次确认</label>
+                <label htmlFor={inputId}>{t('mgmtDeleteConfirmInputLabel')}</label>
                 <input id={inputId} type="text" className="activity-delete-input" autoComplete="off"
                   value={confirmInput} disabled={busy}
                   placeholder={target.name}
@@ -1673,32 +1716,32 @@ export function ActivityDeleteDialog({
             </>
           ) : (
             <p className="activity-panel-help">
-              该活动目前无任务、现场购买收据与结算记录，可直接彻底删除。
+              {t('mgmtDeleteEmptyDirectDesc')}
             </p>
           )}
           {error && <p className="activity-panel-alert" role="alert" style={{ marginTop: 10 }}>{error}</p>}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => onOpenChange(false)}>取消</Button>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => onOpenChange(false)}>{t('commonCancel')}</Button>
           {isProtected ? (
             <>
               {onArchived && (
                 <Button variant="secondary" size="sm" scene="crisp" disabled={busy} loading={busy}
                   onClick={() => void doArchive()}>
-                  <Archive size={13} aria-hidden="true" />改为归档（推荐）
+                  <Archive size={13} aria-hidden="true" />{t('mgmtSwitchToArchiveBtn')}
                 </Button>
               )}
               <Button variant="danger" size="sm" scene="crisp"
                 disabled={busy || confirmInput.trim() !== target.name}
                 loading={busy}
                 onClick={() => void doDelete(true)}>
-                <Trash2 size={13} aria-hidden="true" />强制彻底删除
+                <Trash2 size={13} aria-hidden="true" />{t('mgmtForceDeleteBtn')}
               </Button>
             </>
           ) : (
             <Button variant="danger" size="sm" scene="crisp" disabled={busy} loading={busy}
               onClick={() => void doDelete(false)}>
-              <Trash2 size={13} aria-hidden="true" />确认删除
+              <Trash2 size={13} aria-hidden="true" />{t('commonConfirmDelete')}
             </Button>
           )}
         </DialogFooter>
@@ -1712,6 +1755,7 @@ export function ActivityDeleteDialog({
 export function ActivityBatchActionDialog({
   open, mode, onOpenChange, client, userId, teamId, targets, onCompleted, onBusyChange,
 }: ActivityBatchActionDialogProps) {
+  const { t, locale } = useWorkspaceMessages();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -1726,9 +1770,13 @@ export function ActivityBatchActionDialog({
     setBusy(true); setError(''); onBusyChange?.(true);
     try {
       const result = await batchArchiveTeamEvents(client, userId, teamId, ids);
-      onCompleted({ action: 'archive', ids: result.archivedIds, message: `已归档 ${result.archivedCount} 场活动。` });
+      onCompleted({
+        action: 'archive',
+        ids: result.archivedIds,
+        message: getWorkspaceTranslator(getLocale())('mgmtBatchArchivedNotice', { count: result.archivedCount }),
+      });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '批量归档未完成，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtBatchArchiveErr'));
     } finally {
       setBusy(false); onBusyChange?.(false);
     }
@@ -1739,9 +1787,13 @@ export function ActivityBatchActionDialog({
     setBusy(true); setError(''); onBusyChange?.(true);
     try {
       const result = await batchDeleteTeamEvents(client, userId, teamId, ids);
-      onCompleted({ action: 'delete', ids: result.deletedIds, message: `已删除 ${result.deletedCount} 场活动。` });
+      onCompleted({
+        action: 'delete',
+        ids: result.deletedIds,
+        message: getWorkspaceTranslator(getLocale())('mgmtBatchDeletedNotice', { count: result.deletedCount }),
+      });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '批量删除未完成，请重试。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('mgmtBatchDeleteErr'));
     } finally {
       setBusy(false); onBusyChange?.(false);
     }
@@ -1751,27 +1803,27 @@ export function ActivityBatchActionDialog({
     <Dialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}>
       <DialogContent size="lg" scene="crisp">
         <DialogHeader>
-          <DialogTitle>{mode === 'archive' ? '批量归档活动' : '批量删除活动'}</DialogTitle>
+          <DialogTitle>{mode === 'archive' ? t('mgmtBatchArchiveDialogTitle') : t('mgmtBatchDeleteDialogTitle')}</DialogTitle>
           <DialogDescription>
             {mode === 'archive'
-              ? '归档后状态固定为「已归档」，不会被活动时间规则自动覆写，所有任务与账目历史完整保留。'
-              : '批量删除会优先拦截含有任务或账目的活动。'}
+              ? t('mgmtBatchArchiveDesc')
+              : t('mgmtBatchDeleteDesc')}
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
           {mode === 'archive' ? (
             <>
-              <p className="activity-panel-help">已选 {totalCount} 场活动：</p>
+              <p className="activity-panel-help">{t('mgmtBatchSelectedListLabel', { count: totalCount })}</p>
               <ul className="activity-dialog-list">
                 {displayList.map(entry => (
                   <li key={entry.id}>
                     <span>{entry.name}</span>
-                    <small>{activityStatusLabel(entry.status)}</small>
+                    <small>{workspaceActivityStatusLabel(entry.status, locale)}</small>
                   </li>
                 ))}
               </ul>
               {totalCount > displayList.length && (
-                <p className="activity-panel-help">等共 {totalCount} 场。</p>
+                <p className="activity-panel-help">{t('mgmtBatchOverflowTail', { count: totalCount })}</p>
               )}
             </>
           ) : (
@@ -1779,29 +1831,29 @@ export function ActivityBatchActionDialog({
               {classification.protected.length > 0 && (
                 <div className="activity-delete-callout" role="alert">
                   <strong><AlertTriangle size={14} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                    已自动拦截 {classification.protected.length} 场含任务、购买收据或结算记录的活动
+                    {t('mgmtBatchBlockedCount', { count: classification.protected.length })}
                   </strong>
                   <ul className="activity-dialog-list" style={{ maxHeight: 180 }}>
                     {classification.protected.slice(0, 10).map(entry => (
                       <li key={entry.id}>
                         <span>{entry.name}</span>
-                        <small>{formatRecordCountsSummary(entry.recordCounts)}</small>
+                        <small>{workspaceFormatRecordCountsSummary(entry.recordCounts, locale)}</small>
                       </li>
                     ))}
                   </ul>
-                  <span>受保护活动不可批量删除，建议改用归档；若确需彻底清除，请退出批量模式并在单项删除中输入活动名称二次确认。</span>
+                  <span>{t('mgmtBatchBlockedHint')}</span>
                 </div>
               )}
               {classification.empty.length > 0 && (
                 <>
                   <p className="activity-panel-help" style={{ marginTop: 10 }}>
-                    可直接批量删除 {classification.empty.length} 场空活动：
+                    {t('mgmtBatchDeletableEmpty', { count: classification.empty.length })}
                   </p>
                   <ul className="activity-dialog-list">
                     {classification.empty.slice(0, 10).map(entry => (
                       <li key={entry.id}>
                         <span>{entry.name}</span>
-                        <small>空活动</small>
+                        <small>{t('mgmtRecordsEmpty')}</small>
                       </li>
                     ))}
                   </ul>
@@ -1812,11 +1864,11 @@ export function ActivityBatchActionDialog({
           {error && <p className="activity-panel-alert" role="alert" style={{ marginTop: 10 }}>{error}</p>}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => onOpenChange(false)}>取消</Button>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => onOpenChange(false)}>{t('commonCancel')}</Button>
           {mode === 'archive' ? (
             <Button variant="primary" size="sm" scene="crisp" disabled={busy || totalCount === 0} loading={busy}
-              onClick={() => void archiveAll(targets.map(t => t.id))}>
-              <Archive size={13} aria-hidden="true" />确认批量归档（{totalCount} 场）
+              onClick={() => void archiveAll(targets.map(item => item.id))}>
+              <Archive size={13} aria-hidden="true" />{t('mgmtBatchConfirmArchive', { count: totalCount })}
             </Button>
           ) : (
             <>
@@ -1825,20 +1877,20 @@ export function ActivityBatchActionDialog({
                   onClick={() => void archiveAll(classification.protected.map(e => e.id))}>
                   <Archive size={13} aria-hidden="true" />
                   {classification.empty.length === 0
-                    ? `全部改为批量归档（${classification.protected.length} 场）`
-                    : `将受保护活动改为批量归档（${classification.protected.length} 场）`}
+                    ? t('mgmtBatchSwitchAllToArchive', { count: classification.protected.length })
+                    : t('mgmtBatchSwitchProtectedToArchive', { count: classification.protected.length })}
                 </Button>
               )}
               {classification.empty.length > 0 && classification.protected.length > 0 && (
                 <Button variant="danger" size="sm" scene="crisp" disabled={busy} loading={busy}
                   onClick={() => void deleteAll(classification.empty.map(e => e.id))}>
-                  <Trash2 size={13} aria-hidden="true" />仅删除 {classification.empty.length} 场空活动
+                  <Trash2 size={13} aria-hidden="true" />{t('mgmtBatchDeleteOnlyEmpty', { count: classification.empty.length })}
                 </Button>
               )}
               {classification.protected.length === 0 && classification.empty.length > 0 && (
                 <Button variant="danger" size="sm" scene="crisp" disabled={busy} loading={busy}
                   onClick={() => void deleteAll(classification.empty.map(e => e.id))}>
-                  <Trash2 size={13} aria-hidden="true" />确认批量删除（{classification.empty.length} 场空活动）
+                  <Trash2 size={13} aria-hidden="true" />{t('mgmtBatchConfirmDeleteEmpty', { count: classification.empty.length })}
                 </Button>
               )}
             </>

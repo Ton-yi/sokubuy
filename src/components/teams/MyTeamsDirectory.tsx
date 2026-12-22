@@ -5,16 +5,17 @@ import { resolveTeamUiPermissions } from '../../lib/team-editor-flow.ts';
 import { useTeamAssets } from '../../lib/useTeamAssets.ts';
 import { groupProfileTeams, type ProfileTeamTab } from '../../lib/workspace-directory.ts';
 import type { TeamRow } from '../../lib/workspace-selection.ts';
+import { useWorkspaceMessages, type WorkspaceMessageKey } from '../../i18n/workspace.ts';
 import { Button } from '../../ui/index.ts';
 import {
   TeamArtwork, TeamAvatar, TeamCodeTag, TeamGalleryCountTag, TeamRoleBadge, TeamStatsRow,
 } from './TeamBrandVisuals.tsx';
 
-const FILTERS: readonly { id: ProfileTeamTab; label: string; role?: string }[] = [
-  { id: 'all', label: '全部' },
-  { id: 'owned', label: '拥有', role: 'owner' },
-  { id: 'managing', label: '管理', role: 'admin' },
-  { id: 'participating', label: '参与', role: 'member' },
+const FILTERS: readonly { id: ProfileTeamTab; labelKey: WorkspaceMessageKey; role?: string }[] = [
+  { id: 'all', labelKey: 'teamsFilterAll' },
+  { id: 'owned', labelKey: 'teamsFilterOwned', role: 'owner' },
+  { id: 'managing', labelKey: 'teamsFilterManaging', role: 'admin' },
+  { id: 'participating', labelKey: 'teamsFilterParticipating', role: 'member' },
 ];
 
 export interface MyTeamsDirectoryProps {
@@ -31,6 +32,7 @@ export interface MyTeamsDirectoryProps {
 export default function MyTeamsDirectory({
   teams, client, userId, disabled = false, onOpenTeam, onEditTeam, onCreateTeam,
 }: MyTeamsDirectoryProps) {
+  const { t } = useWorkspaceMessages();
   const [filter, setFilter] = useState<ProfileTeamTab>('all');
   // groupProfileTeams drops event_guest rows: event-only guests never see team branding here.
   const groups = useMemo(() => groupProfileTeams(teams), [teams]);
@@ -38,27 +40,28 @@ export default function MyTeamsDirectory({
   const assetPaths = useMemo(() => groups.all.flatMap(team => [team.iconPath, team.bannerPath]), [groups]);
   const urls = useTeamAssets(client, userId, assetPaths);
 
+  const activeFilter = FILTERS.find(item => item.id === filter);
   return (
-    <section className="team-directory" aria-label="我的团队">
+    <section className="team-directory" aria-label={t('teamsSectionAria')}>
       <div className="team-directory-head">
         <h2 className="team-directory-title">
           <Users size={16} aria-hidden="true" />
-          <span>我的团队</span>
-          <span className="team-directory-count ui-num">{groups.all.length} 个团队</span>
+          <span>{t('teamsHeading')}</span>
+          <span className="team-directory-count ui-num">{t('teamsCount', { count: groups.all.length })}</span>
         </h2>
         {onCreateTeam ? (
           <Button variant="primary" size="sm" scene="crisp" disabled={disabled} onClick={onCreateTeam}>
-            <Plus size={14} aria-hidden="true" />创建团队
+            <Plus size={14} aria-hidden="true" />{t('teamsCreateBtn')}
           </Button>
         ) : null}
       </div>
 
       {groups.all.length > 0 ? (
-        <div className="team-filter" role="group" aria-label="按团队身份筛选">
+        <div className="team-filter" role="group" aria-label={t('teamsFilterRoleAria')}>
           {FILTERS.map(item => (
             <button key={item.id} type="button" className="team-filter-chip" data-role={item.role}
               aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
               <span className="team-filter-count">{groups[item.id].length}</span>
             </button>
           ))}
@@ -77,7 +80,7 @@ export default function MyTeamsDirectory({
               <li key={team.id}>
                 <article className="team-card" data-team-id={team.id} data-palette={palette}>
                   <button type="button" className="team-card-hit" disabled={disabled}
-                    aria-label={`打开团队「${team.name}」`} onClick={() => onOpenTeam(team.id)} />
+                    aria-label={t('teamsOpenTeamAria', { name: team.name })} onClick={() => onOpenTeam(team.id)} />
                   <div className="team-card-media">
                     <TeamArtwork palette={palette} motif={team.bannerMotif ?? 'comiket'} code={team.shortCode}
                       crop={team.bannerCrop} imageUrl={team.bannerPath ? bannerUrl : undefined} />
@@ -97,13 +100,13 @@ export default function MyTeamsDirectory({
                       <TeamGalleryCountTag count={team.galleryCount ?? 0} />
                       <span className="team-card-actions">
                         <Button variant="tonal" size="sm" scene="crisp" disabled={disabled}
-                          aria-label={`进入「${team.name}」的活动目录`} onClick={() => onOpenTeam(team.id)}>
-                          <ArrowRight size={14} aria-hidden="true" />进入活动目录
+                          aria-label={t('teamsOpenDirectoryAria', { name: team.name })} onClick={() => onOpenTeam(team.id)}>
+                          <ArrowRight size={14} aria-hidden="true" />{t('teamsOpenDirectoryBtn')}
                         </Button>
                         {canEdit ? (
                           <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} data-team-edit={team.id}
-                            aria-label={`编辑团队「${team.name}」`} onClick={() => onEditTeam?.(team.id)}>
-                            <Pencil size={13} aria-hidden="true" />编辑团队
+                            aria-label={t('teamsEditTeamAria', { name: team.name })} onClick={() => onEditTeam?.(team.id)}>
+                            <Pencil size={13} aria-hidden="true" />{t('teamsEditTeamBtn')}
                           </Button>
                         ) : null}
                       </span>
@@ -116,8 +119,8 @@ export default function MyTeamsDirectory({
         </ul>
       ) : (
         <p className="team-empty">{filter === 'all'
-          ? '你尚未加入任何正式团队。先创建一个团队，再在团队下新建活动。'
-          : `暂无你${FILTERS.find(item => item.id === filter)?.label ?? ''}的团队。`}</p>
+          ? t('teamsEmptyAll')
+          : t('teamsEmptyFiltered', { filterLabel: activeFilter ? t(activeFilter.labelKey) : '' })}</p>
       )}
     </section>
   );

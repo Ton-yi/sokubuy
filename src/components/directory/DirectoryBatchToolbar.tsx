@@ -2,6 +2,7 @@ import { Archive, CheckCheck, ChevronDown, FolderInput, FolderMinus, Square, Tra
 import type {
   ActivityFolder, ActivityFolderAssignMode, ActivityFolderTreeNode,
 } from '../../lib/activity-folder-domain.ts';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import { Button } from '../../ui/index.ts';
 import { FolderMultiAssignMenu } from './FolderMultiAssignMenu.tsx';
 
@@ -36,6 +37,7 @@ export function DirectoryBatchToolbar({
   hasFiledSelection, manageableSelectedCount, folders, tree, busy = false, onToggleSelectAll,
   onBatchAssignFolders, onBatchAssign, onBatchCreateFolder, onBatchUnassign, onBatchArchive, onBatchDelete, onExit,
 }: DirectoryBatchToolbarProps) {
+  const { t } = useWorkspaceMessages();
   const noSelection = selectedCount === 0;
   const lifecycleDisabled = busy || manageableSelectedCount === 0;
   const targetEventIds = selectedEventIds ?? [];
@@ -47,15 +49,15 @@ export function DirectoryBatchToolbar({
   };
 
   return (
-    <div className="workspace-directory-batch-toolbar dir-batch-toolbar" role="toolbar" aria-label="批量管理工具栏"
+    <div className="workspace-directory-batch-toolbar dir-batch-toolbar" role="toolbar" aria-label={t('dirBatchToolbarAria')}
       data-busy={busy ? 'true' : 'false'}>
       <div className="dir-batch-group">
         <Button variant="ghost" size="sm" scene="crisp" disabled={busy || selectableCount === 0}
           aria-pressed={allSelected} onClick={onToggleSelectAll}>
           {allSelected ? <Square size={14} aria-hidden="true" /> : <CheckCheck size={14} aria-hidden="true" />}
-          <span>{allSelected ? '取消全选' : `全选（${selectableCount}）`}</span>
+          <span>{allSelected ? t('dirBatchDeselectAll') : t('dirBatchSelectAll', { count: selectableCount })}</span>
         </Button>
-        <span className="workspace-directory-count dir-num" aria-live="polite">{`已选 ${selectedCount} 场`}</span>
+        <span className="workspace-directory-count dir-num" aria-live="polite">{t('dirBatchSelectedCount', { count: selectedCount })}</span>
       </div>
 
       <div className="dir-batch-group dir-batch-actions">
@@ -68,21 +70,21 @@ export function DirectoryBatchToolbar({
               align="start"
               disabled={busy || noSelection}
               triggerClassName="dir-btn dir-batch-folder-trigger"
-              triggerAriaLabel="归入文件夹"
-              triggerTitle="归入文件夹（支持多选标签）"
+              triggerAriaLabel={t('dirAssignFolder')}
+              triggerTitle={t('dirAssignFolderMultiTitle')}
               onAssignFolders={(folderIds, mode) => handleAssignFolders(folderIds, mode)}
               onCreateFolder={onBatchCreateFolder}
               triggerChildren={(
                 <>
                   <FolderInput size={14} aria-hidden="true" />
-                  <span>归入文件夹</span>
+                  <span>{t('dirAssignFolder')}</span>
                   <ChevronDown size={13} aria-hidden="true" />
                 </>
               )}
             />
             <Button variant="ghost" size="sm" scene="crisp" disabled={busy || !hasFiledSelection} onClick={onBatchUnassign}>
               <FolderMinus size={14} aria-hidden="true" />
-              <span>移出文件夹</span>
+              <span>{t('dirUnassignFolder')}</span>
             </Button>
           </>
         ) : null}
@@ -92,19 +94,19 @@ export function DirectoryBatchToolbar({
             <Button variant="secondary" size="sm" scene="crisp" disabled={lifecycleDisabled || !onBatchArchive}
               onClick={() => onBatchArchive?.()}>
               <Archive size={14} aria-hidden="true" />
-              <span>批量归档</span>
+              <span>{t('dirBatchArchive')}</span>
             </Button>
             <Button variant="danger" size="sm" scene="crisp" disabled={lifecycleDisabled || !onBatchDelete}
               onClick={() => onBatchDelete?.()}>
               <Trash2 size={14} aria-hidden="true" />
-              <span>批量删除</span>
+              <span>{t('dirBatchDelete')}</span>
             </Button>
           </>
         ) : null}
 
         <Button variant="ghost" size="sm" scene="crisp" className="dir-batch-exit" onClick={onExit}>
           <X size={14} aria-hidden="true" />
-          <span>取消</span>
+          <span>{t('commonCancel')}</span>
         </Button>
       </div>
     </div>

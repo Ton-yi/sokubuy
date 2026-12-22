@@ -24,6 +24,7 @@ import {
   type NormCropRect,
 } from '../../lib/dual-aspect-crop.ts';
 import { renderBannerMasterFile, type DecodedEventBannerSource } from '../../lib/event-banner.ts';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import {
   Button,
   Dialog,
@@ -119,6 +120,7 @@ function DualCropSession({
   onConfirmRecrop?: ((crop: DualAspectBannerCrop) => void) | undefined;
   onCancel: () => void;
 }) {
+  const { t } = useWorkspaceMessages();
   const hintId = useId();
   const sourceSize: ImageAspectSize | null = source ? { width: source.width, height: source.height } : null;
   const [size, setSize] = useState<ImageAspectSize | null>(sourceSize);
@@ -306,7 +308,7 @@ function DualCropSession({
       onConfirmNew?.({ file, crop });
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : '横幅处理失败，请重试。');
+        setError(cause instanceof Error ? cause.message : t('dualCropFailed'));
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -319,26 +321,26 @@ function DualCropSession({
     <>
       <DialogCompactHeader>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>上传单张原图，分别为桌面 16:9 卡片与手机 9:16 列表选定构图；后续可随时无损重调。</DialogDescription>
+        <DialogDescription>{t('dualCropDesc')}</DialogDescription>
       </DialogCompactHeader>
 
       <DialogScrollBody className="dual-crop-scroll">
         <div className="dual-crop-panel">
           <div className="dual-crop-toolbar">
-            <div className="dual-crop-mode-tabs" role="group" aria-label="切换裁切比例">
+            <div className="dual-crop-mode-tabs" role="group" aria-label={t('dualCropModeTabsAria')}>
               <button type="button" className="dual-crop-mode-btn" aria-pressed={mode === 'landscape'}
                 disabled={controlsLocked} onClick={() => setMode('landscape')}>
                 <Monitor size={14} aria-hidden="true" />
-                <span>16:9 桌面卡片</span>
+                <span>{t('dualCropLandscape')}</span>
               </button>
               <button type="button" className="dual-crop-mode-btn" aria-pressed={mode === 'portrait'}
                 disabled={controlsLocked} onClick={() => setMode('portrait')}>
                 <Smartphone size={14} aria-hidden="true" />
-                <span>9:16 手机列表</span>
+                <span>{t('dualCropPortrait')}</span>
               </button>
             </div>
             <Button variant="ghost" size="sm" scene="crisp" disabled={controlsLocked} onClick={resetAll}>
-              <RotateCcw size={13} aria-hidden="true" />重置双选区
+              <RotateCcw size={13} aria-hidden="true" />{t('dualCropResetBoth')}
             </Button>
           </div>
 
@@ -348,9 +350,9 @@ function DualCropSession({
                 {loadState === 'error' ? (
                   <div className="dual-crop-stage-status" role="alert">
                     <AlertTriangle size={18} aria-hidden="true" />
-                    <p>横幅原图暂时无法加载，请检查网络或重试后再保存裁切。</p>
+                    <p>{t('dualCropLoadErr')}</p>
                     <Button variant="secondary" size="sm" scene="crisp" onClick={retryLoad}>
-                      <RefreshCw size={13} aria-hidden="true" />重新加载图片
+                      <RefreshCw size={13} aria-hidden="true" />{t('dualCropReloadImg')}
                     </Button>
                   </div>
                 ) : (
@@ -358,7 +360,7 @@ function DualCropSession({
                     className="dual-crop-stage"
                     role="application"
                     tabIndex={ready ? 0 : -1}
-                    aria-label={mode === 'landscape' ? '拖动或按方向键调整 16:9 裁切选区' : '拖动或按方向键调整 9:16 裁切选区'}
+                    aria-label={mode === 'landscape' ? t('dualCropLandscapeAria') : t('dualCropPortraitAria')}
                     aria-describedby={hintId}
                     data-dragging={dragging ? 'true' : 'false'}
                     data-ready={ready ? 'true' : 'false'}
@@ -383,7 +385,7 @@ function DualCropSession({
                     {!ready && (
                       <div className="dual-crop-stage-loading" role="status">
                         <Loader2 size={18} className="animate-spin" aria-hidden="true" />
-                        <span>正在读取原图尺寸…</span>
+                        <span>{t('dualCropReadingSize')}</span>
                       </div>
                     )}
                     {ready && activeRect && siblingRect && (
@@ -406,20 +408,20 @@ function DualCropSession({
 
               <div className="dual-crop-controls">
                 <label className="dual-crop-zoom-label">
-                  <span>选区范围</span>
+                  <span>{t('dualCropZoomLabel')}</span>
                   <input type="range" min={20} max={100} step={1} value={scalePct} disabled={controlsLocked} onChange={onZoom} />
                   <span className="ui-num">{scalePct}%</span>
                 </label>
               </div>
               <p id={hintId} className="dual-crop-hint">
-                拖动选区或使用方向键、+/- 调整；虚线框为另一比例的参考范围。
+                {t('dualCropKeyboardHint')}
               </p>
             </div>
 
             <div className="dual-crop-previews">
               <div className="dual-crop-preview-card" data-active={mode === 'landscape' ? 'true' : 'false'}>
                 <div className="dual-crop-preview-head">
-                  <span>16:9 桌面卡片</span>
+                  <span>{t('dualCropLandscape')}</span>
                   <span className="ui-num">16:9</span>
                 </div>
                 <div className="dual-crop-preview-frame" data-aspect="landscape">
@@ -432,7 +434,7 @@ function DualCropSession({
 
               <div className="dual-crop-preview-card" data-active={mode === 'portrait' ? 'true' : 'false'}>
                 <div className="dual-crop-preview-head">
-                  <span>9:16 手机列表</span>
+                  <span>{t('dualCropPortrait')}</span>
                   <span className="ui-num">9:16</span>
                 </div>
                 <div className="dual-crop-preview-row">
@@ -443,8 +445,8 @@ function DualCropSession({
                     )}
                   </div>
                   <div className="dual-crop-preview-meta">
-                    <strong>{previewTitle || '活动标题'}</strong>
-                    <span>同一原图双比例展示</span>
+                    <strong>{previewTitle || t('dualCropPreviewTitleFallback')}</strong>
+                    <span>{t('dualCropPreviewSubtitle')}</span>
                   </div>
                 </div>
               </div>
@@ -456,10 +458,10 @@ function DualCropSession({
       </DialogScrollBody>
 
       <DialogStickyFooter className="dual-crop-footer">
-        <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={onCancel}>取消</Button>
+        <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={onCancel}>{t('commonCancel')}</Button>
         <Button variant="primary" size="sm" scene="crisp" disabled={controlsLocked} onClick={() => void handleConfirm()}>
           {busy && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
-          {busy ? '正在处理…' : confirmLabel}
+          {busy ? t('dualCropBusy') : confirmLabel}
         </Button>
       </DialogStickyFooter>
     </>
@@ -473,12 +475,15 @@ export default function DualAspectBannerCropDialog({
   bannerKey,
   initialCrop,
   previewTitle = '',
-  title = '双比例横幅裁切（16:9 ＋ 9:16）',
-  confirmLabel = '确认双比例裁切',
+  title,
+  confirmLabel,
   onOpenChange,
   onConfirmNew,
   onConfirmRecrop,
 }: DualAspectBannerCropDialogProps) {
+  const { t } = useWorkspaceMessages();
+  const resolvedTitle = title ?? t('dualCropDefaultTitle');
+  const resolvedConfirmLabel = confirmLabel ?? t('dualCropDefaultConfirm');
   const [exporting, setExporting] = useState(false);
   const imageUrl = source?.url ?? existingUrl ?? '';
   const sessionKey = source ? `new:${source.url}` : `recrop:${bannerKey ?? 'existing'}`;
@@ -488,7 +493,7 @@ export default function DualAspectBannerCropDialog({
   };
   return (
     <Dialog open={open && Boolean(imageUrl)} onOpenChange={handleOpenChange} disablePointerDismissal>
-      <DialogContent size="lg" scene="crisp" scrollable showClose={!exporting} closeLabel="取消裁切" className="dual-crop-dialog">
+      <DialogContent size="lg" scene="crisp" scrollable showClose={!exporting} closeLabel={t('avatarCropCloseAria')} className="dual-crop-dialog">
         {imageUrl && (
           <DualCropSession
             key={sessionKey}
@@ -496,8 +501,8 @@ export default function DualAspectBannerCropDialog({
             source={source}
             initialCrop={initialCrop}
             previewTitle={previewTitle}
-            title={title}
-            confirmLabel={confirmLabel}
+            title={resolvedTitle}
+            confirmLabel={resolvedConfirmLabel}
             onBusyChange={setExporting}
             onConfirmNew={result => { onConfirmNew?.(result); onOpenChange(false); }}
             onConfirmRecrop={nextCrop => { onConfirmRecrop?.(nextCrop); onOpenChange(false); }}

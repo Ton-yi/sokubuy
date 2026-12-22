@@ -1,16 +1,28 @@
-import { APPEARANCE_MODE_META, APPEARANCE_SCENE_META, APPEARANCE_THEME_META } from '../../lib/appearance.ts';
+import { APPEARANCE_SCENE_META } from '../../lib/appearance.ts';
 import type { useAppearance } from '../../lib/use-appearance.ts';
 import { AppearanceSwitcher } from '../../ui/index.ts';
+import {
+  useWorkspaceMessages,
+  workspaceAppearanceModeLabel,
+  workspaceAppearanceSceneLabel,
+  workspaceAppearanceThemeMeta,
+} from '../../i18n/workspace.ts';
 import InstallApp from '../InstallApp.tsx';
+import LanguageSwitcher from '../LanguageSwitcher.tsx';
 
 /** Personal scope → "外观与本机偏好". Everything here is stored in this browser only. */
 export default function AppearancePreferencesView({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
+  const { locale, t } = useWorkspaceMessages();
+  const themeMeta = workspaceAppearanceThemeMeta(appearance.theme, locale);
+  const modeLabel = workspaceAppearanceModeLabel(appearance.mode, locale);
+  const resolvedLabel = t(appearance.resolvedMode === 'dark' ? 'appearanceDark' : 'appearanceLight');
+
   return (
     <div className="ws-appearance-view">
       <header className="ws-section-header">
         <div>
-          <h1>外观与本机偏好</h1>
-          <p>动态 OKLCH 主题色与浅／深色彩模式保存在当前浏览器，不会写入云端数据库或影响手机现场端。</p>
+          <h1>{t('appearanceTitle')}</h1>
+          <p>{t('appearanceSubtitle')}</p>
         </div>
       </header>
       <div className="ws-appearance-page">
@@ -19,58 +31,62 @@ export default function AppearancePreferencesView({ appearance }: { appearance: 
           data-ui-root=""
           data-ui-scene="crisp"
           className="ui-card flex flex-col gap-3.5 p-5 text-ink"
-          aria-label="双场景视觉预设与设备选项"
+          aria-label={t('appearanceCardAria')}
         >
           <div>
-            <h2 className="text-base font-semibold tracking-tight text-ink">当前状态与双场景预设</h2>
+            <h2 className="text-base font-semibold tracking-tight text-ink">{t('appearanceCardHeading')}</h2>
             <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-              同一套 OKLCH 动态主题会自动适配桌面管理与手机现场两种交互密度。
+              {t('appearanceCardDesc')}
             </p>
           </div>
           <div className="grid gap-2">
             <div className="flex items-center justify-between gap-2 rounded-ui-sm border border-hairline bg-surface-low px-3 py-2 text-xs">
-              <span className="text-ink-muted">当前主题色</span>
+              <span className="text-ink-muted">{t('commonLanguageLabel')}</span>
+              <LanguageSwitcher compact />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-ui-sm border border-hairline bg-surface-low px-3 py-2 text-xs">
+              <span className="text-ink-muted">{t('appearanceCurrentTheme')}</span>
               <strong className="font-semibold text-ink">
-                {APPEARANCE_THEME_META[appearance.theme].label} · {APPEARANCE_THEME_META[appearance.theme].note}
+                {themeMeta.label} · {themeMeta.note}
               </strong>
             </div>
             <div className="flex items-center justify-between gap-2 rounded-ui-sm border border-hairline bg-surface-low px-3 py-2 text-xs">
-              <span className="text-ink-muted">色彩模式</span>
+              <span className="text-ink-muted">{t('appearanceColorMode')}</span>
               <strong className="font-semibold text-ink">
-                {APPEARANCE_MODE_META[appearance.mode].label}（当前：{appearance.resolvedMode === 'dark' ? '深色' : '浅色'}）
+                {t('appearanceResolvedMode', { mode: modeLabel, resolved: resolvedLabel })}
               </strong>
             </div>
           </div>
           <div className="grid gap-2.5">
             <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
               <div className="flex items-center justify-between gap-2">
-                <strong className="text-xs font-semibold text-ink">桌面／管理工作区</strong>
+                <strong className="text-xs font-semibold text-ink">{t('appearanceDesktopWorkspace')}</strong>
                 <span className="rounded-ui-pill bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-fg">
-                  风格 {APPEARANCE_SCENE_META.crisp.code} · {APPEARANCE_SCENE_META.crisp.label}
+                  {t('appearanceSceneTag', { code: APPEARANCE_SCENE_META.crisp.code, label: workspaceAppearanceSceneLabel('crisp', locale) })}
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-ink-muted">
-                1px 精密细框、毛玻璃导航栏与清晰的多日全局对照视野。
+                {t('appearanceDesktopDesc')}
               </p>
             </div>
             <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
               <div className="flex items-center justify-between gap-2">
-                <strong className="text-xs font-semibold text-ink">手机现场端（#field）</strong>
+                <strong className="text-xs font-semibold text-ink">{t('appearanceFieldMobile')}</strong>
                 <span className="rounded-ui-pill bg-surface-high px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
-                  风格 {APPEARANCE_SCENE_META.expressive.code} · {APPEARANCE_SCENE_META.expressive.label}
+                  {t('appearanceSceneTag', { code: APPEARANCE_SCENE_META.expressive.code, label: workspaceAppearanceSceneLabel('expressive', locale) })}
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-ink-muted">
-                大圆角色块与高容错单手触控，保留原有手势与三档详情抽屉骨架。
+                {t('appearanceFieldDesc')}
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 border-t border-hairline pt-3">
-            <a className="text-xs font-medium text-accent hover:underline" href="#fixture">订单图片演练</a>
-            <a className="text-xs font-medium text-accent hover:underline" href="#import">需求导入演练</a>
+            <a className="text-xs font-medium text-accent hover:underline" href="#fixture">{t('appearanceFixtureLink')}</a>
+            <a className="text-xs font-medium text-accent hover:underline" href="#import">{t('appearanceImportLink')}</a>
           </div>
         </section>
-        <section className="panel col-span-full" aria-label="安装应用到设备">
+        <section className="panel col-span-full" aria-label={t('appearanceInstallAria')}>
           <InstallApp />
         </section>
       </div>

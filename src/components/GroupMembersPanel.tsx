@@ -4,6 +4,7 @@ import { generateBoothUnits, normalizeBoothText } from '../domain/booths.ts';
 import type { MapBoothGroup } from '../domain/map-groups.ts';
 import { compareMapBoothCells } from '../domain/map-order.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
+import { useWorkspaceMessages, type WorkspaceMessageKey } from '../i18n/workspace.ts';
 import './group-members-panel.css';
 
 type SortField = 'code' | 'number';
@@ -19,6 +20,7 @@ type Props = {
 };
 
 export default function GroupMembersPanel({ value, group, selectedCellIds, onSelectedCellIdsChange, onLocateCell, onRemoveCells, disabled = false }: Props) {
+  const { t } = useWorkspaceMessages();
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortField>('code');
   const [directions, setDirections] = useState<Record<SortField, Direction>>({ code: 'ascending', number: 'ascending' });
@@ -97,45 +99,53 @@ export default function GroupMembersPanel({ value, group, selectedCellIds, onSel
     else pick(id, event);
   }
 
-  return <section className="group-members-panel" aria-label="组内摊位列表">
-    <div className="group-members-title"><strong title={group.name}>{group.name}</strong><span>{rows.length} 个格子</span></div>
+  const sortOptions: readonly [SortField, WorkspaceMessageKey, WorkspaceMessageKey][] = [
+    ['code', 'grpSortCodeLabel', 'grpSortCodeShort'],
+    ['number', 'grpSortNumberLabel', 'grpSortNumberShort'],
+  ];
+  return <section className="group-members-panel" aria-label={t('grpMembersPanelAria')}>
+    <div className="group-members-title"><strong title={group.name}>{group.name}</strong><span>{t('grpCellCount', { count: rows.length })}</span></div>
     <div className="group-members-toolbar">
-      <div className="group-members-search" role="search" aria-label="筛选组内摊位"><Search size={14} aria-hidden="true" /><input type="search" value={query} placeholder="搜索摊位号" aria-label="搜索组内摊位号"
+      <div className="group-members-search" role="search" aria-label={t('grpMembersSearchAria')}><Search size={14} aria-hidden="true" /><input type="search" value={query} placeholder={t('grpMembersSearchPlaceholder')} aria-label={t('grpMembersSearchInputAria')}
         onChange={event => { setQuery(event.currentTarget.value); setVisibleCount(120); }} /></div>
-      <div className="group-members-sort" role="group" aria-label="摊位排序">
-        {([['code', '完整摊位号', '摊位号'], ['number', '摊位编号数字', '数字']] as const).map(([field, label, shortLabel]) => <button key={field} type="button" aria-label={label}
-          title={`按${label}${directions[field] === 'ascending' ? '升序' : '倒序'}${sort === field ? '，再次点击切换顺序' : ''}`} aria-pressed={sort === field} onClick={() => chooseSort(field)}>
-          <span>{shortLabel}</span>{directions[field] === 'ascending' ? <ArrowUp size={11} aria-hidden="true" /> : <ArrowDown size={11} aria-hidden="true" />}
-        </button>)}
+      <div className="group-members-sort" role="group" aria-label={t('grpMembersSortAria')}>
+        {sortOptions.map(([field, labelKey, shortKey]) => {
+          const label = t(labelKey);
+          const dir = directions[field] === 'ascending' ? t('grpSortAsc') : t('grpSortDesc');
+          return <button key={field} type="button" aria-label={label}
+            title={t(sort === field ? 'grpSortTitleActive' : 'grpSortTitle', { label, dir })} aria-pressed={sort === field} onClick={() => chooseSort(field)}>
+            <span>{t(shortKey)}</span>{directions[field] === 'ascending' ? <ArrowUp size={11} aria-hidden="true" /> : <ArrowDown size={11} aria-hidden="true" />}
+          </button>;
+        })}
       </div>
-      <button type="button" className="group-members-multi" aria-label="多选" title={multiSelect ? '关闭勾选模式 · Ctrl／⌘ 和 Shift 仍可多选' : '开启勾选模式 · Ctrl／⌘ 和 Shift 也可多选'}
+      <button type="button" className="group-members-multi" aria-label={t('grpMultiSelectLabel')} title={multiSelect ? t('grpMultiSelectOffTitle') : t('grpMultiSelectOnTitle')}
         aria-pressed={multiSelect} disabled={disabled} onClick={() => setMultiSelect(previous => !previous)}><ListChecks size={16} aria-hidden="true" /></button>
     </div>
     <div className="group-members-selection-actions">
-      {multiSelect ? <label><input type="checkbox" data-map-clipboard-selection checked={allVisible} disabled={disabled || !filtered.length} onChange={toggleVisible} />全选筛选结果</label>
-        : <span>{query ? `${filtered.length} 个匹配` : 'Ctrl／⌘ 多选 · Shift 连选'}</span>}
-      <div className="group-members-picked-actions"><span className="group-members-selected-count" title={hiddenSelected ? `${hiddenSelected} 个已选格子被当前筛选隐藏，选区仍保留` : undefined}>
-        <strong>{selectedInGroup}</strong> 已选{hiddenSelected ? ` · ${hiddenSelected} 隐藏` : ''}
+      {multiSelect ? <label><input type="checkbox" data-map-clipboard-selection checked={allVisible} disabled={disabled || !filtered.length} onChange={toggleVisible} />{t('grpSelectAllFiltered')}</label>
+        : <span>{query ? t('grpMatchCount', { count: filtered.length }) : t('grpMultiSelectShortcutHint')}</span>}
+      <div className="group-members-picked-actions"><span className="group-members-selected-count" title={hiddenSelected ? t('grpHiddenSelectedTitle', { count: hiddenSelected }) : undefined}>
+        <strong>{selectedInGroup}</strong> {t('grpSelectedSuffix')}{hiddenSelected ? t('grpHiddenSuffix', { count: hiddenSelected }) : ''}
       </span>{onRemoveCells && <button type="button" className="group-members-remove" disabled={disabled || !selectedInGroup}
-        aria-label={`将选中的 ${selectedInGroup} 个格子移出分组`} title="仅移出分组，保留格子及摊位号"
-        onClick={() => onRemoveCells(selectedMemberIds)}><LogOut size={13} aria-hidden="true" /><span>移出分组</span></button>}</div>
+        aria-label={t('grpRemoveCellsAria', { count: selectedInGroup })} title={t('grpRemoveCellsTitle')}
+        onClick={() => onRemoveCells(selectedMemberIds)}><LogOut size={13} aria-hidden="true" /><span>{t('grpRemoveCellsBtn')}</span></button>}</div>
     </div>
-    <div className="group-members-list" role="listbox" aria-label="组内摊位" aria-multiselectable="true">
+    <div className="group-members-list" role="listbox" aria-label={t('grpMembersListAria')} aria-multiselectable="true">
       {filtered.slice(0, visibleCount).map(({ cell, label }) => <div key={cell.id} className="group-members-row" role="option" aria-selected={selected.has(cell.id)}
         tabIndex={disabled ? -1 : 0} onClick={event => pick(cell.id, event)} onDoubleClick={() => { if (!disabled) onLocateCell?.(cell.id); }} onKeyDown={event => rowKeys(event, cell.id)}>
-        {multiSelect && <input type="checkbox" data-map-clipboard-selection aria-label={`选取 ${label}`} checked={selected.has(cell.id)} disabled={disabled}
+        {multiSelect && <input type="checkbox" data-map-clipboard-selection aria-label={t('grpPickCellAria', { label })} checked={selected.has(cell.id)} disabled={disabled}
           onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onChange={event => {
             const native = event.nativeEvent as globalThis.MouseEvent;
             if (native.shiftKey) pick(cell.id, native);
             else toggle(cell.id, event.currentTarget.checked);
           }} />}
         <span className="group-members-code">{label}</span>
-        {onLocateCell && <button type="button" className="group-members-locate" title={`定位 ${label}`} aria-label={`定位 ${label}`} disabled={disabled}
+        {onLocateCell && <button type="button" className="group-members-locate" title={t('grpLocateCellAria', { label })} aria-label={t('grpLocateCellAria', { label })} disabled={disabled}
           onClick={event => { event.stopPropagation(); onLocateCell(cell.id); }}><Crosshair size={14} /></button>}
       </div>)}
-      {!filtered.length && <p className="group-members-empty">{rows.length ? '没有符合筛选的摊位。' : '组内暂无摊位。'}</p>}
+      {!filtered.length && <p className="group-members-empty">{rows.length ? t('grpEmptyFiltered') : t('grpEmptyGroup')}</p>}
     </div>
-    {filtered.length > visibleCount && <button type="button" className="text-button" onClick={() => setVisibleCount(count => count + 120)}>继续显示 {Math.min(120, filtered.length - visibleCount)} 个格子</button>}
-    <p className="group-members-sr-only">点击摊位号进入编辑；开启多选可勾选，按 Ctrl 或 ⌘ 逐项选取，Shift 依照当前列表顺序连续选取。筛选会保留被隐藏的已选格子。移出分组仅改变所属分组，不删除格子。</p>
+    {filtered.length > visibleCount && <button type="button" className="text-button" onClick={() => setVisibleCount(count => count + 120)}>{t('grpShowMoreCells', { count: Math.min(120, filtered.length - visibleCount) })}</button>}
+    <p className="group-members-sr-only">{t('grpMembersSrHelp')}</p>
   </section>;
 }

@@ -7,18 +7,22 @@ import { loadFieldOperations } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
 import { moveLocationId } from '../lib/map-lifecycle-preferences.ts';
 import type { RehearsalFieldSandbox } from '../lib/rehearsal-field-client.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import { EventPreferenceSwitches } from './EventPreferenceSwitches.tsx';
 import { useRehearsalMaps } from './useRehearsalActivity.ts';
 
 export function RehearsalEventPreferences({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
+  const { t } = useWorkspaceMessages();
   const [open, setOpen] = useState(false);
   return <details className="rehearsal-dock__preferences" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>活动首选项</summary>
+    <summary>{t('prefLegend')}</summary>
     {open && <PreferenceEditor sandbox={sandbox} />}
   </details>;
 }
 
 function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
+  const { t } = useWorkspaceMessages();
   const { client, userId, location: { teamId, eventId } } = sandbox;
   const maps = useRehearsalMaps(sandbox);
   const [preferences, setPreferences] = useState<EventPreferences>();
@@ -47,7 +51,7 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
         setPreferences(readEventPreferences(snapshot));
         if (venues) setOrderRevision(venues.orderRevision);
       })
-      .catch(() => { if (!controller.signal.aborted) setError('无法读取活动首选项。请重新展开面板。'); });
+      .catch(() => { if (!controller.signal.aborted) setError(getWorkspaceTranslator(getLocale())('rehearsalPrefLoadErr')); });
     return () => controller.abort();
   }, [client, teamId, eventId, userId]);
 
@@ -58,7 +62,7 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
     try {
       setPreferences(await saveEventPreference(client, userId, teamId, eventId, key, !preferences[key]));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '活动首选项未能保存。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('rehearsalPrefSaveErr'));
     } finally {
       setSaving(false);
     }
@@ -83,7 +87,7 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
       });
       setOrderRevision(saved.orderRevision);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '展厅顺序未能保存。');
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('rehearsalHallOrderSaveErr'));
     } finally {
       setSaving(false);
     }
@@ -91,8 +95,8 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
 
   return <>
     {preferences && <EventPreferenceSwitches preferences={preferences} disabled={saving} onToggle={toggle} />}
-    {rehearsalHalls.length > 1 && <div className="rehearsal-dock__hall-order" role="group" aria-label="演练展厅顺序">
-      <p style={{ fontSize: 12, fontWeight: 600, margin: '10px 0 6px', color: 'var(--ui-ink-secondary)' }}>现场展厅顺序</p>
+    {rehearsalHalls.length > 1 && <div className="rehearsal-dock__hall-order" role="group" aria-label={t('rehearsalHallOrderAria')}>
+      <p style={{ fontSize: 12, fontWeight: 600, margin: '10px 0 6px', color: 'var(--ui-ink-secondary)' }}>{t('rehearsalHallOrderTitle')}</p>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
         {rehearsalHalls.map((hall, index) => <li key={hall.id} style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
@@ -101,12 +105,12 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
         }}>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hall.name}</span>
           <span style={{ display: 'inline-flex', gap: 4, flexShrink: 0 }}>
-            <button type="button" aria-label={`将 ${hall.name} 上移`} disabled={saving || index === 0}
+            <button type="button" aria-label={t('rehearsalMoveHallUpAria', { name: hall.name })} disabled={saving || index === 0}
               onClick={() => void moveHall(hall.id, -1)} style={{
                 display: 'inline-grid', placeItems: 'center', width: 24, height: 24, borderRadius: 6,
                 border: '1px solid var(--ui-border-subtle)', background: 'transparent', cursor: 'pointer',
               }}><ArrowUp size={13} /></button>
-            <button type="button" aria-label={`将 ${hall.name} 下移`} disabled={saving || index === rehearsalHalls.length - 1}
+            <button type="button" aria-label={t('rehearsalMoveHallDownAria', { name: hall.name })} disabled={saving || index === rehearsalHalls.length - 1}
               onClick={() => void moveHall(hall.id, 1)} style={{
                 display: 'inline-grid', placeItems: 'center', width: 24, height: 24, borderRadius: 6,
                 border: '1px solid var(--ui-border-subtle)', background: 'transparent', cursor: 'pointer',
@@ -115,7 +119,7 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
         </li>)}
       </ul>
     </div>}
-    {!preferences && !error && <p role="status">正在读取活动首选项…</p>}
+    {!preferences && !error && <p role="status">{t('rehearsalPrefLoading')}</p>}
     {error && <p role="alert">{error}</p>}
   </>;
 }

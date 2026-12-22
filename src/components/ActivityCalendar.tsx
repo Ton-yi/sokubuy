@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CalendarDays, ChevronDown, Pencil, RefreshCw } from 'lucide-react';
-import { blankDayHours, displayDayHours, eventDayTimes, resolveEventHours, validateDayHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
+import { blankDayHours, eventDayTimes, resolveEventHours, validateDayHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
 import { fieldTokyoDateTime } from '../lib/field-deferrals.ts';
 import { loadEventDays, saveEventDayHours, saveEventSchedule, type EventDays } from '../lib/map-management.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import ActivityDateFields, { DayHoursFields } from './ActivityDateFields.tsx';
 
 export type ActivityDayContext = {
@@ -38,6 +40,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   onCalendarChange?: () => void;
   disabled: boolean; onBusyChange: (busy: boolean) => void; children: (day: ActivityDayContext) => ReactNode;
 }) {
+  const { t } = useWorkspaceMessages();
   const [calendar, setCalendar] = useState<EventDays>();
   const [selected, setSelected] = useState<string>();
   const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>();
@@ -62,8 +65,12 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
     : selected && visibleDays.includes(selected) ? selected : undefined;
   const day = preferredSelected ?? activeHours?.date ?? visibleDays.find(date => date >= today) ?? visibleDays.at(-1) ?? null;
   const dayNumber = numberedDays.find(option => option.date === day)?.number ?? 1;
+  const formatHours = (item?: { openTime: string | null; closeTime: string | null }) => {
+    if (!item?.openTime || !item.closeTime) return undefined;
+    return `${item.openTime}–${item.closeTime < item.openTime ? t('actReviewTimeOvernightPrefix') : ''}${item.closeTime}`;
+  };
   const schedule = calendar?.schedules?.find(value => value.date === day);
-  const timeLabel = displayDayHours(schedule);
+  const timeLabel = formatHours(schedule);
   const editable = canEdit && allowedDays === undefined;
   const dayChangeDisabled = disabled || Boolean(scheduleDraft || hours);
   const savedHours = new Map(calendar?.days.map(date => [date, blankDayHours]));
@@ -97,7 +104,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
     void loadEventDays(client, { teamId, eventId, userId, localScope }, pending.signal).then(result => {
       if (!pending.signal.aborted) setCalendar(result);
     }).catch(cause => {
-      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : '活动日期暂时无法读取。');
+      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('calLoadErr'));
     });
     return () => pending.abort();
   }, [client, teamId, eventId, userId, localScope, reload]);
@@ -141,7 +148,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   async function save() {
     if (!calendar || !scheduleDraft || !draftHours || !editable || disabled || request.current) return;
     const { dates } = scheduleDraft;
-    if (!validEventDates(dates)) { setError('请按先后顺序填写有效且不同的日期。'); return; }
+    if (!validEventDates(dates)) { setError(t('actCreateErrInvalidDates')); return; }
     const pending = new AbortController();
     setError('');
     try {
@@ -154,7 +161,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
       setScheduleDraft(undefined);
       onCalendarChange?.();
     } catch (cause) {
-      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : '举办日期与时间暂时无法保存。');
+      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('calSaveDatesErr'));
     } finally {
       if (request.current === pending) {
         request.current = undefined;
@@ -177,7 +184,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
       setHours(undefined);
       onCalendarChange?.();
     } catch (cause) {
-      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : '举办日时间暂时无法保存。');
+      if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('calSaveHoursErr'));
     } finally {
       if (request.current === pending) {
         request.current = undefined;
@@ -186,58 +193,58 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
     }
   }
 
-  const dayNavigation = <div className="environment-day-nav" role="group" aria-label="选择活动举办日">
+  const dayNavigation = <div className="environment-day-nav" role="group" aria-label={t('calDayNavAria')}>
     {numberedDays.map(({ date, number }) => {
-      const hoursLabel = displayDayHours(calendar?.schedules?.find(value => value.date === date));
+      const hoursLabel = formatHours(calendar?.schedules?.find(value => value.date === date));
       return <button type="button" key={date} aria-pressed={day === date} disabled={dayChangeDisabled} onClick={() => onDayChange(date)}>
-        <strong>第{number}天</strong><span>{date}</span>{hoursLabel && <span>{hoursLabel}</span>}
+        <strong>{t('calDayCompact', { number })}</strong><span>{date}</span>{hoursLabel && <span>{hoursLabel}</span>}
       </button>;
     })}
-    {calendar && !calendar.days.length && !allowedDays && <span className="environment-undated"><strong>第1天</strong><span>日期待定</span></span>}
+    {calendar && !calendar.days.length && !allowedDays && <span className="environment-undated"><strong>{t('calDayCompact', { number: 1 })}</strong><span>{t('commonUndated')}</span></span>}
   </div>;
 
-  return <section className="environment-activity-day" aria-label={`${name}举办日`}>
+  return <section className="environment-activity-day" aria-label={t('calSectionAria', { name })}>
     {showHeader ? <header className="panel environment-activity-calendar">
-      <div className="environment-section-title"><h2><CalendarDays size={20} aria-hidden="true" />举办日</h2>
+      <div className="environment-section-title"><h2><CalendarDays size={20} aria-hidden="true" />{t('calHeading')}</h2>
         {calendar && editable && !scheduleDraft && !hours && <button type="button" className="text-button" disabled={disabled} onClick={() => {
           setScheduleDraft({ dates: calendar.days.length ? [...calendar.days] : [''], hourEdits: new Map() }); setError('');
-        }}><Pencil size={14} />{calendar.days.length ? '编辑举办日期' : '设置举办日期'}</button>}
+        }}><Pencil size={14} />{calendar.days.length ? t('calEditDates') : t('calSetDates')}</button>}
       </div>
       {calendar ? <>
         {compactDayNavigation && day && numberedDays.length > 1 ? <>
-          <p>第{dayNumber}天 · {day}{timeLabel ? ` · ${timeLabel}` : ''}</p>
-          <details><summary className="text-button">全部举办日与时间<ChevronDown size={14} aria-hidden="true" /></summary>{dayNavigation}</details>
+          <p>{t('calDayCompact', { number: dayNumber })} · {day}{timeLabel ? ` · ${timeLabel}` : ''}</p>
+          <details><summary className="text-button">{t('calAllDaysAndTimes')}<ChevronDown size={14} aria-hidden="true" /></summary>{dayNavigation}</details>
         </> : dayNavigation}
-        {!visibleDays.length && allowedDays && <p className="environment-loading" role="status">当前账号没有可打开的举办日。</p>}
+        {!visibleDays.length && allowedDays && <p className="environment-loading" role="status">{t('calNoAccessibleDays')}</p>}
         {scheduleDraft && <form className="environment-setup-form" onSubmit={event => { event.preventDefault(); void save(); }}>
           <ActivityDateFields dates={scheduleDraft.dates} hours={draftHours} disabled={disabled} onChange={changeDates}
-            onDayHoursChange={changeDraftHours} hoursHint="每个举办日可单独设置时间，也可留空。新增日期默认沿用第一天。" />
-          <div className="environment-form-actions"><button className="primary" disabled={disabled}>保存举办日期与时间</button>
-            <button type="button" className="text-button" disabled={disabled} onClick={() => { setScheduleDraft(undefined); setError(''); }}>取消</button></div>
+            onDayHoursChange={changeDraftHours} hoursHint={t('calHoursHintPerDay')} />
+          <div className="environment-form-actions"><button className="primary" disabled={disabled}>{t('calSaveDatesAndTimes')}</button>
+            <button type="button" className="text-button" disabled={disabled} onClick={() => { setScheduleDraft(undefined); setError(''); }}>{t('commonCancel')}</button></div>
         </form>}
         {schedule && editable && !scheduleDraft && (hours
           ? <form className="environment-setup-form" onSubmit={event => { event.preventDefault(); void saveHours(); }}>
             <DayHoursFields hours={hours} disabled={disabled} onChange={setHours} />
-            <div className="environment-form-actions"><button className="primary" disabled={disabled}>保存当天时间</button>
-              <button type="button" className="text-button" disabled={disabled} onClick={() => { setHours(undefined); setError(''); }}>取消</button></div>
+            <div className="environment-form-actions"><button className="primary" disabled={disabled}>{t('calSaveDayTime')}</button>
+              <button type="button" className="text-button" disabled={disabled} onClick={() => { setHours(undefined); setError(''); }}>{t('commonCancel')}</button></div>
           </form>
           : <button type="button" className="text-button environment-edit-day-hours" disabled={disabled} onClick={() => {
             if (day) setSelected(day);
             setHours({ openTime: schedule.openTime ?? '', closeTime: schedule.closeTime ?? '' }); setError('');
-          }}><Pencil size={14} />编辑第{dayNumber}天时间</button>)}
-      </> : !error && <p className="environment-loading" role="status">正在读取活动举办日…</p>}
+          }}><Pencil size={14} />{t('calEditDayTime', { number: dayNumber })}</button>)}
+      </> : !error && <p className="environment-loading" role="status">{t('calLoadingDays')}</p>}
       {error && <p className="environment-error" role="alert">{error}</p>}
       {error && <button type="button" className="text-button" disabled={disabled} onClick={() => {
         setScheduleDraft(undefined); setHours(undefined); setReload(value => value + 1);
-      }}><RefreshCw size={14} />重新读取举办日</button>}
+      }}><RefreshCw size={14} />{t('calReloadDays')}</button>}
     </header> : <>
-      {!calendar && !error && <p className="environment-loading" role="status">正在读取活动举办日…</p>}
-      {calendar && !visibleDays.length && allowedDays && <p className="environment-loading" role="status">当前账号没有可打开的举办日。</p>}
+      {!calendar && !error && <p className="environment-loading" role="status">{t('calLoadingDays')}</p>}
+      {calendar && !visibleDays.length && allowedDays && <p className="environment-loading" role="status">{t('calNoAccessibleDays')}</p>}
       {error && <div className="panel">
         <p className="environment-error" role="alert">{error}</p>
         <button type="button" className="text-button" disabled={disabled} onClick={() => {
           setScheduleDraft(undefined); setHours(undefined); setReload(value => value + 1);
-        }}><RefreshCw size={14} />重新读取举办日</button>
+        }}><RefreshCw size={14} />{t('calReloadDays')}</button>
       </div>}
     </>}
     {calendar && (day || allowedDays === undefined) && children({ date: day, number: dayNumber, count: Math.max(1, calendar.days.length),

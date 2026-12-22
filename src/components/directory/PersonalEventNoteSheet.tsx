@@ -12,9 +12,8 @@ import {
   signPersonalEventNoteImagePaths, validatePersonalNote,
   type PersonalEventNote, type PersonalEventNoteDraftImage, type SavePersonalEventNoteResult,
 } from '../../lib/personal-event-notes.ts';
-import {
-  Button, Dialog, DialogCompactHeader, DialogContent, DialogDescription, DialogScrollBody, DialogStickyFooter, DialogTitle,
-} from '../../ui/index.ts';
+import { useWorkspaceMessages, type WorkspaceTranslator } from '../../i18n/workspace.ts';
+import { Button, Dialog, DialogCompactHeader, DialogContent, DialogDescription, DialogScrollBody, DialogStickyFooter, DialogTitle } from '../../ui/index.ts';
 import './personal-event-note-sheet.css';
 
 const FieldImageViewer = lazy(() => import('../FieldImageViewer.tsx'));
@@ -51,15 +50,14 @@ const isUsableImage = (file: File) => file.size > 0 && file.type.startsWith('ima
 const carriesFiles = (event: DragEvent<HTMLElement>) => Array.from(event.dataTransfer.types).includes('Files');
 const localId = () => `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-function describeSaveError(cause: unknown): string {
+function describeSaveError(cause: unknown, t: WorkspaceTranslator): string {
   const message = cause instanceof Error ? cause.message : '';
-  if ((cause instanceof MemberRpcFailure && isConflictCode(cause.code)) || /revision|conflict|冲突|已被更新|版本/i.test(message)) {
-    return '这条备注已在其他设备更新。请关闭后重新打开，载入最新版本再修改。';
-  }
-  return message ? `保存失败：${message}` : '保存失败，请检查网络后重试。';
+  if ((cause instanceof MemberRpcFailure && isConflictCode(cause.code)) || /revision|conflict|冲突|已被更新|版本/i.test(message)) return t('noteErrConflict');
+  return message ? t('folderActionSaveFailedMsg', { message }) : t('folderActionSaveFailed');
 }
 
 export function PersonalEventNoteSheet(props: PersonalEventNoteSheetProps) {
+  const { t } = useWorkspaceMessages();
   const { open, event, userId, onOpenChange } = props;
   const [saving, setSaving] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -79,7 +77,7 @@ export function PersonalEventNoteSheet(props: PersonalEventNoteSheetProps) {
 
   return (
     <Dialog open={open && event !== null} onOpenChange={handleOpenChange} disablePointerDismissal={saving || lightboxOpen}>
-      <DialogContent size="md" scene="crisp" scrollable showClose={!saving} closeLabel="关闭备注" className="pen-dialog">
+      <DialogContent size="md" scene="crisp" scrollable showClose={!saving} closeLabel={t('noteCloseAria')} className="pen-dialog">
         <span className="pen-mobile-handle" aria-hidden="true" />
         {event ? (
           <NoteSheetBody key={`${userId}:${event.teamId}:${event.id}`} {...props} event={event} saving={saving}
@@ -102,6 +100,7 @@ type BodyProps = PersonalEventNoteSheetProps & { event: PersonalEventNoteSheetEv
 function NoteSheetBody({
   event, note, initialMode = 'preview', client, userId, onSaveNote, resolveImageUrls, onSaved, saving, onBusyChange, onLightboxChange, onClose,
 }: BodyProps) {
+  const { t } = useWorkspaceMessages();
   const hintId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const blobUrls = useRef<Set<string>>(new Set());
@@ -183,7 +182,7 @@ function NoteSheetBody({
   const closeLightbox = () => { setLightbox(null); onLightboxChange(false); };
   const viewerEntries = (list: readonly DraftImage[]): ImageViewerEntry[] => list.map((image, index) => {
     const { src, pending, failed } = statusOf(image);
-    return { id: image.id, label: `图片 ${index + 1}`, alt: `备注图片 ${index + 1}`, ...(src ? { url: src } : {}), loading: pending, failed };
+    return { id: image.id, label: t('noteImageLabel', { index: index + 1 }), alt: t('noteImageAlt', { index: index + 1 }), ...(src ? { url: src } : {}), loading: pending, failed };
   });
 
   /** One intake path for picker, drop and paste: enforces the 9-image cap and tracks every minted blob: URL. */
@@ -250,7 +249,7 @@ function NoteSheetBody({
     if (!validation.ok || saving || abortRef.current) return; // the ref also blocks a double tap before re-render
     const persist = onSaveNote ?? (client ? (draft: NoteDraftInput, signal: AbortSignal) =>
       savePersonalEventNote(client, userId, { ...draft, images: [...draft.images] }, signal) : null);
-    if (!persist) { setSaveError('当前未连接数据库，暂时无法保存。'); return; }
+    if (!persist) { setSaveError(t('noteErrNoDb')); return; }
     const controller = new AbortController();
     abortRef.current = controller;
     setSaveError('');
@@ -264,28 +263,28 @@ function NoteSheetBody({
       onSaved(result);
       if (initialMode === 'preview' && result.note) backToPreview(); else onClose();
     } catch (cause) {
-      if (!controller.signal.aborted) setSaveError(describeSaveError(cause));
+      if (!controller.signal.aborted) setSaveError(describeSaveError(cause, t));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       if (!controller.signal.aborted) onBusyChange(false);
     }
   };
-  const emptyFallback = (hasImages: boolean) => (hasImages ? null : <p className="pen-empty">还没有备注。可以记录攻略、集合点或想买的本子。</p>);
+  const emptyFallback = (hasImages: boolean) => (hasImages ? null : <p className="pen-empty">{t('noteEmptyFallback')}</p>);
   const failedCount = savedImages.filter(image => statusOf(image).failed).length;
   const banner = (message: string) => <p className="pen-alert" role="alert">{message}</p>;
   /** Preview wall (3×3) and draft strip share one grid; only the draft strip carries remove buttons. */
   const renderGrid = (kind: GridKind, list: readonly DraftImage[]) => (
-    <ul className={kind === 'saved' ? 'pen-wall' : 'pen-thumb-list'} aria-label={`备注图片（${list.length} 张）`}>
+    <ul className={kind === 'saved' ? 'pen-wall' : 'pen-thumb-list'} aria-label={t('noteImagesAria', { count: list.length })}>
       {list.map((image, index) => {
         const status = statusOf(image);
         return (
           <li key={image.id} className="pen-thumb">
-            <button type="button" className="pen-thumb-open" aria-label={`查看图片 ${index + 1}`} onClick={() => openLightbox(kind, image.id)}>
+            <button type="button" className="pen-thumb-open" aria-label={t('noteViewImageAria', { index: index + 1 })} onClick={() => openLightbox(kind, image.id)}>
               <NoteThumb {...status} onFail={() => markFailed(status.src)} />
             </button>
             {kind === 'draft' ? (
-              <button type="button" className="pen-thumb-remove" disabled={saving} aria-label={`移除图片 ${index + 1}`}
-                title="移除图片" onClick={() => removeImage(image)}><X size={14} aria-hidden="true" /></button>
+              <button type="button" className="pen-thumb-remove" disabled={saving} aria-label={t('noteRemoveImageAria', { index: index + 1 })}
+                title={t('noteRemoveImageTitle')} onClick={() => removeImage(image)}><X size={14} aria-hidden="true" /></button>
             ) : null}
           </li>
         );
@@ -303,8 +302,8 @@ function NoteSheetBody({
       {failedCount > 0 ? (
         <div className="pen-alert pen-alert--retry" role="alert">
           <AlertTriangle size={15} aria-hidden="true" />
-          <span>{failedCount} 张图片暂时无法加载。</span>
-          <Button variant="ghost" size="sm" scene="crisp" onClick={retrySigning}><RefreshCw size={13} aria-hidden="true" />重试</Button>
+          <span>{t('noteImagesFailedCount', { count: failedCount })}</span>
+          <Button variant="ghost" size="sm" scene="crisp" onClick={retrySigning}><RefreshCw size={13} aria-hidden="true" />{t('commonRetry')}</Button>
         </div>
       ) : null}
     </div>
@@ -320,34 +319,33 @@ function NoteSheetBody({
         <div className="pen-composer" data-drag-over={dragOver ? 'true' : 'false'}
           onDragEnter={handleDragOver} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
           <textarea ref={textareaRef} className="pen-textarea" rows={7} value={markdown} readOnly={saving}
-            placeholder="支持 Markdown：攻略、集合点、想买的本子…" aria-label="备注内容" aria-describedby={hintId}
+            placeholder={t('noteTextareaPlaceholder')} aria-label={t('noteTextareaAria')} aria-describedby={hintId}
             aria-invalid={overLimit || undefined} onChange={changeEvent => setMarkdown(changeEvent.target.value)} onPaste={handlePaste} />
           <div className="pen-composer-bar">
-            <p id={hintId} className="pen-hint">{dragOver ? '松开即可添加图片' : `可粘贴或拖入图片，最多 ${PERSONAL_NOTE_MAX_IMAGES} 张`}</p>
+            <p id={hintId} className="pen-hint">{dragOver ? t('noteDropReleaseHint') : t('noteDropHint', { max: PERSONAL_NOTE_MAX_IMAGES })}</p>
             <label className="pen-upload" data-disabled={imagesFull || saving ? 'true' : 'false'}
-              title={imagesFull ? `最多 ${PERSONAL_NOTE_MAX_IMAGES} 张图片` : '添加图片'}>
+              title={imagesFull ? t('noteAddImageMaxTitle', { max: PERSONAL_NOTE_MAX_IMAGES }) : t('noteAddImageLabel')}>
               <ImagePlus size={16} aria-hidden="true" />
-              <span className="sr-only">添加图片</span>
+              <span className="sr-only">{t('noteAddImageLabel')}</span>
               <input type="file" className="pen-file-input" accept="image/jpeg,image/png,image/webp,image/*" multiple
                 disabled={imagesFull || saving} onChange={handleFileInput} />
             </label>
           </div>
         </div>
       ) : (
-        <section className="pen-live" aria-label="备注预览">
+        <section className="pen-live" aria-label={t('notePreviewAria')}>
           <SafeMarkdown content={markdown} compact headingOffset={1} emptyFallback={emptyFallback(images.length > 0)} />
         </section>
       )}
-      {overLimit ? banner(`备注最多 ${PERSONAL_NOTE_MAX_CHARS} 字，请删减后再保存。`) : null}
-      {notice === 'limit' || validation.error === 'too_many_images'
-        ? banner(`最多附加 ${PERSONAL_NOTE_MAX_IMAGES} 张图片，超出的部分未添加。`) : null}
-      {notice === 'unsupported' ? banner('部分文件不是可识别的图片或为空文件，已跳过。') : null}
+      {overLimit ? banner(t('noteOverLimitErr', { max: PERSONAL_NOTE_MAX_CHARS })) : null}
+      {notice === 'limit' || validation.error === 'too_many_images' ? banner(t('noteImagesOverflowErr', { max: PERSONAL_NOTE_MAX_IMAGES })) : null}
+      {notice === 'unsupported' ? banner(t('noteImagesUnsupportedErr')) : null}
       {saveError ? banner(saveError) : null}
       {images.length > 0 ? (
         <div className="pen-thumbs">
           <div className="pen-thumbs-head">
             <span className="pen-pill">{images.length} / {PERSONAL_NOTE_MAX_IMAGES}</span>
-            <span className="pen-caption">新图片会在保存时压缩上传</span>
+            <span className="pen-caption">{t('noteCompressCaption')}</span>
           </div>
           {renderGrid('draft', images)}
         </div>
@@ -358,31 +356,31 @@ function NoteSheetBody({
     <>
       {draftHasContent ? (
         <Button variant="ghost" size="sm" scene="crisp" className="pen-clear" disabled={saving}
-          onClick={() => resetDraft({ markdown: '', images: [] })}><Eraser size={14} aria-hidden="true" />清空</Button>
+          onClick={() => resetDraft({ markdown: '', images: [] })}><Eraser size={14} aria-hidden="true" />{t('commonClear')}</Button>
       ) : null}
-      <Button variant="ghost" size="sm" scene="crisp" disabled={saving} onClick={cancelEdit}>取消</Button>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={saving} onClick={cancelEdit}>{t('commonCancel')}</Button>
       <Button variant="primary" size="sm" scene="crisp" disabled={!validation.ok || saving} onClick={() => void save()}>
         {saving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-        {saving ? '正在保存…' : '保存'}
+        {saving ? t('commonSaving') : t('commonSave')}
       </Button>
     </>
   ) : (
     <>
-      <Button variant="ghost" size="sm" scene="crisp" onClick={onClose}>关闭</Button>
+      <Button variant="ghost" size="sm" scene="crisp" onClick={onClose}>{t('commonClose')}</Button>
       {action.kind === 'direct_link' ? (
         <Button variant="secondary" size="sm" scene="crisp" nativeButton={false}
-          render={<a href={action.href} target="_blank" rel="noopener noreferrer" />}><ExternalLink size={14} aria-hidden="true" />打开链接</Button>
+          render={<a href={action.href} target="_blank" rel="noopener noreferrer" />}><ExternalLink size={14} aria-hidden="true" />{t('noteOpenLinkBtn')}</Button>
       ) : null}
       <Button variant="primary" size="sm" scene="crisp" onClick={startEdit}>
-        <Pencil size={14} aria-hidden="true" />{action.hasContent ? '编辑备注' : '添加备注'}
+        <Pencil size={14} aria-hidden="true" />{action.hasContent ? t('noteEditBtn') : t('dirAddNote')}
       </Button>
     </>
   );
   return (
     <>
       <DialogCompactHeader className="pen-header">
-        <DialogTitle>{mode === 'edit' ? '编辑我的备注' : '我的活动备注'}</DialogTitle>
-        <DialogDescription>仅自己可见，不会同步给团队其他成员。</DialogDescription>
+        <DialogTitle>{mode === 'edit' ? t('noteDialogTitleEdit') : t('noteDialogTitleView')}</DialogTitle>
+        <DialogDescription>{t('noteDialogDesc')}</DialogDescription>
       </DialogCompactHeader>
       <DialogScrollBody className="pen-scroll">{mode === 'edit' ? editBody : previewBody}</DialogScrollBody>
       <DialogStickyFooter className="pen-footer">{footer}</DialogStickyFooter>

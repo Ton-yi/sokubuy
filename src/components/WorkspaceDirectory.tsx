@@ -1,22 +1,27 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CalendarDays, Check, CheckSquare, Globe, MapPin, Plus, RefreshCw, X } from 'lucide-react';
-import { EVENT_PRIORITY_MODE_LABELS } from '../domain/priority.ts';
 import { buildActivityFolderTree, collectFiledActivityIds, type ActivityFolder, type PersonalActivityFolder, type TeamActivityFolder } from '../lib/activity-folder-domain.ts';
 import { loadPersonalActivityFolders } from '../lib/activity-folders.ts';
-import { activityStatusLabel, activityStatusTone } from '../lib/activity-lifecycle.ts';
+import { activityStatusTone } from '../lib/activity-lifecycle.ts';
 import { isConflictCode } from '../lib/conflict-code.ts';
 import { normalizeEventOfficialUrl } from '../lib/event-official-url.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { MemberRpcFailure } from '../lib/member-operations.ts';
-import { formatDirectoryDateRange, resolveDirectoryPermissions } from '../lib/production-directory.ts';
+import { resolveDirectoryPermissions } from '../lib/production-directory.ts';
 import {
-  authorizedDirectoryActivity, describeTeamDirectoryActivity, joinDirectoryActivity,
+  authorizedDirectoryActivity, joinDirectoryActivity,
   loadTeamActivityDirectory, renameDirectoryTeam, sortDirectoryActivities,
   type TeamActivityDirectory, type TeamActivityEntry,
 } from '../lib/workspace-directory.ts';
 import type { TeamEditorTabId } from '../lib/team-editor-flow.ts';
-import { eventRoleLabels, isEventManager, teamRoleLabels, type EventRow, type TeamRow } from '../lib/workspace-selection.ts';
+import { isEventManager, type EventRow, type TeamRow } from '../lib/workspace-selection.ts';
+import { getLocale } from '../i18n/index.ts';
+import {
+  getWorkspaceTranslator, useWorkspaceMessages, workspaceActivityStatusLabel,
+  workspaceDescribeTeamDirectoryActivity, workspaceEventRoleLabel, workspaceFormatDirectoryDateRange,
+  workspacePriorityModeLabel, workspaceTeamRoleLabel,
+} from '../i18n/workspace.ts';
 import { Button } from '../ui/index.ts';
 import { DirectoryBatchToolbar } from './directory/DirectoryBatchToolbar.tsx';
 import { DirectoryViewSwitch } from './directory/DirectoryControls.tsx';
@@ -45,6 +50,7 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
   onCreateTeam?: () => void; onEditTeam?: (teamId: string) => void; onViewAllEvents?: () => void; disabled?: boolean;
   client?: SupabaseClient; userId?: string;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const [personalFolders, setPersonalFolders] = useState<PersonalActivityFolder[]>([]);
   const { view, setView } = useDirectoryView(false);
   const banners = useEventBanners(client, userId, events.map(event => event.bannerPath));
@@ -66,17 +72,17 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
 
   return <div className="workspace-directory dir-root">
     <div className="workspace-directory-section">
-      <Suspense fallback={<p className="workspace-directory-empty" role="status">正在载入我的团队…</p>}>
+      <Suspense fallback={<p className="workspace-directory-empty" role="status">{t('dirLoadingMyTeams')}</p>}>
         <MyTeamsDirectory teams={teams} client={client} userId={userId} disabled={disabled}
           onOpenTeam={onTeam} onEditTeam={onEditTeam} onCreateTeam={onCreateTeam} />
       </Suspense>
     </div>
 
-    <section className="workspace-directory-section" aria-label="已加入的活动">
+    <section className="workspace-directory-section" aria-label={t('dirJoinedEventsAria')}>
       {notes.notesError ? (
         <div className="workspace-directory-error" role="alert">
           <span>{notes.notesError}</span>
-          <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>重试</Button>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>{t('commonRetry')}</Button>
         </div>
       ) : null}
       <PersonalHomeRecentEvents
@@ -93,7 +99,7 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, onCreateTeam,
           id: event.id,
           teamId: event.team_id,
           name: event.name,
-          subtitle: [teams.find(t => t.id === event.team_id)?.name, formatDirectoryDateRange(event.starts_at, event.days)].filter(Boolean).join(' · '),
+          subtitle: [teams.find(team => team.id === event.team_id)?.name, workspaceFormatDirectoryDateRange(event.starts_at, event.days, locale)].filter(Boolean).join(' · '),
           officialUrl: event.officialUrl ?? null,
         }, mode) : undefined}
         onViewAllEvents={onViewAllEvents}
@@ -130,6 +136,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   onEditTeam?: (tab?: TeamEditorTabId) => void; profileReloadToken?: number;
   disabled?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const nameId = useId();
   const [directory, setDirectory] = useState<{ client: SupabaseClient; scope: string; value: TeamActivityDirectory }>();
   const [loading, setLoading] = useState(true);
@@ -178,7 +185,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
     }).catch(cause => {
       if (ticket === generation.current) {
         setDirectory(undefined);
-        setError(cause instanceof Error ? cause.message : '团队活动目录暂时无法读取。');
+        setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('dirTeamDirectoryLoadErr'));
       }
     }).finally(() => { if (ticket === generation.current) setLoading(false); });
     return () => { generation.current += 1; };
@@ -221,7 +228,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
 
   const cardItems = useMemo<DirectoryCardItem[]>(() => orderedRows.map(entry => {
     const authorized = authorizedDirectoryActivity(entry, team.id, available);
-    const summary = describeTeamDirectoryActivity(entry, role, authorized);
+    const summary = workspaceDescribeTeamDirectoryActivity(entry, role, authorized, locale);
     const manageable = entry.canManageLifecycle ?? entry.canManage;
     const hallCount = entry.locations.reduce((acc, loc) => acc + loc.hallNames.length, 0);
     return {
@@ -233,14 +240,14 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       bannerUrl: entry.bannerPath ? banners.get(entry.bannerPath) : undefined,
       bannerCrop: entry.bannerCrop, officialUrl: entry.officialUrl,
       statusLabel: summary.statusLabel, statusTone: summary.tone,
-      priorityLabel: manageable && entry.priorityMode ? EVENT_PRIORITY_MODE_LABELS[entry.priorityMode] : undefined,
+      priorityLabel: manageable && entry.priorityMode ? workspacePriorityModeLabel(entry.priorityMode, locale) : undefined,
       hint: manageable && !(entry.canJoin && Boolean(onJoined)) ? summary.hint : undefined,
       openActionLabel: summary.openActionLabel,
       joinable: entry.canJoin && Boolean(onJoined), joinActionLabel: summary.joinActionLabel,
       joining: joiningEventId === entry.id, manageable,
       protectedCard: Boolean(entry.recordCounts?.hasRecords), canMemo: entry.canEnter,
     };
-  }), [orderedRows, team.id, available, role, banners, onJoined, joiningEventId]);
+  }), [orderedRows, team.id, available, role, banners, onJoined, joiningEventId, locale]);
 
   const tree = useMemo(() => buildActivityFolderTree(teamFolders.folders, rows.map(r => r.id)), [teamFolders.folders, rows]);
   const allTeamSelectableIds = useMemo(() => new Set(
@@ -288,10 +295,10 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       const result = await renameDirectoryTeam(client, userId, team.id, name, teamName);
       if (ticket !== generation.current) return;
       setDirectory(cur => cur?.client === client && cur.scope === scope ? { ...cur, value: { ...cur.value, teamName: result.name } } : cur);
-      setEditing(false); setNotice('团队名称已更新。'); callbacks.current.onRenamed();
+      setEditing(false); setNotice(getWorkspaceTranslator(getLocale())('dirTeamNameUpdated')); callbacks.current.onRenamed();
     } catch (cause) {
       if (ticket !== generation.current) return;
-      setSaveError(cause instanceof Error ? cause.message : '团队名称尚未确认保存，请重试。');
+      setSaveError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('dirTeamNameSaveErr'));
       if (cause instanceof MemberRpcFailure && (isConflictCode(cause.code) || cause.code === '42501')) setReload(v => v + 1);
     } finally {
       if (writing.current === writeTicket) {
@@ -315,7 +322,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       setJoiningEventId(null); callbacks.current.onBusyChange?.(false); callbacks.current.onJoined?.(selection);
     } catch (cause) {
       if (controller.signal.aborted || ticket !== generation.current) return;
-      setJoinError(cause instanceof Error ? cause.message : '暂时无法确认加入结果，请重试。');
+      setJoinError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('dirJoinConfirmErr'));
       if (cause instanceof MemberRpcFailure && (isConflictCode(cause.code) || cause.code === '42501')) setReload(v => v + 1);
     } finally {
       if (joinController.current === controller) joinController.current = null;
@@ -384,10 +391,10 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
     ? notes.notesByEventId[notes.noteTarget.event.id.toLowerCase()] ?? notes.notesByEventId[notes.noteTarget.event.id] ?? null
     : null;
 
-  return <section className="workspace-directory workspace-directory-section dir-root" aria-label="团队主页">
+  return <section className="workspace-directory workspace-directory-section dir-root" aria-label={t('dirTeamHomeAria')}>
     <Suspense fallback={<header className="workspace-directory-team-heading">
       <div className="workspace-directory-team-lead">
-        <span className="workspace-directory-role-badge">{teamRoleLabels[role]}</span>
+        <span className="workspace-directory-role-badge">{workspaceTeamRoleLabel(role, locale)}</span>
         <h1>{teamName}</h1>
       </div>
     </header>}>
@@ -398,30 +405,30 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
         } : undefined)} />
     </Suspense>
     {!onEditTeam && editing && <form className="workspace-directory-rename" onSubmit={saveName}>
-      <label htmlFor={nameId}>团队名称<input id={nameId} value={name} maxLength={120} required disabled={disabled || actionBusy || !canRename}
+      <label htmlFor={nameId}>{t('homeTeamNameLabel')}<input id={nameId} value={name} maxLength={120} required disabled={disabled || actionBusy || !canRename}
         onChange={e => setName(e.currentTarget.value)} autoComplete="off" /></label>
       <div className="workspace-directory-form-actions">
         <Button type="submit" variant="primary" size="sm" scene="crisp" loading={saving}
           disabled={disabled || actionBusy || !canRename || !name.trim() || name.trim() === teamName}>
-          {!saving && <Check size={14} aria-hidden="true" />}{saving ? '正在保存…' : '保存名称'}
+          {!saving && <Check size={14} aria-hidden="true" />}{saving ? t('commonSaving') : t('dirTeamNameSaveBtn')}
         </Button>
         <Button variant="ghost" size="sm" scene="crisp" disabled={actionBusy} onClick={() => { setEditing(false); setSaveError(''); }}>
-          <X size={14} aria-hidden="true" />取消
+          <X size={14} aria-hidden="true" />{t('commonCancel')}
         </Button>
       </div>
     </form>}
     {saveError && <p className="workspace-directory-error" role="alert">{saveError}</p>}
     {joinError && <div className="workspace-directory-error" role="alert">
       <span>{joinError}</span>
-      <Button variant="ghost" size="sm" scene="crisp" disabled={loading || actionBusy} onClick={() => { setJoinError(''); setReload(v => v + 1); }}>刷新</Button>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={loading || actionBusy} onClick={() => { setJoinError(''); setReload(v => v + 1); }}>{t('commonRefresh')}</Button>
     </div>}
     {teamFolders.folderError && <div className="workspace-directory-error" role="alert">
       <span>{teamFolders.folderError}</span>
-      <Button variant="ghost" size="sm" scene="crisp" disabled={controlsLocked} onClick={teamFolders.reloadFolders}>重试</Button>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={controlsLocked} onClick={teamFolders.reloadFolders}>{t('commonRetry')}</Button>
     </div>}
     {notes.notesError && <div className="workspace-directory-error" role="alert">
       <span>{notes.notesError}</span>
-      <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>重试</Button>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={notes.notesLoading} onClick={notes.retryOpenNote}>{t('commonRetry')}</Button>
     </div>}
     {notice && <p className="workspace-directory-notice" role="status"><Check size={14} aria-hidden="true" />{notice}</p>}
 
@@ -429,30 +436,32 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       <div className="workspace-directory-heading-lead">
         <h2>
           <span className="workspace-directory-heading-icon"><CalendarDays size={16} aria-hidden="true" /></span>
-          <span>团队活动</span>
+          <span>{locale !== 'zh-CN' ? t('dirTeamEventsHeading') : '团队活动'}</span>
         </h2>
-        <span className="workspace-directory-count ui-num">{rows.length} 场活动</span>
+        <span className="workspace-directory-count ui-num">
+          {locale !== 'zh-CN' ? t('dirEventCount', { count: rows.length }) : `${rows.length} 场活动`}
+        </span>
       </div>
       <div className="workspace-directory-heading-right">
         {permissions.canBatch && (batchMode || allTeamSelectableIds.size > 0) && <Button variant={batchMode ? 'tonal' : 'secondary'} size="sm" scene="crisp"
           disabled={loading || controlsLocked} onClick={() => { setBatchMode(v => !v); setSelectedIds(new Set()); }}>
-          <CheckSquare size={14} aria-hidden="true" />{batchMode ? '退出批量' : '批量管理'}
+          <CheckSquare size={14} aria-hidden="true" />{batchMode ? t('dirExitBatch') : (locale !== 'zh-CN' ? t('dirBatchManage') : '批量管理')}
         </Button>}
         {canCreateEvent && onToggleCreateEvent && <Button variant="primary" size="sm" scene="crisp"
           disabled={controlsLocked} aria-haspopup="dialog" aria-expanded={createEventOpen} onClick={onToggleCreateEvent}>
           <Plus size={14} aria-hidden="true" />
-          {hasPendingCreate ? '核对上次创建' : hasCreateDraft ? '继续新建活动' : '新建活动'}
+          {hasPendingCreate ? t('homeVerifyLastCreate') : hasCreateDraft ? t('dirContinueCreateEvent') : (locale !== 'zh-CN' ? t('dirNewEvent') : '新建活动')}
         </Button>}
         <Button variant="ghost" size="sm" scene="crisp" disabled={loading || actionBusy} onClick={() => setReload(v => v + 1)}>
           <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} aria-hidden="true" />
-          {loading ? '正在读取…' : '刷新'}
+          {loading ? t('commonLoading') : (locale !== 'zh-CN' ? t('commonRefresh') : '刷新')}
         </Button>
         <DirectoryViewSwitch value={view} onChange={setView} disabled={controlsLocked} />
       </div>
     </div>
     {error && <div className="workspace-directory-error" role="alert">
       <span>{error}</span>
-      <Button variant="ghost" size="sm" scene="crisp" disabled={loading || actionBusy} onClick={() => setReload(v => v + 1)}>重试</Button>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={loading || actionBusy} onClick={() => setReload(v => v + 1)}>{t('commonRetry')}</Button>
     </div>}
 
     <DirectorySchemeC
@@ -478,7 +487,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       onDeleteEvent={item => { const entry = rowById.get(item.id); if (entry) setDeleteTarget(entry); }}
       onOpenNote={(item, mode) => notes.openNote({
         id: item.id, teamId: team.id, name: item.name,
-        subtitle: [teamName, formatDirectoryDateRange(item.startsAt, item.days)].filter(Boolean).join(' · '),
+        subtitle: [teamName, workspaceFormatDirectoryDateRange(item.startsAt, item.days, locale)].filter(Boolean).join(' · '),
         officialUrl: item.officialUrl ?? null,
       }, mode)}
       onAssignFolders={permissions.canWriteFolders
@@ -488,7 +497,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
       onUnassignFolder={permissions.canWriteFolders ? async ids => { await teamFolders.assignEvents(null, ids); } : undefined}
       onRequestFolder={permissions.canWriteFolders ? setFolderRequest : undefined}
       folderDialogOpen={Boolean(folderRequest)}
-      emptyMessage={rows.length === 0 ? (error ? '目录恢复后可查看团队的其他活动。' : '团队尚未创建活动。') : undefined}
+      emptyMessage={rows.length === 0 ? (error ? t('dirEmptyAfterRecovery') : t('dirTeamNoEvents')) : undefined}
       emptyHint={rows.length === 0 ? '' : undefined}
       loading={loading && rows.length === 0}
     />
@@ -541,6 +550,7 @@ export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled,
   onJoined: (selection: { teamId: string; eventId: string }) => void; onRefresh: () => void;
   onBusyChange: (busy: boolean) => void;
 }) {
+  const { t, locale } = useWorkspaceMessages();
   const [preview, setPreview] = useState<{ teamName: string; activity: TeamActivityEntry }>();
   const [readError, setReadError] = useState('');
   const [joinError, setJoinError] = useState('');
@@ -555,9 +565,9 @@ export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled,
       if (request.signal.aborted) return;
       const activity = directory.events.find(event => event.id === eventId);
       if (activity) setPreview({ teamName: directory.teamName, activity });
-      else setReadError('这场活动已不在当前团队的活动目录中。');
+      else setReadError(getWorkspaceTranslator(getLocale())('dirPreviewMissing'));
     }).catch(cause => {
-      if (!request.signal.aborted) setReadError(cause instanceof Error ? cause.message : '暂时无法读取活动预览，请重试。');
+      if (!request.signal.aborted) setReadError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('dirPreviewLoadErr'));
     });
     return () => { request.abort(); if (writing.current) { writing.current = false; onBusyChange(false); } };
   }, [client, userId, teamId, eventId, reload, onBusyChange]);
@@ -570,7 +580,7 @@ export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled,
       const selection = await withFieldRequestDeadline(signal, deadline => joinDirectoryActivity(client, userId, teamId, eventId, deadline));
       if (!signal.aborted) onJoined(selection);
     } catch (cause) {
-      if (!signal.aborted) setJoinError(cause instanceof Error ? cause.message : '暂时无法确认加入结果，请重试。');
+      if (!signal.aborted) setJoinError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('dirJoinConfirmErr'));
     } finally {
       if (!signal.aborted) { writing.current = false; setJoining(false); onBusyChange(false); }
     }
@@ -579,33 +589,33 @@ export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled,
   function refreshPreview() { setPreview(undefined); setReadError(''); setJoinError(''); setReload(v => v + 1); }
 
   if (hasDayAccess && !preview?.activity.canJoin) return null;
-  if (!preview) return <section className="activity-join-card" aria-label="活动预览">
+  if (!preview) return <section className="activity-join-card" aria-label={t('dirPreviewAria')}>
     {readError ? <div className="activity-join-error-stack">
       <p className="workspace-directory-error" role="alert">{readError}</p>
-      <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} onClick={refreshPreview}>重新读取</Button>
-    </div> : <p className="activity-join-loading" role="status">正在读取活动预览…</p>}
+      <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} onClick={refreshPreview}>{t('commonReload')}</Button>
+    </div> : <p className="activity-join-loading" role="status">{t('dirPreviewLoading')}</p>}
   </section>;
 
   const { activity, teamName } = preview;
-  const joinRoleLabel = activity.joinRole ? `活动${eventRoleLabels[activity.joinRole]}` : undefined;
+  const joinRoleLabel = activity.joinRole ? t('roleEventPrefix', { role: workspaceEventRoleLabel(activity.joinRole, locale) }) : undefined;
   const confirmation = activity.canJoin && <Button variant="primary" size="sm" scene="crisp" loading={joining}
     disabled={disabled || joining} onClick={() => void join()}>
-    {joining ? '正在加入…' : joinRoleLabel ? `作为${joinRoleLabel}加入` : '确认加入该活动'}
+    {joining ? t('dirJoining') : joinRoleLabel ? t('dirJoinAsRole', { roleLabel: joinRoleLabel }) : t('dirJoinConfirmEvent')}
   </Button>;
   const feedback = joinError && <div className="workspace-directory-error" role="alert">
     <span>{joinError}</span>
-    <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || joining} onClick={refreshPreview}>刷新活动信息</Button>
+    <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || joining} onClick={refreshPreview}>{t('dirRefreshEventInfo')}</Button>
   </div>;
-  if (hasDayAccess) return <section className="activity-join-card activity-join-banner" aria-label="加入整场活动">
+  if (hasDayAccess) return <section className="activity-join-card activity-join-banner" aria-label={t('dirJoinFullEventAria')}>
     <div className="activity-join-banner-row">
-      <p>{joinRoleLabel ? `你已加入部分举办日，确认后将以${joinRoleLabel}身份进入整场活动。` : '你已加入部分举办日，确认后可进入整场活动。'}</p>
+      <p>{joinRoleLabel ? t('dirPartialDayJoinWithRole', { roleLabel: joinRoleLabel }) : t('dirPartialDayJoinNoRole')}</p>
       {confirmation}
     </div>
     {feedback}
   </section>;
 
   const safeOfficialUrl = activity.officialUrl ? normalizeEventOfficialUrl(activity.officialUrl) : null;
-  return <section className="activity-join-card" aria-label="活动预览">
+  return <section className="activity-join-card" aria-label={t('dirPreviewAria')}>
     <header className="activity-join-header">
       <div className="activity-join-header-info">
         <span className="workspace-directory-context">{teamName}</span>
@@ -613,34 +623,34 @@ export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled,
         <div className="activity-join-pills">
           <span className="workspace-directory-status" data-status={activity.status} data-tone={activityStatusTone(activity.status)}>
             {activity.status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
-            {activityStatusLabel(activity.status)}
+            {workspaceActivityStatusLabel(activity.status, locale)}
           </span>
           <span className="workspace-directory-status" data-tone={activity.canEnter ? 'ok' : activity.canJoin ? 'info' : 'neutral'}>
-            {activity.canEnter ? '已加入' : activity.canJoin ? (joinRoleLabel ? `未加入 · 可作为${joinRoleLabel}加入` : '未加入 · 可加入活动') : '未加入'}
+            {activity.canEnter ? t('dirStatusJoined') : activity.canJoin ? (joinRoleLabel ? t('dirStatusNotJoinedCanRole', { roleLabel: joinRoleLabel }) : t('dirStatusNotJoinedCanJoin')) : t('dirStatusNotJoined')}
           </span>
         </div>
       </div>
       {confirmation || (activity.canEnter && <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} onClick={onRefresh}>
-        <RefreshCw size={14} aria-hidden="true" />刷新活动权限
+        <RefreshCw size={14} aria-hidden="true" />{t('dirRefreshEventAccess')}
       </Button>)}
     </header>
     {feedback}
     <dl className="activity-join-details">
       <div className="activity-join-row">
-        <dt><CalendarDays size={14} aria-hidden="true" />举办日期</dt>
-        <dd className="ui-num">{activity.days.length ? activity.days.map(day => day.replaceAll('-', '/')).join('、') : formatDirectoryDateRange(activity.startsAt)}</dd>
+        <dt><CalendarDays size={14} aria-hidden="true" />{t('dirEventDatesTerm')}</dt>
+        <dd className="ui-num">{activity.days.length ? activity.days.map(day => day.replaceAll('-', '/')).join('、') : workspaceFormatDirectoryDateRange(activity.startsAt, undefined, locale)}</dd>
       </div>
       {Boolean(activity.locations.length) && <div className="activity-join-row">
-        <dt><MapPin size={14} aria-hidden="true" />会场与展厅</dt>
+        <dt><MapPin size={14} aria-hidden="true" />{t('dirVenuesAndHallsTerm')}</dt>
         <dd><ul>{activity.locations.map((loc, idx) =>
           <li key={`${loc.venueName}:${idx}`}>{loc.venueName}{loc.hallNames.length ? ` · ${loc.hallNames.join('、')}` : ''}</li>
         )}</ul></dd>
       </div>}
       {safeOfficialUrl && <div className="activity-join-row">
-        <dt><Globe size={14} aria-hidden="true" />官方网址</dt>
+        <dt><Globe size={14} aria-hidden="true" />{t('dirOfficialUrlTerm')}</dt>
         <dd><a className="workspace-directory-detail-url" href={safeOfficialUrl} target="_blank" rel="noopener noreferrer">{safeOfficialUrl}</a></dd>
       </div>}
     </dl>
-    {!activity.canJoin && !activity.canEnter && <p className="workspace-directory-context">当前无法直接加入该活动。</p>}
+    {!activity.canJoin && !activity.canEnter && <p className="workspace-directory-context">{t('dirCannotJoinDirectly')}</p>}
   </section>;
 }

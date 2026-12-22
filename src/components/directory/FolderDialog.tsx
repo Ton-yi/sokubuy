@@ -15,10 +15,11 @@ import {
   type FolderIconValidationReason, type FolderNameValidationReason,
 } from '../../lib/activity-folder-meta.ts';
 import { attachFolderSheetSwipe, resolveFolderDrawerOverlayState } from '../../lib/directory-folder-drawer.ts';
+import { useWorkspaceMessages, workspaceFolderIconLabel, workspaceFolderToneLabel, type WorkspaceTranslator } from '../../i18n/workspace.ts';
 import {
   Button, Dialog, DialogCompactHeader, DialogContent, DialogDescription, DialogScrollBody, DialogStickyFooter, DialogTitle,
 } from '../../ui/index.ts';
-import { FOLDER_ICON_LABELS, FOLDER_TONE_LABELS, type DirectoryFolderRequest, type DirectoryScope } from './directory-types.ts';
+import type { DirectoryFolderRequest, DirectoryScope } from './directory-types.ts';
 import { FolderIcon, FolderIconGlyph } from './FolderIcon.tsx';
 
 export interface FolderDialogSaveInput {
@@ -47,33 +48,27 @@ type BadgeKind = Extract<ActivityFolderIconKind, 'latin' | 'kana'>;
 type ErrorField = 'name' | 'icon' | 'parent' | 'server';
 interface FieldError { field: ErrorField; message: string }
 
-const NAME_ERRORS: Record<FolderNameValidationReason, string> = {
-  empty_name: '请输入文件夹名称',
-  too_long: `文件夹名称请控制在 ${ACTIVITY_FOLDER_NAME_MAX_CHARS} 字以内`,
-  invalid_char: '文件夹名称不能包含换行或控制字符',
-};
+function nameError(reason: FolderNameValidationReason, t: WorkspaceTranslator): string {
+  if (reason === 'empty_name') return t('folderErrEmptyName');
+  return reason === 'too_long' ? t('folderErrTooLong', { max: ACTIVITY_FOLDER_NAME_MAX_CHARS }) : t('folderErrInvalidChar');
+}
 
-const ICON_ERRORS: Record<FolderIconValidationReason, string> = {
-  invalid_icon: '请选择文件夹图标',
-  badge_empty: '请输入图标文字',
-  latin_invalid_char: '图标文字只能使用英文字母或数字',
-  latin_too_long: `字母图标最多 ${FOLDER_LATIN_BADGE_MAX_CHARS} 个字符`,
-  kana_invalid_char: '请输入平假名或片假名（不支持汉字或字母）',
-  kana_too_long: `假名图标只能填 ${FOLDER_KANA_BADGE_MAX_CHARS} 个字`,
-};
-
-const BADGE_FIELD: Record<BadgeKind, { max: number; label: string; placeholder: string }> = {
-  latin: { max: FOLDER_LATIN_BADGE_MAX_CHARS, label: `图标文字（1–${FOLDER_LATIN_BADGE_MAX_CHARS} 位英文字母或数字）`, placeholder: '例如 CMK' },
-  kana: { max: FOLDER_KANA_BADGE_MAX_CHARS, label: `图标假名（${FOLDER_KANA_BADGE_MAX_CHARS} 个平假名或片假名）`, placeholder: '例如 ボ' },
-};
+function iconError(reason: FolderIconValidationReason, t: WorkspaceTranslator): string {
+  if (reason === 'invalid_icon') return t('folderErrInvalidIcon');
+  if (reason === 'badge_empty') return t('folderErrBadgeEmpty');
+  if (reason === 'latin_invalid_char') return t('folderErrLatinInvalid');
+  if (reason === 'latin_too_long') return t('folderErrLatinTooLong', { max: FOLDER_LATIN_BADGE_MAX_CHARS });
+  return reason === 'kana_invalid_char' ? t('folderErrKanaInvalid') : t('folderErrKanaTooLong', { max: FOLDER_KANA_BADGE_MAX_CHARS });
+}
 
 function isBadgeKind(kind: ActivityFolderIconKind): kind is BadgeKind {
   return kind === 'latin' || kind === 'kana';
 }
 
-function describeFailure(cause: unknown, action: '保存' | '删除'): string {
+function describeFailure(cause: unknown, action: 'save' | 'delete', t: WorkspaceTranslator): string {
   const message = cause instanceof Error ? cause.message.trim() : '';
-  return message ? `${action}失败：${message}` : `${action}失败，请检查网络后重试。`;
+  if (action === 'save') return message ? t('folderActionSaveFailedMsg', { message }) : t('folderActionSaveFailed');
+  return message ? t('folderActionDeleteFailedMsg', { message }) : t('folderActionDeleteFailed');
 }
 
 export function FolderDialog({ request, busy = false, onClose, ...rest }: FolderDialogProps) {
@@ -120,6 +115,7 @@ type BodyProps = Omit<FolderDialogProps, 'request' | 'busy'> & {
 };
 
 function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, onDelete, onSubmittingChange }: BodyProps) {
+  const { t, locale } = useWorkspaceMessages();
   const uid = useId();
   const target = request.mode === 'create' ? null : request.folder;
   const initialIcon = resolveFolderIcon(target);
@@ -150,26 +146,30 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
 
   const badgeKind = isBadgeKind(iconKind) ? iconKind : null;
   useEffect(() => { if (!badgeKind) composingRef.current = false; }, [badgeKind]);
-  const badge = badgeKind ? BADGE_FIELD[badgeKind] : null;
+  const badge = badgeKind === 'latin'
+    ? { max: FOLDER_LATIN_BADGE_MAX_CHARS, label: t('folderBadgeLatinLabel', { max: FOLDER_LATIN_BADGE_MAX_CHARS }), placeholder: t('folderBadgeLatinPlaceholder') }
+    : badgeKind === 'kana'
+      ? { max: FOLDER_KANA_BADGE_MAX_CHARS, label: t('folderBadgeKanaLabel', { max: FOLDER_KANA_BADGE_MAX_CHARS }), placeholder: t('folderBadgeKanaPlaceholder') }
+      : null;
   const draftIcon: ActivityFolderIcon = badgeKind ? { kind: badgeKind, badgeText: badges[badgeKind] } : { kind: iconKind };
   const badgeValid = validateFolderIcon(draftIcon).ok;
   const trimmedName = name.trim();
   const errorId = `${uid}-error`;
   const isDelete = request.mode === 'delete';
   const title = request.mode === 'create'
-    ? (parentId ? '新建子文件夹' : '新建文件夹')
-    : isDelete ? '删除文件夹' : '编辑文件夹';
-  const primaryLabel = request.mode === 'create' ? '创建' : isDelete ? '删除文件夹' : '保存';
-  const scopeHint = scope === 'team' ? '团队文件夹：团队正式成员都能看到' : '个人文件夹：只有你自己能看到';
+    ? (parentId ? t('folderTitleCreateChild') : t('dirCreateFolder'))
+    : isDelete ? t('dirDeleteFolderTitle') : t('dirEditFolderTitle');
+  const primaryLabel = request.mode === 'create' ? t('commonCreate') : isDelete ? t('dirDeleteFolderTitle') : t('commonSave');
+  const scopeHint = scope === 'team' ? t('folderScopeHintTeam') : t('folderScopeHintPersonal');
 
-  const run = async (action: () => Promise<void> | void, verb: '保存' | '删除') => {
+  const run = async (action: () => Promise<void> | void, verb: 'save' | 'delete') => {
     inFlightRef.current = true;
     setError(null);
     onSubmittingChange(true);
     try {
       await action();
     } catch (cause) {
-      setError({ field: 'server', message: describeFailure(cause, verb) });
+      setError({ field: 'server', message: describeFailure(cause, verb, t) });
       return;
     } finally {
       inFlightRef.current = false;
@@ -182,27 +182,27 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
     if (locked || inFlightRef.current || composingRef.current) return;
     if (request.mode === 'delete') {
       const { folder } = request;
-      await run(() => onDelete(folder), '删除');
+      await run(() => onDelete(folder), 'delete');
       return;
     }
     const checkedName = validateFolderName(name);
     if (!checkedName.ok) {
-      setError({ field: 'name', message: NAME_ERRORS[checkedName.reason] });
+      setError({ field: 'name', message: nameError(checkedName.reason, t) });
       return;
     }
     if (hasDuplicateFolderName(folders, checkedName.name, target?.id)) {
-      setError({ field: 'name', message: '已存在同名文件夹，请换一个名称' });
+      setError({ field: 'name', message: t('folderErrDuplicateName') });
       return;
     }
     // Raw badge text is validated strictly here (e.g. an uncommitted IME preedit is rejected).
     const checkedIcon = validateFolderIcon(draftIcon);
     if (!checkedIcon.ok) {
-      setError({ field: 'icon', message: ICON_ERRORS[checkedIcon.reason] });
+      setError({ field: 'icon', message: iconError(checkedIcon.reason, t) });
       return;
     }
     const nextParent = scope === 'personal' ? parentId : null;
     if (nextParent !== null && !parentOptions.some(node => node.folder.id === nextParent)) {
-      setError({ field: 'parent', message: '所选上级文件夹不可用，请重新选择' });
+      setError({ field: 'parent', message: t('folderErrInvalidParent') });
       return;
     }
     const base = { name: checkedName.name, colorTone: tone, icon: checkedIcon.icon };
@@ -216,7 +216,7 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
         parentId: nextParent,
         updateParent: scope === 'personal' && nextParent !== request.folder.parentId,
       };
-    await run(() => onSave(input), '保存');
+    await run(() => onSave(input), 'save');
   };
 
   /** Enter submits explicitly — except the Enter confirming an IME candidate (Safari reports keyCode 229). */
@@ -239,7 +239,7 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
 
   const footer = (
     <DialogStickyFooter>
-      <Button variant="ghost" disabled={locked} onClick={onClose}>取消</Button>
+      <Button variant="ghost" disabled={locked} onClick={onClose}>{t('commonCancel')}</Button>
       <Button variant={isDelete ? 'danger' : 'primary'} loading={locked} onClick={() => { void submit(); }}>
         {isDelete && !locked ? <Trash2 size={15} aria-hidden="true" /> : null}
         <span>{primaryLabel}</span>
@@ -260,9 +260,9 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
             <p className="dir-dialog-target" data-tone={folder.colorTone}>
               <FolderIcon icon={folder.icon} tone={folder.colorTone} size={18} />
               <strong>{folder.name}</strong>
-              <span className="dir-num">{folder.eventIds.length} 场</span>
+              <span className="dir-num">{t('folderDeleteEventCount', { count: folder.eventIds.length })}</span>
             </p>
-            <p className="dir-dialog-hint">仅移除文件夹本身，不会删除活动；不再归属其他文件夹的活动会回到未分类。</p>
+            <p className="dir-dialog-hint">{t('folderDeleteHint')}</p>
             {errorFor('server')}
           </div>
         </DialogScrollBody>
@@ -280,18 +280,18 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
       <DialogScrollBody className="dir-sheet-body">
         <form className="dir-dialog-form" noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>
           <div className="dir-field dir-folder-preview" aria-hidden="true">
-            <span className="dir-label">预览</span>
+            <span className="dir-label">{t('folderPreviewLabel')}</span>
             <span className="dir-dialog-target dir-folder-preview-pill" data-tone={tone} data-empty={trimmedName ? undefined : 'true'}>
               <FolderIcon icon={draftIcon} tone={tone} size={18} />
-              <strong>{trimmedName || '新建文件夹'}</strong>
+              <strong>{trimmedName || t('dirCreateFolder')}</strong>
             </span>
           </div>
 
           <label className="dir-field" htmlFor={`${uid}-name`}>
-            <span className="dir-label">文件夹名称</span>
+            <span className="dir-label">{t('folderNameLabel')}</span>
             <input
               id={`${uid}-name`} className="dir-input" value={name} maxLength={ACTIVITY_FOLDER_NAME_MAX_CHARS} autoComplete="off"
-              placeholder="例如：コミケ冬夏、音系常设…" disabled={locked}
+              placeholder={t('folderNamePlaceholder')} disabled={locked}
               aria-invalid={error?.field === 'name' || undefined} aria-describedby={describedBy('name')}
               onKeyDown={submitOnEnter}
               onChange={event => { setName(event.target.value); setError(null); }}
@@ -301,13 +301,13 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
 
           {pickParent ? (
             <label className="dir-field" htmlFor={`${uid}-parent`}>
-              <span className="dir-label">上级文件夹（可选）</span>
+              <span className="dir-label">{t('folderParentLabel')}</span>
               <select
                 id={`${uid}-parent`} className="dir-input" value={parentId ?? ''} disabled={locked}
                 aria-invalid={error?.field === 'parent' || undefined} aria-describedby={describedBy('parent')}
                 onChange={event => { setParentId(event.target.value || null); setError(null); }}
               >
-                <option value="">置于顶层</option>
+                <option value="">{t('folderParentRoot')}</option>
                 {parentOptions.map(node => (
                   <option key={node.folder.id} value={node.folder.id}>
                     {`${'　'.repeat(node.depth)}${node.depth > 0 ? '└ ' : ''}${node.folder.name}`}
@@ -319,21 +319,21 @@ function FolderDialogBody({ request, scope, folders, locked, onClose, onSave, on
           {errorFor('parent')}
 
           <fieldset className="dir-field dir-tones" disabled={locked}>
-            <legend className="dir-label">文件夹色标</legend>
+            <legend className="dir-label">{t('folderColorLegend')}</legend>
             <div className="dir-tone-grid">
               {ACTIVITY_FOLDER_TONES.map(item => (
                 <button key={item} type="button" className="dir-tone-swatch" data-tone={item} aria-pressed={tone === item}
-                  aria-label={FOLDER_TONE_LABELS[item]} title={FOLDER_TONE_LABELS[item]} onClick={() => setTone(item)} />
+                  aria-label={workspaceFolderToneLabel(item, locale)} title={workspaceFolderToneLabel(item, locale)} onClick={() => setTone(item)} />
               ))}
             </div>
           </fieldset>
 
           <fieldset className="dir-field dir-icons" disabled={locked}>
-            <legend className="dir-label">文件夹图标</legend>
+            <legend className="dir-label">{t('folderIconLegend')}</legend>
             <div className="dir-icon-grid" data-tone={tone}>
               {ACTIVITY_FOLDER_ICON_KINDS.map(kind => (
                 <button key={kind} type="button" className="dir-icon-pick" data-tone={tone} aria-pressed={iconKind === kind}
-                  aria-label={FOLDER_ICON_LABELS[kind]} title={FOLDER_ICON_LABELS[kind]}
+                  aria-label={workspaceFolderIconLabel(kind, locale)} title={workspaceFolderIconLabel(kind, locale)}
                   onClick={() => { composingRef.current = false; setIconKind(kind); setError(null); }}>
                   <FolderIconGlyph kind={kind} size={14} tone={tone}
                     badgeText={isBadgeKind(kind) ? sanitizeFolderBadgeInput(kind, badges[kind]) : undefined} />

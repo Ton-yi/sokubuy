@@ -4,7 +4,8 @@ import {
   createDefaultDualBannerCrop, cropToCssImageTransform, type DualAspectBannerCrop, type NormCropRect,
 } from '../../lib/dual-aspect-crop.ts';
 import { TEAM_GALLERY_MAX_ITEMS, type TeamBannerMotif, type TeamPalette } from '../../lib/team-profile.ts';
-import { teamRoleLabels, type TeamRole } from '../../lib/workspace-selection.ts';
+import type { TeamRole } from '../../lib/workspace-selection.ts';
+import { useWorkspaceMessages, workspaceTeamRoleLabel } from '../../i18n/workspace.ts';
 import './teams-production.css';
 
 export const TEAM_PALETTE_LABELS: Record<TeamPalette, string> = {
@@ -19,11 +20,11 @@ export function cx(...names: Array<string | false | null | undefined>): string {
 }
 
 /** One or two leading characters for the 1:1 badge when no icon image is uploaded. */
-export function teamInitialOf(name: string, iconInitial?: string | null): string {
+export function teamInitialOf(name: string, iconInitial?: string | null, fallback = '团'): string {
   const custom = [...(iconInitial ?? '').trim()].slice(0, 2).join('');
   if (custom) return custom;
   const first = [...name.trim()][0];
-  return first ? first.toUpperCase() : '团';
+  return first ? first.toUpperCase() : fallback;
 }
 
 // The vector master is authored at 4:3 (400 × 300), like the uploaded master images.
@@ -124,7 +125,8 @@ export function TeamAvatar({ name, palette, iconInitial, imageUrl, size = 'md', 
   name: string; palette: TeamPalette; iconInitial?: string | null | undefined; imageUrl?: string | null | undefined;
   size?: TeamAvatarSize; className?: string | undefined;
 }) {
-  const initial = teamInitialOf(name, iconInitial);
+  const { t } = useWorkspaceMessages();
+  const initial = teamInitialOf(name, iconInitial, t('teamDefaultInitial'));
   return (
     <span className={cx('team-avatar', className)} data-palette={palette} data-size={size}
       data-chars={[...initial].length > 1 ? '2' : '1'} aria-hidden="true">
@@ -136,11 +138,12 @@ export function TeamAvatar({ name, palette, iconInitial, imageUrl, size = 'md', 
 const ROLE_ICONS = { owner: Crown, admin: ShieldCheck, member: UserRound, guest: UserRound } as const;
 
 export function TeamRoleBadge({ role, className }: { role: TeamRole; className?: string }) {
+  const { locale } = useWorkspaceMessages();
   const Icon = ROLE_ICONS[role] ?? UserRound;
   return (
     <span className={cx('team-role', className)} data-role={role}>
       <Icon size={12} strokeWidth={2.4} aria-hidden="true" />
-      <span>{teamRoleLabels[role]}</span>
+      <span>{workspaceTeamRoleLabel(role, locale)}</span>
     </span>
   );
 }
@@ -153,20 +156,22 @@ export function TeamCodeTag({ code }: { code?: string | null | undefined }) {
 export function TeamStatsRow({ memberCount, totalEventCount, activeEventCount, className }: {
   memberCount?: number | undefined; totalEventCount?: number | undefined; activeEventCount?: number | undefined; className?: string;
 }) {
+  const { t } = useWorkspaceMessages();
   return (
-    <ul className={cx('team-stats', className)} aria-label="团队统计">
-      <li data-kind="active"><CalendarClock size={14} aria-hidden="true" /><span>进行中 {activeEventCount ?? 0}</span></li>
-      <li><CalendarDays size={14} aria-hidden="true" /><span>活动 {totalEventCount ?? 0}</span></li>
-      <li><Users size={14} aria-hidden="true" /><span>成员 {memberCount ?? 0}</span></li>
+    <ul className={cx('team-stats', className)} aria-label={t('teamStatsAria')}>
+      <li data-kind="active"><CalendarClock size={14} aria-hidden="true" /><span>{t('teamStatActive', { count: activeEventCount ?? 0 })}</span></li>
+      <li><CalendarDays size={14} aria-hidden="true" /><span>{t('teamStatEvents', { count: totalEventCount ?? 0 })}</span></li>
+      <li><Users size={14} aria-hidden="true" /><span>{t('teamStatMembers', { count: memberCount ?? 0 })}</span></li>
     </ul>
   );
 }
 
 export function TeamGalleryCountTag({ count }: { count: number }) {
+  const { t } = useWorkspaceMessages();
   return (
     <span className="team-gallery-tag ui-num" data-full={count >= TEAM_GALLERY_MAX_ITEMS ? 'true' : 'false'}>
       <Images size={13} aria-hidden="true" />
-      <span>展示图 {count} / {TEAM_GALLERY_MAX_ITEMS}</span>
+      <span>{t('teamStatGallery', { count, max: TEAM_GALLERY_MAX_ITEMS })}</span>
     </span>
   );
 }

@@ -10,6 +10,7 @@ import {
   type MyAccessSpaces,
 } from '../lib/access-passphrases.ts';
 import type { WorkspaceSelection } from '../lib/workspace-selection.ts';
+import { useWorkspaceMessages } from '../i18n/workspace.ts';
 import { Button } from '../ui/index.ts';
 import { AccessSettingsEditor, type SettingsEditorProps } from './AccessSettingsEditor.tsx';
 import { PassphraseJoinCard } from './PassphraseJoinCard.tsx';
@@ -37,6 +38,7 @@ function hasCachedDraft(props: SettingsEditorProps & { eventId: string }) {
 }
 
 export function ActivityPassphraseSettings(props: SettingsEditorProps & { eventId: string }) {
+  const { t } = useWorkspaceMessages();
   // An unsaved draft for this event opens (and mounts) the editor immediately so it is never hidden.
   const [initialDraft] = useState(() => hasCachedDraft(props));
   const [open, setOpen] = useState(initialDraft), [started, setStarted] = useState(initialDraft), [dirty, setDirty] = useState(initialDraft);
@@ -48,10 +50,10 @@ export function ActivityPassphraseSettings(props: SettingsEditorProps & { eventI
       onClick={() => { setOpen(value => !value); setStarted(true); }}>
       <span className="access-icon-badge" aria-hidden="true"><KeyRound size={18} /></span>
       <span className="access-disclosure-text">
-        <strong id={headingId}>活动合言葉</strong>
-        <small>设置整场活动加入合言葉、分配加入角色并一键复制邀请文案</small>
+        <strong id={headingId}>{t('actEventPassphraseHeading')}</strong>
+        <small>{t('accessEventPassphraseSubtitle')}</small>
       </span>
-      {dirty && <span className="access-pill" data-tone="warn">未保存</span>}
+      {dirty && <span className="access-pill" data-tone="warn">{t('commonUnsaved')}</span>}
       <ChevronDown className="access-disclosure-chevron" size={18} aria-hidden="true" />
     </button>
     <div id={contentId} className="access-disclosure-body" hidden={!open}>
@@ -61,6 +63,7 @@ export function ActivityPassphraseSettings(props: SettingsEditorProps & { eventI
 }
 
 export function TeamEventAccessPanel({ client, userId, teamId, disabled = false, refreshKey = 0, onJoined, mode, onBusyChange, onDraftChange, settingsDraftCache, defaultDisplayName }: TeamEventAccessPanelProps) {
+  const { t } = useWorkspaceMessages();
   const fallbackDraftCache = useMemo(createAccessSettingsDraftCache, [client, userId]);
   const draftCache = settingsDraftCache ?? fallbackDraftCache;
   const [, setDraftRevision] = useState(0);
@@ -111,20 +114,20 @@ export function TeamEventAccessPanel({ client, userId, teamId, disabled = false,
       <div className="access-panel-title">
         <span className="access-icon-badge" aria-hidden="true"><KeyRound size={18} /></span>
         <div>
-          <h2 id={listId}>团队合言葉</h2>
-          <small>开启后，持有合言葉的人可加入团队，再于活动预览页确认加入活动。</small>
+          <h2 id={listId}>{t('teamTabPassphrase')}</h2>
+          <small>{t('accessTeamPassphraseSubtitle')}</small>
         </div>
       </div>
       <Button variant="ghost" size="sm" scene="crisp" disabled={disabled || busy || loading} onClick={() => {
         setReload(value => value + 1);
         setSettingsRefresh(value => value + 1);
       }}>
-        <RefreshCw size={14} aria-hidden="true" />刷新</Button>
+        <RefreshCw size={14} aria-hidden="true" />{t('commonRefresh')}</Button>
     </header>
-    {loading && <p className="access-muted" role="status">正在读取加入设置…</p>}
+    {loading && <p className="access-muted" role="status">{t('accessLoadingSettings')}</p>}
     {error && <p className="access-error" role="alert">{error}</p>}
-    {!loading && !spaces && <Button variant="secondary" scene="crisp" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}>重新读取参与清单</Button>}
-    {selectedTeam?.canManage && <div className="access-settings"><h3><ShieldCheck size={17} aria-hidden="true" />当前选择的加入设置</h3><div className="access-settings-grid">
+    {!loading && !spaces && <Button variant="secondary" scene="crisp" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}>{t('accessReloadSpacesBtn')}</Button>}
+    {selectedTeam?.canManage && <div className="access-settings"><h3><ShieldCheck size={17} aria-hidden="true" />{t('accessCurrentSettingsHeading')}</h3><div className="access-settings-grid">
       <AccessSettingsEditor key={`team:${userId}:${selectedTeam.id}:${settingsRefresh}`} client={client} userId={userId} teamId={selectedTeam.id} eventId={null} name={selectedTeam.name} teamSlug={selectedTeam.slug ?? null} disabled={disabled || joinBusy} draftCache={draftCache} onBusyChange={onTeamBusy} onDraftChange={onTeamDraft} onSaved={() => setReload(value => value + 1)} />
     </div></div>}
   </section>;
