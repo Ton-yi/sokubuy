@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { Trash2, TriangleAlert, X } from 'lucide-react';
-import { describeMapExitDialog, type MapExitConfirmDecision } from '../lib/map-editor-exit.ts';
+import { type MapExitConfirmDecision } from '../lib/map-editor-exit.ts';
+import { mapsDescribeExitDialog, mapsLocalizeExitIssue, useMapsMessages } from '../i18n/maps.ts';
 import './map-draft-workbench.css';
 
 export interface MapExitConfirmDialogProps {
@@ -12,17 +13,18 @@ export interface MapExitConfirmDialogProps {
 }
 
 export default function MapExitConfirmDialog({ templateName, decision, busy = false, onCancel, onConfirm }: MapExitConfirmDialogProps) {
+  const { locale, t } = useMapsMessages();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const escapeHandledRef = useRef(false);
   const reactId = useId();
   const titleId = `${reactId}-title`;
   const descId = `${reactId}-desc`;
-  const copy = describeMapExitDialog(decision);
+  const copy = mapsDescribeExitDialog(t, decision);
   const isDeleteDraft = decision.cleanupMode === 'delete-unsaved-draft';
   const IconComponent = isDeleteDraft ? Trash2 : TriangleAlert;
   const issueSeverity = decision.hasValidationIssues ? 'error' : 'warn';
-  const displayTemplateName = templateName !== undefined ? (templateName.trim() || '未命名模板') : '';
+  const displayTemplateName = templateName !== undefined ? (templateName.trim() || t('exitUnnamedTemplate')) : '';
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -95,14 +97,14 @@ export default function MapExitConfirmDialog({ templateName, decision, busy = fa
           {displayTemplateName && (
             <div className="map-exit-dialog-meta">
               <span className="map-exit-dialog-template" title={displayTemplateName}>{displayTemplateName}</span>
-              {decision.isUnsavedFirstRevision && <span className="map-exit-dialog-chip" data-tone="danger">未保存首版</span>}
-              {decision.hasValidationIssues && <span className="map-exit-dialog-chip" data-tone="danger">无法保存</span>}
+              {decision.isUnsavedFirstRevision && <span className="map-exit-dialog-chip" data-tone="danger">{t('exitChipFirstRevision')}</span>}
+              {decision.hasValidationIssues && <span className="map-exit-dialog-chip" data-tone="danger">{t('exitChipCannotSave')}</span>}
               {!decision.hasValidationIssues && !decision.isUnsavedFirstRevision && decision.isUnsyncedLocalDraft && (
-                <span className="map-exit-dialog-chip" data-tone="warn">未同步到云端</span>
+                <span className="map-exit-dialog-chip" data-tone="warn">{t('exitChipUnsyncedLocal')}</span>
               )}
               {!decision.hasValidationIssues && !decision.isUnsavedFirstRevision && !decision.isUnsyncedLocalDraft
                 && (decision.hasUnsavedChanges || decision.hasPendingCellEdit) && (
-                <span className="map-exit-dialog-chip" data-tone="warn">未保存更改</span>
+                <span className="map-exit-dialog-chip" data-tone="warn">{t('exitChipUnsavedChanges')}</span>
               )}
             </div>
           )}
@@ -110,7 +112,7 @@ export default function MapExitConfirmDialog({ templateName, decision, busy = fa
         <button
           type="button"
           className="map-exit-dialog-close"
-          aria-label="继续编辑"
+          aria-label={copy.cancelLabel}
           onClick={onCancel}
           disabled={busy}
         >
@@ -124,11 +126,11 @@ export default function MapExitConfirmDialog({ templateName, decision, busy = fa
         <section className="map-exit-dialog-issues" data-severity={issueSeverity} aria-label={copy.issueHeading}>
           <div className="map-exit-dialog-issues-head">
             <span>{copy.issueHeading}</span>
-            <span className="map-exit-dialog-issues-count">{decision.issues.length} 项</span>
+            <span className="map-exit-dialog-issues-count">{t('exitIssueCount', { count: decision.issues.length })}</span>
           </div>
           <ul>
             {decision.issues.map((issue, index) => (
-              <li key={`${index}-${issue}`}>{issue}</li>
+              <li key={`${index}-${issue}`}>{mapsLocalizeExitIssue(t, locale, issue)}</li>
             ))}
           </ul>
         </section>

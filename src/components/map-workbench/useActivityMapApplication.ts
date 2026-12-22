@@ -4,9 +4,13 @@ import { MapReplacementSourceMissingError, type EventMapRow, type HallRow, type 
 import { applySavedActivityMap, type EventMapHallConfiguration } from '../../lib/map-management.ts';
 import { updateAppliedActivityMapTemplates } from '../../lib/activity-map-template-selection.ts';
 import {
-  activityDraftLabel, activityUnsyncedEditLabel, canStartEditorActivityApply, eventDayLabel, liveMapLabel,
-  replacementCheckKey, replacementConfirmState, teamTemplateLabel,
+  canStartEditorActivityApply, replacementCheckKey, replacementConfirmState,
 } from '../../lib/activity-map-template-ux.ts';
+import { getLocale } from '../../i18n/index.ts';
+import {
+  getMapsTranslator, mapsActivityDraftLabel, mapsActivityUnsyncedLabel, mapsEventDayLabel, mapsLiveMapLabel,
+  mapsTeamTemplateLabel, useMapsMessages,
+} from '../../i18n/maps.ts';
 import type { SaveActivityMapToLibrarySource } from '../../lib/map-library-decouple.ts';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import { hallAssociatedOnDay, type MultiDayActivitySyncResult, type MultiDayConflict, type NumberedEventDay } from '../../lib/map-multiday.ts';
@@ -56,6 +60,7 @@ export function useActivityMapApplication({
   pinTemplateForLegacyReplacement, persist, setEditorSaveToLibrarySource, applyTemplate, client,
   finishApplication, onWorkspaceChange, replaceAppliedMap, syncActivityMapAcrossDays
 }: Options) {
+  const { t } = useMapsMessages();
   const {
     busy, syncing, editingCell, setError, activityCloudScope, managementMutation, stableManagementOperation
   } = operations;
@@ -98,7 +103,7 @@ export function useActivityMapApplication({
     activityLoading, applyNeedsSave, canSaveForApply, hallHasAppliedMap,
     activityDraftMatchesHall: Boolean(currentConfiguration?.draft?.id === edit?.id),
   });
-  const activityDayLabel = eventDayLabel(activityDayContext?.number ?? 1, activityDay);
+  const activityDayLabel = mapsEventDayLabel(t, activityDayContext?.number ?? 1, activityDay);
   const canSaveEditorToLibrary = Boolean(
     mode === 'activity' && eventId && edit && currentHall &&
     capabilities?.canEditTemplates && capabilities?.canEditActivity &&
@@ -110,29 +115,29 @@ export function useActivityMapApplication({
       ? hallHasAppliedMap
         ? typeof currentConfiguration?.publishedDraftRevision === 'number'
           ? !applyNeedsSave && edit.revision <= currentConfiguration.publishedDraftRevision
-            ? { label: liveMapLabel(activityDayLabel, currentConfiguration.publishedDraftRevision), tone: 'current' as const }
-            : { label: activityUnsyncedEditLabel(currentConfiguration.publishedDraftRevision, edit.revision), tone: 'stale' as const }
-          : { label: `${activityDayLabel}现场地图待更新`, tone: 'stale' as const }
-        : { label: `${activityDayLabel}尚未套用到现场`, tone: 'none' as const }
+            ? { label: mapsLiveMapLabel(t, activityDayLabel, currentConfiguration.publishedDraftRevision), tone: 'current' as const }
+            : { label: mapsActivityUnsyncedLabel(t, currentConfiguration.publishedDraftRevision, edit.revision), tone: 'stale' as const }
+          : { label: t('wbLivePendingUpdate', { dayLabel: activityDayLabel }), tone: 'stale' as const }
+        : { label: t('wbLiveNotApplied', { dayLabel: activityDayLabel }), tone: 'none' as const }
       : hallHasAppliedMap
         ? currentLiveUse
           ? currentLiveUse.template.eventId && typeof currentConfiguration?.publishedDraftRevision !== 'number'
-            ? { label: `${activityDayLabel}线上 · ${currentLiveUse.template.file.name}`, tone: 'stale' as const }
-            : { label: liveMapLabel(activityDayLabel, currentConfiguration?.publishedDraftRevision ?? currentLiveUse.template.revision,
+            ? { label: t('mgmtOnlineActiveOther', { dayLabel: activityDayLabel, name: currentLiveUse.template.file.name }), tone: 'stale' as const }
+            : { label: mapsLiveMapLabel(t, activityDayLabel, currentConfiguration?.publishedDraftRevision ?? currentLiveUse.template.revision,
               currentLiveUse.template.id === edit.id ? undefined : currentLiveUse.template.file.name),
             tone: 'stale' as const }
-          : { label: `${activityDayLabel}现场已有地图`, tone: 'stale' as const }
-        : { label: `${activityDayLabel}尚未套用此展厅地图`, tone: 'none' as const }
+          : { label: t('wbLiveExists', { dayLabel: activityDayLabel }), tone: 'stale' as const }
+        : { label: t('wbLiveHallNotApplied', { dayLabel: activityDayLabel }), tone: 'none' as const }
     : undefined;
   const liveStatusHint = mode === 'activity'
     ? liveStatus?.tone === 'current'
-      ? '此活动独立模板与现场生效地图一致，不会影响团队模板库。'
+      ? t('wbHintActivityCurrent')
       : liveStatus?.tone === 'stale'
-        ? '此活动独立模板的修改仅影响本活动。点击「更新本活动地图」即可同步到现场。'
-        : liveStatus ? '保存活动独立模板后，可点击「套用到本活动」让成员在现场使用。' : undefined
+        ? t('wbHintActivityStale')
+        : liveStatus ? t('wbHintActivityNone') : undefined
     : liveStatus?.tone === 'stale'
-      ? '团队模板库与活动地图相互独立。点击「更新本活动地图」会复制当前版本替换现场地图。'
-      : liveStatus ? '保存团队模板后，可点击「套用到本活动」复制为本活动独立地图。' : undefined;
+      ? t('wbHintTeamStale')
+      : liveStatus ? t('wbHintTeamNone') : undefined;
   const replacementTarget = dialog === 'apply' && replacingLiveMap && currentLiveMap && saved && !saved.localOnly && saved.revision === edit?.revision
     ? { template: saved, map: currentLiveMap, key: replacementCheckKey(saved, currentLiveMap.id) } : undefined;
   const applyCheckCurrent = replacementTarget && applyCheck?.key === replacementTarget.key ? applyCheck : undefined;
@@ -154,9 +159,10 @@ export function useActivityMapApplication({
         const needsLegacyPin = cause instanceof MapReplacementSourceMissingError && !template.eventId;
         setApplyCheck(current => current?.key === key ? { key, status: needsLegacyPin ? 'needs-legacy-pin' : 'error' } : current);
         if (activeApplyCheck.current === key && !(cause instanceof DOMException && cause.name === 'AbortError')) {
+          const translate = getMapsTranslator(getLocale());
           setError(needsLegacyPin
-            ? '当前数据库尚未完成解耦升级，核对摊位前需先将此模板加入本活动。'
-            : cause instanceof Error ? cause.message : '摊位匹配暂时无法核对，请重试。');
+            ? translate('dlgLegacyUpgradeNeeded')
+            : cause instanceof Error ? cause.message : translate('wbPreviewMatchFallbackError'));
         }
       }
     })();
@@ -184,7 +190,7 @@ export function useActivityMapApplication({
       retryApplyCheck();
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
-        setError(cause instanceof Error ? cause.message : '加入活动模板失败，请重试。');
+        setError(cause instanceof Error ? cause.message : t('wbPinLegacyError'));
       }
     }
   }
@@ -246,7 +252,7 @@ export function useActivityMapApplication({
       if (returnToActivity) onWorkspaceChange(false);
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
-        setError(cause instanceof Error ? cause.message : '套用结果尚未确认，请重试。');
+        setError(cause instanceof Error ? cause.message : t('wbApplyUnconfirmedError'));
       }
     }
   }
@@ -277,33 +283,33 @@ export function useActivityMapApplication({
       if (returnToActivity) onWorkspaceChange(false);
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
-        setError(cause instanceof Error ? cause.message : '活动地图更新结果尚未确认，请重试。');
+        setError(cause instanceof Error ? cause.message : t('wbUpdateUnconfirmedError'));
       }
     }
   }
 
-  const applyHint = activityLoading ? '正在读取当天的活动地图。'
-    : !currentHall ? '请先设置团队会场与展厅。'
-    : !edit?.file.cells.length ? '请先添加摊位。'
-    : fileValidationError ? '请先修正地图中的无效内容。'
-    : mode === 'activity' && currentConfiguration?.draft?.id !== edit?.id ? '请先选择这份活动独立模板对应的举办日。'
-    : applyNeedsSave && !canSaveForApply ? '当前账号不能保存此地图。'
-    : '请先完成当前操作。';
+  const applyHint = activityLoading ? t('wbApplyHintLoading')
+    : !currentHall ? t('wbApplyHintNoHall')
+    : !edit?.file.cells.length ? t('wbApplyHintNoBooths')
+    : fileValidationError ? t('wbApplyHintInvalid')
+    : mode === 'activity' && currentConfiguration?.draft?.id !== edit?.id ? t('wbApplyHintWrongDay')
+    : applyNeedsSave && !canSaveForApply ? t('wbApplyHintNoSavePerm')
+    : t('wbApplyHintFinishCurrent');
   const applyActionHint = replacingLiveMap
     ? mode === 'template'
-      ? `${applyNeedsSave ? '保存团队模板后' : ''}将复制为本活动独立副本并自动核对摊位匹配，再替换${activityDayLabel}现场地图。`
-      : `${applyNeedsSave ? '保存最新修订后' : ''}自动核对摊位匹配，再更新${activityDayLabel}现场地图（不影响团队模板库）。`
+      ? t(applyNeedsSave ? 'wbActionHintTeamReplaceSave' : 'wbActionHintTeamReplace', { dayLabel: activityDayLabel })
+      : t(applyNeedsSave ? 'wbActionHintActReplaceSave' : 'wbActionHintActReplace', { dayLabel: activityDayLabel })
     : mode === 'template'
-      ? `${applyNeedsSave ? '保存后' : ''}将复制为本活动独立模板并套用到${activityDayLabel}现场，后续修改互不影响。`
-      : `${applyNeedsSave ? '保存后' : ''}套用到${activityDayLabel}现场，成员即可使用这张地图。`;
-  const saveToLibraryHint = !currentHall ? '请先确定所属会场与展厅。'
-    : fileValidationError ? '请先修正地图中的无效内容。'
-    : applyNeedsSave ? '将先保存活动修改，再选择另存为新模板或覆盖团队既有模板。'
-    : '将本活动独立地图反向回存至团队模板库（可另存新模板或覆盖既有模板）。';
+      ? t(applyNeedsSave ? 'wbActionHintTeamNewSave' : 'wbActionHintTeamNew', { dayLabel: activityDayLabel })
+      : t(applyNeedsSave ? 'wbActionHintActNewSave' : 'wbActionHintActNew', { dayLabel: activityDayLabel });
+  const saveToLibraryHint = !currentHall ? t('wbSaveLibHintNoHall')
+    : fileValidationError ? t('wbApplyHintInvalid')
+    : applyNeedsSave ? t('wbSaveLibHintNeedsSave')
+    : t('wbSaveLibHintReady');
   const editRevisionLabel = edit
     ? mode === 'activity'
-      ? edit.revision > 0 ? activityDraftLabel(activityDayLabel, edit.revision) : `${activityDayLabel}活动独立模板（尚未保存）`
-      : edit.revision && !edit.localOnly ? teamTemplateLabel(edit.revision) : '团队模板库（尚未保存）'
+      ? edit.revision > 0 ? mapsActivityDraftLabel(t, activityDayLabel, edit.revision) : t('wbActivityUnsavedLabel', { dayLabel: activityDayLabel })
+      : edit.revision && !edit.localOnly ? mapsTeamTemplateLabel(t, edit.revision) : t('wbTeamUnsavedLabel')
     : undefined;
   return {
     editRevisionLabel, liveStatus, liveStatusHint, canSaveEditorToLibrary, saveToLibraryHint,

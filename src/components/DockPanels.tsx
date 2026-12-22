@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, GripVertical, X } from 'lucide-react';
 import { mapPanelDockSlots, mapPanelDropTarget, placeMapPanel, type MapPanelDockSlot as DockSlot } from '../domain/map-panel-docking.ts';
+import { useMapsMessages } from '../i18n/maps.ts';
 import './dock-panels.css';
 
 export type { DockSlot };
@@ -12,9 +13,9 @@ type Props = {
   activation?: { readonly id: string; readonly revision: number };
 };
 const slots: readonly DockSlot[] = mapPanelDockSlots;
-const labels: Record<DockSlot, string> = {
-  'left-full': '左侧整高', 'left-top': '左上半', 'left-bottom': '左下半',
-  'right-full': '右侧整高', 'right-top': '右上半', 'right-bottom': '右下半',
+const slotLabelKeys: Record<DockSlot, 'dockLeftFull' | 'dockLeftTop' | 'dockLeftBottom' | 'dockRightFull' | 'dockRightTop' | 'dockRightBottom'> = {
+  'left-full': 'dockLeftFull', 'left-top': 'dockLeftTop', 'left-bottom': 'dockLeftBottom',
+  'right-full': 'dockRightFull', 'right-top': 'dockRightTop', 'right-bottom': 'dockRightBottom',
 };
 const defaultPreferenceKey = 'stallrun.map-editor.panel-layout.v1';
 const narrowQuery = '(max-width: 760px)';
@@ -28,6 +29,7 @@ function readPreferences(key: string): Record<string, DockSlot> {
 }
 
 export default function DockPanels({ panels, preferenceKey = defaultPreferenceKey, onClose, activation }: Props) {
+  const { t } = useMapsMessages();
   const root = useRef<HTMLDivElement>(null);
   const [positions, setPositions] = useState(() => readPreferences(preferenceKey));
   const [active, setActive] = useState<Record<string, string>>({});
@@ -144,11 +146,11 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
       const selected = members.find(panel => panel.id === (narrow ? mobileActive : active[slot])) ?? members[0];
       return <section key={slot} className={`dock-panel dock-panel--${slot}`} aria-label={selected.title}>
         <header className="dock-panel-header">
-          <button type="button" className="dock-panel-grip" aria-label={`拖动${selected.title}`} title="拖动标题或标签页可调整停靠位置"
+          <button type="button" className="dock-panel-grip" aria-label={t('dockDragAria', { title: selected.title })} title={t('dockDragTitle')}
             onPointerDown={event => beginDrag(event, selected.id)} onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}><GripVertical size={15} /></button>
-          <div className="dock-panel-tabs" role="tablist" aria-label="面板标签">
+          <div className="dock-panel-tabs" role="tablist" aria-label={t('dockTabsAria')}>
             {members.map(panel => <button key={panel.id} type="button" role="tab" aria-selected={panel.id === selected.id}
-              className="dock-panel-tab" title={`${panel.title} · 拖动以调整位置`}
+              className="dock-panel-tab" title={t('dockTabTitle', { title: panel.title })}
               onPointerDown={event => beginDrag(event, panel.id)} onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
               onClick={() => {
                 if (suppressedClick.current === panel.id) { suppressedClick.current = undefined; return; }
@@ -157,13 +159,13 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
               }}>{panel.title}</button>)}
           </div>
           <div className="dock-panel-position" data-dock-panel-menu>
-            <button type="button" className="dock-panel-icon" aria-label={`${selected.title}停靠位置`} aria-expanded={menu === selected.id}
+            <button type="button" className="dock-panel-icon" aria-label={t('dockPositionAria', { title: selected.title })} aria-expanded={menu === selected.id}
               onClick={() => setMenu(menu === selected.id ? undefined : selected.id)}><ChevronDown size={15} /></button>
-            {menu === selected.id && <div className="dock-panel-menu" role="group" aria-label="选择停靠位置" data-map-workspace-shortcuts-paused>
-              {slots.map(choice => <button key={choice} type="button" aria-pressed={positionFor(selected) === choice} onClick={() => movePanel(selected.id, choice)}>{labels[choice]}</button>)}
+            {menu === selected.id && <div className="dock-panel-menu" role="group" aria-label={t('dockChoosePositionAria')} data-map-workspace-shortcuts-paused>
+              {slots.map(choice => <button key={choice} type="button" aria-pressed={positionFor(selected) === choice} onClick={() => movePanel(selected.id, choice)}>{t(slotLabelKeys[choice])}</button>)}
             </div>}
           </div>
-          {onClose && <button type="button" className="dock-panel-icon" aria-label={`关闭${selected.title}`} onClick={() => onClose(selected.id)}><X size={15} /></button>}
+          {onClose && <button type="button" className="dock-panel-icon" aria-label={t('dockCloseAria', { title: selected.title })} onClick={() => onClose(selected.id)}><X size={15} /></button>}
         </header>
       </section>;
     })}
@@ -176,7 +178,7 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
       </div>;
     })}
     {dragging && <div className="dock-panel-dropzones" aria-hidden="true">
-      {slots.map(slot => <div key={slot} className={`dock-panel-dropzone dock-panel-dropzone--${slot}`} data-active={target === slot}><span>{labels[slot]}</span></div>)}
+      {slots.map(slot => <div key={slot} className={`dock-panel-dropzone dock-panel-dropzone--${slot}`} data-active={target === slot}><span>{t(slotLabelKeys[slot])}</span></div>)}
     </div>}
   </div>;
 }

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Dexie, { type Table } from 'dexie';
 import { operationId } from '../lib/id.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getMapsTranslator, useMapsMessages } from '../i18n/maps.ts';
 import './template-venue-picker.css';
 
 type Venue = { id: string; name: string };
@@ -31,7 +33,7 @@ export async function readLegacyTemplateDirectory(scope: string): Promise<Legacy
   const rows = await entries.where('scope').equals(scope).toArray();
   if (rows.some(row => row.scope !== scope || typeof row.id !== 'string' || !row.id.trim() ||
     typeof row.name !== 'string' || !row.name.trim() || (row.venue_id !== null && typeof row.venue_id !== 'string'))) {
-    throw new Error('此浏览器的旧会场目录包含无法识别的条目。');
+    throw new Error(getMapsTranslator(getLocale())('venuePickerLegacyCorrupt'));
   }
   return rows.map(({ id, name, venue_id }) => ({ id, name, venue_id }));
 }
@@ -48,6 +50,7 @@ async function saveEntry(scope: string, name: string, venue_id: string | null): 
 
 export default function TemplateVenuePicker({ scope, value, onChange, disabled, venues, halls, allowLocalVenue,
   cloudCatalogue = false, onCreateVenue, onCreateHall }: Props) {
+  const { t } = useMapsMessages();
   const [local, setLocal] = useState<{ scope: string; rows: Entry[] } | null>(null);
   const [created, setCreated] = useState<{ scope: string; rows: Entry[] } | null>(null);
   const [venueId, setVenueId] = useState(value?.venueId ?? '');
@@ -74,7 +77,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
     void readLegacyTemplateDirectory(scope).then(rows => {
       if (session.current === current) setLocal({ scope, rows: rows.map(row => ({ ...row, scope })) });
     }).catch(failure => {
-      if (session.current === current) setLocalError(failure instanceof Error ? failure.message : '本机会场资料暂时无法读取。');
+      if (session.current === current) setLocalError(failure instanceof Error ? failure.message : t('venuePickerLocalReadError'));
     });
     return () => { session.current = null; };
   }, [scope, cloudCatalogue]);
@@ -131,7 +134,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
       ? parent ? [...cloudHallOptions.values()].filter(row => row.venue_id === parentId) : [...cloudVenueOptions.values()]
       : parent ? visibleHalls : [...venueOptions.values()];
     const duplicates = options.filter(row => normalizedName(row.name) === title);
-    if (duplicates.length > 1) { setError('已有多个同名条目，请从目录中直接选择对应项。'); return; }
+    if (duplicates.length > 1) { setError(t('venuePickerDuplicateError')); return; }
     const duplicate = duplicates[0];
     setBusy(true);
     setError('');
@@ -141,12 +144,12 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
       else if (kind === 'venue' && onCreateVenue) chosen = await onCreateVenue(title);
       else if (kind === 'hall' && onCreateHall && parent) {
         const hall = await onCreateHall({ id: parent.id, name: parent.name }, title);
-        if (hall.venue_id !== parent.id) throw new Error('保存结果不属于当前会场，请刷新目录后重试。');
+        if (hall.venue_id !== parent.id) throw new Error(t('venuePickerHallMismatch'));
         chosen = hall;
       } else chosen = await saveEntry(scope, title, parentId);
       if (session.current !== current || latest.current.scope !== scope || latest.current.cloudCatalogue !== cloudCatalogue) return;
       if (typeof chosen.id !== 'string' || !chosen.id.trim() || typeof chosen.name !== 'string' || !chosen.name.trim()) {
-        throw new Error('暂时无法确认会场资料是否已保存，请重新读取目录。');
+        throw new Error(t('venuePickerSaveUnverified'));
       }
       const saved: Entry = { id: chosen.id, name: chosen.name, venue_id: parentId, scope };
       if (!duplicate) {
@@ -166,7 +169,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
       }
     } catch (failure) {
       if (session.current === current && latest.current.scope === scope && latest.current.cloudCatalogue === cloudCatalogue) {
-        setError(failure instanceof Error ? failure.message : '会场资料暂时无法保存，请重试。');
+        setError(failure instanceof Error ? failure.message : t('venuePickerSaveError'));
       }
     } finally {
       if (session.current === current && latest.current.scope === scope && latest.current.cloudCatalogue === cloudCatalogue) setBusy(false);
@@ -179,29 +182,29 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
     setError('');
   }
 
-  return <div className="template-venue-picker environment-workspace-picker" aria-label="模板会场与展厅" aria-busy={busy}>
+  return <div className="template-venue-picker environment-workspace-picker" aria-label={t('venuePickerGroupAria')} aria-busy={busy}>
     <div className="template-venue-row">
-      <label>会场<select value={venue?.id ?? ''} disabled={blocked} onChange={event => {
+      <label>{t('selectorVenue')}<select value={venue?.id ?? ''} disabled={blocked} onChange={event => {
         setVenueId(event.currentTarget.value); setAdding(null); setError(''); onChange(null);
-      }}><option value="">选择会场</option>{[...venueOptions.values()].map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-      {canCreateVenue && <button type="button" className="secondary" disabled={blocked || !venueCreationReady} onClick={() => openForm('venue')}>{onCreateVenue ? '添加会场' : '添加本机会场'}</button>}
+      }}><option value="">{t('venuePickerSelectVenue')}</option>{[...venueOptions.values()].map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      {canCreateVenue && <button type="button" className="secondary" disabled={blocked || !venueCreationReady} onClick={() => openForm('venue')}>{onCreateVenue ? t('venuePickerAddVenue') : t('venuePickerAddLocalVenue')}</button>}
     </div>
     {venue && <div className="template-venue-row">
-      <label>展厅<select value={value?.hallId ?? ''} disabled={blocked} onChange={event => {
+      <label>{t('selectorHall')}<select value={value?.hallId ?? ''} disabled={blocked} onChange={event => {
         setAdding(null); setError(''); selectHall(event.currentTarget.value);
-      }}><option value="">选择展厅</option>{visibleHalls.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-      {canCreateHall && <button type="button" className="secondary" disabled={blocked || !hallCreationReady} onClick={() => openForm('hall')}>添加展厅</button>}
+      }}><option value="">{t('venuePickerSelectHall')}</option>{visibleHalls.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      {canCreateHall && <button type="button" className="secondary" disabled={blocked || !hallCreationReady} onClick={() => openForm('hall')}>{t('venuePickerAddHall')}</button>}
     </div>}
     {adding && <form className="template-venue-form" onSubmit={event => void create(event)}>
-      <label>{adding === 'venue' ? '新会场名称' : '新展厅名称'}<input autoFocus required maxLength={80} value={name} disabled={blocked} onChange={event => setName(event.currentTarget.value)} /></label>
+      <label>{adding === 'venue' ? t('venuePickerNewVenueName') : t('venuePickerNewHallName')}<input autoFocus required maxLength={80} value={name} disabled={blocked} onChange={event => setName(event.currentTarget.value)} /></label>
       <div className="environment-form-actions">
-        <button className="primary" type="submit" disabled={blocked || !name.trim() || !(adding === 'venue' ? venueCreationReady : hallCreationReady)}>{busy ? '保存中…' : isCloudSave ? '保存到团队' : '保存到此浏览器'}</button>
-        <button className="text-button" type="button" disabled={busy} onClick={() => { setAdding(null); setName(''); setError(''); }}>取消</button>
+        <button className="primary" type="submit" disabled={blocked || !name.trim() || !(adding === 'venue' ? venueCreationReady : hallCreationReady)}>{busy ? t('bgLibSaving') : isCloudSave ? t('venuePickerSaveToTeam') : t('venuePickerSaveToBrowser')}</button>
+        <button className="text-button" type="button" disabled={busy} onClick={() => { setAdding(null); setName(''); setError(''); }}>{t('bgLibCancel')}</button>
       </div>
     </form>}
-    {cloudCatalogue && localRows.length > 0 && <p className="template-venue-note">此浏览器仍保留旧本机目录；当前列表以团队云端目录为准，本机条目不代表已保存到团队。</p>}
-    {savedLegacyLocation && <p className="template-venue-note">当前模板保存的位置尚未出现在团队目录中，暂保留原名称供核对。</p>}
-    {cloudCatalogue && localError && <p className="template-venue-note">旧本机目录暂时无法读取，团队目录仍可使用。</p>}
+    {cloudCatalogue && localRows.length > 0 && <p className="template-venue-note">{t('venuePickerLegacyNote')}</p>}
+    {savedLegacyLocation && <p className="template-venue-note">{t('venuePickerSavedLegacyLocation')}</p>}
+    {cloudCatalogue && localError && <p className="template-venue-note">{t('venuePickerLegacyReadError')}</p>}
     {(error || (!cloudCatalogue && localError)) && <p className="environment-error" role="alert">{error || localError}</p>}
   </div>;
 }

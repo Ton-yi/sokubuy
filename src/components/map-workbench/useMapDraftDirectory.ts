@@ -20,6 +20,8 @@ import { loadAppliedActivityMapTemplateSummaries, type AppliedActivityMapTemplat
 import { mapRequestBearer } from '../../lib/map-request-auth.ts';
 import { readMapDrafts } from '../../lib/map-drafts.ts';
 import type { ActivityDayContext } from '../ActivityCalendar.tsx';
+import { getLocale } from '../../i18n/index.ts';
+import { getMapsTranslator } from '../../i18n/maps.ts';
 
 export type Target = 'template' | 'activity';
 export type Draft = CloudMapDraft & { localOnly?: true };
@@ -117,12 +119,13 @@ export function useMapOperations({
     return id;
   }
   async function managementMutation<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (busy || syncing || editingCell || entryDisabled) throw new Error('请先完成当前操作。');
+    const t = getMapsTranslator(getLocale());
+    if (busy || syncing || editingCell || entryDisabled) throw new Error(t('wbApplyHintFinishCurrent'));
     const request = { owner: operationScope, controller: new AbortController() };
     mutationRequest.current = request; setBusy(true); setError('');
     const active = () => !request.controller.signal.aborted && latestOperationScope.current === request.owner && mutationRequest.current === request;
-    try { const result = await action(request.controller.signal); if (!active()) throw new DOMException('地图工作区已变化。', 'AbortError'); return result; }
-    catch (cause) { if (active()) setError(cause instanceof Error ? cause.message : '操作结果尚未确认，请重试。'); throw cause; }
+    try { const result = await action(request.controller.signal); if (!active()) throw new DOMException(t('wbWorkspaceChangedAbort'), 'AbortError'); return result; }
+    catch (cause) { if (active()) setError(cause instanceof Error ? cause.message : t('wbOpUnconfirmedError')); throw cause; }
     finally { if (active()) setBusy(false); }
   }
   return {
@@ -251,7 +254,7 @@ export function useMapDraftDirectory({
     setCapabilitiesLoading(true);
     void loadMapAssetCapabilities(client, activityCloudScope ?? templateCloudScope, request.signal).then(value => {
       if (!request.signal.aborted) setCapabilities(value);
-    }).catch(cause => { if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '地图权限暂时无法读取。'); })
+    }).catch(cause => { if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : getMapsTranslator(getLocale())('wbPermReadError')); })
       .finally(() => { if (!request.signal.aborted) setCapabilitiesLoading(false); });
     return () => request.abort();
   }, [client, templateCloudScope, activityCloudScope, loadAttempt]);
@@ -268,7 +271,7 @@ export function useMapDraftDirectory({
           setCatalog(directory);
           setDrafts(current => ({ template: templates, activity: current?.activity ?? [] }));
         }).catch(cause => {
-          if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动可用模板暂时无法读取。');
+          if (!signal.aborted) setError(cause instanceof Error ? cause.message : getMapsTranslator(getLocale())('wbActivityAssetsReadError'));
         }).finally(() => { if (!signal.aborted) setCatalogLoading(false); });
       }
       return () => request.abort();
@@ -310,9 +313,9 @@ export function useMapDraftDirectory({
           if (!signal.aborted) setEdit(current => current ?? editSaved(full));
         }).catch(() => {});
       }
-      if (result.warning || directoryWarning) setLoadWarning('部分旧浏览器资料尚未同步。未归属团队展厅的模板仍可从「待整理」打开，原资料不会删除。');
+      if (result.warning || directoryWarning) setLoadWarning(getMapsTranslator(getLocale())('wbLegacySyncWarn'));
     })().catch(cause => {
-      if (!signal.aborted) { setLocationError(true); setError(cause instanceof Error ? cause.message : '团队地图资料暂时无法读取。'); }
+      if (!signal.aborted) { setLocationError(true); setError(cause instanceof Error ? cause.message : getMapsTranslator(getLocale())('wbTeamAssetsReadError')); }
     }).finally(() => { if (!signal.aborted) setCatalogLoading(false); });
     return () => request.abort();
   }, [client, templateCloudScope, activityCloudScope, capabilities?.canEditActivity, scope, templateReadAllowed, loadAttempt]);
@@ -329,11 +332,11 @@ export function useMapDraftDirectory({
       loadEventMaps(client, teamId, eventId!, signal, false, { includeOrder: true }),
       loadEventMapContentHashes(client, teamId, eventId!, signal),
       loadActivityVenuesWithOrder(client, activityCloudScope, signal).catch(cause => {
-        if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动会场暂时无法读取。');
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : getMapsTranslator(getLocale())('wbActivityVenuesReadError'));
         return { venues: [] as ActivityOrderedVenue[], orderRevision: 0, hallOrders: {} as Record<string, number> };
       }),
       loadAppliedActivityMapTemplateSummaries(client, activityCloudScope, signal).catch(cause => {
-        if (!signal.aborted) setError(cause instanceof Error ? cause.message : '已套用的地图模板暂时无法读取。');
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : getMapsTranslator(getLocale())('wbAppliedTemplatesReadError'));
         return [];
       })])
       .then(async ([result, configured, maps, contentHashes, attachedVenueData, appliedTemplates]) => {
@@ -345,8 +348,8 @@ export function useMapDraftDirectory({
         setOrderRevision(attachedVenueData.orderRevision);
         setHallOrders(attachedVenueData.hallOrders);
         setAppliedActivityTemplates(appliedTemplates);
-        if (result.warning) setLoadWarning('部分旧活动草稿尚未同步；原浏览器资料仍保留。');
-      }).catch(cause => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动地图配置暂时无法读取。'); })
+        if (result.warning) setLoadWarning(getMapsTranslator(getLocale())('wbLegacyActivityDraftWarn'));
+      }).catch(cause => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : getMapsTranslator(getLocale())('wbActivityConfigReadError')); })
       .finally(() => { if (!signal.aborted) setActivityLoading(false); });
     return () => request.abort();
   }, [client, activityCloudScope, activityDayContext?.revision, capabilities?.canReadActivity, loadAttempt, appliedMapId]);

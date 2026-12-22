@@ -5,11 +5,12 @@ import {
 } from '../domain/map-label-style.ts';
 import type { BoothCell } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
+import { useMapsMessages } from '../i18n/maps.ts';
 
-const displayModes = [
-  ['auto', '自动切换'],
-  ['merged', '始终合并'],
-  ['split', '始终分开'],
+const displayModeKeys = [
+  ['auto', 'labelModeAuto'],
+  ['merged', 'labelModeMerged'],
+  ['split', 'labelModeSplit'],
 ] as const;
 
 function percent(value: number) {
@@ -59,19 +60,20 @@ function PercentField({ label, value, minimum, maximum, placeholder, onChange }:
 export function TemplateMapLabelStyleControls({ value = defaultMapLabelStyle, disabled, onChange }: {
   value?: MapLabelStyle; disabled: boolean; onChange: (patch: Partial<MapLabelStyle>, historyGroup?: string) => void;
 }) {
+  const { t } = useMapsMessages();
   return <fieldset className="map-label-style-fields" disabled={disabled}>
-    <legend>地图编号显示</legend>
-    <label>编号前缀<select value={value.showPrefix ? 'show' : 'hide'} onChange={event => onChange({ showPrefix: event.currentTarget.value === 'show' })}>
-      <option value="show">显示</option><option value="hide">隐藏</option>
+    <legend>{t('labelLegendTemplate')}</legend>
+    <label>{t('labelPrefixField')}<select value={value.showPrefix ? 'show' : 'hide'} onChange={event => onChange({ showPrefix: event.currentTarget.value === 'show' })}>
+      <option value="show">{t('labelShow')}</option><option value="hide">{t('labelHide')}</option>
     </select></label>
-    <PercentField label="编号字号倍率" value={value.fontScale} minimum={mapLabelFontScaleMin} maximum={mapLabelFontScaleMax}
+    <PercentField label={t('labelFontScaleField')} value={value.fontScale} minimum={mapLabelFontScaleMin} maximum={mapLabelFontScaleMax}
       onChange={(fontScale, historyGroup) => onChange({ fontScale }, historyGroup)} />
-    <label>分格编号显示模式<select value={value.mode} onChange={event => onChange({ mode: event.currentTarget.value as MapLabelStyle['mode'] })}>
-      {displayModes.map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+    <label>{t('labelSplitModeField')}<select value={value.mode} onChange={event => onChange({ mode: event.currentTarget.value as MapLabelStyle['mode'] })}>
+      {displayModeKeys.map(([mode, key]) => <option key={mode} value={mode}>{t(key)}</option>)}
     </select></label>
-    <PercentField label="自动切换的缩放阈值" value={value.splitZoom} minimum={mapLabelSplitZoomMin} maximum={mapLabelSplitZoomMax}
+    <PercentField label={t('labelSplitZoomField')} value={value.splitZoom} minimum={mapLabelSplitZoomMin} maximum={mapLabelSplitZoomMax}
       onChange={(splitZoom, historyGroup) => onChange({ splitZoom }, historyGroup)} />
-    <small>字号自动适配格子。达到缩放阈值且分格有足够空间时，自动显示完整分格编号。</small>
+    <small>{t('labelTemplateHint')}</small>
   </fieldset>;
 }
 
@@ -86,43 +88,45 @@ export function CellMapLabelStyleControls({ cells, template = defaultMapLabelSty
   /** When false, render only the fields so a parent can host them in its own collapsible section. */
   collapsible?: boolean;
 }) {
+  const { t } = useMapsMessages();
   const showPrefix = commonValue(cells, 'showPrefix');
   const fontScale = commonValue(cells, 'fontScale');
   const mode = commonValue(cells, 'mode');
-  const templateMode = displayModes.find(([option]) => option === template.mode)?.[1];
+  const templateModeKey = displayModeKeys.find(([option]) => option === template.mode)?.[1];
+  const templateMode = templateModeKey ? t(templateModeKey) : '';
 
-  const fields = <fieldset className="map-label-style-fields" aria-label="所选格子的编号显示" disabled={disabled}>
-      <label>编号前缀<select value={typeof showPrefix === 'boolean' ? (showPrefix ? 'show' : 'hide') : showPrefix ?? 'inherit'}
+  const fields = <fieldset className="map-label-style-fields" aria-label={t('labelSelectedAria')} disabled={disabled}>
+      <label>{t('labelPrefixField')}<select value={typeof showPrefix === 'boolean' ? (showPrefix ? 'show' : 'hide') : showPrefix ?? 'inherit'}
         onChange={event => {
           const next = event.currentTarget.value;
           onChange({ showPrefix: next === 'inherit' ? undefined : next === 'show' });
         }}>
-        {showPrefix === 'mixed' && <option value="mixed" disabled>各格不同</option>}
-        <option value="inherit">跟随模板（{template.showPrefix ? '显示' : '隐藏'}）</option>
-        <option value="show">显示</option><option value="hide">隐藏</option>
+        {showPrefix === 'mixed' && <option value="mixed" disabled>{t('labelMixedOption')}</option>}
+        <option value="inherit">{t('labelInheritValue', { value: template.showPrefix ? t('labelShow') : t('labelHide') })}</option>
+        <option value="show">{t('labelShow')}</option><option value="hide">{t('labelHide')}</option>
       </select></label>
       <div className="map-label-style-font">
-        <PercentField label="编号字号倍率" value={typeof fontScale === 'number' ? fontScale : undefined}
+        <PercentField label={t('labelFontScaleField')} value={typeof fontScale === 'number' ? fontScale : undefined}
           minimum={mapLabelFontScaleMin} maximum={mapLabelFontScaleMax}
-          placeholder={fontScale === 'mixed' ? '各格不同' : `跟随模板（${percent(template.fontScale)}%）`}
+          placeholder={fontScale === 'mixed' ? t('labelMixedOption') : t('labelInheritValue', { value: `${percent(template.fontScale)}%` })}
           onChange={(fontScale, historyGroup) => onChange({ fontScale }, historyGroup)} />
-        {fontScale !== undefined && <button type="button" className="text-button" aria-label="字号跟随模板"
-          onClick={() => onChange({ fontScale: undefined })}>跟随模板</button>}
+        {fontScale !== undefined && <button type="button" className="text-button" aria-label={t('labelFontFollowAria')}
+          onClick={() => onChange({ fontScale: undefined })}>{t('labelFollowTemplate')}</button>}
       </div>
-      <label>分格编号显示模式<select value={mode ?? 'inherit'} onChange={event => {
+      <label>{t('labelSplitModeField')}<select value={mode ?? 'inherit'} onChange={event => {
         const next = event.currentTarget.value;
         onChange({ mode: next === 'inherit' ? undefined : next as MapLabelStyle['mode'] });
       }}>
-        {mode === 'mixed' && <option value="mixed" disabled>各格不同</option>}
-        <option value="inherit">跟随模板（{templateMode}）</option>
-        {displayModes.map(([option, label]) => <option key={option} value={option}>{label}</option>)}
+        {mode === 'mixed' && <option value="mixed" disabled>{t('labelMixedOption')}</option>}
+        <option value="inherit">{t('labelInheritValue', { value: templateMode })}</option>
+        {displayModeKeys.map(([option, key]) => <option key={option} value={option}>{t(key)}</option>)}
       </select></label>
       <button type="button" className="text-button map-label-style-reset" disabled={!cells.some(cell => cell.labelStyle && Object.keys(cell.labelStyle).length)}
-        onClick={onReset}>恢复跟随模板</button>
+        onClick={onReset}>{t('labelResetToTemplate')}</button>
     </fieldset>;
   if (!collapsible) return fields;
   return <details className="map-label-style-overrides">
-    <summary>编号显示</summary>
+    <summary>{t('labelSummary')}</summary>
     {fields}
   </details>;
 }
