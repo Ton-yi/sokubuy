@@ -5,7 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
-import { desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerPurchaseStatus,
+import { DEFAULT_DESKTOP_QUEUE_KIND, desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerPurchaseStatus,
   desktopLedgerStatus, desktopPurchaseStatusFilters, desktopPurchaseStatusLabel, loadDesktopLedger, resolveDesktopLedgerSelection,
   type DesktopPurchaseStatus } from '../src/lib/desktop-reconciliation.ts';
 import type { FormalReport, FormalVersion } from '../src/lib/field-formal-settlement.ts';
@@ -242,6 +242,9 @@ test('desktop reconciliation day filter uses popover chip and line detail omits 
 
     const multiDayHtml = renderToStaticMarkup(createElement(DesktopReconciliation,
       { ...baseProps, days: [openDay, closedDay] }));
+    assert.equal(DEFAULT_DESKTOP_QUEUE_KIND, 'unverified');
+    assert.match(multiDayHtml, /data-kind="unverified" aria-pressed="true"/);
+    assert.match(multiDayHtml, /data-kind="price" aria-pressed="false"/);
     assert.match(multiDayHtml, /filter-popover-trigger--chip/);
     assert.match(multiDayHtml, /desktop-ledger-day-filter/);
     assert.match(multiDayHtml, /aria-label="按活动日筛选：全部活动日"/);

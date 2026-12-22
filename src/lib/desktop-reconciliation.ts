@@ -10,6 +10,7 @@ export const desktopQueueKinds = [
 ] as const;
 
 export type DesktopQueueKind = (typeof desktopQueueKinds)[number][0];
+export const DEFAULT_DESKTOP_QUEUE_KIND: DesktopQueueKind = 'unverified';
 export type DesktopLedgerStatus = '待分配' | '待补价' | '待记录' | '待核对' | '待确认补正' | '已核对' | '已结算';
 
 export const desktopPurchaseStatusFilters = [

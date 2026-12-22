@@ -75,6 +75,30 @@ export type TaskEntryCatalog = {
   canAdd: boolean;
 };
 
+export type TaskEntryItemDraft = {
+  name: string;
+  referenceUnitPriceMinor: number | null;
+  quantity: number;
+  maxUnitPriceMinor: number | null;
+  productImages: File[];
+  productImagesHd?: boolean;
+};
+
+export type TaskEntryOrderNoteDraft = {
+  text: string;
+  images: File[];
+  hd?: boolean;
+};
+
+export type TaskEntryCustomerDraft = {
+  customerName: string;
+  customerId?: string;
+  anchorTaskId?: string;
+  priority: DemandPriority;
+  orderNote?: TaskEntryOrderNoteDraft;
+  items: TaskEntryItemDraft[];
+};
+
 export type TaskEntryDraft = {
   boothId: string;
   joinedBoothId?: string;
@@ -90,26 +114,48 @@ export type TaskEntryDraft = {
   existingCatalogImagePaths?: string[];
   syncBoothToEventDays?: string[];
   catalogImagesHd?: boolean;
-  orderNote?: { text: string; images: File[]; hd?: boolean };
-  items: {
-    name: string;
-    referenceUnitPriceMinor: number | null;
-    quantity: number;
-    maxUnitPriceMinor: number | null;
-    productImages: File[];
-    productImagesHd?: boolean;
-  }[];
+  orderNote?: TaskEntryOrderNoteDraft;
+  items: TaskEntryItemDraft[];
+  customers?: TaskEntryCustomerDraft[];
 };
 
 type Upload = { file: File; path: string };
-type TaskEntryItem = Omit<TaskEntryDraft['items'][number], 'productImages'> & { taskId: string; images: string[]; orderNote?: { text: string; images: string[] } };
+type TaskEntryItem = Omit<TaskEntryItemDraft, 'productImages' | 'productImagesHd'> & {
+  taskId: string;
+  images: string[];
+  orderNote?: { text: string; images: string[] };
+};
+type TaskEntryCustomerCommand = {
+  demandId: string;
+  customerName: string;
+  customerId?: string;
+  anchorTaskId?: string;
+  priority: DemandPriority;
+  items: TaskEntryItem[];
+};
 type TaskEntryNote = NonNullable<TaskEntryDraft['boothNote']> & { images: string[] };
+type TaskEntrySharedCommand = Omit<
+  TaskEntryDraft,
+  | 'customerName' | 'customerId' | 'anchorTaskId' | 'priority' | 'items' | 'customers'
+  | 'boothNote' | 'catalogImages' | 'existingCatalogImagePaths' | 'catalogImagesHd' | 'orderNote'
+> & { boothNote?: TaskEntryNote };
+type SingleCustomerCommand = TaskEntrySharedCommand & {
+  customerName: string;
+  customerId?: string;
+  anchorTaskId?: string;
+  priority: DemandPriority;
+  items: TaskEntryItem[];
+};
+type MultiCustomerCommand = TaskEntrySharedCommand & {
+  customers: TaskEntryCustomerCommand[];
+};
 
 type EntryAttempt = {
   id: string;
   signature: string;
   uploads: Upload[];
-  command: Omit<TaskEntryDraft, 'items' | 'boothNote' | 'catalogImages' | 'existingCatalogImagePaths' | 'orderNote'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
+  expectedTaskCount: number;
+  command: SingleCustomerCommand | MultiCustomerCommand;
 };
 
 export class TaskEntryConflictError extends Error {}
@@ -555,33 +601,116 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   function prepare(draft: TaskEntryDraft): EntryAttempt {
-    const { items: draftItems, boothNote, catalogImages, existingCatalogImagePaths, catalogImagesHd: _catalogImagesHd, orderNote, expectedBoothName, ...entry } = draft;
+    const {
+      items: draftItems,
+      customers: draftCustomers,
+      boothNote,
+      catalogImages,
+      existingCatalogImagePaths,
+      catalogImagesHd: _catalogImagesHd,
+      orderNote,
+      expectedBoothName,
+      ...entry
+    } = draft;
+
+    const uploads: Upload[] = [];
+    function imagePaths(files: File[], owner: string, uniqueId = false) {
+      return files.map(file => {
+        const uploadId = uniqueId ? operationId() : imageId(file);
+        const fileName = demandImagePath(scope, owner, file, uploadId).split('/').pop();
+        const path = [scope.teamId, scope.eventId, draft.boothId, owner, fileName].join('/');
+        uploads.push({ file, path });
+        return path;
+      });
+    }
+
+    if (draftCustomers && draftCustomers.length > 0) {
+      const {
+        customerName: _customerName,
+        customerId: _customerId,
+        anchorTaskId: _anchorTaskId,
+        priority: _priority,
+        ...sharedEntry
+      } = entry;
+      const signature = JSON.stringify(
+        { ...sharedEntry, customers: draftCustomers, boothNote, catalogImages, existingCatalogImagePaths },
+        (_key, value: unknown) => value instanceof File ? imageId(value) : value,
+      );
+      if (attempt?.signature === signature) return attempt;
+
+      const sharedProductPaths = new Map<string, string>();
+      function sharedProductImagePaths(files: File[], ownerTaskId: string) {
+        return files.map(file => {
+          const id = imageId(file);
+          const existingPath = sharedProductPaths.get(id);
+          if (existingPath) return existingPath;
+          const fileName = demandImagePath(scope, ownerTaskId, file, id).split('/').pop();
+          const path = [scope.teamId, scope.eventId, draft.boothId, ownerTaskId, fileName].join('/');
+          sharedProductPaths.set(id, path);
+          uploads.push({ file, path });
+          return path;
+        });
+      }
+
+      let expectedTaskCount = 0;
+      const customers: TaskEntryCustomerCommand[] = draftCustomers.map(customer => {
+        const demandId = operationId();
+        const sourceItems: TaskEntryItemDraft[] = customer.items.length > 0
+          ? customer.items
+          : [{ name: '', quantity: 1, referenceUnitPriceMinor: null, maxUnitPriceMinor: null, productImages: [] }];
+        const items: TaskEntryItem[] = sourceItems.map(({ productImages, productImagesHd: _hd, ...item }, index) => {
+          const taskId = operationId();
+          return {
+            ...item,
+            taskId,
+            images: sharedProductImagePaths(productImages, taskId),
+            ...(index === 0 && customer.orderNote
+              ? { orderNote: { text: customer.orderNote.text, images: imagePaths(customer.orderNote.images, taskId, true) } }
+              : {}),
+          };
+        });
+        expectedTaskCount += items.length;
+        return {
+          demandId,
+          customerName: customer.customerName,
+          ...(customer.customerId ? { customerId: customer.customerId } : {}),
+          ...(customer.anchorTaskId ? { anchorTaskId: customer.anchorTaskId } : {}),
+          priority: customer.priority,
+          items,
+        };
+      });
+
+      const command: MultiCustomerCommand = {
+        ...sharedEntry,
+        ...(expectedBoothName !== undefined ? { expectedBoothName } : {}),
+        customers,
+      };
+      if (boothNote || existingCatalogImagePaths?.length || catalogImages?.length) {
+        command.boothNote = {
+          ...(boothNote ?? { text: '', version: null }),
+          images: [...new Set([...(existingCatalogImagePaths ?? []), ...imagePaths(catalogImages ?? [], 'note')])],
+        };
+      }
+      return { id: operationId(), signature, uploads, expectedTaskCount, command };
+    }
+
     // A refreshed catalog may show the new name before the save receipt arrives.
     // Replay that write with its original expected name and operation ID.
     const signature = JSON.stringify({ ...entry, items: draftItems, boothNote, catalogImages, existingCatalogImagePaths, orderNote },
       (_key, value: unknown) => value instanceof File ? imageId(value) : value);
     if (attempt?.signature === signature) return attempt;
 
-    const uploads: Upload[] = [];
-    function imagePaths(files: File[], owner: string) {
-      return files.map(file => {
-        const fileName = demandImagePath(scope, owner, file, imageId(file)).split('/').pop();
-        const path = [scope.teamId, scope.eventId, draft.boothId, owner, fileName].join('/');
-        uploads.push({ file, path });
-        return path;
-      });
-    }
-    const items = draftItems.map(({ productImages, ...item }, index) => {
+    const items: TaskEntryItem[] = draftItems.map(({ productImages, productImagesHd: _hd, ...item }, index) => {
       const taskId = operationId();
       return { ...item, taskId, images: imagePaths(productImages, taskId),
         ...(index === 0 && orderNote ? { orderNote: { text: orderNote.text, images: imagePaths(orderNote.images, taskId) } } : {}) };
     });
-    const command: EntryAttempt['command'] = { ...entry, expectedBoothName, items };
+    const command: SingleCustomerCommand = { ...entry, expectedBoothName, items };
     if (boothNote || existingCatalogImagePaths?.length || catalogImages?.length) {
       command.boothNote = { ...(boothNote ?? { text: '', version: null }),
         images: [...new Set([...(existingCatalogImagePaths ?? []), ...imagePaths(catalogImages ?? [], 'note')])] };
     }
-    return { id: operationId(), signature, uploads, command };
+    return { id: operationId(), signature, uploads, expectedTaskCount: items.length, command };
   }
 
   return async function save(draft: TaskEntryDraft, signal: AbortSignal, onSync?: (result: BoothSyncResult) => void): Promise<string[]> {
@@ -589,15 +718,39 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       return Promise.all(files.map(file => getPrepared(file, signal, profile, { hd })));
     }
     const catalogImagesHd = draft.catalogImagesHd ?? true;
-    const [catalogImages, noteImages, items] = await Promise.all([
-      draft.catalogImages && prepareImages(draft.catalogImages, catalogImagesHd ? 'catalog' : 'default', catalogImagesHd),
-      draft.orderNote && prepareImages(draft.orderNote.images, 'default', draft.orderNote.hd),
-      Promise.all(draft.items.map(async ({ productImagesHd, ...item }) => ({
-        ...item, productImages: await prepareImages(item.productImages, 'default', productImagesHd),
-      }))),
-    ]);
-    const preparedDraft: TaskEntryDraft = { ...draft, items, catalogImages };
-    if (draft.orderNote && noteImages) preparedDraft.orderNote = { ...draft.orderNote, images: noteImages };
+    let preparedDraft: TaskEntryDraft;
+    if (draft.customers && draft.customers.length > 0) {
+      const [catalogImages, customers] = await Promise.all([
+        draft.catalogImages && prepareImages(draft.catalogImages, catalogImagesHd ? 'catalog' : 'default', catalogImagesHd),
+        Promise.all(draft.customers.map(async customer => {
+          const [customerNoteImages, customerItems] = await Promise.all([
+            customer.orderNote && prepareImages(customer.orderNote.images, 'default', customer.orderNote.hd),
+            Promise.all(customer.items.map(async ({ productImagesHd, ...item }) => ({
+              ...item,
+              productImages: await prepareImages(item.productImages, 'default', productImagesHd),
+            }))),
+          ]);
+          return {
+            ...customer,
+            items: customerItems,
+            ...(customer.orderNote && customerNoteImages
+              ? { orderNote: { text: customer.orderNote.text, images: customerNoteImages } }
+              : {}),
+          };
+        })),
+      ]);
+      preparedDraft = { ...draft, catalogImages, customers, items: [] };
+    } else {
+      const [catalogImages, noteImages, items] = await Promise.all([
+        draft.catalogImages && prepareImages(draft.catalogImages, catalogImagesHd ? 'catalog' : 'default', catalogImagesHd),
+        draft.orderNote && prepareImages(draft.orderNote.images, 'default', draft.orderNote.hd),
+        Promise.all(draft.items.map(async ({ productImagesHd, ...item }) => ({
+          ...item, productImages: await prepareImages(item.productImages, 'default', productImagesHd),
+        }))),
+      ]);
+      preparedDraft = { ...draft, items, catalogImages };
+      if (draft.orderNote && noteImages) preparedDraft.orderNote = { ...draft.orderNote, images: noteImages };
+    }
     const current = prepare(preparedDraft);
     attempt = current;
     const pendingUploads = current.uploads.filter(({ path }) => !uploaded.has(path));
@@ -627,7 +780,7 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
         throw new Error('有图片尚未保存成功，请保留当前输入并重试。');
       }
       if (error && ['22023', '22P02', '23505'].includes(error.code)) throw new Error('请核对摊位、客户、商品及图片后再保存。');
-      if (error || !Array.isArray(data?.taskIds) || data.taskIds.length !== current.command.items.length
+      if (error || !Array.isArray(data?.taskIds) || data.taskIds.length !== current.expectedTaskCount
         || !data.taskIds.every((id: unknown) => typeof id === 'string')) {
         throw new Error('暂时无法确认保存结果。可保留当前输入重试。');
       }

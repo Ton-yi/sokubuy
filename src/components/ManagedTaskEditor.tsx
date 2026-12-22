@@ -1,4 +1,4 @@
-import { selectablePrioritiesForEventMode, type EventPriorityMode } from '../domain/priority.ts';
+import { type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import { resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
@@ -8,8 +8,8 @@ import {
 } from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
+import { customerNameKey } from '../lib/customer-selection-memory.ts';
 import { taskCatalogImages } from '../lib/field-task-images.ts';
-import { inlineAddSubmitButtonLabel, taskEntryAmount } from '../lib/task-management-stage-8l.ts';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
@@ -19,7 +19,17 @@ import {
 } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { evaluateBoothUrlDraft, resolveManagedTaskBoothKey, resolveManagedTaskSavePlan, selectDemandGroupSiblings } from '../lib/task-booth-shared.ts';
-import { createTaskEntryWriter, TaskEntryConflictError, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall } from '../lib/task-entry.ts';
+import { createTaskEntryWriter, TaskEntryConflictError, type TaskEntryCatalog, type TaskEntryHall } from '../lib/task-entry.ts';
+import {
+  filterAvailableCustomerCandidates, getProductSelectedCustomerCount, MAX_MULTI_CUSTOMERS,
+  requiresSharedProductDeleteConfirm, summarizeCustomerSlot, summarizeMultiCustomerBooth,
+  type EntryCustomerSlot, type SharedBoothProduct,
+} from '../lib/task-entry-multi-customer.ts';
+import {
+  appendManagedExtraCustomer, appendManagedSharedProduct, buildManagedTaskEntryDraft, buildManagedTaskMultiCustomerState,
+  managedTaskSubmitLabel, PRIMARY_CUSTOMER_SLOT_ID, PRIMARY_PRODUCT_ID, removeManagedExtraCustomer, removeManagedSharedProduct,
+  type ManagedAppendedProduct,
+} from '../lib/managed-task-multi-customer.ts';
 import { summarizeTaskEntryProducts } from '../lib/task-entry-ux.ts';
 import { loadManagedTasks, type ManagedTask, type TaskManagementScope } from '../lib/task-management.ts';
 import { Button } from '../ui/index.ts';
@@ -28,6 +38,9 @@ import { useMobileSheetHost } from './MobileBottomSheet.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import { BoothCircleLinkField, BoothSharedNoteDrawer, type PendingCatalogImage } from './TaskBoothSharedFields.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
+import { ManagedTaskExtraCustomerSection } from './task-entry/ManagedTaskExtraCustomerSection.tsx';
+import { MultiCustomerBoothSummary } from './task-entry/MultiCustomerBoothSummary.tsx';
+import { MultiCustomerFocusBar } from './task-entry/MultiCustomerFocusBar.tsx';
 import './task-entry.css';
 
 type Props = {
@@ -50,7 +63,6 @@ type Props = {
   onEnsureDayLoaded?: (day: string | null) => void;
 };
 
-type AppendedProduct = ManagedProductValues & { id: number };
 type SaveStep = { label: string; run: (signal: AbortSignal) => Promise<void> };
 type Attempt = { steps: SaveStep[]; completed: string[]; getMeta: () => ManagedTaskSaveMeta };
 /** 同摊共享备注／品书图草稿，按摊位键分别缓存。 */
@@ -99,7 +111,12 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
   const [note, setNote] = useState(row.note ?? '');
   const [noteImagesHd, setNoteImagesHd] = useState(false);
   const [noteImages, setNoteImages] = useState<ManagementPicture[]>(() => (row.orderNoteImages ?? []).map(managementImageValue));
-  const [appended, setAppended] = useState<AppendedProduct[]>([]);
+  const [appended, setAppended] = useState<ManagedAppendedProduct[]>([]);
+  const [extraCustomers, setExtraCustomers] = useState<EntryCustomerSlot[]>([]);
+  const [focusedCustomerId, setFocusedCustomerId] = useState<number>(PRIMARY_CUSTOMER_SLOT_ID);
+  const [openCaps, setOpenCaps] = useState<ReadonlySet<string>>(() => new Set());
+  const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<number | null>(null);
+  const extraCustomerInputRef = useRef<HTMLInputElement>(null);
   const [boothUrlDrafts, setBoothUrlDrafts] = useState<Record<string, string>>({});
   const [boothNoteDrafts, setBoothNoteDrafts] = useState<Record<string, BoothNoteDraft>>({});
   const [boothNoteExpanded, setBoothNoteExpanded] = useState(false);
@@ -110,6 +127,8 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
   const [urlAnnouncement, setUrlAnnouncement] = useState('');
   const urlToastTimer = useRef<number>(undefined);
   const nextProduct = useRef(1);
+  const nextCustomer = useRef(1);
+  const nextExtraImage = useRef(1);
   const nextCatalogImage = useRef(1);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -192,8 +211,46 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
   const catalogImagesChanged = canEditBoothMeta && !sameManagementPictures(currentCatalogPictures, baselineCatalogPictures);
   const boothMetaChanged = boothInfoUrlChanged || boothNoteChanged || catalogImagesChanged;
 
+  const multiCustomer = extraCustomers.length > 0;
+  const primaryAppended = useMemo(() => appended.filter(item => item.checkedForPrimary), [appended]);
+  const mcProducts = useMemo(() => buildManagedTaskMultiCustomerState({
+    primaryCustomerName: '',
+    primaryPriority: 'normal',
+    primaryOrderNote: '',
+    primaryProduct: values,
+    appended,
+    extraCustomers: [],
+    focusedCustomerId: PRIMARY_CUSTOMER_SLOT_ID,
+  }).products, [values, appended]);
+  const mcState = useMemo(() => {
+    const projected = buildManagedTaskMultiCustomerState({
+      primaryCustomerName: customerName,
+      primaryPriority: priority,
+      primaryOrderNote: note,
+      primaryProduct: values,
+      appended,
+      extraCustomers,
+      focusedCustomerId,
+    });
+    return { ...projected, products: mcProducts };
+  }, [mcProducts, customerName, priority, note, values, appended, extraCustomers, focusedCustomerId]);
+  const customerSummaries = useMemo(
+    () => (multiCustomer ? mcState.customers.map((c, idx) => summarizeCustomerSlot(mcState, c, idx, requireTaskProducts)) : []),
+    [mcState, multiCustomer, requireTaskProducts],
+  );
+  const boothSummary = useMemo(
+    () => (multiCustomer ? summarizeMultiCustomerBooth(mcState, priorityMode, requireTaskProducts) : null),
+    [mcState, multiCustomer, priorityMode, requireTaskProducts],
+  );
+  const activeExtraSlot = focusedCustomerId === PRIMARY_CUSTOMER_SLOT_ID
+    ? null
+    : extraCustomers.find(c => c.id === focusedCustomerId) ?? null;
+  const activeExtraSummary = activeExtraSlot
+    ? customerSummaries.find(s => s.customerId === activeExtraSlot.id)
+    : undefined;
+
   const hasEdits = productChanged || orderChanged || boothMetaChanged || Boolean(boothUrlError) || Boolean(customerError);
-  const changed = hasEdits || appended.length > 0;
+  const changed = hasEdits || primaryAppended.length > 0 || extraCustomers.length > 0;
   const canAppend = !!catalog?.canAdd && !!booth.booth && hall?.canAdd !== false && !targetLocked && !booth.error
     && (rowIsMapped || locationChanged);
   const boothExistingProducts = useMemo(() => {
@@ -209,23 +266,140 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       rows: siblingRows,
     });
   }, [booth.booth, booth.locationError, booth.selected, booth.joined, catalog, row.eventBoothId, locationChanged, boothTasks]);
+  const activeCustomerQuery = activeExtraSlot ? activeExtraSlot.customerName : customerName;
   const customerSuggestions = useMemo(() => {
-    const query = customerName.trim().toLocaleLowerCase();
-    const names = catalog?.customers ?? [];
-    return (query ? names.filter(name => name.toLocaleLowerCase().includes(query)) : names)
+    const query = activeCustomerQuery.trim().toLocaleLowerCase();
+    const allNames = catalog?.customers ?? [];
+    const available = multiCustomer
+      ? filterAvailableCustomerCandidates(allNames, mcState.customers, mcState.focusedCustomerId)
+      : allNames;
+    return (query ? available.filter(name => name.toLocaleLowerCase().includes(query)) : available)
       .slice(0, 50).map(name => ({ key: name, label: name }));
-  }, [catalog?.customers, customerName]);
+  }, [catalog?.customers, activeCustomerQuery, multiCustomer, mcState.customers, mcState.focusedCustomerId]);
   const customerIsNew = !!customerName.trim() && customerChanged
-    && !(catalog?.customers ?? []).some(name => name.trim() === customerName.trim());
-  const productSummary = summarizeTaskEntryProducts([values, ...appended].map(item => ({
+    && !(catalog?.customers ?? []).some(name => customerNameKey(name) === customerNameKey(customerName));
+  const extraCustomerIsNew = Boolean(activeExtraSlot?.customerName.trim())
+    && !(catalog?.customers ?? []).some(name => customerNameKey(name) === customerNameKey(activeExtraSlot!.customerName));
+  const productSummary = summarizeTaskEntryProducts([values, ...primaryAppended].map(item => ({
     name: item.itemName, price: item.referencePrice, quantity: item.quantity,
   })));
-  const showProductSummary = appended.length > 0 || productSummary.totalOverflow || productSummary.knownTotalMinor !== null;
+  const showProductSummary = primaryAppended.length > 0 || productSummary.totalOverflow || productSummary.knownTotalMinor !== null;
 
   function addProduct() {
     clearAttempt();
-    const id = nextProduct.current++;
-    setAppended(items => [...items, { id, itemName: '', referencePrice: '', maxPrice: '', quantity: '1', productImages: [] }]);
+    const next = appendManagedSharedProduct(appended, extraCustomers, mcState.focusedCustomerId, nextProduct.current++);
+    setAppended(next.appended);
+    setExtraCustomers(next.extraCustomers);
+  }
+
+  function handleAddCustomer() {
+    clearAttempt();
+    const next = appendManagedExtraCustomer(mcState, () => nextCustomer.current++, MAX_MULTI_CUSTOMERS);
+    setExtraCustomers(next.extraCustomers);
+    setFocusedCustomerId(next.focusedCustomerId);
+    if (!mobileSheet.inSheet) requestAnimationFrame(() => extraCustomerInputRef.current?.focus());
+  }
+
+  function handleRemoveCustomer(targetId: number) {
+    clearAttempt();
+    const next = removeManagedExtraCustomer(extraCustomers, appended, mcState.focusedCustomerId, targetId);
+    setExtraCustomers(next.extraCustomers);
+    setAppended(next.appended);
+    setFocusedCustomerId(next.focusedCustomerId);
+    setOpenCaps(prev => {
+      const prefix = `${targetId}:`;
+      let mutated = false;
+      const copy = new Set<string>();
+      for (const key of prev) { if (key.startsWith(prefix)) mutated = true; else copy.add(key); }
+      return mutated ? copy : prev;
+    });
+  }
+
+  function updateExtraSlot(slotId: number, patch: Partial<Omit<EntryCustomerSlot, 'id' | 'selections'>>) {
+    clearAttempt();
+    setExtraCustomers(prev => prev.map(slot => (slot.id === slotId ? { ...slot, ...patch } : slot)));
+  }
+
+  function updateExtraSelection(slotId: number, productId: number, patch: Partial<{ checked: boolean; quantity: string; cap: string }>) {
+    clearAttempt();
+    setExtraCustomers(prev => prev.map(slot => (slot.id !== slotId ? slot : {
+      ...slot,
+      selections: {
+        ...slot.selections,
+        [productId]: { ...(slot.selections[productId] ?? { checked: false, quantity: '1', cap: '' }), ...patch },
+      },
+    })));
+  }
+
+  function updateSharedProductFromExtra(productId: number, patch: Partial<Omit<SharedBoothProduct, 'id'>>) {
+    clearAttempt();
+    const mapped: Partial<ManagedProductValues> = {
+      ...(patch.name !== undefined ? { itemName: patch.name } : {}),
+      ...(patch.price !== undefined ? { referencePrice: patch.price } : {}),
+      ...(patch.productImagesHd !== undefined ? { productImagesHd: patch.productImagesHd } : {}),
+    };
+    if (productId === PRIMARY_PRODUCT_ID) {
+      if (managedProductLocked(task)) return;
+      setValues(prev => ({ ...prev, ...mapped }));
+      return;
+    }
+    setAppended(items => items.map(item => (item.id === productId ? { ...item, ...mapped } : item)));
+  }
+
+  function addSharedProductImagesFromExtra(productId: number, files: File[]) {
+    if (!files.length || inputsDisabled) return;
+    const isPrimary = productId === PRIMARY_PRODUCT_ID;
+    if (isPrimary && managedProductLocked(task)) return;
+    const currentImages = isPrimary ? values.productImages : (appended.find(i => i.id === productId)?.productImages ?? []);
+    const currentHd = isPrimary ? Boolean(values.productImagesHd) : Boolean(appended.find(i => i.id === productId)?.productImagesHd);
+    const room = 10 - currentImages.length;
+    const accepted: File[] = [];
+    let problem = '';
+    for (const file of files) {
+      if (accepted.length >= room) { problem = '每项商品最多附 10 张图片。'; break; }
+      try { checkDemandImageInput(file); accepted.push(file); }
+      catch (cause) { problem = cause instanceof Error ? cause.message : '无法使用此图片。'; }
+    }
+    if (accepted.length) {
+      accepted.forEach(file => { void precompressDemandImage(file, { profile: 'default', hd: currentHd }); });
+      clearAttempt();
+      if (isPrimary) setValues(prev => ({ ...prev, productImages: [...prev.productImages, ...accepted] }));
+      else setAppended(items => items.map(item => (item.id === productId ? { ...item, productImages: [...item.productImages, ...accepted] } : item)));
+    }
+    if (problem) setError(problem);
+  }
+
+  function removeSharedProductImageFromExtra(productId: number, imageId: number) {
+    const isPrimary = productId === PRIMARY_PRODUCT_ID;
+    if (isPrimary && managedProductLocked(task)) return;
+    const fileIdx = imageId - (productId + 1) * 100 - 1;
+    if (fileIdx < 0) return;
+    clearAttempt();
+    const stripFileAt = (pictures: readonly ManagementPicture[]) => {
+      let seen = 0;
+      return pictures.filter(pic => {
+        if (typeof pic === 'string') return true;
+        return seen++ !== fileIdx;
+      });
+    };
+    if (isPrimary) setValues(prev => ({ ...prev, productImages: stripFileAt(prev.productImages) }));
+    else setAppended(items => items.map(item => (item.id === productId ? { ...item, productImages: stripFileAt(item.productImages) } : item)));
+  }
+
+  function toggleSharedProductImagesHdFromExtra(productId: number, hd: boolean) {
+    const isPrimary = productId === PRIMARY_PRODUCT_ID;
+    if (isPrimary && managedProductLocked(task)) return;
+    const currentImages = isPrimary ? values.productImages : (appended.find(i => i.id === productId)?.productImages ?? []);
+    currentImages.forEach(img => { if (typeof img !== 'string') void precompressDemandImage(img, { profile: 'default', hd }); });
+    updateSharedProductFromExtra(productId, { productImagesHd: hd });
+  }
+
+  function removeSharedProduct(productId: number) {
+    clearAttempt();
+    setConfirmDeleteProductId(current => (current === productId ? null : current));
+    const next = removeManagedSharedProduct(appended, extraCustomers, productId);
+    setAppended(next.appended);
+    setExtraCustomers(next.extraCustomers);
   }
 
   const onDirtyChangeRef = useRef(onDirtyChange);
@@ -246,6 +420,11 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     setNoteImagesHd(false);
     setNoteImages((task.row.orderNoteImages ?? []).map(managementImageValue));
     setValues(managedProductValues(task.row));
+    setExtraCustomers([]);
+    setFocusedCustomerId(PRIMARY_CUSTOMER_SLOT_ID);
+    setAppended(items => items.filter(item => item.checkedForPrimary));
+    setOpenCaps(new Set());
+    setConfirmDeleteProductId(null);
     setSelectedDay(undefined);
     setSelectedHall(undefined);
     setBoothEdited(false);
@@ -530,27 +709,30 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
         lastRevision = await writeBooth(draft, targetBoothId, signal);
       } });
     }
-    if (appended.length) {
+    if (primaryAppended.length > 0 || extraCustomers.length > 0) {
       if (!canAppend || !booth.booth) throw new Error('请选择可添加任务的地图摊位。');
-      const writeEntry = createTaskEntryWriter(scope);
-      const appendPriority = priorityLocked ? row.priority : priority;
-      const draft: TaskEntryDraft = { boothId: booth.booth.id, joinedBoothId: booth.joined?.right.id,
-        ...(plan.useAnchorForAppended ? { anchorTaskId: row.taskId, customerId: row.orderNoteCustomerId } : {}),
-        customerName: customerChanged ? nextCustomerName : row.customerName,
-        priority: selectablePrioritiesForEventMode(priorityMode).includes(appendPriority) ? appendPriority : 'normal', items: appended.map((item, index) => {
-          const name = item.itemName.trim();
-          if (!name && (requireTaskProducts || appended.length > 1)) throw new Error(`请输入追加商品 ${index + 1} 的名称。`);
-          return { name, quantity: taskEntryAmount(item.quantity, '需求数量', 1, 1_000_000)!,
-            referenceUnitPriceMinor: taskEntryAmount(item.referencePrice, '参考单价', 0),
-            maxUnitPriceMinor: taskEntryAmount(item.maxPrice, '单价上限', 0),
-            productImagesHd: item.productImagesHd, productImages: item.productImages.filter((image): image is File => typeof image !== 'string') };
-        }) };
-      steps.push({ label: '追加商品', run: async signal => {
-        await writeEntry(draft, signal);
-        lastRevision = undefined;
-      } });
+      const entryDraft = buildManagedTaskEntryDraft({
+        boothId: booth.booth.id,
+        joinedBoothId: booth.joined?.right.id,
+        primaryCustomerName: customerChanged ? nextCustomerName : row.customerName,
+        primaryPriority: priorityLocked ? row.priority : priority,
+        anchorTaskId: plan.useAnchorForAppended ? row.taskId : undefined,
+        anchorCustomerId: plan.useAnchorForAppended ? row.orderNoteCustomerId ?? undefined : undefined,
+        primaryProduct: values,
+        appended,
+        extraCustomers,
+        requireTaskProducts,
+        priorityMode,
+      });
+      if (entryDraft) {
+        const writeEntry = createTaskEntryWriter(scope);
+        steps.push({ label: extraCustomers.length > 0 ? '新增多客需求' : '追加商品', run: async signal => {
+          await writeEntry(entryDraft, signal);
+          lastRevision = undefined;
+        } });
+      }
     }
-    const catalogAffected = locationChanged || nameChanged || boothMetaChanged || customerIsNew || appended.length > 0;
+    const catalogAffected = locationChanged || nameChanged || boothMetaChanged || customerIsNew || primaryAppended.length > 0 || extraCustomers.length > 0;
     const markCatalogStale = !catalogAffected && productPresetChanged(product);
     return {
       steps,
@@ -711,72 +893,188 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       scene={mobileSheet.scene}
     />
 
-    {/* ③ 本客需求区：客户＋优先级自适应同行 */}
-    <div className="task-entry-customer task-entry-demand-start task-management-item-editor-demand task-demand-pair-scope">
-      <div className="task-demand-pair" data-priority-mode={priorityMode}>
-        <TaskEntryCombobox label="客户" value={customerName} maxLength={200} placeholder="输入或选择客户名"
-          disabled={inputsDisabled || customerLocked}
-          suggestions={customerSuggestions}
-          emptyText="输入客户名可新增"
-          newValueHint={customerIsNew ? `保存时添加「${customerName.trim()}」` : undefined}
-          message={customerError || undefined}
-          onChange={next => { clearAttempt(); setCustomerName(next); }}
-          onChoose={option => { clearAttempt(); setCustomerName(option.label); }} />
-        <TaskPriorityPicker mode={priorityMode} value={priority} originalValue={row.priority}
-          disabled={inputsDisabled || priorityLocked || orderFieldsDisabledByBooth}
-          onChange={next => {
-            clearAttempt();
-            setPriority(next);
-          }} />
-        {demandGroupLocked && !locked && <p className="booth-edit-hint task-demand-pair__full">已有购买结果或结算保护，客户与优先级已锁定。</p>}
-      </div>
-    </div>
-    <div className="task-entry-products">
-      <section className="task-entry-product" aria-label={appended.length ? '商品 1' : '商品'}>
-        {appended.length > 0 && <div className="task-entry-product-title"><span>商品 1</span></div>}
-        <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
-          existingProducts={boothExistingProducts}
-          onChange={change => { clearAttempt(); setValues(previous => ({ ...previous, ...change })); }} />
-      </section>
-      {appended.map((product, index) => <section key={product.id} className="task-entry-product" aria-label={`追加商品 ${index + 1}`}>
-        <div className="task-entry-product-title">
-          <span>追加商品 {index + 1}</span>
-          <span className="task-entry-product-title-actions">
-            <button type="button" className="task-entry-icon task-entry-remove-product" disabled={inputsDisabled}
-              aria-label={`移除追加商品 ${index + 1}`} title="移除商品"
-              onClick={() => { clearAttempt(); setAppended(items => items.filter(item => item.id !== product.id)); }}>
-              <X size={14} aria-hidden="true" />
-            </button>
-          </span>
+    {/* ③ 复数客户聚焦切换条（开启多客模式时显示，原客户不可移除） */}
+    {multiCustomer && (
+      <MultiCustomerFocusBar
+        summaries={customerSummaries}
+        focusedCustomerId={mcState.focusedCustomerId}
+        disabled={inputsDisabled || !canAppend}
+        canAddMore={mcState.customers.length < MAX_MULTI_CUSTOMERS}
+        inSheet={mobileSheet.inSheet}
+        unremovableCustomerId={PRIMARY_CUSTOMER_SLOT_ID}
+        onSelectCustomer={id => setFocusedCustomerId(id)}
+        onAddCustomer={handleAddCustomer}
+        onRemoveCustomer={handleRemoveCustomer}
+      />
+    )}
+
+    {activeExtraSlot ? (
+      <ManagedTaskExtraCustomerSection
+        state={mcState}
+        slot={activeExtraSlot}
+        displayName={activeExtraSummary?.displayName ?? '新增客户'}
+        priorityMode={priorityMode}
+        requireTaskProducts={requireTaskProducts}
+        primaryProductLocked={managedProductLocked(task)}
+        primaryProductImageCount={values.productImages.length}
+        disabled={inputsDisabled || !canAppend}
+        canAddProduct={canAppend}
+        scene={mobileSheet.scene}
+        inSheet={mobileSheet.inSheet}
+        customerInputRef={extraCustomerInputRef}
+        customerSuggestions={customerSuggestions}
+        customerIsNew={extraCustomerIsNew}
+        boothExistingProducts={boothExistingProducts}
+        openCaps={openCaps}
+        onToggleCapOpen={(key, open) => setOpenCaps(prev => {
+          const next = new Set(prev);
+          if (open) next.add(key); else next.delete(key);
+          return next;
+        })}
+        onUpdateSlot={patch => updateExtraSlot(activeExtraSlot.id, patch)}
+        onToggleProductChecked={(productId, checked) => updateExtraSelection(activeExtraSlot.id, productId, { checked })}
+        onUpdateSelection={(productId, patch) => updateExtraSelection(activeExtraSlot.id, productId, patch)}
+        onUpdateSharedProduct={updateSharedProductFromExtra}
+        onAddSharedProductImages={addSharedProductImagesFromExtra}
+        onRemoveSharedProductImage={removeSharedProductImageFromExtra}
+        onToggleSharedProductImagesHd={toggleSharedProductImagesHdFromExtra}
+        onAddProduct={addProduct}
+        onRemoveProduct={removeSharedProduct}
+        allocateImageId={() => nextExtraImage.current++}
+        onImageError={setError}
+      />
+    ) : <>
+      {/* ③ 本客需求区：客户＋优先级自适应同行 */}
+      <div className={multiCustomer ? 'task-entry-customer task-management-item-editor-demand task-demand-pair-scope' : 'task-entry-customer task-entry-demand-start task-management-item-editor-demand task-demand-pair-scope'}>
+        <div className="task-demand-pair" data-priority-mode={priorityMode}>
+          <TaskEntryCombobox label="客户"
+            labelEnd={!multiCustomer && canAppend ? (
+              <button
+                type="button"
+                className="task-entry-customer-add-btn"
+                aria-label="添加客户"
+                title="同摊添加多位客户"
+                disabled={inputsDisabled || mcState.customers.length >= MAX_MULTI_CUSTOMERS}
+                onClick={handleAddCustomer}
+              >
+                <Plus size={12} aria-hidden="true" />
+                <span>添加客户</span>
+              </button>
+            ) : undefined}
+            value={customerName} maxLength={200} placeholder="输入或选择客户名"
+            disabled={inputsDisabled || customerLocked}
+            suggestions={customerSuggestions}
+            emptyText="输入客户名可新增"
+            newValueHint={customerIsNew ? `保存时添加「${customerName.trim()}」` : undefined}
+            message={customerError || undefined}
+            onChange={next => { clearAttempt(); setCustomerName(next); }}
+            onChoose={option => { clearAttempt(); setCustomerName(option.label); }} />
+          <TaskPriorityPicker mode={priorityMode} value={priority} originalValue={row.priority}
+            disabled={inputsDisabled || priorityLocked || orderFieldsDisabledByBooth}
+            onChange={next => {
+              clearAttempt();
+              setPriority(next);
+            }} />
+          {demandGroupLocked && !locked && <p className="booth-edit-hint task-demand-pair__full">已有购买结果或结算保护，客户与优先级已锁定。</p>}
         </div>
-        <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={product} autoFocus disabled={inputsDisabled} lockDemand={false}
-          existingProducts={boothExistingProducts}
-          onChange={change => { clearAttempt(); setAppended(items => items.map(item => item.id === product.id ? { ...item, ...change } : item)); }} />
-      </section>)}
-      {((canAppend && !managedProductLocked(task)) || showProductSummary) && <div className="task-entry-products-footer">
-        {canAppend && !managedProductLocked(task) && <button type="button" className="task-entry-add-product"
-          disabled={inputsDisabled || appended.length >= maxAppended} onClick={addProduct}>
-          <Plus size={15} aria-hidden="true" />
-          <span>再加一项商品</span>
-        </button>}
-        {showProductSummary && <p className="task-entry-products-summary">
-          共 <span className="ui-mono">{productSummary.itemCount}</span> 项 · {productSummary.totalOverflow
-            ? '参考合计超出显示范围'
-            : <>参考合计 <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
-          {productSummary.unknownPriceCount > 0 && <span className="task-entry-products-summary-pending">
-            （<span className="ui-mono">{productSummary.unknownPriceCount}</span> 项待定）
-          </span>}
-        </p>}
-      </div>}
-    </div>
-    <CustomerOrderNoteField scope={scope} original={row.orderNoteImages ?? []} note={note} noteImages={noteImages} noteImagesHd={noteImagesHd}
-      disabled={inputsDisabled || orderFieldsDisabledByBooth} onChange={change => {
-        clearAttempt();
-        if (change.note !== undefined) setNote(change.note);
-        if (change.noteImagesHd !== undefined) setNoteImagesHd(change.noteImagesHd);
-        if (change.noteImages) setNoteImages(change.noteImages);
-      }} />
-    {!!row.importedOrderNote?.images.length && <FieldDemandGallery {...scope} images={row.importedOrderNote.images} label="导入的订单备注图" />}
+      </div>
+      <div className="task-entry-products">
+        <section className="task-entry-product" aria-label={appended.length ? '商品 1' : '商品'}>
+          {appended.length > 0 && <div className="task-entry-product-title"><span>商品 1</span></div>}
+          <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
+            existingProducts={boothExistingProducts}
+            onChange={change => { clearAttempt(); setValues(previous => ({ ...previous, ...change })); }} />
+        </section>
+        {appended.map((product, index) => {
+          const selectedCount = multiCustomer ? getProductSelectedCustomerCount(mcState, product.id) : 1;
+          const needsConfirm = multiCustomer && requiresSharedProductDeleteConfirm(mcState, product.id);
+          const confirming = needsConfirm && confirmDeleteProductId === product.id;
+          return <section key={product.id} className="task-entry-product"
+            data-multi={multiCustomer ? '' : undefined}
+            data-unchecked={multiCustomer && !product.checkedForPrimary ? '' : undefined}
+            data-confirming={confirming ? '' : undefined}
+            aria-label={`追加商品 ${index + 1}`}>
+            <div className="task-entry-product-title">
+              {multiCustomer ? (
+                <span className="mc-product-lead">
+                  <label className="mc-product-check" title={product.checkedForPrimary ? '当前客户已勾选' : '当前客户未勾选'}>
+                    <input
+                      type="checkbox"
+                      checked={product.checkedForPrimary}
+                      disabled={inputsDisabled || managedProductLocked(task)}
+                      aria-label={`当前客户勾选追加商品 ${index + 1}`}
+                      onChange={event => {
+                        const nextChecked = event.currentTarget.checked;
+                        clearAttempt();
+                        setAppended(items => items.map(item => (item.id === product.id ? { ...item, checkedForPrimary: nextChecked } : item)));
+                      }}
+                    />
+                  </label>
+                  <span>追加商品 {index + 1}</span>
+                  {selectedCount >= 2 && <span className="mc-product-shared-pill ui-num">共 {selectedCount} 人</span>}
+                </span>
+              ) : <span>追加商品 {index + 1}</span>}
+              <span className="task-entry-product-title-actions">
+                <button type="button" className="task-entry-icon task-entry-remove-product" disabled={inputsDisabled}
+                  aria-label={`移除追加商品 ${index + 1}`} title="移除商品"
+                  aria-expanded={needsConfirm ? confirming : undefined}
+                  onClick={() => { if (needsConfirm) setConfirmDeleteProductId(product.id); else removeSharedProduct(product.id); }}>
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+            {confirming && (
+              <div className="mc-product-delete-confirm" role="alert">
+                <p className="mc-product-delete-confirm__text">
+                  已有 <span className="ui-num">{selectedCount}</span> 位客户勾选此项，移除将同步删除所有人的该商品
+                </p>
+                <span className="mc-product-delete-confirm__actions">
+                  <button type="button" className="mc-product-delete-confirm__cancel" onClick={() => setConfirmDeleteProductId(null)}>取消</button>
+                  <button type="button" className="mc-product-delete-confirm__danger" disabled={inputsDisabled} onClick={() => removeSharedProduct(product.id)}>确认移除</button>
+                </span>
+              </div>
+            )}
+            <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={product} autoFocus={!multiCustomer} disabled={inputsDisabled} lockDemand={false}
+              existingProducts={boothExistingProducts}
+              onChange={change => { clearAttempt(); setAppended(items => items.map(item => item.id === product.id ? { ...item, ...change } : item)); }} />
+          </section>;
+        })}
+        {((canAppend && !managedProductLocked(task)) || (!multiCustomer && showProductSummary)) && <div className="task-entry-products-footer">
+          {canAppend && !managedProductLocked(task) && <button type="button" className="task-entry-add-product"
+            disabled={inputsDisabled || appended.length >= maxAppended} onClick={addProduct}>
+            <Plus size={15} aria-hidden="true" />
+            <span>再加一项商品</span>
+          </button>}
+          {!multiCustomer && showProductSummary && <p className="task-entry-products-summary">
+            共 <span className="ui-mono">{productSummary.itemCount}</span> 项 · {productSummary.totalOverflow
+              ? '参考合计超出显示范围'
+              : <>参考合计 <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
+            {productSummary.unknownPriceCount > 0 && <span className="task-entry-products-summary-pending">
+              （<span className="ui-mono">{productSummary.unknownPriceCount}</span> 项待定）
+            </span>}
+          </p>}
+        </div>}
+      </div>
+      <CustomerOrderNoteField scope={scope} original={row.orderNoteImages ?? []} note={note} noteImages={noteImages} noteImagesHd={noteImagesHd}
+        disabled={inputsDisabled || orderFieldsDisabledByBooth} onChange={change => {
+          clearAttempt();
+          if (change.note !== undefined) setNote(change.note);
+          if (change.noteImagesHd !== undefined) setNoteImagesHd(change.noteImagesHd);
+          if (change.noteImages) setNoteImages(change.noteImages);
+        }} />
+      {!!row.importedOrderNote?.images.length && <FieldDemandGallery {...scope} images={row.importedOrderNote.images} label="导入的订单备注图" />}
+    </>}
+
+    {multiCustomer && boothSummary && (
+      <MultiCustomerBoothSummary
+        boothCode={booth.joined ? booth.code : (booth.booth?.code ?? row.boothCode)}
+        boothName={booth.boothName ?? existingBoothName}
+        priorityMode={priorityMode}
+        summary={boothSummary}
+        focusedCustomerId={mcState.focusedCustomerId}
+        onFocusCustomer={id => setFocusedCustomerId(id)}
+      />
+    )}
 
     {(stale || (!busy && !!attempt.current?.completed.length)) && <div className="task-management-inline-error" role="status">
       <p>任务资料有更新。当前输入已保留。</p>
@@ -788,7 +1086,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       <Button variant="danger" size="sm" scene={mobileSheet.scene} disabled={busy || stale} onClick={onDelete}>删除此任务…</Button>
       <Button type="submit" variant="primary" size="sm" scene={mobileSheet.scene} loading={busy}
         disabled={disabled || locked || busy || (!attempt.current && (stale || !changed || !!locationError || !!booth.nameChangeUnconfirmed || targetLocked))}>
-        {busy ? '正在保存…' : inlineAddSubmitButtonLabel(hasEdits, appended.length)}
+        {busy ? '正在保存…' : managedTaskSubmitLabel(hasEdits, primaryAppended.length, extraCustomers.length)}
       </Button>
     </footer>
   </form>;

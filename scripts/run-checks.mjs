@@ -45,6 +45,7 @@ const CHECKS = [
   { name: 'check-v060-wave6-map-lifecycle', args: ['scripts/check-v060-wave6-map-lifecycle.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-v060-wave7-sql', args: ['scripts/check-v060-wave7-sql.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-v060-wave8-sql', args: ['scripts/check-v060-wave8-sql.mjs'], needsSnapshot: true, weight: 1 },
+  { name: 'check-v060-wave10-sql', args: ['scripts/check-v060-wave10-sql.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-field-route-collinear-style', args: ['scripts/check-field-route-collinear-style.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'test:platform-super-admin', args: ['scripts/check-platform-super-admin.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'test:members', args: ['scripts/check-members.mjs'], needsSnapshot: false, weight: 1 },

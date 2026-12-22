@@ -117,7 +117,10 @@ export function useTaskEditorActions({
     if (signal.aborted) return;
     setActiveId(taskIds[0]);
     setDetailTab('edit');
-    setNotice(`已添加 ${taskIds.length} 项商品。` + syncMessage);
+    const summaryNotice = draft.customers && draft.customers.length > 1
+      ? `已为 ${draft.customers.length} 位客户添加 ${taskIds.length} 项任务。`
+      : `已添加 ${taskIds.length} 项商品。`;
+    setNotice(summaryNotice + syncMessage);
     const syncBoothMetadata = !!draft.syncBoothToEventDays?.length;
     await coordinator.afterSave({ catalogAffected: syncBoothMetadata, syncBoothMetadata }).catch(() => {});
   }
