@@ -1,4 +1,6 @@
-import type { DemandPriority, EventPriorityMode } from '../domain/priority.ts';
+import { DEFAULT_PRIORITY_DISPLAY_STYLE, normalizeResolvedPriorityDisplayStyle, resolvePriorityDisplayTier, type DemandPriority, type EventPriorityMode } from '../domain/priority.ts';
+import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
+import './live-field-task-card.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertTriangle, Check, ChevronRight, ClipboardList, Clock, Info, KeyRound, Lock, MessageSquare, Pencil,
@@ -252,6 +254,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const fieldPolicy: CustomerPortalFieldPolicy = portal?.fieldPolicy ?? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
   const effectiveAi = useMemo(() => resolveEffectivePortalAiPolicy(fieldPolicy), [fieldPolicy]);
   const priorityMode: EventPriorityMode = portal?.priorityMode ?? 'three_tier';
+  const priorityDisplayStyle = useMemo(() => normalizeResolvedPriorityDisplayStyle(portal?.priorityDisplayStyle ?? DEFAULT_PRIORITY_DISPLAY_STYLE), [portal?.priorityDisplayStyle]);
   const allowedPriorities: readonly DemandPriority[] = portal?.allowedPriorities ?? [];
   const priorityOff = priorityMode === 'off';
   const priorityFieldVisible = !priorityOff && fieldPolicy.priority !== 'hidden' && allowedPriorities.length > 0;
@@ -666,9 +669,11 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         key: `request-${i}-${image.url}`, kind: 'external' as const, url: image.url, alt: t('rowProductImageAlt', { index: i + 1 }),
       })),
     ];
+    const priorityTier = resolvePriorityDisplayTier(info.priority, priorityMode, priorityDisplayStyle, locale);
+    const priorityBadgeLabel = priorityDisplayStyle.preset === 'standard' ? portalPriorityLabel(info.priority, locale) : priorityTier.label;
     const itemHeading = <span className="customer-portal__item-line">
       <strong>{info.itemName}</strong>
-      {!priorityOff && info.priority !== 'normal' && <span className="customer-portal__priority" data-priority={info.priority}>{portalPriorityLabel(info.priority, locale)}</span>}
+      {!priorityOff && info.priority !== 'normal' && <span className="customer-portal__priority" data-priority={info.priority} data-tone={priorityTier.tone}>{priorityBadgeLabel}</span>}
       {info.locked && <span className="customer-portal__lock-chip"><Lock size={10} aria-hidden="true" />{t('rowLockedChip')}</span>}
     </span>;
     const images = <PortalRowImageStrip items={rowImages} signedUrls={signedUrls} failedPaths={failedImagePaths}
@@ -878,7 +883,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const visibleEventTitle = portal && portal.showEventName !== false && portal.eventName.trim()
     ? portal.eventName : t('defaultEventTitle');
 
-  return <main className="customer-portal" lang={locale} data-ui-root="" data-ui-scene={portalScene} data-portal-mode={portal.accessMode}
+  return <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle} locale={locale}>
+    <main className="customer-portal" lang={locale} data-ui-root="" data-ui-scene={portalScene} data-portal-mode={portal.accessMode}
     data-portal-state={portalState} data-active-tab={effectiveTab}>
     <PortalTopbar scene={portalScene} languageSwitcher={!isMobileTouch ? <LanguageSwitcher compact /> : undefined}>
       <div className="customer-portal__identity">
@@ -1179,7 +1185,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       index={lightbox?.index ?? 0} signedUrls={signedUrls} failedPaths={failedImagePaths} onImageError={handleSignedImageError}
       onRetry={handleRetrySignedImage} onIndexChange={next => setLightbox(prev => prev ? { ...prev, index: next } : null)}
       onOpenChange={open => { if (!open) setLightbox(null); }} />
-  </main>;
+  </main>
+  </PriorityDisplayStyleProvider>;
 }
 
 export { formatPortalExpiryTokyo } from './customer-portal/portal-model.ts';

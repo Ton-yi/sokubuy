@@ -9,7 +9,7 @@ import {
   isTeamEditorTabId, isTeamProfileConflict, resolveTeamUiPermissions, shouldBlockEditorClose, toSaveTeamProfileInput,
   type TeamEditorDraft, type TeamEditorMode, type TeamEditorTabId,
 } from '../../lib/team-editor-flow.ts';
-import { loadTeamProfile, saveTeamProfile, TEAM_BIO_MAX, validateTeamProfileDraft, type TeamProfile } from '../../lib/team-profile.ts';
+import { loadTeamProfile, TEAM_BIO_MAX, validateTeamProfileDraft, type TeamProfile } from '../../lib/team-profile.ts';
 import { useTeamAssets } from '../../lib/useTeamAssets.ts';
 import type { TeamRow } from '../../lib/workspace-selection.ts';
 import {
@@ -21,7 +21,7 @@ import { MarkdownModeToggle, SafeMarkdown, type MarkdownEditorMode } from '../Sa
 import TeamBannerTab from './TeamBannerTab.tsx';
 import TeamBasicTab from './TeamBasicTab.tsx';
 import { TeamGalleryEditor } from './TeamGalleryEditor.tsx';
-import { isCreateProfileDraftValid, readPendingTeamAttempt, submitTeamCreate } from './team-create-submit.ts';
+import { isCreateProfileDraftValid, isTeamSlugDraftValid, readPendingTeamAttempt, submitTeamCreate, submitTeamEdit } from './team-create-submit.ts';
 import { useObjectUrl } from './useObjectUrls.ts';
 import { useTeamBannerIntake } from './useTeamBannerIntake.ts';
 import '../access-passphrases.css';
@@ -160,20 +160,29 @@ function TeamEditorSession({
   async function saveEdit() {
     if (!team || !profile || saving) return;
     if (!draft.name.trim()) { setError('请填写团队名称。'); setTab('basic'); return; }
+    if (!isTeamSlugDraftValid(draft.slug)) { setError('团队短路径需为 3–32 位小写字母、数字或连字符，且不能使用系统保留词。'); setTab('basic'); return; }
     const input = toSaveTeamProfileInput(draft, team.id, profile.revision, draft.name.trim() !== profile.teamName);
     if (!validateTeamProfileDraft(input).ok) { setError('团队档案有字段超出限制，请核对后重试。'); return; }
     setSaving(true); setError(''); setNotice(''); setConflict(false);
     try {
-      const result = await saveTeamProfile(client, userId, input, controller.current.signal);
-      const base = draftFromTeamProfile(result.profile);
-      setProfile(result.profile); setBaseline(base); setDraft(base);
-      setNotice('团队档案已保存。');
-      onSaved?.(result.profile);
-    } catch (cause) {
+      const outcome = await submitTeamEdit({ client, userId, teamId: team.id, profile, draft, baseline, signal: controller.current.signal });
       if (controller.current.signal.aborted) return;
-      setConflict(isTeamProfileConflict(cause));
-      setError(isTeamProfileConflict(cause) ? '团队档案已被其他成员更新。请重新读取最新档案后再修改。'
-        : describeTeamEditorError(cause, '团队档案尚未确认保存，请重试。'));
+      if (!outcome.ok) {
+        if (outcome.profile) {
+          const partialBase = draftFromTeamProfile(outcome.profile);
+          setProfile(outcome.profile); setBaseline(partialBase); setDraft({ ...partialBase, slug: draft.slug }); onSaved?.(outcome.profile);
+        }
+        setConflict(outcome.stage === 'profile' && isTeamProfileConflict(outcome.error));
+        setError(outcome.stage === 'profile' && isTeamProfileConflict(outcome.error)
+          ? '团队档案已被其他成员更新。请重新读取最新档案后再修改。'
+          : describeTeamEditorError(outcome.error, outcome.stage === 'slug' ? '团队短路径尚未确认保存，请重试。' : '团队档案尚未确认保存，请重试。'));
+        if (outcome.stage === 'slug') setTab('basic');
+        return;
+      }
+      const base = draftFromTeamProfile(outcome.profile);
+      setProfile(outcome.profile); setBaseline(base); setDraft(base);
+      setNotice('团队档案已保存。');
+      onSaved?.(outcome.profile);
     } finally {
       if (!controller.current.signal.aborted) setSaving(false);
     }
@@ -302,7 +311,8 @@ function TeamEditorSession({
               <TabsContent keepMounted value="passphrase" className="mt-0">
                 <p className="team-passphrase-intro">团队合言葉用于正式成员加入团队，在本页单独保存；未保存的输入在切换分页或离开页面后仍会保留。</p>
                 <AccessSettingsEditor client={client} userId={userId} teamId={team.id} eventId={null}
-                  name={profile?.teamName ?? team.name} disabled={saving} draftCache={accessSettingsDraftCache} embedded
+                  name={profile?.teamName ?? team.name} teamSlug={profile?.slug ?? team.slug ?? null}
+                  disabled={saving} draftCache={accessSettingsDraftCache} embedded
                   onBusyChange={setAccessBusy} onDraftChange={handlePassphraseDraft}
                   onSaved={() => { setNotice('团队合言葉已保存。'); onPassphraseSaved?.(); }} />
               </TabsContent>

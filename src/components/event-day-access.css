@@ -131,6 +131,94 @@
   font-variant-numeric: tabular-nums;
 }
 
+.day-invite-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day-role-switcher {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.day-role-switcher-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.day-slot-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--ui-ok-fg);
+  flex-shrink: 0;
+}
+
+.day-access-link {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+  padding: 7px 10px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-family: var(--ui-font-mono);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.day-slot-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.day-slot-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.day-slot-field-head > label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.day-legacy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-radius: var(--ui-r-md);
+  border: 1px dashed var(--ui-border-subtle);
+  background-color: var(--ui-surface-low);
+}
+
+.day-legacy-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.day-legacy-code {
+  font-family: var(--ui-font-mono);
+  font-size: 0.74rem;
+  color: var(--ui-ink-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 .day-access-status {
   display: inline-flex;
   align-items: center;

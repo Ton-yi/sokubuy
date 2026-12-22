@@ -1,4 +1,5 @@
-import { type EventPriorityMode, type DemandPriority, FIVE_TIER_PRIORITIES, THREE_TIER_PRIORITIES, resolveEffectivePortalPriorities, allowedPrioritiesForEventMode, normalizeAllowedPriorities, PRIORITY_SHORT_LABELS } from '../../domain/priority.ts';
+import { type EventPriorityMode, type DemandPriority, FIVE_TIER_PRIORITIES, THREE_TIER_PRIORITIES, resolveEffectivePortalPriorities, allowedPrioritiesForEventMode, normalizeAllowedPriorities } from '../../domain/priority.ts';
+import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 import { Fragment } from 'react';
 import { Sparkles, Check } from 'lucide-react';
 import { type CustomerPortalFieldPolicy, cloneCustomerPortalFieldPolicy, type CustomerPortalAccessMode, type CustomerPortalFieldMode } from '../../lib/customer-portal.ts';
@@ -43,6 +44,7 @@ export function FieldPolicyEditor({
   supportsPriorityControls?: boolean;
 }) {
   const readOnly = accessMode === 'read_only';
+  const priorityDisplay = usePriorityDisplayStyle();
   const priorityOff = eventPriorityMode === 'off';
   const aiState = derivePortalAiEditorState(value);
   const tierSet: readonly DemandPriority[] =
@@ -257,7 +259,7 @@ export function FieldPolicyEditor({
                           title={lockedActive ? '至少保留 1 个可用档位' : undefined}
                           onClick={() => toggleTier(tier)}
                         >
-                          {PRIORITY_SHORT_LABELS[tier]}
+                          {priorityDisplay.resolveLabel(tier, { mode: eventPriorityMode })}
                         </button>
                       );
                     })}

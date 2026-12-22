@@ -1,4 +1,4 @@
-import { decodeEventPriorityMode } from '../../domain/priority.ts';
+import { decodeEventPriorityMode, decodeResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { isCustomerPortalIntakeChildExpiryMode, decodeIntakeDefaults, decodeCustomerIdentity, type CustomerPortalIntakeStatus, type CustomerPortalIntakeVerificationMode, type CustomerPortalIntakeChildExpiryMode } from '../customer-portal-intake-model.ts';
 import type { CustomerPortalProfile, CustomerPortalAccessMode, CustomerPortalChatRoomOption, CustomerPortalChatRoomKind, CustomerPortalLinkSummary, CustomerPortalLinkStatus, CustomerPortalTypedIntakeLinkSummary, CustomerPortalLinksResponse, CustomerPortalEventStatus, CustomerPortalCustomerRow, CustomerPortalAuditEvent, CustomerPortalProfileScopeKind } from './types.ts';
 import { isCustomerPortalProfileScopeKind, isCustomerPortalProfileExpiryMode, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, sameCustomerPortalFieldPolicy } from './field-policy.ts';
@@ -502,6 +502,7 @@ export function decodeLinksResponse(value: unknown, expectedEventId: string): Cu
     eventId: row.eventId,
     eventName: row.eventName,
     eventPriorityMode: decodeEventPriorityMode(row.eventPriorityMode),
+    priorityDisplayStyle: decodeResolvedPriorityDisplayStyle(row.priorityDisplayStyle, message),
     supportsPriorityControls: row.eventPriorityMode !== undefined,
     eventStatus: row.eventStatus as CustomerPortalEventStatus,
     customers,

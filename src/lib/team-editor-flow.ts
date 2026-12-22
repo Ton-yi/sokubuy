@@ -1,3 +1,4 @@
+import { normalizeSlugInput } from './clean-routes.ts';
 import { dualAspectBannerCropsEqual, type DualAspectBannerCrop } from './dual-aspect-crop.ts';
 import type {
   SaveTeamProfileInput, SaveTeamProfileResult, TeamBannerMotif, TeamGalleryDraftItem, TeamPalette, TeamProfile,
@@ -129,6 +130,7 @@ export type TeamGalleryEditorItem = { id: string; caption: string } & (
 export interface TeamEditorDraft {
   name: string;
   displayName: string;
+  slug: string;
   shortCode: string;
   summary: string;
   palette: TeamPalette;
@@ -145,7 +147,7 @@ export interface TeamEditorDraft {
 
 export function emptyTeamEditorDraft(name = '', displayName = ''): TeamEditorDraft {
   return {
-    name, displayName, shortCode: '', summary: '', palette: DEFAULT_TEAM_PALETTE, bannerMotif: DEFAULT_TEAM_MOTIF,
+    name, displayName, slug: '', shortCode: '', summary: '', palette: DEFAULT_TEAM_PALETTE, bannerMotif: DEFAULT_TEAM_MOTIF,
     iconInitial: '', bioMarkdown: '', iconPath: null, iconFile: null, bannerPath: null, bannerFile: null,
     bannerCrop: null, gallery: [],
   };
@@ -153,7 +155,7 @@ export function emptyTeamEditorDraft(name = '', displayName = ''): TeamEditorDra
 
 export function draftFromTeamProfile(profile: TeamProfile): TeamEditorDraft {
   return {
-    name: profile.teamName, displayName: '', shortCode: profile.shortCode, summary: profile.summary,
+    name: profile.teamName, displayName: '', slug: profile.slug ?? '', shortCode: profile.shortCode, summary: profile.summary,
     palette: profile.palette, bannerMotif: profile.bannerMotif, iconInitial: profile.iconInitial,
     bioMarkdown: profile.bioMarkdown, iconPath: profile.iconPath, iconFile: null,
     bannerPath: profile.bannerPath, bannerFile: null, bannerCrop: profile.bannerCrop,
@@ -165,12 +167,20 @@ function gallerySignature(items: readonly TeamGalleryEditorItem[]): string {
   return JSON.stringify(items.map(item => [item.kind === 'remote' ? item.path : item.id, item.caption]));
 }
 
-export function isTeamEditorDraftDirty(draft: TeamEditorDraft, baseline: TeamEditorDraft): boolean {
+export function isTeamSlugDirty(draft: TeamEditorDraft, baseline: TeamEditorDraft): boolean {
+  return normalizeSlugInput(draft.slug) !== normalizeSlugInput(baseline.slug);
+}
+
+export function isTeamProfileFieldsDirty(draft: TeamEditorDraft, baseline: TeamEditorDraft): boolean {
   const keys = ['name', 'displayName', 'shortCode', 'summary', 'palette', 'bannerMotif', 'iconInitial', 'bioMarkdown',
     'iconPath', 'iconFile', 'bannerPath', 'bannerFile'] as const;
   return keys.some(key => draft[key] !== baseline[key]) ||
     !dualAspectBannerCropsEqual(draft.bannerCrop, baseline.bannerCrop) ||
     gallerySignature(draft.gallery) !== gallerySignature(baseline.gallery);
+}
+
+export function isTeamEditorDraftDirty(draft: TeamEditorDraft, baseline: TeamEditorDraft): boolean {
+  return isTeamProfileFieldsDirty(draft, baseline) || isTeamSlugDirty(draft, baseline);
 }
 
 export function toTeamGalleryDraftItems(items: readonly TeamGalleryEditorItem[]): TeamGalleryDraftItem[] {

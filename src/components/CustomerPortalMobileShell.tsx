@@ -13,6 +13,8 @@ import { Button } from '../ui/index.ts';
 import { MobileBottomSheet } from './MobileBottomSheet.tsx';
 import LanguageSwitcher from './LanguageSwitcher.tsx';
 import { portalCompactSummary, portalPriorityShortLabel, usePortalMessages } from '../i18n/portal.ts';
+import { usePriorityDisplayStyle } from '../lib/priority-display-style.ts';
+import './live-field-task-card.css';
 
 function representativeBoothPriority(tasks: readonly ManagedTask[]): { priority: DemandPriority; mixed: boolean } | null {
   const priorities = new Set<DemandPriority>();
@@ -96,18 +98,22 @@ function MobileBoothCard({ booth, priorityMode, activeTaskId, onOpenBooth, onAdd
   booth: MobileBooth; onAdd?: () => void;
 } & Pick<StreamProps, 'priorityMode' | 'activeTaskId' | 'onOpenBooth' | 'renderProduct'>) {
   const { locale, t } = usePortalMessages();
+  const priorityDisplay = usePriorityDisplayStyle();
   const [collapsed, setCollapsed] = useState(false);
   const expanded = !collapsed || booth.tasks.some(task => task.row.taskId === activeTaskId);
   const label = booth.code || t('unmatchedBooth');
   const infoUrl = booth.infoUrl;
   const pill = priorityMode && priorityMode !== 'off' ? representativeBoothPriority(booth.tasks) : null;
-  const pillLabel = pill ? portalPriorityShortLabel(pill.priority, locale) : '';
+  const pillTier = pill ? priorityDisplay.resolveTier(pill.priority, { mode: priorityMode, locale }) : null;
+  const pillLabel = pill
+    ? (priorityDisplay.style.preset === 'standard' ? portalPriorityShortLabel(pill.priority, locale) : pillTier!.label)
+    : '';
   return <article className="portal-mobile-booth">
     <header className="portal-mobile-booth__head">
       <button type="button" className="portal-mobile-booth__title" onClick={() => onOpenBooth(booth.tasks[0]!)}>
         <span><strong className="ui-mono">{label}</strong>{booth.name && <b>{booth.name}</b>}
           {booth.joined && <small title={booth.joinedBoothCodes?.join(' ＋ ')}>{t('joinedBoothTag')}</small>}
-          {pill && <span className="customer-portal__priority" data-priority={pill.priority}
+          {pill && <span className="customer-portal__priority" data-priority={pill.priority} data-tone={pillTier?.tone}
             aria-label={pill.mixed ? t('mobileBoothPriorityMixedAria', { label: pillLabel }) : t('mobileBoothPriorityAria', { label: pillLabel })}>
             {pillLabel}{pill.mixed && <small>{t('mobileBoothPriorityMixed')}</small>}
           </span>}</span>

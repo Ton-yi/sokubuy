@@ -1,5 +1,5 @@
 import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
-import { DEFAULT_EVENT_PRIORITY_MODE, type EventPriorityMode } from '../domain/priority.ts';
+import { DEFAULT_EVENT_PRIORITY_MODE, type EventPriorityMode, type ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadMyAccessSpaces, type MyAccessSpaces } from './access-passphrases.ts';
 import type { TeamProfileSummary } from './team-profile.ts';
@@ -23,9 +23,12 @@ export function initialEventRole(teamRole: TeamRole): EventRole {
 export interface TeamRow extends Partial<TeamProfileSummary> { id: string; name: string; role: TeamRole; membershipKind?: 'member' | 'event_guest' }
 export interface EventRow extends Partial<EventPreferences> {
   priorityMode?: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   id: string;
   team_id: string;
   name: string;
+  slug?: string | null;
+  teamSlug?: string | null;
   status: string;
   storedStatus?: string;
   starts_at: string | null;
@@ -88,9 +91,19 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
     ...team, ...(team.bannerCrop ? { bannerCrop: cloneDualAspectBannerCrop(team.bannerCrop) } : {}),
   }));
   for (const activity of spaces.events) {
-    if (!teams.some(team => team.id === activity.teamId)) teams.push({ id: activity.teamId, name: activity.teamName, role: 'member', membershipKind: 'event_guest' });
+    if (!teams.some(team => team.id === activity.teamId)) {
+      teams.push({
+        id: activity.teamId,
+        name: activity.teamName,
+        ...(activity.teamSlug !== undefined ? { slug: activity.teamSlug } : {}),
+        role: 'member',
+        membershipKind: 'event_guest',
+      });
+    }
   }
   return { teams, events: spaces.events.map(activity => ({ id: activity.id, team_id: activity.teamId, name: activity.name,
+    ...(activity.slug !== undefined ? { slug: activity.slug } : {}),
+    ...(activity.teamSlug !== undefined ? { teamSlug: activity.teamSlug } : {}),
     ...(activity.bannerPath !== undefined ? { bannerPath: activity.bannerPath } : {}),
     ...(activity.bannerCrop !== undefined ? { bannerCrop: activity.bannerCrop ? cloneDualAspectBannerCrop(activity.bannerCrop) : null } : {}),
     ...(activity.officialUrl !== undefined ? { officialUrl: activity.officialUrl } : {}),
@@ -99,7 +112,9 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
     ...(activity.venueNames !== undefined ? { venueNames: [...activity.venueNames] } : {}),
     ...(activity.hallCount !== undefined ? { hallCount: activity.hallCount } : {}),
     ...(activity.taskCount !== undefined ? { taskCount: activity.taskCount } : {}),
-    ...readEventPreferences(activity), priorityMode: activity.priorityMode ?? DEFAULT_EVENT_PRIORITY_MODE, status: activity.status,
+    ...readEventPreferences(activity), priorityMode: activity.priorityMode ?? DEFAULT_EVENT_PRIORITY_MODE,
+    ...(activity.priorityDisplayStyle !== undefined ? { priorityDisplayStyle: activity.priorityDisplayStyle } : {}),
+    status: activity.status,
     ...(activity.storedStatus !== undefined ? { storedStatus: activity.storedStatus } : {}),
     starts_at: activity.startsAt,
     ...(activity.effectiveStartsAt !== undefined ? { effectiveStartsAt: activity.effectiveStartsAt } : {}),

@@ -13,7 +13,8 @@ import {
   RotateCcw,
   Table2,
 } from 'lucide-react';
-import type { EventPriorityMode } from '../../domain/priority.ts';
+import { normalizeResolvedPriorityDisplayStyle, type EventPriorityMode } from '../../domain/priority.ts';
+import { excelPriorityDropdownLabels } from '../../lib/excel/bilingual-dictionary.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import {
   DEFAULT_EXCEL_FILENAME_ORDER,
@@ -416,7 +417,15 @@ export default function ExcelExportDialog({
     onSplitMatrixChange({ ...splitMatrix, byHall: multiHall ? next : 'none' });
   };
 
-  const priorityFiveLabel = locale === 'ja' ? '5档 (必須~任意)' : '5档 (必得~随缘)';
+  const activePriorityStyle = normalizeResolvedPriorityDisplayStyle(context.priorityDisplayStyle);
+  const fiveLabels = excelPriorityDropdownLabels('five_tier', locale, activePriorityStyle);
+  const threeLabels = excelPriorityDropdownLabels('three_tier', locale, activePriorityStyle);
+  const priorityFiveLabel = activePriorityStyle.preset === 'standard'
+    ? (locale === 'ja' ? '5档 (必須~任意)' : '5档 (必得~随缘)')
+    : `5档 (${fiveLabels[0]}~${fiveLabels[fiveLabels.length - 1]})`;
+  const priorityThreeLabel = activePriorityStyle.preset === 'standard'
+    ? '3档 (高/中/低)'
+    : `3档 (${threeLabels.join('/')})`;
   const notes = [
     'v3 四表结构（含汇总公式 · 既有摊位联动 · 键盘技巧）',
     '¥0 = 无料配布 / 留空 = 待补价',
@@ -618,7 +627,7 @@ export default function ExcelExportDialog({
                   >
                     {priorityFiveLabel}
                   </SegmentedControlItem>
-                  <SegmentedControlItem className="excel-io-seg-item" value="three_tier">3档 (高/中/低)</SegmentedControlItem>
+                  <SegmentedControlItem className="excel-io-seg-item" value="three_tier">{priorityThreeLabel}</SegmentedControlItem>
                   <SegmentedControlItem className="excel-io-seg-item" value="off">不导出</SegmentedControlItem>
                 </SegmentedControl>
               </div>

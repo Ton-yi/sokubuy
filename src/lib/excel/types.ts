@@ -1,4 +1,4 @@
-import type { DemandPriority, EventPriorityMode } from '../../domain/priority.ts';
+import type { DemandPriority, EventPriorityMode, ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import type { ManagedTask, TaskManagementScope } from '../task-management.ts';
 import type { TaskEntryCatalog } from '../task-entry.ts';
 import type { ZipReadLimits } from '../zip-container.ts';
@@ -88,6 +88,7 @@ export type ExcelEventContext = {
   assignmentEnabled: boolean;
   requireTaskProducts: boolean;
   priorityMode: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   lockedDays?: readonly (string | null)[];
   baselineRevision?: string;
   /** Public existing booth + product catalog (strictly zero customer names/notes) for Sheet 3 auto-lookup. */
@@ -175,6 +176,7 @@ export type ExcelWorkbookMeta = {
   baselineRevision?: string;
   splitMatrix: ExcelSplitMatrix;
   columns: ExcelColumnOptions;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   dayDates: Record<string, string>;
   hallNames: string[];
   globalNoteCell?: string;

@@ -507,7 +507,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
 
     {manageTarget && <Suspense fallback={null}>
       <ActivityManagementModal open={Boolean(manageTarget)} onOpenChange={next => { if (!next) setManageTargetId(null); }}
-        client={client} userId={userId} teamId={team.id} event={manageTarget}
+        client={client} userId={userId} teamId={team.id} teamSlug={directory?.value.teamSlug ?? team.slug} event={manageTarget}
         bannerUrl={manageTarget.bannerPath ? banners.get(manageTarget.bannerPath) : undefined}
         disabled={disabled || actionBusy} onUpdated={() => { setManageTargetId(null); notifyMutated(); }}
         onBannerChanged={notifyMutated} onDeleted={() => { setManageTargetId(null); notifyMutated(); }}

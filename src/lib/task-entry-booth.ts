@@ -56,6 +56,7 @@ type Layout = {
   numbers: Map<string, number[]>;
   search: string[];
   postings: Map<string, number[]>;
+  bigrams: Map<string, number[]>;
   width: number;
   prefixes: string;
 };
@@ -75,6 +76,15 @@ function addPosition(map: Map<string, number[]>, key: string, pos: number) {
   const bucket = map.get(key);
   if (bucket) bucket.push(pos);
   else map.set(key, [pos]);
+}
+
+function addUniquePosition(map: Map<string, number[]>, key: string, pos: number) {
+  const bucket = map.get(key);
+  if (bucket) {
+    if (bucket[bucket.length - 1] !== pos) bucket.push(pos);
+  } else {
+    map.set(key, [pos]);
+  }
 }
 
 function prefixRanges(set: Set<string>) {
@@ -121,13 +131,21 @@ function createHallIndex(booths: readonly TaskEntryBooth[], layout: Layout, dyna
     suggestions(code: string) {
       const compact = code.replace('-', '');
       let candidates: number[] | undefined;
-      for (const ch of compact) {
-        const bucket = layout.postings.get(ch);
-        if (!bucket) { candidates = []; break; }
-        if (!candidates || bucket.length < candidates.length) candidates = bucket;
+      if (compact.length >= 2) {
+        for (let i = 0; i <= compact.length - 2; i += 1) {
+          const bucket = layout.bigrams.get(compact.slice(i, i + 2));
+          if (!bucket) { candidates = []; break; }
+          if (!candidates || bucket.length < candidates.length) candidates = bucket;
+        }
+      } else {
+        for (const ch of compact) {
+          const bucket = layout.postings.get(ch);
+          if (!bucket) { candidates = []; break; }
+          if (!candidates || bucket.length < candidates.length) candidates = bucket;
+        }
       }
       if (!candidates || (compact.length === 1 && candidates.length === booths.length)) return booths;
-      const hits = compact.length === 1 ? candidates : candidates.filter(pos => layout.search[pos].includes(compact));
+      const hits = compact.length <= 2 ? candidates : candidates.filter(pos => layout.search[pos].includes(compact));
       const needle = code.toLowerCase();
       const extra: number[] = [];
       for (const [pos, name] of dynamic.names) {
@@ -142,7 +160,7 @@ export function hallBoothIndex(booths: readonly TaskEntryBooth[]): HallBoothInde
   const cached = hallIndexes.get(booths);
   if (cached) return cached;
   const layout: Layout = { positions: new Map(), codes: new Map(), numbers: new Map(),
-    search: [], postings: new Map(), width: Infinity, prefixes: '' };
+    search: [], postings: new Map(), bigrams: new Map(), width: Infinity, prefixes: '' };
   const dynamic: DynamicKeys = { names: new Map(), joinedIds: new Map(), joinedCodes: new Map() };
   const prefixes = new Set<string>();
   booths.forEach((booth, pos) => {
@@ -152,7 +170,10 @@ export function hallBoothIndex(booths: readonly TaskEntryBooth[]): HallBoothInde
     addPosition(layout.numbers, booth.prefix + ':' + booth.number, pos);
     const compact = code.replace('-', '');
     layout.search.push(compact);
-    for (const ch of new Set(compact)) addPosition(layout.postings, ch, pos);
+    for (let i = 0; i < compact.length; i += 1) {
+      addUniquePosition(layout.postings, compact[i], pos);
+      if (i + 1 < compact.length) addUniquePosition(layout.bigrams, compact.slice(i, i + 2), pos);
+    }
     const digits = singleCode.exec(code)?.[2];
     if (digits) layout.width = Math.min(layout.width, digits.length);
     if (booth.prefix) prefixes.add(booth.prefix);

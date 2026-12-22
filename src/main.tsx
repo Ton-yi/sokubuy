@@ -6,6 +6,7 @@ import { discardOtherFieldMediaActors } from './lib/field-media-cache.ts';
 import { syncFieldImageByteActor } from './lib/field-image-bytes.ts';
 import { syncFieldPushActor } from './lib/field-notifications.ts';
 import { initAppearance } from './lib/appearance.ts';
+import { captureInitialCleanRoute } from './lib/clean-routes.ts';
 import { initLocale } from './i18n/index.ts';
 import { installChunkLoadRecovery } from './lib/chunk-load-recovery.ts';
 import './styles/ui-foundation.css';
@@ -13,6 +14,9 @@ import './styles/ui-foundation.css';
 initAppearance();
 initLocale();
 installChunkLoadRecovery();
+// Synchronously capture and scrub `/join/...` credentials BEFORE any Supabase client is created so
+// `detectSessionInUrl` never confuses an invitation `?code=` with an OAuth PKCE callback on `/`.
+const initialCleanRoute = captureInitialCleanRoute();
 
 const gestureListener: AddEventListenerOptions = { capture: true, passive: false };
 const preventPageZoom = (event: Event) => event.preventDefault();
@@ -23,7 +27,7 @@ document.addEventListener('wheel', event => {
   if (event.ctrlKey) preventPageZoom(event);
 }, gestureListener);
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><App initialCleanRoute={initialCleanRoute} /></React.StrictMode>);
 
 if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => {

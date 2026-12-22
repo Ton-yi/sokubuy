@@ -1,7 +1,9 @@
 import {
   decodeEventPriorityMode,
+  decodeResolvedPriorityDisplayStyle,
   type DemandPriority,
   type EventPriorityMode,
+  type ResolvedPriorityDisplayStyle,
 } from '../domain/priority.ts';
 
 export type CustomerPortalIntakeVerificationMode = 'none' | 'passcode' | 'qa';
@@ -78,6 +80,7 @@ export type CustomerPortalIntakeSnapshot = {
   eventName: string;
   eventStatus: 'draft' | 'prepared' | 'active' | 'settling' | 'closed' | 'archived';
   eventPriorityMode: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   available: boolean;
   unavailableReason: CustomerPortalIntakeUnavailableReason | null;
   canRecoverExisting: boolean;
@@ -485,6 +488,7 @@ export function decodeIntakeSnapshot(value: unknown): CustomerPortalIntakeSnapsh
     eventName: showEventName ? row.eventName : '',
     eventStatus: status,
     eventPriorityMode: decodeEventPriorityMode(row.eventPriorityMode),
+    priorityDisplayStyle: decodeResolvedPriorityDisplayStyle(row.priorityDisplayStyle, message),
     available: row.available,
     unavailableReason: reason as CustomerPortalIntakeUnavailableReason | null,
     canRecoverExisting: row.canRecoverExisting,

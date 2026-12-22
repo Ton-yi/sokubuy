@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { FilterX, Search, X } from 'lucide-react';
-import { PRIORITY_LABELS, isDemandPriority, type DemandPriority } from '../../domain/priority.ts';
+import { isDemandPriority, resolvePriorityLabel, type DemandPriority, type ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../../lib/booth-product-catalog.ts';
 import { loadEventDayRoster } from '../../lib/event-day-access.ts';
 import { withFieldRequestDeadline } from '../../lib/field-operations.ts';
@@ -61,10 +61,11 @@ type Options = {
   review: TaskManagementReview | null;
   viewport: ReturnType<typeof resolveTaskManagementViewport>;
   isMobile: boolean;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
 };
 
 export function useTaskListFilters({
-  externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile
+  externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile, priorityDisplayStyle
 }: Options) {
   const { client, teamId, eventId, userId } = scope;
   const [query, setQuery] = useState('');
@@ -213,11 +214,11 @@ export function useTaskListFilters({
     }
     return order.map(priority => ({
       value: priority,
-      label: PRIORITY_LABELS[priority],
+      label: resolvePriorityLabel(priority, { mode: priorityMode, style: priorityDisplayStyle, variant: 'label' }),
       count: counts.get(priority) ?? 0,
       tone: priority,
     }));
-  }, [priorityMode, tasks, priorities]);
+  }, [priorityMode, priorityDisplayStyle, tasks, priorities]);
   const terms = useMemo(() => taskSearchTerms(query), [query]);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: day && day !== noDay ? day : null },
     terms.join(' '), authorized && page === 'tasks');

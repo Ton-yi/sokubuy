@@ -1,5 +1,13 @@
 import { DOUJIN_GLOSSARY_BY_KEY } from '../../i18n/glossary.ts';
-import type { DemandPriority, EventPriorityMode } from '../../domain/priority.ts';
+import {
+  FIVE_TIER_PRIORITIES,
+  normalizeResolvedPriorityDisplayStyle,
+  resolvePriorityDisplayTier,
+  THREE_TIER_PRIORITIES,
+  type DemandPriority,
+  type EventPriorityMode,
+  type ResolvedPriorityDisplayStyle,
+} from '../../domain/priority.ts';
 import type {
   ExcelAudience,
   ExcelColumnKey,
@@ -115,8 +123,25 @@ export function getExcelColumnHint(
     audience: ExcelAudience;
     requireTaskProducts: boolean;
     priorityMode: EventPriorityMode;
+    priorityDisplayStyle?: ResolvedPriorityDisplayStyle | null;
   },
 ): string {
+  const priorityStyle = normalizeResolvedPriorityDisplayStyle(flags.priorityDisplayStyle);
+  const priorityHint = (): string => {
+    if (priorityStyle.preset === 'standard') {
+      if (locale === 'ja') {
+        return flags.priorityMode === 'five_tier' ? '必須〜任意（空欄=中）' : '高・中・低（空欄=中）';
+      }
+      return flags.priorityMode === 'five_tier' ? '必得〜随缘（留空=中）' : '高/中/低（留空=中）';
+    }
+    const labels = excelPriorityDropdownLabels(flags.priorityMode, locale, priorityStyle);
+    const normalLabel = formatExcelPriority('normal', locale, { mode: flags.priorityMode, style: priorityStyle });
+    if (labels.length === 0) return '';
+    if (locale === 'ja') {
+      return `${labels.join('・')}（空欄=${normalLabel}）`;
+    }
+    return `${labels.join('/')}（留空=${normalLabel}）`;
+  };
   if (locale === 'ja') {
     switch (key) {
       case 'customerName': return '既存選択または新規入力';
@@ -129,7 +154,7 @@ export function getExcelColumnHint(
       case 'referencePrice': return '0=無料 / 空欄=価格未定';
       case 'quantity': return '正の整数（空欄=1）';
       case 'maxPrice': return '任意の上限予算';
-      case 'priority': return flags.priorityMode === 'five_tier' ? '必須〜任意（空欄=中）' : '高・中・低（空欄=中）';
+      case 'priority': return priorityHint();
       case 'orderNote': return flags.audience === 'customer' ? 'セル内改行は Alt+Enter' : '生成時は常時出力';
       case 'boothNote': return 'スタッフ間共有メモ';
     }
@@ -145,7 +170,7 @@ export function getExcelColumnHint(
     case 'referencePrice': return '0=无料 / 留空=待补价';
     case 'quantity': return '正整数，留空默认 1';
     case 'maxPrice': return '选填预算上限';
-    case 'priority': return flags.priorityMode === 'five_tier' ? '必得〜随缘（留空=中）' : '高/中/低（留空=中）';
+    case 'priority': return priorityHint();
     case 'orderNote': return flags.audience === 'customer' ? '格内换行按 Alt+Enter' : '生成模板强制保留此列';
     case 'boothNote': return '仅内部成员跑摊可见';
   }
@@ -297,22 +322,105 @@ const PRIORITY_PARSE_MAP: ReadonlyMap<string, DemandPriority> = (() => {
   return map;
 })();
 
-export function formatExcelPriority(priority: DemandPriority, locale: ExcelLocale): string {
-  return EXCEL_PRIORITY_LABELS[locale][priority] ?? EXCEL_PRIORITY_LABELS[locale].normal;
+export function formatExcelPriority(
+  priority: DemandPriority,
+  locale: ExcelLocale,
+  options?: {
+    mode?: EventPriorityMode;
+    style?: ResolvedPriorityDisplayStyle | null;
+  },
+): string {
+  if (options?.mode === 'off') return '';
+  const normalized = normalizeResolvedPriorityDisplayStyle(options?.style);
+  if (normalized.preset === 'standard') {
+    return EXCEL_PRIORITY_LABELS[locale][priority] ?? EXCEL_PRIORITY_LABELS[locale].normal;
+  }
+  return resolvePriorityDisplayTier(priority, options?.mode ?? 'three_tier', normalized, locale).label;
 }
 
-export function parseExcelPriority(raw: string): DemandPriority | null {
+function matchPriorityAgainstStyle(
+  key: string,
+  style: ResolvedPriorityDisplayStyle | null | undefined,
+  mode: EventPriorityMode,
+): DemandPriority | null {
+  const normalized = normalizeResolvedPriorityDisplayStyle(style);
+  if (normalized.preset === 'standard') return null;
+  const effectiveMode: EventPriorityMode = mode === 'off' ? 'three_tier' : mode;
+  const orderedTiers: readonly DemandPriority[] = effectiveMode === 'five_tier'
+    ? FIVE_TIER_PRIORITIES
+    : [...THREE_TIER_PRIORITIES, 'must', 'casual'];
+  let matched: DemandPriority | null = null;
+  for (const tier of orderedTiers) {
+    const label = resolvePriorityDisplayTier(tier, effectiveMode, normalized, 'zh-CN')
+      .label
+      .normalize('NFKC')
+      .trim()
+      .toLowerCase();
+    if (label && label === key) {
+      // Ambiguous collision across multiple tiers in the same style: refuse to guess silently.
+      if (matched !== null) return null;
+      matched = tier;
+    }
+  }
+  return matched;
+}
+
+export function parseExcelPriority(
+  raw: string,
+  options?: {
+    mode?: EventPriorityMode;
+    style?: ResolvedPriorityDisplayStyle | null;
+    workbookMode?: EventPriorityMode;
+    workbookStyle?: ResolvedPriorityDisplayStyle | null;
+  },
+): DemandPriority | null {
   const key = raw.normalize('NFKC').trim().toLowerCase();
   if (!key) return null;
-  return PRIORITY_PARSE_MAP.get(key) ?? null;
+  if (options?.workbookStyle) {
+    const normalizedWorkbook = normalizeResolvedPriorityDisplayStyle(options.workbookStyle);
+    if (normalizedWorkbook.preset === 'standard') {
+      // Honor explicit standard workbook metadata before current event custom overrides.
+      const fromWorkbookStandard = PRIORITY_PARSE_MAP.get(key);
+      if (fromWorkbookStandard) return fromWorkbookStandard;
+    } else {
+      const fromWorkbook = matchPriorityAgainstStyle(
+        key,
+        normalizedWorkbook,
+        options.workbookMode ?? options.mode ?? 'three_tier',
+      );
+      if (fromWorkbook) return fromWorkbook;
+    }
+  }
+  if (options?.style) {
+    const fromEvent = matchPriorityAgainstStyle(
+      key,
+      options.style,
+      options.mode ?? 'three_tier',
+    );
+    if (fromEvent) return fromEvent;
+  }
+  const fromStandard = PRIORITY_PARSE_MAP.get(key);
+  if (fromStandard) return fromStandard;
+  // Also recognize star notation as a generic fallback when importing across presets.
+  const starFallback = matchPriorityAgainstStyle(
+    key,
+    { preset: 'stars', styleId: null, styleName: null, tiers: null },
+    options?.mode ?? 'five_tier',
+  );
+  if (starFallback) return starFallback;
+  return null;
 }
 
-export function excelPriorityDropdownLabels(mode: EventPriorityMode, locale: ExcelLocale): string[] {
+export function excelPriorityDropdownLabels(
+  mode: EventPriorityMode,
+  locale: ExcelLocale,
+  style?: ResolvedPriorityDisplayStyle | null,
+): string[] {
   if (mode === 'off') return [];
   const keys: readonly DemandPriority[] = mode === 'five_tier'
-    ? ['must', 'high', 'normal', 'low', 'casual']
-    : ['high', 'normal', 'low'];
-  return keys.map(k => formatExcelPriority(k, locale));
+    ? FIVE_TIER_PRIORITIES
+    : THREE_TIER_PRIORITIES;
+  return keys.map(k => formatExcelPriority(k, locale, { mode, style }));
 }
 
 export type ExcelWorkbookCopy = {

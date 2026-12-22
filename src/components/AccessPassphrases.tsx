@@ -33,7 +33,7 @@ export interface TeamEventAccessPanelProps {
 }
 
 function hasCachedDraft(props: SettingsEditorProps & { eventId: string }) {
-  try { return Boolean(props.draftCache.read(props.userId, props.teamId, props.eventId)); } catch { return false; }
+  try { return Boolean(props.draftCache.hasScopeDrafts(props.userId, props.teamId, props.eventId)); } catch { return false; }
 }
 
 export function ActivityPassphraseSettings(props: SettingsEditorProps & { eventId: string }) {
@@ -125,7 +125,7 @@ export function TeamEventAccessPanel({ client, userId, teamId, disabled = false,
     {error && <p className="access-error" role="alert">{error}</p>}
     {!loading && !spaces && <Button variant="secondary" scene="crisp" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}>重新读取参与清单</Button>}
     {selectedTeam?.canManage && <div className="access-settings"><h3><ShieldCheck size={17} aria-hidden="true" />当前选择的加入设置</h3><div className="access-settings-grid">
-      <AccessSettingsEditor key={`team:${userId}:${selectedTeam.id}:${settingsRefresh}`} client={client} userId={userId} teamId={selectedTeam.id} eventId={null} name={selectedTeam.name} disabled={disabled || joinBusy} draftCache={draftCache} onBusyChange={onTeamBusy} onDraftChange={onTeamDraft} onSaved={() => setReload(value => value + 1)} />
+      <AccessSettingsEditor key={`team:${userId}:${selectedTeam.id}:${settingsRefresh}`} client={client} userId={userId} teamId={selectedTeam.id} eventId={null} name={selectedTeam.name} teamSlug={selectedTeam.slug ?? null} disabled={disabled || joinBusy} draftCache={draftCache} onBusyChange={onTeamBusy} onDraftChange={onTeamDraft} onSaved={() => setReload(value => value + 1)} />
     </div></div>}
   </section>;
 }

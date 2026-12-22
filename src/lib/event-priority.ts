@@ -3,6 +3,8 @@ import { isEventPriorityMode, type EventPriorityMode } from '../domain/priority.
 import { mapRequestBearer } from './map-request-auth.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 
+export { updateEventPriorityDisplayStyle } from './priority-display-style.ts';
+
 export async function updateEventPriorityMode(client: SupabaseClient, scope: { teamId: string; eventId: string; userId: string },
   priorityMode: EventPriorityMode, signal: AbortSignal, initOperationId?: string) {
   const { teamId, eventId, userId } = scope;

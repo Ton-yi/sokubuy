@@ -1,4 +1,5 @@
-import type { EventPriorityMode } from '../domain/priority.ts';
+import type { EventPriorityMode, ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
+import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Eye, EyeOff, Link2, ListTodo, MoreHorizontal, Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
 import { createCustomerPortalLink, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError, loadCustomerPortalLinks, portalEventKindLabel, revokeCustomerPortalLink, summarizePortalFieldPolicy, type CustomerPortalCustomerRow, type CustomerPortalLinkSummary, type CustomerPortalLinksResponse, summarizePortalChatPermissions, type CustomerPortalProfile, type CustomerPortalTypedIntakeLinkSummary } from '../lib/customer-portal.ts';
@@ -24,6 +25,7 @@ export type { PortalListRow } from './customer-portal-links/model.ts';
 
 export type CustomerPortalLinksPageProps = {
   eventPriorityMode?: EventPriorityMode;
+  eventPriorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   scope: TaskManagementScope;
   eventName: string;
   eventStatus?: string;
@@ -48,6 +50,7 @@ export default function CustomerPortalLinksPage({
   eventName,
   eventStatus,
   eventPriorityMode = 'three_tier',
+  eventPriorityDisplayStyle,
   onOpenTasks,
   onOpenReconciliation,
 }: CustomerPortalLinksPageProps) {
@@ -545,6 +548,7 @@ export default function CustomerPortalLinksPage({
   }
 
   return (
+    <PriorityDisplayStyleProvider mode={eventPriorityMode} style={data?.priorityDisplayStyle ?? eventPriorityDisplayStyle}>
     <section
       data-ui-root=""
       data-ui-scene="crisp"
@@ -1330,5 +1334,6 @@ export default function CustomerPortalLinksPage({
       )}
 
     </section>
+    </PriorityDisplayStyleProvider>
   );
 }
