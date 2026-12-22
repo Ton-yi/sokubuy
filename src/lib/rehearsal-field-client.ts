@@ -3592,9 +3592,7 @@ export function createRehearsalSupabaseClient(options?: {
               seenTaskIds.add(tid);
               item.taskId = tid;
             }
-            const existingCustomerTask = state.tasks.find(t => t.customerName.trim() === trimmedName);
             const customerId = (typeof entry.customerId === 'string' && entry.customerId)
-              || existingCustomerTask?.customerId
               || generateUuid();
             normalizedCustomers.push({
               demandId,
@@ -3610,11 +3608,9 @@ export function createRehearsalSupabaseClient(options?: {
           }
           const items = command.items!.length ? command.items! : [{ taskId: generateUuid(), name: '', quantity: 1,
             referenceUnitPriceMinor: null, maxUnitPriceMinor: null, images: [], orderNote: command.orderNote }];
-          const trimmedName = (command.customerName ?? '').trim() || '临时客户';
-          const existingCustomerTask = state.tasks.find(t => t.customerName.trim() === trimmedName);
           normalizedCustomers = [{
             demandId: opId || generateUuid(),
-            customerId: command.customerId || existingCustomerTask?.customerId || generateUuid(),
+            customerId: command.customerId || generateUuid(),
             customerName: command.customerName || '临时客户',
             priority: command.priority ?? 'normal',
             items,
@@ -3678,7 +3674,6 @@ export function createRehearsalSupabaseClient(options?: {
               ...shared,
               boothIsMapped: true,
               sourceType: 'manual',
-              customerId: entry.customerId,
               customerDemandId: entry.demandId,
               customerRef: 'REHEARSAL-' + (entry.customerName.trim() || '临时客户'),
               customerName: entry.customerName,

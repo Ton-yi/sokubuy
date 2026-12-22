@@ -90,12 +90,12 @@ test('team members page renders accessible cards and page shortcuts that point a
 
     const manager = renderToStaticMarkup(createElement(TeamMembersPageHeader, { teamLabel: '团队', teamName: '測試', canManage: true }));
     assert.match(manager, /測試 · 正式成员与合言葉/);
-    assert.deepEqual([...manager.matchAll(/class="team-page-guide-link"[^>]*>.*?<\/svg>([^<]+)</g)].map(match => match[1]), ['成员名册', '路线权限', '团队合言葉']);
+    assert.deepEqual([...manager.matchAll(/class="team-page-guide-link"[^>]*>.*?<\/svg>([^<]+)</g)].map(match => match[1]), ['成员名册', '路线权限', '常用客户名', '团队合言葉']);
     const reader = renderToStaticMarkup(createElement(TeamMembersPageHeader, { teamLabel: '团队', teamName: '測試', canManage: false }));
     assert.doesNotMatch(reader, /team-page-guide/, 'a single roster card needs no shortcuts');
 
     const header = read('src/components/TeamMembersPageHeader.tsx');
-    for (const [section, file] of [['team-roster', 'TeamMembers.tsx'], ['team-route-permissions', 'TeamRoutePermissions.tsx'], ['team-access-passphrases', 'AccessPassphrases.tsx']]) {
+    for (const [section, file] of [['team-roster', 'TeamMembers.tsx'], ['team-route-permissions', 'TeamRoutePermissions.tsx'], ['team-customer-presets', 'TeamCustomerPresetsManager.tsx'], ['team-access-passphrases', 'AccessPassphrases.tsx']]) {
       assert.match(header, new RegExp(`id: '${section}'`));
       assert.match(read(`src/components/${file}`), new RegExp(`id="${section}"`), `${file} owns #${section}`);
     }
