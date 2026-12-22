@@ -142,6 +142,9 @@ function blankProductRow(): FieldTempProductRow {
   };
 }
 
+const DEFAULT_PERSISTED_CUSTOMER = '现场追加';
+const DEFAULT_PERSISTED_CUSTOMER_KEY = customerNameKey(DEFAULT_PERSISTED_CUSTOMER);
+
 export default function FieldTemporaryOrder({
   client,
   teamId,
@@ -197,7 +200,7 @@ export default function FieldTemporaryOrder({
 }) {
   const { t } = useFieldDeepMessages();
   const defaultCustomerLabel = t('tempDefaultCustomer');
-  const defaultCustomerKey = customerNameKey(defaultCustomerLabel);
+  const defaultCustomerKey = DEFAULT_PERSISTED_CUSTOMER_KEY;
   const formId = useId();
   // Every existing joined booth is selectable through FieldTempBoothPicker, so the AI match no longer gates options.
   const [, setAiMatchedJoinedId] = useState<string | null>(null);
@@ -270,9 +273,9 @@ export default function FieldTemporaryOrder({
     existingCustomers: customerCandidates ?? [],
     taskCounts: customerTaskCounts ?? EMPTY_TASK_COUNTS,
     lastSelected: lastSelectedCustomer,
-    defaultLabel: defaultCustomerLabel,
+    defaultLabel: DEFAULT_PERSISTED_CUSTOMER,
     max: 5,
-  }), [customerCandidates, customerTaskCounts, lastSelectedCustomer, defaultCustomerLabel]);
+  }), [customerCandidates, customerTaskCounts, lastSelectedCustomer]);
   const customerKey = customerNameKey(customer);
 
   function setCapOpen(itemId: string, open: boolean) {
@@ -543,7 +546,7 @@ export default function FieldTemporaryOrder({
     setUploading(true);
     setError('');
     const physicalBoothId = Array.from(joinedBooths.values()).find(joined => joined.id === currentBoothId)?.halves[0].id ?? currentBoothId;
-    const customerName = customer.trim() || defaultCustomerLabel;
+    const customerName = customer.trim() || DEFAULT_PERSISTED_CUSTOMER;
     const noteText = note.trim();
     let latestRevision: string | undefined;
     let savedInThisRun = 0;
@@ -1061,7 +1064,7 @@ export default function FieldTemporaryOrder({
                 }}
               >
                 {selected && <Check size={14} aria-hidden="true" />}
-                <span>{name}</span>
+                <span>{isDefault ? defaultCustomerLabel : name}</span>
               </button>;
             })}
           </div>

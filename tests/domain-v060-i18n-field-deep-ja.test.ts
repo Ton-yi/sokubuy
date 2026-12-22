@@ -238,6 +238,14 @@ test('FieldSettingsExtraSubpages, FieldSettingsTeammatePresenceSubpage, FieldSet
   }
 });
 
+test('FieldTemporaryOrder keeps persisted default customer identity locale-independent while translating display label', () => {
+  const src = readSource('src/components/FieldTemporaryOrder.tsx');
+  assert.match(src, /const DEFAULT_PERSISTED_CUSTOMER = '现场追加';/);
+  assert.match(src, /const customerName = customer\.trim\(\) \|\| DEFAULT_PERSISTED_CUSTOMER;/);
+  assert.match(src, /isDefault \? defaultCustomerLabel : name/);
+  assert.doesNotMatch(src, /const customerName = customer\.trim\(\) \|\| defaultCustomerLabel;/);
+});
+
 test('FieldDeferral, FieldMarkPanel, FieldBoothDetailSections, LiveFieldTaskCard, and FieldEventMenu localize and preserve raw user data verbatim', async () => {
   const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
   const { default: FieldDeferral } = await server.ssrLoadModule('/src/components/FieldDeferral.tsx') as
@@ -401,6 +409,14 @@ test('FieldDeferral, FieldMarkPanel, FieldBoothDetailSections, LiveFieldTaskCard
   }
 });
 
+test('FieldTemporaryOrder keeps persisted default customer identity locale-independent while translating display label', () => {
+  const src = readSource('src/components/FieldTemporaryOrder.tsx');
+  assert.match(src, /const DEFAULT_PERSISTED_CUSTOMER = '现场追加';/);
+  assert.match(src, /const customerName = customer\.trim\(\) \|\| DEFAULT_PERSISTED_CUSTOMER;/);
+  assert.match(src, /isDefault \? defaultCustomerLabel : name/);
+  assert.doesNotMatch(src, /const customerName = customer\.trim\(\) \|\| defaultCustomerLabel;/);
+});
+
 test('Image Viewer v2, Chat Composer, MentionToast, and FieldRouteArrowSettings localize cleanly in zh-CN and ja', async () => {
   const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
   const { default: ViewerChrome } = await server.ssrLoadModule('/src/components/image-viewer/ViewerChrome.tsx') as
@@ -489,4 +505,12 @@ test('Image Viewer v2, Chat Composer, MentionToast, and FieldRouteArrowSettings 
   } finally {
     i18n.setLocale('zh-CN');
   }
+});
+
+test('FieldTemporaryOrder keeps persisted default customer identity locale-independent while translating display label', () => {
+  const src = readSource('src/components/FieldTemporaryOrder.tsx');
+  assert.match(src, /const DEFAULT_PERSISTED_CUSTOMER = '现场追加';/);
+  assert.match(src, /const customerName = customer\.trim\(\) \|\| DEFAULT_PERSISTED_CUSTOMER;/);
+  assert.match(src, /isDefault \? defaultCustomerLabel : name/);
+  assert.doesNotMatch(src, /const customerName = customer\.trim\(\) \|\| defaultCustomerLabel;/);
 });

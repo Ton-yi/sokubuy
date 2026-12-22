@@ -100,7 +100,7 @@ export const fieldDeepRoomsJa: Record<keyof FieldDeepRoomsMessages, string> = {
   roomMgrRefreshAria: 'チャットルーム一覧を更新',
   roomMgrCloseAria: 'チャットルーム管理を閉じる',
   /* --------------------------------------------------- FieldTemporaryOrder */
-  tempDefaultCustomer: '現地追加',
+  tempDefaultCustomer: '現場追加',
   tempMaxImagesError: '頒布物画像は1点につき10枚までです。',
   tempAddImgError: '頒布物画像を追加できませんでした。',
   tempAiOtherLocation: '別の日付またはホール',
