@@ -685,12 +685,33 @@ test('v0.6.0 Rehearsal Sync #6: baseline seeds ¥0 freebie and pure booth-only t
   const expenseLine = expenseReport.lines.find(l => Boolean(l.boothExpenseId));
   assert.ok(expenseLine, 'Reconciliation report must emit a boothExpenseId line for booth expenses');
   assert.equal(expenseLine.actualMinor, 500n);
+  const totalBeforeCorrection = afterExpenseSnap.knownTotalMinor!;
   await saveReconciliation({ client: sandbox.client, ...scope }, {
-    type: 'confirm',
+    type: 'propose',
     taskId: expenseLine.taskId!,
     purchaseId: expenseLine.purchaseId!,
     reviewRevision: expenseLine.reviewRevision,
+    quantity: 1,
+    unitPriceMinor: 800,
+    resultStatus: 'purchased',
+    note: '改记抽选券与特典',
+    cancelled: false,
   }, randomUUID(), signal);
+  const proposedReport = await loadReconciliation(sandbox.client, sandbox.teamId, sandbox.eventId, REHEARSAL_DAY_1, signal, sandbox.userId);
+  const proposedLine = proposedReport.lines.find(l => l.boothExpenseId === expenseLine.boothExpenseId)!;
+  await saveReconciliation({ client: sandbox.client, ...scope }, {
+    type: 'confirm',
+    taskId: proposedLine.taskId!,
+    purchaseId: proposedLine.purchaseId!,
+    reviewRevision: proposedLine.reviewRevision,
+  }, randomUUID(), signal);
+  const afterCorrectionSnap = await loadFieldOperations(sandbox.client, sandbox.teamId, sandbox.eventId, signal, sandbox.userId);
+  assert.equal(afterCorrectionSnap.boothExpenses![0]!.amountMinor, 800);
+  const correctedState = afterCorrectionSnap.tasks.find(s => s.taskId === productlessTask.taskId)!;
+  assert.equal(correctedState.boothPurchase?.amountMinor, 800);
+  assert.equal(correctedState.boothPurchase?.boothExpenseMinor, 800);
+  assert.equal(correctedState.boothPurchase?.note, '改记抽选券与特典');
+  assert.equal(afterCorrectionSnap.knownTotalMinor, totalBeforeCorrection + 300);
 });
 
 test('v0.6.0 Rehearsal Sync #7: #fixture private rehearsal and #149 customer presets + multi-customer batch remain 100% intact', async () => {

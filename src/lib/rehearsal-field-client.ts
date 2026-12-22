@@ -3280,8 +3280,16 @@ export function createRehearsalSupabaseClient(options?: {
         if (expense) {
           if (command.type === 'confirm') {
             if (prev?.proposal) {
-              expense.amountMinor = prev.proposal.amountMinor !== null ? Number(prev.proposal.amountMinor) : null;
+              const correctedAmount = prev.proposal.amountMinor !== null ? Number(prev.proposal.amountMinor) : null;
+              expense.amountMinor = correctedAmount;
               expense.note = prev.proposal.note;
+              for (const taskState of state.taskStates) {
+                if (taskState.boothPurchase?.id === expense.receiptId) {
+                  taskState.boothPurchase.amountMinor = correctedAmount;
+                  taskState.boothPurchase.boothExpenseMinor = correctedAmount;
+                  taskState.boothPurchase.note = prev.proposal.note;
+                }
+              }
             }
             state.reconciliation[command.taskId] = {
               recorderId: meta.userId,

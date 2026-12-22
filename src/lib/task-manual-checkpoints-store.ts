@@ -9,21 +9,51 @@ import type { TaskManualCheckpoint } from './task-manual-checkpoints.ts';
 export const TASK_CHECKPOINTS_DB_NAME = 'sokubuy-task-manual-checkpoints';
 
 export type CheckpointScopeKey = {
+  userId: string;
   teamId: string;
   eventId: string;
 };
 
 export interface TaskCheckpointStore {
   list(scope: CheckpointScopeKey): Promise<TaskManualCheckpoint[]>;
-  save(checkpoint: TaskManualCheckpoint): Promise<TaskManualCheckpoint>;
+  save(scope: CheckpointScopeKey, checkpoint: TaskManualCheckpoint): Promise<TaskManualCheckpoint>;
   remove(scope: CheckpointScopeKey, checkpointId: string): Promise<boolean>;
 }
 
+type StoredTaskCheckpoint = TaskManualCheckpoint & {
+  ownerUserId: string;
+};
+
 function cloneCheckpoint(checkpoint: TaskManualCheckpoint): TaskManualCheckpoint {
   return {
-    ...checkpoint,
+    format: checkpoint.format,
+    checkpointId: checkpoint.checkpointId,
+    teamId: checkpoint.teamId,
+    eventId: checkpoint.eventId,
+    createdAt: checkpoint.createdAt,
+    createdBy: checkpoint.createdBy,
+    note: checkpoint.note,
+    taskCount: checkpoint.taskCount,
     tasks: checkpoint.tasks.map(task => ({ ...task })),
   };
+}
+
+function toStoredRecord(scope: CheckpointScopeKey, checkpoint: TaskManualCheckpoint): StoredTaskCheckpoint {
+  return {
+    ...cloneCheckpoint(checkpoint),
+    teamId: scope.teamId,
+    eventId: scope.eventId,
+    ownerUserId: scope.userId,
+  };
+}
+
+function matchesScope(record: StoredTaskCheckpoint | undefined, scope: CheckpointScopeKey): record is StoredTaskCheckpoint {
+  return Boolean(
+    record
+    && record.ownerUserId === scope.userId
+    && record.teamId === scope.teamId
+    && record.eventId === scope.eventId,
+  );
 }
 
 function sortCheckpointsNewestFirst(items: TaskManualCheckpoint[]): TaskManualCheckpoint[] {
@@ -36,25 +66,25 @@ function sortCheckpointsNewestFirst(items: TaskManualCheckpoint[]): TaskManualCh
 }
 
 export function createMemoryTaskCheckpointStore(): TaskCheckpointStore {
-  const records = new Map<string, TaskManualCheckpoint>();
+  const records = new Map<string, StoredTaskCheckpoint>();
   return {
     async list(scope) {
       const matched: TaskManualCheckpoint[] = [];
       for (const item of records.values()) {
-        if (item.teamId === scope.teamId && item.eventId === scope.eventId) {
+        if (matchesScope(item, scope)) {
           matched.push(cloneCheckpoint(item));
         }
       }
       return sortCheckpointsNewestFirst(matched);
     },
-    async save(checkpoint) {
-      const copy = cloneCheckpoint(checkpoint);
-      records.set(copy.checkpointId, copy);
-      return cloneCheckpoint(copy);
+    async save(scope, checkpoint) {
+      const stored = toStoredRecord(scope, checkpoint);
+      records.set(stored.checkpointId, stored);
+      return cloneCheckpoint(stored);
     },
     async remove(scope, checkpointId) {
       const existing = records.get(checkpointId);
-      if (!existing || existing.teamId !== scope.teamId || existing.eventId !== scope.eventId) {
+      if (!matchesScope(existing, scope)) {
         return false;
       }
       return records.delete(checkpointId);
@@ -64,19 +94,19 @@ export function createMemoryTaskCheckpointStore(): TaskCheckpointStore {
 
 export function createDexieTaskCheckpointStore(dbName = TASK_CHECKPOINTS_DB_NAME): TaskCheckpointStore {
   const fallback = createMemoryTaskCheckpointStore();
-  let table: Table<TaskManualCheckpoint, string> | undefined;
+  let table: Table<StoredTaskCheckpoint, string> | undefined;
 
   async function withTable<T>(
-    run: (store: Table<TaskManualCheckpoint, string>) => Promise<T>,
+    run: (store: Table<StoredTaskCheckpoint, string>) => Promise<T>,
     onFallback: () => Promise<T>,
   ): Promise<T> {
     if (typeof globalThis.indexedDB === 'undefined') return onFallback();
     if (!table) {
       const db = new Dexie(dbName);
       db.version(1).stores({
-        checkpoints: 'checkpointId, [teamId+eventId], [teamId+eventId+createdAt], createdAt',
+        checkpoints: 'checkpointId, [ownerUserId+teamId+eventId], [ownerUserId+teamId+eventId+createdAt], createdAt',
       });
-      table = db.table<TaskManualCheckpoint, string>('checkpoints');
+      table = db.table<StoredTaskCheckpoint, string>('checkpoints');
     }
     return run(table);
   }
@@ -86,29 +116,29 @@ export function createDexieTaskCheckpointStore(dbName = TASK_CHECKPOINTS_DB_NAME
       return withTable(
         async store => {
           const rows = await store
-            .where('[teamId+eventId]')
-            .equals([scope.teamId, scope.eventId])
+            .where('[ownerUserId+teamId+eventId]')
+            .equals([scope.userId, scope.teamId, scope.eventId])
             .toArray();
-          return sortCheckpointsNewestFirst(rows.map(cloneCheckpoint));
+          return sortCheckpointsNewestFirst(rows.filter(row => matchesScope(row, scope)).map(cloneCheckpoint));
         },
         () => fallback.list(scope),
       );
     },
-    save(checkpoint) {
-      const copy = cloneCheckpoint(checkpoint);
+    save(scope, checkpoint) {
+      const stored = toStoredRecord(scope, checkpoint);
       return withTable(
         async store => {
-          await store.put(copy);
-          return cloneCheckpoint(copy);
+          await store.put(stored);
+          return cloneCheckpoint(stored);
         },
-        () => fallback.save(copy),
+        () => fallback.save(scope, checkpoint),
       );
     },
     remove(scope, checkpointId) {
       return withTable(
         async store => {
           const existing = await store.get(checkpointId);
-          if (!existing || existing.teamId !== scope.teamId || existing.eventId !== scope.eventId) {
+          if (!matchesScope(existing, scope)) {
             return false;
           }
           await store.delete(checkpointId);
@@ -126,8 +156,8 @@ export function listLocalTaskCheckpoints(scope: CheckpointScopeKey): Promise<Tas
   return defaultTaskCheckpointStore.list(scope);
 }
 
-export function saveLocalTaskCheckpoint(checkpoint: TaskManualCheckpoint): Promise<TaskManualCheckpoint> {
-  return defaultTaskCheckpointStore.save(checkpoint);
+export function saveLocalTaskCheckpoint(scope: CheckpointScopeKey, checkpoint: TaskManualCheckpoint): Promise<TaskManualCheckpoint> {
+  return defaultTaskCheckpointStore.save(scope, checkpoint);
 }
 
 export function deleteLocalTaskCheckpoint(scope: CheckpointScopeKey, checkpointId: string): Promise<boolean> {

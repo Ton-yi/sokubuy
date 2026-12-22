@@ -67,6 +67,7 @@ function CheckpointsContent({
   importedRef.current = imported;
   const noteInputId = useId();
   const effectiveCanManage = canManage ?? liveCanManage;
+  const permissionKnown = canManage !== undefined || readAt !== null;
 
   const readLive = useCallback(async (signal: AbortSignal) => {
     readSequence.current += 1;
@@ -112,9 +113,16 @@ function CheckpointsContent({
   }, [readLive, refresh, refreshKey]);
 
   useEffect(() => {
+    if (!permissionKnown) return;
+    if (!effectiveCanManage) {
+      listSequence.current += 1;
+      setCheckpoints([]);
+      setSelectedId(id => (id === IMPORTED_SELECTION ? id : null));
+      return;
+    }
     let current = true;
     const seq = ++listSequence.current;
-    void store.list({ teamId, eventId })
+    void store.list({ userId, teamId, eventId })
       .then(rows => {
         if (!current || seq !== listSequence.current) return;
         setCheckpoints(rows);
@@ -125,7 +133,7 @@ function CheckpointsContent({
         if (current && seq === listSequence.current) setActionError('本机检查点暂时无法读取，请刷新重试。');
       });
     return () => { current = false; };
-  }, [store, teamId, eventId, refresh, refreshKey]);
+  }, [store, userId, teamId, eventId, permissionKnown, effectiveCanManage, refresh, refreshKey]);
 
   useEffect(() => () => saveController.current?.abort(), []);
 
@@ -145,7 +153,10 @@ function CheckpointsContent({
       // Read again so the snapshot holds the tasks as of now, not as of the last refresh.
       const live = await readLive(controller.signal);
       if (!(canManage ?? live.manager)) throw new Error('当前账号没有保存检查点的权限。');
-      const saved = await store.save(createTaskCheckpoint({ teamId, eventId, createdBy: userId, note, tasks: live.tasks }));
+      const saved = await store.save(
+        { userId, teamId, eventId },
+        createTaskCheckpoint({ teamId, eventId, createdBy: userId, note, tasks: live.tasks }),
+      );
       if (controller.signal.aborted) return;
       listSequence.current += 1;
       setCheckpoints(rows => [saved, ...rows.filter(row => row.checkpointId !== saved.checkpointId)]);
@@ -164,7 +175,7 @@ function CheckpointsContent({
     clearMessages();
     setDeletingId(checkpointId);
     try {
-      const removed = await store.remove({ teamId, eventId }, checkpointId);
+      const removed = await store.remove({ userId, teamId, eventId }, checkpointId);
       setConfirmingId(null);
       if (!removed) {
         setActionError('未找到该本机检查点，可能已被删除。');

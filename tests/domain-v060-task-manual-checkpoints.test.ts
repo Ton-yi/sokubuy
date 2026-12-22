@@ -408,29 +408,33 @@ test('local checkpoint store isolates checkpoints strictly by (teamId, eventId) 
     tasks: [makeSnapshot('b1')],
   });
 
-  await store.save(cpA1);
-  await store.save(cpA2);
-  await store.save(cpB1);
+  await store.save({ userId: 'u1', teamId: 'team-1', eventId: 'event-a' }, cpA1);
+  await store.save({ userId: 'u1', teamId: 'team-1', eventId: 'event-a' }, cpA2);
+  await store.save({ userId: 'u1', teamId: 'team-1', eventId: 'event-b' }, cpB1);
 
-  const listA = await store.list({ teamId: 'team-1', eventId: 'event-a' });
-  const listB = await store.list({ teamId: 'team-1', eventId: 'event-b' });
-  const listOtherTeam = await store.list({ teamId: 'team-2', eventId: 'event-a' });
+  const listA = await store.list({ userId: 'u1', teamId: 'team-1', eventId: 'event-a' });
+  const listB = await store.list({ userId: 'u1', teamId: 'team-1', eventId: 'event-b' });
+  const listOtherTeam = await store.list({ userId: 'u1', teamId: 'team-2', eventId: 'event-a' });
+  const listOtherUser = await store.list({ userId: 'u2', teamId: 'team-1', eventId: 'event-a' });
 
-  // Newest first and strictly scoped
+  // Newest first and strictly scoped by (userId, teamId, eventId)
   assert.deepEqual(listA.map(c => c.checkpointId), ['cp-a2', 'cp-a1']);
   assert.deepEqual(listB.map(c => c.checkpointId), ['cp-b1']);
   assert.deepEqual(listOtherTeam, []);
+  assert.deepEqual(listOtherUser, [], 'Different account on same browser must not read prior account checkpoints');
 
-  // Cross-event delete must be ignored
-  const wrongDelete = await store.remove({ teamId: 'team-1', eventId: 'event-b' }, 'cp-a1');
+  // Cross-event and cross-account delete must be ignored
+  const wrongDelete = await store.remove({ userId: 'u1', teamId: 'team-1', eventId: 'event-b' }, 'cp-a1');
   assert.equal(wrongDelete, false);
-  assert.equal((await store.list({ teamId: 'team-1', eventId: 'event-a' })).length, 2);
+  const wrongUserDelete = await store.remove({ userId: 'u2', teamId: 'team-1', eventId: 'event-a' }, 'cp-a1');
+  assert.equal(wrongUserDelete, false);
+  assert.equal((await store.list({ userId: 'u1', teamId: 'team-1', eventId: 'event-a' })).length, 2);
 
-  // Scoped delete removes only target checkpoint in matching event
-  const okDelete = await store.remove({ teamId: 'team-1', eventId: 'event-a' }, 'cp-a1');
+  // Scoped delete removes only target checkpoint in matching account + event
+  const okDelete = await store.remove({ userId: 'u1', teamId: 'team-1', eventId: 'event-a' }, 'cp-a1');
   assert.equal(okDelete, true);
-  assert.deepEqual((await store.list({ teamId: 'team-1', eventId: 'event-a' })).map(c => c.checkpointId), ['cp-a2']);
-  assert.deepEqual((await store.list({ teamId: 'team-1', eventId: 'event-b' })).map(c => c.checkpointId), ['cp-b1']);
+  assert.deepEqual((await store.list({ userId: 'u1', teamId: 'team-1', eventId: 'event-a' })).map(c => c.checkpointId), ['cp-a2']);
+  assert.deepEqual((await store.list({ userId: 'u1', teamId: 'team-1', eventId: 'event-b' })).map(c => c.checkpointId), ['cp-b1']);
 });
 
 test('SSR red-line guard: TaskManualCheckpoints renders zero rollback/overwrite controls and respects canManage; FieldTaskActivityLog hides tabs when taskId is set', async () => {
