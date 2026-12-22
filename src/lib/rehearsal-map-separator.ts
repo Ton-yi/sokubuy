@@ -59,4 +59,5 @@ export function updateRehearsalBoothLabels(state: RehearsalPersistedState & { re
     allocation.boothCode = receiptLabels.get(allocation.id) ?? allocation.boothCode;
   }
   for (const item of state.unallocatedItems) item.boothCode = receiptLabels.get(item.receiptId) ?? item.boothCode;
+  for (const expense of state.boothExpenses ?? []) expense.boothCode = receiptLabels.get(expense.receiptId) ?? expense.boothCode;
 }

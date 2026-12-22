@@ -34,6 +34,8 @@ import type { FieldTaskComment } from './field-task-comments.ts';
 import { taskBoothMetadata, type SparseTaskEntryCatalog, type TaskEntryCatalog, type TaskEntryJoinedBooth } from './task-entry.ts';
 import { formatJoinedBoothCode } from './task-entry-booth.ts';
 import { rehearsalHallWithFormat, updateRehearsalBoothLabels } from './rehearsal-map-separator.ts';
+import { refreshStaleRehearsalPresence } from './rehearsal-v060-presence.ts';
+import { handleRehearsalPriorityRpc, resolveRehearsalPriorityDisplayStyle } from './rehearsal-v060-priority-rpc.ts';
 import type { PrivateRehearsal } from './private-rehearsal.ts';
 import {
   createInitialRehearsalState,
@@ -286,6 +288,7 @@ function hydratePersistedState(
   raw: string | null,
   createBaseline: () => RehearsalPersistedState,
   refreshCatalogImages = false,
+  meta?: Pick<RehearsalDatasetMeta, 'userId' | 'eventDays'>,
 ): { state: RehearsalPersistedState; raw: string | null } {
   if (raw) {
     try {
@@ -324,22 +327,29 @@ function hydratePersistedState(
             archivedAt: room.archivedAt ?? null,
           }))
           : baseline.chatRooms;
-        return {
-          raw,
-          state: {
-            ...baseline,
-            ...parsed,
-            tasks,
-            chatRooms: normalizedChatRooms,
-            watermarks: { ...baseline.watermarks, ...(parsed.watermarks ?? {}) },
-            receiptMeta: { ...baseline.receiptMeta, ...(parsed.receiptMeta ?? {}) },
-            presenceByDay,
-            markCommands: parsed.markCommands ?? baseline.markCommands,
-            quickPresets: parsed.quickPresets ?? baseline.quickPresets,
-            appliedOps: parsed.appliedOps ?? {},
-            storageFiles: parsed.storageFiles ?? {},
-          },
+        const merged: RehearsalPersistedState = {
+          ...baseline,
+          ...parsed,
+          tasks,
+          chatRooms: normalizedChatRooms,
+          watermarks: { ...baseline.watermarks, ...(parsed.watermarks ?? {}) },
+          receiptMeta: { ...baseline.receiptMeta, ...(parsed.receiptMeta ?? {}) },
+          boothExpenses: Array.isArray(parsed.boothExpenses) ? parsed.boothExpenses : baseline.boothExpenses ?? [],
+          priorityMode: parsed.priorityMode ?? baseline.priorityMode,
+          priorityDisplayStyle: parsed.priorityDisplayStyle ?? baseline.priorityDisplayStyle,
+          teamPriorityDisplayStyles: Array.isArray(parsed.teamPriorityDisplayStyles)
+            ? parsed.teamPriorityDisplayStyles
+            : baseline.teamPriorityDisplayStyles,
+          presenceByDay,
+          markCommands: parsed.markCommands ?? baseline.markCommands,
+          quickPresets: parsed.quickPresets ?? baseline.quickPresets,
+          appliedOps: parsed.appliedOps ?? {},
+          storageFiles: parsed.storageFiles ?? {},
         };
+        const hydrated = !refreshCatalogImages && meta
+          ? refreshStaleRehearsalPresence(merged, baseline, meta)
+          : merged;
+        return { raw, state: hydrated };
       }
     } catch {
       // Corrupt JSON falls back cleanly to initial seed.
@@ -568,7 +578,7 @@ export function createRehearsalSupabaseClient(options?: {
   }
 
   const refreshCatalogImages = Boolean(privateDataset);
-  const initialHydrated = hydratePersistedState(safeReadRaw(), createInitial, refreshCatalogImages);
+  const initialHydrated = hydratePersistedState(safeReadRaw(), createInitial, refreshCatalogImages, meta);
   // The real catalog keeps booth metadata after the last demand is removed.
   type RetainedBooth = ReturnType<typeof taskBoothMetadata> & {
     id: string; code: string; boothIds?: [string, string]; boothCodes?: [string, string];
@@ -603,7 +613,7 @@ export function createRehearsalSupabaseClient(options?: {
   function syncFromStorage() {
     const currentRaw = safeReadRaw();
     if (currentRaw === loadedStorageRaw) return;
-    const hydrated = hydratePersistedState(currentRaw, createInitial, refreshCatalogImages);
+    const hydrated = hydratePersistedState(currentRaw, createInitial, refreshCatalogImages, meta);
     state = hydrated.state;
     loadedStorageRaw = hydrated.raw;
     refreshMapViews();
@@ -717,7 +727,7 @@ export function createRehearsalSupabaseClient(options?: {
           seenReceipts.add(taskState.boothPurchase.id);
           if (taskState.boothPurchase.amountMinor !== null) {
             knownTotal += taskState.boothPurchase.amountMinor;
-          } else if (taskState.boothPurchase.outcome !== 'unavailable') {
+          } else if (taskState.boothPurchase.outcome !== 'unavailable' || taskState.boothPurchase.boothExpenseMinor !== undefined) {
             pendingPriceCount++;
             allPriced = false;
           }
@@ -732,11 +742,24 @@ export function createRehearsalSupabaseClient(options?: {
       }
     }
 
+    const boothExpenses = (state.boothExpenses ?? []).map(exp => {
+      if (!seenReceipts.has(exp.receiptId)) {
+        seenReceipts.add(exp.receiptId);
+        if (exp.amountMinor !== null) knownTotal += exp.amountMinor;
+        else {
+          pendingPriceCount++;
+          allPriced = false;
+        }
+      }
+      return { receiptId: exp.receiptId, eventDay: exp.eventDay, amountMinor: exp.amountMinor };
+    });
+
     return {
-      priorityMode: 'five_tier',
+      priorityMode: state.priorityMode ?? 'five_tier',
+      priorityDisplayStyle: resolveRehearsalPriorityDisplayStyle(state),
       ...readEventPreferences(state.eventPreferences ?? {}),
       tasks: clone(state.taskStates),
-      boothExpenses: [],
+      boothExpenses,
       unallocatedItems: clone(state.unallocatedItems),
       revision: String(state.revision),
       startsAt: state.startsAt,
@@ -918,6 +941,55 @@ export function createRehearsalSupabaseClient(options?: {
         reconciledAt: null,
         reviewRevision: null,
         proposal: null,
+      });
+    }
+
+    const targetExpenses = eventDay
+      ? (state.boothExpenses ?? []).filter(e => (e.eventDay ?? null) === eventDay)
+      : (state.boothExpenses ?? []);
+    for (const expense of targetExpenses) {
+      const rec = state.reconciliation[expense.receiptId];
+      const buyerName = rosterById.get(expense.buyerId)?.displayName ?? '小林';
+      const effectiveAmount = rec?.recorderId && !rec.proposal && expense.amountMinor !== null
+        ? expense.amountMinor
+        : expense.amountMinor;
+      const actualMinor = effectiveAmount !== null ? String(effectiveAmount) : null;
+      lines.push({
+        boothExpenseId: expense.receiptId,
+        originalReceiptAmountMinor: expense.amountMinor,
+        requestId: expense.receiptId,
+        taskId: expense.receiptId,
+        boothId: expense.boothId,
+        boothCode: expense.boothCode,
+        boothName: expense.boothName ?? null,
+        boothInfoUrl: null,
+        eventDay: expense.eventDay ?? null,
+        dayNumber: expense.eventDay ? Math.max(1, meta.eventDays.indexOf(expense.eventDay) + 1) : 1,
+        venueName: expense.venueName,
+        hallName: expense.hallName,
+        itemName: '摊位费用',
+        unitLabel: '笔',
+        quantityRequested: 0,
+        referencePriceMinor: 0,
+        plannedMinor: '0',
+        correctionMinor: actualMinor,
+        actualMinor,
+        quantity: 1,
+        unitPriceMinor: effectiveAmount,
+        resultStatus: 'purchased',
+        note: expense.note || null,
+        customerName: null,
+        customerRef: null,
+        customerSource: null,
+        purchaseId: expense.receiptId,
+        buyerId: expense.buyerId,
+        buyerName,
+        boughtAt: expense.boughtAt,
+        recorderId: rec?.recorderId ?? null,
+        recorderName: rec?.recorderName ?? null,
+        reconciledAt: rec?.reconciledAt ?? null,
+        reviewRevision: rec?.reviewRevision ?? null,
+        proposal: rec?.proposal ?? null,
       });
     }
 
@@ -1289,9 +1361,64 @@ export function createRehearsalSupabaseClient(options?: {
     });
   }
 
+  function orderedHallsList(): Hall[] {
+    const seen = new Set<string>();
+    const list: Hall[] = [];
+    for (const row of meta.maps) {
+      const h = hallByMapId.get(row.id);
+      if (!h || seen.has(h.mapId)) continue;
+      seen.add(h.mapId);
+      list.push(h);
+    }
+    for (const h of meta.halls) {
+      if (!seen.has(h.mapId)) {
+        seen.add(h.mapId);
+        list.push(h);
+      }
+    }
+    return list;
+  }
+
+  function orderedUniqueVenueOptions(): { id: string; name: string }[] {
+    const map = new Map<string, { id: string; name: string }>();
+    for (const h of orderedHallsList()) {
+      if (!map.has(h.venueId)) map.set(h.venueId, { id: h.venueId, name: h.venueName });
+    }
+    return [...map.values()];
+  }
+
+  function orderedEventHallOptions(): FieldChatEventHallOption[] {
+    const hallOptionMap = new Map<string, FieldChatEventHallOption>();
+    for (const h of orderedHallsList()) {
+      const existing = hallOptionMap.get(h.hallId);
+      if (existing) {
+        if (!existing.eventDays.includes(h.eventDay)) existing.eventDays.push(h.eventDay);
+      } else {
+        hallOptionMap.set(h.hallId, {
+          id: h.hallId,
+          name: h.hallName,
+          venueId: h.venueId,
+          venueName: h.venueName,
+          eventDays: [h.eventDay],
+        });
+      }
+    }
+    for (const option of hallOptionMap.values()) option.eventDays.sort();
+    return [...hallOptionMap.values()];
+  }
+
   function handleRpc(name: string, rawArgs?: Record<string, unknown>): QueryResult {
     syncFromStorage();
     const args = rawArgs ?? {};
+    const priorityResult = handleRehearsalPriorityRpc(name, args, {
+      meta,
+      state,
+      clone,
+      generateUuid,
+      bumpFieldData,
+      persist,
+    });
+    if (priorityResult) return priorityResult;
     const boothOp = args.p_operation_id ? 'booth:' + args.p_operation_id : '';
     if (['task_entry_add', 'task_booth_edit', 'task_booth_edit_with_order_images'].includes(name)) {
       const command = args.p_command as { boothId?: string; syncBoothToEventDays?: string[] } | undefined;
@@ -1879,7 +2006,11 @@ export function createRehearsalSupabaseClient(options?: {
         if (replacedReceiptIds.size) {
           state.allocations = state.allocations.filter(a => !replacedReceiptIds.has(a.id));
           state.unallocatedItems = state.unallocatedItems.filter(item => !replacedReceiptIds.has(item.receiptId));
+          state.boothExpenses = (state.boothExpenses ?? []).filter(exp => !replacedReceiptIds.has(exp.receiptId));
         }
+
+        const qtySum = record.products.reduce((sum, prod) => sum + prod.quantity, 0);
+        const hasBoothExpense = record.amountSource === 'manual' && qtySum === 0 && record.amountMinor !== 0;
 
         state.receiptMeta[receiptId] = { buyerId: meta.userId, boughtAt: now };
 
@@ -1959,6 +2090,7 @@ export function createRehearsalSupabaseClient(options?: {
             amountMinor: record.amountMinor,
             note: record.note,
             amountSource: record.amountSource ?? 'products',
+            ...(hasBoothExpense ? { boothExpenseMinor: record.amountMinor } : {}),
             products: clone(summaryProducts),
             pendingAllocation,
             memberPendingAllocation: memberPending,
@@ -1995,6 +2127,22 @@ export function createRehearsalSupabaseClient(options?: {
             const existing = state.boothPurchaseImages[task.taskId] ?? [];
             state.boothPurchaseImages[task.taskId] = [...new Set([...existing, ...record.imagePaths])];
           }
+        }
+
+        if (hasBoothExpense && lineTasks[0]) {
+          (state.boothExpenses ??= []).push({
+            receiptId,
+            eventDay: lineTasks[0].eventDay ?? null,
+            boothId: lineTasks[0].eventBoothId,
+            boothCode: lineTasks[0].boothCode,
+            boothName: lineTasks[0].boothName ?? null,
+            venueName: lineTasks[0].venueName,
+            hallName: lineTasks[0].hallName,
+            amountMinor: record.amountMinor,
+            note: record.note,
+            buyerId: meta.userId,
+            boughtAt: now,
+          });
         }
 
         if (pendingAllocation && lineTasks[0]) {
@@ -2173,7 +2321,7 @@ export function createRehearsalSupabaseClient(options?: {
           .filter(r => !r.archivedAt && (r.kind === 'main' || (r.kind === 'custom' && r.eventDay === null) || r.eventDay === eventDay))
           .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
         const hallMap = new Map<string, { id: string; name: string; venueId: string; venueName: string }>();
-        for (const h of meta.halls) {
+        for (const h of orderedHallsList()) {
           if (eventDay !== null && h.eventDay !== eventDay) continue;
           if (!hallMap.has(h.hallId)) {
             hallMap.set(h.hallId, { id: h.hallId, name: h.hallName, venueId: h.venueId, venueName: h.venueName });
@@ -2182,7 +2330,7 @@ export function createRehearsalSupabaseClient(options?: {
         return {
           data: {
             rooms: clone(rooms),
-            venueOptions: [{ id: meta.venueId, name: meta.venueName }],
+            venueOptions: orderedUniqueVenueOptions(),
             hallOptions: [...hallMap.values()],
             canManage: true,
           },
@@ -2192,22 +2340,6 @@ export function createRehearsalSupabaseClient(options?: {
 
       case 'list_event_field_chat_rooms': {
         const includeArchived = args.p_include_archived === true;
-        const hallOptionMap = new Map<string, FieldChatEventHallOption>();
-        for (const h of meta.halls) {
-          const existing = hallOptionMap.get(h.hallId);
-          if (existing) {
-            if (!existing.eventDays.includes(h.eventDay)) existing.eventDays.push(h.eventDay);
-          } else {
-            hallOptionMap.set(h.hallId, {
-              id: h.hallId,
-              name: h.hallName,
-              venueId: h.venueId,
-              venueName: h.venueName,
-              eventDays: [h.eventDay],
-            });
-          }
-        }
-        for (const option of hallOptionMap.values()) option.eventDays.sort();
         const messageCounts = new Map<string, number>();
         for (const msg of state.chatMessages) {
           if (msg.roomId) messageCounts.set(msg.roomId, (messageCounts.get(msg.roomId) ?? 0) + 1);
@@ -2226,7 +2358,7 @@ export function createRehearsalSupabaseClient(options?: {
             eventId: meta.eventId,
             canManage: true,
             eventDays: [...meta.eventDays],
-            hallOptions: [...hallOptionMap.values()],
+            hallOptions: orderedEventHallOptions(),
             rooms,
           },
           error: null,
@@ -2279,6 +2411,7 @@ export function createRehearsalSupabaseClient(options?: {
           label: customName ?? defaultLabel,
           sortOrder: nextOrder,
           archivedAt: null,
+          updatedAt: new Date().toISOString(),
         };
         state.chatRooms.push(created);
         persist();
@@ -2378,15 +2511,6 @@ export function createRehearsalSupabaseClient(options?: {
           if (target) target.sortOrder = idx;
         });
         persist();
-        const hallOptionMap = new Map<string, FieldChatEventHallOption>();
-        for (const h of meta.halls) {
-          const existing = hallOptionMap.get(h.hallId);
-          if (existing) {
-            if (!existing.eventDays.includes(h.eventDay)) existing.eventDays.push(h.eventDay);
-          } else {
-            hallOptionMap.set(h.hallId, { id: h.hallId, name: h.hallName, venueId: h.venueId, venueName: h.venueName, eventDays: [h.eventDay] });
-          }
-        }
         const messageCounts = new Map<string, number>();
         for (const msg of state.chatMessages) {
           if (msg.roomId) messageCounts.set(msg.roomId, (messageCounts.get(msg.roomId) ?? 0) + 1);
@@ -2401,7 +2525,7 @@ export function createRehearsalSupabaseClient(options?: {
             eventId: meta.eventId,
             canManage: true,
             eventDays: [...meta.eventDays],
-            hallOptions: [...hallOptionMap.values()],
+            hallOptions: orderedEventHallOptions(),
             rooms: activeSorted,
           },
           error: null,
@@ -2496,7 +2620,7 @@ export function createRehearsalSupabaseClient(options?: {
               ...target,
               id: generateUuid(),
               sequence: markSeq,
-              eventDay: room?.eventDay ?? meta.eventDays[0] ?? null,
+              eventDay: hallByMapId.get(target.mapId)?.eventDay ?? room?.eventDay ?? meta.eventDays[0] ?? null,
               actorId: meta.userId,
               actorName: selfMember.displayName,
               roomId,
@@ -2532,7 +2656,7 @@ export function createRehearsalSupabaseClient(options?: {
 
       case 'list_field_chat_room_halls': {
         return {
-          data: meta.halls.map(h => ({ id: h.hallId, name: h.hallName, venueName: h.venueName })),
+          data: orderedEventHallOptions().map(h => ({ id: h.id, name: h.name, venueName: h.venueName })),
           error: null,
         };
       }
@@ -2669,7 +2793,7 @@ export function createRehearsalSupabaseClient(options?: {
         return {
           data: {
             members: meta.roster.map(m => ({ userId: m.userId, displayName: m.displayName })),
-            halls: meta.halls.map(h => ({ id: h.hallId, name: h.hallName, venueName: h.venueName })),
+            halls: orderedEventHallOptions().map(h => ({ id: h.id, name: h.name, venueName: h.venueName })),
           },
           error: null,
         };
@@ -3147,15 +3271,53 @@ export function createRehearsalSupabaseClient(options?: {
       case 'field_reconciliation_command': {
         const command = args.p_command as ReconciliationCommand | undefined;
         if (!command) return { data: null, error: { code: '22023', message: 'Missing reconciliation command.' } };
+        const now = new Date().toISOString();
+        const prev = state.reconciliation[command.taskId];
+        const nextRev = nextRevisionString(prev?.reviewRevision ?? '0');
+
+        const expense = (state.boothExpenses ?? []).find(e => e.receiptId === command.taskId);
+        if (expense) {
+          if (command.type === 'confirm') {
+            if (prev?.proposal) {
+              expense.amountMinor = prev.proposal.amountMinor !== null ? Number(prev.proposal.amountMinor) : null;
+              expense.note = prev.proposal.note;
+            }
+            state.reconciliation[command.taskId] = {
+              recorderId: meta.userId,
+              recorderName: selfMember.displayName,
+              reconciledAt: now,
+              reviewRevision: nextRev,
+              proposal: null,
+            };
+          } else if (command.type === 'propose') {
+            const amountMinor = command.unitPriceMinor !== null ? String(command.unitPriceMinor) : null;
+            state.reconciliation[command.taskId] = {
+              recorderId: prev?.recorderId ?? null,
+              recorderName: prev?.recorderName ?? null,
+              reconciledAt: prev?.reconciledAt ?? null,
+              reviewRevision: nextRev,
+              proposal: {
+                quantity: 1,
+                unitPriceMinor: command.unitPriceMinor,
+                amountMinor,
+                resultStatus: 'purchased',
+                note: command.note,
+                actorName: selfMember.displayName,
+                proposedAt: now,
+              },
+            };
+          }
+          bumpFieldData('field_reconciliation');
+          persist();
+          return { data: { revision: String(state.revision) }, error: null };
+        }
+
         const ts = state.taskStates.find(s => s.taskId === command.taskId);
         const task = state.tasks.find(t => t.taskId === command.taskId);
         if (!ts || !task) return { data: null, error: { code: '22023', message: 'Task not found.' } };
-        const now = new Date().toISOString();
-        const prev = state.reconciliation[command.taskId];
         if (!ts.purchase || (ts.boothPurchase?.memberPendingAllocation ?? ts.boothPurchase?.pendingAllocation)) {
           return { data: null, error: { code: '23514', message: 'Allocate the purchase before reconciliation.' } };
         }
-        const nextRev = nextRevisionString(prev?.reviewRevision ?? '0');
 
         if (command.type === 'confirm') {
           if (prev?.proposal && ts.purchase) {

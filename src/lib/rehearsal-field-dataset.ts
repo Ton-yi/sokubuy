@@ -1,6 +1,24 @@
 import type { EventPreferences } from './event-preferences.ts';
 import { createEventMapSnapshot, publishTemplate } from '../domain/booths.ts';
+import {
+  DEFAULT_PRIORITY_DISPLAY_STYLE,
+  type EventPriorityMode,
+  type ResolvedPriorityDisplayStyle,
+  type TeamPriorityDisplayStyle,
+} from '../domain/priority.ts';
 import type { BoothCell, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
+import {
+  buildV060ExtraChatRoomsAndMessages,
+  buildV060ExtraTasksAndStates,
+  buildV060SigningDeferral,
+} from './rehearsal-v060-content-fixtures.ts';
+import {
+  buildSouthAnnexHall,
+  buildV060SeededPriorityStyles,
+  REHEARSAL_V060_EXTRA_ROSTER,
+  REHEARSAL_V060_IDS,
+} from './rehearsal-v060-fixtures.ts';
+import { buildFreshTeammatePresence, REHEARSAL_V060_SEED_VERSION } from './rehearsal-v060-presence.ts';
 import type { CloudDemandTask, FieldDemandImage } from './cloud-demand.ts';
 import type { EventDayHours } from './event-calendar.ts';
 import type { EventMapLocation, EventMapRow } from './event-maps.ts';
@@ -80,8 +98,26 @@ export type RehearsalStoredFile = {
   createdAt: string;
 };
 
+export type RehearsalBoothExpense = {
+  receiptId: string;
+  eventDay: string | null;
+  boothId: string;
+  boothCode: string;
+  boothName?: string | null;
+  venueName: string;
+  hallName: string;
+  amountMinor: number | null;
+  note: string;
+  buyerId: string;
+  boughtAt: string;
+};
+
 export type RehearsalPersistedState = {
+  seedFeaturesVersion?: number;
   eventPreferences?: EventPreferences;
+  priorityMode?: EventPriorityMode;
+  priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
+  teamPriorityDisplayStyles?: TeamPriorityDisplayStyle[];
   mapSeparatorVersionIds?: Record<string, string>;
   venueOrder?: string[];
   hallOrderByVenue?: Record<string, string[]>;
@@ -104,6 +140,7 @@ export type RehearsalPersistedState = {
   taskStates: FieldTaskState[];
   allocations: BoothPurchaseAllocation[];
   receiptMeta: Record<string, { buyerId: string; boughtAt: string }>;
+  boothExpenses?: RehearsalBoothExpense[];
   unallocatedItems: RehearsalUnallocatedItem[];
   boothPurchaseImages: Record<string, string[]>;
   chatRooms: FieldChatRoom[];
@@ -209,6 +246,7 @@ export const REHEARSAL_IDS = {
   receiptPartialS05: makeUuid(7201, 5),
   joinedEastA01ab: makeUuid(8901, 1),
   joinedWestW0304: makeUuid(8901, 2),
+  ...REHEARSAL_V060_IDS,
 } as const;
 
 export const REHEARSAL_EVENT_NAME = '冬コミ C109 · 本机演练';
@@ -530,7 +568,16 @@ function secondDayHall(source: RehearsalHallDefinition): RehearsalHallDefinition
 export function createRehearsalDatasetMeta(): RehearsalDatasetMeta {
   const east = buildEastHall();
   const west = buildWestHall();
-  const halls = [east, west, secondDayHall(east)];
+  const south = buildSouthAnnexHall({
+    teamId: REHEARSAL_IDS.teamId,
+    eventId: REHEARSAL_IDS.eventId,
+    eventName: REHEARSAL_EVENT_NAME,
+    eventDay: REHEARSAL_DAY_1,
+    seedCreatedAt: SEED_CREATED_AT,
+    createFloorplanSvg,
+    assignUnitUuids,
+  });
+  const halls = [east, west, south, secondDayHall(east)];
   const roster: RehearsalRosterMember[] = [
     {
       userId: REHEARSAL_IDS.userSelf,
@@ -572,6 +619,7 @@ export function createRehearsalDatasetMeta(): RehearsalDatasetMeta {
       online: false,
       mainChatGranted: false,
     },
+    ...REHEARSAL_V060_EXTRA_ROSTER,
   ];
   const eventDays = [REHEARSAL_DAY_1, REHEARSAL_DAY_2];
   const eventDayHours: EventDayHours[] = [
@@ -603,7 +651,8 @@ function img(url: string, alt: string): FieldDemandImage {
 }
 
 export function createInitialRehearsalState(meta: RehearsalDatasetMeta): RehearsalPersistedState {
-  const [east, west] = meta.halls;
+  const [east, west, south] = meta.halls;
+  const nowMs = Date.now();
   const eastA01a = unitByCode(east.map, 'A-01a');
   const eastA01b = unitByCode(east.map, 'A-01b');
   const eastA03a = unitByCode(east.map, 'A-03a');
@@ -877,6 +926,31 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
     r13: makeUuid(9101, 13),
     r14: makeUuid(9101, 14),
   };
+
+  const freshPresence = buildFreshTeammatePresence({
+    halls: meta.halls,
+    day1: REHEARSAL_DAY_1,
+    ids: {
+      userMisaki: REHEARSAL_IDS.userMisaki,
+      userKenta: REHEARSAL_IDS.userKenta,
+      userYui: REHEARSAL_IDS.userYui,
+      hallEastId: REHEARSAL_IDS.hallEastId,
+      hallWestId: REHEARSAL_IDS.hallWestId,
+      taskA05aId: taskIds.t06,
+      taskW02Id: taskIds.t11,
+      taskS05Id: taskIds.t14,
+    },
+    nowMs,
+  });
+
+  const v060Extra = buildV060ExtraTasksAndStates({
+    east,
+    south,
+    day1: REHEARSAL_DAY_1,
+    userSelfId: REHEARSAL_IDS.userSelf,
+    userSoraId: REHEARSAL_V060_IDS.userSora,
+    createCardSvg,
+  });
 
   const a03ProductKey = JSON.stringify(['限定画集「琥珀色の午後」特装版', 2500, '册']);
   const a05ProductKey = JSON.stringify(['冬日设定资料集 Vol.4', 1200, '本']);
@@ -1351,6 +1425,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       executionStatus: 'done',
       resultStatus: 'partial',
     },
+    ...v060Extra.tasks,
   ];
 
   const partialSummaryA03: BoothPurchaseSummary = {
@@ -1522,7 +1597,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
         note: '顺利入手，附赠无料明信片已放入袋中。',
         resultStatus: 'purchased',
         recordedBy: REHEARSAL_IDS.userMisaki,
-        recordedAt: '2026-12-30T01:52:00.000Z',
+        recordedAt: freshPresence.purchaseRecordedAtByTaskId[taskIds.t06] ?? '2026-12-30T01:52:00.000Z',
       },
     },
     {
@@ -1587,7 +1662,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
         note: '西厅顺手购入完成。',
         resultStatus: 'purchased',
         recordedBy: REHEARSAL_IDS.userKenta,
-        recordedAt: '2026-12-30T02:05:00.000Z',
+        recordedAt: freshPresence.purchaseRecordedAtByTaskId[taskIds.t11] ?? '2026-12-30T02:05:00.000Z',
       },
     },
     {
@@ -1624,9 +1699,10 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
         note: '现场仅剩 2 本，已全部买下。',
         resultStatus: 'partial',
         recordedBy: REHEARSAL_IDS.userKenta,
-        recordedAt: '2026-12-30T02:18:00.000Z',
+        recordedAt: freshPresence.purchaseRecordedAtByTaskId[taskIds.t14] ?? '2026-12-30T02:18:00.000Z',
       },
     },
+    ...v060Extra.taskStates,
   ];
 
   const allocations: BoothPurchaseAllocation[] = [
@@ -1656,6 +1732,19 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
     },
   ];
 
+  const v060Chat = buildV060ExtraChatRoomsAndMessages({
+    south,
+    day1: REHEARSAL_DAY_1,
+    seedCreatedAt: SEED_CREATED_AT,
+    roomEastCrossDayId: REHEARSAL_IDS.roomEastCrossDayId,
+    roomDay2Id: REHEARSAL_IDS.roomDay2Id,
+    roomVenueId: REHEARSAL_IDS.roomVenueId,
+    userMisakiId: REHEARSAL_IDS.userMisaki,
+    userKentaId: REHEARSAL_IDS.userKenta,
+    userSoraId: REHEARSAL_V060_IDS.userSora,
+    userRenId: REHEARSAL_V060_IDS.userRen,
+  });
+
   const chatRooms: FieldChatRoom[] = [
     {
       id: REHEARSAL_IDS.roomMainId,
@@ -1672,6 +1761,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       defaultLabel: '活动主聊天室',
       sortOrder: 0,
       archivedAt: null,
+      updatedAt: SEED_CREATED_AT,
     },
     {
       id: REHEARSAL_IDS.roomEastDay1Id,
@@ -1688,6 +1778,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       defaultLabel: east.hallName,
       sortOrder: 1,
       archivedAt: null,
+      updatedAt: SEED_CREATED_AT,
     },
     {
       id: REHEARSAL_IDS.roomEastCrossDayId,
@@ -1704,6 +1795,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       defaultLabel: east.hallName,
       sortOrder: 2,
       archivedAt: null,
+      updatedAt: SEED_CREATED_AT,
     },
     {
       id: REHEARSAL_IDS.roomWestCrossDayId,
@@ -1720,7 +1812,9 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       defaultLabel: west.hallName,
       sortOrder: 3,
       archivedAt: null,
+      updatedAt: SEED_CREATED_AT,
     },
+    ...v060Chat.extraRooms,
     {
       id: REHEARSAL_IDS.roomDay1Id,
       kind: 'day',
@@ -1734,8 +1828,9 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       label: `第 1 天 · ${REHEARSAL_DAY_1}`,
       customName: null,
       defaultLabel: `第 1 天 · ${REHEARSAL_DAY_1}`,
-      sortOrder: 4,
+      sortOrder: 5,
       archivedAt: null,
+      updatedAt: SEED_CREATED_AT,
     },
     {
       id: REHEARSAL_IDS.roomDay2Id,
@@ -1750,8 +1845,9 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       label: `第 2 天 · ${REHEARSAL_DAY_2}`,
       customName: null,
       defaultLabel: `第 2 天 · ${REHEARSAL_DAY_2}`,
-      sortOrder: 5,
+      sortOrder: 6,
       archivedAt: null,
+      updatedAt: SEED_CREATED_AT,
     },
     {
       id: REHEARSAL_IDS.roomVenueId,
@@ -1766,8 +1862,9 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       label: '東京ビッグサイト 现场协调',
       customName: '東京ビッグサイト 现场协调',
       defaultLabel: REHEARSAL_VENUE_NAME,
-      sortOrder: 6,
+      sortOrder: 7,
       archivedAt: null,
+      updatedAt: SEED_CREATED_AT,
     },
   ];
 
@@ -1875,6 +1972,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       mentioned: true,
       createdAt: '2026-12-30T02:12:00.000Z',
     },
+    ...v060Chat.extraMessages,
   ];
 
   const defaultRouteStyle: FieldRouteArrowStyle = {
@@ -1957,6 +2055,12 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
       revision: '1',
       canEdit: true,
     },
+    buildV060SigningDeferral({
+      eastC03a,
+      taskC03aId: taskIds.t09,
+      day1: REHEARSAL_DAY_1,
+      userMisakiId: REHEARSAL_IDS.userMisaki,
+    }),
   ];
 
   const taskComments: FieldTaskComment[] = [
@@ -1977,26 +2081,7 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
     },
   ];
 
-  const presence: FieldVenueMark[] = [
-    {
-      userId: REHEARSAL_IDS.userMisaki,
-      displayName: '美咲',
-      venueId: REHEARSAL_IDS.venueId,
-      venueName: REHEARSAL_VENUE_NAME,
-      hallId: east.hallId,
-      hallName: east.hallName,
-      markedAt: '2026-12-30T01:45:00.000Z',
-    },
-    {
-      userId: REHEARSAL_IDS.userKenta,
-      displayName: '健太',
-      venueId: REHEARSAL_IDS.venueId,
-      venueName: REHEARSAL_VENUE_NAME,
-      hallId: west.hallId,
-      hallName: west.hallName,
-      markedAt: '2026-12-30T01:47:00.000Z',
-    },
-  ];
+  const presence: FieldVenueMark[] = freshPresence.hallPresenceDay1;
 
   const activityLog: TaskActivityEntry[] = [
     {
@@ -2048,6 +2133,16 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
   ];
 
   return {
+    seedFeaturesVersion: REHEARSAL_V060_SEED_VERSION,
+    priorityMode: 'five_tier',
+    priorityDisplayStyle: { ...DEFAULT_PRIORITY_DISPLAY_STYLE },
+    teamPriorityDisplayStyles: buildV060SeededPriorityStyles(meta.teamId, SEED_CREATED_AT),
+    venueOrder: [REHEARSAL_IDS.venueId, REHEARSAL_V060_IDS.venueSouthId],
+    hallOrderByVenue: {
+      [REHEARSAL_IDS.venueId]: [REHEARSAL_IDS.hallEastId, REHEARSAL_IDS.hallWestId],
+      [REHEARSAL_V060_IDS.venueSouthId]: [REHEARSAL_V060_IDS.hallSouthId],
+    },
+    locationOrderRevision: 0,
     schemaVersion: 1,
     revision: 5,
     scheduleRevision: 1,
@@ -2067,25 +2162,30 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
     allocations,
     receiptMeta: {
       [REHEARSAL_IDS.receiptPartialA03a]: { buyerId: REHEARSAL_IDS.userMisaki, boughtAt: '2026-12-30T01:58:00.000Z' },
-      [REHEARSAL_IDS.receiptDoneA05a]: { buyerId: REHEARSAL_IDS.userMisaki, boughtAt: '2026-12-30T01:52:00.000Z' },
+      [REHEARSAL_IDS.receiptDoneA05a]: {
+        buyerId: REHEARSAL_IDS.userMisaki,
+        boughtAt: freshPresence.purchaseRecordedAtByTaskId[taskIds.t06] ?? '2026-12-30T01:52:00.000Z',
+      },
       [REHEARSAL_IDS.receiptUnavailB02b]: { buyerId: REHEARSAL_IDS.userSelf, boughtAt: '2026-12-30T02:10:00.000Z' },
-      [REHEARSAL_IDS.receiptDoneW02]: { buyerId: REHEARSAL_IDS.userKenta, boughtAt: '2026-12-30T02:05:00.000Z' },
-      [REHEARSAL_IDS.receiptPartialS05]: { buyerId: REHEARSAL_IDS.userKenta, boughtAt: '2026-12-30T02:18:00.000Z' },
+      [REHEARSAL_IDS.receiptDoneW02]: {
+        buyerId: REHEARSAL_IDS.userKenta,
+        boughtAt: freshPresence.purchaseRecordedAtByTaskId[taskIds.t11] ?? '2026-12-30T02:05:00.000Z',
+      },
+      [REHEARSAL_IDS.receiptPartialS05]: {
+        buyerId: REHEARSAL_IDS.userKenta,
+        boughtAt: freshPresence.purchaseRecordedAtByTaskId[taskIds.t14] ?? '2026-12-30T02:18:00.000Z',
+      },
     },
+    boothExpenses: [],
     unallocatedItems: [],
     boothPurchaseImages: {},
     chatRooms,
     chatMessages,
-    nextChatSequence: 7,
+    nextChatSequence: chatMessages.length + 1,
     taskComments,
-    locationMarks: [],
-    nextMarkSequence: 1,
-    boothMarks: {
-      [east.mapId]: [
-        { boothId: REHEARSAL_IDS.joinedEastA01ab, userId: REHEARSAL_IDS.userMisaki, markedAt: '2026-12-30T01:42:00.000Z' },
-      ],
-      [west.mapId]: [],
-    },
+    locationMarks: freshPresence.locationMarks,
+    nextMarkSequence: freshPresence.nextMarkSequence,
+    boothMarks: freshPresence.boothMarks,
     markCommands: {
       shared: { revision: '1', items: defaultMarkCommands },
       personal: { revision: null, items: [] },
@@ -2293,8 +2393,21 @@ export function createPrivateRehearsalDataset(pkg: PrivateRehearsal): {
     const firstCode = tasks[0]?.boothCode ?? 'A-01';
     const baseState = createInitialRehearsalState(baseMeta);
 
+    const privateVenueOrder = [...new Set(halls.map(h => h.venueId))];
+    const privateHallOrderByVenue: Record<string, string[]> = {};
+    for (const hall of halls) {
+      const list = (privateHallOrderByVenue[hall.venueId] ??= []);
+      if (!list.includes(hall.hallId)) list.push(hall.hallId);
+    }
+
     return {
       ...baseState,
+      seedFeaturesVersion: REHEARSAL_V060_SEED_VERSION,
+      priorityMode: 'five_tier',
+      priorityDisplayStyle: { ...DEFAULT_PRIORITY_DISPLAY_STYLE },
+      venueOrder: privateVenueOrder,
+      hallOrderByVenue: privateHallOrderByVenue,
+      locationOrderRevision: 0,
       revision: 1,
       scheduleRevision: 1,
       finalized: false,
@@ -2310,6 +2423,7 @@ export function createPrivateRehearsalDataset(pkg: PrivateRehearsal): {
       taskStates,
       allocations: [],
       receiptMeta: {},
+      boothExpenses: [],
       unallocatedItems: [],
       boothPurchaseImages: {},
       chatRooms: [
