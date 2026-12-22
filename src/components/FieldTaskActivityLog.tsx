@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle, ArrowRight, ArrowUpRight, Ban, Bookmark, CalendarDays, ChevronDown, ChevronUp, ClipboardPen, Clock3, Eraser,
   Globe, ImageIcon, Images, Inbox, Layers, ListFilter, LoaderCircle, MapPin, MessageCircle, Package, PackageOpen, RotateCw,
@@ -15,6 +15,10 @@ import {
   type ActivityCategory, type ActivityTimelineItem, type TaskMetaBadgeKey,
 } from '../lib/field-task-activity-log-view.ts';
 import './field-task-activity-log.css';
+
+const TaskManualCheckpoints = lazy(() => import('./TaskManualCheckpoints.tsx'));
+
+type ActivityLogTab = 'stream' | 'checkpoints';
 
 const categoryIcons: Record<ActivityCategory, LucideIcon> = {
   demand: ClipboardPen,
@@ -196,14 +200,23 @@ function TaskActivitySkeleton() {
   </div>;
 }
 
-type Props = TaskActivityScope & { assignmentEnabled?: boolean; taskId?: string; refreshKey?: number; onTask?: (taskId: string) => void };
+type Props = TaskActivityScope & {
+  assignmentEnabled?: boolean;
+  taskId?: string;
+  refreshKey?: number;
+  onTask?: (taskId: string) => void;
+  canManage?: boolean;
+};
 
 export default function FieldTaskActivityLog(props: Props) {
   const { userId, teamId, eventId, eventDay, taskId } = props;
   return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}:${props.assignmentEnabled !== false}`} {...props} />;
 }
 
-function TaskActivityLogContent({ assignmentEnabled = true, client, userId, teamId, eventId, eventDay, taskId, refreshKey, onTask }: Props) {
+function TaskActivityLogContent({
+  assignmentEnabled = true, client, userId, teamId, eventId, eventDay, taskId, refreshKey, onTask, canManage,
+}: Props) {
+  const [activeTab, setActiveTab] = useState<ActivityLogTab>('stream');
   const [kind, setKind] = useState<TaskActivityKind | null>(null);
   const [before, setBefore] = useState<string | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -212,7 +225,12 @@ function TaskActivityLogContent({ assignmentEnabled = true, client, userId, team
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const prevRefreshKey = useRef(refreshKey);
+  const streamTabRef = useRef<HTMLButtonElement>(null);
+  const checkpointsTabRef = useRef<HTMLButtonElement>(null);
   const dayIdBase = useId();
+  const tabIdBase = useId();
+  const showSubTabs = !taskId;
+  const effectiveTab: ActivityLogTab = showSubTabs ? activeTab : 'stream';
   const groups = useMemo(() => groupEntriesByJstDate(entries), [entries]);
 
   useEffect(() => {
@@ -262,7 +280,27 @@ function TaskActivityLogContent({ assignmentEnabled = true, client, userId, team
     setRefresh(value => value + 1);
   }
 
-  return <section className="field-activity-log" aria-label="任务操作记录" aria-busy={loading}>
+  function handleSubTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, current: ActivityLogTab) {
+    let next: ActivityLogTab | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      next = current === 'stream' ? 'checkpoints' : 'stream';
+    } else if (event.key === 'Home') {
+      next = 'stream';
+    } else if (event.key === 'End') {
+      next = 'checkpoints';
+    }
+    if (!next) return;
+    event.preventDefault();
+    setActiveTab(next);
+    (next === 'stream' ? streamTabRef.current : checkpointsTabRef.current)?.focus();
+  }
+
+  const streamTabId = `${tabIdBase}-tab-stream`;
+  const checkpointsTabId = `${tabIdBase}-tab-checkpoints`;
+  const streamPanelId = `${tabIdBase}-panel-stream`;
+  const checkpointsPanelId = `${tabIdBase}-panel-checkpoints`;
+
+  const streamContent = <>
     <div className="fal-toolbar">
       <div className="fal-filters" role="group" aria-label="事件类型筛选">
         {activityFilterOptions.filter(option => assignmentEnabled || option.value !== 'assignment').map(option => {
@@ -336,5 +374,39 @@ function TaskActivityLogContent({ assignmentEnabled = true, client, userId, team
     {!loading && !error && nextBefore && <button type="button" className="fal-more" onClick={() => setBefore(nextBefore)}>
       查看更多<ChevronDown size={15} aria-hidden="true" />
     </button>}
+  </>;
+
+  return <section className="field-activity-log" aria-label="任务操作记录" aria-busy={effectiveTab === 'stream' ? loading : undefined}>
+    {showSubTabs && <div className="fal-subtabs" role="tablist" aria-label="操作日志视图">
+      <button ref={streamTabRef} id={streamTabId} type="button" role="tab" className="fal-subtab"
+        aria-selected={effectiveTab === 'stream'} aria-controls={streamPanelId}
+        tabIndex={effectiveTab === 'stream' ? 0 : -1}
+        onClick={() => setActiveTab('stream')} onKeyDown={event => handleSubTabKeyDown(event, 'stream')}>
+        <Clock3 size={14} aria-hidden="true" /><span>变更流水</span>
+      </button>
+      <button ref={checkpointsTabRef} id={checkpointsTabId} type="button" role="tab" className="fal-subtab"
+        aria-selected={effectiveTab === 'checkpoints'} aria-controls={checkpointsPanelId}
+        tabIndex={effectiveTab === 'checkpoints' ? 0 : -1}
+        onClick={() => setActiveTab('checkpoints')} onKeyDown={event => handleSubTabKeyDown(event, 'checkpoints')}>
+        <Bookmark size={14} aria-hidden="true" /><span>手动检查点</span>
+      </button>
+    </div>}
+
+    {showSubTabs ? <>
+      <div id={streamPanelId} role="tabpanel" aria-labelledby={streamTabId} className="fal-tabpanel"
+        hidden={effectiveTab !== 'stream'}>
+        {streamContent}
+      </div>
+      {effectiveTab === 'checkpoints' && <div id={checkpointsPanelId} role="tabpanel" aria-labelledby={checkpointsTabId} className="fal-tabpanel">
+        <Suspense fallback={<div className="fal-initial">
+          <p role="status" className="fal-loading">
+            <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />正在载入手动检查点…
+          </p>
+        </div>}>
+          <TaskManualCheckpoints client={client} userId={userId} teamId={teamId} eventId={eventId}
+            eventDay={eventDay} refreshKey={refreshKey} onTask={onTask} canManage={canManage} />
+        </Suspense>
+      </div>}
+    </> : streamContent}
   </section>;
 }
