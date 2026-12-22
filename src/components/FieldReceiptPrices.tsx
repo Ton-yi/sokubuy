@@ -1,4 +1,6 @@
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
+import { getLocale, type SupportedLocale } from '../i18n/index.ts';
+import { getFieldDeepTranslator, useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 type Prices = {
   referenceUnitPriceMinor?: number | null;
@@ -8,20 +10,22 @@ type Prices = {
 };
 
 export function FieldProductPriceFacts({ referenceUnitPriceMinor, actualUnitPriceMinor, quantity, requestedQuantity }: Prices) {
+  const { t } = useFieldDeepMessages();
   const subtotal = quantity === 0 ? 0n : actualUnitPriceMinor == null ? null : BigInt(actualUnitPriceMinor) * BigInt(quantity);
   const changedPrice = actualUnitPriceMinor !== undefined && referenceUnitPriceMinor !== undefined && actualUnitPriceMinor !== referenceUnitPriceMinor;
   return <>
     {requestedQuantity !== undefined && requestedQuantity !== quantity &&
-      <div><dt>整摊商品数量</dt><dd>原需 {requestedQuantity} → 实购 {quantity}</dd></div>}
+      <div><dt>{t('receiptQtyLabel')}</dt><dd>{t('receiptQtyDiff', { requested: requestedQuantity, actual: quantity })}</dd></div>}
     {actualUnitPriceMinor !== undefined && <>
-      <div><dt>{changedPrice ? '购买时单价调整' : '现场商品单价'}</dt><dd>
-        {changedPrice && <>原参考 {ledgerMoney(referenceUnitPriceMinor ?? null)} → 现场 </>}{ledgerMoney(actualUnitPriceMinor)}
+      <div><dt>{changedPrice ? t('receiptPriceAdjustedLabel') : t('receiptPriceActualLabel')}</dt><dd>
+        {changedPrice && <>{t('receiptPriceRefPrefix', { price: ledgerMoney(referenceUnitPriceMinor ?? null) })}</>}{ledgerMoney(actualUnitPriceMinor)}
       </dd></div>
-      <div><dt>实购商品小计</dt><dd>{quantity} × {ledgerMoney(actualUnitPriceMinor)} = {ledgerMoney(subtotal)}</dd></div>
+      <div><dt>{t('receiptSubtotalLabel')}</dt><dd>{quantity} × {ledgerMoney(actualUnitPriceMinor)} = {ledgerMoney(subtotal)}</dd></div>
     </>}
   </>;
 }
 
-export function paidLabel(source?: 'manual' | 'products' | null) {
-  return source === 'manual' ? '整摊实付（手填）' : source === 'products' ? '整摊实付（商品合计）' : '整摊实付';
+export function paidLabel(source?: 'manual' | 'products' | null, locale: SupportedLocale = getLocale()) {
+  const t = getFieldDeepTranslator(locale);
+  return source === 'manual' ? t('receiptPaidManual') : source === 'products' ? t('receiptPaidProducts') : t('receiptPaidDefault');
 }

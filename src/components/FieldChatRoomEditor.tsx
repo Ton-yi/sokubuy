@@ -4,6 +4,7 @@ import {
   createFieldChatVenueRoom, FieldChatError, fieldChatRoomNameMax, loadFieldChatRooms,
   setFieldChatRoomName, type FieldChatRoom, type FieldChatScope, type FieldChatVenue,
 } from '../lib/field-chat.ts';
+import { useFieldDeepMessages, type FieldDeepTranslator } from '../i18n/field-deep.ts';
 import './field-chat-room-editor.css';
 
 type RoomCatalog = Awaited<ReturnType<typeof loadFieldChatRooms>>;
@@ -24,6 +25,7 @@ export default function FieldChatRoomEditor(props: Props) {
 }
 
 function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange, onChange, catalog }: Props) {
+  const { t } = useFieldDeepMessages();
   const { teamId, eventId, userId } = scope;
   const [loaded, setLoaded] = useState<RoomCatalog>();
   const [draft, setDraft] = useState<{ name: string; expectedName: string | null }>();
@@ -45,9 +47,9 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
     const controller = new AbortController();
     void loadFieldChatRooms(client, { teamId, eventId, userId }, eventDay, controller.signal)
       .then(next => { if (!controller.signal.aborted) setLoaded(next); })
-      .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
+      .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause, t)); });
     return () => controller.abort();
-  }, [client, teamId, eventId, userId, eventDay, needsCatalog]);
+  }, [client, teamId, eventId, userId, eventDay, needsCatalog, t]);
 
   useEffect(() => () => {
     if (!operation.current) return;
@@ -72,7 +74,7 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
     catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof FieldChatError && cause.conflict) setConflicted(true);
-      setError(errorText(cause));
+      setError(errorText(cause, t));
     } finally {
       if (operation.current === controller) {
         operation.current = null;
@@ -104,7 +106,7 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
         label: name.trim(), customName: name.trim(), defaultLabel: venue.name };
       setLoaded({ ...current, rooms: [...current.rooms.filter(item => item.id !== id), created] });
       onChange?.(created);
-      setNotice('场馆聊天室已创建。');
+      setNotice(t('chatVenueCreatedNotice'));
       try {
         const next = await loadFieldChatRooms(client, scope, eventDay, signal);
         if (signal.aborted) return;
@@ -114,8 +116,8 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
       } catch (cause) {
         if (signal.aborted) return;
         if (cause instanceof FieldChatError && cause.denied) setLoaded(undefined);
-        setNotice('场馆聊天室已创建，列表待刷新。');
-        setError(errorText(cause));
+        setNotice(t('chatVenueCreatedRefreshNotice'));
+        setError(errorText(cause, t));
       }
     });
   }
@@ -131,7 +133,7 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
       setLoaded(previous => previous && { ...previous, rooms: previous.rooms.map(item => item.id === next.id ? next : item) });
       onChange?.(next);
       setDraft(undefined);
-      setNotice(next.customName ? '聊天室名称已保存。' : '已恢复默认名称。');
+      setNotice(next.customName ? t('roomEditorSavedName') : t('roomEditorRestoredDefault'));
     });
   }
 
@@ -141,10 +143,10 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
   }
 
   return <div className="field-chat-room-editor">
-    {!current ? (!error && <p role="status">正在读取聊天室…</p>)
-      : !current.canManage ? <p role="status">当前账号无法编辑聊天室。</p>
-        : room ? <form onSubmit={submit} aria-label={venueId ? '编辑场馆聊天室名称' : '编辑当天聊天室名称'}>
-          <label>聊天室名称<input value={name} placeholder={room.defaultLabel}
+    {!current ? (!error && <p role="status">{t('chatLoadingRooms')}</p>)
+      : !current.canManage ? <p role="status">{t('roomEditorNoPermission')}</p>
+        : room ? <form onSubmit={submit} aria-label={venueId ? t('roomEditorEditVenueAria') : t('roomEditorEditDayAria')}>
+          <label>{t('roomEditorNameLabel')}<input value={name} placeholder={room.defaultLabel}
             maxLength={fieldChatRoomNameMax * 2} disabled={blocked} onChange={event => {
               setDraft({ name: event.currentTarget.value, expectedName: draft ? draft.expectedName : room.customName });
               if (!stale) setError('');
@@ -152,17 +154,17 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
             }} /></label>
           <div className="field-chat-room-editor-actions">
             <button type="submit" className="secondary" disabled={blocked || stale || (name.trim() || null) === room.customName}>
-              {busy ? '处理中…' : '保存聊天室名称'}
+              {busy ? t('roomEditorProcessing') : t('roomEditorSaveNameBtn')}
             </button>
-            {room.customName !== null && <button type="button" className="text-button" disabled={blocked || stale} onClick={() => save('')}>恢复默认名称</button>}
+            {room.customName !== null && <button type="button" className="text-button" disabled={blocked || stale} onClick={() => save('')}>{t('roomEditorRestoreDefaultBtn')}</button>}
           </div>
         </form>
           : venue && eventDay ? <FieldChatVenueRoomForm venues={[venue]} fixedVenueId={venue.id} disabled={blocked}
-            busy={busy} onSubmit={create} /> : <p role="status">{venueId ? '请先将该场馆的展厅加入当天活动。' : '暂时无法打开当天聊天室。'}</p>}
+            busy={busy} onSubmit={create} /> : <p role="status">{venueId ? t('roomEditorNeedHallHint') : t('chatDayRoomUnavailable')}</p>}
     {error && <p className="field-chat-room-editor-error" role="alert">{error}</p>}
-    {stale && !error && <p className="field-chat-room-editor-error" role="alert">聊天室名称已更新，请读取最新名称。</p>}
+    {stale && !error && <p className="field-chat-room-editor-error" role="alert">{t('roomEditorStaleNotice')}</p>}
     {(error || stale) && <button type="button" className="text-button" disabled={blocked} onClick={reload}>
-      {stale ? '读取最新名称' : '重新读取聊天室'}
+      {stale ? t('roomEditorLoadLatestBtn') : t('roomEditorReloadBtn')}
     </button>}
     {notice && <p role="status">{notice}</p>}
   </div>;
@@ -175,29 +177,30 @@ export function FieldChatVenueRoomForm({ venues, fixedVenueId, disabled, busy, o
   busy?: boolean;
   onSubmit: (name: string, venueId: string) => void;
 }) {
+  const { t } = useFieldDeepMessages();
   const [name, setName] = useState('');
   const [selectedVenueId, setSelectedVenueId] = useState(fixedVenueId ?? '');
   const venueId = fixedVenueId ?? selectedVenueId;
   const validVenue = venues.some(venue => venue.id === venueId);
-  return <form className="field-chat-room-create" aria-label="新建场馆聊天室" onSubmit={event => {
+  return <form className="field-chat-room-create" aria-label={t('roomEditorCreateVenueAria')} onSubmit={event => {
     event.preventDefault();
     if (disabled || !name.trim() || !validVenue) return;
     onSubmit(name, venueId);
   }}>
-    <label>聊天室名称<input value={name} required maxLength={fieldChatRoomNameMax * 2}
-      placeholder="例如：东馆现场联络" disabled={disabled} onChange={event => setName(event.currentTarget.value)} /></label>
-    <label>对应场馆<select value={validVenue ? venueId : ''} required disabled={disabled || Boolean(fixedVenueId)}
+    <label>{t('roomEditorNameLabel')}<input value={name} required maxLength={fieldChatRoomNameMax * 2}
+      placeholder={t('roomEditorVenueNamePlaceholder')} disabled={disabled} onChange={event => setName(event.currentTarget.value)} /></label>
+    <label>{t('roomEditorVenueLabel')}<select value={validVenue ? venueId : ''} required disabled={disabled || Boolean(fixedVenueId)}
       onChange={event => setSelectedVenueId(event.currentTarget.value)}>
-      <option value="">选择已有场馆</option>
+      <option value="">{t('roomEditorVenuePlaceholder')}</option>
       {venues.map(venue => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
     </select></label>
-    <p>聊天室属于当前活动日，关联所选场馆。</p>
+    <p>{t('roomEditorVenueScopeHint')}</p>
     <button type="submit" className="secondary" disabled={disabled || !validVenue || !name.trim()}>
-      {busy ? '正在创建…' : '创建场馆聊天室'}
+      {busy ? t('roomEditorCreating') : t('roomEditorCreateVenueBtn')}
     </button>
   </form>;
 }
 
-function errorText(cause: unknown) {
-  return cause instanceof Error ? cause.message : '暂时无法保存聊天室设置，请重试。';
+function errorText(cause: unknown, t: FieldDeepTranslator) {
+  return cause instanceof Error ? cause.message : t('roomEditorSaveError');
 }

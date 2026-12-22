@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export type FieldReorderGripProps = {
   ref: (node: HTMLButtonElement | null) => void;
@@ -42,6 +43,7 @@ export function FieldReorderList<T>({ items, getKey, getLabel, ariaLabel, onReor
   renderRow: (item: T, index: number, helpers: FieldReorderRowHelpers) => ReactNode;
   className?: string;
 }) {
+  const { t } = useFieldDeepMessages();
   const list = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<Drag>();
   const dragRef = useRef<Drag | undefined>(undefined);
@@ -188,7 +190,7 @@ export function FieldReorderList<T>({ items, getKey, getLabel, ariaLabel, onReor
         type: 'button',
         style: { touchAction: 'none', userSelect: 'none' },
         'data-field-reorder-grip': '',
-        'aria-label': `拖动${label}`,
+        'aria-label': t('reorderDragAria', { label }),
         'aria-keyshortcuts': 'ArrowUp ArrowDown',
         onPointerDown(event) {
           if (drag || !event.isPrimary || event.button !== 0 || !list.current) return;

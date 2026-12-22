@@ -5,6 +5,7 @@ import { MAX_FIELD_PRODUCT_QUANTITY, productLineTotal, productQuantityInput, pro
 import { boothProductLabel, type FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FieldProductName } from './FieldBoothDetailSections.tsx';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export type PurchaseProductField = 'price' | 'quantity';
 
@@ -19,10 +20,11 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
   onChange: (productKey: string, field: PurchaseProductField, value: string) => void;
   onStepQuantity?: (productKey: string, delta: -1 | 1) => void;
 }) {
-  return <section className="booth-detail-products booth-purchase-products" aria-label="实购商品明细">
+  const { t } = useFieldDeepMessages();
+  return <section className="booth-detail-products booth-purchase-products" aria-label={t('boothPurchaseProductsAria')}>
     <span className="booth-purchase-product-surface" aria-hidden="true" />
     <table>
-      <thead><tr><th scope="col">商品名</th><th scope="col">实际单价</th><th scope="col">实购数</th><th scope="col">行合计</th></tr></thead>
+      <thead><tr><th scope="col">{t('boothProductsColName')}</th><th scope="col">{t('boothPurchaseColActualPrice')}</th><th scope="col">{t('boothPurchaseColActualQty')}</th><th scope="col">{t('boothPurchaseColLineTotal')}</th></tr></thead>
       <tbody>{products.map(product => {
         const label = boothProductLabel(product);
         const unitPrice = productUnitPriceInput(input, product);
@@ -31,28 +33,28 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
         const qtyValue = fieldInteger(productQuantityInput(input, product), MAX_FIELD_PRODUCT_QUANTITY);
         return <tr key={product.key} data-product-key={product.key}>
           <td>{scope ? <FieldProductName product={product} scope={scope} /> : label}</td>
-          <td><input data-product-field="price" inputMode="numeric" type="text" aria-label={label + '实际单价'} value={focused?.key === product.key && focused.field === 'price' ? focused.text : unitPrice}
-            title={'参考单价 ' + (range ?? fieldMoney(reference))} data-reference={unitPrice === String(reference) || undefined}
-            autoComplete="off" placeholder="待补价" disabled={disabled}
+          <td><input data-product-field="price" inputMode="numeric" type="text" aria-label={t('boothPurchasePriceAria', { name: label })} value={focused?.key === product.key && focused.field === 'price' ? focused.text : unitPrice}
+            title={t('boothPurchaseRefTitle', { value: range ?? fieldMoney(reference) })} data-reference={unitPrice === String(reference) || undefined}
+            autoComplete="off" placeholder={t('boothPurchasePricePlaceholder')} disabled={disabled}
             onFocus={event => onFocus(product.key, 'price', event.currentTarget.value)} onBlur={onBlur}
             onChange={event => onChange(product.key, 'price', event.target.value)} />
-            {range ? <small className="booth-purchase-price-hint">参考 {range}</small>
-              : reference !== null && product.unpricedRowCount > 0 && <small className="booth-purchase-price-hint">含 {product.unpricedRowCount} 项未填价</small>}</td>
+            {range ? <small className="booth-purchase-price-hint">{t('boothProductsRefHint', { range })}</small>
+              : reference !== null && product.unpricedRowCount > 0 && <small className="booth-purchase-price-hint">{t('boothProductsUnpricedHint', { count: product.unpricedRowCount })}</small>}</td>
           <td><div className="booth-purchase-qty-stepper">
             {onStepQuantity && <button type="button" data-no-swipe
               onMouseDown={event => event.preventDefault()}
               disabled={disabled || qtyValue === 0}
-              aria-label={'减少' + label + '的实购数量'}
+              aria-label={t('boothProductsDecQtyAria', { name: label })}
               onClick={() => onStepQuantity(product.key, -1)}>
               <Minus size={13} /></button>}
-            <input data-product-field="quantity" inputMode="numeric" type="text" aria-label={label + '实购数量'}
+            <input data-product-field="quantity" inputMode="numeric" type="text" aria-label={t('boothPurchaseQtyAria', { name: label })}
               value={focused?.key === product.key && focused.field === 'quantity' ? focused.text : productQuantityInput(input, product)} autoComplete="off" placeholder="0" disabled={disabled}
               onFocus={event => onFocus(product.key, 'quantity', event.currentTarget.value)} onBlur={onBlur}
               onChange={event => onChange(product.key, 'quantity', event.target.value)} />
             {onStepQuantity && <button type="button" data-no-swipe
               onMouseDown={event => event.preventDefault()}
               disabled={disabled || (qtyValue !== null && qtyValue >= MAX_FIELD_PRODUCT_QUANTITY)}
-              aria-label={'增加' + label + '的实购数量'}
+              aria-label={t('boothProductsIncQtyAria', { name: label })}
               onClick={() => onStepQuantity(product.key, 1)}>
               <Plus size={13} /></button>}
           </div>

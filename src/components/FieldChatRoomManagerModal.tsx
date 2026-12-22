@@ -52,6 +52,7 @@ import {
   DialogTitle,
 } from '../ui/index.ts';
 import { MobileBottomSheet } from './MobileBottomSheet.tsx';
+import { useFieldDeepMessages, type FieldDeepTranslator } from '../i18n/field-deep.ts';
 import './field-chat-room-manager.css';
 
 export type FieldChatRoomManagerModalProps = {
@@ -71,7 +72,6 @@ type MutationOutcome = { notice: string; snapshot?: EventFieldChatRoomsSnapshot 
 const mobileQuery = '(max-width: 859px)';
 const noticeTimeoutMs = 5000;
 const refreshKey = 'refresh';
-const archiveExplanation = '归档后将保留全部历史消息，仅从现场切换菜单中隐藏';
 
 function readMobileLayout(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -95,25 +95,27 @@ function countChars(value: string): number {
   return [...value.trim()].length;
 }
 
-function toFailure(error: unknown): Failure {
+function toFailure(error: unknown, t: FieldDeepTranslator): Failure {
   if (error instanceof FieldChatError) {
     const fallback = error.denied
-      ? '当前账号没有管理此活动聊天室的权限。'
-      : '聊天室操作未完成，请稍后重试。';
+      ? t('roomMgrNoPermission')
+      : t('roomMgrOpIncomplete');
     const message = error.message || fallback;
     return {
-      message: error.conflict ? `${message}（列表可能已被其他成员修改，请刷新后重试）` : message,
+      message: error.conflict ? t('roomMgrConflictSuffix', { message }) : message,
       conflict: error.conflict,
     };
   }
   if (error instanceof Error && error.message) return { message: error.message, conflict: false };
-  return { message: '聊天室操作未完成，请检查网络后重试。', conflict: false };
+  return { message: t('roomMgrNetworkError'), conflict: false };
 }
 
-function dayLabel(day: string, eventDays: readonly string[], spaced: boolean): string {
+function dayLabel(day: string, eventDays: readonly string[], spaced: boolean, t: FieldDeepTranslator): string {
   const index = eventDays.indexOf(day);
   if (index < 0) return day;
-  return spaced ? `第 ${index + 1} 天 · ${day}` : `第${index + 1}天 · ${day}`;
+  return spaced
+    ? t('roomMgrDaySpaced', { index: index + 1, day })
+    : t('roomMgrDayCompact', { index: index + 1, day });
 }
 
 function findDuplicateHallNames(snapshot: EventFieldChatRoomsSnapshot | null): Set<string> {
@@ -161,12 +163,13 @@ type RoomBadgesProps = {
 };
 
 function RoomBadges({ room, eventDays, duplicates, countText }: RoomBadgesProps) {
+  const { t } = useFieldDeepMessages();
   const hallText = roomHallLabel(room, duplicates);
   return (
-    <ul className="fcrm-badges" aria-label="聊天室范围">
+    <ul className="fcrm-badges" aria-label={t('roomMgrScopeAria')}>
       {room.kind === 'main' && (
         <li className="fcrm-badge fcrm-badge--accent">
-          <MessagesSquare size={12} aria-hidden="true" />主聊天室
+          <MessagesSquare size={12} aria-hidden="true" />{t('roomMgrMainBadge')}
         </li>
       )}
       {hallText && (
@@ -176,11 +179,11 @@ function RoomBadges({ room, eventDays, duplicates, countText }: RoomBadgesProps)
       )}
       <li className="fcrm-badge fcrm-badge--day">
         <CalendarDays size={12} aria-hidden="true" />
-        {room.eventDay === null ? '全活动共用' : dayLabel(room.eventDay, eventDays, false)}
+        {room.eventDay === null ? t('chatRoomMetaEventWide') : dayLabel(room.eventDay, eventDays, false, t)}
       </li>
       {room.kind === 'venue' && (
         <li className="fcrm-badge fcrm-badge--venue">
-          <Building2 size={12} aria-hidden="true" />场馆
+          <Building2 size={12} aria-hidden="true" />{t('roomMgrVenueBadge')}
         </li>
       )}
       <li className="fcrm-badge fcrm-badge--count">
@@ -200,6 +203,9 @@ export default function FieldChatRoomManagerModal({
   onRoomsChanged,
   initialEventDay = null,
 }: FieldChatRoomManagerModalProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const uid = useId();
   const isMobile = useIsMobileLayout();
   const rpcScope = useMemo<FieldChatScope>(
@@ -250,7 +256,7 @@ export default function FieldChatRoomManagerModal({
       const next = await fetchSnapshot(signal);
       if (!signal.aborted) setSnapshot(next);
     } catch (caught) {
-      if (!signal.aborted) setError(toFailure(caught));
+      if (!signal.aborted) setError(toFailure(caught, tRef.current));
     } finally {
       if (sessionRef.current === session) {
         busyRef.current = null;
@@ -359,10 +365,10 @@ export default function FieldChatRoomManagerModal({
       onSuccess?.();
     } catch (caught) {
       if (signal.aborted) return;
-      const failure = toFailure(caught);
+      const failure = toFailure(caught, tRef.current);
       if (changed) {
         onSuccess?.();
-        setError({ message: `修改已保存，但刷新列表失败：${failure.message}`, conflict: failure.conflict });
+        setError({ message: tRef.current('roomMgrSavedRefreshFailed', { message: failure.message }), conflict: failure.conflict });
       } else {
         setError(failure);
       }
@@ -397,7 +403,7 @@ export default function FieldChatRoomManagerModal({
           ...result,
           rooms: [...result.rooms.filter(item => !item.archivedAt && !archivedIds.has(item.id)), ...archived],
         },
-        notice: `已将「${room.label}」${delta < 0 ? '上移' : '下移'}`,
+        notice: t('roomMgrMovedNotice', { label: room.label, dir: delta < 0 ? t('roomMgrDirUp') : t('roomMgrDirDown') }),
       };
     });
   }
@@ -432,7 +438,7 @@ export default function FieldChatRoomManagerModal({
         expectedUpdatedAt: room.updatedAt ?? null,
       }, signal);
       return {
-        notice: trimmed ? `已重命名为「${updated.label}」` : `已恢复默认名称「${updated.label}」`,
+        notice: trimmed ? t('roomMgrRenamedNotice', { label: updated.label }) : t('roomMgrRestoredDefaultNotice', { label: updated.label }),
       };
     }, () => {
       pendingFocusRef.current = `edit-${room.id}`;
@@ -467,7 +473,7 @@ export default function FieldChatRoomManagerModal({
         archived: true,
         expectedUpdatedAt: room.updatedAt ?? null,
       }, signal);
-      return { notice: `已归档「${room.label}」，历史消息已保留` };
+      return { notice: t('roomMgrArchivedNotice', { label: room.label }) };
     }, () => setConfirmArchiveId(null));
   }
 
@@ -478,7 +484,7 @@ export default function FieldChatRoomManagerModal({
         archived: false,
         expectedUpdatedAt: room.updatedAt ?? null,
       }, signal);
-      return { notice: `已恢复「${room.label}」` };
+      return { notice: t('roomMgrRestoredNotice', { label: room.label }) };
     });
   }
 
@@ -488,7 +494,7 @@ export default function FieldChatRoomManagerModal({
       const hall = hallOptions.find(option => option.id === formHall);
       if (!hall || !hall.eventDays.includes(next)) {
         setFormHall('');
-        setFormHint('所选日期未配置该展厅，已重置为不绑定展厅');
+        setFormHint(t('roomMgrHallResetHint'));
         return;
       }
     }
@@ -528,7 +534,7 @@ export default function FieldChatRoomManagerModal({
         hallId: formHall || null,
         eventDay: formDay || null,
       }, signal);
-      return { notice: `已新建聊天室「${created.label}」` };
+      return { notice: t('roomMgrCreatedNotice', { label: created.label }) };
     }, () => {
       resetCreateForm();
       setCreateOpen(false);
@@ -546,37 +552,38 @@ export default function FieldChatRoomManagerModal({
     const editMissing = plainCustom && editCount === 0;
     const inputId = `${uid}-rename-${room.id}`;
     const helpId = `${inputId}-help`;
+    const mainNoArchive = locale === 'zh-CN' ? '主聊天室不可归档' : t('roomMgrMainNoArchive');
     return (
       <li key={room.id} className={`fcrm-room${editing ? ' is-editing' : ''}${confirming ? ' is-confirming' : ''}`}>
         <div className="fcrm-room-head">
           <div className="fcrm-room-titles">
             <p className="fcrm-room-title">{room.label}</p>
-            {showDefault && <p className="fcrm-room-default">默认：{room.defaultLabel}</p>}
+            {showDefault && <p className="fcrm-room-default">{t('roomMgrDefaultPrefix', { label: room.defaultLabel })}</p>}
           </div>
           {canMutate && (
-            <div className="fcrm-room-actions" role="group" aria-label={`「${room.label}」的管理操作`}>
-              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label="上移聊天室"
-                title="上移" disabled={locked || index === 0} onClick={() => moveRoom(room, index, -1)}>
+            <div className="fcrm-room-actions" role="group" aria-label={t('roomMgrActionsAria', { label: room.label })}>
+              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label={t('roomMgrMoveUpAria')}
+                title={t('roomMgrDirUp')} disabled={locked || index === 0} onClick={() => moveRoom(room, index, -1)}>
                 <ChevronUp size={16} aria-hidden="true" />
               </Button>
-              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label="下移聊天室"
-                title="下移" disabled={locked || index === activeRooms.length - 1}
+              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label={t('roomMgrMoveDownAria')}
+                title={t('roomMgrDirDown')} disabled={locked || index === activeRooms.length - 1}
                 onClick={() => moveRoom(room, index, 1)}>
                 <ChevronDown size={16} aria-hidden="true" />
               </Button>
-              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label="重命名聊天室"
-                title="重命名" data-fcrm-focus={`edit-${room.id}`} aria-expanded={editing}
+              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label={t('roomMgrRenameAria')}
+                title={t('roomMgrRenameTitle')} data-fcrm-focus={`edit-${room.id}`} aria-expanded={editing}
                 disabled={locked} onClick={() => (editing ? cancelEdit(room.id) : startEdit(room))}>
                 <Pencil size={15} aria-hidden="true" />
               </Button>
               {room.kind === 'main' ? (
-                <span className="fcrm-lock" role="img" title="主聊天室不可归档" aria-label="主聊天室不可归档">
+                <span className="fcrm-lock" role="img" title={mainNoArchive} aria-label={mainNoArchive}>
                   <Lock size={13} aria-hidden="true" />
-                  <span className="fcrm-lock-text" aria-hidden="true">不可归档</span>
+                  <span className="fcrm-lock-text" aria-hidden="true">{t('roomMgrNoArchiveShort')}</span>
                 </span>
               ) : (
                 <Button variant="ghost" size="icon" className="fcrm-icon-btn fcrm-icon-btn--danger"
-                  aria-label="归档聊天室" title="归档" data-fcrm-focus={`archive-${room.id}`}
+                  aria-label={t('roomMgrArchiveAria')} title={t('roomMgrArchiveTitle')} data-fcrm-focus={`archive-${room.id}`}
                   aria-expanded={confirming} disabled={locked}
                   onClick={() => (confirming ? cancelArchive(room.id) : startArchive(room))}>
                   <Archive size={15} aria-hidden="true" />
@@ -586,11 +593,11 @@ export default function FieldChatRoomManagerModal({
           )}
         </div>
         <RoomBadges room={room} eventDays={eventDays} duplicates={duplicates}
-          countText={`${room.messageCount} 条消息`} />
+          countText={t('roomMgrMsgCount', { count: room.messageCount })} />
         {editing && (
           <form className="fcrm-inline-form" onSubmit={event => { event.preventDefault(); saveRename(room); }}>
             <div className="fcrm-field-head">
-              <label className="fcrm-field-label" htmlFor={inputId}>聊天室名称</label>
+              <label className="fcrm-field-label" htmlFor={inputId}>{t('roomEditorNameLabel')}</label>
               <span className={`fcrm-count${editTooLong ? ' is-over' : ''}`}>{editCount} / {fieldChatRoomNameMax}</span>
             </div>
             <input ref={renameInputRef} id={inputId} className="fcrm-input" value={editName}
@@ -600,44 +607,44 @@ export default function FieldChatRoomManagerModal({
               onKeyDown={event => onRenameKeyDown(event, room.id)} />
             <p id={helpId} className={`fcrm-help${editTooLong || editMissing ? ' is-error' : ''}`}>
               {editTooLong
-                ? `名称最多 ${fieldChatRoomNameMax} 个字符`
+                ? t('roomMgrNameMaxError', { max: fieldChatRoomNameMax })
                 : editMissing
-                  ? '自定义聊天室需要填写名称'
+                  ? t('roomMgrCustomNameRequired')
                   : plainCustom
-                    ? '名称会显示在现场聊天室切换菜单中'
-                    : `留空则恢复默认名称「${room.defaultLabel}」`}
+                    ? t('roomMgrCustomNameHelp')
+                    : t('roomMgrBlankRestoreHelp', { label: room.defaultLabel })}
             </p>
             <div className="fcrm-inline-buttons">
               {canRestoreDefault && (
                 <Button variant="ghost" size="sm" className="fcrm-btn-leading" disabled={locked}
                   onClick={() => saveRename(room, '')}>
-                  <RotateCcw size={14} aria-hidden="true" />恢复默认
+                  <RotateCcw size={14} aria-hidden="true" />{t('roomMgrRestoreDefaultBtn')}
                 </Button>
               )}
               <Button variant="ghost" size="sm" disabled={locked} onClick={() => cancelEdit(room.id)}>
-                <X size={14} aria-hidden="true" />取消
+                <X size={14} aria-hidden="true" />{t('uccCancelDefault')}
               </Button>
               <Button variant="primary" size="sm" type="submit" loading={busy === `rename:${room.id}`}
                 disabled={locked || editTooLong || editMissing}>
-                <Check size={14} aria-hidden="true" />保存
+                <Check size={14} aria-hidden="true" />{t('roomMgrSaveBtn')}
               </Button>
             </div>
           </form>
         )}
         {confirming && (
-          <div className="fcrm-confirm" role="group" aria-label={`确认归档「${room.label}」`}>
+          <div className="fcrm-confirm" role="group" aria-label={t('roomMgrConfirmArchiveAria', { label: room.label })}>
             <p className="fcrm-confirm-text">
               <Archive size={14} aria-hidden="true" />
-              <span>{archiveExplanation}</span>
+              <span>{t('roomMgrArchiveExplain')}</span>
             </p>
             <div className="fcrm-inline-buttons">
               <Button variant="ghost" size="sm" data-fcrm-confirm-cancel="" disabled={locked}
                 onClick={() => cancelArchive(room.id)}>
-                取消
+                {t('uccCancelDefault')}
               </Button>
               <Button variant="danger" size="sm" loading={busy === `archive:${room.id}`} disabled={locked}
                 onClick={() => confirmArchive(room)}>
-                确认归档
+                {t('roomMgrConfirmArchiveBtn')}
               </Button>
             </div>
           </div>
@@ -660,29 +667,29 @@ export default function FieldChatRoomManagerModal({
           <div className="fcrm-room-titles">
             <p className="fcrm-room-title">{room.label}</p>
             {room.customName !== null && room.customName !== room.defaultLabel && (
-              <p className="fcrm-room-default">默认：{room.defaultLabel}</p>
+              <p className="fcrm-room-default">{t('roomMgrDefaultPrefix', { label: room.defaultLabel })}</p>
             )}
           </div>
           {canMutate && (
             <div className="fcrm-room-actions">
-              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label="重命名已归档聊天室"
-                title="重命名" data-fcrm-focus={`edit-${room.id}`} aria-expanded={editing}
+              <Button variant="ghost" size="icon" className="fcrm-icon-btn" aria-label={t('roomMgrRenameArchivedAria')}
+                title={t('roomMgrRenameTitle')} data-fcrm-focus={`edit-${room.id}`} aria-expanded={editing}
                 disabled={locked} onClick={() => (editing ? cancelEdit(room.id) : startEdit(room))}>
                 <Pencil size={15} aria-hidden="true" />
               </Button>
               <Button variant="tonal" size="sm" loading={busy === `restore:${room.id}`} disabled={locked}
-                aria-label={`恢复聊天室「${room.label}」`} onClick={() => restoreRoom(room)}>
-                <ArchiveRestore size={14} aria-hidden="true" />恢复
+                aria-label={t('roomMgrRestoreRoomAria', { label: room.label })} onClick={() => restoreRoom(room)}>
+                <ArchiveRestore size={14} aria-hidden="true" />{t('chatRestoreBtn')}
               </Button>
             </div>
           )}
         </div>
         <RoomBadges room={room} eventDays={eventDays} duplicates={duplicates}
-          countText={`已保留 ${room.messageCount} 条历史消息`} />
+          countText={t('roomMgrArchivedMsgCount', { count: room.messageCount })} />
         {editing && (
           <form className="fcrm-inline-form" onSubmit={event => { event.preventDefault(); saveRename(room); }}>
             <div className="fcrm-field-head">
-              <label className="fcrm-field-label" htmlFor={inputId}>聊天室名称</label>
+              <label className="fcrm-field-label" htmlFor={inputId}>{t('roomEditorNameLabel')}</label>
               <span className={`fcrm-count${editTooLong ? ' is-over' : ''}`}>{editCount} / {fieldChatRoomNameMax}</span>
             </div>
             <input ref={renameInputRef} id={inputId} className="fcrm-input" value={editName}
@@ -692,18 +699,18 @@ export default function FieldChatRoomManagerModal({
               onKeyDown={event => onRenameKeyDown(event, room.id)} />
             <p id={helpId} className={`fcrm-help${editTooLong || editMissing ? ' is-error' : ''}`}>
               {editTooLong
-                ? `名称最多 ${fieldChatRoomNameMax} 个字符`
+                ? t('roomMgrNameMaxError', { max: fieldChatRoomNameMax })
                 : editMissing
-                  ? '自定义聊天室需要填写名称后才可恢复'
-                  : '重命名后即可正常恢复该聊天室'}
+                  ? t('roomMgrArchivedCustomRequired')
+                  : t('roomMgrArchivedRenameHelp')}
             </p>
             <div className="fcrm-inline-buttons">
               <Button variant="ghost" size="sm" disabled={locked} onClick={() => cancelEdit(room.id)}>
-                <X size={14} aria-hidden="true" />取消
+                <X size={14} aria-hidden="true" />{t('uccCancelDefault')}
               </Button>
               <Button variant="primary" size="sm" type="submit" loading={busy === `rename:${room.id}`}
                 disabled={locked || editTooLong || editMissing}>
-                <Check size={14} aria-hidden="true" />保存
+                <Check size={14} aria-hidden="true" />{t('roomMgrSaveBtn')}
               </Button>
             </div>
           </form>
@@ -718,13 +725,13 @@ export default function FieldChatRoomManagerModal({
   const nameHelpId = `${nameInputId}-help`;
   const metaParts: string[] = [];
   if (eventName) metaParts.push(eventName);
-  if (snapshot) metaParts.push(`${activeRooms.length} 个启用中的聊天室`);
+  if (snapshot) metaParts.push(t('roomMgrActiveCountMeta', { count: activeRooms.length }));
   const meta = metaParts.join(' · ');
-  const explanation = '排序决定现场切换菜单中的顺序；归档会隐藏聊天室并保留历史消息。';
+  const explanation = t('roomMgrExplanation');
   const showNameError = formTooLong || (formAttempted && formNameMissing);
 
   const createSection = canManage ? (
-    <section className={`fcrm-create${createOpen ? ' is-open' : ''}`} aria-label="新建聊天室">
+    <section className={`fcrm-create${createOpen ? ' is-open' : ''}`} aria-label={t('roomMgrCreateTitle')}>
       <button type="button" className="fcrm-create-toggle" aria-expanded={createOpen}
         aria-controls={createOpen ? createPanelId : undefined} disabled={disabled || (locked && !createOpen)}
         onClick={toggleCreate}>
@@ -732,8 +739,8 @@ export default function FieldChatRoomManagerModal({
           {createOpen ? <X size={16} /> : <Plus size={16} />}
         </span>
         <span className="fcrm-create-copy">
-          <span className="fcrm-create-title">{createOpen ? '收起新建表单' : '新建聊天室'}</span>
-          <span className="fcrm-create-sub">可绑定展厅、限定日期，或建立全活动共用的联络群</span>
+          <span className="fcrm-create-title">{createOpen ? t('roomMgrCollapseCreate') : t('roomMgrCreateTitle')}</span>
+          <span className="fcrm-create-sub">{t('roomMgrCreateSub')}</span>
         </span>
       </button>
       {createOpen && (
@@ -741,17 +748,17 @@ export default function FieldChatRoomManagerModal({
           <div className="fcrm-form-grid">
             <div className="fcrm-field">
               <label className="fcrm-field-label" htmlFor={`${uid}-create-hall`}>
-                <MapPin size={13} aria-hidden="true" />关联展厅
+                <MapPin size={13} aria-hidden="true" />{t('roomMgrHallLabel')}
               </label>
               <select ref={createFirstFieldRef} id={`${uid}-create-hall`} className="fcrm-select" value={formHall}
                 disabled={locked || disabled}
                 onChange={event => { setFormHall(event.target.value); setFormHint(null); }}>
-                <option value="">不绑定展厅</option>
+                <option value="">{locale === 'zh-CN' ? '不绑定展厅' : t('roomMgrNoHallOption')}</option>
                 {hallOptions.map(hall => {
                   const unavailable = formDay !== '' && !hall.eventDays.includes(formDay);
                   return (
                     <option key={hall.id} value={hall.id} disabled={unavailable}>
-                      {hallOptionLabel(hall, duplicates)}{unavailable ? '（所选日期未配置）' : ''}
+                      {hallOptionLabel(hall, duplicates)}{unavailable ? t('roomMgrHallDayUnavailable') : ''}
                     </option>
                   );
                 })}
@@ -759,13 +766,13 @@ export default function FieldChatRoomManagerModal({
             </div>
             <div className="fcrm-field">
               <label className="fcrm-field-label" htmlFor={`${uid}-create-day`}>
-                <CalendarDays size={13} aria-hidden="true" />适用日期
+                <CalendarDays size={13} aria-hidden="true" />{t('roomMgrDayLabel')}
               </label>
               <select id={`${uid}-create-day`} className="fcrm-select" value={formDay}
                 disabled={locked || disabled} onChange={event => changeFormDay(event.target.value)}>
-                <option value="">全活动跨日共用</option>
+                <option value="">{locale === 'zh-CN' ? '全活动跨日共用' : t('roomMgrAllDaysOption')}</option>
                 {eventDays.map(day => (
-                  <option key={day} value={day}>{dayLabel(day, eventDays, true)}</option>
+                  <option key={day} value={day}>{dayLabel(day, eventDays, true, t)}</option>
                 ))}
               </select>
             </div>
@@ -774,9 +781,9 @@ export default function FieldChatRoomManagerModal({
           <div className="fcrm-field">
             <div className="fcrm-field-head">
               <label className="fcrm-field-label" htmlFor={nameInputId}>
-                聊天室名称
+                {t('roomEditorNameLabel')}
                 <span className={selectedHall ? 'fcrm-tag-optional' : 'fcrm-tag-required'}>
-                  {selectedHall ? '选填' : '必填'}
+                  {selectedHall ? t('roomMgrOptionalTag') : t('roomMgrRequiredTag')}
                 </span>
               </label>
               <span className={`fcrm-count${formTooLong ? ' is-over' : ''}`}>{formCount} / {fieldChatRoomNameMax}</span>
@@ -785,23 +792,23 @@ export default function FieldChatRoomManagerModal({
               maxLength={fieldChatRoomNameMax} autoComplete="off" disabled={locked || disabled}
               aria-describedby={nameHelpId} aria-invalid={showNameError || undefined}
               aria-required={!selectedHall}
-              placeholder={selectedHall ? `留空则默认使用「${selectedHall.name}」` : '例如：后勤总群、紧急调度、第1天联络'}
+              placeholder={selectedHall ? t('roomMgrHallNamePlaceholder', { name: selectedHall.name }) : t('roomMgrCustomNamePlaceholder')}
               onChange={event => setFormName(event.target.value)} />
             <p id={nameHelpId} className={`fcrm-help${showNameError ? ' is-error' : ''}`}>
               {formTooLong
-                ? `名称最多 ${fieldChatRoomNameMax} 个字符`
+                ? t('roomMgrNameMaxError', { max: fieldChatRoomNameMax })
                 : formAttempted && formNameMissing
-                  ? '未绑定展厅时请填写聊天室名称'
+                  ? t('roomMgrNoHallNameRequired')
                   : selectedHall
-                    ? '留空时使用展厅名称，之后仍可随时改名'
-                    : '未绑定展厅时需要填写名称，便于现场成员识别'}
+                    ? t('roomMgrHallNameHelp')
+                    : t('roomMgrNoHallNameHelp')}
             </p>
           </div>
           <div className="fcrm-form-actions">
-            <Button variant="ghost" size="sm" disabled={locked} onClick={toggleCreate}>取消</Button>
+            <Button variant="ghost" size="sm" disabled={locked} onClick={toggleCreate}>{t('uccCancelDefault')}</Button>
             <Button variant="primary" size="sm" type="submit" loading={busy === 'create'}
               disabled={locked || disabled || formTooLong}>
-              <Plus size={14} aria-hidden="true" />创建聊天室
+              <Plus size={14} aria-hidden="true" />{t('roomMgrCreateBtn')}
             </Button>
           </div>
         </form>
@@ -822,7 +829,7 @@ export default function FieldChatRoomManagerModal({
           <p className="fcrm-banner-text">{error.message}</p>
           <Button variant={error.conflict ? 'primary' : 'secondary'} size="sm" disabled={locked}
             onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden="true" />刷新列表
+            <RefreshCw size={14} aria-hidden="true" />{t('roomMgrRefreshListBtn')}
           </Button>
         </div>
       )}
@@ -835,7 +842,7 @@ export default function FieldChatRoomManagerModal({
       </div>
       {!snapshot && loading && (
         <div className="fcrm-loading">
-          <p className="fcrm-loading-text"><RefreshCw size={14} className="fcrm-spin" aria-hidden="true" />正在加载聊天室…</p>
+          <p className="fcrm-loading-text"><RefreshCw size={14} className="fcrm-spin" aria-hidden="true" />{t('roomMgrLoading')}</p>
           <div className="fcrm-skeleton" aria-hidden="true" />
           <div className="fcrm-skeleton" aria-hidden="true" />
           <div className="fcrm-skeleton" aria-hidden="true" />
@@ -845,22 +852,22 @@ export default function FieldChatRoomManagerModal({
         <>
           {!snapshot.canManage && (
             <p className="fcrm-banner fcrm-banner--info">
-              当前账号仅可查看此活动的聊天室配置；如需新建、排序或归档，请联系活动管理员。
+              {t('roomMgrReadOnlyBanner')}
             </p>
           )}
           {snapshot.canManage && disabled && (
-            <p className="fcrm-banner fcrm-banner--info">当前暂不可修改聊天室配置，列表仅供查看。</p>
+            <p className="fcrm-banner fcrm-banner--info">{t('roomMgrReadOnlyDisabledBanner')}</p>
           )}
           {createSection}
           <section className="fcrm-section" aria-labelledby={`${uid}-active-title`}>
             <div className="fcrm-section-head">
-              <h3 id={`${uid}-active-title`} className="fcrm-section-title">启用中的聊天室</h3>
+              <h3 id={`${uid}-active-title`} className="fcrm-section-title">{t('roomMgrActiveHeading')}</h3>
               <span className="fcrm-section-count">{activeRooms.length}</span>
             </div>
             {activeRooms.length > 0 ? (
               <ul className="fcrm-list">{activeRooms.map((room, index) => renderActiveRoom(room, index))}</ul>
             ) : (
-              <p className="fcrm-empty">暂无启用中的聊天室。</p>
+              <p className="fcrm-empty">{t('roomMgrActiveEmpty')}</p>
             )}
           </section>
           {archivedRooms.length > 0 && (
@@ -868,7 +875,7 @@ export default function FieldChatRoomManagerModal({
               <button type="button" className="fcrm-disclosure" aria-expanded={archivedOpen}
                 aria-controls={archivedListId} onClick={() => setArchivedOpen(value => !value)}>
                 <ChevronRight size={15} className="fcrm-disclosure-icon" aria-hidden="true" />
-                <span>已归档聊天室 ({archivedRooms.length})</span>
+                <span>{t('roomMgrArchivedHeading', { count: archivedRooms.length })}</span>
               </button>
               <ul id={archivedListId} className="fcrm-list fcrm-list--archived" hidden={!archivedOpen}>
                 {archivedRooms.map(room => renderArchivedRoom(room))}
@@ -882,10 +889,10 @@ export default function FieldChatRoomManagerModal({
 
   if (isMobile) {
     return (
-      <MobileBottomSheet open={open} title="聊天室管理" scene="expressive" className="fcrm-mobile-sheet"
+      <MobileBottomSheet open={open} title={t('chatRoomManageTitle')} scene="expressive" className="fcrm-mobile-sheet"
         onClose={close}
         headerAction={(
-          <Button variant="ghost" size="icon" aria-label="刷新聊天室列表" disabled={locked}
+          <Button variant="ghost" size="icon" aria-label={t('roomMgrRefreshAria')} disabled={locked}
             onClick={() => void refresh()}>
             <RefreshCw size={16} className={loading ? 'fcrm-spin' : undefined} aria-hidden="true" />
           </Button>
@@ -897,9 +904,9 @@ export default function FieldChatRoomManagerModal({
 
   return (
     <Dialog open={open} onOpenChange={next => onOpenChange(next)}>
-      <DialogContent size="lg" scene="crisp" scrollable className="fcrm-dialog" closeLabel="关闭聊天室管理">
+      <DialogContent size="lg" scene="crisp" scrollable className="fcrm-dialog" closeLabel={t('roomMgrCloseAria')}>
         <DialogCompactHeader>
-          <DialogTitle>聊天室管理</DialogTitle>
+          <DialogTitle>{t('chatRoomManageTitle')}</DialogTitle>
           <DialogDescription className="fcrm-dialog-desc">
             {meta && <span className="fcrm-intro-meta">{meta}</span>}
             <span>{explanation}</span>
@@ -908,9 +915,9 @@ export default function FieldChatRoomManagerModal({
         <DialogScrollBody className="fcrm-dialog-body">{body}</DialogScrollBody>
         <DialogStickyFooter className="fcrm-dialog-footer">
           <Button variant="ghost" size="sm" disabled={locked} onClick={() => void refresh()}>
-            <RefreshCw size={14} className={loading ? 'fcrm-spin' : undefined} aria-hidden="true" />刷新
+            <RefreshCw size={14} className={loading ? 'fcrm-spin' : undefined} aria-hidden="true" />{t('chatRefreshBtn')}
           </Button>
-          <Button variant="secondary" size="sm" onClick={close}>关闭</Button>
+          <Button variant="secondary" size="sm" onClick={close}>{t('chatCloseBtn')}</Button>
         </DialogStickyFooter>
       </DialogContent>
     </Dialog>

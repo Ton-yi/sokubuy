@@ -21,6 +21,7 @@ import type { FieldSettingsSubpage } from '../lib/field-settings-presets.ts';
 import type { FieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
 import type { useFieldImagePreload } from './FieldImagePreload.tsx';
 import type { FieldMarkCommandController } from './useFieldMarkCommands.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export type SettingsExitKind = 'back' | 'close' | 'navigate';
 export type SettingsExitGuard = (continueExit: () => void, kind: SettingsExitKind) => boolean;
@@ -118,10 +119,11 @@ export const VIEW_CURRENT_IMAGE_HINT = '「查看当前图片」会按卡片当�
 
 /** Restrained note shown only while some gesture in the region is set to 「查看当前图片」. */
 export function ViewCurrentImageHint({ active, children }: { active: boolean; children?: ReactNode }) {
+  const { t } = useFieldDeepMessages();
   if (!active) return null;
   return <p className="field-settings-hint field-settings-action-hint">
     <ImageIcon size={13} aria-hidden="true" />
-    <span>{children ?? VIEW_CURRENT_IMAGE_HINT}</span>
+    <span>{children ?? t('setViewCurrentImageHint')}</span>
   </p>;
 }
 export const mapBoothPrefixLabels = { template: '跟随地图模板', show: '显示前缀', hide: '隐藏前缀' } as const;
@@ -132,13 +134,14 @@ export const gestureNames = { single: '单击', double: '双击', hold: '长按'
 export const mapColorKeys = Object.keys(FIELD_MAP_COLORS) as FieldMapColor[];
 
 /** Grouped settings card: optional tonal icon badge + tracked section label + optional trailing badge. */
-export function SectionCard({ title, icon, badge, children }: {
-  title: string; icon?: ReactNode; badge?: ReactNode; children: ReactNode;
+export function SectionCard({ title, displayTitle, icon, badge, children }: {
+  title: string; displayTitle?: string; icon?: ReactNode; badge?: ReactNode; children: ReactNode;
 }) {
-  return <section className="field-settings-card" aria-label={title}>
+  const heading = displayTitle ?? title;
+  return <section className="field-settings-card" aria-label={heading}>
     <header className="field-settings-card-title">
       {icon !== undefined && <span className="field-settings-card-icon" aria-hidden="true">{icon}</span>}
-      <span className="field-settings-card-heading">{title}</span>
+      <span className="field-settings-card-heading">{heading}</span>
       {badge !== undefined && <span className="field-settings-card-badge">{badge}</span>}
     </header>
     <div className="field-settings-card-body">{children}</div>
@@ -241,6 +244,7 @@ export function ChoiceSelect<V extends string>({ label, value, options, labels, 
 export function PercentageSlider({ label, value, min = 0, max = 100, defaultValue, onChange }: {
   label: string; value: number; min?: number; max?: number; defaultValue?: number; onChange: (next: number) => void;
 }) {
+  const { t } = useFieldDeepMessages();
   const id = useId();
   const fill = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
   return <div className="field-settings-percentage" style={{ '--field-settings-range-fill': `${fill}%` } as CSSProperties}>
@@ -249,8 +253,8 @@ export function PercentageSlider({ label, value, min = 0, max = 100, defaultValu
       <span className="field-settings-percentage-value" aria-hidden="true">{value}%</span>
       {defaultValue !== undefined && <button type="button" className="field-settings-percentage-reset"
         disabled={value === defaultValue}
-        aria-label={`恢复默认（${label} ${defaultValue}%）`} onClick={() => onChange(defaultValue)}>
-        <RotateCcw size={13} aria-hidden="true" />恢复默认
+        aria-label={t('setPercentResetAria', { label, value: defaultValue })} onClick={() => onChange(defaultValue)}>
+        <RotateCcw size={13} aria-hidden="true" />{t('setResetDefault')}
       </button>}
     </div>
     <input id={id} type="range" className="field-settings-range" aria-label={label} aria-valuetext={`${value}%`}
@@ -259,13 +263,14 @@ export function PercentageSlider({ label, value, min = 0, max = 100, defaultValu
   </div>;
 }
 
-export function ResetFooter({ label = '恢复默认', disabled, onClick }: {
+export function ResetFooter({ label, disabled, onClick }: {
   label?: string; disabled?: boolean; onClick: () => void;
 }) {
+  const { t } = useFieldDeepMessages();
   return <div className="field-settings-reset-footer">
     <button type="button" className="field-settings-reset-button" disabled={disabled} onClick={onClick}>
       <RotateCcw size={15} aria-hidden="true" />
-      <span>{label}</span>
+      <span>{label ?? t('setResetDefault')}</span>
     </button>
   </div>;
 }

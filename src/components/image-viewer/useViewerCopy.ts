@@ -3,6 +3,7 @@ import {
   captureImageElementAsPng, convertBlobToPng, copyFieldImageToClipboard, copyFieldImageUrlToClipboard,
   fetchFieldImageBlobFromUrls, saveFieldImageToAlbum,
 } from '../../lib/field-image-clipboard.ts';
+import { useFieldDeepMessages, type FieldDeepTranslator } from '../../i18n/field-deep.ts';
 
 export type ViewerToast = { imageId: string; id: number; message: string; visible: boolean };
 type ImageSource = {
@@ -24,15 +25,16 @@ type PrefetchOptions = {
 
 const TOAST_MS = 2200;
 
-function copyFailureMessage(reason: string | undefined, hasUrl: boolean): string {
-  if (reason === 'clipboard-unsupported') return '当前浏览器不支持复制图片';
-  if (reason?.startsWith('NotAllowedError')) return '浏览器未授权剪贴板写入';
-  if (reason === 'image-unavailable' && hasUrl) return '受跨域限制无法复制图片，可复制图片 URL';
-  return '无法复制图片';
+function copyFailureMessage(t: FieldDeepTranslator, reason: string | undefined, hasUrl: boolean): string {
+  if (reason === 'clipboard-unsupported') return t('viewerCopyUnsupported');
+  if (reason?.startsWith('NotAllowedError')) return t('viewerCopyDenied');
+  if (reason === 'image-unavailable' && hasUrl) return t('viewerCopyCorsHint');
+  return t('viewerCopyFailed');
 }
 
 /** Clipboard & mobile album-save actions plus the toast that reports their outcome. */
 export function useViewerCopy(prefetch?: PrefetchOptions) {
+  const { t } = useFieldDeepMessages();
   const [toast, setToast] = useState<ViewerToast>();
   const sequence = useRef(0);
   // Pre-warmed blob while the menu is open so iOS navigator.share and clipboard.write keep user activation.
@@ -102,8 +104,8 @@ export function useViewerCopy(prefetch?: PrefetchOptions) {
         try { return await convertBlobToPng(fetched); }
         catch { return null; }
       },
-    }).then(result => show(imageId, result.ok ? '已复制图片' : copyFailureMessage(result.reason, Boolean(hasCopyableUrl))));
-  }, [resolveBlob, show]);
+    }).then(result => show(imageId, result.ok ? t('viewerCopySuccess') : copyFailureMessage(t, result.reason, Boolean(hasCopyableUrl))));
+  }, [resolveBlob, show, t]);
 
   const saveImage = useCallback(({ imageId, label, blob, image, sourceUrls, hasCopyableUrl }: ImageSource, key = imageId) => {
     const { syncBlob, fetchBlob } = resolveBlob(key, blob, sourceUrls);
@@ -114,20 +116,20 @@ export function useViewerCopy(prefetch?: PrefetchOptions) {
       capturePng: () => captureImageElementAsPng(image),
     }).then(result => {
       if (result.ok) {
-        if (result.outcome === 'shared') show(imageId, '已打开保存菜单');
-        else if (result.outcome === 'downloaded') show(imageId, '已开始保存图片');
+        if (result.outcome === 'shared') show(imageId, t('viewerSaveShared'));
+        else if (result.outcome === 'downloaded') show(imageId, t('viewerSaveDownloaded'));
         return;
       }
       show(imageId, result.reason === 'image-unavailable' && hasCopyableUrl
-        ? '受跨域限制无法保存图片，可复制图片 URL'
-        : '无法保存图片');
+        ? t('viewerSaveCorsHint')
+        : t('viewerSaveFailed'));
     });
-  }, [resolveBlob, show]);
+  }, [resolveBlob, show, t]);
 
   const copyUrl = useCallback((imageId: string, url: string) => {
     void copyFieldImageUrlToClipboard(url)
-      .then(result => show(imageId, result.ok ? '已复制图片 URL' : '无法复制图片 URL'));
-  }, [show]);
+      .then(result => show(imageId, result.ok ? t('viewerCopyUrlSuccess') : t('viewerCopyUrlFailed')));
+  }, [show, t]);
 
   return { toast, clearToast, copyImage, saveImage, copyUrl };
 }

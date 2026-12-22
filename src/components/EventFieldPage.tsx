@@ -30,6 +30,7 @@ import LiveFieldPage from './LiveFieldPage.tsx';
 import type { LiveFieldPageProps } from './live-field/fieldPageShared.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 type LoadError = { error: string; retryable: boolean };
 type Account = { userId: string } | LoadError;
@@ -37,10 +38,6 @@ type Directory = { userId: string } & ({ maps: EventMapRow[] } | LoadError);
 type MapLoad = { userId: string; mapId: string } & ({ activity: FieldActivity; backgroundRef?: EventMapBackgroundDownloadRef } | LoadError);
 type BackgroundLoad = { key: string; url?: string; loading?: boolean; error?: string };
 type AccessLostState = { userId: string; teamId: string; eventId: string; mapId?: string; message: string };
-
-const signIn = '请先登录，再从活动工作区打开已套用的地图。';
-const authUnavailable = '暂时无法确认登录状态。恢复网络后会重新尝试。';
-const mapUnavailable = '当前账号已无法查看这张地图。请返回活动工作区或选择可用地图。';
 
 function isTemporaryAuthError(error: AuthError) {
   return isAuthRetryableFetchError(error) || error.status === 429 || (error.status ?? 0) >= 500;
@@ -69,6 +66,9 @@ export default function EventFieldPage({ client: providedClient, location, prior
   onMapChange: (mapId: string) => void;
   onBack: () => void;
 }) {
+  const { t } = useFieldDeepMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const { teamId, eventId, mapId } = location;
   const subscribePriorityDisplay = useCallback(
     (listener: () => void) => subscribeFieldSnapshotPriorityDisplay(teamId, eventId, listener),
@@ -133,7 +133,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     function accountChanged() {
       active = false;
       void clearEventMapGeometryCache();
-      setAccount({ error: '账号已变更，请回到活动工作区重新进入。', retryable: false });
+      setAccount({ error: tRef.current('eventFieldAccountChangedErr'), retryable: false });
       setDirectory(undefined);
       setCalendar(undefined);
       setMapLoad(undefined);
@@ -151,7 +151,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     const verify = async () => {
       if (!active || verifying || !retryable) return;
       if (!navigator.onLine) {
-        setAccount({ error: authUnavailable, retryable: true });
+        setAccount({ error: tRef.current('eventFieldAuthUnavailErr'), retryable: true });
         return;
       }
       verifying = true;
@@ -162,7 +162,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
         if (error || !data.user || data.user.is_anonymous) {
           retryable = Boolean(error && isTemporaryAuthError(error));
           if (!retryable) void clearEventMapGeometryCache();
-          setAccount({ error: retryable ? authUnavailable : signIn, retryable });
+          setAccount({ error: retryable ? tRef.current('eventFieldAuthUnavailErr') : tRef.current('eventFieldSignInErr'), retryable });
           return;
         }
         if (!identity.verify(data.user.id)) { accountChanged(); return; }
@@ -170,7 +170,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
         retryable = false;
         setAccount({ userId: data.user.id });
       } catch {
-        if (active) setAccount({ error: authUnavailable, retryable: true });
+        if (active) setAccount({ error: tRef.current('eventFieldAuthUnavailErr'), retryable: true });
       } finally {
         verifying = false;
         if (recheck) {
@@ -230,7 +230,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
         if (!stopped && !request.signal.aborted && isAccessLostError(cause)) {
           stopCalendarPolling();
           setCalendar(undefined);
-          setAccessLost({ userId, teamId, eventId, message: mapUnavailable });
+          setAccessLost({ userId, teamId, eventId, message: tRef.current('eventFieldMapUnavailErr') });
           void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId: mapIdRef.current });
         }
         /* Retain the last calendar from this scope while a transient refresh is unavailable. */
@@ -248,13 +248,13 @@ export default function EventFieldPage({ client: providedClient, location, prior
       const accessDenied = isAccessLostError(cause);
       if (accessDenied) {
         stopCalendarPolling();
-        setDirectory({ userId, error: '当前账号无法查看这场活动的地图列表。', retryable: false });
+        setDirectory({ userId, error: tRef.current('eventFieldDirDeniedErr'), retryable: false });
         setCalendar(undefined);
-        setAccessLost({ userId, teamId, eventId, message: '当前账号无法查看这场活动的地图列表。' });
+        setAccessLost({ userId, teamId, eventId, message: tRef.current('eventFieldDirDeniedErr') });
         void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId: mapIdRef.current });
         return;
       }
-      setDirectory({ userId, error: '地图列表暂时无法读取。', retryable: true });
+      setDirectory({ userId, error: tRef.current('eventFieldDirLoadErr'), retryable: true });
     }).finally(() => {
       if (directoryRequest.current === request) directoryRequest.current = undefined;
     });
@@ -306,14 +306,14 @@ export default function EventFieldPage({ client: providedClient, location, prior
       if (request.signal.aborted) return;
       const accessDenied = isAccessLostError(cause);
       if (accessDenied) {
-        setMapLoad({ userId, mapId, error: mapUnavailable, retryable: false });
-        setAccessLost({ userId, teamId, eventId, mapId, message: mapUnavailable });
+        setMapLoad({ userId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
+        setAccessLost({ userId, teamId, eventId, mapId, message: tRef.current('eventFieldMapUnavailErr') });
         void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
         return;
       }
       setMapLoad(previous => previous?.userId === userId && previous.mapId === mapId && 'activity' in previous
         ? previous
-        : { userId, mapId, error: cause instanceof Error ? cause.message : '活动地图暂时无法打开。', retryable: true });
+        : { userId, mapId, error: cause instanceof Error ? cause.message : tRef.current('eventFieldMapOpenErr'), retryable: true });
     }).finally(() => {
       if (mapRequest.current === request) {
         mapRequest.current = undefined;
@@ -357,9 +357,9 @@ export default function EventFieldPage({ client: providedClient, location, prior
     }).catch(cause => {
       if (request.signal.aborted) return;
       if (isAccessLostError(cause)) {
-        setMapLoad({ userId, mapId, error: mapUnavailable, retryable: false });
+        setMapLoad({ userId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
         setBackgroundLoad(undefined);
-        setAccessLost({ userId, teamId, eventId, mapId, message: mapUnavailable });
+        setAccessLost({ userId, teamId, eventId, mapId, message: tRef.current('eventFieldMapUnavailErr') });
         void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
         return;
       }
@@ -369,7 +369,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
         setMapRetry(value => value + 1);
         return;
       }
-      setBackgroundLoad({ key: backgroundKey, loading: false, error: '底图暂时无法加载，仍可正常使用摊位层。' });
+      setBackgroundLoad({ key: backgroundKey, loading: false, error: tRef.current('eventFieldBgLoadErr') });
     }).finally(() => {
       if (backgroundRequest.current === request) backgroundRequest.current = undefined;
     });
@@ -391,7 +391,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     if (signal.aborted || mapRequest.current) return;
     if (!versionId) {
       mapVersionConfirmedAt.delete(mapId);
-      setMapLoad({ userId, mapId, error: mapUnavailable, retryable: false });
+      setMapLoad({ userId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
       setDirectoryRetry(value => value + 1);
       void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
       return;
@@ -462,8 +462,8 @@ export default function EventFieldPage({ client: providedClient, location, prior
       } catch (cause) {
         if (!stopped && !request.signal.aborted && isAccessLostError(cause)) {
           stopProbe();
-          setMapLoad({ userId: userId!, mapId, error: mapUnavailable, retryable: false });
-          setAccessLost({ userId: userId!, teamId, eventId, mapId, message: mapUnavailable });
+          setMapLoad({ userId: userId!, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
+          setAccessLost({ userId: userId!, teamId, eventId, mapId, message: tRef.current('eventFieldMapUnavailErr') });
           void deleteEventMapGeometryCache({ userId: userId!, teamId, eventId, mapId });
         }
       } finally {
@@ -558,15 +558,15 @@ export default function EventFieldPage({ client: providedClient, location, prior
 
   const authFailure = account && 'error' in account ? account : undefined;
   const error = !client
-    ? '活动服务暂时不可用。'
+    ? t('eventFieldServiceUnavailErr')
     : currentAccessLost?.message ?? authFailure?.error;
   return <main className="main-content" data-ui-root="" data-ui-scene="expressive">
-    <section className="panel event-maps" aria-label="活动现场">
-      <h1>活动现场</h1>
-      {error ? <p role="alert">{error}</p> : <p role="status">正在确认登录状态…</p>}
+    <section className="panel event-maps" aria-label={t('eventFieldTitle')}>
+      <h1>{t('eventFieldTitle')}</h1>
+      {error ? <p role="alert">{error}</p> : <p role="status">{t('eventFieldVerifyingAuth')}</p>}
       <div className="map-draft-actions">
-        <button type="button" className="secondary" onClick={onBack}>返回活动工作区</button>
-        {!currentAccessLost && authFailure?.retryable && <button type="button" className="primary" onClick={() => retryAuth.current?.()}>重新读取</button>}
+        <button type="button" className="secondary" onClick={onBack}>{t('eventFieldBackWorkspace')}</button>
+        {!currentAccessLost && authFailure?.retryable && <button type="button" className="primary" onClick={() => retryAuth.current?.()}>{t('allocReloadBtn')}</button>}
       </div>
     </section>
   </main>;

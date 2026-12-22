@@ -5,6 +5,7 @@ import { createRehearsalSupabaseClient, stripRehearsalResetParam, type Rehearsal
 import { FieldSheet as SharedFieldSheet, type FieldActivity as SharedFieldActivity } from './live-field/FieldSheet.tsx';
 import LiveFieldPage from './LiveFieldPage.tsx';
 import { RehearsalEventPreferences } from './RehearsalEventPreferences.tsx';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-page.css';
 
 export interface FieldActivity extends SharedFieldActivity {}
@@ -141,6 +142,7 @@ const REHEARSAL_DOCK_CSS = `
 `;
 
 function RehearsalDock({ sandbox, resetNotice, onReset, onBack }: { sandbox: RehearsalFieldSandbox; resetNotice: boolean; onReset: () => void; onBack: () => void }) {
+  const { t } = useFieldDeepMessages();
   const [expanded, setExpanded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const dock = useRef<HTMLElement>(null);
@@ -187,40 +189,40 @@ function RehearsalDock({ sandbox, resetNotice, onReset, onBack }: { sandbox: Reh
     collapse(true);
   }
 
-  return <aside ref={dock} className="rehearsal-dock" aria-label="本机演练模式控制" data-expanded={expanded || undefined} onKeyDown={onKeyDown}>
+  return <aside ref={dock} className="rehearsal-dock" aria-label={t('rehearsalDockAria')} data-expanded={expanded || undefined} onKeyDown={onKeyDown}>
     <style>{REHEARSAL_DOCK_CSS}</style>
     <button ref={tab} type="button" className="rehearsal-dock__tab" aria-expanded={expanded} aria-controls={panelId}
-      aria-label={expanded ? '收起演练控制' : '本机演练模式 · 展开重置'} title="本机演练模式"
+      aria-label={expanded ? t('rehearsalTabCollapseAria') : t('rehearsalTabExpandAria')} title={t('rehearsalTitle')}
       onClick={() => expanded ? collapse(false) : setExpanded(true)}>
       <span className="rehearsal-dock__beacon" aria-hidden="true" />
-      <span className="rehearsal-dock__tab-label" aria-hidden="true">演练</span>
+      <span className="rehearsal-dock__tab-label" aria-hidden="true">{t('rehearsalTabShort')}</span>
       <RotateCcw size={12} strokeWidth={2.4} aria-hidden="true" />
     </button>
     <section id={panelId} className="rehearsal-dock__panel" role="group" aria-labelledby={titleId} inert={!expanded || undefined}>
       <div className="rehearsal-dock__head">
         <span className="rehearsal-dock__glyph" aria-hidden="true"><FlaskConical size={17} /></span>
         <div>
-          <h2 id={titleId} className="rehearsal-dock__title">本机演练模式</h2>
-          <p className="rehearsal-dock__desc">操作仅保存在此浏览器，不会同步云端</p>
+          <h2 id={titleId} className="rehearsal-dock__title">{t('rehearsalTitle')}</h2>
+          <p className="rehearsal-dock__desc">{t('rehearsalDesc')}</p>
         </div>
       </div>
       {expanded && <RehearsalEventPreferences sandbox={sandbox} />}
       <div className="rehearsal-dock__actions">
         <button type="button" className="rehearsal-dock__action" data-variant="reset" data-confirming={confirming || undefined} onClick={onResetClick}>
           <RotateCcw size={15} aria-hidden="true" />
-          {confirming ? '再点一次确认重置' : <>重置演练数据</>}
+          {confirming ? t('rehearsalResetConfirmBtn') : <>{t('rehearsalResetBtn')}</>}
         </button>
-        <p className="rehearsal-dock__hint" aria-live="polite">{confirming ? '本机改动将清空，恢复为初始演练数据' : ''}</p>
+        <p className="rehearsal-dock__hint" aria-live="polite">{confirming ? t('rehearsalResetConfirmHint') : ''}</p>
         <button type="button" className="rehearsal-dock__action" data-variant="back" onClick={onBack}>
           <ArrowLeft size={15} aria-hidden="true" />
-          返回个人档案
+          {t('rehearsalBackProfileBtn')}
         </button>
       </div>
     </section>
     <p className="rehearsal-dock__toast" data-visible={resetNotice || undefined} aria-hidden="true">
-      <Check size={14} strokeWidth={2.6} />已恢复初始演练数据
+      <Check size={14} strokeWidth={2.6} />{t('rehearsalRestoredToast')}
     </p>
-    <p className="rehearsal-dock__sr" role="status" aria-live="polite">{resetNotice ? '已恢复初始演练数据' : ''}</p>
+    <p className="rehearsal-dock__sr" role="status" aria-live="polite">{resetNotice ? t('rehearsalRestoredToast') : ''}</p>
   </aside>;
 }
 

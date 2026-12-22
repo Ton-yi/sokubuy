@@ -9,7 +9,9 @@ import { matchesBoothPurchaseFilter } from '../lib/field-task-search.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
-import { defaultFieldPreferences, FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
+import { defaultFieldPreferences, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { fieldDeepActionLabels, fieldDeepCompactSwipeLabels } from '../i18n/field-deep-helpers.ts';
 import { resolveCurrentCardImageTarget } from '../lib/field-card-preview-studio.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import {
@@ -51,8 +53,6 @@ type Props = {
 
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 const facePeekWidth = 52;
-const imageLabels: Record<ImageKind, string> = { map: '地图定位', catalog: '品书图', booth: '摊位图' };
-const directionLabels: Record<Direction, string> = { left: '左滑动作', right: '右滑动作' };
 const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   detail: ClipboardList,
   'view-current-image': ImageIcon,
@@ -69,23 +69,6 @@ const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   select: ListChecks,
   locate: MapPin,
   share: MessageCircle,
-};
-const compactActionLabels: Partial<Record<FieldAction, string>> = {
-  detail: '详情',
-  'focus-price': '实际金额',
-  'focus-note': '评论',
-  'view-current-image': '当前图片',
-  'catalog-images': '品书图',
-  'booth-photo': '摊位图',
-  'open-booth-url': '摊位链接',
-  camera: '拍照',
-  'edit-partial': '记录少货',
-  'edit-unavailable': '记录无货',
-  'complete-partial': '少货完成',
-  'complete-unavailable': '无货完成',
-  'complete-cancelled': '取消完成',
-  locate: '地图定位',
-  share: '引用到聊天',
 };
 const writeActions = new Set<FieldAction>([
   'mark-partial', 'mark-unavailable', 'complete-full', 'complete-partial', 'complete-unavailable', 'complete-cancelled',
@@ -189,6 +172,11 @@ function TaskCard({
   onAction, onImage, mapPreview, deferPanel,
   deferredLabel, provisionalLabel, purchaseSyncLabel, assigneeLabel, busy = false,
 }: Props) {
+  const { locale, t } = useFieldDeepMessages();
+  const actionLabels = fieldDeepActionLabels(locale);
+  const compactActionLabels = fieldDeepCompactSwipeLabels(locale);
+  const imageLabels: Record<ImageKind, string> = { map: t('cardImgMap'), catalog: t('cardImgCatalog'), booth: t('cardImgBooth') };
+  const directionLabels: Record<Direction, string> = { left: t('cardDirLeft'), right: t('cardDirRight') };
   const panelId = useId();
   const priorityDisplay = usePriorityDisplayStyle();
   const priorityTone = priority && priorityDisplay.isVisible && priority !== 'normal'
@@ -244,9 +232,9 @@ function TaskCard({
   const shortageTone: 'unavailable' | 'partial' | undefined = pendingAllocation ? 'partial'
     : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'partial') ? 'partial'
     : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'unavailable') ? 'unavailable' : undefined;
-  const shortageLabel = pendingAllocation ? '少货 · 待分配'
-    : shortageTone === 'partial' ? '少货'
-    : shortageTone === 'unavailable' ? '无货' : '';
+  const shortageLabel = pendingAllocation ? t('cardShortagePendingAllocation')
+    : shortageTone === 'partial' ? t('cardShortagePartial')
+    : shortageTone === 'unavailable' ? t('cardShortageUnavailable') : '';
   const products = summary.products.map(({ name, unitPriceMinor, quantity }) =>
     `${name} ${unitPriceMinor === null ? '—' : yen.format(unitPriceMinor)} ×${quantity}`).join(' · ');
   const payments = new Map<string, number | null>();
@@ -260,7 +248,7 @@ function TaskCard({
   const paid = [...payments.values()].reduce<number | null>((sum, amount) =>
     sum === null || amount == null ? null : sum + amount, 0);
   const total = summary.totalMinor !== null ? yen.format(summary.totalMinor)
-    : summary.unpricedCount > 0 ? `${summary.pricedSubtotalMinor === null ? '' : `${yen.format(summary.pricedSubtotalMinor)} + `}待补价` : '—';
+    : summary.unpricedCount > 0 ? `${summary.pricedSubtotalMinor === null ? '' : `${yen.format(summary.pricedSubtotalMinor)} + `}${t('cardPricePending')}` : '—';
 
   useLayoutEffect(() => {
     if (!activeDirection || !focusRail.current) return;
@@ -566,9 +554,9 @@ function TaskCard({
     onSingle: activeDirection ? undefined : () => setMenuOpen(value => !value),
     disabled: selecting,
   });
-  const selectionLabel = selected ? '取消选择' : '选择';
-  const completionLabel = status === 'recorded' ? '取消完成' : '标记完成';
-  const actionLabel = (action: FieldAction) => action === 'complete-full' ? completionLabel : FIELD_ACTION_LABELS[action];
+  const selectionLabel = selected ? t('cardUnselect') : t('cardSelect');
+  const completionLabel = status === 'recorded' ? t('cardUndoDone') : t('cardMarkDone');
+  const actionLabel = (action: FieldAction) => action === 'complete-full' ? completionLabel : actionLabels[action];
   const checkActionLabel = selecting ? selectionLabel : actionLabel(preferences.checkbox.single);
   // Retain the last rail behind the face while the face animates closed.
   const railDirection = activeDirection ?? dragDirection ?? (lastRailDirection && canOpen(lastRailDirection) ? lastRailDirection : undefined);
@@ -600,8 +588,8 @@ function TaskCard({
   const menuActions = [...new Set<FieldAction>([preferences.body.double, preferences.body.hold])]
     .filter(action => action !== 'select' && action !== 'none');
   const firstImageAction = preferences.image.single;
-  const thumbnailAction = firstImageAction === 'switch' ? `切换到${imageLabels[nextImage]}`
-    : firstImageAction === 'view' ? imageKind === 'map' ? '在地图上查看' : '查看图片'
+  const thumbnailAction = firstImageAction === 'switch' ? t('cardThumbSwitchTo', { kind: imageLabels[nextImage] })
+    : firstImageAction === 'view' ? imageKind === 'map' ? t('cardThumbViewOnMap') : t('cardThumbViewImage')
     : actionLabel(firstImageAction);
   const thumbnailLabel = selecting ? `${selectionLabel} · ${heading}` : `${imageLabels[imageKind]} · ${thumbnailAction}`;
   const completionPressed = preferences.checkbox.single === 'complete-full' ? status === 'recorded' : undefined;
@@ -623,7 +611,7 @@ function TaskCard({
       : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
     {!image && <span>{imageLabels[imageKind]}</span>}
   </button>;
-  const more = showMore && <button ref={moreButton} type="button" className="live-field-task__more" aria-label="更多操作"
+  const more = showMore && <button ref={moreButton} type="button" className="live-field-task__more" aria-label={t('cardMoreActions')}
     aria-controls={menuVisible ? panelId : undefined} aria-expanded={menuVisible} hidden={Boolean(activeDirection)} {...moreGesture}>
     <MoreHorizontal size={20} aria-hidden="true" />
   </button>;
@@ -650,7 +638,7 @@ function TaskCard({
     }}>
     <div className="live-field-task__card">
       {!showMore && !selecting && <button type="button" className="live-field-task__sr-select" onClick={onStartSelect}>
-        进入多选 · {heading}
+        {t('cardEnterMultiSelect', { heading })}
       </button>}
       <div ref={swipeFrame} className="live-field-task__slide" data-swipe-direction={railDirection} data-swipe-open={Boolean(activeDirection)}
         data-swiping={Boolean(dragDirection)}
@@ -685,14 +673,14 @@ function TaskCard({
                 {task.boothName && <span className="live-field-task__circle">{task.boothName}</span>}
                 {shortageLabel && <span className="live-field-task__shortage" data-tone={shortageTone}
                   aria-label={shortageLabel} title={shortageLabel}>
-                  {preferences.density === 'minimal' && pendingAllocation ? '待分配' : shortageLabel}
+                  {preferences.density === 'minimal' && pendingAllocation ? t('cardShortagePendingMinimal') : shortageLabel}
                 </span>}</strong>
               {summary.products.length > 0 ? <>
                 <span className="live-field-task__products">{products}</span>
-                <span className="live-field-task__total"><span>合计</span> {total}</span>
-              </> : payments.size > 0 && <span className="live-field-task__total"><span>实付</span> {paid === null ? '待补价' : yen.format(paid)}</span>}
+                <span className="live-field-task__total"><span>{t('cardTotalLabel')}</span> {total}</span>
+              </> : payments.size > 0 && <span className="live-field-task__total"><span>{t('cardPaidLabel')}</span> {paid === null ? t('cardPricePending') : yen.format(paid)}</span>}
               {(provisionalLabel || deferredLabel || purchaseSyncLabel || assigneeLabel) && <span className="live-field-task__flags">
-                {assigneeLabel && <span>指派：{assigneeLabel}</span>}
+                {assigneeLabel && <span>{t('cardAssigneePrefix', { name: assigneeLabel })}</span>}
                 {provisionalLabel && <span>{provisionalLabel}</span>}
                 {deferredLabel && <span><Clock size={13} aria-hidden="true" />{deferredLabel}</span>}
                 {purchaseSyncLabel && <span>{purchaseSyncLabel}</span>}
@@ -703,7 +691,7 @@ function TaskCard({
           </div>
           {preferences.checkSide === 'right' && check}
           {activeDirection && <button ref={collapseButton} type="button" className="live-field-task__collapse"
-            aria-label="收起侧滑操作" aria-controls={railId}
+            aria-label={t('cardCollapseSwipeAria')} aria-controls={railId}
             onPointerDown={event => {
               // The frame observes drags. Keep the arrow mounted through
               // pointerup so the native click cannot land on a covered control.
@@ -714,12 +702,12 @@ function TaskCard({
           </button>}
         </div>
       </div>
-      {menuVisible && <div id={panelId} className="live-field-task__panel" role="group" aria-label="任务动作">
+      {menuVisible && <div id={panelId} className="live-field-task__panel" role="group" aria-label={t('cardActionsGroupAria')}>
         {(['left', 'right'] as const).filter(canOpen).map(direction => {
           const directAction = isDirectSwipe(direction) ? railActionsFor(direction)[0] : undefined;
           const Icon = directAction ? (actionIcons[directAction] ?? Pencil) : (direction === 'left' ? ChevronLeft : ChevronRight);
           const label = directAction
-            ? `${direction === 'left' ? '左滑' : '右滑'} · ${directAction !== 'complete-full' ? compactActionLabels[directAction] ?? actionLabel(directAction) : actionLabel(directAction)}`
+            ? `${direction === 'left' ? t('cardDirLeftShort') : t('cardDirRightShort')} · ${directAction !== 'complete-full' ? compactActionLabels[directAction] ?? actionLabel(directAction) : actionLabel(directAction)}`
             : directionLabels[direction];
           return <button key={direction} type="button" className="live-field-task__action"
             disabled={Boolean(directAction && busy && writeActions.has(directAction))}
@@ -738,7 +726,7 @@ function TaskCard({
         {menuActions.map(action => actionButton(action))}
         {showThumbnail && firstImageAction !== 'view' && <button type="button" className="live-field-task__action"
           onClick={event => onImage(imageKind, event.currentTarget)}>
-          <ImageIcon size={17} aria-hidden="true" /><span>查看{imageLabels[imageKind]}</span>
+          <ImageIcon size={17} aria-hidden="true" /><span>{t('cardViewImageKind', { kind: imageLabels[imageKind] })}</span>
         </button>}
       </div>}
     </div>

@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { FieldChatError, loadFieldChatPresence, pulseFieldChatPresence, type FieldChatPresenceMember, type FieldChatScope } from '../lib/field-chat.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 type Roster = {
   members?: FieldChatPresenceMember[];
@@ -16,6 +17,7 @@ export default function FieldChatRoomPresence({ client, scope, roomLabel, target
   roomLabel: string;
   target?: HTMLElement | null;
 }) {
+  const { t } = useFieldDeepMessages();
   const [roster, setRoster] = useState<Roster>({ status: 'loading' });
   const [collapsed, setCollapsed] = useState(true);
   const panelId = useId();
@@ -68,12 +70,12 @@ export default function FieldChatRoomPresence({ client, scope, roomLabel, target
   const members = roster.status === 'ready'
     ? [...(roster.members ?? [])].sort((first, second) => Number(second.online) - Number(first.online))
     : roster.members;
-  return createPortal(<section className="field-event-menu__chat-members" data-collapsed={collapsed || undefined} aria-label="当天聊天室成员">
+  return createPortal(<section className="field-event-menu__chat-members" data-collapsed={collapsed || undefined} aria-label={t('presenceDayMembersTitle')}>
     <h3 className="field-event-menu__chat-members-heading">
       <button type="button" className="field-event-menu__chat-members-toggle" aria-expanded={!collapsed} aria-controls={panelId} onClick={() => setCollapsed(prev => !prev)}>
-        <span className="field-event-menu__chat-members-title" title={roomLabel}>当天聊天室成员</span>
-        <span className="field-event-menu__chat-members-status" role="status">{roster.status === 'ready' ? `${members?.filter(member => member.online).length ?? 0} 人在线`
-          : roster.status === 'loading' ? '正在读取…' : '在线状态暂不可用'}</span>
+        <span className="field-event-menu__chat-members-title" title={roomLabel}>{t('presenceDayMembersTitle')}</span>
+        <span className="field-event-menu__chat-members-status" role="status">{roster.status === 'ready' ? t('presenceOnlineCount', { count: members?.filter(member => member.online).length ?? 0 })
+          : roster.status === 'loading' ? t('chatStatusLoading') : t('presenceStatusUnavailable')}</span>
         <ChevronDown size={14} className="field-event-menu__chat-members-caret" aria-hidden="true" />
       </button>
     </h3>
@@ -81,11 +83,11 @@ export default function FieldChatRoomPresence({ client, scope, roomLabel, target
       <div className="field-event-menu__chat-members-panel-inner">
         <div className="field-event-menu__chat-members-body">
           {members?.length ? <ul>{members.map(member => <li key={member.userId}>
-            <span>{member.displayName}{member.userId === scope.userId && <small> · 你</small>}</span>
+            <span>{member.displayName}{member.userId === scope.userId && <small>{t('presenceSelfSuffix')}</small>}</span>
             {roster.status === 'ready' && <span className="field-event-menu__online" data-online={member.online}>
-              {member.online ? '在线' : '离线'}
+              {member.online ? t('presenceOnline') : t('presenceOffline')}
             </span>}
-          </li>)}</ul> : roster.status === 'ready' && <p>暂无成员</p>}
+          </li>)}</ul> : roster.status === 'ready' && <p>{t('presenceEmptyMembers')}</p>}
         </div>
       </div>
     </div>

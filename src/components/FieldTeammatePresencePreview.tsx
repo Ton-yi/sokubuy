@@ -10,6 +10,7 @@ import {
   resolvePresenceOpacity,
 } from '../lib/field-teammate-presence.ts';
 import FieldMapTeammateOverlay from './FieldMapTeammateOverlay.tsx';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-teammate-presence.css';
 
 /** Same zoom domain as the live map: 1 = overview fit, >= 1.8 = booth-readable (10 % cap). */
@@ -19,12 +20,6 @@ const ELAPSED_MAX = 180;
 const PLAY_SPEEDS = [1, 5, 15] as const;
 type PlaySpeed = typeof PLAY_SPEEDS[number];
 type ZoomState = 'overview' | 'blend' | 'close';
-
-const ZOOM_STATE_LABELS: Record<ZoomState, string> = {
-  overview: '全域总览',
-  blend: '渐隐过渡中',
-  close: `近距 · ${Math.round(PRESENCE_CLOSE_ZOOM_OPACITY * 100)}%`,
-};
 
 type PreviewBooth = { code: string; x: number; y: number; state?: 'bought' | 'todo' };
 const BOOTH_W = 0.08;
@@ -91,6 +86,7 @@ export function FieldTeammatePresencePreview({ presence, zoom, onZoomChange }: {
   zoom: number;
   onZoomChange: (zoom: number) => void;
 }) {
+  const { t } = useFieldDeepMessages();
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<PlaySpeed>(5);
@@ -143,8 +139,15 @@ export function FieldTeammatePresencePreview({ presence, zoom, onZoomChange }: {
   }));
   const freshest = Math.round(Math.max(...opacities) * 100);
   const stalest = Math.round(Math.min(...opacities) * 100);
-  const playLabel = playing ? '暂停' : '播放';
-  const zoomLabel = `${close ? '切回全域总览' : '切到近距看摊'}（当前 ${zoom.toFixed(2)}×）`;
+  const zoomStateLabels: Record<ZoomState, string> = {
+    overview: t('setPresZoomOverview'),
+    blend: t('setPresZoomBlend'),
+    close: t('setPresZoomClose', { cap: Math.round(PRESENCE_CLOSE_ZOOM_OPACITY * 100) }),
+  };
+  const playLabel = playing ? t('setPresPause') : t('setPresPlay');
+  const zoomLabel = close
+    ? t('setPresSwitchOverview', { zoom: zoom.toFixed(2) })
+    : t('setPresSwitchClose', { zoom: zoom.toFixed(2) });
 
   return <div className="field-presence-preview-sticky" data-field-presence-sticky-preview="">
     <div className="field-presence-preview">
@@ -160,13 +163,13 @@ export function FieldTeammatePresencePreview({ presence, zoom, onZoomChange }: {
         </div>
         <div className="field-presence-preview__hud">
           {presence.enabled ? <>
-            <span className="field-presence-preview__chip" data-zoom-state={state}>{ZOOM_STATE_LABELS[state]}</span>
-            <span className="field-presence-preview__chip">{`最新 ${freshest}% · 最旧 ${stalest}%`}</span>
-          </> : <span className="field-presence-preview__chip" data-zoom-state="off">已关闭</span>}
+            <span className="field-presence-preview__chip" data-zoom-state={state}>{zoomStateLabels[state]}</span>
+            <span className="field-presence-preview__chip">{t('setPresFreshStale', { freshest, stalest })}</span>
+          </> : <span className="field-presence-preview__chip" data-zoom-state="off">{t('setStatusDisabled')}</span>}
         </div>
       </div>
 
-      <div className="field-presence-sim" role="group" aria-label="模拟播放与缩放">
+      <div className="field-presence-sim" role="group" aria-label={t('setPresSimAria')}>
         <div className="field-presence-sim__time">
           {/* The label flips between 播放 / 暂停, so the button carries no aria-pressed. */}
           <button type="button" className="field-presence-sim__btn" data-presence-action="play"
@@ -174,18 +177,18 @@ export function FieldTeammatePresencePreview({ presence, zoom, onZoomChange }: {
             {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
           </button>
           <button type="button" className="field-presence-sim__btn" data-presence-action="restart"
-            aria-label="回到 0 秒" title="回到 0 秒" onClick={() => seek(0)}>
+            aria-label={t('setPresRestartAria')} title={t('setPresRestartAria')} onClick={() => seek(0)}>
             <RotateCcw size={15} aria-hidden="true" />
           </button>
           <input type="range" className="field-settings-range" data-presence-control="elapsed"
-            aria-label="时间流逝" aria-valuetext={`${whole} 秒`} min={0} max={ELAPSED_MAX} step={1} value={whole}
+            aria-label={t('setPresElapsedAria')} aria-valuetext={t('setPresSecondsVal', { value: whole })} min={0} max={ELAPSED_MAX} step={1} value={whole}
             style={{ '--field-settings-range-fill': pct((whole / ELAPSED_MAX) * 100) } as CSSProperties}
             onChange={event => seek(Number(event.currentTarget.value))} />
           {/* Visual only: the range already exposes the value, and a live region would chatter during playback. */}
-          <span className="field-presence-sim__value" aria-hidden="true">{`${whole} 秒`}</span>
+          <span className="field-presence-sim__value" aria-hidden="true">{t('setPresSecondsVal', { value: whole })}</span>
         </div>
         <div className="field-presence-sim__view">
-          <div className="field-presence-sim__speed" role="group" aria-label="播放倍速">
+          <div className="field-presence-sim__speed" role="group" aria-label={t('setPresSpeedAria')}>
             {PLAY_SPEEDS.map(value => <button key={value} type="button" aria-pressed={speed === value}
               onClick={() => setSpeed(value)}>{`${value}×`}</button>)}
           </div>
@@ -193,9 +196,9 @@ export function FieldTeammatePresencePreview({ presence, zoom, onZoomChange }: {
             aria-label={zoomLabel} title={zoomLabel}
             onClick={() => onZoomChange(close ? PRESENCE_PREVIEW_ZOOM.overview : PRESENCE_PREVIEW_ZOOM.close)}>
             {close ? <MapIcon size={15} aria-hidden="true" /> : <ScanSearch size={15} aria-hidden="true" />}
-            <span data-active={close ? undefined : ''}>全域</span>
+            <span data-active={close ? undefined : ''}>{t('setPresOverviewShort')}</span>
             <span aria-hidden="true">↔</span>
-            <span data-active={close ? '' : undefined}>近距</span>
+            <span data-active={close ? '' : undefined}>{t('setPresCloseShort')}</span>
             <span className="field-presence-sim__zoom-value">{`${zoom.toFixed(2)}×`}</span>
           </button>
         </div>
