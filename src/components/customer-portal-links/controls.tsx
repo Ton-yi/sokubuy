@@ -1,12 +1,13 @@
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { Lock, MessageSquare } from 'lucide-react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { type CustomerPortalLinkSummary, type CustomerPortalChatRoomOption, summarizePortalFieldPolicy, summarizePortalChatPermissions, type CustomerPortalAccessMode } from '../../lib/customer-portal.ts';
 import { type ExpiryDaysChoice, tryResolveExpiryDays } from '../../lib/customer-portal-settings.ts';
 import { FrostedDateTimePicker } from '../FrostedDateTimePicker.tsx';
 import { isValidIsoDateTime } from '../../lib/frosted-datetime-model.ts';
 import { summarizePortalAiPolicyTags } from '../../lib/portal-ai-policy-editor.ts';
 import { SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
-import { chatPermissionLabels, type EditExpiry, expiryLabels, type Expiry, expiryDaysLabels, accessLabels, accessDescriptions } from './model.ts';
+import { getChatPermissionLabels, type EditExpiry, getExpiryLabels, type Expiry, getExpiryDaysLabels, getAccessLabels, getAccessDescriptions } from './model.ts';
 
 export function LinkOverrideBadges({
   link,
@@ -19,6 +20,8 @@ export function LinkOverrideBadges({
   supportsStage8fControls: boolean;
   eventPriorityMode: EventPriorityMode;
 }) {
+  const { locale, t } = useTasksMessages();
+  const chatPermissionLabels = getChatPermissionLabels(locale);
   const hasFieldOverride = link.fieldPolicyOverride != null;
   const hideQuickPresets = link.effectiveShowProductQuickPresets === false;
   const fieldOverrideSummary = hasFieldOverride
@@ -43,7 +46,10 @@ export function LinkOverrideBadges({
 
   const roomLabelById = new Map(chatRooms.map(room => [room.id, room.label] as const));
   const chatTitle = chatPerms
-    .map(grant => `${roomLabelById.get(grant.roomId) ?? '聊天室'}（${chatPermissionLabels[grant.permission]}）`)
+    .map(grant => t('cprRoomGrantLabel', {
+      room: roomLabelById.get(grant.roomId) ?? t('cprRoomFallback'),
+      perm: chatPermissionLabels[grant.permission],
+    }))
     .join('、');
 
   return (
@@ -52,54 +58,56 @@ export function LinkOverrideBadges({
         <span
           className="portal-page__badge"
           data-tone="info"
-          title={link.sourceIntakeLabel ? `来自公开招单：${link.sourceIntakeLabel}` : '来自公开招单母链接'}
+          title={link.sourceIntakeLabel
+            ? t('cprFromIntakeWithLabel', { label: link.sourceIntakeLabel })
+            : t('cprFromIntakeGeneric')}
         >
-          公开招单{link.sourceIntakeLabel ? ` · ${link.sourceIntakeLabel}` : ''}
+          {t('cprIntakeShortBadge')}{link.sourceIntakeLabel ? ` · ${link.sourceIntakeLabel}` : ''}
         </span>
       )}
       {hasCollision && (
         <span
           className="portal-page__badge"
           data-tone="warn"
-          title={`本活动存在同名客户，已自动附加尾码 #${link.customerIdentity?.nameSuffix ?? ''}，可随时改名或合并`}
+          title={t('cprDuplicateSuffixTitle', { suffix: link.customerIdentity?.nameSuffix ?? '' })}
         >
-          同名尾码 #{link.customerIdentity?.nameSuffix ?? ''}
+          {t('cprDuplicateSuffixBadge', { suffix: link.customerIdentity?.nameSuffix ?? '' })}
         </span>
       )}
       {pinLocked ? (
-        <span className="portal-page__badge" data-tone="warn" title="该链接的 6 位找回码因多次试错已锁定，客户在专属页重设或管理员轮换后恢复">
-          找回码已锁定
+        <span className="portal-page__badge" data-tone="warn" title={t('cprPinLockedTitle')}>
+          {t('cprPinLockedBadge')}
         </span>
       ) : hasPin ? (
-        <span className="portal-page__badge" data-tone="neutral" title="客户已启用 6 位跨装置找回码">
-          已设找回码
+        <span className="portal-page__badge" data-tone="neutral" title={t('cprPinSetTitle')}>
+          {t('cprPinSetBadge')}
         </span>
       ) : null}
       {showCutoff && (
-        <span className="portal-page__badge" data-tone="warn" title={link.cutoffLocked ? '此链接已开启截单锁定' : '活动整场截单锁定生效中'}>
+        <span className="portal-page__badge" data-tone="warn" title={link.cutoffLocked ? t('cprCutoffLinkTitle') : t('cprCutoffEventTitle')}>
           <Lock size={10} aria-hidden="true" />
-          已截单
+          {t('cprCutoffBadge')}
         </span>
       )}
       {showRealtimeBlocked && (
-        <span className="portal-page__badge" data-tone="neutral" title="活动进行中禁止修改需求">
-          活动期禁改
+        <span className="portal-page__badge" data-tone="neutral" title={t('cprNoRealtimeTitle')}>
+          {t('cprNoRealtimeBadge')}
         </span>
       )}
       {showChatCount && (
         <span className="portal-page__badge ui-num" data-tone="info" title={chatTitle}>
           <MessageSquare size={10} aria-hidden="true" />
-          {(link.chatPermissionsOverride ?? chatPerms.length > 0) ? '自定义' : '跟随活动默认'} · {summarizePortalChatPermissions(chatPerms, chatRooms)}
+          {(link.chatPermissionsOverride ?? chatPerms.length > 0) ? t('cprCustomShort') : t('cprFollowEventDefault')} · {summarizePortalChatPermissions(chatPerms, chatRooms)}
         </span>
       )}
       {hasFieldOverride && (
         <span className="portal-page__badge" data-tone="override" title={fieldOverrideSummary}>
-          自定义字段
+          {t('cprCustomFieldsBadge')}
         </span>
       )}
       {hideQuickPresets && (
-        <span className="portal-page__badge" data-tone="neutral" title="已对客户隐藏商品名快捷输入按钮">
-          隐藏商品名快捷按钮
+        <span className="portal-page__badge" data-tone="neutral" title={t('cpiHideQuickPresetsTitle')}>
+          {t('cpiHideQuickPresetsTag')}
         </span>
       )}
       {aiOverrideTags.map(tag => (
@@ -111,9 +119,9 @@ export function LinkOverrideBadges({
         <span
           className="portal-page__badge"
           data-tone={noticeOverride.enabled ? 'override' : 'neutral'}
-          title={noticeOverride.enabled ? noticeOverride.title : '此链接已关闭告知弹窗'}
+          title={noticeOverride.enabled ? noticeOverride.title : t('cprNoticeClosedLinkTitle')}
         >
-          {noticeOverride.enabled ? '自定义告知' : '已关闭告知'}
+          {noticeOverride.enabled ? t('cpiCustomNoticeTag') : t('cpiDisabledNoticeTag')}
         </span>
       )}
     </>
@@ -125,15 +133,16 @@ export function LinkOverrideBadges({
    Shared by LinkRuleEditor and IntakeRuleEditor so both dialogs read the same.
    -------------------------------------------------------------------------- */
 export function OverrideGroupHead({ id, customCount }: { id: string; customCount: number }) {
+  const { t } = useTasksMessages();
   return (
     <div className="portal-page__rule-group-head">
       <div className="portal-page__rule-group-lead">
-        <strong id={id} className="portal-page__rule-group-title">进阶与覆写规则</strong>
-        <small className="portal-page__rule-group-hint">未单独设置的项目会随本活动默认规则自动更新。</small>
+        <strong id={id} className="portal-page__rule-group-title">{t('cprAdvancedHeading')}</strong>
+        <small className="portal-page__rule-group-hint">{t('cprAdvancedHint')}</small>
       </div>
       <span className="portal-page__rule-group-count ui-num" data-tone={customCount > 0 ? 'custom' : 'inherit'}>
         <i className="portal-page__status-dot" aria-hidden="true" />
-        {customCount > 0 ? `已自定义 ${customCount} 项` : '全部沿用活动默认'}
+        {customCount > 0 ? t('cprCustomizedCountBadge', { count: customCount }) : t('cprAllFollowDefaultBadge')}
       </span>
     </div>
   );
@@ -168,12 +177,14 @@ export function ExpiryControl({
   eventStartDate?: string | null;
   eventEndDate?: string | null;
 }) {
+  const { locale, t } = useTasksMessages();
+  const expiryLabels = getExpiryLabels(locale);
   // `custom` may hold a full ISO string or a legacy local `YYYY-MM-DDTHH:mm`; hand the picker a real ISO instant.
   const customIso = isValidIsoDateTime(custom) ? new Date(custom).toISOString() : null;
   return (
     <div className="portal-page__field">
       <div className="portal-page__inline-row">
-        <span id={`${idPrefix}-expiry`}>有效期</span>
+        <span id={`${idPrefix}-expiry`}>{t('cprExpiryHeading')}</span>
         <div className="portal-page__segmented-scroll">
           <SegmentedControl<EditExpiry>
             disabled={disabled}
@@ -183,7 +194,7 @@ export function ExpiryControl({
             value={value}
             onValueChange={onChange}
           >
-            {includeKeep && <SegmentedControlItem value="keep">{keepLabel ?? '保持不变'}</SegmentedControlItem>}
+            {includeKeep && <SegmentedControlItem value="keep">{keepLabel ?? t('cprKeepUnchanged')}</SegmentedControlItem>}
             {(Object.keys(expiryLabels) as Expiry[]).map(key => (
               <SegmentedControlItem key={key} value={key}>
                 {expiryLabels[key]}
@@ -194,7 +205,7 @@ export function ExpiryControl({
       </div>
       {value === 'custom' && (
         <div className="portal-page__field">
-          <span id={`${idPrefix}-expiry-custom-label`}>到期时间</span>
+          <span id={`${idPrefix}-expiry-custom-label`}>{t('dtpExpiryTimeLabel')}</span>
           <FrostedDateTimePicker
             id={`${idPrefix}-expiry-custom`}
             value={customIso}
@@ -202,8 +213,8 @@ export function ExpiryControl({
             defaultAnchorIso={defaultAnchorIso}
             eventStartDate={eventStartDate}
             eventEndDate={eventEndDate}
-            placeholder="选择截止日期时间"
-            ariaLabel="到期时间"
+            placeholder={t('cprChooseDeadlineAria')}
+            ariaLabel={t('dtpExpiryTimeLabel')}
             disabled={disabled}
           />
         </div>
@@ -212,7 +223,7 @@ export function ExpiryControl({
         <small className="portal-page__hint">{keepHint}</small>
       )}
       {value === 'none' && (
-        <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
+        <small className="portal-page__hint">{t('cprExpiryEventEndHint')}</small>
       )}
     </div>
   );
@@ -224,7 +235,7 @@ export function DefaultExpiryDaysControl({
   customDays,
   onCustomDaysChange,
   idPrefix,
-  label = '默认有效期',
+  label,
   disabled = false,
 }: {
   value: ExpiryDaysChoice;
@@ -235,11 +246,14 @@ export function DefaultExpiryDaysControl({
   label?: string;
   disabled?: boolean;
 }) {
+  const { locale, t } = useTasksMessages();
+  const expiryDaysLabels = getExpiryDaysLabels(locale);
+  const resolvedLabel = label ?? t('cprDefaultExpiryAria');
   const invalidDays = tryResolveExpiryDays(value, customDays) === 'invalid';
   return (
     <div className="portal-page__field">
       <div className="portal-page__inline-row">
-        <span id={`${idPrefix}-default-expiry`}>{label}</span>
+        <span id={`${idPrefix}-default-expiry`}>{resolvedLabel}</span>
         <div className="portal-page__segmented-scroll">
           <SegmentedControl<ExpiryDaysChoice>
             aria-labelledby={`${idPrefix}-default-expiry`}
@@ -268,17 +282,17 @@ export function DefaultExpiryDaysControl({
             step={1}
             disabled={disabled}
             value={customDays}
-            aria-label="自定义默认有效天数"
+            aria-label={t('cprCustomDefaultDaysAria')}
             aria-invalid={invalidDays || undefined}
             aria-describedby={invalidDays ? `${idPrefix}-days-error` : undefined}
             onChange={event => onCustomDaysChange(event.currentTarget.value)}
           />
-          <span className="portal-page__days-suffix">天（1–365）</span>
+          <span className="portal-page__days-suffix">{t('cprDaysRangeUnit')}</span>
         </div>
       )}
-      {invalidDays && <small id={`${idPrefix}-days-error`} className="portal-page__error">请填写 1 至 365 之间的整数天数。</small>}
+      {invalidDays && <small id={`${idPrefix}-days-error`} className="portal-page__error">{t('cprDaysRangeError')}</small>}
       {value === 'none' && (
-        <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
+        <small className="portal-page__hint">{t('cprExpiryEventEndHint')}</small>
       )}
     </div>
   );
@@ -288,7 +302,7 @@ export function AccessControl({
   value,
   onChange,
   idPrefix,
-  label = '客户权限',
+  label,
   disabled = false,
 }: {
   value: CustomerPortalAccessMode;
@@ -297,9 +311,13 @@ export function AccessControl({
   label?: string;
   disabled?: boolean;
 }) {
+  const { locale, t } = useTasksMessages();
+  const accessLabels = getAccessLabels(locale);
+  const accessDescriptions = getAccessDescriptions(locale);
+  const resolvedLabel = label ?? t('cprAccessModeAria');
   return (
     <div className="portal-page__field">
-      <span id={`${idPrefix}-access`}>{label}</span>
+      <span id={`${idPrefix}-access`}>{resolvedLabel}</span>
       <SegmentedControl<CustomerPortalAccessMode>
         aria-labelledby={`${idPrefix}-access`}
         size="sm"

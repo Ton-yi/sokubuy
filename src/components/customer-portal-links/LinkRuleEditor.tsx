@@ -1,4 +1,5 @@
 import { type Dispatch, type SetStateAction, useId, useState } from 'react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { type CustomerPortalLinkSummary, type CustomerPortalProfileScopeKind, type CustomerPortalProfile, summarizePortalFieldPolicy, summarizePortalChatPermissions } from '../../lib/customer-portal.ts';
 import { resolveLinkEditorPresetExpiry, applyProfileExpiryToLinkEditor, sanitizeCrossEventNoticeImages } from '../../lib/customer-portal-settings.ts';
 import { PortalPolicyPresetBar } from '../PortalPolicyPresetBar.tsx';
@@ -8,7 +9,7 @@ import { cloneFieldPolicy, toNoticeInput, DAY_MS, isFuture, formatTime, summariz
 import { AccessControl, ExpiryControl, OverrideGroupHead } from './controls.tsx';
 import { policyForSubmit, FieldPolicyEditor } from './FieldPolicyEditor.tsx';
 import { useDraftNoticeImages, NoticeEditor } from './NoticeEditor.tsx';
-import { type LinkEditorProps, type Rules, rulePayload, activeGrants, initialRules, groupTitles, ModeControl, ChatRoomEditor } from './rule-model.tsx';
+import { type LinkEditorProps, type Rules, rulePayload, activeGrants, initialRules, getGroupTitles, ModeControl, ChatRoomEditor } from './rule-model.tsx';
 
 export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPresetBusyChange, onUploadingChange,
   scopeKind = 'existing_customer' }: {
@@ -17,6 +18,8 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
   onPresetBusyChange: (busy: boolean) => void; onUploadingChange: (busy: boolean) => void;
   scopeKind?: Extract<CustomerPortalProfileScopeKind, 'existing_customer' | 'new_customer'>;
 }) {
+  const { locale, t } = useTasksMessages();
+  const groupTitles = getGroupTitles(locale);
   const id = useId();
   const { scope, eventSettings: defaults, chatRooms, supportsStage8fControls, supportsStage8mControls } = context;
   const [preset, setPreset] = useState<CustomerPortalProfile | null>(null);
@@ -124,14 +127,14 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
           custom={rules.customExpiry}
           onCustomChange={customExpiry => patch({ customExpiry, preservedPresetExpiry: null })} includeKeep={Boolean(link)} idPrefix={id}
           defaultAnchorIso={context.eventEndsAt} eventStartDate={context.eventStartDate} eventEndDate={context.eventEndDate}
-          keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? '保持当前（已过期）' : '保持当前到期时间'}
+          keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? t('cplrKeepCurrentExpired') : t('cplrKeepCurrentExpiry')}
           keepHint={link?.expiresAt && !isFuture(link.expiresAt)
-            ? `原到期时间：${formatTime(link.expiresAt)}（已过期，不调整则维持过期）` : undefined} />
+            ? t('cplrOriginalExpiredNote', { time: formatTime(link.expiresAt, locale) }) : undefined} />
         {rules.preservedPresetExpiry && (
           <small className="portal-page__hint" role="status">
             {rules.preservedPresetExpiry.mode === 'days'
-              ? `当前沿用「${rules.preservedPresetExpiry.days} 天」相对有效期（未改到期时间时更新设定档将保留该相对天数）。`
-              : '当前沿用设定档「直到活动结束」（未改到期时间时更新设定档将保留该模式）。'}
+              ? t('cplrPreservedRelativeDays', { days: rules.preservedPresetExpiry.days })
+              : t('cplrPreservedUntilEnd')}
           </small>
         )}
       </section>
@@ -142,24 +145,24 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
       {supportsStage8fControls && <section className="portal-page__flat-section" data-override={overrideTone(realtimeCustom)}>
         <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
         <div className="portal-page__realtime-row">
-          <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label="即时直通策略" size="sm" scene="crisp" disabled={busy}
+          <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label={t('cpinRealtimePolicyAria')} size="sm" scene="crisp" disabled={busy}
             value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
             onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}>
-            <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
-            <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
-            <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
+            <SegmentedControlItem value="inherit">{t('cprFollowEventDefault')}</SegmentedControlItem>
+            <SegmentedControlItem value="allow">{t('cpinAllowRealtimeOpt')}</SegmentedControlItem>
+            <SegmentedControlItem value="block">{t('cpinPauseRealtimeOpt')}</SegmentedControlItem>
           </SegmentedControl>
-          <label className="portal-page__switch-inline" data-checked={rules.cutoff || undefined}>单条链接截单锁定<span className="portal-page__toggle">
+          <label className="portal-page__switch-inline" data-checked={rules.cutoff || undefined}>{t('cplrLinkCutoffLabel')}<span className="portal-page__toggle">
             <input type="checkbox" checked={rules.cutoff} disabled={busy} onChange={e => patch({ cutoff: e.target.checked })} />
             <span className="portal-page__toggle-track" aria-hidden="true" /></span></label>
         </div>
-        {defaults.cutoffLocked && <small className="portal-page__hint">活动已开启整场截单锁定，适用于全部链接。</small>}
+        {defaults.cutoffLocked && <small className="portal-page__hint">{t('cpinEventCutoffActiveHint')}</small>}
       </section>}
       <section className="portal-page__flat-section" data-override={overrideTone(rules.policyMode === 'custom')}>
         <div className="portal-page__flat-section-head">
           <h3>{groupTitles.fields}</h3>
-          <ModeControl label="字段规则来源" value={rules.policyMode} onChange={policyMode => patch({ policyMode })}
-            customLabel="自定义" disabled={busy} />
+          <ModeControl label={t('cpinFieldSourceAria')} value={rules.policyMode} onChange={policyMode => patch({ policyMode })}
+            customLabel={t('cprCustomShort')} disabled={busy} />
         </div>
         {rules.policyMode === 'inherit'
           ? <p className="portal-page__flat-summary">{summarizePortalFieldPolicy(defaults.fieldPolicy, context.eventPriorityMode, {
@@ -176,15 +179,15 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
       <section className="portal-page__flat-section" data-override={overrideTone(rules.noticeMode === 'custom')}>
         <div className="portal-page__flat-section-head">
           <h3>{groupTitles.notice}</h3>
-          <ModeControl label="首次告知来源" value={rules.noticeMode} onChange={noticeMode => patch({ noticeMode })}
-            customLabel="自定义" disabled={busy} />
+          <ModeControl label={t('cpinNoticeSourceAria')} value={rules.noticeMode} onChange={noticeMode => patch({ noticeMode })}
+            customLabel={t('cprCustomShort')} disabled={busy} />
         </div>
         {rules.noticeMode === 'inherit'
           ? <label className="portal-page__switch-inline" htmlFor={`${id}-notice-inherit-enabled`}
               data-checked={defaults.notice.enabled || undefined}>
               <span className="portal-page__switch-text">
-                <strong>首次打开时弹出告知</strong>
-                <small>{summarizeNoticeShort(defaults.notice)}（跟随活动默认，点击开关即改为自定义覆写）</small>
+                <strong>{t('cpinNoticePopupLabel')}</strong>
+                <small>{summarizeNoticeShort(defaults.notice, locale)}{t('cpinNoticeFollowDefaultNote')}</small>
               </span>
               <span className="portal-page__toggle">
                 <input id={`${id}-notice-inherit-enabled`} type="checkbox" disabled={busy}
@@ -204,8 +207,8 @@ export function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, 
       <section className="portal-page__flat-section" data-override={overrideTone(rules.chatMode === 'custom')}>
         <div className="portal-page__flat-section-head">
           <h3>{groupTitles.chat}</h3>
-          <ModeControl label="聊天室授权来源" value={rules.chatMode} onChange={chatMode => patch({ chatMode })}
-            customLabel="自定义" disabled={busy || !supportsStage8fControls} />
+          <ModeControl label={t('cpinChatSourceAria')} value={rules.chatMode} onChange={chatMode => patch({ chatMode })}
+            customLabel={t('cprCustomShort')} disabled={busy || !supportsStage8fControls} />
         </div>
         {rules.chatMode === 'inherit'
           ? <p className="portal-page__flat-summary">{summarizePortalChatPermissions(defaults.defaultChatPermissions, chatRooms)}</p>

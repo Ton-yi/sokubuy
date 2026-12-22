@@ -10,6 +10,7 @@ import type { TweetAiAuthScope, TweetAiCapabilities, TweetAiParseResult } from '
 import { resolveCatalogBoothStateForAi } from '../../lib/tweet-ai-entry-adapters.ts';
 import type { Editor, PendingSwitch, EntryTarget } from './TaskManagementViews.tsx';
 import type { TaskEditorActions } from './taskEdits.ts';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 
 type TaskEditorGuardOptions = {
   setMobileSheetOpen: Dispatch<SetStateAction<boolean>>;
@@ -126,6 +127,7 @@ type TaskAiEntryOptions = {
 export function useTaskAiEntry({
   editActions, guard, teamId, eventId, catalog, denied, authorized, loading, setEditor, setNotice, coordinator
 }: TaskAiEntryOptions) {
+  const { t } = useTasksMessages();
   const {
     renderedEditorRef, guardSwitch, dirtyRef, commitSwitch
   } = guard;
@@ -172,14 +174,14 @@ export function useTaskAiEntry({
 
   function requestToggleAiPanel() {
     if (renderedEditorRef.current === 'ai') {
-      guardSwitch('任务详情', false, () => {
+      guardSwitch(t('tmDetailTitle'), false, () => {
         setEditor('task');
         setAiHandoffSeed(null);
       });
       return;
     }
     showDetail();
-    guardSwitch('AI 追加功能', false, () => {
+    guardSwitch(t('tmAiAppendTitle'), false, () => {
       setAiHandoffSeed(null);
       setAiPanelKey(value => value + 1);
       setEditor('ai');
@@ -217,7 +219,7 @@ export function useTaskAiEntry({
       ...payload,
     };
     showDetail();
-    guardSwitch('AI 追加功能', false, () => {
+    guardSwitch(t('tmAiAppendTitle'), false, () => {
       setAiHandoffSeed(seed);
       setAiPanelKey(value => value + 1);
       setEditor('ai');
@@ -232,7 +234,7 @@ export function useTaskAiEntry({
     const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
     if (plan.shouldGuard) {
       setQuickConfirmOpen(false);
-      guardSwitch('添加任务（AI 识别填入）', false, () => {
+      guardSwitch(t('tmEditAddAiFilled'), false, () => {
         openEntry(target);
         setAiHandoffSeed(null);
         clearQuickBarAndDraft();

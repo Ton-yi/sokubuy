@@ -8,6 +8,8 @@ import { taskProductImages } from '../lib/field-task-images.ts';
 import { checkDemandImageInput, precompressDemandImage } from '../lib/field-task-location.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
+import { getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
@@ -47,30 +49,37 @@ export function managedProductValues(row: CloudDemandTask): ManagedProductValues
   };
 }
 
-function price(value: string, label: string) {
+function price(value: string, label: string, t: ReturnType<typeof getTasksTranslator>) {
   if (!value.trim()) return null;
   const parsed = fieldInteger(value);
-  if (parsed === null) throw new Error(`请输入有效的${label}。`);
+  if (parsed === null) throw new Error(t('mpfInvalidField', { label }));
   return parsed;
 }
 
-export function managedProductChanges(row: CloudDemandTask, before: ManagedProductValues, values: ManagedProductValues, requireTaskProducts = true) {
+export function managedProductChanges(
+  row: CloudDemandTask,
+  before: ManagedProductValues,
+  values: ManagedProductValues,
+  requireTaskProducts = true,
+  locale: SupportedLocale = 'zh-CN',
+) {
+  const t = getTasksTranslator(locale);
   const patch: Partial<Pick<BoothManagementItem, 'itemName' | 'quantityRequested' | 'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'productImages' | 'productImagesHd'>> = {};
   if (values.itemName.trim() !== before.itemName.trim()) {
-    if (requireTaskProducts && !values.itemName.trim()) throw new Error('请输入商品名称。');
+    if (requireTaskProducts && !values.itemName.trim()) throw new Error(t('mpfEnterProductName'));
     patch.itemName = values.itemName.trim();
   }
   if (values.quantity !== before.quantity) {
     const quantity = fieldInteger(values.quantity, 1_000_000);
-    if (quantity === null || quantity < 1) throw new Error('需求数量须为 1 到 100 万之间的整数。');
+    if (quantity === null || quantity < 1) throw new Error(t('mpfQtyRangeError'));
     if (quantity !== row.quantityRequested) patch.quantityRequested = quantity;
   }
   if (values.referencePrice !== before.referencePrice) {
-    const value = price(values.referencePrice, '参考单价');
+    const value = price(values.referencePrice, t('commonReferenceUnitPrice'), t);
     if (value !== row.referenceUnitPriceMinor) patch.referenceUnitPriceMinor = value;
   }
   if (values.maxPrice !== before.maxPrice) {
-    const value = price(values.maxPrice, '单价上限');
+    const value = price(values.maxPrice, t('commonMaxUnitPrice'), t);
     if (value !== row.maxUnitPriceMinor) patch.maxUnitPriceMinor = value;
   }
   if (!sameManagementPictures(values.productImages, before.productImages)) {
@@ -88,19 +97,20 @@ export function useManagementPictures({ value, label, disabled, hd, countImages,
   countImages?: (value: readonly ManagementPicture[]) => number;
   onChange: (value: ManagementPicture[]) => void;
 }) {
+  const { t } = useTasksMessages();
   const [error, setError] = useState('');
 
   function add(files: readonly File[]) {
     if (disabled || !files.length) return;
     try {
       const count = countImages?.(value) ?? value.length;
-      if (count + files.length > 10) throw new Error(`${label}最多上传 10 张。`);
+      if (count + files.length > 10) throw new Error(t('mpfMaxImagesPerField', { label }));
       files.forEach(checkDemandImageInput);
       files.forEach(file => { void precompressDemandImage(file, { hd }); });
       onChange([...value, ...files]);
       setError('');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '无法添加图片。');
+      setError(cause instanceof Error ? cause.message : t('mpfAddImageError'));
     }
   }
 
@@ -135,6 +145,7 @@ export function ManagementPicturePreviews({ scope, original, value, label, disab
   onHdChange?: (hd: boolean) => void;
   onRemove: (index: number) => void;
 }) {
+  const { t } = useTasksMessages();
   if (!value.length) return null;
   const hasLocal = value.some(image => typeof image !== 'string');
   const retained = original.filter(image => value.includes(managementImageValue(image)));
@@ -145,7 +156,7 @@ export function ManagementPicturePreviews({ scope, original, value, label, disab
       return <li key={`${name}-${index}`}>
         {typeof image !== 'string' && <PendingImage file={image} />}
         <span>{name}</span>
-        <button type="button" className="task-entry-icon" aria-label={`移除 ${name}`} disabled={disabled} onClick={() => onRemove(index)}>
+        <button type="button" className="task-entry-icon" aria-label={t('mpfRemoveItemAria', { name })} disabled={disabled} onClick={() => onRemove(index)}>
           <Trash2 size={14} />
         </button>
       </li>;
@@ -164,11 +175,12 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
   countImages?: (value: readonly ManagementPicture[]) => number;
   onChange: (values: Partial<{ note: string; noteImages: ManagementPicture[]; noteImagesHd: boolean }>) => void;
 }) {
+  const { t } = useTasksMessages();
   const noteId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const pictures = useManagementPictures({
     value: noteImages,
-    label: '订单备注图',
+    label: t('mpfOrderNoteImagesLabel'),
     disabled,
     hd: noteImagesHd,
     countImages,
@@ -176,7 +188,7 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
   });
   const [noteDragOver, setNoteDragOver] = useState(false);
   return <div className="booth-edit-note" {...imageInputEvents(pictures.add, disabled, { onDragStateChange: setNoteDragOver })}>
-    <label htmlFor={noteId}>客户订单备注</label>
+    <label htmlFor={noteId}>{t('teCustomerOrderNote')}</label>
     <div className="booth-edit-note-input" data-drag-over={noteDragOver ? '' : undefined}>
       <textarea
         id={noteId}
@@ -184,15 +196,15 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
         maxLength={2000}
         value={note}
         disabled={disabled}
-        placeholder={disabled ? undefined : '粘贴或拖入的图片会加入订单备注图'}
+        placeholder={disabled ? undefined : t('teOrderNotePlaceholder')}
         onChange={event => onChange({ note: event.currentTarget.value })}
       />
       {!disabled && <>
         <button
           type="button"
           className="booth-edit-note-upload"
-          aria-label="上传订单备注图"
-          title="上传订单备注图"
+          aria-label={t('teUploadOrderNoteImage')}
+          title={t('teUploadOrderNoteImage')}
           onClick={() => fileInput.current?.click()}
         >
           <ImagePlus size={15} aria-hidden="true" />
@@ -211,7 +223,7 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
         />
       </>}
     </div>
-    <ManagementPicturePreviews scope={scope} original={original} value={noteImages} label="订单备注图"
+    <ManagementPicturePreviews scope={scope} original={original} value={noteImages} label={t('mpfOrderNoteImagesLabel')}
       hd={noteImagesHd} onHdChange={nextHd => {
         for (const image of noteImages) if (typeof image !== 'string') void precompressDemandImage(image, { hd: nextHd });
         onChange({ noteImagesHd: nextHd });
@@ -233,6 +245,7 @@ export default function ManagedProductFields({ requireTaskProducts = true, scope
   existingProducts?: readonly BoothExistingProduct[];
   onChange: (values: Partial<ManagedProductValues>) => void;
 }) {
+  const { t } = useTasksMessages();
   const nameId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const maxInput = useRef<HTMLInputElement>(null);
@@ -247,7 +260,7 @@ export default function ManagedProductFields({ requireTaskProducts = true, scope
     setCapOpen(next);
     if (next) window.requestAnimationFrame(() => maxInput.current?.focus({ preventScroll: true }));
   }
-  const pictures = useManagementPictures({ value: value.productImages, label: '商品图', disabled, hd: value.productImagesHd,
+  const pictures = useManagementPictures({ value: value.productImages, label: t('mpfProductImagesLabel'), disabled, hd: value.productImagesHd,
     onChange: productImages => onChange({ productImages }) });
   const [nameDragOver, setNameDragOver] = useState(false);
   const [presetDialogOpen, setPresetDialogOpen] = useState(false);
@@ -259,7 +272,7 @@ export default function ManagedProductFields({ requireTaskProducts = true, scope
 
   return <div className="managed-product-fields">
     <div className="managed-product-name-label">
-      <label htmlFor={nameId}>商品名称</label>
+      <label htmlFor={nameId}>{t('mpfProductNameLabel')}</label>
       {!lockDemand && (
         <ProductQuickPresetBar
           value={value.itemName}
@@ -279,12 +292,12 @@ export default function ManagedProductFields({ requireTaskProducts = true, scope
       autoFocus={autoFocus}
       value={value.itemName}
       products={existingProducts ?? []}
-      placeholder={!requireTaskProducts || !row.itemName.trim() ? '纯摊位任务（商品名可留空）' : disabled ? '输入商品名' : '输入商品名，可粘贴或拖入商品图'}
+      placeholder={!requireTaskProducts || !row.itemName.trim() ? t('mpfPureBoothPlaceholder') : disabled ? t('mpfEnterProductPlaceholder') : t('teMcProductNamePlaceholder')}
       maxLength={300}
       disabled={disabled}
       readOnly={lockDemand}
       endAdornment={disabled ? undefined : <button type="button" className="managed-product-upload-btn"
-        aria-label="上传商品图" title="上传商品图，也可在商品名称中粘贴或拖入图片"
+        aria-label={t('mpfUploadProductImg')} title={t('mpfUploadProductImgTitle')}
         onMouseDown={event => event.preventDefault()}
         onPointerDown={event => event.preventDefault()}
         onClick={() => fileInput.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
@@ -298,7 +311,7 @@ export default function ManagedProductFields({ requireTaskProducts = true, scope
       pictures.add(Array.from(event.currentTarget.files ?? []));
       event.currentTarget.value = '';
     }} />
-    <ManagementPicturePreviews scope={scope} original={taskProductImages(row)} value={value.productImages} label="商品图"
+    <ManagementPicturePreviews scope={scope} original={taskProductImages(row)} value={value.productImages} label={t('mpfProductImagesLabel')}
       hd={value.productImagesHd} onHdChange={nextHd => {
         for (const image of value.productImages) if (typeof image !== 'string') void precompressDemandImage(image, { hd: nextHd });
         onChange({ productImagesHd: nextHd });
@@ -308,30 +321,30 @@ export default function ManagedProductFields({ requireTaskProducts = true, scope
     <div className="managed-product-pricing">
       <div className="managed-product-pricing__row">
         <label className="managed-product-pricing__field">
-          <span>参考单价（日元）</span>
+          <span>{t('commonReferenceUnitPriceYen')}</span>
           <div className="managed-product-pricing__price-input">
-            <input inputMode="numeric" value={value.referencePrice} maxLength={20} placeholder="可留空" disabled={fieldDisabled}
+            <input inputMode="numeric" value={value.referencePrice} maxLength={20} placeholder={t('commonOptionalBlank')} disabled={fieldDisabled}
               onChange={event => onChange({ referencePrice: event.target.value })} />
             {!lockedWithoutCap && <button type="button" className="managed-product-pricing__cap-toggle"
               aria-expanded={capOpen} data-open={capOpen || undefined}
-              aria-label={capOpen ? '收起单价上限' : '添加单价上限'}
+              aria-label={capOpen ? t('mpfCollapseMaxPrice') : t('mpfAddMaxPrice')}
               disabled={fieldDisabled && !hasMaxValue}
               onClick={toggleCap}><Plus size={13} aria-hidden="true" /></button>}
           </div>
         </label>
         <label className="managed-product-pricing__field">
-          <span>需求数量</span>
+          <span>{t('commonQuantityRequested')}</span>
           <input inputMode="numeric" value={value.quantity} maxLength={10} disabled={fieldDisabled}
             onChange={event => onChange({ quantity: event.target.value })} />
         </label>
       </div>
       {onAddProduct && !fieldDisabled && <button type="button" className="task-entry-add-product"
-        aria-label="为当前客户继续添加商品" title="为当前客户继续添加商品" onClick={onAddProduct}><Plus size={15} aria-hidden="true" /></button>}
+        aria-label={t('mpfContinueAddProduct')} title={t('mpfContinueAddProduct')} onClick={onAddProduct}><Plus size={15} aria-hidden="true" /></button>}
       {!lockedWithoutCap && <div className="managed-product-pricing__expand" data-open={capOpen || undefined} aria-hidden={!capOpen}>
         <div>
           <label className="managed-product-pricing__field">
-            <span>单价上限（日元）</span>
-            <input ref={maxInput} inputMode="numeric" value={value.maxPrice} maxLength={20} placeholder="可留空"
+            <span>{t('commonMaxUnitPriceYen')}</span>
+            <input ref={maxInput} inputMode="numeric" value={value.maxPrice} maxLength={20} placeholder={t('commonOptionalBlank')}
               disabled={fieldDisabled} tabIndex={capOpen ? undefined : -1}
               onChange={event => onChange({ maxPrice: event.target.value })} />
           </label>

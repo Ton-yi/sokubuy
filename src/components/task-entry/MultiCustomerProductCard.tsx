@@ -5,6 +5,7 @@ import type { BoothExistingProduct } from '../../lib/booth-product-catalog.ts';
 import type { imageInputEvents } from '../../lib/image-input-events.ts';
 import type { CustomerProductSelection, SharedBoothProduct } from '../../lib/task-entry-multi-customer.ts';
 import type { ProductQuickPreset as TeamProductQuickPreset } from '../../lib/team-product-quick-presets.ts';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import BoothProductNameCombobox from '../BoothProductNameCombobox.tsx';
 import ProductQuickPresetBar from '../ProductQuickPresetBar.tsx';
 import { ImageHdToggle } from '../ImageHdToggle.tsx';
@@ -82,12 +83,13 @@ export function MultiCustomerProductCard({
   onOpenManagePresets,
   productImageEvents,
 }: MultiCustomerProductCardProps) {
+  const { t } = useTasksMessages();
   const nameId = `${notesId}-product-${product.id}`;
   const checkId = `${nameId}-check`;
   const priceId = `${nameId}-price`;
   const capId = `${nameId}-cap`;
   const capPanelId = `${nameId}-cap-panel`;
-  const titleText = totalCount === 1 ? '商品' : `商品 ${index + 1}`;
+  const titleText = totalCount === 1 ? t('teMcProductLabel') : t('teMcProductIndexed', { index: index + 1 });
   const needsConfirm = multiCustomer && requireDeleteConfirm;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -98,7 +100,7 @@ export function MultiCustomerProductCard({
   // 多客户下未勾选时，本客户的数量／上限不生效，暂不允许编辑。
   const sharedDisabled = sharedFieldsDisabled ?? fieldsDisabled;
   const selectionDisabled = fieldsDisabled || (multiCustomer && !checked);
-  const capLabel = !capOpen ? '设置单价上限' : cap.trim() ? '清除并收起单价上限' : '收起单价上限';
+  const capLabel = !capOpen ? t('teMcSetMaxPrice') : cap.trim() ? t('teMcClearCollapseMaxPrice') : t('teMcCollapseMaxPrice');
 
   const handleRemoveClick = () => {
     if (needsConfirm) {
@@ -135,7 +137,7 @@ export function MultiCustomerProductCard({
   return (
     <section
       className="task-entry-product"
-      aria-label={`商品 ${index + 1}`}
+      aria-label={t('teMcProductIndexed', { index: index + 1 })}
       data-multi={multiCustomer ? '' : undefined}
       data-unchecked={multiCustomer && !checked ? '' : undefined}
       data-confirming={multiCustomer && confirmingDelete ? '' : undefined}
@@ -143,20 +145,20 @@ export function MultiCustomerProductCard({
       <div className="task-entry-product-title">
         {multiCustomer ? (
           <span className="mc-product-lead">
-            <label className="mc-product-check" title={checked ? '当前客户已勾选' : '当前客户未勾选'}>
+            <label className="mc-product-check" title={checked ? t('teMcCustomerChecked') : t('teMcCustomerUnchecked')}>
               <input
                 id={checkId}
                 type="checkbox"
                 checked={checked}
                 disabled={fieldsDisabled}
-                aria-label={`当前客户勾选${titleText}`}
+                aria-label={t('teMcCustomerCheckAria', { title: titleText })}
                 onChange={event => onToggleChecked?.(event.currentTarget.checked)}
               />
             </label>
             {titleLabel}
             {selectedCustomerCount >= 2 && (
-              <span className="mc-product-shared-pill ui-num" title="已勾选此商品的客户数">
-                共 {selectedCustomerCount} 人
+              <span className="mc-product-shared-pill ui-num" title={t('teMcCheckedCountTitle')}>
+                {t('teMcCheckedCountBadge', { count: selectedCustomerCount })}
               </span>
             )}
           </span>
@@ -177,8 +179,8 @@ export function MultiCustomerProductCard({
             <button
               type="button"
               className="task-entry-icon task-entry-remove-product"
-              aria-label={`移除商品 ${index + 1}`}
-              title="移除商品"
+              aria-label={t('teMcRemoveProductAria', { index: index + 1 })}
+              title={t('teMcRemoveProductTitle')}
               aria-expanded={needsConfirm ? confirmingDelete : undefined}
               disabled={fieldsDisabled}
               onClick={handleRemoveClick}
@@ -191,14 +193,14 @@ export function MultiCustomerProductCard({
       {needsConfirm && confirmingDelete && (
         <div className="mc-product-delete-confirm" role="alert" onKeyDown={handleConfirmKeyDown}>
           <p className="mc-product-delete-confirm__text">
-            已有 <span className="ui-num">{selectedCustomerCount}</span> 位客户勾选此项，移除将同步删除所有人的该商品
+            {t('teMcRemoveConfirmMsg', { count: selectedCustomerCount })}
           </p>
           <span className="mc-product-delete-confirm__actions">
             <button type="button" className="mc-product-delete-confirm__cancel" onClick={() => setConfirmingDelete(false)}>
-              取消
+              {t('commonCancel')}
             </button>
             <button type="button" className="mc-product-delete-confirm__danger" disabled={fieldsDisabled} onClick={confirmRemove}>
-              确认移除
+              {t('teMcConfirmRemove')}
             </button>
           </span>
         </div>
@@ -207,7 +209,7 @@ export function MultiCustomerProductCard({
         id={nameId}
         value={product.name}
         products={boothExistingProducts}
-        placeholder="输入商品名，可粘贴或拖入商品图"
+        placeholder={t('teMcProductNamePlaceholder')}
         maxLength={300}
         disabled={sharedDisabled}
         onChange={name => onUpdateProduct({ name })}
@@ -216,7 +218,7 @@ export function MultiCustomerProductCard({
           ...(item.referenceUnitPriceMinor != null ? { price: String(item.referenceUnitPriceMinor) } : {}),
         })}
         endAdornment={productImagesDisabled || sharedDisabled ? undefined
-          : <InlineImageUpload label={`上传商品图 · 第 ${index + 1} 项`} onFiles={onAddProductImages} />}
+          : <InlineImageUpload label={t('teMcUploadProductImgAria', { index: index + 1 })} onFiles={onAddProductImages} />}
         dragOver={dragOver}
         onPaste={productImageEvents.onPaste}
         onDragEnter={productImageEvents.onDragEnter}
@@ -224,15 +226,15 @@ export function MultiCustomerProductCard({
         onDragLeave={productImageEvents.onDragLeave}
         onDrop={productImageEvents.onDrop}
       />
-      <DraftImages images={product.productImages} label="待上传商品图" disabled={sharedDisabled} onRemove={onRemoveProductImage}>
+      <DraftImages images={product.productImages} label={t('teMcPendingProductImgAria')} disabled={sharedDisabled} onRemove={onRemoveProductImage}>
         <ImageHdToggle scene={scene} pressed={Boolean(product.productImagesHd)} disabled={sharedDisabled}
           onPressedChange={onToggleProductImagesHd} />
       </DraftImages>
       <div className="task-entry-pricing">
         <div className="task-entry-pricing-field">
-          <label htmlFor={priceId}>参考单价（日元）</label>
+          <label htmlFor={priceId}>{t('commonReferenceUnitPriceYen')}</label>
           <span className="task-entry-price-input">
-            <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空" disabled={sharedDisabled}
+            <input id={priceId} inputMode="numeric" value={product.price} maxLength={20} placeholder={t('commonOptionalBlank')} disabled={sharedDisabled}
               onChange={event => onUpdateProduct({ price: event.currentTarget.value })} />
             <button type="button" className="task-entry-cap-toggle" data-open={capOpen || undefined} disabled={selectionDisabled}
               aria-expanded={capOpen} aria-controls={capPanelId} aria-label={capLabel} title={capLabel}
@@ -243,12 +245,12 @@ export function MultiCustomerProductCard({
         </div>
         {multiCustomer ? (
           <label className="mc-product-field">
-            <span className="mc-product-field__label">需求数量<em className="mc-product-scope"> · 本客户</em></span>
+            <span className="mc-product-field__label">{t('commonQuantityRequested')}<em className="mc-product-scope"> {t('teMcPerCustomerSuffix')}</em></span>
             <input inputMode="numeric" value={quantity} maxLength={10} disabled={selectionDisabled}
               onChange={event => onUpdateSelection({ quantity: event.currentTarget.value })} />
           </label>
         ) : (
-          <label>需求数量<input inputMode="numeric" value={quantity} maxLength={10} disabled={fieldsDisabled}
+          <label>{t('commonQuantityRequested')}<input inputMode="numeric" value={quantity} maxLength={10} disabled={fieldsDisabled}
             onChange={event => onUpdateSelection({ quantity: event.currentTarget.value })} /></label>
         )}
       </div>
@@ -256,12 +258,12 @@ export function MultiCustomerProductCard({
         <div className="task-entry-cap-expand__inner">
           {multiCustomer ? (
             <label className="mc-product-field">
-              <span className="mc-product-field__label">单价上限（日元）<em className="mc-product-scope"> · 本客户</em></span>
-              <input id={capId} inputMode="numeric" maxLength={20} value={cap} placeholder="超过此价不买，可留空" disabled={selectionDisabled}
+              <span className="mc-product-field__label">{t('commonMaxUnitPriceYen')}<em className="mc-product-scope"> {t('teMcPerCustomerSuffix')}</em></span>
+              <input id={capId} inputMode="numeric" maxLength={20} value={cap} placeholder={t('teMcMaxPricePlaceholder')} disabled={selectionDisabled}
                 onChange={event => onUpdateSelection({ cap: event.currentTarget.value })} />
             </label>
           ) : (
-            <label>单价上限（日元）<input id={capId} inputMode="numeric" maxLength={20} value={cap} placeholder="超过此价不买，可留空" disabled={fieldsDisabled}
+            <label>{t('commonMaxUnitPriceYen')}<input id={capId} inputMode="numeric" maxLength={20} value={cap} placeholder={t('teMcMaxPricePlaceholder')} disabled={fieldsDisabled}
               onChange={event => onUpdateSelection({ cap: event.currentTarget.value })} /></label>
           )}
         </div>

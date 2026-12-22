@@ -33,6 +33,7 @@ import {
   type TweetAiParseResult,
 } from '../lib/tweet-ai-autofill.ts';
 import { detectPublicAutofillUrlInText, fileToManualTweetImageInput } from '../lib/tweet-ai-cropper.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './task-ai-quick-bar.css';
 
 export type TaskAiQuickBarProps = {
@@ -102,6 +103,7 @@ export function TaskAiQuickBar({
   onScrapeFallback,
   onReopenDraft,
 }: TaskAiQuickBarProps) {
+  const { t } = useTasksMessages();
   const [link, setLink] = useState<string | null>(null);
   const [prompt, setPrompt] = useState('');
   const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
@@ -190,9 +192,9 @@ export function TaskAiQuickBar({
 
   const bumpUrlAnnouncement = useCallback(() => {
     setUrlPulseKey(prev => prev + 1);
-    setUrlAnnouncement('已收纳链接');
+    setUrlAnnouncement(t('aiLinkCapturedLabel'));
     scheduleAnnouncementClear();
-  }, [scheduleAnnouncementClear]);
+  }, [scheduleAnnouncementClear, t]);
 
   const handleLinkChange = useCallback((next: string | null) => {
     setLink(next);
@@ -208,13 +210,13 @@ export function TaskAiQuickBar({
         return cached.data;
       }
       if (!client || !scope) {
-        throw new Error('当前暂不可使用 AI 解析填单功能。');
+        throw new Error(t('aiUnavailableNow'));
       }
       const data = await fetchTweetAiCapabilities(client, scope, signal);
       capabilitiesCacheRef.current = { scopeKey, data };
       return data;
     },
-    [capabilitiesOverride, client, scope],
+    [capabilitiesOverride, client, scope, t],
   );
 
   const triggerQuickParse = useCallback(async () => {
@@ -241,7 +243,7 @@ export function TaskAiQuickBar({
         if (isStale()) return;
         const message = capErr instanceof Error && capErr.message
           ? capErr.message
-          : '当前暂不可使用 AI 解析填单功能。';
+          : t('aiUnavailableNow');
         setError(message);
         return;
       }
@@ -264,7 +266,7 @@ export function TaskAiQuickBar({
           if (isStale()) return;
           const message = encodeErr instanceof Error && encodeErr.message
             ? encodeErr.message
-            : '无法处理所选图片，请重新选择或粘贴品书图。';
+            : t('aiImageProcessError');
           setError(message);
           return;
         }
@@ -310,7 +312,7 @@ export function TaskAiQuickBar({
         }
         const message = parseErr instanceof Error && parseErr.message
           ? parseErr.message
-          : '识别失败，请稍后重试。';
+          : t('aiRecognizeFailed');
         setError(message);
         return;
       }
@@ -353,6 +355,7 @@ export function TaskAiQuickBar({
     parseOverride,
     client,
     scope,
+    t,
   ]);
 
   const cancelParse = useCallback(() => {
@@ -518,18 +521,16 @@ export function TaskAiQuickBar({
   });
 
   const actionLabel = actionMode === 'cancel'
-    ? '取消识别'
-    : actionMode === 'parse'
-      ? 'AI 添加'
-      : 'AI 添加';
+    ? t('aiCancelRecognize')
+    : t('aiQuickAddBtn');
 
   const actionTitle = actionMode === 'cancel'
-    ? '点击取消当前识别'
+    ? t('aiCancelRecognizeTitle')
     : actionMode === 'parse'
-      ? '使用 AI 识别已输入内容并添加任务'
+      ? t('aiQuickAddTitle')
       : aiPanelOpen
-        ? '关闭 AI 面板'
-        : '打开 AI 面板';
+        ? t('aiClosePanel')
+        : t('aiOpenPanel');
 
   const handleActionClick = useCallback(() => {
     if (actionMode === 'cancel') {
@@ -561,10 +562,10 @@ export function TaskAiQuickBar({
           scene="crisp"
           className="task-ai-quick-bar-reopen"
           onClick={onReopenDraft}
-          title="重新打开上次的 AI 识别草稿"
+          title={t('aiReopenDraftTitle')}
         >
           <Sparkles size={13} aria-hidden="true" />
-          查看识别草稿
+          {t('aiViewDraftBtn')}
         </Button>
       )}
 
@@ -586,12 +587,12 @@ export function TaskAiQuickBar({
           announcement={urlAnnouncement}
           align="start"
           side="bottom"
-          title="推文或品书网页链接"
-          placeholder="https://x.com/…、Booth / Melonbooks / Pixiv / Circle.ms、网页或图片直连"
-          ariaLabel="绑定推文或资讯链接"
-          boundAriaLabelPrefix="已绑定链接"
-          toastText="已收纳链接"
-          inputSrLabel="推文或品书网页链接 URL"
+          title={t('aiLinkPopoverTitle')}
+          placeholder={t('aiLinkPopoverPlaceholder')}
+          ariaLabel={t('aiLinkBindAria')}
+          boundAriaLabelPrefix={t('aiLinkBoundLabel')}
+          toastText={t('aiLinkCapturedLabel')}
+          inputSrLabel={t('aiLinkUrlAria')}
           className="task-ai-quick-bar-url"
         />
 
@@ -600,8 +601,8 @@ export function TaskAiQuickBar({
           type="text"
           className="task-ai-quick-bar-input"
           maxLength={2000}
-          placeholder="粘贴推文／Booth／网页或图片链接、提示词或截图…"
-          aria-label="AI 快捷输入：粘贴推文、网页或图片链接、提示词或截图"
+          placeholder={t('aiQuickInputPlaceholder')}
+          aria-label={t('aiQuickInputAria')}
           value={prompt}
           disabled={promptDisabled}
           autoComplete="off"
@@ -631,8 +632,8 @@ export function TaskAiQuickBar({
                   type="button"
                   className="task-ai-quick-bar-thumb"
                   data-has-image="true"
-                  aria-label="查看或替换已附图片"
-                  title="查看或替换已附图片"
+                  aria-label={t('aiAttachedImgAria')}
+                  title={t('aiAttachedImgAria')}
                   disabled={promptDisabled}
                 >
                   <img
@@ -652,13 +653,13 @@ export function TaskAiQuickBar({
               className="task-ai-quick-image-popover"
             >
               <header className="task-ai-quick-image-head">
-                <PopoverTitle>已附品书图</PopoverTitle>
+                <PopoverTitle>{t('aiAttachedCatalogTitle')}</PopoverTitle>
                 <PopoverClose
                   render={
                     <button
                       type="button"
                       className="task-ai-quick-image-close"
-                      aria-label="关闭预览"
+                      aria-label={t('aiClosePreviewAria')}
                     >
                       <X size={14} aria-hidden="true" />
                     </button>
@@ -668,12 +669,12 @@ export function TaskAiQuickBar({
               <div className="task-ai-quick-image-preview">
                 <img
                   src={attachedImage.previewUrl}
-                  alt="已附品书图预览"
+                  alt={t('aiAttachedPreviewAlt')}
                   className="task-ai-quick-image-preview-img"
                 />
               </div>
               <p className="task-ai-quick-image-filename" title={attachedImage.file.name}>
-                {attachedImage.file.name || '未命名图片'}
+                {attachedImage.file.name || t('aiUnnamedImage')}
               </p>
               <footer className="task-ai-quick-image-actions">
                 <Button
@@ -685,7 +686,7 @@ export function TaskAiQuickBar({
                     openFilePicker();
                   }}
                 >
-                  替换图片
+                  {t('aiReplaceImage')}
                 </Button>
                 <Button
                   type="button"
@@ -698,7 +699,7 @@ export function TaskAiQuickBar({
                     setImagePopoverOpen(false);
                   }}
                 >
-                  移除图片
+                  {t('aiRemoveImage')}
                 </Button>
               </footer>
             </PopoverContent>
@@ -707,8 +708,8 @@ export function TaskAiQuickBar({
           <button
             type="button"
             className="task-ai-quick-bar-image-btn"
-            aria-label="上传品书图片"
-            title="上传、粘贴或拖入品书图（最多 1 张）"
+            aria-label={t('aiUploadCatalogAria')}
+            title={t('aiUploadCatalogSingleTitle')}
             disabled={promptDisabled}
             onClick={openFilePicker}
           >
@@ -743,7 +744,7 @@ export function TaskAiQuickBar({
           <button
             type="button"
             className="task-ai-quick-bar-error-dismiss"
-            aria-label="关闭错误提示"
+            aria-label={t('aiCloseErrorAria')}
             onClick={dismissError}
           >
             <X size={13} aria-hidden="true" />

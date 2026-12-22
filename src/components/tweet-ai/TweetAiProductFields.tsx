@@ -1,4 +1,5 @@
 import { Crop, Info, Plus, Trash2, X } from 'lucide-react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import type { PanelOptions } from './autofill-model.ts';
 import type { TweetAiSession } from './useTweetAiSession.ts';
 import type { TweetAiConfirmation } from './useTweetAiConfirmation.ts';
@@ -8,6 +9,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
   session: TweetAiSession;
   confirmation: TweetAiConfirmation;
 }) {
+  const { t } = useTasksMessages();
   const { hideReferencePrice, disabled } = options;
   const { revokeTrackedUrl } = session.resources;
   const { draftProducts, setDraftProducts, setCropModalProductId, applying } = session.draft;
@@ -19,9 +21,9 @@ export function TweetAiProductFields({ options, session, confirmation }: {
     <div className="tweet-ai-confirm-section">
       <div className="tweet-ai-section-head">
         <div className="tweet-ai-section-title-group">
-          <h4>识别商品清单</h4>
+          <h4>{t('aiProductsSectionHeading')}</h4>
           <span className="tweet-ai-count-pill ui-num">
-            已选 {selectedProductRows.length}/{draftProducts.length}
+            {t('aiSelectedProductsCount', { selected: selectedProductRows.length, total: draftProducts.length })}
           </span>
         </div>
         <div className="tweet-ai-section-tools">
@@ -32,7 +34,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
               disabled={disabled || applying}
               onClick={handleToggleAllProducts}
             >
-              {draftProducts.every(p => p.selected) ? '全不选' : '全选'}
+              {t(draftProducts.every(p => p.selected) ? 'aiDeselectAll' : 'aiSelectAll')}
             </button>
           )}
           <button
@@ -42,19 +44,19 @@ export function TweetAiProductFields({ options, session, confirmation }: {
             onClick={handleAddManualProductRow}
           >
             <Plus size={13} aria-hidden="true" />
-            <span>加一行</span>
+            <span>{t('aiAddRowBtn')}</span>
           </button>
         </div>
       </div>
 
       <p className="tweet-ai-limit-notice">
         <Info size={13} aria-hidden="true" />
-        <span>限购文字将自动并入备注，不会误填至单价上限；纯文字商品保持无图，不塞入整张品书图。</span>
+        <span>{t('aiProductsNoteHint')}</span>
       </p>
 
       {draftProducts.length === 0 ? (
         <div className="tweet-ai-products-empty">
-          未识别到具体商品，可点击「加一行」手动补充，或直接仅带入摊位信息。
+          {t('aiNoProductsRecognized')}
         </div>
       ) : (
         <ul className="tweet-ai-product-list">
@@ -65,7 +67,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
               data-selected={row.selected ? '' : undefined}
             >
               <div className="tweet-ai-product-lead">
-                <label className="tweet-ai-product-check" aria-label={`勾选商品 ${row.name || idx + 1}`}>
+                <label className="tweet-ai-product-check" aria-label={t('aiCheckProductAria', { name: row.name || idx + 1 })}>
                   <input
                     type="checkbox"
                     checked={row.selected}
@@ -76,7 +78,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
 
                 <div className="tweet-ai-product-thumb-slot">
                   {row.cropping ? (
-                    <div className="tweet-ai-product-thumb tweet-ai-product-thumb--loading" aria-label="正在裁切单品缩略图">
+                    <div className="tweet-ai-product-thumb tweet-ai-product-thumb--loading" aria-label={t('aiCroppingThumbTitle')}>
                       <span className="tweet-ai-spinner" aria-hidden="true" />
                     </div>
                   ) : row.croppedPreviewUrl ? (
@@ -84,22 +86,22 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                       <button
                         type="button"
                         className="tweet-ai-product-thumb"
-                        title="点击微调单品裁切框"
-                        aria-label={`微调「${row.name || `商品 ${idx + 1}`}」的单品裁切区域`}
+                        title={t('aiAdjustCropTitle')}
+                        aria-label={t('aiAdjustCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
                         disabled={disabled || applying || cropModalSourceImages.length === 0}
                         onClick={() => setCropModalProductId(row.id)}
                       >
-                        <img src={row.croppedPreviewUrl} alt={row.name || `单品 ${idx + 1}`} />
+                        <img src={row.croppedPreviewUrl} alt={row.name || t('aiItemIndexed', { index: idx + 1 })} />
                         <span className="tweet-ai-product-thumb-edit">
                           <Crop size={11} aria-hidden="true" />
-                          <span>微调</span>
+                          <span>{t('aiAdjustShort')}</span>
                         </span>
                       </button>
                       <button
                         type="button"
                         className="tweet-ai-product-thumb-remove"
-                        aria-label={`移除「${row.name || `商品 ${idx + 1}`}」的单品裁切图`}
-                        title="移除单品裁切图"
+                        aria-label={t('aiRemoveCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
+                        title={t('aiRemoveCropTitle')}
                         disabled={disabled || applying}
                         onClick={() => removeProductCrop(row.id)}
                       >
@@ -110,20 +112,20 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                     <button
                       type="button"
                       className="tweet-ai-product-thumb tweet-ai-product-thumb--empty"
-                      title="纯文字商品 · 点击从品书图手动框选裁切"
-                      aria-label={`为「${row.name || `商品 ${idx + 1}`}」手动框选单品图`}
+                      title={t('aiManualCropTitle')}
+                      aria-label={t('aiManualCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
                       disabled={disabled || applying}
                       onClick={() => setCropModalProductId(row.id)}
                     >
                       <Crop size={14} aria-hidden="true" />
-                      <span>框选</span>
+                      <span>{t('aiManualCropShort')}</span>
                     </button>
                   ) : (
                     <div
                       className="tweet-ai-product-thumb tweet-ai-product-thumb--none"
-                      title="纯文字商品（无单品配图）"
+                      title={t('aiTextOnlyNoThumb')}
                     >
-                      <span>无图</span>
+                      <span>{t('aiNoThumbShort')}</span>
                     </div>
                   )}
                 </div>
@@ -138,15 +140,15 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                     value={row.name}
                     maxLength={200}
                     disabled={disabled || applying}
-                    placeholder="商品名称"
-                    aria-label={`第 ${idx + 1} 项商品名称`}
+                    placeholder={t('aiProductNamePlaceholder')}
+                    aria-label={t('aiProductNameAria', { index: idx + 1 })}
                     onChange={event => updateProductRow(row.id, { name: event.currentTarget.value })}
                   />
                   <button
                     type="button"
                     className="tweet-ai-row-delete"
-                    aria-label={`删除第 ${idx + 1} 项商品`}
-                    title="移除此行"
+                    aria-label={t('aiDeleteProductAria', { index: idx + 1 })}
+                    title={t('aiDeleteProductTitle')}
                     disabled={disabled || applying}
                     onClick={() => {
                       revokeTrackedUrl(row.croppedPreviewUrl);
@@ -162,7 +164,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                 >
                   {!hideReferencePrice && (
                     <label className="tweet-ai-mini-field">
-                      <span>参考单价</span>
+                      <span>{t('commonReferenceUnitPrice')}</span>
                       <input
                         type="number"
                         inputMode="numeric"
@@ -170,7 +172,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                         step={1}
                         value={row.priceText}
                         disabled={disabled || applying}
-                        placeholder="可空"
+                        placeholder={t('aiRefPriceShortPlaceholder')}
                         className="ui-num"
                         onChange={event => updateProductRow(row.id, { priceText: event.currentTarget.value })}
                       />
@@ -178,7 +180,7 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                   )}
 
                   <label className="tweet-ai-mini-field">
-                    <span>数量</span>
+                    <span>{t('aiQtyShortLabel')}</span>
                     <input
                       type="number"
                       inputMode="numeric"
@@ -193,13 +195,13 @@ export function TweetAiProductFields({ options, session, confirmation }: {
                   </label>
 
                   <label className="tweet-ai-mini-field tweet-ai-mini-field--limit">
-                    <span>限购备注</span>
+                    <span>{t('aiLimitNoteLabel')}</span>
                     <input
                       type="text"
                       value={row.purchaseLimitText}
                       maxLength={120}
                       disabled={disabled || applying}
-                      placeholder="将并入备注，非单价上限"
+                      placeholder={t('aiLimitNotePlaceholder')}
                       onChange={event => updateProductRow(row.id, { purchaseLimitText: event.currentTarget.value })}
                     />
                   </label>

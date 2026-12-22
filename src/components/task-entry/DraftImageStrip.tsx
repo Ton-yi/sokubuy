@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import type { EntryDraftImage } from '../../lib/task-entry-multi-customer.ts';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import FieldImageViewer, { type ImageViewerEntry } from '../FieldImageViewer.tsx';
 
 export type DraftImage = EntryDraftImage;
@@ -38,6 +39,7 @@ export function InlineImageUpload({ label, onFiles }: { label: string; onFiles: 
 function DraftImagePreview({ image, disabled, onRemove, onOpen }: {
   image: DraftImage; disabled?: boolean; onRemove: () => void; onOpen: (opener: HTMLElement) => void;
 }) {
+  const { t } = useTasksMessages();
   const [url, setUrl] = useState('');
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -45,12 +47,12 @@ function DraftImagePreview({ image, disabled, onRemove, onOpen }: {
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [image.file]);
-  const name = image.file.name || '粘贴的图片';
+  const name = image.file.name || t('teImgPastedDefault');
   return <li title={name}>
-    <button type="button" className="task-entry-image-thumb" aria-label={`查看图片 ${name}`} onClick={event => onOpen(event.currentTarget)}>
+    <button type="button" className="task-entry-image-thumb" aria-label={t('teImgViewAria', { name })} onClick={event => onOpen(event.currentTarget)}>
       {url && !failed ? <img src={url} alt="" onError={() => setFailed(true)} /> : <span>{name}</span>}
     </button>
-    <button type="button" className="task-entry-icon task-entry-image-remove" aria-label={`移除图片 ${name}`} disabled={disabled} onClick={onRemove}>
+    <button type="button" className="task-entry-icon task-entry-image-remove" aria-label={t('teImgRemoveAria', { name })} disabled={disabled} onClick={onRemove}>
       <X size={12} aria-hidden="true" />
     </button>
   </li>;
@@ -59,14 +61,15 @@ function DraftImagePreview({ image, disabled, onRemove, onOpen }: {
 function DraftImageViewer({ images, label, initialId, restoreTo, onClose }: {
   images: readonly DraftImage[]; label: string; initialId: number; restoreTo: HTMLElement | null; onClose: () => void;
 }) {
+  const { t } = useTasksMessages();
   const [entries, setEntries] = useState<ImageViewerEntry[]>([]);
   useEffect(() => {
     const urls = images.map(image => URL.createObjectURL(image.file));
     setEntries(images.map((image, index) => ({
-      id: String(image.id), label, alt: image.file.name || '粘贴的图片', url: urls[index],
+      id: String(image.id), label, alt: image.file.name || t('teImgPastedDefault'), url: urls[index],
     })));
     return () => urls.forEach(url => URL.revokeObjectURL(url));
-  }, [images, label]);
+  }, [images, label, t]);
   useEffect(() => { if (!images.length) onClose(); }, [images.length, onClose]);
   if (!entries.length) return null;
   return <FieldImageViewer entries={entries} initialImageId={String(initialId)} restoreTo={restoreTo} onClose={onClose} />;

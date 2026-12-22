@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { ArrowRight, Lock, RotateCcw, Search, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { useTasksMessages, type TasksMessageKey } from '../../i18n/tasks.ts';
 import type {
   ExcelDeleteCandidate,
   ExcelImportItemStatus,
@@ -29,11 +30,11 @@ type Task = ExcelDeleteCandidate['existingTask'];
 const PAGE = 60;
 const PICKER_MAX_RESULTS = 40;
 
-const DEFAULT_REASON: Partial<Record<ExcelImportItemStatus, string>> = {
-  conflict_unmatched_booth: '未在当前活动地图中找到该摊位',
-  conflict_ambiguous_booth: '该摊位编号对应多个位置，需手动指定',
-  conflict_locked_task: '已有现场购买记录或已结算冻结，不可覆盖',
-  conflict_invalid_row: '该行内容不完整或格式无效',
+const DEFAULT_REASON_KEYS: Partial<Record<ExcelImportItemStatus, TasksMessageKey>> = {
+  conflict_unmatched_booth: 'xlImpIssueUnmatched',
+  conflict_ambiguous_booth: 'xlImpIssueAmbiguous',
+  conflict_locked_task: 'xlImpIssueLocked',
+  conflict_invalid_row: 'xlImpIssueInvalid',
 };
 
 function boothValue(booth: { boothId: string; joinedBoothId?: string | undefined }): string {
@@ -51,17 +52,18 @@ function taskLabel(task: Task): string {
 }
 
 function ItemHead({ item, overridden }: { item: ExcelImportPlanItem; overridden: boolean }) {
+  const { t } = useTasksMessages();
   const { row, matchedBooth } = item;
   const booth = matchedBooth
     ? [matchedBooth.hallName, matchedBooth.boothCode].filter(Boolean).join(' ')
     : [row.rawDay, row.hallName, row.boothCode].filter(Boolean).join(' ');
   return (
     <div className="excel-io-item-head">
-      <span className="excel-io-code">{booth || '（未填摊位）'}</span>
-      {overridden && <span className="excel-io-pill" data-tone="accent">已手动指定</span>}
-      <span className="excel-io-item-title">{[row.customerName, row.itemName].filter(Boolean).join(' · ') || '（未填商品）'}</span>
-      <span className="excel-io-muted">
-        {row.sheetName} · 第 <span className="ui-num">{row.rowNumber}</span> 行
+      <span className="excel-io-code">{booth || t('xlImpBlankBooth')}</span>
+      {overridden && <span className="excel-io-pill" data-tone="accent">{t('xlImpManualAssignedBadge')}</span>}
+      <span className="excel-io-item-title">{[row.customerName, row.itemName].filter(Boolean).join(' · ') || t('xlImpBlankProduct')}</span>
+      <span className="excel-io-muted ui-num">
+        {row.sheetName} {t('xlImpRowNum', { row: row.rowNumber })}
       </span>
     </div>
   );
@@ -82,9 +84,10 @@ function ResolutionToggle({
   onChange: (rowKey: string, resolution: ExcelRowResolution) => void;
   onClearOverride: (rowKey: string) => void;
 }) {
+  const { t } = useTasksMessages();
   return (
     <div className="excel-io-override-bar">
-      <div className="excel-io-resolve" role="group" aria-label="处理方式">
+      <div className="excel-io-resolve" role="group" aria-label={t('xlImpActionAria')}>
         {(['apply', 'skip'] as const).map(value => (
           <button
             key={value}
@@ -94,7 +97,7 @@ function ResolutionToggle({
             disabled={disabled}
             onClick={() => onChange(item.key, value)}
           >
-            {value === 'apply' ? applyLabel : '跳过'}
+            {value === 'apply' ? applyLabel : t('xlImpSkip')}
           </button>
         ))}
       </div>
@@ -105,7 +108,7 @@ function ResolutionToggle({
           disabled={disabled}
           onClick={() => onClearOverride(item.key)}
         >
-          <RotateCcw size={12} aria-hidden="true" />撤销指定
+          <RotateCcw size={12} aria-hidden="true" />{t('xlImpUndoAssignShort')}
         </button>
       )}
     </div>
@@ -123,6 +126,7 @@ function InlineBoothPicker({
   onPick: (override: ExcelManualBoothOverride) => void;
   onClose: () => void;
 }) {
+  const { t } = useTasksMessages();
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
     const q = query.normalize('NFKC').trim().toLowerCase();
@@ -146,16 +150,16 @@ function InlineBoothPicker({
           value={query}
           disabled={disabled}
           autoFocus
-          placeholder="搜索摊位编号、展厅或社团名…"
-          aria-label="搜索目标摊位"
+          placeholder={t('xlImpSearchBoothPlaceholder')}
+          aria-label={t('xlImpSearchBoothAria')}
           onChange={event => setQuery(event.currentTarget.value)}
         />
-        <button type="button" className="excel-io-undo-btn" onClick={onClose}>收起</button>
+        <button type="button" className="excel-io-undo-btn" onClick={onClose}>{t('commonCollapse')}</button>
       </div>
       {filtered.length === 0 ? (
-        <p className="excel-io-muted">没有匹配的可用摊位。</p>
+        <p className="excel-io-muted">{t('xlImpNoMatchingBooths')}</p>
       ) : (
-        <ul className="excel-io-picker-list" role="listbox" aria-label="可选摊位">
+        <ul className="excel-io-picker-list" role="listbox" aria-label={t('xlImpAvailableBoothsAria')}>
           {filtered.map(option => (
             <li key={boothValue(option)}>
               <button
@@ -194,7 +198,9 @@ function ConflictBody({
   onTogglePicker: () => void;
   onSelect: (rowKey: string, override: ExcelManualBoothOverride | null) => void;
 }) {
-  const reason = item.reason ?? DEFAULT_REASON[item.status] ?? '';
+  const { t } = useTasksMessages();
+  const defaultReasonKey = DEFAULT_REASON_KEYS[item.status];
+  const reason = item.reason ?? (defaultReasonKey ? t(defaultReasonKey) : '');
   const boothIssue = item.status === 'conflict_unmatched_booth' || item.status === 'conflict_ambiguous_booth';
   if (!boothIssue) {
     const locked = item.status === 'conflict_locked_task';
@@ -202,12 +208,12 @@ function ConflictBody({
       <>
         <p className="excel-io-reason" data-tone={locked ? 'warn' : 'danger'}>
           {locked ? <Lock size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />}
-          <span>{locked ? '受保护' : '无效行'} · {reason}</span>
+          <span>{t(locked ? 'xlImpProtectedBadge' : 'xlImpInvalidBadge')} · {reason}</span>
         </p>
         {overridden && (
           <div className="excel-io-override-bar">
             <button type="button" className="excel-io-undo-btn" disabled={disabled} onClick={() => onSelect(item.key, null)}>
-              <RotateCcw size={12} aria-hidden="true" />撤销手动指定摊位
+              <RotateCcw size={12} aria-hidden="true" />{t('xlImpUndoManualAssign')}
             </button>
           </div>
         )}
@@ -221,7 +227,7 @@ function ConflictBody({
         <span>{reason}</span>
       </p>
       {item.boothCandidates.length > 0 && (
-        <div className="excel-io-candidates" role="group" aria-label="候选摊位">
+        <div className="excel-io-candidates" role="group" aria-label={t('xlImpCandidateBoothsAria')}>
           {item.boothCandidates.map(candidate => (
             <button
               key={boothValue(candidate)}
@@ -245,7 +251,7 @@ function ConflictBody({
           disabled={disabled || availableBooths.length === 0}
           onClick={onTogglePicker}
         >
-          {pickerOpen ? '收起摊位搜索' : '手动指定摊位…'}
+          {t(pickerOpen ? 'xlImpCollapseBoothSearch' : 'xlImpManualAssignBooth')}
         </button>
       </div>
       {pickerOpen && (
@@ -261,6 +267,7 @@ function ConflictBody({
 }
 
 export default function ExcelImportConflictList(props: ExcelImportConflictListProps) {
+  const { t } = useTasksMessages();
   const {
     plan, availableBooths, disabled, fullSyncConfirmed, manualOverrideKeys,
     onFullSyncConfirmedChange, onToggleItemResolution, onSelectBoothOverride, onToggleDeleteCandidate,
@@ -278,11 +285,11 @@ export default function ExcelImportConflictList(props: ExcelImportConflictListPr
 
   const showSync = plan.mode === 'full_sync' || plan.protectedKeep.length > 0;
   const tabs: { id: ListTab; label: string; count: number }[] = [
-    { id: 'conflict', label: '需处理 / 冲突', count: buckets.conflict.length },
-    { id: 'update', label: '更新明细', count: buckets.update.length },
-    { id: 'new', label: '新增预览', count: buckets.new.length },
+    { id: 'conflict', label: t('xlImpTabIssues'), count: buckets.conflict.length },
+    { id: 'update', label: t('xlImpTabUpdates'), count: buckets.update.length },
+    { id: 'new', label: t('xlImpTabAdditions'), count: buckets.new.length },
   ];
-  if (showSync) tabs.push({ id: 'sync', label: '全量移除与保护', count: plan.deleteCandidates.length + plan.protectedKeep.length });
+  if (showSync) tabs.push({ id: 'sync', label: t('xlImpTabRemovals'), count: plan.deleteCandidates.length + plan.protectedKeep.length });
 
   const selectedDeleteCount = plan.deleteCandidates.filter(candidate => candidate.selected).length;
   const fallback: ListTab = plan.mode === 'full_sync' && selectedDeleteCount > 0 && !fullSyncConfirmed
@@ -311,8 +318,8 @@ export default function ExcelImportConflictList(props: ExcelImportConflictListPr
   }
 
   return (
-    <section className="excel-io-review" aria-label="导入明细">
-      <div className="excel-io-filters" role="tablist" aria-label="明细分类">
+    <section className="excel-io-review" aria-label={t('xlImpDetailsAria')}>
+      <div className="excel-io-filters" role="tablist" aria-label={t('xlImpDetailTabsAria')}>
         {tabs.map((tab, index) => (
           <button
             key={tab.id}
@@ -333,7 +340,7 @@ export default function ExcelImportConflictList(props: ExcelImportConflictListPr
         ))}
       </div>
       <div id={`${tabIdBase}-panel`} role="tabpanel" aria-labelledby={`${tabIdBase}-tab-${active}`} className="excel-io-panel">
-        {active !== 'sync' && items.length === 0 && <p className="excel-io-empty">此分类暂无内容。</p>}
+        {active !== 'sync' && items.length === 0 && <p className="excel-io-empty">{t('xlImpTabEmpty')}</p>}
         {items.length > 0 && (
           <ul className="excel-io-items">
             {items.slice(0, limit).map(item => {
@@ -346,9 +353,9 @@ export default function ExcelImportConflictList(props: ExcelImportConflictListPr
                       {item.diffs.map(diff => (
                         <li key={diff.field} className="excel-io-diff">
                           <span className="excel-io-diff-label">{diff.label}</span>
-                          <s>{diff.before || '（空）'}</s>
-                          <ArrowRight size={12} aria-label="改为" />
-                          <strong>{diff.after || '（空）'}</strong>
+                          <s>{diff.before || t('commonEmpty')}</s>
+                          <ArrowRight size={12} aria-label={t('xlImpChangedTo')} />
+                          <strong>{diff.after || t('commonEmpty')}</strong>
                         </li>
                       ))}
                     </ul>
@@ -365,11 +372,11 @@ export default function ExcelImportConflictList(props: ExcelImportConflictListPr
                     />
                   )}
                   {item.status === 'update' && (
-                    <ResolutionToggle item={item} applyLabel="应用更新" disabled={disabled} overridden={overridden}
+                    <ResolutionToggle item={item} applyLabel={t('xlImpApplyUpdate')} disabled={disabled} overridden={overridden}
                       onChange={onToggleItemResolution} onClearOverride={key => onSelectBoothOverride(key, null)} />
                   )}
                   {item.status === 'new' && (
-                    <ResolutionToggle item={item} applyLabel="导入" disabled={disabled} overridden={overridden}
+                    <ResolutionToggle item={item} applyLabel={t('xlImpDoImport')} disabled={disabled} overridden={overridden}
                       onChange={onToggleItemResolution} onClearOverride={key => onSelectBoothOverride(key, null)} />
                   )}
                 </li>
@@ -378,16 +385,16 @@ export default function ExcelImportConflictList(props: ExcelImportConflictListPr
           </ul>
         )}
         {items.length > limit && (
-          <button type="button" className="excel-io-more-btn" onClick={() => setLimit(value => value + PAGE)}>
-            再显示 {Math.min(PAGE, items.length - limit)} 项（剩余 <span className="ui-num">{items.length - limit}</span> 项）
+          <button type="button" className="excel-io-more-btn ui-num" onClick={() => setLimit(value => value + PAGE)}>
+            {t('xlImpShowMore', { next: Math.min(PAGE, items.length - limit), remaining: items.length - limit })}
           </button>
         )}
         {active === 'sync' && plan.mode === 'full_sync' && (
-          <section className="excel-io-delete" aria-label="待移除任务">
+          <section className="excel-io-delete" aria-label={t('xlImpPendingRemovalHeading')}>
             <p className="excel-io-muted">
-              同步范围：{plan.syncScopeDays.map(day => day ?? '未定日').join('、') || '无同步范围'} · {plan.syncScopeHalls.join('、') || '全部展厅'}
+              {t('xlImpSyncScopePrefix')}{plan.syncScopeDays.map(day => day ?? t('xlImpUndatedShort')).join('、') || t('xlImpNoSyncScope')} · {plan.syncScopeHalls.join('、') || t('tmFiltAllHalls')}
             </p>
-            {plan.deleteCandidates.length === 0 && <p className="excel-io-empty">同步范围内没有需要移除的表外任务。</p>}
+            {plan.deleteCandidates.length === 0 && <p className="excel-io-empty">{t('xlImpNoRemovalsInScope')}</p>}
             {plan.deleteCandidates.length > 0 && (
               <ul className="excel-io-items">
                 {plan.deleteCandidates.map(candidate => (
@@ -411,15 +418,15 @@ export default function ExcelImportConflictList(props: ExcelImportConflictListPr
             {selectedDeleteCount > 0 && (
               <label className="excel-io-check excel-io-confirm">
                 <input type="checkbox" checked={fullSyncConfirmed} disabled={disabled} onChange={event => onFullSyncConfirmedChange(event.currentTarget.checked)} />
-                <span>我已核对以上 {selectedDeleteCount} 项表外未执行任务，确认移除</span>
+                <span>{t('xlImpConfirmRemovalsCheck', { count: selectedDeleteCount })}</span>
               </label>
             )}
           </section>
         )}
         {active === 'sync' && plan.protectedKeep.length > 0 && (
-          <section className="excel-io-shield" aria-label="受保护保留">
-            <h4><ShieldCheck size={15} aria-hidden="true" />已自动保护 <span className="ui-num">{plan.protectedKeep.length}</span> 项</h4>
-            <p className="excel-io-muted">已有现场购买记录或已结算冻结，不会被移除。</p>
+          <section className="excel-io-shield" aria-label={t('xlImpProtectedHeading')}>
+            <h4 className="ui-num"><ShieldCheck size={15} aria-hidden="true" />{t('xlImpProtectedAutoCount', { count: plan.protectedKeep.length })}</h4>
+            <p className="excel-io-muted">{t('xlImpProtectedHint')}</p>
             <ul>
               {plan.protectedKeep.map(item => (
                 <li key={item.key}>

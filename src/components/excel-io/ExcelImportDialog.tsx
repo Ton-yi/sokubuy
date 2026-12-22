@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type DragEvent } from 'react';
 import { Check, Copy, FileSpreadsheet, StickyNote, TriangleAlert, Upload, UserRound, X } from 'lucide-react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import type {
   ExcelGlobalNote,
@@ -111,6 +112,7 @@ type GlobalNotesCardProps = {
 };
 
 function GlobalNotesCard({ title, notes, acknowledged = false, onAcknowledgedChange, disabled = false }: GlobalNotesCardProps) {
+  const { t } = useTasksMessages();
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const text = notes.map(note => `【${note.sourceFile} · ${note.sheetName}】\n${note.text}`).join('\n\n');
@@ -122,7 +124,7 @@ function GlobalNotesCard({ title, notes, acknowledged = false, onAcknowledgedCha
         <h3><StickyNote size={16} aria-hidden="true" />{title}</h3>
         <button type="button" className="excel-io-text-btn" onClick={copy}>
           {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          {copied ? '已复制' : '复制全文'}
+          {t(copied ? 'commonCopied' : 'xlImpCopyAllText')}
         </button>
       </header>
       {notes.map(note => (
@@ -134,7 +136,7 @@ function GlobalNotesCard({ title, notes, acknowledged = false, onAcknowledgedCha
       {onAcknowledgedChange && (
         <label className="excel-io-check excel-io-ack">
           <input type="checkbox" checked={acknowledged} disabled={disabled} onChange={event => onAcknowledgedChange(event.currentTarget.checked)} />
-          <span>我已查看上述汇总页全局备注</span>
+          <span>{t('xlImpAckGlobalNotes')}</span>
         </label>
       )}
     </section>
@@ -142,20 +144,21 @@ function GlobalNotesCard({ title, notes, acknowledged = false, onAcknowledgedCha
 }
 
 function CompletionView({ result }: { result: ExcelImportCommitResult }) {
+  const { t } = useTasksMessages();
   const partial = result.errors.length > 0;
   return (
     <div className="excel-io-done">
       <p className="excel-io-done-title" data-tone={partial ? 'warn' : 'ok'}>
         {partial ? <TriangleAlert size={17} aria-hidden="true" /> : <Check size={17} aria-hidden="true" />}
-        {partial ? '导入已完成，部分内容未写入' : '导入已完成'}
+        {t(partial ? 'xlImpResultPartialTitle' : 'xlImpResultSuccessTitle')}
       </p>
-      <StatStrip label="导入结果" stats={[
-        { label: '新增', value: result.addedCount, tone: 'ok' },
-        { label: '更新', value: result.updatedCount, tone: 'accent' },
-        { label: '移除', value: result.deletedCount, tone: result.deletedCount > 0 ? 'danger' : 'neutral' },
-        { label: '跳过', value: result.skippedCount, tone: 'neutral' },
+      <StatStrip label={t('xlImpResultAria')} stats={[
+        { label: t('xlImpStatAdded'), value: result.addedCount, tone: 'ok' },
+        { label: t('xlImpStatUpdated'), value: result.updatedCount, tone: 'accent' },
+        { label: t('xlImpStatDeleted'), value: result.deletedCount, tone: result.deletedCount > 0 ? 'danger' : 'neutral' },
+        { label: t('xlImpStatSkipped'), value: result.skippedCount, tone: 'neutral' },
       ]} />
-      {result.globalNotes.length > 0 && <GlobalNotesCard title="汇总页全局备注提醒" notes={result.globalNotes} />}
+      {result.globalNotes.length > 0 && <GlobalNotesCard title={t('xlImpGlobalNotesReminder')} notes={result.globalNotes} />}
       {partial && (
         <ul className="excel-io-errors" role="alert">
           {result.errors.map((message, index) => <li key={`${index}:${message}`}>{message}</li>)}
@@ -166,6 +169,7 @@ function CompletionView({ result }: { result: ExcelImportCommitResult }) {
 }
 
 export default function ExcelImportDialog(props: ExcelImportDialogProps) {
+  const { t } = useTasksMessages();
   const {
     open, onOpenChange, scene, isMobile, busy, parsing, parseError, uploadedFiles, onFilesSelected, onClearFiles,
     mode, onModeChange, ignoreOrderNotes, onIgnoreOrderNotesChange,
@@ -193,21 +197,21 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
   const commitDisabled = !plan || locked || plan.summary.actionableCount === 0
     || crossEventBlockedFullSync || needsCrossEventAck || needsNoteAck || needsSyncConfirm;
   const isQuick = Boolean(plan && plan.canQuickCommit && plan.summary.actionableCount > 0);
-  const commitLabel = !plan ? '确认执行导入'
-    : isQuick ? `一键快速导入（新增 ${plan.summary.actionableCount} 项）`
-      : `确认执行导入（共 ${plan.summary.actionableCount} 项变更）`;
+  const commitLabel = !plan ? t('xlImpConfirmExecuteBtn')
+    : isQuick ? t('xlImpQuickCommitBtn', { count: plan.summary.actionableCount })
+      : t('xlImpExecuteChangesBtn', { count: plan.summary.actionableCount });
   const footerHint = !plan || locked ? ''
-    : crossEventBlockedFullSync ? '跨活动工作簿禁止执行全量同步'
-      : needsCrossEventAck ? '请先确认是否继续导入其他活动的工作簿'
-        : needsNoteAck ? '请先确认已查看汇总页全局备注'
-          : needsSyncConfirm ? '请先核对并确认移除表外任务'
-            : plan.summary.actionableCount === 0 ? '没有需要写入的变更' : '';
+    : crossEventBlockedFullSync ? t('xlImpBlockCrossEventFullSync')
+      : needsCrossEventAck ? t('xlImpBlockCrossEventConfirm')
+        : needsNoteAck ? t('xlImpBlockGlobalNotes')
+          : needsSyncConfirm ? t('xlImpBlockConfirmDelete')
+            : plan.summary.actionableCount === 0 ? t('xlImpBlockNoChanges') : '';
   const ratio = progress ? Math.min(1, Math.max(0, progress.completedSteps / Math.max(1, progress.totalSteps))) : 0;
 
   function handlePicked(fileList: FileList | null) {
     const { accepted, rejected } = partitionFiles(fileList);
     if (rejected.length > 0) {
-      setDropError(`不支持的文件格式：${rejected.join('、')}（仅支持 .xlsx 或 .zip）`);
+      setDropError(t('xlImpUnsupportedFileFormat', { files: rejected.join('、') }));
     } else {
       setDropError('');
     }
@@ -232,13 +236,13 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
   if (plan) {
     const s = plan.summary;
     summaryStats.push(
-      { label: '新增', value: s.newCount, tone: 'ok' },
-      { label: '更新', value: s.updateCount, tone: 'accent' },
-      { label: '未变更', value: s.unchangedCount, tone: 'neutral' },
-      { label: '冲突', value: s.conflictCount, tone: s.conflictCount > 0 ? 'warn' : 'neutral' },
+      { label: t('xlImpStatAdded'), value: s.newCount, tone: 'ok' },
+      { label: t('xlImpStatUpdated'), value: s.updateCount, tone: 'accent' },
+      { label: t('xlImpStatUnchanged'), value: s.unchangedCount, tone: 'neutral' },
+      { label: t('xlImpStatIssues'), value: s.conflictCount, tone: s.conflictCount > 0 ? 'warn' : 'neutral' },
     );
-    if (plan.mode === 'full_sync') summaryStats.push({ label: '待移除', value: s.deleteCandidateCount, tone: s.deleteCandidateCount > 0 ? 'danger' : 'neutral' });
-    if (s.protectedKeepCount > 0) summaryStats.push({ label: '受保护保留', value: s.protectedKeepCount, tone: 'neutral' });
+    if (plan.mode === 'full_sync') summaryStats.push({ label: t('xlImpStatPendingDelete'), value: s.deleteCandidateCount, tone: s.deleteCandidateCount > 0 ? 'danger' : 'neutral' });
+    if (s.protectedKeepCount > 0) summaryStats.push({ label: t('xlImpProtectedHeading'), value: s.protectedKeepCount, tone: 'neutral' });
   }
 
   return (
@@ -255,13 +259,13 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
     >
       <DialogContent scrollable size="lg" scene={scene} showClose={!busy}>
         <DialogCompactHeader>
-          <DialogTitle>从 Excel 导入任务</DialogTitle>
-          <DialogDescription>{commitResult ? '导入结果' : '支持 Sokubuy 导出的 .xlsx 工作簿或拆分 .zip，写入前逐项预检。'}</DialogDescription>
+          <DialogTitle>{t('xlImpDialogTitle')}</DialogTitle>
+          <DialogDescription>{t(commitResult ? 'xlImpResultAria' : 'xlImpDialogSubtitle')}</DialogDescription>
         </DialogCompactHeader>
         <DialogScrollBody className="excel-io-body" data-mobile={isMobile || undefined}>
           {commitResult ? <CompletionView result={commitResult} /> : (
             <>
-              <section className="excel-io-section" aria-label="选择文件">
+              <section className="excel-io-section" aria-label={t('xlImpPickFileAria')}>
                 <input ref={inputRef} type="file" accept=".xlsx,.zip" multiple hidden onChange={event => {
                   handlePicked(event.currentTarget.files);
                   event.currentTarget.value = '';
@@ -269,12 +273,12 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
                 {!hasFiles ? (
                   <button type="button" className="excel-io-drop" data-dragging={dragging || undefined} disabled={locked} onClick={pick} {...dropHandlers}>
                     <Upload size={22} aria-hidden="true" />
-                    <span>拖入或点击选择 .xlsx / .zip</span>
-                    <span className="excel-io-drop-hint">可同时选择多份工作簿或拆分导出的压缩包</span>
+                    <span>{t('xlImpDropzonePrompt')}</span>
+                    <span className="excel-io-drop-hint">{t('xlImpDropzoneHint')}</span>
                   </button>
                 ) : (
                   <div className="excel-io-file-bar" data-dragging={dragging || undefined} {...dropHandlers}>
-                    <ul className="excel-io-chips" aria-label="已选文件">
+                    <ul className="excel-io-chips" aria-label={t('xlImpPickedFilesAria')}>
                       {uploadedFiles.map((file, index) => (
                         <li key={`${index}:${file.name}`} className="excel-io-chip">
                           <FileSpreadsheet size={13} aria-hidden="true" />
@@ -284,31 +288,31 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
                       ))}
                     </ul>
                     <div className="excel-io-file-actions">
-                      <Button variant="secondary" size="sm" scene={scene} disabled={locked} onClick={pick}>重新选择</Button>
+                      <Button variant="secondary" size="sm" scene={scene} disabled={locked} onClick={pick}>{t('xlImpRepickFiles')}</Button>
                       <Button variant="ghost" size="sm" scene={scene} disabled={locked} onClick={() => { setDropError(''); onClearFiles(); }}>
-                        <X size={14} aria-hidden="true" />清空
+                        <X size={14} aria-hidden="true" />{t('xlImpClearFiles')}
                       </Button>
                     </div>
                   </div>
                 )}
-                {parsing && <p className="excel-io-muted" role="status">正在读取摊位字典并解析工作簿…</p>}
+                {parsing && <p className="excel-io-muted" role="status">{t('xlImpParsingWorkbook')}</p>}
                 {(dropError || parseError) && <p className="excel-io-error" role="alert">{dropError || parseError}</p>}
               </section>
               {hasFiles && needsFallbackCustomer && onFallbackCustomerNameChange && (
-                <section className="excel-io-fallback-cust" aria-label="客户版表格归属客户">
+                <section className="excel-io-fallback-cust" aria-label={t('xlImpFallbackCustomerAria')}>
                   <div className="excel-io-fallback-cust-head">
                     <UserRound size={15} aria-hidden="true" />
-                    <strong>检测到客户版表格（存在未填客户名行）</strong>
+                    <strong>{t('xlImpFallbackCustomerTitle')}</strong>
                   </div>
-                  <p className="excel-io-muted">请指定这批需求归属的客户名称，系统将自动补齐缺失行并实时更新下方预检结果。</p>
+                  <p className="excel-io-muted">{t('xlImpFallbackCustomerDesc')}</p>
                   <input
                     type="text"
                     className="excel-io-fallback-input"
                     list={customerListId}
                     value={fallbackCustomerName}
                     disabled={locked}
-                    placeholder="输入或选择归属客户名…"
-                    aria-label="归属客户名称"
+                    placeholder={t('xlImpFallbackCustomerPlaceholder')}
+                    aria-label={t('xlImpFallbackCustomerInputAria')}
                     onChange={event => onFallbackCustomerNameChange(event.currentTarget.value)}
                   />
                   {existingCustomers.length > 0 && (
@@ -319,17 +323,17 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
                 </section>
               )}
               {hasFiles && (
-                <section className="excel-io-controls" aria-label="导入方式">
+                <section className="excel-io-controls" aria-label={t('xlImpModeAria')}>
                   <SegmentedControl<ExcelImportMode> className="excel-io-seg" value={mode} onValueChange={onModeChange} disabled={locked} fullWidth={isMobile} scene={scene}>
-                    <SegmentedControlItem className="excel-io-seg-item" value="incremental">增量导入</SegmentedControlItem>
-                    <SegmentedControlItem className="excel-io-seg-item" value="full_sync">全量同步</SegmentedControlItem>
+                    <SegmentedControlItem className="excel-io-seg-item" value="incremental">{t('xlImpModeIncremental')}</SegmentedControlItem>
+                    <SegmentedControlItem className="excel-io-seg-item" value="full_sync">{t('xlImpModeFullSync')}</SegmentedControlItem>
                   </SegmentedControl>
                   <label className="excel-io-check">
                     <input type="checkbox" checked={ignoreOrderNotes} disabled={locked} onChange={event => onIgnoreOrderNotesChange(event.currentTarget.checked)} />
-                    <span>忽略订单备注</span>
+                    <span>{t('xlImpIgnoreOrderNotes')}</span>
                   </label>
                   <p className="excel-io-muted excel-io-controls-hint">
-                    {mode === 'full_sync' ? '全量同步以表格为准：同步范围内表外且未执行的任务可勾选移除，已购买或已结算的任务自动保留。' : '增量导入只新增与更新，不移除表外任务。'}
+                    {t(mode === 'full_sync' ? 'xlImpModeFullSyncHint' : 'xlImpModeIncrementalHint')}
                   </p>
                 </section>
               )}
@@ -337,29 +341,29 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
                 <div className="excel-io-callout" data-tone="danger" role="alert">
                   <TriangleAlert size={16} aria-hidden="true" />
                   <div>
-                    <strong>工作簿不属于当前活动</strong>
+                    <strong>{t('xlImpCrossEventTitle')}</strong>
                     <ul>
                       {plan.metaMismatches.map(item => (
-                        <li key={item.sourceFile}>「{item.sourceFile}」导出自活动「{item.workbookEventName || item.workbookEventId}」，请确认是否选错文件。</li>
+                        <li key={item.sourceFile}>{t('xlImpCrossEventDesc', { file: item.sourceFile, event: item.workbookEventName || item.workbookEventId })}</li>
                       ))}
                     </ul>
                     {crossEventBlockedFullSync ? (
-                      <p className="excel-io-muted">跨活动工作簿已禁止全量同步，如需复用内容请切换为「增量导入」。</p>
+                      <p className="excel-io-muted">{t('xlImpCrossEventNoFullSync')}</p>
                     ) : onCrossEventAcknowledgedChange && (
                       <label className="excel-io-check">
                         <input type="checkbox" checked={crossEventAcknowledged} disabled={locked}
                           onChange={event => onCrossEventAcknowledgedChange(event.currentTarget.checked)} />
-                        <span>我确认仍要将该跨活动工作簿增量导入到当前活动</span>
+                        <span>{t('xlImpCrossEventAck')}</span>
                       </label>
                     )}
                   </div>
                 </div>
               )}
               {plan && plan.globalNotes.length > 0 && (
-                <GlobalNotesCard key={batchSignature} title="汇总页全局备注" notes={plan.globalNotes}
+                <GlobalNotesCard key={batchSignature} title={t('xlImpGlobalNotesTitle')} notes={plan.globalNotes}
                   acknowledged={globalNoteAcknowledged} onAcknowledgedChange={onGlobalNoteAcknowledgedChange} disabled={locked} />
               )}
-              {plan && <StatStrip label="预检汇总" stats={summaryStats} />}
+              {plan && <StatStrip label={t('xlImpPreviewSummaryAria')} stats={summaryStats} />}
               {plan && plan.warnings.length > 0 && (
                 <ul className="excel-io-warnings">
                   {plan.warnings.map((warning, index) => <li key={`${index}:${warning}`}>{warning}</li>)}
@@ -384,18 +388,18 @@ export default function ExcelImportDialog(props: ExcelImportDialogProps) {
         </DialogScrollBody>
         <DialogStickyFooter className="excel-io-footer">
           {busy && progress && (
-            <div className="excel-io-progress" role="progressbar" aria-label="写入进度" aria-valuemin={0}
+            <div className="excel-io-progress" role="progressbar" aria-label={t('xlImpWriteProgressAria')} aria-valuemin={0}
               aria-valuemax={progress.totalSteps} aria-valuenow={progress.completedSteps} aria-valuetext={progress.label}>
               <div className="excel-io-progress-track"><span style={{ transform: `scaleX(${ratio})` }} /></div>
               <p><span>{progress.label}</span><span className="ui-num">{progress.completedSteps} / {progress.totalSteps}</span></p>
             </div>
           )}
           {commitResult ? (
-            <Button variant="primary" scene={scene} loading={busy} disabled={busy} onClick={() => onOpenChange(false)}>完成并关闭</Button>
+            <Button variant="primary" scene={scene} loading={busy} disabled={busy} onClick={() => onOpenChange(false)}>{t('recModDoneAndClose')}</Button>
           ) : (
             <>
               {footerHint && <span className="excel-io-footer-hint">{footerHint}</span>}
-              <Button variant="ghost" scene={scene} disabled={busy} onClick={() => onOpenChange(false)}>取消</Button>
+              <Button variant="ghost" scene={scene} disabled={busy} onClick={() => onOpenChange(false)}>{t('commonCancel')}</Button>
               <Button variant="primary" scene={scene} loading={busy} disabled={commitDisabled} onClick={onCommit}>{commitLabel}</Button>
             </>
           )}

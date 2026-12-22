@@ -23,6 +23,7 @@ import { useFieldTaskCommentSearch } from '../useFieldTaskCommentSearch.ts';
 import { countSecondaryFilters, resolveTaskManagementViewport, type ReviewFilter } from '../../lib/task-management-adaptive.ts';
 import { TaskManagementMobileFilters } from '../TaskManagementMobileShell.tsx';
 import { noDay, noAssignee, emptyTasks, purchaseStatusOptions, nameSort, dayLabel, type TaskManagementSubPage } from './TaskManagementViews.tsx';
+import { tasksPurchaseStatusLabel, useTasksMessages } from '../../i18n/tasks.ts';
 
 type Rosters = Map<string | null, EventMember[] | null>;
 
@@ -67,6 +68,7 @@ type Options = {
 export function useTaskListFilters({
   externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile, priorityDisplayStyle
 }: Options) {
+  const { locale, t } = useTasksMessages();
   const { client, teamId, eventId, userId } = scope;
   const [query, setQuery] = useState('');
   const [day, setDayState] = useState(externalDay ?? '');
@@ -139,16 +141,16 @@ export function useTaskListFilters({
       }
     }
     const items: FilterPopoverOption[] = [
-      { value: noAssignee, label: '未指派', count: unassignedCount, muted: true },
+      { value: noAssignee, label: t('commonUnassigned'), count: unassignedCount, muted: true },
       ...memberOptions.map(([id, label]) => ({ value: id, label, count: assignedCounts.get(id) ?? 0 })),
     ];
     for (const selectedId of members) {
       if (selectedId !== noAssignee && !items.some(item => item.value === selectedId)) {
-        items.push({ value: selectedId, label: memberNames.get(selectedId) ?? '所选成员', count: assignedCounts.get(selectedId) ?? 0 });
+        items.push({ value: selectedId, label: memberNames.get(selectedId) ?? t('tmFiltSelectedMember'), count: assignedCounts.get(selectedId) ?? 0 });
       }
     }
     return items;
-  }, [tasks, memberOptions, members, memberNames]);
+  }, [tasks, memberOptions, members, memberNames, t]);
   const customerFilterOptions = useMemo<FilterPopoverOption[]>(() => {
     const exactCounts = new Map<string, number>();
     for (const { row } of tasks) {
@@ -183,8 +185,8 @@ export function useTaskListFilters({
         count: 0,
       })),
     ],
-    { selectedHalls: halls, unlocatedLabel: '未指定展厅' },
-  ), [tasks, catalog, halls]);
+    { selectedHalls: halls, unlocatedLabel: t('commonUnspecifiedHall') },
+  ), [tasks, catalog, halls, t]);
   const showHallFilter = useMemo(() => shouldShowHallFilter({
     hallKeys: hallFilterGroups.flatMap(group => group.options.map(option => option.value)),
     selectedHalls: halls,
@@ -199,11 +201,11 @@ export function useTaskListFilters({
     }
     return purchaseStatusOptions.map(([value, label]) => ({
       value,
-      label,
+      label: locale === 'zh-CN' ? label : tasksPurchaseStatusLabel(value, locale),
       count: counts.get(value) ?? 0,
       tone: value,
     }));
-  }, [tasks]);
+  }, [tasks, locale]);
   const priorityFilterOptions = useMemo<FilterPopoverOption[]>(() => {
     const order = resolvePriorityFilterOrder(priorityMode, tasks, priorities);
     if (order.length === 0) return [];
@@ -214,11 +216,11 @@ export function useTaskListFilters({
     }
     return order.map(priority => ({
       value: priority,
-      label: resolvePriorityLabel(priority, { mode: priorityMode, style: priorityDisplayStyle, variant: 'label' }),
+      label: resolvePriorityLabel(priority, { mode: priorityMode, style: priorityDisplayStyle, locale, variant: 'label' }),
       count: counts.get(priority) ?? 0,
       tone: priority,
     }));
-  }, [priorityMode, priorityDisplayStyle, tasks, priorities]);
+  }, [priorityMode, priorityDisplayStyle, locale, tasks, priorities]);
   const terms = useMemo(() => taskSearchTerms(query), [query]);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: day && day !== noDay ? day : null },
     terms.join(' '), authorized && page === 'tasks');
@@ -251,24 +253,24 @@ export function useTaskListFilters({
     setReviewFilter('all');
   }
 
-  const searchControl = <label className="task-management-filter-search">搜索
+  const searchControl = <label className="task-management-filter-search">{t('tmFiltSearchLabel')}
     <span className="task-management-search">
       <Search size={15} aria-hidden="true" />
-      <input type="search" value={query} placeholder="摊位号、社团名、商品名或评论" onChange={event => setQuery(event.target.value)} />
-      {query && <button type="button" className="task-management-search-clear" aria-label="清除搜索关键词" onClick={() => setQuery('')}>
+      <input type="search" value={query} placeholder={t('tmFiltSearchPlaceholder')} onChange={event => setQuery(event.target.value)} />
+      {query && <button type="button" className="task-management-search-clear" aria-label={t('tmFiltClearSearchAria')} onClick={() => setQuery('')}>
         <X size={13} aria-hidden="true" />
       </button>}
     </span>
   </label>;
   const locationFilters = <>
-    {showDayFilter && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
-      <option value="">全部日期</option>
-      {days.map(item => <option key={item} value={item}>{dayLabel(item, days)}</option>)}
-      {day && day !== noDay && !days.includes(day) && <option value={day}>{dayLabel(day, days)}</option>}
-      {(hasUndatedDay || day === noDay) && <option value={noDay}>未指定日期</option>}
+    {showDayFilter && <label>{t('tmFiltEventDayLabel')}<select value={day} onChange={event => setDay(event.target.value)}>
+      <option value="">{t('tmFiltAllDays')}</option>
+      {days.map(item => <option key={item} value={item}>{dayLabel(item, days, locale)}</option>)}
+      {day && day !== noDay && !days.includes(day) && <option value={day}>{dayLabel(day, days, locale)}</option>}
+      {(hasUndatedDay || day === noDay) && <option value={noDay}>{t('commonUnspecifiedDay')}</option>}
     </select></label>}
     {showHallFilter && <div className="task-management-filter-field">
-      <label htmlFor={hallFilterId}>会场 / 展厅</label>
+      <label htmlFor={hallFilterId}>{t('tmFiltVenueHallLabel')}</label>
       <FilterPopoverSelect
         id={hallFilterId}
         multiple
@@ -276,20 +278,20 @@ export function useTaskListFilters({
         scene={viewport.scene}
         icon="building"
         values={halls}
-        allLabel="全部展厅"
+        allLabel={t('tmFiltAllHalls')}
         totalCount={tasks.length}
         groups={hallFilterGroups}
-        ariaLabelPrefix="按会场或展厅筛选"
-        searchPlaceholder="搜索会场或展厅…"
-        searchAriaLabel="搜索会场或展厅"
-        listboxLabel="会场与展厅列表"
-        emptySearchText="没有匹配的会场或展厅"
+        ariaLabelPrefix={t('tmFiltHallAria')}
+        searchPlaceholder={t('tmFiltHallSearchPlaceholder')}
+        searchAriaLabel={t('tmFiltHallSearchLabel')}
+        listboxLabel={t('tmFiltHallListLabel')}
+        emptySearchText={t('tmFiltHallEmpty')}
         onChange={setHalls}
       />
     </div>}
   </>;
   const statusControl = <div className="task-management-filter-field">
-    <label htmlFor={statusFilterId}>购买状态</label>
+    <label htmlFor={statusFilterId}>{t('tmFiltStatusLabel')}</label>
     <FilterPopoverSelect
       id={statusFilterId}
       multiple
@@ -298,16 +300,16 @@ export function useTaskListFilters({
       scene={viewport.scene}
       icon="status"
       values={statuses}
-      allLabel="全部状态"
+      allLabel={t('commonStatusAll')}
       totalCount={tasks.length}
       options={statusFilterOptions}
-      ariaLabelPrefix="按购买状态筛选"
-      listboxLabel="购买状态列表"
+      ariaLabelPrefix={t('tmFiltStatusAria')}
+      listboxLabel={t('tmFiltStatusListLabel')}
       onChange={next => setStatuses(next as PurchaseStatusKey[])}
     />
   </div>;
   const priorityControl = priorityMode !== 'off' ? <div className="task-management-filter-field">
-    <label htmlFor={priorityFilterId}>优先级</label>
+    <label htmlFor={priorityFilterId}>{t('tmFiltPriorityLabel')}</label>
     <FilterPopoverSelect
       id={priorityFilterId}
       multiple
@@ -316,17 +318,17 @@ export function useTaskListFilters({
       scene={viewport.scene}
       icon="priority"
       values={priorities}
-      allLabel="全部优先级"
+      allLabel={t('tmFiltAllPriorities')}
       totalCount={tasks.length}
       options={priorityFilterOptions}
-      ariaLabelPrefix="按优先级筛选"
-      listboxLabel="优先级列表"
+      ariaLabelPrefix={t('tmFiltPriorityAria')}
+      listboxLabel={t('tmFiltPriorityListLabel')}
       onChange={next => setPriorities(next as DemandPriority[])}
     />
   </div> : null;
   const peopleFilters = <>
     {assignmentEnabled && <div className="task-management-filter-field">
-      <label htmlFor={memberFilterId}>指派成员</label>
+      <label htmlFor={memberFilterId}>{t('tmFiltAssigneeLabel')}</label>
       <FilterPopoverSelect
         id={memberFilterId}
         multiple
@@ -334,19 +336,19 @@ export function useTaskListFilters({
         scene={viewport.scene}
         icon="users"
         values={members}
-        allLabel="全部成员"
+        allLabel={t('tmFiltAllMembers')}
         totalCount={tasks.length}
         options={memberFilterOptions}
-        ariaLabelPrefix="按指派成员筛选"
-        searchPlaceholder="搜索成员…"
-        searchAriaLabel="搜索指派成员"
-        listboxLabel="指派成员列表"
-        emptySearchText="没有匹配的成员"
+        ariaLabelPrefix={t('tmFiltAssigneeAria')}
+        searchPlaceholder={t('tmFiltAssigneeSearchPlaceholder')}
+        searchAriaLabel={t('tmFiltAssigneeSearchLabel')}
+        listboxLabel={t('tmFiltAssigneeListLabel')}
+        emptySearchText={t('tmFiltAssigneeEmpty')}
         onChange={setMembers}
       />
     </div>}
     <div className="task-management-filter-field">
-      <label htmlFor={customerFilterId}>客户</label>
+      <label htmlFor={customerFilterId}>{t('tmFiltCustomerLabel')}</label>
       <FilterPopoverSelect
         id={customerFilterId}
         multiple
@@ -354,14 +356,14 @@ export function useTaskListFilters({
         scene={viewport.scene}
         icon="user"
         values={customers}
-        allLabel="全部客户"
+        allLabel={t('tmFiltAllCustomers')}
         totalCount={tasks.length}
         options={customerFilterOptions}
-        ariaLabelPrefix="按客户筛选"
-        searchPlaceholder="搜索客户…"
-        searchAriaLabel="搜索客户"
-        listboxLabel="客户列表"
-        emptySearchText="没有匹配的客户"
+        ariaLabelPrefix={t('tmFiltCustomerAria')}
+        searchPlaceholder={t('tmFiltCustomerSearchPlaceholder')}
+        searchAriaLabel={t('tmFiltCustomerSearchLabel')}
+        listboxLabel={t('tmFiltCustomerListLabel')}
+        emptySearchText={t('tmFiltCustomerEmpty')}
         onChange={setCustomers}
       />
     </div>
@@ -371,8 +373,8 @@ export function useTaskListFilters({
     count={countSecondaryFilters({ day, hall: halls, member: members, customer: customers, priority: priorities, reviewFilter }, !!review, priorityMode !== 'off')}
     hasActiveFilters={hasActiveFilters} clearFilters={clearFilters}>
     {locationFilters}{priorityControl}{peopleFilters}
-    {review && <label>核对确认状态<select value={reviewFilter} onChange={event => setReviewFilter(event.target.value as ReviewFilter)}>
-      <option value="all">全部</option><option value="pending">未确认</option><option value="confirmed">已确认</option>
+    {review && <label>{t('tmFiltReviewStatusLabel')}<select value={reviewFilter} onChange={event => setReviewFilter(event.target.value as ReviewFilter)}>
+      <option value="all">{t('commonAll')}</option><option value="pending">{t('tmUnconfirmed')}</option><option value="confirmed">{t('tmConfirmed')}</option>
     </select></label>}
   </TaskManagementMobileFilters> : <div className="task-management-filters-panel">
     <div
@@ -385,8 +387,8 @@ export function useTaskListFilters({
     <button
       type="button"
       className="task-management-filters-reset"
-      aria-label="重置所有筛选"
-      title={hasActiveFilters ? '重置所有筛选' : '当前无激活筛选'}
+      aria-label={t('tmMobResetAllFilters')}
+      title={t(hasActiveFilters ? 'tmMobResetAllFilters' : 'tmFiltNoActiveFilters')}
       disabled={!hasActiveFilters}
       data-active={hasActiveFilters || undefined}
       onClick={clearFilters}

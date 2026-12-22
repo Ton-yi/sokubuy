@@ -42,6 +42,7 @@ import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 import { ManagedTaskExtraCustomerSection } from './task-entry/ManagedTaskExtraCustomerSection.tsx';
 import { MultiCustomerBoothSummary } from './task-entry/MultiCustomerBoothSummary.tsx';
 import { MultiCustomerFocusBar } from './task-entry/MultiCustomerFocusBar.tsx';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './task-entry.css';
 
 type Props = {
@@ -78,6 +79,7 @@ const catalogImageKey = (image: FieldDemandImage) => image.path || image.url;
 const formatYen = (minor: number) => `¥${minor.toLocaleString('ja-JP')}`;
 
 export default function ManagedTaskEditor({ priorityMode = 'three_tier', requireTaskProducts = true, scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange, onEnsureDayLoaded }: Props) {
+  const { locale, t } = useTasksMessages();
   const [base, setBase] = useState(task);
   const { row, state } = base;
   const formRef = useRef<HTMLFormElement>(null);
@@ -149,16 +151,16 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
   const targetDayLoading = Boolean(locationChanged && hall?.boothsLoaded === false);
   const needsMatch = (locationChanged || nameChanged) && !booth.booth && !unmatchedDateOnly;
   const locationError = targetDayLoading
-    ? '正在加载目标日期摊位列表，请稍候…'
-    : locationChanged || nameChanged ? booth.error || (needsMatch ? '请选择目标展厅地图上的摊位。' : '') : '';
+    ? t('mteLoadingTargetDayBooths')
+    : locationChanged || nameChanged ? booth.error || (needsMatch ? t('mteSelectTargetBooth') : '') : '';
   const targetLocked = locationChanged && !!lockedDays?.includes(day);
   const boothValid = Boolean(booth.booth && !booth.locationError);
   const targetBoothMapped = Boolean(booth.booth && !booth.locationError);
   const originalValues = managedProductValues(row);
   let patch: ReturnType<typeof managedProductChanges> = {};
   let invalid = '';
-  try { patch = managedProductChanges(row, originalValues, values, requireTaskProducts); }
-  catch (cause) { invalid = cause instanceof Error ? cause.message : '请核对商品资料。'; }
+  try { patch = managedProductChanges(row, originalValues, values, requireTaskProducts, locale); }
+  catch (cause) { invalid = cause instanceof Error ? cause.message : t('mteCheckProductData'); }
   const imagesChanged = !sameManagementPictures(noteImages, (row.orderNoteImages ?? []).map(managementImageValue));
 
   // ── 同单兄弟任务：客户与优先级须在同摊同单保持一致 ──
@@ -168,7 +170,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
   const orderFieldsDisabledByBooth = locationChanged && !booth.booth && !unmatchedDateOnly;
   const customerLocked = demandGroupLocked || orderFieldsDisabledByBooth;
   const customerTyped = customerName !== row.customerName;
-  const customerError = !customerLocked && customerTyped && !customerName.trim() ? '请输入客户名。' : '';
+  const customerError = !customerLocked && customerTyped && !customerName.trim() ? t('mteEnterCustomerName') : '';
   const customerChanged = !customerLocked && customerName.trim() !== row.customerName.trim();
   const priorityChanged = priorityMode !== 'off' && !priorityLocked && priority !== row.priority;
   const orderChanged = customerChanged || priorityChanged || note !== (row.note ?? '') || imagesChanged;
@@ -197,7 +199,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     : (booth.selected?.catalogImages ?? booth.selected?.note?.images ?? noImages);
   const urlRaw = activeBoothKey ? boothUrlDrafts[activeBoothKey] : undefined;
   const boothUrlEval = urlRaw === undefined ? undefined : evaluateBoothUrlDraft(urlRaw, baselineBoothInfoUrl);
-  const boothUrlError = canEditBoothMeta && supportsBoothInfoUrl && boothUrlEval && !boothUrlEval.valid ? boothUrlEval.error : null;
+  const boothUrlError = canEditBoothMeta && supportsBoothInfoUrl && boothUrlEval && !boothUrlEval.valid ? t('burlInvalidUrl') : null;
   const boothInfoUrlChanged = canEditBoothMeta && supportsBoothInfoUrl && !!boothUrlEval?.valid && boothUrlEval.changed;
   const currentBoothInfoUrl = boothUrlEval ? (boothUrlEval.valid ? boothUrlEval.value : null) : baselineBoothInfoUrl;
   const noteDraft = activeBoothKey ? boothNoteDrafts[activeBoothKey] : undefined;
@@ -285,10 +287,10 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
         if (!showSourceTag) return { key: name, label: name };
         const source = classifyCustomerCandidateSource(name, teamCustomerKeys);
         return source === 'event'
-          ? { key: name, label: name, tag: '本活动', tagTone: 'event' as const }
-          : { key: name, label: name, tag: '团队常用', tagTone: 'team' as const };
+          ? { key: name, label: name, tag: t('teCustomerGroupEvent'), tagTone: 'event' as const }
+          : { key: name, label: name, tag: t('teCustomerGroupTeam'), tagTone: 'team' as const };
       });
-  }, [catalog?.customers, catalog?.teamCustomers, teamCustomerKeys, activeCustomerQuery, multiCustomer, mcState.customers, mcState.focusedCustomerId]);
+  }, [catalog?.customers, catalog?.teamCustomers, teamCustomerKeys, activeCustomerQuery, multiCustomer, mcState.customers, mcState.focusedCustomerId, t]);
   const customerIsNew = !!customerName.trim() && customerChanged
     && !(catalog?.customers ?? []).some(name => customerNameKey(name) === customerNameKey(customerName));
   const extraCustomerIsNew = Boolean(activeExtraSlot?.customerName.trim())
@@ -369,9 +371,9 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     const accepted: File[] = [];
     let problem = '';
     for (const file of files) {
-      if (accepted.length >= room) { problem = '每项商品最多附 10 张图片。'; break; }
+      if (accepted.length >= room) { problem = t('mteMaxProductImages'); break; }
       try { checkDemandImageInput(file); accepted.push(file); }
-      catch (cause) { problem = cause instanceof Error ? cause.message : '无法使用此图片。'; }
+      catch (cause) { problem = cause instanceof Error ? cause.message : t('teImgUnusable'); }
     }
     if (accepted.length) {
       accepted.forEach(file => { void precompressDemandImage(file, { profile: 'default', hd: currentHd }); });
@@ -467,7 +469,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
 
   function triggerUrlFeedback() {
     setUrlPulseKey(previous => previous + 1);
-    setUrlAnnouncement('已自动识别并收纳摊位链接');
+    setUrlAnnouncement(t('teBoothUrlAutoCaptured'));
     if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
     urlToastTimer.current = window.setTimeout(() => {
       setUrlAnnouncement('');
@@ -498,12 +500,12 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     const accepted: PendingCatalogImage[] = [];
     let problem = '';
     for (const file of files) {
-      if (accepted.length >= room) { problem = `品书图最多 ${maxCatalogImages} 张。`; break; }
+      if (accepted.length >= room) { problem = t('mteMaxCatalogImages', { max: maxCatalogImages }); break; }
       try {
         checkDemandImageInput(file);
         accepted.push({ id: nextCatalogImage.current++, file });
       } catch (cause) {
-        problem = cause instanceof Error ? cause.message : '无法使用此图片。';
+        problem = cause instanceof Error ? cause.message : t('teImgUnusable');
       }
     }
     setCatalogError(problem);
@@ -521,8 +523,8 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       throw new Error(boothUrlError);
     }
     if (invalid || locationError) throw new Error(invalid || locationError);
-    if (booth.nameChangeUnconfirmed) throw new Error('请先确认更新社团名。');
-    if (targetLocked || (locationLocked && (locationChanged || nameChanged))) throw new Error('此任务的位置受结算保护。');
+    if (booth.nameChangeUnconfirmed) throw new Error(t('teConfirmCircleRenameRequired'));
+    if (targetLocked || (locationLocked && (locationChanged || nameChanged))) throw new Error(t('mteLocationProtected'));
     const steps: SaveStep[] = [];
     const uploads = new Map<File, { path: string; file: File }>();
     const uploaded = new Set<string>();
@@ -611,16 +613,16 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
         }
         draft.items = items;
       }
-      steps.push({ label: plan.includeOrderInPreMove ? '订单资料' : '摊位资料', run: async signal => {
+      steps.push({ label: plan.includeOrderInPreMove ? t('mteOrderData') : t('mteBoothData'), run: async signal => {
         if (plan.includeProductInPreMove && productImages) { item.productImages = productImages; item.productImagesHd = productImagesHd; }
         lastRevision = await writeBooth(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
       } });
     }
-    if (plan.runReloadBeforeLocation) steps.push({ label: '核对摊位', run: async signal => {
+    if (plan.runReloadBeforeLocation) steps.push({ label: t('mteCheckBooth'), run: async signal => {
       const latest = await withFieldRequestDeadline(signal, deadline => loadManagedTasks(scope, deadline));
       const updated = latest.tasks.find(item => item.row.taskId === row.taskId);
       if (!updated || updated.row.eventBoothId !== row.eventBoothId || updated.row.eventDay !== row.eventDay) {
-        throw new ManagedTaskEditConflictError('任务位置刚刚有更新，请核对后再保存。');
+        throw new ManagedTaskEditConflictError(t('mteLocationUpdatedConflict'));
       }
       version = updated.state.version;
     } });
@@ -643,7 +645,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
         command.expectedBoothName = booth.existingBoothName;
       }
       if (plan.includeBoothInfoUrlInLocation) command.boothInfoUrl = nextBoothInfoUrl;
-      steps.push({ label: '商品与位置', run: async signal => {
+      steps.push({ label: t('mteProductAndLocation'), run: async signal => {
         command.items[0].version = version;
         if (!plan.includeProductInPreMove && productImages) command.productImages = await uploadPictures(productImages, signal);
         try {
@@ -659,11 +661,11 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     }
     if (plan.runPostMoveBoothStep) {
       const writeBooth = createBoothManagementWriter(scope);
-      steps.push({ label: '目标摊位资料', run: async signal => {
+      steps.push({ label: t('mteTargetBoothData'), run: async signal => {
         const latest = await withFieldRequestDeadline(signal, deadline => loadManagedTasks(scope, deadline));
         const movedTask = latest.tasks.find(item => item.row.taskId === row.taskId);
         if (!movedTask || movedTask.row.boothIsMapped === false) {
-          throw new ManagedTaskEditConflictError('任务位置刚刚有更新，请核对后再保存。');
+          throw new ManagedTaskEditConflictError(t('mteLocationUpdatedConflict'));
         }
         const draft: BoothManagementDraft = { boothId: movedTask.row.eventBoothId, expectedEventRevision: latest.snapshot.revision };
         if (boothNoteChanged) draft.boothNote = { text: nextBoothNoteText };
@@ -692,7 +694,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     }
     if (runUnmappedOrderStep) {
       const writeBooth = createBoothManagementWriter(scope);
-      steps.push({ label: '订单资料', run: async signal => {
+      steps.push({ label: t('mteOrderData'), run: async signal => {
         let targetBoothId = row.eventBoothId;
         let targetRevision = revision;
         let targetVersion = version;
@@ -701,7 +703,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
           const latest = await withFieldRequestDeadline(signal, deadline => loadManagedTasks(scope, deadline));
           const updated = latest.tasks.find(item => item.row.taskId === row.taskId);
           assertUnmappedOrderRevision(lastRevision, latest.snapshot.revision);
-          if (!updated) throw new ManagedTaskEditConflictError('任务资料刚刚有更新，请核对后再保存。');
+          if (!updated) throw new ManagedTaskEditConflictError(t('mteTaskUpdatedConflict'));
           targetBoothId = updated.row.eventBoothId;
           targetRevision = latest.snapshot.revision;
           targetVersion = updated.state.version;
@@ -723,7 +725,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       } });
     }
     if (primaryAppended.length > 0 || extraCustomers.length > 0) {
-      if (!canAppend || !booth.booth) throw new Error('请选择可添加任务的地图摊位。');
+      if (!canAppend || !booth.booth) throw new Error(t('mteSelectAddableBooth'));
       const entryDraft = buildManagedTaskEntryDraft({
         boothId: booth.booth.id,
         joinedBoothId: booth.joined?.right.id,
@@ -739,7 +741,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       });
       if (entryDraft) {
         const writeEntry = createTaskEntryWriter(scope);
-        steps.push({ label: extraCustomers.length > 0 ? '新增多客需求' : '追加商品', run: async signal => {
+        steps.push({ label: extraCustomers.length > 0 ? t('mteAddedMultiCustomer') : t('mteAppendedProduct'), run: async signal => {
           await writeEntry(entryDraft, signal);
           lastRevision = undefined;
         } });
@@ -783,7 +785,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
         setConflict(true);
       }
       if (completed || !attempt.current) await onRefresh();
-      setError((completed ? `已完成：${completed}。` : '') + (cause instanceof Error ? cause.message : '商品资料暂时无法保存。'));
+      setError((completed ? t('mtePartialCompletedPrefix', { completed }) : '') + (cause instanceof Error ? cause.message : t('mteSaveProductError')));
     } finally {
       inFlight.current = undefined;
       if (!request.signal.aborted) setBusy(false);
@@ -800,7 +802,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
   const unmappedReadonly = !locationChanged && !rowIsMapped;
   const unmappedHasShared = !!row.boothTaskNote?.text || baselineCatalogImages.length > 0;
   const drawerBoothValid = locationChanged ? boothValid : (rowIsMapped || unmappedHasShared);
-  const dayField = showDays && <label className="task-entry-day-field">活动日<select value={day ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
+  const dayField = showDays && <label className="task-entry-day-field">{t('dtpEventDay')}<select value={day ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
     clearAttempt();
     setSelectedDay(event.target.value || null);
     setSelectedHall(undefined);
@@ -809,10 +811,10 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     setCatalogError('');
     booth.reset(booth.value);
   }}>
-    {(sourceDay === null || !day) && <option value="">未指定日期</option>}
+    {(sourceDay === null || !day) && <option value="">{t('commonUnspecifiedDay')}</option>}
     {days.map(date => <option key={date} value={date} disabled={date !== sourceDay && lockedDays?.includes(date)}>{dayLabel(date)}</option>)}
   </select></label>;
-  const hallField = showHalls && <label className="task-entry-hall-field">展厅<select value={hall?.id ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
+  const hallField = showHalls && <label className="task-entry-hall-field">{t('teHallLabel')}<select value={hall?.id ?? ''} disabled={inputsDisabled || locationLocked} onChange={event => {
     clearAttempt();
     setSelectedHall(event.target.value);
     setUrlExpanded(false);
@@ -820,14 +822,14 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     setCatalogError('');
     booth.reset(booth.value);
   }}>
-    {!hall && <option value="">选择展厅</option>}
+    {!hall && <option value="">{t('teSelectHall')}</option>}
     {halls.map(item => <option key={item.id} value={item.id}>{hallLabel(item)}</option>)}
   </select></label>;
-  const singleHallBar = singleHallLabel && <div className="task-entry-single-hall-bar" title={`展厅：${singleHallLabel}`}>
-    <span className="task-entry-single-hall-bar__label">展厅</span>
+  const singleHallBar = singleHallLabel && <div className="task-entry-single-hall-bar" title={t('teSingleHallAria', { label: singleHallLabel })}>
+    <span className="task-entry-single-hall-bar__label">{t('teHallLabel')}</span>
     <span className="task-entry-single-hall-bar__value">{singleHallLabel}</span>
   </div>;
-  return <form ref={formRef} className="booth-edit task-management-item-editor" aria-label="编辑商品" onSubmit={submit}>
+  return <form ref={formRef} className="booth-edit task-management-item-editor" aria-label={t('mteEditProductAria')} onSubmit={submit}>
     {/* ① 定位头：活动日＋展厅并排 → 摊位号＋社团名同行（下方全宽链接框） */}
     <div className="task-entry task-management-item-editor-location">
       {showDays && (showHalls || singleHallBar)
@@ -835,7 +837,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
         : <>{dayField}{hallField}{!showDays && singleHallBar}</>}
       <BoothCircleLinkField
         boothValid={showCircleField}
-        boothSlot={<TaskBoothInput field={booth} label="摊位号" required={false} hideCircleNamePreview hideNameConfirm
+        boothSlot={<TaskBoothInput field={booth} label={t('mteBoothCodeLabel')} required={false} hideCircleNamePreview hideNameConfirm
           disabled={inputsDisabled || locationLocked || !hall?.booths.length}
           onChange={() => { setBoothEdited(true); clearAttempt(); }} message={locationError || undefined} />}
         circleId={circleId}
@@ -870,14 +872,14 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
         onConfirmNameChange={() => { clearAttempt(); booth.confirmName(); }}
         scene={mobileSheet.scene}
       />
-      {locationLocked && !locked && <p className="booth-edit-hint">此任务的摊位和日期受结算保护。</p>}
+      {locationLocked && !locked && <p className="booth-edit-hint">{t('mteLocationProtectedNote')}</p>}
     </div>
 
     {/* ② 同摊共享备注与品书图抽屉 */}
     <BoothSharedNoteDrawer
       scope={scope}
       boothValid={drawerBoothValid}
-      unselectedHint={unmappedReadonly ? '未匹配地图摊位，匹配后可编辑同摊备注与品书图' : '选摊位后可查看或补充同摊备注与品书图'}
+      unselectedHint={unmappedReadonly ? t('mteUnmappedNoteHint') : t('tePickBoothForNoteHint')}
       editable={canEditBoothMeta && !unmappedReadonly}
       canRemoveExisting
       disabled={inputsDisabled}
@@ -925,7 +927,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       <ManagedTaskExtraCustomerSection
         state={mcState}
         slot={activeExtraSlot}
-        displayName={activeExtraSummary?.displayName ?? '新增客户'}
+        displayName={activeExtraSummary?.displayName ?? t('mteNewCustomerFallback')}
         priorityMode={priorityMode}
         requireTaskProducts={requireTaskProducts}
         primaryProductLocked={managedProductLocked(task)}
@@ -960,25 +962,25 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       {/* ③ 本客需求区：客户＋优先级自适应同行 */}
       <div className={multiCustomer ? 'task-entry-customer task-management-item-editor-demand task-demand-pair-scope' : 'task-entry-customer task-entry-demand-start task-management-item-editor-demand task-demand-pair-scope'}>
         <div className="task-demand-pair" data-priority-mode={priorityMode}>
-          <TaskEntryCombobox label="客户"
+          <TaskEntryCombobox label={t('teCustomerLabel')}
             labelEnd={!multiCustomer && canAppend ? (
               <button
                 type="button"
                 className="task-entry-customer-add-btn"
-                aria-label="添加客户"
-                title="同摊添加多位客户"
+                aria-label={t('teAddCustomerBtn')}
+                title={t('teAddMultiCustomerTitle')}
                 disabled={inputsDisabled || mcState.customers.length >= MAX_MULTI_CUSTOMERS}
                 onClick={handleAddCustomer}
               >
                 <Plus size={12} aria-hidden="true" />
-                <span>添加客户</span>
+                <span>{t('teAddCustomerBtn')}</span>
               </button>
             ) : undefined}
-            value={customerName} maxLength={200} placeholder="输入或选择客户名"
+            value={customerName} maxLength={200} placeholder={t('teCustomerInputPlaceholder')}
             disabled={inputsDisabled || customerLocked}
             suggestions={customerSuggestions}
-            emptyText="输入客户名可新增"
-            newValueHint={customerIsNew ? `保存时添加「${customerName.trim()}」（仅本活动）` : undefined}
+            emptyText={t('teCustomerInputHint')}
+            newValueHint={customerIsNew ? t('teCustomerNewOnSave', { name: customerName.trim() }) : undefined}
             message={customerError || undefined}
             onChange={next => { clearAttempt(); setCustomerName(next); }}
             onChoose={option => { clearAttempt(); setCustomerName(option.label); }} />
@@ -988,12 +990,12 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
               clearAttempt();
               setPriority(next);
             }} />
-          {demandGroupLocked && !locked && <p className="booth-edit-hint task-demand-pair__full">已有购买结果或结算保护，客户与优先级已锁定。</p>}
+          {demandGroupLocked && !locked && <p className="booth-edit-hint task-demand-pair__full">{t('mteCustomerPriorityLocked')}</p>}
         </div>
       </div>
       <div className="task-entry-products">
-        <section className="task-entry-product" aria-label={appended.length ? '商品 1' : '商品'}>
-          {appended.length > 0 && <div className="task-entry-product-title"><span>商品 1</span></div>}
+        <section className="task-entry-product" aria-label={appended.length ? t('mteProductOne') : t('teMcProductLabel')}>
+          {appended.length > 0 && <div className="task-entry-product-title"><span>{t('mteProductOne')}</span></div>}
           <ManagedProductFields requireTaskProducts={requireTaskProducts} scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
             existingProducts={boothExistingProducts}
             onChange={change => { clearAttempt(); setValues(previous => ({ ...previous, ...change })); }} />
@@ -1006,16 +1008,16 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
             data-multi={multiCustomer ? '' : undefined}
             data-unchecked={multiCustomer && !product.checkedForPrimary ? '' : undefined}
             data-confirming={confirming ? '' : undefined}
-            aria-label={`追加商品 ${index + 1}`}>
+            aria-label={t('mteAppendProductIndexed', { index: index + 1 })}>
             <div className="task-entry-product-title">
               {multiCustomer ? (
                 <span className="mc-product-lead">
-                  <label className="mc-product-check" title={product.checkedForPrimary ? '当前客户已勾选' : '当前客户未勾选'}>
+                  <label className="mc-product-check" title={product.checkedForPrimary ? t('teMcCustomerChecked') : t('teMcCustomerUnchecked')}>
                     <input
                       type="checkbox"
                       checked={product.checkedForPrimary}
                       disabled={inputsDisabled || managedProductLocked(task)}
-                      aria-label={`当前客户勾选追加商品 ${index + 1}`}
+                      aria-label={t('mteCustomerCheckAppendAria', { index: index + 1 })}
                       onChange={event => {
                         const nextChecked = event.currentTarget.checked;
                         clearAttempt();
@@ -1023,13 +1025,13 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
                       }}
                     />
                   </label>
-                  <span>追加商品 {index + 1}</span>
-                  {selectedCount >= 2 && <span className="mc-product-shared-pill ui-num">共 {selectedCount} 人</span>}
+                  <span>{t('mteAppendProductIndexed', { index: index + 1 })}</span>
+                  {selectedCount >= 2 && <span className="mc-product-shared-pill ui-num">{t('teMcCheckedCountBadge', { count: selectedCount })}</span>}
                 </span>
-              ) : <span>追加商品 {index + 1}</span>}
+              ) : <span>{t('mteAppendProductIndexed', { index: index + 1 })}</span>}
               <span className="task-entry-product-title-actions">
                 <button type="button" className="task-entry-icon task-entry-remove-product" disabled={inputsDisabled}
-                  aria-label={`移除追加商品 ${index + 1}`} title="移除商品"
+                  aria-label={t('mteRemoveAppendAria', { index: index + 1 })} title={t('teMcRemoveProductTitle')}
                   aria-expanded={needsConfirm ? confirming : undefined}
                   onClick={() => { if (needsConfirm) setConfirmDeleteProductId(product.id); else removeSharedProduct(product.id); }}>
                   <X size={14} aria-hidden="true" />
@@ -1039,11 +1041,11 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
             {confirming && (
               <div className="mc-product-delete-confirm" role="alert">
                 <p className="mc-product-delete-confirm__text">
-                  已有 <span className="ui-num">{selectedCount}</span> 位客户勾选此项，移除将同步删除所有人的该商品
+                  {t('teMcRemoveConfirmMsg', { count: selectedCount })}
                 </p>
                 <span className="mc-product-delete-confirm__actions">
-                  <button type="button" className="mc-product-delete-confirm__cancel" onClick={() => setConfirmDeleteProductId(null)}>取消</button>
-                  <button type="button" className="mc-product-delete-confirm__danger" disabled={inputsDisabled} onClick={() => removeSharedProduct(product.id)}>确认移除</button>
+                  <button type="button" className="mc-product-delete-confirm__cancel" onClick={() => setConfirmDeleteProductId(null)}>{t('commonCancel')}</button>
+                  <button type="button" className="mc-product-delete-confirm__danger" disabled={inputsDisabled} onClick={() => removeSharedProduct(product.id)}>{t('teMcConfirmRemove')}</button>
                 </span>
               </div>
             )}
@@ -1056,14 +1058,14 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
           {canAppend && !managedProductLocked(task) && <button type="button" className="task-entry-add-product"
             disabled={inputsDisabled || appended.length >= maxAppended} onClick={addProduct}>
             <Plus size={15} aria-hidden="true" />
-            <span>再加一项商品</span>
+            <span>{t('teAddAnotherProduct')}</span>
           </button>}
           {!multiCustomer && showProductSummary && <p className="task-entry-products-summary">
-            共 <span className="ui-mono">{productSummary.itemCount}</span> 项 · {productSummary.totalOverflow
-              ? '参考合计超出显示范围'
-              : <>参考合计 <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
+            {t('teSummaryCountPrefix', { count: productSummary.itemCount })} {productSummary.totalOverflow
+              ? t('teRefTotalOverflow')
+              : <>{t('teRefTotalLabel')} <span className="ui-mono">{productSummary.knownTotalMinor === null ? '—' : formatYen(productSummary.knownTotalMinor)}</span></>}
             {productSummary.unknownPriceCount > 0 && <span className="task-entry-products-summary-pending">
-              （<span className="ui-mono">{productSummary.unknownPriceCount}</span> 项待定）
+              {t('teRefTotalUnknownSuffix', { count: productSummary.unknownPriceCount })}
             </span>}
           </p>}
         </div>}
@@ -1075,7 +1077,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
           if (change.noteImagesHd !== undefined) setNoteImagesHd(change.noteImagesHd);
           if (change.noteImages) setNoteImages(change.noteImages);
         }} />
-      {!!row.importedOrderNote?.images.length && <FieldDemandGallery {...scope} images={row.importedOrderNote.images} label="导入的订单备注图" />}
+      {!!row.importedOrderNote?.images.length && <FieldDemandGallery {...scope} images={row.importedOrderNote.images} label={t('mteImportedOrderNoteImage')} />}
     </>}
 
     {multiCustomer && boothSummary && (
@@ -1090,16 +1092,16 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
     )}
 
     {(stale || (!busy && !!attempt.current?.completed.length)) && <div className="task-management-inline-error" role="status">
-      <p>任务资料有更新。当前输入已保留。</p>
-      <Button variant="ghost" size="sm" scene={mobileSheet.scene} disabled={busy} onClick={rebase}>载入最新资料</Button>
+      <p>{t('mteTaskUpdatedBanner')}</p>
+      <Button variant="ghost" size="sm" scene={mobileSheet.scene} disabled={busy} onClick={rebase}>{t('mteLoadLatest')}</Button>
     </div>}
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     {/* ④ 底部操作栏 */}
     <footer className="booth-edit-actions" data-layout={mobileSheet.inSheet ? 'sheet' : 'desktop'}>
-      <Button variant="danger" size="sm" scene={mobileSheet.scene} disabled={busy || stale} onClick={onDelete}>删除此任务…</Button>
+      <Button variant="danger" size="sm" scene={mobileSheet.scene} disabled={busy || stale} onClick={onDelete}>{t('mteDeleteThisTask')}</Button>
       <Button type="submit" variant="primary" size="sm" scene={mobileSheet.scene} loading={busy}
         disabled={disabled || locked || busy || (!attempt.current && (stale || !changed || !!locationError || !!booth.nameChangeUnconfirmed || targetLocked))}>
-        {busy ? '正在保存…' : managedTaskSubmitLabel(hasEdits, primaryAppended.length, extraCustomers.length)}
+        {busy ? t('commonSaving') : managedTaskSubmitLabel(hasEdits, primaryAppended.length, extraCustomers.length)}
       </Button>
     </footer>
   </form>;

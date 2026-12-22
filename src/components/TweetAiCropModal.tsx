@@ -8,6 +8,7 @@ import {
   type ReactElement,
 } from 'react';
 import { Check, Crop, RotateCcw, Trash2 } from 'lucide-react';
+import { useTasksMessages, type TasksMessageKey } from '../i18n/tasks.ts';
 import type { AppearanceScene } from '../lib/appearance.ts';
 import { clampTweetAiCropBox, type TweetAiCropBox } from '../lib/tweet-ai-autofill.ts';
 import {
@@ -64,15 +65,15 @@ type ActiveGesture =
       rect: DOMRect;
     };
 
-const RESIZE_HANDLES: readonly { handle: Exclude<CropDragHandle, 'move'>; label: string }[] = [
-  { handle: 'nw', label: '调整左上角' },
-  { handle: 'n', label: '调整上边' },
-  { handle: 'ne', label: '调整右上角' },
-  { handle: 'e', label: '调整右边' },
-  { handle: 'se', label: '调整右下角' },
-  { handle: 's', label: '调整下边' },
-  { handle: 'sw', label: '调整左下角' },
-  { handle: 'w', label: '调整左边' },
+const RESIZE_HANDLES: readonly { handle: Exclude<CropDragHandle, 'move'>; labelKey: TasksMessageKey }[] = [
+  { handle: 'nw', labelKey: 'aiCropHandleNw' },
+  { handle: 'n', labelKey: 'aiCropHandleN' },
+  { handle: 'ne', labelKey: 'aiCropHandleNe' },
+  { handle: 'e', labelKey: 'aiCropHandleE' },
+  { handle: 'se', labelKey: 'aiCropHandleSe' },
+  { handle: 's', labelKey: 'aiCropHandleS' },
+  { handle: 'sw', labelKey: 'aiCropHandleSw' },
+  { handle: 'w', labelKey: 'aiCropHandleW' },
 ];
 
 function clampNorm(value: number): number {
@@ -99,6 +100,7 @@ export function TweetAiCropModal({
   onConfirm,
   onClose,
 }: TweetAiCropModalProps): ReactElement | null {
+  const { t } = useTasksMessages();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const gestureRef = useRef<ActiveGesture | null>(null);
@@ -274,11 +276,11 @@ export function TweetAiCropModal({
   };
 
   const ratioLabel = useMemo(() => {
-    if (!draftBox) return '尚未框选区域';
+    if (!draftBox) return t('aiCropNoSelection');
     const widthPct = Math.max(1, Math.round((draftBox.xmax - draftBox.xmin) / 10));
     const heightPct = Math.max(1, Math.round((draftBox.ymax - draftBox.ymin) / 10));
-    return `已框选 ${widthPct}% × ${heightPct}%`;
-  }, [draftBox]);
+    return t('aiCropSelectionPct', { w: widthPct, h: heightPct });
+  }, [draftBox, t]);
 
   const canRestoreOriginal = Boolean(
     validOriginal && (
@@ -296,28 +298,28 @@ export function TweetAiCropModal({
       <DialogContent
         size="lg"
         scene={scene}
-        closeLabel="关闭裁切微调窗口"
+        closeLabel={t('aiCropCloseAria')}
         className="tweet-ai-crop-dialog"
       >
         <DialogHeader>
           <DialogTitle className="tweet-ai-crop-title">
             <Crop size={16} aria-hidden="true" />
-            <span>单品裁切微调</span>
+            <span>{t('aiCropTitle')}</span>
           </DialogTitle>
           <DialogDescription>
             {productName.trim()
-              ? `为「${productName.trim()}」调整展示区域：拖动框内移动、拉动手柄缩放，或在空白处直接拉出新框。`
-              : '拖动框内移动、拉动手柄缩放，或在空白处直接拉出新框。'}
+              ? t('aiCropDescForProduct', { name: productName.trim() })
+              : t('aiCropDescGeneric')}
           </DialogDescription>
         </DialogHeader>
 
         <DialogBody className="tweet-ai-crop-body">
           {sourceImages.length > 1 && (
-            <div className="tweet-ai-crop-thumbs" role="tablist" aria-label="切换品书原图">
+            <div className="tweet-ai-crop-thumbs" role="tablist" aria-label={t('aiCropSwitchImageAria')}>
               {sourceImages.map((img, pos) => {
                 const isActive = activeImage?.index === img.index;
                 const ownsBox = draftBox?.imageIndex === img.index;
-                const label = img.label || `图 ${pos + 1}`;
+                const label = img.label || t('aiCropImageShort', { index: pos + 1 });
                 return (
                   <button
                     key={img.index}
@@ -331,7 +333,7 @@ export function TweetAiCropModal({
                   >
                     <img src={img.previewUrl} alt={label} draggable={false} />
                     <span className="tweet-ai-crop-thumb-label">{label}</span>
-                    {ownsBox && <span className="tweet-ai-crop-thumb-dot" title="当前裁切框所在图" />}
+                    {ownsBox && <span className="tweet-ai-crop-thumb-dot" title={t('aiCropOwnerImageTitle')} />}
                   </button>
                 );
               })}
@@ -346,11 +348,11 @@ export function TweetAiCropModal({
                 className="tweet-ai-crop-jump"
                 onClick={() => setActiveImageIndex(boxOwnerImage.index)}
               >
-                当前框位于「{boxOwnerImage.label || `图 ${boxOwnerImage.index + 1}`}」，点击切换查看或在本图拖出新框
+                {t('aiCropBoxInOtherImage', { label: boxOwnerImage.label || t('aiCropImageShort', { index: boxOwnerImage.index + 1 }) })}
               </button>
             )}
             {!draftBox && (
-              <span className="tweet-ai-crop-tip">在图片上按住拖动即可拉出裁切框</span>
+              <span className="tweet-ai-crop-tip">{t('aiCropDragHint')}</span>
             )}
           </div>
 
@@ -368,7 +370,7 @@ export function TweetAiCropModal({
                 <img
                   ref={imageRef}
                   src={activeImage.previewUrl}
-                  alt={activeImage.label || '品书原图'}
+                  alt={activeImage.label || t('aiCropOriginalAlt')}
                   className="tweet-ai-crop-image"
                   draggable={false}
                 />
@@ -390,7 +392,7 @@ export function TweetAiCropModal({
                     <div
                       role="application"
                       tabIndex={0}
-                      aria-label="裁切区域，可拖动或使用方向键微调位置"
+                      aria-label={t('aiCropBoxAria')}
                       className="tweet-ai-crop-box"
                       style={{
                         left: `${visibleBox.xmin / 10}%`,
@@ -402,12 +404,12 @@ export function TweetAiCropModal({
                       onKeyDown={handleBoxKeyDown}
                     >
                       <div className="tweet-ai-crop-grid" aria-hidden="true" />
-                      {RESIZE_HANDLES.map(({ handle, label }) => (
+                      {RESIZE_HANDLES.map(({ handle, labelKey }) => (
                         <button
                           key={handle}
                           type="button"
                           tabIndex={-1}
-                          aria-label={label}
+                          aria-label={t(labelKey)}
                           className={`tweet-ai-crop-handle tweet-ai-crop-handle--${handle}`}
                           onPointerDown={event => startHandleDrag(handle, event)}
                         />
@@ -418,7 +420,7 @@ export function TweetAiCropModal({
               </div>
             </div>
           ) : (
-            <p className="tweet-ai-crop-empty">暂无可用于裁切的品书原图。</p>
+            <p className="tweet-ai-crop-empty">{t('aiCropNoImages')}</p>
           )}
         </DialogBody>
 
@@ -433,7 +435,7 @@ export function TweetAiCropModal({
                 onClick={handleRestoreOriginal}
               >
                 <RotateCcw size={14} aria-hidden="true" />
-                <span>还原 AI 框</span>
+                <span>{t('aiCropResetAiBox')}</span>
               </Button>
             )}
             <Button
@@ -444,12 +446,12 @@ export function TweetAiCropModal({
               onClick={() => onConfirm(null)}
             >
               <Trash2 size={14} aria-hidden="true" />
-              <span>移除单品图</span>
+              <span>{t('aiCropRemoveThumb')}</span>
             </Button>
           </div>
           <div className="tweet-ai-crop-footer-right">
             <Button variant="secondary" size="sm" scene={scene} onClick={onClose}>
-              取消
+              {t('commonCancel')}
             </Button>
             <Button
               variant="primary"
@@ -459,7 +461,7 @@ export function TweetAiCropModal({
               onClick={() => onConfirm(draftBox)}
             >
               <Check size={14} aria-hidden="true" />
-              <span>确认裁切</span>
+              <span>{t('aiCropConfirmBtn')}</span>
             </Button>
           </div>
         </DialogFooter>

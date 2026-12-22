@@ -15,6 +15,7 @@ import {
   type SharedBoothProduct,
 } from '../../lib/task-entry-multi-customer.ts';
 import { PRIMARY_PRODUCT_ID } from '../../lib/managed-task-multi-customer.ts';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { ImageHdToggle } from '../ImageHdToggle.tsx';
 import { TaskEntryCombobox } from '../TaskBoothInput.tsx';
 import TaskPriorityPicker from '../TaskPriorityPicker.tsx';
@@ -84,6 +85,7 @@ export function ManagedTaskExtraCustomerSection({
   allocateImageId,
   onImageError,
 }: Props) {
+  const { t } = useTasksMessages();
   const notesId = useId();
   const orderNoteId = useId();
   const [productDragId, setProductDragId] = useState<number | null>(null);
@@ -99,14 +101,14 @@ export function ManagedTaskExtraCustomerSection({
     let problem = '';
     for (const file of files) {
       if (accepted.length >= room) {
-        problem = `订单备注图最多 ${maxImagesPerField} 张。`;
+        problem = t('teExtraOrderImgLimit', { max: maxImagesPerField });
         break;
       }
       try {
         checkDemandImageInput(file);
         accepted.push({ id: allocateImageId(), file });
       } catch (cause) {
-        problem = cause instanceof Error ? cause.message : '无法使用此图片。';
+        problem = cause instanceof Error ? cause.message : t('teImgUnusable');
       }
     }
     if (accepted.length) {
@@ -126,15 +128,15 @@ export function ManagedTaskExtraCustomerSection({
     <div className="task-entry-customer task-management-item-editor-demand task-demand-pair-scope">
       <div className="task-demand-pair" data-priority-mode={priorityMode}>
         <TaskEntryCombobox
-          label="客户"
+          label={t('teCustomerLabel')}
           value={slot.customerName}
           maxLength={200}
-          placeholder="输入或选择客户名"
+          placeholder={t('teCustomerInputPlaceholder')}
           disabled={disabled}
           inputRef={customerInputRef}
           suggestions={[...customerSuggestions]}
-          emptyText="输入客户名可新增"
-          newValueHint={customerIsNew ? `保存时添加「${slot.customerName.trim()}」（仅本活动）` : undefined}
+          emptyText={t('teCustomerInputHint')}
+          newValueHint={customerIsNew ? t('teCustomerNewOnSave', { name: slot.customerName.trim() }) : undefined}
           onChange={next => onUpdateSlot({ customerName: next })}
           onChoose={option => onUpdateSlot({ customerName: option.label })}
         />
@@ -148,7 +150,7 @@ export function ManagedTaskExtraCustomerSection({
     </div>
 
     <div className="task-entry-products">
-      {showProductlessNotice && <p className="field-notice">当前客户未勾选商品 · 将保存为纯摊位任务，或勾选下方商品。</p>}
+      {showProductlessNotice && <p className="field-notice">{t('teExtraUncheckedPureBooth')}</p>}
       {state.products.map((product, index) => {
         const sel = slot.selections[product.id];
         const checked = Boolean(sel?.checked);
@@ -206,14 +208,14 @@ export function ManagedTaskExtraCustomerSection({
             onClick={onAddProduct}
           >
             <Plus size={15} aria-hidden="true" />
-            <span>再加一项商品</span>
+            <span>{t('teAddAnotherProduct')}</span>
           </button>
         </div>
       )}
     </div>
 
     <div className="task-entry-note" {...orderNoteEvents}>
-      <label htmlFor={orderNoteId}>客户订单备注（{displayName}）</label>
+      <label htmlFor={orderNoteId}>{t('teCustomerOrderNoteFor', { name: displayName })}</label>
       <div className="task-entry-note-input" data-drag-over={orderNoteDrag ? '' : undefined}>
         <textarea
           id={orderNoteId}
@@ -221,17 +223,17 @@ export function ManagedTaskExtraCustomerSection({
           maxLength={2000}
           value={slot.orderNote}
           disabled={disabled}
-          placeholder="粘贴或拖入的图片会加入订单备注图"
+          placeholder={t('teOrderNotePlaceholder')}
           onChange={event => {
             const nextNote = event.currentTarget.value;
             onUpdateSlot({ orderNote: nextNote });
           }}
         />
-        <ImagePicker label="上传订单备注图" disabled={disabled || slot.orderPictures.length >= maxImagesPerField} onFiles={addOrderNotePictures} />
+        <ImagePicker label={t('teUploadOrderNoteImage')} disabled={disabled || slot.orderPictures.length >= maxImagesPerField} onFiles={addOrderNotePictures} />
       </div>
       <DraftImages
         images={slot.orderPictures}
-        label="待上传订单备注图"
+        label={t('tePendingOrderNoteImagesAria')}
         disabled={disabled}
         onRemove={imageId => onUpdateSlot({ orderPictures: slot.orderPictures.filter(item => item.id !== imageId) })}
       >

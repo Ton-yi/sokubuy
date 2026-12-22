@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import type { SupportedLocale } from '../i18n/index.ts';
+import { getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
 import {
   AlertTriangle,
   Check,
@@ -64,10 +66,21 @@ const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-function formatTimestamp(iso: string | null | undefined): string {
-  if (!iso) return '未设置';
+const dateTimeFormatJa = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function formatTimestamp(iso: string | null | undefined, locale: SupportedLocale = 'zh-CN'): string {
+  if (!iso) return getTasksTranslator(locale)('cpiUnset');
   const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? iso : `${dateTimeFormat.format(new Date(parsed))} JST`;
+  const formatter = locale === 'ja' ? dateTimeFormatJa : dateTimeFormat;
+  return Number.isNaN(parsed) ? iso : `${formatter.format(new Date(parsed))} JST`;
 }
 
 export type IntakeChildExpiryModeOption = CustomerPortalIntakeChildExpiryMode;
@@ -79,43 +92,47 @@ export function summarizeIntakeChildExpiry(
   offsetDays?: number,
   exactAt?: string | null,
   motherExpiresAt?: string | null,
+  locale: SupportedLocale = 'zh-CN',
 ): string {
+  const t = getTasksTranslator(locale);
   if (mode === 'follow_mother' || (mode === 'inherit' && (offsetDays ?? 0) !== 0)) {
     const offset = offsetDays ?? 0;
-    if (motherExpiresAt === null && offset !== 0) return '子链接：长期有效（母链接长期有效）';
-    if (offset < 0) return `子链接：母链接前 ${Math.abs(offset)} 天`;
-    if (offset > 0) return `子链接：母链接后 ${offset} 天`;
-    return '子链接：跟随母链接';
+    if (motherExpiresAt === null && offset !== 0) return t('cpiChildForeverByMother');
+    if (offset < 0) return t('cpiChildBeforeMother', { days: Math.abs(offset) });
+    if (offset > 0) return t('cpiChildAfterMother', { days: offset });
+    return t('cpiChildFollowMother');
   }
   if (mode === 'custom') {
-    if (exactAt) return `子链接：至 ${formatFrostedDateTimeLabel(exactAt)}`;
-    if (days && days > 0) return `子链接：领取后 ${days} 天`;
-    return '子链接：长期有效';
+    if (exactAt) return t('cpiChildExactUntil', { time: formatFrostedDateTimeLabel(exactAt, t('cpiUnset')) });
+    if (days && days > 0) return t('cpiChildDaysAfterClaim', { days });
+    return t('cpiChildForever');
   }
-  if (mode === 'until_event_end') return '子链接：直到活动结束';
-  if (mode === 'days') return `子链接：${days ?? 30} 天`;
-  if (mode === 'never') return '子链接：长期有效';
-  return '子链接：跟随母链接';
+  if (mode === 'until_event_end') return t('cpiChildUntilEventEnd');
+  if (mode === 'days') return t('cpiChildDaysFallback', { days: days ?? 30 });
+  if (mode === 'never') return t('cpiChildForever');
+  return t('cpiChildFollowMother');
 }
 
 export function describeUntilEventEndHint(
   eventEndsAt: string | null | undefined,
   nowMs: number = Date.now(),
+  locale: SupportedLocale = 'zh-CN',
 ): { tone: 'info' | 'warn'; text: string } {
+  const t = getTasksTranslator(locale);
   if (!eventEndsAt || Number.isNaN(Date.parse(eventEndsAt))) {
     return {
       tone: 'info',
-      text: '当前活动尚未设定举办日或结束时间；未设定时暂按不设期限生效，设定后新领取将自动同步。',
+      text: t('cpiEventEndUnsetHint'),
     };
   }
-  const t = Date.parse(eventEndsAt);
-  if (t <= nowMs) {
+  const timestamp = Date.parse(eventEndsAt);
+  if (timestamp <= nowMs) {
     return {
       tone: 'warn',
-      text: `当前活动结束时间（${formatTimestamp(eventEndsAt)}）已过；如需继续开放领取，建议改选其他有效期或调整活动日程。`,
+      text: t('cpiEventEndPassedHint', { time: formatTimestamp(eventEndsAt, locale) }),
     };
   }
-  return { tone: 'info', text: `将与本活动结束时间同步（${formatTimestamp(eventEndsAt)}）` };
+  return { tone: 'info', text: t('cpiEventEndSyncHint', { time: formatTimestamp(eventEndsAt, locale) }) };
 }
 
 /* --------------------------------------------------------------------------
@@ -142,6 +159,7 @@ export function IntakeQuotaField({
   disabled = false,
   idPrefix,
 }: IntakeQuotaFieldProps) {
+  const { t } = useTasksMessages();
   const autoId = useId();
   const prefix = idPrefix ?? autoId;
   const [showAdvancedVisits, setShowAdvancedVisits] = useState(value.maxVisits > 0);
@@ -155,20 +173,20 @@ export function IntakeQuotaField({
       <div className="portal-intake-label-row">
         <label className="portal-intake-label" htmlFor={`${prefix}-max-claims`}>
           <Users size={14} aria-hidden="true" />
-          <span>可加入客户人数上限</span>
+          <span>{t('cpiMaxClaimsLabel')}</span>
         </label>
         <button
           type="button"
           className="portal-intake-chevron-btn"
           aria-expanded={showAdvancedVisits}
           aria-controls={`${prefix}-max-visits`}
-          aria-label={showAdvancedVisits ? '收起访问人数上限' : '展开访问人数上限'}
-          title={showAdvancedVisits ? '收起访问人数上限' : '展开访问人数上限'}
+          aria-label={showAdvancedVisits ? t('cpiCollapseVisitLimit') : t('cpiExpandVisitLimit')}
+          title={showAdvancedVisits ? t('cpiCollapseVisitLimit') : t('cpiExpandVisitLimit')}
           disabled={disabled}
           onClick={() => setShowAdvancedVisits(v => !v)}
         >
           {!showAdvancedVisits && value.maxVisits > 0 && (
-            <span className="portal-intake-chevron-tag">访问≤{value.maxVisits}</span>
+            <span className="portal-intake-chevron-tag">{t('cpiVisitLimitChip', { count: value.maxVisits })}</span>
           )}
           {showAdvancedVisits
             ? <ChevronUp size={14} aria-hidden="true" />
@@ -184,7 +202,7 @@ export function IntakeQuotaField({
           max={10000}
           step={1}
           disabled={disabled}
-          placeholder="留空或 0 为不限"
+          placeholder={t('cpiBlankOrZeroUnlimited')}
           className="portal-intake-input portal-intake-input--num"
           value={value.maxClaims > 0 ? value.maxClaims : ''}
           onChange={e => {
@@ -196,17 +214,17 @@ export function IntakeQuotaField({
           type="button"
           className="portal-intake-step-btn"
           disabled={disabled}
-          title="在当前值上 +10 人"
-          aria-label="在当前值上 +10 人"
+          title={t('cpiAdd10Title')}
+          aria-label={t('cpiAdd10Title')}
           onClick={() => update({ maxClaims: Math.min(10000, Math.max(0, value.maxClaims) + 10) })}
         >
-          +10人
+          {t('cpiAdd10Btn')}
         </button>
       </div>
       {showAdvancedVisits && (
         <div className="portal-intake-visits-sub">
           <label className="portal-intake-sublabel" htmlFor={`${prefix}-max-visits`}>
-            访问人数上限
+            {t('cpiVisitLimitLabel')}
           </label>
           <input
             id={`${prefix}-max-visits`}
@@ -216,8 +234,8 @@ export function IntakeQuotaField({
             max={1000000}
             step={1}
             disabled={disabled}
-            placeholder="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
-            title="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
+            placeholder={t('cpiVisitLimitHint')}
+            title={t('cpiVisitLimitHint')}
             className="portal-intake-input portal-intake-input--visits"
             value={value.maxVisits > 0 ? value.maxVisits : ''}
             onChange={e => {
@@ -244,6 +262,7 @@ export function IntakeVerificationField({
   disabled = false,
   idPrefix,
 }: IntakeVerificationFieldProps) {
+  const { t } = useTasksMessages();
   const autoId = useId();
   const prefix = idPrefix ?? autoId;
   const [showPasscode, setShowPasscode] = useState(false);
@@ -300,7 +319,7 @@ export function IntakeVerificationField({
     <div className="portal-intake-field">
       <span className="portal-intake-label">
         <KeyRound size={14} aria-hidden="true" />
-        <span>领取验证</span>
+        <span>{t('cpiVerificationHeading')}</span>
       </span>
 
       <SegmentedControl
@@ -316,15 +335,15 @@ export function IntakeVerificationField({
         fullWidth
         className="portal-intake-verify-seg"
       >
-        <SegmentedControlItem value="none">无需验证</SegmentedControlItem>
-        <SegmentedControlItem value="passcode">口令（Passcode）</SegmentedControlItem>
-        <SegmentedControlItem value="qa">安全问答</SegmentedControlItem>
+        <SegmentedControlItem value="none">{t('cpiVerifyNone')}</SegmentedControlItem>
+        <SegmentedControlItem value="passcode">{t('cpiVerifyPasscode')}</SegmentedControlItem>
+        <SegmentedControlItem value="qa">{t('cpiVerifyQuestion')}</SegmentedControlItem>
       </SegmentedControl>
 
       {value.verificationMode === 'passcode' && (
         <div className="portal-intake-subbox">
           <label className="portal-intake-sublabel" htmlFor={`${prefix}-passcode`}>
-            口令内容（1–80 字符，保存到设定档后可一键套用）
+            {t('cpiPasscodeLabel')}
           </label>
           <div className="portal-intake-secret-row">
             <input
@@ -332,7 +351,7 @@ export function IntakeVerificationField({
               type={showPasscode ? 'text' : 'password'}
               maxLength={80}
               disabled={disabled}
-              placeholder="例如：M3秋群专用2026"
+              placeholder={t('cpiPasscodePlaceholder')}
               className="portal-intake-input"
               value={value.passcode}
               onChange={e => update({ passcode: e.target.value })}
@@ -340,7 +359,7 @@ export function IntakeVerificationField({
             <button
               type="button"
               className="portal-intake-icon-btn"
-              aria-label={showPasscode ? '隐藏口令' : '显示口令'}
+              aria-label={showPasscode ? t('cpiHidePasscode') : t('cpiShowPasscode')}
               onClick={() => setShowPasscode(v => !v)}
             >
               {showPasscode ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -352,21 +371,21 @@ export function IntakeVerificationField({
       {value.verificationMode === 'qa' && (
         <div className="portal-intake-subbox">
           <label className="portal-intake-sublabel" htmlFor={`${prefix}-qa-question`}>
-            <HelpCircle size={13} aria-hidden="true" /> 安全问题（将在公开招单页面展示给客户）
+            <HelpCircle size={13} aria-hidden="true" /> {t('cpiQuestionLabel')}
           </label>
           <input
             id={`${prefix}-qa-question`}
             type="text"
             maxLength={300}
             disabled={disabled}
-            placeholder="例如：本次跑摊群的群主昵称是什么？"
+            placeholder={t('cpiQuestionPlaceholder')}
             className="portal-intake-input"
             value={value.verificationQuestion}
             onChange={e => update({ verificationQuestion: e.target.value })}
           />
           <div className="portal-intake-answers">
             <div className="portal-intake-label-row">
-              <span className="portal-intake-sublabel">可接受的正确答案（命中任一即通过，不区分大小写与首尾空格）</span>
+              <span className="portal-intake-sublabel">{t('cpiAnswersLabel')}</span>
               <button
                 type="button"
                 disabled={disabled || answers.length >= 20}
@@ -374,7 +393,7 @@ export function IntakeVerificationField({
                 onClick={addAnswer}
               >
                 <Plus size={13} aria-hidden="true" />
-                <span>追加答案（{answers.length}/20）</span>
+                <span>{t('cpiAddAnswerBtn', { count: answers.length, max: 20 })}</span>
               </button>
             </div>
             <div className="portal-intake-answer-list">
@@ -385,7 +404,7 @@ export function IntakeVerificationField({
                     type="text"
                     maxLength={120}
                     disabled={disabled}
-                    placeholder={`正确答案 ${index + 1}`}
+                    placeholder={t('cpiAnswerPlaceholder', { index: index + 1 })}
                     className="portal-intake-input"
                     value={ans}
                     onChange={e => updateAnswer(index, e.target.value)}
@@ -394,7 +413,7 @@ export function IntakeVerificationField({
                     type="button"
                     disabled={disabled || answers.length <= 1}
                     className="portal-intake-icon-btn"
-                    aria-label={`移除答案 ${index + 1}`}
+                    aria-label={t('cpiRemoveAnswerAria', { index: index + 1 })}
                     onClick={() => removeAnswer(index)}
                   >
                     <X size={14} />
@@ -453,16 +472,18 @@ export function resolveIntakeCardStatus(
   link: Pick<CustomerPortalTypedIntakeLinkSummary, 'status' | 'childExpiryMode'>,
   eventEndsAt: string | null | undefined,
   nowMs: number = Date.now(),
+  locale: SupportedLocale = 'zh-CN',
 ): { label: string; tone: string; eventEnded: boolean } {
+  const t = getTasksTranslator(locale);
   if (isIntakeStoppedByEventEnd(link, eventEndsAt, nowMs)) {
-    return { label: '活动已结束（停止新领）', tone: 'muted', eventEnded: true };
+    return { label: t('cpiStatusEventEnded'), tone: 'muted', eventEnded: true };
   }
   switch (link.status) {
-    case 'active': return { label: '招单进行中', tone: 'ok', eventEnded: false };
-    case 'full': return { label: '已达名额上限', tone: 'warn', eventEnded: false };
-    case 'visit_limit_reached': return { label: '已达访问上限', tone: 'warn', eventEnded: false };
-    case 'expired': return { label: '已过期', tone: 'muted', eventEnded: false };
-    case 'revoked': return { label: '已停用', tone: 'danger', eventEnded: false };
+    case 'active': return { label: t('cpiStatusOpen'), tone: 'ok', eventEnded: false };
+    case 'full': return { label: t('cpiStatusClaimCapped'), tone: 'warn', eventEnded: false };
+    case 'visit_limit_reached': return { label: t('cpiStatusVisitCapped'), tone: 'warn', eventEnded: false };
+    case 'expired': return { label: t('cplExpiredBadge'), tone: 'muted', eventEnded: false };
+    case 'revoked': return { label: t('cpiStatusDisabled'), tone: 'danger', eventEnded: false };
   }
 }
 
@@ -477,6 +498,7 @@ export function CustomerPortalIntakeManager({
   onEditIntake,
   onChanged,
 }: CustomerPortalIntakeManagerProps) {
+  const { locale, t } = useTasksMessages();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<CustomerPortalTypedIntakeLinkSummary | null>(null);
   const [bulkRevokeTarget, setBulkRevokeTarget] = useState<CustomerPortalTypedIntakeLinkSummary | null>(null);
@@ -521,10 +543,10 @@ export function CustomerPortalIntakeManager({
         controller.signal,
       );
       setRevokeTarget(null);
-      onChanged({ tone: 'ok', text: '已停用该公开招单母链接；此前已派生的客户专属子链接不受影响。' });
+      onChanged({ tone: 'ok', text: t('cpiDisableSuccess') });
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setActionError(cause instanceof Error ? cause.message : '停用失败，请重试。');
+        setActionError(cause instanceof Error ? cause.message : t('cpiDisableError'));
       }
     } finally {
       if (!controller.signal.aborted) setActionBusy(false);
@@ -544,11 +566,16 @@ export function CustomerPortalIntakeManager({
       setBulkConfirmChecked(false);
       onChanged({
         tone: 'warn',
-        text: `已紧急撤销该母链接派生的 ${res.revokedCount} 条生效子链接${res.affectedRecordedCount > 0 ? `（其中 ${res.affectedRecordedCount} 条名下已有购买记录，账目已保留）` : ''}。`,
+        text: t('cpiBulkRevokeSuccess', {
+          count: res.revokedCount,
+          recordedNote: res.affectedRecordedCount > 0
+            ? t('cpiBulkRevokeRecordedNote', { count: res.affectedRecordedCount })
+            : '',
+        }),
       });
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setActionError(cause instanceof Error ? cause.message : '批量撤销派生子链接失败，请重试。');
+        setActionError(cause instanceof Error ? cause.message : t('cpiBulkRevokeError'));
       }
     } finally {
       if (!controller.signal.aborted) setActionBusy(false);
@@ -556,18 +583,18 @@ export function CustomerPortalIntakeManager({
   }
 
   return (
-    <section className="portal-intake-section" aria-label="公开招单母链接管理">
+    <section className="portal-intake-section" aria-label={t('cpiManagerAria')}>
       <div className="portal-intake-section__head">
         <div>
-          <h3 className="portal-intake-section__title">公开招单母链接（免预填客户名）</h3>
+          <h3 className="portal-intake-section__title">{t('cpiManagerTitle')}</h3>
           <p className="portal-intake-section__desc">
-            发到群里或公开帖即可招单：每位外部客户自填昵称后原子派生 64 位独立专属子链接，零跨客户泄露；母链接满额、到期或停用均不影响既有子链接。
+            {t('cpiManagerDesc')}
           </p>
         </div>
         <div className="portal-intake-section__actions">
           {revokedLinks.length > 0 && (
             <Button variant="ghost" size="sm" onClick={() => setShowRevoked(v => !v)}>
-              {showRevoked ? '隐藏已停用' : `查看已停用（${revokedLinks.length}）`}
+              {showRevoked ? t('cpiHideDisabled') : t('cpiShowDisabled', { count: revokedLinks.length })}
             </Button>
           )}
           <Button
@@ -577,7 +604,7 @@ export function CustomerPortalIntakeManager({
             onClick={onCreateIntake}
           >
             <Plus size={15} aria-hidden="true" />
-            <span>新建公开母链接</span>
+            <span>{t('cpiNewMotherLinkBtn')}</span>
           </Button>
         </div>
       </div>
@@ -586,7 +613,7 @@ export function CustomerPortalIntakeManager({
         <div className="portal-intake-limit-banner" role="status">
           <AlertTriangle size={16} aria-hidden="true" />
           <span>
-            当前有 <strong>{reachedLimitLinks.length}</strong> 条公开招单母链接已达人数或访问上限，将停止接受新客户领取（既有子链接及 6 位找回码不受影响）。如需继续招单，可点击编辑调高上限。
+            {t('cpiCappedBanner', { count: reachedLimitLinks.length })}
           </span>
         </div>
       )}
@@ -594,12 +621,12 @@ export function CustomerPortalIntakeManager({
       {visibleLinks.length === 0 ? (
         <div className="portal-intake-empty">
           <Link2 size={22} aria-hidden="true" />
-          <p>尚无公开招单母链接。点击右上角「新建公开母链接」，即可生成免预填客户名的群发招单入口。</p>
+          <p>{t('cpiEmptyHint')}</p>
         </div>
       ) : (
         <div className="portal-intake-card-grid">
           {visibleLinks.map(link => {
-            const meta = resolveIntakeCardStatus(link, eventEndsAt);
+            const meta = resolveIntakeCardStatus(link, eventEndsAt, undefined, locale);
             const progress = getIntakeQuotaProgress(link.claimCount, link.maxClaims);
             const url = link.token ? buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, link.token) : null;
             const fieldPolicySummary = summarizePortalFieldPolicy(link.effectiveFieldPolicy, eventPriorityMode, {
@@ -613,20 +640,20 @@ export function CustomerPortalIntakeManager({
                 <header className="portal-intake-card__head">
                   <div className="portal-intake-card__title-group">
                     <span className={`portal-intake-badge portal-intake-badge--${meta.tone}`}>{meta.label}</span>
-                    <h4 className="portal-intake-card__title">{link.label || `公开招单入口 #${link.tokenHint}`}</h4>
+                    <h4 className="portal-intake-card__title">{link.label || t('cplIntakeDefaultLabel', { hint: link.tokenHint })}</h4>
                   </div>
                   <div className="portal-intake-card__tools">
                     {url && (
                       <>
                         <Button variant="secondary" size="sm" onClick={() => copyUrl(link)}>
                           {copiedId === link.intakeId ? <Check size={14} /> : <Copy size={14} />}
-                          <span>{copiedId === link.intakeId ? '已复制' : '复制母链接'}</span>
+                          <span>{copiedId === link.intakeId ? t('commonCopied') : t('cplCopyMotherLink')}</span>
                         </Button>
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
-                          aria-label="在新标签页预览公开招单页"
+                          aria-label={t('cpiPreviewIntakeTitle')}
                         >
                           <ExternalLink size={14} />
                         </Button>
@@ -639,7 +666,7 @@ export function CustomerPortalIntakeManager({
                         onClick={() => onEditIntake(link)}
                       >
                         <Pencil size={14} />
-                        <span>编辑</span>
+                        <span>{t('commonEdit')}</span>
                       </Button>
                     )}
                   </div>
@@ -651,11 +678,11 @@ export function CustomerPortalIntakeManager({
                     <span className="portal-intake-progress-label">
                       <Users size={13} aria-hidden="true" />
                       {progress.unlimited
-                        ? `已领取 ${link.claimCount} 位客户（不限上限）`
-                        : `已领取 ${link.claimCount} / ${link.maxClaims} 位客户（${progress.percent}%）`}
+                        ? t('cpiClaimedUnlimited', { count: link.claimCount })
+                        : t('cpiClaimedWithCap', { count: link.claimCount, max: link.maxClaims, pct: progress.percent })}
                     </span>
                     <span className="portal-intake-progress-sub">
-                      生效子链接 {link.activeSpawnedCount} · 独立访问 {link.visitCount}{link.maxVisits > 0 ? ` / ${link.maxVisits}` : ''}
+                      {t('cpiActiveChildrenAndVisits', { children: link.activeSpawnedCount, visits: link.visitCount })}{link.maxVisits > 0 ? ` / ${link.maxVisits}` : ''}
                     </span>
                   </div>
                   {!progress.unlimited && (
@@ -674,17 +701,17 @@ export function CustomerPortalIntakeManager({
                   )}
                   {progress.tone === 'full' && (
                     <p className="portal-intake-progress-alert">
-                      <AlertTriangle size={13} aria-hidden="true" /> 已达可加入客户人数上限，新客户无法继续领取。
+                      <AlertTriangle size={13} aria-hidden="true" /> {t('cpiWarnClaimCapped')}
                     </p>
                   )}
                   {link.status === 'visit_limit_reached' && (
                     <p className="portal-intake-progress-alert">
-                      <AlertTriangle size={13} aria-hidden="true" /> 已达高级设置的访问人数上限（{link.visitCount}/{link.maxVisits}）。
+                      <AlertTriangle size={13} aria-hidden="true" /> {t('cpiWarnVisitCapped', { count: `${link.visitCount}/${link.maxVisits}` })}
                     </p>
                   )}
                   {meta.eventEnded && (
                     <p className="portal-intake-progress-alert">
-                      <AlertTriangle size={13} aria-hidden="true" /> 已过活动结束时间（{formatTimestamp(eventEndsAt)}），新客户已停止领取；既有子链接未被撤销。
+                      <AlertTriangle size={13} aria-hidden="true" /> {t('cpiWarnEventEnded', { time: formatTimestamp(eventEndsAt, locale) })}
                     </p>
                   )}
                 </div>
@@ -696,10 +723,10 @@ export function CustomerPortalIntakeManager({
                     {summarizeIntakeVerification({ verificationMode: link.verificationMode, answers: link.answers })}
                   </span>
                   <span className="portal-intake-chip">
-                    {link.accessMode === 'editable' ? '子链接可自助编辑' : '子链接只读'}
+                    {link.accessMode === 'editable' ? t('cpiChildEditableTag') : t('cpiChildReadonlyTag')}
                   </span>
                   <span className="portal-intake-chip">
-                    {link.expiresAt ? `母链接截止 ${formatTimestamp(link.expiresAt)}` : '母链接长期有效'}
+                    {link.expiresAt ? t('cpiMotherExpiresUntil', { time: formatTimestamp(link.expiresAt, locale) }) : t('cpiMotherForever')}
                   </span>
                   <span className="portal-intake-chip">
                     {summarizeIntakeChildExpiry(
@@ -709,20 +736,21 @@ export function CustomerPortalIntakeManager({
                       link.childExpiryOffsetDays,
                       link.childExpiryExactAt,
                       link.expiresAt,
+                      locale,
                     )}
                   </span>
                   {link.showTeamName === true && (
-                    <span className="portal-intake-chip">显示团队名</span>
+                    <span className="portal-intake-chip">{t('cpiShowTeamNameTag')}</span>
                   )}
                   {link.showEventName === false && (
-                    <span className="portal-intake-chip">隐藏活动名</span>
+                    <span className="portal-intake-chip">{t('cpiHideEventNameTag')}</span>
                   )}
                   <span className="portal-intake-chip" title={fieldPolicySummary}>
-                    {link.fieldPolicyOverride ? '自定义字段规则' : '继承活动默认规则'}
+                    {link.fieldPolicyOverride ? t('cpiCustomFieldPolicyTag') : t('cpiInheritDefaultPolicyTag')}
                   </span>
                   {!link.effectiveShowProductQuickPresets && (
-                    <span className="portal-intake-chip" title="已对客户隐藏商品名快捷输入按钮">
-                      隐藏商品名快捷按钮
+                    <span className="portal-intake-chip" title={t('cpiHideQuickPresetsTitle')}>
+                      {t('cpiHideQuickPresetsTag')}
                     </span>
                   )}
                   {aiPolicyTags.map(tag => (
@@ -733,15 +761,15 @@ export function CustomerPortalIntakeManager({
                   ))}
                   {link.noticeOverride && (
                     <span className="portal-intake-chip">
-                      {link.noticeOverride.enabled ? '自定义告知' : '已关闭告知'}
+                      {link.noticeOverride.enabled ? t('cpiCustomNoticeTag') : t('cpiDisabledNoticeTag')}
                     </span>
                   )}
                   {link.cutoffLocked && (
-                    <span className="portal-intake-chip">子链接默认截单</span>
+                    <span className="portal-intake-chip">{t('cpiChildDefaultCutoffTag')}</span>
                   )}
                   {link.effectiveChatPermissions.length > 0 && (
                     <span className="portal-intake-chip">
-                      聊天授权：{summarizePortalChatPermissions(link.effectiveChatPermissions, chatRooms)}
+                      {t('cpiChatGrantPrefix')}{summarizePortalChatPermissions(link.effectiveChatPermissions, chatRooms)}
                     </span>
                   )}
                 </div>
@@ -749,7 +777,9 @@ export function CustomerPortalIntakeManager({
                 {/* Footer Danger Controls */}
                 <footer className="portal-intake-card__foot">
                   <span className="portal-intake-card__stamp">
-                    {link.lastClaimedAt ? `最近领取：${formatTimestamp(link.lastClaimedAt)}` : `创建于 ${formatTimestamp(link.createdAt)}`}
+                    {link.lastClaimedAt
+                      ? t('cpiLastClaimed', { time: formatTimestamp(link.lastClaimedAt, locale) })
+                      : t('cpiCreatedAt', { time: formatTimestamp(link.createdAt, locale) })}
                   </span>
                   <div className="portal-intake-card__danger-actions">
                     {link.activeSpawnedCount > 0 && (
@@ -764,7 +794,7 @@ export function CustomerPortalIntakeManager({
                         }}
                       >
                         <ShieldAlert size={14} aria-hidden="true" />
-                        <span>一键撤销全部派生子链接（{link.activeSpawnedCount}）</span>
+                        <span>{t('cpiBulkRevokeBtn', { count: link.activeSpawnedCount })}</span>
                       </Button>
                     )}
                     {link.status !== 'revoked' && (
@@ -777,7 +807,7 @@ export function CustomerPortalIntakeManager({
                         }}
                       >
                         <Lock size={14} aria-hidden="true" />
-                        <span>停用母链接</span>
+                        <span>{t('cpiDisableMotherBtn')}</span>
                       </Button>
                     )}
                   </div>
@@ -792,9 +822,9 @@ export function CustomerPortalIntakeManager({
       <Dialog open={revokeTarget !== null} onOpenChange={open => { if (!open && !actionBusy) setRevokeTarget(null); }}>
         <DialogContent size="sm" scene="crisp" className="portal-page__dialog-content">
           <DialogHeader className="portal-page__dialog-header">
-            <DialogTitle>停用此公开招单母链接？</DialogTitle>
+            <DialogTitle>{t('cpiDisableDialogTitle')}</DialogTitle>
             <DialogDescription>
-              停用后，外部访客将无法再通过此入口领取新链接或自助找回；<strong>此前已派生的 {revokeTarget?.activeSpawnedCount ?? 0} 条客户专属子链接仍可继续正常使用</strong>。
+              {t('cpiDisableDialogDesc', { count: revokeTarget?.activeSpawnedCount ?? 0 })}
             </DialogDescription>
           </DialogHeader>
           {actionError && (
@@ -803,9 +833,9 @@ export function CustomerPortalIntakeManager({
             </DialogBody>
           )}
           <DialogFooter className="portal-page__dialog-footer">
-            <Button variant="ghost" disabled={actionBusy} onClick={() => setRevokeTarget(null)}>取消</Button>
+            <Button variant="ghost" disabled={actionBusy} onClick={() => setRevokeTarget(null)}>{t('commonCancel')}</Button>
             <Button variant="danger" disabled={actionBusy} onClick={handleConfirmRevoke}>
-              {actionBusy ? '停用中…' : '确认停用母链接'}
+              {actionBusy ? t('cpiDisablingBtn') : t('cpiConfirmDisableBtn')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -815,10 +845,12 @@ export function CustomerPortalIntakeManager({
       <Dialog open={bulkRevokeTarget !== null} onOpenChange={open => { if (!open && !actionBusy) setBulkRevokeTarget(null); }}>
         <DialogContent size="sm" scene="crisp" className="portal-page__dialog-content">
           <DialogHeader className="portal-page__dialog-header">
-            <DialogTitle>紧急止血：一键撤销全部派生子链接</DialogTitle>
+            <DialogTitle>{t('cpiBulkRevokeDialogTitle')}</DialogTitle>
             <DialogDescription>
-              此操作将立即撤销由「{bulkRevokeTarget?.label || `公开招单入口 #${bulkRevokeTarget?.tokenHint}`}」派生的全部{' '}
-              <strong>{bulkRevokeTarget?.activeSpawnedCount ?? 0}</strong> 条生效客户子链接（管理端手动建立的普通单客链接不受影响）。
+              {t('cpiBulkRevokeDialogDesc', {
+                label: bulkRevokeTarget?.label || t('cplIntakeDefaultLabel', { hint: bulkRevokeTarget?.tokenHint ?? '' }),
+                count: bulkRevokeTarget?.activeSpawnedCount ?? 0,
+              })}
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body portal-intake-dialog-body">
@@ -826,7 +858,7 @@ export function CustomerPortalIntakeManager({
               <div className="portal-intake-limit-banner" role="alert">
                 <AlertTriangle size={15} aria-hidden="true" />
                 <span>
-                  注意：其中有 <strong>{bulkRevokeTarget?.spawnedWithRecordedCount}</strong> 位客户名下已有现场购买记录。撤销链接仅断开客户访问权限，不会删除既有任务与账目。
+                  {t('cpiBulkRevokeRecordedWarn', { count: bulkRevokeTarget?.spawnedWithRecordedCount ?? 0 })}
                 </span>
               </div>
             )}
@@ -835,8 +867,8 @@ export function CustomerPortalIntakeManager({
               data-checked={bulkConfirmChecked || undefined}
             >
               <span className="portal-page__switch-text">
-                <strong>确认紧急撤销全部派生子链接</strong>
-                <small>立即作废该母链接派生的全部生效子链接，且此操作不可撤销。</small>
+                <strong>{t('cpiBulkRevokeCheckTitle')}</strong>
+                <small>{t('cpiBulkRevokeCheckDesc')}</small>
               </span>
               <span className="portal-page__toggle">
                 <input
@@ -851,10 +883,10 @@ export function CustomerPortalIntakeManager({
             {actionError && <p className="portal-intake-error" role="alert">{actionError}</p>}
           </DialogBody>
           <DialogFooter className="portal-page__dialog-footer">
-            <Button variant="ghost" disabled={actionBusy} onClick={() => setBulkRevokeTarget(null)}>取消</Button>
+            <Button variant="ghost" disabled={actionBusy} onClick={() => setBulkRevokeTarget(null)}>{t('commonCancel')}</Button>
             <Button variant="danger" disabled={actionBusy || !bulkConfirmChecked} onClick={handleConfirmBulkRevoke}>
               <Trash2 size={14} aria-hidden="true" />
-              <span>{actionBusy ? '撤销中…' : '确认一键撤销全部子链接'}</span>
+              <span>{actionBusy ? t('cpiRevokingBtn') : t('cpiConfirmBulkRevokeBtn')}</span>
             </Button>
           </DialogFooter>
         </DialogContent>

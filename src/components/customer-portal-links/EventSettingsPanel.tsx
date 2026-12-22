@@ -1,6 +1,7 @@
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { useId, useState, useMemo, useRef, useEffect, useCallback, type FormEvent } from 'react';
 import { Save } from 'lucide-react';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 import { type CustomerPortalEventSettings, type CustomerPortalProfile, type CustomerPortalAccessMode, type CustomerPortalFieldPolicy, type CustomerPortalNoticeInput, sameCustomerPortalChatPermissions, sameCustomerPortalFieldPolicy, sameCustomerPortalNotice, updateCustomerPortalEventSettings, CustomerPortalConflictError } from '../../lib/customer-portal.ts';
 import { expiryDaysToState, type ExpiryDaysChoice, type EventSettingsPreservedPresetExpiry, type EventSettingsPendingExpiryConfirmation, profileExpiryMatchesEventSettings, tryResolveExpiryDays, sanitizeCrossEventNoticeImages, resolveEventSettingsProfileExpiry, eventSettingsExpiryConfirmationError, resolveExpiryDays } from '../../lib/customer-portal-settings.ts';
 import { type ProfileChange, PortalPolicyPresetBar } from '../PortalPolicyPresetBar.tsx';
@@ -13,7 +14,7 @@ import { cloneFieldPolicy, toNoticeInput, normalizeNoticeInput, errorMessage, va
 import { AccessControl, DefaultExpiryDaysControl } from './controls.tsx';
 import { policyForSubmit, FieldPolicyEditor } from './FieldPolicyEditor.tsx';
 import { useDraftNoticeImages, NoticeEditor } from './NoticeEditor.tsx';
-import { type RuleContext, activeGrants, groupTitles, daysSummary, ChatRoomEditor } from './rule-model.tsx';
+import { type RuleContext, activeGrants, getGroupTitles, daysSummary, ChatRoomEditor } from './rule-model.tsx';
 
 export function EventSettingsPanel({
   scope,
@@ -50,6 +51,8 @@ export function EventSettingsPanel({
   onSaved: (settings: CustomerPortalEventSettings) => void;
   onRefresh: () => void;
 }) {
+  const { locale, t } = useTasksMessages();
+  const groupTitles = getGroupTitles(locale);
   const id = useId();
   const [baseSettings, setBaseSettings] = useState<CustomerPortalEventSettings>(eventSettings);
   const initialExpiry = expiryDaysToState(eventSettings.defaultExpiryDays);
@@ -239,11 +242,11 @@ export function EventSettingsPanel({
     try {
       defaultExpiryDays = resolveExpiryDays(expiryChoice, customDays);
     } catch (cause) {
-      setError(errorMessage(cause, '请核对默认有效期天数。'));
+      setError(errorMessage(cause, t('cpeCheckDefaultDaysError')));
       return;
     }
 
-    const noticeErr = validateNoticeInput(normalizedNotice);
+    const noticeErr = validateNoticeInput(normalizedNotice, locale);
     if (noticeErr) {
       setError(noticeErr);
       return;
@@ -313,9 +316,9 @@ export function EventSettingsPanel({
       if (isTerminalManagerRejection(cause)) attempt.current = undefined;
       if (cause instanceof CustomerPortalConflictError) {
         onRefresh();
-        setError('活动默认规则刚刚已被其他成员更新，已为你刷新最新配置，请核对后重新保存。');
+        setError(t('cpeConflictRefreshedError'));
       } else {
-        setError(errorMessage(cause, '暂时无法保存活动默认规则，请稍后重试。'));
+        setError(errorMessage(cause, t('cpeSaveError')));
       }
     } finally {
       if (request.current === controller) request.current = undefined;
@@ -329,14 +332,14 @@ export function EventSettingsPanel({
       <div className="portal-page__settings-head">
         <div className="portal-page__settings-head-lead">
           <div className="portal-page__settings-title-row">
-            <h2>本活动默认分享规则</h2>
+            <h2>{t('cpeHeading')}</h2>
             <span className="portal-page__badge" data-tone={baseSettings.configured ? 'accent' : 'neutral'}>
-              {baseSettings.configured ? '已配置' : '使用系统默认'}
+              {baseSettings.configured ? t('cpeConfiguredBadge') : t('cpeSystemDefaultBadge')}
             </span>
             {sourceProfileName && (
               <span className="portal-page__badge" data-tone={sourceProfileArchived ? 'neutral' : 'info'}>
-                来源设定档：{sourceProfileName}
-                {sourceProfileArchived ? '（已归档）' : ''}
+                {t('cpeSourcePresetPrefix')}{sourceProfileName}
+                {sourceProfileArchived ? t('cpeArchivedSuffix') : ''}
               </span>
             )}
             {sourceProfileId && (
@@ -355,13 +358,13 @@ export function EventSettingsPanel({
                   attempt.current = undefined;
                 }}
               >
-                解除来源关联
+                {t('cpeUnlinkSourceBtn')}
               </Button>
             )}
           </div>
           <p className="portal-page__hint">
-            新链接将使用这里的存取模式与有效期。跟随活动默认的字段、告知、即时直通和聊天室授权会随活动规则更新。
-            {baseSettings.updatedAt ? ` 最近保存于 ${formatTime(baseSettings.updatedAt)}。` : ''}
+            {t('cpeSubtitle')}
+            {baseSettings.updatedAt ? t('cpeLastSavedSuffix', { time: formatTime(baseSettings.updatedAt, locale) }) : ''}
           </p>
         </div>
 
@@ -370,7 +373,7 @@ export function EventSettingsPanel({
       {serverDrifted && isDirty && (
         <div className="portal-page__error portal-page__error-row" role="alert">
           <span>
-            本活动默认规则刚刚在其他页面更新至 v{eventSettings.revision}，你的未保存修改仍保留在下方。
+            {t('cpeRemoteUpdatedBanner', { version: eventSettings.revision })}
           </span>
           <div className="portal-page__banner-actions">
             <Button
@@ -380,7 +383,7 @@ export function EventSettingsPanel({
               disabled={busy}
               onClick={() => syncFromSettings(eventSettings)}
             >
-              载入最新规则
+              {t('cpeLoadLatestRulesBtn')}
             </Button>
             <Button
               variant="ghost"
@@ -393,7 +396,7 @@ export function EventSettingsPanel({
                 attempt.current = undefined;
               }}
             >
-              保留我的修改并覆盖保存
+              {t('cpeForceSaveMineBtn')}
             </Button>
           </div>
         </div>
@@ -440,14 +443,14 @@ export function EventSettingsPanel({
           <section className="portal-page__flat-section" data-group="basic">
             <div className="portal-page__flat-section-head">
               <h3>{groupTitles.access}</h3>
-              <span className="portal-page__flat-section-kicker">新链接默认值</span>
+              <span className="portal-page__flat-section-kicker">{t('cpeNewLinkDefaultsHeading')}</span>
             </div>
             <div className="portal-page__access-fields">
               <AccessControl
                 value={accessMode}
                 onChange={setAccessMode}
                 idPrefix={`${id}-event`}
-                label="默认客户权限"
+                label={t('cpeDefaultAccessAria')}
                 disabled={busy}
               />
               <DefaultExpiryDaysControl
@@ -472,15 +475,18 @@ export function EventSettingsPanel({
             {pendingExpiryConfirmation && (
               <div className="portal-page__error portal-page__error-row" role="alert">
                 <span>
-                  所选设定档「{pendingExpiryConfirmation.profileName}」的有效期为
+                  {t('cpePendingExpiryPrefix', { name: pendingExpiryConfirmation.profileName })}
                   {pendingExpiryConfirmation.mode === 'exact_datetime'
                     ? (pendingExpiryConfirmation.targetAt
-                      ? `「指定具体日期时间（${formatTime(pendingExpiryConfirmation.targetAt)}${pendingExpiryConfirmation.adaptedToEventEnd ? '，已适配为本活动结束时间' : ''}）」`
-                      : '「指定具体日期时间」')
+                      ? t('cpePendingExpiryExactAt', {
+                          time: formatTime(pendingExpiryConfirmation.targetAt, locale),
+                          adapted: pendingExpiryConfirmation.adaptedToEventEnd ? t('cpePendingExpiryAdaptedNote') : '',
+                        })
+                      : t('cpePendingExpiryExactGeneric'))
                     : (pendingExpiryConfirmation.targetAt
-                      ? `「直到活动结束（${formatTime(pendingExpiryConfirmation.targetAt)}）」`
-                      : '「直到活动结束」')}
-                  ，但活动默认规则仅支持按相对天数或不设期限保存。为避免新链接失去截止时间，未改为「不设期限」；请确认或调整上方「默认有效期」后再保存。
+                      ? t('cpePendingExpiryUntilEndAt', { time: formatTime(pendingExpiryConfirmation.targetAt, locale) })
+                      : t('cpePendingExpiryUntilEndGeneric'))}
+                  {t('cpePendingExpirySuffix')}
                 </span>
                 <div className="portal-page__banner-actions">
                   {pendingExpiryConfirmation.suggestedDays !== null && (
@@ -498,7 +504,7 @@ export function EventSettingsPanel({
                         setError('');
                       }}
                     >
-                      按约 {pendingExpiryConfirmation.suggestedDays} 天填入
+                      {t('cpeFillApproxDaysBtn', { days: pendingExpiryConfirmation.suggestedDays })}
                     </Button>
                   )}
                   {resolvedDays !== 'invalid' && (
@@ -512,7 +518,7 @@ export function EventSettingsPanel({
                         setError('');
                       }}
                     >
-                      维持当前默认（{daysSummary(resolvedDays)}）
+                      {t('cpeKeepCurrentDefaultBtn', { label: daysSummary(resolvedDays, locale) })}
                     </Button>
                   )}
                 </div>
@@ -522,15 +528,15 @@ export function EventSettingsPanel({
           <section className="portal-page__flat-section">
             <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
             {supportsStage8fControls ? (
-              <div className="portal-page__inline-switches" role="group" aria-label="即时直通与截单控制">
+              <div className="portal-page__inline-switches" role="group" aria-label={t('cpeRealtimeCutoffHeading')}>
                 <label
                   className="portal-page__policy-row portal-page__policy-row--switch"
                   htmlFor={`${id}-allow-realtime-import`}
                   data-checked={allowRealtimeImport || undefined}
                 >
                   <span className="portal-page__policy-row-text">
-                    <strong>活动进行中允许即时直通</strong>
-                    <small>开启后，活动进行中客户修改未购买／未结算需求将即时同步至跑摊现场；关闭后进入活动期自动锁单防呆。</small>
+                    <strong>{t('cpeAllowRealtimeTitle')}</strong>
+                    <small>{t('cpeAllowRealtimeDesc')}</small>
                   </span>
                   <span className="portal-page__toggle">
                     <input
@@ -550,8 +556,8 @@ export function EventSettingsPanel({
                   data-checked={cutoffLocked || undefined}
                 >
                   <span className="portal-page__policy-row-text">
-                    <strong>整场截单锁定</strong>
-                    <small>开启后，本活动全部客户分享链接将暂时锁定禁止修改需求（不影响只读查看与聊天授权）。</small>
+                    <strong>{t('cpeEventCutoffTitle')}</strong>
+                    <small>{t('cpeEventCutoffDesc')}</small>
                   </span>
                   <span className="portal-page__toggle">
                     <input
@@ -565,7 +571,7 @@ export function EventSettingsPanel({
                   </span>
                 </label>
               </div>
-            ) : <small className="portal-page__hint">当前服务版本尚未开放即时直通与截单设置。</small>}
+            ) : <small className="portal-page__hint">{t('cpeServerNoRealtimeCutoff')}</small>}
           </section>
           <section className="portal-page__flat-section">
             <div className="portal-page__flat-section-head"><h3>{groupTitles.fields}</h3></div>
@@ -595,14 +601,14 @@ export function EventSettingsPanel({
             </section>
             <section className="portal-page__flat-section">
               <div className="portal-page__flat-section-head"><h3>{groupTitles.chat}</h3></div>
-              {!supportsStage8mControls && <small className="portal-page__hint">当前版本仅支持在单条链接中调整聊天室授权。</small>}
+              {!supportsStage8mControls && <small className="portal-page__hint">{t('cpePerLinkChatOnlyHint')}</small>}
               <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
                 disabled={busy || !supportsStage8mControls} />
             </section>
           </div>
           {supportsPublicIntake && (
             <section className="portal-page__flat-section">
-              <div className="portal-page__flat-section-head"><h3>公开招单默认配置（人数上限与 Passcode）</h3></div>
+              <div className="portal-page__flat-section-head"><h3>{t('cpeIntakeDefaultHeading')}</h3></div>
               <IntakeDefaultsEditor
                 value={intakeDefaults}
                 onChange={setIntakeDefaults}
@@ -623,10 +629,10 @@ export function EventSettingsPanel({
       <div className="portal-page__settings-footer" data-dirty={isDirty || undefined}>
         <div className="portal-page__settings-status" role="status">
           {isDirty ? (
-            <span className="portal-page__dirty-dot">有尚未保存的更改</span>
+            <span className="portal-page__dirty-dot">{t('cpeUnsavedChangesLabel')}</span>
           ) : (
             <span className="portal-page__hint">
-              {baseSettings.configured ? '已与服务端配置同步' : '当前为系统默认配置，可保存为本活动规则'}
+              {baseSettings.configured ? t('cpeSyncedWithServer') : t('cpeSystemDefaultHint')}
             </span>
           )}
         </div>
@@ -639,7 +645,7 @@ export function EventSettingsPanel({
               disabled={busy}
               onClick={() => syncFromSettings(eventSettings)}
             >
-              放弃更改
+              {t('cpeDiscardChangesBtn')}
             </Button>
           )}
           <Button
@@ -651,7 +657,7 @@ export function EventSettingsPanel({
             disabled={busy || serverDrifted || resolvedDays === 'invalid' || Boolean(pendingExpiryConfirmation) || (!isDirty && baseSettings.configured)}
           >
             <Save size={14} aria-hidden="true" />
-            保存活动默认规则
+            {t('cpeSaveDefaultRulesBtn')}
           </Button>
         </div>
       </div>

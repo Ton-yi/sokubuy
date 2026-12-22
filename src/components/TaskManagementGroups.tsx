@@ -11,6 +11,7 @@ import { taskBoothGroup, type ManagedTask } from '../lib/task-management.ts';
 import { taskEntryHallFilter, visibleTaskEntryHalls } from '../lib/task-management-filters.ts';
 import { isInteractiveRowTarget } from '../lib/task-management-ux.ts';
 import type { CollapsibleGroupEntry } from '../lib/task-management-collapse.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './task-management-groups.css';
 
 export { taskEntryHallFilter, visibleTaskEntryHalls };
@@ -61,6 +62,7 @@ export function collectDesktopCollapsibleGroups(groups: DesktopGroups, hideCusto
 export default function TaskManagementGroups({ groups, priorityMode = 'three_tier', tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
   showEmptyHalls = true, hideCustomerRows = false, activeTaskId, activeBoothId, lockedDays,
   onSelectBooth, onQuickAddBooth, onAddHall, collapsed: controlledCollapsed, onCollapsedChange }: Props) {
+  const { t } = useTasksMessages();
   const { days, taskGroups } = useMemo(() => groups ?? buildDesktopTaskGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
     [groups, tasks, catalog, selectedDay, selectedHall, showEmptyHalls]);
   const [internalCollapsed, setInternalCollapsed] = useState<Set<string>>(() => new Set());
@@ -110,12 +112,12 @@ export default function TaskManagementGroups({ groups, priorityMode = 'three_tie
   return <tbody>
     {days.map(({ day, halls }) => <Fragment key={day ?? 'undated'}>
       {[...halls.values()].sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)).map(hall => {
-        const hallLabel = [hall.venueName, hall.name].filter(Boolean).join(' · ') || '未指定展厅';
+        const hallLabel = [hall.venueName, hall.name].filter(Boolean).join(' · ') || t('commonUnspecifiedHall');
         const appliedHall = hall.hall;
         const prefixes = appliedHall && hallBoothIndex(appliedHall.booths).prefixRanges;
         const canAddAtHall = appliedHall && appliedHall.canAdd !== false && !lockedDays?.includes(appliedHall.day);
-        const emptyHallStatus = appliedHall?.booths.length ? '暂无任务'
-          : appliedHall?.mapId ? '地图无摊位' : appliedHall ? '未套用地图' : '暂无任务';
+        const emptyHallStatus = appliedHall?.booths.length ? t('tmGroupNoTasks')
+          : appliedHall?.mapId ? t('tmGroupMapNoBooths') : appliedHall ? t('tmGroupNoMap') : t('tmGroupNoTasks');
         return <Fragment key={hall.id}>
           <tr className="task-management-group task-management-group-hall">
             <td className="task-management-group-hall-spacer" aria-hidden="true" />
@@ -123,11 +125,11 @@ export default function TaskManagementGroups({ groups, priorityMode = 'three_tie
               <div className="task-management-group-content">
                 <div className="task-management-group-label"><strong>{hallLabel}</strong>
                   <span className="task-management-group-day-pill">{dayLabel(day)}</span>
-                  {prefixes && <span className="task-management-group-prefixes ui-mono">摊位前缀 {prefixes}</span>}
-                  <span className="task-management-group-meta ui-num">{hall.count ? `${hall.count} 项商品` : emptyHallStatus}</span>
+                  {prefixes && <span className="task-management-group-prefixes ui-mono">{t('tmGroupBoothPrefix')} {prefixes}</span>}
+                  <span className="task-management-group-meta ui-num">{hall.count ? t('tmGroupHallItemCount', { count: hall.count }) : emptyHallStatus}</span>
                 </div>
                 {canAddAtHall && appliedHall.booths.length > 0 && onAddHall && <button type="button" className="task-management-group-add"
-                  aria-label={`在${hallLabel}添加任务`} onClick={() => onAddHall(appliedHall)}><Plus size={13} aria-hidden="true" />添加任务</button>}
+                  aria-label={t('tmGroupAddTaskInHallAria', { hall: hallLabel })} onClick={() => onAddHall(appliedHall)}><Plus size={13} aria-hidden="true" />{t('tmAddTask')}</button>}
               </div>
             </td>
           </tr>
@@ -153,7 +155,7 @@ export default function TaskManagementGroups({ groups, priorityMode = 'three_tie
                 <td colSpan={colSpan}>
                   <div className="task-management-booth-row">
                     <button type="button" className="task-management-booth-caret" aria-expanded={boothExpanded}
-                      aria-label={`${boothExpanded ? '收起' : '展开'}摊位 ${booth.code || '未匹配摊位'}`}
+                      aria-label={t(boothExpanded ? 'tmGroupToggleBoothCollapse' : 'tmGroupToggleBoothExpand', { code: booth.code || t('commonUnmatchedBooth') })}
                       onClick={() => toggleBooth(booth.id, hideCustomerRows ? [] : customers.map(customer => customer.id))}>
                       <ChevronRight size={14} aria-hidden="true" />
                     </button>
@@ -161,20 +163,20 @@ export default function TaskManagementGroups({ groups, priorityMode = 'three_tie
                       disabled={!representative || !onSelectBooth}
                       onClick={() => { if (representative && onSelectBooth) onSelectBooth(representative); }}>
                       <span className="task-management-booth-heading">
-                        <strong className="task-management-group-code ui-mono">{booth.code || '未匹配摊位'}</strong>
+                        <strong className="task-management-group-code ui-mono">{booth.code || t('commonUnmatchedBooth')}</strong>
                         {booth.boothName && <span className="task-management-circle-name" title={booth.boothName}>{booth.boothName}</span>}
-                        {booth.joined && <span className="task-management-joined-tag">合摊</span>}
-                        {booth.unmatched && booth.code && <span className="task-management-group-warn">未匹配地图</span>}
+                        {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
+                        {booth.unmatched && booth.code && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
                       </span>
                       <span className="task-management-booth-stats ui-num">
-                        <span className="task-management-group-meta">{booth.customers.size} 笔 · {booth.count} 项</span>
-                        {booth.recorded > 0 && <span className="task-management-group-recorded">已记录 {booth.recorded}/{booth.count}</span>}
+                        <span className="task-management-group-meta">{t('tmGroupBoothMeta', { requests: booth.customers.size, items: booth.count })}</span>
+                        {booth.recorded > 0 && <span className="task-management-group-recorded">{t('tmGroupRecordedCount', { count: `${booth.recorded}/${booth.count}` })}</span>}
                       </span>
                     </button>
                     {booth.boothInfoUrl && <a href={booth.boothInfoUrl} target="_blank" rel="noopener noreferrer"
                       className="task-management-booth-infolink"
-                      aria-label={`打开 ${booth.code || '此摊位'} 摊位资讯链接`}
-                      title="打开摊位资讯链接"
+                      aria-label={t('tmGroupOpenUrlAria', { code: booth.code || t('tmGroupThisBooth') })}
+                      title={t('tmGroupOpenUrlTitle')}
                       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
                         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                         event.preventDefault();
@@ -184,8 +186,8 @@ export default function TaskManagementGroups({ groups, priorityMode = 'three_tie
                     </a>}
                     {canAddAtHall && appliedBooth && onQuickAddBooth && <button type="button"
                       className="task-management-booth-quickadd"
-                      aria-label={`为 ${booth.code} 添加客户需求`}
-                      title="为此摊位添加客户需求"
+                      aria-label={t('tmAddCustomerForBooth', { code: booth.code })}
+                      title={t('tmGroupAddCustomerForBoothTitle')}
                       onClick={() => onQuickAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
                       <Plus size={14} aria-hidden="true" />
                     </button>}
@@ -202,11 +204,11 @@ export default function TaskManagementGroups({ groups, priorityMode = 'three_tie
                   <tr className="task-management-group task-management-group-customer"><td colSpan={colSpan}>
                     <button type="button" className="task-management-group-toggle" aria-expanded={customerExpanded}
                       onClick={() => toggle(customer.id)}>
-                      <ChevronRight size={13} aria-hidden="true" /><strong>{customer.name || '未指定客户'}</strong>
+                      <ChevronRight size={13} aria-hidden="true" /><strong>{customer.name || t('commonUnspecifiedCustomer')}</strong>
                       {priorityMode !== 'off' && priority && priority !== 'normal' && (
                         <FieldPriorityPill priority={priority} mode={priorityMode} variant="verbose" className="task-management-group-priority" />
                       )}
-                      <span className="task-management-group-meta ui-num">{customer.tasks.length} 项商品</span>
+                      <span className="task-management-group-meta ui-num">{t('tmGroupCustomerItemCount', { count: customer.tasks.length })}</span>
                     </button>
                   </td></tr>
                   {customerExpanded && customer.tasks.map((task, index) => <Fragment key={task.row.taskId}>

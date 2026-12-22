@@ -22,6 +22,8 @@ import {
   X,
 } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
+import { getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
 import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import {
   TWEET_AI_MODEL_LABELS,
@@ -114,34 +116,43 @@ const MAX_CONFIRMED_QUANTITY = 1_000_000;
 
 function parsePriceMinorInputStrict(
   raw: string,
+  locale: SupportedLocale = 'zh-CN',
 ): { ok: true; value: number | null } | { ok: false; error: string } {
+  const t = getTasksTranslator(locale);
   const trimmed = raw.normalize('NFKC').trim();
   if (!trimmed) return { ok: true, value: null };
-  if (!/^\d+$/.test(trimmed)) return { ok: false, error: '参考单价须为非负整数（或留空）。' };
+  if (!/^\d+$/.test(trimmed)) return { ok: false, error: t('aiRefPriceNonNegInt') };
   const value = Number(trimmed);
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CONFIRMED_PRICE_MINOR) {
-    return { ok: false, error: '参考单价超出允许范围。' };
+    return { ok: false, error: t('aiRefPriceOutOfRange') };
   }
   return { ok: true, value };
 }
 
 function parseQuantityInputStrict(
   raw: string,
+  locale: SupportedLocale = 'zh-CN',
 ): { ok: true; value: number } | { ok: false; error: string } {
+  const t = getTasksTranslator(locale);
   const trimmed = raw.normalize('NFKC').trim();
-  if (!trimmed || !/^\d+$/.test(trimmed)) return { ok: false, error: '需求数量须为正整数。' };
+  if (!trimmed || !/^\d+$/.test(trimmed)) return { ok: false, error: t('aiQtyPosInt') };
   const value = Number(trimmed);
   if (!Number.isSafeInteger(value) || value < 1 || value > MAX_CONFIRMED_QUANTITY) {
-    return { ok: false, error: `需求数量须为 1 至 ${MAX_CONFIRMED_QUANTITY} 的整数。` };
+    return { ok: false, error: t('aiQtyRangeError', { max: MAX_CONFIRMED_QUANTITY }) };
   }
   return { ok: true, value };
 }
 
-function formatShortDay(day: string | null, index: number): string {
-  if (!day) return '未指定日期';
+function formatShortDay(
+  day: string | null,
+  index: number,
+  locale: SupportedLocale = 'zh-CN',
+): string {
+  const t = getTasksTranslator(locale);
+  if (!day) return t('commonUnspecifiedDay');
   const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(day);
   const short = match ? `${match[1]}/${match[2]}` : day;
-  return `第 ${index + 1} 天 · ${short}`;
+  return t('commonDayNumberedWithDate', { index: index + 1, date: short });
 }
 
 function isAbortError(error: unknown): boolean {
@@ -174,6 +185,9 @@ export function TweetAiConfirmModal({
   onConfirm,
   onDiscard,
 }: TweetAiConfirmModalProps): ReactElement {
+  const { locale, t } = useTasksMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const lastSeedIdRef = useRef<number | null>(null);
   const nextProductIdRef = useRef(1);
   const mountedRef = useRef(true);
@@ -315,7 +329,7 @@ export function TweetAiConfirmModal({
         file,
         previewUrl: trackObjectUrl(file),
         origin: 'manual',
-        label: file.name ? `上传图 ${i + 1}` : `品书图 ${i + 1}`,
+        label: file.name ? tRef.current('aiUploadedImageIndexed', { index: i + 1 }) : tRef.current('aiCatalogImageIndexed', { index: i + 1 }),
         removed: false,
       });
     }
@@ -323,10 +337,10 @@ export function TweetAiConfirmModal({
       try {
         const decodedFile = decodeFetchedTweetImageToFile(fetched, 'tweet-catalog');
         const fetchedLabelPrefix = result.scrapeSourceTier === 'generic_web'
-          ? '网页图'
+          ? tRef.current('aiSourceWebImage')
           : result.scrapeSourceTier === 'direct_image'
-            ? '直连图'
-            : '推文图';
+            ? tRef.current('aiSourceDirectImage')
+            : tRef.current('aiSourceTweetImage');
         mergedSourceImages.push({
           index: fetched.index,
           file: decodedFile,
@@ -712,19 +726,19 @@ export function TweetAiConfirmModal({
         const trimmedName = row.name.trim();
         if (!trimmedName && !requireTaskProducts && selectedProductRows.length === 1) continue;
         if (!trimmedName) {
-          setApplyError(`请为第 ${idx + 1} 项已勾选商品填写商品名称，或取消勾选空白行。`);
+          setApplyError(t('aiCheckedRowNameRequired', { index: idx + 1 }));
           return;
         }
-        const parsedQty = parseQuantityInputStrict(row.quantityText);
+        const parsedQty = parseQuantityInputStrict(row.quantityText, locale);
         if (!parsedQty.ok) {
-          setApplyError(`第 ${idx + 1} 项商品「${trimmedName}」：${parsedQty.error}`);
+          setApplyError(t('aiProductRowFieldError', { index: idx + 1, name: trimmedName, error: parsedQty.error }));
           return;
         }
         let parsedPriceMinor: number | null = null;
         if (!hideReferencePrice) {
-          const parsedPrice = parsePriceMinorInputStrict(row.priceText);
+          const parsedPrice = parsePriceMinorInputStrict(row.priceText, locale);
           if (!parsedPrice.ok) {
-            setApplyError(`第 ${idx + 1} 项商品「${trimmedName}」：${parsedPrice.error}`);
+            setApplyError(t('aiProductRowFieldError', { index: idx + 1, name: trimmedName, error: parsedPrice.error }));
             return;
           }
           parsedPriceMinor = parsedPrice.value;
@@ -743,13 +757,13 @@ export function TweetAiConfirmModal({
     const trimmedUrl = draftBoothInfoUrl.trim();
     const normalizedBoothUrl = trimmedUrl ? normalizeBoothInfoUrl(trimmedUrl) : null;
     if (trimmedUrl && !normalizedBoothUrl) {
-      setApplyError('摊位信息链接格式无效，请修正或清空后再带入。');
+      setApplyError(t('aiInvalidBoothUrl'));
       return;
     }
 
     const resolvedHall = availableHalls.find(h => h.id === draftHallId);
     if (!boothContext?.lockLocation && draftHallId && (boothContext?.halls?.length ?? 0) > 0 && !resolvedHall) {
-      setApplyError('所选展厅不属于当前举办日，请重新选择展厅或切换日期。');
+      setApplyError(t('aiHallDayMismatch'));
       return;
     }
 
@@ -782,18 +796,18 @@ export function TweetAiConfirmModal({
         onOpenChange(false);
       }
     } catch (error) {
-      setApplyError(formatErrorMessage(error, '带入表单失败，请稍后重试。'));
+      setApplyError(formatErrorMessage(error, t('aiApplyFormFailed')));
     } finally {
       if (mountedRef.current) setApplying(false);
     }
   };
 
   const resolvedConfirmLabel = confirmLabel
-    ?? (mode === 'booth_metadata_only' ? '应用摊位信息到表单' : '确认并填入表单');
+    ?? t(mode === 'booth_metadata_only' ? 'aiApplyBoothOnlyBtn' : 'aiConfirmAndFillBtn');
   const confirmButtonText = croppingCount > 0
-    ? `正在裁切单品图 (${croppingCount})…`
+    ? t('aiCroppingProgress', { count: croppingCount })
     : mode === 'full' && selectedProductRows.length > 0
-      ? `${resolvedConfirmLabel}（${selectedProductRows.length} 项）`
+      ? t('aiConfirmWithCount', { label: resolvedConfirmLabel, count: selectedProductRows.length })
       : resolvedConfirmLabel;
 
   return (
@@ -807,14 +821,14 @@ export function TweetAiConfirmModal({
       <DialogContent
         size="lg"
         scene={scene}
-        closeLabel="关闭识别结果确认窗口"
+        closeLabel={t('aiCloseConfirmAria')}
         className="tweet-ai-confirm-dialog"
       >
         <DialogHeader className="tweet-ai-confirm-dialog-header">
           <div className="tweet-ai-confirm-dialog-title-row">
             <DialogTitle className="tweet-ai-confirm-dialog-title">
               <Sparkles size={16} aria-hidden="true" />
-              <span>识别结果确认</span>
+              <span>{t('aiConfirmHeading')}</span>
             </DialogTitle>
             {parseMeta && (
               <div className="tweet-ai-confirm-badges">
@@ -823,7 +837,7 @@ export function TweetAiConfirmModal({
                 </span>
                 {parseMeta.cacheHit ? (
                   <span className="tweet-ai-meta-badge tweet-ai-meta-badge--ok">
-                    命中品书缓存 · 0 额度
+                    {t('aiCacheHitBadge')}
                   </span>
                 ) : (
                   <span className="tweet-ai-meta-badge">
@@ -834,7 +848,7 @@ export function TweetAiConfirmModal({
             )}
           </div>
           <DialogDescription className="tweet-ai-confirm-dialog-desc">
-            核对摊位位置、品书图与商品清单后再填入表单
+            {t('aiConfirmSubtitle')}
           </DialogDescription>
           <div className="tweet-ai-confirm-dialog-head-actions">
             <button
@@ -843,7 +857,7 @@ export function TweetAiConfirmModal({
               disabled={applying}
               onClick={onDiscard}
             >
-              清空结果
+              {t('aiClearResultBtn')}
             </button>
           </div>
         </DialogHeader>
@@ -852,12 +866,12 @@ export function TweetAiConfirmModal({
           {/* Booth & Circle Metadata */}
           <div className="tweet-ai-confirm-section">
             <div className="tweet-ai-section-head">
-              <h4>摊位与社团信息</h4>
+              <h4>{t('aiBoothCircleSection')}</h4>
               {!boothContext?.lockLocation && draftBoothCode.trim() && (
                 <span
                   className={`tweet-ai-match-badge${resolvedBoothState.matched ? ' tweet-ai-match-badge--ok' : ''}`}
                 >
-                  {resolvedBoothState.matched ? '已匹配现有摊位' : '将按当前定位带入'}
+                  {t(resolvedBoothState.matched ? 'aiMatchedExistingBooth' : 'aiUseCurrentLocation')}
                 </span>
               )}
             </div>
@@ -865,24 +879,24 @@ export function TweetAiConfirmModal({
             {boothContext?.lockLocation ? (
               <div className="tweet-ai-locked-location">
                 <Lock size={13} aria-hidden="true" />
-                <span>目标摊位：{boothContext.lockedLocationLabel || draftBoothCode || '当前编辑摊位'}</span>
+                <span>{t('aiTargetBoothPrefix')}{boothContext.lockedLocationLabel || draftBoothCode || t('aiCurrentEditingBooth')}</span>
               </div>
             ) : (
               <div className="tweet-ai-location-grid">
                 {availableDays.length > 1 && (
                   <label className="tweet-ai-confirm-field">
-                    <span>举办日</span>
+                    <span>{t('aiEventDayLabel')}</span>
                     <select
                       value={draftEventDay ?? '__none__'}
                       disabled={disabled || applying}
                       onChange={event => handleDraftDayChange(event.currentTarget.value)}
                     >
                       {!availableDays.includes(null) && draftEventDay === null && (
-                        <option value="__none__">请选择日期</option>
+                        <option value="__none__">{t('aiChooseDayOption')}</option>
                       )}
                       {availableDays.map((day, idx) => (
                         <option key={day ?? '__none__'} value={day ?? '__none__'}>
-                          {formatShortDay(day, idx)}
+                          {formatShortDay(day, idx, locale)}
                         </option>
                       ))}
                     </select>
@@ -891,13 +905,13 @@ export function TweetAiConfirmModal({
 
                 {availableHalls.length > 1 && (
                   <label className="tweet-ai-confirm-field">
-                    <span>展厅</span>
+                    <span>{t('aiHallLabel')}</span>
                     <select
                       value={availableHalls.some(h => h.id === draftHallId) ? draftHallId : ''}
                       disabled={disabled || applying || availableHalls.length === 0}
                       onChange={event => handleDraftHallChange(event.currentTarget.value)}
                     >
-                      <option value="">{availableHalls.length > 0 ? '选择展厅' : '当日暂无展厅'}</option>
+                      <option value="">{t(availableHalls.length > 0 ? 'aiChooseHallOption' : 'aiNoHallForDay')}</option>
                       {availableHalls.map(hall => (
                         <option key={`${hall.day ?? '__none__'}:${hall.id}`} value={hall.id}>
                           {hall.venueName ? `${hall.venueName} · ${hall.name}` : hall.name}
@@ -908,13 +922,13 @@ export function TweetAiConfirmModal({
                 )}
 
                 <label className="tweet-ai-confirm-field">
-                  <span>摊位号</span>
+                  <span>{t('aiBoothCodeLabel')}</span>
                   <input
                     type="text"
                     value={draftBoothCode}
                     maxLength={40}
                     disabled={disabled || applying}
-                    placeholder="如 シ01ab"
+                    placeholder={t('aiBoothCodePlaceholder')}
                     onChange={event => setDraftBoothCode(event.currentTarget.value)}
                   />
                 </label>
@@ -923,30 +937,30 @@ export function TweetAiConfirmModal({
 
             <div className="tweet-ai-meta-grid">
               <label className="tweet-ai-confirm-field">
-                <span>社团名</span>
+                <span>{t('aiCircleNameLabel')}</span>
                 <input
                   type="text"
                   value={draftCircleName}
                   maxLength={200}
                   disabled={disabled || applying}
-                  placeholder="识别到的社团名"
+                  placeholder={t('aiCircleNamePlaceholder')}
                   onChange={event => setDraftCircleName(event.currentTarget.value)}
                 />
                 {fillIfEmptyHint && resolvedBoothState.existingBoothName && (
                   <span className="tweet-ai-fill-hint">
-                    该摊位已有社团名「{resolvedBoothState.existingBoothName}」，提交时保留原值不覆盖
+                    {t('aiKeepExistingCircleHint', { name: resolvedBoothState.existingBoothName })}
                   </span>
                 )}
               </label>
 
               <label className="tweet-ai-confirm-field">
-                <span>摊位信息链接</span>
+                <span>{t('aiBoothInfoUrlLabel')}</span>
                 <input
                   type="text"
                   value={draftBoothInfoUrl}
                   maxLength={2048}
                   disabled={disabled || applying}
-                  placeholder="https://x.com/... 或 Booth / 网页链接"
+                  placeholder={t('aiBoothInfoUrlPlaceholder')}
                   onChange={event => {
                     setDraftBoothInfoUrl(event.currentTarget.value);
                     setApplyError(null);
@@ -954,7 +968,7 @@ export function TweetAiConfirmModal({
                 />
                 {fillIfEmptyHint && resolvedBoothState.existingBoothInfoUrl && (
                   <span className="tweet-ai-fill-hint">
-                    该摊位已有信息链接，提交时保留原值不覆盖
+                    {t('aiKeepExistingUrlHint')}
                   </span>
                 )}
               </label>
@@ -972,7 +986,7 @@ export function TweetAiConfirmModal({
           {(sourceImages.length > 0 || resolvedBoothState.targetHasCatalogImages) && (
             <div className="tweet-ai-confirm-section">
               <div className="tweet-ai-section-head">
-                <h4>品书原图（确认时才上传）</h4>
+                <h4>{t('aiCatalogOriginalsHeading')}</h4>
                 <div className="tweet-ai-section-tools">
                   {removedCatalogCount > 0 && (
                     <button
@@ -981,7 +995,7 @@ export function TweetAiConfirmModal({
                       disabled={disabled || applying}
                       onClick={restoreAllCatalogSourceImages}
                     >
-                      恢复已剔除的 {removedCatalogCount} 张
+                      {t('aiRestoreExcludedBtn', { count: removedCatalogCount })}
                     </button>
                   )}
                   <label
@@ -995,9 +1009,9 @@ export function TweetAiConfirmModal({
                       onChange={event => setCatalogUploadPref(event.currentTarget.checked)}
                     />
                     <span>
-                      将该图上传至品书图栏位
+                      {t('aiUploadCatalogCheckbox')}
                       {!catalogCheckboxState.disabled && activeCatalogImages.length > 0
-                        ? `（${activeCatalogImages.length} 张）`
+                        ? t('aiCatalogCountParen', { count: activeCatalogImages.length })
                         : ''}
                     </span>
                   </label>
@@ -1014,7 +1028,7 @@ export function TweetAiConfirmModal({
                 </p>
               ) : fillIfEmptyHint ? (
                 <p className="tweet-ai-fill-hint">
-                  仅当目标摊位尚无品书图时补录，已有品书图时自动跳过
+                  {t('aiCatalogEmptyOnlyHint')}
                 </p>
               ) : null}
             </div>
@@ -1025,9 +1039,11 @@ export function TweetAiConfirmModal({
             <div className="tweet-ai-confirm-section">
               <div className="tweet-ai-section-head">
                 <div className="tweet-ai-section-title-group">
-                  <h4>识别商品清单</h4>
+                  <h4>{t('aiProductsSectionHeading')}</h4>
                   <span className="tweet-ai-count-pill ui-num">
-                    {!requireTaskProducts && !selectedProductRows.length ? '纯摊位任务' : `已选 ${selectedProductRows.length}/${draftProducts.length}`}
+                    {!requireTaskProducts && !selectedProductRows.length
+                      ? t('commonPureBoothTask')
+                      : t('aiSelectedProductsCount', { selected: selectedProductRows.length, total: draftProducts.length })}
                   </span>
                 </div>
                 <div className="tweet-ai-section-tools">
@@ -1038,7 +1054,7 @@ export function TweetAiConfirmModal({
                       disabled={disabled || applying}
                       onClick={handleToggleAllProducts}
                     >
-                      {draftProducts.every(p => p.selected) ? '全不选' : '全选'}
+                      {t(draftProducts.every(p => p.selected) ? 'aiDeselectAll' : 'aiSelectAll')}
                     </button>
                   )}
                   <button
@@ -1048,19 +1064,19 @@ export function TweetAiConfirmModal({
                     onClick={handleAddManualProductRow}
                   >
                     <Plus size={13} aria-hidden="true" />
-                    <span>加一行</span>
+                    <span>{t('aiAddRowBtn')}</span>
                   </button>
                 </div>
               </div>
 
               <p className="tweet-ai-limit-notice">
                 <Info size={13} aria-hidden="true" />
-                <span>限购文字将自动并入备注，不会误填至单价上限；纯文字商品保持无图，不塞入整张品书图。</span>
+                <span>{t('aiProductsNoteHint')}</span>
               </p>
 
               {draftProducts.length === 0 ? (
                 <div className="tweet-ai-products-empty">
-                  未识别到具体商品，可点击「加一行」手动补充，或直接仅带入摊位信息。
+                  {t('aiNoProductsRecognized')}
                 </div>
               ) : (
                 <ul className="tweet-ai-product-list">
@@ -1071,7 +1087,7 @@ export function TweetAiConfirmModal({
                       data-selected={row.selected ? '' : undefined}
                     >
                       <div className="tweet-ai-product-lead">
-                        <label className="tweet-ai-product-check" aria-label={`勾选商品 ${row.name || idx + 1}`}>
+                        <label className="tweet-ai-product-check" aria-label={t('aiCheckProductAria', { name: row.name || idx + 1 })}>
                           <input
                             type="checkbox"
                             checked={row.selected}
@@ -1082,7 +1098,7 @@ export function TweetAiConfirmModal({
 
                         <div className="tweet-ai-product-thumb-slot">
                           {row.cropping ? (
-                            <div className="tweet-ai-product-thumb tweet-ai-product-thumb--loading" aria-label="正在裁切单品缩略图">
+                            <div className="tweet-ai-product-thumb tweet-ai-product-thumb--loading" aria-label={t('aiCroppingThumbTitle')}>
                               <span className="tweet-ai-spinner" aria-hidden="true" />
                             </div>
                           ) : row.croppedPreviewUrl ? (
@@ -1090,22 +1106,22 @@ export function TweetAiConfirmModal({
                               <button
                                 type="button"
                                 className="tweet-ai-product-thumb"
-                                title="点击微调单品裁切框"
-                                aria-label={`微调「${row.name || `商品 ${idx + 1}`}」的单品裁切区域`}
+                                title={t('aiAdjustCropTitle')}
+                                aria-label={t('aiAdjustCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
                                 disabled={disabled || applying || cropModalSourceImages.length === 0}
                                 onClick={() => setCropModalProductId(row.id)}
                               >
-                                <img src={row.croppedPreviewUrl} alt={row.name || `单品 ${idx + 1}`} />
+                                <img src={row.croppedPreviewUrl} alt={row.name || t('aiItemIndexed', { index: idx + 1 })} />
                                 <span className="tweet-ai-product-thumb-edit">
                                   <Crop size={11} aria-hidden="true" />
-                                  <span>微调</span>
+                                  <span>{t('aiAdjustShort')}</span>
                                 </span>
                               </button>
                               <button
                                 type="button"
                                 className="tweet-ai-product-thumb-remove"
-                                aria-label={`移除「${row.name || `商品 ${idx + 1}`}」的单品裁切图`}
-                                title="移除单品裁切图"
+                                aria-label={t('aiRemoveCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
+                                title={t('aiRemoveCropTitle')}
                                 disabled={disabled || applying}
                                 onClick={() => removeProductCrop(row.id)}
                               >
@@ -1116,20 +1132,20 @@ export function TweetAiConfirmModal({
                             <button
                               type="button"
                               className="tweet-ai-product-thumb tweet-ai-product-thumb--empty"
-                              title="纯文字商品 · 点击从品书图手动框选裁切"
-                              aria-label={`为「${row.name || `商品 ${idx + 1}`}」手动框选单品图`}
+                              title={t('aiManualCropTitle')}
+                              aria-label={t('aiManualCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
                               disabled={disabled || applying}
                               onClick={() => setCropModalProductId(row.id)}
                             >
                               <Crop size={14} aria-hidden="true" />
-                              <span>框选</span>
+                              <span>{t('aiManualCropShort')}</span>
                             </button>
                           ) : (
                             <div
                               className="tweet-ai-product-thumb tweet-ai-product-thumb--none"
-                              title="纯文字商品（无单品配图）"
+                              title={t('aiTextOnlyNoThumb')}
                             >
-                              <span>无图</span>
+                              <span>{t('aiNoThumbShort')}</span>
                             </div>
                           )}
                         </div>
@@ -1144,15 +1160,15 @@ export function TweetAiConfirmModal({
                             value={row.name}
                             maxLength={200}
                             disabled={disabled || applying}
-                            placeholder="商品名称"
-                            aria-label={`第 ${idx + 1} 项商品名称`}
+                            placeholder={t('aiProductNamePlaceholder')}
+                            aria-label={t('aiProductNameAria', { index: idx + 1 })}
                             onChange={event => updateProductRow(row.id, { name: event.currentTarget.value })}
                           />
                           <button
                             type="button"
                             className="tweet-ai-row-delete"
-                            aria-label={`删除第 ${idx + 1} 项商品`}
-                            title="移除此行"
+                            aria-label={t('aiDeleteProductAria', { index: idx + 1 })}
+                            title={t('aiDeleteProductTitle')}
                             disabled={disabled || applying}
                             onClick={() => {
                               revokeTrackedUrl(row.croppedPreviewUrl);
@@ -1168,7 +1184,7 @@ export function TweetAiConfirmModal({
                         >
                           {!hideReferencePrice && (
                             <label className="tweet-ai-mini-field">
-                              <span>参考单价</span>
+                              <span>{t('commonReferenceUnitPrice')}</span>
                               <input
                                 type="number"
                                 inputMode="numeric"
@@ -1176,7 +1192,7 @@ export function TweetAiConfirmModal({
                                 step={1}
                                 value={row.priceText}
                                 disabled={disabled || applying}
-                                placeholder="可空"
+                                placeholder={t('aiRefPriceShortPlaceholder')}
                                 className="ui-num"
                                 onChange={event => updateProductRow(row.id, { priceText: event.currentTarget.value })}
                               />
@@ -1184,7 +1200,7 @@ export function TweetAiConfirmModal({
                           )}
 
                           <label className="tweet-ai-mini-field">
-                            <span>数量</span>
+                            <span>{t('aiQtyShortLabel')}</span>
                             <input
                               type="number"
                               inputMode="numeric"
@@ -1199,13 +1215,13 @@ export function TweetAiConfirmModal({
                           </label>
 
                           <label className="tweet-ai-mini-field tweet-ai-mini-field--limit">
-                            <span>限购备注</span>
+                            <span>{t('aiLimitNoteLabel')}</span>
                             <input
                               type="text"
                               value={row.purchaseLimitText}
                               maxLength={120}
                               disabled={disabled || applying}
-                              placeholder="将并入备注，非单价上限"
+                              placeholder={t('aiLimitNotePlaceholder')}
                               onChange={event => updateProductRow(row.id, { purchaseLimitText: event.currentTarget.value })}
                             />
                           </label>
@@ -1229,10 +1245,10 @@ export function TweetAiConfirmModal({
         <DialogFooter className="tweet-ai-confirm-dialog-footer">
           <span className="tweet-ai-confirm-footer-summary ui-num" aria-live="polite">
             {mode !== 'booth_metadata_only'
-              ? `已选 ${selectedProductRows.length}/${draftProducts.length} 项`
-              : '仅带入摊位信息'}
+              ? t('aiFooterSelectedItems', { selected: selectedProductRows.length, total: draftProducts.length })
+              : t('aiFooterBoothInfoOnly')}
             {catalogCheckboxState.checked && activeCatalogImages.length > 0
-              ? ` · 含品书原图 ${activeCatalogImages.length} 张`
+              ? t('aiFooterCatalogCount', { count: activeCatalogImages.length })
               : ''}
           </span>
           <div className="tweet-ai-confirm-dialog-footer-actions">
@@ -1244,7 +1260,7 @@ export function TweetAiConfirmModal({
               disabled={applying}
               onClick={onDiscard}
             >
-              放弃草稿
+              {t('aiDiscardDraftBtn')}
             </Button>
             <Button
               variant="secondary"
@@ -1253,7 +1269,7 @@ export function TweetAiConfirmModal({
               disabled={applying}
               onClick={() => onOpenChange(false)}
             >
-              取消
+              {t('commonCancel')}
             </Button>
             <Button
               variant="primary"

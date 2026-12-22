@@ -6,6 +6,7 @@ import { operationId } from '../lib/id.ts';
 import { INLINE_DELETE_CONFIRM_TIMEOUT_MS } from '../lib/inline-confirm.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import { useInlineConfirm } from './useInlineConfirm.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './booth-edit-form.css';
 
 export type BoothEditDraft = {
@@ -38,10 +39,10 @@ type Props = {
 };
 
 const geometryFields = [
-  { key: 'x', other: 'width', label: '距左', positive: false },
-  { key: 'y', other: 'height', label: '距上', positive: false },
-  { key: 'width', other: 'x', label: '宽度', positive: true },
-  { key: 'height', other: 'y', label: '高度', positive: true },
+  { key: 'x', other: 'width', labelKey: 'befLeft', positive: false },
+  { key: 'y', other: 'height', labelKey: 'befTop', positive: false },
+  { key: 'width', other: 'x', labelKey: 'befWidth', positive: true },
+  { key: 'height', other: 'y', labelKey: 'befHeight', positive: true },
 ] as const;
 const decimalInput = /^\d*(?:\.\d?)?$/u;
 const sliderKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
@@ -54,6 +55,7 @@ export function displayBoothPercent(value: string): string {
 
 export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', disabled, error, confirmDelete, canCopy, boothLabel, prefixSuggestions = [],
   formRef, prefixRef, onChange, onCopy, onRotate, onAskDelete, onCancelDelete, onDelete, onKeyDown }: Props) {
+  const { t } = useTasksMessages();
   const id = useId();
   const historyGroups = useRef(new Map<string, string>());
   const deleteButtonRef = useRef<HTMLButtonElement>(null);
@@ -85,26 +87,27 @@ export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', di
     onChange({ ...draft, percentages: { ...draft.percentages, [key]: value } }, groupFor(historyField));
   }
 
-  return <form className="booth-edit-form" aria-label={mode === 'create' ? '添加摊位' : '修改摊位'} ref={formRef} tabIndex={-1}
+  return <form className="booth-edit-form" aria-label={t(mode === 'create' ? 'befAddBooth' : 'befEditBooth')} ref={formRef} tabIndex={-1}
     onSubmit={event => event.preventDefault()} onKeyDown={onKeyDown}>
     <div className="map-editor-fields">
-      <label>摊位编号前缀<input ref={prefixRef} required maxLength={80} list={`${id}-prefixes`} disabled={disabled} value={draft.prefix}
+      <label>{t('befPrefixLabel')}<input ref={prefixRef} required maxLength={80} list={`${id}-prefixes`} disabled={disabled} value={draft.prefix}
         onChange={event => onChange({ ...draft, prefix: event.currentTarget.value }, groupFor('prefix'))}
         onBlur={() => endGroup('prefix')} /></label>
       <datalist id={`${id}-prefixes`}>{prefixSuggestions.map(prefix => <option key={prefix} value={prefix} />)}</datalist>
-      <label>摊位编号数字<input type="number" inputMode="numeric" required min={0} step={1} max={Number.MAX_SAFE_INTEGER}
+      <label>{t('befNumberLabel')}<input type="number" inputMode="numeric" required min={0} step={1} max={Number.MAX_SAFE_INTEGER}
         disabled={disabled} value={draft.number} onChange={event => onChange({ ...draft, number: event.currentTarget.value }, groupFor('number'))}
         onBlur={() => endGroup('number')} /></label>
       <div className="booth-edit-shape map-editor-wide">
-        <span>格子类型</span>
+        <span>{t('befCellTypeLabel')}</span>
         <SplitTypePicker splitNumbering={splitNumbering} value={draft.shape} disabled={disabled} onChange={shape => {
           if (shape) onChange({ ...draft, shape });
         }} />
       </div>
     </div>
     <fieldset className="booth-edit-geometry" disabled={disabled}>
-      <legend title="以地图画布的宽度和高度为 100%，与当前缩放无关">位置与尺寸（%）</legend>
-      {geometryFields.map(({ key, other, label, positive }) => {
+      <legend title={t('befPosSizeTitle')}>{t('befPosSizeLabel')}</legend>
+      {geometryFields.map(({ key, other, labelKey, positive }) => {
+        const label = t(labelKey);
         const opposite = Number(draft.percentages[other]);
         const available = Number.isFinite(opposite) ? Math.max(0, Math.min(100, 100 - opposite)) : 100;
         const display = displayBoothPercent(draft.percentages[key]);
@@ -118,7 +121,7 @@ export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', di
               const next = event.currentTarget.value.normalize('NFKC').replace(',', '.');
               if (decimalInput.test(next)) changeGeometry(key, next, key);
             }} />
-          <input aria-label={`${label}滑杆（%）`} type="range" min={0} max={100} step={.1} value={thumb}
+          <input aria-label={t('befSliderAria', { label })} type="range" min={0} max={100} step={.1} value={thumb}
             onChange={event => {
               const minimum = positive ? Math.min(.1, available) : 0;
               const requested = Number(event.currentTarget.value);
@@ -135,16 +138,16 @@ export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', di
     </fieldset>
     {error && <p className="environment-error" role="alert">{error}</p>}
     <div className="booth-edit-actions">
-      <button type="button" className="text-button booth-edit-copy" disabled={disabled || !canCopy} onClick={onCopy}><Copy size={15} />就近复制格子</button>
-      {onRotate && <button type="button" className="booth-edit-rotate" aria-label="顺时针旋转 90°" title="顺时针旋转 90°"
+      <button type="button" className="text-button booth-edit-copy" disabled={disabled || !canCopy} onClick={onCopy}><Copy size={15} />{t('befDuplicateCell')}</button>
+      {onRotate && <button type="button" className="booth-edit-rotate" aria-label={t('befRotate90')} title={t('befRotate90')}
         disabled={disabled || Boolean(error)} onClick={onRotate}><RotateCw size={16} aria-hidden="true" /></button>}
       <button
         ref={deleteButtonRef}
         type="button"
         className={deleteConfirm.armed ? 'booth-edit-delete booth-edit-delete-confirm-button' : 'booth-edit-delete'}
         data-confirm-delete={deleteConfirm.armed ? 'true' : undefined}
-        aria-label={deleteConfirm.armed ? '确认删除' : '删除摊位'}
-        title={deleteConfirm.armed ? `再次点击从当前地图移除 ${boothLabel ?? '这个摊位'}` : '删除摊位'}
+        aria-label={t(deleteConfirm.armed ? 'commonConfirmDelete' : 'befDeleteBooth')}
+        title={deleteConfirm.armed ? t('befDeleteBoothArmedTitle', { label: boothLabel ?? t('befThisBooth') }) : t('befDeleteBooth')}
         disabled={disabled}
         onBlur={deleteConfirm.disarm}
         onKeyDown={event => {
@@ -157,7 +160,7 @@ export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', di
         onClick={deleteConfirm.press}
       >
         <Trash2 size={15} aria-hidden="true" />
-        {deleteConfirm.armed && <span>确认删除</span>}
+        {deleteConfirm.armed && <span>{t('commonConfirmDelete')}</span>}
       </button>
     </div>
   </form>;

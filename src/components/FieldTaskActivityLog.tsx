@@ -14,6 +14,7 @@ import {
   groupBatchActivityEntries, groupEntriesByJstDate, summarizeEntryTasks,
   type ActivityCategory, type ActivityTimelineItem, type TaskMetaBadgeKey,
 } from '../lib/field-task-activity-log-view.ts';
+import { tasksActivityFilterLabel, useTasksMessages } from '../i18n/tasks.ts';
 import './field-task-activity-log.css';
 
 const TaskManualCheckpoints = lazy(() => import('./TaskManualCheckpoints.tsx'));
@@ -49,7 +50,8 @@ function categoryIcon(category: ActivityCategory, kind: TaskActivityKind): Lucid
 }
 
 function TaskActivityTaskRow({ task, actionBadge, onTask }: { task: TaskActivitySubject; actionBadge?: string; onTask?: (taskId: string) => void }) {
-  const title = task.taskLabel?.trim() || '任务';
+  const { t } = useTasksMessages();
+  const title = task.taskLabel?.trim() || t('falTaskFallback');
   const taskId = task.taskId;
   const location = formatTaskLocation(task);
   const result = getTaskResultTone(task.resultStatus);
@@ -70,7 +72,7 @@ function TaskActivityTaskRow({ task, actionBadge, onTask }: { task: TaskActivity
         <MapPin size={12} aria-hidden="true" />
         <span className="fal-loc-from">{location.from}</span>
         <ArrowRight size={12} aria-hidden="true" className="fal-loc-arrow" />
-        <span className="fal-sr-only">调整至</span>
+        <span className="fal-sr-only">{t('falMovedToPrefix')}</span>
         <span className="fal-loc-to">{location.to}</span>
       </span> : location.display && <span className="fal-loc">
         <MapPin size={12} aria-hidden="true" />
@@ -85,12 +87,13 @@ function TaskActivityTaskRow({ task, actionBadge, onTask }: { task: TaskActivity
     </div>}
     {purchaseAudit && <p className="fal-audit" data-tone={purchaseAudit.tone}>
       <AuditIcon size={13} aria-hidden="true" className="fal-audit-icon" />
-      <span className="fal-audit-text"><span className="fal-sr-only">购买记录处置：</span>{purchaseAudit.label}</span>
+      <span className="fal-audit-text"><span className="fal-sr-only">{t('falPurchaseDisposalPrefix')}</span>{purchaseAudit.label}</span>
     </p>}
   </li>;
 }
 
 function TaskActivityTimelineEntry({ entry, onTask }: { entry: TaskActivityEntry; onTask?: (taskId: string) => void }) {
+  const { t } = useTasksMessages();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   const classification = classifyActivityEntry(entry);
@@ -126,26 +129,27 @@ function TaskActivityTimelineEntry({ entry, onTask }: { entry: TaskActivityEntry
       {summary.isCollapsible && <button type="button" className="fal-toggle" aria-expanded={expanded} aria-controls={listId}
         onClick={() => setExpanded(value => !value)}>
         {expanded
-          ? <><ChevronUp size={14} aria-hidden="true" />收起明细</>
-          : <><ChevronDown size={14} aria-hidden="true" />展开其余 {summary.hiddenLoadedCount} 项（共 {entry.tasks.length} 项）</>}
+          ? <><ChevronUp size={14} aria-hidden="true" />{t('falCollapseDetails')}</>
+          : <><ChevronDown size={14} aria-hidden="true" />{t('falExpandRestDetails', { rest: summary.hiddenLoadedCount, total: entry.tasks.length })}</>}
       </button>}
       {summary.unloadedCount > 0 && <p className="fal-batch-more">
-        <Layers size={13} aria-hidden="true" />另有 {summary.unloadedCount} 项未展开明细
+        <Layers size={13} aria-hidden="true" />{t('falMoreUnexpanded', { count: summary.unloadedCount })}
       </p>}
     </div>
   </li>;
 }
 
 function TaskActivityBatchEntry({ batch, onTask }: { batch: Extract<ActivityTimelineItem, { kind: 'batch' }>; onTask?: (taskId: string) => void }) {
+  const { t } = useTasksMessages();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   const time = formatJstTimeParts(batch.occurredAt);
   const summary = summarizeEntryTasks({ tasks: batch.tasks, taskCount: batch.totalTaskCount }, expanded, 2, 2);
   const parts: string[] = [];
-  if (batch.addedCount > 0) parts.push(`新增 ${batch.addedCount}`);
-  if (batch.updatedCount > 0) parts.push(`更新 ${batch.updatedCount}`);
-  if (batch.removedCount > 0) parts.push(`移除 ${batch.removedCount}`);
-  const summaryText = parts.length ? parts.join(' · ') : `共 ${batch.totalTaskCount} 项`;
+  if (batch.addedCount > 0) parts.push(t('falBatchAdded', { count: batch.addedCount }));
+  if (batch.updatedCount > 0) parts.push(t('falBatchUpdated', { count: batch.updatedCount }));
+  if (batch.removedCount > 0) parts.push(t('falBatchRemoved', { count: batch.removedCount }));
+  const summaryText = parts.length ? parts.join(' · ') : t('falBatchTotal', { count: batch.totalTaskCount });
   const hasRemoval = batch.removedCount > 0;
   const pureRemoval = hasRemoval && batch.addedCount === 0 && batch.updatedCount === 0;
   const tone = pureRemoval ? 'danger' : hasRemoval ? 'warn' : 'accent';
@@ -159,25 +163,25 @@ function TaskActivityBatchEntry({ batch, onTask }: { batch: Extract<ActivityTime
         <span className="fal-avatar" aria-hidden="true">{getActorInitial(batch.actorName)}</span>
         <p className="fal-who">
           <strong className="fal-actor">{batch.actorName}</strong>
-          <span className="fal-action">{pureRemoval ? `批量删除任务（${summaryText}）` : `批量导入／变更（${summaryText}）`}</span>
+          <span className="fal-action">{t(pureRemoval ? 'falBatchDeleteAction' : 'falBatchImportAction', { summary: summaryText })}</span>
         </p>
         <span className="fal-badge" data-tone={tone}>
-          {pureRemoval ? <Trash2 size={12} aria-hidden="true" /> : <Layers size={12} aria-hidden="true" />}批量 {batch.totalTaskCount} 项
+          {pureRemoval ? <Trash2 size={12} aria-hidden="true" /> : <Layers size={12} aria-hidden="true" />}{t('falBatchBadge', { count: batch.totalTaskCount })}
         </span>
       </div>
       {summary.visibleTasks.length > 0 && <ul id={listId} className="fal-tasks">
         {summary.visibleTasks.map((task, index) =>
-          <TaskActivityTaskRow key={`${task.taskId ?? task.taskLabel ?? '任务'}:${index}`} task={task}
+          <TaskActivityTaskRow key={`${task.taskId ?? task.taskLabel ?? 'task'}:${index}`} task={task}
             actionBadge={task.actionLabel} onTask={onTask} />)}
       </ul>}
       {summary.isCollapsible && <button type="button" className="fal-toggle" aria-expanded={expanded} aria-controls={listId}
         onClick={() => setExpanded(value => !value)}>
         {expanded
-          ? <><ChevronUp size={14} aria-hidden="true" />收起批量明细</>
-          : <><ChevronDown size={14} aria-hidden="true" />展开其余 {summary.hiddenLoadedCount} 项明细（共 {batch.tasks.length} 项）</>}
+          ? <><ChevronUp size={14} aria-hidden="true" />{t('falCollapseBatchDetails')}</>
+          : <><ChevronDown size={14} aria-hidden="true" />{t('falExpandRestBatchDetails', { rest: summary.hiddenLoadedCount, total: batch.tasks.length })}</>}
       </button>}
       {summary.unloadedCount > 0 && <p className="fal-batch-more">
-        <Layers size={13} aria-hidden="true" />另有 {summary.unloadedCount} 项未展开明细
+        <Layers size={13} aria-hidden="true" />{t('falMoreUnexpanded', { count: summary.unloadedCount })}
       </p>}
     </div>
   </li>;
@@ -216,6 +220,9 @@ export default function FieldTaskActivityLog(props: Props) {
 function TaskActivityLogContent({
   assignmentEnabled = true, client, userId, teamId, eventId, eventDay, taskId, refreshKey, onTask, canManage,
 }: Props) {
+  const { locale, t } = useTasksMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [activeTab, setActiveTab] = useState<ActivityLogTab>('stream');
   const [kind, setKind] = useState<TaskActivityKind | null>(null);
   const [before, setBefore] = useState<string | null>(null);
@@ -263,7 +270,7 @@ function TaskActivityLogContent({
         setNextBefore(page.nextBefore);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '操作记录暂时无法读取。');
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : tRef.current('falLoadError'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -302,30 +309,31 @@ function TaskActivityLogContent({
 
   const streamContent = <>
     <div className="fal-toolbar">
-      <div className="fal-filters" role="group" aria-label="事件类型筛选">
+      <div className="fal-filters" role="group" aria-label={t('falFilterTypeAria')}>
         {activityFilterOptions.filter(option => assignmentEnabled || option.value !== 'assignment').map(option => {
           const active = option.value === kind;
+          const label = locale === 'zh-CN' ? option.label : tasksActivityFilterLabel(option.value ?? 'all', locale);
           return <button key={option.value ?? 'all'} type="button" className="fal-pill" aria-pressed={active}
-            onClick={() => { if (!active) reset(option.value); }}>{option.label}</button>;
+            onClick={() => { if (!active) reset(option.value); }}>{label}</button>;
         })}
       </div>
       <button type="button" className="fal-refresh" onClick={() => reset(kind)} disabled={loading}
-        data-loading={loading || undefined} aria-label="刷新操作记录">
-        <RotateCw size={15} aria-hidden="true" className="fal-refresh-icon" /><span>刷新</span>
+        data-loading={loading || undefined} aria-label={t('falRefreshAria')}>
+        <RotateCw size={15} aria-hidden="true" className="fal-refresh-icon" /><span>{t('commonRefresh')}</span>
       </button>
     </div>
 
     <div className="fal-status">
-      <span className="fal-chip" data-tone="neutral"><Clock3 size={12} aria-hidden="true" />日本时间 (JST)</span>
+      <span className="fal-chip" data-tone="neutral"><Clock3 size={12} aria-hidden="true" />{t('falTimezoneJst')}</span>
       {eventDay && <span className="fal-chip" data-tone="neutral">
-        <CalendarDays size={12} aria-hidden="true" /><span className="fal-chip-text">{eventDay} 的任务</span>
+        <CalendarDays size={12} aria-hidden="true" /><span className="fal-chip-text">{eventDay} {t('falSubjectTaskSuffix')}</span>
       </span>}
       {kind && <button type="button" className="fal-chip fal-chip-button" data-tone="accent" onClick={() => reset(null)}
-        aria-label={`清除筛选：${taskActivityFilters[kind]}`}>
-        <ListFilter size={12} aria-hidden="true" /><span className="fal-chip-text">{taskActivityFilters[kind]}</span>
+        aria-label={t('falClearFilterAria', { label: locale === 'zh-CN' ? taskActivityFilters[kind] : tasksActivityFilterLabel(kind, locale) })}>
+        <ListFilter size={12} aria-hidden="true" /><span className="fal-chip-text">{locale === 'zh-CN' ? taskActivityFilters[kind] : tasksActivityFilterLabel(kind, locale)}</span>
         <X size={12} aria-hidden="true" />
       </button>}
-      {entries.length > 0 && <span className="fal-count">{formatLoadedCount(entries.length, Boolean(nextBefore))}</span>}
+      {entries.length > 0 && <span className="fal-count">{locale === 'zh-CN' ? formatLoadedCount(entries.length, Boolean(nextBefore)) : t(nextBefore ? 'falLoadedCountMore' : 'falLoadedCountExact', { count: entries.length })}</span>}
     </div>
 
     {groups.length > 0 && <div className="fal-timeline">
@@ -335,7 +343,7 @@ function TaskActivityLogContent({
           <div className="fal-day-head">
             <CalendarDays size={14} aria-hidden="true" className="fal-day-icon" />
             <span id={labelId} className="fal-day-label">{group.dateLabel}</span>
-            <span className="fal-day-count">{group.entries.length} 条</span>
+            <span className="fal-day-count">{group.entries.length} {t('falEntriesCountUnit')}</span>
           </div>
           <ol className="fal-entries">
             {groupBatchActivityEntries(group.entries).map(item =>
@@ -349,46 +357,46 @@ function TaskActivityLogContent({
 
     {loading && entries.length === 0 && <div className="fal-initial">
       <p role="status" className="fal-loading">
-        <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />正在读取操作记录…
+        <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />{t('falLoadingLogs')}
       </p>
       <TaskActivitySkeleton />
     </div>}
     {loading && entries.length > 0 && <p role="status" className="fal-loading fal-paging">
-      <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />正在读取操作记录…
+      <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />{t('falLoadingLogs')}
     </p>}
 
     {error && <div className="fal-error" role="alert">
       <AlertCircle size={16} aria-hidden="true" className="fal-error-icon" />
       <p className="fal-error-text">{error}</p>
       <button type="button" className="fal-retry" onClick={() => setRefresh(value => value + 1)}>
-        <RotateCw size={13} aria-hidden="true" />重试
+        <RotateCw size={13} aria-hidden="true" />{t('commonRetry')}
       </button>
     </div>}
 
     {!loading && !error && entries.length === 0 && <div className="fal-empty">
       <span className="fal-empty-icon" aria-hidden="true">{kind ? <SearchX size={20} /> : <Inbox size={20} />}</span>
-      <p className="fal-empty-text">{taskId && nextBefore ? '当前页没有这项任务的操作。' : '暂无符合条件的操作记录。'}</p>
-      {kind !== null && <button type="button" className="fal-ghost" onClick={() => reset(null)}>查看全部事件</button>}
+      <p className="fal-empty-text">{taskId && nextBefore ? t('falNoLogsForTask') : t('falNoMatchingLogs')}</p>
+      {kind !== null && <button type="button" className="fal-ghost" onClick={() => reset(null)}>{t('falViewAllEvents')}</button>}
     </div>}
 
     {!loading && !error && nextBefore && <button type="button" className="fal-more" onClick={() => setBefore(nextBefore)}>
-      查看更多<ChevronDown size={15} aria-hidden="true" />
+      {t('falLoadMore')}<ChevronDown size={15} aria-hidden="true" />
     </button>}
   </>;
 
-  return <section className="field-activity-log" aria-label="任务操作记录" aria-busy={effectiveTab === 'stream' ? loading : undefined}>
-    {showSubTabs && <div className="fal-subtabs" role="tablist" aria-label="操作日志视图">
+  return <section className="field-activity-log" aria-label={t('falRegionAria')} aria-busy={effectiveTab === 'stream' ? loading : undefined}>
+    {showSubTabs && <div className="fal-subtabs" role="tablist" aria-label={t('falViewTabsAria')}>
       <button ref={streamTabRef} id={streamTabId} type="button" role="tab" className="fal-subtab"
         aria-selected={effectiveTab === 'stream'} aria-controls={streamPanelId}
         tabIndex={effectiveTab === 'stream' ? 0 : -1}
         onClick={() => setActiveTab('stream')} onKeyDown={event => handleSubTabKeyDown(event, 'stream')}>
-        <Clock3 size={14} aria-hidden="true" /><span>变更流水</span>
+        <Clock3 size={14} aria-hidden="true" /><span>{t('falTabTimeline')}</span>
       </button>
       <button ref={checkpointsTabRef} id={checkpointsTabId} type="button" role="tab" className="fal-subtab"
         aria-selected={effectiveTab === 'checkpoints'} aria-controls={checkpointsPanelId}
         tabIndex={effectiveTab === 'checkpoints' ? 0 : -1}
         onClick={() => setActiveTab('checkpoints')} onKeyDown={event => handleSubTabKeyDown(event, 'checkpoints')}>
-        <Bookmark size={14} aria-hidden="true" /><span>手动检查点</span>
+        <Bookmark size={14} aria-hidden="true" /><span>{t('falTabCheckpoints')}</span>
       </button>
     </div>}
 
@@ -400,7 +408,7 @@ function TaskActivityLogContent({
       {effectiveTab === 'checkpoints' && <div id={checkpointsPanelId} role="tabpanel" aria-labelledby={checkpointsTabId} className="fal-tabpanel">
         <Suspense fallback={<div className="fal-initial">
           <p role="status" className="fal-loading">
-            <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />正在载入手动检查点…
+            <LoaderCircle size={14} aria-hidden="true" className="fal-spinner" />{t('falLoadingCheckpoints')}
           </p>
         </div>}>
           <TaskManualCheckpoints client={client} userId={userId} teamId={teamId} eventId={eventId}

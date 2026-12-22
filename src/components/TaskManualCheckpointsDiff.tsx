@@ -4,11 +4,13 @@ import {
 } from 'lucide-react';
 import { formatJstTimeParts } from '../lib/field-task-activity-log-view.ts';
 import {
-  RESULT_STATUS_LABELS, buildCheckpointExportFilename, collectCheckpointDays, diffCheckpointAgainstCurrent, filterCheckpointDiffByDay,
+  buildCheckpointExportFilename, collectCheckpointDays, diffCheckpointAgainstCurrent, filterCheckpointDiffByDay,
   formatCheckpointLocation, formatCheckpointPrice, formatCheckpointTaskTitle, serializeTaskCheckpoint,
   type CheckpointDiffResult, type CheckpointFieldDelta, type CheckpointTaskDelta, type CheckpointTaskSnapshot,
   type TaskManualCheckpoint,
 } from '../lib/task-manual-checkpoints.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
+import { getTasksTranslator, tasksCheckpointResultLabel, useTasksMessages } from '../i18n/tasks.ts';
 
 type ChangeCategory = 'added' | 'removed' | 'changed' | 'purchaseProgress';
 type DiffFilter = 'all' | ChangeCategory;
@@ -16,11 +18,11 @@ type DiffItem = { task: CheckpointTaskSnapshot; delta?: CheckpointTaskDelta };
 
 const categoryOrder: readonly ChangeCategory[] = ['added', 'removed', 'changed', 'purchaseProgress'];
 
-const categoryMeta: Record<ChangeCategory, { label: string; tone: string; icon: LucideIcon }> = {
-  added: { label: '新增任务', tone: 'ok', icon: Plus },
-  removed: { label: '删除任务', tone: 'danger', icon: Trash2 },
-  changed: { label: '摊位／数量／价格', tone: 'warn', icon: ClipboardPen },
-  purchaseProgress: { label: '实购进展', tone: 'info', icon: ShoppingBag },
+const categoryMeta: Record<ChangeCategory, { labelKey: 'cpDiffCatAdded' | 'cpDiffCatRemoved' | 'cpDiffCatChanged' | 'cpDiffCatPurchase'; tone: string; icon: LucideIcon }> = {
+  added: { labelKey: 'cpDiffCatAdded', tone: 'ok', icon: Plus },
+  removed: { labelKey: 'cpDiffCatRemoved', tone: 'danger', icon: Trash2 },
+  changed: { labelKey: 'cpDiffCatChanged', tone: 'warn', icon: ClipboardPen },
+  purchaseProgress: { labelKey: 'cpDiffCatPurchase', tone: 'info', icon: ShoppingBag },
 };
 
 /** Cards rendered per category before the reader asks for more. */
@@ -41,54 +43,57 @@ function countUnchangedOnDay(diff: CheckpointDiffResult, currentTasks: readonly 
   return currentTasks.filter(task => task.eventDay === day && !touched.has(task.taskId)).length;
 }
 
-function taskFacts(task: CheckpointTaskSnapshot): { label: string; value: string }[] {
+function taskFacts(task: CheckpointTaskSnapshot, locale: SupportedLocale): { label: string; value: string }[] {
+  const t = getTasksTranslator(locale);
   const facts: { label: string; value: string }[] = [];
   if (task.itemName.trim()) {
     facts.push(
-      { label: '需求数量', value: `${task.quantityRequested} ${task.unitLabel}` },
-      { label: '参考单价', value: formatCheckpointPrice(task.referenceUnitPriceMinor) },
+      { label: t('commonQuantityRequested'), value: `${task.quantityRequested} ${task.unitLabel}` },
+      { label: t('commonReferenceUnitPrice'), value: formatCheckpointPrice(task.referenceUnitPriceMinor) },
     );
   }
-  if (task.maxUnitPriceMinor !== null) facts.push({ label: '最高单价', value: formatCheckpointPrice(task.maxUnitPriceMinor) });
+  if (task.maxUnitPriceMinor !== null) facts.push({ label: t('cpDiffMaxPriceLabel'), value: formatCheckpointPrice(task.maxUnitPriceMinor) });
   if (task.resultStatus !== 'not_recorded') {
     const quantity = task.purchasedQuantity === null ? '' : ` · ${task.purchasedQuantity} ${task.unitLabel}`;
-    facts.push({ label: '购买结果', value: `${RESULT_STATUS_LABELS[task.resultStatus]}${quantity}` });
+    facts.push({ label: t('cpDiffPurchaseResultLabel'), value: `${tasksCheckpointResultLabel(task.resultStatus, locale)}${quantity}` });
   }
   return facts;
 }
 
 function FieldDeltaRow({ delta }: { delta: CheckpointFieldDelta }) {
+  const { t } = useTasksMessages();
   return <li className="fcp-delta">
     <span className="fcp-delta-label">{delta.label}</span>
     <span className="fcp-delta-values">
-      <span className="fal-sr-only">由</span>
+      <span className="fal-sr-only">{t('cpDiffFrom')}</span>
       <del className="fcp-old" data-empty={delta.beforeRaw === null || undefined}>{delta.beforeText}</del>
       <ArrowRight size={13} aria-hidden="true" className="fcp-delta-arrow" />
-      <span className="fal-sr-only">变为</span>
+      <span className="fal-sr-only">{t('cpDiffTo')}</span>
       <ins className="fcp-new" data-empty={delta.afterRaw === null || undefined}>{delta.afterText}</ins>
     </span>
   </li>;
 }
 
 function DiffCard({ category, item, onTask }: { category: ChangeCategory; item: DiffItem; onTask?: (taskId: string) => void }) {
+  const { locale, t } = useTasksMessages();
   const titleId = useId();
   const { task, delta } = item;
   const { tone } = categoryMeta[category];
   const where = formatCheckpointLocation({ eventDay: task.eventDay, hallName: task.hallName, boothCode: '' });
-  const facts = delta ? [] : taskFacts(task);
+  const facts = delta ? [] : taskFacts(task, locale);
   return <li className="fcp-diff" data-tone={tone}>
     <div className="fcp-diff-head">
-      <span className="fcp-booth" data-empty={!task.boothCode || undefined}>{task.boothCode || '未指定摊位'}</span>
+      <span className="fcp-booth" data-empty={!task.boothCode || undefined}>{task.boothCode || t('cpDiffUnspecifiedBooth')}</span>
       {where && <span className="fcp-where">{where}</span>}
       {delta?.hasBothSpecAndPurchaseChanges && <span className="fcp-tag fcp-cross" data-tone={category === 'changed' ? 'info' : 'warn'}>
-        {category === 'changed' ? '同时含实购进展' : '同时含规格变更'}
+        {t(category === 'changed' ? 'cpDiffAlsoHasPurchase' : 'cpDiffAlsoHasSpec')}
       </span>}
     </div>
     <div className="fcp-diff-body">
       <p id={titleId} className="fcp-diff-title">{formatCheckpointTaskTitle(task)}</p>
       {(task.boothName || task.customerName) && <p className="fcp-diff-sub">
         {task.boothName && <span>{task.boothName}</span>}
-        {task.customerName && <span><span className="fcp-diff-sub-label">客户</span>{task.customerName}</span>}
+        {task.customerName && <span><span className="fcp-diff-sub-label">{t('cpDiffCustomerPrefix')}</span>{task.customerName}</span>}
       </p>}
     </div>
     {facts.length > 0 && <dl className="fcp-facts">
@@ -99,27 +104,28 @@ function DiffCard({ category, item, onTask }: { category: ChangeCategory; item: 
     </ul>}
     {onTask && category !== 'removed' && <button type="button" className="fcp-open" aria-describedby={titleId}
       onClick={() => onTask(task.taskId)}>
-      查看任务<ArrowUpRight size={13} aria-hidden="true" />
+      {t('cpDiffViewTaskBtn')}<ArrowUpRight size={13} aria-hidden="true" />
     </button>}
   </li>;
 }
 
 function DiffSection({ category, items, onTask }: { category: ChangeCategory; items: readonly DiffItem[]; onTask?: (taskId: string) => void }) {
+  const { t } = useTasksMessages();
   const [limit, setLimit] = useState(SECTION_PAGE);
   const headingId = useId();
-  const { label, tone, icon: Icon } = categoryMeta[category];
+  const { labelKey, tone, icon: Icon } = categoryMeta[category];
   const hidden = items.length - limit;
   return <div className="fcp-section" role="group" aria-labelledby={headingId}>
     <p className="fcp-section-head" data-tone={tone}>
       <Icon size={14} aria-hidden="true" className="fcp-section-icon" />
-      <span id={headingId} className="fcp-section-label">{label}</span>
-      <span className="fcp-section-count">{`${items.length} 项`}</span>
+      <span id={headingId} className="fcp-section-label">{t(labelKey)}</span>
+      <span className="fcp-section-count">{t('recCountItems', { items: items.length })}</span>
     </p>
     <ul className="fcp-diffs">
       {items.slice(0, limit).map(item => <DiffCard key={item.task.taskId} category={category} item={item} onTask={onTask} />)}
     </ul>
     {hidden > 0 && <button type="button" className="fal-more" onClick={() => setLimit(value => value + SECTION_PAGE)}>
-      {`继续显示（其余 ${hidden} 项）`}<ChevronDown size={15} aria-hidden="true" />
+      {t('cpDiffShowMore', { count: hidden })}<ChevronDown size={15} aria-hidden="true" />
     </button>}
   </div>;
 }
@@ -133,6 +139,7 @@ export type TaskManualCheckpointsDiffProps = {
 };
 
 export default function TaskManualCheckpointsDiff({ baseline, currentTasks, currentReadAt, eventDay, onTask }: TaskManualCheckpointsDiffProps) {
+  const { t } = useTasksMessages();
   const [filter, setFilter] = useState<DiffFilter>('all');
   const [requestedDay, setRequestedDay] = useState<string | null>(eventDay ?? null);
   const fullDiff = useMemo(() => diffCheckpointAgainstCurrent(baseline.tasks, currentTasks), [baseline, currentTasks]);
@@ -154,47 +161,47 @@ export default function TaskManualCheckpointsDiff({ baseline, currentTasks, curr
   return <div className="fcp-compare">
     <div className="fcp-versus">
       <div className="fcp-point">
-        <span className="fcp-point-label">检查点</span>
+        <span className="fcp-point-label">{t('cpDiffBaselineHeading')}</span>
         <time className="fcp-point-value" dateTime={baseline.createdAt} title={baselineTime.fullText}>
           {`${baselineTime.dateKey} ${baselineTime.timeText.slice(0, 5)}`}
         </time>
-        <span className="fcp-point-count">{`${fullDiff.summary.baselineCount} 项任务`}</span>
+        <span className="fcp-point-count">{t('cpDiffTaskCount', { count: fullDiff.summary.baselineCount })}</span>
       </div>
       <ArrowRight size={16} aria-hidden="true" className="fcp-versus-arrow" />
       <div className="fcp-point" data-live="">
-        <span className="fcp-point-label">当前活动任务</span>
-        <span className="fcp-point-value">{readTime ? `读取于 ${readTime.timeText}` : '最近一次读取'}</span>
-        <span className="fcp-point-count">{`${fullDiff.summary.currentCount} 项任务`}</span>
+        <span className="fcp-point-label">{t('cpDiffCurrentHeading')}</span>
+        <span className="fcp-point-value">{readTime ? t('cpDiffReadAt', { time: readTime.timeText }) : t('cpDiffLastRead')}</span>
+        <span className="fcp-point-count">{t('cpDiffTaskCount', { count: fullDiff.summary.currentCount })}</span>
       </div>
     </div>
 
-    {days.length > 0 && <div className="fcp-days" role="group" aria-label="按活动日筛选">
-      <button type="button" className="fal-pill" aria-pressed={day === null} onClick={() => setRequestedDay(null)}>全部日期</button>
+    {days.length > 0 && <div className="fcp-days" role="group" aria-label={t('cpDiffFilterByDayAria')}>
+      <button type="button" className="fal-pill" aria-pressed={day === null} onClick={() => setRequestedDay(null)}>{t('tmFiltAllDays')}</button>
       {days.map(value => <button key={value} type="button" className="fal-pill" aria-pressed={day === value}
         onClick={() => setRequestedDay(value)}>{value}</button>)}
     </div>}
 
     <div className="fcp-summary">
-      <div className="fcp-stats" role="group" aria-label="按变动类型筛选">
+      <div className="fcp-stats" role="group" aria-label={t('cpDiffFilterByCatAria')}>
         <button type="button" className="fcp-stat" data-tone="accent" data-all="" data-zero={total === 0 || undefined}
           aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
           <Layers size={14} aria-hidden="true" className="fcp-stat-icon" />
-          <span className="fcp-stat-label">全部变动</span>
+          <span className="fcp-stat-label">{t('cpDiffAllChanges')}</span>
           <span className="fcp-stat-count">{total}</span>
         </button>
         {categoryOrder.map(category => {
-          const { label, tone, icon: Icon } = categoryMeta[category];
+          const { labelKey, tone, icon: Icon } = categoryMeta[category];
           const count = diff[category].length;
           return <button key={category} type="button" className="fcp-stat" data-tone={tone} data-zero={count === 0 || undefined}
             aria-pressed={filter === category} onClick={() => setFilter(category)}>
             <Icon size={14} aria-hidden="true" className="fcp-stat-icon" />
-            <span className="fcp-stat-label">{label}</span>
+            <span className="fcp-stat-label">{t(labelKey)}</span>
             <span className="fcp-stat-count">{count}</span>
           </button>;
         })}
       </div>
       <span className="fcp-tag fcp-unchanged" data-tone="muted">
-        <Check size={12} aria-hidden="true" />{`未变化 ${unchangedCount} 项`}
+        <Check size={12} aria-hidden="true" />{t('cpDiffUnchangedCount', { count: unchangedCount })}
       </span>
     </div>
 
@@ -202,28 +209,29 @@ export default function TaskManualCheckpointsDiff({ baseline, currentTasks, curr
 
     {eventTotal === 0 && <div className="fcp-same" data-tone="ok">
       <span className="fcp-same-icon" aria-hidden="true"><Check size={20} /></span>
-      <p className="fcp-same-title">当前活动任务与该检查点完全一致</p>
-      <p className="fcp-same-text">比对范围为日期、会场、展厅、摊位、客户、商品、数量与单位、价格、优先级与购买进展，不含任务备注。</p>
+      <p className="fcp-same-title">{t('cpDiffIdenticalTitle')}</p>
+      <p className="fcp-same-text">{t('cpDiffIdenticalScope')}</p>
     </div>}
     {eventTotal > 0 && total === 0 && <div className="fcp-same" data-tone="ok">
       <span className="fcp-same-icon" aria-hidden="true"><Check size={20} /></span>
-      <p className="fcp-same-title">{`${day} 的任务与该检查点一致`}</p>
-      <p className="fcp-same-text">{`其他日期或未定日期共有 ${eventTotal} 项变动。`}</p>
-      <button type="button" className="fal-ghost" onClick={() => setRequestedDay(null)}>查看全部日期</button>
+      <p className="fcp-same-title">{t('cpDiffDayIdenticalTitle', { day: day ?? '' })}</p>
+      <p className="fcp-same-text">{t('cpDiffOtherDaysChanges', { count: eventTotal })}</p>
+      <button type="button" className="fal-ghost" onClick={() => setRequestedDay(null)}>{t('cpDiffViewAllDays')}</button>
     </div>}
     {total > 0 && sections.length === 0 && <div className="fal-empty">
       <span className="fal-empty-icon" aria-hidden="true"><SearchX size={20} /></span>
-      <p className="fal-empty-text">这一类没有变动。</p>
-      <button type="button" className="fal-ghost" onClick={() => setFilter('all')}>查看全部变动</button>
+      <p className="fal-empty-text">{t('cpDiffCatEmpty')}</p>
+      <button type="button" className="fal-ghost" onClick={() => setFilter('all')}>{t('cpDiffViewAllChanges')}</button>
     </div>}
   </div>;
 }
 
 const accountIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 
-export function creatorLabel(createdBy: string, userId: string): string {
-  if (createdBy === userId) return '本人建立';
-  return !createdBy.trim() || accountIdPattern.test(createdBy) ? '其他账号建立' : `${createdBy} 建立`;
+export function creatorLabel(createdBy: string, userId: string, locale: SupportedLocale = 'zh-CN'): string {
+  const t = getTasksTranslator(locale);
+  if (createdBy === userId) return t('cpDiffCreatorSelf');
+  return !createdBy.trim() || accountIdPattern.test(createdBy) ? t('cpDiffCreatorOther') : t('cpDiffCreatorNamed', { name: createdBy });
 }
 
 export function downloadCheckpoint(checkpoint: TaskManualCheckpoint) {
@@ -249,6 +257,7 @@ export function CheckpointCard({ checkpoint, active, meta, badge, warning, onSel
   checkpoint: TaskManualCheckpoint; active: boolean; meta: string; badge?: string; warning?: string | null;
   onSelect: () => void; children: ReactNode;
 }) {
+  const { t } = useTasksMessages();
   const noteId = useId();
   const time = formatJstTimeParts(checkpoint.createdAt);
   return <li className="fcp-card" data-active={active || undefined}>
@@ -258,12 +267,12 @@ export function CheckpointCard({ checkpoint, active, meta, badge, warning, onSel
           <span className="fcp-card-clock">{time.timeText.slice(0, 5)}</span>
           <span className="fcp-card-date">{time.dateKey}</span>
         </time>
-        <span className="fal-sr-only">查看比对</span>
+        <span className="fal-sr-only">{t('cpDiffViewDiffBtn')}</span>
       </button>
-      {active && <span className="fcp-tag" data-tone="accent"><Check size={12} aria-hidden="true" />比对中</span>}
+      {active && <span className="fcp-tag" data-tone="accent"><Check size={12} aria-hidden="true" />{t('cpDiffComparingBadge')}</span>}
     </div>
     {badge && <span className="fcp-tag" data-tone="warn">{badge}</span>}
-    <p id={noteId} className="fcp-card-note" data-empty={!checkpoint.note || undefined}>{checkpoint.note || '未填写备注'}</p>
+    <p id={noteId} className="fcp-card-note" data-empty={!checkpoint.note || undefined}>{checkpoint.note || t('cpDiffNoNote')}</p>
     <p className="fcp-card-meta">{meta}</p>
     {warning && <p className="fcp-callout" data-tone="warn">
       <AlertCircle size={14} aria-hidden="true" className="fcp-callout-icon" /><span>{warning}</span>

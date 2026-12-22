@@ -13,6 +13,7 @@ import {
   type SummaryImageInput,
   type SummaryImageResult,
 } from '../lib/reconciliation-summary-image.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './reconciliation-share-sheet.css';
 
 export type ReconciliationShareSheetProps = {
@@ -31,7 +32,10 @@ function revoke(urls: readonly string[]) {
   for (const url of urls) URL.revokeObjectURL(url);
 }
 
-export function ReconciliationShareSheet({ open, onClose, variant, input, title = '购买对照总结长图' }: ReconciliationShareSheetProps) {
+export function ReconciliationShareSheet({ open, onClose, variant, input, title }: ReconciliationShareSheetProps) {
+  const { t } = useTasksMessages();
+  const resolvedTitle = title ?? t('recShareDefaultTitle');
+  const tRef = useRef(t); tRef.current = t;
   const [status, setStatus] = useState<Status>('loading');
   const [generated, setGenerated] = useState<Generated>();
   const [errorText, setErrorText] = useState('');
@@ -72,7 +76,7 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
     }, (error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof SummaryImageError && error.code === 'empty') { setStatus('empty'); return; }
-      setErrorText(error instanceof Error && error.message ? error.message : '生成失败，请重试。');
+      setErrorText(error instanceof Error && error.message ? error.message : tRef.current('recShareGenerateError'));
       setStatus('error');
     });
     return () => {
@@ -128,8 +132,8 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }, index * 300);
     });
-    setNotice(generated.result.pages.length > 1 ? `已开始下载 ${generated.result.pages.length} 张图片` : '已开始下载');
-  }, [generated]);
+    setNotice(generated.result.pages.length > 1 ? t('recShareDownloadingMulti', { count: generated.result.pages.length }) : t('recShareDownloadingSingle'));
+  }, [generated, t]);
 
   const share = useCallback(async () => {
     if (!generated || busy) return;
@@ -137,16 +141,16 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
     setNotice('');
     try {
       const outcome = await shareSummaryImageFiles(navigator, files, {
-        title: `${input.eventName} · 购买对照`,
+        title: t('recShareNativeTitle', { event: input.eventName }),
         text: summaryScopeChipsText(input.scopeChips) || input.dayLabel || undefined,
       });
-      if (outcome === 'shared') setNotice('已打开分享');
+      if (outcome === 'shared') setNotice(t('recShareOpened'));
     } catch {
-      setNotice('无法打开分享，请改用「下载 PNG」。');
+      setNotice(t('recShareFallbackDownload'));
     } finally {
       setBusy(false);
     }
-  }, [generated, busy, files, input.eventName, input.scopeChips, input.dayLabel]);
+  }, [generated, busy, files, input.eventName, input.scopeChips, input.dayLabel, t]);
 
   const onGrabberDown = (event: React.PointerEvent<HTMLElement>) => {
     if (variant !== 'mobile') return;
@@ -180,50 +184,50 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
   const chips = input.scopeChips ?? [];
 
   return <div className="rec-share" data-variant={variant} data-ui-scene={variant === 'mobile' ? 'expressive' : 'crisp'}
-    role="dialog" aria-modal="true" aria-label={title}>
+    role="dialog" aria-modal="true" aria-label={resolvedTitle}>
     <div className="rec-share__scrim" onClick={onClose} aria-hidden="true" />
     <div className="rec-share__panel" ref={panelRef}>
       {variant === 'mobile' && <span className="rec-share__grabber" aria-hidden="true"
         onPointerDown={onGrabberDown} onPointerMove={onGrabberMove} onPointerUp={onGrabberEnd} onPointerCancel={onGrabberEnd} />}
       <header className="rec-share__head">
-        <h2><ImageDown size={16} aria-hidden="true" /> {title}</h2>
-        <button type="button" className="rec-share__close" ref={closeRef} onClick={onClose} aria-label="关闭"><X size={18} /></button>
+        <h2><ImageDown size={16} aria-hidden="true" /> {resolvedTitle}</h2>
+        <button type="button" className="rec-share__close" ref={closeRef} onClick={onClose} aria-label={t('commonClose')}><X size={18} /></button>
       </header>
-      {chips.length > 0 && <ul className="rec-share__scope" aria-label="筛选范围">
+      {chips.length > 0 && <ul className="rec-share__scope" aria-label={t('recShareScopeAria')}>
         {chips.map(chip => <li key={chip.key} data-tone={chip.tone ?? 'default'}>{chip.label}</li>)}
       </ul>}
       <div className="rec-share__preview" data-state={dataState} aria-busy={status === 'loading'}>
-        {status === 'loading' && <div className="rec-share__skeleton" role="status">生成中…</div>}
-        {status === 'empty' && <div className="rec-share__empty" role="status">当前筛选下无可对照数据</div>}
+        {status === 'loading' && <div className="rec-share__skeleton" role="status">{t('recShareGenerating')}</div>}
+        {status === 'empty' && <div className="rec-share__empty" role="status">{t('recShareNoData')}</div>}
         {status === 'error' && <div className="rec-share__error" role="alert">
-          <p>{errorText || '生成失败，请重试。'}</p>
+          <p>{errorText || t('recShareGenerateError')}</p>
           <button type="button" className="rec-share__secondary" onClick={() => setAttempt(value => value + 1)}>
-            <RotateCcw size={15} /> 重试
+            <RotateCcw size={15} /> {t('commonRetry')}
           </button>
         </div>}
         {status === 'ready' && <div className="rec-share__stack">
           {mode !== 'full' && <div className="rec-share__notice" role="status">
-            {mode === 'compact' ? '数据较多，已启用紧凑模式（仅显示摊位小计与差异徽章）。'
-              : `数据较多，已启用紧凑模式并分为 ${pages.length} 张。`}
+            {mode === 'compact' ? t('recShareCompactSingle')
+              : t('recShareCompactMulti', { count: pages.length })}
           </div>}
           <button type="button" className="rec-share__paper" data-zoom={zoom}
-            aria-label={zoom === 1 ? '点按放大预览' : '点按缩小预览'} onClick={() => setZoom(value => value === 1 ? 2 : 1)}>
-            {generated?.urls.map((url, index) => <img key={url} src={url} alt={`总结长图 ${index + 1}/${pages.length}`}
+            aria-label={t(zoom === 1 ? 'recShareTapZoomIn' : 'recShareTapZoomOut')} onClick={() => setZoom(value => value === 1 ? 2 : 1)}>
+            {generated?.urls.map((url, index) => <img key={url} src={url} alt={t('recSharePageAlt', { index: index + 1, total: pages.length })}
               draggable={false} width={pages[index].logicalWidth} height={pages[index].logicalHeight} />)}
           </button>
         </div>}
       </div>
       <footer className="rec-share__actions">
         <span className="rec-share__size" aria-live="polite">
-          {first ? `${formatSummaryFileSize(totalBytes)} · ${first.pixelWidth}×${first.pixelHeight}${pages.length > 1 ? ` 等 ${pages.length} 张` : ''}`
-            : status === 'loading' ? '生成中…' : '—'}
+          {first ? `${formatSummaryFileSize(totalBytes)} · ${first.pixelWidth}×${first.pixelHeight}${pages.length > 1 ? t('recSharePagesSuffix', { count: pages.length }) : ''}`
+            : status === 'loading' ? t('recShareGenerating') : '—'}
         </span>
         {notice && <span className="rec-share__notice-inline" role="status">{notice}</span>}
         {canShare && <button type="button" className="rec-share__primary" disabled={status !== 'ready' || busy} onClick={share}>
-          <Share2 size={16} /> 分享 / 存至相册
+          <Share2 size={16} /> {t('recShareActionBtn')}
         </button>}
         <button type="button" className={canShare ? 'rec-share__secondary' : 'rec-share__primary'} disabled={status !== 'ready'} onClick={download}>
-          <Download size={16} /> 下载 PNG
+          <Download size={16} /> {t('recShareDownloadPng')}
         </button>
       </footer>
     </div>

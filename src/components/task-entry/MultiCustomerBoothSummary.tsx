@@ -1,6 +1,7 @@
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 import type { MultiCustomerBoothSummary as BoothSummaryData } from '../../lib/task-entry-multi-customer.ts';
+import { useTasksMessages } from '../../i18n/tasks.ts';
 
 export type MultiCustomerBoothSummaryProps = {
   boothCode?: string;
@@ -16,6 +17,7 @@ const yen = (minor: number) => `¥${minor.toLocaleString('ja-JP')}`;
 function CustomerChip({ customerId, label, focused, onFocusCustomer }: {
   customerId: number; label: string; focused: boolean; onFocusCustomer?: (customerId: number) => void;
 }) {
+  const { t } = useTasksMessages();
   return (
     <li>
       <button
@@ -23,7 +25,7 @@ function CustomerChip({ customerId, label, focused, onFocusCustomer }: {
         className="mc-booth-summary__chip ui-num"
         data-focused={focused ? '' : undefined}
         aria-pressed={focused}
-        title={focused ? `${label}（当前客户）` : `切换到 ${label}`}
+        title={focused ? t('teMcCurrentCustomerAria', { label }) : t('teMcSwitchToCustomerAria', { label })}
         disabled={!onFocusCustomer}
         onClick={() => onFocusCustomer?.(customerId)}
       >
@@ -42,6 +44,7 @@ export function MultiCustomerBoothSummary({
   focusedCustomerId,
   onFocusCustomer,
 }: MultiCustomerBoothSummaryProps) {
+  const { t } = useTasksMessages();
   const priorityDisplay = usePriorityDisplayStyle();
   const tier = priorityMode !== 'off' && summary.highestPriority
     ? priorityDisplay.resolveTier(summary.highestPriority, { mode: priorityMode })
@@ -50,19 +53,19 @@ export function MultiCustomerBoothSummary({
   const name = boothName?.trim() ?? '';
   const boothLabel = [code, name].filter(Boolean).join(' · ');
   const grandTotal = summary.totalOverflow
-    ? '超出显示范围'
-    : summary.knownTotalMinor === null ? '待补价' : yen(summary.knownTotalMinor);
+    ? t('teMcOverflowLong')
+    : summary.knownTotalMinor === null ? t('commonPendingPrice') : yen(summary.knownTotalMinor);
   const showPending = summary.hasPendingPrice && summary.knownTotalMinor !== null;
 
   return (
-    <section className="mc-booth-summary" aria-label="跑摊现场汇总预览">
+    <section className="mc-booth-summary" aria-label={t('teMcSummaryTitle')}>
       <header className="mc-booth-summary__head">
-        <h3 className="mc-booth-summary__title">跑摊现场汇总预览</h3>
+        <h3 className="mc-booth-summary__title">{t('teMcSummaryTitle')}</h3>
         <span className="mc-booth-summary__head-meta">
           {boothLabel && <span className="mc-booth-summary__booth" title={boothLabel}>{boothLabel}</span>}
-          <span className="mc-booth-summary__customers ui-num">{summary.customerCount} 位客户</span>
+          <span className="mc-booth-summary__customers ui-num">{t('teMcCustomerCount', { count: summary.customerCount })}</span>
           {tier && summary.highestPriority && (
-            <span className="mc-priority-badge" data-tier={summary.highestPriority} data-tone={tier.tone} title="本摊最高优先级">
+            <span className="mc-priority-badge" data-tier={summary.highestPriority} data-tone={tier.tone} title={t('teMcHighestPriorityTitle')}>
               {tier.label}
             </span>
           )}
@@ -72,27 +75,27 @@ export function MultiCustomerBoothSummary({
       {summary.productRows.length > 0 ? (
         <ul className="mc-booth-summary__list">
           {summary.productRows.map(row => {
-            const unit = row.referenceUnitPriceMinor === null ? '待补价' : yen(row.referenceUnitPriceMinor);
-            const subtotal = row.subtotalOverflow ? '超范围' : row.subtotalMinor === null ? '待补价' : yen(row.subtotalMinor);
+            const unit = row.referenceUnitPriceMinor === null ? t('commonPendingPrice') : yen(row.referenceUnitPriceMinor);
+            const subtotal = row.subtotalOverflow ? t('teMcOverflowShort') : row.subtotalMinor === null ? t('commonPendingPrice') : yen(row.subtotalMinor);
             return (
               <li key={row.productId} className="mc-booth-summary__row">
                 <div className="mc-booth-summary__row-main">
                   <span className="mc-booth-summary__name" data-unnamed={row.isUnnamed ? '' : undefined} title={row.name}>
                     {row.name}
                   </span>
-                  <span className="mc-booth-summary__qty ui-mono" aria-label={`合计 ${row.totalQuantity} 件`}>
+                  <span className="mc-booth-summary__qty ui-mono" aria-label={t('teMcTotalQty', { qty: row.totalQuantity })}>
                     ×{row.totalQuantity}
                   </span>
                   <span className="mc-booth-summary__unit ui-num"
-                    data-pending={row.referenceUnitPriceMinor === null ? '' : undefined} title="参考单价">
+                    data-pending={row.referenceUnitPriceMinor === null ? '' : undefined} title={t('commonReferenceUnitPrice')}>
                     {unit}
                   </span>
                   <span className="mc-booth-summary__subtotal ui-num"
-                    data-pending={row.subtotalMinor === null ? '' : undefined} title="参考小计">
+                    data-pending={row.subtotalMinor === null ? '' : undefined} title={t('teMcRefSubtotal')}>
                     {subtotal}
                   </span>
                 </div>
-                <ul className="mc-booth-summary__chips" aria-label={`${row.name} 的客户分配`}>
+                <ul className="mc-booth-summary__chips" aria-label={t('teMcProductAllocAria', { name: row.name })}>
                   {row.allocations.map(alloc => (
                     <CustomerChip
                       key={alloc.customerSlotId}
@@ -108,13 +111,13 @@ export function MultiCustomerBoothSummary({
           })}
         </ul>
       ) : (
-        <p className="mc-booth-summary__empty">还没有客户勾选商品。</p>
+        <p className="mc-booth-summary__empty">{t('teMcNoSelectedProducts')}</p>
       )}
 
       {summary.productlessCustomers.length > 0 && (
         <div className="mc-booth-summary__productless">
-          <span className="mc-booth-summary__productless-label">纯摊位任务</span>
-          <ul className="mc-booth-summary__chips" aria-label="纯摊位任务的客户">
+          <span className="mc-booth-summary__productless-label">{t('commonPureBoothTask')}</span>
+          <ul className="mc-booth-summary__chips" aria-label={t('teMcPureBoothCustomersAria')}>
             {summary.productlessCustomers.map(c => (
               <CustomerChip
                 key={c.customerSlotId}
@@ -130,14 +133,14 @@ export function MultiCustomerBoothSummary({
 
       <footer className="mc-booth-summary__foot">
         <span className="mc-booth-summary__foot-count ui-num">
-          {summary.totalProductCount} 项商品 · 共 {summary.totalPieces} 件
+          {t('teMcFooterCounts', { items: summary.totalProductCount, pieces: summary.totalPieces })}
         </span>
         <span className="mc-booth-summary__foot-total">
           <span className="mc-booth-summary__grand ui-num" data-pending={summary.knownTotalMinor === null ? '' : undefined}>
             {grandTotal}
           </span>
           {showPending && (
-            <span className="mc-booth-summary__pending ui-num">含 {summary.unknownPriceProductCount} 项待补价</span>
+            <span className="mc-booth-summary__pending ui-num">{t('teMcFooterUnknown', { count: summary.unknownPriceProductCount })}</span>
           )}
         </span>
       </footer>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { loadTaskEntryBoothMeta, type CrossDayBoothCandidate, type TaskEntryBoothMeta } from '../lib/task-entry.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import './cross-day-booth.css';
 
 export type CrossDayContext = {
@@ -50,27 +51,28 @@ export function CrossDayBoothSyncControls({ days, selected, onChange, candidates
   onUse: (candidate: CrossDayBoothCandidate) => void;
   disabled?: boolean;
 }) {
+  const { t } = useTasksMessages();
   const [source, setSource] = useState('');
   const candidate = candidates.find(c => c.boothId === source) ?? candidates[0];
   if (!candidate && !days.length) return null;
   return <div className="cross-day-booth">
     {candidate && <div className="cross-day-booth__source">
       {candidates.length > 1
-        ? <select aria-label="引用其他举办日" value={candidate.boothId} disabled={disabled} onChange={e => setSource(e.currentTarget.value)}>
+        ? <select aria-label={t('xdayRefOtherDaysAria')} value={candidate.boothId} disabled={disabled} onChange={e => setSource(e.currentTarget.value)}>
           {candidates.map(c => <option key={c.boothId} value={c.boothId}>{c.day}</option>)}
         </select>
         : <span>{candidate.day}</span>}
-      <span>{candidate.boothName || candidate.code} · 品书图 {candidate.catalogImages?.length ?? 0} · 商品 {candidate.existingProducts?.length ?? 0}</span>
-      <button type="button" disabled={disabled} onClick={() => onUse(candidate)}>一键引用</button>
+      <span>{candidate.boothName || candidate.code} {t('xdayCatalogDot', { count: candidate.catalogImages?.length ?? 0 })} {t('xdayProductsDot', { count: candidate.existingProducts?.length ?? 0 })}</span>
+      <button type="button" disabled={disabled} onClick={() => onUse(candidate)}>{t('xdayOneClickRef')}</button>
     </div>}
     {days.length > 0 && <div className="cross-day-booth__days">
-      <span>同步摊位信息与品书图至其他举办日</span>
+      <span>{t('xdaySyncToOtherDays')}</span>
       {days.map(day => <label key={day}>
         <input type="checkbox" disabled={disabled} checked={selected.includes(day)}
           onChange={e => onChange(e.currentTarget.checked ? [...selected, day] : selected.filter(d => d !== day))} />
         {day.slice(5).replace('-', '/')}
       </label>)}
     </div>}
-    {selected.length > 0 && <small>将覆盖所选日期的同号摊位资料，任务与结算保持独立。</small>}
+    {selected.length > 0 && <small>{t('xdaySyncWarning')}</small>}
   </div>;
 }
