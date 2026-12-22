@@ -18,6 +18,7 @@ import {
 import { sortCustomerCandidates } from '../src/lib/customer-selection-memory.ts';
 import { patchTaskEntryCatalog, type TaskEntryCatalog } from '../src/lib/task-entry.ts';
 import type { ManagedTask } from '../src/lib/task-management.ts';
+import { createRehearsalSupabaseClient } from '../src/lib/rehearsal-field-client.ts';
 
 const TEAM_ID = '00000000-0000-4000-8000-000000000101';
 const USER_ID = '00000000-0000-4000-8000-000000000201';
@@ -199,4 +200,117 @@ test('saveTeamCustomerPresets maps PT409, 42501, 23505, and 23514 into typed err
       ExpectedError,
     );
   }
+});
+
+test('rehearsal client simulates team customer presets RPCs and exposes teamCustomers in sparse catalog', async () => {
+  const sandbox = createRehearsalSupabaseClient();
+  const scope = { teamId: sandbox.teamId, userId: sandbox.userId };
+
+  const initial = await listTeamCustomerPresets(sandbox.client, scope);
+  assert.equal(initial.revision, 0);
+  assert.deepEqual(initial.presets, []);
+
+  const saved = await saveTeamCustomerPresets(sandbox.client, scope, {
+    expectedRevision: 0,
+    presets: [{ displayName: '常客 Alpha' }, { displayName: '常客 Beta' }],
+  });
+  assert.equal(saved.revision, 1);
+  assert.deepEqual(saved.presets.map(p => p.displayName), ['常客 Alpha', '常客 Beta']);
+
+  await assert.rejects(
+    () => saveTeamCustomerPresets(sandbox.client, scope, {
+      expectedRevision: 0,
+      presets: [{ displayName: 'Stale' }],
+    }),
+    TeamCustomerPresetConflictError,
+  );
+
+  const catalogRes = await sandbox.client.rpc('task_entry_catalog_sparse', {
+    p_team_id: sandbox.teamId,
+    p_event_id: sandbox.eventId,
+  });
+  assert.equal(catalogRes.error, null);
+  const catalog = catalogRes.data as { customers: string[]; teamCustomers: string[] };
+  assert.deepEqual(catalog.teamCustomers, ['常客 Alpha', '常客 Beta']);
+  assert.ok(catalog.customers.includes('常客 Alpha'));
+  assert.ok(catalog.customers.includes('常客 Beta'));
+});
+
+test('rehearsal client supports Wave 10 multi-customer task_entry_add batch with idempotency', async () => {
+  const sandbox = createRehearsalSupabaseClient();
+  const catalogRes = await sandbox.client.rpc('task_entry_catalog', {
+    p_team_id: sandbox.teamId,
+    p_event_id: sandbox.eventId,
+  });
+  assert.equal(catalogRes.error, null);
+  const catalog = catalogRes.data as TaskEntryCatalog;
+  const boothId = catalog.halls[0]!.booths[0]!.id;
+
+  const opId = '00000000-0000-4000-8000-00000000a001';
+  const task1 = '00000000-0000-4000-8000-00000000b001';
+  const task2 = '00000000-0000-4000-8000-00000000b002';
+  const demand1 = '00000000-0000-4000-8000-00000000d001';
+  const command = {
+    boothId,
+    boothName: '多客测试社团',
+    customers: [
+      {
+        demandId: demand1,
+        customerName: '批量客户甲',
+        priority: 'high',
+        items: [
+          { taskId: task1, name: '新刊 A', quantity: 2, referenceUnitPriceMinor: 500, maxUnitPriceMinor: 700, images: [], orderNote: { text: '甲备注', images: [] } },
+        ],
+      },
+      {
+        customerName: '批量客户乙',
+        priority: 'must',
+        items: [
+          { taskId: task2, name: '新刊 A', quantity: 1, referenceUnitPriceMinor: 500, maxUnitPriceMinor: null, images: [] },
+        ],
+      },
+    ],
+  };
+
+  const first = await sandbox.client.rpc('task_entry_add', {
+    p_team_id: sandbox.teamId,
+    p_event_id: sandbox.eventId,
+    p_operation_id: opId,
+    p_command: command,
+  });
+  assert.equal(first.error, null);
+  const res = first.data as { taskIds: string[]; customerTaskIds: { demandId: string; taskIds: string[] }[] };
+  assert.deepEqual(res.taskIds, [task1, task2]);
+  assert.equal(res.customerTaskIds.length, 2);
+  assert.equal(res.customerTaskIds[0]!.demandId, demand1);
+  assert.deepEqual(res.customerTaskIds[0]!.taskIds, [task1]);
+  assert.deepEqual(res.customerTaskIds[1]!.taskIds, [task2]);
+
+  // Idempotent replay returns identical payload without duplicating tasks
+  const replay = await sandbox.client.rpc('task_entry_add', {
+    p_team_id: sandbox.teamId,
+    p_event_id: sandbox.eventId,
+    p_operation_id: opId,
+    p_command: command,
+  });
+  assert.equal(replay.error, null);
+  assert.deepEqual(replay.data, first.data);
+
+  // Reused opId with different payload rejects with 23505
+  const conflicting = await sandbox.client.rpc('task_entry_add', {
+    p_team_id: sandbox.teamId,
+    p_event_id: sandbox.eventId,
+    p_operation_id: opId,
+    p_command: { ...command, boothName: '篡改社团' },
+  });
+  assert.equal(conflicting.error?.code, '23505');
+
+  // Mixing legacy root fields with customers rejects with 22023
+  const mixed = await sandbox.client.rpc('task_entry_add', {
+    p_team_id: sandbox.teamId,
+    p_event_id: sandbox.eventId,
+    p_operation_id: '00000000-0000-4000-8000-00000000a002',
+    p_command: { ...command, customerName: 'legacy' },
+  });
+  assert.equal(mixed.error?.code, '22023');
 });
