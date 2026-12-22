@@ -6,9 +6,9 @@ import {
   isThumbnailPreviewEnvironmentEligible, reduceThumbnailHoverPreviewState, THUMBNAIL_HOVER_PREVIEW_IDLE, type ThumbnailCornerBadgeRect,
   type ThumbnailHoverPreviewEvent, type ThumbnailHoverPreviewState, type ThumbnailHoverPreviewTransition,
 } from '../lib/field-thumbnail-hover-preview.ts';
-import { getLocale } from '../i18n/index.ts';
-import { getFieldDeepTranslator, useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { getLocale, useLocale, type SupportedLocale } from '../i18n/index.ts';
 import './field-thumbnail-hover-preview.css';
+const THUMB_COPY: Record<SupportedLocale, readonly [string, string]> = { 'zh-CN': ['查看图片', '放大预览'], ja: ['画像を見る', '拡大プレビュー'], en: ['View image', 'Enlarged preview'] };
 
 const HOVER_QUERY = '(hover: hover)';
 const POINTER_QUERY = '(pointer: fine)';
@@ -109,7 +109,7 @@ function resolveSafeClickTarget(target: HTMLImageElement): HTMLElement | null {
   if (!host) return target;
   if (!host.classList.contains('live-field-task__thumbnail')) return host;
   if (host.hasAttribute('aria-pressed') || host.tabIndex < 0) return null;
-  return ((l => l.includes('查看图片') || l.includes(getFieldDeepTranslator(getLocale())('cardThumbViewImage')))(host.getAttribute('aria-label') ?? '')) ? host : null;
+  return ((l => l.includes('查看图片') || l.includes(THUMB_COPY[getLocale()][0]))(host.getAttribute('aria-label') ?? '')) ? host : null;
 }
 
 /** Contain-fit the natural image into the preview box, limiting upscaling of tiny sources. */
@@ -140,7 +140,7 @@ function measureBadge(img: HTMLImageElement): BadgeBox {
  * forwards to the thumbnail's own click (the formal image viewer). Touch and pen input never activate it.
  */
 export default function FieldThumbnailHoverPreview() {
-  const { t } = useFieldDeepMessages();
+  const { locale } = useLocale();
   const hoverHover = useMediaQuery(HOVER_QUERY);
   const pointerFine = useMediaQuery(POINTER_QUERY);
   const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY);
@@ -286,7 +286,7 @@ export default function FieldThumbnailHoverPreview() {
         <img className="field-thumb-preview__image" src={imageSource(overlayImg)} alt={overlayImg.alt} referrerPolicy="no-referrer"
           decoding="sync" draggable={false} style={imageStyle} />
       </div>}
-      <button ref={badgeRef} type="button" className="field-thumb-preview__badge" tabIndex={-1} aria-label={t('thumbHoverZoomAria')}
+      <button ref={badgeRef} type="button" className="field-thumb-preview__badge" tabIndex={-1} aria-label={THUMB_COPY[locale][1]}
         data-active={previewing ? '' : undefined} data-leaving={leaving ? '' : undefined}
         style={{ left: badge.left, top: badge.top, width: badge.size, height: badge.size, '--thumb-corner-radius': badge.radius } as CSSProperties}
         onPointerEnter={onBadgeEnter} onPointerMove={onBadgeMove} onPointerLeave={onBadgeLeave}

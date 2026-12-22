@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowRight, ArrowUpDown, Building2, CalendarDays, ChevronRight, Copy, Eye, FilePlus2, FolderOpen, ImagePlus, LayoutGrid, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { evaluateActivityLocationRemovalClick, getActivityLocationRemovalGuard, type activityRemovalDirectory, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
@@ -20,7 +20,7 @@ import {
 import ActivityMapTemplateTabs, { type ActivityTemplateRenderContext } from './ActivityMapTemplateTabs.tsx';
 import { LazyMapGeometryPreview, MapGeometryPreview } from './MapGeometryPreview.tsx';
 import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from './TeamLibrarySaveModePanel.tsx';
-import type { TemplateLocation } from './TemplateVenuePicker.tsx';
+import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
 import InlineUnapplyMapButton from './map-workbench/InlineUnapplyMapButton.tsx';
 import MapApplyPreferencesPanel from './map-workbench/MapApplyPreferencesPanel.tsx';
 import SortableLocationRow from './map-workbench/SortableLocationRow.tsx';
@@ -29,9 +29,6 @@ import './map-management.css';
 import './map-template-ux-refine.css';
 
 export { MapGeometryPreview };
-
-// The venue picker (and its local catalogue store) is only needed inside the assign-hall dialog.
-const TemplateVenuePicker = lazy(() => import('./TemplateVenuePicker.tsx'));
 
 type VenueLabel = Pick<Venue, 'id' | 'name'>;
 
@@ -1742,11 +1739,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           <p className="map-management-picker-note">{current
             ? t('dlgReassignIntro', { venue: current.venueName, hall: current.hallName })
             : t('dlgAssignIntro')}</p>
-          <Suspense fallback={<p className="map-management-muted" role="status">{t('dlgLoadingDirectory')}</p>}>
-            <TemplateVenuePicker scope="map-management-assign" venues={venues} halls={halls} allowLocalVenue={false} cloudCatalogue
-              value={assignLocation} onChange={setAssignLocation} disabled={blocked}
-              onCreateVenue={onCreatePickerVenue} onCreateHall={onCreateHall} />
-          </Suspense>
+          <TemplateVenuePicker scope="map-management-assign" venues={venues} halls={halls} allowLocalVenue={false} cloudCatalogue
+            value={assignLocation} onChange={setAssignLocation} disabled={blocked}
+            onCreateVenue={onCreatePickerVenue} onCreateHall={onCreateHall} />
           {unchanged && <p className="map-management-extra-note">{t('dlgSameHallNote')}</p>}
           {localError}
           <div className="map-management-dialog-actions">

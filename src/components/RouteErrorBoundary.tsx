@@ -7,8 +7,55 @@ import {
   isChunkLoadError,
   shouldShowReturnWorkspace,
 } from '../lib/chunk-load-recovery.ts';
-import { useWorkspaceMessages } from '../i18n/workspace.ts';
+import { useLocale, type SupportedLocale } from '../i18n/index.ts';
 import './route-error-boundary.css';
+
+/**
+ * Kept inline (like LanguageSwitcher) so mounting RouteErrorBoundary in App.tsx
+ * never pulls the full desktop workspace i18n catalog into the first-paint entry chunk.
+ */
+const ROUTE_ERROR_COPY: Readonly<Record<SupportedLocale, {
+  title: string; scopePanel: string; scopePage: string; reloading: string;
+  chunkDesc: (scope: string) => string; genericDesc: (scope: string) => string;
+  chunkHint: string; techDetails: string; reloadPage: string; backWorkspace: string;
+}>> = {
+  'zh-CN': {
+    title: '检测到新版本或界面加载异常',
+    scopePanel: '这一模块',
+    scopePage: '当前页面',
+    reloading: '正在自动重新加载到最新版本，请稍候…',
+    chunkDesc: scope => `应用刚刚完成更新，${scope}仍在使用旧版本的界面资源，部分内容未能载入。重新加载页面即可切换到最新版本，云端已保存的数据不受影响。`,
+    genericDesc: scope => `${scope}在显示时遇到异常，已暂停这部分界面以免影响其他操作。重新加载页面通常即可恢复，云端已保存的数据不受影响。`,
+    chunkHint: '若多次重新加载仍无法打开，请检查网络连接后再试。',
+    techDetails: '技术详情',
+    reloadPage: '重新加载页面',
+    backWorkspace: '返回工作区',
+  },
+  ja: {
+    title: '新しいバージョンがあるか、表示エラーが発生しました',
+    scopePanel: 'この項目',
+    scopePage: '現在のページ',
+    reloading: '最新バージョンを自動で読み込み直しています。少しお待ちください…',
+    chunkDesc: scope => `アプリが更新されましたが、${scope}では以前のバージョンの画面データが使われており、一部を読み込めませんでした。ページを再読み込みすると最新バージョンに切り替わります。クラウドに保存済みのデータに影響はありません。`,
+    genericDesc: scope => `${scope}の表示中に問題が発生したため、ほかの操作に影響しないよう該当部分の表示を停止しました。通常はページを再読み込みすると復旧します。クラウドに保存済みのデータに影響はありません。`,
+    chunkHint: '何度再読み込みしても開けない場合は、通信状態を確認してからもう一度お試しください。',
+    techDetails: '技術的な詳細',
+    reloadPage: 'ページを再読み込み',
+    backWorkspace: 'ワークスペースに戻る',
+  },
+  en: {
+    title: 'New version available or page failed to load',
+    scopePanel: 'this section',
+    scopePage: 'this page',
+    reloading: 'Reloading the latest version. One moment…',
+    chunkDesc: scope => `The app was just updated, but ${scope} is still using files from the previous version, so some content could not load. Reload the page to switch to the latest version. Data already saved to the cloud is not affected.`,
+    genericDesc: scope => `Something went wrong while displaying ${scope}, so it was paused to keep the rest of the app working. Reloading the page usually fixes this. Data already saved to the cloud is not affected.`,
+    chunkHint: 'If it still does not open after several reloads, check your connection and try again.',
+    techDetails: 'Technical details',
+    reloadPage: 'Reload page',
+    backWorkspace: 'Back to workspace',
+  },
+};
 
 export type RouteErrorBoundaryVariant = 'page' | 'panel';
 
@@ -41,18 +88,19 @@ export function RouteErrorFallback({
   onReload,
   onReturnWorkspace,
 }: RouteErrorFallbackProps) {
-  const { t } = useWorkspaceMessages();
+  const { locale } = useLocale();
+  const copy = ROUTE_ERROR_COPY[locale];
   const titleId = useId();
   const chunkError = isChunkLoadError(error);
-  const scope = t(variant === 'panel' ? 'routeErrScopePanel' : 'routeErrScopePage');
+  const scope = variant === 'panel' ? copy.scopePanel : copy.scopePage;
   const Heading = variant === 'page' ? 'h1' : 'h2';
   const BadgeIcon = chunkError ? RefreshCw : AlertTriangle;
   const detail = chunkError ? '' : errorDetail(error).slice(0, 300);
 
   let description: string;
-  if (reloading) description = t('routeErrReloading');
-  else if (chunkError) description = t('routeErrChunkDesc', { scope });
-  else description = t('routeErrGenericDesc', { scope });
+  if (reloading) description = copy.reloading;
+  else if (chunkError) description = copy.chunkDesc(scope);
+  else description = copy.genericDesc(scope);
 
   return (
     <div
@@ -67,21 +115,21 @@ export function RouteErrorFallback({
           <BadgeIcon className="reb-badge-icon" strokeWidth={2} />
         </span>
         <div className="reb-body">
-          <Heading id={titleId} className="reb-title">{t('routeErrTitle')}</Heading>
+          <Heading id={titleId} className="reb-title">{copy.title}</Heading>
           <p className="reb-description">{description}</p>
-          {chunkError && !reloading && <p className="reb-hint">{t('routeErrChunkHint')}</p>}
+          {chunkError && !reloading && <p className="reb-hint">{copy.chunkHint}</p>}
           {detail && <details className="reb-detail">
-            <summary>{t('routeErrTechDetails')}</summary>
+            <summary>{copy.techDetails}</summary>
             <code>{detail}</code>
           </details>}
           <div className="reb-actions">
             <Button variant="primary" onClick={onReload} disabled={reloading} loading={reloading}>
               {!reloading && <RefreshCw aria-hidden="true" className="reb-button-icon" />}
-              {t('routeErrReloadPage')}
+              {copy.reloadPage}
             </Button>
             {showReturnWorkspace && <Button variant="secondary" onClick={onReturnWorkspace} disabled={reloading}>
               <Home aria-hidden="true" className="reb-button-icon" />
-              {t('routeErrBackWorkspace')}
+              {copy.backWorkspace}
             </Button>}
           </div>
         </div>

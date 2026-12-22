@@ -80,33 +80,34 @@ for (const [entry, folder] of Object.entries(entries)) {
   });
 }
 
-test('manifest and both lockfile versions match the release', () => {
+test('manifest and both lockfile versions stay synchronized across releases', () => {
   const manifest = JSON.parse(read(join(root, 'package.json')));
   const lock = JSON.parse(read(join(root, 'package-lock.json')));
-  assert.deepEqual([manifest.version, lock.version, lock.packages[''].version], Array(3).fill('0.5.0'));
+  assert.equal(manifest.version, lock.version);
+  assert.equal(manifest.version, lock.packages[''].version);
+  assert.match(manifest.version, /^0\.[5-9]\.\d+$/);
 });
 
-test('roadmap archives v0.4 and shows the v0.5 milestone on the current card', () => {
+test('roadmap preserves archived v0.4 and v0.5 milestones and renders the current release card', () => {
   const source = read(join(components, 'PublicShowcasePages.tsx'));
   const zhData = read(join(root, 'src/i18n/showcase-zh.ts'));
   const milestones = zhData.match(/milestones:\s*\[[\s\S]*?\n    \],/)?.[0] ?? '';
   assert.match(milestones, /v:\s*['"]v0\.4['"],\s*title:\s*['"]AI 录单、公开招单与媒体网关['"]/);
+  assert.match(milestones, /v:\s*['"]v0\.5['"],\s*title:\s*['"][^'"]*(三万|30,?000)[^'"]*['"]/);
   assert.match(source, /copy\.milestones\.map\([\s\S]*?showcase-stage is-done/);
   const card = source.match(/<li className="showcase-stage is-current">[\s\S]*?<\/li>/)?.[0] ?? '';
   assert.match(card, /v\{appVersion\}/);
   assert.match(card, /<h2>\{copy\.current\.title\}<\/h2>/);
   const currentBlock = zhData.match(/current:\s*\{[\s\S]*?\n    \},/)?.[0] ?? '';
-  assert.match(currentBlock, /title:\s*['"][^'"]*(三万|30,?000)[^'"]*['"]/);
-  assert.match(currentBlock, /IndexedDB/);
   assert.doesNotMatch(currentBlock, /AI 录单、公开招单与媒体网关/);
 });
 
-test('release log and handoff documents record the v0.5.0 baseline', () => {
+test('release log and handoff documents preserve the v0.5.0 baseline record', () => {
   const log = read(join(root, 'docs/release-log.md'));
-  assert.match(log, /\| 应用版本 \| 变更 \|\r?\n\|[- |]+\|\r?\n\| v0\.5\.0 \| \S/);
+  assert.match(log, /\| v0\.5\.0 \| \S/);
   for (const file of ['handoff.md', 'implementation-status.md']) {
     const doc = read(join(root, 'docs', file));
     assert.match(doc, /v0\.5\.0/);
-    assert.ok(doc.includes(latestMigration), file + ' lacks the latest applied migration');
+    assert.ok(doc.includes(latestMigration), file + ' lacks the v0.5.0 latest applied migration');
   }
 });

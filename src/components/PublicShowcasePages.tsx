@@ -238,7 +238,7 @@ function ModelSection({ copy }: { copy: ShowcaseCopy['model'] }) {
 
 /* ---------- #roadmap ---------- */
 
-export const ROADMAP_CHRONICLE_KEYS = ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5'] as const;
+export const ROADMAP_CHRONICLE_KEYS = ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6'] as const;
 
 /** 切换单张版本卡片的工程笔记；返回新集合，不修改入参。 */
 export function toggleRoadmapChronicle(expanded: ReadonlySet<string>, key: string): Set<string> {
@@ -319,7 +319,7 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
   const allOpen = openCount === total;
   const toggleOne = (key: string) => setExpanded(prev => toggleRoadmapChronicle(prev, key));
   const toggleAll = () => setExpanded(prev => toggleAllRoadmapChronicles(prev, ROADMAP_CHRONICLE_KEYS));
-  const currentOpen = expanded.has('v0.5');
+  const currentOpen = expanded.has('v0.6');
 
   return <>
     <PageHeading eyebrow={copy.eyebrow} title={copy.title} text={copy.text} />
@@ -353,8 +353,8 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
           <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v{appVersion}</span><h2>{copy.current.title}</h2><span className="showcase-pill is-current">{copy.statusCurrent}</span></div>
           <p>{copy.current.text}</p>
           <ul>{copy.current.items.map(i => <li key={i}><Check size={14} />{i}</li>)}</ul>
-          <ChronicleToggle chronicleKey="v0.5" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} countSuffix={copy.chronicleCountSuffix} count={copy.current.notes.length} open={currentOpen} onToggle={() => toggleOne('v0.5')} />
-          {currentOpen && <ChroniclePanel chronicleKey="v0.5" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} notes={copy.current.notes} />}
+          <ChronicleToggle chronicleKey="v0.6" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} countSuffix={copy.chronicleCountSuffix} count={copy.current.notes.length} open={currentOpen} onToggle={() => toggleOne('v0.6')} />
+          {currentOpen && <ChroniclePanel chronicleKey="v0.6" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} notes={copy.current.notes} />}
         </div>
       </li>
     </ol>
@@ -368,7 +368,7 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
         <li className="showcase-stage is-next is-near">
           <span className="showcase-node" aria-hidden="true" />
           <div className="showcase-card showcase-plan-body">
-            <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v0.6</span><h3>{copy.nearTermTitle}</h3><span className="showcase-pill is-plan">{copy.nearTermBadge}</span></div>
+            <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v0.7</span><h3>{copy.nearTermTitle}</h3><span className="showcase-pill is-plan">{copy.nearTermBadge}</span></div>
             <p>{copy.nearTermDesc}</p>
             <PlanTracks tracks={copy.nearTermPlan} />
           </div>
