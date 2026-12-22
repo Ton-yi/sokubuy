@@ -272,8 +272,11 @@
   }
   .tm-status-chips button[aria-pressed='true']:active { background: var(--ui-accent-soft-hover); }
 
-  .task-management-meta { min-height: 32px; }
+  .task-management-meta { min-height: 32px; row-gap: 8px; }
+  .task-management-meta-view { order: -1; flex: 1 0 100%; width: 100%; }
+  .task-management-meta-view .task-management-view-toggle button { min-height: 36px; }
   .task-management-meta-count > span.ui-num { display: none; }
+  .task-management-meta[data-view-mode='products'] .task-management-meta-count > span.ui-num { display: inline; font-size: .72rem; }
   .tm-select-all, .tm-check, .tm-confirm { display: inline-flex; align-items: center; gap: 5px; }
   .tm-select-all { min-height: 36px; font-size: .76rem; color: var(--ui-ink-secondary); }
   .task-management-meta-actions { gap: 8px; flex-wrap: nowrap; margin-left: auto; }
@@ -287,6 +290,61 @@
     touch-action: manipulation;
   }
   .task-management-grid { display: block; }
+
+  /* ---------- 按商品汇总（手机卡片） ---------- */
+  .tm-product-booth-priority {
+    padding: 0 7px;
+    border-radius: var(--ui-r-pill);
+    font-size: .64rem;
+    line-height: 1.6;
+  }
+  .tm-product-card-list { display: grid; min-width: 0; }
+  .tm-product-card {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px 12px;
+    border-top: 1px solid var(--ui-border-hairline);
+    transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  }
+  .tm-product-card[data-has-active='true'] {
+    background-color: color-mix(in oklch, var(--ui-accent-soft) 45%, var(--ui-surface-lowest));
+    box-shadow: inset 3px 0 0 var(--ui-accent);
+  }
+  .tm-product-card-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+  .tm-product-card-main {
+    display: grid;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .tm-product-card-metrics {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px 8px;
+  }
+  .tm-product-card .tm-product-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--ui-r-md);
+  }
+  .tm-product-card .tm-product-name { font-size: .88rem; }
+  .tm-product-card .tm-product-allocations { gap: 6px; }
+  .tm-product-card .tm-customer-pill {
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: .76rem;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  .tm-product-card .tm-customer-pill:active { transform: scale(var(--ui-press-scale)); }
+  .tm-product-card .tm-customer-pill-name { max-width: 120px; }
 
   /* ---------- 展厅分组（黏性毛玻璃头） ---------- */
   .tm-stream { display: grid; gap: 16px; min-width: 0; }

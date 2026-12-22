@@ -40,6 +40,10 @@ import {
   buildAdaptiveTaskGroups, buildDesktopTaskGroups, cleanEditors, editorDirty, mobileSheetTitle,
   resolveTaskManagementViewport, TASK_MANAGEMENT_MOBILE_QUERY, TASK_MANAGEMENT_TABLET_QUERY,
 } from '../lib/task-management-adaptive.ts';
+import {
+  buildTaskProductSummaryGroups, collectProductSummaryCollapsibleBoothIds, readTaskListViewMode,
+  summarizeTaskProductGroups, writeTaskListViewMode, type TaskManagementListViewMode,
+} from '../lib/task-management-product-view.ts';
 import { applyGlobalCollapseToggle, collectCollapsibleGroupIds, computeGlobalCollapseState } from '../lib/task-management-collapse.ts';
 import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
@@ -62,6 +66,8 @@ import {
 import { describeDeleteTask, describeDeleteSelection, deleteConfirmLabel, useTaskDeletion, useTaskEditorActions } from './task-management/taskEdits.ts';
 import { useTaskListFilters } from './task-management/useTaskListFilters.tsx';
 import { useTaskAiEntry, useTaskEditorGuard } from './task-management/taskEditorTransitions.ts';
+import TaskProductSummaryView from './task-management/TaskProductSummaryView.tsx';
+import { TaskListViewModeToggle } from './task-management/TaskProductSummaryRowItem.tsx';
 import './field-page.css';
 import './task-management.css';
 import './task-management-mobile.css';
@@ -134,6 +140,7 @@ function ManagementWorkspace({
   const [reconciliationOpened, setReconciliationOpened] = useState(() => (controlledPage ?? 'tasks') === 'reconciliation');
   const [reconciliationFocusKey, setReconciliationFocusKey] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [listViewMode, setListViewMode] = useState<TaskManagementListViewMode>(() => readTaskListViewMode(getLocalStorage()));
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [activeId, setActiveId] = useState<string | null>();
   const [detailTab, setDetailTab] = useState<DetailTab>('edit');
@@ -354,17 +361,17 @@ function ManagementWorkspace({
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
-  // 手机列表只折叠摊位；桌面分组表同时折叠摊位与客户。两者共用同一组折叠状态。
+  // 手机列表只折叠摊位；桌面分组表同时折叠摊位与客户。两者与商品汇总共用同一组摊位折叠状态。
   // 「全部收起／展开」以摊位为单位判断与收起，手动收起全部摊位后按钮即切换为「全部展开」。
-  const desktopGroups = useMemo(() => isMobile ? undefined : buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls),
-    [isMobile, displayed, visibleHalls, showEmptyHalls]);
-  const desktopCollapsibleGroups = useMemo(() => desktopGroups ? collectDesktopCollapsibleGroups(desktopGroups) : [],
-    [desktopGroups]);
-  const collapsibleBoothIds = useMemo(() => collectCollapsibleGroupIds(isMobile
-    ? buildAdaptiveTaskGroups(displayed, visibleHalls, showEmptyHalls)
-      .flatMap(dayGroup => dayGroup.halls.flatMap(hall => hall.booths.map(booth => ({ id: booth.id }))))
-    : desktopCollapsibleGroups.map(group => ({ id: group.id }))),
-  [isMobile, displayed, visibleHalls, showEmptyHalls, desktopCollapsibleGroups]);
+  const desktopGroups = useMemo(() => (isMobile || listViewMode === 'products') ? undefined : buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls), [isMobile, listViewMode, displayed, visibleHalls, showEmptyHalls]);
+  const desktopCollapsibleGroups = useMemo(() => desktopGroups ? collectDesktopCollapsibleGroups(desktopGroups) : [], [desktopGroups]);
+  const productSummaryGroups = useMemo(() => listViewMode === 'products' ? buildTaskProductSummaryGroups(displayed, visibleHalls, showEmptyHalls, { priorityMode }) : [], [listViewMode, displayed, visibleHalls, showEmptyHalls, priorityMode]);
+  const productSummaryStats = useMemo(() => listViewMode === 'products' ? summarizeTaskProductGroups(productSummaryGroups) : undefined, [listViewMode, productSummaryGroups]);
+  const collapsibleBoothIds = useMemo(() => collectCollapsibleGroupIds(listViewMode === 'products'
+    ? collectProductSummaryCollapsibleBoothIds(productSummaryGroups).map(id => ({ id }))
+    : isMobile ? buildAdaptiveTaskGroups(displayed, visibleHalls, showEmptyHalls).flatMap(d => d.halls.flatMap(h => h.booths.map(b => ({ id: b.id }))))
+      : desktopCollapsibleGroups.map(group => ({ id: group.id }))),
+  [listViewMode, productSummaryGroups, isMobile, displayed, visibleHalls, showEmptyHalls, desktopCollapsibleGroups]);
   const globalCollapse = useMemo(() => computeGlobalCollapseState(collapsibleBoothIds, collapsedGroups),
     [collapsibleBoothIds, collapsedGroups]);
   function handleToggleGlobalCollapse() {
@@ -799,6 +806,13 @@ function ManagementWorkspace({
     if (editor === 'batch') setEditor('task');
   }
 
+  function handleListViewModeChange(next: TaskManagementListViewMode) {
+    if (next === listViewMode) return;
+    const apply = () => { if (next === 'products') clearSelection(); setListViewMode(next); writeTaskListViewMode(getLocalStorage(), next); };
+    if (next === 'products' && renderedEditor === 'batch' && activeEditorDirty) guardSwitch('按商品汇总', false, apply);
+    else apply();
+  }
+
   return <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
     <section className="task-management" data-adaptive-mode={viewport.mode} data-ui-scene={viewport.scene}
     data-ui-root={isMobile ? '' : undefined} aria-label="任务管理工作区"
@@ -921,17 +935,19 @@ function ManagementWorkspace({
         <span>评论搜索暂时不可用。</span>
         <Button variant="ghost" size="sm" scene="crisp" onClick={commentSearch.retry}>重试</Button>
       </div>}
-      <div className="task-management-meta">
+      <div className="task-management-meta" data-view-mode={listViewMode}>
         <div className="task-management-meta-count" aria-live="polite">
-          <strong className="ui-num">{displayed.length} 项任务</strong>
-          <span className="ui-num">本活动共 {tasks.length} 项</span>
+          {listViewMode === 'products' && productSummaryStats
+            ? <><strong className="ui-num">{productSummaryStats.productCount} 种商品</strong><span className="ui-num">{displayed.length} 项任务 · 共需 {productSummaryStats.totalRequested} 件</span></>
+            : <><strong className="ui-num">{displayed.length} 项任务</strong><span className="ui-num">本活动共 {tasks.length} 项</span></>}
           {commentSearch.loading && <span className="task-management-searching-pill">正在搜索评论…</span>}
         </div>
+        <TaskListViewModeToggle value={listViewMode} onChange={handleListViewModeChange} isMobile={isMobile} scene={viewport.scene} />
         <div className="task-management-meta-actions">
-          {isMobile && <label className="tm-select-all"><TaskSelectionCheck checked={!!displayed.length && numberSelectedInFilter === displayed.length}
+          {isMobile && listViewMode === 'tasks' && <label className="tm-select-all"><TaskSelectionCheck checked={!!displayed.length && numberSelectedInFilter === displayed.length}
             indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length} disabled={!displayed.length}
             onChange={checked => selectTasks(displayed, checked)} />全选筛选结果</label>}
-          {!isMobile && !!selectedTasks.length && <div className="task-management-selection-bar">
+          {!isMobile && listViewMode === 'tasks' && !!selectedTasks.length && <div className="task-management-selection-bar">
             <span className="ui-num">已选 <strong>{selectedTasks.length}</strong> 项</span>
             <Button variant="tonal" size="sm" scene="crisp" disabled={!writable || !canMoveSelection}
               title={moveDisabledTitle}
@@ -955,7 +971,11 @@ function ManagementWorkspace({
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
       <div className="task-management-grid">
-        {isMobile ? <TaskManagementMobileList assignmentEnabled={assignmentEnabled} priorityMode={priorityMode} tasks={displayed} halls={visibleHalls} showEmptyHalls={showEmptyHalls}
+        {listViewMode === 'products' ? <TaskProductSummaryView days={productSummaryGroups} scope={scope} priorityMode={priorityMode}
+          isMobile={isMobile} dayLabel={value => dayLabel(value, days)} lockedDays={lockedDates} activeTaskId={activeTaskId} activeBoothId={activeBoothId}
+          collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} onSelectTask={requestOpenTask} onSelectBooth={requestOpenBooth}
+          onQuickAddBooth={canAdd ? requestOpenEntry : undefined} onAddHall={canAdd ? requestOpenEntry : undefined} empty={emptyList} />
+          : isMobile ? <TaskManagementMobileList assignmentEnabled={assignmentEnabled} priorityMode={priorityMode} tasks={displayed} halls={visibleHalls} showEmptyHalls={showEmptyHalls}
           dayLabel={value => dayLabel(value, days)} lockedDays={lockedDates} selected={selected} memberNames={memberNames}
           review={review} activeTaskId={activeTaskId} activeBoothId={activeBoothId} empty={emptyList}
           onTask={requestOpenTask} onBooth={requestOpenBooth} onAdd={canAdd ? requestOpenEntry : undefined}
