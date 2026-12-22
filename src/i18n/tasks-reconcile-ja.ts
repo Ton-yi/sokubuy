@@ -178,4 +178,7 @@ export const tasksReconcileJa: Record<keyof typeof tasksReconcileZh, string> = {
   recSharePagesSuffix: ' など {count}枚',
   recShareActionBtn: '共有 / 写真に保存',
   recShareDownloadPng: 'PNG をダウンロード',
+  recTransferProposedToast: '別日への振り替え申請を送信しました。',
+  recPurchaseRecordedToast: '購入結果を記録しました。',
+  recLoadError: '照合を読み込めませんでした。',
 };

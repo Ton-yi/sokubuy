@@ -6,6 +6,8 @@ import { FieldWriteRejectedError, executeFieldOperation, withFieldRequestDeadlin
   type FieldOperation } from '../lib/field-operations.ts';
 import { ReconciliationError, saveReconciliation, type ReconciliationCommand, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { operationId } from '../lib/id.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getTasksTranslator, type TasksMessageKey } from '../i18n/tasks.ts';
 
 type PurchaseCommand = Extract<FieldOperation, { type: 'record' }>;
 type LedgerMutation =
@@ -32,18 +34,19 @@ type ReadState = {
 export type DesktopLedgerFeedback = { text: string; error?: boolean; taskId?: string; revision?: string };
 
 const emptyLines: readonly ReconciliationLine[] = [];
-const formalMessages: Record<FormalCommand['type'], string> = {
-  freeze: '当日账目已结算。',
-  approve: '申请已批准，新版本已生成。',
-  reject: '申请已驳回。',
-  propose: '更正申请已提交。',
-  propose_transfer: '跨日移账申请已提交。',
+const formalMessageKeys: Record<FormalCommand['type'], TasksMessageKey> = {
+  freeze: 'fsrDaySettledToast',
+  approve: 'fsrCorrectionApprovedToast',
+  reject: 'fsrCorrectionRejectedToast',
+  propose: 'fsrCorrectionRequestedToast',
+  propose_transfer: 'recTransferProposedToast',
 };
 
 function feedbackText(mutation: LedgerMutation) {
-  if (mutation.source === 'formal') return formalMessages[mutation.command.type];
-  if (mutation.source === 'purchase') return '购买结果已补录。';
-  return mutation.command.type === 'confirm' ? '记录已确认。' : '补正已提交，等待确认。';
+  const t = getTasksTranslator(getLocale());
+  if (mutation.source === 'formal') return t(formalMessageKeys[mutation.command.type]);
+  if (mutation.source === 'purchase') return t('recPurchaseRecordedToast');
+  return mutation.command.type === 'confirm' ? t('fsrRecordConfirmed') : t('fsrCorrectionSubmitted');
 }
 
 function needsReload(error: unknown) {
@@ -89,7 +92,7 @@ export function useDesktopReconciliation({ client, userId, teamId, eventId, day,
       if (!request.signal.aborted) setRead({ key, data: result, loading: false });
     }).catch(cause => {
       if (!request.signal.aborted) setRead({ key, loading: false,
-        error: cause instanceof Error ? cause.message : '桌面对照暂时无法读取。' });
+        error: cause instanceof Error ? cause.message : getTasksTranslator(getLocale())('recLoadError') });
     });
     return () => request.abort();
   }, [client, userId, teamId, eventId, key, day, versionId, revision, active, refreshKey, attempt]);
@@ -125,7 +128,7 @@ export function useDesktopReconciliation({ client, userId, teamId, eventId, day,
       return true;
     } catch (cause) {
       if (request.signal.aborted) return false;
-      setFeedback({ text: cause instanceof Error ? cause.message : '账目暂时无法保存。', error: true, taskId });
+      setFeedback({ text: cause instanceof Error ? cause.message : getTasksTranslator(getLocale())('fsrLedgerSaveError'), error: true, taskId });
       if (needsReload(cause)) {
         retry.current = undefined;
         reload();

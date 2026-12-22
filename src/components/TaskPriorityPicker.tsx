@@ -6,7 +6,7 @@ import {
   type EventPriorityMode,
   type ResolvedPriorityDisplayStyle,
 } from '../domain/priority.ts';
-import type { SupportedLocale } from '../i18n/index.ts';
+import { useLocale, type SupportedLocale } from '../i18n/index.ts';
 import { usePriorityDisplayStyle } from '../lib/priority-display-style.ts';
 import './task-priority-picker.css';
 
@@ -30,10 +30,14 @@ export default function TaskPriorityPicker({
   locale,
   disabled = false,
   mixed = false,
-  label = '优先级',
+  label,
   onChange,
 }: Props) {
   const labelId = useId();
+  const { locale: uiLocale } = useLocale();
+  const activeLocale = locale ?? uiLocale;
+  const isJa = activeLocale === 'ja';
+  const resolvedLabel = label ?? (isJa ? '優先度' : '优先级');
   const ctx = usePriorityDisplayStyle();
   if (mode === 'off') return null;
 
@@ -44,17 +48,17 @@ export default function TaskPriorityPicker({
   return (
     <div className="task-priority-picker" data-disabled={disabled || undefined}>
       <div className="task-priority-picker__head">
-        <span id={labelId} className="task-priority-picker__label">{label}</span>
-        {mixed && <span className="task-priority-picker__tag" data-tone="mixed">多档混合 · 点选统一</span>}
-        {!mixed && currentIsLegacy && <span className="task-priority-picker__tag" data-tone="legacy">当前为降档前旧值</span>}
+        <span id={labelId} className="task-priority-picker__label">{resolvedLabel}</span>
+        {mixed && <span className="task-priority-picker__tag" data-tone="mixed">{isJa ? '複数の優先度が混在 · 選ぶと統一' : '多档混合 · 点选统一'}</span>}
+        {!mixed && currentIsLegacy && <span className="task-priority-picker__tag" data-tone="legacy">{isJa ? '段階変更前の値です' : '当前为降档前旧值'}</span>}
       </div>
       <div className="task-priority-picker__pills" role="group" aria-labelledby={labelId}>
         {options.map(tier => {
           const active = value === tier;
           const legacy = !activeModeTiers.includes(tier);
           const pillDisabled = disabled || (legacy && !active);
-          const display = ctx.resolveTier(tier, { mode, style, locale });
-          const ariaLabelText = ctx.resolveLabel(tier, { mode, style, locale, variant: 'label' });
+          const display = ctx.resolveTier(tier, { mode, style, locale: activeLocale });
+          const ariaLabelText = ctx.resolveLabel(tier, { mode, style, locale: activeLocale, variant: 'label' });
           return (
             <button
               key={tier}
@@ -65,7 +69,7 @@ export default function TaskPriorityPicker({
               data-active={active || undefined}
               data-legacy={legacy || undefined}
               aria-pressed={active}
-              aria-label={`设为${ariaLabelText}`}
+              aria-label={isJa ? `${ariaLabelText}に設定` : `设为${ariaLabelText}`}
               disabled={pillDisabled}
               onClick={() => {
                 if (legacy) return;
@@ -73,7 +77,7 @@ export default function TaskPriorityPicker({
               }}
             >
               <span>{display.label}</span>
-              {legacy && <small>旧档</small>}
+              {legacy && <small>{isJa ? '旧段階' : '旧档'}</small>}
             </button>
           );
         })}

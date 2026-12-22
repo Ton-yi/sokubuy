@@ -4,7 +4,7 @@ export const tasksBoothJa: Record<keyof typeof tasksBoothZh, string> = {
   // TaskBoothInput.tsx
   tbiShowListAria: '{label}の一覧を表示',
   tbiOptionsAria: '{label}の候補',
-  tbiJoinedHalfRequired: '合体スペースには、同じ机の隣り合う 2 つの半スペースが必要です。スペース番号を確認してください。',
+  tbiJoinedHalfRequired: '合体スペースには、同じ机の隣り合う 2 つの半スペースが必要です。配置番号を確認してください。',
   tbiHalfOccupiedError: '{codes} には個別のタスクがあるため、合体スペースにできません。',
   tbiAlreadyJoinedError: '{code} は合体スペース {joined} に含まれています。{joined} を入力してください。',
   tbiCircleNameTooLong: 'サークル名は {max} 文字以内で入力してください。',

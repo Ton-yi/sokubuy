@@ -20,10 +20,10 @@ export const workspaceTeamsJa: Record<WorkspaceTeamsMessageKey, string> = {
   teamsEmptyFiltered: '{filterLabel}中のチームはありません。',
 
   // TeamBrandVisuals
-  teamPalettePine: '松葉色',
+  teamPalettePine: '松葉',
   teamPaletteSky: '空色',
   teamPaletteTerracotta: 'テラコッタ',
-  teamPaletteIndigo: '藍紫',
+  teamPaletteIndigo: '藍',
   teamMotifComiket: '総合即売会',
   teamMotifComitia: '創作同人誌',
   teamMotifVocalo: '電子音の波形',
@@ -32,7 +32,7 @@ export const workspaceTeamsJa: Record<WorkspaceTeamsMessageKey, string> = {
   teamMotifGrid: 'スペース配置',
   teamDefaultInitial: 'チ',
   teamStatsAria: 'チームの統計',
-  teamStatActive: '進行中 {count}',
+  teamStatActive: '開催中 {count}',
   teamStatEvents: 'イベント {count}',
   teamStatMembers: 'メンバー {count}',
   teamStatGallery: '画像 {count} / {max}',

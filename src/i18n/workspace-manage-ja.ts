@@ -104,7 +104,7 @@ export const workspaceManageJa: Record<WorkspaceManageMessageKey, string> = {
   mgmtBatchDeletableEmpty: '一括削除できる、記録のないイベント {count}件：',
   mgmtBatchConfirmArchive: '一括アーカイブする（{count}件）',
   mgmtBatchSwitchAllToArchive: 'すべて一括アーカイブに変更（{count}件）',
-  mgmtBatchSwitchProtectedToArchive: '保護対象を一括アーカイブに変更（{count}件）',
+  mgmtBatchSwitchProtectedToArchive: '保護対象をアーカイブに変更（{count}件）',
   mgmtBatchDeleteOnlyEmpty: '記録のない{count}件だけ削除',
   mgmtBatchConfirmDeleteEmpty: '一括削除する（記録なし {count}件）',
 

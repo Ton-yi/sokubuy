@@ -394,3 +394,65 @@ test('EventPreferenceSwitches, PassphraseJoinCard, DirectoryControls, MyTeamsDir
     i18n.setLocale('zh-CN');
   }
 });
+
+test('AppearanceSwitcher, TaskPriorityPicker, MarkdownModeToggle, and mapSheetExpandLabel localize cleanly in ja while preserving zh-CN', async () => {
+  const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
+  const { AppearanceSwitcher } = await server.ssrLoadModule('/src/ui/AppearanceSwitcher.tsx');
+  const { default: TaskPriorityPicker } = await server.ssrLoadModule('/src/components/TaskPriorityPicker.tsx');
+  const { MarkdownModeToggle } = await server.ssrLoadModule('/src/components/SafeMarkdown.tsx');
+  const { mapSheetExpandLabel } = await server.ssrLoadModule('/src/components/fieldMapSheetDrag.ts');
+
+  try {
+    for (const locale of ['zh-CN', 'ja'] as const) {
+      i18n.setLocale(locale);
+      const appearHtml = renderToStaticMarkup(createElement(AppearanceSwitcher, { variant: 'panel', scene: 'crisp' }));
+      const pickerHtml = renderToStaticMarkup(createElement(TaskPriorityPicker, {
+        mode: 'five_tier',
+        value: 'high',
+        mixed: true,
+        onChange() {},
+      }));
+      const mdHtml = renderToStaticMarkup(createElement(MarkdownModeToggle, {
+        mode: 'edit',
+        hint: true,
+        onModeChange() {},
+      }));
+      const gripSnap = mapSheetExpandLabel('mid', false);
+      const gripFree = mapSheetExpandLabel('high', true);
+
+      if (locale === 'ja') {
+        assert.match(appearHtml, /外観設定/);
+        assert.match(appearHtml, /テーマカラー/);
+        assert.match(appearHtml, /カラーモード/);
+        assert.match(appearHtml, /松葉/);
+        assert.match(appearHtml, /空色/);
+        assert.match(appearHtml, /テラコッタ/);
+        assert.match(appearHtml, /自動/);
+        assert.doesNotMatch(appearHtml, /外观偏好|动态主题色|色彩模式|松绿|晴空蓝|暖陶|仅保存在本机浏览器/);
+
+        assert.match(pickerHtml, /優先度/);
+        assert.match(pickerHtml, /複数の優先度が混在/);
+        assert.doesNotMatch(pickerHtml, />优先级<|多档混合|设为/);
+
+        assert.match(mdHtml, /編集/);
+        assert.match(mdHtml, /プレビュー/);
+        assert.doesNotMatch(mdHtml, />编辑<|>预览<|切换编辑与预览模式|支持粗体/);
+
+        assert.equal(gripSnap, '1段上に広げる');
+        assert.equal(gripFree, '半分の高さに戻す');
+      } else {
+        assert.match(appearHtml, /外观偏好/);
+        assert.match(appearHtml, /动态主题色/);
+        assert.match(appearHtml, /色彩模式/);
+        assert.match(pickerHtml, /优先级/);
+        assert.match(pickerHtml, /多档混合/);
+        assert.match(mdHtml, /编辑/);
+        assert.match(mdHtml, /预览/);
+        assert.equal(gripSnap, '向上展开一档');
+        assert.equal(gripFree, '收至半展开');
+      }
+    }
+  } finally {
+    i18n.setLocale('zh-CN');
+  }
+});

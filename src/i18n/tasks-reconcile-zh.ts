@@ -176,4 +176,7 @@ export const tasksReconcileZh = {
   recSharePagesSuffix: ' 等 {count} 张',
   recShareActionBtn: '分享 / 存至相册',
   recShareDownloadPng: '下载 PNG',
+  recTransferProposedToast: '跨日移账申请已提交。',
+  recPurchaseRecordedToast: '购买结果已补录。',
+  recLoadError: '桌面对照暂时无法读取。',
 } as const;

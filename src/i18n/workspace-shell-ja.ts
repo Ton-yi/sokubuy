@@ -116,7 +116,7 @@ export const workspaceShellJa: Record<WorkspaceShellMessageKey, string> = {
   shellCtaLoadingDayMap: '当日のマップを読み込み中…',
   shellCtaDayPrefix: '{number}日目 · ',
   shellCtaDayUnmapped: '{number}日目はマップ未適用',
-  shellCtaApplyMapTemplate: 'イベントマップでテンプレートを適用',
+  shellCtaApplyMapTemplate: 'イベントの配置図でテンプレートを適用',
   shellNavSectionMapTools: 'マップツール',
   shellNavBackToProfile: 'プロフィールに戻る',
   shellNavSectionEventPreview: 'イベントプレビュー',
@@ -139,7 +139,7 @@ export const workspaceShellJa: Record<WorkspaceShellMessageKey, string> = {
   shellNavChat: 'チャット',
   shellNavSettlement: '照合・精算',
   shellNavPortal: '依頼者ポータル',
-  shellNavEventMaps: 'イベントマップ',
+  shellNavEventMaps: 'イベントの配置図',
   shellNavMapCountBadge: '{count}枚',
   shellNavDemandImport: '依頼の取り込み',
   shellNavDayTodo: '当日のToDo',
@@ -155,7 +155,7 @@ export const workspaceShellJa: Record<WorkspaceShellMessageKey, string> = {
   shellDayUndatedLabel: '1日目 · 日程未定',
 
   // RouteErrorBoundary
-  routeErrTitle: '新しいバージョンの公開、または表示エラーを検出しました',
+  routeErrTitle: '新しいバージョンがあるか、表示エラーが発生しました',
   routeErrScopePanel: 'この項目',
   routeErrScopePage: '現在のページ',
   routeErrReloading: '最新バージョンを自動で読み込み直しています。少しお待ちください…',

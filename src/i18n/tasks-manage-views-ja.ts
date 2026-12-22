@@ -106,7 +106,7 @@ export const tasksManageViewsJa: Record<keyof typeof tasksManageViewsZh, string>
   // useTaskListFilters.tsx
   tmFiltSelectedMember: '選択中のメンバー',
   tmFiltSearchLabel: '検索',
-  tmFiltSearchPlaceholder: 'スペース番号・サークル名・頒布物名・コメント',
+  tmFiltSearchPlaceholder: '配置番号・サークル名・頒布物名・コメント',
   tmFiltClearSearchAria: '検索キーワードをクリア',
   tmFiltEventDayLabel: '開催日',
   tmFiltAllDays: 'すべての開催日',

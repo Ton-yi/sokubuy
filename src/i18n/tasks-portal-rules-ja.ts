@@ -64,7 +64,7 @@ export const tasksPortalRulesJa: Record<keyof typeof tasksPortalRulesZh, string>
   cpeKeepCurrentDefaultBtn: '現在の既定を維持（{label}）',
   cpeRealtimeCutoffHeading: 'リアルタイム反映と締切の管理',
   cpeAllowRealtimeTitle: 'イベント開催中のリアルタイム反映を許可',
-  cpeAllowRealtimeDesc: 'オンにすると、開催中に依頼者が変更した未購入・未精算の依頼が、現地の買い出し画面にすぐ反映されます。オフにすると、誤操作を防ぐため開催期間に入った時点で自動的にロックされます。',
+  cpeAllowRealtimeDesc: 'オンにすると、開催中に依頼者が変更した未購入・未精算の依頼が、現場の買い出し画面にすぐ反映されます。オフにすると、誤操作を防ぐため開催期間に入った時点で自動的にロックされます。',
   cpeEventCutoffTitle: 'イベント全体の締切ロック',
   cpeEventCutoffDesc: 'オンにすると、このイベントのすべての依頼者リンクで依頼の変更を一時的にロックします（閲覧とチャット権限には影響ありません）。',
   cpeServerNoRealtimeCutoff: '現在のサーバーのバージョンでは、リアルタイム反映と締切の設定をまだ利用できません。',
