@@ -27,12 +27,14 @@ export const RESULT_STATUS_LABELS: Readonly<Record<CheckpointResultStatus, strin
 
 export type CheckpointSpecFieldKey =
   | 'eventDay'
+  | 'venueName'
   | 'hallName'
   | 'boothCode'
   | 'boothName'
   | 'customerName'
   | 'itemName'
   | 'quantityRequested'
+  | 'unitLabel'
   | 'referenceUnitPriceMinor'
   | 'maxUnitPriceMinor'
   | 'priority';
@@ -107,13 +109,20 @@ export function formatCheckpointLocation(task: Pick<CheckpointTaskSnapshot, 'eve
   return [task.eventDay, task.hallName, task.boothCode].filter(Boolean).join(' · ');
 }
 
+function formatActualPrice(minor: number | null, purchasedQuantity: number | null): string {
+  if (minor !== null) return formatCheckpointPrice(minor, '未记录', false);
+  if (purchasedQuantity === null) return '未记录';
+  return purchasedQuantity > 0 ? '待补价' : '—';
+}
+
 function pushDelta<K extends CheckpointFieldKey>(
   list: CheckpointFieldDelta<K>[],
   field: K,
   label: string,
   beforeRaw: string | number | null,
   afterRaw: string | number | null,
-  format: (v: string | number | null) => string,
+  formatBefore: (v: string | number | null) => string,
+  formatAfter: (v: string | number | null) => string = formatBefore,
 ) {
   if (beforeRaw === afterRaw) return;
   list.push({
@@ -121,8 +130,8 @@ function pushDelta<K extends CheckpointFieldKey>(
     label,
     beforeRaw,
     afterRaw,
-    beforeText: format(beforeRaw),
-    afterText: format(afterRaw),
+    beforeText: formatBefore(beforeRaw),
+    afterText: formatAfter(afterRaw),
   });
 }
 
@@ -152,15 +161,19 @@ export function diffCheckpointAgainstCurrent(
       continue;
     }
 
-    const unit = curr.unitLabel || base.unitLabel || '件';
+    const baseUnit = base.unitLabel || '件';
+    const currUnit = curr.unitLabel || '件';
     const spec: CheckpointFieldDelta<CheckpointSpecFieldKey>[] = [];
     pushDelta(spec, 'eventDay', '活动日', base.eventDay, curr.eventDay, v => (v ? String(v) : '未定日期'));
+    pushDelta(spec, 'venueName', '会场', base.venueName, curr.venueName, v => (v ? String(v) : '未指定会场'));
     pushDelta(spec, 'hallName', '展厅', base.hallName, curr.hallName, v => (v ? String(v) : '未分厅'));
     pushDelta(spec, 'boothCode', '摊位号', base.boothCode, curr.boothCode, v => (v ? String(v) : '未指定摊位'));
     pushDelta(spec, 'boothName', '社团名', base.boothName, curr.boothName, v => (v ? String(v) : '未填社团名'));
     pushDelta(spec, 'customerName', '客户', base.customerName, curr.customerName, v => (v ? String(v) : '未指定客户'));
     pushDelta(spec, 'itemName', '商品名', base.itemName, curr.itemName, v => (v ? String(v) : '纯摊位任务'));
-    pushDelta(spec, 'quantityRequested', '需求数量', base.quantityRequested, curr.quantityRequested, v => `${v} ${unit}`);
+    pushDelta(spec, 'quantityRequested', '需求数量', base.quantityRequested, curr.quantityRequested,
+      v => `${v} ${baseUnit}`, v => `${v} ${currUnit}`);
+    pushDelta(spec, 'unitLabel', '单位', base.unitLabel, curr.unitLabel, v => (v ? String(v) : '件'));
     pushDelta(spec, 'referenceUnitPriceMinor', '参考单价', base.referenceUnitPriceMinor, curr.referenceUnitPriceMinor,
       v => formatCheckpointPrice(v as number | null, '未填写', true));
     pushDelta(spec, 'maxUnitPriceMinor', '最高单价', base.maxUnitPriceMinor, curr.maxUnitPriceMinor,
@@ -174,11 +187,14 @@ export function diffCheckpointAgainstCurrent(
     pushDelta(pur, 'executionStatus', '执行状态', base.executionStatus, curr.executionStatus,
       v => EXECUTION_STATUS_LABELS[v as CheckpointExecutionStatus] ?? String(v));
     pushDelta(pur, 'purchasedQuantity', '实购数量', base.purchasedQuantity, curr.purchasedQuantity,
-      v => (v === null ? '未记录' : `${v} ${unit}`));
+      v => (v === null ? '未记录' : `${v} ${baseUnit}`),
+      v => (v === null ? '未记录' : `${v} ${currUnit}`));
     pushDelta(pur, 'actualUnitPriceMinor', '实际单价', base.actualUnitPriceMinor, curr.actualUnitPriceMinor,
-      v => formatCheckpointPrice(v as number | null, '待补价', false));
+      v => formatActualPrice(v as number | null, base.purchasedQuantity),
+      v => formatActualPrice(v as number | null, curr.purchasedQuantity));
     pushDelta(pur, 'actualAmountMinor', '实际金额', base.actualAmountMinor, curr.actualAmountMinor,
-      v => formatCheckpointPrice(v as number | null, '待补价', false));
+      v => formatActualPrice(v as number | null, base.purchasedQuantity),
+      v => formatActualPrice(v as number | null, curr.purchasedQuantity));
 
     const both = spec.length > 0 && pur.length > 0;
     if (spec.length > 0) {

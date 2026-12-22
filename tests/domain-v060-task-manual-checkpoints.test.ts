@@ -539,3 +539,70 @@ test('all newly created checkpoint source files stay <= 350 lines and contain no
     }
   }
 });
+
+test('diff tracks venueName/unitLabel changes, formats per-side units, and labels null actual prices by purchasedQuantity', () => {
+  const baseTask = buildCheckpointTasks(
+    [makeDemandTask('t-vu', { venueName: '東京ビッグサイト', hallName: '東1ホール', unitLabel: '册', quantityRequested: 2 })],
+    [makeFieldState('t-vu', { resultStatus: 'not_recorded', executionStatus: 'assigned', purchase: null })],
+  );
+  const currTask = buildCheckpointTasks(
+    [makeDemandTask('t-vu', { venueName: '有明GYM-EX', hallName: '東1ホール', unitLabel: '套', quantityRequested: 3 })],
+    [makeFieldState('t-vu', {
+      resultStatus: 'purchased',
+      executionStatus: 'done',
+      purchase: {
+        id: 'p-vu', quantity: 3, unitPriceMinor: 500, amountMinor: 1500,
+        note: '', resultStatus: 'purchased', recordedBy: 'u1', recordedAt: '2026-12-30T03:00:00Z',
+      },
+    })],
+  );
+  const diff1 = diffCheckpointAgainstCurrent(baseTask, currTask);
+  assert.equal(diff1.changed.length, 1);
+  const specFields = new Map(diff1.changed[0]!.deltas.map(d => [d.field, d]));
+  assert.equal(specFields.get('venueName')?.beforeText, '東京ビッグサイト');
+  assert.equal(specFields.get('venueName')?.afterText, '有明GYM-EX');
+  assert.equal(specFields.get('unitLabel')?.beforeText, '册');
+  assert.equal(specFields.get('unitLabel')?.afterText, '套');
+  assert.equal(specFields.get('quantityRequested')?.beforeText, '2 册');
+  assert.equal(specFields.get('quantityRequested')?.afterText, '3 套');
+
+  const purFields1 = new Map(diff1.purchaseProgress[0]!.deltas.map(d => [d.field, d]));
+  assert.equal(purFields1.get('actualUnitPriceMinor')?.beforeText, '未记录');
+  assert.equal(purFields1.get('actualUnitPriceMinor')?.afterText, '¥500');
+
+  // Sold-out correction (qty 0, null price) must display '—', while bought-without-price (qty > 0, null price) shows '待补价'
+  const soldOutTask = buildCheckpointTasks(
+    [makeDemandTask('t-vu', { venueName: '有明GYM-EX', hallName: '東1ホール', unitLabel: '套', quantityRequested: 3 })],
+    [makeFieldState('t-vu', {
+      resultStatus: 'unavailable',
+      executionStatus: 'done',
+      purchase: {
+        id: 'p-vu2', quantity: 0, unitPriceMinor: null, amountMinor: null,
+        note: '', resultStatus: 'unavailable', recordedBy: 'u1', recordedAt: '2026-12-30T03:10:00Z',
+      },
+    })],
+  );
+  const diff2 = diffCheckpointAgainstCurrent(currTask, soldOutTask);
+  const purFields2 = new Map(diff2.purchaseProgress[0]!.deltas.map(d => [d.field, d]));
+  assert.equal(purFields2.get('actualUnitPriceMinor')?.beforeText, '¥500');
+  assert.equal(purFields2.get('actualUnitPriceMinor')?.afterText, '—');
+
+  const pendingPriceTask = buildCheckpointTasks(
+    [makeDemandTask('t-vu', { venueName: '有明GYM-EX', hallName: '東1ホール', unitLabel: '套', quantityRequested: 3 })],
+    [makeFieldState('t-vu', {
+      resultStatus: 'purchased',
+      executionStatus: 'done',
+      purchase: {
+        id: 'p-vu3', quantity: 2, unitPriceMinor: null, amountMinor: null,
+        note: '', resultStatus: 'purchased', recordedBy: 'u1', recordedAt: '2026-12-30T03:15:00Z',
+      },
+    })],
+  );
+  const diff3 = diffCheckpointAgainstCurrent(currTask, pendingPriceTask);
+  const purFields3 = new Map(diff3.purchaseProgress[0]!.deltas.map(d => [d.field, d]));
+  assert.equal(purFields3.get('actualUnitPriceMinor')?.afterText, '待补价');
+
+  // Rehearsal reset IDB purge list must include sokubuy-task-manual-checkpoints
+  const rehearsalClientSource = readFileSync(join(process.cwd(), 'src', 'lib', 'rehearsal-field-client.ts'), 'utf8');
+  assert.match(rehearsalClientSource, /dbName:\s*'sokubuy-task-manual-checkpoints'/);
+});

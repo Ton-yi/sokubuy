@@ -65,26 +65,20 @@ export function createMemoryTaskCheckpointStore(): TaskCheckpointStore {
 export function createDexieTaskCheckpointStore(dbName = TASK_CHECKPOINTS_DB_NAME): TaskCheckpointStore {
   const fallback = createMemoryTaskCheckpointStore();
   let table: Table<TaskManualCheckpoint, string> | undefined;
-  let memoryOnly = false;
 
   async function withTable<T>(
     run: (store: Table<TaskManualCheckpoint, string>) => Promise<T>,
     onFallback: () => Promise<T>,
   ): Promise<T> {
-    if (memoryOnly || typeof globalThis.indexedDB === 'undefined') return onFallback();
-    try {
-      if (!table) {
-        const db = new Dexie(dbName);
-        db.version(1).stores({
-          checkpoints: 'checkpointId, [teamId+eventId], [teamId+eventId+createdAt], createdAt',
-        });
-        table = db.table<TaskManualCheckpoint, string>('checkpoints');
-      }
-      return await run(table);
-    } catch {
-      memoryOnly = true;
-      return onFallback();
+    if (typeof globalThis.indexedDB === 'undefined') return onFallback();
+    if (!table) {
+      const db = new Dexie(dbName);
+      db.version(1).stores({
+        checkpoints: 'checkpointId, [teamId+eventId], [teamId+eventId+createdAt], createdAt',
+      });
+      table = db.table<TaskManualCheckpoint, string>('checkpoints');
     }
+    return run(table);
   }
 
   return {

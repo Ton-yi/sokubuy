@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
-  AlertCircle, Bookmark, Check, Clock3, Download, Inbox, LoaderCircle, Lock, RotateCw, Trash2, Upload, X,
+  Bookmark, Check, Clock3, Download, Inbox, LoaderCircle, Lock, RotateCw, Trash2, Upload, X,
 } from 'lucide-react';
 import { loadCloudDemandTasks } from '../lib/cloud-demand.ts';
 import { loadFieldOperations } from '../lib/field-operations.ts';
 import type { TaskActivityScope } from '../lib/field-task-activity-log.ts';
 import { formatJstTimeParts } from '../lib/field-task-activity-log-view.ts';
 import {
-  MAX_CHECKPOINT_NOTE_LENGTH, buildCheckpointExportFilename, buildCheckpointTasks, createTaskCheckpoint,
-  parseTaskCheckpointJson, serializeTaskCheckpoint, type CheckpointTaskSnapshot, type TaskManualCheckpoint,
+  MAX_CHECKPOINT_NOTE_LENGTH, buildCheckpointTasks, createTaskCheckpoint, parseTaskCheckpointJson,
+  type CheckpointTaskSnapshot, type TaskManualCheckpoint,
 } from '../lib/task-manual-checkpoints.ts';
 import { defaultTaskCheckpointStore, type TaskCheckpointStore } from '../lib/task-manual-checkpoints-store.ts';
-import TaskManualCheckpointsDiff from './TaskManualCheckpointsDiff.tsx';
+import TaskManualCheckpointsDiff, {
+  CheckpointCard, ErrorNote, creatorLabel, downloadCheckpoint,
+} from './TaskManualCheckpointsDiff.tsx';
 import './field-task-activity-log.css';
 
 export type TaskManualCheckpointsProps = TaskActivityScope & {
@@ -27,61 +29,9 @@ type ImportedBaseline = { checkpoint: TaskManualCheckpoint; crossEventWarning: s
 
 /** Selection sentinel: an imported file may carry the same checkpointId as a local checkpoint. */
 const IMPORTED_SELECTION = ':imported';
-const accountIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
-
-function creatorLabel(createdBy: string, userId: string): string {
-  if (createdBy === userId) return '本人建立';
-  return !createdBy.trim() || accountIdPattern.test(createdBy) ? '其他账号建立' : `${createdBy} 建立`;
-}
 
 function errorText(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback;
-}
-
-function downloadCheckpoint(checkpoint: TaskManualCheckpoint) {
-  const url = URL.createObjectURL(new Blob([serializeTaskCheckpoint(checkpoint)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = buildCheckpointExportFilename(checkpoint);
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function ErrorNote({ text, children }: { text: string; children?: ReactNode }) {
-  return <div className="fal-error" role="alert">
-    <AlertCircle size={16} aria-hidden="true" className="fal-error-icon" />
-    <p className="fal-error-text">{text}</p>
-    {children}
-  </div>;
-}
-
-function CheckpointCard({ checkpoint, active, meta, badge, warning, onSelect, children }: {
-  checkpoint: TaskManualCheckpoint; active: boolean; meta: string; badge?: string; warning?: string | null;
-  onSelect: () => void; children: ReactNode;
-}) {
-  const noteId = useId();
-  const time = formatJstTimeParts(checkpoint.createdAt);
-  return <li className="fcp-card" data-active={active || undefined}>
-    <div className="fcp-card-top">
-      <button type="button" className="fcp-card-select" aria-pressed={active} aria-describedby={noteId} onClick={onSelect}>
-        <time className="fcp-card-time" dateTime={checkpoint.createdAt} title={time.fullText}>
-          <span className="fcp-card-clock">{time.timeText.slice(0, 5)}</span>
-          <span className="fcp-card-date">{time.dateKey}</span>
-        </time>
-        <span className="fal-sr-only">查看比对</span>
-      </button>
-      {active && <span className="fcp-tag" data-tone="accent"><Check size={12} aria-hidden="true" />比对中</span>}
-    </div>
-    {badge && <span className="fcp-tag" data-tone="warn">{badge}</span>}
-    <p id={noteId} className="fcp-card-note" data-empty={!checkpoint.note || undefined}>{checkpoint.note || '未填写备注'}</p>
-    <p className="fcp-card-meta">{meta}</p>
-    {warning && <p className="fcp-callout" data-tone="warn">
-      <AlertCircle size={14} aria-hidden="true" className="fcp-callout-icon" /><span>{warning}</span>
-    </p>}
-    <div className="fcp-card-actions">{children}</div>
-  </li>;
 }
 
 export default function TaskManualCheckpoints(props: TaskManualCheckpointsProps) {
@@ -101,34 +51,49 @@ function CheckpointsContent({
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(initialCurrentTasks === undefined);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [liveError, setLiveError] = useState('');
   const [actionError, setActionError] = useState('');
   const [feedback, setFeedback] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const importBtn = useRef<HTMLButtonElement>(null);
+  const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const saveController = useRef<AbortController | null>(null);
   const readSequence = useRef(0);
+  const listSequence = useRef(0);
+  const importedRef = useRef(imported);
+  importedRef.current = imported;
   const noteInputId = useId();
   const effectiveCanManage = canManage ?? liveCanManage;
 
   const readLive = useCallback(async (signal: AbortSignal) => {
     readSequence.current += 1;
     const sequence = readSequence.current;
-    const [demandTasks, ops] = await Promise.all([
-      loadCloudDemandTasks(client, teamId, eventId, signal, userId),
-      loadFieldOperations(client, teamId, eventId, signal, userId),
-    ]);
-    signal.throwIfAborted();
-    const tasks = buildCheckpointTasks(demandTasks, ops.tasks);
-    const manager = Boolean(ops.canManageEvent ?? ops.canFinalize);
-    if (sequence === readSequence.current) {
-      setCurrentTasks(tasks);
-      setLiveCanManage(manager);
-      setReadAt(new Date().toISOString());
-      setLiveError('');
+    const inner = new AbortController();
+    const onAbort = () => inner.abort(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const [demandTasks, ops] = await Promise.all([
+        loadCloudDemandTasks(client, teamId, eventId, inner.signal, userId),
+        loadFieldOperations(client, teamId, eventId, inner.signal, userId),
+      ]);
+      signal.throwIfAborted();
+      const tasks = buildCheckpointTasks(demandTasks, ops.tasks);
+      const manager = Boolean(ops.canManageEvent ?? ops.canFinalize);
+      if (sequence === readSequence.current) {
+        setCurrentTasks(tasks);
+        setLiveCanManage(manager);
+        setReadAt(new Date().toISOString());
+        setLiveError('');
+      }
+      return { tasks, manager };
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      inner.abort();
     }
-    return { tasks, manager };
   }, [client, userId, teamId, eventId]);
 
   useEffect(() => {
@@ -148,15 +113,16 @@ function CheckpointsContent({
 
   useEffect(() => {
     let current = true;
+    const seq = ++listSequence.current;
     void store.list({ teamId, eventId })
       .then(rows => {
-        if (!current) return;
+        if (!current || seq !== listSequence.current) return;
         setCheckpoints(rows);
         setSelectedId(id => (id === IMPORTED_SELECTION || rows.some(row => row.checkpointId === id)
           ? id : rows[0]?.checkpointId ?? null));
       })
       .catch(() => {
-        if (current) setActionError('本机检查点暂时无法读取，请刷新重试。');
+        if (current && seq === listSequence.current) setActionError('本机检查点暂时无法读取，请刷新重试。');
       });
     return () => { current = false; };
   }, [store, teamId, eventId, refresh, refreshKey]);
@@ -181,6 +147,7 @@ function CheckpointsContent({
       if (!(canManage ?? live.manager)) throw new Error('当前账号没有保存检查点的权限。');
       const saved = await store.save(createTaskCheckpoint({ teamId, eventId, createdBy: userId, note, tasks: live.tasks }));
       if (controller.signal.aborted) return;
+      listSequence.current += 1;
       setCheckpoints(rows => [saved, ...rows.filter(row => row.checkpointId !== saved.checkpointId)]);
       setSelectedId(saved.checkpointId);
       setNote('');
@@ -193,17 +160,33 @@ function CheckpointsContent({
   }
 
   async function deleteCheckpoint(checkpointId: string) {
-    if (!effectiveCanManage) return;
+    if (!effectiveCanManage || deletingId) return;
     clearMessages();
-    setConfirmingId(null);
+    setDeletingId(checkpointId);
     try {
-      await store.remove({ teamId, eventId }, checkpointId);
-      const next = checkpoints.find(row => row.checkpointId !== checkpointId)?.checkpointId ?? (imported ? IMPORTED_SELECTION : null);
-      setCheckpoints(rows => rows.filter(row => row.checkpointId !== checkpointId));
-      setSelectedId(id => (id === checkpointId ? next : id));
+      const removed = await store.remove({ teamId, eventId }, checkpointId);
+      setConfirmingId(null);
+      if (!removed) {
+        setActionError('未找到该本机检查点，可能已被删除。');
+        return;
+      }
+      listSequence.current += 1;
+      let fallbackId: string | null = null;
+      setCheckpoints(rows => {
+        const remaining = rows.filter(row => row.checkpointId !== checkpointId);
+        fallbackId = remaining[0]?.checkpointId ?? (importedRef.current ? IMPORTED_SELECTION : null);
+        return remaining;
+      });
+      setSelectedId(id => (id === checkpointId ? fallbackId : id));
       setFeedback('已从本机删除这份检查点，活动任务不受影响。');
+      queueMicrotask(() => {
+        const target = fallbackId && fallbackId !== IMPORTED_SELECTION ? deleteButtons.current.get(fallbackId) : null;
+        (target ?? importBtn.current)?.focus();
+      });
     } catch {
       setActionError('检查点未能删除，请重试。');
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -254,7 +237,7 @@ function CheckpointsContent({
       <div className="fcp-toolbar-actions">
         <input ref={fileInput} type="file" accept="application/json,.json" className="fcp-file" hidden tabIndex={-1}
           aria-label="选择检查点 JSON 文件" onChange={event => void importFile(event)} />
-        <button type="button" className="fcp-btn" onClick={() => fileInput.current?.click()}>
+        <button ref={importBtn} type="button" className="fcp-btn" onClick={() => fileInput.current?.click()}>
           <Upload size={14} aria-hidden="true" />导入 JSON 比对
         </button>
         <button type="button" className="fcp-btn" disabled={loading || saving} onClick={() => setRefresh(value => value + 1)}>
@@ -303,13 +286,18 @@ function CheckpointsContent({
               meta={`${checkpoint.taskCount} 项任务 · ${creatorLabel(checkpoint.createdBy, userId)}`} onSelect={() => setSelectedId(id)}>
               {effectiveCanManage && confirmingId === id ? <>
                 <span className="fcp-confirm-text">仅删除本机这一份</span>
-                <button type="button" className="fcp-link" data-tone="danger" onClick={() => void deleteCheckpoint(id)}>确认删除</button>
-                <button type="button" className="fcp-link" autoFocus onClick={() => setConfirmingId(null)}>取消</button>
+                <button type="button" className="fcp-link" data-tone="danger" disabled={deletingId === id}
+                  onClick={() => void deleteCheckpoint(id)}>确认删除</button>
+                <button type="button" className="fcp-link" autoFocus disabled={deletingId === id} onClick={() => {
+                  setConfirmingId(null);
+                  queueMicrotask(() => deleteButtons.current.get(id)?.focus());
+                }}>取消</button>
               </> : <>
                 <button type="button" className="fcp-link" onClick={() => downloadCheckpoint(checkpoint)}>
                   <Download size={13} aria-hidden="true" />导出 JSON
                 </button>
-                {effectiveCanManage && <button type="button" className="fcp-link fcp-link--end" onClick={() => setConfirmingId(id)}>
+                {effectiveCanManage && <button ref={el => { if (el) deleteButtons.current.set(id, el); else deleteButtons.current.delete(id); }}
+                  type="button" className="fcp-link fcp-link--end" disabled={Boolean(deletingId)} onClick={() => setConfirmingId(id)}>
                   <Trash2 size={13} aria-hidden="true" />删除
                 </button>}
               </>}

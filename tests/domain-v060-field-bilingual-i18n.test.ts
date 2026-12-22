@@ -623,3 +623,14 @@ test('FieldPurchaseFilterMenu, FieldDetailHeader, FieldMapNavMenu, FieldPurchase
     i18n.setLocale('zh-CN');
   }
 });
+
+test('getFieldTranslator returns referentially stable translators per locale and fieldDataRefresh avoids refresh-loop dep on t', async () => {
+  const fieldI18n = await server.ssrLoadModule('/src/i18n/field.ts');
+  assert.strictEqual(fieldI18n.getFieldTranslator('ja'), fieldI18n.getFieldTranslator('ja'));
+  assert.strictEqual(fieldI18n.getFieldTranslator('zh-CN'), fieldI18n.getFieldTranslator('zh-CN'));
+  assert.notStrictEqual(fieldI18n.getFieldTranslator('ja'), fieldI18n.getFieldTranslator('zh-CN'));
+
+  const refreshSource = readSource('src/components/live-field/fieldDataRefresh.tsx');
+  assert.match(refreshSource, /const tRef = useRef\(t\);/);
+  assert.match(refreshSource, /\[client, teamId, eventId, userId, handleAccessLost\]\);/);
+});

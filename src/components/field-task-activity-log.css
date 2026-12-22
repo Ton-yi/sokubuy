@@ -1499,7 +1499,8 @@
   gap: 0.5rem;
   min-inline-size: 0;
   max-block-size: 22rem;
-  margin: -0.25rem;
+  margin-block: -0.25rem;
+  margin-inline: 0;
   padding: 0.25rem;
   overflow-y: auto;
   overscroll-behavior: contain;

@@ -135,7 +135,7 @@ export const fieldCoreJa: Record<keyof FieldCoreMessages, string> = {
   commentImageFailedStatus: 'コメント画像の送信に失敗',
   chatMentionOpenFallback: 'チャットを開いてメッセージを確認',
   reconcileShareTitle: '{customer} · 購入照合まとめ画像',
-  reconcileBoothFee: 'スペース手数料',
+  reconcileBoothFee: 'スペース経費',
   arrangeRevisitBtn: '再訪を予定',
   /* -------------------------------------------------------- toasts & notices */
   toastMarkBoothTitle: '{actor} がスペースをマークしました',
@@ -166,7 +166,7 @@ export const fieldCoreJa: Record<keyof FieldCoreMessages, string> = {
   noticeMarkedUnavailable: '完売として仮記録しました',
   provisionalPartial: '一部購入（仮）',
   provisionalUnavailable: '完売（仮）',
-  deferredDueSuffix: '時間です',
+  deferredDueSuffix: '時間到来',
   memberFallbackName: 'メンバー',
   /* ------------------------------------------------------------------ errors */
   errRefreshUpdating: '共有ToDoを更新中です。少し待つか、もう一度お試しください。',

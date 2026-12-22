@@ -143,6 +143,7 @@ const REHEARSAL_IDB_STORES: readonly { dbName: string; stores: readonly string[]
   { dbName: 'stallrun-booth-purchase-drafts', stores: ['drafts', 'photos'] },
   { dbName: 'stallrun-field-image-bytes', stores: ['metadata', 'images'] },
   { dbName: 'sokubuy-event-map-geometry-cache', stores: ['snapshots'] },
+  { dbName: 'sokubuy-task-manual-checkpoints', stores: ['checkpoints'] },
 ];
 
 function recordMatchesMarkers(key: unknown, value: unknown, markers: readonly string[]): boolean {

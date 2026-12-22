@@ -38,6 +38,8 @@ export function useFieldDataRefresh(
     visibleSheet, setWriteError, accessLost, setOnline, locale,
   } = model.session;
   const t = getFieldTranslator(locale);
+  const tRef = useRef(t);
+  tRef.current = t;
   const { reminderTask, setNotice } = model.mapChat;
   const { batchWriting, mounted, write } = model.viewportState;
   const { rows, pollerRef, handleAccessLost, readsStopRef, refreshDeferralsRef } = model.updates;
@@ -113,7 +115,7 @@ export function useFieldDataRefresh(
         return;
       }
       pollerRef.current?.invalidate();
-      setReadError(t('errRefreshUpdating'));
+      setReadError(tRef.current('errRefreshUpdating'));
     } catch (cause) {
       if (signal.aborted) return;
       if (cause instanceof FieldReadAccessError || isAccessLostError(cause)) {
@@ -121,9 +123,9 @@ export function useFieldDataRefresh(
       } else {
         pollerRef.current?.invalidate();
       }
-      setReadError(cause instanceof Error ? cause.message : t('errRefreshFailed'));
+      setReadError(cause instanceof Error ? cause.message : tRef.current('errRefreshFailed'));
     }
-  }), [client, teamId, eventId, userId, handleAccessLost, t]);
+  }), [client, teamId, eventId, userId, handleAccessLost]);
   const { refresh } = reads;
   readsStopRef.current = reads.stop;
   const refreshAfterMutation = useCallback(() => {

@@ -1,11 +1,11 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import {
-  ArrowRight, ArrowUpRight, Check, ChevronDown, ClipboardPen, Layers, Plus, SearchX, ShoppingBag, Trash2, type LucideIcon,
+  AlertCircle, ArrowRight, ArrowUpRight, Check, ChevronDown, ClipboardPen, Layers, Plus, SearchX, ShoppingBag, Trash2, type LucideIcon,
 } from 'lucide-react';
 import { formatJstTimeParts } from '../lib/field-task-activity-log-view.ts';
 import {
-  RESULT_STATUS_LABELS, collectCheckpointDays, diffCheckpointAgainstCurrent, filterCheckpointDiffByDay,
-  formatCheckpointLocation, formatCheckpointPrice, formatCheckpointTaskTitle,
+  RESULT_STATUS_LABELS, buildCheckpointExportFilename, collectCheckpointDays, diffCheckpointAgainstCurrent, filterCheckpointDiffByDay,
+  formatCheckpointLocation, formatCheckpointPrice, formatCheckpointTaskTitle, serializeTaskCheckpoint,
   type CheckpointDiffResult, type CheckpointFieldDelta, type CheckpointTaskDelta, type CheckpointTaskSnapshot,
   type TaskManualCheckpoint,
 } from '../lib/task-manual-checkpoints.ts';
@@ -203,7 +203,7 @@ export default function TaskManualCheckpointsDiff({ baseline, currentTasks, curr
     {eventTotal === 0 && <div className="fcp-same" data-tone="ok">
       <span className="fcp-same-icon" aria-hidden="true"><Check size={20} /></span>
       <p className="fcp-same-title">当前活动任务与该检查点完全一致</p>
-      <p className="fcp-same-text">比对范围为日期、展厅、摊位、客户、商品、数量、价格、优先级与购买进展，不含任务备注。</p>
+      <p className="fcp-same-text">比对范围为日期、会场、展厅、摊位、客户、商品、数量与单位、价格、优先级与购买进展，不含任务备注。</p>
     </div>}
     {eventTotal > 0 && total === 0 && <div className="fcp-same" data-tone="ok">
       <span className="fcp-same-icon" aria-hidden="true"><Check size={20} /></span>
@@ -217,4 +217,57 @@ export default function TaskManualCheckpointsDiff({ baseline, currentTasks, curr
       <button type="button" className="fal-ghost" onClick={() => setFilter('all')}>查看全部变动</button>
     </div>}
   </div>;
+}
+
+const accountIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
+
+export function creatorLabel(createdBy: string, userId: string): string {
+  if (createdBy === userId) return '本人建立';
+  return !createdBy.trim() || accountIdPattern.test(createdBy) ? '其他账号建立' : `${createdBy} 建立`;
+}
+
+export function downloadCheckpoint(checkpoint: TaskManualCheckpoint) {
+  const url = URL.createObjectURL(new Blob([serializeTaskCheckpoint(checkpoint)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = buildCheckpointExportFilename(checkpoint);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function ErrorNote({ text, children }: { text: string; children?: ReactNode }) {
+  return <div className="fal-error" role="alert">
+    <AlertCircle size={16} aria-hidden="true" className="fal-error-icon" />
+    <p className="fal-error-text">{text}</p>
+    {children}
+  </div>;
+}
+
+export function CheckpointCard({ checkpoint, active, meta, badge, warning, onSelect, children }: {
+  checkpoint: TaskManualCheckpoint; active: boolean; meta: string; badge?: string; warning?: string | null;
+  onSelect: () => void; children: ReactNode;
+}) {
+  const noteId = useId();
+  const time = formatJstTimeParts(checkpoint.createdAt);
+  return <li className="fcp-card" data-active={active || undefined}>
+    <div className="fcp-card-top">
+      <button type="button" className="fcp-card-select" aria-pressed={active} aria-describedby={noteId} onClick={onSelect}>
+        <time className="fcp-card-time" dateTime={checkpoint.createdAt} title={time.fullText}>
+          <span className="fcp-card-clock">{time.timeText.slice(0, 5)}</span>
+          <span className="fcp-card-date">{time.dateKey}</span>
+        </time>
+        <span className="fal-sr-only">查看比对</span>
+      </button>
+      {active && <span className="fcp-tag" data-tone="accent"><Check size={12} aria-hidden="true" />比对中</span>}
+    </div>
+    {badge && <span className="fcp-tag" data-tone="warn">{badge}</span>}
+    <p id={noteId} className="fcp-card-note" data-empty={!checkpoint.note || undefined}>{checkpoint.note || '未填写备注'}</p>
+    <p className="fcp-card-meta">{meta}</p>
+    {warning && <p className="fcp-callout" data-tone="warn">
+      <AlertCircle size={14} aria-hidden="true" className="fcp-callout-icon" /><span>{warning}</span>
+    </p>}
+    <div className="fcp-card-actions">{children}</div>
+  </li>;
 }
