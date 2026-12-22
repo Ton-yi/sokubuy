@@ -60,8 +60,8 @@ export const tasksSharedJa: Record<keyof typeof tasksSharedZh, string> = {
   commonStatusPurchased: '購入済み',
   commonStatusPartial: '一部購入',
   commonStatusUnavailable: '完売',
-  commonStatusCancelled: 'キャンセル済み',
-  commonStatusAll: 'すべての状況',
+  commonStatusCancelled: 'キャンセル',
+  commonStatusAll: '全状況',
 
   // MobileBottomSheet
   sheetCloseTitle: '{title}を閉じる',
@@ -82,7 +82,7 @@ export const tasksSharedJa: Record<keyof typeof tasksSharedZh, string> = {
   // FrostedDateTimePicker
   dtpEventDay: '開催日',
   dtpEventStart: 'イベント開始',
-  dtpEventEnd: 'イベント終了',
+  dtpEventEnd: '終了',
   dtpEventSpan: 'イベント期間',
   dtpFullDate: '{year}年{month}月{day}日',
   dtpSelectedPrefix: '選択中',
@@ -178,5 +178,5 @@ export const tasksSharedJa: Record<keyof typeof tasksSharedZh, string> = {
   enumCpResultPurchased: '購入済み',
   enumCpResultPartial: '一部購入',
   enumCpResultUnavailable: '完売',
-  enumCpResultCancelled: 'キャンセル済み',
+  enumCpResultCancelled: 'キャンセル',
 };

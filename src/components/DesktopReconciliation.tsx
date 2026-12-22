@@ -171,6 +171,45 @@ function localizeMetricSlot(
         formattedValue: loading ? '—' : t('recCountItems', { items: stats.pendingCount }),
         caption: loading ? loadingCaption : stats.pendingCount === 0 ? t('recNoPendingInQueue') : t('recTodoQueueAria'),
       };
+    case 'diff_count':
+      return {
+        ...slot,
+        label: t('enumDiffDifferent'),
+        tag: t('fsrOriginalPlan'),
+        formattedValue: loading ? '—' : t('recCountItems', { items: stats.diffCount }),
+        caption: loading ? loadingCaption : stats.diffCount === 0 ? t('enumDiffSame') : t('dlaActualDiff'),
+      };
+    case 'pending_price':
+      return {
+        ...slot,
+        label: t('commonPendingPrice'),
+        tag: t('enumQueuePrice'),
+        formattedValue: loading ? '—' : t('recCountItems', { items: stats.pendingPriceCount }),
+        caption: loading ? loadingCaption : stats.pendingPriceCount === 0 ? t('recNoPendingInQueue') : t('commonPendingPrice'),
+      };
+    case 'pending_review':
+      return {
+        ...slot,
+        label: t('enumLedgerStatusPendingVerify'),
+        tag: t('fsrSettlementShort'),
+        formattedValue: loading ? '—' : t('recCountItems', { items: stats.pendingReviewCount }),
+        caption: loading ? loadingCaption : stats.pendingReviewCount === 0 ? t('recNoPendingInQueue') : t('enumLedgerStatusPendingVerify'),
+      };
+    case 'unrecorded':
+      return {
+        ...slot,
+        label: t('enumLedgerStatusPendingRecord'),
+        tag: t('commonStatusPending'),
+        formattedValue: loading ? '—' : t('recCountItems', { items: stats.unrecordedCount }),
+        caption: loading ? loadingCaption : stats.unrecordedCount === 0 ? t('recNoPendingInQueue') : t('enumLedgerStatusPendingRecord'),
+      };
+    case 'completion_rate':
+      return {
+        ...slot,
+        label: t('tmvPurchaseProgress'),
+        tag: t('tmvPurchaseProgress'),
+        caption: loading ? loadingCaption : `${stats.recordedCount} / ${stats.totalCount}`,
+      };
     default:
       return slot;
   }

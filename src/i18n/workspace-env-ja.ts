@@ -153,7 +153,7 @@ export const workspaceEnvJa: Record<WorkspaceEnvMessageKey, string> = {
   actCreateErrStatusUnconfirmed: 'イベントは作成済みですが、初期ステータスを確認できていません。前回の作成結果を確認して再試行するか、あとでイベント設定から変更してください。',
   actCreateErrPortalUnconfirmed: 'イベントは作成済みですが、依頼者ポータルの初期ルールを確認できていません。前回の作成結果を確認して再試行するか、あとでイベント設定から保存してください。',
   actCreateWarnUrlFailed: '公式サイトの URL を保存できませんでした。あとで「イベント管理 → 基本情報」から入力できます。',
-  actCreateWarnBannerFailed: 'バナー画像をアップロードできませんでした。あとで「イベント管理 → 基本情報」から追加できます。',
+  actCreateWarnBannerFailed: 'Banner画像をアップロードできませんでした。あとで「イベント管理 → 基本情報」から追加できます。',
   actCreateMsgNoClear: 'イベントを作成しました。ブラウザの作成状況を消去できなかったため、次回、同じ操作の結果を確認できます。',
   actCreateMsgFoundDuplicate: '前回作成したイベントが見つかりました。',
   actCreateMsgCreated: 'イベントを作成しました。',

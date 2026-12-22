@@ -158,8 +158,8 @@ export const tasksImportJa: Record<keyof typeof tasksImportZh, string> = {
   xlExpPriorityThreeOnlyHint: 'このイベントの優先度は3段階です（5段階は選択不可）',
   xlExpPriorityFiveHint: 'このイベントの優先度は5段階です。3段階への変更や、書き出さない設定も選べます',
   xlExpDoNotExport: '書き出さない',
-  xlExpDownloadZipBtn: '.zip を作成してダウンロード',
-  xlExpDownloadXlsxBtn: '.xlsx を作成してダウンロード',
+  xlExpDownloadZipBtn: '.zip ダウンロード',
+  xlExpDownloadXlsxBtn: '.xlsx ダウンロード',
 
   // excel-io/ExcelImportConflictList.tsx & ExcelImportDialog.tsx & ExcelIoModals.tsx
   xlImpIssueUnmatched: '現在のイベントの配置図にこのスペースが見つかりません',
@@ -217,8 +217,8 @@ export const tasksImportJa: Record<keyof typeof tasksImportZh, string> = {
   xlImpStatPendingDelete: '削除予定',
   xlImpGlobalNotesReminder: '集計シートに全体メモがあります',
   xlImpConfirmExecuteBtn: '取り込みを実行',
-  xlImpQuickCommitBtn: 'まとめて取り込む（追加 {count}件）',
-  xlImpExecuteChangesBtn: '取り込みを実行（変更 計{count}件）',
+  xlImpQuickCommitBtn: '一括取込（+{count}件）',
+  xlImpExecuteChangesBtn: '取り込む（計{count}件）',
   xlImpBlockCrossEventFullSync: '別のイベントのブックでは全体同期を実行できません',
   xlImpBlockCrossEventConfirm: '別のイベントのブックを取り込むかどうか、先に確認してください',
   xlImpBlockGlobalNotes: '先に集計シートの全体メモを確認してください',

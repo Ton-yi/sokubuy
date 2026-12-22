@@ -30,12 +30,13 @@ const RuleLab = lazy(() => import('./components/RuleLab.tsx'));
 const ImportLab = lazy(() => import('./components/ImportLab.tsx'));
 const UxLabPage = lazy(() => import('./components/ux-lab/UxLabPage.tsx'));
 const RehearsalTaskManagementPage = lazy(() => import('./components/RehearsalTaskManagementPage.tsx'));
+const TranslationGlossaryPage = lazy(() => import('./components/TranslationGlossaryPage.tsx'));
 
 function RouteFallback({ label }: { label: string }) {
   return <div role="status" style={{ padding: 24 }}>{label}</div>;
 }
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'rehearsal-tasks' | 'portal' | 'intake' | 'ux-lab';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'rehearsal-tasks' | 'portal' | 'intake' | 'ux-lab' | 'glossary';
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 function teamMapsLocation(hash: string): string | undefined {
@@ -147,6 +148,7 @@ function pageFromHash(cleanRoute?: CleanRoute | null): Page {
   if (baseHash === '#rehearsal-tasks') return 'rehearsal-tasks';
   if (taskManagementLocation(hash)) return 'task-management';
   if (baseHash === '#fixture') return 'fixture';
+  if (baseHash === '#glossary') return 'glossary';
   if (baseHash === '#map-editor') return 'map-editor';
   return navigation.find(item => `#${item.id}` === baseHash)?.id ?? 'environment';
 }
@@ -362,6 +364,17 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     return guarded(<RouteErrorBoundary resetKey="rehearsal-tasks">
       <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingRehearsalTasks}</div>}>
         <RehearsalTaskManagementPage onBack={() => navigate('environment')} />
+      </Suspense>
+    </RouteErrorBoundary>);
+  }
+
+  if (page === 'glossary') {
+    return guarded(<RouteErrorBoundary resetKey="glossary">
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? '翻訳用語集を開いています…' : '正在打开翻译术语对照页…'}</div>}>
+        <TranslationGlossaryPage onBack={() => {
+          if (typeof window !== 'undefined' && window.history.length > 1) window.history.back();
+          else navigate('environment');
+        }} />
       </Suspense>
     </RouteErrorBoundary>);
   }

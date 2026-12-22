@@ -208,10 +208,26 @@ export function TaskProductSummaryRowItem({
   const rawPriceDisplay = formatProductReferencePriceDisplay(product);
   const priceDisplay = locale === 'zh-CN'
     ? rawPriceDisplay
-    : {
-        ...rawPriceDisplay,
-        label: rawPriceDisplay.label === '¥0 無料' ? t('tmProdFreePrice') : rawPriceDisplay.label === '待补价' ? t('tmProdPendingPriceLabel') : rawPriceDisplay.label,
-      };
+    : (() => {
+        const unpricedHint = product.unpricedCount > 0
+          ? t('teMcFooterUnknown', { count: product.unpricedCount })
+          : undefined;
+        if (product.priceConflict && product.referencePrices.length > 1) {
+          return {
+            ...rawPriceDisplay,
+            hint: unpricedHint ? `${t('tmProdPriceConflict')} · ${unpricedHint}` : t('tmProdPriceConflict'),
+          };
+        }
+        return {
+          ...rawPriceDisplay,
+          label: rawPriceDisplay.label === '¥0 無料'
+            ? t('tmProdFreePrice')
+            : rawPriceDisplay.label === '待补价'
+              ? t('tmProdPendingPriceLabel')
+              : rawPriceDisplay.label,
+          ...(unpricedHint ? { hint: unpricedHint } : {}),
+        };
+      })();
   const unit = product.unitLabel || t('commonUnitPieces');
   const progressLabel = locale === 'zh-CN'
     ? formatProductProgressLabel(product)

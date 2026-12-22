@@ -99,7 +99,7 @@ export const fieldDeepChatJa: Record<keyof FieldDeepChatMessages, string> = {
   chatInputAria: 'メッセージの内容',
   chatSendBtn: '送信',
   chatAttachBtn: '画像を追加',
-  chatMentionBtn: 'メンバー・ホールをメンション',
+  chatMentionBtn: 'メンション',
   chatHallWithVenueHint: 'ホール · {venue}',
   chatHallHint: 'ホール',
   chatAttachmentsAria: 'メッセージの添付と案内',

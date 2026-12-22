@@ -106,7 +106,7 @@ export const fieldDeepToolsJa: Record<keyof FieldDeepToolsMessages, string> = {
   preloadDoneJoin: '、',
   preloadDoneEnd: '。',
   preloadStopBtn: '先読みを停止',
-  preloadUpdateBtn: 'イベント画像の先読みを更新',
+  preloadUpdateBtn: '画像キャッシュを更新',
   preloadResumeBtn: '不足分を確認して先読み',
   preloadStartBtn: 'イベントの全画像を先読み',
   preloadReadyOnline: 'この端末に {ready} / {total}枚を保存済み（オフライン表示可）',

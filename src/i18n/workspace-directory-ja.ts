@@ -38,7 +38,7 @@ export const workspaceDirectoryJa: Record<WorkspaceDirectoryMessageKey, string> 
   dirStatusPartialDayOnly: '一部の開催日のみ利用可',
   dirStatusPartialDayCanRole: '一部の開催日に参加済み · {roleLabel}として全日程に参加可',
   dirStatusPartialDayCanJoin: '一部の開催日に参加済み · 全日程に参加可',
-  dirStatusNotJoinedArchived: '未参加 · アーカイブ済み',
+  dirStatusNotJoinedArchived: '未参加 · アーカイブ',
   dirStatusNotJoinedBlocked: '未参加 · 現在は直接参加不可',
   dirJoinFullWithRole: '{roleLabel}として全日程に参加',
   dirJoinFullNoRole: '全日程に参加',
@@ -46,7 +46,7 @@ export const workspaceDirectoryJa: Record<WorkspaceDirectoryMessageKey, string> 
   dirOpenJoinedDays: '参加済みの開催日を開く',
   dirOpenPreview: 'イベントのプレビューを見る',
   dirOpenPreviewShort: 'プレビュー',
-  dirTeamManagerOrdinaryHint: 'チームでは{teamRole}ですが、このイベントでは一般メンバーです。タスク管理を使うには、イベントの管理者に「イベントメンバー」で権限を変更してもらってください。',
+  dirTeamManagerOrdinaryHint: 'チームでは{teamRole}ですが、このイベントではメンバーです。タスク管理を使うには、イベントの管理者に「イベントメンバー」で権限を変更してもらってください。',
   dirRefreshEventAccess: 'イベントの権限を再読み込み',
   dirEventDatesTerm: '開催日',
   dirVenuesAndHallsTerm: '会場・ホール',
@@ -76,7 +76,7 @@ export const workspaceDirectoryJa: Record<WorkspaceDirectoryMessageKey, string> 
 
   // Views & DirectoryControls
   dirViewToggleAria: 'イベントの表示形式を切り替え',
-  dirViewGridLabel: 'グリッド表示（16:9 横長バナー）',
+  dirViewGridLabel: 'グリッド表示（16:9 横長Banner）',
   dirViewListLabel: 'リスト表示（9:16 縦長画像）',
   dirViewGridShort: '16:9 グリッド',
   dirViewListShort: '9:16 リスト',
@@ -161,13 +161,13 @@ export const workspaceDirectoryJa: Record<WorkspaceDirectoryMessageKey, string> 
   dirDrawerCountSuffix: '· {count}件',
 
   // DualAspectBannerCropDialog
-  dualCropFailed: 'バナーを処理できませんでした。もう一度お試しください。',
+  dualCropFailed: 'Bannerを処理できませんでした。もう一度お試しください。',
   dualCropDesc: '元画像を1枚アップロードし、PC用16:9カードとスマホ用9:16リストの構図をそれぞれ決めます。画質を落とさず、あとからいつでも調整できます。',
   dualCropModeTabsAria: '切り抜き比率を切り替え',
   dualCropLandscape: '16:9 PCカード',
   dualCropPortrait: '9:16 スマホリスト',
   dualCropResetBoth: '両方の範囲をリセット',
-  dualCropLoadErr: 'バナーの元画像を読み込めませんでした。通信状態を確認し、画像を読み込み直してから保存してください。',
+  dualCropLoadErr: 'Bannerの元画像を読み込めませんでした。通信状態を確認し、画像を読み込み直してから保存してください。',
   dualCropReloadImg: '画像を再読み込み',
   dualCropLandscapeAria: 'ドラッグまたは矢印キーで16:9の切り抜き範囲を調整',
   dualCropPortraitAria: 'ドラッグまたは矢印キーで9:16の切り抜き範囲を調整',
@@ -177,7 +177,7 @@ export const workspaceDirectoryJa: Record<WorkspaceDirectoryMessageKey, string> 
   dualCropPreviewTitleFallback: 'イベント名',
   dualCropPreviewSubtitle: '1枚の画像を2つの比率で表示',
   dualCropBusy: '処理中…',
-  dualCropDefaultTitle: 'バナーの切り抜き（16:9 ＋ 9:16）',
+  dualCropDefaultTitle: 'Bannerの切り抜き（16:9 ＋ 9:16）',
   dualCropDefaultConfirm: '切り抜きを確定',
 
   // FolderDialog

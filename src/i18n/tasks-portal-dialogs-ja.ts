@@ -144,7 +144,7 @@ export const tasksPortalDialogsJa: Record<keyof typeof tasksPortalDialogsZh, str
   cpmEventStatusActive: '開催中',
   cpmEventStatusSettling: '照合中',
   cpmEventStatusClosed: '終了',
-  cpmEventStatusArchived: 'アーカイブ済み',
+  cpmEventStatusArchived: 'アーカイブ',
   cpmAccessReadonly: '閲覧のみ',
   cpmAccessEditable: '依頼を編集可能',
   cpmAccessReadonlyHint: '依頼者は依頼と現地の進捗を閲覧できますが、変更はできません。',

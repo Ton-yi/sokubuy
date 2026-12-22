@@ -51,7 +51,7 @@ export const tasksBoothJa: Record<keyof typeof tasksBoothZh, string> = {
   tbsSharedBadge: 'スペース内で共有',
   tbsBoothNotePlaceholder: '同じスペースのタスクで共有。貼り付け・ドロップした画像はお品書き画像に追加されます',
   tbsUploadCatalogImage: 'お品書き画像をアップロード',
-  tbsCatalogImageLabel: 'お品書き画像',
+  tbsCatalogImageLabel: '品書き',
   tbsPendingUploadBadge: '未送信',
   tbsRemoveEntryAria: '{label}を削除',
 

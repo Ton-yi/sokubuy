@@ -498,3 +498,56 @@ test('FieldTemporaryOrder keeps persisted default customer identity locale-indep
   assert.match(src, /isDefault \? defaultCustomerLabel : name/);
   assert.doesNotMatch(src, /const customerName = customer\.trim\(\) \|\| defaultCustomerLabel;/);
 });
+
+test('fieldMoney and FieldBoothProducts localize pending-price button cleanly in ja without 待补价 leak', async () => {
+  const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
+  const { fieldMoney } = await server.ssrLoadModule('/src/lib/field-money.ts');
+  const { FieldBoothProducts } = await server.ssrLoadModule('/src/components/FieldBoothDetailSections.tsx');
+
+  assert.equal(fieldMoney(null, 'zh-CN'), '待补价');
+  assert.equal(fieldMoney(null, 'ja'), '価格未入力');
+  assert.equal(fieldMoney(1500, 'ja'), '￥1,500');
+
+  const unpricedRow = {
+    taskId: 't-unpriced-1',
+    eventId: 'ev-1',
+    teamId: 'tm-1',
+    eventDay: '2026-12-30',
+    venueName: '東京ビッグサイト',
+    hallName: '東1ホール',
+    boothCode: 'A-01a',
+    boothName: '星屑サークル',
+    itemName: '新刊セット',
+    quantityRequested: 2,
+    unitLabel: '冊',
+    referenceUnitPriceMinor: null,
+    maxUnitPriceMinor: null,
+    customerName: '依頼者A',
+    priority: 'normal',
+    note: '',
+    boothInfoUrl: null,
+    itemImages: [],
+    noteImages: [],
+  };
+
+  try {
+    i18n.setLocale('ja');
+    const jaHtml = renderToStaticMarkup(createElement(FieldBoothProducts, {
+      rows: [unpricedRow] as never,
+      scope: { teamId: 'tm-1', eventId: 'ev-1', accessToken: null } as never,
+      onEdit() {},
+    }));
+    assert.ok(jaHtml.includes('価格未入力'), 'ja FieldBoothProducts editable price button must show 価格未入力');
+    assert.equal(jaHtml.includes('待补价'), false, 'ja FieldBoothProducts must not leak 待补价');
+
+    i18n.setLocale('zh-CN');
+    const zhHtml = renderToStaticMarkup(createElement(FieldBoothProducts, {
+      rows: [unpricedRow] as never,
+      scope: { teamId: 'tm-1', eventId: 'ev-1', accessToken: null } as never,
+      onEdit() {},
+    }));
+    assert.ok(zhHtml.includes('待补价'), 'zh-CN FieldBoothProducts editable price button must show 待补价');
+  } finally {
+    i18n.setLocale('zh-CN');
+  }
+});

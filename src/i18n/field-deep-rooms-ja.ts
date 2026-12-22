@@ -67,7 +67,7 @@ export const fieldDeepRoomsJa: Record<keyof FieldDeepRoomsMessages, string> = {
   roomMgrSaveBtn: '保存',
   roomMgrConfirmArchiveAria: '「{label}」のアーカイブを確定',
   roomMgrConfirmArchiveBtn: 'アーカイブを確定',
-  roomMgrRenameArchivedAria: 'アーカイブ済みチャットルームの名前を変更',
+  roomMgrRenameArchivedAria: 'アーカイブのチャットルーム名を変更',
   roomMgrRestoreRoomAria: 'チャットルーム「{label}」を復元',
   roomMgrArchivedMsgCount: '過去のメッセージ {count}件を保存中',
   roomMgrArchivedCustomRequired: 'カスタムルームを復元するには名前の入力が必要です',
@@ -96,7 +96,7 @@ export const fieldDeepRoomsJa: Record<keyof FieldDeepRoomsMessages, string> = {
   roomMgrReadOnlyDisabledBanner: '現在、チャットルームの設定は変更できません。一覧は閲覧のみ可能です。',
   roomMgrActiveHeading: '使用中のルーム',
   roomMgrActiveEmpty: '使用中のチャットルームはありません。',
-  roomMgrArchivedHeading: 'アーカイブ済み（{count}）',
+  roomMgrArchivedHeading: 'アーカイブ（{count}）',
   roomMgrRefreshAria: 'チャットルーム一覧を更新',
   roomMgrCloseAria: 'チャットルーム管理を閉じる',
   /* --------------------------------------------------- FieldTemporaryOrder */

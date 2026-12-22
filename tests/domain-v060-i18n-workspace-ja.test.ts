@@ -456,3 +456,50 @@ test('AppearanceSwitcher, TaskPriorityPicker, MarkdownModeToggle, and mapSheetEx
     i18n.setLocale('zh-CN');
   }
 });
+
+test('LanguageSwitcher exposes clickable #glossary button without bundling glossary.ts, and TranslationGlossaryPage renders unified bilingual terms', async () => {
+  const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
+  const { LanguageSwitcher } = await server.ssrLoadModule('/src/components/LanguageSwitcher.tsx');
+  const { default: TranslationGlossaryPage } = await server.ssrLoadModule('/src/components/TranslationGlossaryPage.tsx');
+  const { DOUJIN_GLOSSARY, GLOSSARY_LANGUAGES } = await server.ssrLoadModule('/src/i18n/glossary.ts');
+
+  const switcherSource = readSource('src/components/LanguageSwitcher.tsx');
+  assert.equal(switcherSource.includes('glossary'), true);
+  assert.equal(switcherSource.includes('i18n/glossary'), false, 'LanguageSwitcher must not statically import glossary.ts');
+  assert.ok(countLines('src/i18n/glossary.ts') <= 350, 'glossary.ts must stay <= 350 lines');
+  assert.ok(countLines('src/components/TranslationGlossaryPage.tsx') <= 350, 'TranslationGlossaryPage.tsx must stay <= 350 lines');
+  assert.ok(countLines('src/components/translation-glossary.css') <= 350, 'translation-glossary.css must stay <= 350 lines');
+
+  assert.deepEqual(
+    GLOSSARY_LANGUAGES.map((l: { code: string; active: boolean }) => [l.code, l.active]),
+    [['zh-CN', true], ['ja', true], ['zh-TW', false], ['en', false]],
+  );
+  assert.ok(DOUJIN_GLOSSARY.every((e: { usageNoteJa?: string }) => Boolean(e.usageNoteJa?.trim())),
+    'every glossary entry should provide usageNoteJa for Japanese readers');
+
+  try {
+    for (const locale of ['zh-CN', 'ja'] as const) {
+      i18n.setLocale(locale);
+      const swHtml = renderToStaticMarkup(createElement(LanguageSwitcher, { compact: true }));
+      assert.match(swHtml, /href="#glossary"/);
+      assert.match(swHtml, locale === 'ja' ? /翻訳用語集を開く/ : /打开翻译术语对照页/);
+
+      const pageHtml = renderToStaticMarkup(createElement(TranslationGlossaryPage, { onBack() {} }));
+      assert.doesNotMatch(pageHtml, RAW_KEY_LEAK_RE);
+      assert.equal(pageHtml.includes('undefined'), false);
+      assert.ok(pageHtml.includes('简体中文') && pageHtml.includes('日本語'));
+      assert.ok(pageHtml.includes('繁體中文') && pageHtml.includes('English'));
+      for (const term of ['所有者', 'Banner', '既定ルール', '価格未入力', '品書き', 'ダブル']) {
+        assert.ok(pageHtml.includes(term), `TranslationGlossaryPage (${locale}) missing unified term ${term}`);
+      }
+      if (locale === 'ja') {
+        assert.match(pageHtml, /翻訳用語集/);
+        assert.doesNotMatch(pageHtml, />翻译术语对照表</);
+      } else {
+        assert.match(pageHtml, /翻译术语对照表/);
+      }
+    }
+  } finally {
+    i18n.setLocale('zh-CN');
+  }
+});

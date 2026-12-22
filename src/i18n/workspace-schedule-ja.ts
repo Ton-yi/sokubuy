@@ -125,6 +125,6 @@ export const workspaceScheduleJa: Record<WorkspaceScheduleMessageKey, string> = 
   venueRetryLoad: '会場を再読み込み',
   venuePickerLabel: '表示する会場',
   venueEmptyTeam: 'このチームにはまだ会場がありません。',
-  venueManagerOnlyHint: '会場を作成できるのは、チームのオーナーと管理者です。',
+  venueManagerOnlyHint: '会場を作成できるのは、チームの所有者と管理者です。',
   venueLoading: '会場を読み込み中…',
 };

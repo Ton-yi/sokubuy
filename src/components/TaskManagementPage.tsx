@@ -855,7 +855,7 @@ function ManagementWorkspace({
           </Button>
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
-          {onOpenPortalLinks && <Button variant="secondary" size="sm" scene={viewport.scene} aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
+          {onOpenPortalLinks && <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-portal-btn" aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
             <Link2 size={15} aria-hidden="true" /><span>{t('tmCustomerShare')}</span>
           </Button>}
           <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-excel-btn"
@@ -889,7 +889,7 @@ function ManagementWorkspace({
           </Button>}
         </div>}
         {((page === 'reconciliation' && !isMobile) || (isMobile && page === 'log')) && authorized && onOpenPortalLinks && <div className="task-management-heading-actions">
-          <Button variant="secondary" size="sm" scene={viewport.scene} aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
+          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-portal-btn" aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
             <Link2 size={15} aria-hidden="true" /><span>{t('tmCustomerShare')}</span>
           </Button>
         </div>}

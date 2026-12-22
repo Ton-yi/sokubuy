@@ -440,3 +440,32 @@ test('ReconciliationCustomerSelect, DesktopLedgerActions, and portal controls lo
     i18n.setLocale('zh-CN');
   }
 });
+
+test('frosted-datetime-model and unified task-management ja labels localize cleanly without Chinese leaks', async () => {
+  const {
+    getCalendarWeekdayLabels,
+    getFollowMotherTabLabel,
+    getCustomExpiryTabLabel,
+    describeFollowMotherOffset,
+  } = await server.ssrLoadModule('/src/lib/frosted-datetime-model.ts');
+  const tasksI18n = await server.ssrLoadModule('/src/i18n/tasks.ts');
+  const ja = tasksI18n.tasksJa as Record<string, string>;
+
+  assert.deepEqual(getCalendarWeekdayLabels('ja'), ['月', '火', '水', '木', '金', '土', '日']);
+  assert.equal(getFollowMotherTabLabel({ mode: 'follow_mother', offsetDays: 0 }, 'ja'), '親リンクに連動');
+  assert.equal(getFollowMotherTabLabel({ mode: 'follow_mother', offsetDays: -2 }, 'ja'), '親リンクの 2日前');
+  assert.equal(getFollowMotherTabLabel({ mode: 'follow_mother', offsetDays: 3 }, 'ja'), '親リンクの 3日後');
+  assert.equal(getCustomExpiryTabLabel({ mode: 'follow_mother', offsetDays: 0 }, 'ja'), '日時を指定');
+  assert.equal(getCustomExpiryTabLabel({ mode: 'custom', days: 7, exactAt: null }, 'ja'), '発行後 7日間');
+  assert.equal(getCustomExpiryTabLabel({ mode: 'custom', days: 0, exactAt: null }, 'ja'), '指定（無期限）');
+  assert.equal(describeFollowMotherOffset(0, 'ja'), '親リンクと同時');
+  assert.equal(describeFollowMotherOffset(-1, 'ja'), '1日前');
+  assert.equal(describeFollowMotherOffset(2, 'ja'), '2日後');
+
+  assert.equal(ja.tmvUnassignedCount.replace('{count}', '').trim(), '件 担当未設定');
+  assert.equal(ja.tmReviewActiveBtn, '確認');
+  assert.equal(ja.tmFiltAllMembers, '全メンバー');
+  assert.equal(ja.commonStatusCancelled, 'キャンセル');
+  assert.equal(ja.cprFollowEventDefault, '既定ルール');
+  assert.equal(ja.dtpEventEnd, '終了');
+});

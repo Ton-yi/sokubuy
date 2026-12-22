@@ -96,6 +96,7 @@ export const tasksManageViewsZh = {
   tmProdPurchasedPrefix: '已购',
   tmProdFreePrice: '¥0 無料',
   tmProdPendingPriceLabel: '待补价',
+  tmProdPriceConflict: '参考价不一',
   tmProdProgressSoldOut: '无货 · 共需 {qty} {unit}',
   tmProdProgressPendingAlloc: '共需 {qty} {unit} · 待分配（摊位共 {boothQty} {unit}）',
   tmProdProgressPurchased: '已购 {purchased} / 共需 {qty} {unit}',

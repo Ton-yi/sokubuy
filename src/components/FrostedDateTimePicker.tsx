@@ -24,7 +24,7 @@ import {
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '../ui/Popover.tsx';
 import { cn } from '../ui/cn.ts';
 import {
-  CALENDAR_WEEKDAY_LABELS,
+  getCalendarWeekdayLabels,
   CUSTOM_EXPIRY_DAYS_MAX,
   CUSTOM_EXPIRY_DAYS_MIN,
   FOLLOW_MOTHER_OFFSET_MAX,
@@ -119,7 +119,7 @@ function FrostedDateTimePanel({
   idPrefix,
   footer,
 }: FrostedDateTimePanelProps) {
-  const { t } = useTasksMessages();
+  const { locale, t } = useTasksMessages();
   const selected = parseIsoToLocalParts(value);
   const selectedKey = selected ? toLocalDateKey(value) : null;
   const selectedMonthKey = selected ? `${selected.year}-${selected.month}` : null;
@@ -294,7 +294,7 @@ function FrostedDateTimePanel({
             </button>
           </div>
           <div className="fdt-weekdays" aria-hidden="true">
-            {CALENDAR_WEEKDAY_LABELS.map(label => (
+            {getCalendarWeekdayLabels(locale).map(label => (
               <span key={label}>{label}</span>
             ))}
           </div>
@@ -624,7 +624,7 @@ export function ChildLinkExpiryTabs({
   idPrefix,
   className,
 }: ChildLinkExpiryTabsProps) {
-  const { t } = useTasksMessages();
+  const { locale, t } = useTasksMessages();
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const prefix = idPrefix ?? `fdt-cle-${autoId}`;
   const [openTab, setOpenTab] = useState<ExpiryTabKey | null>(null);
@@ -709,7 +709,7 @@ export function ChildLinkExpiryTabs({
           {...intentHandlers('follow')}
         >
           <Link2 className="fdt-tab-icon" aria-hidden="true" />
-          <span className="fdt-tab-text">{getFollowMotherTabLabel(value)}</span>
+          <span className="fdt-tab-text">{getFollowMotherTabLabel(value, locale)}</span>
           <ChevronDown className="fdt-tab-chevron" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent
@@ -741,7 +741,7 @@ export function ChildLinkExpiryTabs({
           {...intentHandlers('custom')}
         >
           <CalendarClock className="fdt-tab-icon" aria-hidden="true" />
-          <span className="fdt-tab-text">{getCustomExpiryTabLabel(value)}</span>
+          <span className="fdt-tab-text">{getCustomExpiryTabLabel(value, locale)}</span>
           <ChevronDown className="fdt-tab-chevron" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent
@@ -780,7 +780,7 @@ type FollowMotherOffsetPanelProps = {
 };
 
 function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, disabled }: FollowMotherOffsetPanelProps) {
-  const { t } = useTasksMessages();
+  const { locale, t } = useTasksMessages();
   const offset = value.mode === 'follow_mother' ? clampFollowMotherOffset(value.offsetDays) : 0;
   const followValue: ChildLinkExpiryValue = { mode: 'follow_mother', offsetDays: offset };
   const resolved = resolveEffectiveChildExpiry(followValue, motherExpiresAt);
@@ -793,7 +793,7 @@ function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, dis
       <div className="fdt-section-head">
         <h3 className="fdt-section-title" id={`${prefix}-follow-title`}>
           {t('dtpFollowMother')}
-          <span className="fdt-section-badge">{getFollowMotherTabLabel(followValue)}</span>
+          <span className="fdt-section-badge">{getFollowMotherTabLabel(followValue, locale)}</span>
         </h3>
         <p className="fdt-section-desc">{t('dtpFollowMotherHint')}</p>
       </div>
@@ -809,7 +809,7 @@ function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, dis
           ariaLabel={t('dtpOffsetAria')}
         />
         <span className="fdt-direction" data-direction={direction} aria-live="polite">
-          {describeFollowMotherOffset(offset)}
+          {describeFollowMotherOffset(offset, locale)}
         </span>
       </div>
 
@@ -835,14 +835,14 @@ function FollowMotherOffsetPanel({ value, onChange, motherExpiresAt, prefix, dis
           <div>
             {t('dtpMotherForeverNote')}
             {resolved.degradedBecauseMotherLongTerm && (
-              <small>{t('dtpOffsetInactiveNote', { offset: describeFollowMotherOffset(offset) })}</small>
+              <small>{t('dtpOffsetInactiveNote', { offset: describeFollowMotherOffset(offset, locale) })}</small>
             )}
           </div>
         </div>
       ) : (
         <dl className="fdt-preview" aria-live="polite">
           <dt>{t('dtpMotherExpiresLabel')}</dt>
-          <dd>{formatFrostedDateTimeLabel(motherExpiresAt)}</dd>
+          <dd>{formatFrostedDateTimeLabel(motherExpiresAt, t('dtpNotSelected'))}</dd>
           <dt>{t('dtpChildExpiresLabel')}</dt>
           <dd data-emphasis="true">{formatFrostedDateTimeLabel(resolved.expiresAt, t('dtpForever'))}</dd>
         </dl>
