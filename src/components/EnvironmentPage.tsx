@@ -1224,7 +1224,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           ? [
             {
               id: 'event-tasks',
-              label: t('shellNavTasks'),
+              label: locale === 'zh-CN' ? '任务管理' : t('shellNavTasks'),
               icon: ListTodo,
               active: Boolean(taskManagement) && (activeTaskTab === 'tasks' || activeTaskTab === 'log'),
               disabled: !canSwitchSection,
@@ -1237,7 +1237,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           : []),
         {
           id: 'event-chat-rooms',
-          label: t('shellNavChat'),
+          label: locale === 'zh-CN' ? '聊天室' : t('shellNavChat'),
           icon: MessageCircle,
           active: chatRoomsModalOpen,
           disabled: !canSwitchSection || !client || !user || cloudConfig.status !== 'configured',

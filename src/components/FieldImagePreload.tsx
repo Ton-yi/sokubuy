@@ -104,7 +104,7 @@ function doneText(p: PreloadProgress, t: ReturnType<typeof getFieldDeepTranslato
 }
 
 export function FieldImagePreload({ current, summary, start, stop, refreshSummary }: ReturnType<typeof useFieldImagePreload>) {
-  const { t } = useFieldDeepMessages();
+  const { locale, t } = useFieldDeepMessages();
   // Re-read durable readiness each time the panel opens.
   useEffect(() => { refreshSummary(); }, [refreshSummary]);
 
@@ -126,9 +126,11 @@ export function FieldImagePreload({ current, summary, start, stop, refreshSummar
     : t('preloadStartBtn');
   const readiness = manifest !== undefined && manifestReady !== undefined
     ? (manifestReady > 0
-      ? t('preloadReadyOnline', { ready: manifestReady, total: manifest })
+      ? (locale === 'zh-CN' ? `本机已就绪 ${manifestReady} / ${manifest} 张（离线可用）` : t('preloadReadyOnline', { ready: manifestReady, total: manifest }))
       : t('preloadReadyPending', { total: manifest }))
-    : hasCachedBytes ? t('preloadCachedCount', { count: summary.count }) : undefined;
+    : hasCachedBytes
+      ? (locale === 'zh-CN' ? `本机已缓存 ${summary.count} 张（离线可用）` : t('preloadCachedCount', { count: summary.count }))
+      : undefined;
   const status = current?.message ?? (p?.phase === 'collect' ? t('preloadCollecting', { total: p.total })
     : p?.phase === 'load' ? t('preloadLoading', { processed: p.processed, total: p.total, retained: p.retained })
     : p?.phase === 'done' ? doneText(p, t)

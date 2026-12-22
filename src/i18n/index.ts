@@ -57,7 +57,7 @@ function getBrowserStorage(): Storage | null {
 function readStoredLocale(storage?: Pick<Storage, 'getItem'> | null): SupportedLocale | null {
   try {
     const resolved = storage === undefined ? getBrowserStorage() : storage;
-    if (!resolved) return null;
+    if (!resolved || typeof resolved.getItem !== 'function') return null;
     return normalizeLocale(resolved.getItem(LOCALE_STORAGE_KEY));
   } catch {
     return null;
@@ -67,7 +67,7 @@ function readStoredLocale(storage?: Pick<Storage, 'getItem'> | null): SupportedL
 function writeStoredLocale(locale: SupportedLocale, storage?: Pick<Storage, 'setItem'> | null): void {
   try {
     const resolved = storage === undefined ? getBrowserStorage() : storage;
-    if (!resolved) return;
+    if (!resolved || typeof resolved.setItem !== 'function') return;
     resolved.setItem(LOCALE_STORAGE_KEY, locale);
   } catch {
     // Keep in-memory locale active when browser storage is unavailable.
@@ -75,11 +75,14 @@ function writeStoredLocale(locale: SupportedLocale, storage?: Pick<Storage, 'set
 }
 
 function getNavigatorLanguages(): readonly string[] {
-  if (typeof navigator === 'undefined') return [];
-  if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
-    return navigator.languages;
+  const nav = typeof window !== 'undefined'
+    ? window.navigator
+    : (typeof navigator !== 'undefined' ? navigator : undefined);
+  if (!nav) return [];
+  if (Array.isArray(nav.languages) && nav.languages.length > 0) {
+    return nav.languages;
   }
-  return navigator.language ? [navigator.language] : [];
+  return nav.language ? [nav.language] : [];
 }
 
 /**
@@ -90,8 +93,8 @@ function getNavigatorLanguages(): readonly string[] {
  * 4. Default `'zh-CN'`
  */
 export function resolveLocale(input: ResolveLocaleInput = {}): SupportedLocale {
-  const search = input.search ?? (typeof window !== 'undefined' ? window.location.search : '');
-  const hash = input.hash ?? (typeof window !== 'undefined' ? window.location.hash : '');
+  const search = input.search ?? (typeof window !== 'undefined' ? window.location?.search ?? '' : '');
+  const hash = input.hash ?? (typeof window !== 'undefined' ? window.location?.hash ?? '' : '');
 
   const fromUrl = readLangParam(search) ?? readHashLangParam(hash);
   if (fromUrl) return fromUrl;
@@ -180,7 +183,7 @@ function commitLocale(next: SupportedLocale, notify: boolean): SupportedLocale {
 }
 
 function syncUrlLangParam(next: SupportedLocale): void {
-  if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return;
+  if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function' || !window.location?.href) return;
   try {
     const url = new URL(window.location.href);
     let mutated = false;
@@ -223,7 +226,7 @@ export function setLocale(next: SupportedLocale): SupportedLocale {
 export function initLocale(): () => void {
   const initial = typeof window === 'undefined' ? DEFAULT_LOCALE : resolveLocale();
   commitLocale(initial, true);
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {};
   if (environmentCleanup) return environmentCleanup;
 
   const onStorage = (event: StorageEvent) => {
@@ -231,7 +234,7 @@ export function initLocale(): () => void {
     commitLocale(resolveLocale(), true);
   };
   const onLocationChange = () => {
-    const fromUrl = readLangParam(window.location.search) ?? readHashLangParam(window.location.hash);
+    const fromUrl = readLangParam(window.location?.search ?? '') ?? readHashLangParam(window.location?.hash ?? '');
     if (fromUrl) commitLocale(fromUrl, true);
   };
 
@@ -240,9 +243,11 @@ export function initLocale(): () => void {
   window.addEventListener('popstate', onLocationChange);
 
   environmentCleanup = () => {
-    window.removeEventListener('storage', onStorage);
-    window.removeEventListener('hashchange', onLocationChange);
-    window.removeEventListener('popstate', onLocationChange);
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('hashchange', onLocationChange);
+      window.removeEventListener('popstate', onLocationChange);
+    }
     environmentCleanup = null;
   };
   return environmentCleanup;

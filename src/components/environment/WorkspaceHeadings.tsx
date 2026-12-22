@@ -82,11 +82,11 @@ export function ActivityWorkspaceHeading({ teamName, event, canManage, busy, onO
         <div className="flex flex-wrap items-center gap-2">
           {canManage && <Button variant="tonal" size="sm" scene="crisp" disabled={busy}
             onClick={onOpenTasks}>
-            <ClipboardList size={15} aria-hidden="true" />{t('shellNavTasks')}
+            <ClipboardList size={15} aria-hidden="true" />{locale === 'zh-CN' ? '任务管理' : t('shellNavTasks')}
           </Button>}
           {onOpenChatRooms && <Button variant="secondary" size="sm" scene="crisp" disabled={busy}
             onClick={onOpenChatRooms}>
-            <MessageCircle size={15} aria-hidden="true" />{t('shellNavChat')}
+            <MessageCircle size={15} aria-hidden="true" />{locale === 'zh-CN' ? '聊天室' : t('shellNavChat')}
           </Button>}
         </div>
       )}

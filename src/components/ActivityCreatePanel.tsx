@@ -1231,7 +1231,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                       {/* Title row keeps 「修改日程」 on the right of 「举办日程」 at every width. */}
                       <div className="activity-create-context-head">
                         <span className="activity-create-context-icon" aria-hidden="true"><CalendarClock size={14} /></span>
-                        <strong className="ui-num">{t('actLocationsScheduleSummary', { count: scheduleSummary.dayCount })}</strong>
+                        <strong className="ui-num">{locale === 'zh-CN' ? `举办日程 · 共 ${scheduleSummary.dayCount} 天` : t('actLocationsScheduleSummary', { count: scheduleSummary.dayCount })}</strong>
                         <Button variant="ghost" size="sm" scene="crisp" className="activity-create-context-edit"
                           onClick={() => goToStep('schedule')}>
                           <Pencil size={12} aria-hidden="true" />{t('actLocationsEditSchedule')}
