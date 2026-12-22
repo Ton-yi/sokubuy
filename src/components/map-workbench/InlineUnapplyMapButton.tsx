@@ -3,6 +3,7 @@ import { AlertTriangle, Trash2, X } from 'lucide-react';
 import type { HallRow } from '../../lib/event-maps.ts';
 import type { UnapplyActivityMapResult } from '../../lib/map-management.ts';
 import { useInlineConfirm } from '../useInlineConfirm.ts';
+import { useMapsMessages } from '../../i18n/maps.ts';
 
 export type InlineUnapplyMapButtonProps = {
   hall: HallRow;
@@ -35,6 +36,7 @@ export default function InlineUnapplyMapButton({
   onUnapply,
   onBusyChange,
 }: InlineUnapplyMapButtonProps) {
+  const { t } = useMapsMessages();
   const rootRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const [pending, setPending] = useState(false);
@@ -67,7 +69,7 @@ export default function InlineUnapplyMapButton({
     } catch (cause) {
       if (!mountedRef.current) return;
       setActiveTaskCount(null);
-      setInlineError(cause instanceof Error ? cause.message : '取消套用活动地图失败，请重试。');
+      setInlineError(cause instanceof Error ? cause.message : t('unapplyFailedFallback'));
     } finally {
       if (mountedRef.current) setPending(false);
       onBusyChange?.(false);
@@ -86,10 +88,10 @@ export default function InlineUnapplyMapButton({
   const hasError = Boolean(inlineError);
   // Toolbar mode keeps the label short so the armed pill still fits a 360px card row.
   const label = pending
-    ? (iconOnly ? '卸载中…' : '正在取消套用…')
+    ? (iconOnly ? t('unapplyPendingIcon') : t('unapplyPendingFull'))
     : confirm.armed
-      ? (iconOnly ? '确认卸载' : '确认删除此活动地图')
-      : '取消套用';
+      ? (iconOnly ? t('unapplyArmedIcon') : t('unapplyArmedFull'))
+      : t('unapplyIdle');
   const showsLabel = !iconOnly || pending || confirm.armed;
 
   return (
@@ -108,9 +110,9 @@ export default function InlineUnapplyMapButton({
           data-tool={iconOnly ? (showsLabel ? 'pill' : 'icon') : undefined}
           disabled={disabled || pending}
           aria-label={confirm.armed
-            ? `确认删除此活动地图 ${mapName}`
-            : `取消套用活动地图 ${mapName}（保留展厅并退回未配图状态）`}
-          title={confirm.armed ? '再次点击确认取消套用' : '取消套用：保留展厅，仅卸载已套用的活动地图'}
+            ? t('unapplyArmedAria', { name: mapName })
+            : t('unapplyIdleAria', { name: mapName })}
+          title={confirm.armed ? t('unapplyArmedTitle') : t('unapplyIdleTitle')}
           onClick={() => {
             setInlineError('');
             confirm.press();
@@ -126,8 +128,9 @@ export default function InlineUnapplyMapButton({
           <div className="map-unapply-callout-copy">
             <AlertTriangle size={14} aria-hidden="true" />
             <span>
-              当前展厅{dayLabel ? `（${dayLabel}）` : ''}仍有 <strong>{activeTaskCount}</strong> 项未实购待办任务。
-              取消套用后将保留于本展厅当天，并转为未映射摊位状态（原摊位号文本保留备查）。
+              {t('unapplyCalloutBeforeCount', { dayPart: dayLabel ? t('unapplyCalloutDayPart', { dayLabel }) : '' })}
+              <strong>{activeTaskCount}</strong>
+              {t('unapplyCalloutAfterCount')}
             </span>
           </div>
           <div className="map-unapply-callout-actions">
@@ -137,7 +140,7 @@ export default function InlineUnapplyMapButton({
               disabled={disabled || pending}
               onClick={() => setActiveTaskCount(null)}
             >
-              取消
+              {t('bgLibCancel')}
             </button>
             <button
               type="button"
@@ -145,7 +148,7 @@ export default function InlineUnapplyMapButton({
               disabled={disabled || pending}
               onClick={() => void executeUnapply({ confirmUnmapTasks: true, expectedTaskCount: activeTaskCount })}
             >
-              {pending ? '正在取消套用…' : `保留 ${activeTaskCount} 项待办并取消套用`}
+              {pending ? t('unapplyPendingFull') : t('unapplyKeepTasksConfirm', { count: activeTaskCount })}
             </button>
           </div>
         </div>
@@ -157,8 +160,8 @@ export default function InlineUnapplyMapButton({
           <button
             type="button"
             className="map-management-icon"
-            aria-label="关闭取消套用提示"
-            title="关闭提示"
+            aria-label={t('unapplyCloseErrorAria')}
+            title={t('mgmtCloseHint')}
             onClick={() => setInlineError('')}
           >
             <X size={13} aria-hidden="true" />

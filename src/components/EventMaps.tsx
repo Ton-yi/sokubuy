@@ -10,6 +10,7 @@ import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
 import EventMapSelector from './EventMapSelector.tsx';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
+import { useMapsMessages } from '../i18n/maps.ts';
 import './event-maps.css';
 
 interface Props {
@@ -52,6 +53,7 @@ function compactPreviewOutline(units: readonly BoothUnit[], width: number, heigh
 }
 
 function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { mapId: string; mapName: string }) {
+  const { t } = useMapsMessages();
   const [data, setData] = useState<PreviewMap>();
   const [failed, setFailed] = useState(false);
   const [listOpen, setListOpen] = useState(false);
@@ -78,8 +80,8 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
     return () => request.abort();
   }, [client, teamId, eventId, mapId]);
 
-  if (failed) return <p className="environment-error" role="alert">摊位暂时无法读取，请刷新地图后重试。</p>;
-  if (!data) return <p className="environment-loading" role="status">正在读取摊位…</p>;
+  if (failed) return <p className="environment-error" role="alert">{t('eventMapsBoothReadError')}</p>;
+  if (!data) return <p className="environment-loading" role="status">{t('eventMapsBoothLoading')}</p>;
 
   const { map } = data;
   const canPreview = map.units.every(({ hitArea }) => !('rotation' in hitArea && hitArea.rotation));
@@ -87,7 +89,7 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
   const shownUnits = listOpen ? map.units.slice(0, visibleCount) : [];
   const remaining = Math.max(0, map.units.length - shownUnits.length);
   return <>
-    {canPreview ? <svg ref={svgRef} className="event-map-preview" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${mapName}摊位格子预览`}>
+    {canPreview ? <svg ref={svgRef} className="event-map-preview" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={t('eventMapsPreviewAria', { mapName })}>
       {useSinglePath ? <path d={compactPath} vectorEffect="non-scaling-stroke" /> : map.units.map(({ id, hitArea: area }) => {
         const polygon = boothHitPolygon(area);
         return polygon ? <polygon key={id} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
@@ -96,13 +98,13 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
       <MapBoothLabels units={map.units} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} zoom={mapEditorFraming} pixelsPerUnit={mapFitScale(svgSize, canvas)}
         viewportBounds={{ minX: 0, minY: 0, maxX: width, maxY: height }} />
-    </svg> : <p className="event-map-note">这张地图包含旋转的摊位，请查看下方编号。</p>}
+    </svg> : <p className="event-map-note">{t('eventMapsRotatedNote')}</p>}
     <details className="event-map-booths" open={listOpen} onToggle={event => setListOpen(event.currentTarget.open)}>
-      <summary>摊位编号（{map.units.length}）</summary>
+      <summary>{t('eventMapsBoothCodesSummary', { count: map.units.length })}</summary>
       {listOpen && <>
         <ul>{shownUnits.map(({ id, code }) => <li key={id}>{code}</li>)}</ul>
         {remaining > 0 && <button type="button" className="text-button" onClick={() => setVisibleCount(count => count + BOOTH_LIST_BATCH)}>
-          继续展开更多（剩余 {remaining} 个）
+          {t('eventMapsShowMoreBooths', { remaining })}
         </button>}
       </>}
     </details>
@@ -113,6 +115,7 @@ export default function EventMaps({ client, teamId, eventId, appliedMapId, appli
   appliedMapId?: string; applicationRevision?: number; preferredMapId?: string; day?: string | null; dayNumber?: number;
   disabled: boolean; canManage?: boolean; onEventField: (location: EventMapLocation) => void;
 }) {
+  const { t } = useMapsMessages();
   const [maps, setMaps] = useState<ReadState<EventMapRow>>({ status: 'loading' });
   const selectionHint = appliedMapId ?? preferredMapId;
   const [selectedId, setSelectedId] = useState(selectionHint ?? '');
@@ -135,35 +138,35 @@ export default function EventMaps({ client, teamId, eventId, appliedMapId, appli
 
   const visibleMaps = maps.status === 'ready' ? maps.rows.filter(map => day === undefined || (map.event_day ?? null) === day) : [];
   const selected = visibleMaps.find(map => map.id === selectedId) ?? defaultEventMap(visibleMaps);
-  const heading = dayNumber ? `第${dayNumber}天地图` : '活动地图';
-  return <section className="panel event-maps" aria-label="活动地图">
+  const heading = dayNumber ? t('eventMapsDayHeading', { dayNumber }) : t('eventMapsHeading');
+  return <section className="panel event-maps" aria-label={t('eventMapsHeading')}>
     <div className="environment-section-title">
       <div><h2><MapPin size={18} />{heading}</h2></div>
       <button type="button" className="text-button" disabled={maps.status === 'loading'} onClick={() => {
         setMaps({ status: 'loading' });
         setRefresh(value => value + 1);
-      }}><RefreshCw size={14} />刷新地图</button>
+      }}><RefreshCw size={14} />{t('eventMapsRefresh')}</button>
     </div>
-    {maps.status === 'loading' && <p className="environment-loading" role="status">正在读取活动地图…</p>}
-    {maps.status === 'error' && <p className="environment-error" role="alert">活动地图暂时无法读取，请刷新后重试。</p>}
+    {maps.status === 'loading' && <p className="environment-loading" role="status">{t('eventMapsLoading')}</p>}
+    {maps.status === 'error' && <p className="environment-error" role="alert">{t('eventMapsLoadError')}</p>}
     {maps.status === 'ready' && (selected ? <>
       <EventMapSelector maps={visibleMaps} selectedMapId={selected.id} showDate={day === undefined} onChange={setSelectedId} />
       <dl className="event-map-meta">
-        <div><dt>活动地图</dt><dd>
+        <div><dt>{t('eventMapsHeading')}</dt><dd>
           <span className="event-map-name">{selected.name}</span>
-          <span className="event-map-independent-badge">活动独立地图</span>
+          <span className="event-map-independent-badge">{t('eventMapsIndependentBadge')}</span>
         </dd></div>
-        <div><dt>现场快照</dt><dd>{selected.template ? `第 ${selected.template.version} 版` : '暂不可读'}</dd></div>
+        <div><dt>{t('eventMapsLiveSnapshot')}</dt><dd>{selected.template ? t('eventMapsVersionNumber', { version: selected.template.version }) : t('eventMapsUnreadable')}</dd></div>
       </dl>
       <div className="map-draft-actions">
         <button type="button" className="primary" disabled={disabled} onClick={() => onEventField({ teamId, eventId, mapId: selected.id })}>
-          <Smartphone size={16} />进入活动现场
+          <Smartphone size={16} />{t('eventMapsEnterField')}
         </button>
       </div>
-      {disabled && <p className="event-map-note" role="status">当前地图编辑或云端操作尚未完成，完成后即可进入现场。</p>}
+      {disabled && <p className="event-map-note" role="status">{t('eventMapsBusyNote')}</p>}
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>{dayNumber ? '当天还未套用地图' : '当前还未套用地图'}</h3><p>{canManage ? '在地图工作区从团队模板库复制套用对应日期和展厅的模板，即可进入活动现场。' : '可以联系活动管理者核对地图套用状态。'}</p>
+      <MapPin size={22} /><h3>{dayNumber ? t('eventMapsEmptyDayTitle') : t('eventMapsEmptyTitle')}</h3><p>{canManage ? t('eventMapsEmptyManageHint') : t('eventMapsEmptyMemberHint')}</p>
     </div>)}
   </section>;
 }

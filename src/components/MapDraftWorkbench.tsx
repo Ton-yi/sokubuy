@@ -18,9 +18,9 @@ import {
   loadAppliedActivityMapTemplateSummaries, updateAppliedActivityMapTemplates, type AppliedActivityMapTemplate,
 } from '../lib/activity-map-template-selection.ts';
 import {
-  activityApplyActionLabel, activityDraftLabel, activityIndependentTemplateLabel, confirmApplyLabel,
-  confirmCopyApplyLabel, teamTemplateLabel,
-} from '../lib/activity-map-template-ux.ts';
+  mapsActivityApplyActionLabel, mapsActivityDraftLabel, mapsActivityIndependentLabel, mapsConfirmApplyLabel,
+  mapsConfirmCopyApplyLabel, mapsFormatDateTime, mapsTeamTemplateLabel, useMapsMessages,
+} from '../i18n/maps.ts';
 import type { SaveActivityMapToLibrarySource } from '../lib/map-library-decouple.ts';
 import { removeLocalMapDraft } from '../lib/map-drafts.ts';
 import {
@@ -86,13 +86,15 @@ type Props = {
 };
 
 const tools = [
-  { id: 'select', label: '选取指针', Icon: MousePointer2 }, { id: 'pan', label: '平移画布', Icon: Hand },
-  { id: 'draw', label: '绘制摊位', Icon: MapPlus }, { id: 'browse', label: '摊位查看工具', Icon: ListTree },
-  { id: 'settings', label: '地图与编号设置', Icon: Settings2 },
-] satisfies { id: MapEditorTool; label: string; Icon: typeof Hand }[];
+  { id: 'select', labelKey: 'wbToolSelect', Icon: MousePointer2 }, { id: 'pan', labelKey: 'wbToolPan', Icon: Hand },
+  { id: 'draw', labelKey: 'wbToolDraw', Icon: MapPlus }, { id: 'browse', labelKey: 'wbToolBrowse', Icon: ListTree },
+  { id: 'settings', labelKey: 'wbToolSettings', Icon: Settings2 },
+] as const;
 
-export default function MapDraftWorkbench({ scope, eventId, eventName, activityDayContext, activityView, mapBoothHyphenated, client, teamId, userId, teamName = '团队', onManagementBusyChange, onManagementDialogChange,
+export default function MapDraftWorkbench({ scope, eventId, eventName, activityDayContext, activityView, mapBoothHyphenated, client, teamId, userId, teamName, onManagementBusyChange, onManagementDialogChange,
   workspaceOpen, onWorkspaceChange, entryDisabled, onOpenChange, onEditLockChange, onMapApplied, appliedMapId }: Props) {
+  const { t, locale } = useMapsMessages();
+  const resolvedTeamName = teamName ?? t('wbDefaultTeamName');
   const [mode, setMode] = useState<Target>('template');
   const [edit, setEdit] = useState<Edit | null>(null);
   const [location, setLocation] = useState<TemplateLocation | null>(null);
@@ -175,7 +177,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         : current);
       if (syncedEdit.status === 'cleared') {
         autosaveBlockedFor.current = draftAutosaveKey(edit);
-        notify('原会场或展厅已变更或移除，已清空位置，请重新选择会场与展厅后保存。');
+        notify(t('wbLocationClearedNotice'));
       }
     }
   }, [activeDirectory, location, createLocation, edit, drafts, mode]);
@@ -192,7 +194,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       if (request.signal.aborted) return;
       setEdit(current => current?.id === id && current.imageHash === imageHash && !current.image ? { ...current, image } : current);
     }).catch(() => {
-      if (!request.signal.aborted) setImageError('云端底图暂时无法加载。');
+      if (!request.signal.aborted) setImageError(t('wbCloudBgLoadError'));
     });
     return () => request.abort();
   }, [client, cloudScopes, mode, workspaceOpen, edit?.id, imageHash, imageBlob, imageAttempt]);
@@ -209,8 +211,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const fileValidationError = useMemo(() => {
     if (!edit) return '';
     try { validateMapTemplateFile(edit.file); return ''; }
-    catch (cause) { return cause instanceof Error ? cause.message : '地图模板包含无效内容，请修正后保存。'; }
-  }, [edit?.file]);
+    catch (cause) { return cause instanceof Error ? cause.message : t('wbInvalidContentFallback'); }
+  }, [edit?.file, t]);
   const dirty = Boolean(edit?.dirty);
   const locked = busy || syncing || dirty || editingCell;
   const canEditActiveDraft = Boolean(edit && (mode === 'activity' ? capabilities?.canEditActivity : capabilities?.canEditTemplates));
@@ -244,7 +246,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   function openDraft(draft: Draft | undefined) {
     if (draft?.fileSummaryOnly && !draft.localOnly) {
-      setError('地图模板内容尚未加载完成，请重试打开。');
+      setError(t('wbDraftNotLoadedError'));
       return;
     }
     versionRequest.current?.abort();
@@ -261,7 +263,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setEdit(syncedEdit);
     setLocation(syncedLocation);
     setError('');
-    if (synced?.status === 'cleared') notify('原会场或展厅已变更或移除，已清空位置，请重新选择会场与展厅后保存。');
+    if (synced?.status === 'cleared') notify(t('wbLocationClearedNotice'));
     else setNotice('');
     setTool('select');
     setMainMenuOpen(false);
@@ -278,7 +280,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const synced = resolveImportedTemplateLocation(createLocation, activeDirectory);
     if (!synced.location) {
       setCreateLocation(null);
-      setError('所选会场或展厅已失效或不属于当前团队，请重新选择会场与展厅。');
+      setError(t('wbLocationInvalidError'));
       return;
     }
     autosaveBlockedFor.current = null;
@@ -342,13 +344,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   async function applyTemplate(template: CloudMapDraft, hall: HallRow, replacement?: { map: EventMapRow; preview: MapReplacementPreview }) {
     if (dirty || !activityCloudScope || !canApplyActivity || ('localOnly' in template && template.localOnly) || template.hallId !== hall.id) {
-      throw new Error('请先保存并归档地图模板，再套用到本活动的对应展厅。');
+      throw new Error(t('wbApplySaveFirstError'));
     }
-    if (!draftCellCount(template)) throw new Error('请先在地图模板中添加摊位。');
+    if (!draftCellCount(template)) throw new Error(t('wbApplyAddBoothsError'));
     if (replacement) return replaceAppliedMap(template, replacement.map, replacement.preview);
     const configuration = activeConfigurations.find(row => row.hall.id === hall.id);
     if (configuration?.publishedMapId || activeMapForHall(hall.id)) {
-      throw new Error('此展厅当天已有活动地图，请从活动地图工作区更换。');
+      throw new Error(t('wbApplyHallAlreadyHasMap'));
     }
     const expectedConfigurationRevision = configuration?.configurationRevision ?? 0;
     const isActivityDraft = Boolean(template.eventId);
@@ -369,7 +371,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   function mapReplacementTarget(template: CloudMapDraft, map: EventMapRow) {
     if (!eventId || !canApplyActivity || !activityCloudScope || dirty ||
       (map.event_day ?? null) !== activityDay || template.hallId !== map.hall?.id) {
-      throw new Error('请确认当天展厅及已保存的活动模板。');
+      throw new Error(t('wbConfirmDayAndTemplateError'));
     }
     return { teamId, eventId, mapId: map.id, templateId: template.id, templateRevision: template.revision, expectedUserId: userId };
   }
@@ -385,7 +387,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
   async function pinTemplateForLegacyReplacement(template: CloudMapDraft) {
     if (!activityCloudScope || !canApplyActivity || dirty || template.eventId) {
-      throw new Error('请确认活动地图管理权限与团队模板。');
+      throw new Error(t('wbConfirmActivityPermError'));
     }
     await managementMutation(signal => addEventMapTemplate(client, activityCloudScope, template, signal));
   }
@@ -409,7 +411,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         }, signal);
       }
     });
-    notify(`已更新「${map.hall?.name ?? map.name}」当天地图，共 ${result.booth_count} 个摊位。`);
+    notify(t('wbReplacedMapNotice', { name: map.hall?.name ?? map.name, count: result.booth_count }));
     setLoadAttempt(value => value + 1);
     onMapApplied(target.eventId, result.id);
   }
@@ -436,9 +438,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   });
 
   function finishApplication(result: EventMapHallConfiguration, mapName: string) {
-    if (!result.publishedMapId) throw new Error('套用结果无法核对，请重新读取活动地图。');
+    if (!result.publishedMapId) throw new Error(t('wbApplyVerifyError'));
     updateConfiguration(result);
-    notify(`已将「${mapName}」套用到第${activityDayContext?.number ?? 1}天的活动地图，可进入活动现场。`);
+    notify(t('wbAppliedMapNotice', { name: mapName, dayNumber: activityDayContext?.number ?? 1 }));
     onMapApplied(result.eventId, result.publishedMapId);
   }
 
@@ -644,25 +646,25 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     onClose={() => { setPendingImport(null); setError(''); }} />;
   const switchableTemplates = drafts && (eventId && capabilities?.canEditActivity ? ['template', 'activity'] as const : ['template'] as const).flatMap(target => (target === 'activity' ? activeDrafts ?? [] : drafts.template).map(draft => ({
     id: draft.id, name: draft.file.name, target, draft,
-    detail: [target === 'activity' ? `第${activityDayContext?.number ?? 1}天` : '模板', draftLocation(draft), draft.localOnly ? '待同步' : undefined].filter(Boolean).join(' · '),
+    detail: [target === 'activity' ? t('mgmtDayShort', { dayNumber: activityDayContext?.number ?? 1 }) : t('wbSwitchTypeTemplate'), draftLocation(draft), draft.localOnly ? t('wbPendingSync') : undefined].filter(Boolean).join(' · '),
   })));
   const members = [
-    ...collaboration.activeEditors.map(member => ({ id: `active-${member.id}`, name: member.name, status: 'editing' as const, detail: member.sessionCount && member.sessionCount > 1 ? `${member.sessionCount} 个编辑标签页` : undefined })),
-    ...collaboration.previousEditors.map(member => ({ id: `past-${member.id}`, name: member.name, status: 'previous' as const, detail: member.lastEditedAt ? new Date(member.lastEditedAt).toLocaleString('zh-CN') : undefined })),
+    ...collaboration.activeEditors.map(member => ({ id: `active-${member.id}`, name: member.name, status: 'editing' as const, detail: member.sessionCount && member.sessionCount > 1 ? t('wbActiveTabsDetail', { count: member.sessionCount }) : undefined })),
+    ...collaboration.previousEditors.map(member => ({ id: `past-${member.id}`, name: member.name, status: 'previous' as const, detail: member.lastEditedAt ? mapsFormatDateTime(member.lastEditedAt, locale) : undefined })),
   ];
   const syncWarning = loadWarning && <div className="map-draft-sync-warning" role="status">
-    <span>{loadWarning}</span><button type="button" className="text-button" disabled={locked} onClick={retryCloudRead}>重试读取与同步</button>
+    <span>{loadWarning}</span><button type="button" className="text-button" disabled={locked} onClick={retryCloudRead}>{t('wbRetrySyncButton')}</button>
   </div>;
   const workspace = workspaceOpen && createPortal(<div className="map-editor-page-root" onKeyDown={blankShortcut}>
-    <MapWorkspaceShell title={edit?.file.name ?? '地图模板'} subtitle={editRevisionLabel ?? '地图工作区'}
+    <MapWorkspaceShell title={edit?.file.name ?? t('mgmtMapTemplates')} subtitle={editRevisionLabel ?? t('wbMapWorkspace')}
       locationBadge={edit ? {
-        label: draftLocation(edit) ?? '＋ 分配会场与展厅',
+        label: draftLocation(edit) ?? t('wbAssignLocationPill'),
         assigned: locationBadgeAssigned,
         // Keep the editable badge a <button> while temporarily busy so focus and title do not flicker.
         editable: canEditActiveDraft && !(mode === 'activity' && Boolean(edit.hallId)),
         disabled: busy || syncing || editingCell,
-        title: mode === 'activity' && edit.hallId ? '活动独立地图固定归属当前展厅'
-          : !canEditActiveDraft ? '当前账号仅可查看，无权更改所属会场与展厅' : '点击设置或更改所属会场与展厅',
+        title: mode === 'activity' && edit.hallId ? t('wbActivityLocationFixedTitle')
+          : !canEditActiveDraft ? t('wbLocationReadOnlyTitle') : t('wbLocationEditableTitle'),
         onClick: openLocationDialog,
       } : undefined}
       liveStatus={liveStatus && { ...liveStatus, hint: liveStatusHint }}
@@ -692,12 +694,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       onClose={requestWorkspaceExit} onSave={() => void persist()}
       autoSave={mode === 'template' && edit ? autoSave : undefined} onToggleAutoSave={mode === 'template' && edit ? toggleAutoSave : undefined}
       saveToLibraryAction={mode === 'activity' && eventId && capabilities?.canEditTemplates && capabilities?.canEditActivity && edit ? {
-        label: '回存至模板库', enabled: canSaveEditorToLibrary,
+        label: t('mgmtSaveToLibrary'), enabled: canSaveEditorToLibrary,
         hint: saveToLibraryHint,
         onClick: () => void startEditorSaveToLibrary(),
       } : undefined}
       applyAction={eventId && canApplyActivity ? {
-        label: activityApplyActionLabel(replacingLiveMap, applyNeedsSave), enabled: canStartApply,
+        label: mapsActivityApplyActionLabel(t, replacingLiveMap, applyNeedsSave), enabled: canStartApply,
         hint: canStartApply ? applyActionHint : applyHint,
         onClick: () => void startActivityApply(),
       } : undefined}
@@ -705,117 +707,119 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       onImport={canImport ? () => startSmartImport() : undefined} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
       onShowVersions={saved ? () => void showVersions() : undefined}
       onDiscard={edit && (dirty || editingCell || edit.revision <= 0 || Boolean(fileValidationError)) ? handleDiscardFromMenu : undefined}
-      discardLabel={edit && edit.revision <= 0 ? '清除未保存草稿' : '放弃未保存修改'}
+      discardLabel={edit && edit.revision <= 0 ? t('wbClearUnsavedDraft') : t('wbDiscardUnsavedChanges')}
       canSave={Boolean((mode === 'activity' ? capabilities?.canEditActivity : capabilities?.canEditTemplates) && drafts && edit && !fileValidationError && !busy && !syncing && !editingCell && dialog !== 'exit' && (dirty || edit.localOnly))}
       navigationLocked={locked} busy={busy || syncing}
-      savedLabel={edit ? (saveInFlight.current ? '保存中…' : dirty ? '未保存' : edit.localOnly ? '待同步' : `已保存 · 版本 ${edit.revision}`) : undefined}
+      savedLabel={edit ? (saveInFlight.current ? t('bgLibSaving') : dirty ? t('wbStatusUnsaved') : edit.localOnly ? t('wbPendingSync') : t('wbStatusSavedVersion', { revision: edit.revision })) : undefined}
       notice={notice} noticeId={noticeId} error={fileValidationError || error} members={members}
       onViewportResize={onViewportResize}
       zoom={{ percent: zoom * 100, onIn: () => stepZoom(.25), onOut: () => stepZoom(-.25), onFit: fitCanvas,
         rule: zoomRule, onRuleChange: canEditZoomRule ? changeZoomRule : undefined }}
-      tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: id === 'browse' ? undefined : mapEditorToolShortcuts[id],
+      tools={{ items: tools.map(({ id, labelKey, Icon }) => ({ id, label: t(labelKey), shortcut: id === 'browse' ? undefined : mapEditorToolShortcuts[id],
         icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range') || (id === 'draw' && tool === 'matrix'), disabled: busy || !edit,
         onClick: () => chooseTool(id, id === 'draw'),
         popup: id === 'draw' ? <MapDrawPreset splitNumbering={edit?.file.numbering.splitNumbering} client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} onOpenMatrix={openMatrix} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,
         subtools: id === 'select' ? [
-          { id: 'select', label: '选取指针', shortcut: mapEditorToolShortcuts.select, icon: <MousePointer2 size={17} />, active: tool === 'select', onClick: () => chooseTool('select') },
-          { id: 'range', label: '范围选取指针', shortcut: mapEditorToolShortcuts.range, icon: <Scan size={17} />, active: tool === 'range', onClick: () => chooseTool('range') },
+          { id: 'select', label: t('wbToolSelect'), shortcut: mapEditorToolShortcuts.select, icon: <MousePointer2 size={17} />, active: tool === 'select', onClick: () => chooseTool('select') },
+          { id: 'range', label: t('wbToolRange'), shortcut: mapEditorToolShortcuts.range, icon: <Scan size={17} />, active: tool === 'range', onClick: () => chooseTool('range') },
         ] : undefined,
       })) }}
       overlays={<>
         {(loadWarning || imageError) && <div className="map-editor-sync-notices">
           {syncWarning}
           {imageError && <div className="map-draft-sync-warning" role="status">
-            <span>{imageError}</span><button type="button" className="text-button" onClick={() => setImageAttempt(attempt => attempt + 1)}>重载底图</button>
+            <span>{imageError}</span><button type="button" className="text-button" onClick={() => setImageAttempt(attempt => attempt + 1)}>{t('wbReloadBgButton')}</button>
           </div>}
         </div>}
-        {(dialog === 'blank' || dialog === 'image' || dialog === 'location') && <WorkspaceDialog title={dialog === 'location' ? '会场与展厅' : dialog === 'blank' ? '新建空白地图模板' : '上传底图并新建模板'} busy={busy} onClose={() => { setDialog(null); if (creationFromManager.current) { creationFromManager.current = false; onWorkspaceChange(false); } }}>
-          {dialog !== 'location' && <label className="map-workspace-name-field">模板名称<input maxLength={200} value={createName} onChange={event => setCreateName(event.currentTarget.value)} placeholder="默认使用展厅名称" /></label>}
+        {(dialog === 'blank' || dialog === 'image' || dialog === 'location') && <WorkspaceDialog title={dialog === 'location' ? t('wbDialogLocationTitle') : dialog === 'blank' ? t('wbDialogBlankTitle') : t('wbDialogImageTitle')} busy={busy} onClose={() => { setDialog(null); if (creationFromManager.current) { creationFromManager.current = false; onWorkspaceChange(false); } }}>
+          {dialog !== 'location' && <label className="map-workspace-name-field">{t('importTemplateName')}<input maxLength={200} value={createName} onChange={event => setCreateName(event.currentTarget.value)} placeholder={t('wbNameDefaultHallPlaceholder')} /></label>}
           {dialog !== 'location' && <SplitNumberingSelect numbering={{ format: 'hyphenated', numberWidth: 2, splitNumbering: createSplitNumbering }}
             onChange={setCreateSplitNumbering} disabled={busy} />}
           <TemplateVenuePicker {...selectors} value={createLocation} onChange={setCreateLocation} disabled={busy} />
-          {locationError && <p className="event-map-note">团队展厅目录暂时无法读取，请重试后选择。</p>}
+          {locationError && <p className="event-map-note">{t('wbCatalogLoadErrorNote')}</p>}
           {error && <p className="environment-error" role="alert">{error}</p>}
           {dialog === 'image' ? <ImageUpload accept={backgroundImageTypes} disabled={locked} onFile={file => attachImage(file, 'new-template')} />
           : <button type="button" className="primary" disabled={busy || (dialog === 'location' && !createLocation)} onClick={() => {
             if (dialog === 'location') applyLocation();
             else newMap('template', createLocation, { title: createName, splitNumbering: createSplitNumbering });
-          }}>{dialog === 'location' ? '应用展厅' : '添加空白底图'}</button>}
+          }}>{dialog === 'location' ? t('wbApplyHallButton') : t('wbAddBlankBgButton')}</button>}
         </WorkspaceDialog>}
-        {dialog === 'versions' && <WorkspaceDialog title="模板版本记录" busy={busy} onClose={() => setDialog(null)}>
-          <p>恢复时会载入该版本。再次保存会建立新版本，旧记录仍可查阅。</p>
-          {!versions && !versionError && <p role="status">正在读取版本…</p>}
+        {dialog === 'versions' && <WorkspaceDialog title={t('wbDialogVersionsTitle')} busy={busy} onClose={() => setDialog(null)}>
+          <p>{t('wbVersionsIntro')}</p>
+          {!versions && !versionError && <p role="status">{t('wbVersionsLoading')}</p>}
           {versionError && <p className="environment-error" role="alert">{versionError}</p>}
           <ul className="map-workspace-versions">{versions?.map(version => <li key={`${version.localOnly ? 'local' : 'cloud'}:${version.revision}`}>
-            <div><strong>{version.localOnly ? '旧浏览器' : '云端'}版本 {version.revision} · {version.file.name}</strong><small>{version.savedAt ? new Date(version.savedAt).toLocaleString('zh-CN') : '早期保存'} · {version.file.cells.length} 个格子</small></div>
-            {Boolean(version.localOnly) === Boolean(edit?.localOnly) && version.revision === edit?.revision ? <span>当前已保存</span> : <button type="button" className="secondary" disabled={locked} onClick={() => restoreVersion(version)}>恢复此版本</button>}
+            <div><strong>{version.localOnly
+              ? t('wbVersionLocalTitle', { revision: version.revision, name: version.file.name })
+              : t('wbVersionCloudTitle', { revision: version.revision, name: version.file.name })}</strong>
+            <small>{t('wbVersionMeta', { time: version.savedAt ? mapsFormatDateTime(version.savedAt, locale) : t('wbVersionEarlySave'), cells: version.file.cells.length })}</small></div>
+            {Boolean(version.localOnly) === Boolean(edit?.localOnly) && version.revision === edit?.revision ? <span>{t('wbVersionCurrent')}</span> : <button type="button" className="secondary" disabled={locked} onClick={() => restoreVersion(version)}>{t('wbVersionRestore')}</button>}
           </li>)}</ul>
         </WorkspaceDialog>}
-        {dialog === 'apply' && applyDay && <WorkspaceDialog title={replacingLiveMap ? (mode === 'template' ? '复制并替换本活动地图' : '更新本活动地图') : (mode === 'template' ? '复制并套用到本活动' : '套用到本活动')} busy={busy} onClose={closeApplyDialog}>
-          <p>将{mode === 'template' ? teamTemplateLabel(saved?.revision ?? 0) : activityDraftLabel(activityDayLabel, saved?.revision ?? 0)}「{saved?.file.name}」
-            {mode === 'template'
-              ? replacingLiveMap ? '复制为本活动独立副本并替换' : '复制为本活动独立模板并套用到'
-              : replacingLiveMap ? '更新到' : '套用到'}
-            「{eventName}」第{applyDay.number}天{applyDay.date ? `（${applyDay.date}）` : ''}的「{draftLocation(edit)}」。
-            {mode === 'template'
-              ? '套用后与团队模板库彻底脱离联动，在活动内自由修改摊位不会影响团队模板。'
-              : replacingLiveMap ? '更新后成员在现场看到的地图会立即替换为此修订，不影响团队模板库。' : '套用后可直接进入活动现场使用这张地图。'}</p>
+        {dialog === 'apply' && applyDay && <WorkspaceDialog title={replacingLiveMap ? (mode === 'template' ? t('wbApplyTitleCopyReplace') : t('wbApplyTitleUpdate')) : (mode === 'template' ? t('wbApplyTitleCopyApply') : t('wbApplyTitleApply'))} busy={busy} onClose={closeApplyDialog}>
+          <p>{t(mode === 'template' ? (replacingLiveMap ? 'wbApplyDescTeamReplace' : 'wbApplyDescTeamNew') : (replacingLiveMap ? 'wbApplyDescActivityReplace' : 'wbApplyDescActivityNew'), {
+            sourceLabel: mode === 'template' ? mapsTeamTemplateLabel(t, saved?.revision ?? 0) : mapsActivityDraftLabel(t, activityDayLabel, saved?.revision ?? 0),
+            name: saved?.file.name ?? '',
+            eventName: eventName ?? '',
+            dayPart: applyDay.date ? t('dlgDayWithParenDate', { dayNumber: applyDay.number, date: applyDay.date }) : t('mgmtDayShort', { dayNumber: applyDay.number }),
+            location: draftLocation(edit) ?? '',
+          })}</p>
           {replacingLiveMap && liveStatus && <p className="map-workspace-apply-revisions">
             <span data-tone="live">{liveStatus.label}</span><span aria-hidden="true">→</span>
-            <span data-tone="team">{mode === 'activity' ? activityIndependentTemplateLabel(saved?.revision ?? 0) : teamTemplateLabel(saved?.revision ?? 0)}</span>
+            <span data-tone="team">{mode === 'activity' ? mapsActivityIndependentLabel(t, saved?.revision ?? 0) : mapsTeamTemplateLabel(t, saved?.revision ?? 0)}</span>
           </p>}
-          {applyDay.date !== activityDay && <p className="environment-error" role="alert">举办日已变更，请关闭后重新选择套用。</p>}
+          {applyDay.date !== activityDay && <p className="environment-error" role="alert">{t('wbApplyDayChangedError')}</p>}
           {replacingLiveMap && !replacementTarget && !busy && <p className="environment-error" role="alert">
-            {currentLiveMap ? '请先保存当前地图，再更新活动地图。' : '当天活动地图尚未读取完成，请关闭后重新读取。'}</p>}
-          {applyChecking && <p className="map-workspace-apply-status is-checking" role="status">正在自动核对现有任务摊位匹配…</p>}
+            {currentLiveMap ? t('wbApplySaveBeforeUpdateError') : t('wbApplyLiveNotReadyError')}</p>}
+          {applyChecking && <p className="map-workspace-apply-status is-checking" role="status">{t('dlgCheckingReplacement')}</p>}
           {applyPreview && (applyGate.conflicts.length
             ? <div className="map-workspace-apply-status is-blocked" role="alert">
-              <p>以下 {applyGate.conflicts.length} 个摊位无法按新地图编号唯一匹配，已暂停更新。请关闭此窗口修正模板后重新核对。</p>
+              <p>{t('wbApplyBlockedDetail', { count: applyGate.conflicts.length })}</p>
               <ul className="map-workspace-conflicts">{applyGate.conflicts.map(code => <li key={code}>{code}</li>)}</ul>
             </div>
             : <p className="map-workspace-apply-status is-clear" role="status">
-              核对通过：已匹配 {applyPreview.matched_count} 个有清单资料的摊位，新地图共 {applyPreview.booth_count} 个摊位。
+              {t('dlgReplacementClear', { matched: applyPreview.matched_count, total: applyPreview.booth_count })}
             </p>)}
           {mode === 'activity' && replacingLiveMap && otherDays.length > 0 && <fieldset className="map-workspace-multiday-sync" disabled={busy}>
-            <legend>其他举办日</legend>
+            <legend>{t('wbOtherDaysLegend')}</legend>
             <label className="map-workspace-return-option">
               <input type="checkbox" checked={syncOtherDays} onChange={event => {
                 const checked = event.currentTarget.checked;
                 setSyncOtherDays(checked);
                 if (!checked) setMultiDaySyncConflicts([]);
               }} />
-              同步将此次修改更新至其他举办日
+              {t('wbSyncOtherDaysCheck')}
             </label>
-            <small>不勾选则仅更新当前日程，自然保留按日独立地图。</small>
-            {syncOtherDays && <ul className="map-workspace-sync-days" aria-label="将同步更新的举办日">
+            <small>{t('wbSyncOtherDaysHint')}</small>
+            {syncOtherDays && <ul className="map-workspace-sync-days" aria-label={t('wbSyncDaysListAria')}>
               {otherDays.map(day => <li key={day.date}><label><input type="checkbox" checked={selectedSyncDates.includes(day.date)}
                 onChange={event => {
                   const checked = event.currentTarget.checked;
                   setSelectedSyncDates(current => checked ? [...new Set([...current, day.date])] : current.filter(date => date !== day.date));
                   setMultiDaySyncConflicts([]);
-                }} />第{day.number}天 · {formatShortEventDay(day.date)}{day.associated ? '' : '（将一并关联此展厅）'}</label></li>)}
+                }} />{t('selectorDayNumbered', { dayNumber: day.number, day: formatShortEventDay(day.date) })}{day.associated ? '' : t('wbSyncDayWillAttach')}</label></li>)}
             </ul>}
           </fieldset>}
           {syncOtherDays && multiDaySyncConflicts.length > 0 && <div className="map-workspace-apply-status is-blocked" role="alert">
-            <p>以下举办日的既有任务摊位无法按新地图编号唯一匹配。所有举办日的现场地图均保留原版本。</p>
+            <p>{t('wbSyncConflictDetail')}</p>
             {multiDaySyncConflicts.map(conflict => <div key={conflict.day} className="map-workspace-sync-conflict">
-              <strong>第{conflict.dayNumber}天（{formatShortEventDay(conflict.day)}）</strong>
+              <strong>{t('dlgDayWithParenDate', { dayNumber: conflict.dayNumber, date: formatShortEventDay(conflict.day) })}</strong>
               <ul className="map-workspace-conflicts">{conflict.blocked.map(code => <li key={code}>{code}</li>)}</ul>
             </div>)}
           </div>}
           {error && <p className="environment-error" role="alert">{error}</p>}
           <label className="map-workspace-return-option">
             <input type="checkbox" checked={returnToActivity} disabled={busy} onChange={event => setReturnToActivity(event.currentTarget.checked)} />
-            完成后返回活动地图
+            {t('wbReturnToActivityCheck')}
           </label>
           <div className="map-workspace-apply-actions">
             {replacementTarget && !applyChecking && applyCheckCurrent?.status === 'needs-legacy-pin' &&
-              <button type="button" className="secondary" disabled={busy} onClick={() => void pinLegacyAndRetryApplyCheck()}>加入本活动并核对</button>}
+              <button type="button" className="secondary" disabled={busy} onClick={() => void pinLegacyAndRetryApplyCheck()}>{t('dlgPinLegacyAndCheck')}</button>}
             {replacementTarget && !applyChecking && (applyPreview || applyCheckCurrent?.status === 'error') &&
-              <button type="button" className="secondary" disabled={busy} onClick={retryApplyCheck}>重新核对</button>}
+              <button type="button" className="secondary" disabled={busy} onClick={retryApplyCheck}>{t('dlgRecheckMatch')}</button>}
             <button type="button" className="primary" disabled={!canApplyCurrent || applyDay.date !== activityDay || !applyGate.allowed}
               onClick={() => void (replacingLiveMap ? updateCurrentMap() : applyCurrentMap())}>
-              {busy && !applyChecking ? replacingLiveMap ? '正在更新…' : '正在套用…' : (mode === 'template' ? confirmCopyApplyLabel(replacingLiveMap) : confirmApplyLabel(replacingLiveMap))}
+              {busy && !applyChecking ? replacingLiveMap ? t('dlgUpdating') : t('dlgApplying') : (mode === 'template' ? mapsConfirmCopyApplyLabel(t, replacingLiveMap) : mapsConfirmApplyLabel(t, replacingLiveMap))}
             </button>
           </div>
         </WorkspaceDialog>}
@@ -843,10 +847,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
           <button type="button" className="secondary" disabled={!canEditActiveDraft || busy || syncing || editingCell || (mode === 'activity' && Boolean(edit.hallId))}
-            title={mode === 'activity' && edit.hallId ? '活动独立地图固定归属当前展厅' : !canEditActiveDraft ? '当前账号仅可查看' : undefined}
-            onClick={openLocationDialog}>设置会场与展厅</button>
-          <button type="button" className="secondary" disabled={!canEditActiveDraft || busy || syncing || editingCell} onClick={() => imageInput.current?.click()}>{edit.image ? '更换底图' : '上传底图'}</button>
-          {edit.image && background && <label>底图透明度 <output>{Math.round(background.opacity * 100)}%</output>
+            title={mode === 'activity' && edit.hallId ? t('wbActivityLocationFixedTitle') : !canEditActiveDraft ? t('wbReadOnlyShortTitle') : undefined}
+            onClick={openLocationDialog}>{t('wbSetLocationButton')}</button>
+          <button type="button" className="secondary" disabled={!canEditActiveDraft || busy || syncing || editingCell} onClick={() => imageInput.current?.click()}>{edit.image ? t('wbReplaceBgButton') : t('mgmtUploadBg')}</button>
+          {edit.image && background && <label>{t('wbBgOpacityLabel')} <output>{Math.round(background.opacity * 100)}%</output>
             <input type="range" min={0} max={100} value={Math.round(background.opacity * 100)} disabled={!canEditActiveDraft || busy || syncing || editingCell} onChange={event => {
               setEdit({ ...edit, file: { ...edit.file, background: { ...background, opacity: Number(event.currentTarget.value) / 100 } }, dirty: true });
             }} />
@@ -854,11 +858,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         </div>}
         onChange={changeEditorFile} onCellEditChange={setEditingCell} /> :
         <div className="map-workspace-empty">
-          <MapPlus size={28} /><h1>地图模板编辑器</h1>
-          <p>{drafts ? '从已保存模板开始，或选择空白底图、上传图片来制作地图。' : error || '正在读取地图草稿…'}</p>
+          <MapPlus size={28} /><h1>{t('wbEmptyEditorTitle')}</h1>
+          <p>{drafts ? t('wbEmptyEditorBody') : error || t('wbEmptyEditorLoading')}</p>
           <div className="map-draft-actions">
-            <button type="button" className="primary" disabled={!drafts || locked} aria-keyshortcuts="Shift+N" title="Shift+N" onClick={() => newTemplateDialog('blank')}>添加空白底图</button>
-            <button type="button" className="secondary" disabled={!drafts || locked} onClick={() => newTemplateDialog('image')}>上传底图</button>
+            <button type="button" className="primary" disabled={!drafts || locked} aria-keyshortcuts="Shift+N" title="Shift+N" onClick={() => newTemplateDialog('blank')}>{t('wbAddBlankBgButton')}</button>
+            <button type="button" className="secondary" disabled={!drafts || locked} onClick={() => newTemplateDialog('image')}>{t('mgmtUploadBg')}</button>
           </div>
         </div>}
     </MapWorkspaceShell>
@@ -923,7 +927,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
-      <MapManagement key={`${userId}:${teamId}:${eventId ?? ''}`} teamName={teamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
+      <MapManagement key={`${userId}:${teamId}:${eventId ?? ''}`} teamName={resolvedTeamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
         appliedActivityTemplates={appliedActivityTemplates}
         activityMapDrafts={activeDrafts}
         publishedActivityRevisions={publishedActivityRevisions}
@@ -994,6 +998,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 }
 
 export function WorkspaceDialog({ title, children, busy, onClose }: { title: string; children: ReactNode; busy: boolean; onClose: () => void }) {
+  const { t } = useMapsMessages();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -1002,7 +1007,7 @@ export function WorkspaceDialog({ title, children, busy, onClose }: { title: str
     return () => { if (dialog?.open) dialog.close(); };
   }, []);
   return <dialog ref={ref} className="map-workspace-dialog" aria-labelledby={titleId} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <header><h2 id={titleId}>{title}</h2><button type="button" className="text-button" disabled={busy} onClick={onClose}>关闭</button></header>
+    <header><h2 id={titleId}>{title}</h2><button type="button" className="text-button" disabled={busy} onClick={onClose}>{t('saveLibClose')}</button></header>
     {children}
   </dialog>;
 }

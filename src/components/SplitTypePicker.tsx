@@ -1,6 +1,7 @@
 import { boothHitPolygon, boothLabelPoint, buildBoothCode, generateBoothUnits } from '../domain/booths.ts';
-import { cellShapeLabel, cellShapes, type CellShape } from '../domain/map-batch.ts';
+import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import type { NumberingRule, SplitNumbering } from '../domain/types.ts';
+import { mapsCellShapeLabel, useMapsMessages } from '../i18n/maps.ts';
 import './split-type-picker.css';
 
 type Props = {
@@ -28,25 +29,29 @@ function belongsToFamily(value: CellShape | '', family: ShapeFamily): boolean {
 export function SplitNumberingSelect({ numbering, disabled, onChange }: {
   numbering: NumberingRule; disabled?: boolean; onChange: (mode: SplitNumbering) => void;
 }) {
+  const { t } = useMapsMessages();
   const first = buildBoothCode({ prefix: 'A', number: 1 }, numbering);
   const second = buildBoothCode({ prefix: 'A', number: 2 }, numbering);
-  return <label>双格编号方式<select value={numbering.splitNumbering ?? 'suffix'} disabled={disabled}
+  return <label>{t('splitNumberingLabel')}<select value={numbering.splitNumbering ?? 'suffix'} disabled={disabled}
     onChange={event => onChange(event.currentTarget.value === 'increment' ? 'increment' : 'suffix')}>
-    <option value="suffix">同号分 a/b（如 {first}a / {first}b）</option>
-    <option value="increment">连号增量（如 {first} / {second}）</option>
+    <option value="suffix">{t('splitOptionSuffix', { first })}</option>
+    <option value="increment">{t('splitOptionIncrement', { first, second })}</option>
   </select></label>;
 }
 
-export default function SplitTypePicker({ value, onChange, disabled, allowUnchanged = false, label = '分割类型', splitNumbering = 'suffix' }: Props) {
-  return <div className="split-type-picker" role="group" aria-label={label}>
+export default function SplitTypePicker({ value, onChange, disabled, allowUnchanged = false, label, splitNumbering = 'suffix' }: Props) {
+  const { t } = useMapsMessages();
+  const resolvedLabel = label ?? t('splitDefaultLabel');
+  return <div className="split-type-picker" role="group" aria-label={resolvedLabel}>
     <div className="split-type-options">
       {families.map(family => {
         const active = belongsToFamily(value, family);
         const shape: CellShape = active ? value as CellShape : family;
         const units = previews.get(shape)!;
-        const shapeLabel = cellShapeLabel(shape, splitNumbering);
+        const shapeLabel = mapsCellShapeLabel(t, shape, splitNumbering);
         const next: CellShape = family === 'single' ? 'single' : active && value === family ? `${family}-reversed` : family;
-        const hint = family === 'single' ? shapeLabel : `${shapeLabel}；再次点击切换 ${splitNumbering === 'increment' ? '1／2' : 'a／b'} 方向`;
+        const hint = family === 'single' ? shapeLabel
+          : t(splitNumbering === 'increment' ? 'splitFlipHintIncrement' : 'splitFlipHintSuffix', { shapeLabel });
         return <button key={family} type="button" className="split-type-option" aria-label={shapeLabel} title={hint}
           data-shape={shape} aria-pressed={active} disabled={disabled} onClick={() => onChange(next)}>
           <svg viewBox="-1 -1 42 30" aria-hidden="true" focusable="false">
@@ -63,7 +68,7 @@ export default function SplitTypePicker({ value, onChange, disabled, allowUnchan
         </button>;
       })}
     </div>
-    {allowUnchanged && <button type="button" className="split-type-clear" title="清空统一设置，保留各格子原类型"
-      aria-label={`清空${label}`} disabled={disabled || value === ''} onClick={() => onChange('')}>清空</button>}
+    {allowUnchanged && <button type="button" className="split-type-clear" title={t('splitClearTitle')}
+      aria-label={t('splitClearAria', { label: resolvedLabel })} disabled={disabled || value === ''} onClick={() => onChange('')}>{t('batchClearShort')}</button>}
   </div>;
 }

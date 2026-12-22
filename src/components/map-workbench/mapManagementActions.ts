@@ -20,6 +20,8 @@ import {
 } from '../../lib/map-library-decouple.ts';
 import type { SaveActivityMapToLibraryRequest } from '../TeamLibrarySaveModePanel.tsx';
 import type { MapWorkbenchDialog, Target, Draft, Edit, CreateMode, MapDraftDirectory, MapOperations } from './useMapDraftDirectory.ts';
+import { getLocale } from '../../i18n/index.ts';
+import { getMapsTranslator } from '../../i18n/maps.ts';
 
 type MapCatalogueActionsOptions = {
   directory: Pick<MapDraftDirectory,
@@ -63,8 +65,9 @@ export function createMapCatalogueActions({
     setDrafts, setExplicitActivityVenues, activityDay, configurations, setLoadAttempt,
     setAppliedActivityTemplates, activeConfigurations
   } = directory;
+  const t = () => getMapsTranslator(getLocale());
   async function createManagedVenue(input: VenueInput) {
-    if (!capabilities?.canManageCatalogue) throw new Error('当前账号不能管理团队目录。');
+    if (!capabilities?.canManageCatalogue) throw new Error(t()('wbNoCatalogPermError'));
     return managementMutation(async signal => {
       const result = await saveMapVenue(client, templateCloudScope, { ...input, expectedRevision: 0,
         operationId: stableManagementOperation(`venue:new:${input.id}`) }, signal);
@@ -74,7 +77,7 @@ export function createMapCatalogueActions({
   }
   async function editManagedVenue(venue: Venue, input: VenueInput) {
     const previous = catalog?.venues.find(row => row.id === venue.id);
-    if (!previous || !capabilities?.canManageCatalogue) throw new Error('请先重新读取团队会场。');
+    if (!previous || !capabilities?.canManageCatalogue) throw new Error(t()('wbReloadTeamVenuesError'));
     return managementMutation(async signal => {
       const result = await saveMapVenue(client, templateCloudScope, { ...input, id: venue.id, expectedRevision: previous.revision,
         operationId: stableManagementOperation(`venue:edit:${venue.id}:${previous.revision}:${JSON.stringify(input)}`) }, signal);
@@ -83,7 +86,7 @@ export function createMapCatalogueActions({
     });
   }
   async function createManagedHall(venue: Pick<Venue, 'id' | 'name'>, name: string) {
-    if (!capabilities?.canManageCatalogue) throw new Error('当前账号不能管理团队目录。');
+    if (!capabilities?.canManageCatalogue) throw new Error(t()('wbNoCatalogPermError'));
     const known = halls.find(row => row.venue_id === venue.id && row.name.trim().normalize('NFC') === name.trim().normalize('NFC'));
     if (known) return known;
     const createKey = `hall:id:${venue.id}:${name.trim().normalize('NFC')}`;
@@ -98,7 +101,7 @@ export function createMapCatalogueActions({
   }
   async function editManagedHall(hall: HallRow, name: string) {
     const previous = halls.find(row => row.id === hall.id);
-    if (!previous || !capabilities?.canManageCatalogue) throw new Error('请先重新读取团队展厅。');
+    if (!previous || !capabilities?.canManageCatalogue) throw new Error(t()('wbReloadTeamHallsError'));
     return managementMutation(async signal => {
       const result = await saveMapHall(client, templateCloudScope, { id: hall.id, venueId: hall.venue_id, name, expectedRevision: previous.revision,
         operationId: stableManagementOperation(`hall:edit:${hall.id}:${previous.revision}:${name}`) }, signal);
@@ -108,7 +111,7 @@ export function createMapCatalogueActions({
   }
   function managedLocation(hall: HallRow): TemplateLocation {
     const venue = venues.find(row => row.id === hall.venue_id);
-    if (!venue) throw new Error('展厅会场已变化，请重新读取。');
+    if (!venue) throw new Error(t()('wbHallVenueChangedError'));
     return { venueId: venue.id, venueName: venue.name, hallId: hall.id, hallName: hall.name };
   }
   async function openManagedTemplate(template: CloudMapDraft) {
@@ -132,7 +135,7 @@ export function createMapCatalogueActions({
   function createManagedTemplateFromBackground(hall: HallRow, background: HallMapBackground) {
     if (locked || entryDisabled || !capabilities?.canEditTemplates || !drafts) return;
     try { newMap('template', managedLocation(hall), { libraryBackground: background }); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '无法在此展厅新建地图模板。'); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t()('wbCreateFromBgError')); }
   }
   function updateConfiguration(result: EventMapHallConfiguration) {
     const sameHall = (row: EventMapHallConfiguration) => row.hall.id === result.hall.id && row.eventDay === result.eventDay;
@@ -141,18 +144,18 @@ export function createMapCatalogueActions({
     if (result.draft) setDrafts(current => current ? { ...current, activity: [result.draft!, ...current.activity.filter(row => row.id !== result.draft!.id)] } : current);
   }
   async function attachManagedVenue(venue: Pick<Venue, 'id' | 'name'>) {
-    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法为活动添加会场。');
+    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error(t()('wbCannotAttachVenueError'));
     await managementMutation(async signal => {
       const key = `attach:venue:${eventId}:${venue.id}`;
       const id = await attachActivityVenue(client, activityCloudScope, venue.id,
         stableManagementOperation(key), signal);
       managementAttempts.current.delete(key);
       setExplicitActivityVenues(current => current.some(row => row.id === id) ? current : [...current, venue]);
-      notify(`已将「${venue.name}」加入活动。`);
+      notify(t()('wbAttachedLocationNotice', { name: venue.name }));
     });
   }
   async function attachManagedHall(hall: HallRow, scope: 'current' | 'all' = 'current') {
-    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法为活动添加展厅。');
+    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error(t()('wbCannotAttachHallError'));
     await managementMutation(async signal => {
       const key = `attach:hall:${eventId}:${scope === 'all' ? 'all' : activityDay ?? ''}:${hall.id}`;
       const results = scope === 'all' ? await attachEventMapHallAllDays(client, activityCloudScope, hall.id, stableManagementOperation(key), signal)
@@ -160,11 +163,11 @@ export function createMapCatalogueActions({
           operationId: stableManagementOperation(key) }, signal)];
       managementAttempts.current.delete(key);
       results.forEach(updateConfiguration);
-      notify(`已将「${hall.name}」加入活动。`);
+      notify(t()('wbAttachedLocationNotice', { name: hall.name }));
     });
   }
   async function removeManagedActivityLocation(kind: 'venue' | 'hall', location: Pick<Venue, 'id' | 'name'>, confirmedTaskCount?: number, eventDay?: string | null) {
-    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法从活动移除场地。');
+    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error(t()('wbCannotRemoveLocationError'));
     const parentVenue = kind === 'hall' ? configurations.find(row => row.hall.id === location.id)?.venue : undefined;
     return managementMutation(async signal => {
       const key = `detach:${eventId}:${kind}:${location.id}:${eventDay ?? 'all'}:${confirmedTaskCount ?? 'probe'}`;
@@ -177,12 +180,12 @@ export function createMapCatalogueActions({
       if (kind === 'venue') setExplicitActivityVenues(current => current.filter(venue => venue.id !== location.id));
       else if (parentVenue) setExplicitActivityVenues(current => current.some(venue => venue.id === parentVenue.id) ? current : [...current, parentVenue]);
       setLoadAttempt(value => value + 1);
-      notify(eventDay ? `已从 ${eventDay} 移除「${location.name}」。` : `已从本活动移除「${location.name}」。`);
+      notify(eventDay ? t()('wbRemovedDayLocationNotice', { day: eventDay, name: location.name }) : t()('wbRemovedActivityLocationNotice', { name: location.name }));
       return result;
     });
   }
   async function removeManagedActivityTemplate(template: CloudMapDraft) {
-    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法从活动移除地图模板。');
+    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error(t()('wbCannotRemoveTemplateError'));
     const expectedDrafts = configurations.flatMap(row => row.draft && !row.publishedMapId && row.source?.templateId === template.id
       ? [{ hallId: row.hall.id, eventDay: row.eventDay, draftId: row.draft.id, configurationRevision: row.configurationRevision }] : [])
       .sort((left, right) => left.draftId.localeCompare(right.draftId));
@@ -196,35 +199,35 @@ export function createMapCatalogueActions({
       setAppliedActivityTemplates(current => current.filter(row => row.template.id !== result.templateId));
       setDrafts(current => current && { ...current, activity: current.activity.filter(row => !removedDraftIds.has(row.id)) });
       setEdit(current => current && removedDraftIds.has(current.id) ? null : current);
-      notify(`已从本活动移除地图模板「${template.file.name}」。`);
+      notify(t()('wbRemovedActivityTemplateNotice', { name: template.file.name }));
     });
   }
   async function deleteManagedVenue(venue: Pick<Venue, 'id' | 'name'>) {
     const previous = catalog?.venues.find(row => row.id === venue.id);
-    if (!previous || !capabilities?.canManageCatalogue || dirty) throw new Error('请确认团队会场权限并重新读取目录。');
+    if (!previous || !capabilities?.canManageCatalogue || dirty) throw new Error(t()('wbConfirmVenuePermError'));
     return managementMutation(async signal => {
       await deleteTeamMapAsset(client, templateCloudScope, { kind: 'venue', id: venue.id, expectedRevision: previous.revision,
         operationId: stableManagementOperation(`delete:venue:${venue.id}:${previous.revision}`) }, signal);
       setCatalog(current => current && { ...current, venues: current.venues.filter(row => row.id !== venue.id) });
       setExplicitActivityVenues(current => current.filter(row => row.id !== venue.id));
-      notify(`已删除会场「${venue.name}」。`);
+      notify(t()('wbDeletedVenueNotice', { name: venue.name }));
     });
   }
   async function deleteManagedHall(hall: HallRow) {
     const previous = catalog?.halls.find(row => row.id === hall.id);
-    if (!previous || !capabilities?.canManageCatalogue || dirty) throw new Error('请确认团队展厅权限并重新读取目录。');
+    if (!previous || !capabilities?.canManageCatalogue || dirty) throw new Error(t()('wbConfirmHallPermError'));
     return managementMutation(async signal => {
       await deleteTeamMapAsset(client, templateCloudScope, { kind: 'hall', id: hall.id, expectedRevision: previous.revision,
         operationId: stableManagementOperation(`delete:hall:${hall.id}:${previous.revision}`) }, signal);
       setCatalog(current => current && { ...current, halls: current.halls.filter(row => row.id !== hall.id) });
       setLoadAttempt(value => value + 1);
-      notify(`已删除展厅「${hall.name}」。`);
+      notify(t()('wbDeletedHallNotice', { name: hall.name }));
     });
   }
   async function deleteManagedTemplate(template: CloudMapDraft) {
     const current = drafts?.template.find(row => row.id === template.id && row.revision === template.revision);
     if (!current || !capabilities?.canEditTemplates || (!current.localOnly && !capabilities?.canManageCatalogue) || dirty) {
-      throw new Error('请确认团队模板权限并重新读取目录。');
+      throw new Error(t()('wbConfirmTemplatePermError'));
     }
     return managementMutation(async signal => {
       if (current.localOnly) await removeLocalMapDraft(templateScope, template.id, template.revision);
@@ -236,14 +239,14 @@ export function createMapCatalogueActions({
       signal.throwIfAborted();
       setDrafts(value => value && { ...value, template: value.template.filter(row => row.id !== template.id) });
       setEdit(value => value?.id === template.id ? null : value);
-      notify(`已删除地图模板「${template.file.name}」。`);
+      notify(t()('wbDeletedTemplateNotice', { name: template.file.name }));
     });
   }
   async function unapplyTemplate(hall: HallRow) {
     const configuration = activeConfigurations.find(row => row.hall.id === hall.id);
     const draft = configuration?.draft;
     if (dirty || !activityCloudScope || !capabilities?.canEditActivity || !draft || !configuration.source || configuration.publishedMapId) {
-      throw new Error('请先核对当前日期和待移除的活动地图草稿。');
+      throw new Error(t()('wbVerifyUnapplyDraftError'));
     }
     return managementMutation(async signal => {
       const result = await cancelMapTemplateApplication(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay,
@@ -253,7 +256,7 @@ export function createMapCatalogueActions({
       setAppliedActivityTemplates(current => updateAppliedActivityMapTemplates(current, hall.id, result.eventDay));
       setDrafts(value => value && { ...value, activity: value.activity.filter(row => row.id !== draft.id) });
       setEdit(value => value?.id === draft.id ? null : value);
-      notify(`已移除第${activityDayContext?.number ?? 1}天「${hall.name}」的活动地图草稿。`);
+      notify(t()('wbRemovedDayDraftNotice', { dayNumber: activityDayContext?.number ?? 1, hallName: hall.name }));
     });
   }
   return {
@@ -327,7 +330,7 @@ export function createActivityDraftActions({
         managementAttempts.current.delete(key);
         return row;
       });
-      if (!ensured.draft) throw new Error('活动独立地图副本暂不可用，请重新读取。');
+      if (!ensured.draft) throw new Error(getMapsTranslator(getLocale())('wbIndependentCopyUnavailableError'));
       updateConfiguration(ensured);
       setAppliedActivityTemplates(current => updateAppliedActivityMapTemplates(current, target.hall.id, ensured.eventDay,
         { eventDay: ensured.eventDay, template: ensured.draft!, published: Boolean(ensured.publishedMapId) }));
@@ -349,8 +352,9 @@ export function createActivityDraftActions({
     request: SaveActivityMapToLibraryRequest,
     onProgress: (stage: 'bridging_image' | 'saving') => void,
   ): Promise<CloudMapDraft> {
+    const t = getMapsTranslator(getLocale());
     if (!activityCloudScope || !eventId || !capabilities?.canEditTemplates || !capabilities?.canEditActivity) {
-      throw new Error('当前账号无权将活动地图回存至团队模板库（需要活动管理与团队模板编辑权限）。');
+      throw new Error(t('wbSaveToLibraryPermError'));
     }
     const controller = new AbortController();
     const token = { owner: operationScope, controller };
@@ -378,13 +382,13 @@ export function createActivityDraftActions({
         enrichedRequest = { ...request, expectedSourceVersionId: expectedVersionId, sourceImage };
       }
       const savedTemplate = await saveActivityMapToTeamLibrary(client, activityCloudScope, enrichedRequest, controller.signal, onProgress);
-      if (!isActive()) throw new DOMException('地图工作区已变化。', 'AbortError');
+      if (!isActive()) throw new DOMException(t('wbWorkspaceChangedAbort'), 'AbortError');
       setDrafts(current => current
         ? { ...current, template: [savedTemplate, ...current.template.filter(row => row.id !== savedTemplate.id)] }
         : current);
       notify(request.mode === 'create_new'
-        ? `已将活动地图另存为团队模板「${savedTemplate.file.name}」。`
-        : `已覆盖更新团队模板「${savedTemplate.file.name}」（修订 ${savedTemplate.revision}）。`);
+        ? t('wbSavedNewLibraryNotice', { name: savedTemplate.file.name })
+        : t('wbOverwroteLibraryNotice', { name: savedTemplate.file.name, revision: savedTemplate.revision }));
       return savedTemplate;
     } finally {
       if (saveToLibraryRequest.current === token) saveToLibraryRequest.current = null;

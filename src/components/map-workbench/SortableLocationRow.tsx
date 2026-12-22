@@ -1,5 +1,6 @@
 import { useEffect, useRef, type DragEvent, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react';
+import { useMapsMessages } from '../../i18n/maps.ts';
 
 export type SortableLocationRowProps = {
   id: string;
@@ -46,6 +47,7 @@ export default function SortableLocationRow({
   onDragEnd,
   children,
 }: SortableLocationRowProps) {
+  const { t } = useMapsMessages();
   const shellRef = useRef<HTMLDivElement>(null);
   const previousIndex = useRef(index);
   const previousDisabled = useRef(disabled);
@@ -86,7 +88,7 @@ export default function SortableLocationRow({
       onDrop={onDrop}
       onDragEnd={onDragEnd}
     >
-      <span className="map-management-drag-handle" aria-hidden="true" title="拖拽调整顺序">
+      <span className="map-management-drag-handle" aria-hidden="true" title={t('sortRowDragTitle')}>
         <GripVertical size={14} />
       </span>
       <button
@@ -98,13 +100,13 @@ export default function SortableLocationRow({
       >
         {children}
       </button>
-      <div className="map-management-order-controls" role="group" aria-label={`调整 ${label} 顺序`}>
+      <div className="map-management-order-controls" role="group" aria-label={t('sortRowGroupAria', { label })}>
         <button
           type="button"
           className="map-management-order-btn"
           data-order-step="-1"
-          aria-label={`将 ${label} 前移`}
-          title="前移"
+          aria-label={t('sortRowMoveUpAria', { label })}
+          title={t('sortRowMoveUpTitle')}
           disabled={disabled || index <= 0}
           onClick={() => {
             pendingScrollRef.current = true;
@@ -117,8 +119,8 @@ export default function SortableLocationRow({
           type="button"
           className="map-management-order-btn"
           data-order-step="1"
-          aria-label={`将 ${label} 后移`}
-          title="后移"
+          aria-label={t('sortRowMoveDownAria', { label })}
+          title={t('sortRowMoveDownTitle')}
           disabled={disabled || index >= total - 1}
           onClick={() => {
             pendingScrollRef.current = true;

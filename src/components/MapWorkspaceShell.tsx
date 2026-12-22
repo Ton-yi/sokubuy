@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { mapZoomPercentMax, mapZoomPercentMin } from '../domain/map-zoom-rule.ts';
 import { validMapEditorZoomPercent, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
-import { fieldMapTitleOrderHint } from '../lib/field-event-menu.ts';
+import { useMapsMessages } from '../i18n/maps.ts';
 import './map-workspace-shell.css';
 
 type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock' | 'zoom' | 'mainZoom' | `tool:${string}`;
@@ -65,19 +65,18 @@ type Props = {
   overlays?: ReactNode;
 };
 
-const zoomRuleLabel = '默认放大规则';
 const dockPreferenceKey = 'stallrun.map-editor.toolbar-side';
 const saveClickDelay = 500;
 const centeredDockSides = [
-  { value: 'bottom', label: '下方', Icon: PanelBottom },
-  { value: 'top', label: '上方', Icon: PanelTop },
-  { value: 'left', label: '左侧', Icon: PanelLeft },
-  { value: 'right', label: '右侧', Icon: PanelRight },
+  { value: 'bottom', labelKey: 'wsDockBottom', Icon: PanelBottom },
+  { value: 'top', labelKey: 'wsDockTop', Icon: PanelTop },
+  { value: 'left', labelKey: 'wsDockLeft', Icon: PanelLeft },
+  { value: 'right', labelKey: 'wsDockRight', Icon: PanelRight },
 ] as const;
 const dockSides = [
   ...centeredDockSides,
-  { value: 'corner-vertical', label: '左下角竖置', Icon: PanelLeft },
-  { value: 'corner-horizontal', label: '左下角横置', Icon: PanelBottom },
+  { value: 'corner-vertical', labelKey: 'wsDockCornerVertical', Icon: PanelLeft },
+  { value: 'corner-horizontal', labelKey: 'wsDockCornerHorizontal', Icon: PanelBottom },
 ] as const;
 type DockSide = typeof dockSides[number]['value'];
 
@@ -108,24 +107,26 @@ function closestDock(clientX: number, clientY: number, bounds: DOMRect): DockSid
 }
 
 function DockChoices({ value, onChange }: { value: DockSide; onChange: (side: DockSide) => void }) {
-  return <div className="map-ws-dock-choices" role="group" aria-label="工具栏默认停靠位置">
-    {dockSides.map(({ value: side, label, Icon }) => <button key={side} type="button" aria-pressed={side === value} onClick={() => onChange(side)}>
-      <Icon size={17} /><span>{label}</span>
+  const { t } = useMapsMessages();
+  return <div className="map-ws-dock-choices" role="group" aria-label={t('wsDockChoicesAria')}>
+    {dockSides.map(({ value: side, labelKey, Icon }) => <button key={side} type="button" aria-pressed={side === value} onClick={() => onChange(side)}>
+      <Icon size={17} /><span>{t(labelKey)}</span>
     </button>)}
   </div>;
 }
 
 function ZoomRuleChoices({ value, onChange }: { value: MapEditorZoomRule; onChange: (rule: MapEditorZoomRule) => void }) {
+  const { t } = useMapsMessages();
   const [percent, setPercent] = useState(String(value.percent));
   return <>
-    <label>{zoomRuleLabel}
+    <label>{t('wsZoomRuleLabel')}
       <select value={value.mode} onChange={event => onChange({ ...value, mode: event.currentTarget.value as MapEditorZoomRule['mode'] })}>
-        <option value="width">宽度优先</option>
-        <option value="height">高度适配</option>
-        <option value="percent">百分比</option>
+        <option value="width">{t('wsZoomWidth')}</option>
+        <option value="height">{t('wsZoomHeight')}</option>
+        <option value="percent">{t('wsZoomPercent')}</option>
       </select>
     </label>
-    {value.mode === 'percent' && <label>默认缩放百分比
+    {value.mode === 'percent' && <label>{t('wsDefaultZoomPercentLabel')}
       <span className="map-ws-zoom-input">
         <input type="number" min={mapZoomPercentMin} max={mapZoomPercentMax} step={1} value={percent}
           onChange={event => {
@@ -144,10 +145,15 @@ export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
   onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, saveToLibraryAction, liveStatus, locationBadge, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, navigationLocked = false, busy = false,
-  closeLabel = '返回地图管理', discardLabel = '放弃未保存修改',
+  closeLabel, discardLabel,
   hasBackgroundImage = false, savedLabel, notice, noticeId, error, members = [],
-  membersScopeLabel = '此浏览器', zoom, onViewportResize, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
+  membersScopeLabel, zoom, onViewportResize, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
 }: Props) {
+  const { t } = useMapsMessages();
+  const resolvedCloseLabel = closeLabel ?? t('wsDefaultCloseLabel');
+  const resolvedDiscardLabel = discardLabel ?? t('wbDiscardUnsavedChanges');
+  const resolvedMembersScope = membersScopeLabel ?? t('wsDefaultMembersScope');
+  const zoomRuleLabel = t('wsZoomRuleLabel');
   const popupId = useId();
   const shell = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -336,8 +342,8 @@ export default function MapWorkspaceShell({
         onClick={() => runPopupAction(() => onSwitchTemplate(template.id))}>
         <Layers2 size={16} /><span><strong>{template.name}</strong>{template.detail && <small>{template.detail}</small>}</span>
         {template.id === currentTemplateId && <Check size={15} />}
-      </button>) : <p className="map-ws-empty">这个工作区还没有保存过其他模板。</p>}
-      {navigationLocked && <p className="map-ws-empty">请先保存或取消当前更改，再切换模板。</p>}
+      </button>) : <p className="map-ws-empty">{t('wsNoOtherTemplates')}</p>}
+      {navigationLocked && <p className="map-ws-empty">{t('wsLockedSwitchHint')}</p>}
     </div>;
   }
 
@@ -349,7 +355,7 @@ export default function MapWorkspaceShell({
     <div id={`${popupId}-${popup}`} className={`map-ws-popover map-ws-zoom-popover${popup === 'mainZoom' ? ' map-ws-file-popover' : ''}`}>
       <ZoomRuleChoices key={currentTemplateId} value={zoom.rule} onChange={zoom.onRuleChange} />
     </div>;
-  const saveTitle = onToggleAutoSave ? `保存草稿 · 双击${autoSave ? '关闭' : '开启'}自动保存` : '保存草稿';
+  const saveTitle = onToggleAutoSave ? (autoSave ? t('wsSaveDraftAutoOnTitle') : t('wsSaveDraftAutoOffTitle')) : t('wsSaveDraftTitle');
   const locationContent = locationBadge && <>
     <MapPin size={13} aria-hidden="true" className={locationBadge.assigned ? undefined : 'map-ws-location-compact-icon'} />
     <span className="map-ws-location-label">{locationBadge.label}</span>
@@ -360,73 +366,73 @@ export default function MapWorkspaceShell({
       onClick={() => { if (locationBadge.disabled) return; setPopup(null); setRename(null); locationBadge.onClick?.(); }}>{locationContent}</button>
     : <span className="map-ws-surface map-ws-location-pill" data-assigned={String(locationBadge.assigned)} data-readonly="true"
       title={locationBadge.title ?? locationBadge.label}>{locationContent}</span>);
-  return <section ref={shell} className="map-ws" aria-label="地图编辑工作台" data-map-workspace-shortcuts-paused={popup ? '' : undefined}>
+  return <section ref={shell} className="map-ws" aria-label={t('wsShellAria')} data-map-workspace-shortcuts-paused={popup ? '' : undefined}>
     <div ref={content} className="map-ws-content">{children}</div>
 
     <header className="map-ws-top">
       <div className="map-ws-top-lead">
       <div className="map-ws-surface map-ws-file" data-map-ws-popup>
         <button type="button" className="map-ws-icon map-ws-exit" disabled={closeDisabled}
-          aria-label={closeLabel} title={closeLabel} onClick={handleClose}>
-          <ArrowLeft size={16} aria-hidden="true" /><span className="map-ws-exit-label">返回</span>
+          aria-label={resolvedCloseLabel} title={resolvedCloseLabel} onClick={handleClose}>
+          <ArrowLeft size={16} aria-hidden="true" /><span className="map-ws-exit-label">{t('wsBackShort')}</span>
         </button>
-        <button ref={mainMenuButton} type="button" className="map-ws-icon map-ws-app-menu" aria-label="主菜单" title="主菜单" {...popupAttrs('main')}
+        <button ref={mainMenuButton} type="button" className="map-ws-icon map-ws-app-menu" aria-label={t('wsMainMenu')} title={t('wsMainMenu')} {...popupAttrs('main')}
           onClick={event => togglePopup('main', event)}><img src="/icon.svg" alt="" /><ChevronDown size={13} /></button>
         <button type="button" className="map-ws-file-title" title={title} {...popupAttrs('current')}
           onClick={event => togglePopup('current', event)}>
-          <span><strong>{title}</strong><small>{subtitle || '地图模板'}</small></span><ChevronsUpDown size={14} />
+          <span><strong>{title}</strong><small>{subtitle || t('mgmtMapTemplates')}</small></span><ChevronsUpDown size={14} />
         </button>
-        <button type="button" className="map-ws-icon map-ws-template-menu" aria-label="模板列表与新建" title="模板列表与新建" {...popupAttrs('templates')}
+        <button type="button" className="map-ws-icon map-ws-template-menu" aria-label={t('wsTemplateListAndNew')} title={t('wsTemplateListAndNew')} {...popupAttrs('templates')}
           onClick={event => togglePopup('templates', event)}><Layers2 size={19} /><Plus size={11} className="map-ws-template-plus" /></button>
 
         {popup === 'main' && <div id={`${popupId}-main`} className="map-ws-popover map-ws-file-popover">
-          <div className="map-ws-pop-title">地图工作台</div>
+          <div className="map-ws-pop-title">{t('wsTitleWorkbench')}</div>
           <div className="map-ws-menu-group">
-            <button type="button" disabled={closeDisabled} onClick={() => runPopupAction(handleClose)}><ArrowLeft size={16} /> {closeLabel}</button>
-            {onImport && <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> 导入模板（.zip / .json）</button>}
-            {onReplaceBackground && <button type="button" disabled={busy} onClick={() => runPopupAction(onReplaceBackground)}><ImagePlus size={16} /> 更换底图</button>}
+            <button type="button" disabled={closeDisabled} onClick={() => runPopupAction(handleClose)}><ArrowLeft size={16} /> {resolvedCloseLabel}</button>
+            {onImport && <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> {t('wsMenuImport')}</button>}
+            {onReplaceBackground && <button type="button" disabled={busy} onClick={() => runPopupAction(onReplaceBackground)}><ImagePlus size={16} /> {t('wbReplaceBgButton')}</button>}
             {onExport && <>
-              <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(false))}><Download size={16} /> 导出模板 JSON</button>
-              {hasBackgroundImage && <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(true))}><Download size={16} /> 导出含底图模板包（.zip）</button>}
+              <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(false))}><Download size={16} /> {t('wsMenuExportJson')}</button>
+              {hasBackgroundImage && <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(true))}><Download size={16} /> {t('wsMenuExportZip')}</button>}
             </>}
             {zoom && <button type="button" disabled={!zoom.onRuleChange} {...popupAttrs('mainZoom')}
               onClick={event => togglePopup('mainZoom', event, mainMenuButton.current ?? event.currentTarget)}><ZoomIn size={16} /> {zoomRuleLabel}</button>}
-            {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> 模板版本</button>}
+            {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> {t('wsMenuVersions')}</button>}
             {saveToLibraryAction && <button type="button" disabled={busy || !saveToLibraryAction.enabled} title={saveToLibraryAction.hint ?? saveToLibraryAction.label}
               onClick={() => runPopupAction(saveToLibraryAction.onClick)}><Upload size={16} /> {saveToLibraryAction.label}</button>}
-            {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> {discardLabel}</button>}
+            {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> {resolvedDiscardLabel}</button>}
             {onToggleAutoSave && <button type="button" className="map-ws-autosave-choice" aria-pressed={Boolean(autoSave)} onClick={() => runPopupAction(toggleAutoSave)}>
-              <Save size={16} /> 自动保存 <small>{autoSave ? '已开启' : '已关闭'}</small>
+              <Save size={16} /> {t('wsMenuAutoSave')} <small>{autoSave ? t('wsAutoSaveOn') : t('wsAutoSaveOff')}</small>
             </button>}
           </div>
-          {navigationLocked && !busy && <p className="map-ws-empty">当前有未保存更改，切换模板或导入前请先处理；直接点击「{closeLabel}」可确认放弃更改并退出。</p>}
-          <div className="map-ws-pop-title map-ws-section-title">工具栏位置</div>
+          {navigationLocked && !busy && <p className="map-ws-empty">{t('wsLockedMenuHint', { closeLabel: resolvedCloseLabel })}</p>}
+          <div className="map-ws-pop-title map-ws-section-title">{t('wsToolbarPositionTitle')}</div>
           <DockChoices value={dock} onChange={side => runPopupAction(() => chooseDock(side))} />
-          {onOpenPreferences && <div className="map-ws-menu-group"><button type="button" onClick={() => runPopupAction(onOpenPreferences)}>偏好设置</button></div>}
+          {onOpenPreferences && <div className="map-ws-menu-group"><button type="button" onClick={() => runPopupAction(onOpenPreferences)}>{t('wsMenuPreferences')}</button></div>}
         </div>}
 
         {popup === 'mainZoom' && zoomPanel}
         {popup === 'current' && <div id={`${popupId}-current`} className="map-ws-popover map-ws-current-popover">
-          <div className="map-ws-pop-title">当前模板</div>
+          <div className="map-ws-pop-title">{t('wsCurrentTemplateTitle')}</div>
           {rename === null ? <div className="map-ws-menu-group">
-            <button type="button" disabled={!canRename || busy} onClick={() => setRename(title)}><Pencil size={16} /> 重命名模板</button>
-            {onDuplicate && <button type="button" disabled={locked} onClick={() => runPopupAction(onDuplicate)}><Copy size={16} /> 复制模板</button>}
+            <button type="button" disabled={!canRename || busy} onClick={() => setRename(title)}><Pencil size={16} /> {t('wsRenameTemplate')}</button>
+            {onDuplicate && <button type="button" disabled={locked} onClick={() => runPopupAction(onDuplicate)}><Copy size={16} /> {t('wsDuplicateTemplate')}</button>}
           </div> : <form className="map-ws-rename" onSubmit={submitRename}>
-            <label>模板名称<input autoFocus value={rename} onFocus={event => event.currentTarget.select()} onChange={event => setRename(event.currentTarget.value)} maxLength={200}
+            <label>{t('importTemplateName')}<input autoFocus value={rename} onFocus={event => event.currentTarget.select()} onChange={event => setRename(event.currentTarget.value)} maxLength={200}
               aria-describedby={`${popupId}-title-order`} required /></label>
-            <small id={`${popupId}-title-order`} className="map-ws-rename-hint">{fieldMapTitleOrderHint}</small>
-            <div><button type="button" onClick={() => setRename(null)}>取消</button><button type="submit" disabled={!rename.trim()}>确定</button></div>
+            <small id={`${popupId}-title-order`} className="map-ws-rename-hint">{t('wsTitleOrderHint')}</small>
+            <div><button type="button" onClick={() => setRename(null)}>{t('bgLibCancel')}</button><button type="submit" disabled={!rename.trim()}>{t('wsConfirmButton')}</button></div>
           </form>}
-          <div className="map-ws-pop-title map-ws-section-title">切换模板</div>
+          <div className="map-ws-pop-title map-ws-section-title">{t('wsSwitchTemplateTitle')}</div>
           {templateList()}
         </div>}
 
         {popup === 'templates' && <div id={`${popupId}-templates`} className="map-ws-popover map-ws-current-popover">
-          <div className="map-ws-pop-title">地图模板</div>
+          <div className="map-ws-pop-title">{t('mgmtMapTemplates')}</div>
           {templateList()}
           <div className="map-ws-menu-group map-ws-separated">
-            <button type="button" disabled={locked} onClick={() => runPopupAction(onCreateBlank)}><Plus size={17} /> 添加空白底图</button>
-            <button type="button" disabled={locked} onClick={() => runPopupAction(onUploadBackground)}><ImagePlus size={17} /> 上传底图并新建</button>
+            <button type="button" disabled={locked} onClick={() => runPopupAction(onCreateBlank)}><Plus size={17} /> {t('wbAddBlankBgButton')}</button>
+            <button type="button" disabled={locked} onClick={() => runPopupAction(onUploadBackground)}><ImagePlus size={17} /> {t('wsMenuUploadBgNew')}</button>
           </div>
         </div>}
       </div>
@@ -435,20 +441,20 @@ export default function MapWorkspaceShell({
 
       <div className="map-ws-top-actions">
         <div className="map-ws-surface map-ws-members" data-map-ws-popup>
-          <button type="button" className="map-ws-icon map-ws-members-button" aria-label="编辑成员" title="编辑成员" {...popupAttrs('members')}
+          <button type="button" className="map-ws-icon map-ws-members-button" aria-label={t('wsMembersTitle')} title={t('wsMembersTitle')} {...popupAttrs('members')}
             onClick={event => togglePopup('members', event)}>
             {activeMembers.length ? <span className="map-ws-avatar" aria-hidden="true">{initials(activeMembers[0].name)}</span> : <UsersRound size={18} />}
             {activeMembers.length > 1 && <span className="map-ws-member-count">{activeMembers.length}</span>}<ChevronDown size={12} />
           </button>
           {popup === 'members' && <div id={`${popupId}-members`} className="map-ws-popover map-ws-members-popover">
-            <div className="map-ws-pop-title">编辑成员 <span>{membersScopeLabel}</span></div>
+            <div className="map-ws-pop-title">{t('wsMembersTitle')} <span>{resolvedMembersScope}</span></div>
             <div className="map-ws-member-group">
-              <h3>正在编辑 <span>{activeMembers.length}</span></h3>
-              {activeMembers.length ? activeMembers.map(member => <Member key={member.id} member={member} />) : <p className="map-ws-empty">暂时没有正在编辑的成员。</p>}
+              <h3>{t('wsMembersActive')} <span>{activeMembers.length}</span></h3>
+              {activeMembers.length ? activeMembers.map(member => <Member key={member.id} member={member} />) : <p className="map-ws-empty">{t('wsMembersActiveEmpty')}</p>}
             </div>
             <div className="map-ws-member-group">
-              <h3>参与过编辑 <span>{previousMembers.length}</span></h3>
-              {previousMembers.length ? previousMembers.map(member => <Member key={member.id} member={member} />) : <p className="map-ws-empty">暂时没有已保存的编辑记录。</p>}
+              <h3>{t('wsMembersPrevious')} <span>{previousMembers.length}</span></h3>
+              {previousMembers.length ? previousMembers.map(member => <Member key={member.id} member={member} />) : <p className="map-ws-empty">{t('wsMembersPreviousEmpty')}</p>}
             </div>
           </div>}
         </div>
@@ -457,8 +463,8 @@ export default function MapWorkspaceShell({
             <i aria-hidden="true" />{liveStatus.label}</span>}
           {savedLabel && <span className="map-ws-saved-label">{savedLabel}</span>}
           <button type="button" className="map-ws-save" disabled={!onToggleAutoSave && (busy || !canSave)} data-can-save={canSave && !busy}
-            onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label="保存草稿" title={saveTitle}>
-            <Save size={15} /><span>保存</span>{onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
+            onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label={t('wsSaveDraftTitle')} title={saveTitle}>
+            <Save size={15} /><span>{t('bgLibSave')}</span>{onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
           </button>
           {saveToLibraryAction && <button type="button" className="map-ws-library-save" disabled={busy || !saveToLibraryAction.enabled}
             onClick={saveToLibraryAction.onClick} title={saveToLibraryAction.hint ?? saveToLibraryAction.label} aria-label={saveToLibraryAction.label}>
@@ -474,46 +480,46 @@ export default function MapWorkspaceShell({
     {error && <div className="map-ws-message map-ws-message-error" role="alert">{error}</div>}
 
     <div className="map-ws-utility">
-      {zoom && <div className="map-ws-surface map-ws-zoom" aria-label="地图缩放" data-map-ws-popup>
-        <button type="button" className="map-ws-icon" aria-label="缩小地图" title="缩小地图" onClick={zoom.onOut}><Minus size={18} /></button>
-        <button type="button" className="map-ws-fit" aria-label={`当前 ${Math.round(zoom.percent)}%，恢复默认缩放`} title="恢复默认缩放" onClick={zoom.onFit}>{Math.round(zoom.percent)}%</button>
-        <button type="button" className="map-ws-icon" aria-label="放大地图" title="放大地图" onClick={zoom.onIn}><Plus size={18} /></button>
+      {zoom && <div className="map-ws-surface map-ws-zoom" aria-label={t('wsZoomGroupAria')} data-map-ws-popup>
+        <button type="button" className="map-ws-icon" aria-label={t('wsZoomOut')} title={t('wsZoomOut')} onClick={zoom.onOut}><Minus size={18} /></button>
+        <button type="button" className="map-ws-fit" aria-label={t('wsZoomFitAria', { percent: Math.round(zoom.percent) })} title={t('wsZoomFitTitle')} onClick={zoom.onFit}>{Math.round(zoom.percent)}%</button>
+        <button type="button" className="map-ws-icon" aria-label={t('wsZoomIn')} title={t('wsZoomIn')} onClick={zoom.onIn}><Plus size={18} /></button>
         <button type="button" className="map-ws-icon" aria-label={zoomRuleLabel} title={zoomRuleLabel} disabled={!zoom.onRuleChange} {...popupAttrs('zoom')}
           onClick={event => togglePopup('zoom', event)}><ChevronDown size={16} /></button>
         {popup === 'zoom' && zoomPanel}
       </div>}
       <div className="map-ws-surface map-ws-help">
-        <button type="button" className="map-ws-icon" aria-label="操作指南" title="操作指南" aria-haspopup="dialog" aria-controls={`${popupId}-help`}
+        <button type="button" className="map-ws-icon" aria-label={t('wsGuideTitle')} title={t('wsGuideTitle')} aria-haspopup="dialog" aria-controls={`${popupId}-help`}
           onClick={() => { setPopup(null); guide.current?.showModal(); }}><CircleHelp size={19} /></button>
       </div>
     </div>
 
     <dialog ref={guide} id={`${popupId}-help`} className="map-ws-guide" aria-labelledby={`${popupId}-help-title`}>
-      <header><h2 id={`${popupId}-help-title`}>操作指南</h2>
-        <button type="button" className="map-ws-icon" aria-label="关闭操作指南" onClick={() => guide.current?.close()}><X size={18} /></button>
+      <header><h2 id={`${popupId}-help-title`}>{t('wsGuideTitle')}</h2>
+        <button type="button" className="map-ws-icon" aria-label={t('wsGuideCloseAria')} onClick={() => guide.current?.close()}><X size={18} /></button>
       </header>
-      <p>在画布上滚动鼠标滚轮可围绕指针缩放。点击右下角的百分比可恢复默认缩放。左上角地图工作台和百分比旁的箭头都可设置{zoomRuleLabel}。拖动工具栏手柄可切换停靠位置。</p>
-      <h3>键盘快捷键</h3>
+      <p>{t('wsGuideIntro', { zoomRuleLabel })}</p>
+      <h3>{t('wsGuideShortcutsHeading')}</h3>
       <dl>
         {tools?.items.flatMap(tool => tool.subtools?.length ? tool.subtools : [tool]).filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
-        <div><dt>选取或绘制时暂时平移</dt><dd><kbd>Space</kbd><span> + 拖动</span></dd></div>
-        <div><dt>平移工具中缩放</dt><dd><kbd>Space</kbd><span> + 拖动空白处</span></dd></div>
-        <div><dt>移动时暂时关闭磁吸</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 拖动选区</span></dd></div>
-        <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击或右键点击</span></dd></div>
-        <div><dt>多选分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击分组标签</span></dd></div>
-        <div><dt>清除选区</dt><dd>点击画布空白处</dd></div>
-        <div><dt>复制选中的格子或分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>C</kbd></dd></div>
-        <div><dt>在鼠标位置粘贴</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>V</kbd></dd></div>
-        <div><dt>选取同前缀编号范围</dt><dd><kbd>Shift</kbd><span> + 点击</span></dd></div>
-        <div><dt>范围选取（首尾连续点击）</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd></dd></div>
-        <div><dt>将所选格子组成分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>
-        <div><dt>解除分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd><span> + </span><kbd>G</kbd></dd></div>
-        <div><dt>按规律补齐摊位</dt><dd>选中至少 3 格后，右键拖动</dd></div>
-        <div><dt>按规律续绘分组</dt><dd>选中至少 3 个前缀连续、近似等距的分组后，右键拖动</dd></div>
-        <div><dt>删除选中的摊位</dt><dd><kbd>Del</kbd><span>，可撤回</span></dd></div>
-        <div><dt>撤回摊位编辑</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
-        <div><dt>重做摊位编辑</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>
-        <div><dt>新建空白底图</dt><dd><kbd>Shift</kbd><span aria-hidden="true"> + </span><kbd>N</kbd></dd></div>
+        <div><dt>{t('wsScTempPan')}</dt><dd><kbd>Space</kbd><span>{t('wsScPlusDrag')}</span></dd></div>
+        <div><dt>{t('wsScPanZoom')}</dt><dd><kbd>Space</kbd><span>{t('wsScPlusDragBlank')}</span></dd></div>
+        <div><dt>{t('wsScDisableSnap')}</dt><dd><kbd>Ctrl / ⌘</kbd><span>{t('wsScPlusDragSelection')}</span></dd></div>
+        <div><dt>{t('wsScToggleSelection')}</dt><dd><kbd>Ctrl / ⌘</kbd><span>{t('wsScPlusClickOrRight')}</span></dd></div>
+        <div><dt>{t('wsScMultiGroup')}</dt><dd><kbd>Ctrl / ⌘</kbd><span>{t('wsScPlusClickGroupTag')}</span></dd></div>
+        <div><dt>{t('wsScClearSelection')}</dt><dd>{t('wsScClickBlankCanvas')}</dd></div>
+        <div><dt>{t('wsScCopyCells')}</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>C</kbd></dd></div>
+        <div><dt>{t('wsScPasteAtPointer')}</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>V</kbd></dd></div>
+        <div><dt>{t('wsScSelectPrefixRange')}</dt><dd><kbd>Shift</kbd><span>{t('wsScPlusClick')}</span></dd></div>
+        <div><dt>{t('wsScOrderedRange')}</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd></dd></div>
+        <div><dt>{t('wsScGroupCells')}</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>
+        <div><dt>{t('wsScUngroupCells')}</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd><span> + </span><kbd>G</kbd></dd></div>
+        <div><dt>{t('wsScPatternFill')}</dt><dd>{t('wsScPatternFillKey')}</dd></div>
+        <div><dt>{t('wsScGroupPatternFill')}</dt><dd>{t('wsScGroupPatternFillKey')}</dd></div>
+        <div><dt>{t('wsScDeleteSelected')}</dt><dd><kbd>Del</kbd><span>{t('wsScDeleteUndoable')}</span></dd></div>
+        <div><dt>{t('wsScUndo')}</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
+        <div><dt>{t('wsScRedo')}</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>
+        <div><dt>{t('wsScNewBlank')}</dt><dd><kbd>Shift</kbd><span aria-hidden="true"> + </span><kbd>N</kbd></dd></div>
       </dl>
     </dialog>
 
@@ -521,10 +527,10 @@ export default function MapWorkspaceShell({
       onPointerEnter={event => { if (event.pointerType !== 'touch') setPeek(true); }}
       onPointerLeave={() => { if (!popup && !dragging) setPeek(false); }}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !popup && !dragging) setPeek(false); }}>
-      {tucked && <button ref={edge} type="button" className="map-ws-dock-edge" aria-label="展开工具栏" title="展开工具栏"
+      {tucked && <button ref={edge} type="button" className="map-ws-dock-edge" aria-label={t('wsExpandToolbar')} title={t('wsExpandToolbar')}
         onClick={event => setDockVisibility(false, event.detail === 0)}><span /></button>}
-      {(!tucked || peek) && <div className="map-ws-surface map-ws-tools" data-map-ws-popup role="group" aria-label="地图工具栏">
-        <button ref={grip} type="button" className="map-ws-icon map-ws-grip" aria-label="拖动工具栏或选择停靠位置" title="拖动工具栏或选择停靠位置" {...popupAttrs('dock')}
+      {(!tucked || peek) && <div className="map-ws-surface map-ws-tools" data-map-ws-popup role="group" aria-label={t('wsToolbarAria')}>
+        <button ref={grip} type="button" className="map-ws-icon map-ws-grip" aria-label={t('wsDragOrDockToolbar')} title={t('wsDragOrDockToolbar')} {...popupAttrs('dock')}
           onPointerDown={startDockDrag} onPointerMove={moveDock} onPointerUp={finishDockDrag} onPointerCancel={finishDockDrag} onLostPointerCapture={finishDockDrag}
           onClick={event => { if (!consumedGripClick.current || event.detail === 0) togglePopup('dock', event); consumedGripClick.current = false; }}><Grip size={17} /></button>
         <span className="map-ws-tool-divider" />
@@ -540,9 +546,9 @@ export default function MapWorkspaceShell({
               aria-pressed={tool.active} disabled={tool.disabled} onClick={() => { setPopup(null); tool.onClick(); }}>{tool.icon}
               {!expanded && <span className="map-ws-tool-tip" aria-hidden="true">{tool.label}{tool.shortcut && <kbd>{tool.shortcut}</kbd>}</span>}
             </button>
-            {hasMenu && <button type="button" className="map-ws-tool-menu-toggle" aria-label={`${tool.label}设置`} aria-haspopup={tool.subtools?.length ? 'menu' : 'dialog'}
+            {hasMenu && <button type="button" className="map-ws-tool-menu-toggle" aria-label={t('wsToolSettingsAria', { label: tool.label })} aria-haspopup={tool.subtools?.length ? 'menu' : 'dialog'}
               disabled={tool.disabled} {...popupAttrs(toolPopup)} onClick={event => { if (event.detail === 0) togglePopup(toolPopup, event); else { popupTrigger.current = event.currentTarget; setPopup(toolPopup); } }}><ChevronDown size={10} /></button>}
-            {expanded && hasMenu && <div id={`${popupId}-${toolPopup}`} className="map-ws-popover map-ws-tool-popover" role={tool.subtools?.length ? 'menu' : 'dialog'} aria-label={`${tool.label}设置`}
+            {expanded && hasMenu && <div id={`${popupId}-${toolPopup}`} className="map-ws-popover map-ws-tool-popover" role={tool.subtools?.length ? 'menu' : 'dialog'} aria-label={t('wsToolSettingsAria', { label: tool.label })}
               onClick={event => { if (event.target instanceof Element && event.target.closest('[data-map-ws-close-popup]')) setPopup(null); }}>
               {tool.popup}
               {tool.subtools?.length && <div className="map-ws-menu-group">{tool.subtools.map(subtool => <button key={subtool.id} type="button" role="menuitemradio"
@@ -553,10 +559,10 @@ export default function MapWorkspaceShell({
           </div>;
         })}
         <span className="map-ws-tool-divider" />
-        <button type="button" className="map-ws-icon map-ws-tuck" aria-label={tucked ? '固定工具栏' : '收起工具栏'} title={tucked ? '固定工具栏' : '收起工具栏'}
+        <button type="button" className="map-ws-icon map-ws-tuck" aria-label={tucked ? t('wsPinToolbar') : t('wsCollapseToolbar')} title={tucked ? t('wsPinToolbar') : t('wsCollapseToolbar')}
           onClick={event => setDockVisibility(!tucked, event.detail === 0)}>{tucked ? <Check size={17} /> : <ChevronDown size={17} />}</button>
         {popup === 'dock' && <div id={`${popupId}-dock`} className="map-ws-popover map-ws-dock-popover">
-          <div className="map-ws-pop-title">工具栏位置</div>
+          <div className="map-ws-pop-title">{t('wsToolbarPositionTitle')}</div>
           <DockChoices value={dock} onChange={side => runPopupAction(() => chooseDock(side))} />
         </div>}
       </div>}
