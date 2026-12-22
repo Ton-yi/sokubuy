@@ -5,6 +5,7 @@ import { ExternalLink, MoreHorizontal, X, type LucideIcon } from 'lucide-react';
 import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { INLINE_DELETE_CONFIRM_TIMEOUT_MS, stepInlineConfirm } from '../lib/inline-confirm.ts';
 import { computeDetailMenuPopoverLayout } from '../lib/field-detail-menu-layout.ts';
+import { useFieldMessages } from '../i18n/field.ts';
 import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
@@ -32,6 +33,7 @@ export type FieldDetailHeaderOptions = {
 export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, onLocateBooth, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
   title: string; titleId: string; onClose: () => void; closeLabel: string; anchorMenu: boolean;
 }) {
+  const { t } = useFieldMessages();
   const [open, setOpen] = useState(false);
   const [armedAction, setArmedAction] = useState<string | null>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -126,7 +128,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
   const code = boothCode && <>
     {onLocateBooth
       ? <button type="button" data-no-swipe className="field-detail-title-code"
-        aria-label={`在地图定位 ${boothCode}`} title="在地图定位此摊位"
+        aria-label={t('detailLocateBoothAria', { code: boothCode })} title={t('detailLocateBoothTitle')}
         onPointerDown={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation();
@@ -164,7 +166,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
         {code}
         <span className="field-detail-title-name">{circleName}</span>
       </> : onLocateBooth ? <button type="button" data-no-swipe className="field-detail-title-locate"
-        aria-label={`在地图定位 ${title}`} title="在地图定位此摊位"
+        aria-label={t('detailLocateBoothAria', { code: title })} title={t('detailLocateBoothTitle')}
         onPointerDown={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation();
@@ -181,14 +183,14 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
           trigger.current?.focus();
         }
       }}>
-      <button type="button" ref={trigger} className="field-detail-more" aria-label="更多操作"
+      <button type="button" ref={trigger} className="field-detail-more" aria-label={t('detailMoreActionsAria')}
         aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => {
           setArmedAction(null);
           setOpen(previous => !previous);
         }}>
         <MoreHorizontal size={18} />
       </button>
-      {open && <div id={menuId} ref={items} popover={anchorMenu ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label="更多操作">
+      {open && <div id={menuId} ref={items} popover={anchorMenu ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label={t('detailMoreActionsAria')}>
         {actions.map(({ label, icon: Icon, onSelect, disabled, title, confirmLabel, tone }) => {
           const armed = Boolean(confirmLabel && armedAction === label);
           return <button type="button" key={label} disabled={disabled} title={title}

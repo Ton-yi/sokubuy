@@ -10,6 +10,7 @@ import { expandFieldMarkCommand, type FieldMarkCommand } from '../../lib/field-m
 import type { FieldRouteStop } from '../../lib/field-route.ts';
 import { isLiveRouteStopSkipped } from '../../lib/field-route-live.ts';
 import type { FieldMapSearchFilterContext } from '../../lib/field-map-search.ts';
+import { getFieldTranslator } from '../../i18n/field.ts';
 import { type FieldMarkSelection } from '../FieldMarkPanel.tsx';
 import { type Sheet } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
@@ -44,7 +45,8 @@ export function createFieldChatActions(
     'routeUpdates' | 'routeLibrary' | 'routes'>,
 ) {
   const { onMapChange, activity, userId, maps } = model.props;
-  const { setDayWithoutMap, mapId, eventId, tab } = model.session;
+  const { setDayWithoutMap, mapId, eventId, tab, locale } = model.session;
+  const t = getFieldTranslator(locale);
   const { setBoothMentions, setNotice, setFocusedTodoBooth } = model.mapChat;
   const { write, batchWriting } = model.viewportState;
   const { selectedDay, tasksById, mapsById } = model.updates;
@@ -120,7 +122,7 @@ export function createFieldChatActions(
     }
     const mapped = entry.mapId && (mapsById.has(entry.mapId) || entry.mapId === activity?.map.id) ? entry.mapId : undefined;
     if (gesture === 'double') {
-      if (!mapped) { setNotice({ body: `摊位 ${entry.code} 暂无可用的地图位置。` }); return; }
+      if (!mapped) { setNotice({ body: t('errBoothNoMapPosition', { code: entry.code }) }); return; }
       clearSheets();
       chooseTab('map');
       setNotice(undefined);
@@ -141,7 +143,7 @@ export function createFieldChatActions(
   function openTask(id: string, focusCommentId?: string, referenceKind?: 'booth') {
     if (write.current) return;
     const row = tasksById.get(id);
-    if (!row) { setNotice({ body: '暂时找不到这项任务，请刷新共享清单。' }); return; }
+    if (!row) { setNotice({ body: t('errTaskNotFound') }); return; }
     const targetMap = maps.find(map => map.id === row.eventMapId) ?? maps.find(map => map.event_day === row.eventDay);
     if (targetMap) {
       setDayWithoutMap(undefined);
@@ -163,7 +165,8 @@ export function useFieldMapActions(
     'chatActions'>,
 ) {
   const { onMapChange } = model.props;
-  const { mapId, preferences, setDayWithoutMap, sheet, eventId, tab } = model.session;
+  const { mapId, preferences, setDayWithoutMap, sheet, eventId, tab, locale } = model.session;
+  const t = getFieldTranslator(locale);
   const {
     activeBooth, setSharedTask, setReminderRoom, setRequestedMessage, setSharedDraft, setLastTaskMark,
     setNotice, setActiveBooth, setMapResetRevision, setFocusedComparisonBooth,
@@ -350,7 +353,7 @@ export function useFieldMapActions(
   function locateMapMark(target: FieldMarkTarget) {
     const map = mapsById.get(target.mapId) ?? markHalls.find(hall => hall.id === target.hallId && hall.eventDay === selectedDay &&
       (!target.boothNumber || chatBooths.entries.some(booth => booth.mapId === hall.mapId && booth.code === target.boothNumber)));
-    if (!map) { setNotice({ body: '该标记的地图暂时不可用。' }); return; }
+    if (!map) { setNotice({ body: t('errMarkMapUnavailable') }); return; }
     const id = 'mapId' in map ? map.mapId : map.id;
     clearSheets();
     chooseTab('map');
@@ -391,7 +394,7 @@ export function useFieldMapActions(
     }
     if (action === 'catalog-images' || action === 'booth-photo') {
       if (group) openBoothImage(group, action === 'catalog-images' ? 'catalog' : 'booth', target);
-      else setNotice({ body: `摊位 ${code} 暂无${action === 'catalog-images' ? '品书图' : '摊位图'}。` });
+      else setNotice({ body: t(action === 'catalog-images' ? 'errBoothNoCatalogImage' : 'errBoothNoPhoto', { code }) });
       return;
     }
     const mark = booth.boothId && mapMarkTarget(mapId, booth.boothId, booth.code);

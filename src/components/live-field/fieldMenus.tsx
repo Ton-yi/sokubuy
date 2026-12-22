@@ -1,18 +1,18 @@
 import { flushSync } from 'react-dom';
 import { AlertCircle, Map as MapIcon, RotateCw, Settings, WifiOff } from 'lucide-react';
 import { orderFieldEventMaps } from '../../lib/field-event-menu.ts';
-import { FIELD_OFFLINE_TOAST_BODY, FIELD_OFFLINE_TOAST_TITLE, type FieldOfflineUiState } from '../../lib/field-offline-notice.ts';
+import type { FieldOfflineUiState } from '../../lib/field-offline-notice.ts';
 import { type FieldTab } from '../../lib/field-preferences.ts';
 import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
 import { type FieldSavedRoute } from '../../lib/field-route-library.ts';
 import { taskCatalogImages } from '../../lib/field-task-images.ts';
+import { fieldFormatTokyoDate, getFieldTranslator } from '../../i18n/field.ts';
 import FieldEventMenu from '../FieldEventMenu.tsx';
 import FieldMapNavMenu from '../FieldMapNavMenu.tsx';
 import FieldMentionToast from '../FieldMentionToast.tsx';
 import { FieldSearchBox } from '../FieldTaskSearch.tsx';
 import { FieldEventSchedule } from '../FieldDeferral.tsx';
 import { type FieldChatImageFailure } from '../FieldChat.tsx';
-import { tokyoDate } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldViewportState, useFieldSessionState, useFieldMapChatState } from './fieldPageState.tsx';
 import type { createSheetNavigation, useFieldNavigationEffects } from './fieldNavigation.tsx';
@@ -45,8 +45,9 @@ export function createFieldMenus(
   const { maps, activity, onBack, eventDays, eventDayHours } = model.props;
   const {
     setDayWithoutMap, offlineUi, dismissOfflineToast, readError, writeError, tab, sheet, navigationRevision, navigation, settingsOpen,
-    guardSettingsExit, mapId, busy, batchBusy, data, dayWithoutMap, query, setQuery,
+    guardSettingsExit, mapId, busy, batchBusy, data, dayWithoutMap, query, setQuery, locale,
   } = model.session;
+  const t = getFieldTranslator(locale);
   const {
     setRequestedMessage, setReminderRoom, commentImageFailure, chatImageFailure, failedPhotos, viewportBounds,
     setMapChromeHidden, setFocusedComparisonBooth, setFocusedTodoBooth, setRouteVisit, setLoadingRoute,
@@ -91,24 +92,24 @@ export function createFieldMenus(
   }
 
   const pageFeedback = <>
-    {purchaseQueue.error && <p className="field-error" role="status">此设备暂时无法使用本机购买草稿，可联网提交。</p>}
-    {chatImageFailure && <div className="field-error" role="alert">{chatImageFailure.count} 条聊天图片消息发送失败。 <button type="button" className="text-button"
-      onClick={() => openFailedChat(chatImageFailure)}>查看待发送消息</button></div>}
-    {commentImageFailure && <div className="field-error" role="alert">有评论图片发送失败。 <button type="button" className="text-button"
-      onClick={event => openFailedComment(event.currentTarget)}>查看评论</button></div>}
-    {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
+    {purchaseQueue.error && <p className="field-error" role="status">{t('syncDraftUnavailableBanner')}</p>}
+    {chatImageFailure && <div className="field-error" role="alert">{t('chatImageFailedBanner', { count: chatImageFailure.count })} <button type="button" className="text-button"
+      onClick={() => openFailedChat(chatImageFailure)}>{t('chatImageFailedAction')}</button></div>}
+    {commentImageFailure && <div className="field-error" role="alert">{t('commentImageFailedBanner')} <button type="button" className="text-button"
+      onClick={event => openFailedComment(event.currentTarget)}>{t('commentImageFailedAction')}</button></div>}
+    {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>{t('retryAction')}</button></div>}
   </>;
   const queueHasAttention = failedCount > 0 || reviewCount > 0;
   const sendingCount = pendingCount - failedCount;
-  const queueTitle = [failedCount && `${failedCount} 项待同步`, sendingCount && `${sendingCount} 项同步中`,
-    reviewCount && `${reviewCount} 项需核对`, draftCount && `${draftCount} 项草稿`].filter(Boolean).join(' · ');
+  const queueTitle = [failedCount && t('syncQueuePending', { count: failedCount }), sendingCount && t('syncQueueSending', { count: sendingCount }),
+    reviewCount && t('syncQueueReview', { count: reviewCount }), draftCount && t('syncQueueDraft', { count: draftCount })].filter(Boolean).join(' · ');
   const purchaseSyncButton = <button type="button" className="live-field-sync-button secondary"
     onClick={event => openSheet({ kind: 'purchase-sync' }, event.currentTarget)}>
     <RotateCw size={16} aria-hidden="true" />
-    <span><strong>{syncLabel}</strong><small>{failedCount ? '记录已保存在此设备' : queueTitle}</small></span>
+    <span><strong>{syncLabel}</strong><small>{failedCount ? t('syncSavedSubtitle') : queueTitle}</small></span>
     {failedCount > 0 && <span>{queueTitle}</span>}
   </button>;
-  const pageStatus = readError || writeError || (commentImageFailure ? '评论图片发送失败' : '') || (chatImageFailure ? '聊天图片发送失败' : '') || (purchaseQueue.error ? '本机购买草稿暂不可用' : failedPhotos.length ? '照片等待重新上传' : '');
+  const pageStatus = readError || writeError || (commentImageFailure ? t('commentImageFailedStatus') : '') || (chatImageFailure ? t('chatImageFailedStatus') : '') || (purchaseQueue.error ? t('syncDraftUnavailableStatus') : failedPhotos.length ? t('photoWaitingUploadStatus') : '');
   const routeEditingTasks = tab === 'tasks' && Boolean(routeDraft);
   const coveredNavigation = Boolean(viewportBounds?.navigationCovered);
   const imageViewerOpen = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog');
@@ -137,8 +138,8 @@ export function createFieldMenus(
     else setFocusedTodoBooth(undefined);
   }
   const eventHeading = <span className="live-field-event-heading" title={activity?.eventName}>
-    <strong>{activity?.eventName ?? '活动现场'}</strong>
-    {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}
+    <strong>{activity?.eventName ?? t('eventLiveTitle')}</strong>
+    {activeDate && <span>{dayName && `${dayName} · `}{fieldFormatTokyoDate(new Date(activeDate), locale)}</span>}
   </span>;
   function changeMapFromMenu(id: string) {
     if (id === mapId) setRouteVisit(undefined);
@@ -197,22 +198,23 @@ export function createFieldMenus(
     {tab !== 'differences' && routeVisit && <button type="button" className="field-event-menu__log" disabled={busy || batchBusy} onClick={() => {
       setEventMenuOpen(false);
       stopRoute();
-    }}>{routeVisit.mode === 'practice' ? '结束演练' : '结束路线'}</button>}
+    }}>{routeVisit.mode === 'practice' ? t('mapNavStopPractice') : t('mapNavStopRoute')}</button>}
     {tab === 'chat' && <div className="field-event-menu__chat-slot" ref={setChatRoomMembersTarget} />}
   </FieldEventMenu>;
   const offlineState: FieldOfflineUiState = offlineUi;
   const settingsOffline = offlineState.settingsIcon === 'offline-alert';
+  const settingsButtonLabel = settingsOffline ? t('settingsTriggerOfflineLabel') : t('settingsTriggerLabel');
   const settingsTrigger = <button type="button" className="field-icon-button field-settings-trigger"
     data-offline={settingsOffline || undefined}
-    aria-label={offlineState.settingsButtonLabel}
-    title={offlineState.settingsButtonLabel}
+    aria-label={settingsButtonLabel}
+    title={settingsButtonLabel}
     onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}>
     {settingsOffline ? <AlertCircle size={21} aria-hidden="true" /> : <Settings size={21} aria-hidden="true" />}
   </button>;
   const offlineToast = offlineState.showToast ? <FieldMentionToast
     key={offlineState.toastKey} tone="offline" icon={WifiOff}
-    title={FIELD_OFFLINE_TOAST_TITLE} body={FIELD_OFFLINE_TOAST_BODY}
-    more={0} persistent manualDismiss dismissLabel="关闭断网提醒"
+    title={t('offlineToastTitle')} body={t('offlineToastBody')}
+    more={0} persistent manualDismiss dismissLabel={t('offlineToastDismiss')}
     onOpen={() => { dismissOfflineToast(); openSheet({ kind: 'settings' }); }}
     onDismiss={dismissOfflineToast} /> : null;
   const mapTabHidden = !activeNav.some(item => item.tab === 'map');
@@ -222,7 +224,7 @@ export function createFieldMenus(
     {...routeMenuProps}
     activeRoute={routeVisit ? { name: routeVisit.route.name, practice: routeVisit.mode === 'practice', onStop: stopRoute, stopDisabled: busy || batchBusy } : undefined}
     onMapChange={changeMapFromMenu} onOpen={() => { setEventMenuOpen(false); setChromeHidden(false); }}>
-    {openMenu => <button type="button" className="field-icon-button" aria-label="选取地图与路线" title="选取地图与路线" onClick={openMenu}>
+    {openMenu => <button type="button" className="field-icon-button" aria-label={t('mapNavTitle')} title={t('mapNavTitle')} onClick={openMenu}>
       <MapIcon size={20} aria-hidden="true" />
     </button>}
   </FieldMapNavMenu> : null;

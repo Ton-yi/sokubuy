@@ -29,6 +29,7 @@ import { useFieldCommentImages } from '../useFieldCommentImages.ts';
 import { useFieldListPull } from '../useFieldListPull.ts';
 import { useFieldViewport } from '../useFieldViewport.ts';
 import { INITIAL_CHAT_KEYBOARD_STATE, resolveChatKeyboardState } from '../../lib/field-chat-keyboard-state.ts';
+import { useFieldMessages } from '../../i18n/field.ts';
 import { type RouteVisit, type SheetEntry, isDetailSheet, type Data, type Notice, type Reminder,
   type PendingPhoto, landscape } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
@@ -42,6 +43,7 @@ export function useFieldSessionState(
   model: Pick<FieldPageModels, 'props'>,
 ) {
   const { location, userId, client } = model.props;
+  const { locale } = useFieldMessages();
 
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
@@ -128,7 +130,7 @@ export function useFieldSessionState(
     showCombinedDemand, navigation, settingsOpen, guardSettingsExit, setQuery, settingsExitGuardRef,
     settleBusy, setPreferences, markCommands, settingsSubpage, photoRevision, preparingMark, setNavDialogs,
     navDialogs, setComparisonShareTarget, setPurchaseFilter, setAssignedToMe, setTodoIncompleteFirst,
-    comparisonShareTarget, appearanceTheme, offlineUi, dismissOfflineToast,
+    comparisonShareTarget, appearanceTheme, offlineUi, dismissOfflineToast, locale,
   };
 }
 
