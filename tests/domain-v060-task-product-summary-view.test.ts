@@ -396,9 +396,37 @@ test('aggregates totalRequested, totalPurchased, status counts, and deduplicates
 
   const pendingAlloc = byName.get('待分配套装')!;
   assert.equal(pendingAlloc.totalRequested, 4);
-  assert.equal(pendingAlloc.totalPurchased, 3);
+  assert.equal(pendingAlloc.totalPurchased, 0);
+  assert.equal(pendingAlloc.unallocatedPurchased, 3);
   assert.equal(pendingAlloc.hasPendingAllocation, true);
-  assert.equal(formatProductProgressLabel(pendingAlloc), '已购 3 / 共需 4 件 · 待分配');
+  assert.equal(pendingAlloc.progressStatus, 'partial');
+  assert.equal(formatProductProgressLabel(pendingAlloc), '共需 4 件 · 待分配（摊位共 3 件）');
+
+  // Filtering to a single customer under a pending-allocation booth receipt must not inflate their allocated totalPurchased.
+  const singleCustomerPending = aggregateBoothProducts(
+    boothTasks.filter(t => t.row.itemName === '待分配套装').slice(0, 1),
+    'b1',
+  )[0]!;
+  assert.equal(singleCustomerPending.totalRequested, 2);
+  assert.equal(singleCustomerPending.totalPurchased, 0);
+  assert.equal(singleCustomerPending.unallocatedPurchased, 3);
+  assert.equal(singleCustomerPending.progressStatus, 'partial');
+  assert.equal(formatProductProgressLabel(singleCustomerPending), '共需 2 件 · 待分配（摊位共 3 件）');
+
+  // Wave 2b explicit partial status with purchased === requested must stay 'partial', not 'purchased'.
+  const explicitPartial = aggregateBoothProducts([
+    makeTask('wave2b-partial-eq', {
+      itemName: '波次2b显式部分',
+      customerName: '张三',
+      quantityRequested: 2,
+      resultStatus: 'partial',
+      purchase: makePurchase('wave2b-partial-eq', 2, 'partial'),
+    }),
+  ], 'b1')[0]!;
+  assert.equal(explicitPartial.totalRequested, 2);
+  assert.equal(explicitPartial.totalPurchased, 2);
+  assert.equal(explicitPartial.partialCount, 1);
+  assert.equal(explicitPartial.progressStatus, 'partial');
 });
 
 test('computes strict highestPriority on both product and booth levels and preserves exact taskId per customer pill', () => {

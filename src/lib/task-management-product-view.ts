@@ -26,10 +26,11 @@ export type TaskProductSummaryRow = {
   id: string; key: string; displayName: string; isProductless: boolean; unitLabel: string;
   thumbnailImage: FieldDemandImage | null; images: readonly FieldDemandImage[];
   referenceUnitPriceMinor: number | null; referencePrices: readonly number[]; priceConflict: boolean; unpricedCount: number;
-  taskCount: number; totalRequested: number; totalPurchased: number; recordedCount: number; pendingCount: number;
-  completedCount: number; partialCount: number; unavailableCount: number; cancelledCount: number;
-  hasPendingAllocation: boolean; progressStatus: TaskProductProgressStatus;
-  highestPriority: DemandPriority | undefined; allocations: readonly TaskProductAllocation[];
+  taskCount: number; totalRequested: number; totalPurchased: number; unallocatedPurchased: number;
+  recordedCount: number; pendingCount: number; completedCount: number; partialCount: number;
+  unavailableCount: number; cancelledCount: number; hasPendingAllocation: boolean;
+  progressStatus: TaskProductProgressStatus; highestPriority: DemandPriority | undefined;
+  allocations: readonly TaskProductAllocation[];
 };
 export type TaskProductSummaryBoothGroup = {
   id: string; code: string; boothName?: string | null; boothInfoUrl?: string | null; booth?: TaskEntryBooth;
@@ -86,12 +87,14 @@ function matchReceiptLine(receipt: BoothPurchaseSummary, normalizedKey: string) 
 }
 
 function resolveProgressStatus(
-  c: Pick<TaskProductSummaryRow, 'taskCount' | 'recordedCount' | 'pendingCount' | 'completedCount' | 'unavailableCount' | 'cancelledCount' | 'totalRequested' | 'totalPurchased' | 'hasPendingAllocation'>,
+  c: Pick<TaskProductSummaryRow, 'taskCount' | 'recordedCount' | 'pendingCount' | 'completedCount' | 'partialCount' | 'unavailableCount' | 'cancelledCount' | 'totalRequested' | 'totalPurchased' | 'unallocatedPurchased' | 'hasPendingAllocation'>,
 ): TaskProductProgressStatus {
-  if (c.recordedCount === 0 && !c.hasPendingAllocation) return 'pending';
-  if (c.completedCount === c.taskCount || (c.totalRequested > 0 && c.totalPurchased >= c.totalRequested
-    && c.pendingCount === 0 && c.unavailableCount === 0 && c.cancelledCount === 0)) return 'purchased';
-  if (c.totalPurchased === 0 && c.pendingCount === 0 && c.unavailableCount + c.cancelledCount === c.taskCount) {
+  if (c.recordedCount === 0 && !c.hasPendingAllocation && c.unallocatedPurchased === 0) return 'pending';
+  if (c.partialCount === 0 && !c.hasPendingAllocation && c.unallocatedPurchased === 0 && (c.completedCount === c.taskCount
+    || (c.totalRequested > 0 && c.totalPurchased >= c.totalRequested
+      && c.pendingCount === 0 && c.unavailableCount === 0 && c.cancelledCount === 0))) return 'purchased';
+  if (c.totalPurchased === 0 && c.unallocatedPurchased === 0 && c.pendingCount === 0 && c.partialCount === 0
+    && !c.hasPendingAllocation && c.unavailableCount + c.cancelledCount === c.taskCount) {
     return c.cancelledCount === c.taskCount ? 'cancelled' : 'unavailable';
   }
   return 'partial';
@@ -105,7 +108,7 @@ export function aggregateBoothProducts(
   const buckets = new Map<string, {
     key: string; isProductless: boolean; names: Map<string, Variant>; units: Map<string, Variant>;
     prices: Set<number>; unpricedCount: number; images: FieldDemandImage[]; imageKeys: Set<string>;
-    totalRequested: number; totalPurchased: number; countedReceipts: Set<string>;
+    totalRequested: number; totalPurchased: number; unallocatedPurchased: number; countedReceipts: Set<string>;
     counts: Record<Exclude<PurchaseFilter, 'all'>, number>;
     hasPendingAllocation: boolean; priorities: DemandPriority[]; allocations: TaskProductAllocation[];
   }>();
@@ -118,7 +121,7 @@ export function aggregateBoothProducts(
     if (!b) {
       b = {
         key, isProductless: key === '', names: new Map(), units: new Map(), prices: new Set(), unpricedCount: 0,
-        images: [], imageKeys: new Set(), totalRequested: 0, totalPurchased: 0, countedReceipts: new Set(),
+        images: [], imageKeys: new Set(), totalRequested: 0, totalPurchased: 0, unallocatedPurchased: 0, countedReceipts: new Set(),
         counts: { pending: 0, purchased: 0, partial: 0, unavailable: 0, cancelled: 0 },
         hasPendingAllocation: false, priorities: [], allocations: [],
       };
@@ -145,7 +148,7 @@ export function aggregateBoothProducts(
     } else if (state.boothPurchase) {
       const line = matchReceiptLine(state.boothPurchase, key);
       const rk = line ? `${state.boothPurchase.id}::${line.key}` : '';
-      if (line && !b.countedReceipts.has(rk)) { b.countedReceipts.add(rk); b.totalPurchased += safeQty(line.quantity); }
+      if (line && !b.countedReceipts.has(rk)) { b.countedReceipts.add(rk); b.unallocatedPurchased += safeQty(line.quantity); }
     }
     if (pendingAlloc) b.hasPendingAllocation = true;
     b.counts[status] += 1;
@@ -168,8 +171,8 @@ export function aggregateBoothProducts(
         || nameOrder.compare(x.customerName, y.customerName) || asciiCompare(x.taskId, y.taskId);
     });
     const base = {
-      taskCount, totalRequested: b.totalRequested, totalPurchased: b.totalPurchased, recordedCount,
-      pendingCount: b.counts.pending, completedCount: b.counts.purchased, partialCount: b.counts.partial,
+      taskCount, totalRequested: b.totalRequested, totalPurchased: b.totalPurchased, unallocatedPurchased: b.unallocatedPurchased,
+      recordedCount, pendingCount: b.counts.pending, completedCount: b.counts.purchased, partialCount: b.counts.partial,
       unavailableCount: b.counts.unavailable, cancelledCount: b.counts.cancelled, hasPendingAllocation: b.hasPendingAllocation,
     };
     return {
@@ -245,13 +248,18 @@ export function formatProductReferencePriceDisplay(
 }
 
 export function formatProductProgressLabel(
-  p: Pick<TaskProductSummaryRow, 'totalRequested' | 'totalPurchased' | 'recordedCount' | 'pendingCount' | 'unavailableCount' | 'cancelledCount' | 'taskCount' | 'hasPendingAllocation' | 'unitLabel'>,
+  p: Pick<TaskProductSummaryRow, 'totalRequested' | 'totalPurchased' | 'recordedCount' | 'pendingCount' | 'partialCount' | 'unavailableCount' | 'cancelledCount' | 'taskCount' | 'hasPendingAllocation' | 'unitLabel'> & { unallocatedPurchased?: number },
 ): string {
   const unit = p.unitLabel || '件';
-  if (p.recordedCount === 0 && p.totalPurchased === 0 && !p.hasPendingAllocation) return `共需 ${p.totalRequested} ${unit}`;
-  if (p.totalPurchased === 0 && p.pendingCount === 0 && p.unavailableCount + p.cancelledCount === p.taskCount) {
+  const unalloc = p.unallocatedPurchased ?? 0;
+  if (p.recordedCount === 0 && p.totalPurchased === 0 && !p.hasPendingAllocation && unalloc === 0) return `共需 ${p.totalRequested} ${unit}`;
+  if (p.totalPurchased === 0 && unalloc === 0 && p.pendingCount === 0 && p.partialCount === 0
+    && !p.hasPendingAllocation && p.unavailableCount + p.cancelledCount === p.taskCount) {
     return `${p.cancelledCount === p.taskCount ? '已取消' : '无货'} · 共需 ${p.totalRequested} ${unit}`;
   }
-  const base = `已购 ${p.totalPurchased} / 共需 ${p.totalRequested} ${unit}`;
-  return p.hasPendingAllocation ? `${base} · 待分配` : base;
+  const pendingSuffix = p.hasPendingAllocation || unalloc > 0
+    ? (unalloc > 0 ? ` · 待分配（摊位共 ${unalloc} ${unit}）` : ' · 待分配')
+    : '';
+  if (p.totalPurchased === 0 && pendingSuffix) return `共需 ${p.totalRequested} ${unit}${pendingSuffix}`;
+  return `已购 ${p.totalPurchased} / 共需 ${p.totalRequested} ${unit}${pendingSuffix}`;
 }

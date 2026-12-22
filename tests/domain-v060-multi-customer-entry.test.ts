@@ -793,4 +793,33 @@ describe('Wave 10 UI Components — OKLCH Hygiene & SSR Verification', () => {
     };
     assert.deepEqual(classifyTaskEntryCatalogImpact(newPresetDraft, catalog), { catalogAffected: false, markCatalogStale: true });
   });
+
+  test('requireTaskProducts=false excludes untouched blank optional products from tabs and booth previews', () => {
+    const alloc = makeAllocator(700);
+    let state = createInitialEntryState({ allocateId: alloc, customerName: '张三', priority: 'high' });
+    state = addCustomerSlot(state, alloc);
+    const c2 = state.focusedCustomerId;
+    state = updateCustomerSlot(state, c2, { customerName: '李四' });
+
+    const s1 = summarizeCustomerSlot(state, state.customers[0]!, 0, false);
+    const s2 = summarizeCustomerSlot(state, state.customers[1]!, 1, false);
+    assert.equal(s1.selectedItemCount, 0);
+    assert.equal(s1.totalPieces, 0);
+    assert.equal(s1.isProductless, true);
+    assert.equal(s2.selectedItemCount, 0);
+    assert.equal(s2.totalPieces, 0);
+    assert.equal(s2.isProductless, true);
+
+    const booth = summarizeMultiCustomerBooth(state, 'three_tier', false);
+    assert.equal(booth.totalProductCount, 0);
+    assert.equal(booth.totalPieces, 0);
+    assert.equal(booth.productRows.length, 0);
+    assert.equal(booth.productlessCustomers.length, 2);
+    assert.equal(booth.highestPriority, 'high');
+
+    const built = buildMultiCustomerDraftCustomers(state, { requireTaskProducts: false, priorityMode: 'three_tier' });
+    assert.equal(built.customers[0]!.items.length, 0);
+    assert.equal(built.customers[1]!.items.length, 0);
+    assert.equal(built.totalTaskCount, 2);
+  });
 });

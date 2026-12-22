@@ -210,29 +210,35 @@ function summarizeQtyPrice(items: { price: string; qty: number }[]) {
   return { totalPieces, unknown, totalOverflow, knownTotalMinor: totalOverflow || priced === 0 ? null : Number(totalExact) };
 }
 
-export function summarizeCustomerSlot(state: MultiCustomerEntryState, customer: EntryCustomerSlot, index: number): CustomerSlotSummary {
+export function isSelectionProductActive(p: SharedBoothProduct, sel: CustomerProductSelection | undefined, requireTaskProducts: boolean): boolean {
+  if (!sel?.checked) return false;
+  if (requireTaskProducts) return true;
+  const qty = sel.quantity.trim();
+  return Boolean(p.name.trim() || p.price.trim() || p.productImages.length || sel.cap.trim() || (qty && qty !== '1'));
+}
+
+export function summarizeCustomerSlot(state: MultiCustomerEntryState, customer: EntryCustomerSlot, index: number, requireTaskProducts = true): CustomerSlotSummary {
   const trimmedName = customer.customerName.trim();
   const checked = state.products.flatMap(p => {
     const sel = customer.selections[p.id];
-    return sel?.checked ? [{ price: p.price, qty: parsePositiveQuantity(sel.quantity) }] : [];
+    return isSelectionProductActive(p, sel, requireTaskProducts) ? [{ price: p.price, qty: parsePositiveQuantity(sel!.quantity) }] : [];
   });
   const agg = summarizeQtyPrice(checked);
   return {
     customerId: customer.id, displayName: trimmedName || `客户 ${index + 1}`, isPlaceholderName: !trimmedName,
     selectedItemCount: checked.length, totalPieces: agg.totalPieces, knownTotalMinor: agg.knownTotalMinor,
-    unknownPriceCount: agg.unknown, hasPendingPrice: agg.unknown > 0, totalOverflow: agg.totalOverflow,
-    isProductless: checked.length === 0,
+    unknownPriceCount: agg.unknown, hasPendingPrice: agg.unknown > 0, totalOverflow: agg.totalOverflow, isProductless: checked.length === 0,
   };
 }
 
-export function summarizeMultiCustomerBooth(state: MultiCustomerEntryState, priorityMode: EventPriorityMode): MultiCustomerBoothSummary {
+export function summarizeMultiCustomerBooth(state: MultiCustomerEntryState, priorityMode: EventPriorityMode, requireTaskProducts = true): MultiCustomerBoothSummary {
   const names = state.customers.map((c, idx) => c.customerName.trim() || `客户 ${idx + 1}`);
   const productRows: BoothSummaryProductRow[] = [];
   const aggInputs: { price: string; qty: number }[] = [];
   for (const product of state.products) {
     const allocations = state.customers.flatMap((c, idx) => {
       const sel = c.selections[product.id];
-      return sel?.checked ? [{ customerSlotId: c.id, displayName: names[idx]!, quantity: parsePositiveQuantity(sel.quantity) }] : [];
+      return isSelectionProductActive(product, sel, requireTaskProducts) ? [{ customerSlotId: c.id, displayName: names[idx]!, quantity: parsePositiveQuantity(sel!.quantity) }] : [];
     });
     if (!allocations.length) continue;
     const totalQuantity = allocations.reduce((sum, a) => sum + a.quantity, 0);
@@ -241,14 +247,13 @@ export function summarizeMultiCustomerBooth(state: MultiCustomerEntryState, prio
     const subtotalOverflow = exact !== null && exact > BigInt(Number.MAX_SAFE_INTEGER);
     aggInputs.push({ price: product.price, qty: totalQuantity });
     productRows.push({
-      productId: product.id, name: product.name.trim() || '未命名商品', isUnnamed: !product.name.trim(),
-      referenceUnitPriceMinor: unit, totalQuantity,
-      subtotalMinor: exact === null || subtotalOverflow ? null : Number(exact), subtotalOverflow, allocations,
+      productId: product.id, name: product.name.trim() || '未命名商品', isUnnamed: !product.name.trim(), referenceUnitPriceMinor: unit,
+      totalQuantity, subtotalMinor: exact === null || subtotalOverflow ? null : Number(exact), subtotalOverflow, allocations,
     });
   }
   const agg = summarizeQtyPrice(aggInputs);
-  const productlessCustomers = state.customers
-    .flatMap((c, idx) => (state.products.some(p => c.selections[p.id]?.checked) ? [] : [{ customerSlotId: c.id, displayName: names[idx]! }]));
+  const productlessCustomers = state.customers.flatMap((c, idx) => (state.products.some(p => isSelectionProductActive(p, c.selections[p.id], requireTaskProducts))
+    ? [] : [{ customerSlotId: c.id, displayName: names[idx]! }]));
   return {
     customerCount: state.customers.length, productRows, productlessCustomers, totalProductCount: productRows.length,
     totalPieces: agg.totalPieces, knownTotalMinor: agg.knownTotalMinor, totalOverflow: agg.totalOverflow,
@@ -269,11 +274,7 @@ export function buildMultiCustomerDraftCustomers(
   state.customers.forEach((slot, customerIdx) => {
     const customerName = slot.customerName.trim();
     if (!customerName) throw new Error(`请填写第 ${customerIdx + 1} 位客户的姓名。`);
-    const checked = state.products.filter(p => slot.selections[p.id]?.checked);
-    const active = options.requireTaskProducts ? checked : checked.filter(p => {
-      const sel = slot.selections[p.id], qty = (sel?.quantity ?? '').trim();
-      return Boolean(p.name.trim() || p.price.trim() || p.productImages.length || sel?.cap.trim() || (qty && qty !== '1'));
-    });
+    const active = state.products.filter(p => isSelectionProductActive(p, slot.selections[p.id], options.requireTaskProducts));
     if (options.requireTaskProducts && active.length === 0) throw new Error(`请至少为客户「${customerName}」勾选 1 项商品。`);
     const items: TaskEntryItemDraft[] = active.map((p, itemIdx) => {
       const name = p.name.trim();

@@ -249,16 +249,16 @@ export default function TaskEntryPanel({
     && !products.some(p => focusedCustomer.selections[p.id]?.checked);
 
   const customerSummaries = useMemo(
-    () => (multiCustomer ? entryState.customers.map((c, idx) => summarizeCustomerSlot(entryState, c, idx)) : []),
-    [entryState, multiCustomer],
+    () => (multiCustomer ? entryState.customers.map((c, idx) => summarizeCustomerSlot(entryState, c, idx, requireTaskProducts)) : []),
+    [entryState, multiCustomer, requireTaskProducts],
   );
   const focusedCustomerSummary = useMemo(
     () => customerSummaries.find(s => s.customerId === focusedCustomer.id),
     [customerSummaries, focusedCustomer.id],
   );
   const boothSummary = useMemo(
-    () => (multiCustomer ? summarizeMultiCustomerBooth(entryState, priorityMode) : null),
-    [entryState, multiCustomer, priorityMode],
+    () => (multiCustomer ? summarizeMultiCustomerBooth(entryState, priorityMode, requireTaskProducts) : null),
+    [entryState, multiCustomer, priorityMode, requireTaskProducts],
   );
 
   const [openCaps, setOpenCaps] = useState<ReadonlySet<string>>(() => new Set());
@@ -1149,7 +1149,10 @@ export default function TaskEntryPanel({
           <div className="task-entry-note-input" data-drag-over={orderNoteDrag ? '' : undefined}>
             <textarea id={orderNotesId} rows={2} maxLength={2000} value={orderNote} disabled={fieldsDisabled}
               placeholder="粘贴或拖入的图片会加入订单备注图"
-              onChange={event => setEntryState(prev => updateCustomerSlot(prev, focusedCustomer.id, { orderNote: event.currentTarget.value }))} />
+              onChange={event => {
+                const nextOrderNote = event.currentTarget.value;
+                setEntryState(prev => updateCustomerSlot(prev, focusedCustomer.id, { orderNote: nextOrderNote }));
+              }} />
             <ImagePicker label="上传订单备注图" disabled={fieldsDisabled} onFiles={addOrderPictures} />
           </div>
           <DraftImages images={orderPictures} label="待上传订单备注图" disabled={fieldsDisabled}
