@@ -9,6 +9,8 @@ import {
 } from '../lib/account-profile.ts';
 import type { FieldChatScope } from '../lib/field-chat.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getFieldDeepTranslator, useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-chat-avatar.css';
 
 type AvatarScope = FieldChatScope & { roomId: string };
@@ -23,7 +25,7 @@ async function avatarBearer(client: SupabaseClient, userId: string, signal: Abor
   signal.throwIfAborted();
   const session = data.session;
   if (error || session?.user.id !== userId || session.user.is_anonymous === true || !session.access_token) {
-    throw new Error('无法核对聊天头像的登录状态。');
+    throw new Error(getFieldDeepTranslator(getLocale())('avatarAuthError'));
   }
   return `Bearer ${session.access_token}`;
 }
@@ -34,7 +36,7 @@ async function loadChatAvatarEntries(client: SupabaseClient, scope: AvatarScope,
     p_team_id: scope.teamId, p_event_id: scope.eventId, p_room_id: scope.roomId, p_author_ids: authors,
   }).setHeader('Authorization', bearer).abortSignal(signal);
   signal.throwIfAborted();
-  if (error || !Array.isArray(data)) throw new Error('暂时无法读取聊天头像。');
+  if (error || !Array.isArray(data)) throw new Error(getFieldDeepTranslator(getLocale())('avatarLoadError'));
   const entries: ChatAvatarEntry[] = [];
   const remaining = new Set(authors);
   for (const value of data) {
@@ -147,6 +149,7 @@ export default function FieldChatAvatar({ url, authorName, onOpenProfile, onMent
   onMention?: (focus: boolean) => boolean;
   onMentionRelease?: () => void;
 }) {
+  const { t } = useFieldDeepMessages();
   const [failedUrl, setFailedUrl] = useState<string>();
   const touchPointer = useRef<number | undefined>(undefined);
   const focusOnRelease = useRef<number | undefined>(undefined);
@@ -166,15 +169,15 @@ export default function FieldChatAvatar({ url, authorName, onOpenProfile, onMent
   if (!onOpenProfile && !onMention) return <span className="field-chat-avatar" aria-hidden="true">{image}</span>;
 
   const ariaLabel = onOpenProfile && onMention
-    ? `查看 ${authorName} 的名片（双击或长按提及）`
+    ? t('avatarProfileAndMentionAria', { name: authorName })
     : onOpenProfile
-      ? `查看 ${authorName} 的名片`
-      : `提及 ${authorName}`;
+      ? t('avatarProfileAria', { name: authorName })
+      : t('avatarMentionAria', { name: authorName });
   const title = onOpenProfile && onMention
-    ? `点击查看名片，双击或长按提及 ${authorName}`
+    ? t('avatarProfileAndMentionTitle', { name: authorName })
     : onOpenProfile
-      ? `点击查看 ${authorName} 的名片`
-      : `双击或长按提及 ${authorName}`;
+      ? t('avatarProfileTitle', { name: authorName })
+      : t('avatarMentionTitle', { name: authorName });
 
   return <button type="button" className="field-chat-avatar" aria-label={ariaLabel} title={title} {...gesture}
     onMouseDown={event => { if (onMention) event.preventDefault(); }}

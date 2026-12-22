@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 type LoadImage = (id: string, signal: AbortSignal) => Promise<Blob>;
 type OpenImage = { id: string; url?: string; readThumbnail?: () => Promise<Blob>; opener: HTMLButtonElement };
@@ -12,6 +13,7 @@ function AttachmentThumbnail({ id, label, loadImage, onOpen }: {
   loadImage: LoadImage;
   onOpen: (image: OpenImage) => void;
 }) {
+  const { t } = useFieldDeepMessages();
   const target = useRef<HTMLButtonElement>(null);
   const inFlight = useRef<ThumbnailRequest>(undefined);
   const [result, setResult] = useState<{ loadImage: LoadImage; loading?: boolean; url?: string }>();
@@ -58,10 +60,10 @@ function AttachmentThumbnail({ id, label, loadImage, onOpen }: {
   }, [readThumbnail]);
 
   return <button ref={target} className="field-chat-image" type="button" data-no-swipe
-    aria-label={`${failed ? '重试' : '查看'}${label}`} aria-haspopup="dialog" onClick={event => {
+    aria-label={failed ? t('attachRetryLabel', { label }) : t('boothViewLabel', { label })} aria-haspopup="dialog" onClick={event => {
       onOpen({ id, url, readThumbnail: url ? undefined : readThumbnail, opener: event.currentTarget });
     }}>
-    {url ? <img src={url} alt={label} draggable={false} decoding="async" /> : failed ? '重试图片' : <span className="field-chat-image-placeholder" aria-hidden="true" />}
+    {url ? <img src={url} alt={label} draggable={false} decoding="async" /> : failed ? t('attachRetryText') : <span className="field-chat-image-placeholder" aria-hidden="true" />}
   </button>;
 }
 

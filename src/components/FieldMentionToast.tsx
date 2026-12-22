@@ -1,6 +1,7 @@
 import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { AtSign, X, type LucideIcon } from 'lucide-react';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export default function FieldMentionToast({ body, sender, title, more, persistent, manualDismiss, dismissLabel, icon: Icon = AtSign, tone = 'default', onOpen, onDismiss }: {
   body: string; sender?: string; title?: string; more: number; onOpen: () => void; onDismiss: () => void;
@@ -8,6 +9,7 @@ export default function FieldMentionToast({ body, sender, title, more, persisten
   /** `offline` keeps the same shell/animation/swipe but lets CSS apply the danger accent and 2-line wrap. */
   tone?: 'default' | 'offline';
 }) {
+  const { t } = useFieldDeepMessages();
   useNoticeTimeout(manualDismiss ? undefined : true, onDismiss);
   const drag = useRef<{ id: number; x: number; y: number; axis?: 'x' | 'y' }>(undefined);
   const suppress = useRef(false);
@@ -53,9 +55,9 @@ export default function FieldMentionToast({ body, sender, title, more, persisten
     }}>
     <Icon size={18} aria-hidden="true" />
     <button type="button" className="live-field-mention-content" onClick={onOpen}>
-      <strong role="status">{title ?? (sender ? `${sender} 提及了你` : '你收到一条提及')}{more > 0 && ` · 另有 ${more} 条`}</strong>
+      <strong role="status">{title ?? (sender ? t('mentionToastSenderTitle', { sender }) : t('mentionToastDefaultTitle'))}{more > 0 && t('mentionToastMoreSuffix', { count: more })}</strong>
       <span>{body}</span>
     </button>
-    <button type="button" className="live-field-mention-dismiss" aria-label={dismissLabel ?? (title ? '关闭任务通知' : '关闭提及通知')} onClick={onDismiss}><X size={17} /></button>
+    <button type="button" className="live-field-mention-dismiss" aria-label={dismissLabel ?? (title ? t('mentionToastDismissTask') : t('mentionToastDismissMention'))} onClick={onDismiss}><X size={17} /></button>
   </div>;
 }

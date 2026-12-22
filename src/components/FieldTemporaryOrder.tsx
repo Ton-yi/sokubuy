@@ -50,6 +50,7 @@ import TweetAiAutofillPanel, {
   type TweetAiBoothContext,
 } from './TweetAiAutofillPanel.tsx';
 import { useTeamProductQuickPresets } from './useTeamProductQuickPresets.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-temporary-order.css';
 
 type AddCommand = Extract<FieldOperation, { type: 'add' }>;
@@ -126,8 +127,6 @@ async function readConsistentFieldBoothMeta(
 
 const MAX_ITEMS = 50;
 const MAX_CATALOG_IMAGES = 4;
-const DEFAULT_CUSTOMER_LABEL = '现场追加';
-const DEFAULT_CUSTOMER_KEY = customerNameKey(DEFAULT_CUSTOMER_LABEL);
 const EMPTY_TASK_COUNTS: ReadonlyMap<string, number> = new Map();
 
 function blankProductRow(): FieldTempProductRow {
@@ -196,6 +195,9 @@ export default function FieldTemporaryOrder({
   /** Existing products already recorded for a booth (preserving price conflict metadata), used for product-name autocomplete. */
   getBoothExistingProducts?: (boothId: string) => readonly BoothExistingProduct[];
 }) {
+  const { t } = useFieldDeepMessages();
+  const defaultCustomerLabel = t('tempDefaultCustomer');
+  const defaultCustomerKey = customerNameKey(defaultCustomerLabel);
   const formId = useId();
   // Every existing joined booth is selectable through FieldTempBoothPicker, so the AI match no longer gates options.
   const [, setAiMatchedJoinedId] = useState<string | null>(null);
@@ -268,9 +270,9 @@ export default function FieldTemporaryOrder({
     existingCustomers: customerCandidates ?? [],
     taskCounts: customerTaskCounts ?? EMPTY_TASK_COUNTS,
     lastSelected: lastSelectedCustomer,
-    defaultLabel: DEFAULT_CUSTOMER_LABEL,
+    defaultLabel: defaultCustomerLabel,
     max: 5,
-  }), [customerCandidates, customerTaskCounts, lastSelectedCustomer]);
+  }), [customerCandidates, customerTaskCounts, lastSelectedCustomer, defaultCustomerLabel]);
   const customerKey = customerNameKey(customer);
 
   function setCapOpen(itemId: string, open: boolean) {
@@ -346,7 +348,7 @@ export default function FieldTemporaryOrder({
     const target = items.find(item => item.id === itemId);
     if (!target) return;
     try {
-      if (files.length + target.images.length > 10) throw new Error('一个商品最多添加 10 张图片。');
+      if (files.length + target.images.length > 10) throw new Error(t('tempMaxImagesError'));
       Array.from(files).forEach(checkDemandImageInput);
       files.forEach(file => { void precompressDemandImage(file, { profile: 'default', hd: target.hdImages }); });
       const next: FieldTempSelectedImage[] = files.map(file => {
@@ -356,7 +358,7 @@ export default function FieldTemporaryOrder({
       });
       updateItem(itemId, { images: [...target.images, ...next] });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '无法添加商品图。');
+      setError(cause instanceof Error ? cause.message : t('tempAddImgError'));
     }
   }
 
@@ -411,13 +413,11 @@ export default function FieldTemporaryOrder({
       locationMismatched = true;
       setBoothId('');
       targetBoothId = '';
-      const aiLocLabel = [payload.eventDay, payload.hallName, payload.boothCode].filter(Boolean).join(' · ') || '其他日期或展厅';
+      const aiLocLabel = [payload.eventDay, payload.hallName, payload.boothCode].filter(Boolean).join(' · ') || t('tempAiOtherLocation');
       const activeLocLabel = [activity.eventDay, activity.hallName].filter(Boolean).join(' · ');
-      notices.push(
-        `AI 识别位置为「${aiLocLabel}」，与当前地图「${activeLocLabel}」不一致，未自动选定摊位；请切换至对应日期／展厅，或确认无误后再手动选择摊位。`,
-      );
+      notices.push(t('tempAiLocationMismatch', { aiLoc: aiLocLabel, activeLoc: activeLocLabel }));
     } else if (payload.boothCode) {
-      notices.push(`AI 识别到摊位「${payload.boothCode}」（不在当前展厅地图「${activity.hallName}」中），请手动确认目标摊位。`);
+      notices.push(t('tempAiBoothNotInHall', { code: payload.boothCode, hall: activity.hallName }));
     }
 
     if (payload.products.length > 0) {
@@ -439,7 +439,7 @@ export default function FieldTemporaryOrder({
         }
       }
       if (truncatedCount > 0) {
-        notices.push(`单次最多追加 ${MAX_ITEMS} 项商品，已带入前 ${nextItems.length} 项。`);
+        notices.push(t('tempAiTruncatedItems', { max: MAX_ITEMS, count: nextItems.length }));
       }
       setItems(nextItems);
     }
@@ -503,14 +503,14 @@ export default function FieldTemporaryOrder({
       setPendingBoothMeta({ boothName: null, boothInfoUrl: null, catalogImages: [] });
     }
 
-    setAiNotice(notices.length ? notices.join(' ') : '已将 AI 识别结果带入临时追加列表，请核对后提交。');
+    setAiNotice(notices.length ? notices.join(' ') : t('tempAiAppliedNotice'));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (request.current || busy) return;
     if (!currentBoothId) {
-      setError('请选择摊位。');
+      setError(t('tempBoothRequiredError'));
       return;
     }
 
@@ -523,7 +523,7 @@ export default function FieldTemporaryOrder({
     }[] = [];
     for (let index = 0; index < items.length; index += 1) {
       const row = items[index]!;
-      const label = items.length > 1 ? `第 ${index + 1} 项商品的` : '';
+      const label = items.length > 1 ? t('tempItemNthPrefix', { index: index + 1 }) : '';
       const name = row.name.trim();
       const productless = !requireTaskProducts && items.length === 1 && !name;
       const count = productless ? 1 : fieldInteger(row.quantity, 1_000_000);
@@ -532,7 +532,7 @@ export default function FieldTemporaryOrder({
       const reference = priceText ? fieldInteger(priceText) : null;
       const maximum = limitText ? fieldInteger(limitText) : null;
       if ((!name && !productless) || !count || (priceText && reference === null) || (limitText && maximum === null)) {
-        setError(`请填写${label}商品名，并核对金额和数量。`);
+        setError(t('tempItemValidationError', { prefix: label }));
         return;
       }
       parsedRows.push({ row, name, count, reference, maximum });
@@ -543,7 +543,7 @@ export default function FieldTemporaryOrder({
     setUploading(true);
     setError('');
     const physicalBoothId = Array.from(joinedBooths.values()).find(joined => joined.id === currentBoothId)?.halves[0].id ?? currentBoothId;
-    const customerName = customer.trim() || '现场追加';
+    const customerName = customer.trim() || defaultCustomerLabel;
     const noteText = note.trim();
     let latestRevision: string | undefined;
     let savedInThisRun = 0;
@@ -586,9 +586,7 @@ export default function FieldTemporaryOrder({
           if (prevAttempt && prevAttempt.commandKey === commandKey) {
             opId = prevAttempt.opId;
           } else if (prevAttempt && prevAttempt.uncertain) {
-            throw new Error(
-              `第 ${index + 1} 项商品「${name}」上次提交结果尚未确认，现已修改内容；请先关闭并刷新共享待办确认是否已保存，避免重复追加。`,
-            );
+            throw new Error(t('tempItemModifiedUnconfirmed', { index: index + 1, name }));
           } else {
             opId = operationId();
           }
@@ -608,7 +606,7 @@ export default function FieldTemporaryOrder({
           const ok = await onSave(command);
           if (!ok) {
             uploaded.current.clear();
-            throw new Error('追加订单尚未确认，请重试。');
+            throw new Error(t('tempOrderUnconfirmedError'));
           }
         }
         savedItemIds.current.add(row.id);
@@ -617,7 +615,7 @@ export default function FieldTemporaryOrder({
       }
 
       controller.signal.throwIfAborted();
-      if (customerNameKey(customerName) !== DEFAULT_CUSTOMER_KEY) {
+      if (customerNameKey(customerName) !== defaultCustomerKey) {
         writeFieldTempLastCustomerName({ userId, teamId, eventId }, customerName);
         setLastSelectedCustomer(customerName);
       }
@@ -689,7 +687,7 @@ export default function FieldTemporaryOrder({
               );
             }
             if (!consistent) {
-              metadataWarning = '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。';
+              metadataWarning = t('tempMetaStaleWarning');
             } else {
               const metaDraft = computeFieldBoothFillIfEmptyDraft({
                 canManageEvent,
@@ -708,8 +706,8 @@ export default function FieldTemporaryOrder({
             if (controller.signal.aborted) return;
             FIELD_BOOTH_CATALOG_CACHE.delete(cacheKey);
             metadataWarning = metaCause instanceof BoothManagementConflictError
-              ? '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。'
-              : '临时商品已添加到共享待办；摊位补空资料暂未保存，可在摊位编辑中补充。';
+              ? t('tempMetaStaleWarning')
+              : t('tempMetaSaveFailedWarning');
           }
         }
       }
@@ -719,7 +717,7 @@ export default function FieldTemporaryOrder({
       }
     } catch (cause) {
       if (!controller.signal.aborted) {
-        const detail = cause instanceof Error ? cause.message : '追加订单尚未确认，请重试。';
+        const detail = cause instanceof Error ? cause.message : t('tempOrderUnconfirmedError');
         const totalAlreadySaved = savedTotalCount.current;
         if (totalAlreadySaved > 0 && savedInThisRun >= 0 && parsedRows.length > 1) {
           // Keep only unsaved rows visible so retry won't confuse or duplicate already-saved tasks.
@@ -732,7 +730,7 @@ export default function FieldTemporaryOrder({
             const remaining = current.filter(item => !savedItemIds.current.has(item.id));
             return remaining.length ? remaining : current;
           });
-          setError(`已成功添加 ${totalAlreadySaved} 项到共享待办；剩余商品保存失败：${detail}`);
+          setError(t('tempBatchPartialError', { saved: totalAlreadySaved, detail }));
         } else {
           setError(detail);
         }
@@ -747,12 +745,12 @@ export default function FieldTemporaryOrder({
     && Boolean(currentBoothId)
     && Boolean(pendingBoothMeta.boothName || pendingBoothMeta.boothInfoUrl || pendingBoothMeta.catalogImages.length > 0);
   const submitLabel = busy
-    ? '正在添加…'
+    ? t('tempAdding')
     : uploading
-      ? '正在保存…'
+      ? t('tempSaving')
       : items.length > 1
-        ? `批量添加 ${items.length} 项到共享待办`
-        : '添加到共享待办';
+        ? t('tempSubmitBatch', { count: items.length })
+        : t('tempSubmitSingle');
 
   return <div className="field-temporary-order-shell" data-field-park-nav="">
     <TweetAiAutofillPanel
@@ -762,9 +760,9 @@ export default function FieldTemporaryOrder({
       boothContext={aiBoothContext}
       allowCatalogImageUpload={Boolean(canManageEvent)}
       catalogUploadDisabledReason={!canManageEvent
-        ? '补录摊位社团名、链接与品书图需活动管理权限；仍可批量添加临时商品'
+        ? t('tempAiMetaPermissionNote')
         : undefined}
-      confirmLabel="带入临时追加列表"
+      confirmLabel={t('tempAiConfirmLabel')}
       scene="expressive"
       compact
       expanded={aiExpanded}
@@ -795,43 +793,43 @@ export default function FieldTemporaryOrder({
             clearPendingBoothMeta();
           }}
         />
-        {boothId && !currentBoothId && <p className="field-notice" role="status">选中的摊位已更新，请重新选择。可从地图打开合摊后追加订单。</p>}
+        {boothId && !currentBoothId && <p className="field-notice" role="status">{t('tempBoothUpdatedNotice')}</p>}
 
         {hasPendingBoothMeta && (
-          <section className="field-temporary-booth-fill" aria-label="待补空摊位资料">
-            <strong>提交时同步补空摊位资料</strong>
+          <section className="field-temporary-booth-fill" aria-label={t('tempMetaFillAria')}>
+            <strong>{t('tempMetaFillHeading')}</strong>
             {pendingBoothMeta.boothName && (
               <div className="field-temporary-booth-fill__row">
-                <span>社团名：{pendingBoothMeta.boothName}</span>
-                <button type="button" aria-label="取消补录社团名" onClick={() => setPendingBoothMeta(prev => ({ ...prev, boothName: null }))}>
+                <span>{t('tempMetaCircleLabel', { name: pendingBoothMeta.boothName })}</span>
+                <button type="button" aria-label={t('tempMetaCancelCircleAria')} onClick={() => setPendingBoothMeta(prev => ({ ...prev, boothName: null }))}>
                   <X size={13} aria-hidden="true" />
                 </button>
               </div>
             )}
             {pendingBoothMeta.boothInfoUrl && (
               <div className="field-temporary-booth-fill__row">
-                <span className="field-temporary-booth-fill__url">链接：{pendingBoothMeta.boothInfoUrl}</span>
-                <button type="button" aria-label="取消补录摊位链接" onClick={() => setPendingBoothMeta(prev => ({ ...prev, boothInfoUrl: null }))}>
+                <span className="field-temporary-booth-fill__url">{t('tempMetaUrlLabel', { url: pendingBoothMeta.boothInfoUrl })}</span>
+                <button type="button" aria-label={t('tempMetaCancelUrlAria')} onClick={() => setPendingBoothMeta(prev => ({ ...prev, boothInfoUrl: null }))}>
                   <X size={13} aria-hidden="true" />
                 </button>
               </div>
             )}
             {pendingBoothMeta.catalogImages.length > 0 && (
-              <ul className="field-temporary-images" aria-label="待补录品书图">
+              <ul className="field-temporary-images" aria-label={t('tempMetaCatalogListAria')}>
                 {pendingBoothMeta.catalogImages.map((image, idx) => (
                   <li key={image.id}>
                     <button
                       type="button"
                       className="field-temporary-image-open"
-                      aria-label={`查看待补录品书图 ${idx + 1}`}
-                      onClick={() => openViewer(pendingBoothMeta.catalogImages, '品书图', image.id)}
+                      aria-label={t('tempMetaViewCatalogAria', { index: idx + 1 })}
+                      onClick={() => openViewer(pendingBoothMeta.catalogImages, t('photoCatCatalog'), image.id)}
                     >
-                      <img src={image.preview} alt={`品书图 ${idx + 1}`} />
+                      <img src={image.preview} alt={`${t('photoCatCatalog')} ${idx + 1}`} />
                     </button>
                     <button
                       type="button"
                       className="field-temporary-image-remove"
-                      aria-label={`移除待补录品书图 ${idx + 1}`}
+                      aria-label={t('tempMetaRemoveCatalogAria', { index: idx + 1 })}
                       onClick={() => {
                         revokePreview(image.preview);
                         setPendingBoothMeta(prev => ({
@@ -852,7 +850,7 @@ export default function FieldTemporaryOrder({
         <div className="field-temporary-items">
           {items.map((item, index) => {
             const multiple = items.length > 1;
-            const suffix = multiple ? ` · 商品 ${index + 1}` : '';
+            const suffix = multiple ? t('tempItemSuffix', { index: index + 1 }) : '';
             const nameId = `${formId}-item-${item.id}`;
             const priceId = `${nameId}-price`;
             const capId = `${nameId}-cap`;
@@ -862,9 +860,9 @@ export default function FieldTemporaryOrder({
             const itemImageEvents = imageInputEvents(files => chooseItemImages(item.id, files), imagesDisabled, {
               onDragStateChange: active => setDragItemId(previous => (active ? item.id : previous === item.id ? null : previous)),
             });
-            return <section key={item.id} className={multiple ? 'field-temporary-item-card' : 'field-temporary-item-single'} aria-label={`临时商品 ${index + 1}`}>
+            return <section key={item.id} className={multiple ? 'field-temporary-item-card' : 'field-temporary-item-single'} aria-label={t('tempItemCardAria', { index: index + 1 })}>
               <div className="field-temporary-item-head">
-                <label htmlFor={nameId} className="ui-num">{multiple ? `商品 ${index + 1}` : '商品名'}</label>
+                <label htmlFor={nameId} className="ui-num">{multiple ? t('tempItemHeading', { index: index + 1 }) : t('tempItemNameLabel')}</label>
                 <span className="field-temporary-item-actions">
                   <ProductQuickPresetBar
                     value={item.name}
@@ -880,10 +878,10 @@ export default function FieldTemporaryOrder({
                     <button
                       type="button"
                       className="field-temporary-item-remove"
-                      aria-label={`移除商品 ${index + 1}`}
+                      aria-label={t('tempItemRemoveAria', { index: index + 1 })}
                       onClick={() => removeItem(item.id)}
                     >
-                      <X size={14} aria-hidden="true" />移除
+                      <X size={14} aria-hidden="true" />{t('tempItemRemoveBtn')}
                     </button>
                   )}
                 </span>
@@ -893,7 +891,7 @@ export default function FieldTemporaryOrder({
                   id={nameId}
                   value={item.name}
                   products={boothExistingProducts}
-                  placeholder={requireTaskProducts || items.length > 1 ? '输入商品名，可粘贴或拖入商品图' : '留空创建纯摊位任务'}
+                  placeholder={requireTaskProducts || items.length > 1 ? t('tempItemNamePlaceholderReq') : t('tempItemNamePlaceholderOpt')}
                   maxLength={300}
                   required={requireTaskProducts || items.length > 1}
                   disabled={imagesDisabled}
@@ -906,8 +904,8 @@ export default function FieldTemporaryOrder({
                     <button
                       type="button"
                       className="field-temp-upload-btn"
-                      aria-label={`添加商品图${suffix}`}
-                      title="添加商品图"
+                      aria-label={t('tempItemAddImgAria', { suffix })}
+                      title={t('tempItemAddImgTitle')}
                       onMouseDown={event => event.preventDefault()}
                       onPointerDown={event => event.preventDefault()}
                       onClick={() => fileInputs.current.get(item.id)?.click()}
@@ -931,7 +929,7 @@ export default function FieldTemporaryOrder({
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
                   multiple
-                  aria-label={`选择商品图${suffix}`}
+                  aria-label={t('tempItemSelectImgAria', { suffix })}
                   onChange={event => {
                     chooseItemImages(item.id, Array.from(event.currentTarget.files ?? []));
                     event.currentTarget.value = '';
@@ -939,21 +937,21 @@ export default function FieldTemporaryOrder({
                 />
               </div>
               {item.images.length > 0 && (
-                <ul className="field-temporary-images" aria-label={`已选商品图${suffix}`}>
+                <ul className="field-temporary-images" aria-label={t('tempItemImagesAria', { suffix })}>
                   {item.images.map((image, imgIdx) => (
                     <li key={image.id}>
                       <button
                         type="button"
                         className="field-temporary-image-open"
-                        aria-label={`查看商品图 ${imgIdx + 1}`}
-                        onClick={() => openViewer(item.images, '商品图', image.id)}
+                        aria-label={t('tempItemViewImgAria', { index: imgIdx + 1 })}
+                        onClick={() => openViewer(item.images, t('boothProductImageLabel'), image.id)}
                       >
-                        <img src={image.preview} alt={`商品图 ${imgIdx + 1}`} />
+                        <img src={image.preview} alt={`${t('boothProductImageLabel')} ${imgIdx + 1}`} />
                       </button>
                       <button
                         type="button"
                         className="field-temporary-image-remove"
-                        aria-label={`移除商品图 ${imgIdx + 1}`}
+                        aria-label={t('tempItemRemoveImgAria', { index: imgIdx + 1 })}
                         onClick={() => removeItemImage(item.id, image)}
                       >
                         <X size={14} aria-hidden="true" />
@@ -978,13 +976,13 @@ export default function FieldTemporaryOrder({
               )}
               <div className="field-entry-grid">
                 <div className="field-temp-price-field">
-                  <label htmlFor={priceId}>参考单价（日元）</label>
+                  <label htmlFor={priceId}>{t('tempItemRefPriceLabel')}</label>
                   <span className="field-temp-price-input">
                     <input
                       id={priceId}
                       value={item.price}
                       inputMode="numeric"
-                      placeholder="可留空"
+                      placeholder={t('tempItemOptionalPlaceholder')}
                       onChange={event => updateItem(item.id, { price: event.currentTarget.value })}
                     />
                     <button
@@ -993,8 +991,8 @@ export default function FieldTemporaryOrder({
                       data-open={capOpen || undefined}
                       aria-expanded={capOpen}
                       aria-controls={capPanelId}
-                      aria-label={!capOpen ? `设置单价上限${suffix}` : item.limit.trim() ? `清除并收起单价上限${suffix}` : `收起单价上限${suffix}`}
-                      title={!capOpen ? '设置单价上限' : item.limit.trim() ? '清除并收起单价上限' : '收起单价上限'}
+                      aria-label={!capOpen ? t('tempItemSetCapAria', { suffix }) : item.limit.trim() ? t('tempItemClearCapAria', { suffix }) : t('tempItemHideCapAria', { suffix })}
+                      title={!capOpen ? t('tempItemSetCapTitle') : item.limit.trim() ? t('tempItemClearCapTitle') : t('tempItemHideCapTitle')}
                       onMouseDown={event => event.preventDefault()}
                       onClick={() => {
                         if (capOpen) {
@@ -1010,7 +1008,7 @@ export default function FieldTemporaryOrder({
                     </button>
                   </span>
                 </div>
-                <label>数量<input
+                <label>{t('tempItemQtyLabel')}<input
                   value={item.quantity}
                   inputMode="numeric"
                   required
@@ -1019,11 +1017,11 @@ export default function FieldTemporaryOrder({
               </div>
               <div className="field-temp-cap-expand" id={capPanelId} data-open={capOpen || undefined} inert={!capOpen}>
                 <div className="field-temp-cap-expand__inner">
-                  <label className="field-temp-cap-label">单价上限（日元）<input
+                  <label className="field-temp-cap-label">{t('tempItemCapLabel')}<input
                     id={capId}
                     value={item.limit}
                     inputMode="numeric"
-                    placeholder="超过此价不买，可留空"
+                    placeholder={t('tempItemCapPlaceholder')}
                     onChange={event => updateItem(item.id, { limit: event.currentTarget.value })}
                   /></label>
                 </div>
@@ -1038,19 +1036,19 @@ export default function FieldTemporaryOrder({
           disabled={items.length >= MAX_ITEMS}
           onClick={() => setItems(current => [...current, blankProductRow()])}
         >
-          <Plus size={15} aria-hidden="true" />再加一项商品
+          <Plus size={15} aria-hidden="true" />{t('tempAddAnotherItemBtn')}
         </button>
 
         <div className="field-temp-customer">
           <div className="field-temp-customer-head">
-            <label htmlFor={`${formId}-customer`}>客户名</label>
-            <small className="field-temp-customer-hint">临时追加独立建单 · 点选快填名称</small>
+            <label htmlFor={`${formId}-customer`}>{t('tempCustomerLabel')}</label>
+            <small className="field-temp-customer-hint">{t('tempCustomerHint')}</small>
           </div>
-          <div className="field-temp-customer-chips" role="group" aria-label="快速填入客户名">
+          <div className="field-temp-customer-chips" role="group" aria-label={t('tempCustomerChipsAria')}>
             {customerChips.map(name => {
               const chipKey = customerNameKey(name);
-              const isDefault = chipKey === DEFAULT_CUSTOMER_KEY;
-              const selected = isDefault ? !customerKey || customerKey === DEFAULT_CUSTOMER_KEY : customerKey === chipKey;
+              const isDefault = chipKey === defaultCustomerKey;
+              const selected = isDefault ? !customerKey || customerKey === defaultCustomerKey : customerKey === chipKey;
               return <button
                 key={chipKey}
                 type="button"
@@ -1071,11 +1069,11 @@ export default function FieldTemporaryOrder({
             id={`${formId}-customer`}
             value={customer}
             maxLength={200}
-            placeholder={DEFAULT_CUSTOMER_LABEL}
+            placeholder={defaultCustomerLabel}
             onChange={event => setCustomer(event.currentTarget.value)}
           />
         </div>
-        <label>需求说明<textarea
+        <label>{t('tempNoteLabel')}<textarea
           value={note}
           rows={2}
           maxLength={2000}

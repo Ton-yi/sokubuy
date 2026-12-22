@@ -4,6 +4,7 @@ import type { FieldEdgePullEdge } from '../lib/field-edge-pull.ts';
 import {
   useFieldEdgePullGesture, type FieldEdgePullGestureOptions, type FieldEdgePullRefreshPhase,
 } from './useFieldEdgePullGesture.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-edge-pull.css';
 
 /** Radius of the bottom progress ring; its circumference (2π × 11 ≈ 69.12px) is mirrored in field-edge-pull.css. */
@@ -27,6 +28,7 @@ type FieldEdgePullIndicatorProps = {
  * progress ring, a refreshing spinner and a short "refreshed" confirmation.
  */
 export default function FieldEdgePullIndicator({ edge, refreshing = false, phase }: FieldEdgePullIndicatorProps) {
+  const { t } = useFieldDeepMessages();
   const top = edge === 'top';
   const lifecycle: FieldEdgePullRefreshPhase = top ? 'idle' : phase ?? (refreshing ? 'refreshing' : 'idle');
   const busy = lifecycle === 'refreshing';
@@ -43,12 +45,12 @@ export default function FieldEdgePullIndicator({ edge, refreshing = false, phase
           </svg>
           <Icon key={done ? 'done' : 'refresh'} className="field-edge-pull__icon" size={14} strokeWidth={done ? 2.8 : 2.4} aria-hidden="true" />
         </span>}
-      <span className="field-edge-pull__label" data-when="pull">{top ? '下拉搜索' : '上拉刷新'}</span>
-      <span className="field-edge-pull__label" data-when="armed">{top ? '松手搜索' : '松手立即刷新'}</span>
-      {!top && <span className="field-edge-pull__label" data-when="refreshing">正在同步最新数据…</span>}
-      {!top && <span className="field-edge-pull__label" data-when="done">已刷新</span>}
+      <span className="field-edge-pull__label" data-when="pull">{top ? t('edgePullSearchPull') : t('edgePullRefreshPull')}</span>
+      <span className="field-edge-pull__label" data-when="armed">{top ? t('edgePullSearchArmed') : t('edgePullRefreshArmed')}</span>
+      {!top && <span className="field-edge-pull__label" data-when="refreshing">{t('edgePullRefreshing')}</span>}
+      {!top && <span className="field-edge-pull__label" data-when="done">{t('edgePullDone')}</span>}
     </span>
-    {!top && <span className="field-edge-pull__status" role="status">{busy ? '正在同步最新数据…' : done ? '已刷新' : ''}</span>}
+    {!top && <span className="field-edge-pull__status" role="status">{busy ? t('edgePullRefreshing') : done ? t('edgePullDone') : ''}</span>}
   </div>;
 }
 

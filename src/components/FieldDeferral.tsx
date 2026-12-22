@@ -4,11 +4,14 @@ import { FieldTimeWheel } from './FieldPreferences.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import {
   defaultDeferralTime, deferralDueTime, deferralTimeWindow, fieldTokyoDateTime, fieldTokyoTimestamp, useFieldDeferralDraftTime,
-  deferralKinds, deferralKindLabels, type FieldDeferralKind, type FieldDeferralIcon,
+  deferralKinds, type FieldDeferralKind, type FieldDeferralIcon,
   type DeferralTimeStep, type FieldDeferral as Deferral, type FieldDeferralAudience, type FieldDeferralInput,
   type FieldDeferralOutcome, type FieldDeferralResolution,
 } from '../lib/field-deferrals.ts';
 import { alignFieldClock } from '../lib/field-preferences.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { fieldDeepDeferralKindLongLabels } from '../i18n/field-deep-helpers.ts';
+import { fieldDeepTranslateAudienceLabel } from '../i18n/field-deep-format.ts';
 import './field-deferral.css';
 
 type RecipientOption = { id: string; name: string };
@@ -49,19 +52,21 @@ function ConfirmDeferral({ kind, icon, dual, disabled, busy, expanded, controls,
   kind: FieldDeferralKind; icon: FieldDeferralIcon; dual: boolean; disabled: boolean; busy: boolean;
   expanded: boolean; controls: string; onSave: (audience: FieldDeferralAudience) => void; onChoose: (button: HTMLElement) => void;
 }) {
+  const { locale, t } = useFieldDeepMessages();
+  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
   const gesture = useFieldGesture({ onSingle: () => onSave({ kind: 'self' }), onDouble: () => onSave({ kind: 'all' }),
     onHold: onChoose, disabled });
   const Icon = icon === 'pen' ? PenTool : Clock3;
   return <button type="button" className="field-deferral-confirm" {...gesture} disabled={disabled}
     data-deferral-kind={kind} data-dual={dual || undefined}
-    aria-label={'确认' + deferralKindLabels[kind] + '，单击提醒自己，双击提醒全体，长按或按方向下键选择对象'}
+    aria-label={t('deferralConfirmAria', { kind: kindLabels[kind] })}
     aria-expanded={expanded} aria-controls={expanded ? controls : undefined}
     onContextMenu={event => {
       gesture.onContextMenu?.(event);
       if (!event.defaultPrevented) { event.preventDefault(); onChoose(event.currentTarget); }
     }}
     onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); onChoose(event.currentTarget); } }}>
-    <Icon size={18} /><span>{busy ? '保存中' : dual ? (kind === 'general' ? '一般' : '签名') : '确认'}</span>
+    <Icon size={18} /><span>{busy ? t('deferralSaving') : dual ? (kind === 'general' ? t('deferralShortGeneral') : t('deferralShortSigning')) : t('deferralShortConfirm')}</span>
   </button>;
 }
 
@@ -69,6 +74,8 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   existing: general, outcome: generalOutcome, signingExisting: signing, signingOutcome, dualDeferralEnabled = false,
   initialKind = 'general', icons = { general: 'clock', signing: 'pen' }, members = [], venues = [], compact = false, alreadyCompleted = false, showNote, disabled,
   onSave, onResolve, onCancel }: FieldDeferralProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
   const [selected, setSelected] = useState<FieldDeferralKind>(initialKind);
   const canViewSigning = dualDeferralEnabled || (!compact && Boolean(signing));
   const selectedKind: FieldDeferralKind = canViewSigning ? selected : 'general';
@@ -138,7 +145,7 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       draft.clearTime(draft.time);
       setRecipientsOpen(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '暂时无法确认滞后安排，请重试。');
+      setError(cause instanceof Error ? cause.message : t('deferralSaveError'));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -157,7 +164,7 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       setRecipientsOpen(false);
       if (!dualDeferralEnabled && selectedKind === 'signing') setSelected('general');
     }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法更新签名状态，请重试。'); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('deferralResolveError')); }
     finally { pending.current = false; setBusy(false); }
   }
   function openRecipients(kind: FieldDeferralKind, button: HTMLElement) {
@@ -173,27 +180,30 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   }
   const query = search.trim().normalize('NFKC').replace(/^@/, '').toLowerCase();
   const matches = ({ name }: RecipientOption) => name.normalize('NFKC').toLowerCase().includes(query);
-  const showSelf = '自己'.includes(query);
-  const showAll = '全体成员'.includes(query);
-  const timing = `${(dueDay || day).slice(5).replace('-', '/')}（日本时间）${range ? ` · 当天活动允许 ${displayRangeTime(range.min)}–${displayRangeTime(range.max)}` : ''}${leadMinutes > 0 ? ` · 提前 ${leadMinutes} 分钟提醒` : ''}`;
-  const invalidTime = range ? '请选择允许范围内的时间。' : '请选择有效的时间。';
+  const selfLabel = t('deferralRecipientSelf');
+  const allLabel = t('deferralRecipientAll');
+  const showSelf = selfLabel.toLowerCase().includes(query) || '自己'.includes(query);
+  const showAll = allLabel.toLowerCase().includes(query) || '全体成员'.includes(query);
+  const audienceDisplay = existing?.audienceLabel ? fieldDeepTranslateAudienceLabel(existing.audienceLabel, locale) : undefined;
+  const timing = `${t('deferralTimingJst', { date: (dueDay || day).slice(5).replace('-', '/') })}${range ? t('deferralTimingWindow', { min: displayRangeTime(range.min), max: displayRangeTime(range.max) }) : ''}${leadMinutes > 0 ? t('deferralTimingLead', { minutes: leadMinutes }) : ''}`;
+  const invalidTime = range ? t('deferralInvalidInRange') : t('deferralInvalidTime');
   const compactStatus = error || (!valid ? invalidTime : [
-    draft.time === null ? '滞后' : '待确认',
-    leadMinutes > 0 && `提前 ${leadMinutes} 分钟`,
-    draft.time === null && existing?.audienceLabel,
+    draft.time === null ? t('deferralStatusLabel') : t('deferralStatusPendingConfirm'),
+    leadMinutes > 0 && t('deferralLeadShort', { minutes: leadMinutes }),
+    draft.time === null && audienceDisplay,
   ].filter(Boolean).join(' · '));
 
-  return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} aria-label="滞后时间"
+  return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} aria-label={t('deferralSectionAria')}
     onKeyDown={event => {
       if (recipientsOpen && event.key === 'Escape') { event.stopPropagation(); closeRecipients(); }
     }}>
     {!compact && <div className="field-deferral-heading">
-      <strong><Clock3 size={15} />{existing ? '调整滞后时间' : '设置滞后时间'}</strong>
-      {onCancel && <button className="field-icon-button" type="button" aria-label="收起滞后设置" onClick={onCancel}><X size={17} /></button>}
+      <strong><Clock3 size={15} />{existing ? t('deferralHeadingAdjust') : t('deferralHeadingSet')}</strong>
+      {onCancel && <button className="field-icon-button" type="button" aria-label={t('deferralCollapseAria')} onClick={onCancel}><X size={17} /></button>}
     </div>}
     <div className="field-deferral-clock-row" hidden={compact && recipientsOpen}>
       <fieldset className="field-deferral-wheel" disabled={busy || disabled || isPassiveSigningView}>
-        <legend className="field-deferral-visually-hidden">日本时间</legend>
+        <legend className="field-deferral-visually-hidden">{t('deferralLegendJst')}</legend>
         <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled || isPassiveSigningView} onChange={draft.saveTime} />
       </fieldset>
       <div className="field-deferral-confirm-stack">
@@ -210,49 +220,49 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       role={error ? 'alert' : 'status'} title={compactStatus}>
       {compactStatus}
     </p> : <>
-      {canViewSigning && <div className="field-deferral-resolution" role="group" aria-label="查看滞后安排">
+      {canViewSigning && <div className="field-deferral-resolution" role="group" aria-label={t('deferralViewGroupAria')}>
         {deferralKinds.map(kind => <button type="button" key={kind} aria-pressed={selectedKind === kind} disabled={busy}
-          onClick={() => setSelected(kind)}>{deferralKindLabels[kind]}</button>)}
+          onClick={() => setSelected(kind)}>{kindLabels[kind]}</button>)}
       </div>}
       <p className="field-deferral-help">{timing}</p>
-      {isPassiveSigningView && <p className="field-deferral-help">当前为收到的签名滞后，可在下方直接结案或取消；如需修改签名时间请先开启个人「双滞后模式」。</p>}
-      {effectiveDraftTime !== null && <p className="field-deferral-help">时间已暂存，待确认。</p>}
-      {!isPassiveSigningView && <p className="field-deferral-help">点确认提醒自己，双击提醒全体，长按选对象。</p>}
-      {existing && <p className="field-deferral-help">当前提醒 {existing.audienceLabel}</p>}
+      {isPassiveSigningView && <p className="field-deferral-help">{t('deferralPassiveSigningHint')}</p>}
+      {effectiveDraftTime !== null && <p className="field-deferral-help">{t('deferralDraftStagedHint')}</p>}
+      {!isPassiveSigningView && <p className="field-deferral-help">{t('deferralTapGestureHint')}</p>}
+      {existing && <p className="field-deferral-help">{t('deferralCurrentAudience', { audience: audienceDisplay ?? '' })}</p>}
       {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">{invalidTime}</p>}
       {!existing && outcome && <p className="field-deferral-outcome" role="status">
-        {outcome.resolution === 'signed' ? '已完成并结案' : '已取消返摊安排'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
+        {outcome.resolution === 'signed' ? t('deferralOutcomeSigned') : t('deferralOutcomeCancelled')} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
       </p>}
-      {showNote && <label className="field-deferral-note">滞后备注
+      {showNote && <label className="field-deferral-note">{t('deferralNoteLabel')}
         <textarea maxLength={500} rows={2} value={noteFor(selectedKind)} disabled={busy || disabled || isPassiveSigningView || Boolean(existing && !existing.canEdit)} onChange={event => {
             const value = event.currentTarget.value;
             setDraftNotes(current => ({ ...current, [selectedKind]: value }));
           }}
-          placeholder="记录返摊原因或到摊后要做的事" />
+          placeholder={t('deferralNotePlaceholder')} />
       </label>}
     </>}
-    {recipientsOpen && <div id={recipientsId} className="field-deferral-recipients" role="group" aria-label="提醒对象">
+    {recipientsOpen && <div id={recipientsId} className="field-deferral-recipients" role="group" aria-label={t('deferralRecipientsTitle')}>
       {compact ? <div className="field-deferral-recipient-search">
-        <input ref={searchInputRef} aria-label="搜索成员或场馆" placeholder="搜索成员或场馆" value={search} onChange={event => setSearch(event.target.value)} />
-        <button className="text-button" type="button" onClick={closeRecipients}>返回时间</button>
+        <input ref={searchInputRef} aria-label={t('deferralRecipientsSearch')} placeholder={t('deferralRecipientsSearch')} value={search} onChange={event => setSearch(event.target.value)} />
+        <button className="text-button" type="button" onClick={closeRecipients}>{t('deferralRecipientsBackTime')}</button>
       </div> : <>
-        <header><strong><Bell size={15} />提醒对象</strong><button className="field-icon-button" type="button" aria-label="关闭提醒对象" onClick={closeRecipients}><X size={17} /></button></header>
-        <input ref={searchInputRef} aria-label="搜索成员或场馆" placeholder="搜索成员或场馆" value={search} onChange={event => setSearch(event.target.value)} />
+        <header><strong><Bell size={15} />{t('deferralRecipientsTitle')}</strong><button className="field-icon-button" type="button" aria-label={t('deferralRecipientsCloseAria')} onClick={closeRecipients}><X size={17} /></button></header>
+        <input ref={searchInputRef} aria-label={t('deferralRecipientsSearch')} placeholder={t('deferralRecipientsSearch')} value={search} onChange={event => setSearch(event.target.value)} />
       </>}
       <div className="field-deferral-recipient-list">
-        {showSelf && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'self' })}>自己</button>}
-        {showAll && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'all' })}>全体成员</button>}
+        {showSelf && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'self' })}>{selfLabel}</button>}
+        {showAll && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'all' })}>{allLabel}</button>}
         {members.filter(matches).map(member => <button type="button" key={`member:${member.id}`} disabled={busy || disabled}
           onClick={() => void save({ kind: 'person', userId: member.id })}>@{member.name}</button>)}
         {venues.filter(matches).map(venue => <button type="button" key={`venue:${venue.id}`} disabled={busy || disabled}
-          onClick={() => void save({ kind: 'venue', venueId: venue.id })}>@{venue.name}<small>场馆</small></button>)}
-        {!showSelf && !showAll && !members.some(matches) && !venues.some(matches) && <p role="status">未找到匹配的成员或场馆。</p>}
+          onClick={() => void save({ kind: 'venue', venueId: venue.id })}>@{venue.name}<small>{t('deferralVenueTag')}</small></button>)}
+        {!showSelf && !showAll && !members.some(matches) && !venues.some(matches) && <p role="status">{t('deferralRecipientsEmpty')}</p>}
       </div>
     </div>}
-    {onResolve && existing?.canEdit && !compact && !alreadyCompleted && <p className="field-deferral-help">完成任务并结案会同时标记此摊位完成并记为买全；仅取消返摊会把任务留在普通待办。</p>}
-    {onResolve && existing?.canEdit && <div className="field-deferral-resolution" aria-label="处理滞后安排" role="group">
-      <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>{alreadyCompleted ? '完成返摊并结案' : '完成任务并结案'}</button>
-      <button type="button" className="secondary" aria-label="仅取消返摊提醒" disabled={busy || disabled} onClick={() => void resolve('cancelled')}>仅取消返摊</button>
+    {onResolve && existing?.canEdit && !compact && !alreadyCompleted && <p className="field-deferral-help">{t('deferralResolveHint')}</p>}
+    {onResolve && existing?.canEdit && <div className="field-deferral-resolution" aria-label={t('deferralResolveGroupAria')} role="group">
+      <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>{alreadyCompleted ? t('deferralResolveRevisitDone') : (locale === 'zh-CN' ? '完成任务并结案' : t('deferralResolveTaskDone'))}</button>
+      <button type="button" className="secondary" aria-label={t('deferralResolveCancelAria')} disabled={busy || disabled} onClick={() => void resolve('cancelled')}>{locale === 'zh-CN' ? '仅取消返摊' : t('deferralResolveCancelBtn')}</button>
     </div>}
     {error && (!compact || recipientsOpen) && <p role="alert" className={compact ? 'field-deferral-recipient-error' : 'field-error'} title={error}>{error}</p>}
   </section>;
@@ -273,6 +283,7 @@ function scheduleInput(value: string | null) {
 }
 
 export function FieldEventSchedule({ startsAt, endsAt, canManage, scheduleRevision, onSave }: FieldEventScheduleProps) {
+  const { t } = useFieldDeepMessages();
   const [draft, setDraft] = useState<{ start: string; end: string; revision?: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -287,7 +298,7 @@ export function FieldEventSchedule({ startsAt, endsAt, canManage, scheduleRevisi
     const start = fieldTokyoTimestamp(draft.start.slice(0, 10), draft.start.slice(11));
     const end = fieldTokyoTimestamp(draft.end.slice(0, 10), draft.end.slice(11));
     if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
-      setError('请填写有效的活动开始和结束时间。');
+      setError(t('scheduleInvalidRange'));
       return;
     }
     pending.current = true;
@@ -296,24 +307,24 @@ export function FieldEventSchedule({ startsAt, endsAt, canManage, scheduleRevisi
     try {
       await onSave(new Date(start).toISOString(), new Date(end).toISOString(), draft.revision);
       setDraft(undefined);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '无法保存活动时间，请重试。'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('scheduleSaveError')); }
     finally { pending.current = false; setBusy(false); }
   }
   const start = startsAt && scheduleInput(startsAt).replace('T', ' ');
   const end = endsAt && scheduleInput(endsAt).replace('T', ' ');
   if (!draft || !canManage) return <div className="field-event-schedule" data-no-swipe>
-    <p>{start || end ? `日本时间 ${start || '开始未设'} — ${end || '结束未设'}` : '活动时间未设置。'}</p>
-    {canManage && <button type="button" className="text-button" onClick={edit}>{start && end ? '修改活动时间' : '设置活动时间'}</button>}
+    <p>{start || end ? t('scheduleDisplayRange', { start: start || t('scheduleStartUnset'), end: end || t('scheduleEndUnset') }) : t('scheduleUnset')}</p>
+    {canManage && <button type="button" className="text-button" onClick={edit}>{start && end ? t('scheduleEditBtn') : t('scheduleSetBtn')}</button>}
   </div>;
   return <form className="field-event-schedule" data-no-swipe onSubmit={event => void save(event)}>
     <fieldset disabled={busy}>
-      <legend>活动时间（日本时间）</legend>
-      <label>开始<input type="datetime-local" required step={60} value={draft.start}
+      <legend>{t('scheduleLegend')}</legend>
+      <label>{t('scheduleStartLabel')}<input type="datetime-local" required step={60} value={draft.start}
         onChange={event => setDraft({ ...draft, start: event.target.value })} /></label>
-      <label>结束<input type="datetime-local" required step={60} min={draft.start || undefined} value={draft.end}
+      <label>{t('scheduleEndLabel')}<input type="datetime-local" required step={60} min={draft.start || undefined} value={draft.end}
         onChange={event => setDraft({ ...draft, end: event.target.value })} /></label>
-      <div><button type="submit" className="primary">{busy ? '保存中…' : '保存活动时间'}</button>
-        <button type="button" className="secondary" onClick={() => setDraft(undefined)}>取消</button></div>
+      <div><button type="submit" className="primary">{busy ? t('scheduleSaving') : t('scheduleSaveBtn')}</button>
+        <button type="button" className="secondary" onClick={() => setDraft(undefined)}>{t('scheduleCancelBtn')}</button></div>
     </fieldset>
     {error && <p role="alert" className="field-error">{error}</p>}
   </form>;

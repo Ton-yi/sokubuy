@@ -9,7 +9,6 @@ import {
   FIELD_ROUTE_START_CAPS,
   defaultFieldRouteArrowStyle,
   fieldRouteArrowBounds,
-  fieldRouteArrowColorLabel,
   fieldRouteCollinearCurveSetting,
   fieldRouteCurrentSegmentSetting,
   fieldRouteSkipCloseDistanceUnits,
@@ -27,7 +26,9 @@ import {
   fieldRouteSegmentShapes,
   type FieldRouteBoothPosition,
 } from '../lib/field-route-map.ts';
-import { summarizeRouteArrowStyle } from '../lib/field-settings-presets.ts';
+import { formatFieldRouteArrowSummary, getFieldTranslator } from '../i18n/field.ts';
+import { useFieldDeepMessages, type FieldDeepTranslator } from '../i18n/field-deep.ts';
+import { fieldDeepRouteColorLabel } from '../i18n/field-deep-helpers.ts';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
 import './field-route-arrow-settings.css';
 
@@ -47,8 +48,8 @@ const skipCloseOptions = Array.from(
   (_, index) => fieldRouteArrowBounds.skipCloseDistanceUnits.min + index,
 );
 
-function skipCloseStatus(units: number): string {
-  return units === 0 ? '全部绘制' : `≤ ${units} 格免绘`;
+function skipCloseStatus(units: number, t: FieldDeepTranslator): string {
+  return units === 0 ? t('routeSkipAllDraw') : t('routeSkipWithinUnits', { units });
 }
 
 type StepBounds = { readonly min: number; readonly max: number; readonly step: number };
@@ -69,6 +70,7 @@ function RouteStepControl({ label, value, bounds, presets, defaultValue, unit, o
   /** Optional native control kept for assistive technology and the existing slider contract. */
   children?: ReactNode;
 }) {
+  const { t } = useFieldDeepMessages();
   const titleId = useId();
   const select = (next: number) => {
     const snapped = snapToStep(next, bounds);
@@ -81,20 +83,20 @@ function RouteStepControl({ label, value, bounds, presets, defaultValue, unit, o
     </div>
     <div className="field-route-style-step__controls">
       <button type="button" className="field-route-style-step__nudge"
-        aria-label={`${label}减小 ${bounds.step}${unit}`}
+        aria-label={t('routeStepDecAria', { label, step: bounds.step, unit })}
         disabled={value <= bounds.min} onClick={() => select(value - bounds.step)}>
         <Minus size={15} strokeWidth={2.4} aria-hidden="true" />
       </button>
       <div className="field-route-style-step__presets" data-ui-scene="expressive">
         {presets.map(preset => <button key={preset} type="button" className="field-route-style-step__preset"
           aria-pressed={value === preset}
-          aria-label={`${label} ${preset}${unit}${preset === defaultValue ? '（默认）' : ''}`}
-          title={preset === defaultValue ? '默认值' : undefined}
+          aria-label={t('routeStepPresetAria', { label, preset, unit, suffix: preset === defaultValue ? t('routeStepDefaultSuffix') : '' })}
+          title={preset === defaultValue ? t('routeStepDefaultTitle') : undefined}
           data-default={preset === defaultValue || undefined}
           onClick={() => select(preset)}>{preset}</button>)}
       </div>
       <button type="button" className="field-route-style-step__nudge"
-        aria-label={`${label}增大 ${bounds.step}${unit}`}
+        aria-label={t('routeStepIncAria', { label, step: bounds.step, unit })}
         disabled={value >= bounds.max} onClick={() => select(value + bounds.step)}>
         <Plus size={15} strokeWidth={2.4} aria-hidden="true" />
       </button>
@@ -102,29 +104,6 @@ function RouteStepControl({ label, value, bounds, presets, defaultValue, unit, o
     {children}
   </div>;
 }
-
-const arrowHeadLabels: Record<FieldRouteArrowHead, string> = {
-  standard: '标准',
-  wide: '宽大',
-  none: '无',
-};
-
-const startCapLabels: Record<FieldRouteStartCap, string> = {
-  none: '无',
-  circle: '圆形',
-  square: '方形',
-};
-
-const patternLabels: Record<FieldRouteArrowPattern, string> = {
-  solid: '实线',
-  dashed: '虚线',
-};
-
-const collinearDirectionLabels: Record<FieldRouteCollinearCurveDirection, { label: string; title: string }> = {
-  auto: { label: '自动避让', title: '自动选择障碍较少、离地图边缘较远的一侧' },
-  'up-left': { label: '上／左', title: '统一向一侧（上／左）弯曲' },
-  'down-right': { label: '下／右', title: '统一向另一侧（下／右）弯曲' },
-};
 
 /*
  * Preview geometry: three booths in one row, the route skipping the middle one.
@@ -195,6 +174,7 @@ function PreviewLeg({ shapes, style, opacity, state }: {
 }
 
 export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle }) {
+  const { t } = useFieldDeepMessages();
   const metrics = fieldRouteArrowMetrics(style);
   const { shapes, nextShapes } = useMemo(() => {
     const curve = fieldRouteCollinearCurveSetting(style);
@@ -215,7 +195,7 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
 
   return <div className="field-route-style-preview" aria-hidden="true">
     <span className="field-route-style-preview__badge" data-off={skipCloseUnits === 0 || undefined}>
-      {skipCloseUnits === 0 ? '全绘' : `免绘 ≤${skipCloseUnits} 格`}
+      {skipCloseUnits === 0 ? t('routeSkipBadgeAll') : t('routeSkipBadgeWithin', { units: skipCloseUnits })}
     </span>
     <svg viewBox={`0 ${previewView.y} ${previewCanvas.width} ${previewView.height}`} width={previewCanvas.width}
       height={previewView.height} overflow="visible">
@@ -279,12 +259,14 @@ function EndpointColorRow({
   onChange: (color: string | undefined, continuous?: boolean) => void;
   onCommit?: () => void;
 }) {
+  const { locale, t } = useFieldDeepMessages();
   const [expanded, setExpanded] = useState(false);
   const groupName = useId();
   const stripId = useId();
   const isCustom = value !== undefined && !FIELD_ROUTE_ARROW_COLOR_PRESETS.some(preset => preset.hex === value);
   const isMainColorCustom = !FIELD_ROUTE_ARROW_COLOR_PRESETS.some(preset => preset.hex === mainColor);
   const customInk = isCustom && value ? (isLightHexColor(value) ? '#1a2421' : '#ffffff') : undefined;
+  const followText = t('routeColorFollowLine');
 
   useEffect(() => {
     if (collapsed || !panelOpen) setExpanded(false);
@@ -299,13 +281,13 @@ function EndpointColorRow({
           data-mirror={value === undefined || undefined}
           style={{ backgroundColor: value ?? mainColor }} aria-hidden="true" />
         <span className="field-route-style-color-row__text">
-          {label}：{value ? fieldRouteArrowColorLabel(value) : '跟随线色'}
+          {t('routeColorPairLabel', { label, value: value ? fieldDeepRouteColorLabel(locale, value) : followText })}
         </span>
         <ChevronDown size={13} className="field-route-style-color-row__chevron" aria-hidden="true" />
       </button>
       {value !== undefined && <button type="button" className="text-button field-route-style-color-row__inherit"
-        aria-label={`${label}恢复跟随线色`}
-        onClick={() => onChange(undefined, false)}>跟随线色</button>}
+        aria-label={t('routeColorInheritAria', { label })}
+        onClick={() => onChange(undefined, false)}>{followText}</button>}
     </div>
     <div id={stripId} className="field-route-style-color-row__strip"
       data-expanded={expanded || undefined}
@@ -314,20 +296,23 @@ function EndpointColorRow({
       <div className="field-route-style-color-row__strip-inner">
         <div className="field-route-style-color-row__swatches" role="radiogroup" aria-label={label}>
           <label className="field-route-style-swatch field-route-style-swatch--inherit"
-            title="跟随线色" data-active={value === undefined || undefined}>
-            <input type="radio" name={groupName} aria-label={`${label}：跟随线色`}
+            title={followText} data-active={value === undefined || undefined}>
+            <input type="radio" name={groupName} aria-label={t('routeColorPairLabel', { label, value: followText })}
               checked={value === undefined}
               onChange={() => onChange(undefined, false)} />
             <i aria-hidden="true"><Link2 size={11} /></i>
           </label>
-          {FIELD_ROUTE_ARROW_COLOR_PRESETS.map(preset => <label key={preset.hex} title={preset.label} className="field-route-style-swatch">
-            <input type="radio" name={groupName} aria-label={`${label}：${preset.label}`}
-              checked={value === preset.hex}
-              onChange={() => onChange(preset.hex, false)} />
-            <i style={{ backgroundColor: preset.hex }} aria-hidden="true" />
-          </label>)}
-          <label className="field-route-style-swatch field-route-style-custom-color" title="自定义颜色" data-active={isCustom || undefined}>
-            <input type="color" aria-label={`自定义${label}`} value={value ?? mainColor}
+          {FIELD_ROUTE_ARROW_COLOR_PRESETS.map(preset => {
+            const presetLabel = fieldDeepRouteColorLabel(locale, preset.hex);
+            return <label key={preset.hex} title={presetLabel} className="field-route-style-swatch">
+              <input type="radio" name={groupName} aria-label={t('routeColorPairLabel', { label, value: presetLabel })}
+                checked={value === preset.hex}
+                onChange={() => onChange(preset.hex, false)} />
+              <i style={{ backgroundColor: preset.hex }} aria-hidden="true" />
+            </label>;
+          })}
+          <label className="field-route-style-swatch field-route-style-custom-color" title={t('routeColorCustomTitle')} data-active={isCustom || undefined}>
+            <input type="color" aria-label={t('routeColorCustomAria', { label })} value={value ?? mainColor}
               onChange={event => onChange(event.currentTarget.value.toLowerCase(), true)}
               onBlur={onCommit} />
             <span style={{ backgroundColor: isCustom ? value : undefined, color: customInk }} aria-hidden="true">
@@ -336,10 +321,10 @@ function EndpointColorRow({
           </label>
         </div>
         {value === undefined && isMainColorCustom && <button type="button" className="text-button field-route-style-color-row__pin"
-          aria-label={`${label}固定当前线色`}
+          aria-label={t('routeColorPinAria', { label })}
           onClick={() => onChange(mainColor, false)}>
           <i className="field-route-style-color-row__pin-dot" style={{ backgroundColor: mainColor }} aria-hidden="true" />
-          固定当前线色（{fieldRouteArrowColorLabel(mainColor)}）
+          {t('routeColorPinText', { color: fieldDeepRouteColorLabel(locale, mainColor) })}
         </button>}
       </div>
     </div>
@@ -353,6 +338,15 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
   compact?: boolean;
   panelOpen?: boolean;
 }) {
+  const { locale, t } = useFieldDeepMessages();
+  const arrowHeadLabels: Record<FieldRouteArrowHead, string> = { standard: t('routeHeadStandard'), wide: t('routeHeadWide'), none: t('routeHeadNone') };
+  const startCapLabels: Record<FieldRouteStartCap, string> = { none: t('routeCapNone'), circle: t('routeCapCircle'), square: t('routeCapSquare') };
+  const patternLabels: Record<FieldRouteArrowPattern, string> = { solid: t('routePatternSolid'), dashed: t('routePatternDashed') };
+  const collinearDirectionLabels: Record<FieldRouteCollinearCurveDirection, { label: string; title: string }> = {
+    auto: { label: t('routeCollinearAuto'), title: t('routeCollinearAutoTitle') },
+    'up-left': { label: t('routeCollinearUpLeft'), title: t('routeCollinearUpLeftTitle') },
+    'down-right': { label: t('routeCollinearDownRight'), title: t('routeCollinearDownRightTitle') },
+  };
   const colorGroup = useId();
   const arrowHeadTitleId = useId();
   const startCapTitleId = useId();
@@ -369,7 +363,7 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
   const currentSegmentCollapsed = !currentSegment.highlight;
   const collinear = fieldRouteCollinearCurveSetting(value);
   const collinearStraight = collinear.amount === 0;
-  const collinearAmountText = collinearStraight ? '0%（直线）' : `${collinear.amount}%`;
+  const collinearAmountText = collinearStraight ? t('routeCollinearStraightText') : `${collinear.amount}%`;
   const isCustomColor = !FIELD_ROUTE_ARROW_COLOR_PRESETS.some(preset => preset.hex === value.color);
   const customInk = isCustomColor ? (isLightHexColor(value.color) ? '#1a2421' : '#ffffff') : undefined;
   const arrowHeadCollapsed = value.arrowHead === 'none';
@@ -377,16 +371,19 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
 
   return <div className={`field-route-style-editor${compact ? ' is-compact' : ''}`}>
     <fieldset className="field-route-style-colors">
-      <legend>路线颜色 · {fieldRouteArrowColorLabel(value.color)}</legend>
+      <legend>{t('routeColorLegend', { color: fieldDeepRouteColorLabel(locale, value.color) })}</legend>
       <div className="field-route-style-swatches">
-        {FIELD_ROUTE_ARROW_COLOR_PRESETS.map(preset => <label key={preset.hex} title={preset.label} className="field-route-style-swatch">
-          <input type="radio" name={colorGroup} aria-label={preset.label}
-            checked={value.color === preset.hex}
-            onChange={() => onChange({ color: preset.hex }, false)} />
-          <i style={{ backgroundColor: preset.hex }} aria-hidden="true" />
-        </label>)}
-        <label className="field-route-style-swatch field-route-style-custom-color" title="自定义颜色" data-active={isCustomColor || undefined}>
-          <input type="color" aria-label="自定义路线颜色" value={value.color}
+        {FIELD_ROUTE_ARROW_COLOR_PRESETS.map(preset => {
+          const presetLabel = fieldDeepRouteColorLabel(locale, preset.hex);
+          return <label key={preset.hex} title={presetLabel} className="field-route-style-swatch">
+            <input type="radio" name={colorGroup} aria-label={presetLabel}
+              checked={value.color === preset.hex}
+              onChange={() => onChange({ color: preset.hex }, false)} />
+            <i style={{ backgroundColor: preset.hex }} aria-hidden="true" />
+          </label>;
+        })}
+        <label className="field-route-style-swatch field-route-style-custom-color" title={t('routeColorCustomTitle')} data-active={isCustomColor || undefined}>
+          <input type="color" aria-label={t('routeColorCustomRouteAria')} value={value.color}
             onChange={event => onChange({ color: event.currentTarget.value.toLowerCase() }, true)}
             onBlur={onCommit} />
           <span style={{ backgroundColor: isCustomColor ? value.color : undefined, color: customInk }} aria-hidden="true">
@@ -398,8 +395,8 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
 
     <div className="field-route-style-segmented">
       <div className="field-route-style-segment">
-        <span className="field-route-style-label">线型</span>
-        <SegmentedControl<FieldRouteArrowPattern> aria-label="线型" value={value.pattern}
+        <span className="field-route-style-label">{t('routePatternLabel')}</span>
+        <SegmentedControl<FieldRouteArrowPattern> aria-label={t('routePatternLabel')} value={value.pattern}
           onValueChange={pattern => onChange({ pattern }, false)} fullWidth size="sm" scene="expressive">
           {FIELD_ROUTE_ARROW_PATTERNS.map(option =>
             <SegmentedControlItem key={option} value={option}>{patternLabels[option]}</SegmentedControlItem>)}
@@ -408,19 +405,19 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
 
       <div className="field-route-style-group" data-group="line" role="group" aria-labelledby={lineTitleId}>
         <div className="field-route-style-group__head">
-          <span id={lineTitleId} className="field-route-style-label">线条</span>
+          <span id={lineTitleId} className="field-route-style-label">{t('routeLineGroupLabel')}</span>
           <span className="field-route-style-group__status">{value.width} px · {value.opacity}%</span>
         </div>
         <div className="field-route-style-group__body field-route-style-group__body--stack">
-          <RouteStepControl label="粗细" unit=" px" value={value.width}
+          <RouteStepControl label={t('routeWidthLabel')} unit=" px" value={value.width}
             bounds={fieldRouteArrowBounds.width} presets={stepPresets.width}
             defaultValue={defaultFieldRouteArrowStyle.width}
             onSelect={width => onChange({ width }, false)} />
           <label className="field-route-style-slider-row">
-            <span>透明度</span>
+            <span>{t('routeOpacityLabel')}</span>
             <output aria-hidden="true">{value.opacity}%</output>
             <input type="range" {...fieldRouteArrowBounds.opacity} value={value.opacity}
-              aria-label="透明度" aria-valuetext={`${value.opacity}%`}
+              aria-label={t('routeOpacityLabel')} aria-valuetext={`${value.opacity}%`}
               onChange={event => onChange({ opacity: event.currentTarget.valueAsNumber }, true)}
               onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
           </label>
@@ -429,15 +426,15 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
 
       <div className="field-route-style-group" data-group="arrow-head" role="group" aria-labelledby={arrowHeadTitleId}>
         <div className="field-route-style-group__head">
-          <span id={arrowHeadTitleId} className="field-route-style-label">箭头顶点</span>
+          <span id={arrowHeadTitleId} className="field-route-style-label">{t('routeArrowHeadLabel')}</span>
           <span className="field-route-style-group__status"
             data-independent={(!arrowHeadCollapsed && Boolean(value.arrowHeadColor)) ? 'true' : undefined}>
-            {arrowHeadCollapsed ? '关闭'
-              : `${arrowHeadLabels[value.arrowHead]} · ${value.arrowHeadColor ? fieldRouteArrowColorLabel(value.arrowHeadColor) : '跟随线色'}`}
+            {arrowHeadCollapsed ? t('routeStateOff')
+              : `${arrowHeadLabels[value.arrowHead]} · ${value.arrowHeadColor ? fieldDeepRouteColorLabel(locale, value.arrowHeadColor) : t('routeColorFollowLine')}`}
           </span>
         </div>
         <div className="field-route-style-group__body">
-          <SegmentedControl<FieldRouteArrowHead> aria-label="箭头顶点" value={value.arrowHead}
+          <SegmentedControl<FieldRouteArrowHead> aria-label={t('routeArrowHeadLabel')} value={value.arrowHead}
             onValueChange={arrowHead => onChange({ arrowHead }, false)} fullWidth size="sm" scene="expressive">
             {FIELD_ROUTE_ARROW_HEADS.map(option =>
               <SegmentedControlItem key={option} value={option}>{arrowHeadLabels[option]}</SegmentedControlItem>)}
@@ -449,7 +446,7 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
             <div className="field-route-style-conditional__inner">
               <div className="field-route-style-conditional__body">
                 <EndpointColorRow
-                  label="终点颜色"
+                  label={t('routeEndColorLabel')}
                   value={value.arrowHeadColor}
                   mainColor={value.color}
                   collapsed={arrowHeadCollapsed}
@@ -465,15 +462,15 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
 
       <div className="field-route-style-group" data-group="start-cap" role="group" aria-labelledby={startCapTitleId}>
         <div className="field-route-style-group__head">
-          <span id={startCapTitleId} className="field-route-style-label">起点样式</span>
+          <span id={startCapTitleId} className="field-route-style-label">{t('routeStartCapLabel')}</span>
           <span className="field-route-style-group__status"
             data-independent={(!startCapCollapsed && Boolean(value.startCapColor)) ? 'true' : undefined}>
-            {startCapCollapsed ? '关闭'
-              : `${startCapLabels[value.startCap]} · ${value.startCapSize} px${value.startCapColor ? ` · ${fieldRouteArrowColorLabel(value.startCapColor)}` : ''}`}
+            {startCapCollapsed ? t('routeStateOff')
+              : `${startCapLabels[value.startCap]} · ${value.startCapSize} px${value.startCapColor ? ` · ${fieldDeepRouteColorLabel(locale, value.startCapColor)}` : ''}`}
           </span>
         </div>
         <div className="field-route-style-group__body">
-          <SegmentedControl<FieldRouteStartCap> aria-label="起点样式" value={value.startCap}
+          <SegmentedControl<FieldRouteStartCap> aria-label={t('routeStartCapLabel')} value={value.startCap}
             onValueChange={startCap => onChange({ startCap }, false)} fullWidth size="sm" scene="expressive">
             {FIELD_ROUTE_START_CAPS.map(option =>
               <SegmentedControlItem key={option} value={option}>{startCapLabels[option]}</SegmentedControlItem>)}
@@ -484,19 +481,19 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
             inert={startCapCollapsed}>
             <div className="field-route-style-conditional__inner">
               <div className="field-route-style-conditional__body">
-                <RouteStepControl label="起点大小" unit=" px" value={value.startCapSize}
+                <RouteStepControl label={t('routeStartCapSizeLabel')} unit=" px" value={value.startCapSize}
                   bounds={fieldRouteArrowBounds.startCapSize} presets={stepPresets.startCapSize}
                   defaultValue={defaultFieldRouteArrowStyle.startCapSize}
                   onSelect={startCapSize => onChange({ startCapSize }, false)}>
                   {/* Visually hidden native slider: keeps arrow-key adjustment for assistive technology. */}
                   <input type="range" className="field-route-style-step__native"
                     {...fieldRouteArrowBounds.startCapSize} value={value.startCapSize}
-                    aria-label="起点大小" aria-valuetext={`${value.startCapSize} px`}
+                    aria-label={t('routeStartCapSizeLabel')} aria-valuetext={`${value.startCapSize} px`}
                     onChange={event => onChange({ startCapSize: event.currentTarget.valueAsNumber }, true)}
                     onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
                 </RouteStepControl>
                 <EndpointColorRow
-                  label="起点颜色"
+                  label={t('routeStartColorLabel')}
                   value={value.startCapColor}
                   mainColor={value.color}
                   collapsed={startCapCollapsed}
@@ -512,15 +509,15 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
 
       <div className="field-route-style-group" data-group="offsets" role="group" aria-labelledby={offsetTitleId}>
         <div className="field-route-style-group__head">
-          <span id={offsetTitleId} className="field-route-style-label">离摊位距离</span>
-          <span className="field-route-style-group__status">起 {value.startOffset} · 终 {value.endOffset} px</span>
+          <span id={offsetTitleId} className="field-route-style-label">{t('routeOffsetGroupLabel')}</span>
+          <span className="field-route-style-group__status">{t('routeOffsetStatus', { start: value.startOffset, end: value.endOffset })}</span>
         </div>
         <div className="field-route-style-group__body field-route-style-group__body--stack">
-          <RouteStepControl label="起点离摊位" unit=" px" value={value.startOffset}
+          <RouteStepControl label={t('routeStartOffsetLabel')} unit=" px" value={value.startOffset}
             bounds={fieldRouteArrowBounds.startOffset} presets={stepPresets.startOffset}
             defaultValue={defaultFieldRouteArrowStyle.startOffset}
             onSelect={startOffset => onChange({ startOffset }, false)} />
-          <RouteStepControl label="终点离摊位" unit=" px" value={value.endOffset}
+          <RouteStepControl label={t('routeEndOffsetLabel')} unit=" px" value={value.endOffset}
             bounds={fieldRouteArrowBounds.endOffset} presets={stepPresets.endOffset}
             defaultValue={defaultFieldRouteArrowStyle.endOffset}
             onSelect={endOffset => onChange({ endOffset }, false)} />
@@ -530,13 +527,13 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
       <div className="field-route-style-group" data-group="collinear-curve" role="group"
         aria-labelledby={collinearTitleId} aria-describedby={collinearHintId}>
         <div className="field-route-style-group__head">
-          <span id={collinearTitleId} className="field-route-style-label">共线绕行</span>
+          <span id={collinearTitleId} className="field-route-style-label">{t('routeCollinearGroupLabel')}</span>
           <span className="field-route-style-group__status" data-straight={collinearStraight || undefined}>
-            {collinearStraight ? '直线' : `${collinearDirectionLabels[collinear.direction].label} · ${collinear.amount}%`}
+            {collinearStraight ? t('routeCollinearStraightShort') : `${collinearDirectionLabels[collinear.direction].label} · ${collinear.amount}%`}
           </span>
         </div>
         <div className="field-route-style-group__body field-route-style-collinear">
-          <SegmentedControl<FieldRouteCollinearCurveDirection> aria-label="共线弯曲方向" value={collinear.direction}
+          <SegmentedControl<FieldRouteCollinearCurveDirection> aria-label={t('routeCollinearDirAria')} value={collinear.direction}
             onValueChange={collinearCurveDirection => onChange({ collinearCurveDirection }, false)}
             fullWidth size="sm" scene="expressive">
             {FIELD_ROUTE_COLLINEAR_CURVE_DIRECTIONS.map(option =>
@@ -545,15 +542,15 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
               </SegmentedControlItem>)}
           </SegmentedControl>
           <label className="field-route-style-slider-row" data-straight={collinearStraight || undefined}>
-            <span>共线弯曲曲度</span>
+            <span>{t('routeCollinearAmountLabel')}</span>
             <output aria-hidden="true">{collinearAmountText}</output>
             <input type="range" {...fieldRouteArrowBounds.collinearCurveAmount} value={collinear.amount}
-              aria-label="共线弯曲曲度" aria-valuetext={collinearAmountText}
+              aria-label={t('routeCollinearAmountLabel')} aria-valuetext={collinearAmountText}
               onChange={event => onChange({ collinearCurveAmount: event.currentTarget.valueAsNumber }, true)}
               onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
           </label>
           <p id={collinearHintId} className="field-route-style-hint">
-            仅在起终点同行／同列且中间隔着其他摊位时弯曲绕开；0% 保持直线。
+            {t('routeCollinearHint')}
           </p>
         </div>
       </div>
@@ -561,17 +558,17 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
       <div className="field-route-style-group" data-group="current-segment" role="group"
         aria-labelledby={currentSegmentTitleId} aria-describedby={currentSegmentHintId}>
         <div className="field-route-style-group__head">
-          <span id={currentSegmentTitleId} className="field-route-style-label">当前前往路段高亮</span>
+          <span id={currentSegmentTitleId} className="field-route-style-label">{t('routeCurrentSegLabel')}</span>
           <span className="field-route-style-group__status">
-            {currentSegment.highlight ? `开启 · ${currentSegment.opacity}%` : '关闭'}
+            {currentSegment.highlight ? t('routeCurrentSegOnStatus', { opacity: currentSegment.opacity }) : t('routeStateOff')}
           </span>
         </div>
         <div className="field-route-style-group__body">
-          <SegmentedControl<'on' | 'off'> aria-label="当前前往路段高亮" value={currentSegment.highlight ? 'on' : 'off'}
+          <SegmentedControl<'on' | 'off'> aria-label={t('routeCurrentSegLabel')} value={currentSegment.highlight ? 'on' : 'off'}
             onValueChange={next => onChange({ highlightCurrentSegment: next === 'on' }, false)}
             fullWidth size="sm" scene="expressive">
-            <SegmentedControlItem value="on">开启</SegmentedControlItem>
-            <SegmentedControlItem value="off">关闭</SegmentedControlItem>
+            <SegmentedControlItem value="on">{t('routeStateOn')}</SegmentedControlItem>
+            <SegmentedControlItem value="off">{t('routeStateOff')}</SegmentedControlItem>
           </SegmentedControl>
           <div className="field-route-style-conditional"
             data-collapsed={currentSegmentCollapsed || undefined}
@@ -580,10 +577,10 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
             <div className="field-route-style-conditional__inner">
               <div className="field-route-style-conditional__body">
                 <label className="field-route-style-slider-row">
-                  <span>当前路段不透明度</span>
+                  <span>{t('routeCurrentSegOpacityLabel')}</span>
                   <output aria-hidden="true">{currentSegment.opacity}%</output>
                   <input type="range" {...fieldRouteArrowBounds.currentSegmentOpacity} value={currentSegment.opacity}
-                    aria-label="当前路段不透明度" aria-valuetext={`${currentSegment.opacity}%`}
+                    aria-label={t('routeCurrentSegOpacityLabel')} aria-valuetext={`${currentSegment.opacity}%`}
                     onChange={event => onChange({ currentSegmentOpacity: event.currentTarget.valueAsNumber }, true)}
                     onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
                 </label>
@@ -591,7 +588,7 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
             </div>
           </div>
           <p id={currentSegmentHintId} className="field-route-style-hint">
-            切换路线时高亮「当前摊 → 下一摊」路段，其余路段相对降调。
+            {t('routeCurrentSegHint')}
           </p>
         </div>
       </div>
@@ -599,27 +596,27 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
       <div className="field-route-style-group" data-group="skip-close" role="group"
         aria-labelledby={skipCloseTitleId} aria-describedby={skipCloseHintId}>
         <div className="field-route-style-group__head">
-          <span id={skipCloseTitleId} className="field-route-style-label">邻近免绘距离</span>
+          <span id={skipCloseTitleId} className="field-route-style-label">{t('routeSkipCloseLabel')}</span>
           <span className="field-route-style-group__status">
-            {skipCloseStatus(skipCloseUnits)}
+            {skipCloseStatus(skipCloseUnits, t)}
           </span>
         </div>
         <div className="field-route-style-group__body field-route-style-group__body--stack">
-          <SegmentedControl<string> aria-label="邻近免绘距离" value={String(skipCloseUnits)}
+          <SegmentedControl<string> aria-label={t('routeSkipCloseLabel')} value={String(skipCloseUnits)}
             onValueChange={next => onChange({
               skipCloseDistanceUnits: snapToStep(Number(next), fieldRouteArrowBounds.skipCloseDistanceUnits),
             }, false)}
             fullWidth size="md" scene="expressive" className="field-route-style-skip-scale">
             {skipCloseOptions.map(units => <SegmentedControlItem key={units} value={String(units)}
               className="field-route-style-skip-scale__item"
-              aria-label={units === 0 ? '全部绘制' : `${units} 格内免绘`}
-              title={`${skipCloseStatus(units)}${units === DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS ? '（默认）' : ''}`}
+              aria-label={units === 0 ? t('routeSkipAllDraw') : t('routeSkipCloseItemAria', { units })}
+              title={`${skipCloseStatus(units, t)}${units === DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS ? t('routeStepDefaultSuffix') : ''}`}
               data-default={units === DEFAULT_FIELD_ROUTE_SKIP_CLOSE_DISTANCE_UNITS || undefined}>
-              {units === 0 ? '全绘' : units}
+              {units === 0 ? t('routeSkipBadgeAll') : units}
             </SegmentedControlItem>)}
           </SegmentedControl>
           <p id={skipCloseHintId} className="field-route-style-hint">
-            相邻站距不超过所选摊位格数时不额外绘制短箭头，站点高亮与跳转不受影响。
+            {t('routeSkipCloseHint')}
           </p>
         </div>
       </div>
@@ -678,6 +675,7 @@ export default function FieldRouteArrowSettings({
   onCommit,
   onResetOverride,
 }: FieldRouteArrowSettingsProps) {
+  const { locale, t } = useFieldDeepMessages();
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const onOpenChangeRef = useRef(onOpenChange);
@@ -706,7 +704,7 @@ export default function FieldRouteArrowSettings({
       <Route size={17} aria-hidden="true" />
       <div>
         <strong>{routeName}</strong>
-        {progress && <span role="status">{practice ? '演练 · ' : ''}{progress}</span>}
+        {progress && <span role="status">{practice ? t('routePracticePrefix') : ''}{progress}</span>}
       </div>
     </div>;
   }
@@ -725,18 +723,18 @@ export default function FieldRouteArrowSettings({
       trigger.current?.focus({ preventScroll: true });
     }}>
     <button ref={trigger} type="button" className="live-field-route-map-title"
-      title={isRunMode ? `${routeName} · 点击切换个人样式或编辑路线` : `${routeName} · 点击调整当前路线样式`}
+      title={isRunMode ? t('routeRunTitleHint', { name: routeName }) : t('routeDraftTitleHint', { name: routeName })}
       aria-expanded={expanded} aria-controls={panelId}
       onClick={() => onOpenChange(!expanded)}>
       <Route size={17} aria-hidden="true" />
       <div>
-        <strong>{isDraftMode ? `草稿 · ${routeName}` : routeName}</strong>
-        {progress ? <span role="status">{practice ? '演练 · ' : ''}{progress}</span>
-          : isDraftMode && <span role="status">草稿预览 · 保存路线后生效</span>}
+        <strong>{isDraftMode ? t('routeDraftPrefix', { name: routeName }) : routeName}</strong>
+        {progress ? <span role="status">{practice ? t('routePracticePrefix') : ''}{progress}</span>
+          : isDraftMode && <span role="status">{t('routeDraftPreviewStatus')}</span>}
       </div>
       <span className="live-field-route-map-title__indicator" aria-hidden="true">
         {isRunMode && <small className="live-field-route-map-title__vis" data-visibility={visibility}>
-          {visibility === 'private' ? '私人' : '共享'}
+          {visibility === 'private' ? t('routeVisPrivateShort') : t('routeVisSharedShort')}
         </small>}
         <i className="live-field-route-map-title__swatch" style={{ backgroundColor: value.color }} />
         <ChevronDown size={15} className="live-field-route-map-title__chevron" />
@@ -746,27 +744,27 @@ export default function FieldRouteArrowSettings({
       aria-hidden={!expanded || undefined} inert={!expanded}>
       <div className="field-route-arrow-settings__collapse-inner">
         {isRunMode ? (
-          <div className="field-route-arrow-settings__fields" role="region" aria-label="当前路线显示设置">
+          <div className="field-route-arrow-settings__fields" role="region" aria-label={t('routeRunSettingsAria')}>
             <div className="field-route-arrow-settings__panel-head">
               <div className="field-route-arrow-settings__panel-title">
-                <strong>路线显示设置</strong>
+                <strong>{t('routeRunSettingsTitle')}</strong>
                 <span className="field-route-arrow-settings__badge" data-customized={usePersonalStyle || undefined}>
-                  {usePersonalStyle ? '个人预设' : '路线样式'}
+                  {usePersonalStyle ? t('routeBadgePersonal') : t('routeBadgeRouteStyle')}
                 </span>
               </div>
               <span className="field-route-arrow-settings__vis-pill" data-visibility={visibility}>
-                {visibility === 'private' ? '仅自己可见' : '团队共享'}
+                {visibility === 'private' ? t('routeVisPrivateFull') : t('routeVisSharedFull')}
               </span>
             </div>
             {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
             <FieldRouteArrowPreview style={value} />
-            <p className="field-route-arrow-settings__summary">{summarizeRouteArrowStyle(value)}</p>
+            <p className="field-route-arrow-settings__summary">{formatFieldRouteArrowSummary(value, locale, getFieldTranslator(locale))}</p>
             <label className="field-route-arrow-settings__personal-toggle">
               <span>
-                <strong>使用个人路线设置</strong>
-                <small>仅影响自己画面，不改动共享路线样式</small>
+                <strong>{t('routeUsePersonalTitle')}</strong>
+                <small>{t('routeUsePersonalDescRun')}</small>
               </span>
-              <input type="checkbox" role="switch" aria-label="使用个人路线设置"
+              <input type="checkbox" role="switch" aria-label={t('routeUsePersonalTitle')}
                 checked={usePersonalStyle} disabled={toggleDisabled}
                 onChange={event => onTogglePersonalStyle?.(event.currentTarget.checked)} />
             </label>
@@ -774,56 +772,56 @@ export default function FieldRouteArrowSettings({
               {onEditRoute && <button type="button" className="secondary" onClick={() => {
                 onOpenChange(false);
                 onEditRoute();
-              }}><Pencil size={14} aria-hidden="true" />编辑路线</button>}
+              }}><Pencil size={14} aria-hidden="true" />{t('routeEditBtn')}</button>}
               {onOpenPersonalSettings && <button type="button" className="text-button" onClick={() => {
                 onOpenChange(false);
                 onOpenPersonalSettings();
-              }}><SlidersHorizontal size={14} aria-hidden="true" />个人默认样式</button>}
+              }}><SlidersHorizontal size={14} aria-hidden="true" />{t('routePersonalDefaultBtn')}</button>}
             </div>}
           </div>
         ) : isDraftMode ? (
-          <div className="field-route-arrow-settings__fields" role="region" aria-label="草稿路线样式">
+          <div className="field-route-arrow-settings__fields" role="region" aria-label={t('routeDraftStyleTitle')}>
             <div className="field-route-arrow-settings__panel-head">
               <div className="field-route-arrow-settings__panel-title">
-                <strong>草稿路线样式</strong>
-                <span className="field-route-arrow-settings__badge">保存后生效</span>
+                <strong>{t('routeDraftStyleTitle')}</strong>
+                <span className="field-route-arrow-settings__badge">{t('routeSavedToApplyBadge')}</span>
               </div>
               {onLoadPersonalDefault && <button type="button" className="text-button field-route-arrow-settings__reset"
-                title="载入我的个人预设" aria-label="载入我的个人预设"
+                title={t('routeLoadPersonalTitle')} aria-label={t('routeLoadPersonalTitle')}
                 disabled={matchesPersonalDefault} onClick={onLoadPersonalDefault}>
-                <RotateCcw size={13} aria-hidden="true" />载入个人预设
+                <RotateCcw size={13} aria-hidden="true" />{t('routeLoadPersonalShort')}
               </button>}
             </div>
             <FieldRouteStylePreviewSticky style={draftIntrinsicStyle ?? value} />
             {onTogglePersonalStyle && <label className="field-route-arrow-settings__personal-toggle">
               <span>
-                <strong>使用个人路线设置</strong>
-                <small>仅影响自己显示，默认关闭</small>
+                <strong>{t('routeUsePersonalTitle')}</strong>
+                <small>{t('routeUsePersonalDescDraft')}</small>
               </span>
-              <input type="checkbox" role="switch" aria-label="使用个人路线设置"
+              <input type="checkbox" role="switch" aria-label={t('routeUsePersonalTitle')}
                 checked={usePersonalStyle} disabled={toggleDisabled}
                 onChange={event => onTogglePersonalStyle(event.currentTarget.checked)} />
             </label>}
             {usePersonalStyle && <p className="field-route-arrow-settings__notice" role="status">
-              当前预览正显示你的个人默认样式；下方编辑的是这条路线的固有样式。
+              {t('routeDraftPersonalNotice')}
             </p>}
             {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
             {onPatch && <FieldRouteArrowStyleEditor value={draftIntrinsicStyle ?? value}
               onChange={onPatch} onCommit={onCommit} compact panelOpen={expanded} />}
           </div>
         ) : (
-          <div className="field-route-arrow-settings__fields" role="region" aria-label="当前路线样式">
+          <div className="field-route-arrow-settings__fields" role="region" aria-label={t('routeCurrentStyleTitle')}>
             <div className="field-route-arrow-settings__panel-head">
               <div className="field-route-arrow-settings__panel-title">
-                <strong>当前路线样式</strong>
+                <strong>{t('routeCurrentStyleTitle')}</strong>
                 <span className="field-route-arrow-settings__badge" data-customized={hasOverride || undefined}>
-                  {hasOverride ? '已自定义' : '跟随默认'}
+                  {hasOverride ? t('routeCustomizedBadge') : t('routeFollowDefaultBadge')}
                 </span>
               </div>
               <button type="button" className="text-button field-route-arrow-settings__reset"
-                title="恢复跟随个人默认" aria-label="恢复跟随个人默认"
+                title={t('routeRestorePersonalTitle')} aria-label={t('routeRestorePersonalTitle')}
                 disabled={!hasOverride} onClick={onResetOverride}>
-                <RotateCcw size={13} aria-hidden="true" />恢复默认
+                <RotateCcw size={13} aria-hidden="true" />{t('routeRestoreDefaultBtn')}
               </button>
             </div>
             <FieldRouteStylePreviewSticky style={value} />

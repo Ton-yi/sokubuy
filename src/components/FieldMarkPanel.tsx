@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { normalizeFieldChatBoothCode } from '../lib/field-chat-booths.ts';
 import type { FieldMarkCommand } from '../lib/field-mark-commands.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-mark-panel.css';
 
 export type FieldMarkHallOption = { id: string; name: string; venueName?: string };
@@ -70,14 +71,16 @@ function FieldMarkAction({ target, label, onMark, busy, command, description }: 
 export function FieldMarkCommandPreview({ command, boothCode, hallLabel }: {
   command: FieldMarkCommand; boothCode?: string; hallLabel?: string;
 }) {
+  const { t } = useFieldDeepMessages();
   const previewPrefix = boothCode ? `@@${boothCode} ` : hallLabel ? `@${hallLabel} ` : '';
-  return <div className="field-mark-command-preview" role="status" aria-live="polite" aria-label="快捷指令预览">
-    <small>发送草稿预览</small>
+  return <div className="field-mark-command-preview" role="status" aria-live="polite" aria-label={t('markPreviewAria')}>
+    <small>{t('markPreviewHeading')}</small>
     <p>{previewPrefix + command.template}</p>
   </div>;
 }
 
 export default function FieldMarkPanel({ halls, booths, initialHallId, initialBoothId, commands, busy, error, onMark }: Props) {
+  const { t } = useFieldDeepMessages();
   const id = useId();
   const boothInput = useRef<HTMLInputElement>(null);
   const [hallChoice, setHallChoice] = useState<string>();
@@ -142,17 +145,17 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
     if (activeIndex >= 0) boothInput.current?.ownerDocument.getElementById(`${id}-option-${activeIndex}`)?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, id]);
 
-  return <div className="field-mark-panel" aria-label="标记展厅或摊位" role="group" aria-busy={busy || undefined} data-field-park-nav="" data-no-swipe>
+  return <div className="field-mark-panel" aria-label={t('markPanelAria')} role="group" aria-busy={busy || undefined} data-field-park-nav="" data-no-swipe>
     <div className="field-mark-row">
-      <select aria-label="展厅" disabled={busy || !hallId} value={hallId ?? ''} onChange={event => {
+      <select aria-label={t('markHallSelectAria')} disabled={busy || !hallId} value={hallId ?? ''} onChange={event => {
         setHallChoice(event.target.value);
         setBoothChoice(undefined);
         closeMenu();
       }}>
-        {!hallId && <option value="">暂无展厅</option>}
+        {!hallId && <option value="">{t('markNoHallOption')}</option>}
         {halls.map(hall => <option key={hall.id} value={hall.id}>{hall.name}</option>)}
       </select>
-      <FieldMarkAction target={hallId ? { kind: 'hall', hallId } : undefined} label="标记展厅" onMark={onMark}
+      <FieldMarkAction target={hallId ? { kind: 'hall', hallId } : undefined} label={t('markHallBtn')} onMark={onMark}
         busy={busy || commandUnavailable} command={command} description={`${id}-hint`} />
     </div>
     <div className="field-mark-row">
@@ -160,13 +163,13 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
         if (!event.currentTarget.contains(event.relatedTarget)) closeMenu();
       }}>
         <div className="field-mark-combobox">
-          <input ref={boothInput} type="text" role="combobox" aria-label="摊位格子号" aria-autocomplete="list"
+          <input ref={boothInput} type="text" role="combobox" aria-label={t('markBoothInputLabel')} aria-autocomplete="list"
             aria-expanded={Boolean(menu)} aria-controls={`${id}-options`} aria-activedescendant={activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined}
             autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="done" maxLength={81}
-            disabled={busy || !hallId} placeholder="摊位格子号" value={query} onKeyDown={onBoothKey}
+            disabled={busy || !hallId} placeholder={t('markBoothInputLabel')} value={query} onKeyDown={onBoothKey}
             onClick={() => { if (!menu) setMenu('all'); }}
             onChange={event => { setBoothChoice({ query: event.target.value }); setActiveOption(undefined); setMenu('filtered'); }} />
-          <button type="button" aria-label={menu ? '收起摊位列表' : '展开摊位列表'} aria-expanded={Boolean(menu)}
+          <button type="button" aria-label={menu ? t('markCollapseBoothsAria') : t('markExpandBoothsAria')} aria-expanded={Boolean(menu)}
             aria-controls={`${id}-options`} tabIndex={-1} disabled={busy || !hallId}
             onMouseDown={event => event.preventDefault()} onClick={() => {
               if (menu) { closeMenu(); return; }
@@ -174,7 +177,7 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
               setMenu('all');
             }}><ChevronDown size={17} aria-hidden="true" /></button>
         </div>
-        <ul id={`${id}-options`} className="field-mark-booth-options" role="listbox" aria-label="摊位" hidden={!menu}>
+        <ul id={`${id}-options`} className="field-mark-booth-options" role="listbox" aria-label={t('markBoothListAria')} hidden={!menu}>
           {menu && matches.map((booth, index) => <li id={`${id}-option-${index}`} key={booth.id} role="option"
             aria-selected={selectedBooth?.id === booth.id} data-active={activeIndex === index || undefined}
             onMouseDown={event => event.preventDefault()} onClick={() => selectBooth(booth)}>
@@ -183,18 +186,18 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
           </li>)}
         </ul>
         {menu && !matches.length && !selectedBooth && <p className="field-mark-booth-empty" role="status">
-          {query ? '未找到有任务的摊位，可输入完整格子号。' : '暂无有任务的摊位，可输入完整格子号。'}
+          {query ? t('markNoMatchingBooth') : t('markNoTaskBooths')}
         </p>}
       </div>
       <FieldMarkAction target={selectedBooth && { kind: 'booth', hallId: selectedBooth.hallId,
-        mapId: selectedBooth.mapId, boothId: selectedBooth.id, boothCode: selectedBooth.code }} label="标记摊位" onMark={onMark}
+        mapId: selectedBooth.mapId, boothId: selectedBooth.id, boothCode: selectedBooth.code }} label={t('markBoothBtn')} onMark={onMark}
         busy={busy || commandUnavailable} command={command} description={`${id}-hint`} />
     </div>
-    <p className="field-mark-hint" id={`${id}-hint`}>{commandUnavailable ? '所选指令已更新，请重新选择或取消。'
-      : command ? '点击标记后，在聊天中编辑并发送。' : '双击、长按标记按钮或按 Shift+Enter 可转到聊天。'}</p>
-    {commandUnavailable && <button type="button" className="text-button" onClick={() => setCommandId(undefined)}>取消指令选择</button>}
-    {!!commands.length && <div className="field-mark-commands" role="group" aria-label="快捷指令">
-      <span>快捷指令</span>
+    <p className="field-mark-hint" id={`${id}-hint`}>{commandUnavailable ? t('markCmdUpdatedHint')
+      : command ? t('markCmdSelectedHint') : t('markDefaultHint')}</p>
+    {commandUnavailable && <button type="button" className="text-button" onClick={() => setCommandId(undefined)}>{t('markCancelCmdBtn')}</button>}
+    {!!commands.length && <div className="field-mark-commands" role="group" aria-label={t('markQuickCmdsLabel')}>
+      <span>{t('markQuickCmdsLabel')}</span>
       <div>{commands.map(item => <button key={item.id} type="button" aria-pressed={command?.id === item.id}
         disabled={busy} onClick={() => setCommandId(previous => previous === item.id ? undefined : item.id)}>{item.label}</button>)}</div>
     </div>}

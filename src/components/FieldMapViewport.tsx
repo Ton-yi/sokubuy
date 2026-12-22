@@ -37,6 +37,7 @@ import { computeBufferedLabelViewport, type LabelViewportBounds } from '../lib/m
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import FieldMapTeammateOverlay from './FieldMapTeammateOverlay.tsx';
 import { suppressReleaseClick } from './useFieldGesture.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-map-viewport.css';
 
 export type FieldMapRouteNav = {
@@ -149,6 +150,7 @@ export default function FieldMapViewport({
   teammateMarkers, teammatePresence, presenceNowMs,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
+  const { t } = useFieldDeepMessages();
   const detailOpen = Boolean(detailLevel);
   const stopMeter = useRef<HTMLSpanElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -998,10 +1000,10 @@ export default function FieldMapViewport({
   }
 
   const locateLabel = onLocateCurrentRouteStop && !routeStopAlreadyOpen
-    ? '定位当前路线摊位（双击全景，按住拖动）'
+    ? t('mapLocateRouteHint')
     : locateInOverview
-      ? '双击恢复视角或单击定位'
-      : '定位并切换缩放（双击全景，按住拖动）';
+      ? t('mapLocateOverviewHint')
+      : t('mapLocateDefaultHint');
   const measured = viewport.width > 0 && viewport.height > 0;
   const labelViewport = measured
     ? computeBufferedLabelViewport(labelViewportRef.current, camera, viewport, canvas)
@@ -1043,11 +1045,11 @@ export default function FieldMapViewport({
       if (!hasControls && !hasRouteNav) return null;
       const isTop = corner === 'top-left' || corner === 'top-right';
       const isRight = corner === 'bottom-right' || corner === 'top-right';
-      const controls = hasControls && <div className="field-map-camera-controls" role="group" aria-label="地图工具"
+      const controls = hasControls && <div className="field-map-camera-controls" role="group" aria-label={t('mapToolsAria')}
         data-map-float-top={isTop || undefined} data-no-swipe="" data-locate-drag={locateDragActive !== 'idle' ? locateDragActive : undefined}>
         {showZoomButtons && <>
-          <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
-          <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
+          <button type="button" title={t('mapZoomIn')} aria-label={t('mapZoomIn')} onClick={() => stepZoom(step)}><Plus size={19} /></button>
+          <button type="button" title={t('mapZoomOut')} aria-label={t('mapZoomOut')} onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
         </>}
         <button
           ref={locateButtonRef}
@@ -1070,13 +1072,13 @@ export default function FieldMapViewport({
           <LocateFixed size={18} />
         </button>
       </div>;
-      const nav = hasRouteNav && routeNav && <div className="field-map-route-nav" role="group" aria-label="切换路线摊位" data-no-swipe="">
-        <button type="button" title="上一摊" aria-label="上一摊"
+      const nav = hasRouteNav && routeNav && <div className="field-map-route-nav" role="group" aria-label={t('mapRouteNavAria')} data-no-swipe="">
+        <button type="button" title={t('mapRoutePrev')} aria-label={t('mapRoutePrev')}
           disabled={routeNav.disabled || !routeNav.canPrev}
           onClick={() => { cancelPendingLocateTap(); actions.current.onMapInteraction?.(); routeNav.onPrev(); }}>
           <ChevronLeft size={20} aria-hidden="true" />
         </button>
-        <button type="button" title="下一摊" aria-label="下一摊"
+        <button type="button" title={t('mapRouteNext')} aria-label={t('mapRouteNext')}
           disabled={routeNav.disabled || !routeNav.canNext}
           onClick={() => { cancelPendingLocateTap(); actions.current.onMapInteraction?.(); routeNav.onNext(); }}>
           <ChevronRight size={20} aria-hidden="true" />

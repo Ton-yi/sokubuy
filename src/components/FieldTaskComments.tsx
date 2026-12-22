@@ -35,6 +35,8 @@ import {
   createOptimisticSendEntry, markOptimisticSendFailed, markOptimisticSendRetrying, reconcileOptimisticSendEntries,
   type OptimisticSendEntry,
 } from '../lib/field-chat-send-state.ts';
+import { getLocale } from '../i18n/index.ts';
+import { getFieldDeepTranslator, useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-chat.css';
 import './field-task-comments.css';
 
@@ -67,12 +69,6 @@ type NewCommentMeta = { mentionLabels: readonly string[]; scope: FieldTaskCommen
 /** `rejected` marks a draft the server refused: replaying it cannot succeed, so the row offers 恢复 instead of 重试. */
 type OptimisticCommentPayload = NewCommentMeta & { draft: FieldTaskCommentWrite; rejected?: boolean };
 type OptimisticCommentStore = { entries: OptimisticSendEntry[]; payloads: Map<string, OptimisticCommentPayload> };
-const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
-const commentAttachMenuActions: readonly UnifiedComposerAttachCommand[] = [
-  { id: 'hd', label: '高清原图', icon: 'hd', picker: 'hd' },
-  { id: 'camera', label: '拍照', icon: 'camera', picker: 'camera' },
-  { id: 'album', label: '相册选图', icon: 'album', picker: 'album' },
-];
 const emptyBooths: readonly FieldChatBooth[] = [];
 const boothChoiceStep = 50;
 const noIds: ReadonlySet<string> = new Set();
@@ -80,8 +76,6 @@ const noIds: ReadonlySet<string> = new Set();
 const enterHoldMs = 700;
 const enterBurstLimit = 6;
 const commentDeadlineMs = 45_000;
-const unconfirmedComment = '保存结果尚未确认，可重试同一条评论。';
-const restoreBlockedHint = '清空输入框后可恢复此草稿';
 /**
  * Unresolved new comments outlive the drawer: closing a task or booth sheet unmounts the thread,
  * and reopening it must bring the rows back as recoverable instead of silently dropping them.
@@ -90,9 +84,10 @@ const restoreBlockedHint = '清空输入框后可恢复此草稿';
 const commentOptimisticStores = new Map<string, OptimisticCommentStore>();
 /** A write whose request was cut off has an unknown outcome; it waits as a failed row for the same-operation retry. */
 function settleUnconfirmedComments(entries: readonly OptimisticSendEntry[]) {
+  const unconfirmedMessage = getFieldDeepTranslator(getLocale())('commentUnconfirmed');
   let next = [...entries];
   for (const entry of entries) {
-    if (entry.status === 'sending') next = markOptimisticSendFailed(next, entry.operationId, unconfirmedComment);
+    if (entry.status === 'sending') next = markOptimisticSendFailed(next, entry.operationId, unconfirmedMessage);
   }
   return next;
 }
@@ -106,7 +101,8 @@ function errorText(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-function mentionOptions(targets: FieldTaskCommentTargets | undefined, userId: string): Mention[] {
+function mentionOptions(targets: FieldTaskCommentTargets | undefined, userId: string, allMembersLabel: string): Mention[] {
+  const allMembers: Mention = { kind: 'all', id: 'all', label: allMembersLabel };
   const members = targets?.members.filter(member => member.userId !== userId) ?? [];
   const halls = targets?.halls ?? [];
   const counts = new Map<string, number>([[allMembers.label, 1]]);
@@ -150,6 +146,15 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
   /** New text comments hand off here: the thread shows them at once and owns the write and its retry. */
   onSubmitNew?: (draft: FieldTaskCommentWrite, meta: NewCommentMeta) => void;
 }) {
+  const { t } = useFieldDeepMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const allMembersLabel = t('chatMentionAll');
+  const commentAttachMenuActions = useMemo<readonly UnifiedComposerAttachCommand[]>(() => [
+    { id: 'hd', label: t('chatAttachHd'), icon: 'hd', picker: 'hd' },
+    { id: 'camera', label: t('chatAttachCamera'), icon: 'camera', picker: 'camera' },
+    { id: 'album', label: t('chatAttachAlbum'), icon: 'album', picker: 'album' },
+  ], [t]);
   const [body, setBody] = useState(restored?.body ?? editing?.body ?? '');
   const [keptImages, setKeptImages] = useState<readonly string[]>(restored?.keptImages ?? editing?.images ?? []);
   const [hdImages, setHdImages] = useState(Boolean(restored?.hdImages));
@@ -201,7 +206,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
       store.clear();
     };
   }, []);
-  const options = useMemo(() => mentionOptions(targets, scope.userId), [targets, scope.userId]);
+  const options = useMemo(() => mentionOptions(targets, scope.userId, allMembersLabel), [targets, scope.userId, allMembersLabel]);
   const imageCount = keptImages.length + files.length;
   const disabled = Boolean(pending);
   const [remoteBooths, setRemoteBooths] = useState<readonly FieldChatBooth[]>(emptyBooths);
@@ -274,7 +279,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
     }).catch(cause => {
       if (lifetime.aborted) return;
       if (cause instanceof FieldTaskCommentError && cause.denied) onDenied();
-      else setTargetError('提及选项暂时无法读取。');
+      else setTargetError(tRef.current('chatMentionLoadError'));
     }).finally(() => {
       targetsLock.current = false;
       if (!lifetime.aborted) setTargetsLoading(false);
@@ -335,7 +340,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
     try {
       chosen.forEach(checkFieldChatImageInput);
       if (chosen.length + imageCount > FIELD_TASK_COMMENT_MAX_IMAGES) {
-        setError(`每条评论最多添加 ${FIELD_TASK_COMMENT_MAX_IMAGES} 张图片。`);
+        setError(t('commentMaxImagesError', { max: FIELD_TASK_COMMENT_MAX_IMAGES }));
         return;
       }
       // An explicit 高清原图 pick turns HD on; a plain album pick into an empty draft clears a stale toggle.
@@ -343,7 +348,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
       else if (meta?.hd === false && files.length === 0) setHdImages(false);
       setFiles(current => [...current, ...chosen]);
       setError('');
-    } catch (cause) { setError(errorText(cause, '请选择有效的评论图片。')); }
+    } catch (cause) { setError(errorText(cause, t('commentInvalidImageError'))); }
   }
 
   function composeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -446,7 +451,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
         if (editing) input.current?.blur();
         onCancel();
       } catch {
-        if (!lifetime.aborted) setError('无法保存待发送图片，文字和图片仍在输入框中。');
+        if (!lifetime.aborted) setError(tRef.current('commentSavePendingImgError'));
       } finally {
         sendLock.current = false;
         if (!lifetime.aborted) setSending(false);
@@ -473,7 +478,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
         if (cause.denied) onDenied();
         if (cause.rejected) setPending(undefined);
       }
-      setError(errorText(cause, '保存结果尚未确认，可重试同一条评论。'));
+      setError(errorText(cause, tRef.current('commentUnconfirmed')));
     } finally {
       sendLock.current = false;
       if (!lifetime.aborted) setSending(false);
@@ -498,14 +503,14 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
   };
   const activeOptionId = query && ((query.kind === 'booth' && boothChoices[boothIndex]) || (query.kind === 'mention' && matching[boothIndex]))
     ? `${boothListId}-${boothIndex}` : undefined;
-  const sendLabel = sending ? '保存中…' : pending ? '重试保存' : editing ? '保存修改' : '发表评论';
+  const sendLabel = sending ? t('commentSaving') : pending ? t('commentRetrySave') : editing ? t('commentSaveEdit') : t('commentSubmitBtn');
   const canSend = !sending && Boolean(pending || body.trim() || imageCount);
   submitRef.current = fromSendButton => { void submit(fromSendButton); };
   // Kept cloud images (editing) have no local preview, so they show the placeholder tile; staged files preview locally.
   const fileOccurrences = new Map<string, number>();
   const pendingImages: UnifiedComposerPendingImage[] = [
     ...keptImages.map((path, index) => ({
-      id: `kept:${path}`, label: `评论图 ${index + 1}`,
+      id: `kept:${path}`, label: t('commentImageLabel', { index: index + 1 }),
       onRemove: () => setKeptImages(current => current.filter(item => item !== path)),
     })),
     ...files.map((file, index) => {
@@ -515,7 +520,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
       fileOccurrences.set(key, seen + 1);
       return {
         id: seen ? `file:${key}:${seen}` : `file:${key}`, previewUrl: filePreviews.get(file),
-        label: file.name || `待上传图片 ${index + 1}`, hd: hdImages,
+        label: file.name || t('commentPendingImageLabel', { index: index + 1 }), hd: hdImages,
         onRemove: () => setFiles(current => current.filter((_, position) => position !== index)),
       };
     }),
@@ -528,15 +533,15 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
     value={body}
     onChange={(value, event) => { setBody(value); trackMention(value, event.currentTarget.selectionStart); }}
     onSend={() => submitRef.current(true)}
-    placeholder="添加评论，可粘贴图片" ariaLabel={editing ? '编辑评论' : '评论内容'}
+    placeholder={t('commentPlaceholder')} ariaLabel={editing ? t('commentEditAria') : t('commentContentAria')}
     maxLength={FIELD_TASK_COMMENT_MAX_LENGTH} maxTextareaHeight={124}
     // A pending save keeps its draft frozen until the retry settles: no typing, attaching or removing images.
     disabled={disabled} readOnly={disabled} sending={sending} canSendOverride={canSend}
     sendLabel={sendLabel}
     pendingImages={pendingImages} maxImages={FIELD_TASK_COMMENT_MAX_IMAGES}
-    onAttachFiles={chooseFiles} attachMenuActions={commentAttachMenuActions} attachAccept={fieldChatImageInputTypes} attachLabel="添加评论图" attachDisabled={disabled}
-    onMentionTrigger={addAt} mentionDisabled={disabled} mentionLabel="提及成员或展厅"
-    onCancel={editing && !pending ? () => { input.current?.blur(); setHdImages(false); onCancel(); } : undefined} cancelLabel="取消"
+    onAttachFiles={chooseFiles} attachMenuActions={commentAttachMenuActions} attachAccept={fieldChatImageInputTypes} attachLabel={t('commentAttachLabel')} attachDisabled={disabled}
+    onMentionTrigger={addAt} mentionDisabled={disabled} mentionLabel={t('chatMentionBtn')}
+    onCancel={editing && !pending ? () => { input.current?.blur(); setHdImages(false); onCancel(); } : undefined} cancelLabel={t('uccCancelDefault')}
     keepFocusOnActions
     onKeyDown={composeKey}
     onCompositionStart={() => { composing.current = true; }}
@@ -554,7 +559,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
       if (disabled || imageCount < FIELD_TASK_COMMENT_MAX_IMAGES) return;
       if (!extractClipboardImageFiles(event.clipboardData).length) return;
       event.preventDefault();
-      setError(`每条评论最多添加 ${FIELD_TASK_COMMENT_MAX_IMAGES} 张图片。`);
+      setError(t('commentMaxImagesError', { max: FIELD_TASK_COMMENT_MAX_IMAGES }));
     }}
     inputAriaProps={{
       'aria-autocomplete': 'list', 'aria-controls': query ? boothListId : undefined, 'aria-activedescendant': activeOptionId,
@@ -566,7 +571,7 @@ function CommentComposer({ assignmentEnabled, client, scope, boothScope, editing
       anchorRef={formRef} boothsEnabled={boothsEnabled}
       mentionItems={matching.map(item => ({
         key: `${item.kind}:${item.id}`, label: item.label,
-        hint: assignmentEnabled && item.kind === 'member' ? '同时指派' : item.hint ? `展厅 · ${item.hint}` : undefined,
+        hint: assignmentEnabled && item.kind === 'member' ? t('commentMentionAssignHint') : item.hint ? t('chatHallWithVenueHint', { venue: item.hint }) : undefined,
         onSelect: () => insertMention(item),
       }))}
       mentionLoading={targetsLoading} mentionError={targetError} onRetryMentions={refreshTargets}
@@ -591,13 +596,16 @@ function TaskComments(props: Props & { imageJobs: readonly CommentImageJob[] }) 
 function CommentThread({ assignmentEnabled = true, client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
   focusTaskId, autoFocusComposer, imageJobs, focusImageFailure, onDirtyChange, booths, onSearchBooths, eventDay, preferredBoothMapId,
 }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
+  const { locale, t } = useFieldDeepMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
   const group = Boolean(taskIds);
   const readPage = group ? loadFieldBoothComments : loadFieldTaskComments;
   const scopes = useMemo(() => new Map((JSON.parse(tasksKey) as string[]).map(id => [id, { ...scope, taskId: id }])), [scope, tasksKey]);
   const loadAttachment = useCallback((path: string, signal: AbortSignal) => {
     const original = scopes.get(path.split('/')[3]);
-    if (!original) return Promise.reject(new FieldTaskCommentError('无法核对这张评论图片。'));
+    if (!original) return Promise.reject(new FieldTaskCommentError(tRef.current('commentVerifyImageError')));
     return downloadFieldTaskCommentImage(client, original, path, signal);
   }, [client, scopes]);
   const headingId = useId();
@@ -750,7 +758,7 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
     setComments([]);
     setHasOlder(false);
     setEditing(undefined);
-    setError('当前账号无法访问这项任务的评论。');
+    setError(tRef.current('commentNoAccessError'));
     // A task set this account can no longer read keeps no pending comments, here or in the store.
     optimisticPayloads.current.clear();
     setOptimisticEntries([]);
@@ -780,7 +788,7 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
       } catch (cause) {
         if (lifetime.signal.aborted) return;
         if (cause instanceof FieldTaskCommentError && cause.denied) deny();
-        else { setStatus('offline'); setError(errorText(cause, '评论暂时无法读取。')); }
+        else { setStatus('offline'); setError(errorText(cause, tRef.current('commentLoadError'))); }
       } finally {
         fetching = false;
         if (again) { again = false; void read(); }
@@ -854,7 +862,7 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof FieldTaskCommentError && cause.denied) deny();
-      else setError(errorText(cause, '较早的评论暂时无法读取。'));
+      else setError(errorText(cause, tRef.current('commentLoadOlderError')));
     } finally { if (!controller.signal.aborted) setReadingOlder(false); }
   }
 
@@ -935,7 +943,7 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
         setOptimisticEntries(entries => reconcileOptimisticSendEntries(entries, new Set([id])));
         return;
       }
-      if (!lifetime || lifetime.aborted) throw new Error(unconfirmedComment);
+      if (!lifetime || lifetime.aborted) throw new Error(tRef.current('commentUnconfirmed'));
       lifetime.addEventListener('abort', cancel, { once: true });
       confirmWaiters.current.set(id, () => { confirmedBySync = true; request.abort(); });
       // The deadline helper races the write against `request.signal`, so a confirmation settles this await at once.
@@ -968,7 +976,7 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
         }
       } else {
         setOptimisticEntries(entries => markOptimisticSendFailed(entries, id,
-          !aborted && cause instanceof Error && cause.message ? cause.message : unconfirmedComment));
+          !aborted && cause instanceof Error && cause.message ? cause.message : tRef.current('commentUnconfirmed')));
       }
     } finally {
       confirmWaiters.current.delete(id);
@@ -1011,14 +1019,15 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
       setEditing(original);
       setRestored({ id: job.id, taskId: job.target.taskId, draft: job.draft });
       setOutboxError('');
-    } catch { setOutboxError('暂时无法取回待发送图片。'); }
+    } catch { setOutboxError(tRef.current('commentRetrieveImgError')); }
   }
 
   function saved(comment: FieldTaskComment) {
     setEditing(current => current?.id === comment.id ? undefined : current);
   }
 
-  let ownName = '我';
+  const retryLabel = locale === 'zh-CN' ? '重试' : t('chatRetryBtn');
+  let ownName = t('chatOwnSelfName');
   for (let index = comments.length - 1; index >= 0; index--) {
     if (comments[index].authorId === userId) { ownName = comments[index].authorName; break; }
   }
@@ -1039,9 +1048,9 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
       {showAvatar ? <FieldChatAvatar authorName={comment.authorName} /> : <span className="field-chat-avatar-space" aria-hidden="true" />}
       <FieldMessageBubble author={comment.authorName} dateTime={comment.createdAt} timeLabel={timeLabel}
         metadata={<>
-          {comment.editedAt && <small title={editedTimeLabel ? `编辑于 ${editedTimeLabel}（日本时间）` : '已编辑'}>已编辑</small>}
+          {comment.editedAt && <small title={editedTimeLabel ? t('commentEditedAtTitle', { time: editedTimeLabel }) : t('commentEditedBadge')}>{t('commentEditedBadge')}</small>}
           {canWrite && own && !editing && !matchingJobs.some(job => job.draft.comment?.id === comment.id) && <button className="field-icon-button field-task-comment-edit" type="button"
-            aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
+            aria-label={t('commentEditBtnAria')} onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
         </>}>
         {isEditing ? <CommentComposer assignmentEnabled={assignmentEnabled} key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
           dismissSignal={dismissSignal} booths={booths} onSearchBooths={onSearchBooths} eventDay={eventDay} preferredBoothMapId={preferredBoothMapId}
@@ -1051,7 +1060,7 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
           {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
             {comment.mentionLabels.map((label, i) => <span key={`${label}:${i}`}>@{label}</span>)}</div>}
           {comment.body && <p>{comment.body}</p>}
-          {comment.images.length > 0 && <FieldAttachmentGallery paths={comment.images} label="评论图" loadImage={loadAttachment} />}
+          {comment.images.length > 0 && <FieldAttachmentGallery paths={comment.images} label={t('commentGalleryLabel')} loadImage={loadAttachment} />}
         </>}
       </FieldMessageBubble>
     </article>;
@@ -1061,7 +1070,7 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
   const lastComment = comments.at(-1);
   // A refused draft returns to the composer only when that cannot replace newer typing or an open edit.
   const restoreBlocked = !canWrite || Boolean(editing) || newDirty;
-  const restoreHint = editing ? '完成当前编辑后可恢复此草稿' : restoreBlockedHint;
+  const restoreHint = editing ? t('commentRestoreEditHint') : t('chatRestoreBlockedHint');
   const optimisticCommentRows = pendingComments.map((entry, index) => {
     const payload = optimisticPayloads.current.get(entry.operationId);
     const continuation = index > 0 || lastComment?.authorId === userId;
@@ -1079,45 +1088,45 @@ function CommentThread({ assignmentEnabled = true, client, teamId, eventId, task
           {payload.mentionLabels.map((label, i) => <span key={`${label}:${i}`}>@{label}</span>)}</div>}
         {entry.body && <p>{entry.body}</p>}
         {failed && <div className="field-chat-send-failure">
-          <span role="alert">{entry.errorMessage || unconfirmedComment}</span>
+          <span role="alert">{entry.errorMessage || t('commentUnconfirmed')}</span>
           <span className="field-chat-send-actions">
             {payload?.rejected
               // A refused draft cannot be replayed; it goes back to the composer for editing instead.
               ? <button type="button" className="field-chat-send-retry" disabled={restoreBlocked}
-                title={restoreBlocked ? restoreHint : '恢复到输入框修改后再发送'}
-                onClick={() => restoreRejectedComment(entry.operationId)}>恢复</button>
+                title={restoreBlocked ? restoreHint : t('chatRestoreToComposerTitle')}
+                onClick={() => restoreRejectedComment(entry.operationId)}>{t('chatRestoreBtn')}</button>
               : <button type="button" className="field-chat-send-retry" onClick={() => retryOptimisticComment(entry.operationId)}>
-                <RefreshCw size={13} aria-hidden="true" />重试</button>}
-            <button type="button" className="field-chat-send-dismiss" onClick={() => discardOptimisticComment(entry.operationId)}>移除</button>
+                <RefreshCw size={13} aria-hidden="true" />{retryLabel}</button>}
+            <button type="button" className="field-chat-send-dismiss" onClick={() => discardOptimisticComment(entry.operationId)}>{t('commentRemoveBtn')}</button>
           </span>
           {payload?.rejected && restoreBlocked && canWrite && <small className="field-chat-send-hint">{restoreHint}</small>}
         </div>}
       </FieldMessageBubble>
       <span className="field-chat-send-status" data-send-state={entry.status}>
         {failed ? <TriangleAlert size={15} aria-hidden="true" /> : <span className="field-chat-send-spinner" aria-hidden="true" />}
-        <span className="field-chat-sr-only">{failed ? '保存失败' : '保存中'}</span>
+        <span className="field-chat-sr-only">{failed ? t('commentSaveFailedSr') : t('commentSavingSr')}</span>
       </span>
     </article>;
   });
 
   return <section ref={sectionRef} className="field-task-comments" data-field-park-nav="" aria-labelledby={headingId}>
-    <h3 id={headingId}><MessageCircle size={17} />评论</h3>
+    <h3 id={headingId}><MessageCircle size={17} />{t('commentSectionTitle')}</h3>
     {hasOlder && <button className="text-button field-task-comments-older" type="button" disabled={readingOlder}
-      onClick={() => void readOlder()}>{readingOlder ? '读取中…' : '读取较早的评论'}</button>}
+      onClick={() => void readOlder()}>{readingOlder ? t('commentReading') : t('commentReadOlderBtn')}</button>}
     {error && <div className="field-task-comments-notice" role="status"><span>{error}</span>
-      {status !== 'denied' && <button className="text-button" type="button" onClick={() => refresh.current()}>重试</button>}</div>}
+      {status !== 'denied' && <button className="text-button" type="button" onClick={() => refresh.current()}>{retryLabel}</button>}</div>}
     {outboxError && <p className="field-error" role="alert">{outboxError}</p>}
     {status !== 'denied' && matchingJobs.map(job => <div className="field-task-comments-notice" key={job.id}
       role={job.failure ? 'alert' : 'status'} ref={job.id === firstFailure ? failureTarget : undefined}
       tabIndex={job.id === firstFailure ? -1 : undefined}>
-      <span>{job.failure ?? '评论图片正在后台发送'}</span>
+      <span>{job.failure ?? t('commentImgBgSending')}</span>
       {job.failure && <>
-        <button className="text-button" type="button" onClick={() => { void retryCommentImage(job).catch(() => setOutboxError('暂时无法重试发送。')); }}>重试</button>
-        {job.editable && canWrite && <button className="text-button" type="button" onClick={() => void retrieve(job)}>取回输入</button>}
+        <button className="text-button" type="button" onClick={() => { void retryCommentImage(job).catch(() => setOutboxError(t('commentImgRetryError'))); }}>{retryLabel}</button>
+        {job.editable && canWrite && <button className="text-button" type="button" onClick={() => void retrieve(job)}>{t('commentRetrieveInputBtn')}</button>}
       </>}
     </div>)}
-    {status === 'loading' && !comments.length && !optimisticEntries.length && <p className="field-task-comments-empty" role="status">正在读取评论…</p>}
-    {status === 'ready' && !comments.length && !optimisticEntries.length && <p className="field-task-comments-empty">暂无评论</p>}
+    {status === 'loading' && !comments.length && !optimisticEntries.length && <p className="field-task-comments-empty" role="status">{t('commentLoadingEmpty')}</p>}
+    {status === 'ready' && !comments.length && !optimisticEntries.length && <p className="field-task-comments-empty">{t('commentEmpty')}</p>}
     {status !== 'denied' && <div className="field-task-comment-list">
       {pendingComments.length ? [...commentRows, ...optimisticCommentRows] : commentRows}
     </div>}

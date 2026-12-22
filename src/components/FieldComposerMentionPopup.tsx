@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from 'react-dom';
 import { computeMentionPopupPlacement, type MentionPopupPlacement } from '../lib/field-composer-motion.ts';
 import { fieldChatBoothKey, type FieldChatBooth } from '../lib/field-chat-booths.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { fieldDeepChatBoothStatusLabels } from '../i18n/field-deep-helpers.ts';
 
 export type FieldComposerMentionItem = {
   key: string;
@@ -36,9 +38,6 @@ type Props = {
 };
 
 const EXIT_MS = 180;
-const boothStatusLabels: Record<FieldChatBooth['status'], string> = {
-  pending: '待采购', partial: '部分完成', complete: '已完成', unavailable: '无货或取消', empty: '暂无任务',
-};
 
 function prefersReducedMotion() {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
@@ -71,8 +70,8 @@ function samePlacement(a: MentionPopupPlacement | undefined, b: MentionPopupPlac
     a!.top === b.top && a!.bottom === b.bottom && a!.maxHeight === b.maxHeight;
 }
 
-function boothMeta(booth: FieldChatBooth) {
-  return [booth.eventDay?.slice(5).replace('-', '/'), booth.hallName, boothStatusLabels[booth.status]].filter(Boolean).join(' · ');
+function boothMeta(booth: FieldChatBooth, statusLabels: Record<FieldChatBooth['status'], string>) {
+  return [booth.eventDay?.slice(5).replace('-', '/'), booth.hallName, statusLabels[booth.status]].filter(Boolean).join(' · ');
 }
 
 /**
@@ -80,6 +79,8 @@ function boothMeta(booth: FieldChatBooth) {
  * Portaled to the body so sheets and chat panels never clip it.
  */
 export default function FieldComposerMentionPopup(props: Props) {
+  const { locale, t } = useFieldDeepMessages();
+  const boothStatusLabels = fieldDeepChatBoothStatusLabels(locale);
   const { open, anchorRef, attachmentsRef } = props;
   const [closing, setClosing] = useState(false);
   const [previousOpen, setPreviousOpen] = useState(open);
@@ -192,12 +193,12 @@ export default function FieldComposerMentionPopup(props: Props) {
     inert={!open || undefined} style={style} onClick={event => event.stopPropagation()}>
     {(!placement || placement.maxHeight >= 80) && <div className="field-composer-popup-header" aria-hidden="true">
       {view.mode === 'booth'
-        ? <><span className="field-composer-popup-token">@@</span><span>引用摊位</span></>
-        : <><span className="field-composer-popup-token">@</span><span>提及成员与展厅</span>
-          {view.boothsEnabled && <small>再点 @ 选摊位</small>}</>}
+        ? <><span className="field-composer-popup-token">@@</span><span>{t('mentionPopupBoothHeader')}</span></>
+        : <><span className="field-composer-popup-token">@</span><span>{t('mentionPopupMemberHeader')}</span>
+          {view.boothsEnabled && <small>{t('mentionPopupTapAtBoothHint')}</small>}</>}
     </div>}
     {view.mode === 'booth'
-      ? <div id={listId} role="listbox" aria-label="选择引用摊位" className="field-composer-popup-list" onScroll={event => {
+      ? <div id={listId} role="listbox" aria-label={t('mentionPopupBoothListAria')} className="field-composer-popup-list" onScroll={event => {
         const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
         if (view.hasMoreBooths && scrollTop + clientHeight >= scrollHeight - 30) view.onLoadMore?.();
       }}>
@@ -205,20 +206,20 @@ export default function FieldComposerMentionPopup(props: Props) {
           aria-selected={index === activeIndex} type="button" className="field-composer-popup-option"
           onMouseDown={keepComposerFocus} onClick={() => view.onPickBooth?.(booth)}>
           <span className="field-composer-popup-primary"><strong>{booth.code}</strong>{booth.boothName ? ` · ${booth.boothName}` : ''}</span>
-          <small>{boothMeta(booth)}</small>
+          <small>{boothMeta(booth, boothStatusLabels)}</small>
         </button>)}
-        {!booths.length && <p>没有匹配的摊位。仍可输入编号或其他文字。</p>}
+        {!booths.length && <p>{t('mentionPopupBoothEmpty')}</p>}
       </div>
-      : <div id={listId} role="listbox" aria-label="选择提及对象" className="field-composer-popup-list">
+      : <div id={listId} role="listbox" aria-label={t('mentionPopupMemberListAria')} className="field-composer-popup-list">
         {items.map((item, index) => <button key={item.key} id={listId ? `${listId}-${index}` : undefined} role="option"
           aria-selected={index === activeIndex} type="button" className="field-composer-popup-option"
           onMouseDown={keepComposerFocus} onClick={item.onSelect}>
           <span className="field-composer-popup-primary">@{item.label}</span>{item.hint && <small>{item.hint}</small>}
         </button>)}
-        {view.mentionLoading && <p role="status">读取成员与展厅…</p>}
-        {!items.length && !view.mentionLoading && !view.mentionError && <p>没有匹配的成员或展厅。</p>}
+        {view.mentionLoading && <p role="status">{t('mentionPopupMemberLoading')}</p>}
+        {!items.length && !view.mentionLoading && !view.mentionError && <p>{t('mentionPopupMemberEmpty')}</p>}
         {view.mentionError && <button type="button" className="field-composer-popup-option field-composer-popup-retry"
-          onMouseDown={keepComposerFocus} onClick={view.onRetryMentions}>{view.mentionError} 重试</button>}
+          onMouseDown={keepComposerFocus} onClick={view.onRetryMentions}>{view.mentionError} {t('chatRetryBtn')}</button>}
       </div>}
   </div>, document.body);
 }

@@ -23,6 +23,7 @@ import {
   type AttachMenuItemRect,
 } from './attach-hold-menu.ts';
 import { triggerCameraInput } from '../../lib/field-photos.ts';
+import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 import './chat-composer.css';
 
 /**
@@ -161,6 +162,7 @@ function PendingThumb({ image, removeDisabled, onActionPointerDown }: {
   removeDisabled: boolean;
   onActionPointerDown?: (event: PointerEvent<HTMLButtonElement>) => void;
 }) {
+  const { t } = useFieldDeepMessages();
   const state = image.state ?? 'ready';
   return (
     <div
@@ -177,19 +179,19 @@ function PendingThumb({ image, removeDisabled, onActionPointerDown }: {
             <ImageIcon size={18} aria-hidden="true" />
           </span>
         )}
-      {image.hd && <span className="ucc-thumb__hd" aria-label="高清原图">HD</span>}
+      {image.hd && <span className="ucc-thumb__hd" aria-label={t('uccHdAria')}>HD</span>}
       {state === 'uploading' && (
-        <span className="ucc-thumb__status" role="status" aria-label={`${image.label} 上传中`}>
+        <span className="ucc-thumb__status" role="status" aria-label={t('uccImageUploadingAria', { label: image.label })}>
           <span className="ucc-spinner ucc-spinner--sm" aria-hidden="true" />
         </span>
       )}
       {state === 'error' && (
-        <span className="ucc-thumb__status ucc-thumb__status--error" role="img" aria-label={`${image.label} 上传失败`}>
+        <span className="ucc-thumb__status ucc-thumb__status--error" role="img" aria-label={t('uccImageFailedAria', { label: image.label })}>
           <TriangleAlert size={16} aria-hidden="true" />
         </span>
       )}
       <button
-        type="button" className="ucc-thumb__remove" aria-label={`移除 ${image.label}`} title="移除"
+        type="button" className="ucc-thumb__remove" aria-label={t('uccRemoveImageAria', { label: image.label })} title={t('uccRemoveTitle')}
         disabled={removeDisabled} onPointerDown={onActionPointerDown} onClick={image.onRemove}
       >
         <X size={12} strokeWidth={2.6} aria-hidden="true" />
@@ -199,20 +201,25 @@ function PendingThumb({ image, removeDisabled, onActionPointerDown }: {
 }
 
 export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
+  const { t } = useFieldDeepMessages();
   const {
     value, onChange, onSend, placeholder, ariaLabel, maxLength,
     pendingImages = [], maxImages = 3, onAttachFiles, attachMenuActions,
-    attachAccept = 'image/*', attachLabel = '添加图片', attachTitle, attachDisabled = false,
+    attachAccept = 'image/*', attachLabel: attachLabelProp, attachTitle, attachDisabled = false,
     sending = false, uploading = false, disabled = false, readOnly = false, canSendOverride,
-    sendLabel = '发送', sendTitle,
-    onMentionTrigger, mentionDisabled = false, mentionLabel = '提及成员或展厅',
-    onCancel, cancelLabel = '取消',
+    sendLabel: sendLabelProp, sendTitle,
+    onMentionTrigger, mentionDisabled = false, mentionLabel: mentionLabelProp,
+    onCancel, cancelLabel: cancelLabelProp,
     topSlot, trayExtra, popupSlot, textareaOverlay, footerSlot,
     formRef, textareaRef, keepFocusOnActions = false,
     onKeyDown, onFocus, onBlur, onCompositionStart, onCompositionEnd, onPasteCustom,
     inputDataAttrs, inputAriaProps, formDataAttrs,
     maxTextareaHeight = 120, className, scene = 'expressive',
   } = props;
+  const attachLabel = attachLabelProp ?? t('chatAttachBtn');
+  const sendLabel = sendLabelProp ?? t('chatSendBtn');
+  const mentionLabel = mentionLabelProp ?? t('chatMentionBtn');
+  const cancelLabel = cancelLabelProp ?? t('uccCancelDefault');
   const showAttach = props.showAttach ?? Boolean(onAttachFiles);
 
   const state = evaluateUnifiedComposerState({
@@ -629,7 +636,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
           className="ucc-tray"
           data-composer-tray="true"
           role="list"
-          aria-label={`待发送图片 ${pendingImages.length}/${maxImages}`}
+          aria-label={t('uccPendingTrayAria', { count: pendingImages.length, max: maxImages })}
         >
           {pendingImages.map(image => (
             <PendingThumb
@@ -656,7 +663,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
                 aria-label={attachLabel}
                 aria-haspopup={holdMenuEnabled ? 'menu' : undefined}
                 aria-expanded={holdMenuEnabled ? holdMenuOpen : undefined}
-                title={attachTitle ?? (remainingSlots > 0 ? attachLabel : `最多 ${maxImages} 张图片`)}
+                title={attachTitle ?? (remainingSlots > 0 ? attachLabel : t('uccMaxImagesTitle', { max: maxImages }))}
                 disabled={!canAttach}
                 onPointerDown={holdMenuEnabled ? handleAttachPointerDown : actionPointerDown}
                 onContextMenu={holdMenuEnabled ? event => event.preventDefault() : undefined}
@@ -668,15 +675,15 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
                 <div
                   className="ucc-attach-menu"
                   role="menu"
-                  aria-label="图片快捷指令"
+                  aria-label={t('uccAttachMenuAria')}
                   data-open="true"
                   data-pinned={holdMenuPinned ? 'true' : undefined}
                 >
                   {/* Cue sits on top: the thumb covers the bottom of the menu while sliding. */}
                   <div className="ucc-attach-menu__cue" data-armed={holdActiveId !== null ? 'true' : undefined} aria-hidden="true">
                     {holdMenuPinned
-                      ? `轻点「${attachMenuActions.find(command => command.id === holdActiveId)?.label ?? '指令'}」打开`
-                      : holdActiveId !== null ? '松手执行' : '滑至指令后松手 · 移出取消'}
+                      ? t('uccAttachMenuPinnedCue', { label: attachMenuActions.find(command => command.id === holdActiveId)?.label ?? t('uccAttachMenuDefaultCmd') })
+                      : holdActiveId !== null ? t('uccAttachMenuReleaseCue') : t('uccAttachMenuSlideCue')}
                   </div>
                   {attachMenuActions.map((command, index) => {
                     const Icon = attachCommandIcon(command);
@@ -789,7 +796,7 @@ export function UnifiedChatComposer(props: UnifiedChatComposerProps) {
 
       {dragOver && (
         <div className="ucc-drop-hint" aria-hidden="true">
-          <span><ImagePlus size={16} aria-hidden="true" />松开即可添加图片</span>
+          <span><ImagePlus size={16} aria-hidden="true" />{t('uccDropHint')}</span>
         </div>
       )}
     </form>

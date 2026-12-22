@@ -4,20 +4,13 @@ import {
 } from 'lucide-react';
 import {
   defaultFieldMapPreferences,
-  FIELD_MAP_ACTION_LABELS,
   FIELD_MAP_BOOTH_ACTIONS,
   FIELD_MAP_BOOTH_PREFIX_OPTIONS,
   FIELD_MAP_COLORS,
   FIELD_MAP_CORNERS,
-  FIELD_MAP_CORNER_LABELS,
-  FIELD_MAP_HIGHLIGHT_LABELS,
   FIELD_MAP_LOCATE_DRAG_MODES,
-  FIELD_MAP_LOCATE_DRAG_MODE_HINTS,
-  FIELD_MAP_LOCATE_DRAG_MODE_LABELS,
   FIELD_MAP_MARK_ACTIONS,
   FIELD_MAP_SHEET_DRAG_MODES,
-  FIELD_MAP_SHEET_DRAG_MODE_HINTS,
-  FIELD_MAP_SHEET_DRAG_MODE_LABELS,
   FIELD_MAP_SHEET_MIDDLE_PERCENT,
   resolveFieldMapHighlight,
   type FieldMapCorner,
@@ -27,6 +20,17 @@ import {
   type FieldMapPreferences,
   type FieldMapSheetDragMode,
 } from '../lib/field-map-preferences.ts';
+import { fieldSheetDragModeHints, fieldSheetDragModeLabels } from '../i18n/field.ts';
+import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import {
+  fieldDeepLocateDragHints,
+  fieldDeepLocateDragLabels,
+  fieldDeepMapActionLabels,
+  fieldDeepMapColorLabels,
+  fieldDeepMapCornerLabels,
+  fieldDeepMapHighlightLabels,
+  fieldDeepMapHighlightShortLabels,
+} from '../i18n/field-deep-helpers.ts';
 import { fieldMapHighlightPaint, type FieldMapHighlightPaint } from './FieldMapCanvas.tsx';
 import {
   defaultFieldRouteArrowStyle,
@@ -36,8 +40,6 @@ import { FieldRouteArrowStyleEditor, FieldRouteStylePreviewSticky } from './Fiel
 import { FieldReorderList } from './FieldReorderList.tsx';
 import {
   ChoiceSelect,
-  gestureNames,
-  mapBoothPrefixLabels,
   mapColorKeys,
   PercentageSlider,
   PillToggle,
@@ -50,6 +52,15 @@ import {
 const sectionIcon = { size: 15, strokeWidth: 2.25 } as const;
 
 export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const sheetDragLabels = fieldSheetDragModeLabels(locale);
+  const sheetDragHints = fieldSheetDragModeHints(locale);
+  const cornerLabels = fieldDeepMapCornerLabels(locale);
+  const locateLabels = fieldDeepLocateDragLabels(locale);
+  const locateHints = fieldDeepLocateDragHints(locale);
+  const mapActionLabels = fieldDeepMapActionLabels(locale);
+  const prefixLabels = { template: t('setPrefixTemplate'), show: t('setPrefixShow'), hide: t('setPrefixHide') };
+  const gestures = { single: t('setGestureSingle'), double: t('setGestureDouble'), hold: t('setGestureHold') };
   const defaults = useMemo(() => defaultFieldMapPreferences(), []);
   const map = preferences.map;
   const isDefault = map.mapSheetMiddlePercent === defaults.mapSheetMiddlePercent
@@ -72,16 +83,16 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
   }
 
   return <div className="field-settings-subpage">
-    <SectionCard title="地图显示" icon={<MapIcon {...sectionIcon} />}>
+    <SectionCard title={t('setMapDisplayTitle')} icon={<MapIcon {...sectionIcon} />}>
       <SegmentedRow<FieldMapSheetDragMode>
-        label="地图抽屉模式"
+        label={t('setMapSheetModeLabel')}
         value={map.sheetDragMode}
         options={FIELD_MAP_SHEET_DRAG_MODES}
-        labels={FIELD_MAP_SHEET_DRAG_MODE_LABELS}
+        labels={sheetDragLabels}
         onChange={sheetDragMode => updateMap({ sheetDragMode })}
-        hint={FIELD_MAP_SHEET_DRAG_MODE_HINTS[map.sheetDragMode]}
+        hint={sheetDragHints[map.sheetDragMode]}
       />
-      <PercentageSlider label={freeSheet ? '详情抽屉初始展开高度' : '详情抽屉中档高度'} value={map.mapSheetMiddlePercent}
+      <PercentageSlider label={freeSheet ? t('setMapSheetFreeHeight') : t('setMapSheetSnapHeight')} value={map.mapSheetMiddlePercent}
         min={FIELD_MAP_SHEET_MIDDLE_PERCENT.min} max={FIELD_MAP_SHEET_MIDDLE_PERCENT.max}
         defaultValue={FIELD_MAP_SHEET_MIDDLE_PERCENT.default}
         onChange={mapSheetMiddlePercent => updateMap({ mapSheetMiddlePercent })} />
@@ -89,95 +100,95 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
         style={{ '--map-middle': `${map.mapSheetMiddlePercent}%`, '--map-opacity': `${map.backgroundOpacity / 100}` } as CSSProperties}>
         <span className="map-area">
           <span className="map-area-grid" />
-          <span className="map-area-label"><MapIcon size={11} strokeWidth={2.5} />地图</span>
+          <span className="map-area-label"><MapIcon size={11} strokeWidth={2.5} />{t('setMapPreviewMap')}</span>
         </span>
         <span className="drawer-area">
           <span className="drawer-grabber" />
-          <span className="drawer-badge">{freeSheet ? '初始' : '抽屉'} · {map.mapSheetMiddlePercent}%</span>
+          <span className="drawer-badge">{freeSheet ? t('setMapPreviewInitial') : t('setMapPreviewDrawer')} · {map.mapSheetMiddlePercent}%</span>
           <span className="drawer-line" />
           <span className="drawer-line short" />
         </span>
       </div>
-      {freeSheet && <p className="field-settings-hint">点开摊位详情时按此高度展开，拖动后停在松手位置。</p>}
-      <PercentageSlider label="地图底图不透明度" value={map.backgroundOpacity}
+      {freeSheet && <p className="field-settings-hint">{t('setMapFreeHeightHint')}</p>}
+      <PercentageSlider label={t('setMapBgOpacityLabel')} value={map.backgroundOpacity}
         onChange={backgroundOpacity => updateMap({ backgroundOpacity })} />
-      <PillToggle label="显示地图缩放按钮（＋／－）" checked={map.showZoomButtons}
+      <PillToggle label={t('setMapZoomBtnsLabel')} checked={map.showZoomButtons}
         onChange={showZoomButtons => updateMap({ showZoomButtons })} />
       <SegmentedRow<FieldMapPreferences['boothPrefix']>
-        label="摊位编号前缀"
+        label={t('setMapPrefixLabel')}
         value={map.boothPrefix}
         options={FIELD_MAP_BOOTH_PREFIX_OPTIONS}
-        labels={mapBoothPrefixLabels}
+        labels={prefixLabels}
         onChange={boothPrefix => updateMap({ boothPrefix })}
       />
     </SectionCard>
-    <SectionCard title="浮动按钮位置" icon={<Compass {...sectionIcon} />}>
+    <SectionCard title={t('setMapFloatPosTitle')} icon={<Compass {...sectionIcon} />}>
       <SegmentedRow<FieldMapCorner>
-        label="＋／－／定位 按钮组位置"
+        label={t('setMapControlsCornerLabel')}
         value={map.mapControlsCorner}
         options={FIELD_MAP_CORNERS}
-        labels={FIELD_MAP_CORNER_LABELS}
+        labels={cornerLabels}
         onChange={mapControlsCorner => updateMap({ mapControlsCorner })}
       />
       <SegmentedRow<FieldMapLocateDragMode>
-        label="按住定位按钮拖动动作"
+        label={t('setMapLocateDragLabel')}
         value={map.locateDragMode}
         options={FIELD_MAP_LOCATE_DRAG_MODES}
-        labels={FIELD_MAP_LOCATE_DRAG_MODE_LABELS}
+        labels={locateLabels}
         onChange={locateDragMode => updateMap({ locateDragMode })}
-        hint={FIELD_MAP_LOCATE_DRAG_MODE_HINTS[map.locateDragMode]}
+        hint={locateHints[map.locateDragMode]}
       />
       <div className="field-settings-subblock">
         <div className="field-settings-subblock-head">
-          <span className="field-settings-subblock-title"><Navigation size={14} strokeWidth={2.25} aria-hidden="true" />摊位切换按钮组</span>
+          <span className="field-settings-subblock-title"><Navigation size={14} strokeWidth={2.25} aria-hidden="true" />{t('setMapRouteNavGroupTitle')}</span>
         </div>
         <div className="field-settings-subblock-section" role="group" aria-labelledby={`${tierId}-low`}>
           <div className="field-settings-tier-head">
-            <span id={`${tierId}-low`} className="field-settings-tier-pill">低档</span>
-            <small>收起抽屉时</small>
+            <span id={`${tierId}-low`} className="field-settings-tier-pill">{t('setMapTierLow')}</span>
+            <small>{t('setMapTierLowDesc')}</small>
           </div>
           <SegmentedRow<FieldMapCorner>
-            label="地图角落"
+            label={t('setMapCornerLabel')}
             value={map.routeNavLowCorner}
             options={FIELD_MAP_CORNERS}
-            labels={FIELD_MAP_CORNER_LABELS}
+            labels={cornerLabels}
             onChange={routeNavLowCorner => updateMap({ routeNavLowCorner })}
-            hint="低档与收起抽屉时于地图角落以纯箭头显示，与定位组同角时紧贴其侧并排。"
+            hint={t('setMapRouteNavLowHint')}
           />
         </div>
         <div className="field-settings-subblock-section field-settings-subblock-divider" role="group" aria-labelledby={`${tierId}-middle`}>
           <div className="field-settings-tier-head">
-            <span id={`${tierId}-middle`} className="field-settings-tier-pill">中档</span>
-            <small>抽屉半展开时</small>
+            <span id={`${tierId}-middle`} className="field-settings-tier-pill">{t('setMapTierMiddle')}</span>
+            <small>{t('setMapTierMiddleDesc')}</small>
           </div>
           <PillToggle
-            label="在任务详情抽屉中显示"
+            label={t('setMapShowInSheetLabel')}
             checked={middleInSheet}
             onChange={next => updateMap({ routeNavMiddlePlacement: next ? 'sheet' : map.routeNavLowCorner })}
           />
           {map.routeNavMiddlePlacement !== 'sheet' && <SegmentedRow<FieldMapCorner>
-            label="地图角落"
+            label={t('setMapCornerLabel')}
             value={map.routeNavMiddlePlacement}
             options={FIELD_MAP_CORNERS}
-            labels={FIELD_MAP_CORNER_LABELS}
+            labels={cornerLabels}
             onChange={routeNavMiddlePlacement => updateMap({ routeNavMiddlePlacement })}
           />}
           <p className="field-settings-hint">{middleInSheet
-            ? '随详情抽屉顶部显示；关闭后移至地图角落并隐藏抽屉顶部路线操作行。'
-            : '移出抽屉后以纯箭头浮于地图角落，同步隐藏抽屉顶部路线操作行以释放高度。'}</p>
+            ? t('setMapInSheetHint')
+            : t('setMapOutSheetHint')}</p>
         </div>
       </div>
     </SectionCard>
-    <SectionCard title="摊位格子操作" icon={<Hand {...sectionIcon} />}>
+    <SectionCard title={t('setMapBoothGestureTitle')} icon={<Hand {...sectionIcon} />}>
       <div className="field-settings-choice-grid">
         <div className="field-settings-choice field-settings-choice-fixed">
-          <span className="field-settings-choice-label">{gestureNames.single}</span>
-          <span className="field-settings-choice-static">打开任务详情</span>
+          <span className="field-settings-choice-label">{gestures.single}</span>
+          <span className="field-settings-choice-static">{t('setMapSingleOpenDetail')}</span>
         </div>
         {(['double', 'hold'] as const).map(gesture => <ChoiceSelect
-          key={gesture} label={gestureNames[gesture]} value={map.gestures[gesture]}
-          options={FIELD_MAP_BOOTH_ACTIONS} labels={FIELD_MAP_ACTION_LABELS}
-          group={{ label: '标记', choices: FIELD_MAP_MARK_ACTIONS }}
+          key={gesture} label={gestures[gesture]} value={map.gestures[gesture]}
+          options={FIELD_MAP_BOOTH_ACTIONS} labels={mapActionLabels}
+          group={{ label: t('setMapMarkOptgroup'), choices: FIELD_MAP_MARK_ACTIONS }}
           onChange={action => updateMap({ gestures: { ...map.gestures, [gesture]: action } })} />)}
       </div>
     </SectionCard>
@@ -194,6 +205,8 @@ export function MapDisplaySubpage({ preferences, onChange }: FieldSettingsProps)
 }
 
 export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsProps) {
+  const { locale, t } = useFieldDeepMessages();
+  const hlLabels = fieldDeepMapHighlightLabels(locale);
   const defaults = useMemo(() => defaultFieldMapPreferences(), []);
   const [openRule, setOpenRule] = useState<FieldMapHighlightRule | null>(null);
   const highlights = preferences.map.highlights;
@@ -209,17 +222,17 @@ export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsPro
 
   return <div className="field-settings-subpage field-settings-highlights-subpage">
     <HighlightsLivePreview map={preferences.map} openRule={openRule} />
-    <SectionCard title="高亮颜色与优先级" icon={<Palette {...sectionIcon} />}
+    <SectionCard title={t('setHighlightsTitle')} icon={<Palette {...sectionIcon} />}
       badge={<span className="field-settings-status-pill" data-tone={enabledCount > 0 ? 'accent' : undefined}>
-        {enabledCount}/{highlights.length} 启用
+        {t('setHighlightsEnabledBadge', { enabled: enabledCount, total: highlights.length })}
       </span>}>
-      <p className="field-settings-hint">越靠上优先级越高，按住左侧把手拖动排序。点击条目可调整高亮色与不透明度，设为 0% 即关闭。</p>
+      <p className="field-settings-hint">{t('setHighlightsHint')}</p>
       <FieldReorderList<FieldMapHighlightSetting>
         items={highlights}
-        ariaLabel="高亮优先级"
+        ariaLabel={t('setHighlightsListAria')}
         className="field-settings-highlights-list"
         getKey={item => item.rule}
-        getLabel={item => FIELD_MAP_HIGHLIGHT_LABELS[item.rule]}
+        getLabel={item => hlLabels[item.rule]}
         onDragStart={() => setOpenRule(null)}
         onReorder={updateHighlights}
         renderRow={(item, index, { gripProps }) => <>
@@ -234,8 +247,8 @@ export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsPro
             <span className="field-settings-highlight-swatch" aria-hidden="true">
               <i style={highlightTileStyle(fieldMapHighlightPaint(highlightHex(FIELD_MAP_COLORS[item.color].hex, item.opacity / 100)))} />
             </span>
-            <span className="field-settings-highlight-label">{FIELD_MAP_HIGHLIGHT_LABELS[item.rule]}</span>
-            <small>{item.opacity === 0 ? '已关闭' : `${item.opacity}%`}</small>
+            <span className="field-settings-highlight-label">{hlLabels[item.rule]}</span>
+            <small>{item.opacity === 0 ? t('setStatusDisabled') : `${item.opacity}%`}</small>
             <ChevronRight className="field-settings-highlight-chevron" size={16} aria-hidden="true" />
           </button>
           {openRule === item.rule && <HighlightEditor highlight={item}
@@ -247,21 +260,6 @@ export function MapHighlightsSubpage({ preferences, onChange }: FieldSettingsPro
     <ResetFooter disabled={isDefault} onClick={() => updateHighlights(defaults.highlights.map(h => ({ ...h })))} />
   </div>;
 }
-
-/** Tag names short enough to sit under a ~50px preview cell on a 375px screen. */
-const HIGHLIGHT_SHORT_LABELS: Record<FieldMapHighlightRule, string> = {
-  teammate: '同伴',
-  focused: '聚焦',
-  'route-current': '路线中',
-  previous: '上一个',
-  'route-next': '下一站',
-  deferred: '滞后',
-  normal: '普通',
-  high: '优先',
-  low: '低优先',
-  completed: '已完成',
-  incomplete: '未完成',
-};
 
 type HighlightPreviewSample = { code: string; rules: readonly FieldMapHighlightRule[]; probe?: boolean };
 
@@ -295,6 +293,10 @@ function previewSample(map: FieldMapPreferences, rules: readonly FieldMapHighlig
 }
 
 function HighlightsLivePreview({ map, openRule }: { map: FieldMapPreferences; openRule: FieldMapHighlightRule | null }) {
+  const { locale, t } = useFieldDeepMessages();
+  const hlLabels = fieldDeepMapHighlightLabels(locale);
+  const shortLabels = fieldDeepMapHighlightShortLabels(locale);
+  const colorLabels = fieldDeepMapColorLabels(locale);
   const editing = openRule ? map.highlights.find(entry => entry.rule === openRule) : undefined;
   const samples: readonly HighlightPreviewSample[] = [
     ...HIGHLIGHT_PREVIEW_SAMPLES,
@@ -306,10 +308,10 @@ function HighlightsLivePreview({ map, openRule }: { map: FieldMapPreferences; op
     <div className="field-highlights-preview" data-editing={editing ? '' : undefined}>
       <div className="field-highlights-preview-head">
         <span className="field-highlights-preview-title">
-          {editing ? <><b>调整中</b>{FIELD_MAP_HIGHLIGHT_LABELS[editing.rule]}</> : '即时效果预览'}
+          {editing ? <><b>{t('setHighlightsEditingBadge')}</b>{hlLabels[editing.rule]}</> : t('setHighlightsLivePreview')}
         </span>
         <span className="field-settings-status-pill" data-tone={editing && !editingOff ? 'accent' : undefined}>
-          {editing ? editingOff ? '已关闭' : `${FIELD_MAP_COLORS[editing.color].label} · ${editing.opacity}%` : '按优先级叠色'}
+          {editing ? editingOff ? t('setStatusDisabled') : `${colorLabels[editing.color]} · ${editing.opacity}%` : t('setHighlightsPriorityStack')}
         </span>
       </div>
       <div className="field-highlights-preview-board">
@@ -324,7 +326,7 @@ function HighlightsLivePreview({ map, openRule }: { map: FieldMapPreferences; op
             </span>
             <span className="field-highlights-preview-tags">
               {sample.rules.map(rule => <span key={rule} data-win={rule === winner || undefined}
-                data-editing={rule === openRule || undefined}>{HIGHLIGHT_SHORT_LABELS[rule]}</span>)}
+                data-editing={rule === openRule || undefined}>{shortLabels[rule]}</span>)}
             </span>
           </span>;
         })}
@@ -338,37 +340,39 @@ function HighlightEditor({ highlight, defaultHighlight, onChange }: {
   defaultHighlight: FieldMapHighlightSetting;
   onChange: (partial: Partial<FieldMapHighlightSetting>) => void;
 }) {
+  const { locale, t } = useFieldDeepMessages();
+  const colorLabels = fieldDeepMapColorLabels(locale);
   const colorGroup = useId();
-  const color = FIELD_MAP_COLORS[highlight.color];
   return <div className="field-settings-highlight-editor">
     <fieldset className="field-settings-colors">
-      <legend>高亮色 · {color.label}</legend>
-      {mapColorKeys.map(option => <label key={option} title={FIELD_MAP_COLORS[option].label}>
-        <input type="radio" name={colorGroup} aria-label={FIELD_MAP_COLORS[option].label}
+      <legend>{t('setHighlightsColorLegend', { color: colorLabels[highlight.color] })}</legend>
+      {mapColorKeys.map(option => <label key={option} title={colorLabels[option]}>
+        <input type="radio" name={colorGroup} aria-label={colorLabels[option]}
           checked={option === highlight.color}
           onChange={() => onChange({ color: option })} />
         <i style={{ backgroundColor: FIELD_MAP_COLORS[option].hex }} aria-hidden="true" />
       </label>)}
     </fieldset>
     <div className="field-settings-opacity-row">
-      <PercentageSlider label="高亮不透明度" value={highlight.opacity}
+      <PercentageSlider label={t('setHighlightsOpacityLabel')} value={highlight.opacity}
         onChange={opacity => onChange({ opacity })} />
       {highlight.opacity > 0 ? <button type="button" className="field-settings-opacity-action"
-        onClick={() => onChange({ opacity: 0 })}>关闭 (0%)</button>
+        onClick={() => onChange({ opacity: 0 })}>{t('setHighlightsOffBtn')}</button>
         : <button type="button" className="field-settings-opacity-action" data-tone="accent"
-          onClick={() => onChange({ opacity: defaultHighlight.opacity })}>恢复默认 ({defaultHighlight.opacity}%)</button>}
+          onClick={() => onChange({ opacity: defaultHighlight.opacity })}>{t('setHighlightsRestoreBtn', { opacity: defaultHighlight.opacity })}</button>}
     </div>
   </div>;
 }
 
 export function RouteStyleSubpage({ routeArrowStyle, onRouteArrowStyleChange }: FieldSettingsProps) {
+  const { t } = useFieldDeepMessages();
   const isDefault = isFieldRouteArrowStyleEqual(routeArrowStyle, defaultFieldRouteArrowStyle);
 
   return <div className="field-settings-subpage field-settings-route-style-subpage">
     {/* Direct child of the subpage so it pins to the settings sheet scroller, above the editor card. */}
     <FieldRouteStylePreviewSticky style={routeArrowStyle} />
-    <SectionCard title="默认路线样式" icon={<Route {...sectionIcon} />}>
-      <p className="field-settings-hint">跟随当前账号跨设备同步。新建路线时会自动复制为该路线的初始固有样式；在单条路线中开启「使用个人路线设置」时，地图将实时按此处样式显示。</p>
+    <SectionCard title={t('setRouteStyleTitle')} icon={<Route {...sectionIcon} />}>
+      <p className="field-settings-hint">{t('setRouteStyleHint')}</p>
       <FieldRouteArrowStyleEditor
         value={routeArrowStyle}
         onChange={patch => onRouteArrowStyleChange({ ...routeArrowStyle, ...patch })}
