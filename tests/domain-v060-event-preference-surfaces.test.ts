@@ -71,7 +71,7 @@ test('desktop and mobile reconciliation expose the assignee filter only for enab
 test('field detail and todo navigation guard assignment actions at their mounting sites', async () => {
   const [detail, workspace, tasks] = await Promise.all(['LiveFieldPage.tsx', 'live-field/FieldWorkspace.tsx', 'TaskManagementPage.tsx'].map(name =>
     readFile(new URL('../src/components/' + name, import.meta.url), 'utf8')));
-  assert.match(detail, /if\s*\([^)]*assignmentEnabled[^)]*\)\s*actions\.push\(\{ label: '指派'/);
+  assert.match(detail, /if\s*\([^)]*assignmentEnabled[^)]*\)\s*actions\.push\(\{ label: (?:t\('detailActionAssign'\)|'指派')/);
   assert.match(workspace, /mine=\{[^?\n]*assignmentEnabled[^?\n]*\?/);
   assert.match(tasks, /assignmentEnabled\s*&&\s*<AssignmentEditor/);
 });
