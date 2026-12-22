@@ -162,19 +162,23 @@ export default function InvitationJoin({ client, projectRef, userId, token, onJo
       }
       const data = result.data;
       if (!data || !('teamId' in data) || !('eventId' in data)) throw new Error('结果无法确认');
-      try { clearMemberAttempt(window.sessionStorage, projectRef, attempt); clearPendingInviteToken(window.sessionStorage, projectRef, attempt.input.token); setPending(null); window.dispatchEvent(new Event('stallrun-member-progress')); }
-      catch {
+      try {
+        clearMemberAttempt(window.sessionStorage, projectRef, attempt);
+        clearPendingInviteToken(window.sessionStorage, projectRef, attempt.input.token);
+        setPending(null);
+        window.dispatchEvent(new Event('stallrun-member-progress'));
+        setMessage(pickLocale(
+          '已加入活动，正在载入工作区。',
+          'イベントに参加しました。ワークスペースを読み込んでいます。',
+          'Joined the event. Loading workspace…',
+        ));
+      } catch {
         setMessage(pickLocale(
           '已加入活动，浏览器暂时无法清除进度；下次可核对同一次加入。',
           'イベントに参加しました。ブラウザに参加状況が残っているため、次回も同じ参加内容を確認できます。',
           'Joined the event. Browser storage could not be cleared; you can verify this attempt next time.',
         ));
       }
-      setMessage(pickLocale(
-        '已加入活动，正在载入工作区。',
-        'イベントに参加しました。ワークスペースを読み込んでいます。',
-        'Joined the event. Loading workspace…',
-      ));
       callbacks.current.onJoined(data.teamId, data.eventId, attempt.input.token);
     } catch {
       if (ticket === generation.current) {

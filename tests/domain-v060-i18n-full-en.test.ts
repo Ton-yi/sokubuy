@@ -113,6 +113,21 @@ test('Stage 1 EN locale unlocking: SUPPORTED_LOCALES, normalizeLocale, URL/hash 
     '/c109/winter/field?lang=en',
   );
 
+  // Deep links preserve ?lang=en without invalidating target parsing
+  const eventMaps = await server.ssrLoadModule('/src/lib/event-maps.ts');
+  const workspaceShell = await server.ssrLoadModule('/src/lib/workspace-shell.ts');
+  const workspaceSelection = await server.ssrLoadModule('/src/lib/workspace-selection.ts');
+  const u1 = '00000000-0000-4000-8000-000000000001';
+  const u2 = '00000000-0000-4000-8000-000000000002';
+  const u3 = '00000000-0000-4000-8000-000000000003';
+  assert.deepEqual(eventMaps.eventFieldLocation(`#field/${u1}/${u2}/${u3}?lang=en`), { teamId: u1, eventId: u2, mapId: u3 });
+  assert.equal(eventMaps.eventFieldLocation(`#field/${u1}/${u2}/${u3}?bogus=1`), null);
+  assert.deepEqual(workspaceShell.parseTaskManagementLocation(`#task-management/${u1}/${u2}?tab=reconciliation&lang=en`), { teamId: u1, eventId: u2, tab: 'reconciliation' });
+  assert.deepEqual(workspaceSelection.workspaceRoute(`#event/${u1}/${u2}?lang=en`), { teamId: u1, eventId: u2 });
+  assert.deepEqual(workspaceSelection.workspaceRoute(`#team/${u1}?lang=en`), { teamId: u1, eventId: null });
+  const uxLabI18n = await server.ssrLoadModule('/src/components/ux-lab/i18n.ts');
+  assert.equal(uxLabI18n.getUxLabTranslator('en')('lab.badge'), 'UX Prototype Lab');
+
   // Fallback to zh-CN when en entry is missing or blank
   const zhBase = { hello: '你好，{name}', onlyZh: '兜底中文' } as const;
   const partialEn = { hello: 'Hello, {name}', onlyZh: '   ' };

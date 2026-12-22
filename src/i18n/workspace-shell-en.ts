@@ -73,10 +73,10 @@ export const workspaceShellEn: Record<WorkspaceShellMessageKey, string> = {
   statusArchivedDesc: 'Set by hand. Scheduled status changes no longer apply, and all past records are kept.',
 
   // WorkspaceShell & chrome
-  shellBrandAriaDefault: 'ソクバイ workspace home',
-  shellBrandAriaProfile: 'ソクバイ profile',
+  shellBrandAriaDefault: 'Sokubuy workspace home',
+  shellBrandAriaProfile: 'Sokubuy profile',
   shellSidebarAria: 'Workspace sidebar',
-  shellBrandTitle: 'ソクバイ · 即売会オーダーメイド',
+  shellBrandTitle: 'Sokubuy · 即売会オーダーメイド',
   shellBrandFullName: '即売会オーダーメイド',
   shellExpandSidebar: 'Expand sidebar',
   shellCollapseSidebar: 'Collapse sidebar',

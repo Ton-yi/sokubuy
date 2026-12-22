@@ -437,7 +437,7 @@ type BrowserCaptureTarget = {
 };
 
 function isIsolatedLegacyHash(hash: string): boolean {
-  return hash.startsWith('#portal=') || hash.startsWith('#intake=') || hash === '#ux-lab' || hash.startsWith('#ux-lab?') || hash.startsWith('#ux-lab/');
+  return hash.startsWith('#portal=') || hash.startsWith('#intake=') || hash === '#ux-lab' || hash.startsWith('#ux-lab?') || hash.startsWith('#ux-lab/') || hash === '#glossary' || hash.startsWith('#glossary?');
 }
 
 function isRestorableRootHash(hash: string): boolean {

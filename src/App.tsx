@@ -155,21 +155,21 @@ const shellCopy: Record<SupportedLocale, {
 
 function pageFromHash(cleanRoute?: CleanRoute | null): Page {
   const hash = window.location.hash;
+  const baseHash = hash.split('?')[0];
   // 客户免登录分享链接与公开招单链接优先于登录与工作区路由；无效令牌也由对应客户页统一呈现失效提示。
   if (hash.startsWith('#portal=')) return 'portal';
   if (hash.startsWith('#intake=')) return 'intake';
   if (isUxLabHash(hash)) return 'ux-lab';
+  if (baseHash === '#glossary') return 'glossary';
   if (cleanRoute || parseCleanRoute(window.location.pathname, window.location.search, window.location.hash)) return 'environment';
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (workspaceRoute(hash)) return 'environment';
   if (teamMapsLocation(hash)) return 'team-maps';
-  const baseHash = hash.split('?')[0];
   if (baseHash === '#field' || parseFieldReminderLocation(hash)) return 'field';
   if (baseHash === '#rehearsal-tasks') return 'rehearsal-tasks';
   if (taskManagementLocation(hash)) return 'task-management';
   if (baseHash === '#fixture') return 'fixture';
-  if (baseHash === '#glossary') return 'glossary';
   if (baseHash === '#map-editor') return 'map-editor';
   return navigation.find(item => `#${item.id}` === baseHash)?.id ?? 'environment';
 }
