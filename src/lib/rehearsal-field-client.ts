@@ -1207,8 +1207,14 @@ export function createRehearsalSupabaseClient(options?: {
       const unit = units.get(id);
       if (unit) byMap.get(unit.hall.mapId)!.activeBooths.push(metadata(id));
     }
+    const teamCustomers = (state.customerPresets?.presets ?? [])
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map(item => item.displayName);
+    const eventCustomers = state.tasks.map(t => t.customerName.trim()).filter(Boolean);
     return clone({ days: [...meta.eventDays], halls, canAdd: halls.some(h => h.canAdd),
-      customers: [...new Set(state.tasks.map(t => t.customerName.trim()).filter(Boolean))].sort() });
+      customers: [...new Set([...teamCustomers, ...eventCustomers])].sort(),
+      teamCustomers });
   }
 
   function buildTaskEntryCatalog(): TaskEntryCatalog {
@@ -3469,35 +3475,148 @@ export function createRehearsalSupabaseClient(options?: {
       }
 
       case 'task_entry_add': {
+        type RehearsalEntryItem = {
+          taskId: string;
+          name: string;
+          referenceUnitPriceMinor: number | null;
+          quantity: number;
+          maxUnitPriceMinor: number | null;
+          images: string[];
+          orderNote?: { text: string; images: string[] };
+        };
+        type RehearsalEntryCustomer = {
+          demandId?: string | null;
+          customerName: string;
+          customerId?: string | null;
+          anchorTaskId?: string | null;
+          priority?: DemandPriority;
+          orderNote?: { text: string; images: string[] } | null;
+          items: RehearsalEntryItem[];
+        };
         const command = args.p_command as {
           syncBoothToEventDays?: string[];
           boothId: string;
           joinedBoothId?: string;
           boothName?: string;
           boothInfoUrl?: string | null;
-          customerName: string;
-          priority: DemandPriority;
+          customerName?: string;
+          customerId?: string;
+          anchorTaskId?: string;
+          priority?: DemandPriority;
           boothNote?: { text: string; images: string[] };
           orderNote?: { text: string; images: string[] };
-          items: {
-            taskId: string;
-            name: string;
-            referenceUnitPriceMinor: number | null;
-            quantity: number;
-            maxUnitPriceMinor: number | null;
-            images: string[];
-            orderNote?: { text: string; images: string[] };
-          }[];
+          items?: RehearsalEntryItem[];
+          customers?: RehearsalEntryCustomer[];
         };
+        const opId = typeof args.p_operation_id === 'string' ? args.p_operation_id : '';
+        const opKey = opId ? `task_entry_add:${opId}` : '';
+        const payloadSig = JSON.stringify(command ?? null);
+        if (opKey && Object.hasOwn(state.appliedOps, opKey)) {
+          const cached = state.appliedOps[opKey] as { sig?: string; response?: unknown };
+          if (cached?.sig !== payloadSig) {
+            return { data: null, error: { code: '23505', message: 'This operation identifier has already been used.' } };
+          }
+          return { data: clone(cached.response), error: null };
+        }
         const required = state.eventPreferences?.requireTaskProducts !== false;
-        if (!command || !Array.isArray(command.items) || command.items.length > 50 || (required && !command.items.length)
-          || command.items.some(item => typeof item.name !== 'string' || (!item.name.trim() && (required || command.items.length > 1))
-            || ((item.name.trim() || item.quantity !== undefined)
-              && (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 1000000)))) {
+        const isMulti = Boolean(command && Object.hasOwn(command, 'customers'));
+        if (!command) {
           return { data: null, error: { code: '22023', message: 'Invalid task entry payload.' } };
         }
-        const items = command.items.length ? command.items : [{ taskId: generateUuid(), name: '', quantity: 1,
-          referenceUnitPriceMinor: null, maxUnitPriceMinor: null, images: [], orderNote: command.orderNote }];
+        const validateItemList = (list: RehearsalEntryItem[] | undefined): boolean => {
+          if (!Array.isArray(list) || list.length > 50 || (required && !list.length)) return false;
+          return !list.some(item => typeof item?.name !== 'string'
+            || (!item.name.trim() && (required || list.length > 1))
+            || ((item.name.trim() || item.quantity !== undefined)
+              && (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 1000000)));
+        };
+
+        let normalizedCustomers: {
+          demandId: string;
+          customerId: string;
+          customerName: string;
+          priority: DemandPriority;
+          items: RehearsalEntryItem[];
+        }[];
+
+        if (isMulti) {
+          const legacyKeys = ['customerName', 'customerId', 'anchorTaskId', 'priority', 'items', 'orderNote'] as const;
+          if (legacyKeys.some(key => Object.hasOwn(command, key))
+            || !Array.isArray(command.customers)
+            || command.customers.length < 1
+            || command.customers.length > 50) {
+            return { data: null, error: { code: '22023', message: 'Invalid multi-customer task entry payload.' } };
+          }
+          const seenDemandIds = new Set<string>();
+          const seenTaskIds = new Set<string>();
+          let totalTaskCount = 0;
+          normalizedCustomers = [];
+          for (const entry of command.customers) {
+            if (!entry || typeof entry !== 'object' || typeof entry.customerName !== 'string') {
+              return { data: null, error: { code: '22023', message: 'Invalid multi-customer entry.' } };
+            }
+            const trimmedName = entry.customerName.trim();
+            if (!trimmedName || !validateItemList(entry.items)) {
+              return { data: null, error: { code: '22023', message: 'Invalid multi-customer items.' } };
+            }
+            totalTaskCount += Math.max(entry.items.length, 1);
+            if (totalTaskCount > 100) {
+              return { data: null, error: { code: '22023', message: 'Enter at most one hundred tasks per batch.' } };
+            }
+            const demandId = (typeof entry.demandId === 'string' && entry.demandId) ? entry.demandId : generateUuid();
+            if (seenDemandIds.has(demandId)) {
+              return { data: null, error: { code: '22023', message: 'Each demand needs its own ID.' } };
+            }
+            seenDemandIds.add(demandId);
+            const items: RehearsalEntryItem[] = entry.items.length
+              ? entry.items.map((item, idx) => ({
+                ...item,
+                ...(idx === 0 && !item.name.trim() && entry.items.length === 1 && !item.orderNote && entry.orderNote
+                  ? { orderNote: entry.orderNote }
+                  : {}),
+              }))
+              : [{
+                taskId: generateUuid(),
+                name: '',
+                quantity: 1,
+                referenceUnitPriceMinor: null,
+                maxUnitPriceMinor: null,
+                images: [],
+                ...(entry.orderNote ? { orderNote: entry.orderNote } : {}),
+              }];
+            for (const item of items) {
+              const tid = item.taskId || generateUuid();
+              if (seenTaskIds.has(tid)) {
+                return { data: null, error: { code: '22023', message: 'Each product needs its own task ID.' } };
+              }
+              seenTaskIds.add(tid);
+              item.taskId = tid;
+            }
+            const customerId = (typeof entry.customerId === 'string' && entry.customerId)
+              || generateUuid();
+            normalizedCustomers.push({
+              demandId,
+              customerId,
+              customerName: trimmedName,
+              priority: entry.priority ?? 'normal',
+              items,
+            });
+          }
+        } else {
+          if (!validateItemList(command.items)) {
+            return { data: null, error: { code: '22023', message: 'Invalid task entry payload.' } };
+          }
+          const items = command.items!.length ? command.items! : [{ taskId: generateUuid(), name: '', quantity: 1,
+            referenceUnitPriceMinor: null, maxUnitPriceMinor: null, images: [], orderNote: command.orderNote }];
+          normalizedCustomers = [{
+            demandId: opId || generateUuid(),
+            customerId: command.customerId || generateUuid(),
+            customerName: command.customerName || '临时客户',
+            priority: command.priority ?? 'normal',
+            items,
+          }];
+        }
+
         const joined = state.tasks.find(row => row.eventBoothId === command.boothId)?.joinedBoothIds;
         const target = units.get(joined?.[0] ?? command.boothId);
         if (!target) return { data: null, error: { code: '42501', message: 'Booth is unavailable.' } };
@@ -3533,55 +3652,72 @@ export function createRehearsalSupabaseClient(options?: {
         };
         for (const row of state.tasks) if (row.eventBoothId === eventBoothId) Object.assign(row, shared);
         const createdIds: string[] = [];
-        for (const item of items) {
-          const taskId = item.taskId || generateUuid();
-          createdIds.push(taskId);
-          state.tasks.push({
-            taskId,
-            taskVersion: '1',
-            requestId: generateUuid(),
-            eventMapId: targetHall.mapId,
-            eventBoothId,
-            ...(joinedBoothIds ? { joinedBoothIds, joinedBoothCodes } : {}),
-            day: meta.eventDays.indexOf(targetHall.eventDay) + 1,
-            eventDay: targetHall.eventDay,
-            venueName: targetHall.venueName,
-            hallName: targetHall.hallName,
-            boothCode,
-            ...shared,
-            boothIsMapped: true,
-            sourceType: 'manual',
-            customerRef: 'REHEARSAL-' + (command.customerName?.trim() || '临时客户'),
-            customerName: command.customerName || '临时客户',
-            itemName: item.name.trim(),
-            quantityRequested: item.quantity ?? 1,
-            unitLabel: '件',
-            maxUnitPriceMinor: item.maxUnitPriceMinor ?? null,
-            referenceUnitPriceMinor: item.referenceUnitPriceMinor ?? null,
-            priority: command.priority ?? 'normal',
-            productImages: (item.images ?? []).map((path, i) => ({ path, url: '', alt: `商品图 ${i + 1}` })),
-            note: item.orderNote?.text || null,
-            ...(item.orderNote?.images?.length
-              ? { orderNoteImages: item.orderNote.images.map((path, i) => ({ path, url: '', alt: `订单备注图 ${i + 1}` })) }
-              : {}),
-            boothCustomerNote: null,
-            executionStatus: 'assigned',
-            resultStatus: 'not_recorded',
-          });
-          state.taskStates.push({
-            taskId,
-            version: '1',
-            assigneeIds: [meta.userId],
-            executionStatus: 'assigned',
-            resultStatus: 'not_recorded',
-            provisional: null,
-            purchase: null,
+        const customerTaskIds: { customerId: string; demandId: string; taskIds: string[] }[] = [];
+        for (const entry of normalizedCustomers) {
+          const perCustomerTaskIds: string[] = [];
+          for (const item of entry.items) {
+            const taskId = item.taskId || generateUuid();
+            createdIds.push(taskId);
+            perCustomerTaskIds.push(taskId);
+            state.tasks.push({
+              taskId,
+              taskVersion: '1',
+              requestId: generateUuid(),
+              eventMapId: targetHall.mapId,
+              eventBoothId,
+              ...(joinedBoothIds ? { joinedBoothIds, joinedBoothCodes } : {}),
+              day: meta.eventDays.indexOf(targetHall.eventDay) + 1,
+              eventDay: targetHall.eventDay,
+              venueName: targetHall.venueName,
+              hallName: targetHall.hallName,
+              boothCode,
+              ...shared,
+              boothIsMapped: true,
+              sourceType: 'manual',
+              customerDemandId: entry.demandId,
+              customerRef: 'REHEARSAL-' + (entry.customerName.trim() || '临时客户'),
+              customerName: entry.customerName,
+              itemName: item.name.trim(),
+              quantityRequested: item.quantity ?? 1,
+              unitLabel: '件',
+              maxUnitPriceMinor: item.maxUnitPriceMinor ?? null,
+              referenceUnitPriceMinor: item.referenceUnitPriceMinor ?? null,
+              priority: entry.priority,
+              productImages: (item.images ?? []).map((path, i) => ({ path, url: '', alt: `商品图 ${i + 1}` })),
+              note: item.orderNote?.text || null,
+              ...(item.orderNote?.images?.length
+                ? { orderNoteImages: item.orderNote.images.map((path, i) => ({ path, url: '', alt: `订单备注图 ${i + 1}` })) }
+                : {}),
+              boothCustomerNote: null,
+              executionStatus: 'assigned',
+              resultStatus: 'not_recorded',
+            });
+            state.taskStates.push({
+              taskId,
+              version: '1',
+              assigneeIds: [meta.userId],
+              executionStatus: 'assigned',
+              resultStatus: 'not_recorded',
+              provisional: null,
+              purchase: null,
+            });
+          }
+          customerTaskIds.push({
+            customerId: entry.customerId,
+            demandId: entry.demandId,
+            taskIds: perCustomerTaskIds,
           });
         }
         bumpFieldData('task_entry_add');
         appendActivity('task_entry_add', 'created', createdIds.map(id => ({ taskId: id, boothCode, eventDay: targetHall.eventDay })));
-        return finishBoothWrite({ taskIds: createdIds, revision: String(state.revision),
-          ...syncBoothDays(state.tasks.at(-1)!, command.syncBoothToEventDays) });
+        const payload = {
+          taskIds: createdIds,
+          ...(isMulti ? { customerTaskIds } : {}),
+          revision: String(state.revision),
+          ...syncBoothDays(state.tasks.at(-1)!, command.syncBoothToEventDays),
+        };
+        if (opKey) state.appliedOps[opKey] = { sig: payloadSig, response: clone(payload) };
+        return finishBoothWrite(payload);
       }
 
       case 'task_booth_edit':
@@ -3787,6 +3923,98 @@ export function createRehearsalSupabaseClient(options?: {
           },
           error: null,
         };
+      }
+
+      case 'list_team_customer_presets': {
+        if (args.p_team_id !== meta.teamId) {
+          return { data: null, error: { code: '42501', message: 'Team customer presets are unavailable.' } };
+        }
+        const current = state.customerPresets ?? { revision: 0, presets: [] };
+        return {
+          data: {
+            teamId: meta.teamId,
+            revision: current.revision,
+            canManage: true,
+            presets: clone(current.presets),
+          },
+          error: null,
+        };
+      }
+
+      case 'save_team_customer_presets': {
+        if (args.p_team_id !== meta.teamId) {
+          return { data: null, error: { code: '42501', message: 'Only team owners and admins can manage customer presets.' } };
+        }
+        const current = state.customerPresets ?? { revision: 0, presets: [] };
+        const rawPresets = Array.isArray(args.p_presets)
+          ? (args.p_presets as { id?: string; displayName?: string }[])
+          : null;
+        if (!rawPresets) {
+          return { data: null, error: { code: '22023', message: 'Invalid customer presets payload.' } };
+        }
+        if (rawPresets.length > 200) {
+          return { data: null, error: { code: '23514', message: 'A team can have up to 200 customer presets.' } };
+        }
+        const opId = typeof args.p_operation_id === 'string' ? args.p_operation_id : '';
+        const opKey = opId ? `save_team_customer_presets:${opId}` : '';
+        const payloadSig = JSON.stringify({
+          expectedRevision: args.p_expected_revision,
+          presets: rawPresets.map(item => ({
+            id: typeof item?.id === 'string' ? item.id : null,
+            displayName: typeof item?.displayName === 'string' ? item.displayName.trim() : null,
+          })),
+        });
+        if (opKey && Object.hasOwn(state.appliedOps, opKey)) {
+          const cached = state.appliedOps[opKey] as { sig?: string; response?: unknown };
+          if (cached?.sig !== payloadSig) {
+            return { data: null, error: { code: '23505', message: 'This operation identifier has already been used.' } };
+          }
+          return { data: clone(cached.response), error: null };
+        }
+        if (typeof args.p_expected_revision !== 'number' || args.p_expected_revision !== current.revision) {
+          return { data: null, error: { code: 'PT409', message: 'Team customer presets changed. Refresh before saving.' } };
+        }
+        const byId = new Map(current.presets.map(item => [item.id, item]));
+        const seenNames = new Set<string>();
+        const seenIds = new Set<string>();
+        const now = new Date().toISOString();
+        const nextPresets: { id: string; displayName: string; sortOrder: number; createdAt: string; updatedAt: string }[] = [];
+        for (let idx = 0; idx < rawPresets.length; idx++) {
+          const item = rawPresets[idx];
+          const trimmed = typeof item?.displayName === 'string' ? item.displayName.trim() : '';
+          if (!trimmed || trimmed.length > 200 || /[\u0000-\u001F\u007F-\u009F]/u.test(trimmed)) {
+            return { data: null, error: { code: '22023', message: 'Invalid customer preset name.' } };
+          }
+          if (item.id !== undefined && item.id !== null) {
+            if (typeof item.id !== 'string' || seenIds.has(item.id.toLowerCase())) {
+              return { data: null, error: { code: '22023', message: 'Duplicate customer preset ID.' } };
+            }
+            seenIds.add(item.id.toLowerCase());
+          }
+          const key = trimmed.toLowerCase();
+          if (seenNames.has(key)) {
+            return { data: null, error: { code: '23505', message: 'Duplicate customer preset name in list.' } };
+          }
+          seenNames.add(key);
+          const existing = item.id ? byId.get(item.id) : undefined;
+          nextPresets.push({
+            id: existing?.id ?? generateUuid(),
+            displayName: trimmed,
+            sortOrder: idx,
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+          });
+        }
+        state.customerPresets = { revision: current.revision + 1, presets: nextPresets };
+        const response = {
+          teamId: meta.teamId,
+          revision: state.customerPresets.revision,
+          canManage: true,
+          presets: clone(state.customerPresets.presets),
+        };
+        if (opKey) state.appliedOps[opKey] = { sig: payloadSig, response: clone(response) };
+        persist();
+        return { data: response, error: null };
       }
 
       case 'field_push_browser': {

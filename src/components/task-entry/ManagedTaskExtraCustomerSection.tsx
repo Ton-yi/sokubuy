@@ -34,7 +34,7 @@ type Props = {
   scene: AppearanceScene;
   inSheet: boolean;
   customerInputRef?: RefObject<HTMLInputElement | null>;
-  customerSuggestions: readonly { key: string; label: string }[];
+  customerSuggestions: readonly { key: string; label: string; tag?: string; tagTone?: 'team' | 'event' }[];
   customerIsNew: boolean;
   boothExistingProducts: readonly BoothExistingProduct[];
   openCaps: ReadonlySet<string>;
@@ -134,7 +134,7 @@ export function ManagedTaskExtraCustomerSection({
           inputRef={customerInputRef}
           suggestions={[...customerSuggestions]}
           emptyText="输入客户名可新增"
-          newValueHint={customerIsNew ? `保存时添加「${slot.customerName.trim()}」` : undefined}
+          newValueHint={customerIsNew ? `保存时添加「${slot.customerName.trim()}」（仅本活动）` : undefined}
           onChange={next => onUpdateSlot({ customerName: next })}
           onChoose={option => onUpdateSlot({ customerName: option.label })}
         />

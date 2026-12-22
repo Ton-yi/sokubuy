@@ -8,7 +8,8 @@ import {
 } from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
-import { customerNameKey } from '../lib/customer-selection-memory.ts';
+import { customerNameKey, sortCustomerCandidates } from '../lib/customer-selection-memory.ts';
+import { classifyCustomerCandidateSource } from '../lib/team-customer-presets.ts';
 import { taskCatalogImages } from '../lib/field-task-images.ts';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -266,16 +267,28 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
       rows: siblingRows,
     });
   }, [booth.booth, booth.locationError, booth.selected, booth.joined, catalog, row.eventBoothId, locationChanged, boothTasks]);
+  const teamCustomerKeys = useMemo(
+    () => new Set((catalog?.teamCustomers ?? []).map(customerNameKey).filter(Boolean)),
+    [catalog?.teamCustomers],
+  );
   const activeCustomerQuery = activeExtraSlot ? activeExtraSlot.customerName : customerName;
   const customerSuggestions = useMemo(() => {
     const query = activeCustomerQuery.trim().toLocaleLowerCase();
-    const allNames = catalog?.customers ?? [];
+    const allNames = sortCustomerCandidates(catalog?.customers ?? [], new Map(), null, catalog?.teamCustomers);
     const available = multiCustomer
       ? filterAvailableCustomerCandidates(allNames, mcState.customers, mcState.focusedCustomerId)
       : allNames;
+    const showSourceTag = teamCustomerKeys.size > 0;
     return (query ? available.filter(name => name.toLocaleLowerCase().includes(query)) : available)
-      .slice(0, 50).map(name => ({ key: name, label: name }));
-  }, [catalog?.customers, activeCustomerQuery, multiCustomer, mcState.customers, mcState.focusedCustomerId]);
+      .slice(0, 50)
+      .map(name => {
+        if (!showSourceTag) return { key: name, label: name };
+        const source = classifyCustomerCandidateSource(name, teamCustomerKeys);
+        return source === 'event'
+          ? { key: name, label: name, tag: '本活动', tagTone: 'event' as const }
+          : { key: name, label: name, tag: '团队常用', tagTone: 'team' as const };
+      });
+  }, [catalog?.customers, catalog?.teamCustomers, teamCustomerKeys, activeCustomerQuery, multiCustomer, mcState.customers, mcState.focusedCustomerId]);
   const customerIsNew = !!customerName.trim() && customerChanged
     && !(catalog?.customers ?? []).some(name => customerNameKey(name) === customerNameKey(customerName));
   const extraCustomerIsNew = Boolean(activeExtraSlot?.customerName.trim())
@@ -965,7 +978,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
             disabled={inputsDisabled || customerLocked}
             suggestions={customerSuggestions}
             emptyText="输入客户名可新增"
-            newValueHint={customerIsNew ? `保存时添加「${customerName.trim()}」` : undefined}
+            newValueHint={customerIsNew ? `保存时添加「${customerName.trim()}」（仅本活动）` : undefined}
             message={customerError || undefined}
             onChange={next => { clearAttempt(); setCustomerName(next); }}
             onChoose={option => { clearAttempt(); setCustomerName(option.label); }} />

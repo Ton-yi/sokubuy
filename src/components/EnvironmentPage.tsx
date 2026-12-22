@@ -134,6 +134,7 @@ const PersonalEventsDirectory = lazy(() => import('./directory/PersonalEventsDir
 const TeamEditorDrawer = lazy(() => import('./teams/TeamEditorDrawer.tsx'));
 const FieldChatRoomManagerModal = lazy(() => import('./FieldChatRoomManagerModal.tsx'));
 const TeamPriorityStyleManager = lazy(() => import('./PriorityStyleManager.tsx').then(m => ({ default: m.TeamPriorityStyleManager })));
+const TeamCustomerPresetsManager = lazy(() => import('./TeamCustomerPresetsManager.tsx'));
 type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; tab?: TeamEditorTabId | undefined };
 
 export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
@@ -1750,6 +1751,20 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       {teamPage && teamSection === 'members' && canCreateEvent && <TeamRoutePermissions key={`route-perms:${user.id}:${selectedTeam.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id}
         disabled={busy && !routePermsBusy} onAccessChange={refreshWorkspace} onBusyChange={onRoutePermsBusy} />}
+      {teamPage && teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
+        <RouteErrorBoundary variant="panel" resetKey={`customer-presets:${user.id}:${selectedTeam.id}`}>
+          <Suspense fallback={<p className="environment-loading" role="status">正在载入常用客户名…</p>}>
+            <TeamCustomerPresetsManager
+              key={`customer-presets:${user.id}:${selectedTeam.id}`}
+              client={client}
+              userId={user.id}
+              teamId={selectedTeam.id}
+              canManage={canCreateEvent}
+              disabled={busy}
+            />
+          </Suspense>
+        </RouteErrorBoundary>
+      )}
       {teamPage && teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
         <RouteErrorBoundary variant="panel" resetKey={`priority-styles:${user.id}:${selectedTeam.id}`}>
           <Suspense fallback={<p className="environment-loading" role="status">正在载入优先级样式库…</p>}>

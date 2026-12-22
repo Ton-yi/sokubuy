@@ -131,6 +131,10 @@ export type RehearsalPersistedState = {
     revision: number;
     presets: { id: string; sortOrder: number; shortLabel: string; fillText: string; applyMode: 'overwrite' | 'prefix' | 'suffix' }[];
   };
+  customerPresets?: {
+    revision: number;
+    presets: { id: string; displayName: string; sortOrder: number; createdAt: string; updatedAt: string }[];
+  };
   appliedOps: Record<string, unknown>;
   storageFiles: Record<string, RehearsalStoredFile>;
 };

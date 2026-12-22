@@ -42,6 +42,7 @@ import {
 } from '../lib/task-entry-multi-customer.ts';
 import { CrossDayBoothSyncControls, reusablePaths, useCrossDayBooths } from './CrossDayBoothSyncControls.tsx';
 import { customerNameKey, readLastSelectedCustomerName, sortCustomerCandidates, writeLastSelectedCustomerName, type CustomerSelectionScope } from '../lib/customer-selection-memory.ts';
+import { classifyCustomerCandidateSource } from '../lib/team-customer-presets.ts';
 import { taskEntryAmount } from '../lib/task-management-stage-8l.ts';
 import { isTaskEntryDraftDirty } from '../lib/task-management-ux.ts';
 import {
@@ -210,14 +211,19 @@ export default function TaskEntryPanel({
   }
 
   // 开窗时一次性决定默认客户，并同时作为未保存比较基准，避免未编辑直接关闭时误触保护提示。
-  const [initialResolvedCustomer] = useState(() => resolveInitialEntryCustomer({
-    filterCustomer: initialCustomer,
-    lastSelectedCustomer,
-    rankedCustomers: sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer),
-  }));
+  // 当外部指定了 customerId 锚定时，严格保留其原始拼写，避免大小写归一化替换导致保存触发 PT409。
+  const initialPinnedId = initialCustomerId && initialCustomer?.trim() ? initialCustomerId : undefined;
+  const [initialResolvedCustomer] = useState(() => (
+    initialPinnedId && initialCustomer?.trim()
+      ? initialCustomer.trim()
+      : resolveInitialEntryCustomer({
+        filterCustomer: initialCustomer,
+        lastSelectedCustomer,
+        rankedCustomers: sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer, catalog.teamCustomers),
+      })
+  ));
   const [chipAnchorCustomer] = useState(lastSelectedCustomer);
   const [baselineCustomer, setBaselineCustomer] = useState(initialResolvedCustomer);
-  const initialPinnedId = initialCustomerId && initialCustomer?.trim() ? initialCustomerId : undefined;
   const [entryState, setEntryState] = useState<MultiCustomerEntryState>(() => createInitialEntryState({
     customerName: initialResolvedCustomer,
     customerId: initialPinnedId,
@@ -320,18 +326,42 @@ export default function TaskEntryPanel({
   }), [catalog, scope, lockedDays, onEnsureDayLoaded]);
 
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
-  const rankedCustomers = useMemo(() => sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer),
-    [catalog.customers, customerTaskCounts, lastSelectedCustomer]);
+  const teamCustomerKeys = useMemo(
+    () => new Set((catalog.teamCustomers ?? []).map(customerNameKey).filter(Boolean)),
+    [catalog.teamCustomers],
+  );
+  const normalizedEventCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    if (customerTaskCounts) {
+      for (const [rawName, count] of customerTaskCounts) {
+        const key = customerNameKey(rawName);
+        if (key) map.set(key, (map.get(key) ?? 0) + count);
+      }
+    }
+    return map;
+  }, [customerTaskCounts]);
+  const rankedCustomers = useMemo(() => sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer, catalog.teamCustomers),
+    [catalog.customers, catalog.teamCustomers, customerTaskCounts, lastSelectedCustomer]);
   const availableCustomers = useMemo(
     () => (multiCustomer ? filterAvailableCustomerCandidates(rankedCustomers, entryState.customers, focusedCustomer.id) : rankedCustomers),
     [rankedCustomers, multiCustomer, entryState.customers, focusedCustomer.id],
   );
   const customers = availableCustomers.filter(name => name.normalize('NFKC').toLowerCase().includes(normalizedCustomer));
+  const customerSuggestionOptions = useMemo(() => {
+    const showSourceTag = teamCustomerKeys.size > 0;
+    return customers.map(name => {
+      if (!showSourceTag) return { key: name, label: name };
+      const source = classifyCustomerCandidateSource(name, teamCustomerKeys, normalizedEventCounts);
+      return source === 'event'
+        ? { key: name, label: name, tag: '本活动', tagTone: 'event' as const }
+        : { key: name, label: name, tag: '团队常用', tagTone: 'team' as const };
+    });
+  }, [customers, teamCustomerKeys, normalizedEventCounts]);
   const quickCustomers = useMemo(() => {
-    const chipPool = sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), chipAnchorCustomer);
+    const chipPool = sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), chipAnchorCustomer, catalog.teamCustomers);
     const filteredPool = multiCustomer ? filterAvailableCustomerCandidates(chipPool, entryState.customers, focusedCustomer.id) : chipPool;
     return selectQuickCustomerChips({ rankedCustomers: filteredPool, max: 5 });
-  }, [catalog.customers, customerTaskCounts, chipAnchorCustomer, multiCustomer, entryState.customers, focusedCustomer.id]);
+  }, [catalog.customers, catalog.teamCustomers, customerTaskCounts, chipAnchorCustomer, multiCustomer, entryState.customers, focusedCustomer.id]);
   const customerKey = customerNameKey(customer);
   const pinnedForFocused = pinnedCustomers[focusedCustomer.id];
   const activePinnedCustomerId = pinnedForFocused && customer.trim() === pinnedForFocused.name ? pinnedForFocused.id : undefined;
@@ -1053,17 +1083,22 @@ export default function TaskEntryPanel({
                 placeholder="输入或选择客户名"
                 disabled={fieldsDisabled || locked}
                 inputRef={customerInputRef}
-                suggestions={customers.map(name => ({ key: name, label: name }))}
+                suggestions={customerSuggestionOptions}
                 emptyText="输入客户名可新增"
-                newValueHint={customer.trim() && !activePinnedCustomerId && !rankedCustomers.some(name => customerNameKey(name) === customerNameKey(customer)) ? `保存时添加「${customer.trim()}」` : undefined}
+                newValueHint={customer.trim() && !activePinnedCustomerId && !rankedCustomers.some(name => customerNameKey(name) === customerNameKey(customer)) ? `保存时添加「${customer.trim()}」（仅本活动）` : undefined}
                 onChange={setFocusedCustomerName}
                 onChoose={option => { setFocusedCustomerName(option.label); rememberCustomer(option.label); }}
               />
               {quickCustomers.length > 0 && !customerSearching && <div className="task-entry-customer-chips task-demand-pair__full" role="group" aria-label="常用客户">
                 {quickCustomers.map(name => {
                   const selected = customerNameKey(name) === customerKey;
+                  const isTeamPreset = teamCustomerKeys.has(customerNameKey(name));
+                  const chipTitle = teamCustomerKeys.size > 0
+                    ? `${name}（${isTeamPreset ? '团队常用客户' : '本活动客户'}）`
+                    : name;
                   return <button key={name} type="button" className="task-entry-customer-chip" data-selected={selected ? '' : undefined}
-                    aria-pressed={selected} disabled={fieldsDisabled || locked} title={name} onClick={() => chooseQuickCustomer(name)}>
+                    data-source={isTeamPreset ? 'team' : undefined}
+                    aria-pressed={selected} disabled={fieldsDisabled || locked} title={chipTitle} onClick={() => chooseQuickCustomer(name)}>
                     {selected && <Check size={12} aria-hidden="true" />}
                     <span>{name}</span>
                   </button>;

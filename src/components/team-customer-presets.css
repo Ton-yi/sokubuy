@@ -1,0 +1,328 @@
+/* ==========================================================================
+   Team customer presets — shared customer names for every team activity.
+   Builds on the `.team-card` shell in team-members.css; crisp OKLCH tokens
+   only, scoped to `.team-customer-presets` / `.tcp-*`.
+   ========================================================================== */
+
+.team-customer-presets {
+  gap: 14px;
+}
+
+.tcp-heading {
+  flex-wrap: wrap;
+}
+
+.tcp-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tcp-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tcp-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- Notices ------------------------------------------------------------- */
+.tcp-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.tcp-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.tcp-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--ui-ink-muted);
+}
+
+.tcp-empty {
+  margin: 0;
+  padding: 16px 14px;
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  color: var(--ui-ink-muted);
+  font-size: 0.78rem;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.tcp-hint {
+  font-size: 0.72rem;
+}
+
+/* --- Read-only tags -------------------------------------------------------- */
+.tcp-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tcp-tag {
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Quick add ------------------------------------------------------------- */
+.tcp-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tcp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.84rem;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tcp-input::placeholder {
+  color: var(--ui-ink-muted);
+}
+
+.tcp-input:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-accent) 22%, transparent);
+}
+
+.tcp-input:disabled {
+  opacity: 0.6;
+}
+
+/* --- Ordered list ---------------------------------------------------------- */
+.tcp-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tcp-row {
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tcp-row:hover {
+  border-color: color-mix(in oklch, var(--ui-accent) 24%, var(--ui-border-subtle));
+}
+
+.tcp-row[data-dragging] {
+  opacity: 0.45;
+}
+
+.tcp-row[data-drop-target] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  box-shadow: inset 0 2px 0 var(--ui-accent);
+}
+
+.tcp-row[data-confirming] {
+  border-color: var(--ui-danger-border);
+}
+
+.tcp-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 6px 4px 4px;
+}
+
+.tcp-handle {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  color: var(--ui-ink-muted);
+  opacity: 0.45;
+}
+
+.tcp-handle[data-enabled] {
+  cursor: grab;
+  opacity: 0.8;
+}
+
+.tcp-index {
+  min-width: 1.6em;
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.tcp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-size: 0.86rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tcp-edit-input {
+  min-height: 30px;
+}
+
+.tcp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tcp-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-md);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tcp-icon-btn:hover:not(:disabled) {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.tcp-icon-btn[data-tone='accent'] {
+  color: var(--ui-accent-soft-fg);
+}
+
+.tcp-icon-btn[data-tone='danger']:hover:not(:disabled),
+.tcp-icon-btn[data-tone='danger'][aria-expanded='true'] {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.tcp-icon-btn:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+/* --- Inline delete confirm ------------------------------------------------- */
+.tcp-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--ui-danger-border);
+  border-radius: 0 0 var(--ui-r-md) var(--ui-r-md);
+  background-color: var(--ui-danger-bg);
+}
+
+.tcp-confirm p {
+  margin: 0;
+  color: var(--ui-danger-fg);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.tcp-confirm-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+/* --- Narrow viewports ------------------------------------------------------ */
+@media (max-width: 640px) {
+  .team-customer-presets {
+    padding: 16px;
+  }
+
+  .tcp-head-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .tcp-index {
+    display: none;
+  }
+
+  .tcp-row-main {
+    gap: 4px;
+  }
+
+  .tcp-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tcp-row,
+  .tcp-input,
+  .tcp-icon-btn {
+    transition: none;
+  }
+}

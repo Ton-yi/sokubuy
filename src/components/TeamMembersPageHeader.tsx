@@ -1,9 +1,10 @@
-import { KeyRound, Route, Users } from 'lucide-react';
+import { BookUser, KeyRound, Route, Users } from 'lucide-react';
 import './team-members.css';
 
 const sections = [
   { id: 'team-roster', label: '成员名册', icon: Users, managed: false },
   { id: 'team-route-permissions', label: '路线权限', icon: Route, managed: true },
+  { id: 'team-customer-presets', label: '常用客户名', icon: BookUser, managed: true },
   { id: 'team-access-passphrases', label: '团队合言葉', icon: KeyRound, managed: true },
 ] as const;
 

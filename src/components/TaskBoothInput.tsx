@@ -5,7 +5,7 @@ import { hallBoothIndex, splitTaskEntryBoothInput, taskEntryBoothCandidates } fr
 import type { TaskEntryBooth } from '../lib/task-entry.ts';
 import './task-entry.css';
 
-type Suggestion = { key: string; label: string };
+type Suggestion = { key: string; label: string; tag?: string; tagTone?: 'team' | 'event' };
 type InitialBooth = { code?: string; boothId?: string; partnerId?: string };
 type BoothExceptions = { ignoreIndependentBoothId?: string; ignoreJoinedBoothId?: string };
 
@@ -107,7 +107,10 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
     {expanded && <div className="task-entry-options">
       <ul id={`${id}-list`} role="listbox" aria-label={`${label}选项`}>
         {choices.map((option, index) => <li key={option.key} id={`${id}-${index}`} role="option" aria-selected={index === active}
-          onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>{option.label}</li>)}
+          onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>
+          <span className="task-entry-option-label">{option.label}</span>
+          {option.tag && <span className="task-entry-option-tag" data-tone={option.tagTone}>{option.tag}</span>}
+        </li>)}
       </ul>
       {newValueHint ? <p role="status">{newValueHint}</p> : choices.length === 0 && <p role="status">{emptyText}</p>}
     </div>}
