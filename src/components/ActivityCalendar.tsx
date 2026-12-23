@@ -16,6 +16,8 @@ export type ActivityDayContext = {
   days: readonly string[];
   calendarDays: readonly string[];
   numberedDays: readonly { date: string; number: number }[];
+  openTime?: string | null;
+  closeTime?: string | null;
   onDayChange: (date: string) => void;
   dayChangeDisabled: boolean;
 };
@@ -248,6 +250,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
       </div>}
     </>}
     {calendar && (day || allowedDays === undefined) && children({ date: day, number: dayNumber, count: Math.max(1, calendar.days.length),
-      revision: calendar.revision, days: visibleDays, calendarDays: calendar.days, numberedDays, onDayChange, dayChangeDisabled })}
+      revision: calendar.revision, days: visibleDays, calendarDays: calendar.days, numberedDays,
+      openTime: schedule?.openTime ?? null, closeTime: schedule?.closeTime ?? null, onDayChange, dayChangeDisabled })}
   </section>;
 }

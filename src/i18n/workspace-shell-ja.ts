@@ -135,6 +135,7 @@ export const workspaceShellJa: Record<WorkspaceShellMessageKey, string> = {
   shellNavFieldRehearsal: 'スマホ現場リハーサル',
   shellNavSystemOverview: 'システム案内とツール',
   shellNavSectionEvent: 'イベントメニュー',
+  shellNavEventOverview: 'イベント概況',
   shellNavTasks: 'タスク管理',
   shellNavChat: 'チャット',
   shellNavSettlement: '照合・精算',

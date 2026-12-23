@@ -135,6 +135,7 @@ export const workspaceShellEn: Record<WorkspaceShellMessageKey, string> = {
   shellNavFieldRehearsal: 'Mobile Rehearsal',
   shellNavSystemOverview: 'Guide & Tools',
   shellNavSectionEvent: 'Event',
+  shellNavEventOverview: 'Event Overview',
   shellNavTasks: 'Tasks',
   shellNavChat: 'Chat',
   shellNavSettlement: 'Reconciliation',

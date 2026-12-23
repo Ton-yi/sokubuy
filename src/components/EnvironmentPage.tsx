@@ -5,6 +5,7 @@ import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
   CalendarDays,
   FileInput,
+  LayoutDashboard,
   Link2,
   ListTodo,
   LogOut,
@@ -38,7 +39,7 @@ import {
   type CleanRoute,
 } from '../lib/clean-routes.ts';
 import { getLocale, setLocale } from '../i18n/index.ts';
-import { getWorkspaceTranslator, useWorkspaceMessages, workspaceEventRoleLabel } from '../i18n/workspace.ts';
+import { getWorkspaceTranslator, useWorkspaceMessages, workspaceActivityStatusLabel, workspaceEventRoleLabel } from '../i18n/workspace.ts';
 import { carryActivityHallSelections } from '../lib/activity-locations.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
@@ -136,6 +137,7 @@ const TeamEditorDrawer = lazy(() => import('./teams/TeamEditorDrawer.tsx'));
 const FieldChatRoomManagerModal = lazy(() => import('./FieldChatRoomManagerModal.tsx'));
 const TeamPriorityStyleManager = lazy(() => import('./PriorityStyleManager.tsx').then(m => ({ default: m.TeamPriorityStyleManager })));
 const TeamCustomerPresetsManager = lazy(() => import('./TeamCustomerPresetsManager.tsx'));
+const EventCommandOverview = lazy(() => import('./command-tower/EventCommandOverview.tsx'));
 type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; tab?: TeamEditorTabId | undefined };
 
 export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
@@ -706,7 +708,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setEventMemberIds([]);
     setEventError('');
   }
-  const [eventSection, setEventSection] = useState<EnvironmentEventSection>('maps');
+  const [eventSection, setEventSection] = useState<EnvironmentEventSection>('overview');
+  const [taskInitialFilter, setTaskInitialFilter] = useState<{ assigneeId?: string; boothCode?: string; nonce: number } | null>(null);
   const { daySelectionByEvent, calendarSync, taskManagementDays, handleCalendarSync, handleSelectEventDay, setDaySelectionForEvent, handleTaskDaysLoaded } = useEventDaySync(accessEventId);
 
   useEffect(() => {
@@ -741,14 +744,15 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   useEffect(() => {
     const requested = pendingEventSectionRef.current;
     pendingEventSectionRef.current = null;
-    setEventSection(requested ?? 'maps');
+    setEventSection(requested ?? 'overview');
+    setTaskInitialFilter(null);
     demandDraftOpen.current = false;
     setDemandDraft(false);
   }, [accessEventId]);
 
   useEffect(() => {
     if (eventSection === 'portal' && !canManageEvent) {
-      setEventSection('maps');
+      setEventSection('overview');
     }
   }, [eventSection, canManageEvent]);
 
@@ -1217,9 +1221,22 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       (selectedTeam.membershipKind === 'member' && dayScope && !dayScope.full),
     );
     const activeTaskTab = taskManagement?.tab ?? 'tasks';
+    const openEventTasks = () => {
+      setTaskInitialFilter(null);
+      chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
+      onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' });
+    };
     navigation = {
       sectionLabel: t('shellNavSectionEvent'),
       items: [
+        {
+          id: 'event-overview',
+          label: t('shellNavEventOverview'),
+          icon: LayoutDashboard,
+          active: !taskManagement && eventSection === 'overview',
+          disabled: !canSwitchSection,
+          onSelect: () => openEventSection('overview'),
+        },
         ...(canManageEvent
           ? [
             {
@@ -1228,10 +1245,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               icon: ListTodo,
               active: Boolean(taskManagement) && (activeTaskTab === 'tasks' || activeTaskTab === 'log'),
               disabled: !canSwitchSection,
-              onSelect: () => {
-                chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
-                onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' });
-              },
+              onSelect: openEventTasks,
             },
           ]
           : []),
@@ -1328,7 +1342,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   };
   const breadcrumbs = buildBreadcrumbs({
     showingSuperAdmin, managementOnly, activeScope, selectedTeam, selectedEvent, taskManagement: Boolean(taskManagement), eventSection,
-    activeNavLabel, onLeaveSuperAdmin: leaveSuperAdminToProfile, onProfile, onOpenWorkspace, onOpenEventMaps: () => openEventSection('maps'), locale,
+    activeNavLabel, onLeaveSuperAdmin: leaveSuperAdminToProfile, onProfile, onOpenWorkspace, onOpenEventMaps: () => openEventSection('overview'), locale,
   });
   const topbarDays = buildTopbarDays({
     showingSuperAdmin, managementOnly, hasSelectedEvent: Boolean(selectedEvent), activeScope, taskManagement: Boolean(taskManagement),
@@ -1465,6 +1479,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             onDayChange={nextDay => handleSelectEventDay(nextDay || 'all')}
             onDaysLoaded={handleTaskDaysLoaded}
             onOpenPortalLinks={() => openEventSection('portal')}
+            initialFilter={taskInitialFilter}
             onBack={() => {
               chooseWorkspace({ teamId: team.id, eventId: activity.id });
               onCloseTaskManagement();
@@ -1735,7 +1750,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           </> : <TeamMembersPageHeader teamLabel={workspaceTeamLabel(selectedTeam)} teamName={selectedTeam.name}
             canManage={canCreateEvent && cloudConfig.status === 'configured'} />
         ) : selectedEvent && selectedTeam ? (
-          canManageEvent && eventSection === 'portal' ? null : <ActivityWorkspaceHeading teamName={selectedTeam.name} event={selectedEvent}
+          (canManageEvent && eventSection === 'portal') || (!managementOnly && eventSection === 'overview') ? null : <ActivityWorkspaceHeading teamName={selectedTeam.name} event={selectedEvent}
             canManage={canManageEvent} busy={busy}
             onOpenTasks={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })}
             onOpenChatRooms={client && user && cloudConfig.status === 'configured' ? () => setChatRoomsModalOpen(true) : undefined} />
@@ -1857,6 +1872,66 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             onCalendarSync={handleCalendarSync}
             showHeader={managementOnly || eventSection === 'schedule'}
             disabled={busy} onBusyChange={onCalendarBusy}>{day => <>
+              {!managementOnly && eventSection === 'overview' && (
+                <RouteErrorBoundary variant="panel" resetKey={`overview:${user.id}:${selectedTeam.id}:${selectedEvent.id}:${day.date ?? ''}`}>
+                  <Suspense fallback={<p className="environment-loading" role="status">{t('commonLoading')}</p>}>
+                    <EventCommandOverview
+                      client={client}
+                      userId={user.id}
+                      teamId={selectedTeam.id}
+                      eventId={selectedEvent.id}
+                      eventName={selectedEvent.name}
+                      teamName={selectedTeam.name}
+                      eventStatusLabel={workspaceActivityStatusLabel(selectedEvent.status, locale)}
+                      canManageEvent={canManageEvent}
+                      selectedDay={day.date}
+                      dayNumber={day.number}
+                      numberedDays={day.numberedDays}
+                      openTime={day.openTime}
+                      closeTime={day.closeTime}
+                      dayChangeDisabled={day.dayChangeDisabled}
+                      maps={activeShellMaps?.status === 'ready' ? activeShellMaps.rows : []}
+                      priorityMode={selectedEvent.priorityMode ?? 'three_tier'}
+                      priorityDisplayStyle={selectedEvent.priorityDisplayStyle}
+                      onSelectDay={day.onDayChange}
+                      onOpenTasks={opts => {
+                        chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
+                        if (day.date) setDaySelectionForEvent(selectedEvent.id, day.date);
+                        if (opts?.assigneeId || opts?.boothCode) {
+                          setTaskInitialFilter({ assigneeId: opts.assigneeId, boothCode: opts.boothCode, nonce: Date.now() });
+                        } else {
+                          setTaskInitialFilter(null);
+                        }
+                        if (canManageEvent) {
+                          onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' });
+                        } else {
+                          openEventSection('import');
+                        }
+                      }}
+                      onOpenReconciliation={canManageEvent ? () => {
+                        chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
+                        onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'reconciliation' });
+                      } : undefined}
+                      onOpenMaps={() => openEventSection('maps')}
+                      onOpenSchedule={() => openEventSection('schedule')}
+                      onOpenPortal={canManageEvent ? () => openEventSection('portal') : undefined}
+                      onOpenField={opts => {
+                        const targetMapId = opts?.mapId ?? fieldEntry.map?.id ?? null;
+                        if (!targetMapId) {
+                          openEventSection('maps');
+                          return;
+                        }
+                        onEventField({
+                          teamId: selectedTeam.id,
+                          eventId: selectedEvent.id,
+                          mapId: targetMapId,
+                          ...(opts?.taskId ? { taskId: opts.taskId, taskReferenceKind: 'booth' as const } : {}),
+                        });
+                      }}
+                    />
+                  </Suspense>
+                </RouteErrorBoundary>
+              )}
               {(managementOnly || eventSection === 'maps' || mapWorkspace) && teamMaps(day)}
               {(managementOnly ? selectedTeam.membershipKind === 'event_guest' : eventSection === 'maps') && <EventMaps key={`maps:${selectedEvent.id}:${day.date ?? ''}`}
                 client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} day={day.date} dayNumber={day.number}
@@ -1961,5 +2036,5 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         </Suspense>
       </RouteErrorBoundary>
     ) : null}
-  </div>, { wide: !managementOnly && (Boolean(selectedEvent && canManageEvent && eventSection === 'portal') || Boolean(profilePage && personalSection === 'events') || Boolean(teamPage && teamSection === 'events')) });
+  </div>, { wide: !managementOnly && (Boolean(selectedEvent && eventSection === 'overview') || Boolean(selectedEvent && canManageEvent && eventSection === 'portal') || Boolean(profilePage && personalSection === 'events') || Boolean(teamPage && teamSection === 'events')) });
 }

@@ -89,12 +89,13 @@ type Props = TaskManagementScope & {
   onDayChange?: (day: string) => void;
   onDaysLoaded?: (days: readonly string[]) => void;
   onOpenPortalLinks?: () => void;
+  initialFilter?: { assigneeId?: string; boothCode?: string; nonce: number } | null;
   embedded?: boolean;
 };
 
 function ManagementWorkspace({
   client, teamId, eventId, userId, eventName, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard,
-  controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, embedded = false,
+  controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, initialFilter, embedded = false,
 }: Props) {
   const { locale, t } = useTasksMessages();
   const tRef = useRef(t); tRef.current = t;
@@ -339,7 +340,7 @@ function ManagementWorkspace({
 
   const priorityDisplayStyle = data?.snapshot.priorityDisplayStyle ?? providedPriorityDisplayStyle ?? DEFAULT_PRIORITY_DISPLAY_STYLE;
   const list = useTaskListFilters({
-    externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile, priorityDisplayStyle
+    externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile, priorityDisplayStyle, initialFilter,
   });
   const {
     tasks, displayed, visibleHalls, showEmptyHalls, days, summary, setReviewFilter, editingBoothTasks, halls,
