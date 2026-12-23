@@ -72,9 +72,9 @@ function giveCopy(booths: readonly NextgenFieldBooth[], { item, left }: ShortBuy
   return booths.map(booth => ({ ...booth, items: booth.items.map(entry => (entry.id === item.id ? { ...entry, splits } : entry)) }));
 }
 
-/** A stamp vouches for both item quantities and payable fee/FX settings; any change invalidates the seal. */
+/** A stamp vouches for quantities, unit prices, and fee/FX settings; any change invalidates the seal. */
 const sealOf = ({ lines }: NextgenClientSettlement, waiting: ReadonlySet<string>, options: Options) => [
-  ...lines.map(line => `${lineId(line)} ${line.fulfilled}/${line.requested} ${gapOf(line, waiting)}`),
+  ...lines.map(line => `${lineId(line)} ${line.fulfilled}/${line.requested}@${line.unitPriceJpy} ${gapOf(line, waiting)}`),
   `fx:${options.showFxSummary ? `${options.fxRate}:${options.serviceFeeJpy}` : 'off'}`,
 ].join('\n');
 
@@ -309,8 +309,11 @@ export function SettlementHandoffStudio({ booths, onBoothsChange, seals: control
   const picked = views.find(({ client }) => client.id === pickedId) ?? views[0];
   const buys = shortBuys(booths);
   const undivided = buys.reduce((sum, { left }) => sum + left, 0);
-  // Counted from the floor, so copies that are paid for but not split yet are in the total.
-  const total = booths.map(computeBoothFieldStats).reduce((sum, stats) => ({ got: sum.got + stats.fulfilledCopies, want: sum.want + stats.requestedCopies, jpy: sum.jpy + stats.subtotalJpy }), { got: 0, want: 0, jpy: 0 });
+  // Counted from the floor, separating calculated merchandise subtotal from confirmed manual cash payments.
+  const total = booths.reduce((sum, booth) => {
+    const stats = computeBoothFieldStats(booth);
+    return { got: sum.got + stats.fulfilledCopies, want: sum.want + stats.requestedCopies, jpy: sum.jpy + stats.subtotalJpy, paidJpy: sum.paidJpy + (booth.manualPaidJpy ?? stats.subtotalJpy) };
+  }, { got: 0, want: 0, jpy: 0, paidJpy: 0 });
   const shortItems = booths.flatMap(({ items }) => items).filter(({ state }) => state === 'partial' || state === 'soldout').length;
   const sealedCount = views.filter(({ verified }) => verified).length;
   const url = portalUrl(picked.client.shortTag);
@@ -342,7 +345,7 @@ export function SettlementHandoffStudio({ booths, onBoothsChange, seals: control
     { id: 'copies', label: t('买到的份数', '確保した点数', 'Copies bought'), value: `${total.got}`, unit: `/ ${total.want}`, hint: t(`${booths.length} 个摊位合计`, `${booths.length} ブースの合計`, `Across ${booths.length} booths`) },
     { id: 'short', tone: shortItems > 0 ? 'danger' : undefined, label: t('少货待复核', '不足・要確認', 'Shortages to check'), value: `${shortItems}`, unit: t('件', '種', 'items'), hint: waiting.size > 0 ? t(`另有 ${waiting.size} 件现场未处理`, `ほか ${waiting.size} 種が現地で未処理`, `${waiting.size} more not handled yet`) : t('现场已全部处理', '現地分はすべて処理済み', 'Everything on the floor is handled') },
     { id: 'verified', label: t('已核对客户', '照合済みの依頼主', 'Clients verified'), value: `${sealedCount}`, unit: `/ ${views.length}`, hint: sealedCount === views.length ? t('可以逐个发送了', '順に送信できます', 'Ready to send') : t('对完实物再盖章', '現物を確認してから押印', 'Check the goods, then stamp') },
-    { id: 'total', label: t('总金额', '合計金額', 'Grand total'), value: formatJpy(total.jpy), hint: undivided > 0 ? t(`含 ${undivided} 份待分配`, `配分待ち ${undivided} 点を含む`, `Includes ${undivided} still to split`) : t('只算买到的', '確保分のみ', 'Bought copies only') },
+    { id: 'total', label: t('总金额', '合計金額', 'Grand total'), value: formatJpy(total.jpy), hint: total.paidJpy !== total.jpy ? t(`现场实付 ${formatJpy(total.paidJpy)}（含手填差额）`, `現地支払 ${formatJpy(total.paidJpy)}（手入力差額あり）`, `Floor cash paid: ${formatJpy(total.paidJpy)}`) : undivided > 0 ? t(`含 ${undivided} 份待分配`, `配分待ち ${undivided} 点を含む`, `Includes ${undivided} still to split`) : t('只算买到的', '確保分のみ', 'Bought copies only') },
   ];
 
   return (

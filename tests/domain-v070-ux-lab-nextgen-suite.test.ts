@@ -90,15 +90,27 @@ test('UxLabPage lazily imports NextgenLabShell, files stay <= 400 lines, OKLCH o
   const eventSrc = readSource('src/components/ux-lab/nextgen/EventStudioNext.tsx');
   assert.equal(eventSrc.includes('nx-wiz-prio-card'), false, 'EventStudioNext must keep priority config concise (no multi-card style matrix)');
 
-  // 3) TaskHubStudio removes per-row AI补录 buttons (AI lives cleanly in top QuickBar)
+  // 3) TaskHubStudio removes per-row AI补录 buttons, keeps quiet left-link/right-image AI capsule,
+  //    and uses click-to-expand filter popovers (including Customer list) like real TaskManagementPage
   const taskSrc = readSource('src/components/ux-lab/nextgen/TaskHubStudio.tsx');
-  assert.equal(taskSrc.includes('AI 补录'), false, 'TaskHubStudio rows must NOT include per-row AI补录 buttons');
+  const taskControlsPath = 'src/components/ux-lab/nextgen/TaskHubControls.tsx';
+  const taskAllSrc = taskSrc + (existsSync(new URL(taskControlsPath, root)) ? '\n' + readSource(taskControlsPath) : '');
+  assert.equal(taskAllSrc.includes('AI 补录'), false, 'TaskHubStudio rows must NOT include per-row AI补录 buttons');
   assert.match(taskSrc, /products/, 'TaskHubStudio must support real production product summary view mode');
+  assert.equal(taskAllSrc.includes('nx-tsk-scan'), false, 'AI QuickBar should stay understated (no loud nx-tsk-scan hero CTA)');
+  assert.match(taskAllSrc, /Link2/, 'AI QuickBar must keep the left Link icon slot');
+  assert.match(taskAllSrc, /ImagePlus/, 'AI QuickBar must keep the right Image upload icon slot');
+  assert.match(taskAllSrc, /aria-haspopup="listbox"|role="listbox"/, 'Customer/filter lists must expand on click via popover');
 
-  // 4) LiveFieldStudio removes live client-split allocation and preserves 全 / 少 / 无 3-state click cycle
+  // 4) LiveFieldStudio builds directly on real #field UX: booth-level 全/少/无 switch, 4-col goods table,
+  //    3-col purchase summary card, and zero live per-client split allocation
   const fieldSrc = readSource('src/components/ux-lab/nextgen/LiveFieldStudio.tsx');
-  assert.equal(fieldSrc.includes('nx-fld-splits'), false, 'LiveFieldStudio must NOT allocate per-client splits on the field floor');
-  assert.match(fieldSrc, /cycleFieldItemOutcome/, 'LiveFieldStudio must use the proven 全 / 少 / 无 3-state cycle');
+  const fieldSectionsPath = 'src/components/ux-lab/nextgen/LiveFieldSections.tsx';
+  const fieldAllSrc = fieldSrc + (existsSync(new URL(fieldSectionsPath, root)) ? '\n' + readSource(fieldSectionsPath) : '');
+  assert.equal(fieldAllSrc.includes('nx-fld-splits'), false, 'LiveFieldStudio must NOT allocate per-client splits on the field floor');
+  assert.match(fieldAllSrc, /deriveBoothThreeState|NEXT_THREE_STATE/, 'LiveFieldStudio must use the proven booth-level 全 / 少 / 无 3-state cycle');
+  assert.match(fieldAllSrc, /nx-fld-goods-table/, 'LiveFieldStudio must preserve real #field 4-column goods table UX');
+  assert.match(fieldAllSrc, /nx-fld-summary/, 'LiveFieldStudio must preserve real #field 3-column purchase operation card (note / amount / confirm)');
 
   // 5) SettlementHandoffStudio provides customizable long-image options (oshinagaki thumbnails, FX, notes, layout)
   const stlSrc = readSource('src/components/ux-lab/nextgen/SettlementHandoffStudio.tsx');
@@ -165,10 +177,21 @@ test('Next-Gen pure domain covers Studios 1-6 including 全/少/无 3-state cycl
   const singleNext = model.cycleFieldItemOutcome(singleCopy);
   assert.equal(singleNext.state, 'bought');
 
-  // Explicit quantity stepper auto-derives bought / partial / soldout
+  // Explicit quantity stepper & unit price override + booth-level 全/少/无 derivation
   const stepped = model.setFieldItemBoughtQty(pendingMulti, 1);
   assert.equal(stepped.state, 'partial');
   assert.equal(stepped.boughtQty, 1);
+  const repriced = model.setFieldItemUnitPrice(pendingMulti, 1800);
+  assert.equal(repriced.unitPriceJpy, 1800);
+  assert.equal(repriced.referencePriceJpy, pendingMulti.unitPriceJpy);
+  const repricedBooth = { ...denseBooth, items: [model.applyFieldItemAction(repriced, 'bought')] };
+  const repricedStats = model.computeBoothFieldStats(repricedBooth);
+  assert.equal(repricedStats.expectedJpy, pendingMulti.requestedQty * pendingMulti.unitPriceJpy);
+  assert.equal(repricedStats.subtotalJpy, pendingMulti.requestedQty * 1800);
+  assert.equal(model.deriveBoothThreeState([step1, step1]), 'bought');
+  assert.equal(model.deriveBoothThreeState([step1, stepped]), 'partial');
+  assert.equal(model.deriveBoothThreeState([step2, step2]), 'soldout');
+  assert.ok(model.computeBoothFieldStats(denseBooth).expectedJpy > 0);
 
   // Relative deferral clock clamp
   const relOk = model.computeNextgenRelativeClock({ nowClock: '10:35', offsetMinutes: 20 });

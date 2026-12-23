@@ -179,6 +179,8 @@ export interface NextgenFieldItem {
   name: string;
   variant: string;
   unitPriceJpy: number;
+  /** Original order reference price preserved when actual price is edited on the floor. */
+  referencePriceJpy?: number;
   limitPerPerson: number | null;
   /** Aggregated requested copies across all clients for field runners. */
   requestedQty: number;
@@ -203,6 +205,8 @@ export interface NextgenFieldBooth {
   queueMinutes: number;
   deferredUntil: string | null;
   fieldNote: string;
+  /** Confirmed manual cash payment when it differs from the merchandise subtotal. */
+  manualPaidJpy?: number | null;
   items: NextgenFieldItem[];
 }
 

@@ -167,6 +167,7 @@ export function computeBoothFieldStats(booth: NextgenFieldBooth) {
   let requestedCopies = 0;
   let fulfilledCopies = 0;
   let subtotalJpy = 0;
+  let expectedJpy = 0;
 
   for (const item of booth.items) {
     if (item.state === 'bought' || item.state === 'partial' || item.state === 'soldout') {
@@ -175,8 +176,26 @@ export function computeBoothFieldStats(booth: NextgenFieldBooth) {
     requestedCopies += item.requestedQty;
     fulfilledCopies += item.boughtQty;
     subtotalJpy += item.boughtQty * item.unitPriceJpy;
+    expectedJpy += item.requestedQty * (item.referencePriceJpy ?? item.unitPriceJpy);
   }
-  return { totalItems, resolvedItems, requestedCopies, fulfilledCopies, subtotalJpy };
+  return { totalItems, resolvedItems, requestedCopies, fulfilledCopies, subtotalJpy, expectedJpy };
+}
+
+/**
+ * Derives the real production booth-level 全 / 少 / 无 outcome (FieldBoothPurchaseEditor.tsx).
+ * An untouched booth defaults to 'bought' (全) so one tap on "确认全买" settles the whole booth;
+ * stepping any item down flips the booth outcome to 'partial' (少), and all-zero flips to 'soldout' (无).
+ */
+export function deriveBoothThreeState(items: readonly NextgenFieldItem[]): ThreeStateOutcome {
+  if (items.length === 0) return 'bought';
+  if (items.every(item => item.state === 'soldout')) return 'soldout';
+  if (items.some(item => item.state === 'partial' || item.state === 'soldout')) return 'partial';
+  return 'bought';
+}
+
+export function setFieldItemUnitPrice(item: NextgenFieldItem, unitPriceJpy: number): NextgenFieldItem {
+  const safe = Math.max(0, Math.min(999_999, Math.round(Number.isFinite(unitPriceJpy) ? unitPriceJpy : item.unitPriceJpy)));
+  return { ...item, referencePriceJpy: item.referencePriceJpy ?? item.unitPriceJpy, unitPriceJpy: safe };
 }
 
 /**
