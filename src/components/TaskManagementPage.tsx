@@ -694,7 +694,7 @@ function ManagementWorkspace({
         compact
         disabled={!canAdd}
         onDirtyChange={handleAiDirtyChange}
-        onApply={handleDedicatedAiApply}
+        onApply={payload => { inspector.expandInspector(); return handleDedicatedAiApply(payload); }}
       />
     </div>;
   } else if (renderedEditor === 'booth' && data) {
@@ -959,7 +959,7 @@ function ManagementWorkspace({
               : <ChevronsDownUp size={14} aria-hidden="true" />}
             <span>{t(globalCollapse.allCollapsed ? 'tmExpandAll' : 'tmCollapseAll')}</span>
           </button>}
-          {!isMobile && <TaskInspectorToggleButton collapsed={inspector.collapsed} onToggle={inspector.toggleCollapsed} />}
+          {!isMobile && <TaskInspectorToggleButton collapsed={inspector.collapsed} onToggle={() => { if (!inspector.collapsed) setPendingSwitch(undefined); inspector.toggleCollapsed(); }} />}
         </div>
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
@@ -1040,7 +1040,7 @@ function ManagementWorkspace({
           {!inspector.collapsed && <TaskInspectorResizeHandle widthPx={inspector.widthPx} defaultWidthPx={inspector.bounds.defaultWidth} minWidthPx={inspector.bounds.min} maxWidthPx={inspector.bounds.max} dragging={inspector.dragging}
             snappedToDefault={inspector.snappedToDefault} onPointerDown={inspector.handleResizePointerDown} onDoubleClick={inspector.resetWidth} onKeyDown={inspector.handleResizeKeyDown} />}
           <aside id={TASK_INSPECTOR_ID} className="task-management-surface task-management-detail" aria-label={t('tmCurrentDetailAria')} data-collapsed={inspector.collapsed || undefined} aria-hidden={inspector.collapsed || undefined} inert={inspector.collapsed || undefined}>
-            <TaskInspectorTopBar editor={renderedEditor} hasTask={Boolean(current)} boothCode={renderedEditor === 'booth' ? boothEditorRow?.boothCode : current?.row.boothCode} selectedCount={selectedTasks.length} widthPx={inspector.widthPx} isDefaultWidth={inspector.isDefaultWidth} onResetWidth={inspector.resetWidth} onCollapse={inspector.collapseInspector} />
+            <TaskInspectorTopBar editor={renderedEditor} hasTask={Boolean(current)} boothCode={renderedEditor === 'booth' ? boothEditorRow?.boothCode : current?.row.boothCode} selectedCount={selectedTasks.length} widthPx={inspector.widthPx} isDefaultWidth={inspector.isDefaultWidth} onResetWidth={inspector.resetWidth} onCollapse={() => { setPendingSwitch(undefined); inspector.collapseInspector(); }} />
             <div className="tm-inspector-body-host" ref={mountEditor} /></aside></>}
         {editorHost && (!isMobile || mobileSheetOpen) && createPortal(<>{guardBanner}{detail}</>, editorHost, discardedDrafts)}
       </div>

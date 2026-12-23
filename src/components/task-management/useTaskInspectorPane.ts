@@ -44,7 +44,7 @@ export function useTaskInspectorPane(isMobile: boolean) {
     () => resolveInspectorWidthPx(layout.width, containerWidth),
     [layout.width, containerWidth],
   );
-  const isDefaultWidth = layout.width === null || widthPx === bounds.defaultWidth;
+  const isDefaultWidth = layout.width === null;
   const collapsed = !isMobile && layout.collapsed;
 
   const commitLayout = useCallback((next: TaskInspectorLayout) => {
