@@ -946,7 +946,9 @@ function ManagementWorkspace({
       <FieldTaskActivityLog assignmentEnabled={assignmentEnabled} {...scope} refreshKey={metadataAttempt} onTask={id => openTask(id, true)} />
     </div>}
     {authorized && page === 'tasks' && <>
-      <TaskReviewSummary assignmentEnabled={assignmentEnabled}
+      <TaskReviewSummary userId={userId}
+        totalRequestedCopies={displayed.reduce((sum, item) => sum + item.row.quantityRequested, 0)}
+        assignmentEnabled={assignmentEnabled}
         summary={summary} taskCount={tasks.length} hasActiveFilters={list.hasActiveFilters}
         reviewFilter={list.reviewFilter} setReviewFilter={setReviewFilter} isMobile={isMobile} progressPercent={progressPercent}
         review={review} confirmed={confirmed} reviewPercent={reviewPercent} viewport={viewport}

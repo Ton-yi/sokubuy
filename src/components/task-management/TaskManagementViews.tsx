@@ -17,6 +17,15 @@ import BoothInfoUrlPopover from '../BoothInfoUrlPopover.tsx';
 import { ledgerMoney } from '../../lib/field-reconciliation.ts';
 import { resolveTaskManagementViewport, type ReviewFilter } from '../../lib/task-management-adaptive.ts';
 import { TaskManagementMobileSummary } from '../TaskManagementMobileShell.tsx';
+import {
+  DEFAULT_TASKS_V2_KPI_SLOTS,
+  readCustomKpiSlots,
+  setCustomKpiSlot,
+  writeCustomKpiSlots,
+  type TasksV2KpiKey,
+} from '../../lib/reconciliation-workbench-v2.ts';
+import { ReconciliationKpiStrip, type CustomKpiOption } from '../reconciliation/ReconciliationKpiStrip.tsx';
+import { useReconciliationV2Copy } from '../reconciliation/reconciliation-v2-i18n.ts';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { getTasksTranslator, tasksPurchaseStatusLabel, useTasksMessages } from '../../i18n/tasks.ts';
 
@@ -228,6 +237,8 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
 }
 
 type TaskReviewSummaryOptions = {
+  userId?: string;
+  totalRequestedCopies?: number;
   assignmentEnabled?: boolean;
   summary: ReturnType<typeof summarizeManagedTasks>;
   taskCount: number;
@@ -245,46 +256,118 @@ type TaskReviewSummaryOptions = {
 };
 
 export function TaskReviewSummary({
-  assignmentEnabled = true, summary, taskCount, hasActiveFilters, reviewFilter, setReviewFilter, isMobile, progressPercent, review, confirmed, reviewPercent, viewport, resetReview, persistenceError
+  userId, totalRequestedCopies, assignmentEnabled = true, summary, taskCount, hasActiveFilters, reviewFilter, setReviewFilter, isMobile, progressPercent, review, confirmed, reviewPercent, viewport, resetReview, persistenceError
 }: TaskReviewSummaryOptions) {
   const { t } = useTasksMessages();
+  const { r } = useReconciliationV2Copy();
+  const accountKey = userId ?? 'anon';
+  const [kpiSlots, setKpiSlots] = useState<TasksV2KpiKey[]>(() =>
+    readCustomKpiSlots(getLocalStorage(), accountKey, 'tasks'),
+  );
+  useEffect(() => {
+    setKpiSlots(readCustomKpiSlots(getLocalStorage(), accountKey, 'tasks'));
+  }, [accountKey]);
+
+  const includeAssignOrReview = Boolean(review || assignmentEnabled);
+  const kpiOptions: CustomKpiOption[] = [
+    {
+      key: 'purchase_progress',
+      label: t('tmvPurchaseProgress'),
+      value: String(summary.recorded),
+      unit: `/ ${summary.total} ${t('commonItemsUnit')}`,
+      hint: t('tmvProgressBreakdown', { purchased: summary.purchased, partial: summary.partial, pending: summary.pending }),
+      barPercent: progressPercent,
+      tone: summary.total > 0 && progressPercent === 100 ? 'ok' : 'accent',
+    },
+    {
+      key: 'covered_booths',
+      label: t('tmvCoveredBooths'),
+      value: String(summary.boothCount),
+      unit: t('tmvBoothUnit'),
+      hint: `${t(hasActiveFilters ? 'tmvScopeFiltered' : 'tmvScopeAll')} · ${t('tmvHallsCustomersMeta', { halls: summary.hallCount, customers: summary.customerCount })}`,
+      tone: 'neutral',
+    },
+    {
+      key: 'planned_budget',
+      label: t('tmvPlannedBudget'),
+      value: ledgerMoney(summary.plannedMinor),
+      hint: summary.plannedUnknown > 0 ? t('tmvPlannedUnknown', { count: summary.plannedUnknown }) : t('tmvPlannedAllKnown'),
+      tone: 'neutral',
+      mono: true,
+    },
+    ...(includeAssignOrReview ? [{
+      key: 'assign_or_review',
+      label: t(review ? 'tmvPersonalReview' : 'tmvAssignStatus'),
+      value: review ? String(confirmed) : String(summary.unassigned),
+      unit: review ? `/ ${taskCount} ${t('commonItemsUnit')}` : t('tmvUnassignedCount', { count: '' }).trim(),
+      hint: review
+        ? (confirmed === taskCount && taskCount ? t('tmvAllReviewed') : t('tmvRemainingUnconfirmed', { count: Math.max(0, taskCount - confirmed) }))
+        : t(summary.unassigned > 0 ? 'tmvAssignHint' : 'tmvAllAssigned'),
+      barPercent: review ? reviewPercent : undefined,
+      tone: (review
+        ? (confirmed === taskCount && taskCount > 0 ? 'ok' : 'accent')
+        : (summary.unassigned > 0 ? 'warn' : 'ok')) as CustomKpiOption['tone'],
+    }] : []),
+    {
+      key: 'unrecorded_count',
+      label: r('taskKpiUnrecorded'),
+      value: String(summary.pending),
+      unit: t('commonItemsUnit'),
+      tone: summary.pending > 0 ? 'warn' : 'ok',
+    },
+    {
+      key: 'shortage_count',
+      label: r('taskKpiShortage'),
+      value: String(summary.partial),
+      unit: t('commonItemsUnit'),
+      tone: summary.partial > 0 ? 'danger' : 'ok',
+    },
+    {
+      key: 'customer_count',
+      label: r('taskKpiCustomers'),
+      value: String(summary.customerCount),
+      unit: r('kpiVerifiedUnit'),
+      tone: 'neutral',
+    },
+    {
+      key: 'total_copies',
+      label: r('taskKpiTotalCopies'),
+      value: String(totalRequestedCopies ?? summary.total),
+      unit: t('commonItemsUnit'),
+      tone: 'neutral',
+    },
+  ];
+  const effectiveSlots = includeAssignOrReview
+    ? kpiSlots
+    : kpiSlots.map(key => {
+        if (key !== 'assign_or_review') return key;
+        return kpiSlots.includes('unrecorded_count') ? 'customer_count' : 'unrecorded_count';
+      });
+  const isKpiCustomized = kpiSlots.some((key, index) => key !== DEFAULT_TASKS_V2_KPI_SLOTS[index]);
+  const handleSelectKpi = (slotIndex: number, metricKey: string) => {
+    setKpiSlots(prev => {
+      const next = setCustomKpiSlot(prev, slotIndex, metricKey, 'tasks');
+      writeCustomKpiSlots(getLocalStorage(), accountKey, 'tasks', next);
+      return next;
+    });
+  };
+  const handleResetKpi = () => {
+    const defaults = [...DEFAULT_TASKS_V2_KPI_SLOTS];
+    setKpiSlots(defaults);
+    writeCustomKpiSlots(getLocalStorage(), accountKey, 'tasks', defaults);
+  };
+
   return <>
       {isMobile ? <TaskManagementMobileSummary assignmentEnabled={assignmentEnabled} summary={summary} progressPercent={progressPercent}
-        confirmed={review ? confirmed : undefined} total={taskCount} /> : <dl className="task-management-kpi-grid" aria-label={t('tmvOverviewAria')}>
-        <div className="task-management-kpi-card">
-          <dt><span>{t('tmvPurchaseProgress')}</span><span className="ui-num">{progressPercent}%</span></dt>
-          <dd className="ui-num">
-            <strong>{summary.recorded}</strong><span>/ {summary.total} {t('commonItemsUnit')}</span>
-            <div className="task-management-kpi-bar min-w-8 flex-1 self-center" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
-          </dd>
-          <small className="ui-num">{t('tmvProgressBreakdown', { purchased: summary.purchased, partial: summary.partial, pending: summary.pending })}</small>
-        </div>
-        <div className="task-management-kpi-card">
-          <dt><span>{t('tmvCoveredBooths')}</span><span>{t(hasActiveFilters ? 'tmvScopeFiltered' : 'tmvScopeAll')}</span></dt>
-          <dd className="ui-num"><strong>{summary.boothCount}</strong><span>{t('tmvBoothUnit')}</span></dd>
-          <small className="ui-num">{t('tmvHallsCustomersMeta', { halls: summary.hallCount, customers: summary.customerCount })}</small>
-        </div>
-        <div className="task-management-kpi-card">
-          <dt><span>{t('tmvPlannedBudget')}</span><span>{t('commonReferenceUnitPrice')}</span></dt>
-          <dd className="ui-mono"><strong>{ledgerMoney(summary.plannedMinor)}</strong></dd>
-          <small className="ui-num">{summary.plannedUnknown > 0 ? t('tmvPlannedUnknown', { count: summary.plannedUnknown }) : t('tmvPlannedAllKnown')}</small>
-        </div>
-        {(review || assignmentEnabled) && <div className="task-management-kpi-card">
-          <dt><span>{t(review ? 'tmvPersonalReview' : 'tmvAssignStatus')}</span><span>{t(review ? 'tmvLocalProgress' : 'tmvWorkloadOverview')}</span></dt>
-          {review ? <>
-            <dd className="ui-num">
-              <strong>{confirmed}</strong><span>/ {taskCount} {t('commonItemsUnit')}</span>
-              <div className="task-management-kpi-bar min-w-8 flex-1 self-center" aria-hidden="true"><span style={{ width: `${reviewPercent}%` }} /></div>
-            </dd>
-            <small className="ui-num">{confirmed === taskCount && taskCount ? t('tmvAllReviewed') : t('tmvRemainingUnconfirmed', { count: Math.max(0, taskCount - confirmed) })}</small>
-          </> : <>
-            <dd className="ui-num" data-warn={summary.unassigned > 0 || undefined}>
-              <strong>{summary.unassigned}</strong><span>{t('tmvUnassignedCount', { count: '' }).trim()}</span>
-            </dd>
-            <small>{t(summary.unassigned > 0 ? 'tmvAssignHint' : 'tmvAllAssigned')}</small>
-          </>}
-        </div>}
-      </dl>}
+        confirmed={review ? confirmed : undefined} total={taskCount} /> : <ReconciliationKpiStrip
+        className="task-management-kpi-v2"
+        ariaLabel={t('tmvOverviewAria')}
+        activeKeys={effectiveSlots}
+        options={kpiOptions}
+        isCustomized={isKpiCustomized}
+        onSelectMetric={handleSelectKpi}
+        onReset={handleResetKpi}
+      />}
 
       {review && <div className="task-management-review">
         <div className="task-management-review-lead">
