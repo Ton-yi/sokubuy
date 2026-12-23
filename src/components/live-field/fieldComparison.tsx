@@ -5,6 +5,7 @@ import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonCustomerKey,
   comparisonFilterOptions, comparisonFromFieldRow, isComparisonFiltersClean,
   matchesComparisonFilters, type ComparisonFilters, type ComparisonKind } from '../../lib/comparison-filters.ts';
 import { summaryRowFromFieldComparison, type SummaryImageRow } from '../../lib/reconciliation-summary-image.ts';
+import { taskBoothPhoto, taskCatalogImages } from '../../lib/field-task-images.ts';
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { type FieldTaskState } from '../../lib/field-operations.ts';
 import { fieldBoothTodoKey, groupFieldBoothTodos } from '../../lib/field-booth-todos.ts';
@@ -247,12 +248,17 @@ export function useFieldComparison(
             return otherState?.boothPurchase?.id === receipt.id && isMemberPendingAllocation(otherState)
               && comparisonReceiptProductKey(other, otherState) === productKey;
           }).length : 0;
+        const thumbImage = taskCatalogImages(row)[0] ?? taskBoothPhoto(row);
+        const thumbPath = thumbImage?.path?.trim() || undefined;
+        const thumbUrl = thumbImage?.url?.trim() || undefined;
         return summaryRowFromFieldComparison({
           taskId: row.taskId, boothCode: row.boothCode, boothName: row.boothName, hallName: row.hallName, venueName: row.venueName ?? null,
           boothKey: comparisonBoothKey(row),
           boothInfoUrl: resolveBoothInfoUrl(row), itemName: row.itemName, unitLabel: row.unitLabel, customerName: row.customerName,
           quantityRequested: row.quantityRequested, referenceUnitPriceMinor: suggestedPurchasePrice(row),
           purchase: state?.purchase ?? null,
+          confirmed: Boolean(state?.purchase && !memberPending),
+          boothThumbnail: thumbPath || thumbUrl ? { path: thumbPath, url: thumbUrl } : null,
           receiptProduct: product ? { referenceUnitPriceMinor: product.referenceUnitPriceMinor, actualUnitPriceMinor: product.actualUnitPriceMinor } : null,
           comparisonKind: comparisonKinds.get(row.taskId),
           pendingAllocation: receipt && memberPending ? {

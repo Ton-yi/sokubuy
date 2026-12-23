@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, ImageDown, RotateCcw, Share2, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Download, ImageDown, RotateCcw, Share2, SlidersHorizontal, X } from 'lucide-react';
 import {
   SummaryImageError,
   canShareSummaryImageFiles,
@@ -13,7 +13,17 @@ import {
   type SummaryImageInput,
   type SummaryImageResult,
 } from '../lib/reconciliation-summary-image.ts';
+import {
+  createDefaultSummaryCustomOptions,
+  loadSummaryCustomOptions,
+  saveSummaryCustomOptions,
+  type SummaryImageCustomOptions,
+} from '../lib/reconciliation-summary-options.ts';
+import { loadSummaryBoothThumbnails, type SummaryLoadedThumbnail } from '../lib/reconciliation-summary-thumbnails.ts';
+import type { FieldImageScope } from '../lib/field-image-bytes.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
 import { useTasksMessages } from '../i18n/tasks.ts';
+import { ReconciliationShareCustomizer, countActiveSummaryBlocks } from './ReconciliationShareCustomizer.tsx';
 import './reconciliation-share-sheet.css';
 
 export type ReconciliationShareSheetProps = {
@@ -22,19 +32,55 @@ export type ReconciliationShareSheetProps = {
   variant: 'mobile' | 'desktop';
   input: SummaryImageInput;
   title?: string;
+  mediaScope?: FieldImageScope | null;
+  locale?: SupportedLocale;
 };
 
 type Status = 'loading' | 'ready' | 'empty' | 'error';
 
-type Generated = { result: SummaryImageResult; urls: string[] };
+type Generated = { result: SummaryImageResult; urls: string[]; signature: string };
+
+type ThumbnailMap = Map<string, SummaryLoadedThumbnail>;
+type ThumbnailCache = { key: string; map: ThumbnailMap };
+
+const TYPING_DEBOUNCE_MS = 120;
+/** Passing an empty map while covers load keeps the renderer from fetching them a second time. */
+const NO_THUMBNAILS: ThumbnailMap = new Map();
 
 function revoke(urls: readonly string[]) {
   for (const url of urls) URL.revokeObjectURL(url);
 }
 
-export function ReconciliationShareSheet({ open, onClose, variant, input, title }: ReconciliationShareSheetProps) {
-  const { t } = useTasksMessages();
+function disposeThumbnails(map: ThumbnailMap) {
+  for (const item of map.values()) item.dispose();
+}
+
+/** Identifies the covers to load: the first usable source per booth, as `loadSummaryBoothThumbnails` picks them. */
+function thumbnailSourceKey(rows: SummaryImageInput['rows'], hasScope: boolean): string {
+  const sources = new Map<string, string>();
+  for (const row of rows) {
+    const path = row.boothThumbnail?.path?.trim();
+    const url = row.boothThumbnail?.url?.trim();
+    if (!path && !url) continue;
+    const key = row.boothKey ?? JSON.stringify([row.dayLabel ?? '', row.venueName ?? '', row.hallName ?? '', row.boothCode]);
+    if (sources.has(key)) continue;
+    // A stored path outlives its signed URL, so a refreshed URL alone does not reload the cover.
+    sources.set(key, (hasScope && path) || url || '');
+  }
+  const usable = [...sources].filter(([, source]) => source !== '');
+  return usable.length ? JSON.stringify(usable) : '';
+}
+
+/** Only free typing is debounced. Switches, layout, currency and reset apply at once. */
+function onlyTypingChanged(a: SummaryImageCustomOptions, b: SummaryImageCustomOptions): boolean {
+  return (Object.keys(b) as (keyof SummaryImageCustomOptions)[]).every(key =>
+    key === 'footerNote' || key === 'fxRate' || key === 'serviceFeeJpy' || a[key] === b[key]);
+}
+
+export function ReconciliationShareSheet({ open, onClose, variant, input, title, mediaScope, locale }: ReconciliationShareSheetProps) {
+  const { t, locale: activeLocale } = useTasksMessages();
   const resolvedTitle = title ?? t('recShareDefaultTitle');
+  const drawerId = useId();
   const tRef = useRef(t); tRef.current = t;
   const [status, setStatus] = useState<Status>('loading');
   const [generated, setGenerated] = useState<Generated>();
@@ -43,54 +89,127 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
   const [zoom, setZoom] = useState<1 | 2>(1);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
-  const inputRef = useRef(input);
-  inputRef.current = input;
-  const signature = useMemo(() => summaryInputSignature(input), [input]);
+  const [mobileCustomizerOpen, setMobileCustomizerOpen] = useState(false);
+  const [customOptions, setCustomOptions] = useState(() => loadSummaryCustomOptions());
+  const [debouncedOptions, setDebouncedOptions] = useState(customOptions);
+  const [thumbnailCache, setThumbnailCache] = useState<ThumbnailCache>();
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const thumbnailCacheRef = useRef<ThumbnailCache | undefined>(undefined);
+  const generatedRef = useRef<Generated | undefined>(undefined);
+  const mediaScopeRef = useRef(mediaScope);
+  mediaScopeRef.current = mediaScope;
+
+  const thumbSourceKey = useMemo(() => thumbnailSourceKey(input.rows, Boolean(mediaScope)), [input.rows, mediaScope]);
+  const thumbCacheKey = thumbSourceKey
+    && JSON.stringify([mediaScope?.userId, mediaScope?.teamId, mediaScope?.eventId, thumbSourceKey]);
+  // Covers of an earlier selection are never handed to the renderer: their bitmaps are already closed.
+  const loadedThumbnails = thumbnailCache?.key === thumbCacheKey ? thumbnailCache.map : NO_THUMBNAILS;
+  const loadingThumbnails = customOptions.includeOshinagaki && thumbCacheKey !== '' && thumbnailCache?.key !== thumbCacheKey;
+
+  const effectiveInput = useMemo<SummaryImageInput>(() => ({
+    ...input,
+    locale: locale ?? input.locale ?? activeLocale,
+    customOptions: debouncedOptions,
+    boothThumbnails: debouncedOptions.includeOshinagaki ? loadedThumbnails : undefined,
+  }), [input, locale, activeLocale, debouncedOptions, loadedThumbnails]);
+  const inputRef = useRef(effectiveInput);
+  inputRef.current = effectiveInput;
+  const signature = useMemo(() => summaryInputSignature(effectiveInput), [effectiveInput]);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dragRef = useRef<{ pointerId: number; startY: number } | undefined>(undefined);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  // Generate while open; any regenerate/close/unmount revokes the old object URLs.
+  const changeOptions = useCallback((next: SummaryImageCustomOptions) => {
+    setCustomOptions(next);
+    saveSummaryCustomOptions(next);
+    clearTimeout(typingTimer.current);
+    if (onlyTypingChanged(customOptions, next)) {
+      typingTimer.current = setTimeout(() => setDebouncedOptions(next), TYPING_DEBOUNCE_MS);
+    } else setDebouncedOptions(next);
+  }, [customOptions]);
+  const resetOptions = useCallback(() => changeOptions(createDefaultSummaryCustomOptions()), [changeOptions]);
+  useEffect(() => () => clearTimeout(typingTimer.current), []);
+
+  /** Swaps the shown image and frees the object URLs of the one it replaces. */
+  const replaceGenerated = useCallback((next: Generated | undefined) => {
+    const previous = generatedRef.current;
+    generatedRef.current = next;
+    setGenerated(next);
+    if (previous) revoke(previous.urls);
+  }, []);
+
+  /** Same for the decoded covers, which hold bitmap memory until disposed. */
+  const replaceThumbnails = useCallback((next: ThumbnailCache | undefined) => {
+    const previous = thumbnailCacheRef.current;
+    thumbnailCacheRef.current = next;
+    setThumbnailCache(next);
+    if (previous) disposeThumbnails(previous.map);
+  }, []);
+
+  // Load the covers once per sheet session. Switching them off and on again reuses the cache.
+  useEffect(() => {
+    if (!open || !customOptions.includeOshinagaki || !thumbCacheKey) return undefined;
+    if (thumbnailCacheRef.current?.key === thumbCacheKey) return undefined;
+    const controller = new AbortController();
+    loadSummaryBoothThumbnails(inputRef.current.rows, mediaScopeRef.current, controller.signal).then(map => {
+      if (controller.signal.aborted) { disposeThumbnails(map); return; }
+      replaceThumbnails({ key: thumbCacheKey, map });
+    }, () => {
+      // The image is still useful without covers.
+      if (!controller.signal.aborted) replaceThumbnails({ key: thumbCacheKey, map: new Map() });
+    });
+    return () => controller.abort();
+  }, [open, customOptions.includeOshinagaki, thumbCacheKey, replaceThumbnails]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    return () => replaceThumbnails(undefined);
+  }, [open, thumbCacheKey, replaceThumbnails]);
+
+  // Generate while open. The previous image stays on screen until its replacement is ready.
   useEffect(() => {
     if (!open) return undefined;
     const current = inputRef.current;
-    setZoom(1);
     setNotice('');
     setErrorText('');
     if (isSummaryInputEmpty(current)) {
-      setGenerated(undefined);
+      replaceGenerated(undefined);
       setStatus('empty');
       return undefined;
     }
     const controller = new AbortController();
-    let urls: string[] = [];
-    setStatus('loading');
-    setGenerated(undefined);
+    setStatus(generatedRef.current ? 'ready' : 'loading');
     renderReconciliationSummaryImages(current, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
-      urls = result.pages.map(page => URL.createObjectURL(page.blob));
-      setGenerated({ result, urls });
+      replaceGenerated({ result, urls: result.pages.map(page => URL.createObjectURL(page.blob)), signature });
       setStatus('ready');
     }, (error: unknown) => {
       if (controller.signal.aborted) return;
+      replaceGenerated(undefined);
       if (error instanceof SummaryImageError && error.code === 'empty') { setStatus('empty'); return; }
       setErrorText(error instanceof Error && error.message ? error.message : tRef.current('recShareGenerateError'));
       setStatus('error');
     });
-    return () => {
-      controller.abort();
-      revoke(urls);
-      setGenerated(undefined);
-    };
-  }, [open, signature, attempt]);
+    return () => controller.abort();
+  }, [open, signature, attempt, replaceGenerated]);
+
+  // Closing or unmounting drops the image, its object URLs and the per-session view state.
+  useEffect(() => {
+    if (!open) return undefined;
+    setZoom(1);
+    setMobileCustomizerOpen(false);
+    return () => replaceGenerated(undefined);
+  }, [open, replaceGenerated]);
 
   useEffect(() => {
     if (!open) return undefined;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
+      // Escape and Tab belong to the IME while the footer note is being composed.
+      if (event.isComposing) return;
       if (event.key === 'Escape') { event.stopPropagation(); onCloseRef.current(); return; }
       if (event.key !== 'Tab') return;
       // Keep keyboard focus inside the dialog while it is open.
@@ -182,9 +301,14 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
   const totalBytes = pages.reduce((sum, page) => sum + page.byteSize, 0);
   const dataState = status === 'ready' && mode !== 'full' ? 'oversized' : status;
   const chips = input.scopeChips ?? [];
+  // The shown image lags behind the options. It must not be sent out until it has caught up.
+  const updating = status === 'ready' && (generated?.signature !== signature || customOptions !== debouncedOptions);
+  const exportable = status === 'ready' && !updating;
+  const customizer = <ReconciliationShareCustomizer options={customOptions} onChange={changeOptions} onReset={resetOptions}
+    variant={variant} loadingThumbnails={loadingThumbnails} />;
 
   return <div className="rec-share" data-variant={variant} data-ui-scene={variant === 'mobile' ? 'expressive' : 'crisp'}
-    role="dialog" aria-modal="true" aria-label={resolvedTitle}>
+    data-customizing={variant === 'mobile' && mobileCustomizerOpen ? 'true' : undefined} role="dialog" aria-modal="true" aria-label={resolvedTitle}>
     <div className="rec-share__scrim" onClick={onClose} aria-hidden="true" />
     <div className="rec-share__panel" ref={panelRef}>
       {variant === 'mobile' && <span className="rec-share__grabber" aria-hidden="true"
@@ -196,26 +320,45 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
       {chips.length > 0 && <ul className="rec-share__scope" aria-label={t('recShareScopeAria')}>
         {chips.map(chip => <li key={chip.key} data-tone={chip.tone ?? 'default'}>{chip.label}</li>)}
       </ul>}
-      <div className="rec-share__preview" data-state={dataState} aria-busy={status === 'loading'}>
-        {status === 'loading' && <div className="rec-share__skeleton" role="status">{t('recShareGenerating')}</div>}
-        {status === 'empty' && <div className="rec-share__empty" role="status">{t('recShareNoData')}</div>}
-        {status === 'error' && <div className="rec-share__error" role="alert">
-          <p>{errorText || t('recShareGenerateError')}</p>
-          <button type="button" className="rec-share__secondary" onClick={() => setAttempt(value => value + 1)}>
-            <RotateCcw size={15} /> {t('commonRetry')}
-          </button>
-        </div>}
-        {status === 'ready' && <div className="rec-share__stack">
-          {mode !== 'full' && <div className="rec-share__notice" role="status">
-            {mode === 'compact' ? t('recShareCompactSingle')
-              : t('recShareCompactMulti', { count: pages.length })}
+      <div className="rec-share__body">
+        {variant === 'mobile' && <button type="button" className="rec-share__mobile-bar" aria-expanded={mobileCustomizerOpen}
+          aria-controls={mobileCustomizerOpen ? drawerId : undefined} onClick={() => setMobileCustomizerOpen(value => !value)}>
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          <span className="rec-share__mobile-label">{t('recShareCustomizeToggle')}</span>
+          <span className="rec-share__mobile-layout">
+            {t(customOptions.layout === 'receipt' ? 'recShareLayoutReceipt' : 'recShareLayoutOshinagaki')}
+          </span>
+          <span className="rec-share__mobile-count">{t('recShareCustomizeActiveCount', { count: countActiveSummaryBlocks(customOptions) })}</span>
+          {mobileCustomizerOpen ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+        </button>}
+        {variant === 'mobile' && mobileCustomizerOpen && <div className="rec-share__mobile-drawer" id={drawerId}>{customizer}</div>}
+        <div className="rec-share__preview" data-state={dataState} data-updating={updating ? 'true' : undefined}
+          aria-busy={status === 'loading' || updating}>
+          {status === 'loading' && <div className="rec-share__skeleton" role="status">{t('recShareGenerating')}</div>}
+          {status === 'empty' && <div className="rec-share__empty" role="status">{t('recShareNoData')}</div>}
+          {status === 'error' && <div className="rec-share__error" role="alert">
+            <p>{errorText || t('recShareGenerateError')}</p>
+            <button type="button" className="rec-share__secondary" onClick={() => setAttempt(value => value + 1)}>
+              <RotateCcw size={15} /> {t('commonRetry')}
+            </button>
           </div>}
-          <button type="button" className="rec-share__paper" data-zoom={zoom}
-            aria-label={t(zoom === 1 ? 'recShareTapZoomIn' : 'recShareTapZoomOut')} onClick={() => setZoom(value => value === 1 ? 2 : 1)}>
-            {generated?.urls.map((url, index) => <img key={url} src={url} alt={t('recSharePageAlt', { index: index + 1, total: pages.length })}
-              draggable={false} width={pages[index].logicalWidth} height={pages[index].logicalHeight} />)}
-          </button>
-        </div>}
+          {status === 'ready' && (updating || loadingThumbnails) && <div className="rec-share__updating">
+            <span>{t(loadingThumbnails ? 'recShareLoadingThumbs' : 'recShareGenerating')}</span>
+          </div>}
+          {status === 'ready' && <div className="rec-share__stack">
+            {mode !== 'full' && <div className="rec-share__notice" role="status">
+              {mode === 'compact' ? t('recShareCompactSingle')
+                : t('recShareCompactMulti', { count: pages.length })}
+            </div>}
+            <button type="button" className="rec-share__paper" data-zoom={zoom}
+              aria-label={t(zoom === 1 ? 'recShareTapZoomIn' : 'recShareTapZoomOut')} onClick={() => setZoom(value => value === 1 ? 2 : 1)}>
+              {/* Keyed by page, so an updated image replaces the old one in place without a blank frame. */}
+              {generated?.urls.map((url, index) => <img key={index} src={url} alt={t('recSharePageAlt', { index: index + 1, total: pages.length })}
+                draggable={false} width={pages[index].logicalWidth} height={pages[index].logicalHeight} />)}
+            </button>
+          </div>}
+        </div>
+        {variant === 'desktop' && <aside className="rec-share__side">{customizer}</aside>}
       </div>
       <footer className="rec-share__actions">
         <span className="rec-share__size" aria-live="polite">
@@ -223,10 +366,10 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title 
             : status === 'loading' ? t('recShareGenerating') : '—'}
         </span>
         {notice && <span className="rec-share__notice-inline" role="status">{notice}</span>}
-        {canShare && <button type="button" className="rec-share__primary" disabled={status !== 'ready' || busy} onClick={share}>
+        {canShare && <button type="button" className="rec-share__primary" disabled={!exportable || busy} onClick={share}>
           <Share2 size={16} /> {t('recShareActionBtn')}
         </button>}
-        <button type="button" className={canShare ? 'rec-share__secondary' : 'rec-share__primary'} disabled={status !== 'ready'} onClick={download}>
+        <button type="button" className={canShare ? 'rec-share__secondary' : 'rec-share__primary'} disabled={!exportable} onClick={download}>
           <Download size={16} /> {t('recShareDownloadPng')}
         </button>
       </footer>

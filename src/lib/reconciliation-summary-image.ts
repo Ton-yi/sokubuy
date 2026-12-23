@@ -1,3 +1,11 @@
+import type { SupportedLocale } from '../i18n/index.ts';
+import type { FieldImageScope } from './field-image-bytes.ts';
+import type { SummaryLoadedThumbnail, SummaryThumbnailSource } from './reconciliation-summary-thumbnails.ts';
+import {
+  computeSummaryFxTotals, createDefaultSummaryCustomOptions, deriveSummaryVerificationState,
+  filterSummaryRowsForOptions, getSummaryCanvasCopy, normalizeSummaryCustomOptions,
+  type SummaryImageCustomOptions, type SummaryRowFilterResult,
+} from './reconciliation-summary-options.ts';
 import type { ReconciliationLine } from './field-reconciliation.ts';
 
 /*
@@ -22,6 +30,7 @@ export type SummaryImageRow = {
   kind?: 'item' | 'product' | 'expense';
   plannedMinor?: number | null;
   confirmed?: boolean;
+  boothThumbnail?: SummaryThumbnailSource | null;
   hallName: string | null;
   boothCode: string;
   boothName?: string | null;
@@ -57,6 +66,10 @@ export type SummaryPendingAllocation = {
 export type SummaryScopeChip = { key: string; label: string; tone?: 'default' | 'accent' | 'warn' };
 
 export type SummaryImageInput = {
+  locale?: SupportedLocale;
+  verified?: boolean;
+  customOptions?: Partial<SummaryImageCustomOptions>;
+  boothThumbnails?: ReadonlyMap<string, { width: number; height: number; bitmap?: CanvasImageSource }>;
   eventName: string;
   dayLabel?: string | null;
   teamName?: string | null;
@@ -73,6 +86,7 @@ export type SummaryBadgeKind =
 export type SummaryTone = 'ok' | 'warn' | 'danger' | 'info' | 'neutral';
 
 export type SummaryBooth = {
+  boothThumbnail?: SummaryThumbnailSource | null;
   key: string;
   hallName: string | null;
   boothCode: string;
@@ -102,6 +116,9 @@ export type SummaryStats = {
 export type SummaryMeasure = (text: string, font: string) => number;
 export type SummaryTextAlign = 'left' | 'right' | 'center';
 export type SummaryDrawOp =
+  // Legacy palette checks read .color on all non-rect/line ops. Images have no ink.
+  | { op: 'image'; key: string; x: number; y: number; w: number; h: number; r: number; angleDeg?: number; color?: never }
+  | { op: 'stamp'; x: number; y: number; text: string; font: string; color: string; bg: string; border: string; angleDeg: number; w: number; h: number }
   | { op: 'rect'; x: number; y: number; w: number; h: number; r: number; fill?: string; stroke?: string; lineWidth?: number }
   | { op: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; width: number }
   | { op: 'text'; x: number; y: number; text: string; font: string; color: string; align: SummaryTextAlign };
@@ -379,6 +396,8 @@ export function summaryRowsFromLedgerLines(
 }
 
 export type FieldComparisonSummarySource = {
+  confirmed?: boolean;
+  boothThumbnail?: SummaryThumbnailSource | null;
   taskId: string;
   boothCode: string;
   boothName?: string | null;
@@ -430,6 +449,8 @@ export function summaryRowFromFieldComparison(src: FieldComparisonSummarySource)
     corrected: src.corrected,
     pendingAllocation: src.pendingAllocation ?? null,
   };
+  if (src.confirmed !== undefined) row.confirmed = src.confirmed;
+  if (src.boothThumbnail !== undefined) row.boothThumbnail = src.boothThumbnail;
   if (src.boothKey !== undefined) row.boothKey = src.boothKey;
   if (src.comparisonKind !== undefined) row.comparisonKind = src.comparisonKind;
   return row;
@@ -509,6 +530,9 @@ export function groupSummaryBooths(rows: readonly SummaryImageRow[]): SummaryBoo
       booths.set(key, booth);
       members.set(key, []);
     }
+    if (!booth.boothThumbnail && (row.boothThumbnail?.path?.trim() || row.boothThumbnail?.url?.trim())) {
+      booth.boothThumbnail = row.boothThumbnail;
+    }
     if (!booth.boothName && row.boothName) booth.boothName = row.boothName;
     if (!booth.boothInfoUrl && row.boothInfoUrl) booth.boothInfoUrl = row.boothInfoUrl;
     (row.kind === 'expense' ? booth.expenses : booth.items).push(row);
@@ -561,7 +585,9 @@ export function isSummaryInputEmpty(input: Pick<SummaryImageInput, 'rows'>): boo
 /** Stable content signature (ignores `generatedAt`) used to decide when to regenerate. */
 export function summaryInputSignature(input: SummaryImageInput): string {
   return JSON.stringify([input.eventName, input.dayLabel ?? null, input.teamName ?? null, input.theme ?? null,
-    input.fileKey ?? null, input.scopeChips ?? [], input.rows]);
+    input.fileKey ?? null, input.scopeChips ?? [], input.rows, input.locale ?? null, input.verified ?? null,
+    input.customOptions === undefined ? null : normalizeSummaryCustomOptions(input.customOptions),
+    [...(input.boothThumbnails?.keys() ?? [])].sort()]);
 }
 
 // ───────────────────────────── DPR / canvas size ─────────────────────────────
@@ -603,6 +629,9 @@ const baseline = (top: number, size: number) => top + size * 0.82;
 type Block = { height: number; emit: (ops: SummaryDrawOp[], y: number) => void };
 type RowPlan = { height: number; emit: (ops: SummaryDrawOp[], y: number) => void };
 type Ctx = {
+  custom: SummaryImageCustomOptions;
+  copy: ReturnType<typeof getSummaryCanvasCopy>;
+  filtered: SummaryRowFilterResult;
   measure: SummaryMeasure;
   compact: boolean;
   input: SummaryImageInput;
@@ -669,8 +698,12 @@ function emitBadges(ctx: Ctx, ops: SummaryDrawOp[], rows: ReturnType<typeof layo
 
 function planHeader(ctx: Ctx): Block {
   const f = fontOf(ctx);
-  const { input } = ctx;
-  const nameLines = wrapCanvasText(input.eventName || '未命名活动', CONTENT_W, s => ctx.measure(s, f.h1), 2);
+  const { input, custom, copy } = ctx;
+  const state = custom.showVerifiedStamp && deriveSummaryVerificationState(input.rows, input.verified);
+  const reserve = state ? 148 : 0;
+  const nameWidth = CONTENT_W - reserve;
+  const measureName = (s: string) => ctx.measure(s, f.h1);
+  const nameLines = wrapCanvasText(input.eventName || copy.unnamedEvent, nameWidth, measureName, 2);
   const meta = [input.dayLabel, input.teamName].filter((v): v is string => Boolean(v));
   const metaH = meta.length > 0 ? 36 : 0;
   const height = GUTTER_TOP + 22 + 8 + nameLines.length * 35 + 6 + metaH + 14;
@@ -683,15 +716,25 @@ function planHeader(ctx: Ctx): Block {
       text(ops, GUTTER_X, baseline(brandTop, 18), SUMMARY_BRAND, f.brand, SUMMARY_INK_SECONDARY);
       text(ops, SUMMARY_IMAGE_LOGICAL_W - GUTTER_X, baseline(brandTop + 3, 12), ctx.timestamp, f.small, SUMMARY_INK_SUBTLE, 'right');
       let cursor = brandTop + 22 + 8;
+      if (state === 'verified') {
+        ops.push({ op: 'stamp', x: GUTTER_X + CONTENT_W - 124, y: cursor, w: 120, h: 38,
+          text: copy.verifiedStamp, font: sans(800, 18), angleDeg: -8, color: '#B83B2A', bg: '#FDF2EF', border: '#D46A5B' });
+      } else if (state === 'unverified') {
+        const w = Math.ceil(ctx.measure(copy.unverifiedPill, f.smallBold)) + 28;
+        const x = GUTTER_X + CONTENT_W - w;
+        rect(ops, x, cursor + 2, w, 28, 14, SUMMARY_CHIP_BG, SUMMARY_RULE);
+        text(ops, x + w / 2, baseline(cursor + 10, 12), copy.unverifiedPill, f.smallBold, SUMMARY_INK_SECONDARY, 'center');
+      }
       for (const value of nameLines) {
-        text(ops, GUTTER_X, baseline(cursor, 30), value, f.h1, SUMMARY_INK);
+        text(ops, GUTTER_X, baseline(cursor, 30), state ? truncateText(value, nameWidth, measureName) : value, f.h1, SUMMARY_INK);
         cursor += 35;
       }
       cursor += 6;
       if (meta.length > 0) {
         let x = GUTTER_X;
         meta.forEach((value, index) => {
-          const label = truncateText(value, CONTENT_W - 24, s => ctx.measure(s, f.smallBold));
+          const available = state ? (CONTENT_W - reserve - 8 * (meta.length - 1)) / meta.length : CONTENT_W;
+          const label = truncateText(value, available - 24, s => ctx.measure(s, f.smallBold));
           const w = Math.ceil(ctx.measure(label, f.smallBold)) + 24;
           rect(ops, x, cursor, w, 28, 14, index === 0 ? accent.soft : SUMMARY_CHIP_BG);
           text(ops, x + 12, baseline(cursor + 7, 12), label, f.smallBold, index === 0 ? accent.softFg : SUMMARY_CHIP_FG);
@@ -753,16 +796,20 @@ function planChips(ctx: Ctx): Block | null {
 
 /** Sub-label of the 差异项 KPI: "all identical" is only claimed when nothing is pending. */
 export function diffSubLabel(stats: Pick<SummaryStats, 'diffCount' | 'pendingCount' | 'itemCount'>): string {
-  if (stats.diffCount > 0) return '需留意';
-  if (stats.itemCount > 0 && stats.pendingCount >= stats.itemCount) return '尚未记录';
-  if (stats.pendingCount > 0) return `另有 ${stats.pendingCount} 项待记录`;
-  return stats.itemCount > 0 ? '全部一致' : '';
+  return localizedDiff(stats, getSummaryCanvasCopy());
+}
+
+function localizedDiff(stats: Pick<SummaryStats, 'diffCount' | 'pendingCount' | 'itemCount'>, copy: Ctx['copy']) {
+  if (stats.diffCount > 0) return copy.diffAttention;
+  if (stats.itemCount > 0 && stats.pendingCount >= stats.itemCount) return copy.diffUnrecorded;
+  if (stats.pendingCount > 0) return copy.diffPendingMore(stats.pendingCount);
+  return stats.itemCount > 0 ? copy.diffAllMatch : '';
 }
 
 function planKpis(ctx: Ctx): Block {
   const f = fontOf(ctx);
-  const { stats } = ctx;
-  const rows = ctx.input.rows;
+  const { stats, copy } = ctx;
+  const rows = ctx.filtered.visibleRows;
   const allocations = summaryAllocationTotals(rows);
   const hasProductAmount = rows.some(row => row.kind !== 'expense' && row.actualMinor !== null)
     || allocations.groups > allocations.unknown;
@@ -774,14 +821,14 @@ function planKpis(ctx: Ctx): Block {
   const rowB = 112;
   type Cell = { label: string; value: string; sub?: string; col: number; span: number; row: 0 | 1; strong?: boolean; font?: string };
   const cells: Cell[] = [
-    { label: '摊位数', value: String(stats.boothCount), sub: `${stats.itemCount} 项`, col: 0, span: 1, row: 0 },
-    { label: '件数 实购/原需', value: `${stats.actualQty}/${stats.plannedQty}`, col: 1, span: 1, row: 0 },
-    { label: '商品小计', value: formatSummaryYen(hasProductAmount ? stats.productMinor : null), col: 2, span: 1, row: 0 },
+    { label: copy.kpiBooths, value: String(stats.boothCount), sub: copy.kpiItemsSuffix(stats.itemCount), col: 0, span: 1, row: 0 },
+    { label: copy.kpiQty, value: `${stats.actualQty}/${stats.plannedQty}`, col: 1, span: 1, row: 0 },
+    { label: copy.kpiGoodsSubtotal, value: formatSummaryYen(hasProductAmount ? stats.productMinor : null), col: 2, span: 1, row: 0 },
   ];
-  if (stats.hasExpense) cells.push({ label: '摊位费', value: formatSummaryYen(hasExpenseAmount ? stats.expenseMinor : null), col: 3, span: 1, row: 0 });
-  cells.push({ label: '差异项', value: String(stats.diffCount), sub: diffSubLabel(stats), col: 0, span: 1, row: 1 });
-  cells.push({ label: '实付合计 JPY', value: formatSummaryYen(hasProductAmount || hasExpenseAmount ? stats.totalMinor : null),
-    sub: stats.unknownAmountCount > 0 ? `另有 ${stats.unknownAmountCount} 项未计价` : undefined,
+  if (stats.hasExpense) cells.push({ label: copy.kpiBoothFee, value: formatSummaryYen(hasExpenseAmount ? stats.expenseMinor : null), col: 3, span: 1, row: 0 });
+  cells.push({ label: copy.kpiDiff, value: String(stats.diffCount), sub: localizedDiff(stats, copy), col: 0, span: 1, row: 1 });
+  cells.push({ label: copy.kpiTotalJpy, value: formatSummaryYen(hasProductAmount || hasExpenseAmount ? stats.totalMinor : null),
+    sub: stats.unknownAmountCount > 0 ? copy.kpiUnknownAmount(stats.unknownAmountCount) : undefined,
     col: 1, span: cols - 1, row: 1, strong: true });
   return {
     height: rowA + gap + rowB,
@@ -808,42 +855,32 @@ function planKpis(ctx: Ctx): Block {
   };
 }
 
-type BoothPlan = {
-  booth: SummaryBooth;
-  pad: number;
-  rows: RowPlan[];
-  headerH: number;
-  footerH: number;
-  emitHeader: (ops: SummaryDrawOp[], y: number, continued: boolean) => void;
-  emitFooter: (ops: SummaryDrawOp[], y: number) => void;
-};
+type Column = { ix: number; innerW: number };
 
-function itemBadges(row: SummaryImageRow): BadgeItem[] {
-  return deriveSummaryRowBadges(row).map(kind => SUMMARY_BADGES[kind]);
-}
-
-function planItemRow(ctx: Ctx, row: SummaryImageRow, pad: number): RowPlan {
+function planItemRow(ctx: Ctx, row: SummaryImageRow, { ix, innerW }: Column): RowPlan {
   const f = fontOf(ctx);
-  const innerW = CONTENT_W - pad * 2;
+  const { copy } = ctx;
   const detailW = 150;
   const nameW = innerW - 112 - detailW - 8;
   const lineH = ctx.compact ? 18 : 20;
   const nameSize = ctx.compact ? 14 : 15;
-  const nameLines = wrapCanvasText(row.itemName.trim() || '纯摊位任务', nameW, s => ctx.measure(s, f.body), 2);
-  const customer = row.customerName ? truncateText(`客户 ${row.customerName}`, nameW, s => ctx.measure(s, f.cust)) : null;
-  const badges = layoutBadges(ctx, itemBadges(row), nameW, 3);
+  const nameLines = wrapCanvasText(row.itemName.trim() || copy.boothOnlyTask, nameW, s => ctx.measure(s, f.body), 2);
+  const customer = row.customerName ? truncateText(copy.customerPrefix(row.customerName), nameW, s => ctx.measure(s, f.cust)) : null;
+  const badges = layoutBadges(ctx, deriveSummaryRowBadges(row).map(kind => ({
+    label: copy.badges[kind], tone: SUMMARY_BADGES[kind].tone,
+  })), nameW, 3);
   const leftH = nameLines.length * lineH + (customer ? 17 : 0) + (badges.length ? 6 + badgeBlockHeight(badges.length) : 0);
   const height = 10 + Math.max(leftH, 40) + 10;
   const qtyUnit = row.unitLabel ?? '';
-  const planned = row.plannedQty === null ? '要买 —'
-    : `要买 ${row.plannedQty}${qtyUnit}${row.plannedUnitMinor !== null ? '×' + formatSummaryYen(row.plannedUnitMinor) : ''}`;
-  const actual = row.pendingAllocation ? '待分配' : row.result === 'unavailable' ? '无货' : row.result === 'cancelled' ? '已取消'
-    : row.actualQty === null ? '尚未记录'
-      : `实购 ${row.actualQty}${qtyUnit}${row.actualUnitMinor !== null ? '×' + formatSummaryYen(row.actualUnitMinor) : ''}`;
+  const planned = row.plannedQty === null ? copy.plannedEmpty
+    : `${copy.plannedPrefix} ${row.plannedQty}${qtyUnit}${row.plannedUnitMinor !== null ? '×' + formatSummaryYen(row.plannedUnitMinor) : ''}`;
+  const actual = row.pendingAllocation ? copy.actualAlloc : row.result === 'unavailable' ? copy.actualUnavailable
+    : row.result === 'cancelled' ? copy.actualCancelled
+    : row.actualQty === null ? copy.actualPending
+      : `${copy.actualPrefix} ${row.actualQty}${qtyUnit}${row.actualUnitMinor !== null ? '×' + formatSummaryYen(row.actualUnitMinor) : ''}`;
   return {
     height,
     emit(ops, y) {
-      const ix = GUTTER_X + pad;
       let cursor = y + 10;
       for (const value of nameLines) {
         text(ops, ix, baseline(cursor + (lineH - nameSize) / 2, nameSize), value, f.body, SUMMARY_INK);
@@ -862,70 +899,217 @@ function planItemRow(ctx: Ctx, row: SummaryImageRow, pad: number): RowPlan {
   };
 }
 
-function planCompactOverview(ctx: Ctx, booth: SummaryBooth, pad: number): RowPlan {
+function planCompactOverview(ctx: Ctx, booth: SummaryBooth, { ix, innerW }: Column): RowPlan {
   const f = fontOf(ctx);
-  const innerW = CONTENT_W - pad * 2;
   const counts = new Map<SummaryBadgeKind, number>();
   for (const row of booth.items) for (const kind of deriveSummaryRowBadges(row)) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  const items: BadgeItem[] = [...counts.entries()].map(([kind, n]) => ({ label: `${SUMMARY_BADGES[kind].label} ×${n}`, tone: SUMMARY_BADGES[kind].tone }));
+  const items: BadgeItem[] = [...counts.entries()].map(([kind, n]) => ({ label: `${ctx.copy.badges[kind]} ×${n}`, tone: SUMMARY_BADGES[kind].tone }));
   const badges = layoutBadges(ctx, items, innerW, 99);
   const qty = booth.items.reduce((s, r) => s + (r.actualQty ?? 0), 0) + summaryAllocationTotals(booth.items).qty;
   const planned = booth.items.reduce((s, r) => s + (r.plannedQty ?? 0), 0);
-  const summary = `共 ${booth.items.length} 项 · 实购/原需 ${qty}/${planned} 件`;
+  const summary = ctx.copy.compactSummary(booth.items.length, qty, planned);
   const height = 8 + 18 + (badges.length ? 6 + badgeBlockHeight(badges.length) : 0) + 10;
   return {
     height,
     emit(ops, y) {
-      const ix = GUTTER_X + pad;
       text(ops, ix, baseline(y + 8, 13), summary, f.detailStrong, SUMMARY_INK_SECONDARY);
       if (badges.length) emitBadges(ctx, ops, badges, ix, y + 8 + 18 + 6);
     },
   };
 }
 
-function planBooth(ctx: Ctx, booth: SummaryBooth): BoothPlan {
+function matchThumbnail(ctx: Ctx, booth: SummaryBooth) {
+  const map = ctx.input.boothThumbnails;
+  if (!ctx.custom.includeOshinagaki || !map) return null;
+  for (const key of [booth.key, booth.boothCode]) {
+    const thumb = map.get(key);
+    if (thumb && thumb.width > 0 && thumb.height > 0) return { key, thumb };
+  }
+  return null;
+}
+
+function boothLabel(ctx: Ctx, code: string) {
+  return !code || code === '未定位摊位' ? ctx.copy.unlocatedBooth : code;
+}
+
+function planStrip(ctx: Ctx, booths: SummaryBooth[]): Block[] {
+  const covers = booths.flatMap(booth => {
+    const match = matchThumbnail(ctx, booth);
+    return match ? [{ key: match.key, label: boothLabel(ctx, booth.boothCode) }] : [];
+  });
+  const blocks: Block[] = [];
+  const font = fontOf(ctx).smallBold;
+  for (let start = 0; start < covers.length; start += 5) {
+    const row = covers.slice(start, start + 5);
+    blocks.push({
+      height: ctx.custom.showBoothInfo ? 164 : 142,
+      emit(ops, y) {
+        row.forEach(({ key, label }, i) => {
+          const x = GUTTER_X + (CONTENT_W - row.length * 130) / 2 + i * 130 + 13;
+          ops.push({ op: 'image', key, x, y: y + 6, w: 104, h: 120, r: 12, angleDeg: (start + i) % 2 ? 2 : -2 });
+          if (ctx.custom.showBoothInfo) {
+            text(ops, x + 52, baseline(y + 136, 12), truncateText(label, 118, s => ctx.measure(s, font)), font, SUMMARY_INK_SECONDARY, 'center');
+          }
+        });
+      },
+    });
+  }
+  return blocks;
+}
+
+function planExpense(ctx: Ctx, expense: SummaryImageRow, { ix, innerW }: Column): RowPlan {
+  const f = fontOf(ctx);
+  const badge = ctx.copy.badges.expense;
+  const bw = badgeWidth(ctx, badge);
+  const label = truncateText(expense.itemName || badge, innerW - Math.max(190, bw + 120), s => ctx.measure(s, f.detailStrong));
+  const bx = ix + Math.ceil(ctx.measure(label, f.detailStrong)) + 8;
+  return {
+    height: 30,
+    emit(ops, y) {
+      text(ops, ix, baseline(y + 8, 13), label, f.detailStrong, SUMMARY_INK_SECONDARY);
+      rect(ops, bx, y + 4, bw, BADGE_H, BADGE_H / 2, SUMMARY_TONES.info.bg);
+      text(ops, bx + bw / 2, baseline(y + 9, 11) + 0.5, badge, f.badge, SUMMARY_TONES.info.fg, 'center');
+      text(ops, ix + innerW, baseline(y + 7, 14), formatSummaryYen(expense.actualMinor), f.monoExp, SUMMARY_INK, 'right');
+    },
+  };
+}
+
+// A null booth is the single receipt list, ordered by input with expenses last.
+function planCard(ctx: Ctx, booth: SummaryBooth | null, continued = false) {
+  const { custom, copy, filtered } = ctx;
   const f = fontOf(ctx);
   const pad = ctx.compact ? 12 : 18;
-  const innerW = CONTENT_W - pad * 2;
-  const hint = boothLinkHint(booth.boothInfoUrl);
+  const cover = booth && !continued && custom.layout === 'oshinagaki' ? matchThumbnail(ctx, booth) : null;
+  const offset = cover ? 110 : 0;
+  const column = { ix: GUTTER_X + pad + offset, innerW: CONTENT_W - pad * 2 - offset };
+  const { ix, innerW } = column;
+  const showInfo = booth && custom.showBoothInfo;
+  const hint = showInfo && boothLinkHint(booth.boothInfoUrl);
   const hintText = hint ? truncateText(`↗ ${hint}`, 190, s => ctx.measure(s, f.small)) : null;
-  const hintW = hintText ? Math.ceil(ctx.measure(hintText, f.small)) : 0;
-  const hall = [ctx.multiDay ? booth.dayLabel : null, ctx.multiVenue ? booth.venueName : null, booth.hallName, booth.boothCode]
-    .filter((part): part is string => Boolean(part)).join(' · ');
-  const circle = booth.boothName ? truncateText(booth.boothName, innerW, s => ctx.measure(s, f.body)) : null;
-  const headerH = pad - 2 + 22 + (circle ? 24 : 0) + 8;
-  const rows: RowPlan[] = ctx.compact
-    ? (booth.items.length ? [planCompactOverview(ctx, booth, pad)] : [])
-    : booth.items.map(row => planItemRow(ctx, row, pad));
-  const expenseH = 30;
-  const footerH = 1 + booth.expenses.length * expenseH + 46;
-  const hallFull = (continued: boolean) => continued ? `${hall}（续）` : hall;
+  const hintW = hintText ? Math.ceil(ctx.measure(hintText, f.small)) + 12 : 0;
+  const title = !booth ? copy.itemsListTitle : showInfo ? [
+    ctx.multiDay ? booth.dayLabel : null, ctx.multiVenue ? booth.venueName : null,
+    booth.hallName, boothLabel(ctx, booth.boothCode),
+  ].filter(Boolean).join(' · ') : null;
+  const circle = showInfo && booth.boothName ? truncateText(booth.boothName, innerW, s => ctx.measure(s, f.body)) : null;
+  const headerH = title ? pad - 2 + 22 + (circle ? 24 : 0) + 8 : pad;
+  const items = booth?.items ?? filtered.visibleRows.filter(row => row.kind !== 'expense');
+  const expenses = booth?.expenses ?? filtered.visibleRows.filter(row => row.kind === 'expense');
+  const rows = ctx.compact && booth && custom.showBoothInfo
+    ? (items.length ? [planCompactOverview(ctx, booth, column)] : [])
+    : items.map(row => planItemRow(ctx, row, column));
+  const expenseStart = rows.length;
+  for (const expense of expenses) rows.push(planExpense(ctx, expense, column));
+
+  // Count the divider before the first expense once, including when it moves to a new page.
+  function height(from: number, to: number, bodyH: number) {
+    const last = to === rows.length;
+    const rule = (from <= expenseStart && to > expenseStart) || (last && showInfo && !expenses.length);
+    const footer = last && showInfo ? 46 : 0;
+    return Math.max(cover ? pad * 2 + 112 : 0, headerH + bodyH + Number(rule) + footer + 6) + CARD_GAP;
+  }
+
+  function block(from: number, to: number, bodyH: number): Block {
+    const h = height(from, to, bodyH);
+    return {
+      height: h,
+      emit(ops, y) {
+        rect(ops, GUTTER_X, y, CONTENT_W, h - CARD_GAP, CARD_RADIUS, SUMMARY_CARD, SUMMARY_HAIRLINE);
+        if (cover) {
+          ops.push({ op: 'image', key: cover.key, x: GUTTER_X + pad, y: y + pad, w: 96, h: 112, r: 11 });
+          rect(ops, GUTTER_X + pad, y + pad, 96, 112, 11, undefined, SUMMARY_RULE);
+        }
+        if (title) {
+          const label = title + (from ? copy.boothContinuedSuffix : '');
+          text(ops, ix, baseline(y + pad - 2, 16), truncateText(label, innerW - hintW, s => ctx.measure(s, f.h3)), f.h3, ctx.accent.softFg);
+          if (hintText) text(ops, ix + innerW, baseline(y + pad, 12), hintText, f.small, ctx.accent.accent, 'right');
+          if (circle) text(ops, ix, baseline(y + pad + 22, 15), circle, f.body, SUMMARY_INK);
+        }
+        let cursor = y + headerH;
+        for (let i = from; i < to; i++) {
+          if (i === expenseStart) {
+            line(ops, ix, cursor + 0.5, ix + innerW, SUMMARY_HAIRLINE);
+            cursor++;
+          } else if (i < expenseStart && (title || i > from)) {
+            line(ops, ix, cursor + 0.5, ix + innerW, '#EFEBE0');
+          }
+          rows[i].emit(ops, cursor);
+          cursor += rows[i].height;
+        }
+        if (to === rows.length && showInfo) {
+          if (!expenses.length) {
+            line(ops, ix, cursor + 0.5, ix + innerW, SUMMARY_HAIRLINE);
+            cursor++;
+          }
+          text(ops, ix, baseline(cursor + 14, 14), copy.boothSubtotal, sans(700, ctx.compact ? 13 : 14), SUMMARY_INK);
+          text(ops, ix + innerW, baseline(cursor + 12, 18), formatSummaryYen(booth.subtotalMinor), f.monoSub, SUMMARY_INK, 'right');
+        }
+      },
+    };
+  }
+  return { rows, cover, height, block };
+}
+
+function omittedBlock(ctx: Ctx): Block {
+  const { copy, filtered } = ctx;
+  const { omittedShortCount: short, omittedPendingCount: pending } = filtered;
+  const message = short && pending ? copy.omittedBoth(short, pending)
+    : short ? copy.omittedShortOnly(short) : copy.omittedPendingOnly(pending);
+  const empty = !filtered.visibleRows.length;
+  const h = empty ? 76 : 46;
+  const f = fontOf(ctx);
   return {
-    booth, pad, rows, headerH, footerH,
-    emitHeader(ops, y, continued) {
-      const ix = GUTTER_X + pad;
-      const maxHall = innerW - (hintW ? hintW + 12 : 0);
-      text(ops, ix, baseline(y + pad - 2, 16), truncateText(hallFull(continued), maxHall, s => ctx.measure(s, f.h3)),
-        f.h3, ctx.accent.softFg);
-      if (hintText) text(ops, ix + innerW, baseline(y + pad, 12), hintText, f.small, ctx.accent.accent, 'right');
-      if (circle) text(ops, ix, baseline(y + pad - 2 + 24, 15), circle, f.body, SUMMARY_INK);
+    height: h + CARD_GAP,
+    emit(ops, y) {
+      rect(ops, GUTTER_X, y, CONTENT_W, h, 14, SUMMARY_CHIP_BG, SUMMARY_HAIRLINE);
+      if (empty) text(ops, GUTTER_X + 18, baseline(y + 16, 16), copy.allRowsHiddenNotice, f.h3, SUMMARY_INK);
+      text(ops, GUTTER_X + 18, baseline(y + (empty ? 44 : 16), 13), message, f.detailStrong, SUMMARY_INK_SECONDARY);
     },
-    emitFooter(ops, y) {
-      const ix = GUTTER_X + pad;
-      line(ops, ix, y + 0.5, ix + innerW, SUMMARY_HAIRLINE);
-      let cursor = y + 1;
-      for (const expense of booth.expenses) {
-        const label = truncateText(expense.itemName || '摊位费', innerW - 190, s => ctx.measure(s, f.detailStrong));
-        const labelW = Math.ceil(ctx.measure(label, f.detailStrong));
-        text(ops, ix, baseline(cursor + 8, 13), label, f.detailStrong, SUMMARY_INK_SECONDARY);
-        const bw = badgeWidth(ctx, SUMMARY_BADGES.expense.label);
-        rect(ops, ix + labelW + 8, cursor + 4, bw, BADGE_H, BADGE_H / 2, SUMMARY_TONES.info.bg);
-        text(ops, ix + labelW + 8 + bw / 2, baseline(cursor + 9, 11) + 0.5, SUMMARY_BADGES.expense.label, f.badge, SUMMARY_TONES.info.fg, 'center');
-        text(ops, ix + innerW, baseline(cursor + 7, 14), formatSummaryYen(expense.actualMinor), f.monoExp, SUMMARY_INK, 'right');
-        cursor += expenseH;
-      }
-      text(ops, ix, baseline(cursor + 14, 14), '摊位小计', sans(700, ctx.compact ? 13 : 14), SUMMARY_INK);
-      text(ops, ix + innerW, baseline(cursor + 12, 18), formatSummaryYen(booth.subtotalMinor), f.monoSub, SUMMARY_INK, 'right');
+  };
+}
+
+function fxBlock(ctx: Ctx): Block {
+  const fx = computeSummaryFxTotals(ctx.stats.totalMinor, ctx.custom);
+  const { copy, accent } = ctx;
+  const f = fontOf(ctx);
+  const x = GUTTER_X + 20;
+  const right = GUTTER_X + CONTENT_W - 20;
+  const h = 196;
+  return {
+    height: h + CARD_GAP,
+    emit(ops, y) {
+      rect(ops, GUTTER_X, y, CONTENT_W, h, 16, '#F5F2EA', SUMMARY_RULE);
+      text(ops, x, baseline(y + 18, 16), copy.fxHeading, f.h3, accent.softFg);
+      text(ops, x, baseline(y + 51, 15), copy.fxGoodsSubtotal, f.body, SUMMARY_INK_SECONDARY);
+      text(ops, right, baseline(y + 51, 15), formatSummaryYen(fx.goodsJpy), f.monoRow, SUMMARY_INK, 'right');
+      text(ops, x, baseline(y + 78, 15), copy.fxServiceFee, f.body, SUMMARY_INK_SECONDARY);
+      text(ops, right, baseline(y + 78, 15), `+ ${formatSummaryYen(fx.serviceFeeJpy)}`, f.monoRow, SUMMARY_INK, 'right');
+      line(ops, x, y + 109, right, SUMMARY_RULE);
+      text(ops, x, baseline(y + 122, 13), copy.fxTotalJpy, f.detailStrong, SUMMARY_INK_SECONDARY);
+      text(ops, x, baseline(y + 142, 18), formatSummaryYen(fx.totalJpy), f.monoSub, SUMMARY_INK);
+      text(ops, x, baseline(y + 168, 12), copy.fxRateCaption(fx.fxRate, fx.currency), f.small, SUMMARY_INK_SECONDARY);
+      const size = Math.min(28, Math.floor(28 * 360 / ctx.measure(fx.formattedConverted, mono(700, 28))));
+      text(ops, right, baseline(y + 151 - size / 2, size), fx.formattedConverted, mono(700, size), accent.accent, 'right');
+    },
+  };
+}
+
+function footerNoteBlock(ctx: Ctx): Block {
+  const f = fontOf(ctx);
+  const measure = (s: string) => ctx.measure(s, f.body);
+  const width = CONTENT_W - 40;
+  const lines = ctx.custom.footerNote.trim().split(/\r\n?|\n/).flatMap(part => wrapCanvasText(part, width, measure, 7));
+  if (lines.length > 6) {
+    lines.length = 6;
+    lines[5] = ellipsizeText(lines[5], width, measure);
+  }
+  const h = 60 + lines.length * 22;
+  return {
+    height: h + CARD_GAP,
+    emit(ops, y) {
+      rect(ops, GUTTER_X, y, CONTENT_W, h, 14, '#FBF2E2', '#E5CFA8');
+      text(ops, GUTTER_X + 20, baseline(y + 16, 16), ctx.copy.footerNoteHeading, f.h3, '#7A4A0D');
+      lines.forEach((value, i) => text(ops, GUTTER_X + 20, baseline(y + 45 + i * 22, 15), value, f.body, SUMMARY_INK));
     },
   };
 }
@@ -933,61 +1117,76 @@ function planBooth(ctx: Ctx, booth: SummaryBooth): BoothPlan {
 type PageDraft = { blocks: Block[]; used: number };
 
 function planPages(ctx: Ctx, maxPageH: number): SummaryPageLayout[] {
-  const capacity = maxPageH - FOOTER_H;
-  const divider: Block = { height: 18, emit: (ops, y) => line(ops, GUTTER_X, y + 8, SUMMARY_IMAGE_LOGICAL_W - GUTTER_X, SUMMARY_RULE, 2) };
-  const head: Block[] = [planHeader(ctx), planChips(ctx), divider, planKpis(ctx), divider].filter((b): b is Block => b !== null);
-  const pages: PageDraft[] = [{ blocks: [...head], used: head.reduce((s, b) => s + b.height, 0) }];
+  const capacity = Math.floor(maxPageH) - FOOTER_H;
+  let current: PageDraft = { blocks: [], used: 0 };
+  const pages = [current];
   const startPage = () => {
     const header = planContinuationHeader(ctx);
-    pages.push({ blocks: [header], used: header.height });
-    return pages[pages.length - 1];
+    current = { blocks: [header], used: header.height };
+    pages.push(current);
   };
-  let current = pages[0];
-  const fresh = (page: PageDraft) => page.blocks.length <= 1 && page !== pages[0];
+  const remaining = () => capacity - current.used;
+  const fresh = () => !current.used || (pages.length > 1 && current.blocks.length === 1);
+  const append = (block: Block) => {
+    if (!fresh() && block.height > remaining()) startPage();
+    current.blocks.push(block);
+    current.used += block.height;
+  };
 
-  for (const booth of groupSummaryBooths(ctx.input.rows).map(b => planBooth(ctx, b))) {
-    const bodyH = booth.rows.reduce((s, r) => s + r.height, 0);
-    const whole = booth.headerH + bodyH + booth.footerH + 6;
-    if (current.used + whole + CARD_GAP <= capacity) {
-      current.blocks.push(cardBlock(ctx, booth, 0, booth.rows.length, false, true));
-      current.used += whole + CARD_GAP;
+  append(planHeader(ctx));
+  const chips = planChips(ctx);
+  if (chips) append(chips);
+  const kpis = planKpis(ctx);
+  append({
+    height: kpis.height + 36,
+    emit(ops, y) {
+      line(ops, GUTTER_X, y + 8, GUTTER_X + CONTENT_W, SUMMARY_RULE, 2);
+      kpis.emit(ops, y + 18);
+      line(ops, GUTTER_X, y + 26 + kpis.height, GUTTER_X + CONTENT_W, SUMMARY_RULE, 2);
+    },
+  });
+
+  const { custom, filtered } = ctx;
+  const booths = groupSummaryBooths(filtered.visibleRows);
+  if (custom.layout === 'receipt' && custom.includeOshinagaki) {
+    for (const strip of planStrip(ctx, booths)) append(strip);
+  }
+  const streamlined = custom.layout === 'receipt' && !custom.showBoothInfo;
+  const cards = streamlined && booths.length ? [null] : booths;
+  for (const booth of cards) {
+    let card = planCard(ctx, booth);
+    const total = card.rows.reduce((sum, row) => sum + row.height, 0);
+    const whole = card.block(0, card.rows.length, total);
+    if (whole.height <= Math.max(remaining(), capacity - CONT_HEADER_H)) {
+      append(whole);
       continue;
     }
-    if (!fresh(current) && pages.length > 0 && CONT_HEADER_H + whole + CARD_GAP <= capacity) {
-      current = startPage();
-      current.blocks.push(cardBlock(ctx, booth, 0, booth.rows.length, false, true));
-      current.used += whole + CARD_GAP;
-      continue;
-    }
-    // split rows across pages
+    // Split only oversized cards. Expenses paginate like items and the subtotal stays with the last row.
     let from = 0;
-    let continued = false;
-    while (from < booth.rows.length || (!continued && booth.rows.length === 0)) {
-      const remaining = capacity - current.used - CARD_GAP;
+    while (from < card.rows.length) {
       let to = from;
-      let height = booth.headerH;
-      while (to < booth.rows.length) {
-        const last = to === booth.rows.length - 1;
-        const next = height + booth.rows[to].height + (last ? booth.footerH + 6 : 6);
-        if (next > remaining && to > from) break;
-        if (next > remaining && !fresh(current)) break;
-        height += booth.rows[to].height;
+      let body = 0;
+      while (to < card.rows.length) {
+        const next = body + card.rows[to].height;
+        if (card.height(from, to + 1, next) > remaining() && (to > from || !fresh())) break;
+        body = next;
         to++;
       }
-      if (to === from && booth.rows.length > 0) {
-        current = startPage();
+      if (to === from) {
+        startPage();
         continue;
       }
-      const isLast = to >= booth.rows.length;
-      height += isLast ? booth.footerH + 6 : 6;
-      current.blocks.push(cardBlock(ctx, booth, from, to, continued, isLast));
-      current.used += height + CARD_GAP;
-      if (isLast) break;
+      append(card.block(from, to, body));
       from = to;
-      continued = true;
-      current = startPage();
+      if (from < card.rows.length) {
+        startPage();
+        if (card.cover) card = planCard(ctx, booth, true);
+      }
     }
   }
+  if (filtered.omittedTotalCount) append(omittedBlock(ctx));
+  if (custom.showFxSummary) append(fxBlock(ctx));
+  if (custom.showFooterNote && custom.footerNote.trim()) append(footerNoteBlock(ctx));
 
   return pages.map((page, index) => {
     const height = Math.ceil(page.used + FOOTER_H);
@@ -999,26 +1198,6 @@ function planPages(ctx: Ctx, maxPageH: number): SummaryPageLayout[] {
     }
     return { index, count: pages.length, width: SUMMARY_IMAGE_LOGICAL_W, height, ops };
   });
-}
-
-function cardBlock(ctx: Ctx, booth: BoothPlan, from: number, to: number, continued: boolean, withFooter: boolean): Block {
-  const rows = booth.rows.slice(from, to);
-  const bodyH = rows.reduce((s, r) => s + r.height, 0);
-  const height = booth.headerH + bodyH + (withFooter ? booth.footerH : 0) + 6;
-  return {
-    height: height + CARD_GAP,
-    emit(ops, y) {
-      rect(ops, GUTTER_X, y, CONTENT_W, height, CARD_RADIUS, SUMMARY_CARD, SUMMARY_HAIRLINE);
-      booth.emitHeader(ops, y, continued);
-      let cursor = y + booth.headerH;
-      rows.forEach((row, index) => {
-        line(ops, GUTTER_X + booth.pad, cursor + 0.5, GUTTER_X + CONTENT_W - booth.pad, '#EFEBE0');
-        row.emit(ops, cursor);
-        cursor += row.height;
-      });
-      if (withFooter) booth.emitFooter(ops, cursor);
-    },
-  };
 }
 
 function planContinuationHeader(ctx: Ctx): Block {
@@ -1040,15 +1219,45 @@ function emitFooters(ctx: Ctx, pages: SummaryPageLayout[]) {
     const y = page.height - FOOTER_H;
     const ops = page.ops;
     line(ops, GUTTER_X, y + 12, SUMMARY_IMAGE_LOGICAL_W - GUTTER_X, SUMMARY_RULE, 2);
-    const credit = `ソクバイ · 现场帐${ctx.input.teamName ? ' · ' + ctx.input.teamName : ''} · 生成于 ${ctx.timestamp}`;
+    const credit = `${ctx.copy.footerCreditPrefix}${ctx.input.teamName ? ' · ' + ctx.input.teamName : ''} · ${ctx.copy.generatedAt} ${ctx.timestamp}`;
     const reserve = pages.length > 1 ? 70 : 0;
     text(ops, GUTTER_X, baseline(y + 26, 12), truncateText(credit, CONTENT_W - reserve, s => ctx.measure(s, f.foot)), f.foot, SUMMARY_INK_SUBTLE);
     if (pages.length > 1) {
       text(ops, SUMMARY_IMAGE_LOGICAL_W - GUTTER_X, baseline(y + 25, 13), `${page.index + 1}/${pages.length}`,
         sans(700, 13), SUMMARY_INK_SECONDARY, 'right');
     }
-    text(ops, GUTTER_X, baseline(y + 46, 12), '金额以 JPY 最小货币单位核算，¥ 显示为整数', f.foot, SUMMARY_INK_SUBTLE);
+    text(ops, GUTTER_X, baseline(y + 46, 12), ctx.copy.currencyNotice, f.foot, SUMMARY_INK_SUBTLE);
   }
+}
+
+// Very short previews can be smaller than a single unsplittable block plus page furniture.
+// Scale that page as a unit so text, borders and image crops retain their alignment.
+function fitOversizePage(page: SummaryPageLayout, limit: number) {
+  if (page.height <= limit) return;
+  const scale = limit / page.height;
+  const left = (page.width - page.width * scale) / 2;
+  for (const op of page.ops) {
+    if (op.op === 'line') {
+      op.x1 = left + op.x1 * scale;
+      op.x2 = left + op.x2 * scale;
+      op.y1 *= scale;
+      op.y2 *= scale;
+      op.width *= scale;
+      continue;
+    }
+    op.x = left + op.x * scale;
+    op.y *= scale;
+    if (op.op !== 'text') {
+      op.w *= scale;
+      op.h *= scale;
+    }
+    if (op.op === 'image' || op.op === 'rect') op.r *= scale;
+    if (op.op === 'rect' && op.lineWidth) op.lineWidth *= scale;
+    if (op.op === 'text' || op.op === 'stamp') {
+      op.font = op.font.replace(/([\d.]+)px/, (_, size) => `${Number(size) * scale}px`);
+    }
+  }
+  page.height = limit;
 }
 
 export function measureSummaryImageLayout(
@@ -1056,14 +1265,21 @@ export function measureSummaryImageLayout(
   measure: SummaryMeasure,
   options: { compact?: boolean; maxPageHeight?: number } = {},
 ): { pages: SummaryPageLayout[]; stats: SummaryStats } {
+  const custom = input.customOptions === undefined
+    ? { ...createDefaultSummaryCustomOptions(), includeOshinagaki: false, showVerifiedStamp: false }
+    : normalizeSummaryCustomOptions(input.customOptions);
+  const filtered = filterSummaryRowsForOptions(input.rows, custom.showUnfulfilled);
   const ctx: Ctx = {
-    measure, compact: Boolean(options.compact), input, stats: computeSummaryStats(input.rows),
+    measure, compact: Boolean(options.compact), input, custom, filtered, copy: getSummaryCanvasCopy(input.locale),
+    stats: computeSummaryStats(filtered.visibleRows),
     accent: summaryAccent(input.theme), timestamp: formatSummaryTimestamp(input.generatedAt),
-    multiDay: new Set(input.rows.map(r => r.dayLabel ?? '')).size > 1,
-    multiVenue: new Set(input.rows.map(r => r.venueName ?? '')).size > 1,
+    multiDay: new Set(filtered.visibleRows.map(r => r.dayLabel ?? '')).size > 1,
+    multiVenue: new Set(filtered.visibleRows.map(r => r.venueName ?? '')).size > 1,
   };
-  const pages = planPages(ctx, options.maxPageHeight ?? Number.POSITIVE_INFINITY);
+  const limit = options.maxPageHeight && options.maxPageHeight > 0 ? Math.floor(options.maxPageHeight) : Infinity;
+  const pages = planPages(ctx, limit);
   emitFooters(ctx, pages);
+  for (const page of pages) fitOversizePage(page, limit);
   return { pages, stats: ctx.stats };
 }
 
@@ -1119,6 +1335,7 @@ export type SummaryImageResult = {
 };
 
 export type SummaryRenderOptions = {
+  mediaScope?: FieldImageScope | null;
   signal?: AbortSignal;
   preferredDpr?: number;
   createCanvas?: () => SummaryCanvasLike;
@@ -1140,7 +1357,57 @@ export function traceRoundRect(ctx: CanvasRenderingContext2D, x: number, y: numb
   ctx.closePath();
 }
 
-export function paintSummaryOps(ctx: CanvasRenderingContext2D, ops: readonly SummaryDrawOp[]) {
+function paintDecoration(
+  ctx: CanvasRenderingContext2D, op: Extract<SummaryDrawOp, { op: 'image' | 'stamp' }>,
+  thumbnails: SummaryImageInput['boothThumbnails'],
+) {
+  const { x, y, w, h } = op;
+  ctx.save?.();
+  try {
+    if (op.angleDeg && ctx.translate && ctx.rotate) {
+      ctx.translate(x + w / 2, y + h / 2);
+      ctx.rotate(op.angleDeg * Math.PI / 180);
+      ctx.translate(-x - w / 2, -y - h / 2);
+    }
+    if (op.op === 'image') {
+      const thumb = thumbnails?.get(op.key);
+      if (!thumb?.bitmap || !ctx.drawImage) return;
+      const scale = Math.max(w / thumb.width, h / thumb.height);
+      const sw = w / scale;
+      const sh = h / scale;
+      traceRoundRect(ctx, x, y, w, h, op.r);
+      ctx.clip?.();
+      ctx.drawImage(thumb.bitmap, (thumb.width - sw) / 2, (thumb.height - sh) / 2, sw, sh, x, y, w, h);
+      // Strip borders rotate with the cover. Upright covers have a separate border op.
+      if (op.angleDeg) {
+        ctx.strokeStyle = SUMMARY_RULE;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    } else {
+      traceRoundRect(ctx, x, y, w, h, 8);
+      ctx.fillStyle = op.bg;
+      ctx.fill();
+      ctx.strokeStyle = op.border;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      traceRoundRect(ctx, x + 4, y + 4, w - 8, h - 8, 5);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = op.font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = op.color;
+      ctx.fillText(op.text, x + w / 2, y + h / 2);
+    }
+  } finally {
+    ctx.restore?.();
+  }
+}
+
+export function paintSummaryOps(
+  ctx: CanvasRenderingContext2D, ops: readonly SummaryDrawOp[], thumbnails?: SummaryImageInput['boothThumbnails'],
+) {
   ctx.textBaseline = 'alphabetic';
   for (const op of ops) {
     if (op.op === 'rect') {
@@ -1155,6 +1422,8 @@ export function paintSummaryOps(ctx: CanvasRenderingContext2D, ops: readonly Sum
       ctx.strokeStyle = op.color;
       ctx.lineWidth = op.width;
       ctx.stroke();
+    } else if (op.op === 'image' || op.op === 'stamp') {
+      paintDecoration(ctx, op, thumbnails);
     } else {
       ctx.font = op.font;
       ctx.fillStyle = op.color;
@@ -1175,7 +1444,9 @@ function encodePng(canvas: SummaryCanvasLike): Promise<Blob | null> {
   });
 }
 
-async function paintPageOnce(createCanvas: () => SummaryCanvasLike, page: SummaryPageLayout, dpr: number) {
+async function paintPageOnce(
+  createCanvas: () => SummaryCanvasLike, page: SummaryPageLayout, dpr: number, thumbnails: SummaryImageInput['boothThumbnails'],
+) {
   const canvas = createCanvas();
   const { pixelWidth, pixelHeight } = summaryCanvasSize(page.width, page.height, dpr);
   canvas.width = pixelWidth;
@@ -1187,7 +1458,7 @@ async function paintPageOnce(createCanvas: () => SummaryCanvasLike, page: Summar
     ctx.fillStyle = SUMMARY_PAPER;
     ctx.fillRect(0, 0, pixelWidth, pixelHeight);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    paintSummaryOps(ctx, page.ops);
+    paintSummaryOps(ctx, page.ops, thumbnails);
     const blob = await encodePng(canvas);
     return blob && blob.size > 0 ? { blob, pixelWidth, pixelHeight } : null;
   } catch {
@@ -1216,6 +1487,28 @@ export async function renderReconciliationSummaryImages(
   };
   if (options.waitForFonts !== false) await ensureFonts(options.signal);
   throwIfAborted();
+  let loaded: Map<string, SummaryLoadedThumbnail> | undefined;
+  try {
+    if (!input.boothThumbnails && input.customOptions !== undefined
+      && normalizeSummaryCustomOptions(input.customOptions).includeOshinagaki
+      && (options.mediaScope || input.rows.some(row => row.boothThumbnail?.url))) {
+      // Keep the pure planner and legacy exports independent of the browser media stack.
+      const { loadSummaryBoothThumbnails } = await import('./reconciliation-summary-thumbnails.ts');
+      loaded = await loadSummaryBoothThumbnails(input.rows, options.mediaScope, options.signal);
+      throwIfAborted();
+    }
+    return await renderPages(loaded ? { ...input, boothThumbnails: loaded } : input, options, createCanvas, throwIfAborted);
+  } catch (error) {
+    throwIfAborted();
+    throw error;
+  } finally {
+    if (loaded) for (const thumb of loaded.values()) thumb.dispose();
+  }
+}
+
+async function renderPages(
+  input: SummaryImageInput, options: SummaryRenderOptions, createCanvas: () => SummaryCanvasLike, throwIfAborted: () => void,
+): Promise<SummaryImageResult> {
   const measureCanvas = createCanvas();
   const measureCtx = measureCanvas.getContext('2d');
   if (!measureCtx) throw new SummaryImageError('canvas-unavailable', '当前浏览器无法绘制图片。');
@@ -1239,12 +1532,13 @@ export async function renderReconciliationSummaryImages(
   for (const page of plan.pages) {
     throwIfAborted();
     let dpr = pickSummaryImageDpr(page.height, page.width, options.preferredDpr ?? 2);
-    let painted = await paintPageOnce(createCanvas, page, dpr);
+    let painted = await paintPageOnce(createCanvas, page, dpr, input.boothThumbnails);
     if (!painted) {
       // Retry once, one DPR step lower (the same step when already at 1x).
       dpr = nextLowerSummaryImageDpr(dpr) ?? dpr;
-      painted = await paintPageOnce(createCanvas, page, dpr);
+      painted = await paintPageOnce(createCanvas, page, dpr, input.boothThumbnails);
     }
+    throwIfAborted();
     if (!painted) throw new SummaryImageError('encode-failed', '生成失败，请重试。');
     pages.push({
       blob: painted.blob,
