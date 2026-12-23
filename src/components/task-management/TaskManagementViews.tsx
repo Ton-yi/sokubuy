@@ -337,12 +337,11 @@ export function TaskReviewSummary({
       tone: 'neutral',
     },
   ];
+  const substitute = (['unrecorded_count', 'customer_count', 'shortage_count', 'total_copies'] as const)
+    .find(key => !kpiSlots.includes(key)) ?? 'unrecorded_count';
   const effectiveSlots = includeAssignOrReview
     ? kpiSlots
-    : kpiSlots.map(key => {
-        if (key !== 'assign_or_review') return key;
-        return kpiSlots.includes('unrecorded_count') ? 'customer_count' : 'unrecorded_count';
-      });
+    : kpiSlots.map(key => (key === 'assign_or_review' ? substitute : key));
   const isKpiCustomized = kpiSlots.some((key, index) => key !== DEFAULT_TASKS_V2_KPI_SLOTS[index]);
   const handleSelectKpi = (slotIndex: number, metricKey: string) => {
     setKpiSlots(prev => {

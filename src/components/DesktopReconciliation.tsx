@@ -198,10 +198,11 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
 
   const rowFeedback = feedback?.taskId && feedback.taskId === current?.taskId ? (feedback.error ? { error: feedback.text } : { notice: feedback.text }) : undefined;
   const settlementFeedback = settlementOpen && selectedDay !== undefined && settleScope && !feedback?.taskId ? feedback : undefined;
-  const shareGroup = shareTarget?.kind === 'customer'
+  const isDeckShare = shareTarget?.kind === 'customer' && shareTarget.source === 'deck';
+  const shareGroup = shareTarget?.kind === 'customer' && !isDeckShare
     ? groups.find(group => group.groupBy === 'customer' && (group.key === shareTarget.key || group.customerKey === shareTarget.key))
     : undefined;
-  const shareDeckCard = shareTarget?.kind === 'customer' && !shareGroup ? clientCardByKey.get(shareTarget.key) : undefined;
+  const shareDeckCard = shareTarget?.kind === 'customer' && (isDeckShare || !shareGroup) ? clientCardByKey.get(shareTarget.key) : undefined;
   const shareGroupTitle = shareGroup ? (shareGroup.customerName ?? t('commonUnspecifiedCustomer')) : shareDeckCard?.displayName;
   const shareRows = shareTarget?.kind === 'customer'
     ? (shareGroup?.items ?? (shareDeckCard ? baseScoped.filter(line => !line.boothExpenseId && !line.unallocatedItemId && comparisonCustomerKey(line.customerName) === shareDeckCard.customerKey) : []))
@@ -231,7 +232,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
   const clientDeckNode = Boolean(report) && v2.clientDeck.length > 0 ? (
     <ClientSummaryFanDeck cards={v2.clientDeck} selectedKey={deckSelectedKey} filteredCustomerKey={filteredCustomerKey}
       disabled={loading} onSelectKey={setDeckSelectedKey}
-      onOpenShareCustomizer={customerKey => setShareTarget({ kind: 'customer', key: customerKey })}
+      onOpenShareCustomizer={customerKey => setShareTarget({ kind: 'customer', key: customerKey, source: 'deck' })}
       onToggleFilterCustomer={toggleFilterCustomer} onOpenPortalLinks={onOpenPortalLinks} />
   ) : null;
 
@@ -258,8 +259,10 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
     allocationTaskIds={allocationTaskIds} onAllocationSaved={() => { reload(); return onRevision?.(); }}
     shareTarget={shareTarget} onCloseShare={() => setShareTarget(null)} shareGroupTitle={shareGroupTitle}
     shareRows={shareRows} shareHasCustomerGroup={Boolean(shareGroup || shareDeckCard)} lineKind={lineKind}
-    filters={filters} selectedHalls={selectedHalls} terms={terms} purchaseStatus={purchaseStatus} kind={kind}
-    categoryLabel={categoryLabel} assignmentEnabled={assignmentEnabled} assignees={assignees} memberOptions={memberOptions} />;
+    filters={isDeckShare ? DEFAULT_COMPARISON_FILTERS : filters} selectedHalls={selectedHalls}
+    terms={isDeckShare ? [] : terms} purchaseStatus={isDeckShare ? 'all' : purchaseStatus}
+    kind={isDeckShare ? 'all' : kind} categoryLabel={categoryLabel}
+    assignmentEnabled={assignmentEnabled} assignees={isDeckShare ? [] : assignees} memberOptions={memberOptions} />;
 
   if (mobile) {
     const confirmError = confirmFailed && feedback?.error && feedback.taskId === confirmFailed.taskId
@@ -306,7 +309,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
         confirmingId={confirming} confirmBlocked={busy || loading || Boolean(confirming)} confirmError={confirmError}
         onConfirm={line => void confirmInline(line)} onDismissConfirmError={() => setConfirmFailed(null)}
         onOpenLine={selectRow} openRequestId={sheetOpen ? current?.requestId : undefined}
-        onShareGroup={key => setShareTarget({ kind: 'customer', key })} emptyText={emptyText}
+        onShareGroup={key => setShareTarget({ kind: 'customer', key, source: 'ledger' })} emptyText={emptyText}
         emptyAction={showAllQueueAction ? { label: t('recViewInAllLedger', { count: allQueueForPurchaseStatusCount }), onClick: () => chooseQueue('all') } : undefined} />
       {dialogs}
       <MobileBottomSheet open={sheetOpen} title={current ? t('recSheetLedgerReviewWithCode', { code: current.boothCode || t('commonUnlocatedBooth') }) : t('recSheetLedgerReview')}
@@ -350,7 +353,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
         categoryLabel={categoryLabel} loading={loading} loaded={Boolean(report)} countLabel={countLabel}
         groups={groups} clientCardByKey={clientCardByKey} orderedCount={orderedRows.length} current={current}
         formalForDay={formalForDay} linePurchaseContext={linePurchaseContext} onSelectRow={selectRow}
-        onShareGroup={key => setShareTarget({ kind: 'customer', key })} emptyText={emptyText}
+        onShareGroup={key => setShareTarget({ kind: 'customer', key, source: 'ledger' })} emptyText={emptyText}
         showAllQueueAction={showAllQueueAction} allQueueForPurchaseStatusCount={allQueueForPurchaseStatusCount}
         onShowAllQueue={() => chooseQueue('all')} />
       <aside ref={detailRef} className="desktop-ledger-surface desktop-ledger-detail" aria-label={t('recCurrentDetailAria')}>

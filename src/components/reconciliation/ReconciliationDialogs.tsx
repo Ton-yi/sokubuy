@@ -18,7 +18,9 @@ import { useTasksMessages, tasksPurchaseStatusLabel } from '../../i18n/tasks.ts'
 import { DesktopAllocationModal, DesktopSettlementModal } from '../DesktopReconciliationModals.tsx';
 import ReconciliationShareSheet from '../ReconciliationShareSheet.tsx';
 
-export type ReconciliationShareTarget = { kind: 'visible' } | { kind: 'customer'; key: string };
+export type ReconciliationShareTarget =
+  | { kind: 'visible' }
+  | { kind: 'customer'; key: string; source: 'deck' | 'ledger' };
 
 export type ReconciliationDialogsProps = {
   scope: TaskManagementScope;
