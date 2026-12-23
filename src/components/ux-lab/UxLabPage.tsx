@@ -1,9 +1,18 @@
 import './ux-lab-base.css';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { CircleCheck, RotateCcw } from 'lucide-react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, CircleCheck, RotateCcw } from 'lucide-react';
 import { createUxLabInitialState } from '../../lib/ux-lab-fixtures.ts';
 import { upsertPersonalNote } from '../../lib/ux-lab-notes.ts';
-import { formatUxLabHash, type D1Scheme, type UxLabTab } from '../../lib/ux-lab-route.ts';
+import {
+  formatUxLabHash,
+  isUxLabHash,
+  parseUxLabHash,
+  parseUxLabStudio,
+  resolveUxLabLandingTab,
+  type D1Scheme,
+  type UxLabStudioId,
+  type UxLabTab,
+} from '../../lib/ux-lab-route.ts';
 import type { UxLabFolder, UxLabPersonalNote, UxLabTeam } from '../../lib/ux-lab-types.ts';
 import { AppearanceSwitcher } from '../../ui/index.ts';
 import { LanguageSwitcher } from '../LanguageSwitcher.tsx';
@@ -12,18 +21,28 @@ import { D2Workbench } from './D2Workbench.tsx';
 import { PresenceWorkbench } from './PresenceWorkbench.tsx';
 import { collectTeamMediaUrls, revokeMediaUrl, sweepMediaUrls } from './d2-media.ts';
 import type { D1NoteDraft, D1ViewMode } from './d1-model.ts';
-import { useUxLabI18n } from './i18n.ts';
+import { useUxLabI18n, type UxLabMessageKey } from './i18n.ts';
+
+/** Its own chunk, so the archived prototypes never pay for the six studios. */
+const NextgenLabShell = lazy(() => import('./nextgen/NextgenLabShell.tsx'));
 
 export interface UxLabPageProps {
   initialTab?: UxLabTab;
+  initialStudio?: UxLabStudioId;
   /** D1 is finalized on Scheme C; a legacy `b` link only opens the year / month timeline. */
   initialScheme?: D1Scheme;
   initialTeamId?: string | null;
 }
 
 interface ToastState { id: number; message: string }
+type ArchiveTab = Exclude<UxLabTab, 'nextgen'>;
 
 const TOAST_MS = 2600;
+const ARCHIVE_TABS: ReadonlyArray<readonly [ArchiveTab, UxLabMessageKey]> = [
+  ['d1', 'lab.tab.d1'],
+  ['d2', 'lab.tab.d2'],
+  ['presence', 'lab.tab.presence'],
+];
 
 function resolveTeamId(teams: readonly UxLabTeam[], candidate: string | null | undefined): string | null {
   if (candidate && teams.some(team => team.id === candidate)) return candidate;
@@ -41,8 +60,11 @@ function revokeDroppedUrls(before: ReadonlySet<string>, keep: ReadonlySet<string
   for (const url of before) if (!keep.has(url)) revokeMediaUrl(url);
 }
 
-/** Mirrors lab state into `#ux-lab?...` without triggering navigation (client only). */
-function syncHash(tab: UxLabTab, teamId: string | null, locale: string) {
+/**
+ * Mirrors lab state into `#ux-lab?...` without triggering navigation (client only).
+ * The next-gen suite is the default landing tab, so its links carry only `studio`.
+ */
+function syncHash(tab: UxLabTab, studio: UxLabStudioId, teamId: string | null, locale: string) {
   if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return;
   try {
     const hash = window.location.hash;
@@ -50,7 +72,7 @@ function syncHash(tab: UxLabTab, teamId: string | null, locale: string) {
     const keepLang = queryIndex >= 0 && new URLSearchParams(hash.slice(queryIndex + 1)).has('lang');
     // `scheme` is no longer written: D1 has a single finalized layout.
     const lang = keepLang && (locale === 'ja' || locale === 'en' || locale === 'zh-CN') ? locale : undefined;
-    const next = formatUxLabHash({ tab, teamId, lang });
+    const next = formatUxLabHash(tab === 'nextgen' ? { studio, lang } : { tab, teamId, lang });
     if (next !== hash) {
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${next}`);
     }
@@ -59,10 +81,13 @@ function syncHash(tab: UxLabTab, teamId: string | null, locale: string) {
   }
 }
 
-export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTeamId = null }: UxLabPageProps) {
+export default function UxLabPage({ initialTab = 'nextgen', initialStudio = 'command', initialScheme, initialTeamId = null }: UxLabPageProps) {
   const { t, locale } = useUxLabI18n();
   const [data, setData] = useState(createUxLabInitialState);
-  const [tab, setTab] = useState<UxLabTab>(initialTab === 'd2' || initialTab === 'presence' ? initialTab : 'd1');
+  const [tab, setTab] = useState<UxLabTab>(initialTab);
+  /** The archived prototype the archive button returns to. */
+  const [archiveTab, setArchiveTab] = useState<ArchiveTab>(initialTab === 'nextgen' ? 'd1' : initialTab);
+  const [studio, setStudio] = useState<UxLabStudioId>(initialStudio);
   const [teamId, setTeamId] = useState<string | null>(() => resolveTeamId(data.teams, initialTeamId));
   const [viewMode, setViewMode] = useState<D1ViewMode>('grid');
   const [epoch, setEpoch] = useState(0);
@@ -83,8 +108,37 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTea
   }, [toast]);
 
   useEffect(() => {
-    syncHash(tab, teamId, locale);
-  }, [tab, teamId, locale]);
+    setTab(initialTab);
+    if (initialTab !== 'nextgen') setArchiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    setStudio(initialStudio);
+  }, [initialStudio]);
+
+  useEffect(() => {
+    if (initialTeamId) setTeamId(resolveTeamId(data.teams, initialTeamId));
+  }, [initialTeamId, data.teams]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onHashChange = () => {
+      if (!isUxLabHash(window.location.hash)) return;
+      const nextTab = resolveUxLabLandingTab(window.location.hash);
+      const nextStudio = parseUxLabStudio(window.location.hash);
+      const parsed = parseUxLabHash(window.location.hash);
+      setTab(nextTab);
+      if (nextTab !== 'nextgen') setArchiveTab(nextTab);
+      setStudio(nextStudio);
+      if (parsed.teamId) setTeamId(resolveTeamId(data.teams, parsed.teamId));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [data.teams]);
+
+  useEffect(() => {
+    syncHash(tab, studio, teamId, locale);
+  }, [tab, studio, teamId, locale]);
 
   useEffect(() => () => {
     sweepMediaUrls([]);
@@ -125,10 +179,15 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTea
     showToast(t('lab.resetDone'));
   };
 
+  const openTab = (next: UxLabTab) => {
+    setTab(next);
+    if (next !== 'nextgen') setArchiveTab(next);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+  };
+
   const openTeamInD1 = (nextTeamId: string) => {
     setTeamId(resolveTeamId(data.teams, nextTeamId));
-    setTab('d1');
-    if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+    openTab('d1');
   };
 
   return (
@@ -141,15 +200,13 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTea
             <span>{t('lab.badge')}</span>
           </span>
         </div>
-        <nav className="ux-lab-tabs" aria-label={t('lab.title')}>
-          <button type="button" className="ux-lab-tab" aria-pressed={tab === 'd1'} onClick={() => setTab('d1')}>
-            {t('lab.tab.d1')}
+        {/* Keep both modifiers: a C8 test counts bare `ux-lab-tab` buttons to find the three archived prototypes. */}
+        <nav className="ux-lab-tabs ux-lab-tabs--main" aria-label={t('lab.badge')}>
+          <button type="button" className="ux-lab-tab ux-lab-tab--lead" aria-pressed={tab === 'nextgen'} onClick={() => openTab('nextgen')}>
+            {t('lab.tab.nextgen')}
           </button>
-          <button type="button" className="ux-lab-tab" aria-pressed={tab === 'd2'} onClick={() => setTab('d2')}>
-            {t('lab.tab.d2')}
-          </button>
-          <button type="button" className="ux-lab-tab" aria-pressed={tab === 'presence'} onClick={() => setTab('presence')}>
-            {t('lab.tab.presence')}
+          <button type="button" className="ux-lab-tab ux-lab-tab--archive" aria-pressed={tab !== 'nextgen'} title={t('lab.archive.hint')} onClick={() => openTab(archiveTab)}>
+            {t('lab.tab.archive')}
           </button>
         </nav>
         <div className="ux-lab-tools">
@@ -163,11 +220,34 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTea
       </header>
 
       <main className="ux-lab-main">
-        <div className="ux-lab-hero">
-          <h1>{t('lab.title')}</h1>
-          <p>{t('lab.subtitle')}</p>
-        </div>
-        {tab === 'd1' ? (
+        {tab === 'nextgen' ? <h1 className="ux-visually-hidden">{t('lab.tab.nextgen')}</h1> : (
+          <>
+            <div className="ux-lab-hero">
+              <h1>{t('lab.title')}</h1>
+              <p>{t('lab.subtitle')}</p>
+            </div>
+            <div className="ux-lab-archive">
+              <button type="button" className="ux-btn" onClick={() => openTab('nextgen')}>
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>{t('lab.tab.nextgen')}</span>
+              </button>
+              <p>{t('lab.archive.hint')}</p>
+              <nav className="ux-lab-tabs" aria-label={t('lab.tab.archive')}>
+                {ARCHIVE_TABS.map(([id, label]) => (
+                  <button key={id} type="button" className="ux-lab-tab" aria-pressed={tab === id} onClick={() => openTab(id)}>
+                    {t(label)}
+                  </button>
+                ))}
+              </nav>
+            </div>
+          </>
+        )}
+        {tab === 'nextgen' ? (
+          <Suspense fallback={<p className="ux-empty" role="status">{t('lab.nextgen.loading')}</p>}>
+            {/* Reset bumps the epoch, which remounts the shell with fresh demo data on the same studio. */}
+            <NextgenLabShell key={`nextgen-${epoch}`} initialStudio={studio} onStudioChange={setStudio} onToast={showToast} />
+          </Suspense>
+        ) : tab === 'd1' ? (
           <D1Workbench
             key={`d1-${epoch}`}
             teams={data.teams}

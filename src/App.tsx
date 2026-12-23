@@ -15,7 +15,7 @@ import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.tsx';
 import { useLocale, type SupportedLocale } from './i18n/index.ts';
 import { captureInitialCleanRoute, parseCleanRoute, type CleanRoute } from './lib/clean-routes.ts';
-import { isUxLabHash, parseUxLabHash } from './lib/ux-lab-route.ts';
+import { isUxLabHash, parseUxLabHash, parseUxLabStudio, resolveUxLabLandingTab } from './lib/ux-lab-route.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -190,6 +190,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   ));
   const [page, setPage] = useState<Page>(() => pageFromHash(cleanRoute));
   const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
+  const [uxLabHash, setUxLabHash] = useState(() => page === 'ux-lab' ? window.location.hash : '#ux-lab');
   const [fieldLocation, setFieldLocation] = useState(() => parseFieldReminderLocation(window.location.hash));
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
   const [viewHash, setViewHash] = useState(() => workspaceViewHash(page) ?? '#environment');
@@ -225,6 +226,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
       if (nextViewHash !== undefined) setViewHash(nextViewHash);
       if (location) setLastFieldMap(location);
       setPortalHash(next === 'portal' || next === 'intake' ? window.location.hash : '');
+      setUxLabHash(next === 'ux-lab' ? window.location.hash : '#ux-lab');
       setPage(next);
       window.scrollTo({ top: 0 });
     }
@@ -366,11 +368,13 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     </RouteErrorBoundary>);
   }
   if (page === 'ux-lab') {
-    const uxLabState = parseUxLabHash(typeof window === 'undefined' ? '#ux-lab' : window.location.hash);
+    const rawHash = typeof window === 'undefined' ? '#ux-lab' : uxLabHash;
+    const uxLabState = parseUxLabHash(rawHash);
     return guarded(<RouteErrorBoundary resetKey="ux-lab">
       <Suspense fallback={<div role="status" style={{ padding: 24 }}>{locale === 'ja' ? 'UX プロトタイプを開いています…' : locale === 'en' ? 'Opening UX Lab…' : '正在打开 UX 原型实验台…'}</div>}>
         <UxLabPage
-          initialTab={uxLabState.tab}
+          initialTab={resolveUxLabLandingTab(rawHash)}
+          initialStudio={parseUxLabStudio(rawHash)}
           initialScheme={uxLabState.scheme}
           initialTeamId={uxLabState.teamId}
         />
