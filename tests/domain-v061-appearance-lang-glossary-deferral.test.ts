@@ -424,7 +424,7 @@ test('DeferralSubpage renders trilingual timeInputMode preference and FieldDefer
       }));
       const dualButtons = compactDualHtml.match(/<button\b[^>]*class="field-deferral-confirm"[^>]*>[\s\S]*?<\/button>/g) ?? [];
       assert.equal(dualButtons.length, 2, 'compact dual relative mode must keep 2 confirm buttons');
-      assert.ok(compactDualHtml.includes('+20m'));
+      assert.ok(compactDualHtml.includes('+15m') && compactDualHtml.includes('+30m') && compactDualHtml.includes('+1h') && compactDualHtml.includes('+2h'));
 
       // Absolute mode preserves FieldTimeWheel
       const absHtml = renderToStaticMarkup(createElement(FieldDeferral, { ...baseProps, timeInputMode: 'absolute' }));
