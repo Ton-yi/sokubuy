@@ -15,7 +15,7 @@
 
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
   max-width: 1580px;
   min-width: 0;
   margin: 0 auto;
@@ -27,8 +27,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 12px 18px;
-  padding-bottom: 14px;
+  gap: 10px 18px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--ui-border-hairline);
 }
 
@@ -98,24 +98,35 @@
   margin-inline-start: auto;
 }
 
-/* 4-Card KPI Summary Strip */
+/* Desktop toolbar buttons share the 36px height of the AI capsule. */
+@media (min-width: 860px) {
+  .task-management-heading-actions > button {
+    height: 36px;
+    border-radius: var(--ui-r-md);
+  }
+}
+
+/* KPI strip: one hairline container. The 1px gaps show the container colour, which draws the dividers for 3 or 4 cards. */
 .task-management-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1px;
   margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-border-subtle);
+  box-shadow: 0 1px 2px var(--ui-shadow-color);
 }
 
 .task-management-kpi-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
-  padding: 12px 14px;
-  border-radius: var(--ui-r-lg);
+  padding: 8px 12px;
   background-color: var(--ui-kpi-bg);
-  border: var(--ui-kpi-border);
-  box-shadow: var(--ui-card-shadow);
 }
 
 .task-management-kpi-card dt {
@@ -133,7 +144,7 @@
   display: flex;
   align-items: baseline;
   gap: 4px;
-  font-size: 1.24rem;
+  font-size: 1.14rem;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -153,13 +164,13 @@
 
 .task-management-kpi-card small {
   display: block;
-  font-size: 0.7rem;
-  line-height: 1.4;
+  font-size: 0.69rem;
+  line-height: 1.35;
   color: var(--ui-ink-muted);
 }
 
 .task-management-kpi-bar {
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
   background-color: var(--ui-surface-highest);
   overflow: hidden;
@@ -250,9 +261,9 @@
   container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 8px;
-  padding: 12px 14px;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
   border-radius: var(--ui-r-lg);
   background-color: var(--ui-card-bg);
   border: var(--ui-card-border-width) solid var(--ui-card-border-color);
@@ -306,14 +317,13 @@
 .task-management-filters {
   display: grid;
   grid-template-columns: minmax(180px, 1.7fr) repeat(5, minmax(0, 1fr));
-  align-items: end;
-  gap: 10px;
+  align-items: center;
+  gap: 7px;
 }
 
-/* Dynamic column count as single-day / single-hall / priority filters auto-hide */
+/* Column count follows the filters on show: day, hall, priority and assignee can each be hidden (2 to 6 remain). */
 .task-management-filters[data-filter-count='6'] {
-  grid-template-columns: minmax(168px, 1.45fr) repeat(6, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: minmax(160px, 1.4fr) repeat(6, minmax(0, 1fr));
 }
 
 .task-management-filters[data-filter-count='4'] {
@@ -324,7 +334,19 @@
   grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(0, 1fr));
 }
 
+.task-management-filters[data-filter-count='2'] {
+  grid-template-columns: minmax(240px, 2.4fr) repeat(2, minmax(0, 1fr));
+}
+
+/* Unfiltered triggers all repeat the same total, so it is dropped first to keep the labels readable in one row. */
 @container (max-width: 1120px) {
+  .task-management-filters .filter-popover-trigger--field:not([data-active='true']) .filter-popover-trigger__count {
+    display: none;
+  }
+}
+
+/* Too narrow for one row: search takes its own line, then the filters fold into fewer columns. */
+@container (max-width: 940px) {
   .task-management-filters[data-filter-count='6'] {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
@@ -334,31 +356,58 @@
   }
 }
 
-@container (max-width: 860px) {
-  .task-management-filters,
-  .task-management-filters[data-filter-count='6'],
+@container (max-width: 820px) {
+  .task-management-filters[data-filter-count='5'] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .task-management-filters[data-filter-count='5'] .task-management-filter-search {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 720px) {
+  .task-management-filters[data-filter-count='6'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .task-management-filters[data-filter-count='4'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .task-management-filters[data-filter-count='4'] .task-management-filter-search {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 600px) {
   .task-management-filters[data-filter-count='5'],
   .task-management-filters[data-filter-count='3'] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .task-management-filters[data-filter-count='4'] {
+  .task-management-filters[data-filter-count='4'],
+  .task-management-filters[data-filter-count='2'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .task-management-filter-search {
+  .task-management-filters .task-management-filter-search {
     grid-column: 1 / -1;
   }
 }
 
-@container (max-width: 520px) {
-  .task-management-filters,
+@container (max-width: 420px) {
   .task-management-filters[data-filter-count='6'],
   .task-management-filters[data-filter-count='5'],
-  .task-management-filters[data-filter-count='4'],
   .task-management-filters[data-filter-count='3'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* Anchors for the visually hidden labels. Never set position on `label` itself: it would outrank .task-management-sr. */
+.task-management-filter-search,
+.task-management-filter-field {
+  position: relative;
 }
 
 .task-management-filters label,
@@ -399,6 +448,60 @@
   font-weight: 400;
   transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
     box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+/* Event day: a native select that looks like the FilterPopoverSelect field triggers beside it.
+   Keep this block above the :focus rule, which has the same specificity and has to win. */
+.task-management-day-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.task-management-day-select > svg {
+  position: absolute;
+  color: var(--ui-ink-muted);
+  pointer-events: none;
+}
+
+.task-management-day-select > .task-management-day-icon {
+  left: 10px;
+}
+
+.task-management-day-select > .task-management-day-chevron {
+  right: 9px;
+}
+
+.task-management-day-select > select {
+  width: 100%;
+  min-width: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-management-filters .task-management-day-select > select {
+  padding: 0 26px 0 30px;
+}
+
+.task-management-day-select > select:hover {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.task-management-filter-day[data-active='true'] select {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+}
+
+.task-management-filter-day[data-active='true'] .task-management-day-select > svg {
+  color: var(--ui-accent-soft-fg);
 }
 
 .task-management-filters input:focus,
@@ -486,25 +589,22 @@
   font-weight: 600;
 }
 
-.task-management-selection-bar {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 4px 6px 4px 12px;
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-accent-soft);
-  border: 1px solid var(--ui-accent-soft-border);
-  color: var(--ui-accent-soft-fg);
+/* List view switch (tasks / products / gallery). The labels opt out of the muted meta text colour above. */
+.task-management-meta .task-management-view-toggle span {
+  color: inherit;
+  font-size: inherit;
 }
 
-.task-management-selection-bar > span {
-  color: var(--ui-accent-soft-fg);
-  font-size: 0.76rem;
+.task-management-view-toggle button {
+  gap: 5px;
 }
 
-.task-management-selection-bar > span strong {
-  color: var(--ui-accent-soft-fg);
+.task-management-view-toggle button > svg {
+  color: var(--ui-ink-muted);
+}
+
+.task-management-view-toggle button[data-pressed] > svg {
+  color: var(--ui-accent);
 }
 
 /* Global collapse / expand-all toggle (shared toolbar, right-aligned) */
@@ -620,6 +720,161 @@
   -ms-overflow-style: none;
 }
 
+/* List column: the table card with the batch dock floating over its lower edge. */
+.task-management-list-col {
+  container: tm-list-col / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.task-management-list-col > .task-management-table-wrap {
+  flex: 1 1 auto;
+}
+
+/* Room to scroll the last rows clear of the dock. */
+.task-management-table-wrap[data-has-batch='true'] > .task-management-table-scroll {
+  padding-bottom: 68px;
+}
+
+/* 46px tall with a -58px top and 12px bottom margin, so showing the dock never changes the column height.
+   The surface is dark in both colour modes and follows the theme hue. */
+.task-management-batch-dock {
+  --tm-dock-bg: oklch(0.285 0.05 var(--ui-hue-accent));
+  --tm-dock-fg: oklch(0.975 0.01 var(--ui-hue-accent));
+  --tm-dock-line: oklch(0.96 0.02 var(--ui-hue-accent) / 0.16);
+  --tm-dock-btn-bg: oklch(0.36 0.054 var(--ui-hue-accent));
+  --tm-dock-btn-hover: oklch(0.42 0.058 var(--ui-hue-accent));
+  --tm-dock-btn-line: oklch(0.96 0.02 var(--ui-hue-accent) / 0.18);
+
+  position: sticky;
+  bottom: 12px;
+  z-index: 12;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 46px;
+  margin: -58px 12px 12px;
+  padding: 6px 7px 6px 15px;
+  border: 1px solid var(--tm-dock-line);
+  border-radius: var(--ui-r-lg);
+  background: var(--tm-dock-bg);
+  color: var(--tm-dock-fg);
+  box-shadow: 0 16px 34px -14px var(--ui-shadow-color-deep), 0 4px 12px var(--ui-shadow-color);
+  animation: tm-dock-rise var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+[data-ui-resolved-mode='dark'] .task-management-batch-dock {
+  --tm-dock-bg: oklch(0.245 0.038 var(--ui-hue-accent));
+  --tm-dock-line: oklch(0.92 0.02 var(--ui-hue-accent) / 0.18);
+}
+
+.task-management-batch-dock-count {
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.task-management-batch-dock-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-management-batch-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid var(--tm-dock-btn-line);
+  border-radius: var(--ui-r-sm);
+  background: var(--tm-dock-btn-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-batch-dock-btn > svg {
+  flex: none;
+}
+
+.task-management-batch-dock-btn:hover:not(:disabled) {
+  border-color: oklch(0.96 0.02 var(--ui-hue-accent) / 0.34);
+  background: var(--tm-dock-btn-hover);
+  transform: translateY(-1px);
+}
+
+.task-management-batch-dock-btn:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.task-management-batch-dock-btn:focus-visible {
+  outline: 2px solid oklch(0.88 0.12 var(--ui-hue-spark));
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.task-management-batch-dock-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.task-management-batch-dock-btn[data-variant='danger'] {
+  border-color: oklch(0.72 0.13 24 / 0.5);
+  color: oklch(0.9 0.05 24);
+}
+
+.task-management-batch-dock-btn[data-variant='danger']:hover:not(:disabled) {
+  border-color: oklch(0.72 0.13 24 / 0.8);
+  background: oklch(0.56 0.155 24);
+  color: oklch(1 0 0);
+}
+
+.task-management-batch-dock-btn[data-variant='clear'] {
+  padding-inline: 9px;
+  border-color: transparent;
+  background: transparent;
+  color: oklch(0.87 0.02 var(--ui-hue-accent));
+}
+
+.task-management-batch-dock-btn[data-variant='clear']:hover:not(:disabled) {
+  background: var(--tm-dock-btn-bg);
+  color: var(--tm-dock-fg);
+}
+
+/* Narrow list column: drop the icons so the dock stays on one line. */
+@container tm-list-col (max-width: 460px) {
+  .task-management-batch-dock-btn { padding-inline: 8px; }
+  .task-management-batch-dock-btn > svg { display: none; }
+}
+
+@keyframes tm-dock-rise {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-management-batch-dock { animation: none; }
+  .task-management-batch-dock-btn { transition: none; }
+  .task-management-batch-dock-btn:is(:hover, :active):not(:disabled) { transform: none; }
+}
+
 .task-management-table-scroll::-webkit-scrollbar,
 .task-management-detail::-webkit-scrollbar,
 .task-management-members::-webkit-scrollbar {
@@ -699,7 +954,7 @@
 }
 
 .task-management-table .task-management-task-row:hover td {
-  background-color: var(--ui-surface-low);
+  background-color: color-mix(in oklch, var(--ui-accent) 4%, var(--ui-surface-lowest));
 }
 
 .task-management-table .task-management-task-row[data-current='true'] td {
@@ -714,6 +969,11 @@
   box-shadow: inset 3px 0 0 var(--ui-accent);
 }
 
+.task-management-task-row[data-current='true'] .task-management-item {
+  color: var(--ui-accent-soft-fg);
+  font-weight: 700;
+}
+
 /* 第 2 欄樹狀導線：38px 勾選欄 + left 9px = 47px，對齊客戶列摺疊箭頭中心 */
 .task-management-table .task-management-task-row td:nth-child(2) {
   position: relative;
@@ -725,7 +985,7 @@
   content: '';
   position: absolute;
   left: 9px;
-  background-color: var(--ui-border-subtle);
+  background-color: color-mix(in oklch, var(--ui-accent) 20%, var(--ui-border-subtle));
   pointer-events: none;
 }
 
@@ -904,6 +1164,8 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
 }
 
 .task-management-detail-lead {
@@ -916,22 +1178,22 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 7px;
 }
 
 .task-management-booth-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 26px;
+  gap: 6px;
+  min-height: 28px;
   margin: 0;
-  padding: 2px 6px 2px 8px;
+  padding: 2px 6px 2px 9px;
   border-radius: var(--ui-r-xs);
-  background-color: var(--ui-surface-base);
-  border: 1px solid var(--ui-border-subtle);
-  color: var(--ui-ink);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-strong);
+  color: var(--ui-accent);
   font: inherit;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -953,13 +1215,14 @@
 }
 
 .task-management-booth-pill:hover {
-  background-color: var(--ui-surface-high);
-  border-color: var(--ui-border-strong);
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
 }
 
 .task-management-booth-pill:hover .task-management-booth-pill-hint,
 .task-management-booth-pill:hover svg {
-  color: var(--ui-ink-secondary);
+  color: inherit;
 }
 
 .task-management-booth-pill:hover svg {
@@ -1021,10 +1284,10 @@
 
 .task-management-detail h2 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.38;
+  line-height: 1.35;
   color: var(--ui-ink);
   overflow-wrap: anywhere;
 }
@@ -1073,8 +1336,31 @@
   flex: none;
 }
 
-.task-management-detail-location {
-  color: var(--ui-ink-secondary);
+.task-management-detail-heading .task-management-detail-location {
+  margin-top: 6px;
+}
+
+.task-management-detail-day {
+  color: var(--ui-ink);
+  font-weight: 650;
+}
+
+.task-management-detail-place {
+  color: var(--ui-ink-muted);
+}
+
+.task-management-detail-confirm {
+  flex: none;
+}
+
+.task-management-detail-confirm-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: color-mix(in oklch, var(--ui-accent) 11%, transparent);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.69rem;
+  font-weight: 700;
+  line-height: 1.45;
 }
 
 .task-management-detail-subbar {
@@ -1098,12 +1384,26 @@
   font-weight: 600;
 }
 
+.task-management-customer-chip > svg {
+  color: var(--ui-accent);
+}
+
+.task-management-customer-chip > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .task-management-reconciliation-link {
+  margin-right: -6px;
   padding-inline: 8px;
 }
 
 .task-management-detail-tabs-root {
-  margin-top: -2px;
+  margin-top: -4px;
+}
+
+.task-management-detail-tabs-root [role='tablist'] {
+  border-bottom-color: var(--ui-border-subtle);
 }
 
 .task-management-detail-body {
@@ -1402,11 +1702,12 @@
   }
 
   .task-management-kpi-grid {
+    grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
   }
 
-  .task-management-kpi-card { padding: 8px 12px; gap: 2px; }
+  .task-management-kpi-card { gap: 2px; }
+  .task-management-kpi-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 
   .task-management-grid {
     grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
@@ -1420,13 +1721,6 @@
   .task-management-table .task-management-assignees span { max-width: 100%; }
   .task-management-confirm { flex-wrap: wrap; white-space: normal; }
   .task-management-grid .task-management-booth-stats { flex-wrap: wrap; flex-shrink: 1; }
-
-  .task-management-filters,
-  .task-management-filters[data-filter-count='6'],
-  .task-management-filters[data-filter-count='5'],
-  .task-management-filters[data-filter-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .task-management-filters[data-filter-count='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .task-management-filter-search { grid-column: 1 / -1; }
 }
 
 /* 任务编辑器：定位头 → 同摊共享抽屉 → 本客需求区 → 操作栏，与 TaskEntryPanel 同节奏。 */

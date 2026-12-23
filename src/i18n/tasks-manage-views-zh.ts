@@ -139,4 +139,21 @@ export const tasksManageViewsZh = {
   tmFiltCustomerEmpty: '没有匹配的客户',
   tmFiltReviewStatusLabel: '核对确认状态',
   tmFiltNoActiveFilters: '当前无激活筛选',
+
+  // TaskGalleryView.tsx
+  tmProdViewGallery: '大图纵览',
+  tmGalleryAria: '按摊位大图纵览',
+  tmGalleryNoImage: '暂无品书图',
+  tmGalleryPreviewImageAria: '放大查看 {code} 参考图',
+  tmGalleryImageCaption: '{code} · 参考图 {index}',
+  tmGalleryImageCaptionSingle: '{code} · 参考图',
+  tmGalleryOpenBoothAria: '查看摊位 {code} 详情',
+  tmGalleryItemQtyMeta: '{items} 品 · {qty} 份',
+  tmGalleryCustomersAria: '委托客户',
+  tmGalleryReviewBoothAria: '核对摊位 {code}',
+  tmGalleryBudgetPending: '待补价',
+  tmGallerySummaryBooths: '{booths} 个摊位',
+
+  // TaskBatchBar.tsx
+  tmBatchDockAria: '批量操作栏',
 } as const;

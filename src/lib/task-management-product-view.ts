@@ -12,7 +12,7 @@ import { buildAdaptiveTaskGroups } from './task-management-adaptive.ts';
 import { customerGroupKey } from './task-management-stage-8l.ts';
 import { managedTaskStatus, sortManagedTasks, type ManagedTask } from './task-management.ts';
 
-export type TaskManagementListViewMode = 'tasks' | 'products';
+export type TaskManagementListViewMode = 'tasks' | 'products' | 'gallery';
 export const TASK_LIST_VIEW_MODE_STORAGE_KEY = 'sokubuy:task-management:list-view-mode';
 export const PRODUCTLESS_DISPLAY_LABEL = '纯摊位任务';
 export const UNNAMED_CUSTOMER_LABEL = '未指定客户';
@@ -55,7 +55,10 @@ const taskPriority = (v: unknown): DemandPriority => (isDemandPriority(v) ? v : 
 const normalizeKey = (name: string) => { const t = name.normalize('NFKC').trim(); return t ? normalizeProductName(t) : ''; };
 
 export function readTaskListViewMode(storage?: Pick<Storage, 'getItem'> | null): TaskManagementListViewMode {
-  try { return storage?.getItem(TASK_LIST_VIEW_MODE_STORAGE_KEY) === 'products' ? 'products' : 'tasks'; } catch { return 'tasks'; }
+  try {
+    const stored = storage?.getItem(TASK_LIST_VIEW_MODE_STORAGE_KEY);
+    return stored === 'products' || stored === 'gallery' ? stored : 'tasks';
+  } catch { return 'tasks'; }
 }
 
 export function writeTaskListViewMode(storage: Pick<Storage, 'setItem'> | null | undefined, mode: TaskManagementListViewMode): boolean {
