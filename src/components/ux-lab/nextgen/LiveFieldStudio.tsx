@@ -10,7 +10,7 @@ import type { BoothItemState, DeferralInputMode, NextgenFieldBooth, NextgenField
 
 export interface LiveFieldStudioProps {
   booths: NextgenFieldBooth[];
-  focusedBoothCode?: string | null;
+  focusedBooth?: { code: string; seq: number } | null;
   onBoothsChange: (next: NextgenFieldBooth[]) => void;
   onOpenStudio?: (studio: NextgenStudioId, boothCode?: string) => void;
   onToast: (msg: string) => void;
@@ -252,10 +252,10 @@ function ItemRow({ t, item, open, flash, onAct, onSplit, onToggle }: {
   );
 }
 
-export function LiveFieldStudio({ booths, focusedBoothCode, onBoothsChange, onOpenStudio, onToast }: LiveFieldStudioProps) {
+export function LiveFieldStudio({ booths, focusedBooth, onBoothsChange, onOpenStudio, onToast }: LiveFieldStudioProps) {
   const { locale } = useLocale();
   const t: Translate = (...phrase) => tr(locale, ...phrase);
-  const [boothId, setBoothId] = useState(() => (focusedBoothCode ? booths.find(item => item.boothCode === focusedBoothCode)?.id : undefined) ?? booths[0]?.id ?? '');
+  const [boothId, setBoothId] = useState(() => (focusedBooth ? booths.find(item => item.boothCode === focusedBooth.code)?.id : undefined) ?? booths[0]?.id ?? '');
   const [detent, setDetent] = useState<Detent>('mid');
   const [showMates, setShowMates] = useState(true);
   /** Items that matched when the filter was tapped. A row just marked stays put, so the next tap cannot land on the wrong item. */
@@ -266,12 +266,12 @@ export function LiveFieldStudio({ booths, focusedBoothCode, onBoothsChange, onOp
   const [undo, setUndo] = useState<NextgenFieldBooth | null>(null); // the booth before "buy the rest", until the next edit
   const root = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-
+  const boothsRef = useRef(booths);
+  boothsRef.current = booths;
   useEffect(() => {
-    if (!focusedBoothCode) return;
-    const match = booths.find(item => item.boothCode === focusedBoothCode);
-    if (match) setBoothId(match.id);
-  }, [focusedBoothCode, booths]);
+    const match = focusedBooth ? boothsRef.current.find(item => item.boothCode === focusedBooth.code) : undefined;
+    if (match) { setBoothId(match.id); setFilter(null); setOpenIds([]); setDeferOpen(false); setUndo(null); setTouched(null); }
+  }, [focusedBooth?.seq]);
 
   const route = [...booths].sort((a, b) => a.routeOrder - b.routeOrder);
   const booth = booths.find(item => item.id === boothId) ?? route[0];
@@ -298,13 +298,8 @@ export function LiveFieldStudio({ booths, focusedBoothCode, onBoothsChange, onOp
   };
   /** Partial always opens the explicit per-client split editor without inventing an automatic allocation. */
   const act = (item: NextgenFieldItem, action: QuickAct) => {
-    if (action === 'partial') {
-      setOpenIds(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
-      onToast(t('请在展开的拆分行中手动选择每位客户的实买份数', '開いた内訳行で依頼主ごとの購入数を指定してください', 'Enter each client’s actual quantity in the split row below'));
-      return;
-    }
-    const again = item.state === action;
-    editItem(item.id, current => applyFieldItemAction(current, again ? 'pending' : action));
+    if (action === 'partial') { setOpenIds(prev => (prev.includes(item.id) ? prev : [...prev, item.id])); onToast(t('请在展开的拆分行中手动选择每位客户的实买份数', '開いた内訳行で依頼主ごとの購入数を指定してください', 'Enter each client’s actual quantity in the split row below')); return; }
+    editItem(item.id, current => applyFieldItemAction(current, item.state === action ? 'pending' : action));
   };
   const buyRest = () => {
     save({ ...booth, items: items.map(item => (isUnresolved(item) ? applyFieldItemAction(item, 'bought') : item)) });

@@ -57,7 +57,8 @@ export default function NextgenLabShell({ initialStudio = 'command', onStudioCha
   /** One floor for Live Field and Settlement, so whatever is bought in 05 is what 06 reconciles. */
   const [booths, setBooths] = useState(createInitialFieldBooths);
   const [settlementSeals, setSettlementSeals] = useState<Readonly<Record<string, string>>>({});
-  const [focusedBoothCode, setFocusedBoothCode] = useState<string | null>(null);
+  const [focusedBooth, setFocusedBooth] = useState<{ code: string; seq: number } | null>(null);
+  const focusSeq = useRef(0);
   const rail = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef(studio);
@@ -83,7 +84,8 @@ export default function NextgenLabShell({ initialStudio = 'command', onStudioCha
         onToast(t(`${boothCode} 不在 3 摊现场演示路线中（仅包含 ${list}）`, `${boothCode} は現地デモの対象外です（${list} のみ）`, `${boothCode} is outside the 3-booth field demo (${list})`));
         return;
       }
-      setFocusedBoothCode(match.boothCode);
+      focusSeq.current += 1;
+      setFocusedBooth({ code: match.boothCode, seq: focusSeq.current });
     }
     setStudio(id);
     onStudioChange?.(id);
@@ -144,7 +146,7 @@ export default function NextgenLabShell({ initialStudio = 'command', onStudioCha
         {studio === 'studio' ? <EventStudioNext onOpenStudio={selectStudio} onToast={onToast} /> : null}
         {studio === 'maps' ? <MapMatrixStudio onOpenStudio={selectStudio} onToast={onToast} /> : null}
         {studio === 'tasks' ? <TaskHubStudio onOpenStudio={selectStudio} onToast={onToast} /> : null}
-        {studio === 'field' ? <LiveFieldStudio booths={booths} focusedBoothCode={focusedBoothCode} onBoothsChange={setBooths} onOpenStudio={selectStudio} onToast={onToast} /> : null}
+        {studio === 'field' ? <LiveFieldStudio booths={booths} focusedBooth={focusedBooth} onBoothsChange={setBooths} onOpenStudio={selectStudio} onToast={onToast} /> : null}
         {studio === 'settlement' ? <SettlementHandoffStudio booths={booths} seals={settlementSeals} onSealsChange={setSettlementSeals} onOpenStudio={selectStudio} onToast={onToast} /> : null}
       </section>
     </div>
