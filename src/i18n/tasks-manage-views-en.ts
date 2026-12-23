@@ -158,4 +158,19 @@ export const tasksManageViewsEn: Record<keyof typeof tasksManageViewsZh, string>
 
   // TaskBatchBar.tsx
   tmBatchDockAria: 'Bulk actions',
+
+  // TaskInspectorChrome.tsx
+  tmInspPanelName: 'Details',
+  tmInspExpand: 'Show details panel',
+  tmInspCollapse: 'Hide details panel',
+  tmInspResizeAria: 'Resize details panel',
+  tmInspResizeTitle: 'Drag to resize, double-click to reset to {px}px, hold Alt to fine-tune without snapping',
+  tmInspWidthDefault: 'Default · {px}px',
+  tmInspResetWidth: '{px}px wide, reset to default',
+  tmInspModeTask: 'Task',
+  tmInspModeBooth: 'Booth',
+  tmInspModeAdd: 'New task',
+  tmInspModeAi: 'Add with AI',
+  tmInspModeBatch: 'Change day',
+  tmInspModeEmpty: 'No task selected',
 };

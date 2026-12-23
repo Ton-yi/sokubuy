@@ -156,4 +156,19 @@ export const tasksManageViewsZh = {
 
   // TaskBatchBar.tsx
   tmBatchDockAria: '批量操作栏',
+
+  // TaskInspectorChrome.tsx
+  tmInspPanelName: '详情栏',
+  tmInspExpand: '展开详情栏',
+  tmInspCollapse: '收起详情栏',
+  tmInspResizeAria: '调整详情栏宽度',
+  tmInspResizeTitle: '拖动调整宽度，双击恢复默认（{px}px），按住 Alt 可不吸附微调',
+  tmInspWidthDefault: '默认 · {px}px',
+  tmInspResetWidth: '当前 {px}px，恢复默认宽度',
+  tmInspModeTask: '任务',
+  tmInspModeBooth: '整摊',
+  tmInspModeAdd: '新增任务',
+  tmInspModeAi: 'AI 追加',
+  tmInspModeBatch: '改日',
+  tmInspModeEmpty: '未选择任务',
 } as const;

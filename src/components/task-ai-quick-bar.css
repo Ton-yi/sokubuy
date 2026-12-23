@@ -14,21 +14,21 @@
 
 .task-ai-quick-bar-reopen {
   flex: 0 0 auto;
-  height: 36px;
+  height: 38px;
   border-radius: var(--ui-r-md);
 }
 
-/* ---------- 3-in-1 Capsule ---------- */
+/* ---------- 3-in-1 Capsule (grows to 420px, and never past its row) ---------- */
 .task-ai-quick-bar-capsule {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex: 0 1 auto;
-  height: 36px;
-  width: clamp(236px, 28vw, 356px);
+  height: 38px;
+  width: clamp(240px, 29vw, 420px);
   max-width: 100%;
-  padding: 0 6px 0 5px;
+  padding: 0 4px;
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-lowest);
   border: 1px solid var(--ui-border-subtle);
@@ -77,15 +77,16 @@
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
-  padding: 0 4px;
+  padding: 0 5px;
   background-color: transparent;
   border: 0;
   border-radius: 0;
   outline: none;
   box-shadow: none;
   color: var(--ui-ink);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   line-height: 1.4;
+  text-overflow: ellipsis;
 }
 
 .task-ai-quick-bar-capsule .task-ai-quick-bar-input:focus,
@@ -98,6 +99,8 @@
 
 .task-ai-quick-bar-input::placeholder {
   color: var(--ui-ink-subtle);
+  font-weight: 400;
+  opacity: 1;
 }
 
 .task-ai-quick-bar-input:disabled {
@@ -110,8 +113,8 @@
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: var(--ui-r-xs);
   color: var(--ui-ink-muted);
@@ -126,6 +129,7 @@
 }
 
 .task-ai-quick-bar-image-btn:hover:not(:disabled),
+.task-ai-quick-bar-image-btn[aria-expanded='true'],
 .task-ai-quick-bar-image-btn:focus-visible {
   color: var(--ui-ink);
   background-color: var(--ui-surface-high);
@@ -276,11 +280,11 @@
   justify-content: center;
   gap: 6px;
   flex: 0 0 auto;
-  height: 36px;
-  padding: 0 12px;
+  height: 38px;
+  padding: 0 13px;
   border-radius: var(--ui-r-md);
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 640;
   line-height: 1;
   color: var(--ui-accent);
   background-color: var(--ui-surface-lowest);

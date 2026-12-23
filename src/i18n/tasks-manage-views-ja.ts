@@ -158,4 +158,19 @@ export const tasksManageViewsJa: Record<keyof typeof tasksManageViewsZh, string>
 
   // TaskBatchBar.tsx
   tmBatchDockAria: '一括操作バー',
+
+  // TaskInspectorChrome.tsx
+  tmInspPanelName: '詳細パネル',
+  tmInspExpand: '詳細パネルを開く',
+  tmInspCollapse: '詳細パネルを閉じる',
+  tmInspResizeAria: '詳細パネルの幅を調整',
+  tmInspResizeTitle: 'ドラッグで幅を調整、ダブルクリックで既定（{px}px）に戻す、Alt + ドラッグで吸着なしの微調整',
+  tmInspWidthDefault: '既定 · {px}px',
+  tmInspResetWidth: '現在 {px}px、既定の幅に戻す',
+  tmInspModeTask: 'タスク',
+  tmInspModeBooth: 'スペース',
+  tmInspModeAdd: '新規タスク',
+  tmInspModeAi: 'AI 追加',
+  tmInspModeBatch: '日程変更',
+  tmInspModeEmpty: 'タスク未選択',
 };

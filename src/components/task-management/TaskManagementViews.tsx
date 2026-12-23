@@ -190,6 +190,10 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
           <ChevronRight size={13} aria-hidden="true" />
         </button>
         <span className="task-management-status" data-status={taskStatus}>{locale === 'zh-CN' ? statusLabels[taskStatus] : tasksPurchaseStatusLabel(taskStatus, locale)}</span>
+        <span className="task-management-detail-sum ui-num">
+          {row.referenceUnitPriceMinor != null && <span>{yen.format(row.referenceUnitPriceMinor)}</span>}
+          <small>× {row.quantityRequested}</small>
+        </span>
       </div>
       <h2>{row.itemName}</h2>
       {boothInfoUrl ? <div className="task-management-detail-circle-row">

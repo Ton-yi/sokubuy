@@ -63,9 +63,12 @@ import TaskProductSummaryView from './task-management/TaskProductSummaryView.tsx
 import { TaskListViewModeToggle } from './task-management/TaskProductSummaryRowItem.tsx';
 import TaskGalleryView from './task-management/TaskGalleryView.tsx';
 import TaskBatchBar from './task-management/TaskBatchBar.tsx';
+import { useTaskInspectorPane } from './task-management/useTaskInspectorPane.ts';
+import { TASK_INSPECTOR_ID, TaskInspectorResizeHandle, TaskInspectorToggleButton, TaskInspectorTopBar } from './task-management/TaskInspectorChrome.tsx';
 import './field-page.css';
 import './task-management.css';
 import './task-management-mobile.css';
+import './task-management/task-inspector.css';
 
 const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 const ExcelIoModals = lazy(() => import('./excel-io/ExcelIoModals.tsx'));
@@ -95,6 +98,7 @@ function ManagementWorkspace({
   const scope = { client, teamId, eventId, userId };
   const [viewport, setViewport] = useState(() => resolveTaskManagementViewport(typeof window === 'undefined' ? 1180 : window.innerWidth));
   const isMobile = viewport.mode === 'mobile';
+  const inspector = useTaskInspectorPane(isMobile);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [discardedDrafts, setDiscardedDrafts] = useState(0);
   useEffect(() => {
@@ -441,8 +445,9 @@ function ManagementWorkspace({
   }
 
   const editActions = useTaskEditorActions({
-    list, client, teamId, eventId, userId, setMobileSheetOpen, editorHost, setEditingBooth, setEditor,
-    setNotice, coordinator, liveEntryTargetRef, setEntryContext, setActiveId, setDetailTab, setPage,
+    // showDetail 统一经此打开详情（任务、摊位、添加、批量、对照跳转与未保存确认）；桌面收起时一并展开，确认条不会落在隐藏面板里。
+    setMobileSheetOpen: next => { if (next === true && !isMobile) inspector.expandInspector(); setMobileSheetOpen(next); },
+    list, client, teamId, eventId, userId, editorHost, setEditingBooth, setEditor, setNotice, coordinator, liveEntryTargetRef, setEntryContext, setActiveId, setDetailTab, setPage,
     setReconciliationFocusKey, setReconciliationOpened, setItemEditorKey, setSelected
   });
   const {
@@ -608,7 +613,7 @@ function ManagementWorkspace({
   }, [controlledPage]);
 
   const requestOpenEntryRef = useRef(requestOpenEntry);
-  requestOpenEntryRef.current = requestOpenEntry;
+  requestOpenEntryRef.current = () => inspector.revealOr(renderedEditor === 'add', requestOpenEntry);
   useEffect(() => {
     if (!authorized || page !== 'tasks' || isMobile) return;
     function handleHotkey(event: KeyboardEvent) {
@@ -633,7 +638,7 @@ function ManagementWorkspace({
         isEditableTarget,
         hasOpenOverlay,
         canAdd,
-        isAlreadyAdding: renderedEditorRef.current === 'add',
+        isAlreadyAdding: renderedEditorRef.current === 'add' && !inspector.collapsed,
         isMobile,
       })) return;
       event.preventDefault();
@@ -641,7 +646,7 @@ function ManagementWorkspace({
     }
     window.addEventListener('keydown', handleHotkey);
     return () => window.removeEventListener('keydown', handleHotkey);
-  }, [authorized, page, isMobile, canAdd, deleteIds, quickConfirmOpen, excelModal]);
+  }, [authorized, page, isMobile, canAdd, deleteIds, quickConfirmOpen, excelModal, inspector.collapsed]);
 
   let detail: ReactNode = <p className="task-management-empty">{t('tmSelectTaskPrompt')}</p>;
   if (renderedEditor === 'add' && catalog) {
@@ -871,15 +876,15 @@ function ManagementWorkspace({
             client={client}
             scope={desktopAiScope}
             disabled={!canAdd}
-            aiPanelOpen={renderedEditor === 'ai'}
+            aiPanelOpen={renderedEditor === 'ai' && !inspector.collapsed}
             hasPreservedDraft={Boolean(quickConfirmSeed && !quickConfirmOpen)}
             clearSignal={quickBarClearSignal}
-            onToggleAiPanel={requestToggleAiPanel}
+            onToggleAiPanel={() => inspector.revealOr(renderedEditor === 'ai', requestToggleAiPanel)}
             onParseSuccess={handleQuickParseSuccess}
             onScrapeFallback={handleQuickScrapeFallback}
             onReopenDraft={() => setQuickConfirmOpen(true)}
           />}
-          {!isMobile && <Button variant="primary" size="sm" scene="crisp" title={t('tmAddTaskHotkey')} disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
+          {!isMobile && <Button variant="primary" size="sm" scene="crisp" title={t('tmAddTaskHotkey')} disabled={!canAdd || editor === 'add' && !inspector.collapsed} onClick={() => inspector.revealOr(renderedEditor === 'add', requestOpenEntry)}>
             <Plus size={15} aria-hidden="true" />{t('tmAddTask')}
           </Button>}
         </div>}
@@ -954,10 +959,11 @@ function ManagementWorkspace({
               : <ChevronsDownUp size={14} aria-hidden="true" />}
             <span>{t(globalCollapse.allCollapsed ? 'tmExpandAll' : 'tmCollapseAll')}</span>
           </button>}
+          {!isMobile && <TaskInspectorToggleButton collapsed={inspector.collapsed} onToggle={inspector.toggleCollapsed} />}
         </div>
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
-      <div className="task-management-grid">
+      <div className="task-management-grid" ref={inspector.gridRef} style={inspector.gridStyle} data-inspector-collapsed={inspector.collapsed || undefined} data-inspector-dragging={inspector.dragging || undefined}>
         {listViewMode === 'gallery' ? <TaskGalleryView cards={galleryCards} scope={scope} priorityMode={priorityMode} isMobile={isMobile}
           dayLabel={value => dayLabel(value, days, locale)} selected={selected} activeBoothId={activeBoothId} activeTaskId={activeTaskId} review={review}
           onSelectBooth={requestOpenBooth} onSelectTasks={selectTasks} onConfirmTasks={confirmTasks} empty={emptyList} />
@@ -1030,8 +1036,12 @@ function ManagementWorkspace({
           beforeClose={() => { if (!activeEditorDirty) return true; requestCloseMobileSheet(); return false; }}
           onClose={requestCloseMobileSheet}>
           <div className="task-management tm-sheet-detail" ref={mountEditor} />
-        </TaskManagementMobileSheet> : <aside ref={mountEditor}
-          className="task-management-surface task-management-detail" aria-label={t('tmCurrentDetailAria')} />}
+        </TaskManagementMobileSheet> : <>
+          {!inspector.collapsed && <TaskInspectorResizeHandle widthPx={inspector.widthPx} defaultWidthPx={inspector.bounds.defaultWidth} minWidthPx={inspector.bounds.min} maxWidthPx={inspector.bounds.max} dragging={inspector.dragging}
+            snappedToDefault={inspector.snappedToDefault} onPointerDown={inspector.handleResizePointerDown} onDoubleClick={inspector.resetWidth} onKeyDown={inspector.handleResizeKeyDown} />}
+          <aside id={TASK_INSPECTOR_ID} className="task-management-surface task-management-detail" aria-label={t('tmCurrentDetailAria')} data-collapsed={inspector.collapsed || undefined} aria-hidden={inspector.collapsed || undefined} inert={inspector.collapsed || undefined}>
+            <TaskInspectorTopBar editor={renderedEditor} hasTask={Boolean(current)} boothCode={renderedEditor === 'booth' ? boothEditorRow?.boothCode : current?.row.boothCode} selectedCount={selectedTasks.length} widthPx={inspector.widthPx} isDefaultWidth={inspector.isDefaultWidth} onResetWidth={inspector.resetWidth} onCollapse={inspector.collapseInspector} />
+            <div className="tm-inspector-body-host" ref={mountEditor} /></aside></>}
         {editorHost && (!isMobile || mobileSheetOpen) && createPortal(<>{guardBanner}{detail}</>, editorHost, discardedDrafts)}
       </div>
       {isMobile && <footer className="tm-thumb-bar" data-selected={selectedTasks.length > 0 || undefined}>
@@ -1137,7 +1147,7 @@ function ManagementWorkspace({
           setQuickConfirmOpen(false);
           setQuickConfirmSeed(null);
         }}
-        onConfirm={handleQuickConfirmApply}
+        onConfirm={payload => { inspector.expandInspector(); return handleQuickConfirmApply(payload); }}
       />
     )}
     {authorized && excelModal && (

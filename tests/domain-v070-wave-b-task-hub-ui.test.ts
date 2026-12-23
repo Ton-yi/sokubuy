@@ -594,3 +594,144 @@ test('B2-5: Task Hub line caps, OKLCH-only CSS, i18n parity, and single-row comp
     'useTaskListFilters.tsx desktop filter fields must not render visible stacked top <label htmlFor={...}> without .task-management-sr',
   );
 });
+
+// ============================================================================
+// 5. Right inspector collapse toggle, magnetic-snap drag resize & Lab UX/UI
+// ============================================================================
+
+test('B2-6: task-management-inspector computes bounds, magnetic snap at default width, keyboard stepping, and safe storage persistence', async () => {
+  const mod = await server.ssrLoadModule('/src/lib/task-management-inspector.ts');
+  assert.equal(typeof mod.computeInspectorWidthBounds, 'function');
+  assert.equal(typeof mod.resolveDraggedInspectorWidth, 'function');
+  assert.equal(typeof mod.stepInspectorWidth, 'function');
+  assert.equal(typeof mod.readInspectorLayout, 'function');
+  assert.equal(typeof mod.writeInspectorLayout, 'function');
+
+  // Responsive bounds across desktop widths
+  const wideBounds = mod.computeInspectorWidthBounds(1400);
+  assert.equal(wideBounds.min, 320);
+  assert.equal(wideBounds.max, 720);
+  assert.ok(wideBounds.defaultWidth >= 360 && wideBounds.defaultWidth <= 480);
+
+  const midBounds = mod.computeInspectorWidthBounds(960);
+  assert.equal(midBounds.min, 320);
+  assert.ok(midBounds.max <= 960 - 420, 'max inspector width must keep the list readable');
+  assert.ok(midBounds.defaultWidth >= midBounds.min && midBounds.defaultWidth <= midBounds.max);
+
+  // Magnetic snap engages within threshold of defaultWidth and clears storedWidth to null
+  const snapNearPlus = mod.resolveDraggedInspectorWidth(wideBounds.defaultWidth + 10, 1400);
+  assert.equal(snapNearPlus.snappedToDefault, true);
+  assert.equal(snapNearPlus.widthPx, wideBounds.defaultWidth);
+  assert.equal(snapNearPlus.storedWidth, null);
+
+  const snapNearMinus = mod.resolveDraggedInspectorWidth(wideBounds.defaultWidth - 12, 1400);
+  assert.equal(snapNearMinus.snappedToDefault, true);
+  assert.equal(snapNearMinus.widthPx, wideBounds.defaultWidth);
+  assert.equal(snapNearMinus.storedWidth, null);
+
+  // Outside snap window keeps exact clamped width
+  const wider = mod.resolveDraggedInspectorWidth(wideBounds.defaultWidth + 90, 1400);
+  assert.equal(wider.snappedToDefault, false);
+  assert.equal(wider.widthPx, wideBounds.defaultWidth + 90);
+  assert.equal(wider.storedWidth, wideBounds.defaultWidth + 90);
+
+  // Extreme drags clamp to [min, max]
+  assert.equal(mod.resolveDraggedInspectorWidth(120, 1400).widthPx, wideBounds.min);
+  assert.equal(mod.resolveDraggedInspectorWidth(1200, 1400).widthPx, wideBounds.max);
+
+  // Explicit disableSnap bypasses magnetism
+  const fine = mod.resolveDraggedInspectorWidth(wideBounds.defaultWidth + 6, 1400, { disableSnap: true });
+  assert.equal(fine.snappedToDefault, false);
+  assert.equal(fine.widthPx, wideBounds.defaultWidth + 6);
+
+  // Keyboard stepping moves width & snaps when landing near default
+  const stepped = mod.stepInspectorWidth(wideBounds.defaultWidth, 48, 1400);
+  assert.equal(stepped.widthPx, wideBounds.defaultWidth + 48);
+  assert.equal(stepped.snappedToDefault, false);
+
+  // Persistence round-trip + malformed fallback
+  const map = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+  };
+  assert.deepEqual(mod.readInspectorLayout(mockStorage), { collapsed: false, width: null });
+  assert.equal(mod.writeInspectorLayout(mockStorage, { collapsed: true, width: 520 }), true);
+  assert.deepEqual(mod.readInspectorLayout(mockStorage), { collapsed: true, width: 520 });
+  map.set(mod.TASK_INSPECTOR_LAYOUT_STORAGE_KEY, '{bad-json');
+  assert.deepEqual(mod.readInspectorLayout(mockStorage), { collapsed: false, width: null });
+  map.set(mod.TASK_INSPECTOR_LAYOUT_STORAGE_KEY, JSON.stringify({ collapsed: false, width: 9999 }));
+  assert.deepEqual(mod.readInspectorLayout(mockStorage), { collapsed: false, width: null });
+});
+
+test('B2-7: TaskInspectorChrome SSR, separator ARIA, line caps, and OKLCH-only inspector CSS across zh-CN/ja/en', async () => {
+  const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
+  const chromeMod = await server.ssrLoadModule('/src/components/task-management/TaskInspectorChrome.tsx');
+  assert.equal(typeof chromeMod.TaskInspectorToggleButton, 'function');
+  assert.equal(typeof chromeMod.TaskInspectorResizeHandle, 'function');
+
+  try {
+    for (const locale of ['zh-CN', 'ja', 'en'] as const) {
+      i18n.setLocale(locale);
+
+      const expandedToggle = renderToStaticMarkup(createElement(chromeMod.TaskInspectorToggleButton, {
+        collapsed: false,
+        onToggle() {},
+      }));
+      assert.match(expandedToggle, /aria-expanded="true"/, `toggle expanded (${locale}) must set aria-expanded="true"`);
+      assert.equal(expandedToggle.includes('undefined'), false);
+
+      const collapsedToggle = renderToStaticMarkup(createElement(chromeMod.TaskInspectorToggleButton, {
+        collapsed: true,
+        onToggle() {},
+      }));
+      assert.match(collapsedToggle, /aria-expanded="false"/, `toggle collapsed (${locale}) must set aria-expanded="false"`);
+      assert.equal(collapsedToggle.includes('undefined'), false);
+
+      const handleHtml = renderToStaticMarkup(createElement(chromeMod.TaskInspectorResizeHandle, {
+        widthPx: 420,
+        defaultWidthPx: 420,
+        minWidthPx: 320,
+        maxWidthPx: 720,
+        dragging: true,
+        snappedToDefault: true,
+        onPointerDown() {},
+        onDoubleClick() {},
+        onKeyDown() {},
+      }));
+      assert.match(handleHtml, /role="separator"/, `resize handle (${locale}) must render role="separator"`);
+      assert.match(handleHtml, /aria-orientation="vertical"/, `resize handle (${locale}) must set aria-orientation="vertical"`);
+      assert.match(handleHtml, /aria-valuemin="320"/);
+      assert.match(handleHtml, /aria-valuemax="720"/);
+      assert.match(handleHtml, /aria-valuenow="420"/);
+      assert.match(handleHtml, /data-snapped="true"/, `resize handle (${locale}) must expose data-snapped="true" when snapped`);
+      assert.equal(handleHtml.includes('undefined'), false);
+    }
+  } finally {
+    i18n.setLocale('zh-CN');
+  }
+
+  // Modular line caps & OKLCH-only CSS
+  for (const [rel, max] of [
+    ['src/lib/task-management-inspector.ts', 220],
+    ['src/components/task-management/useTaskInspectorPane.ts', 200],
+    ['src/components/task-management/TaskInspectorChrome.tsx', 240],
+    ['src/components/task-management/task-inspector.css', 350],
+  ] as const) {
+    assert.ok(fileExists(rel), `${rel} must exist`);
+    const lines = countLines(rel);
+    assert.ok(lines <= max, `${rel} has ${lines} lines (limit <= ${max})`);
+  }
+
+  const inspectorCss = stripCssComments(readSource('src/components/task-management/task-inspector.css'));
+  assert.doesNotMatch(
+    inspectorCss,
+    /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/,
+    'task-inspector.css must use OKLCH / --ui-* tokens only (zero hardcoded hex/rgb/hsl)',
+  );
+  // Keep Chinese passphrase terminology clean across updated view messages
+  for (const [key, value] of Object.entries(tasksManageViewsZh)) {
+    assert.equal(value.includes('口令'), false, `tasks-manage-views-zh.${key} must never use 口令`);
+    assert.equal(value.includes('合言葉'), false, `tasks-manage-views-zh.${key} must never use 合言葉`);
+  }
+});

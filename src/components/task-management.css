@@ -27,8 +27,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 10px 18px;
-  padding-bottom: 10px;
+  gap: 12px 18px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--ui-border-hairline);
 }
 
@@ -52,7 +52,7 @@
 .task-management-header h1 {
   margin: 0;
   font-size: clamp(1.32rem, 2.2vw, 1.7rem);
-  font-weight: 700;
+  font-weight: 740;
   letter-spacing: -0.025em;
   line-height: 1.25;
   color: var(--ui-ink);
@@ -98,11 +98,13 @@
   margin-inline-start: auto;
 }
 
-/* Desktop toolbar buttons share the 36px height of the AI capsule. */
+/* Desktop toolbar buttons share the 38px height of the AI capsule. */
 @media (min-width: 860px) {
   .task-management-heading-actions > button {
-    height: 36px;
+    height: 38px;
     border-radius: var(--ui-r-md);
+    font-size: 0.8125rem;
+    white-space: nowrap;
   }
 }
 
@@ -114,18 +116,18 @@
   gap: 1px;
   margin: 0;
   overflow: hidden;
-  border: 1px solid var(--ui-border-subtle);
+  border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-lg);
-  background-color: var(--ui-border-subtle);
+  background-color: var(--ui-border-hairline);
   box-shadow: 0 1px 2px var(--ui-shadow-color);
 }
 
 .task-management-kpi-card {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 10px 14px;
   background-color: var(--ui-kpi-bg);
 }
 
@@ -144,8 +146,9 @@
   display: flex;
   align-items: baseline;
   gap: 4px;
-  font-size: 1.14rem;
-  font-weight: 700;
+  font-size: 1.18rem;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.025em;
   line-height: 1.2;
   color: var(--ui-ink);
@@ -203,32 +206,37 @@
 }
 
 .task-management-review-lead strong {
-  font-size: 0.86rem;
-  font-weight: 700;
+  font-size: 0.9375rem;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
   color: var(--ui-accent-soft-fg);
 }
 
 .task-management-review-lead small {
   margin-top: 2px;
-  color: var(--ui-ink-muted);
-  font-size: 0.72rem;
+  color: color-mix(in oklch, var(--ui-accent-soft-fg) 72%, var(--ui-ink-muted));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
 .task-management-review progress {
   width: 100%;
-  max-width: 280px;
-  height: 7px;
+  max-width: 320px;
+  height: 8px;
   border: 0;
   border-radius: 999px;
   overflow: hidden;
   appearance: none;
   -webkit-appearance: none;
-  background-color: color-mix(in oklch, var(--ui-accent) 18%, var(--ui-surface-lowest));
+  background-color: color-mix(in oklch, var(--ui-accent) 17%, var(--ui-surface-lowest));
   accent-color: var(--ui-accent);
 }
 
 .task-management-review progress::-webkit-progress-bar {
-  background-color: color-mix(in oklch, var(--ui-accent) 18%, var(--ui-surface-lowest));
+  background-color: color-mix(in oklch, var(--ui-accent) 17%, var(--ui-surface-lowest));
   border-radius: 999px;
 }
 
@@ -270,7 +278,7 @@
   box-shadow: var(--ui-card-shadow);
 }
 
-/* Icon-only "reset all filters" button, aligned with 36px filter controls */
+/* Icon-only "reset all filters" button. The desktop filter bar below raises it to 40px with the other controls. */
 .task-management-filters-reset {
   display: inline-grid;
   place-items: center;
@@ -551,13 +559,104 @@
   color: var(--ui-ink);
 }
 
+/* Desktop filter bar: no box of its own, just one line of 40px controls. The container-query columns above still decide
+   the wrapping. The popover triggers are restyled here because their own stylesheet is shared with reconciliation. */
+@media (min-width: 860px) {
+  .task-management-filters-panel {
+    align-items: start;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  .task-management-filters {
+    gap: 8px;
+  }
+
+  .task-management-filters-reset {
+    width: 40px;
+    height: 40px;
+  }
+
+  .task-management-filters-reset:hover:not(:disabled, [data-active='true']) {
+    border-color: var(--ui-border-strong);
+    color: var(--ui-ink);
+  }
+
+  .task-management-filters .task-management-search input,
+  .task-management-filters .task-management-day-select > select {
+    height: 40px;
+    font-size: 0.8125rem;
+  }
+
+  .task-management-filters .task-management-search input:hover:not(:focus) {
+    border-color: var(--ui-border-strong);
+  }
+
+  .task-management-search-clear {
+    right: 8px;
+  }
+
+  .task-management-filters .task-management-day-select > select {
+    font-weight: 600;
+  }
+
+  .task-management-filter-day:not([data-active='true']) .task-management-day-select > select {
+    color: var(--ui-ink-secondary);
+  }
+
+  .task-management-filter-day:not([data-active='true']) .task-management-day-select > select:hover:not(:focus) {
+    border-color: var(--ui-border-strong);
+    color: var(--ui-ink);
+  }
+
+  .task-management-filters .filter-popover-trigger--field {
+    height: 40px;
+    border-radius: var(--ui-r-sm);
+    border-color: var(--ui-border-subtle);
+    background-color: var(--ui-surface-lowest);
+    color: var(--ui-ink-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    transition:
+      background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      color var(--ui-dur-fast) var(--ui-ease-snappy),
+      box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+  }
+
+  .task-management-filters .filter-popover-trigger--field:is(:hover, [aria-expanded='true']):not(:disabled) {
+    border-color: var(--ui-border-strong);
+    color: var(--ui-ink);
+  }
+
+  .task-management-filters .filter-popover-trigger--field[data-active='true']:not(:disabled) {
+    border-color: var(--ui-accent-soft-border);
+    background-color: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+
+  .task-management-filters .filter-popover-trigger--field[data-active='true']:hover:not(:disabled) {
+    border-color: var(--ui-accent);
+    background-color: var(--ui-accent-soft-hover);
+  }
+
+  .task-management-filters .filter-popover-trigger--field:focus-visible:not(:disabled) {
+    outline: none;
+    border-color: var(--ui-accent);
+    box-shadow: 0 0 0 3px var(--ui-accent-ring);
+  }
+}
+
 /* Meta & Batch Selection Row */
 .task-management-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 6px 12px;
   min-height: 38px;
 }
 
@@ -570,8 +669,10 @@
 }
 
 .task-management-meta strong {
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.88rem;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   color: var(--ui-ink);
 }
 
@@ -579,6 +680,7 @@
 .task-management-muted {
   color: var(--ui-ink-muted);
   font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .task-management-searching-pill {
@@ -597,10 +699,13 @@
 
 .task-management-view-toggle button {
   gap: 5px;
+  white-space: nowrap;
 }
 
 .task-management-view-toggle button > svg {
+  flex: none;
   color: var(--ui-ink-muted);
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .task-management-view-toggle button[data-pressed] > svg {
@@ -895,27 +1000,35 @@
   border-spacing: 0;
   text-align: left;
   color: var(--ui-ink);
+  background-color: var(--ui-surface-lowest);
   font-size: 0.82rem;
 }
 
+/* Column header: one quiet strip, so the hall and booth rows lead the scan. */
 .task-management-table th {
   position: sticky;
   top: 0;
   z-index: 1;
   color: var(--ui-ink-muted);
-  font-size: 0.72rem;
-  font-weight: 700;
-  background-color: var(--ui-surface-low);
-  box-shadow:
-    inset 0 -1px 0 var(--ui-border-subtle),
-    0 6px 10px -10px color-mix(in oklch, var(--ui-ink) 20%, transparent);
+  font-size: 0.69rem;
+  font-weight: 650;
+  background-color: color-mix(in oklch, var(--ui-surface-low) 60%, var(--ui-surface-lowest));
+  box-shadow: inset 0 -1px 0 var(--ui-border-hairline);
+}
+
+.task-management-table thead th {
+  padding-block: 7px;
+  border-bottom: 0;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
 }
 
 .task-management-table thead th:first-child {
   position: sticky;
   top: 0;
   z-index: 4;
-  background-color: var(--ui-surface-lowest);
+  padding-block: 7px;
+  background-color: color-mix(in oklch, var(--ui-surface-low) 60%, var(--ui-surface-lowest));
 }
 
 .task-management-table td,
@@ -944,7 +1057,7 @@
 }
 
 .task-management-table .task-management-task-row td {
-  padding-block: 8px;
+  padding-block: 10px;
   background-color: var(--ui-surface-lowest);
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
@@ -977,7 +1090,7 @@
 /* 第 2 欄樹狀導線：38px 勾選欄 + left 9px = 47px，對齊客戶列摺疊箭頭中心 */
 .task-management-table .task-management-task-row td:nth-child(2) {
   position: relative;
-  padding: 8px 8px 8px 24px;
+  padding: 10px 8px 10px 24px;
 }
 
 .task-management-table .task-management-task-row td:nth-child(2)::before,
@@ -1016,9 +1129,10 @@
 
 .task-management-table small {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   color: var(--ui-ink-muted);
-  font-size: 0.72rem;
+  font-size: 0.73rem;
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 
@@ -1065,9 +1179,15 @@
   transform: translateX(2px);
 }
 
+.task-management-task-row[data-current='true'] .task-management-row-chevron {
+  color: var(--ui-accent);
+}
+
 .task-management-item {
   display: block;
-  font-weight: 600;
+  font-size: 0.84rem;
+  font-weight: 620;
+  line-height: 1.4;
   color: var(--ui-ink);
   overflow-wrap: anywhere;
 }
@@ -1078,10 +1198,12 @@
   display: inline-flex;
   align-items: center;
   border-radius: var(--ui-r-pill);
-  padding: 2px 8px;
+  padding: 2px 9px;
   white-space: nowrap;
-  font-size: 0.7rem;
-  font-weight: 600;
+  font-size: 0.71rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
 }
 
 .task-management-status {
@@ -1137,16 +1259,27 @@
   display: flex;
   align-items: center;
   flex-direction: row;
-  gap: 5px;
+  gap: 6px;
   color: var(--ui-ink-muted);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
+  font-weight: 560;
   white-space: nowrap;
   cursor: pointer;
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-confirm:hover {
+  color: var(--ui-ink);
+}
+
+.task-management-confirm input[type='checkbox'] {
+  inline-size: 18px;
+  block-size: 18px;
 }
 
 .task-management-confirm input:checked + span {
   color: var(--ui-ok-fg);
-  font-weight: 600;
+  font-weight: 640;
 }
 
 /* Right Detail Inspector & Activity Log Surface */
@@ -1716,6 +1849,7 @@
 
   .task-management-table { min-width: 0; table-layout: fixed; }
   .task-management-table :is(th, td) { padding-inline: 4px; overflow-wrap: anywhere; }
+  .task-management-table thead th { letter-spacing: 0; text-transform: none; }
   .task-management-table thead th:nth-child(2) { width: 35%; }
   .task-management-table .task-management-task-row td:nth-child(2) { padding-left: 20px; }
   .task-management-table .task-management-assignees span { max-width: 100%; }
@@ -2151,21 +2285,25 @@
   width: auto;
   min-width: 0;
   max-width: none;
-  padding: 9px 10px 9px 14px;
+  padding: 11px 10px 11px 14px;
 }
 
 .task-management-table.task-product-table thead th:first-child {
-  background-color: var(--ui-surface-low);
+  padding-block: 7px;
 }
 
 .task-management-table.task-product-table .task-management-group-hall-sticky {
-  padding: 6px 12px;
+  padding: 8px 14px;
 }
 
 .task-management-table.task-product-table thead th:last-child,
 .task-management-table.task-product-table .tm-product-row td:last-child {
   width: 148px;
-  padding: 9px 14px 9px 8px;
+  padding: 11px 14px 11px 8px;
+}
+
+.task-management-table.task-product-table thead th:last-child {
+  padding-block: 7px;
 }
 
 .task-management-table.task-product-table .tm-product-col-price,
@@ -2186,18 +2324,18 @@
 }
 
 .task-management-table.task-product-table .tm-product-row td {
-  padding-block: 9px;
+  padding-block: 11px;
   background-color: var(--ui-surface-lowest);
   vertical-align: top;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .task-management-table.task-product-table .tm-product-row:hover td {
-  background-color: var(--ui-surface-low);
+  background-color: color-mix(in oklch, var(--ui-accent) 4%, var(--ui-surface-lowest));
 }
 
 .task-management-table.task-product-table .tm-product-row[data-has-active='true'] td {
-  background-color: color-mix(in oklch, var(--ui-accent-soft) 36%, var(--ui-surface-lowest));
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 60%, var(--ui-surface-lowest));
 }
 
 .task-management-table.task-product-table .tm-product-row[data-has-active='true'] td:first-child {
@@ -2249,9 +2387,9 @@
 
 .tm-product-name {
   color: var(--ui-ink);
-  font-size: 0.84rem;
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: 0.86rem;
+  font-weight: 640;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
@@ -2321,8 +2459,8 @@
 .tm-product-price {
   display: inline-flex;
   align-items: center;
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: 0.8rem;
+  font-weight: 660;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--ui-ink);
@@ -2405,14 +2543,14 @@
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  min-height: 25px;
-  padding: 2px 8px;
+  min-height: 26px;
+  padding: 2px 9px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-base);
+  background-color: var(--ui-surface-low);
   color: var(--ui-ink);
-  font-size: 0.72rem;
-  font-weight: 500;
+  font-size: 0.74rem;
+  font-weight: 560;
   line-height: 1.3;
   cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -2478,8 +2616,8 @@
 .tm-customer-pill-qty {
   flex: none;
   color: var(--ui-ink-secondary);
-  font-size: 0.69rem;
-  font-weight: 600;
+  font-size: 0.71rem;
+  font-weight: 660;
   font-variant-numeric: tabular-nums;
 }
 
